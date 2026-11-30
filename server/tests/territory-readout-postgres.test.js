@@ -1,6 +1,6 @@
 /**
- * Territories by ZIP, build 3 (GATE_TERRITORY_READOUT) on real PostgreSQL: the read-out query runs
- * against the migrated schema, and the Team-tab route answers 404 while the gate is off.
+ * Territories by ZIP, build 3 on real PostgreSQL: the read-out query runs
+ * against the migrated schema, and the Team-tab route returns weeks + rows.
  *
  * DB-gated: skips without DATABASE_URL, runs in CI against the migrated database. Reads only.
  */
@@ -34,9 +34,7 @@ async function getReadout() {
 }
 
 describeDb('territory read-out (Postgres)', () => {
-  const prior = process.env.GATE_TERRITORY_READOUT;
   afterAll(async () => {
-    if (prior === undefined) delete process.env.GATE_TERRITORY_READOUT; else process.env.GATE_TERRITORY_READOUT = prior;
     await db.destroy();
   });
 
@@ -87,10 +85,7 @@ describeDb('territory read-out (Postgres)', () => {
     }
   });
 
-  test('gate off: 404; gate on: the weeks and the rows', async () => {
-    delete process.env.GATE_TERRITORY_READOUT;
-    expect((await getReadout()).statusCode).toBe(404);
-    process.env.GATE_TERRITORY_READOUT = 'true';
+  test('the route returns the weeks and the rows', async () => {
     const res = await getReadout();
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ weeks: 4 });

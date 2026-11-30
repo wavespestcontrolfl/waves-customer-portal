@@ -1,7 +1,6 @@
 import DashboardFeed from "../DashboardFeed";
 import {
   ChartCard,
-  MrrTrendChart,
   RetentionCohortGrid,
   ReviewTrendChart,
   fmtInt,
@@ -11,10 +10,29 @@ import {
 import DashboardSection from "../DashboardSection";
 import MobileFold from "../MobileFold";
 import { KpiStrip, KpiTile, signed } from "../KpiTile";
-import Verdict from "../Verdict";
-import { mrrVerdict } from "../scorecard-metrics";
-import MrrBridgeCard from "../MrrBridgeCard";
+import RecurringPlansToggleCard from "../RecurringPlansToggleCard";
 import ChurnParetoCard from "../ChurnParetoCard";
+
+function ReportQualityTile({ reportEngagement }) {
+  const rs = reportEngagement?.reserviceWithin14Days;
+  const pest = rs?.pest || {};
+  const lawn = rs?.lawn || {};
+  const visits = (Number(pest.visits) || 0) + (Number(lawn.visits) || 0);
+  const reserviced = (Number(pest.reserviced) || 0) + (Number(lawn.reserviced) || 0);
+  const rate = visits > 0 ? Math.round((reserviced / visits) * 1000) / 10 : null;
+  const openRate = reportEngagement?.total?.open_rate_pct;
+  const openNote = openRate != null ? `${openRate}% reports opened` : "report opens unavailable";
+  return (
+    <KpiTile
+      label="14d Re-Service (30d)"
+      n={visits || null}
+      value={rate != null ? `${rate}%` : "—"}
+      sub={visits > 0 ? `${reserviced}/${visits} visits (last 30d) · ${openNote}` : `${openNote} · last 30d`}
+      alert={rate != null && visits >= 5 && rate >= 5}
+      chart={{ kind: "gauge", value: rate, max: 15 }}
+    />
+  );
+}
 
 // RETENTION — are customers staying? Net recurring-revenue momentum, the MRR
 // trend + the bridge decomposing WHY it moved, signup-cohort retention, and
@@ -27,18 +45,15 @@ export default function RetentionSection({
   kpiHistory,
   mrrTrend,
   mrrBridge,
+  recurringPlansBridge,
   churnReasons,
   cohort,
   reviewTrend,
+  reportEngagement,
   isMobile,
   pending = {},
   onRetry,
 }) {
-  const mrrTrendSub =
-    mrrTrend?.avg_growth_pct != null
-      ? `${mrrTrend.avg_growth_pct >= 0 ? "↑" : "↓"} ${Math.abs(mrrTrend.avg_growth_pct)}% avg monthly growth`
-      : "last 12 months";
-
   return (
     <DashboardSection
       id="retention"
@@ -97,69 +112,22 @@ export default function RetentionSection({
                 sub={`${kpis.retention.lost} lost`}
                 chart={{ kind: "gauge", value: kpis.retention.pct, max: 100 }}
               />
-              <KpiTile
-                label="CSAT"
-                metricKey="csat_avg"
-                targets={kpiTargets}
-                history={kpiHistory}
-                n={kpis.quality.csatResponses || null}
-                value={
-                  kpis.quality.csatAvg != null
-                    ? `${kpis.quality.csatAvg}/10`
-                    : "—"
-                }
-                sub={
-                  kpis.quality.csatResponses
-                    ? `${kpis.quality.csatResponses} rate-page responses`
-                    : "no responses yet"
-                }
-                chart={{
-                  kind: "gauge",
-                  value: kpis.quality.csatAvg != null ? parseFloat(kpis.quality.csatAvg) : null,
-                  max: 10,
-                }}
-              />
+              <ReportQualityTile reportEngagement={reportEngagement} />
             </>
           )}
         </KpiStrip>
       </div>
 
-      {/* MRR trend + the bridge that explains each month's move (new /
-          reactivated / expansion / contraction / churn from per-customer
-          snapshots; pre-snapshot months degrade to an approximation). */}
-      {isMobile ? (
-        <>
-          <MobileFold title="MRR Trend" sub={mrrTrendSub}>
-            <div className="px-1 pt-1">
-              <DashboardFeed value={mrrTrend} pending={pending.mrrTrend} label="recurring revenue trend" onRetry={onRetry}>
-                <MrrTrendChart trend={mrrTrend?.trend || []} />
-              </DashboardFeed>
-              <Verdict verdict={mrrVerdict(kpis?.momentum?.mrr)} />
-            </div>
-          </MobileFold>
-          <MobileFold title="MRR Bridge" sub="why recurring revenue moved">
-            <div className="px-1 pt-1">
-              <DashboardFeed value={mrrBridge} pending={pending.mrrBridge} label="recurring revenue bridge" onRetry={onRetry}>
-                <MrrBridgeCard bridge={mrrBridge} />
-              </DashboardFeed>
-            </div>
-          </MobileFold>
-        </>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-5">
-          <ChartCard title="MRR trend" sub={mrrTrendSub}>
-            <DashboardFeed value={mrrTrend} pending={pending.mrrTrend} label="recurring revenue trend" onRetry={onRetry}>
-              <MrrTrendChart trend={mrrTrend?.trend || []} />
-            </DashboardFeed>
-            <Verdict verdict={mrrVerdict(kpis?.momentum?.mrr)} />
-          </ChartCard>
-          <ChartCard title="MRR bridge" sub="why recurring revenue moved · month by month">
-            <DashboardFeed value={mrrBridge} pending={pending.mrrBridge} label="recurring revenue bridge" onRetry={onRetry}>
-              <MrrBridgeCard bridge={mrrBridge} />
-            </DashboardFeed>
-          </ChartCard>
-        </div>
-      )}
+      {/* Recurring plans (all billing lanes) & monthly-dues MRR toggle */}
+      <RecurringPlansToggleCard
+        recurringPlansBridge={recurringPlansBridge}
+        mrrTrend={mrrTrend}
+        mrrBridge={mrrBridge}
+        kpis={kpis}
+        pending={pending}
+        onRetry={onRetry}
+        isMobile={isMobile}
+      />
 
       {/* Retention by signup cohort — % of each month's new customers still
           active over the months since they joined. */}

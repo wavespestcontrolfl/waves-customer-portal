@@ -1,9 +1,11 @@
-// GATE_LAWN_COST_PLUS_LIST (owner 2026-10-09): residential recurring lawn care
-// is listed at cost / (1 - 0.45), never below the market table (its $55 list
-// minimum was retired 2026-11-06 for the $55-after-discount minimum; a basis
-// stamped with it still replays it). Discounts apply in full; the 35% collected-margin floor is a review
-// line (owner 2026-11-02, "remove this"). Ships OFF: off must
-// price exactly as before, and a saved estimate replays as it was priced.
+// Lawn cost-plus list replay (owner 2026-10-09; live env gate retired after
+// owner 2026-11-06 ruled cost-plus list OFF for new quotes): residential
+// recurring lawn care saved under cost-plus list replays at cost / (1 - 0.45),
+// never below the market table (its $55 list minimum was retired 2026-11-06
+// for the $55-after-discount minimum; a basis stamped with it still replays
+// it). Discounts apply in full; the 35% collected-margin floor is a review
+// line (owner 2026-11-02, "remove this"). New quotes always price off the
+// market table, and a saved estimate replays as it was priced.
 const {
   generateEstimate,
   priceLawnCare,
@@ -17,17 +19,6 @@ const { validatePricingConfigData } = require('../routes/admin-pricing-config');
 const { computePublicPricingRanges } = require('../services/pricing-engine/public-ranges');
 
 const { LAWN_PRICING_V2 } = constants;
-const GATE = 'GATE_LAWN_COST_PLUS_LIST';
-
-let priorGate;
-beforeEach(() => {
-  priorGate = process.env[GATE];
-  delete process.env[GATE];
-});
-afterEach(() => {
-  if (priorGate === undefined) delete process.env[GATE];
-  else process.env[GATE] = priorGate;
-});
 
 const byVisits = (result) => Object.fromEntries(result.tiers.map((t) => [t.visits, t]));
 const price = (lawnSqFt, options = {}) => priceLawnCare(
@@ -212,44 +203,38 @@ describe('gate ON: cost-plus list price', () => {
   test('the one-time lawn anchor stays on the market table', () => {
     const one = (opts) => priceOneTimeLawn({ lawnSqFt: 4500 }, { treatmentType: 'weed', isRecurringCustomer: false, ...opts });
     const off = one();
-    process.env[GATE] = 'true';
-    const on = one();
+    const on = one(ON);
     expect(on.price).toBe(off.price);
     expect(on.baselinePricingSource).toBe('MARKET_TABLE');
   });
 });
 
 describe('mode resolution', () => {
-  test('priceLawnCare follows the live gate; an explicit boolean wins either way', () => {
-    process.env[GATE] = 'true';
-    expect(byVisits(price(4500))[9].annual).toBe(693);
-    expect(byVisits(price(4500, OFF))[9].annual).toBe(576);
-    delete process.env[GATE];
+  test('priceLawnCare defaults to market and enters cost-plus ONLY when options.costPlusList === true', () => {
     expect(byVisits(price(4500))[9].annual).toBe(576);
+    expect(byVisits(price(4500, OFF))[9].annual).toBe(576);
     expect(byVisits(price(4500, ON))[9].annual).toBe(693);
-  });
-
-  test('only a strict opt-in turns the gate on', () => {
-    for (const value of ['false', '0', 'no', '']) {
-      process.env[GATE] = value;
-      expect(byVisits(price(4500))[9].annual).toBe(576);
-    }
-    for (const value of ['true', '1', 'on']) {
-      process.env[GATE] = value;
-      expect(byVisits(price(4500))[9].annual).toBe(693);
+    for (const nonStrict of ['true', 1, null, undefined]) {
+      expect(byVisits(price(4500, { costPlusList: nonStrict }))[9].annual).toBe(576);
     }
   });
 
-  test('generateEstimate: gate on prices cost-plus, stamps the mode and leaves the cost floor off', () => {
-    process.env[GATE] = 'true';
-    const estimate = generateEstimate(estimateInput({ lawn: lawnService() }));
-    expect(lawnLine(estimate).annual).toBe(693);
-    expect(estimate.pricingMetadata.lawnCostPlusList).toBe(true);
-    expect(estimate.pricingMetadata.lawnCostFloorArmed).toBe(false);
-  });
+  test('generateEstimate defaults to market; explicit costPlusList: true prices cost-plus and stamps the mode', () => {
+    const fresh = generateEstimate(estimateInput({ lawn: lawnService() }));
+    expect(lawnLine(fresh).annual).toBe(576);
+    expect(fresh.pricingMetadata.lawnCostPlusList).toBe(false);
+    expect(fresh.pricingMetadata.lawnCostFloorArmed).toBe(false);
 
-  test('generateEstimate: explicit false with the gate on prices market', () => {
-    process.env[GATE] = 'true';
+    for (const input of [
+      estimateInput({ lawn: lawnService({ costPlusList: true }) }),
+      estimateInput({ lawn: lawnService() }, { lawnCostPlusList: true }),
+    ]) {
+      const estimate = generateEstimate(input);
+      expect(lawnLine(estimate).annual).toBe(693);
+      expect(estimate.pricingMetadata.lawnCostPlusList).toBe(true);
+      expect(estimate.pricingMetadata.lawnCostFloorArmed).toBe(false);
+    }
+
     for (const input of [
       estimateInput({ lawn: lawnService({ costPlusList: false }) }),
       estimateInput({ lawn: lawnService() }, { lawnCostPlusList: false }),
@@ -258,17 +243,6 @@ describe('mode resolution', () => {
       expect(lawnLine(estimate).annual).toBe(576);
       expect(estimate.pricingMetadata.lawnCostPlusList).toBe(false);
       expect(estimate.pricingMetadata.lawnCostFloorArmed).toBe(false);
-    }
-  });
-
-  test('generateEstimate: explicit true with the gate off prices cost-plus', () => {
-    for (const input of [
-      estimateInput({ lawn: lawnService({ costPlusList: true }) }),
-      estimateInput({ lawn: lawnService() }, { lawnCostPlusList: true }),
-    ]) {
-      const estimate = generateEstimate(input);
-      expect(lawnLine(estimate).annual).toBe(693);
-      expect(estimate.pricingMetadata.lawnCostPlusList).toBe(true);
     }
   });
 });
@@ -331,49 +305,45 @@ describe('discounts apply in full; the 35% margin floor is a review line (owner 
 describe('saved estimates replay as they were priced', () => {
   const replay = (input, saved) => generateEstimate({ ...input, ...savedFloorReplaySignals({ result: saved }) });
 
-  test('priced ON, gate now OFF: replays ON', () => {
-    process.env[GATE] = 'true';
+  test('priced ON: replays ON while fresh quotes price OFF', () => {
     const input = estimateInput({ lawn: lawnService() });
-    const saved = generateEstimate(input);
-    delete process.env[GATE];
+    const saved = generateEstimate({ ...input, lawnCostPlusList: true });
     const again = replay(input, saved);
     expect(lawnLine(again).annual).toBe(693);
     expect(again.pricingMetadata.lawnCostPlusList).toBe(true);
     expect(again.pricingMetadata.lawnCostFloorArmed).toBe(false);
+    expect(lawnLine(generateEstimate(input)).annual).toBe(576);
   });
 
   test('a Platinum quote saved while cost-plus armed the floor still replays at the floor', () => {
     // Before owner 2026-11-02 the mode armed the floor, so a sent quote carries
     // lawnCostFloorArmed: true. Its replay must not drop to the full 20%.
-    process.env[GATE] = 'true';
     const input = estimateInput(fourServices());
-    const sentUnderFloor = generateEstimate({ ...input, useLawnCostFloor: true });
+    const sentUnderFloor = generateEstimate({ ...input, lawnCostPlusList: true, useLawnCostFloor: true });
     expect(sentUnderFloor.pricingMetadata.lawnCostFloorArmed).toBe(true);
     expect(lawnLine(sentUnderFloor).annualAfterDiscount).toBeCloseTo(584.71, 2);
     const again = replay(input, sentUnderFloor);
     expect(again.pricingMetadata.lawnCostFloorArmed).toBe(true);
     expect(lawnLine(again).annualAfterDiscount).toBeCloseTo(584.71, 2);
-    // A fresh quote on the same inputs gets the full discount.
-    expect(lawnLine(generateEstimate(input)).annualAfterDiscount).toBeCloseTo(554.4, 2);
+    // Unfloored cost-plus replay gets the full 20% discount.
+    expect(lawnLine(generateEstimate({ ...input, lawnCostPlusList: true })).annualAfterDiscount).toBeCloseTo(554.4, 2);
   });
 
-  test('priced OFF, gate now ON: replays OFF', () => {
+  test('priced OFF: replays OFF', () => {
     const input = estimateInput({ lawn: lawnService() });
     const saved = generateEstimate(input);
-    process.env[GATE] = 'true';
     const again = replay(input, saved);
     expect(lawnLine(again).annual).toBe(576);
     expect(again.pricingMetadata.lawnCostPlusList).toBe(false);
   });
 
-  test('an estimate saved before this change (no stamp) replays OFF with the gate ON', () => {
+  test('an estimate saved before cost-plus stamps (no stamp) pins OFF', () => {
     const input = estimateInput({ lawn: lawnService() });
     const legacy = {
       pricingMetadata: { lawnCostFloorArmed: false, lawnProgramMinimumMonthly: 0 },
       lineItems: [{ service: 'lawn_care', annual: 576 }],
     };
     expect(savedFloorReplaySignals({ result: legacy }).lawnCostPlusList).toBe(false);
-    process.env[GATE] = 'true';
     expect(lawnLine(replay(input, legacy)).annual).toBe(576);
   });
 
@@ -396,17 +366,16 @@ describe('replay at the cost basis a quote was priced with', () => {
   beforeEach(() => { liveCostPlus = JSON.parse(JSON.stringify(LAWN_PRICING_V2.costPlusList)); });
   afterEach(() => { LAWN_PRICING_V2.costPlusList = liveCostPlus; });
 
-  test('an admin knob edit moves a fresh quote, not a saved one', () => {
-    process.env[GATE] = 'true';
+  test('an admin knob edit does not move a saved cost-plus quote', () => {
     const input = estimateInput({ lawn: lawnService() });
-    const saved = generateEstimate(input);
+    const saved = generateEstimate({ ...input, lawnCostPlusList: true });
     expect(saved.pricingMetadata.lawnCostPlusListBasis.costPlusList).toEqual(liveCostPlus);
     LAWN_PRICING_V2.costPlusList.listMargin = 0.5;
     const signals = savedFloorReplaySignals({ result: saved });
     expect(signals.lawnCostPlusListBasis.costPlusList.listMargin).toBe(0.45);
     expect(lawnLine(generateEstimate({ ...input, ...signals })).annual).toBe(693);
-    const fresh = lawnLine(generateEstimate(input)).annual;
-    expect(fresh).toBeGreaterThan(693);
+    const unpinned = lawnLine(generateEstimate({ ...input, lawnCostPlusList: true })).annual;
+    expect(unpinned).toBeGreaterThan(693);
   });
 
   test('an ON stamp with no snapshot falls back to the live basis; a bad snapshot fails closed', () => {
@@ -436,10 +405,9 @@ describe('the whole cost basis is snapshotted and request-proof', () => {
   beforeEach(() => { before = live(); });
   afterEach(() => { Object.assign(LAWN_PRICING_V2, before); });
 
-  test('editing any live labor, drive, reserve or admin number moves a fresh quote, never a saved one', () => {
-    process.env[GATE] = 'true';
+  test('editing any live labor, drive, reserve or admin number never moves a saved cost-plus quote', () => {
     const input = estimateInput({ lawn: lawnService() });
-    const saved = generateEstimate(input);
+    const saved = generateEstimate({ ...input, lawnCostPlusList: true });
     const basis = saved.pricingMetadata.lawnCostPlusListBasis;
     expect(basis).toMatchObject({
       version: 1, laborMinutesBase: 12, laborRateLoaded: 35, adminAnnual: 51,
@@ -457,7 +425,7 @@ describe('the whole cost basis is snapshotted and request-proof', () => {
       Object.assign(LAWN_PRICING_V2, before, { routeDensityMinutes: { ...before.routeDensityMinutes } });
       edit();
       expect(lawnLine(generateEstimate({ ...input, ...signals })).annual).toBe(693);
-      expect(lawnLine(generateEstimate(input)).annual).toBeGreaterThan(693);
+      expect(lawnLine(generateEstimate({ ...input, lawnCostPlusList: true })).annual).toBeGreaterThan(693);
     }
   });
 
@@ -465,11 +433,10 @@ describe('the whole cost basis is snapshotted and request-proof', () => {
     targetLawnGrossMargin: 0.9, lawnMaterialCostPerK: 0, lawnLaborMinutesBase: 0, lawnLaborMinutesPerK: 0, routeDriveMinutes: 0,
   };
 
-  test('posted tuning numbers (top level or per service) change nothing with the gate on', () => {
-    process.env[GATE] = 'true';
+  test('posted tuning numbers (top level or per service) change nothing in cost-plus mode', () => {
     for (const input of [
-      estimateInput({ lawn: lawnService() }, zeroed),
-      estimateInput({ lawn: lawnService(zeroed) }),
+      estimateInput({ lawn: lawnService() }, { lawnCostPlusList: true, ...zeroed }),
+      estimateInput({ lawn: lawnService({ costPlusList: true, ...zeroed }) }),
     ]) {
       const line = lawnLine(generateEstimate(input));
       expect(line.annual).toBe(693);
@@ -477,20 +444,19 @@ describe('the whole cost basis is snapshotted and request-proof', () => {
     }
   });
 
-  test('the same posted numbers behave as before with the gate off', () => {
+  test('the same posted numbers behave as before on market quotes', () => {
     const plain = lawnLine(generateEstimate(estimateInput({ lawn: lawnService() })));
     const posted = lawnLine(generateEstimate(estimateInput({ lawn: lawnService() }, { ...zeroed, useLawnCostFloor: true })));
     expect(plain.annual).toBe(576);
     expect(posted.costs.total).toBeLessThan(plain.costs.total);
   });
 
-  test('the calculate-estimate request adapter: posted tuning options reach the engine and change nothing', () => {
+  test('the calculate-estimate request adapter: posted tuning options reach the engine and change nothing in cost-plus mode', () => {
     const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
-    process.env[GATE] = 'true';
     const profile = { homeSqFt: 2000, stories: 1, lotSqFt: 10000, propertyType: 'single_family', lawnSqFt: 4500, measuredTurfSf: 4500, features: {}, grassType: 'st_augustine' };
     const v1 = translateV2CallToV1Input(profile, ['LAWN'], { lawnFreq: 9, ...zeroed });
     expect(v1.services.lawn).toMatchObject({ lawnMaterialCostPerK: 0, routeDriveMinutes: 0 });
-    const line = lawnLine(generateEstimate(v1));
+    const line = lawnLine(generateEstimate({ ...v1, lawnCostPlusList: true }));
     expect(line.annual).toBe(693);
     expect(line.costs.total).toBeCloseTo(380.06, 2);
   });
@@ -521,17 +487,16 @@ describe('the whole cost basis is snapshotted and request-proof', () => {
   });
 });
 
-describe('a posted value never beats the gate', () => {
+describe('a posted value never arms cost-plus mode', () => {
   const posted = (flag) => sanitizeClientIdentityFields({
     ...estimateInput({ lawn: lawnService({ costPlusList: flag }) }),
     lawnCostPlusList: flag,
     lawnCostPlusListBasis: { version: 1, listMargin: 0.5 },
   });
 
-  test('gate off + posted true prices market; gate on + posted false prices cost-plus', () => {
+  test('posted true or false always prices market', () => {
     expect(lawnLine(generateEstimate(posted(true))).annual).toBe(576);
-    process.env[GATE] = 'true';
-    expect(lawnLine(generateEstimate(posted(false))).annual).toBe(693);
+    expect(lawnLine(generateEstimate(posted(false))).annual).toBe(576);
   });
 
   test('the sanitizer strips the top-level and per-service copies without mutating the caller', () => {
@@ -565,38 +530,24 @@ describe('a posted value never beats the gate', () => {
   });
 });
 
-describe('a lawn added later follows the live gate', () => {
+describe('a lawn added later prices on the market table while saved lawns pin their mode', () => {
   const replay = (input, saved) => generateEstimate({ ...input, ...savedFloorReplaySignals({ result: saved }) });
   const pestOnly = () => generateEstimate(estimateInput({ pest: { frequency: 'quarterly' } }));
   const withLawn = () => estimateInput({ pest: { frequency: 'quarterly' }, lawn: lawnService() });
 
-  test('saved pest-only estimate (no stamp), gate on, lawn added: cost-plus', () => {
+  test('saved pest-only estimate (no stamp or stamped OFF), lawn added: market table', () => {
     const saved = pestOnly();
+    expect(lawnLine(replay(withLawn(), saved)).annual).toBe(576);
     delete saved.pricingMetadata.lawnCostPlusList;
-    process.env[GATE] = 'true';
-    expect(lawnLine(replay(withLawn(), saved)).annual).toBe(693);
-  });
-
-  test('saved pest-only estimate stamped OFF, gate on, lawn added: cost-plus', () => {
-    const saved = pestOnly();
-    expect(saved.pricingMetadata.lawnCostPlusList).toBe(false);
-    process.env[GATE] = 'true';
-    expect(lawnLine(replay(withLawn(), saved)).annual).toBe(693);
-  });
-
-  test('saved market-priced lawn with no stamp stays market with the gate on', () => {
-    const saved = generateEstimate(withLawn());
-    delete saved.pricingMetadata.lawnCostPlusList;
-    process.env[GATE] = 'true';
     expect(lawnLine(replay(withLawn(), saved)).annual).toBe(576);
   });
 
-  test('the add-service draft pins the saved lawn mode', () => {
+  test('the add-service draft pins a saved cost-plus or market lawn mode', () => {
     const { savedLawnCostPlusSignal } = require('../services/estimate-floor-signal-replay');
-    const saved = generateEstimate(withLawn());
-    process.env[GATE] = 'true';
-    const draft = generateEstimate({ ...withLawn(), ...savedLawnCostPlusSignal({ result: saved }) });
-    expect(lawnLine(draft).annual).toBe(576);
+    const savedMarket = generateEstimate(withLawn());
+    expect(lawnLine(generateEstimate({ ...withLawn(), ...savedLawnCostPlusSignal({ result: savedMarket }) })).annual).toBe(576);
+    const savedCostPlus = generateEstimate({ ...withLawn(), lawnCostPlusList: true });
+    expect(lawnLine(generateEstimate({ ...withLawn(), ...savedLawnCostPlusSignal({ result: savedCostPlus }) })).annual).toBe(693);
   });
 });
 
@@ -640,15 +591,11 @@ describe('admin write boundary validates costPlusList on its own', () => {
   }
 });
 
-describe('public ranges rebuild when the gate flips', () => {
-  test('the cached lawn range follows GATE_LAWN_COST_PLUS_LIST', () => {
-    const lawnRow = (payload) => JSON.stringify(payload.services.find((row) => row.key === 'lawn_care_program'));
-    const off = lawnRow(computePublicPricingRanges());
-    process.env[GATE] = 'true';
-    const on = lawnRow(computePublicPricingRanges());
-    expect(on).not.toBe(off);
-    delete process.env[GATE];
-    expect(lawnRow(computePublicPricingRanges())).toBe(off);
+describe('public ranges always stay on the market table', () => {
+  test('computePublicPricingRanges prices lawn on the market table', () => {
+    const row = computePublicPricingRanges().services.find((r) => r.key === 'lawn_care_program');
+    expect(row).toBeDefined();
+    expect(computePublicPricingRanges({ refresh: true }).services.find((r) => r.key === 'lawn_care_program')).toEqual(row);
   });
 });
 
@@ -761,12 +708,11 @@ describe('db-bridge loads the lawn size table in the shape the cost basis reads'
     return db;
   }
 
-  test('a synced table keeps one column per cadence, so the switch still prices a lawn', async () => {
+  test('a synced table keeps one column per cadence, so saved cost-plus quotes still replay', async () => {
     expect(await syncConstantsFromDB(fakeDb(storedRows()))).toBe(true);
     expect(LAWN_BRACKETS).toEqual(liveBrackets);
     expect(resolveLawnCostPlusBasis().error).toBeNull();
-    process.env[GATE] = 'true';
-    expect(lawnLine(generateEstimate(estimateInput({ lawn: lawnService() }))).annual).toBe(693);
+    expect(lawnLine(generateEstimate(estimateInput({ lawn: lawnService() }, { lawnCostPlusList: true }))).annual).toBe(693);
   });
 });
 
@@ -791,15 +737,14 @@ describe('a saved cost-plus quote reports against its own margin floor', () => {
   afterEach(() => { LAWN_PRICING_V2.targetCollectedMarginFloor = liveFloor; });
 
   test('a later margin-floor edit does not flag the replayed line', () => {
-    process.env[GATE] = 'true';
     const input = estimateInput({ lawn: lawnService() });
-    const saved = generateEstimate(input);
+    const saved = generateEstimate({ ...input, lawnCostPlusList: true });
     expect(lawnLine(saved).belowMarginFloor).toBe(false);
     LAWN_PRICING_V2.targetCollectedMarginFloor = 0.5;
     const replayed = lawnLine(generateEstimate({ ...input, ...savedFloorReplaySignals({ result: saved }) }));
     expect(replayed.annual).toBe(693);
     expect(replayed.belowMarginFloor).toBe(false);
-    expect(lawnLine(generateEstimate(input)).belowMarginFloor).toBe(false);
+    expect(lawnLine(generateEstimate({ ...input, lawnCostPlusList: true })).belowMarginFloor).toBe(false);
   });
 });
 
@@ -818,9 +763,8 @@ describe('a saved cost-plus quote keeps the market schedule it was priced with',
   });
 
   test('a later bracket-table raise reprices a fresh quote, not the replayed one', () => {
-    process.env[GATE] = 'true';
     const input = estimateInput({ lawn: lawnService() });
-    const saved = generateEstimate(input);
+    const saved = generateEstimate({ ...input, lawnCostPlusList: true });
     expect(lawnLine(saved).annual).toBe(693);
     LAWN_BRACKETS.st_augustine = liveBrackets.map(([sqft]) => [sqft, 200, 200, 200]);
     LAWN_PRICING_V2.cadenceFreqDiscountArmed = false;

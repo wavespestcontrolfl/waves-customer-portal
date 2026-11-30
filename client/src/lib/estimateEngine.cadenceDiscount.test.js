@@ -150,9 +150,10 @@ describe("cadence ladder under ARMED cost floors — client fallback mirror", ()
   it("floored sold legs carry their own floor provenance — the lifted leg was the retired 6x (server mirror)", () => {
     // Under an armed floor only the 6x leg was ever lifted on the live grid;
     // with 6x retired (2026-09-24) the sold 9x/12x legs price at their own
-    // floors, exactly as the server's customer-facing tiers do.
+    // floors (zoysia 12,000 sqft mirrors server lawn-cadence-discount-arming),
+    // exactly as the server's customer-facing tiers do.
     applyServerLawnPricingConfig({ useLawnCostFloor: true });
-    const by = lawnByVisits(calculateEstimate(lawnInput({ measuredTurfSf: 12000 })));
+    const by = lawnByVisits(calculateEstimate(lawnInput({ measuredTurfSf: 12000, grassType: "zoysia" })));
     [9, 12].forEach((v) => {
       expect(by[v].cadenceLadderLiftApplied).toBeUndefined();
       expect(by[v].pricingSource).toBe("COST_FLOOR");

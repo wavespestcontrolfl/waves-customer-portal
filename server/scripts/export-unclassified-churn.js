@@ -22,6 +22,7 @@
  */
 
 const fs = require('fs');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 const { normalizeChurnReasonCode, churnCodeForCancelReason } = require('../services/churn-reason-map');
 
 const CSV_HEADERS = [
@@ -47,9 +48,7 @@ function escapeCsvCell(val) {
 }
 
 function formatDateOnly(val) {
-  if (!val) return '';
-  if (val instanceof Date) return val.toISOString().slice(0, 10);
-  return String(val).slice(0, 10);
+  return dateOnlyString(val) || '';
 }
 
 function formatStageChangedAt(val) {
@@ -160,7 +159,7 @@ function validateAssignments(csvRows) {
       errors.push(`line ${r.__line}: missing or invalid pipeline_stage for customer ${id}`);
       continue;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(churnedAt)) {
+    if (!validDateOnly(churnedAt)) {
       errors.push(`line ${r.__line}: missing or invalid churned_at guard for customer ${id}`);
       continue;
     }

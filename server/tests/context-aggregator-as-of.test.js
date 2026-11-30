@@ -217,3 +217,30 @@ describe('getContextForCustomer report delivery (texting AI gap 2)', () => {
     expect(staffFacts.loadReportDeliveryFacts).not.toHaveBeenCalled();
   });
 });
+
+describe('getRecentCalls transcriptLimit and inboundOnly', () => {
+  const sampleCalls = [
+    { direction: 'outbound', to_phone: '+19415551234', call_summary: 'Follow-up call', transcription: 'Agent: Following up', created_at: new Date('2026-11-01T12:00:00Z') },
+    { direction: 'inbound', from_phone: '+19415551234', call_summary: 'Customer complaint', transcription: 'Caller: This charge is wrong', created_at: new Date('2026-11-01T10:00:00Z') },
+    { direction: 'inbound', from_phone: '+19415551234', call_summary: 'Older inbound call', transcription: 'Caller: Rain check', created_at: new Date('2026-10-30T10:00:00Z') },
+  ];
+
+  test('default transcriptLimit returns transcript only for newest call; transcriptLimit=4 returns all bounded transcripts', async () => {
+    db.mockImplementation((table) => recordingQuery(table, table === 'call_log' ? sampleCalls : []));
+    const defaultCalls = await ContextAggregator.getRecentCalls(customer.id);
+    expect(defaultCalls.map((c) => c.transcript)).toEqual(['Agent: Following up', null, null]);
+
+    const nullLimitCalls = await ContextAggregator.getRecentCalls(customer.id, { transcriptLimit: null });
+    expect(nullLimitCalls.map((c) => c.transcript)).toEqual(['Agent: Following up', null, null]);
+
+    const multiCalls = await ContextAggregator.getRecentCalls(customer.id, { transcriptLimit: 4 });
+    expect(multiCalls.map((c) => c.transcript)).toEqual(['Agent: Following up', 'Caller: This charge is wrong', 'Caller: Rain check']);
+  });
+
+  test('inboundOnly adds the SQL inbound direction filter', async () => {
+    db.mockImplementation((table) => recordingQuery(table, table === 'call_log' ? sampleCalls.slice(1) : []));
+    await ContextAggregator.getRecentCalls(customer.id, { transcriptLimit: 4, inboundOnly: true });
+    const [{ calls }] = forTable('call_log');
+    expect(calls.some(([m, a]) => m === 'whereRaw' && String(a[0]).includes("direction ILIKE 'inbound%'"))).toBe(true);
+  });
+});

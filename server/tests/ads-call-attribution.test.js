@@ -1319,3 +1319,52 @@ describe('retirement locks the row before judging it', () => {
     expect(locked.length).toBe(reads.length);
   });
 });
+
+describe('recordCallPpcAttribution explicitCampaignId + campaignLinkBasis', () => {
+  test('writes explicitCampaignId and campaignLinkBasis on insert and when backfilling NULL campaign_id', async () => {
+    firstByTable.leads = { service_interest: 'Pest Control' };
+    firstByTable.ad_service_attribution = undefined;
+    const inserted = await CallAttribution.recordCallPpcAttribution({
+      customerId: 'cust-1',
+      leadId: 'lead-1',
+      leadSource: 'google_lsa',
+      leadSourceDetail: 'Local Services',
+      campaignId: 'camp-lsa-uuid',
+      campaignLinkBasis: 'lsa_account',
+      sourceCallId: 'call-1',
+    });
+    expect(inserted).toEqual({ recorded: true, campaignId: 'camp-lsa-uuid' });
+    expect(insertCalls[0].row).toMatchObject({
+      campaign_id: 'camp-lsa-uuid',
+      campaign_link_basis: 'lsa_account',
+      lead_source: 'google_lsa',
+    });
+
+    insertCalls.length = 0;
+    firstByTable.ad_service_attribution = {
+      id: 'asa-1',
+      lead_id: 'lead-1',
+      lead_source: 'google_lsa',
+      source_call_id: 'call-1',
+      campaign_id: null,
+      service_line: 'pest',
+      specific_service: 'quarterly_pest',
+      service_bucket: 'recurring',
+      customer_id: 'cust-1',
+    };
+    const updated = await CallAttribution.recordCallPpcAttribution({
+      customerId: 'cust-1',
+      leadId: 'lead-1',
+      leadSource: 'google_lsa',
+      leadSourceDetail: 'Local Services',
+      campaignId: 'camp-lsa-uuid',
+      campaignLinkBasis: 'lsa_account',
+      sourceCallId: 'call-1',
+    });
+    expect(updated).toEqual({ recorded: true, updated: true, campaignId: 'camp-lsa-uuid' });
+    expect(updateCalls[0].row).toMatchObject({
+      campaign_id: 'camp-lsa-uuid',
+      campaign_link_basis: 'lsa_account',
+    });
+  });
+});

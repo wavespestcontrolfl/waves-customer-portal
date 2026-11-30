@@ -17,6 +17,7 @@
  */
 const db = require('../../models/db');
 const logger = require('../logger');
+const { loadTechRampMap } = require('../scheduling/tech-ramp');
 const { getAutoDispatchConfig } = require('./config');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 const {
@@ -28,7 +29,7 @@ const southDayKept = require('./south-day-kept');
 const { resolveGeo } = require('./geo');
 const { scoreAppointmentPlacement } = require('./scoring');
 const {
-  applyAutoDispatchMove, revalidatePlacement, unitMoveSize, previewGroupMove,
+  applyAutoDispatchMove, applyAutoDispatchPairMove, revalidatePlacement, unitMoveSize, previewGroupMove,
 } = require('./apply');
 const { startPointRefusal } = require('./start-point-fence');
 const { techChangeRefusal } = require('./keep-tech');
@@ -49,6 +50,8 @@ const needsPerson = require('./needs-person-notice');
 const moveCheck = require('./proofreader/nightly');
 const checkDown = require('./check-down-notice');
 const rainTerm = require('./rain-term');
+const twoStopClear = require('./two-stop-clear');
+const twoWaySwap = require('./two-way-swap');
 
 // Self-heal MISSING_GEO: geocode the customer (fills customers.latitude/longitude
 // from their address) and re-check eligibility, so a not-yet-geocoded recurring
@@ -149,7 +152,9 @@ function loadEligibleServices(lockBoundary, lookaheadEnd, today) {
       'scheduled_services.*',
       'customers.active as customer_active',
       'customers.address_line1 as customer_address_line1',
+      'customers.address_line2 as customer_address_line2',
       'customers.city as customer_city',
+      'customers.state as customer_state',
       'customers.zip as customer_zip',
       'customers.latitude as customer_latitude',
       'customers.longitude as customer_longitude',
@@ -517,6 +522,7 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
 // failedPlacementAudit), so a fallback slot carries its own answer.
 function minutesRuleNote({ service, current, currentScore, cand, candScore, threshold, config }) {
   if (!config || !cand || !current || !candScore || moveRules.mustMove(service, current)) return {};
+  if (cand.co_visit_pairing_applied === true) return { co_visit_pairing: { saving_floor_minutes: 0 } };
   const gain = moveRules.moveGain({ service, current, currentScore, cand, candScore });
   if (gain >= threshold || !moveRules.minutesRuleOk({ service, current, cand, currentScore, candScore, gain, config })) return {};
   return { minutes_rule: { saving_floor_minutes: moveRules.minutesRuleFloor(service, config) } };
@@ -615,7 +621,8 @@ function ordinaryMoveOf(ranked, { current, prefsSnapshot, ...rest }) {
     improvement, newPlacement, scores, routeMetrics, constraints,
   } = buildPlacementAudit({ ...rest, current: clear, candidate: ranked.normalBest, candidateScore: ranked.normalBestScore });
   // The projected slot may qualify on minutes alone (move-rules.js normalBestOf): the row says so.
-  if (ranked.normalBestMinutesFloor) constraints.minutes_rule = { saving_floor_minutes: ranked.normalBestMinutesFloor };
+  if (ranked.normalBestByCoVisitPairing) constraints.co_visit_pairing = { saving_floor_minutes: 0 };
+  else if (ranked.normalBestMinutesFloor) constraints.minutes_rule = { saving_floor_minutes: ranked.normalBestMinutesFloor };
   return { improvement, best: ranked.normalBest, current: clear, audit: { newPlacement, scores, prefsSnapshot, routeMetrics, constraints } };
 }
 
@@ -713,6 +720,19 @@ function noMoveReason(ranked, improvement, threshold, routeMetrics, config) {
       reason_description: `Best move returns to ${ranked.best && ranked.best.date}, which auto-dispatch moved this visit off within the last ${config.bounceCooldownDays} days`,
     };
   }
+  if (ranked.tightArrivalBlocked) {
+    const margin = ranked.best && ranked.best.arrival_margin_minutes;
+    return {
+      reason_code: 'TIGHT_ARRIVAL_MARGIN',
+      reason_description: `Best move leaves only ${margin} min before window close (< 15 min optional buffer required)`,
+    };
+  }
+  if (ranked.pairProtected) {
+    return {
+      reason_code: 'SAME_TECH_CO_VISIT_KEPT',
+      reason_description: 'Kept on the same route day as another visit at this property for the same technician',
+    };
+  }
   if (ranked.floorFailed) {
     return {
       reason_code: 'NO_DRIVE_SAVING',
@@ -789,7 +809,7 @@ function withMinutesRule(built, { service, evaluation, cand, candScore }) {
     service, current: evaluation.current, currentScore: evaluation.currentScore, cand, candScore,
     threshold: evaluation.threshold, config: evaluation.minutesRuleConfig,
   });
-  return note.minutes_rule ? { ...built, constraints: { ...built.constraints, ...note } } : built;
+  return note.minutes_rule || note.co_visit_pairing ? { ...built, constraints: { ...built.constraints, ...note } } : built;
 }
 
 // The `scheduled_date` floor loadEligibleServices() queries with. ROUTE-TIERS
@@ -1341,6 +1361,21 @@ async function eligibilityWithGeoHeal(service, eligCtx, run) {
   return { elig: res.recheck, planCheck };
 }
 
+function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
+  noteUnmoved(run, service, noChange.reason_code);
+  const id = String(service.id);
+  const pairOk = twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
+  const rainOk = run.config.mode === 'apply' && rainTerm.hasLiveCandidate(run.rainTerm, service);
+  const swapOk = twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
+  if (pairOk) run.pairEligible.set(id, { service, prefs, ctx, evalResult, noChange });
+  if (rainOk) run.rainTermDeferred.set(id, { service, prefs, ctx, evalResult, noChange });
+  if (swapOk) run.swapEligible.set(id, { service, prefs, ctx, evalResult, noChange });
+  if (pairOk || rainOk || swapOk) return undefined;
+  return audit.logDecision(run.runId, {
+    action: 'no_change', service, reason_code: noChange.reason_code, reason_description: noChange.reason_description, ...evalResult.audit,
+  });
+}
+
 // Pass 1 for one visit: eligibility (with the geo self-heal), the day-move
 // guard, the plan and preference gates and scoring — then, in dry_run, a
 // recommendation, or in apply mode a planned move for pass 2. Every early
@@ -1387,6 +1422,8 @@ async function evaluateServiceForRun(service, run) {
     // GATE_TECH_START_POINTS: the run's technician start points, read once
     // per technician (candidate-slots.js loadStartPoints); unused gate off.
     startPoints: run.startPoints,
+    // Month-1 per-stop buffer cache (scheduling/tech-ramp.js), preloaded once per run.
+    rampMinutes: run.rampMinutes,
     topN: 60,
     // GATE_AUTO_DISPATCH_CONFLICT_MOVES: read the visit's current conflict.
     conflictMoves: config.conflictMovesEnabled === true,
@@ -1418,7 +1455,7 @@ async function evaluateServiceForRun(service, run) {
 
   const evalResult = await evaluatePlacement(service, prefs, ctx, config, run.lockBoundary);
   await noteArrivalShadow(evalResult, { service, prefs, ctx, config, lockBoundary: run.lockBoundary });
-  // GATE_AUTO_DISPATCH_RAIN_TERM='shadow': what the rain term would do, on the audit row only (rain-term.js).
+  // GATE_AUTO_DISPATCH_RAIN_TERM='shadow'|'true': audit rain-term verdict (and queue live move when 'true').
   await rainTerm.note(run.rainTerm, { service, prefs, ctx, guard, evalResult, run });
   totals.evaluated++;
   noteEvaluation(run, service, evalResult, ctx);
@@ -1432,10 +1469,7 @@ async function evaluateServiceForRun(service, run) {
     : null;
   const noChange = evalResult.kind === 'no_change' ? evalResult : refusal && guardSkipReason(refusal);
   if (noChange) {
-    noteUnmoved(run, service, noChange.reason_code);
-    return audit.logDecision(run.runId, {
-      action: 'no_change', service, reason_code: noChange.reason_code, reason_description: noChange.reason_description, ...evalResult.audit,
-    });
+    return recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange);
   }
 
   // A qualifying move. In dry_run we recommend it immediately (order is
@@ -1673,6 +1707,7 @@ async function applyPlannedMove(pm, run, attempt) {
   // A proofread move has no fallback: only the slot the model read may land.
   const result = await applyAutoDispatchMove(pm.service, fresh.best, runId, {
     ...config, remainingChanges: config.maxChangesPerRun - totals.changed, prefs: pm.prefs, lockBoundary,
+    sourceCoVisitCheck: true,
     // The conflict that lifted the bar for this move; the move guard re-reads
     // it on the move transaction and refuses when it is gone.
     sourceConflict: (fresh.current && fresh.current.conflict) || null,
@@ -1734,8 +1769,8 @@ async function recordApplyFailure(pm, fresh, applyErr, run) {
 
 // The customer's scheduling preferences as they stand now differ from the
 // ones this move was scored on. A read error throws: the move fails closed.
-async function preferencesChanged(pm) {
-  const now = await getCustomerSchedulingPreferences(pm.service.customer_id, pm.service.service_type, db, { serviceId: pm.service.service_id, serviceKey: pm.service.service_key_snapshot });
+async function preferencesChanged(pm, conn = db) {
+  const now = await getCustomerSchedulingPreferences(pm.service.customer_id, pm.service.service_type, conn, { serviceId: pm.service.service_id, serviceKey: pm.service.service_key_snapshot });
   return moveCheck.preferencesPrint(now) !== moveCheck.preferencesPrint(pm.prefs);
 }
 
@@ -1799,6 +1834,406 @@ async function runPassTwo(run) {
   }
 }
 
+async function flushDeferredNoChanges(run) {
+  const sources = [run.pairEligible, run.rainTermDeferred, run.swapEligible].filter((m) => m && m.size);
+  for (const map of sources) {
+    for (const [id, entry] of [...map.entries()]) {
+      map.delete(id);
+      if (run.claimedPairIds.has(id)) continue;
+      run.claimedPairIds.add(id);
+      await audit.logDecision(run.runId, {
+        action: 'no_change',
+        service: entry.service,
+        reason_code: entry.noChange.reason_code,
+        reason_description: entry.noChange.reason_description,
+        ...entry.evalResult.audit,
+      });
+    }
+  }
+}
+
+async function logPairRecheckRefusal(entry, run, { reason_code, reason_description, markUnmoved = false }) {
+  run.claimedPairIds.add(String(entry.service.id));
+  if (markUnmoved) noteUnmoved(run, entry.service, reason_code);
+  await audit.logDecision(run.runId, {
+    action: 'no_change',
+    service: entry.service,
+    reason_code,
+    reason_description,
+    ...entry.evalResult.audit,
+  });
+}
+
+async function recheckPairEntry(entry, run) {
+  const live = await revalidatePlacement(entry.service);
+  if (!live.ok) {
+    await logPairRecheckRefusal(entry, run, {
+      reason_code: 'SUPERSEDED_DURING_RUN',
+      reason_description: `Superseded by an operator during the run — ${live.reason}`,
+    });
+    return false;
+  }
+  const guardSkip = await recheckPlannedMove(entry, run);
+  if (guardSkip) {
+    await logPairRecheckRefusal(entry, run, {
+      reason_code: guardSkip.code,
+      reason_description: guardSkip.description,
+      markUnmoved: true,
+    });
+    return false;
+  }
+  const limited = await recheckMoveLimit(entry, run);
+  if (limited) {
+    await logPairRecheckRefusal(entry, run, {
+      reason_code: limited.reason_code,
+      reason_description: limited.reason_description,
+    });
+    return false;
+  }
+  return true;
+}
+
+async function checkPairProofreader(entry, best, evalAudit, run) {
+  const checked = await moveCheck.checkMove({ service: entry.service, best, run });
+  if (checked && checked.broke) run.guardReadDegraded = true;
+  if (checked && await preferencesChanged(entry)) {
+    run.claimedPairIds.add(String(entry.service.id));
+    noteUnmoved(run, entry.service, 'SUPERSEDED_DURING_RUN');
+    await audit.logDecision(run.runId, {
+      action: 'no_change', service: entry.service, reason_code: 'SUPERSEDED_DURING_RUN',
+      reason_description: 'The customer\'s scheduling preferences changed while the move was checked',
+      ...evalAudit, constraints: { ...evalAudit.constraints, proofreader: checked.audit },
+    });
+    return { ok: false, checked };
+  }
+  if (checked && !checked.allowed) {
+    run.claimedPairIds.add(String(entry.service.id));
+    noteUnmoved(run, entry.service, checked.reason_code);
+    await audit.logDecision(run.runId, {
+      action: 'no_change', service: entry.service, reason_code: checked.reason_code,
+      reason_description: checked.reason_description,
+      ...evalAudit, constraints: { ...evalAudit.constraints, proofreader: checked.audit },
+    });
+    return { ok: false, checked };
+  }
+  return { ok: true, checked };
+}
+
+function pairMoveRefusal(attempt, err) {
+  const base = ordinaryRefusal(attempt, err);
+  if (base) return base;
+  if (err && ['SLOT_TAKEN', 'ROUTE_ORDER_CHANGED', 'STALE_PLACEMENT'].includes(err.code)) {
+    return { reason_code: err.code, reason_description: err.message || 'Pair destination slot changed before commit' };
+  }
+  return null;
+}
+
+function pairMoveConfig(entry, evalResult, checked, run) {
+  const { config, totals, lockBoundary } = run;
+  return {
+    ...config,
+    remainingChanges: config.maxChangesPerRun - totals.changed,
+    prefs: entry.prefs,
+    assertPreferencesUnchanged: true,
+    sourceCoVisitCheck: true,
+    lockBoundary,
+    sourceConflict: null,
+    startPointFor: (technicianId) => require('./candidate-slots')._internals.scoredStartPoint(entry.ctx, technicianId),
+    sourceDayTechnicianId: (evalResult.current && evalResult.current.day_technician_id) || null,
+    ...moveCheck.writeOptions(checked, { alternateCandidates: [] }),
+  };
+}
+
+async function logCommittedPairLeg(entry, evalResult, checked, result, run) {
+  const { runId, lockBoundary } = run;
+  const appliedAudit = buildAppliedPlacementAudit(evalResult, entry.service, entry.prefs, entry.ctx, lockBoundary, result);
+  const pairMeta = evalResult.audit.constraints && evalResult.audit.constraints.two_stop_pair_clear;
+  const note = pairMeta ? ` (2-stop day clear, -${pairMeta.pair_drive_saving_minutes} min drive)` : '';
+  await audit.logDecision(runId, {
+    action: 'changed',
+    service: entry.service,
+    reason_code: 'CHANGE_APPLIED',
+    reason_description: `${movedDescription(appliedAudit)}${note}`,
+    oldPlacement: {
+      date: toDateStr(entry.service.scheduled_date),
+      window_start: entry.service.window_start,
+      window_end: entry.service.window_end,
+      technician_id: entry.service.technician_id,
+      status: result.pre_status,
+    },
+    newPlacement: { ...appliedAudit.newPlacement, status: result.post_status },
+    scores: appliedAudit.scores,
+    prefsSnapshot: evalResult.audit.prefsSnapshot,
+    routeMetrics: { ...appliedAudit.routeMetrics, attempts: appliedAudit.attempts },
+    constraints: {
+      ...appliedAudit.constraints,
+      ...(pairMeta ? { two_stop_pair_clear: pairMeta } : {}),
+      ...(checked ? { proofreader: checked.audit } : {}),
+    },
+    appliedBy: 'auto_dispatch',
+  });
+}
+
+async function logPairSuperseded(entry, evalAudit, checked, run) {
+  run.claimedPairIds.add(String(entry.service.id));
+  noteUnmoved(run, entry.service, 'SUPERSEDED_DURING_RUN');
+  await audit.logDecision(run.runId, {
+    action: 'no_change', service: entry.service, reason_code: 'SUPERSEDED_DURING_RUN',
+    reason_description: 'The customer\'s scheduling preferences changed while the pair move was checked',
+    ...evalAudit, constraints: checked ? { ...evalAudit.constraints, proofreader: checked.audit } : evalAudit.constraints,
+  });
+}
+
+async function recordPairError(entryA, entryB, err, run) {
+  run.guardReadDegraded = true;
+  run.totals.failed += 1;
+  for (const entry of [entryA, entryB]) {
+    const id = String(entry.service.id);
+    if (run.claimedPairIds.has(id)) continue;
+    run.claimedPairIds.add(id);
+    noteUnmoved(run, entry.service, 'ERROR');
+    try {
+      await audit.logDecision(run.runId, {
+        action: 'failed',
+        service: entry.service,
+        reason_code: 'ERROR',
+        reason_description: `Two-stop pair evaluation failed: ${err.message}`,
+        ...entry.evalResult.audit,
+        error: err.message,
+      });
+    } catch { /* swallow */ }
+  }
+}
+
+async function recordPairCommitFailure({ entryA, evalA, checkedA, entryB, evalB, checkedB, applyErr, run }) {
+  run.claimedPairIds.add(String(entryA.service.id));
+  run.claimedPairIds.add(String(entryB.service.id));
+  const failedId = applyErr && applyErr.failedServiceId != null ? String(applyErr.failedServiceId) : null;
+  const legA = { entry: entryA, evalResult: evalA, checked: checkedA };
+  const legB = { entry: entryB, evalResult: evalB, checked: checkedB };
+  const [primary, partner] = failedId === String(entryB.service.id) ? [legB, legA] : [legA, legB];
+  const primaryAttempt = { fresh: primary.evalResult, checked: primary.checked };
+  const partnerAttempt = { fresh: partner.evalResult, checked: partner.checked };
+  const notAFailure = pairMoveRefusal(primaryAttempt, applyErr);
+  if (notAFailure) {
+    await logOrdinaryRefusal(primary.entry, primaryAttempt, run, notAFailure);
+    const partnerReason = failedId
+      ? { reason_code: notAFailure.reason_code, reason_description: `Pair commit rolled back because partner visit ${primary.entry.service.id} could not move (${notAFailure.reason_description})` }
+      : notAFailure;
+    await logOrdinaryRefusal(partner.entry, partnerAttempt, run, partnerReason);
+    return;
+  }
+  await recordApplyFailure(primary.entry, primary.evalResult, applyErr, run);
+  await logOrdinaryRefusal(partner.entry, partnerAttempt, run, {
+    reason_code: 'PAIR_COMMIT_ROLLED_BACK',
+    reason_description: `Pair commit rolled back because partner visit ${primary.entry.service.id} failed to apply (${applyErr.message})`,
+  });
+}
+
+async function commitAtomicPair({ entryA, evalA, checkedA, entryB, evalB, checkedB, sourceTechId, sourceDate, verifySourceInTrx, run }) {
+  const { runId, totals } = run;
+  let applied;
+  try {
+    applied = await applyAutoDispatchPairMove(
+      { service: entryA.service, best: evalA.best, config: pairMoveConfig(entryA, evalA, checkedA, run) },
+      { service: entryB.service, best: evalB.best, config: pairMoveConfig(entryB, evalB, checkedB, run) },
+      runId,
+      { sourceTechId, sourceDate, verifySourceInTrx },
+    );
+  } catch (applyErr) {
+    await recordPairCommitFailure({ entryA, evalA, checkedA, entryB, evalB, checkedB, applyErr, run });
+    return false;
+  }
+  const { resultA, resultB } = applied;
+  totals.changed += (resultA.movedCount || 1) + (resultB.movedCount || 1);
+  run.southDays.invalidate();
+  run.claimedPairIds.add(String(entryA.service.id));
+  run.claimedPairIds.add(String(entryB.service.id));
+  if (resultA.postCommitError || resultB.postCommitError) run.guardReadDegraded = true;
+  for (const [entry, evalResult, checked, result] of [
+    [entryA, evalA, checkedA, resultA],
+    [entryB, evalB, checkedB, resultB],
+  ]) {
+    try {
+      await logCommittedPairLeg(entry, evalResult, checked, result, run);
+    } catch (auditErr) {
+      run.guardReadDegraded = true;
+      logger.error(`[auto-dispatch] pair post-commit audit failed for ${entry.service.id}: ${auditErr.message}`);
+    }
+  }
+  return true;
+}
+
+function pairClearHelpers() {
+  return {
+    recheckPairEntry,
+    checkProofreader: checkPairProofreader,
+    preferencesChanged,
+    logPairSuperseded,
+    recordPairError,
+    buildPlacementAudit,
+    commitAtomicPair,
+    logDryRunPair: (service, evalResult, pair, road, run) => logDryRunRecommendation(
+      run, service, evalResult, ` (2-stop day clear, -${road ? road.saving_minutes : pair.saving} min drive)`,
+    ),
+  };
+}
+
+async function checkRainTermProofreader(entry, bestSlot, run) {
+  const checked = await moveCheck.checkMove({ service: entry.service, best: bestSlot, run });
+  if (checked && checked.broke) run.guardReadDegraded = true;
+  if (checked && await preferencesChanged(entry)) {
+    return {
+      ok: false, checked, reason_code: 'SUPERSEDED_DURING_RUN',
+      reason_description: 'The customer\'s scheduling preferences changed while the move was checked',
+      apply_status: 'preferences_changed',
+    };
+  }
+  if (checked && !checked.allowed) {
+    return {
+      ok: false, checked, reason_code: checked.reason_code,
+      reason_description: checked.reason_description,
+      apply_status: 'proofreader_blocked',
+    };
+  }
+  return { ok: true, checked };
+}
+
+function applyRainTermMove(entry, bestSlot, checked, run) {
+  const { config, totals, lockBoundary } = run;
+  return applyAutoDispatchMove(entry.service, bestSlot, run.runId, {
+    ...config,
+    remainingChanges: config.maxChangesPerRun - totals.changed,
+    prefs: entry.prefs,
+    assertPreferencesUnchanged: true,
+    sourceCoVisitCheck: true,
+    lockBoundary,
+    sourceConflict: null,
+    rejectGrouped: true,
+    rainTermOutdoorCheck: true,
+    startPointFor: (technicianId) => require('./candidate-slots')._internals.scoredStartPoint(entry.ctx, technicianId),
+    sourceDayTechnicianId: null,
+    ...moveCheck.writeOptions(checked, { alternateCandidates: [] }),
+  });
+}
+
+function rainTermRefusal(checked, err) {
+  const base = ordinaryRefusal({ checked }, err);
+  if (base) return base;
+  if (err && ['SLOT_TAKEN', 'ROUTE_ORDER_CHANGED', 'STALE_PLACEMENT', 'VISIT_AUTO_DISPATCH_CAPABILITY_GUARD', 'VISIT_MEMBER_AUTO_DISPATCH_GUARD'].includes(err.code)) {
+    return { reason_code: err.code, reason_description: err.message || 'Rain-term destination slot changed before commit' };
+  }
+  return null;
+}
+
+function rainTermLiveHelpers() {
+  return {
+    revalidatePlacement,
+    recheckPlannedMove,
+    recheckMoveLimit,
+    unitMoveSize,
+    checkProofreader: checkRainTermProofreader,
+    applyMove: applyRainTermMove,
+    rainRefusal: rainTermRefusal,
+    logDecision: audit.logDecision,
+  };
+}
+
+async function logCommittedSwapLeg(entry, evalResult, checked, result, run) {
+  const { runId, lockBoundary } = run;
+  const appliedAudit = buildAppliedPlacementAudit(evalResult, entry.service, entry.prefs, entry.ctx, lockBoundary, result);
+  const swapMeta = evalResult.audit.constraints && evalResult.audit.constraints.two_way_swap;
+  const note = swapMeta
+    ? `Swapped with visit ${swapMeta.partner_id} (${swapMeta.from_date} -> ${swapMeta.to_date}, -${swapMeta.net_saving_minutes} min drive)`
+    : movedDescription(appliedAudit);
+  await audit.logDecision(runId, {
+    action: 'changed',
+    service: entry.service,
+    reason_code: 'TWO_WAY_SWAP_APPLIED',
+    reason_description: note,
+    oldPlacement: {
+      date: toDateStr(entry.service.scheduled_date),
+      window_start: entry.service.window_start,
+      window_end: entry.service.window_end,
+      technician_id: entry.service.technician_id,
+      status: result.pre_status,
+    },
+    newPlacement: { ...appliedAudit.newPlacement, status: result.post_status },
+    scores: appliedAudit.scores,
+    prefsSnapshot: evalResult.audit.prefsSnapshot,
+    routeMetrics: { ...appliedAudit.routeMetrics, attempts: appliedAudit.attempts },
+    constraints: {
+      ...appliedAudit.constraints,
+      ...(swapMeta ? { two_way_swap: swapMeta } : {}),
+      ...(checked ? { proofreader: checked.audit } : {}),
+    },
+    appliedBy: 'auto_dispatch',
+  });
+}
+
+async function commitAtomicSwap({ entryA, evalA, checkedA, entryB, evalB, checkedB, swap, verifySourceInTrx, run }) {
+  const { runId, totals } = run;
+  let applied;
+  try {
+    applied = await applyAutoDispatchPairMove(
+      { service: entryA.service, best: evalA.best, config: { ...pairMoveConfig(entryA, evalA, checkedA, run), rejectGrouped: true } },
+      { service: entryB.service, best: evalB.best, config: { ...pairMoveConfig(entryB, evalB, checkedB, run), rejectGrouped: true } },
+      runId,
+      { sourceTechId: swap.techId, sourceDate: swap.dateA, verifySourceInTrx, excludePartnerIds: true },
+    );
+  } catch (applyErr) {
+    await recordPairCommitFailure({ entryA, evalA, checkedA, entryB, evalB, checkedB, applyErr, run });
+    return false;
+  }
+  const { resultA, resultB } = applied;
+  totals.changed += (resultA.movedCount || 1) + (resultB.movedCount || 1);
+  run.southDays.invalidate();
+  run.sundays.note(entryA.service, evalA.best);
+  run.sundays.note(entryB.service, evalB.best);
+  run.claimedPairIds.add(String(entryA.service.id));
+  run.claimedPairIds.add(String(entryB.service.id));
+  if (resultA.postCommitError || resultB.postCommitError) run.guardReadDegraded = true;
+  for (const [entry, evalResult, checked, result] of [
+    [entryA, evalA, checkedA, resultA],
+    [entryB, evalB, checkedB, resultB],
+  ]) {
+    try {
+      await logCommittedSwapLeg(entry, evalResult, checked, result, run);
+    } catch (auditErr) {
+      run.guardReadDegraded = true;
+      logger.error(`[auto-dispatch] two-way swap post-commit audit failed for ${entry.service.id}: ${auditErr.message}`);
+    }
+  }
+  return true;
+}
+
+function twoWaySwapHelpers() {
+  return {
+    recheckPairEntry,
+    checkProofreader: checkPairProofreader,
+    preferencesChanged,
+    logPairSuperseded,
+    recordPairError,
+    buildPlacementAudit,
+    commitAtomicSwap,
+    logDryRunSwap: (service, evalResult, swap, road, run) => logDryRunRecommendation(
+      run, service, evalResult, ` (2-way swap ${swap.dateA} <-> ${swap.dateB}, -${road.netSaving} min drive)`,
+    ),
+  };
+}
+
+async function runPostPasses(run) {
+  try {
+    if (run.config.mode === 'dry_run') await recommendOverlapFixes(run);
+    else await runPassTwo(run);
+    await twoStopClear.runTwoStopClearPass(run, pairClearHelpers());
+    await rainTerm.applyLiveMoves(run, rainTermLiveHelpers());
+    await twoWaySwap.runTwoWaySwapPass(run, twoWaySwapHelpers());
+  } finally {
+    await flushDeferredNoChanges(run);
+  }
+}
+
 // The run log's day-move rule, worded for the guard mode that is really in
 // force. Legacy keeps the flat lock boundary; tiers and flex do not use it.
 function describeGuardRule(guardMode, lockBoundary, today) {
@@ -1851,6 +2286,10 @@ async function runAutoDispatch(opts = {}) {
     // best-improvement-first in pass 2 so the change cap funds the largest gains.
     plannedMoves: [],
     dryRunOverlaps: [],
+    pairEligible: new Map(),
+    rainTermDeferred: new Map(),
+    swapEligible: new Map(),
+    claimedPairIds: new Set(),
     quarantinedIds: new Set(),
     // Visits auto-dispatch cannot fix alone; raised once at run end (needs-person-notice.js).
     needsPerson: new Map(),
@@ -1882,6 +2321,9 @@ async function runAutoDispatch(opts = {}) {
 
   try {
     run.capabilityFor = makeCapabilityFn(await loadCapabilityMap());
+    const rampMap = await loadTechRampMap(db);
+    rampMap.allLoaded = true;
+    run.rampMinutes = rampMap;
     const loadBoundary = resolveLoadBoundary(run.guardMode, nowDate, lockBoundary, today);
     const services = await loadEligibleServices(loadBoundary, lookaheadEnd, today);
     run.loaded = services;
@@ -1895,7 +2337,7 @@ async function runAutoDispatch(opts = {}) {
     await loadRunMoveCounts(run, services);
     await loadRunBounceDates(run, services);
     await loadRunReminderOff(run, services);
-    run.rainTerm = await rainTerm.start(run); // null unless GATE_AUTO_DISPATCH_RAIN_TERM='shadow'
+    run.rainTerm = await rainTerm.start(run); // null unless GATE_AUTO_DISPATCH_RAIN_TERM is 'shadow' or 'true'
 
     for (const service of services) {
       try {
@@ -1911,11 +2353,11 @@ async function runAutoDispatch(opts = {}) {
 
     run.pass1Complete = totals.failed === 0;
 
-    if (config.mode === 'dry_run') await recommendOverlapFixes(run);
-    else await runPassTwo(run);
+    await runPostPasses(run);
 
     if (totals.failed > 0 || run.guardReadDegraded) runStatus = 'completed_with_errors';
   } catch (fatal) {
+    await flushDeferredNoChanges(run).catch(() => {});
     runStatus = 'failed';
     runError = fatal.message;
     logger.error(`[auto-dispatch] run ${runId} fatal: ${fatal.message}`);
@@ -1957,4 +2399,4 @@ async function runAutoDispatch(opts = {}) {
   return { runId, status: runStatus, geocoded: run.geo.geocoded, geocode_attempts: run.geo.attempts, ...totals };
 }
 
-module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds } };
+module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError } };

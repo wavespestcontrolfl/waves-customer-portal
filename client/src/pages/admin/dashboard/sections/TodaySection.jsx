@@ -5,12 +5,36 @@ import {
   EmptyState,
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
+import DashboardFeed from "../DashboardFeed";
 import ActionInbox from "../ActionInbox";
 import StaleVisitsCard from "../StaleVisitsCard";
+import FillOpenHoursPanel from "../../../../components/admin/FillOpenHoursPanel";
 import BuyerViewRow from "../BuyerViewRow";
+import OpsScoreboardCard from "../OpsScoreboardCard";
+import WeeklyBiCard from "../WeeklyBiCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import Verdict from "../Verdict";
 import { completionVerdict } from "../scorecard-metrics";
+
+function TodayOpsAndBriefing({ opsScoreboard, weeklyBi, pending, onRetry }) {
+  const opsSub = opsScoreboard?.window
+    ? `${opsScoreboard.window.from} → ${opsScoreboard.window.to}`
+    : "last 7 completed days";
+  return (
+    <div className="mt-4 space-y-3">
+      <ChartCard title="Weekly ops scoreboard" sub={opsSub}>
+        <DashboardFeed value={opsScoreboard} pending={pending.opsScoreboard} label="weekly ops scoreboard" onRetry={onRetry}>
+          <OpsScoreboardCard data={opsScoreboard} />
+        </DashboardFeed>
+      </ChartCard>
+      <ChartCard title="Weekly Monday BI briefing" sub="executive summary & action items">
+        <DashboardFeed value={weeklyBi} pending={pending.weeklyBi} label="weekly BI briefing" onRetry={onRetry}>
+          <WeeklyBiCard data={weeklyBi} />
+        </DashboardFeed>
+      </ChartCard>
+    </div>
+  );
+}
 
 // TODAY — what needs attention right now: the ranked Action Inbox, today's
 // schedule completion, and the period's service-execution tiles.
@@ -25,6 +49,8 @@ export default function TodaySection({
   today,
   staleVisits,
   buyerView,
+  opsScoreboard,
+  weeklyBi,
   kpis,
   kpisLoading,
   kpisError,
@@ -44,6 +70,7 @@ export default function TodaySection({
         {pending.alerts ? "Retrying action inbox…" : "Action inbox is out of date."}
       </ActionFeedback>}
       <StaleVisitsCard data={staleVisits} error={errors.staleVisits} pending={pending.staleVisits} onRetry={onRetry} />
+      <FillOpenHoursPanel />
       {/* Buyer view: the six numbers a buyer asks about, under the alerts. AR days is the core-KPI feed's own figure. */}
       <BuyerViewRow data={buyerView} pending={pending.buyerView} onRetry={onRetry} arDays={kpis?.ar?.days ?? null} />
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -124,6 +151,12 @@ export default function TodaySection({
           </KpiStrip>
         </div>
       </div>
+      <TodayOpsAndBriefing
+        opsScoreboard={opsScoreboard}
+        weeklyBi={weeklyBi}
+        pending={pending}
+        onRetry={onRetry}
+      />
     </DashboardSection>
   );
 }

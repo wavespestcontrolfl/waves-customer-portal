@@ -39,6 +39,8 @@ const KINDS = {
   // one invoice for the visit and the setup fee, created and sent through the bar's create and send steps.
   // GATE_SETUP_FEE_BILL_BUTTON.
   setup_fee_bill: () => require('./setup-fee-bill-button').buttonHandler,
+  // Owner 2026-11-27 ("build hold"): suggest holding a visit when a customer says "I'll get back to you" on a call or text.
+  visit_hold_suggestion: () => require('./visit-hold-suggestions').buttonHandler,
 };
 
 // Close-only buttons an emitter puts on its row: Handled on a customer's texts, Called back on a call-back

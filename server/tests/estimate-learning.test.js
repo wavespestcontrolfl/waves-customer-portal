@@ -114,6 +114,9 @@ function baselineRow(overrides = {}) {
       waveguard_tier: 'Bronze',
       service_interest: 'Pest + Lawn',
       category: 'RESIDENTIAL',
+      notes_digest: 'e3b0c44298fc1c14',
+      show_one_time_option: false,
+      bill_by_invoice: false,
     },
     ...overrides,
   };
@@ -147,12 +150,21 @@ describe('computeEditSummary', () => {
     expect(summary).toEqual({ reviseCount: 0, baselineCapture: null, sentUnedited: true });
   });
 
-  test('identical baseline and sent row still counts the revise', () => {
+  test('identical baseline and sent row records the save without marking it edited', () => {
     const summary = computeEditSummary({ baseline: baselineRow(), sentRow: sentRow() });
     expect(summary.reviseCount).toBe(1);
     expect(summary.totalsChanged).toBeUndefined();
     expect(summary.servicesComparable).toBe(true);
-    // A revise happened, so even a value-identical send is not "unedited".
+    // A no-op save with identical fields and comparable services counts as unedited.
+    expect(summary.sentUnedited).toBe(true);
+  });
+
+  test('non-comparable services stay marked edited even when scalar totals match', () => {
+    const summary = computeEditSummary({
+      baseline: baselineRow({ baseline_estimate_data: { freeform: true } }),
+      sentRow: sentRow(),
+    });
+    expect(summary.servicesComparable).toBe(false);
     expect(summary.sentUnedited).toBe(false);
   });
 
@@ -285,19 +297,158 @@ describe('computeEditSummary', () => {
     expect(summary.serviceInterestChanged).toBe(true);
   });
 
-  test('totals are compared as stored; the setup fee a builder row carries is recorded beside them', () => {
-    const builderData = (oneTime) => ({ engineRequest: { selectedServices: ['PEST'] }, result: { oneTime } });
-    const summary = computeEditSummary({
+  test('customer-visible note edits and legacy baselines without notes_digest stay marked edited', () => {
+    const editedNotes = computeEditSummary({
       baseline: baselineRow(),
+      sentRow: sentRow({ notes: 'Gate code 1234 — call before arrival' }),
+    });
+    expect(editedNotes.notesChanged).toBe(true);
+    expect(editedNotes.sentUnedited).toBe(false);
+    // Raw note text must never leak into edit_summary.
+    expect(JSON.stringify(editedNotes)).not.toContain('Gate code');
+
+    const legacyFields = { ...baselineRow().baseline_fields };
+    delete legacyFields.notes_digest;
+    const legacy = computeEditSummary({
+      baseline: baselineRow({ baseline_fields: legacyFields }),
+      sentRow: sentRow(),
+    });
+    expect(legacy.notesChanged).toBeUndefined();
+    expect(legacy.sentUnedited).toBe(false);
+
+    // Toggling customer-visible offer options (show_one_time_option / bill_by_invoice) counts as an edit.
+    const toggledOption = computeEditSummary({
+      baseline: baselineRow(),
+      sentRow: sentRow({ show_one_time_option: true }),
+    });
+    expect(toggledOption.optionsChanged).toBe(true);
+    expect(toggledOption.sentUnedited).toBe(false);
+    const toggledInvoice = computeEditSummary({
+      baseline: baselineRow(),
+      sentRow: sentRow({ bill_by_invoice: true }),
+    });
+    expect(toggledInvoice.optionsChanged).toBe(true);
+    expect(toggledInvoice.sentUnedited).toBe(false);
+  });
+
+  test('totals are compared as stored; a builder setup-fee-only shift is unedited only when baseline owed that exact fee', () => {
+    const builderData = (oneTime, selectedServices = ['PEST']) => ({
+      engineRequest: { selectedServices },
+      result: { oneTime },
+    });
+    const pestBaselineWithFee = baselineRow({
+      baseline_estimate_data: {
+        engineInputs: { services: { pest: {} } },
+        engineResult: { lineItems: [{ service: 'pest', type: 'recurring', initialFee: 99 }] },
+      },
+    });
+    const summary = computeEditSummary({
+      baseline: pestBaselineWithFee,
       sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }) }),
     });
-    // Never netted out: whether the draft already owed the fee is not decided here.
+    // Raw stored delta and fee are kept for auditability, while sentUnedited stays true.
     expect(summary.totalsChanged.onetime_total).toEqual({ from: 0, to: 99 });
     expect(summary.sentSetupFee).toBe(99);
-    // An engine-shaped sent row carries no builder fee.
-    const engineShape = computeEditSummary({ baseline: baselineRow(), sentRow: sentRow({ onetime_total: '99.00' }) });
+    expect(summary.setupFeeOnlyChange).toBe(true);
+    expect(summary.sentUnedited).toBe(true);
+    // Removing a fee waiver on the baseline is a real price edit, not a storage shift.
+    const waivedBaseline = baselineRow({
+      baseline_estimate_data: {
+        engineInputs: { services: { pest: {} } },
+        setupFeeQuote: { waived: true },
+        engineResult: { lineItems: [{ service: 'pest', type: 'recurring', initialFee: 99 }] },
+      },
+    });
+    const unwaived = computeEditSummary({
+      baseline: waivedBaseline,
+      sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }) }),
+    });
+    expect(unwaived.setupFeeOnlyChange).toBeUndefined();
+    expect(unwaived.sentUnedited).toBe(false);
+    // Existing-customer membership waiver also blocks treating a restored setup fee as unedited.
+    const existingCustBaseline = baselineRow({
+      baseline_estimate_data: {
+        engineInputs: { services: { pest: {} } },
+        membershipSnapshot: { isExistingCustomer: true },
+        engineResult: { lineItems: [{ service: 'pest', type: 'recurring', initialFee: 99 }] },
+      },
+    });
+    const existingCustRestored = computeEditSummary({
+      baseline: existingCustBaseline,
+      sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }) }),
+    });
+    expect(existingCustRestored.setupFeeOnlyChange).toBeUndefined();
+    expect(existingCustRestored.sentUnedited).toBe(false);
+    // Operator setup-fee waiver or string-reason zero setupFeeQuote also blocks marking a restored fee unedited.
+    const operatorWaivedBaseline = baselineRow({
+      baseline_estimate_data: {
+        engineInputs: { services: { pest: {} } },
+        operatorPriceAdjustment: { waiveSetupFee: true },
+        engineResult: { lineItems: [{ service: 'pest', type: 'recurring', initialFee: 99 }] },
+      },
+    });
+    expect(computeEditSummary({
+      baseline: operatorWaivedBaseline,
+      sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }) }),
+    }).sentUnedited).toBe(false);
+    const stringWaivedBaseline = baselineRow({
+      baseline_estimate_data: {
+        engineInputs: { services: { pest: {} } },
+        setupFeeQuote: { amount: 0, waived: 'returning_customer' },
+        engineResult: { lineItems: [{ service: 'pest', type: 'recurring', initialFee: 99 }] },
+      },
+    });
+    expect(computeEditSummary({
+      baseline: stringWaivedBaseline,
+      sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }) }),
+    }).sentUnedited).toBe(false);
+    // Solo mosquito uses PEST.initialFee (99) even though the mosquito line lacks initialFee.
+    const soloMosquitoBaseline = baselineRow({
+      baseline_estimate_data: {
+        engineInputs: { services: { mosquito: {} } },
+        engineResult: { lineItems: [{ service: 'mosquito', type: 'recurring' }] },
+      },
+    });
+    const soloMosquitoSent = computeEditSummary({
+      baseline: soloMosquitoBaseline,
+      sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }, ['MOSQUITO']) }),
+    });
+    expect(soloMosquitoSent.setupFeeOnlyChange).toBe(true);
+    expect(soloMosquitoSent.sentUnedited).toBe(true);
+    // Waiving the $99 setup fee on an engine draft leaves scalar totals 0 -> 0
+    // but is a real customer-facing price edit (Codex P2).
+    const waivedByOperator = computeEditSummary({
+      baseline: pestBaselineWithFee,
+      sentRow: sentRow({
+        onetime_total: '0.00',
+        estimate_data: {
+          ...builderData({ membershipFee: 0, total: 0 }),
+          operatorPriceAdjustment: { waiveSetupFee: true },
+        },
+      }),
+    });
+    expect(waivedByOperator.totalsChanged).toBeUndefined();
+    expect(waivedByOperator.setupFeeChanged).toEqual({ from: 99, to: 0 });
+    expect(waivedByOperator.sentUnedited).toBe(false);
+    // Without baseline fee evidence, the increase stays a real edit.
+    const noBaselineFee = computeEditSummary({
+      baseline: baselineRow(),
+      sentRow: sentRow({ onetime_total: '99.00', estimate_data: builderData({ membershipFee: 99, total: 99 }, ['PEST', 'LAWN']) }),
+    });
+    expect(noBaselineFee.setupFeeOnlyChange).toBeUndefined();
+    expect(noBaselineFee.sentUnedited).toBe(false);
+    // An extra one-time change beyond the setup fee still marks the draft edited.
+    const plusExtra = computeEditSummary({
+      baseline: pestBaselineWithFee,
+      sentRow: sentRow({ onetime_total: '150.00', estimate_data: builderData({ membershipFee: 99, total: 150 }) }),
+    });
+    expect(plusExtra.setupFeeOnlyChange).toBeUndefined();
+    expect(plusExtra.sentUnedited).toBe(false);
+    // An engine-shaped sent row carries no builder fee, so a $99 one-time jump is a real edit.
+    const engineShape = computeEditSummary({ baseline: pestBaselineWithFee, sentRow: sentRow({ onetime_total: '99.00' }) });
     expect(engineShape.totalsChanged.onetime_total).toEqual({ from: 0, to: 99 });
     expect(engineShape.sentSetupFee).toBeUndefined();
+    expect(engineShape.sentUnedited).toBe(false);
     // Both sides builder-saved with the fee: nothing to note.
     const both = computeEditSummary({
       baseline: baselineRow({
@@ -308,6 +459,7 @@ describe('computeEditSummary', () => {
     });
     expect(both.totalsChanged).toBeUndefined();
     expect(both.sentSetupFee).toBeUndefined();
+    expect(both.sentUnedited).toBe(true);
   });
 });
 

@@ -138,7 +138,7 @@ describe('PickerBestTimes copy', () => {
   });
 });
 
-describe('PickerBestTimes rain tier (GATE_CUSTOMER_RAIN_RANK)', () => {
+describe('PickerBestTimes rain tier', () => {
   it('a recommendation with a display_tier sorts after the others, even when it is nearby with the best rank', () => {
     const slots = [
       { start_time: '08:00', start_label: '8:00 AM', nearby: false, rank: 3 },

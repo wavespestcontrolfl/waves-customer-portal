@@ -16,13 +16,13 @@ const db = require('../models/db');
 const { excludeNeverAttemptedHoldDeferrals } = require('./collections/collection-hold');
 const logger = require('./logger');
 const { etDateString, addETDays } = require('../utils/datetime-et');
+const { parseETDateTime } = require('../utils/datetime-et');
 // The waiting-for-first-contact queue (SLA, fresh-start floor, internal-name
 // exclusion) is ONE definition shared with the nightly lead repeat sweep.
 const { LEAD_RESPONSE_SLA_MINUTES, applyLeadsAwaitingContactFilter, countWaitingPeople } = require('./lead-waiting-queue');
 const { scopeToProspects, OPEN_LEAD_STATUSES } = require('./lead-statuses');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
-const { listAtRiskMrrAccounts } = require('./mrr-breakdown');
-const { whereLiveCustomer } = require('./customer-stages');
+const { listAtRiskMrrAccounts, whereRecurringPlanCustomer } = require('./mrr-breakdown');
 const { autopayActivePredicate } = require('./autopay-eligibility');
 const { loadCloseoutStatuses, closeoutIssuesForVisit, factsFullyKnown } = require('./closeout-alerts');
 
@@ -67,9 +67,29 @@ function heldCloseoutAlert({ count, label }) {
 }
 
 
-// Below this share of live customers on chargeable autopay, the coverage gap
-// itself is an action item (manual collection labor + churn risk).
+// Below this share of live recurring plan members on chargeable autopay, the
+// coverage gap itself is a standing health item. Scoped to recurring plans so
+// one-time customers do not depress autopay coverage.
 const AUTOPAY_COVERAGE_TARGET_PCT = 50;
+
+// Standing health / hygiene alerts separated from urgent today's-fires items
+// in ActionInbox so permanent background counts (e.g. churn risk, autopay
+// coverage, unit review, duplicate review) never bury overdue AR or waiting
+// leads.
+const STANDING_ALERT_IDS = new Set([
+  'churn_at_risk',
+  'autopay_coverage_low',
+  'inventory_unit_review',
+  'customer_duplicates_review',
+]);
+
+function applyAlertDefaults(alert) {
+  return {
+    kind: 'alert',
+    tier: STANDING_ALERT_IDS.has(alert.id) ? 'standing' : 'urgent',
+    ...alert,
+  };
+}
 
 // Builder termite warranties: the pitch window for winning a new-construction
 // home onto a Waves program opens ahead of the builder coverage lapsing and
@@ -141,6 +161,132 @@ function excludeInternalLeads(qb) {
 // The notification bell adapter (toNotifications below) reshapes these
 // into notification-table-shaped objects with `id: 'live:<id>'`,
 // `read_at: null`, `created_at: now`.
+function oldestTimestamp(rows) {
+  let oldest = null;
+  let oldestMs = Infinity;
+  for (const r of rows || []) {
+    if (!r?.created_at) continue;
+    const ms = new Date(r.created_at).getTime();
+    if (Number.isFinite(ms) && ms < oldestMs) {
+      oldestMs = ms;
+      oldest = new Date(ms).toISOString();
+    }
+  }
+  return oldest;
+}
+
+// Portal inbox open asks (owner 2026-11-28, Track 5): reuse portal-inbox.js's
+// exported openChatScope / openRequestScope so handled portal chats (marked Done)
+// and staff-created source='admin' service requests are excluded, and both link
+// straight to /admin/communications#tab=portal with an oldestCreatedAt SLA anchor.
+async function appendPortalInboxStandingAlerts(alerts, failures) {
+  const { openChatScope, openRequestScope } = require('./portal-inbox');
+  try {
+    const pendingEsc = (await openChatScope(db('ai_escalations as e')).select('e.id', 'e.created_at')) || [];
+    if (pendingEsc.length > 0) {
+      alerts.push({
+        id: 'ai_escalations_pending',
+        kind: 'action',
+        severity: 'warn',
+        count: pendingEsc.length,
+        label: `${pendingEsc.length} pending portal chat escalation${pendingEsc.length === 1 ? '' : 's'}`,
+        href: '/admin/communications#tab=portal',
+        oldestCreatedAt: oldestTimestamp(pendingEsc),
+        members: queueMembers(pendingEsc.map((r) => r.id)),
+      });
+    }
+  } catch (err) { failures.push({ id: 'ai_escalations_pending' }); logger.error(`[dashboard-alerts] ai_escalations_pending: ${err.message}`); }
+
+  try {
+    const openReqs = (await openRequestScope(db('service_requests as r')).select('r.id', 'r.created_at')) || [];
+    if (openReqs.length > 0) {
+      alerts.push({
+        id: 'service_requests_new',
+        kind: 'action',
+        severity: 'warn',
+        count: openReqs.length,
+        label: `${openReqs.length} open customer service request${openReqs.length === 1 ? '' : 's'}`,
+        href: '/admin/communications#tab=portal',
+        oldestCreatedAt: oldestTimestamp(openReqs),
+        members: queueMembers(openReqs.map((r) => r.id)),
+      });
+    }
+  } catch (err) { failures.push({ id: 'service_requests_new' }); logger.error(`[dashboard-alerts] service_requests_new: ${err.message}`); }
+}
+
+// Creation-anchored member queues derive their SLA anchor from the oldest
+// current member's created_at (so a continuously nonempty queue never inherits
+// a stale first_seen_at from cleared rows). Window-entry, composite-key, and
+// count-only alerts (e.g. estimates_expiring, closeout_gaps_today,
+// payments_failed_today) use dashboard_alert_state.first_seen_at — the moment
+// the condition entered the active queue.
+const MEMBER_ANCHOR_SPEC = Object.freeze({
+  leads_awaiting_contact: { table: 'leads', col: 'first_contact_at', fallbackCol: 'created_at' },
+  estimate_drafts_unsent: { table: 'estimates', col: 'created_at' },
+  stale_draft_invoices: { table: 'invoices', col: 'created_at' },
+});
+
+// Daily standing checks reset each Eastern calendar day; a persisted
+// dashboard_alert_state.first_seen_at from yesterday ET belongs to yesterday's
+// queue and must not make today's brand-new daily alert inherit a stale SLA.
+const DAILY_STANDING_ALERT_IDS = new Set([
+  'payments_failed_today',
+  'calls_unmapped_today',
+  'closeout_gaps_today',
+]);
+
+async function oldestMemberAnchor(spec, memberIds) {
+  if (!spec || !Array.isArray(memberIds) || !memberIds.length) return null;
+  try {
+    const cols = spec.fallbackCol ? [spec.col, spec.fallbackCol] : [spec.col];
+    const rows = (await db(spec.table).whereIn('id', memberIds).select(...cols)) || [];
+    return oldestTimestamp(rows.map((r) => ({ created_at: r?.[spec.col] || (spec.fallbackCol ? r?.[spec.fallbackCol] : null) })));
+  } catch {
+    return null;
+  }
+}
+
+function validFirstSeenIso(row, today) {
+  if (!row?.alert_id || !row?.first_seen_at) return null;
+  const ms = new Date(row.first_seen_at).getTime();
+  if (!Number.isFinite(ms)) return null;
+  const id = String(row.alert_id);
+  if (DAILY_STANDING_ALERT_IDS.has(id) && etDateString(new Date(ms)) !== today) {
+    // Daily bucket remained nonempty across Eastern midnight: anchor deterministically
+    // at today's Eastern midnight so replicas and restarts agree on the same-day SLA
+    // without changing dashboard_alert_state.first_seen_at used by bell dismissals.
+    return { id, iso: parseETDateTime(`${today}T00:00:00`).toISOString() };
+  }
+  return { id, iso: new Date(ms).toISOString() };
+}
+
+async function attachStandingAnchors(alerts, today = etDateString()) {
+  if (!alerts.length) return;
+  for (const a of alerts) {
+    const spec = !a.oldestCreatedAt && Array.isArray(a.members) && a.members.length ? MEMBER_ANCHOR_SPEC[a.id] : null;
+    if (spec) {
+      const ts = await oldestMemberAnchor(spec, a.members);
+      if (ts) a.oldestCreatedAt = ts;
+    }
+  }
+  const missing = alerts.filter((a) => !a.oldestCreatedAt);
+  if (!missing.length) return;
+  try {
+    const rows = (await db('dashboard_alert_state').whereIn('alert_id', missing.map((a) => a.id)).select('alert_id', 'first_seen_at')) || [];
+    const byId = new Map();
+    for (const r of rows) {
+      const parsed = validFirstSeenIso(r, today);
+      if (parsed) byId.set(parsed.id, parsed.iso);
+    }
+    for (const a of missing) {
+      const iso = byId.get(String(a.id));
+      if (iso) a.oldestCreatedAt = iso;
+    }
+  } catch (err) {
+    logger.warn(`[dashboard-alerts] standing anchor lookup failed: ${err.message}`);
+  }
+}
+
 async function computeDashboardAlertsUncached({ fresh = false } = {}) {
   const today = etDateString();
   const alerts = [];
@@ -325,6 +471,8 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
     // scored_at is the freshness marker (current rows are updated in place,
     // created_at never moves); 'high' covers the v3 scorer's vocabulary on
     // the same row.
+    const { CUSTOMER_STAGES } = require('./customer-stages');
+    const stageList = CUSTOMER_STAGES.map((s) => `'${s}'`).join(', ');
     const atRisk = await db.raw(
       `SELECT COUNT(*) AS c
        FROM (
@@ -332,7 +480,11 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
          FROM customer_health_scores
          ORDER BY customer_id, scored_at DESC NULLS LAST, created_at DESC
        ) latest
-       WHERE latest.churn_risk IN ('at_risk', 'critical', 'high')`,
+       JOIN customers c ON c.id = latest.customer_id
+       WHERE c.active = true
+         AND c.deleted_at IS NULL
+         AND c.pipeline_stage IN (${stageList})
+         AND latest.churn_risk IN ('at_risk', 'critical', 'high')`,
     );
     const count = parseInt(atRisk?.rows?.[0]?.c || 0);
     if (count > 0) {
@@ -756,16 +908,17 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
     }
   } catch (err) { failures.push({ id: 'at_risk_mrr' }); logger.error(`[dashboard-alerts] at_risk_mrr: ${err.message}`); }
 
-  // 11. Autopay coverage below target — every manual-pay account is monthly
-  //     collection labor + churn risk. Shares autopayActivePredicate
-  //     (billing recovery / core-kpis) and whereLiveCustomer so the coverage
-  //     math matches the Autopay Coverage tile exactly.
+  // 11. Autopay coverage below target — measured on live recurring-plan
+  //     members (excluding one-time customers) using the exact same
+  //     whereRecurringPlanCustomer + autopayActivePredicate definitions as
+  //     computeRecurringPlans and the Cash Autopay Coverage tile.
   try {
-    const baseRow = await whereLiveCustomer(db('customers')).count({ c: '*' }).first();
+    const recurringBase = (qb) => whereRecurringPlanCustomer(qb, db, 'c');
+    const baseRow = await recurringBase(db('customers as c')).count({ c: '*' }).first();
     const base = parseInt(baseRow?.c || 0);
     if (base > 0) {
       const { sql: autopaySql, binding: autopayBinding } = autopayActivePredicate();
-      const coveredRow = await whereLiveCustomer(db('customers as c'))
+      const coveredRow = await recurringBase(db('customers as c'))
         .whereRaw(autopaySql, [autopayBinding])
         .count({ c: '*' })
         .first();
@@ -776,13 +929,16 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
       // surfaces always show the same number.
       const pct = (covered / base) * 100;
       if (pct < AUTOPAY_COVERAGE_TARGET_PCT) {
-        const manual = base - covered;
+        // Recurring base includes annual prepaid members as well as monthly
+        // accounts without autopay — label accurately instead of calling
+        // prepaid accounts "billed manually".
+        const uncovered = base - covered;
         alerts.push({
           id: 'autopay_coverage_low',
           kind: 'action',
           severity: 'warn',
-          count: manual,
-          label: `Autopay covers ${Math.round(pct * 10) / 10}% of customers — ${manual} billed manually`,
+          count: uncovered,
+          label: `Autopay covers ${Math.round(pct * 10) / 10}% of recurring plans — ${uncovered} without chargeable autopay`,
           href: '/admin/customers',
         });
       }
@@ -883,13 +1039,13 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
     }
   } catch (err) { failures.push({ id: 'customer_duplicates_review' }); logger.error(`[dashboard-alerts] customer_duplicates_review: ${err.message}`); }
 
-  // Everything not explicitly tagged above is a passive watch-state alarm; the
-  // client separates do-this-now actions from alerts on this field.
-  for (const a of alerts) {
-    if (!a.kind) a.kind = 'alert';
-  }
+  await appendPortalInboxStandingAlerts(alerts, failures);
+  await attachStandingAnchors(alerts, today);
 
-  return { asOf: today, alerts, failures };
+  // Everything not explicitly tagged above is a passive watch-state alarm; the
+  // client separates do-this-now actions from alerts on `kind`, and urgent
+  // fires from standing background health items on `tier`.
+  return { asOf: today, alerts: alerts.map(applyAlertDefaults), failures };
 }
 
 // computeDashboardAlerts sits on two hot paths — the dashboard banner (60s
@@ -948,4 +1104,5 @@ module.exports = {
   // Shared with routes/admin-leads.js so the bell's builder-warranty count
   // and its ?builder_warranty=expiring drill list can never disagree.
   whereBuilderWarrantyExpiring,
+  DAILY_STANDING_ALERT_IDS,
 };

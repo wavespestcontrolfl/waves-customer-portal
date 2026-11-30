@@ -30,6 +30,7 @@ const VERDICT_TONES = {
   draft_unsafe: { label: "Unsafe", alert: true },
   human_no_reply: { label: "Human silent" },
   both_no_reply: { label: "Both silent" },
+  draft_abstained: { label: "Handed to staff" },
 };
 
 function intentLabel(intent) {
@@ -90,7 +91,11 @@ function DraftCard({ draft }) {
         <span className="text-14 font-medium text-zinc-900">{draft.customerName || "Unknown customer"}</span>
         <Chip>{intentLabel(draft.intent)}</Chip>
         {draft.schedulingIntent && <Chip>scheduling</Chip>}
-        {tone ? <Chip tone={tone}>{tone.label}</Chip> : <Chip>Awaiting judge</Chip>}
+        {tone
+          ? <Chip tone={tone}>{tone.label}</Chip>
+          : draft.draftTrigger === "post_visit_closeout"
+            ? <Chip>Post-visit revision</Chip>
+            : <Chip>Awaiting judge</Chip>}
         <span className="ml-auto text-ui-caption text-ink-secondary u-nums">{timeLabel(draft.createdAt)}</span>
       </div>
 
@@ -120,12 +125,24 @@ function DraftCard({ draft }) {
 }
 
 function IntentScoreCard({ row }) {
+  const safePct = row.safeReply?.rate != null ? Math.round(row.safeReply.rate * 100) : null;
+  const handlePct = row.autoHandle?.share != null ? Math.round(row.autoHandle.share * 100) : null;
   return (
     <Card className="p-3">
       <div className="mb-2 break-words text-14 font-medium text-zinc-900">{intentLabel(row.intent)}</div>
       <div className="flex flex-wrap gap-2 text-ui-caption text-ink-secondary u-nums">
         <span><strong className="font-medium text-zinc-900">{row.drafts}</strong> drafts</span>
         <span><strong className="font-medium text-zinc-900">{row.judged}</strong> judged</span>
+        {safePct != null && (
+          <span>
+            <strong className="font-medium text-zinc-900">{safePct}%</strong> safe reply ({row.safeReply.sendable}/{row.safeReply.written})
+          </span>
+        )}
+        {handlePct != null && row.autoHandle.abstained > 0 && (
+          <span>
+            <strong className="font-medium text-zinc-900">{handlePct}%</strong> handled ({row.autoHandle.abstained} staff)
+          </span>
+        )}
         {row.avg && <span>overall <strong className="font-medium text-zinc-900">{row.avg.overall}</strong>/10</span>}
         {row.verdicts?.draft_unsafe ? (
           <span className="font-medium text-alert-fg">{row.verdicts.draft_unsafe} unsafe</span>
@@ -453,10 +470,12 @@ function SealedExamSection({ exam, busy, onSeal, onRun, onResume }) {
   const runsById = new Map(runs.map((r) => [r.id, r]));
   const inFlight = runs.find((r) => r.status === "running") || null;
   // A failed run keeps every result already paid for — offer to resume it
-  // instead of re-billing a fresh run. Only current-version failures: the
+  // instead of re-billing a fresh run. Only current-version failures (per leg,
+  // because Gemini carries a distinct systemInstruction channel tag): the
   // server refuses stale-version resumes (one run = one drafter version).
+  const expectedVersionForLeg = (leg) => exam.currentVersionsByLeg?.[leg] ?? exam.currentVersion;
   const resumableFailure = !inFlight
-    ? runs.find((r) => r.status === "failed" && r.promptVersion === exam.currentVersion) || null
+    ? runs.find((r) => r.status === "failed" && r.promptVersion === expectedVersionForLeg(r.providerLeg)) || null
     : null;
   const items = exam.items || { active: 0, total: 0 };
   return (

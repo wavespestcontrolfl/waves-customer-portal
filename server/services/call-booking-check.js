@@ -43,7 +43,7 @@ const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
 const { OFFICE_REVIEW_PENDING_SOURCE_ACTIONS } = require('./call-booking-source-actions');
-const { resolveStatedOneTimeCallPrice } = require('../utils/call-agreed-price');
+const { resolveStatedOneTimeCallPrice, resolveConfirmedCallStatedPrice } = require('../utils/call-agreed-price');
 const { readsAsOneOneTimeJob, serviceNameKey: nameKey } = require('./call-one-time-job');
 
 const OWN_PREFIX = 'call-booking-check:';
@@ -142,12 +142,15 @@ function rowTakesNoCallPrice(row) {
 // A call with an agreed total (quoted_price_usd) has no stated price, by that rule. It is not this check's
 // case: the booking's own price rule reads that total, and whether a total stands (who offered it, who
 // accepted it, whether it was final) is that rule's question.
-function statedPriceFor(reading, catalogRow) {
+function statedPriceInfoFor(reading, catalogRow) {
   if (reading.service_request.price_discussed === false) return null;
+  const acceptedStated = resolveStatedOneTimeCallPrice(reading);
+  const rawPrice = acceptedStated ?? resolveConfirmedCallStatedPrice(reading)?.amount ?? null;
   const { price, source } = require('./call-booking-catalog').resolveCallBookingPrice({
-    quotedPrice: resolveStatedOneTimeCallPrice(reading), catalogRow,
+    quotedPrice: rawPrice, catalogRow,
   });
-  return source === 'transcript' ? price : null;
+  if (source !== 'transcript') return null;
+  return { amount: price, callerAccepted: acceptedStated !== null };
 }
 
 // What the visit and the reading of its call say about the price, as they stand now:
@@ -171,8 +174,11 @@ function judgePrice(visit, billingByName) {
   const heardKey = nameKey(request.specific_service_name);
   const sameService = heardKey === nameKey(visit.row_name) && heardKey === nameKey(visit.service_type);
   if (!sameService || billingByName.get(heardKey) !== 'one_time' || !readsAsOneOneTimeJob(reading)) return { verdict: 'unknown' };
-  const amount = statedPriceFor(reading, catalogRowOf(visit));
-  return amount ? { verdict: 'problem', amount } : { verdict: 'unknown' };
+  const priceInfo = statedPriceInfoFor(reading, catalogRowOf(visit));
+  if (!priceInfo) return { verdict: 'unknown' };
+  return priceInfo.callerAccepted
+    ? { verdict: 'problem', amount: priceInfo.amount }
+    : { verdict: 'problem', amount: priceInfo.amount, callerAccepted: false };
 }
 
 // The one problem a visit has now ({ kind, ...facts }), or null.
@@ -252,11 +258,14 @@ function priceSpecFor({ visit, name }) {
 // detail says so and asks the office to check how the visit bills. It does not say to turn the switch on: a
 // one-time or per-visit billing lane invoices a priced, performed visit by itself, and the switch invoices at
 // completion whatever the visit's outcome.
-function priceDetailFor({ visit, amount, name }) {
+function priceDetailFor({ visit, amount, name, callerAccepted = true }) {
   const booked = tidy(visit.row_name || visit.service_type || 'a visit');
+  const quoteBasis = callerAccepted === false
+    ? 'a price staff stated during a confirmed booking (the caller did not verbally confirm the price, or it was not final). '
+    : 'a price staff stated and the caller accepted, not confirmed as final (it can vary, or a charge was added). ';
   return `${name || 'A customer'}: the visit booked from a phone call for ${visit.visit_date} is "${booked}", a one-time visit with no price. `
     + `When this bell rang, the reading of the call held ${dollars(amount)} for that service: `
-    + 'a price staff stated and the caller accepted, not confirmed as final (it can vary, or a charge was added). '
+    + quoteBasis
     + 'Check the call and the visit as it is now, then set the visit\'s price before it is billed. '
     + (visit.create_invoice_on_complete ? '' : '"Create invoice on completion" is off on this visit: check how the visit bills when you set the price. ')
     + 'Nothing was changed and the customer was not contacted.';

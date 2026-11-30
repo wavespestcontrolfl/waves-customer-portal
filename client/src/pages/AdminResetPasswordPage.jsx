@@ -68,14 +68,18 @@ export default function AdminResetPasswordPage() {
         // reset revoked the session this device held when it started, so that
         // one goes too, but never a newer sign-in another tab made meanwhile.
         if (localStorage.getItem('waves_admin_token') === sessionAtSubmit) {
+          clearStaffDeviceData();
           localStorage.removeItem('waves_admin_token');
           localStorage.removeItem('waves_admin_user');
-          clearStaffDeviceData();
         }
         navigate('/admin/login', { replace: true, state: { passwordReset: true } });
         return;
       }
 
+      // Clear any prior staff account's device data before storing the new
+      // session so Ask recents/favorites and offline caches never leak across
+      // accounts on a shared device.
+      clearStaffDeviceData();
       localStorage.setItem('waves_admin_token', data.token);
       localStorage.setItem('waves_admin_user', JSON.stringify(data.user));
       try {

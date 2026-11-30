@@ -66,6 +66,7 @@ const {
   prefsRenderStamp,
   renderedAgainstCurrentHome,
 } = require('../services/property-preferences-schema');
+const { MOVED_HOME_ACCESS_COLUMNS } = require('../services/customer-address-fanout');
 const { controllerTimerSeen, settleControllerTimer } = require('../services/controller-timer');
 // The locked write found nothing left to save (the only fields were a rejected sprinkler timer).
 const NOTHING_SAVED = Symbol('nothing saved');
@@ -316,6 +317,12 @@ router.put('/preferences', async (req, res, next) => {
         'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
         ['property-preferences', String(req.customerId)],
       );
+      const liveCustomer = await trx('customers')
+        .where({ id: req.customerId, active: true })
+        .whereNull('deleted_at')
+        .forShare()
+        .first('id');
+      if (!liveCustomer) return { customerGone: true };
       const current = await trx('property_preferences')
         .where({ customer_id: req.customerId })
         .first();
@@ -323,6 +330,14 @@ router.put('/preferences', async (req, res, next) => {
       // after a move the request must carry the matching stamp (an absent
       // token — an old bundle — fails closed, gh-r43).
       const requestFresh = renderedAgainstCurrentHome(current, renderStamp);
+      if (!requestFresh) {
+        for (const col of MOVED_HOME_ACCESS_COLUMNS) {
+          if (col in updates) {
+            delete updates[col];
+            rejected.push({ field: snakeToCamel(col), message: 'This home moved since the page opened. Refresh before updating access details or gate codes.' });
+          }
+        }
+      }
       // The sprinkler timer on file is one record about one home: it saves whole, only from a page rendered against
       // the current home (a move clears it under this lock), and only over the timer that page showed. A rejected
       // timer leaves `updates` without it.
@@ -355,6 +370,9 @@ router.put('/preferences', async (req, res, next) => {
       return current;
     });
 
+    if (existing?.customerGone) {
+      return res.status(403).json({ error: 'This account is not active.' });
+    }
     if (existing === NOTHING_SAVED) {
       return res.status(400).json({ error: [...new Set(rejected.map((r) => r.message))].join('; '), rejected });
     }

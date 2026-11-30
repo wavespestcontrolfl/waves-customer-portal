@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-// Tree & Shrub Fast Complete routing (GATE_TS_FAST_COMPLETE + the per-tech
-// flag): an open tree & shrub visit opens the one-screen sheet when
-// `treeShrubFastCompleteEnabled` rides the schedule payload as true;
-// everything else keeps today's route, the Dispatch typed-completion deep link.
+// Tree & Shrub Fast Complete routing: an open tree & shrub visit opens the
+// one-screen sheet; everything else keeps today's route, the Dispatch
+// typed-completion deep link.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -72,8 +71,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
-it('opens the Tree & Shrub Fast Complete sheet when the flag rides the schedule payload as true', async () => {
-  rows = [row('svc-ts-on', { treeShrubFastCompleteEnabled: true })];
+it('opens the Tree & Shrub Fast Complete sheet for an eligible open visit', async () => {
+  rows = [row('svc-ts-on')];
   mount();
   fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
   expect(await screen.findByText('Tree and shrub sheet for svc-ts-on')).toBeInTheDocument();
@@ -82,15 +81,7 @@ it('opens the Tree & Shrub Fast Complete sheet when the flag rides the schedule 
   expect(screen.getByText('Tree and shrub sheet for svc-ts-on').closest('[data-collect]')).toHaveAttribute('data-collect', 'true');
 });
 
-it('keeps today\'s Dispatch deep link when the flag is false or absent', async () => {
-  rows = [row('svc-ts-off', { treeShrubFastCompleteEnabled: false })];
-  mount();
-  fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
-  await waitFor(() => expect(assign).toHaveBeenCalledWith('/admin/dispatch?tab=schedule&date=2099-01-01&completeService=svc-ts-off'));
-  expect(screen.queryByText(/Tree and shrub sheet/)).not.toBeInTheDocument();
-});
-
-it('keeps the deep link for a typed visit that is not tree & shrub even with the flag on', async () => {
+it('keeps the deep link for a typed visit that is not tree & shrub', async () => {
   rows = [row('svc-other-typed', { treeShrubFastCompleteEnabled: true, completionProfile: { category: 'pest_control', findingsType: 'palm_injection' } })];
   mount();
   fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));

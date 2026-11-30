@@ -27,6 +27,31 @@ const { firstNameFrom, isServiceContactRole } = require("./customer-contact");
 function reviewSmsTrust(contact) {
   return isServiceContactRole(contact?.role) ? "service_contact_authorized" : "phone_matches_customer";
 }
+
+function isFixedDay0CadenceStep(techVoice, sequenceStep) {
+  return techVoice && !(Number(sequenceStep) > 0) && !require("../config/feature-gates").reviewAskDay0CommsLive?.();
+}
+
+function heldTouchSkipReason(heldTouch) {
+  return heldTouch?.kind === "friction" ? "ask_held_friction" : "ask_held_repeat";
+}
+
+async function precheckCommsFriction({ recipientIsAccountHolder, techVoice, fixedDay0, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate }) {
+  if (!recipientIsAccountHolder || !techVoice || fixedDay0) return false;
+  const Drafter = require("./review-ask-drafter");
+  if (typeof Drafter.holdIfRecentFriction !== "function") return false;
+  return Drafter.holdIfRecentFriction({
+    customer,
+    sequenceId,
+    sequenceStep,
+    serviceRecordId: voiceVisit?.serviceRecordId || null,
+    scheduledServiceId,
+    serviceType: voiceVisit?.serviceType || serviceType,
+    serviceDate: voiceVisit?.serviceDate || serviceDate,
+    techName: voiceVisit ? voiceTechName : techName,
+    channel: "sms",
+  });
+}
 const TWILIO_NUMBERS = require("../config/twilio-numbers");
 const {
   reserveForRequest,
@@ -4885,6 +4910,10 @@ const ReviewService = {
     // The yearly review ask (started_by 'yearly') goes by text only: no email leg, no swap to
     // email when the phone is missing, suppressed or opted out. Those end the cadence instead.
     smsOnly = false,
+    // Quick Links manual composer send (owner 10-01 ruling "send anytime"):
+    // skips click guard and 72h spacing while preserving consent/opt-out,
+    // already-reviewed, and duplicate/unresolved send locks.
+    staffComposer,
   }) {
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
     if (customer.deleted_at) return { ok: false, reason: "deleted", terminal: true };
@@ -4901,12 +4930,13 @@ const ReviewService = {
       // Any cadence: its own start is the fallback whenever its visit row is
       // gone (a deleted record), not only when it never had one.
       const seq = await db("review_sequences").where({ id: sequenceId }).first("created_at", "started_at");
-      fallbackAnchor = seq?.created_at || seq?.started_at || null;
+      if (seq) fallbackAnchor = seq.created_at || seq.started_at;
     }
     // No visit AND no cadence (an operator one-off: Quick Links, admin,
     // tech-trigger, Intelligence Bar): the customer's newest completed visit.
     // Asks only: a private no-link check-in is never click-suppressed.
-    if (OUTREACH.isAskTemplate(templateId) && await ClickGuard.touchSuppressedByClick(customer.id, { serviceRecordId, scheduledServiceId, fallbackAnchor, newestVisitFallback: !sequenceId })) {
+    // staffComposer (Quick Links) skips click guard per owner 10-01 ruling.
+    if (!staffComposer && OUTREACH.isAskTemplate(templateId) && await ClickGuard.touchSuppressedByClick(customer.id, { serviceRecordId, scheduledServiceId, fallbackAnchor, newestVisitFallback: !sequenceId })) {
       logger.info(`[review] Touch suppressed (customerId=${customer.id} reason=review_link_clicked)`);
       return { ok: false, reason: "review_link_clicked", terminal: true };
     }
@@ -5208,8 +5238,11 @@ const ReviewService = {
       // Retry reuse: a deferred/transiently-failed step re-enters here with no
       // customBody — reuse the draft already persisted for this exact step so
       // one touch can never send two different drafts (Codex P2, r1).
-      // Step 0 is always the fixed line, so a saved draft is never reused for it.
-      const fixedDay0 = techVoice && !(Number(sequenceStep) > 0);
+      // Step 0 is the fixed line (never reused) unless GATE_REVIEW_ASK_DAY0_COMMS is on.
+      // Check recent friction BEFORE reusing any saved draft so a complaint or
+      // billing dispute arriving after the initial draft holds the retry.
+      const fixedDay0 = isFixedDay0CadenceStep(techVoice, sequenceStep);
+      const frictionChecked = await precheckCommsFriction({ recipientIsAccountHolder, techVoice, fixedDay0, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
       if (recipientIsAccountHolder && !fixedDay0) {
         try {
           const prior = await db("review_requests")
@@ -5264,7 +5297,7 @@ const ReviewService = {
           serviceDate,
         };
         const drafted = techVoice
-          ? await (voiceVisit ? Drafter.draftTechVoice({ ...draftInput, recipientName: contact.name, techName: voiceTechName, serviceRecordId: voiceVisit.serviceRecordId, serviceDate: await draftServiceDate({ recordDate: voiceVisit.serviceDate, serviceRecordId: voiceVisit.serviceRecordId, scheduledServiceId }), serviceType: voiceVisit.serviceType, sequenceId, channel: "sms" }) : null)
+          ? await (voiceVisit ? Drafter.draftTechVoice({ ...draftInput, recipientName: contact.name, techName: voiceTechName, serviceRecordId: voiceVisit.serviceRecordId, scheduledServiceId, serviceDate: await draftServiceDate({ recordDate: voiceVisit.serviceDate, serviceRecordId: voiceVisit.serviceRecordId, scheduledServiceId }), serviceType: voiceVisit.serviceType, sequenceId, channel: "sms", frictionChecked }) : null)
           : await Drafter.draftAskBody({ ...draftInput, serviceDate: await draftServiceDate({ recordDate: serviceDate, serviceRecordId, scheduledServiceId }) });
         // A draft that repeats an earlier touch throws HeldTouch: nothing is
         // sent for this step (the sequence runner records the hold).
@@ -5479,7 +5512,11 @@ const ReviewService = {
       : this._sendOutreachSms({ request, customer, contact, vars, templateId: smsTemplateId, customBody: persistedBody ?? customBody, manageRetryVia });
     // The runner owns the sequence lock. Private check-ins are not asks.
     if (sequenceId != null || noLinkSend) return dispatch();
-    const result = await require("./review-ask-dispatch").dispatchReviewAsk(customer.id, dispatch);
+    const result = await require("./review-ask-dispatch").dispatchReviewAsk(
+      customer.id,
+      dispatch,
+      { skipSpacing: Boolean(staffComposer) },
+    );
     if (!result?.code?.startsWith("REVIEW_")) return result;
     const nextAllowedAt = result.nextAllowedAt || new Date(Date.now() + 15 * 60000).toISOString();
     if (actualChannel === "email") {
@@ -6522,6 +6559,7 @@ const ReviewService = {
     skipLegacyFollowup = false,
     canonicalTemplate = false,
     strictChannel = false,
+    staffComposer,
   }) {
     const customer = customerArg
       || (customerId ? await db("customers").where({ id: customerId }).first() : null);
@@ -6544,7 +6582,7 @@ const ReviewService = {
       // reuse, and the active-cadence block. getDeliveredAskStats ignores them.
       const isAsk = OUTREACH.isAskTemplate(templateId);
 
-      const gate = await this.checkUnscheduledAskGates(cid, { isAsk });
+      const gate = await this.checkUnscheduledAskGates(cid, { isAsk, staffComposer: Boolean(staffComposer) });
       if (!gate.allowed) {
         return { outcome: gate.outcome, nextAllowedAt: gate.nextAllowedAt };
       }
@@ -6604,6 +6642,7 @@ const ReviewService = {
         skipLegacyFollowup,
         canonicalTemplate,
         strictChannel,
+        staffComposer: Boolean(staffComposer),
       });
 
       if (touch.ok && touch.sent) {
@@ -7598,9 +7637,9 @@ const ReviewService = {
         smsOnly: seq.started_by === "yearly",
       });
     } catch (err) {
-      // The drafted touch repeats an earlier one: held, never reworded (owner
-      // ruling 2026-10-01). Nothing was sent; the cadence moves to its next step.
-      if (err?.heldTouch) return skipStep("ask_held_repeat", err.heldTouch);
+      // The drafted touch repeats an earlier one or hit recent customer friction:
+      // held, never reworded. Nothing was sent; the cadence moves to its next step.
+      if (err?.heldTouch) return skipStep(heldTouchSkipReason(err.heldTouch), err.heldTouch);
       // The claim above cleared next_run_at; if the touch throws BEFORE handling
       // its own outcome (e.g. the review_requests insert or short-link fails),
       // restore a retry time so the cron picks the sequence up again instead of
@@ -7867,7 +7906,7 @@ const ReviewService = {
       nextAllowedAt: new Date(Date.now() + 30 * 60 * 1000).toISOString() };
   },
 
-  async stopReviewSequence(sequenceId, reason = "manual") {
+  async stopReviewSequence(sequenceId, reason = "manual", { trx = null, repoint = null } = {}) {
     // A parked series final ('deferred', _parkDeferredFinal) is a durable
     // enrollment too: it blocks a new cadence for the customer and only the
     // redemption sweep ever touches it, so the stop path must reach it or
@@ -7875,15 +7914,17 @@ const ReviewService = {
     // row is the sweep's 15-minute lease mid-flight — every lease
     // transition is status-guarded, so it is left to settle (deferred,
     // active, or gone) and the caller retries; stopped: false says so.
-    const updated = await db("review_sequences")
+    const now = new Date();
+    const updated = await (trx || db)("review_sequences")
       .where({ id: sequenceId })
       .whereIn("status", ["active", "deferred"])
       .update({
+        ...(repoint ? { [repoint.column]: repoint.winnerId } : {}),
         status: "stopped",
         stop_reason: reason,
         next_run_at: null,
-        completed_at: new Date(),
-        updated_at: new Date(),
+        completed_at: now,
+        updated_at: now,
       });
     return { stopped: updated > 0 };
   },

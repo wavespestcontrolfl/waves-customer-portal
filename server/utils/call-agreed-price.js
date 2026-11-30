@@ -138,6 +138,54 @@ function resolveStatedOneTimeCallPrice(v2Extraction = null) {
 }
 
 /**
+ * Narrow companion to resolveStatedOneTimeCallPrice for a confirmed slot
+ * booking where staff stated ONE exact price without saying "one-time" (unit
+ * 'unknown' or 'one_time') and the caller immediately booked the appointment
+ * without verbally echoing acceptance of the dollar figure (caller_response
+ * 'no_response' or 'accepted', e.g. agent: "It's 250." -> caller: "Tomorrow at
+ * 9 a.m. is fine.").
+ *
+ * Returns { amount, isFinal } or null. Only when isFinal is true may booking
+ * auto-stamp estimated_price; when isFinal is false (hedged or model unsure),
+ * callers use it purely for dispatcher internal_notes and the call-booking-check
+ * Schedule bell so an unpriced booked visit never slips through silently.
+ */
+function isConfirmedCallPriceContext(svc, sched) {
+  if (!svc || typeof svc !== 'object' || svc.quoted_price_usd != null) return false;
+  if (svc.price_discussed === false || svc.price_offered_by_staff !== true) return false;
+  return Boolean(
+    sched
+    && sched.status === 'confirmed'
+    && sched.caller_accepted_slot === true
+    && sched.agent_committed_booking === true,
+  );
+}
+
+function isConfirmedAgentStatedTerm(term) {
+  if (!term || term.stated_by !== 'agent') return false;
+  if (term.caller_response !== 'no_response' && term.caller_response !== 'accepted') return false;
+  if (term.tier_mentioned || term.prepay_term === 'annual') return false;
+  if (term.unit !== 'one_time' && term.unit !== 'unknown') return false;
+  return term.amount_max_usd == null && positiveAmount(term.amount_usd);
+}
+
+function resolveConfirmedCallStatedPrice(v2Extraction = null) {
+  const svc = v2Extraction?.service_request;
+  const sched = v2Extraction?.scheduling;
+  if (!isConfirmedCallPriceContext(svc, sched)) return null;
+  const terms = statedPriceTerms(svc);
+  const notCallers = terms.filter((entry) => entry.stated_by !== 'caller');
+  const acceptedCallers = terms.filter((entry) => entry.stated_by === 'caller' && entry.accepted === true);
+  if (notCallers.length !== 1 || acceptedCallers.length > 0) return null;
+  const term = notCallers[0];
+  if (!isConfirmedAgentStatedTerm(term)) return null;
+  return {
+    amount: term.amount_usd,
+    isFinal: svc.price_is_final !== false && svc.price_accepted_by_caller !== false,
+  };
+}
+
+/**
  * The ONE exact one-time price a call agreed, or null: the evidence that staff
  * priced a one-time job on the call (the call booker's agreed-one-time-job
  * hold, call-recording-processor.js callAgreedOneTimeJob). Null for anything
@@ -205,10 +253,48 @@ function formatAgreedPriceLabel(agreedPrice) {
   return [agreedPrice, ...extra].map(formatAgreedTerm).join(' + ');
 }
 
+// Did this call confirm/book an appointment? Under owner ruling 2026-09-24
+// (the $300 flea booking), an agreed price on a confirmed booked call ALWAYS
+// suppresses estimator drafting so no conflicting estimate draft competes with
+// the booking. When V2 carries an explicit scheduling status, it is
+// authoritative (a legacy `appointment_confirmed: true` must not override a
+// valid V2 `proposed` / unbooked status and strand a promised quote).
+function hasConfirmedBookingOnCall(extracted = null, v2Extraction = null) {
+  const sched = v2Extraction?.scheduling;
+  if (sched && typeof sched === 'object' && typeof sched.status === 'string' && sched.status.trim()) {
+    return sched.status.trim() === 'confirmed';
+  }
+  return extracted?.appointment_confirmed === true;
+}
+
+/**
+ * Should an agreed verbal price suppress estimator-engine drafting for this call?
+ * - Owner ruling 2026-09-24 ("the spoken word beats the estimator"): ALWAYS
+ *   suppresses when a visit IS booked/confirmed on the call OR when no written
+ *   quote was promised (`quotePromised !== true`).
+ * - Owner 2026-11-28 quote-closure fix: when NO visit was booked on the call
+ *   AND staff explicitly promised to send a written quote (`quotePromised === true`),
+ *   allow the draft to compose for staff review (yellow lane with verbal-price
+ *   notice) instead of stranding the lead with zero booking and zero draft.
+ */
+function shouldSuppressDraftForAgreedPrice({
+  agreedPrice = null,
+  quotePromised = false,
+  extracted = null,
+  v2Extraction = null,
+} = {}) {
+  if (!agreedPrice) return false;
+  if (hasConfirmedBookingOnCall(extracted, v2Extraction)) return true;
+  return quotePromised !== true;
+}
+
 module.exports = {
   resolveCallAgreedPrice,
   resolveStatedOneTimeCallPrice,
+  resolveConfirmedCallStatedPrice,
   resolveAgreedOneTimeJobPrice,
   agreedOneTimeJobPriceStatedBy,
   formatAgreedPriceLabel,
+  hasConfirmedBookingOnCall,
+  shouldSuppressDraftForAgreedPrice,
 };

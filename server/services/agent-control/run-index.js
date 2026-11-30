@@ -31,7 +31,6 @@ const modelSwitchboard = require('../model-switchboard');
 const { policyFor } = require('./lane-policies');
 const { deriveHealth } = require('./health');
 const { resolveWindow } = require('./hub-read');
-const { runGateOn } = require('./runs');
 const { isMissingSchema, defined } = require('./sources/shape');
 const agentRuns = require('./sources/agent-runs');
 const autonomousRuns = require('./sources/autonomous-runs');
@@ -235,7 +234,7 @@ async function listRuns(params = {}) {
     nextCursor: page.nextCursor,
     window: { key: window.key, from: window.from.toISOString(), to: window.to.toISOString() },
     unavailableSources: page.unavailable,
-    phases: { runs: runGateOn() },
+    phases: { runs: true },
     generatedAt: now.toISOString(),
   };
 }

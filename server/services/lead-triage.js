@@ -1,5 +1,6 @@
 const logger = require('./logger');
 const MODELS = require('../config/models');
+const { anthropicMaxTokens } = require('./llm/anthropic-wire');
 const { dispatch, rejectCall } = require('./llm/call');
 const { stripThinkingBlocks } = require('./llm/deep');
 const { ledgerCall, ledgerCallRejected } = require('./llm-dispatch-metrics');
@@ -116,7 +117,7 @@ Return ONLY valid JSON, no markdown.`;
     }
   }
 
-  // Fallback — Claude (FLAGSHIP).
+  // Fallback — Claude (MODELS.FAST).
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) return null;
   try {
@@ -124,7 +125,7 @@ Return ONLY valid JSON, no markdown.`;
     const client = new Anthropic({ apiKey });
     const response = await ledgerCall('anthropic', MODELS.FAST, () => client.messages.create({
       model: MODELS.FAST,
-      max_tokens: 300,
+      max_tokens: anthropicMaxTokens(MODELS.FAST, 300),
       messages: [{ role: 'user', content: prompt }],
     }), { laneId: 'lead_triage' });
     // Thinking-block guard: FAST resolves to a model that can lead with a

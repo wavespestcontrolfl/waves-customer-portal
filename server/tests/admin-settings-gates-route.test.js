@@ -59,7 +59,8 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 
 const featureGates = require('../config/feature-gates');
-const { listGates } = require('../services/gate-list');
+const { listGates, activeRestartBlackoutWindow } = require('../services/gate-list');
+const auditLog = require('../services/audit-log');
 
 let server;
 let base;
@@ -111,17 +112,72 @@ describe('readsOn follows each gate\'s own parser (codex #7732)', () => {
       withEnv({ GATE_CUSTOMER_APP_NOTIFICATIONS: value }, () => expect(row('GATE_CUSTOMER_APP_NOTIFICATIONS').readsOn).toBe(on));
     }
   });
+
+  test('unconditional default-ON (!== "false") gates read true when unset and false when "false"', () => {
+    for (const [value, on] of [[undefined, true], ['true', true], ['false', false]]) {
+      withEnv({ GATE_LINK_LIBRARY_SYNC: value }, () => expect(row('GATE_LINK_LIBRARY_SYNC').readsOn).toBe(on));
+    }
+  });
+
+  test('non-kill-switch *_OFF gates are not falsely marked inverted', () => {
+    expect(row('GATE_PAYROLL_TIME_OFF').inverted).toBe(false);
+    expect(row('GATE_IB_STAFF_AUTOPAY_OFF').inverted).toBe(false);
+  });
 });
 
 describe('flipStatus', () => {
   test('flippable = a described on/off gate; everything else says why it is Railway-only', () => {
     const { flipStatus } = require('../services/gate-list');
     const catalog = featureGates.knownGateCatalog();
-    expect(flipStatus('GATE_LAWN_COST_PLUS_LIST', catalog.get('GATE_LAWN_COST_PLUS_LIST')).flippable).toBe(true);
+    expect(flipStatus('GATE_ADMIN_OPS_QUEUE', catalog.get('GATE_ADMIN_OPS_QUEUE')).flippable).toBe(true);
     expect(flipStatus('GATE_SETTINGS_GATE_FLIP', catalog.get('GATE_SETTINGS_GATE_FLIP'))).toMatchObject({ flippable: false });
     expect(flipStatus('GATE_REVIEW_AUTO_REPLY', catalog.get('GATE_REVIEW_AUTO_REPLY')).notFlippableReason).toMatch(/mode/);
     expect(flipStatus('GATE_NOT_IN_CATALOGUE', undefined).notFlippableReason).toMatch(/catalogue/);
     expect(flipStatus('GATE_X', { kind: 'boolean', boolean: true, description: null }).notFlippableReason).toMatch(/No description/);
+  });
+
+  test('critical security and runtime core gates are never flippable from Settings UI', () => {
+    const core = [
+      'GATE_ADMIN_MFA',
+      'GATE_ADMIN_MFA_ENFORCE',
+      'GATE_STAFF_DEFAULT_DENY',
+      'GATE_STAFF_GOOGLE_SIGNIN',
+      'GATE_TECH_LOGIN_PRIVACY',
+      'GATE_TECH_STAFF_GUARDS',
+      'GATE_CONTACT_LOGIN_HOLDER_ONLY',
+      'GATE_CRON_JOBS',
+    ];
+    for (const name of core) {
+      expect(row(name)).toMatchObject({
+        flippable: false,
+        notFlippableReason: 'Core security and runtime switches must be changed directly in Railway.',
+      });
+    }
+  });
+});
+
+describe('activeRestartBlackoutWindow', () => {
+  test('detects all three ET production restart blackout windows and returns null outside them', () => {
+    // EST (UTC-5) in November:
+    // 4:00 AM ET daily = 09:00 UTC -> active (3:50-4:20 AM ET)
+    expect(activeRestartBlackoutWindow(new Date('2026-11-29T09:00:00Z'))).toMatchObject({
+      active: true,
+      key: 'night_dispatch',
+    });
+    // 9:00 AM ET daily = 14:00 UTC -> active (8:40-9:40 AM ET)
+    expect(activeRestartBlackoutWindow(new Date('2026-11-29T14:00:00Z'))).toMatchObject({
+      active: true,
+      key: 'morning_content',
+    });
+    // Monday 2026-11-30 6:50 AM ET = 11:50 UTC -> active (6:40-7:15 AM ET Mondays)
+    expect(activeRestartBlackoutWindow(new Date('2026-11-30T11:50:00Z'))).toMatchObject({
+      active: true,
+      key: 'monday_watering',
+    });
+    // Tuesday 2026-12-01 6:50 AM ET = 11:50 UTC -> NOT active (Monday-only window)
+    expect(activeRestartBlackoutWindow(new Date('2026-12-01T11:50:00Z'))).toBeNull();
+    // 1:00 PM ET = 18:00 UTC -> NOT active
+    expect(activeRestartBlackoutWindow(new Date('2026-11-29T18:00:00Z'))).toBeNull();
   });
 });
 
@@ -158,14 +214,22 @@ describe('flip a gate from Settings → Features (GATE_SETTINGS_GATE_FLIP)', () 
   });
   let saved;
   beforeEach(() => {
+    // Pin wall-clock to a non-blackout instant (1:00 PM ET) so flip tests never flake
+    // if CI runs during an ET restart blackout window.
+    jest.useFakeTimers({
+      doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+      now: new Date('2026-11-29T18:00:00Z'),
+    });
     saved = { gate: process.env.GATE_SETTINGS_GATE_FLIP, secret: process.env.JWT_SECRET, emails: process.env.IB_FULL_ACCESS_EMAILS };
     process.env.GATE_SETTINGS_GATE_FLIP = 'true';
     process.env.JWT_SECRET = 'test-secret';
     delete process.env.IB_FULL_ACCESS_EMAILS;
     ops.executeOpsTool.mockReset();
     ops.recordGateFlipAudit.mockClear();
+    auditLog.recordAuditEvent.mockClear();
   });
   afterEach(() => {
+    jest.useRealTimers();
     for (const [k, env] of [['gate', 'GATE_SETTINGS_GATE_FLIP'], ['secret', 'JWT_SECRET'], ['emails', 'IB_FULL_ACCESS_EMAILS']]) {
       if (saved[k] === undefined) delete process.env[env]; else process.env[env] = saved[k];
     }
@@ -257,6 +321,72 @@ describe('flip a gate from Settings → Features (GATE_SETTINGS_GATE_FLIP)', () 
     // None of those used the card up: the right admin can still confirm it.
     ops.executeOpsTool.mockResolvedValueOnce({ success: true, gate: name, value: 'false' });
     expect((await post(`/gates/${name}/commit`, { pendingActionId })).status).toBe(200);
+  });
+
+  test('refuses core security gates on /preview before creating a pending card', async () => {
+    for (const name of ['GATE_ADMIN_MFA', 'GATE_STAFF_DEFAULT_DENY', 'GATE_CRON_JOBS']) {
+      const res = await post(`/gates/${name}/preview`, { value: 'false' });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe('Core security and runtime switches must be changed directly in Railway.');
+    }
+    expect(ops.executeOpsTool).not.toHaveBeenCalled();
+  });
+
+  test('surfaces active ET blackout window on /preview, blocks /commit without override, and audits explicit override', async () => {
+    jest.setSystemTime(new Date('2026-11-29T09:05:00Z')); // 4:05 AM ET daily window
+    const name = FLIPPABLE();
+    ops.executeOpsTool.mockResolvedValueOnce(previewResult(name, 'false'));
+    const preview = await (await post(`/gates/${name}/preview`, { value: 'false' })).json();
+    expect(preview.blackoutWindow).toMatchObject({ active: true, key: 'night_dispatch' });
+
+    const blocked = await post(`/gates/${name}/commit`, { pendingActionId: preview.pendingActionId });
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ code: 'blackout_window', blackoutWindow: { active: true, key: 'night_dispatch' } });
+
+    const missingReason = await post(`/gates/${name}/commit`, {
+      pendingActionId: preview.pendingActionId,
+      overrideBlackout: true,
+      overrideReason: '   ',
+    });
+    expect(missingReason.status).toBe(409);
+    expect(ops.executeOpsTool.mock.calls.filter(([, input]) => input.confirmed === true)).toHaveLength(0);
+
+    // Card was NOT burned by the blackout rejection; explicit override + reason succeeds and audits.
+    ops.executeOpsTool.mockResolvedValueOnce({ success: true, gate: name, value: 'false' });
+    const overridden = await post(`/gates/${name}/commit`, {
+      pendingActionId: preview.pendingActionId,
+      overrideBlackout: true,
+      overrideReason: 'Emergency rollback of stuck worker',
+    });
+    expect(overridden.status).toBe(200);
+    expect(auditLog.recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'settings.gate_flip.blackout_override',
+      resource_type: 'railway_gate',
+      metadata: expect.objectContaining({
+        gate: name,
+        blackoutWindow: 'night_dispatch',
+        overrideReason: 'Emergency rollback of stuck worker',
+      }),
+    }));
+  });
+});
+
+describe('GET /api/admin/settings/google/callback OAuth hardening', () => {
+  test('redirects cleanly to gbpOAuth=error without reflecting HTML/XSS on denied, missing code, or invalid state', async () => {
+    const cases = [
+      '/api/admin/settings/google/callback?error=access_denied&error_description=%3Cscript%3Ealert(1)%3C/script%3E',
+      '/api/admin/settings/google/callback',
+      '/api/admin/settings/google/callback?code=abc&state=%3Cimg%20src=x%20onerror=alert(1)%3E',
+    ];
+    for (const url of cases) {
+      const res = await fetch(`${base}${url}`, { redirect: 'manual' });
+      expect(res.status).toBe(302);
+      const loc = res.headers.get('location') || '';
+      expect(loc).toContain('/admin/settings?tab=integrations&gbpOAuth=error');
+      const body = await res.text();
+      expect(body).not.toContain('<script>');
+      expect(body).not.toContain('onerror=');
+    }
   });
 });
 

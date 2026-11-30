@@ -54,12 +54,6 @@ function scheduleRecordingRecovery(callSid) {
       } catch (err) {
         logger.warn(`[call-status] missed-call bell failed for ${maskSid(callSid)}: ${err.message}`);
       }
-      // Repeat windows use the same post-call grace.
-      try {
-        await require('../services/repeat-caller-bell').ringRepeatCallerIfNeeded(callSid);
-      } catch (err) {
-        logger.warn(`[call-status] repeat-caller bell failed for ${maskSid(callSid)}: ${err.message}`);
-      }
       // An UNKNOWN caller (no customer on file) who waited 15s+ and left no
       // voicemail gets a text-back from the line they called — same grace,
       // own try/catch so a failure here never blocks the bells above.
@@ -951,16 +945,17 @@ async function stampPreconnectScreen(callSid, value) {
     const row = await db('call_log')
       .where('twilio_call_sid', callSid)
       .orderBy('created_at', 'desc')
-      .first();
+      .first('id');
     if (!row) return;
-    let meta = {};
-    try {
-      meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
-    } catch { meta = {}; }
-    meta.preconnect_screen = value;
     await db('call_log')
       .where({ id: row.id })
-      .update({ metadata: JSON.stringify(meta), updated_at: new Date() });
+      .update({
+        metadata: db.raw(
+          "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{preconnect_screen}', ?::jsonb, true)",
+          [JSON.stringify(value)],
+        ),
+        updated_at: new Date(),
+      });
   } catch (err) {
     logger.warn(`[preconnect-screen] stamp '${value}' failed for ${maskSid(callSid)}: ${err.message}`);
   }
@@ -978,12 +973,36 @@ async function stampPreconnectScreen(callSid, value) {
 // WAVES_VOICEMAIL_GREETING=recorded restores the asset (WAVES_VOICEMAIL_URL);
 // re-record it at ~8s to keep the brand voice AND the short wait.
 const DEFAULT_VOICEMAIL_ASSET = 'https://jet-wolverine-3713.twil.io/assets/waves-voicemail.mp3';
-const VOICEMAIL_SHORT_GREETING = "Thanks for calling Waves Pest Control. We're with another customer right now. After the tone, leave your name, number, and a quick message, and we'll call you right back.";
+const VOICEMAIL_SHORT_BODY = "We're with another customer right now. After the tone, leave your name, number, and a quick message, and we'll call you right back.";
+const VOICEMAIL_SHORT_GREETING = `Thanks for calling Waves Pest Control. ${VOICEMAIL_SHORT_BODY}`;
 function voicemailGreetingMode() {
   return String(process.env.WAVES_VOICEMAIL_GREETING || 'short').trim().toLowerCase() === 'recorded' ? 'recorded' : 'short';
 }
 
-function appendVoicemailRecording(twiml, { language = null } = {}) {
+function spokeVoicemailBrand(numberConfig = null) {
+  const name = numberConfig && typeof numberConfig.spokenName === 'string' ? numberConfig.spokenName.trim() : '';
+  return name || null;
+}
+
+// Spoke-site lines speak their own brand name on voicemail too (owner ruling
+// 2026-11-20/11-29: never "Waves Pest Control" on a spoke line). Waves lines
+// keep the existing Waves Pest Control wording unchanged.
+function voicemailShortGreeting(numberConfig = null) {
+  const brand = spokeVoicemailBrand(numberConfig);
+  return brand ? `Thanks for calling ${brand}. ${VOICEMAIL_SHORT_BODY}` : VOICEMAIL_SHORT_GREETING;
+}
+
+function numberConfigForWebhook(req, fallback = null) {
+  const fallbackPhone = typeof fallback === 'string'
+    ? fallback
+    : (fallback && typeof fallback === 'object' ? fallback.to_phone : null);
+  const raw = (req && req.body && (req.body.To || req.body.Called)) || fallbackPhone || null;
+  if (!raw) return null;
+  return TWILIO_NUMBERS.findByNumber(toE164(raw) || raw);
+}
+
+function appendVoicemailRecording(twiml, { language = null, numberConfig = null } = {}) {
+  const isSpokeBrand = Boolean(spokeVoicemailBrand(numberConfig));
   if (/^es/i.test(String(language || ''))) {
     // Spanish failover (GATE_VOICE_SPANISH_MENU): a caller who chose Spanish
     // never hears English voicemail. The asset is optional — without it the
@@ -991,12 +1010,12 @@ function appendVoicemailRecording(twiml, { language = null } = {}) {
     const spanishAudio = process.env.WAVES_VOICEMAIL_URL_ES;
     if (spanishAudio) twiml.play(spanishAudio);
     twiml.say(SPANISH_SAY, 'Su mensaje será grabado y transcrito.');
-  } else if (voicemailGreetingMode() === 'recorded') {
-    // The recorded brand greeting (21s). The sentence that used to follow it
-    // repeated what the greeting already says and is dropped.
+  } else if (voicemailGreetingMode() === 'recorded' && !isSpokeBrand) {
+    // The recorded brand greeting (21s) names Waves Pest Control, so it plays
+    // on Waves lines only — spoke lines always use their own brand TTS below.
     twiml.play(process.env.WAVES_VOICEMAIL_URL || DEFAULT_VOICEMAIL_ASSET);
   } else {
-    twiml.say({ voice: SAY_VOICE }, VOICEMAIL_SHORT_GREETING);
+    twiml.say({ voice: SAY_VOICE }, voicemailShortGreeting(numberConfig));
   }
   twiml.record({
     maxLength: 120,
@@ -1110,7 +1129,7 @@ async function appendRelayTransfer(req, twiml, callSid, handoff = {}, recoveryFa
       }
       if (recoveryFallback && !(Number(stamped) > 0)) return stamped == null ? 'unconfirmed' : 'bare';
       queueVoiceMessageSync(callSid);
-      appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req) });
+      appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req), numberConfig: numberConfigForWebhook(req) });
       return 'voicemail';
     }
   }
@@ -1130,7 +1149,7 @@ async function appendRelayTransfer(req, twiml, callSid, handoff = {}, recoveryFa
       if (recoveryFallback && !(Number(stamped) > 0)) return stamped == null ? 'unconfirmed' : 'bare';
       queueVoiceMessageSync(callSid);
     }
-    appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req) });
+    appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req), numberConfig: numberConfigForWebhook(req) });
     return 'voicemail';
   }
   appendStaffRingDial(twiml, forwardNumbers, 30, { language: relayCompleteLanguage(req) });
@@ -1188,7 +1207,7 @@ function languageVestibule({ routingConfig, handoffKind, reentry }) {
   const { isEnabled } = require('../config/feature-gates');
   if (!isEnabled('voiceSpanishMenu')) return null;
   if (!routingConfig || routingConfig.spanishMenuEnabled !== true) return null;
-  if (handoffKind !== 'relay') return null;
+  if (handoffKind !== 'relay' && handoffKind !== 'gpt_live') return null;
   return { relayUrl: String(routingConfig.agentEndpoint || '').trim(), voice: routingConfig.spanishVoice || null };
 }
 
@@ -1325,7 +1344,7 @@ function trustedRelayHostnames() {
   }
   return set;
 }
-function isRelayEndpoint(endpoint) {
+function isTrustedRelayUrl(endpoint, matchesPath) {
   let url;
   try {
     url = new URL(endpoint);
@@ -1335,14 +1354,28 @@ function isRelayEndpoint(endpoint) {
   const secureWs = url.protocol === 'wss:';
   const localDevWs = url.protocol === 'ws:' && /^(localhost|127\.0\.0\.1)$/.test(url.hostname);
   if (!(secureWs || localDevWs)) return false;
-  if (url.pathname !== RELAY_WS_PATH) return false;
+  if (!matchesPath(url.pathname)) return false;
   return trustedRelayHostnames().has(url.hostname); // host must be OUR portal origin
+}
+function isRelayEndpoint(endpoint) {
+  return isTrustedRelayUrl(endpoint, (pathname) => pathname === RELAY_WS_PATH);
+}
+function isLiveEndpoint(endpoint) {
+  return isTrustedRelayUrl(endpoint, (pathname) => pathname === '/ws/voice-live' || pathname === '/ws/voice-live/');
+}
+function gptLiveProductionConfigured() {
+  const gates = require('../config/feature-gates');
+  return Boolean(gates.voiceGptLiveProductionLive?.()) && Boolean(process.env.OPENAI_API_KEY);
 }
 function agentHandoffKind(config) {
   const endpoint = String(config?.agentEndpoint || '').trim();
   if (!endpoint) return 'none';
   if (/^wss?:\/\//i.test(endpoint)) {
-    return (isRelayEndpoint(endpoint) && isRelayAttached()) ? 'relay' : 'relay_disabled';
+    if (!isRelayAttached()) return 'relay_disabled';
+    const prodReady = gptLiveProductionConfigured();
+    if (isLiveEndpoint(endpoint)) return prodReady ? 'gpt_live' : 'relay_disabled';
+    if (isRelayEndpoint(endpoint)) return prodReady ? 'gpt_live' : 'relay';
+    return 'relay_disabled';
   }
   return 'dial';
 }
@@ -1611,7 +1644,7 @@ router.post('/voice', async (req, res) => {
       logger.info(`[preconnect-screen] no key from ${maskPhone(From)} (${maskSid(CallSid)}) — routing to Waves voicemail`);
       const failTwiml = new VoiceResponse();
       failTwiml.play(greetingUrl);
-      appendVoicemailRecording(failTwiml);
+      appendVoicemailRecording(failTwiml, { numberConfig });
       return res.type('text/xml').send(failTwiml.toString());
     }
     if (screenReentry === 'passed') {
@@ -1665,7 +1698,7 @@ router.post('/voice', async (req, res) => {
         // Only shorten the staff ring when the AI can ACTUALLY back the call up
         // (a reachable agent + backstop enabled). A wss endpoint with the relay
         // server off is NOT reachable → keep the full 30s staff ring.
-        const agentReachable = handoffKind === 'relay' || handoffKind === 'dial';
+        const agentReachable = handoffKind === 'relay' || handoffKind === 'gpt_live' || handoffKind === 'dial';
         const backstopActive = agentReachable && routingConfig.noAnswerBackstopEnabled !== false;
         if (backstopActive) ringTimeoutSec = routingConfig.ringTimeoutSec || 30;
         vestibule = languageVestibule({ routingConfig, handoffKind, reentry: langReentry });
@@ -1676,35 +1709,74 @@ router.post('/voice', async (req, res) => {
         if (spanishChosen) {
           const spanishLeg = languageVestibule({ routingConfig, handoffKind, reentry: false });
           if (spanishLeg) {
-            logger.info(`[voice] Spanish vestibule: press 2 → es-US relay for ${maskSid(CallSid)}`);
-            // Bounded (codex #3561 r2): the caller who pressed 2 must hear
-            // the Spanish leg even if this row is locked. The failover path
-            // does not depend on this stamp (it rides the signed action URL);
-            // the persistence path re-proves from it and simply declines
-            // when it is absent.
-            const stamped = await withDeadline(
-              db('call_log').where('twilio_call_sid', CallSid)
-                .update({
-                  answered_by: 'ai_agent',
-                  metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ caller_language: 'es' })]),
-                  updated_at: new Date(),
-                })
-                .catch((err) => { logger.warn(`[voice] Spanish language stamp skipped for ${maskSid(CallSid)}: ${err.message}`); return null; }),
-            );
-            if (stamped == null) logger.warn(`[voice] Spanish language stamp did not settle in time for ${maskSid(CallSid)} — routing anyway`);
-            // Profile stamped before the relay opens — same reason as the
-            // English legs (codex r13 P2).
-            const relayOpts = spanishRelayOptions();
-            // The English answer already stamped the active profile; an empty
-            // Spanish resolution (English-only profile dropped) clears it.
-            await withDeadline(stampRelayProfile(CallSid, relayOpts, { clearWhenEmpty: Boolean(activeRelayTwiMLOptions().relayProfileId) }));
-            return res.type('text/xml').send(buildSpanishRelayTwiML({ vestibule: spanishLeg, callSid: CallSid, relayOpts }));
+            if (handoffKind === 'gpt_live') {
+              const live = await tryStartProductionGptLive({
+                callSid: CallSid,
+                routingConfig,
+                language: 'es',
+                playSpanishWelcome: true,
+                reuseUnadmitted: langReentry,
+                timeoutRestore: () => db('call_log').where('twilio_call_sid', CallSid)
+                  .where('answered_by', 'ai_agent').whereNull('call_outcome')
+                  .update({ answered_by: 'voicemail', call_outcome: 'voicemail', updated_at: new Date() }),
+              });
+              if (live.ok) {
+                logger.info(`[voice] Spanish vestibule: press 2 → gpt_live es-US for ${maskSid(CallSid)}`);
+                return res.type('text/xml').send(live.xml);
+              }
+              logger.warn(`[voice] Spanish gpt_live unavailable (${live.reason}) for ${maskSid(CallSid)} — falling back`);
+              const spanishDecision = decideVoiceRoute({ phase: 'initial', gateEnabled: true, config: routingConfig, now: new Date() });
+              if (spanishDecision.action === 'agent') {
+                return res.type('text/xml').send(await buildGptLiveFallbackVoicemailTwiml({
+                  callSid: CallSid, greetingUrl: null, language: 'es', playSpanishDisclosure: true, numberConfig,
+                }));
+              }
+            } else {
+              logger.info(`[voice] Spanish vestibule: press 2 → es-US relay for ${maskSid(CallSid)}`);
+              // Bounded (codex #3561 r2): the caller who pressed 2 must hear
+              // the Spanish leg even if this row is locked. The failover path
+              // does not depend on this stamp (it rides the signed action URL);
+              // the persistence path re-proves from it and simply declines
+              // when it is absent.
+              const stamped = await withDeadline(
+                db('call_log').where('twilio_call_sid', CallSid)
+                  .update({
+                    answered_by: 'ai_agent',
+                    metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ caller_language: 'es' })]),
+                    updated_at: new Date(),
+                  })
+                  .catch((err) => { logger.warn(`[voice] Spanish language stamp skipped for ${maskSid(CallSid)}: ${err.message}`); return null; }),
+              );
+              if (stamped == null) logger.warn(`[voice] Spanish language stamp did not settle in time for ${maskSid(CallSid)} — routing anyway`);
+              // Profile stamped before the relay opens — same reason as the
+              // English legs (codex r13 P2).
+              const relayOpts = spanishRelayOptions();
+              // The English answer already stamped the active profile; an empty
+              // Spanish resolution (English-only profile dropped) clears it.
+              await withDeadline(stampRelayProfile(CallSid, relayOpts, { clearWhenEmpty: Boolean(activeRelayTwiMLOptions().relayProfileId) }));
+              return res.type('text/xml').send(buildSpanishRelayTwiML({ vestibule: spanishLeg, callSid: CallSid, relayOpts }));
+            }
+          } else {
+            logger.warn(`[voice] Spanish chosen but no Spanish session can start (${handoffKind}) for ${maskSid(CallSid)} — continuing in English`);
           }
-          logger.warn(`[voice] Spanish chosen but no Spanish session can start (${handoffKind}) for ${maskSid(CallSid)} — continuing in English`);
         }
         const decision = decideVoiceRoute({ phase: 'initial', gateEnabled: true, config: routingConfig, now: new Date() });
         if (decision.action === 'agent' && agentReachable) {
           logger.info(`[voice] AI answers-first (${decision.reason}, ${handoffKind}) for ${maskSid(CallSid)}`);
+          if (handoffKind === 'gpt_live') {
+            const live = await tryStartProductionGptLive({
+              callSid: CallSid,
+              routingConfig,
+              greetingUrl,
+              vestibule,
+              reuseUnadmitted: langReentry,
+              timeoutRestore: () => db('call_log').where('twilio_call_sid', CallSid)
+                .where('answered_by', 'ai_agent').whereNull('call_outcome')
+                .update({ answered_by: 'voicemail', call_outcome: 'voicemail', updated_at: new Date() }),
+            });
+            if (live.ok) return res.type('text/xml').send(live.xml);
+            return res.type('text/xml').send(await buildGptLiveFallbackVoicemailTwiml({ callSid: CallSid, greetingUrl, numberConfig }));
+          }
           await db('call_log').where('twilio_call_sid', CallSid)
             .update({ answered_by: 'ai_agent', updated_at: new Date() })
             .catch(() => {});
@@ -1755,7 +1827,7 @@ router.post('/voice', async (req, res) => {
         call_outcome: 'voicemail',
         updated_at: new Date(),
       });
-      appendVoicemailRecording(twiml);
+      appendVoicemailRecording(twiml, { numberConfig });
       return res.type('text/xml').send(twiml.toString());
     }
 
@@ -1842,10 +1914,11 @@ async function holdVoicemailTwiml(callSid) {
   }
 }
 
-// What /call-complete answers when the dial ended and the call is an answered one: today's empty response, except
-// for a conference call the hold timer sent to voicemail.
-async function answeredCallTwiml(query, callSid) {
-  return (query.conf === '1' && await holdVoicemailTwiml(callSid)) || EMPTY_RESPONSE_XML;
+// What /call-complete answers when the dial ended and the call is an answered one: null unless a conference
+// call's hold timer sent it to voicemail.
+async function pendingHoldVoicemailTwiml(query, callSid, shouldRecordVoicemail) {
+  if (shouldRecordVoicemail || query.conf !== '1') return null;
+  return holdVoicemailTwiml(callSid);
 }
 
 router.post('/call-complete', async (req, res) => {
@@ -1891,8 +1964,13 @@ router.post('/call-complete', async (req, res) => {
       }
     }
 
+    const holdVoicemailXml = await pendingHoldVoicemailTwiml(req.query, CallSid, shouldRecordVoicemail);
+
     const callUpdate = {
-      status,
+      // Hold voicemail keeps the caller on the line for up to 120 s inside the call's own recording:
+      // defer stamping terminal status='completed' until /call-status on actual hangup so card-pause
+      // recovery does not abort mid-voicemail.
+      ...(holdVoicemailXml ? {} : { status }),
       // A Sandy transfer (PR 2A) reaches this Dial AFTER the relay leg: the
       // AI portion (row created → packet transferred_at) is added back so the
       // saved duration is the whole call, not the staff leg (codex r1 P2).
@@ -1948,7 +2026,7 @@ router.post('/call-complete', async (req, res) => {
       // voicemail: a transient DB incident must not route a caller who asked
       // for a person back to Sandy (hook P1).
       const transferRow = await withDeadline(
-        db('call_log').where('twilio_call_sid', CallSid).first('metadata', 'call_outcome').then((r) => r || false),
+        db('call_log').where('twilio_call_sid', CallSid).first('metadata', 'call_outcome', 'to_phone').then((r) => r || false),
         STAMP_DEADLINE_MS,
         'unconfirmed',
       );
@@ -1971,6 +2049,20 @@ router.post('/call-complete', async (req, res) => {
           });
           if (decision.action === 'agent') {
             const handoffKind = agentHandoffKind(routingConfig);
+            if (handoffKind === 'gpt_live') {
+              logger.info(`[call-complete] AI backstop gpt_live (${decision.reason}) for ${maskSid(CallSid)}`);
+              const live = await tryStartProductionGptLive({
+                callSid: CallSid,
+                routingConfig,
+                language: relayCompleteLanguage(req),
+                resetStatus: true,
+                timeoutRestore: () => db('call_log').where('twilio_call_sid', CallSid)
+                  .where('answered_by', 'ai_agent').whereNull('call_outcome')
+                  .update({ status, answered_by: answeredBy, call_outcome: 'voicemail', updated_at: new Date() }),
+              });
+              if (live.ok) return res.type('text/xml').send(live.xml);
+              logger.warn(`[call-complete] backstop gpt_live skipped (${live.reason}) for ${maskSid(CallSid)} — voicemail`);
+            }
             if (handoffKind === 'relay') {
               logger.info(`[call-complete] AI backstop relay (${decision.reason}) for ${maskSid(CallSid)}`);
               // Handed to the agent — correct the voicemail outcome stamped above
@@ -2024,13 +2116,18 @@ router.post('/call-complete', async (req, res) => {
       } catch (agentErr) {
         logger.error(`[call-complete] backstop routing failed; using voicemail: ${agentErr.message}`);
       }
-      if (!handedToAgent) appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req) });
+      if (!handedToAgent) {
+        appendVoicemailRecording(twiml, {
+          language: relayCompleteLanguage(req),
+          numberConfig: numberConfigForWebhook(req, transferRow),
+        });
+      }
       return res.type('text/xml').send(twiml.toString());
     }
 
     // A conference call the hold timer sent to voicemail: the room ended, the caller leaves a message inside
     // this call's own recording. Any other call keeps today's empty answer.
-    res.type('text/xml').send(await answeredCallTwiml(req.query, CallSid));
+    res.type('text/xml').send(holdVoicemailXml || EMPTY_RESPONSE_XML);
   } catch (err) {
     logger.error(`Call complete webhook error: ${err.message}`);
     notifyTwilioFailure({
@@ -2081,6 +2178,7 @@ router.post('/relay-complete', async (req, res) => {
   const handoff = parseHandoffData(body.HandoffData);
   if (!failed) {
     if (handoff.reason === 'transfer') await appendRelayTransfer(req, twiml, callSid, handoff);
+    else await require('../services/voice-agent/relay-post-call-sms').confirmRelayCompleteForWrapup(db, { callSid, sandbox, generation: req.query.gen });
     return res.type('text/xml').send(twiml.toString());
   }
 
@@ -2119,9 +2217,83 @@ router.post('/relay-complete', async (req, res) => {
     if (!sandbox) queueVoiceMessageSync(callSid);
   }
   if (sandbox) twiml.hangup();
-  else appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req) });
+  else appendVoicemailRecording(twiml, { language: relayCompleteLanguage(req), numberConfig: numberConfigForWebhook(req) });
   res.type('text/xml').send(twiml.toString());
 });
+
+// =========================================================================
+// POST /api/webhooks/twilio/live-complete — <Connect action> for production GPT-Live
+//
+// Transfer handoffs ring staff once via appendRelayTransfer. Stream/bridge
+// failures or unadmitted live handshakes fail open to Waves voicemail. Normal
+// completions sync the inbox message and NEVER trigger post-call wrap-up SMS
+// (owner 2026-11-29 ruling).
+// =========================================================================
+function shouldFallbackLiveComplete({ row, liveMeta, errorCode, streamStatus, callStatus, outcomeTerminal }) {
+  const twilioFailed = Boolean(errorCode) || ['failed', 'error', 'disconnected'].includes(streamStatus);
+  if (twilioFailed || liveMeta.failed === true) return true;
+  if (callStatus !== 'in-progress') return false;
+  if (row === null) return true;
+  return Boolean(row) && liveMeta.mode === 'production' && !liveMeta.close_reason && !outcomeTerminal;
+}
+
+async function stampLiveCompleteVoicemail(callSid, outcomes) {
+  await withDeadline(
+    db('call_log').where('twilio_call_sid', callSid)
+      .where((q) => q.whereNull('call_outcome').orWhereNotIn('call_outcome', outcomes))
+      .update({ answered_by: 'voicemail', call_outcome: 'voicemail', updated_at: new Date() })
+      .catch((err) => logger.warn(`[live-complete] fallback stamp failed for ${maskSid(callSid)}: ${err.message}`)),
+    STAMP_DEADLINE_MS,
+    null,
+  );
+  queueVoiceMessageSync(callSid);
+}
+
+async function handleLiveCompleteWebhook(req, res) {
+  const body = req.body || {};
+  const callSid = body.CallSid;
+  const errorCode = [body.ErrorCode, body.errorCode].find(Boolean);
+  const streamStatus = String(body.SessionStatus || body.sessionStatus || body.StreamStatus || body.streamStatus || '').toLowerCase();
+  const callStatus = String(body.CallStatus || '').toLowerCase();
+  const twiml = new VoiceResponse();
+
+  const row = callSid
+    ? await withDeadline(
+      db('call_log').where('twilio_call_sid', callSid)
+        .first('source', 'status', 'answered_by', 'call_outcome', 'metadata', 'to_phone')
+        .then((r) => r || false),
+      STAMP_DEADLINE_MS,
+      null,
+    )
+    : false;
+  const { isInternalCallSource, RELAY_TERMINAL_OUTCOMES } = require('../services/voice-agent/relay-protocol');
+  if (row && (isInternalCallSource(row.source) || row.source === 'collections_voice')) {
+    twiml.hangup();
+    return res.type('text/xml').send(twiml.toString());
+  }
+  const meta = parseJsonObject(row && row.metadata);
+  const liveMeta = parseJsonObject(meta.gpt_live);
+  const handoff = parseJsonObject(meta.gpt_live_handoff);
+
+  if (handoff.reason === 'transfer') {
+    await appendRelayTransfer(req, twiml, callSid, handoff);
+    return res.type('text/xml').send(twiml.toString());
+  }
+
+  const outcomeTerminal = Boolean(row && RELAY_TERMINAL_OUTCOMES.includes(row.call_outcome));
+  if (shouldFallbackLiveComplete({ row, liveMeta, errorCode, streamStatus, callStatus, outcomeTerminal })) {
+    if (callSid) await stampLiveCompleteVoicemail(callSid, RELAY_TERMINAL_OUTCOMES);
+    appendVoicemailRecording(twiml, {
+      language: relayCompleteLanguage(req),
+      numberConfig: numberConfigForWebhook(req, row && row.to_phone),
+    });
+    return res.type('text/xml').send(twiml.toString());
+  }
+
+  if (callSid) queueVoiceMessageSync(callSid);
+  return res.type('text/xml').send(twiml.toString());
+}
+router.post('/live-complete', handleLiveCompleteWebhook);
 
 /**
  * PR 2B — the one reconnect. The claim is ONE bounded, fenced UPDATE
@@ -2332,7 +2504,7 @@ async function appendSecondFailureTransfer(req, twiml, callSid, recoveryFallback
 // tools (lead, re-service, booking) without running them — a test call, or
 // a stranger dialling the test number, can never create dispatch work.
 //
-// Cell selection: a two-digit DTMF code inside the first three seconds picks
+// Cell selection: a two-digit DTMF code inside the first six seconds picks
 // a relay profile (relay-profiles SANDBOX_CELLS; '99' = raw
 // VOICE_RELAY_SANDBOX_ATTRS) — the audio runner sends it with `sendDigits`. A
 // human caller who waits gets the production profile, i.e. exactly what a
@@ -2343,7 +2515,23 @@ async function appendSecondFailureTransfer(req, twiml, callSid, recoveryFallback
 // =========================================================================
 const RELAY_SANDBOX_CELL_ACTION = '/api/webhooks/twilio/relay-sandbox/cell';
 const RELAY_COMPLETE_ACTION_SANDBOX = `${RELAY_COMPLETE_ACTION}?sandbox=1`;
-const SANDBOX_CELL_GATHER_TIMEOUT_SEC = 3;
+const SANDBOX_CELL_GATHER_TIMEOUT_SEC = 6;
+// Remastered telephony disclosure WAV (-16 LUFS, 8 kHz mono PCM, trimmed dead air,
+// exact FL §934.03 spoken notice preserved). Served publicly via express.static
+// from client/public/audio/waves-greeting-notice.wav (same path pattern as
+// ringback-us.wav and voicemail-tone.wav).
+const PRACTICE_GREETING_PATH = '/audio/waves-greeting-notice.wav';
+
+function practiceGreetingUrl(req) {
+  const override = String(process.env.VOICE_SANDBOX_GREETING_URL || '').trim();
+  if (override) {
+    try {
+      const parsed = new URL(override);
+      if (parsed.protocol === 'https:' && parsed.hostname) return parsed.toString();
+    } catch { /* fall through to deploy-local remastered WAV */ }
+  }
+  return `https://${sandboxRelayHost(req)}${PRACTICE_GREETING_PATH}`;
+}
 
 // ⭐ FAIL CLOSED ON A LIVE LINE. The sandbox is a DRY RUN: a registered Waves
 // number pointed here would silently swallow genuine callers (no lead, no
@@ -2620,11 +2808,87 @@ router.post('/tech-voice-complete', (req, res) => {
   res.type('text/xml').send(twiml.toString());
 });
 
+async function respondSandboxGatherRelay(req, res, callSid, recordingOk) {
+  const twiml = new VoiceResponse();
+  // The recording disclosure (FL §934.03 — the sandbox number is publicly
+  // dialable and the relay transcribes every caller) plays INSIDE the cell
+  // <Gather>, so digits count from the first second of the call: a runner
+  // that sends its cell code at answer is heard (Twilio drops digits sent
+  // before a <Gather> starts). A human caller presses nothing, hears the
+  // whole disclosure, and falls through to the default relay in the SAME
+  // document after the timeout. The cell continuation replays the
+  // disclosure (a digit cut it short) and then renders the relay.
+  const gather = twiml.gather({
+    input: 'dtmf',
+    numDigits: 2,
+    timeout: SANDBOX_CELL_GATHER_TIMEOUT_SEC,
+    action: RELAY_SANDBOX_CELL_ACTION,
+    method: 'POST',
+    // A document that records must not let a key cut the disclosure short
+    // and then fall through to the recording. Twilio's default finish key
+    // does exactly that: a lone "#" ends the <Gather> with no digits, so no
+    // action is requested and the next verb runs. With no finish key every
+    // key press is input, so it reaches the cell handler, which replays the
+    // disclosure outside any <Gather> before it records.
+    ...(recordingOk ? { finishOnKey: '' } : {}),
+  });
+  gather.play(practiceGreetingUrl(req));
+  const gatherInner = twiml.toString().replace(/^<\?xml[^>]*\?>/, '').replace(/^<Response>/, '').replace(/<\/Response>$/, '');
+  // No digits ⇒ this document's relay opens with the production profile.
+  await stampRelayProfile(callSid, activeRelayTwiMLOptions());
+  const relayXml = sandboxRelayXml({ callSid, req });
+  logger.info(`[relay-sandbox] answering ${maskSid(callSid)} from=${maskPhone(req.body?.From)}`);
+  return res.type('text/xml').send(relayXml.replace('<Response>', `<Response>${gatherInner}${recordingOk ? SANDBOX_RECORDING_XML : ''}`));
+}
+
+async function respondSandboxRelayCell(req, res, callSid, cell, recordingOk) {
+  // Log only the static allowlisted profile ID (never raw query text).
+  const profileLabel = cell ? cell.relayProfileId : 'production_profile';
+  logger.info(`[relay-sandbox] direct profile → ${profileLabel} ${maskSid(callSid)}`);
+  await stampRelayProfile(callSid, cell || activeRelayTwiMLOptions());
+  const notice = new VoiceResponse();
+  notice.play(practiceGreetingUrl(req));
+  const noticeInner = notice.toString().replace(/^<\?xml[^>]*\?>/, '').replace(/^<Response>/, '').replace(/<\/Response>$/, '');
+  return res.type('text/xml').send(sandboxRelayXml({ callSid, cell, req }).replace('<Response>', `<Response>${noticeInner}${recordingOk ? SANDBOX_RECORDING_XML : ''}`));
+}
+
+function resolveSandboxAnswerMode(req) {
+  // Gate off ⇒ always the documented <Gather> keypad flow, byte-identical
+  // regardless of any query parameter (?cell=71/72/99 included).
+  if (!require('../config/feature-gates').voiceGptLiveTestLive()) return { kind: 'gather' };
+  const mode = String(req.query?.mode || '').trim().toLowerCase();
+  if (mode === 'menu') return { kind: 'gather' };
+  const queryCell = String(req.query?.cell || '').trim();
+  if (queryCell) {
+    const liveCell = gptLiveCellFor(queryCell);
+    if (liveCell) return { kind: 'gpt_live', liveCell };
+    const { resolveSandboxCell } = require('../services/voice-agent/relay-profiles');
+    const relayCell = resolveSandboxCell(queryCell);
+    // Cell 99 explicitly selects the ConversationRelay raw-attrs path: when
+    // VOICE_RELAY_SANDBOX_ATTRS is unset/invalid, keep the keypad fallback to
+    // the production relay profile instead of reserving GPT-Live Marin.
+    if (relayCell || queryCell === '99') return { kind: 'relay_cell', cell: relayCell };
+  }
+  if (process.env.VOICE_SANDBOX_MENU_DEFAULT === 'true') return { kind: 'gather' };
+  return { kind: 'gpt_live', liveCell: GPT_LIVE_DEFAULT_CELL };
+}
+
 router.post('/relay-sandbox', async (req, res) => {
   try {
     if (!isSandboxCall(req)) return refuseSandbox(req, res, 'not the sandbox number');
     const { CallSid, From, To, CallStatus } = req.body || {};
     if (!CallSid) return refuseSandbox(req, res, 'no CallSid');
+    // GATE_VOICE_GPT_LIVE_TEST on (owner 2026-11-28): plain /relay-sandbox
+    // connects straight to GPT-Live Marin (cell 71); ?cell=72 selects Delta,
+    // ?cell=<code> selects a relay profile directly, and ?mode=menu preserves
+    // the 2-digit <Gather> keypad menu for runners/testers. Any GPT-Live path
+    // spends money (ledger reservation + Twilio REST time limit), so fail
+    // closed on unsigned/tampered deliveries BEFORE any DB write.
+    const answerMode = resolveSandboxAnswerMode(req);
+    if (answerMode.kind === 'gpt_live' && !gptLiveRequestSigned(req)) {
+      logger.warn(`[gpt-live] unsigned or invalid Twilio signature — refused ${maskSid(CallSid)}`);
+      return gptLiveSayAndHangup(res, 'The GPT-Live test is not available right now. Goodbye.');
+    }
     const twiml = new VoiceResponse();
     const { VOICE_RELAY_SANDBOX_SOURCE, RELAY_FAILED_OUTCOME } = require('../services/voice-agent/relay-protocol');
     // EVERY sandbox call gets its row (the public-route contract), the
@@ -2702,35 +2966,15 @@ router.post('/relay-sandbox', async (req, res) => {
       twiml.hangup();
       return res.type('text/xml').send(twiml.toString());
     }
-    // The recording disclosure (FL §934.03 — the sandbox number is publicly
-    // dialable and the relay transcribes every caller) plays INSIDE the cell
-    // <Gather>, so digits count from the first second of the call: a runner
-    // that sends its cell code at answer is heard (Twilio drops digits sent
-    // before a <Gather> starts). A human caller presses nothing, hears the
-    // whole disclosure, and falls through to the default relay in the SAME
-    // document after the timeout. The cell continuation replays the
-    // disclosure (a digit cut it short) and then renders the relay.
-    const gather = twiml.gather({
-      input: 'dtmf',
-      numDigits: 2,
-      timeout: SANDBOX_CELL_GATHER_TIMEOUT_SEC,
-      action: RELAY_SANDBOX_CELL_ACTION,
-      method: 'POST',
-      // A document that records must not let a key cut the disclosure short
-      // and then fall through to the recording. Twilio's default finish key
-      // does exactly that: a lone "#" ends the <Gather> with no digits, so no
-      // action is requested and the next verb runs. With no finish key every
-      // key press is input, so it reaches the cell handler, which replays the
-      // disclosure outside any <Gather> before it records.
-      ...(recordingOk ? { finishOnKey: '' } : {}),
-    });
-    gather.play(wavesGreetingUrl());
-    const gatherInner = twiml.toString().replace(/^<\?xml[^>]*\?>/, '').replace(/^<Response>/, '').replace(/<\/Response>$/, '');
-    // No digits ⇒ this document's relay opens with the production profile.
-    await stampRelayProfile(CallSid, activeRelayTwiMLOptions());
-    const relayXml = sandboxRelayXml({ callSid: CallSid, req });
-    logger.info(`[relay-sandbox] answering ${maskSid(CallSid)} from=${maskPhone(From)}`);
-    return res.type('text/xml').send(relayXml.replace('<Response>', `<Response>${gatherInner}${recordingOk ? SANDBOX_RECORDING_XML : ''}`));
+    // Direct GPT-Live default (Marin 71, or ?cell=72 Delta): one short
+    // remastered disclosure clip, then straight into the Media Stream.
+    if (answerMode.kind === 'gpt_live') {
+      return await respondGptLiveCell(req, res, CallSid, answerMode.liveCell, recordingOk ? SANDBOX_RECORDING_XML : '');
+    }
+    if (answerMode.kind === 'relay_cell') {
+      return await respondSandboxRelayCell(req, res, CallSid, answerMode.cell, recordingOk);
+    }
+    return await respondSandboxGatherRelay(req, res, CallSid, recordingOk);
   } catch (err) {
     logger.error(`[relay-sandbox] error: ${err.message}`);
     return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>');
@@ -2739,17 +2983,25 @@ router.post('/relay-sandbox', async (req, res) => {
 
 // =========================================================================
 // GPT-Live trial (GATE_VOICE_GPT_LIVE_TEST, owner 2026-11-19, spend cap $5).
-// Cell codes 71 / 72 on the sandbox number connect the call to OpenAI's
-// GPT-Live model through Twilio Media Streams (services/voice-agent/
-// live-bridge.js) instead of ConversationRelay, so the owner can compare the
-// two by ear. Twilio does not allow a query string on a <Stream> url, so the
-// CallSid and the per-call token ride as path segments of /ws/voice-live/.
+// Owner 2026-11-28 explicit approval: make GPT-Live Marin (cell 71) the direct
+// default on /relay-sandbox (941-241-2993) with no keypad wait or double replay.
+// Spend impact vs replaced ConversationRelay default: OpenAI GPT-Live ($0.05/min)
+// + Twilio Media Streams (~$0.004/min) = ~$0.054/min, cheaper per minute than
+// Twilio ConversationRelay ($0.07/min + LLM/TTS), bounded by the $5 OpenAI
+// ledger cap and 10-min call cap (~1-2 test calls/day ≈ $0.11-$0.22/day,
+// $3-$5/mo hard-capped on voice minutes). Cell codes 71 / 72 remain callable
+// via /relay-sandbox?cell=72, /relay-sandbox?mode=menu, and /relay-sandbox/cell.
+// Twilio does not allow a query string on a <Stream> url, so the CallSid and
+// the per-call token ride as path segments of /ws/voice-live/.
 // =========================================================================
 const GPT_LIVE_COMPLETE_ACTION = '/api/webhooks/twilio/relay-sandbox/live-complete';
 const GPT_LIVE_CELLS = new Map([['71', 'marin'], ['72', 'delta']]);
+const GPT_LIVE_DEFAULT_CELL = Object.freeze({ cell: '71', voice: 'marin' });
 const GPT_LIVE_TIME_LIMIT_S = 600;
 const GPT_LIVE_DEFAULT_MAX_USD = 5; // the owner's spend yes, 2026-11-19: $5 of OpenAI charges in all
 const GPT_LIVE_BUDGET_LOCK = 'voice_gpt_live_budget';
+const GPT_LIVE_PROD_DEFAULT_MONTHLY_USD = 50; // owner 2026-11-29 monthly safety cap ($0.054/min ~ $20-$40/mo normal)
+const GPT_LIVE_PROD_BUDGET_LOCK = 'voice_gpt_live_prod_budget';
 // The spend ledger is its own table (migration 20261120020000), never call_log:
 // call_log rows can be deleted (spam disposition, orphan cleanup), and a
 // deleted row must not give back billed spend. A row counts its settled cost,
@@ -2769,17 +3021,23 @@ function gptLiveCellFor(digits) {
   return { cell: digits, voice: GPT_LIVE_CELLS.get(digits) };
 }
 
+function parseNonNegativeBudgetUsd(raw, defaultValue) {
+  if (raw === undefined) return defaultValue;
+  const text = String(raw).trim();
+  const value = Number(text);
+  return /^\d+(\.\d{1,4})?$/.test(text) && Number.isFinite(value) ? value : null;
+}
+
 // The default applies only when the variable is absent. A set value that is
 // not a plain, finite non-negative number with at most 4 decimals (the
 // ledger's $0.0001 scale): "", "$1", "-1", "five", "0.52499", or 400 digits
 // that overflow to Infinity, is a mistake: null, and the reservation refuses
 // the call rather than guess a cap.
 function gptLiveMaxUsd() {
-  const raw = process.env.VOICE_GPT_LIVE_TEST_MAX_USD;
-  if (raw === undefined) return GPT_LIVE_DEFAULT_MAX_USD;
-  const text = String(raw).trim();
-  const value = Number(text);
-  return /^\d+(\.\d{1,4})?$/.test(text) && Number.isFinite(value) ? value : null;
+  return parseNonNegativeBudgetUsd(process.env.VOICE_GPT_LIVE_TEST_MAX_USD, GPT_LIVE_DEFAULT_MAX_USD);
+}
+function gptLiveProdMonthlyMaxUsd() {
+  return parseNonNegativeBudgetUsd(process.env.VOICE_GPT_LIVE_MONTHLY_BUDGET_USD, GPT_LIVE_PROD_DEFAULT_MONTHLY_USD);
 }
 
 // Reserve one call's worst-case OpenAI cost (live-bridge PER_CALL_RESERVE_USD:
@@ -2802,11 +3060,12 @@ async function reserveGptLiveCall(callSid, { cell, voice, token }) {
     if (maxUsd === null) throw new Error('VOICE_GPT_LIVE_TEST_MAX_USD is not a plain non-negative number');
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [GPT_LIVE_BUDGET_LOCK]);
     await trx(GPT_LIVE_LEDGER)
+      .where({ mode: 'sandbox' })
       .whereNull('admitted_at')
       .whereNull('cost_usd')
       .whereRaw("created_at < now() - (? * interval '1 second')", [GPT_LIVE_ADMIT_WINDOW_S])
       .update({ cost_usd: 0, settled_at: trx.fn.now() });
-    const row = await trx(GPT_LIVE_LEDGER).first(trx.raw(GPT_LIVE_SPENT_SQL));
+    const row = await trx(GPT_LIVE_LEDGER).where({ mode: 'sandbox' }).first(trx.raw(GPT_LIVE_SPENT_SQL));
     // Whole ten-thousandths of a dollar (the ledger's numeric(10,4) scale), so
     // the comparison is exact: 0.0450 + 0.525 must fit a 0.57 cap.
     const units = (usd) => Math.round(Number(usd) * 10000);
@@ -2825,6 +3084,150 @@ async function reserveGptLiveCall(callSid, { cell, voice, token }) {
     if (!updated) throw new Error('no unstamped call_log row for this call');
     return true;
   });
+}
+
+async function claimOrReuseProductionLedgerRow(trx, { callSid, maxUsd, reserveUsd, reuseUnadmitted }) {
+  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [GPT_LIVE_PROD_BUDGET_LOCK]);
+  await trx(GPT_LIVE_LEDGER)
+    .where({ mode: 'production' })
+    .whereNull('admitted_at')
+    .whereNull('cost_usd')
+    .whereRaw("created_at < now() - (? * interval '1 second')", [GPT_LIVE_ADMIT_WINDOW_S])
+    .update({ cost_usd: 0, settled_at: trx.fn.now() });
+
+  if (reuseUnadmitted) {
+    const existing = await trx(GPT_LIVE_LEDGER)
+      .where({ call_sid: callSid, mode: 'production' })
+      .first('admitted_at', 'cost_usd');
+    if (existing) {
+      if (existing.admitted_at != null || existing.cost_usd != null) {
+        throw new Error('call already used or settled its GPT-Live reservation');
+      }
+      return { ok: true, reused: true };
+    }
+  }
+
+  const row = await trx(GPT_LIVE_LEDGER)
+    .where({ mode: 'production' })
+    .whereRaw("created_at >= (date_trunc('month', now() AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York')")
+    .first(trx.raw(GPT_LIVE_SPENT_SQL));
+  const units = (usd) => Math.round(Number(usd) * 10000);
+  if (units(row && row.usd) + units(reserveUsd) > units(maxUsd)) return { ok: false, reused: false };
+  const claimed = await trx(GPT_LIVE_LEDGER)
+    .insert({ call_sid: callSid, mode: 'production', reserved_usd: reserveUsd })
+    .onConflict('call_sid').ignore()
+    .returning('call_sid');
+  if (!claimed || !claimed.length) throw new Error('call already claimed a GPT-Live reservation');
+  return { ok: true, reused: false };
+}
+
+// Production monthly GPT-Live budget reservation (mode = 'production', ET
+// calendar month boundary, separate advisory lock so sandbox testing and
+// production calls never consume each other's budget). Returns true when
+// reserved + stamped on an eligible non-internal call_log row, false when the
+// monthly cap is full, or throws on config/DB error (callers fail open to
+// Waves voicemail). When reuseUnadmitted=true (/voice?lang=menu reentry after
+// the initial <Gather> already reserved this CallSid), reuses an existing
+// unadmitted/unsettled reservation and rotates its stream token atomically.
+async function reserveGptLiveProductionCall(callSid, {
+  voice = 'marin', token, language = null, resetStatus = false, reuseUnadmitted = false,
+}) {
+  const { callTokenDigest, INTERNAL_CALL_SOURCES } = require('../services/voice-agent/relay-protocol');
+  const { PER_CALL_RESERVE_USD } = require('../services/voice-agent/live-bridge');
+  return db.transaction(async (trx) => {
+    const maxUsd = gptLiveProdMonthlyMaxUsd();
+    if (maxUsd === null) throw new Error('VOICE_GPT_LIVE_MONTHLY_BUDGET_USD is not a plain non-negative number');
+    const claim = await claimOrReuseProductionLedgerRow(trx, {
+      callSid, maxUsd, reserveUsd: PER_CALL_RESERVE_USD, reuseUnadmitted,
+    });
+    if (!claim.ok) return false;
+    const stamp = {
+      gpt_live: {
+        mode: 'production',
+        voice,
+        started_at: new Date().toISOString(),
+        reserved_usd: PER_CALL_RESERVE_USD,
+        stream_token_sha256: callTokenDigest(token),
+        ...(language ? { language } : {}),
+      },
+      ...(language === 'es' ? { caller_language: 'es' } : {}),
+    };
+    const excludedSources = [...INTERNAL_CALL_SOURCES, 'collections_voice'];
+    const rowStampPredicate = claim.reused ? "(metadata->'gpt_live'->>'mode') = 'production'" : GPT_LIVE_UNCLAIMED_SQL;
+    const updated = await trx('call_log')
+      .where({ twilio_call_sid: callSid })
+      .whereRaw(rowStampPredicate)
+      .where((q) => q.whereNull('source').orWhereNotIn('source', excludedSources))
+      .update({
+        answered_by: 'ai_agent',
+        ...(resetStatus ? { status: 'in-progress', call_outcome: null } : {}),
+        metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(stamp)]),
+        updated_at: new Date(),
+      });
+    if (!updated) throw new Error('no eligible unstamped call_log row for production GPT-Live');
+    return true;
+  });
+}
+
+function buildProductionGptLiveTwiML({ routingConfig, callSid, token, greetingUrl = null, vestibule = null, language = null, playSpanishWelcome = false }) {
+  const { liveStreamUrl, spanishWelcomeGreeting, LIVE_COMPLETE_ACTION } = require('../services/voice-agent/relay-protocol');
+  const host = new URL(String(routingConfig?.agentEndpoint || '').trim()).host;
+  const action = language === 'es' ? `${LIVE_COMPLETE_ACTION}?lang=es` : LIVE_COMPLETE_ACTION;
+  const twiml = new VoiceResponse();
+  if (playSpanishWelcome) twiml.say(SPANISH_SAY, spanishWelcomeGreeting());
+  else if (greetingUrl || vestibule) appendLanguageVestibule(twiml, { greetingUrl, vestibule });
+  const connect = twiml.connect({ action });
+  connect.stream({ url: liveStreamUrl(host, callSid, token) });
+  return twiml.toString();
+}
+
+async function tryStartProductionGptLive({
+  callSid, routingConfig, greetingUrl = null, vestibule = null, language = null,
+  playSpanishWelcome = false, resetStatus = false, reuseUnadmitted = false, timeoutRestore = null,
+}) {
+  const { mintCallToken, LIVE_PROD_TOKEN_AUDIENCE } = require('../services/voice-agent/relay-protocol');
+  const token = mintCallToken(callSid, { audience: LIVE_PROD_TOKEN_AUDIENCE });
+  if (!token) return { ok: false, reason: 'no_token' };
+  const reservePromise = reserveGptLiveProductionCall(callSid, { voice: 'marin', token, language, resetStatus, reuseUnadmitted })
+    .catch((err) => {
+      logger.warn(`[gpt-live-prod] reservation failed for ${maskSid(callSid)} code=${String((err && (err.code || err.name)) || 'error').replace(/[^\w.-]/g, '').slice(0, 32)}`);
+      return false;
+    });
+  const reserved = await withDeadline(reservePromise, STAMP_DEADLINE_MS, 'timeout');
+  if (reserved === 'timeout' && timeoutRestore) {
+    void reservePromise
+      .then((won) => (won ? timeoutRestore() : 0))
+      .catch((err) => logger.warn(`[gpt-live-prod] late reservation compensation failed for ${maskSid(callSid)}: ${err.message}`));
+  }
+  if (reserved === true) {
+    capGptLiveCall(callSid);
+    return {
+      ok: true,
+      xml: buildProductionGptLiveTwiML({
+        routingConfig, callSid, token, greetingUrl, vestibule, language, playSpanishWelcome,
+      }),
+    };
+  }
+  return { ok: false, reason: reserved === 'timeout' ? 'timeout' : 'declined' };
+}
+
+async function buildGptLiveFallbackVoicemailTwiml({ callSid, greetingUrl = null, language = null, playSpanishDisclosure = false, numberConfig = null }) {
+  const { spanishWelcomeGreeting } = require('../services/voice-agent/relay-protocol');
+  const twiml = new VoiceResponse();
+  if (playSpanishDisclosure) twiml.say(SPANISH_SAY, spanishWelcomeGreeting());
+  else if (greetingUrl) appendLanguageVestibule(twiml, { greetingUrl, vestibule: null });
+  if (callSid) {
+    await withDeadline(
+      db('call_log').where('twilio_call_sid', callSid)
+        .update({ answered_by: 'voicemail', call_outcome: 'voicemail', updated_at: new Date() })
+        .catch(() => null),
+      STAMP_DEADLINE_MS,
+      null,
+    );
+    queueVoiceMessageSync(callSid);
+  }
+  appendVoicemailRecording(twiml, { language, numberConfig });
+  return twiml.toString();
 }
 
 // Twilio's own stop at 10 minutes, in case the bridge never closes. Fail-soft:
@@ -2855,11 +3258,11 @@ function gptLiveSayAndHangup(res, text) {
   return res.type('text/xml').send(twiml.toString());
 }
 
-// The disclosure replay the cell handler always plays (a digit cut the
-// answer-time copy short), then the media stream.
+// Plays the remastered FL §934.03 disclosure clip once in full before any
+// recording or media stream begins (direct /relay-sandbox answer or /cell).
 function gptLiveStreamXml(req, callSid, token, recordingXml = '') {
   const twiml = new VoiceResponse();
-  twiml.play(wavesGreetingUrl());
+  twiml.play(practiceGreetingUrl(req));
   const connect = twiml.connect({ action: GPT_LIVE_COMPLETE_ACTION });
   connect.stream({ url: require('../services/voice-agent/relay-protocol').liveStreamUrl(sandboxRelayHost(req), callSid, token) });
   return twiml.toString().replace('<Connect', `${recordingXml}<Connect`);
@@ -2929,7 +3332,7 @@ router.post('/relay-sandbox/cell', async (req, res) => {
     // the <Play> completed — so the continuation replays the complete
     // disclosure before the relay transcribes a word. Unconditional.
     const replay = new VoiceResponse();
-    replay.play(wavesGreetingUrl());
+    replay.play(practiceGreetingUrl(req));
     const replayInner = replay.toString().replace(/^<\?xml[^>]*\?>/, '').replace(/^<Response>/, '').replace(/<\/Response>$/, '');
     return res.type('text/xml').send(sandboxRelayXml({ callSid: CallSid, cell, req }).replace('<Response>', `<Response>${replayInner}${recordingXml}`));
   } catch (err) {
@@ -2967,11 +3370,11 @@ router.post('/agent-fallback', async (req, res) => {
           .update({ status: dialStatus || 'no-answer', answered_by: 'voicemail', call_outcome: 'voicemail', updated_at: new Date() })
           .catch((e) => logger.warn(`[agent-fallback] call_log update failed: ${e.message}`));
       }
-      appendVoicemailRecording(twiml);
+      appendVoicemailRecording(twiml, { numberConfig: numberConfigForWebhook(req) });
     }
   } catch (err) {
     logger.error(`[agent-fallback] error; falling back to voicemail: ${err.message}`);
-    appendVoicemailRecording(twiml);
+    appendVoicemailRecording(twiml, { numberConfig: numberConfigForWebhook(req) });
   }
   // Re-sync the unified messages row so Customer 360 / comms timeline pick up the
   // final answered_by/status/duration of the AI leg (it was created + synced at
@@ -3216,7 +3619,7 @@ router.post('/recording-status', async (req, res) => {
           await park(targetRow, attach.reason);
           break;
         }
-        const write = { ...recordingData };
+        const write = { ...recordingData, invalid_reason: null };
         if (attach.action === 'replace') {
           // The row's transcript/extraction (if any) describe the OLD
           // audio. Reset processing_status atomically with the swap so the
@@ -4331,6 +4734,11 @@ router.post('/call-status', async (req, res) => {
       void conferencePath.closeForCallerEnd(CallSid)
         .catch((err) => logger.warn(`[conference] leg clean-up failed for ${maskSid(CallSid)} (${conferencePath.errorCode(err)})`));
     }
+    // C2-21: if transcription-stopped arrived before /call-status stamped terminal status/ended_at,
+    // retry the same idempotent early-summary claim (with its normal settling delay; claim requires stopped_at).
+    if (!isOutbound && TERMINAL_CALL_STATUSES.has(CallStatus) && require('../config/feature-gates').isEnabled('callEarlySummary')) {
+      require('../services/live-call-early-summary').afterCallStopped(CallSid);
+    }
 
     const { LEAD_CALL_REPLY_RING_SOURCE, noteRingEnded } = require('../services/lead-call-reply-ring');
     const leadCallReplyRing = isOutbound && matchedSource === LEAD_CALL_REPLY_RING_SOURCE;
@@ -4954,6 +5362,7 @@ router._test = {
   withDeadline,
   spanishSelected,
   appendVoicemailRecording,
+  voicemailShortGreeting,
   SPANISH_MENU_PROMPT,
   LANGUAGE_MENU_ACTION,
   buildPreconnectChallengeTwiML,
@@ -4993,6 +5402,9 @@ router._test = {
   sandboxRelayXml,
   RELAY_COMPLETE_ACTION_SANDBOX,
   RELAY_SANDBOX_CELL_ACTION,
+  isLiveEndpoint,
+  gptLiveProdMonthlyMaxUsd,
+  reserveGptLiveProductionCall,
 };
 
 module.exports = router;

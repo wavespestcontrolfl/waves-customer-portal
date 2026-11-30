@@ -50,15 +50,18 @@ describe('minimumWeekMinutes', () => {
 });
 
 describe('applyMinimum', () => {
-  // A stand-in for knex: the technicians read returns TECHS; the leaving-day reads return none.
-  const fakeConn = (techs) => {
+  // A stand-in for knex: the technicians read returns TECHS; payroll_time_off returns UNPAID; other reads return none.
+  const fakeConn = (techs, unpaidEntries = []) => {
     const conn = (table) => {
       const q = {
         whereIn: () => q, where: () => q, whereNotNull: () => q, whereRaw: () => q, whereBetween: () => q, groupBy: () => q,
         distinctOn: () => q, select: () => q,
         // The minimum of the week comes from payroll_week_minimum_changes; the rest from technicians.
         orderBy: async () => techs.map((t) => ({ technician_id: t.id, hours: t.paid_week_minimum_hours })),
-        then: (ok, bad) => Promise.resolve(table === 'technicians' ? techs : []).then(ok, bad),
+        then: (ok, bad) => {
+          const data = table === 'technicians' ? techs : (table === 'payroll_time_off' ? unpaidEntries : []);
+          return Promise.resolve(data).then(ok, bad);
+        },
       };
       return q;
     };
@@ -102,5 +105,27 @@ describe('applyMinimum', () => {
     const lone = row('a');
     const out = await applyMinimum(fakeConn([{ id: 'a', paid_week_minimum_hours: '40', hire_date: '2026-01-05', last_day: null }]), [lone], { start: WEEK, end: '2026-06-07' });
     expect(out.rows[0]).toBe(lone);
+  });
+
+  test('explicit unpaid time off lowers the minimum inside stay bounds and stacks with unpaid bank overflow', async () => {
+    const unpaid = [
+      { technician_id: 'a', day: '2026-06-01', minutes: '600.00' }, // 10 h Mon
+      { technician_id: 'a', day: '2026-06-04', minutes: '300.00' }, // 5 h Thu (after last_day below)
+    ];
+    // Full week: 20 h worked, 10 h explicit unpaid (Mon), 5 h explicit unpaid (Thu), 5 h bank unpaid = 20 h unpaid -> target 20 h, added 0.
+    const full = await applyMinimum(
+      fakeConn([{ id: 'a', paid_week_minimum_hours: '40', hire_date: '2026-01-05', last_day: null }], unpaid),
+      [row('a', { regular_minutes: '1200', pto_bank: { unpaidMinutes: 300, unpaidBeforeHireMinutes: 0 } })],
+      { start: WEEK, end: '2026-06-07' },
+    );
+    expect(full.rows[0]).toMatchObject({ minimum_week_target_minutes: 1200, minimum_week_minutes: 0 });
+
+    // Last day Tue: Mon+Tue = 20 h min; Mon 10 h explicit unpaid counts, Thu 5 h after last_day does not -> target 10 h, 6 h worked -> 4 h added.
+    const clipped = await applyMinimum(
+      fakeConn([{ id: 'a', paid_week_minimum_hours: '40', hire_date: '2026-01-05', last_day: '2026-06-02' }], unpaid),
+      [row('a', { regular_minutes: '360' })],
+      { start: WEEK, end: '2026-06-07' },
+    );
+    expect(clipped.rows[0]).toMatchObject({ minimum_week_target_minutes: 600, minimum_week_minutes: 240 });
   });
 });

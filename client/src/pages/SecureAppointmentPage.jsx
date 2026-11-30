@@ -45,6 +45,7 @@ import { COLORS, FONTS } from '../theme-brand';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import { WavesShell, CustomerColumn, PublicStateCard, BackToAccountButton } from '../components/brand';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import InlineAutoPayCapture from '../components/estimate/InlineAutoPayCapture';
 import SecurePlanChoice from '../components/estimate/SecurePlanChoice';
 import HandoffTermsBox from '../components/estimate/HandoffTermsBox';
@@ -59,11 +60,12 @@ import {
 } from '../constants/business';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const secureCardUrl = (tok, suffix = '') => `${API_BASE}/public/secure-card/${encodeURIComponent(tok || '')}${suffix}`;
 // The page payload MINTS the SetupIntent this page will confirm, so the GET
 // attests the saved-payment-method consent text version this bundle renders
 // beside the capture checkbox (codex #5434 r1 P1); the server stamps it on
 // the intent and refuses a stale one with 409 CONSENT_VERSION_STALE.
-const PAGE_URL = (token) => `${API_BASE}/public/secure-card/${token}?consentTextVersion=${encodeURIComponent(CONSENT_VERSION)}`;
+const PAGE_URL = (token) => `${secureCardUrl(token)}?consentTextVersion=${encodeURIComponent(CONSENT_VERSION)}`;
 
 const FONT_BODY = "'Inter', system-ui, sans-serif";
 const S = {
@@ -115,7 +117,7 @@ function ContactRow() {
   return (
     <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
       <a href={WAVES_SUPPORT_SMS_TEL} data-glass-accent="" style={{ ...PRIMARY_CTA, flex: 1 }}>Text Waves</a>
-      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass-accent="" style={{ ...PRIMARY_CTA, flex: 1 }}>Call Waves</a>
+      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass="chip" style={{ ...PRIMARY_CTA, background: S.surface, color: COLORS.glassNavy, border: `1px solid ${S.border}`, flex: 1 }}>Call Waves</a>
     </div>
   );
 }
@@ -133,6 +135,12 @@ function VisitSummary({ data }) {
 
 export default function SecureAppointmentPage() {
   const { token } = useParams();
+  useNoIndexMeta();
+  usePageTitle('Secure Your Appointment | Waves Pest Control');
+  return <SecureAppointmentPageInner key={token} token={token} />;
+}
+
+function SecureAppointmentPageInner({ token }) {
   const [searchParams, setSearchParams] = useSearchParams();
   useGlassSurface(true);
 
@@ -263,7 +271,7 @@ export default function SecureAppointmentPage() {
 
   const complete = useCallback(async (setupIntentId) => {
     const sdv = pendingStickyEcho();
-    const res = await fetch(`${API_BASE}/public/secure-card/${token}/complete`, {
+    const res = await fetch(`${secureCardUrl(token)}/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       // …plus the saved-payment-method consent text version this bundle
@@ -378,7 +386,7 @@ export default function SecureAppointmentPage() {
     replacingRef.current = true;
     setError(null);
     try {
-      const res = await fetch(`${API_BASE}/public/secure-card/${token}/replace-intent`, {
+      const res = await fetch(`${secureCardUrl(token)}/replace-intent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         // The replacement is a fresh mint: attest the consent text version
@@ -427,7 +435,7 @@ export default function SecureAppointmentPage() {
   const recordTerms = useCallback(async () => {
     if (!terms) return true;
     try {
-      const res = await fetch(`${API_BASE}/public/secure-card/${token}/accept-terms`, {
+      const res = await fetch(`${secureCardUrl(token)}/accept-terms`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ terms_version: terms.version, terms_scope: terms.scope, consumer_notice_shown: !!termsNotice }),
@@ -598,7 +606,7 @@ export default function SecureAppointmentPage() {
         return;
       }
       if (plan === 'prepay_annual' && !(await recordTerms())) return;
-      const res = await fetch(`${API_BASE}/public/secure-card/${token}/select-plan`, {
+      const res = await fetch(`${secureCardUrl(token)}/select-plan`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ plan }),

@@ -199,6 +199,7 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { recordPageView } = require('../services/customer-page-views');
 const { noStore } = require('../middleware/no-store');
+const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { leadInspectionLinkLive } = require('../config/feature-gates');
 const { verifyLeadConsultationToken, smsChannelFor, mintWaitlistTicket, verifyWaitlistTicket } = require('../utils/lead-consultation-token');
@@ -244,6 +245,7 @@ router.use(rateLimit({
   max: 60,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: unauthenticatedAuthLimitKey,
   message: { error: 'Too many requests. Please try again in a minute.' },
 }));
 
@@ -252,6 +254,7 @@ const commitLimiter = rateLimit({
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: unauthenticatedAuthLimitKey,
   message: { error: 'Too many attempts. Please try again in a minute.' },
 });
 
@@ -260,6 +263,7 @@ const findSlotsLimiter = rateLimit({
   max: 15,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: unauthenticatedAuthLimitKey,
   message: { error: 'Too many searches. Please try again in a minute.' },
 });
 
@@ -493,7 +497,7 @@ const sameCoordinates = (left, right) => ['latitude', 'longitude'].every(
 // the /book funnel and reschedule page also use.
 function bookingRange(config, now = new Date()) {
   return {
-    rangeFrom: etDateString(addETDays(now, config.advance_days_min ?? 1)),
+    rangeFrom: etDateString(addETDays(now, config.advance_days_min ?? 0)),
     rangeTo: etDateString(addETDays(now, config.advance_days_max ?? 14)),
   };
 }
@@ -501,7 +505,7 @@ function bookingRange(config, now = new Date()) {
 function searchParseOpts(config, now = new Date()) {
   return {
     now,
-    minDaysOut: config.advance_days_min ?? 1,
+    minDaysOut: config.advance_days_min ?? 0,
     maxDaysOut: config.advance_days_max ?? 14,
     defaultWindowDays: config.advance_days_max ?? 14,
   };
@@ -968,7 +972,7 @@ async function assessmentLineUnchanged(conn, { lineScope, customer, leadId }) {
 }
 // `lineScope`: a commit passes the scope it read once (assessmentServiceLines), so every build of that commit and its
 // transaction re-check agree on it; a list reads its own.
-async function buildAvailabilityForLead(coords, { rangeFrom, rangeTo, config, duration, timeOfDay, offer = false, address = null, customer, leadId = null, lineScope = null, fallbackCity }) {
+async function buildAvailabilityForLead(coords, { rangeFrom, rangeTo, config, duration, timeOfDay, offer = false, address = null, customer, leadId = null, lineScope = null, fallbackCity, makeRoomTargetStart }) {
   const booking = require('./booking');
   const { buildBookingAvailability, bookInsertionOffersLive } = booking._internals;
   const zoneInputs = zoneFunnelInputs(address);
@@ -1008,19 +1012,24 @@ async function buildAvailabilityForLead(coords, { rangeFrom, rangeTo, config, du
     // the rebuild and the commit run in the same request, so both see the
     // same gate and grace value.
     bookArrivalGrace: true,
+    allowMakeRoom: true,
+    ...(makeRoomTargetStart ? { makeRoomTargetStart } : {}),
     ...(timeOfDay ? { timeOfDay } : {}),
     ...(zoneInputs ? {
       zoneFunnelAddress: zoneInputs.address,
       zoneFunnelCity: zoneInputs.city,
       zoneFunnelCustomerCity: fallbackCity === undefined ? await listFallbackCity(db, customer, address, coords) : fallbackCity,
     } : {}),
+    mintSignedOffers: false,
   });
 }
 
 function shapeAvailability(availability, range) {
+  const stripMakeRoomFlag = require('./booking')._internals?.stripMakeRoomFlag;
+  const clean = typeof stripMakeRoomFlag === 'function' ? stripMakeRoomFlag(availability) : availability;
   return {
-    slots: availability.slots,
-    days: availability.days,
+    slots: clean.slots,
+    days: clean.days,
     nearby: availability.nearby,
     rangeFrom: range.rangeFrom,
     rangeTo: range.rangeTo,
@@ -2445,7 +2454,7 @@ async function revalidateSlotAt(location, { slot, moved, zoneMoved, zone, date, 
   let refreshedDay = null;
   try {
     refreshedDay = await buildAvailabilityForLead(location, {
-      rangeFrom: date, rangeTo: date, config, duration: catalog.durationMinutes, address, customer, leadId, lineScope, fallbackCity: customer.city ?? null,
+      rangeFrom: date, rangeTo: date, config, duration: catalog.durationMinutes, address, customer, leadId, lineScope, fallbackCity: customer.city ?? null, makeRoomTargetStart: time,
     });
   } catch (err) {
     logger.warn(`[inspection-public] slot re-validation failed for lead ${leadId}: ${err.message}`);
@@ -2546,6 +2555,7 @@ async function bookAssessmentVisit({
       // refuses (409) under its customer fence if the customer's stored pin
       // has moved since (Codex #4737 r5 P1).
       expectedLocation: bookingLocation,
+      allowMakeRoom: bookingSlot.make_room === true,
       alertLabel,
       leadDedupe,
       // The estimate-token page's in-transaction re-check (estimate-assessment-public.js); absent for a lead link.
@@ -2861,7 +2871,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     // The line this commit books on, read once: both builds below and the transaction's re-check use it.
     const lineScope = await assessmentServiceLines(custRow, lead.id);
     const dayAvailability = await buildAvailabilityForLead(resolved.location, {
-      rangeFrom: date, rangeTo: date, config, duration: catalog.durationMinutes, address: resolved.address, customer: custRow, leadId: lead.id, lineScope, fallbackCity: firstCity,
+      rangeFrom: date, rangeTo: date, config, duration: catalog.durationMinutes, address: resolved.address, customer: custRow, leadId: lead.id, lineScope, fallbackCity: firstCity, makeRoomTargetStart: time,
     });
     const slot = findSlotIn(dayAvailability, date, time);
     if (!slot) return sendSlotTaken(res, { location: resolved.location, address: resolved.address, customer: custRow, range, config, catalog, leadId: lead.id });
@@ -3110,6 +3120,8 @@ router._internals = {
   // own catalog, window, availability, slot match, commit and success shape.
   ASSESSMENT_EXPECTED_IDENTITY,
   addressDisplay,
+  customerAddressFields,
+  zoneFunnelInputs,
   maskPhone,
   serviceAreaFailure,
   bookingRange,

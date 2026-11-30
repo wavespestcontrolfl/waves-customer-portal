@@ -126,6 +126,12 @@ describe('matcher', () => {
     // A technician's own hours (GET /my-hours) ride the own-timesheet entry.
     ['GET', '/api/tech/timetracking/my-hours', true],
     ['GET', '/api/admin/auth/me', true],
+    ['POST', '/api/admin/auth/logout', true],
+    ['POST', '/api/admin/auth/logout-all', true],
+    ['GET', '/api/admin/sms-templates/issues', false],
+    ['GET', '/api/admin/sms-templates/ISSUES', false],
+    ['GET', '/api/admin/sms-templates/Issues', false],
+    ['GET', '/api/admin/sms-templates/welcome', true],
     ['GET', '/api/admin/feature-flags', true],
     ['GET', '/api/admin/drafts', false],
     ['GET', '/api/admin/drafts/stats', true], // matches the single-draft shape; the router's requireAdmin still wins
@@ -148,6 +154,13 @@ describe('matcher', () => {
     ['PATCH', '/api/visual-moments/11111111-2222-4333-8444-555555555555/visibility', false],
     ['GET', '/api/admin/feature-flags/all', false],
     ['POST', '/api/admin/feature-flags/toggle', false],
+    ['GET', '/api/admin/notifications', true],
+    ['GET', '/api/admin/notifications/unread-count', true],
+    ['PUT', '/api/admin/notifications/read-all', true],
+    ['PUT', '/api/admin/notifications/11111111-2222-4333-8444-555555555555/read', true],
+    ['PUT', '/api/admin/notifications/11111111-2222-4333-8444-555555555555/done', false],
+    ['PUT', '/api/admin/notifications/11111111-2222-4333-8444-555555555555/reopen', false],
+    ['GET', '/api/admin/notifications/done', false],
   ])('%s %s → %s', (method, path, expected) => {
     expect(scope.technicianMayReach(method, path)).toBe(expected);
   });

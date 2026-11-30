@@ -42,66 +42,148 @@ export function WebsiteEstimateFrame({ title, timer, stage = null, children }) {
   );
 }
 
+function formatServiceTitle(count, frequency, sectionLabel) {
+  return `${CADENCE_NAMES[count] || frequency?.label || 'Recurring'} ${sectionLabel} Service`.replace(/\bService Service\b/g, 'Service');
+}
+
+function findMatchingCombo(combos, services, selected, overrideKey, overrideFrequency) {
+  if (!Array.isArray(combos) || !combos.length) return null;
+  const axisKeys = Object.keys(combos[0]?.selection || {});
+  if (!axisKeys.length) return null;
+  const target = {};
+  for (const axis of axisKeys) {
+    if (axis === overrideKey) {
+      target[axis] = overrideFrequency;
+      continue;
+    }
+    const section = services.find(item => item.key === axis);
+    if (!section) return null;
+    const key = selected?.[section.key] || section.defaultFrequencyKey || section.frequencies?.[0]?.key;
+    if (!key) return null;
+    target[axis] = key;
+  }
+  return combos.find(combo => axisKeys.every(axis => combo.selection?.[axis] === target[axis])) || null;
+}
+
+function resolveFrequencyRow({ section, frequency, isSelected, services, selected, combinedFrequency, serviceCadenceCombos }) {
+  const combo = findMatchingCombo(serviceCadenceCombos, services, selected, section.key, frequency?.key);
+  const matchedRow = (combo || (isSelected ? combinedFrequency : null))
+    ?.perServiceTreatments?.find(item => item.service === section.key);
+  const count = Number(matchedRow?.visitsPerYear) || applicationCount(frequency);
+  const amount = matchedRow
+    ? perApplicationNetForFrequency({ perServiceTreatments: [matchedRow] })
+    : perApplicationNetForFrequency(frequency);
+  return {
+    key: frequency?.key || section.key,
+    label: formatServiceTitle(count, frequency, section.label),
+    amount,
+    unit: 'per application',
+    cadence: count ? `${count}x /yr` : null,
+    isMostPopular: count === 4 && (section.isPest === true || section.key === 'pest_control'),
+  };
+}
+
 // Presentation over the existing estimate selections and booking components.
 // Every amount, frequency, slot, consent, and payment action comes from the
 // canonical estimate page; this component creates no API or Stripe requests.
 export default function WebsiteEstimateFlow({
   services, selected, onFrequencyChange, lockedSection, oneTime,
-  oneTimeBreakdown, combinedFrequency, fees, bookingContent, reviewContent,
+  oneTimeBreakdown, combinedFrequency, serviceCadenceCombos = [], fees, bookingContent, reviewContent,
   reviewing, busy, timer, phone, phoneHref, canBook, error, callbackContent, quoteNotice,
 }) {
-  const cadenceSections = oneTime ? [] : services.filter(section => (
-    section.isRecurring && section.frequencies?.length > 1 && !lockedSection(section)
-  ));
-  const [step, setStep] = useState(0);
+  const [booking, setBooking] = useState(false);
   const rootRef = useRef(null);
-  const quoteStep = cadenceSections.length;
-  const showingQuote = step === quoteStep;
-  const cadence = cadenceSections[step];
   const title = reviewing ? 'Confirm Your Booking'
-    : step > quoteStep ? 'Schedule Your Service'
-      : showingQuote ? 'Your Quote' : `How often for ${cadence.label}?`;
+    : booking ? 'Schedule Your Service' : 'Your Quote';
 
   useEffect(() => {
     rootRef.current?.querySelector('h2')?.focus({ preventScroll: true });
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [title]);
 
-  const priceRows = oneTime ? []
-    : services.filter(section => section.isRecurring).map(section => {
-      const frequency = section.frequencies?.find(item => item.key === selected[section.key]) || section.frequencies?.[0];
-      const combinedRow = combinedFrequency?.perServiceTreatments?.find(item => item.service === section.key);
-      const count = Number(combinedRow?.visitsPerYear) || applicationCount(frequency);
-      const amount = combinedRow
-        ? perApplicationNetForFrequency({ perServiceTreatments: [combinedRow] })
-        : perApplicationNetForFrequency(frequency);
+  const recurringSections = oneTime ? [] : services.filter(section => section.isRecurring);
+  const recurringGroups = recurringSections.map(section => {
+    const frequencies = Array.isArray(section.frequencies) ? section.frequencies : [];
+    const selectedFrequency = frequencies.find(item => item.key === selected?.[section.key])
+      || frequencies.find(item => item.key === section.defaultFrequencyKey)
+      || frequencies[0];
+    const interactive = frequencies.length > 1 && !lockedSection(section);
+    const options = (interactive ? frequencies : [selectedFrequency].filter(Boolean)).map(frequency => {
+      const isSelected = frequency?.key === selectedFrequency?.key;
       return {
-        key: section.key,
-        label: `${CADENCE_NAMES[count] || frequency?.label || 'Recurring'} ${section.label} Service`,
-        amount, unit: 'per application', cadence: count && `${count}x /yr`,
+        ...resolveFrequencyRow({
+          section, frequency, isSelected, services: recurringSections, selected, combinedFrequency, serviceCadenceCombos,
+        }),
+        isSelected,
       };
     });
+    const activeOption = options.find(option => option.isSelected) || options[0] || null;
+    return { key: section.key, label: section.label, interactive, options, activeOption };
+  });
 
-  priceRows.push(...(oneTimeBreakdown?.items || [])
+  const oneTimeRows = (oneTimeBreakdown?.items || [])
     .filter(item => !fees.some(fee => fee.service && fee.service === item.service))
     .map((item, index) => ({
       key: `${item.service || item.label}-${index}`,
       label: item.kind === 'discount' ? item.label : `One-Time ${ONE_TIME_NAMES[item.service] || String(item.label || 'Service').replace(/^one[- ]time\s+/i, '')}`,
       amount: item.amount, unit: item.kind === 'included' ? 'Included' : '',
-    })));
-  const fullyPriced = priceRows.length > 0 && priceRows.every(row => row.amount != null && Number.isFinite(Number(row.amount)));
+    }));
+
+  const selectedRows = [
+    ...recurringGroups.map(group => group.activeOption).filter(Boolean),
+    ...oneTimeRows,
+  ];
+  const fullyPriced = selectedRows.length > 0 && selectedRows.every(row => row.amount != null && Number.isFinite(Number(row.amount)));
 
   return (
     <div ref={rootRef}>
       <WebsiteEstimateFrame title={title} timer={reviewing ? timer : null}>
-        {reviewing ? <div className="website-booking">{reviewContent}</div> : step > quoteStep ? (
+        {reviewing ? <div className="website-booking">{reviewContent}</div> : booking ? (
           <div className="website-booking">
             {bookingContent}
-            <button className="website-link" disabled={busy} onClick={() => setStep(quoteStep)}>← Back to Quote</button>
+            <button type="button" className="website-link" disabled={busy} onClick={() => setBooking(false)}>← Back to Quote</button>
           </div>
-        ) : showingQuote ? (
+        ) : (
           <>
-            {priceRows.map(row => (
+            {recurringGroups.map(group => (
+              group.interactive ? (
+                <div className="website-cadence-group" key={group.key} role="group" aria-label={`${group.label} plan options`}>
+                  {recurringGroups.length > 1 ? <h3 className="website-cadence-heading">{group.label}</h3> : null}
+                  <div className="website-cadences">
+                    {group.options.map(option => (
+                      <button
+                        type="button"
+                        key={option.key}
+                        className="website-cadence-option"
+                        aria-pressed={option.isSelected}
+                        disabled={busy || Boolean(quoteNotice)}
+                        onClick={() => onFrequencyChange(group.key, option.key)}
+                      >
+                        <span className="website-cadence-copy">
+                          <span className="website-cadence-title">
+                            <strong>{option.label}</strong>
+                            {option.isMostPopular ? <span className="website-popular-badge">Most Popular</span> : null}
+                          </span>
+                          {option.cadence ? <small>{option.cadence}</small> : null}
+                        </span>
+                        <span className="website-cadence-price">
+                          <strong>{option.amount != null && Number.isFinite(Number(option.amount)) ? money(option.amount) : 'We’ll confirm your price'}</strong>
+                          {option.unit ? <span>{option.unit}</span> : null}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : group.activeOption ? (
+                <div className="website-price-row" key={group.key}>
+                  <h3>{group.activeOption.label}</h3>
+                  <strong>{group.activeOption.amount != null && Number.isFinite(Number(group.activeOption.amount)) ? money(group.activeOption.amount) : 'We’ll confirm your price'}</strong>
+                  <small>{group.activeOption.cadence}</small>
+                  {group.activeOption.unit ? <span>{group.activeOption.unit}</span> : null}
+                </div>
+              ) : null
+            ))}
+            {oneTimeRows.map(row => (
               <div className="website-price-row" key={row.key}>
                 <h3>{row.label.replace(/\bService Service\b/g, 'Service')}</h3>
                 <strong>{row.amount != null && Number.isFinite(Number(row.amount)) ? money(row.amount) : 'We’ll confirm your price'}</strong>
@@ -117,28 +199,14 @@ export default function WebsiteEstimateFlow({
               </div>
             ))}
             {/* A notice the page owns (a refused plan quote's banner) takes the place of booking and of the contact line. */}
-            {quoteNotice || (canBook && fullyPriced ? <button className="website-primary" onClick={() => setStep(quoteStep + 1)}>Book My Service →</button>
+            {quoteNotice || (canBook && fullyPriced ? <button type="button" className="website-primary" onClick={() => setBooking(true)}>Book My Service →</button>
               : <p>Our team will contact you to arrange your service.</p>)}
             <div className="website-contact-actions">
               {callbackContent}
               <a className="website-secondary" href={phoneHref} aria-label={`Call Waves at ${phone}`}>Call Waves</a>
             </div>
-            {quoteStep > 0 ? <button className="website-link" onClick={() => setStep(quoteStep - 1)}>← Change Frequency</button> : null}
           </>
-        ) : cadence ? (
-          <>
-            <div className="website-cadences">
-              {cadence.frequencies.map(frequency => (
-                <button key={frequency.key} aria-pressed={selected[cadence.key] === frequency.key}
-                  onClick={() => { onFrequencyChange(cadence.key, frequency.key); setStep(value => value + 1); }}>
-                  <strong>{CADENCE_NAMES[applicationCount(frequency)] || frequency.label}</strong>
-                  {applicationCount(frequency) ? <span>{applicationCount(frequency)}x /yr</span> : null}
-                </button>
-              ))}
-            </div>
-            {step > 0 ? <button className="website-link" onClick={() => setStep(value => value - 1)}>← Back</button> : null}
-          </>
-        ) : null}
+        )}
         {!reviewing ? error : null}
       </WebsiteEstimateFrame>
     </div>

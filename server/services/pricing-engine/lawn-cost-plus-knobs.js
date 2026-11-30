@@ -1,4 +1,4 @@
-// The COST BASIS for the lawn cost-plus list price (GATE_LAWN_COST_PLUS_LIST):
+// The COST BASIS for the lawn cost-plus list price (saved-quote replay):
 // one resolved, validated, server-only object holding every number that feeds
 // the annual cost, the list price and the discount floor and is not derived
 // from the property. In cost-plus mode priceLawnCare takes its tuning numbers

@@ -79,7 +79,9 @@ postgres('payroll minimum paid week', () => {
     await trx.raw('ROLLBACK TO SAVEPOINT attempt');
     return error;
   };
-  const api = async (method, path, { body, email, raw = false } = {}) => {
+  const api = async (method, path, opts = {}) => {
+    const { body, raw = false } = opts;
+    const email = 'email' in opts ? opts.email : 'contact@wavespestcontrol.com';
     const response = await fetch(`${baseUrl}${path}`, {
       method,
       headers: { 'content-type': 'application/json', 'x-test-admin': ADMIN_ID, ...(email ? { 'x-test-email': email } : {}) },
@@ -395,6 +397,12 @@ postgres('payroll minimum paid week', () => {
     expect(await changes()).toEqual([{ from_week: thisWeek, hours: null }]);
     const audit = await trx('audit_log').where({ action: 'payroll.week_minimum_changed', resource_id: id }).count('* as n').first();
     expect(Number(audit.n)).toBe(3);
+
+    // An explicit fromWeek applies even when the submitted hours match the current technician-level minimum.
+    expect((await put({ hours: '32' })).status).toBe(200);
+    expect((await put({ hours: '32', fromWeek: W1 })).status).toBe(200);
+    const backdated = (await api('POST', `/runs/${late.id}/recompute`)).body.run;
+    expect(byName(backdated, 'Sample Alpha')).toMatchObject({ regularHours: '30.00', minimumWeekHours: '2.00' });
   });
 
   it('a draft read before a last-day change goes stale', async () => {
@@ -404,5 +412,36 @@ postgres('payroll minimum paid week', () => {
     const shown = (await api('GET', `/runs/${created.id}`)).body.run;
     expect((await api('PUT', `/technicians/${id}/week-minimum`, { body: { hours: '40', lastDay: addDays(W1, 1) }, email: OWNER })).status).toBe(200);
     expect((await api('POST', `/runs/${created.id}/finalize`, { body: { token: shown.token } })).status).toBe(409);
+  });
+
+  it('explicit unpaid time off lowers the weekly minimum without draining the PTO bank, and never creates a $0 check alone', async () => {
+    const id = await tech('Sample Alpha', { hours: 80 });
+    await worked(id, W1, 20);
+    // 10 h explicit unpaid leave lowers 40 h minimum -> 30 h target (10 h added), leaving PTO paid at 0.
+    const saved = await api('POST', '/time-off', { body: { technicianId: id, workDate: addDays(W1, 2), kind: 'unpaid', hours: '10', note: 'Agreed day off' } });
+    expect([saved.status, saved.body.entry.kind, saved.body.warning]).toEqual([201, 'unpaid', null]);
+    const run = (await draft(W1)).body.run;
+    expect(byName(run, 'Sample Alpha')).toMatchObject({
+      regularHours: '20.00', ptoHours: '0.00', holidayHours: '0.00', minimumWeekHours: '10.00',
+    });
+    expect(run.unpaidTimeOff || []).toEqual([]);
+
+    // Adding a second unpaid day while the draft is open makes the draft token stale on finalize.
+    const shown = (await api('GET', `/runs/${run.id}`)).body.run;
+    const extra = await api('POST', '/time-off', { body: { technicianId: id, workDate: addDays(W1, 3), kind: 'unpaid', hours: '5' } });
+    expect(extra.status).toBe(201);
+    expect((await api('POST', `/runs/${run.id}/finalize`, { body: { token: shown.token } })).status).toBe(409);
+    const recomputed = (await api('POST', `/runs/${run.id}/recompute`)).body.run;
+    expect(byName(recomputed, 'Sample Alpha')).toMatchObject({ minimumWeekHours: '5.00' });
+    expect((await finalize(run.id)).status).toBe(200);
+    // Once finalized, unpaid entries for that week cannot be deleted.
+    expect((await api('DELETE', `/time-off/${extra.body.entry.id}`)).status).toBe(409);
+
+    // Unpaid leave alone in a later week creates no paycheck and does not count as an unpaid week.
+    const w2 = addDays(W1, 7);
+    await offDay(id, addDays(w2, 1), 10, 'unpaid');
+    const solo = await draft(w2);
+    expect(solo.status).not.toBe(500);
+    expect(solo.status === 201 ? solo.body.run.checks : []).toEqual([]);
   });
 });

@@ -365,3 +365,90 @@ it('shows the current intent error even when an earlier read succeeds afterwards
   expect(screen.getByText(/Synthetic current failure/)).toBeInTheDocument();
   expect(screen.queryByText('Scheduling Caller')).not.toBeInTheDocument();
 });
+
+it('offers Resume for failed current-channel Gemini runs and hides it for stale pre-cutover Gemini runs', async () => {
+  mockShadowData(undefined, async (url) => (url.endsWith('/sealed-eval') ? {
+    ...fixtures.exam,
+    currentVersion: 'house_voice_v12',
+    currentVersionsByLeg: {
+      anthropic: 'house_voice_v12',
+      openai: 'house_voice_v12',
+      gemini: 'hv_g_v12',
+    },
+    runs: [
+      { id: 'gem-stale', status: 'failed', providerLeg: 'gemini', promptVersion: 'house_voice_v12', itemsJudged: 5, itemsTotal: 10 },
+      { id: 'gem-current', status: 'failed', providerLeg: 'gemini', promptVersion: 'hv_g_v12', itemsJudged: 3, itemsTotal: 10 },
+    ],
+  } : undefined));
+  render(<AgentShadowDraftsPage />);
+
+  const resumeBtn = await screen.findByRole('button', { name: 'Resume failed run (Gemini (measure))' });
+  fireEvent.click(resumeBtn);
+  await waitFor(() => expect(mutationCalls()).toContainEqual([
+    '/admin/agents/sealed-eval/runs',
+    { method: 'POST', body: JSON.stringify({ resumeRunId: 'gem-current' }) },
+  ]));
+
+  cleanup();
+  adminFetch.mockReset();
+  mockShadowData(undefined, async (url) => (url.endsWith('/sealed-eval') ? {
+    ...fixtures.exam,
+    currentVersion: 'house_voice_v12',
+    currentVersionsByLeg: {
+      anthropic: 'house_voice_v12',
+      openai: 'house_voice_v12',
+      gemini: 'hv_g_v12',
+    },
+    runs: [
+      { id: 'gem-stale', status: 'failed', providerLeg: 'gemini', promptVersion: 'house_voice_v12', itemsJudged: 5, itemsTotal: 10 },
+    ],
+  } : undefined));
+  render(<AgentShadowDraftsPage />);
+
+  expect(await screen.findByRole('button', { name: 'Run exam — Gemini (measure)' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Resume failed run/ })).not.toBeInTheDocument();
+});
+
+it('renders Handed to staff for draft_abstained and shows safe-reply accuracy separately from auto-handle share', async () => {
+  mockShadowData(undefined, async (url) => {
+    if (url.endsWith('/shadow-scores')) {
+      return {
+        intents: [{
+          intent: 'general_customer_sms_needs_review',
+          drafts: 12,
+          judged: 10,
+          verdicts: { equivalent: 7, draft_abstained: 3 },
+          safeReply: { sendable: 7, written: 7, unsafe: 0, rate: 1 },
+          autoHandle: { written: 7, abstained: 3, share: 0.7 },
+          avg: { overall: 8.8 },
+        }],
+      };
+    }
+    if (url.includes('/shadow-drafts')) {
+      return {
+        drafts: [{
+          id: 'draft-abstain-ui',
+          customerName: 'Sam Rivera',
+          intent: 'general_customer_sms_needs_review',
+          inboundMessage: 'Can I get a custom discount?',
+          draftResponse: '',
+          createdAt: '2026-11-29T12:00:00Z',
+          judgment: {
+            verdict: 'draft_abstained',
+            scores: null,
+            humanReplied: true,
+            humanReplyText: 'Let me check with Adam and follow up.',
+            notes: 'AI intentionally abstained and handed off to staff (no reply drafted).',
+            judgedAt: '2026-11-29T18:00:00Z',
+          },
+        }],
+      };
+    }
+    return undefined;
+  });
+
+  render(<AgentShadowDraftsPage />);
+  expect(await screen.findByText('Handed to staff')).toBeInTheDocument();
+  expect(screen.getByText(/safe reply \(7\/7\)/)).toBeInTheDocument();
+  expect(screen.getByText(/handled \(3 staff\)/)).toBeInTheDocument();
+});

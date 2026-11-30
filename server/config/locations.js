@@ -86,6 +86,44 @@ const WAVES_LOCATIONS = [
   },
 ];
 
+const GBP_HUB_ORIGIN = 'https://www.wavespestcontrol.com';
+
+// Verified canonical hub city + service pages per GBP office.
+// Every path must return 200 OK on wavespestcontrol.com — never a 301 to a
+// spoke domain (like *lawncare.com) and never a retired mosquito city URL.
+const GBP_SERVICE_PAGES_BY_LOCATION = {
+  bradenton: {
+    pest: '/pest-control-bradenton-fl/',
+    rodent: '/rodent-control-lakewood-ranch-fl/',
+    termite: '/termite-control-lakewood-ranch-fl/',
+    mosquito: '/mosquito-control-bradenton-fl/',
+    lawn_care: '/lawn-care-lakewood-ranch-fl/',
+    tree_shrub: '/tree-and-shrub-care-lakewood-ranch-fl/',
+  },
+  parrish: {
+    pest: '/pest-control-parrish-fl/',
+    rodent: '/rodent-control-parrish-fl/',
+    termite: '/termite-control-parrish-fl/',
+    mosquito: '/mosquito-control-parrish-fl/',
+    lawn_care: '/lawn-care-parrish-fl/',
+    tree_shrub: '/tree-and-shrub-care-parrish-fl/',
+  },
+  sarasota: {
+    pest: '/pest-control-sarasota-fl/',
+    rodent: '/rodent-control-sarasota-fl/',
+    termite: '/termite-control-sarasota-fl/',
+    lawn_care: '/lawn-care-sarasota-fl/',
+    tree_shrub: '/tree-and-shrub-care-sarasota-fl/',
+  },
+  venice: {
+    pest: '/pest-control-venice-fl/',
+    rodent: '/rodent-control-venice-fl/',
+    termite: '/termite-control-venice-fl/',
+    lawn_care: '/lawn-care-venice-fl/',
+    tree_shrub: '/tree-and-shrub-care-venice-fl/',
+  },
+};
+
 const GBP_UTM_PARAMS = {
   source: 'gbp',
   medium: 'organic',
@@ -452,6 +490,8 @@ module.exports = {
   REVIEW_CITY_TO_LOCATION,
   resolveReviewLocation,
   resolveReviewLocationId,
+  GBP_HUB_ORIGIN,
+  GBP_SERVICE_PAGES_BY_LOCATION,
   GBP_UTM_PARAMS,
   normalizeGbpUtmContent,
   findGbpLocationByUtmContent,

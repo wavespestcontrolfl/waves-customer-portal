@@ -456,8 +456,10 @@ describe('autonomous versus lane (pest showdown)', () => {
     expect(plan.topic).toBe(`${plan.versusPair.left.name} vs ${plan.versusPair.right.name}`);
     expect(plan.preview.drafts.gbp).toContain(plan.city);
     expect(plan.preview.drafts.gbp).not.toMatch(/\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/);
-    // "Schedule an inspection" CTA → the booking flow, never the blog index.
-    expect(plan.preview.suggestedLink).toBe('https://www.wavespestcontrol.com/book/');
+    // CTA lands on the matching office's verified city+service hub page, never generic /book/.
+    expect(plan.preview.suggestedLink).toBe(Studio.versusServicePageUrl(plan.city, plan.versusPair));
+    expect(plan.preview.suggestedLink).toMatch(/^https:\/\/www\.wavespestcontrol\.com\/[a-z0-9-]+-fl\/$/);
+    expect(plan.preview.suggestedLink).not.toBe('https://www.wavespestcontrol.com/book/');
   });
 
   // Every ET fire day (day % 4 === 2) of the given month.
@@ -1175,7 +1177,8 @@ describe('showdown bank formats: myth vs fact + three signs (PR 3)', () => {
     expect(seen.signs.topic).toBe(seen.signs.versusPair.title);
     for (const plan of [seen.myth, seen.signs]) {
       expect(plan.angle).toBe('pest showdown');
-      expect(plan.preview.suggestedLink).toBe('https://www.wavespestcontrol.com/book/');
+      expect(plan.preview.suggestedLink).toBe(Studio.versusServicePageUrl(plan.city, plan.versusPair));
+      expect(plan.preview.suggestedLink).toMatch(/^https:\/\/www\.wavespestcontrol\.com\/[a-z0-9-]+-fl\/$/);
       expect(plan.preview.sources[0].detail).toContain(plan.versusPair.verdict);
       if (!plan.versusPair.months) {
         expect(Studio.versusPublishBlocker({ versusPair: plan.versusPair }, etNoon('2026-01-02'))).toBeNull();
@@ -1200,6 +1203,60 @@ describe('versus card label (Codex r3 on #3990)', () => {
     expect(Studio.buildVersusCardInput(nsu, { city: 'Venice', service: nsu.service }).service).toBe('Pest ID');
     const lawn = Studio.PEST_VERSUS_PAIRS.find((p) => p.key === 'chinch_bug_vs_drought_stress');
     expect(Studio.buildVersusCardInput(lawn, { city: 'Venice', service: lawn.service }).service).toBe('Lawn Care');
+  });
+});
+
+describe('versusServicePageUrl and legacy showdown approval upgrade', () => {
+  test('maps each office and service to a verified 200-OK hub city service page', () => {
+    expect(Studio.versusServicePageUrl('Sarasota', { service: 'termite' }))
+      .toBe('https://www.wavespestcontrol.com/termite-control-sarasota-fl/');
+    expect(Studio.versusServicePageUrl('Venice', { service: 'rodent' }))
+      .toBe('https://www.wavespestcontrol.com/rodent-control-venice-fl/');
+    expect(Studio.versusServicePageUrl('Lakewood Ranch', { service: 'lawn care' }))
+      .toBe('https://www.wavespestcontrol.com/lawn-care-lakewood-ranch-fl/');
+    expect(Studio.versusServicePageUrl('Parrish', { service: 'tree & shrub' }))
+      .toBe('https://www.wavespestcontrol.com/tree-and-shrub-care-parrish-fl/');
+    // Mosquito dedicated pages exist on hub only for Bradenton and Parrish;
+    // Sarasota and Venice fall back to their city pest page to avoid 301s.
+    expect(Studio.versusServicePageUrl('Parrish', { service: 'mosquito' }))
+      .toBe('https://www.wavespestcontrol.com/mosquito-control-parrish-fl/');
+    expect(Studio.versusServicePageUrl('Lakewood Ranch', { service: 'mosquito' }))
+      .toBe('https://www.wavespestcontrol.com/mosquito-control-bradenton-fl/');
+    expect(Studio.versusServicePageUrl('Sarasota', { service: 'mosquito' }))
+      .toBe('https://www.wavespestcontrol.com/pest-control-sarasota-fl/');
+    expect(Studio.versusServicePageUrl('Venice', { service: 'mosquito' }))
+      .toBe('https://www.wavespestcontrol.com/pest-control-venice-fl/');
+  });
+
+  test('no_see_um_vs_mosquito routes to city pest page, never mosquito page (Codex r6 scope rule)', () => {
+    const nsu = Studio.PEST_VERSUS_PAIRS.find((p) => p.key === 'no_see_um_vs_mosquito');
+    expect(Studio.versusServicePageUrl('Parrish', nsu))
+      .toBe('https://www.wavespestcontrol.com/pest-control-parrish-fl/');
+    expect(Studio.versusServicePageUrl('bradenton', { key: 'no_see_um_vs_mosquito', service: 'mosquito' }))
+      .toBe('https://www.wavespestcontrol.com/pest-control-bradenton-fl/');
+  });
+
+  test('approve helper upgrades legacy queued /book/ showdown drafts while preserving non-showdown links', () => {
+    const upgraded = Studio.resolveApprovalSuggestedLink(
+      { versusPair: { key: 'chinch_bug_vs_drought_stress', service: 'lawn care' } },
+      { suggestedLink: 'https://www.wavespestcontrol.com/book/' },
+      'sarasota',
+    );
+    expect(upgraded).toBe('https://www.wavespestcontrol.com/lawn-care-sarasota-fl/');
+
+    const keptBlog = Studio.resolveApprovalSuggestedLink(
+      { topic: 'seasonal campaign' },
+      { suggestedLink: 'https://www.wavespestcontrol.com/pest-control/ghost-ants/' },
+      'sarasota',
+    );
+    expect(keptBlog).toBe('https://www.wavespestcontrol.com/pest-control/ghost-ants/');
+
+    const keptManualBook = Studio.resolveApprovalSuggestedLink(
+      { topic: 'manual booking push' },
+      { suggestedLink: 'https://www.wavespestcontrol.com/book/' },
+      'sarasota',
+    );
+    expect(keptManualBook).toBe('https://www.wavespestcontrol.com/book/');
   });
 });
 

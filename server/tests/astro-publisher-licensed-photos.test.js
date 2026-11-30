@@ -1,15 +1,12 @@
 /**
- * Licensed identification photos in the Astro publisher (C3; Codex r3 on
- * #5216). Photos are licensed-library files ALREADY COMMITTED in the Astro
- * repo, embedded by local path — the publisher never fetches, converts or
- * re-hosts anything. It only has to:
- *   - never generate an AI body image for an identification post,
- *   - never strip a library photo in the refresh stale-image pass,
- *   - exempt identification posts from the merge-time image minimum,
- * all through the shared predicates in licensed-photo-library.js.
+ * Licensed identification photos in the Astro publisher (C3; Codex r3/r6/r9 on
+ * #5216). In-article AI body-image generation is permanently off; identification
+ * posts use licensed-library files ALREADY COMMITTED in the Astro repo and
+ * embedded by local path — the publisher never fetches, converts, re-hosts, or
+ * generates anything. It checks and pins licensed photos at publish time and
+ * re-validates them as-merged at PR merge time, while leaving non-identification
+ * posts untouched.
  */
-
-process.env.GATE_BLOG_BODY_IMAGES = 'true';
 
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -24,9 +21,9 @@ jest.mock('../services/content-astro/github-client', () => ({
 
 const gh = require('../services/content-astro/github-client');
 const pub = require('../services/content-astro/astro-publisher');
-const { PHOTO_LIBRARY, photoAttributionLine } = require('../services/content/licensed-photo-library');
+const { PHOTO_LIBRARY, photoAttributionLine, isIdentificationPost } = require('../services/content/licensed-photo-library');
 
-const { resolveBodyImages } = pub._internals;
+const { resolveBodyImages, assertBodyImagesAtHead } = pub._internals;
 const PHOTO = PHOTO_LIBRARY.find((e) => e.catalog_slug === 'fire-ant');
 const MOUND = PHOTO_LIBRARY.find((e) => e.catalog_slug === 'fire-ant-mound');
 
@@ -38,7 +35,6 @@ async function tinyWebpBase64(r) {
   return buf.toString('base64');
 }
 
-// The committed Astro files for the library photos (distinct pictures).
 async function mockCommittedLibraryFiles() {
   const files = new Map([
     [`public${PHOTO.src}`, { raw: { content: await tinyWebpBase64(10), sha: 'p1' }, sha: 'p1' }],
@@ -70,19 +66,23 @@ function diagnosticBody(photos) {
   ].join('\n');
 }
 
-describe('resolveBodyImages — identification posts', () => {
-  test('a library photo publishes by its committed local path: no fetch, no new files, no generation', async () => {
+describe('resolveBodyImages — identification posts & non-identification passthrough', () => {
+  test('a library photo publishes by its committed local path and is pinned: no fetch, no new files, no generation', async () => {
     await mockCommittedLibraryFiles();
     global.fetch = jest.fn();
     const body = diagnosticBody([PHOTO]);
     const result = await resolveBodyImages({
       frontmatter: { post_type: 'diagnostic', title: 'Fire Ant Identification' },
-      slug: 'pest-control/fire-ant-id', body, existingFile: null, brief: {}, siblings: [], mdx: true,
+      slug: 'pest-control/fire-ant-id', body, mdx: true,
     });
     expect(global.fetch).not.toHaveBeenCalled();
-    expect(result.body).toBe(body);
-    expect(result.files).toEqual([]);
-    expect(result.newAlts).toEqual([]);
+    expect(result).toMatchObject({
+      body,
+      files: [],
+      images: [],
+      newAlts: [],
+      pinned: [{ repoPath: `public${PHOTO.src}`, sha: 'p1' }],
+    });
   });
 
   test('a diagnostic post with NO photo publishes with zero body images — never generated art', async () => {
@@ -90,32 +90,40 @@ describe('resolveBodyImages — identification posts', () => {
     const body = diagnosticBody([]);
     const result = await resolveBodyImages({
       frontmatter: { post_type: 'diagnostic', title: 'Fire Ant Identification' },
-      slug: 'pest-control/fire-ant-id', body, existingFile: null, brief: {}, siblings: [], mdx: true,
+      slug: 'pest-control/fire-ant-id', body, mdx: true,
     });
     expect(result.files).toEqual([]);
     expect(result.body).toBe(body);
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  test('a remote catalog URL is not re-hosted: it fails as an uncommitted image (the gate rejects it upstream)', async () => {
-    const body = diagnosticBody([{ ...PHOTO, src: 'https://upload.wikimedia.org/wikipedia/commons/c/ce/Red_Imported_Fire_Ant.jpg' }]);
+  test('a diagnostic photo that is not committed (or is a remote URL) parks with BLOG_BODY_IMAGES_FAILED', async () => {
+    const missingBody = diagnosticBody([PHOTO]);
     await expect(resolveBodyImages({
       frontmatter: { post_type: 'diagnostic', title: 'Fire Ant Identification' },
-      slug: 'pest-control/fire-ant-id', body, existingFile: null, brief: {}, siblings: [], mdx: true,
+      slug: 'pest-control/fire-ant-id', body: missingBody, mdx: true,
+    })).rejects.toMatchObject({ code: 'BLOG_BODY_IMAGES_FAILED' });
+
+    const remoteBody = diagnosticBody([{ ...PHOTO, src: 'https://upload.wikimedia.org/wikipedia/commons/c/ce/Red_Imported_Fire_Ant.jpg' }]);
+    await expect(resolveBodyImages({
+      frontmatter: { post_type: 'diagnostic', title: 'Fire Ant Identification' },
+      slug: 'pest-control/fire-ant-id', body: remoteBody, mdx: true,
     })).rejects.toMatchObject({ code: 'BLOG_BODY_IMAGES_FAILED' });
   });
 
-  // Codex r3 on #5216 ("Preserve licensed photos through the stale-image
-  // pass"): a refresh that rewrites the section around a library photo
-  // keeps the photo; only a stale publisher-managed image is stripped.
-  test('the refresh stale-image pass never strips a library photo', async () => {
-    await mockCommittedLibraryFiles();
+  test('a non-identification post passes through untouched and unchecked', async () => {
+    const body = 'Intro.\n\n![Some picture](/images/blog/other/missing.webp)';
+    const result = await resolveBodyImages({
+      frontmatter: { post_type: 'how-to', title: 'How to' },
+      slug: 'pest-control/how', body, mdx: true,
+    });
+    expect(result).toMatchObject({ body, files: [], pinned: [] });
+    expect(gh.getFile).not.toHaveBeenCalled();
+  });
+
+  test('stripManagedBodyImages never strips a licensed library photo', () => {
     const body = [
-      '<BottomLineBox verdict="Yes." recommendation="Call a pro." />',
-      '',
       '## A rewritten heading',
-      '',
-      'Rewritten lead prose.',
       '',
       '![an old managed picture](/images/blog/pest-control/fire-ant-id/body-7.webp)',
       '',
@@ -123,28 +131,24 @@ describe('resolveBodyImages — identification posts', () => {
       '',
       photoAttributionLine(PHOTO),
     ].join('\n');
-    const existingFile = {
-      path: 'src/content/blog/pest-control/fire-ant-id.mdx',
-      file: { content: `---\ntitle: x\n---\n## Old heading\n\nOld prose.\n\n![${PHOTO.alt}](${PHOTO.src})\n\n${photoAttributionLine(PHOTO)}\n` },
-    };
-    const result = await resolveBodyImages({
-      frontmatter: { post_type: 'diagnostic', title: 'Fire Ant Identification' },
-      slug: 'pest-control/fire-ant-id', body, existingFile, brief: {}, siblings: [], mdx: true,
-    });
-    expect(result.body).not.toContain('body-7.webp');
-    expect(result.body).toContain(`![${PHOTO.alt}](${PHOTO.src})`);
-    expect(result.body).toContain(photoAttributionLine(PHOTO));
+    const stripped = pub.stripManagedBodyImages(body, 'pest-control/fire-ant-id');
+    expect(stripped).not.toContain('body-7.webp');
+    expect(stripped).toContain(`![${PHOTO.alt}](${PHOTO.src})`);
+    expect(stripped).toContain(photoAttributionLine(PHOTO));
   });
 
-  test('the publisher no longer carries any fetch / re-host machinery', () => {
-    for (const name of ['rehostLicensedIdentificationPhotos', 'fetchAndVerifyLicensedPhoto', 'assertLicensedPhotoUrlAllowed', 'readCappedResponseBody', 'LICENSED_PHOTO_ALLOWED_HOSTS', 'LICENSED_PHOTO_MAX_BYTES', 'matchLicensedPhotoLine']) {
+  test('the publisher carries neither fetch/re-host nor paid body-image generation machinery', () => {
+    for (const name of [
+      'rehostLicensedIdentificationPhotos', 'fetchAndVerifyLicensedPhoto', 'assertLicensedPhotoUrlAllowed',
+      'readCappedResponseBody', 'LICENSED_PHOTO_ALLOWED_HOSTS', 'LICENSED_PHOTO_MAX_BYTES', 'matchLicensedPhotoLine',
+      'bodyImageSlots', 'insertBodyImages', 'BODY_IMAGE_MIN', 'BODY_IMAGE_SHOTS',
+    ]) {
       expect(pub._internals[name]).toBeUndefined();
     }
   });
 });
 
-describe('assertBodyImagesAtHead — diagnostic exemption from the image minimum', () => {
-  const { assertBodyImagesAtHead } = pub._internals;
+describe('assertBodyImagesAtHead — identification-post merge-time verification', () => {
   const FILE = 'src/content/blog/pest-control/fire-ant-id.mdx';
   const post = (postType) => [
     '---',
@@ -156,7 +160,13 @@ describe('assertBodyImagesAtHead — diagnostic exemption from the image minimum
     'Fire ants build sandy mounds in Florida yards.',
     '',
   ].join('\n');
-  afterEach(() => { gh.getFile.mockReset(); gh.getFile.mockResolvedValue(null); });
+
+  test('a non-identification post is a no-op', async () => {
+    expect(await assertBodyImagesAtHead({ frontmatter: {}, branch: 'b' })).toEqual({ ok: true, reason: 'not_identification_post' });
+    expect(await assertBodyImagesAtHead({ frontmatter: { post_type: 'how-to' }, branch: 'b' })).toEqual({ ok: true, reason: 'not_identification_post' });
+    gh.getFile.mockImplementation(async (path) => (path === FILE ? { content: post('how-to'), sha: 'abc' } : null));
+    expect(await assertBodyImagesAtHead({ frontmatter: {}, branch: 'content/x', filePath: FILE })).toEqual({ ok: true, reason: 'not_identification_post' });
+  });
 
   test('a diagnostic post with zero body images passes the merge-time check', async () => {
     gh.getFile.mockImplementation(async (path) => (path === FILE ? { content: post('diagnostic'), sha: 'abc' } : null));
@@ -165,18 +175,14 @@ describe('assertBodyImagesAtHead — diagnostic exemption from the image minimum
     expect(r).toMatchObject({ ok: true });
   });
 
-  test('the same post as a non-diagnostic type is still held to the minimum', async () => {
-    gh.getFile.mockImplementation(async (path) => (path === FILE ? { content: post('how-to'), sha: 'abc' } : null));
-    const r = await assertBodyImagesAtHead({ frontmatter: {}, branch: 'content/x', filePath: FILE });
+  test('an identification post runs the full as-merged check and withholds when its file or photo is missing', async () => {
+    const r = await assertBodyImagesAtHead({ frontmatter: { post_type: 'diagnostic', title: 'Fire ants', slug: 'fire-ant-id', category: 'pest-control' }, branch: 'b' });
     expect(r.ok).toBe(false);
-    expect(r.reason).toMatch(/minimum 2/);
+    expect(r.reason).not.toBe('not_identification_post');
   });
 
   test('publisher and merge-time check share one predicate', () => {
-    const { isIdentificationPost } = require('../services/content/licensed-photo-library');
     expect(isIdentificationPost({ post_type: 'diagnostic' })).toBe(true);
-    // Exact-case, like the publisher's normalizePostType (Codex r9): a
-    // capitalized value ships as 'location', so it is not identification.
     expect(isIdentificationPost({ post_type: ' Diagnostic ' })).toBe(false);
     expect(isIdentificationPost({ page_type: 'diagnostic' })).toBe(true);
     expect(isIdentificationPost({ post_type: 'how-to' })).toBe(false);

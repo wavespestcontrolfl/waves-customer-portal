@@ -24,6 +24,7 @@
 const {
   workDuration, currentOrder, effectiveWindowRange, isCoVisitPair, startCoVisitChain, advanceCoVisit,
 } = require('../route-reorder-window-fit');
+const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { driveMin, haversine, HQ } = require('./geo');
 
 const DEFAULT_DURATION_MINUTES = 60;
@@ -272,11 +273,25 @@ function chainWithVisit(sequence, visit) {
  * `home` (default the office) is where the technician's day starts and ends:
  * both ends of every chain, and the first/last neighbour of an end stop.
  */
-function routeCost(otherStops, visit, home = HQ) {
+function physicalChainStopCount(chain) {
+  let count = 0;
+  let prev = null;
+  for (const stop of chain) {
+    const sameCoVisit = prev && !stop.memberIds && !prev.memberIds
+      && isCoVisitPair(effectiveWindowRange, prev, stop);
+    if (!sameCoVisit) count += 1;
+    prev = stop;
+  }
+  return count;
+}
+
+function routeCost(otherStops, visit, home = HQ, options = {}) {
+  const ramp = normalizeRampMinutes(options?.rampExtraMinutes);
   const sequence = physicalStops(otherStops);
   const driveWithoutMinutes = chainDriveMinutes(sequence.map((s) => s.geo), home);
-  // Every other stop is on-site time, located or not.
-  const otherServiceMinutes = sequence.reduce((sum, s) => sum + s.minutes, 0);
+  // Every other physical stop is on-site time plus one Month-1 ramp buffer.
+  const otherBaseMinutes = sequence.reduce((sum, s) => sum + s.minutes, 0);
+  const otherServiceMinutes = otherBaseMinutes + sequence.length * ramp;
   const routeTimeWithoutMinutes = driveWithoutMinutes + otherServiceMinutes;
   if (!visit || !visit.geo) {
     return {
@@ -295,9 +310,10 @@ function routeCost(otherStops, visit, home = HQ) {
   const baselineDrive = Array.isArray(visit.routeOrderIds)
     ? chainDriveMinutes(chain.filter((s) => s.id !== visit.id && !(s.memberIds || []).includes(visit.id)).map((s) => s.geo), home)
     : driveWithoutMinutes;
-  // The moving unit: the visit plus any co-located group members moving with it.
-  const visitMinutes = stopPlanningMinutes(visit) + sumPlanningMinutes(visit.unitMembers);
-  const routeTimeWithMinutes = driveWithMinutes + otherServiceMinutes + visitMinutes;
+  // Charge one ramp per physical stop in the combined chain so merging into an
+  // existing legacy co-visit adds only a single buffer for that physical stop.
+  const visitBaseMinutes = stopPlanningMinutes(visit) + sumPlanningMinutes(visit.unitMembers);
+  const routeTimeWithMinutes = driveWithMinutes + otherBaseMinutes + visitBaseMinutes + physicalChainStopCount(chain) * ramp;
   const detourMinutes = Math.max(0, driveWithMinutes - baselineDrive, driveWithMinutes - driveWithoutMinutes);
   return {
     driveWithoutMinutes, driveWithMinutes, detourMinutes, routeTimeWithoutMinutes, routeTimeWithMinutes,
@@ -313,6 +329,26 @@ function neighboursOf(chain, visit, home = HQ) {
   const at = located.findIndex((s) => s.id === visit.id || (s.memberIds || []).includes(visit.id));
   if (at < 0) return null;
   return { prev: (located[at - 1] || { geo: home }).geo, stop: located[at].geo, next: (located[at + 1] || { geo: home }).geo };
+}
+
+function stopIdsOf(stop) {
+  if (!stop) return [];
+  const raw = stop.memberIds || stop.coIds || (stop.id != null ? [stop.id] : []);
+  return raw.filter((id) => id != null).map(String);
+}
+
+// Immediate prev/next stop IDs around `visit` in the placed chain (keeps
+// unlocated stops in place so an unlocated stop between two co-located
+// visits is never silently skipped as adjacent).
+function adjacentRouteStopIds(otherStops, visit) {
+  if (!visit) return { prevIds: [], nextIds: [] };
+  const chain = chainWithVisit(physicalStops(otherStops), visit);
+  const at = chain.findIndex((s) => s.id === visit.id || (s.memberIds || []).includes(visit.id));
+  if (at < 0) return { prevIds: [], nextIds: [] };
+  return {
+    prevIds: stopIdsOf(chain[at - 1]),
+    nextIds: stopIdsOf(chain[at + 1]),
+  };
 }
 
 /**
@@ -341,6 +377,7 @@ module.exports = {
   chainDriveMinutes,
   routeCost,
   routeOrderCovers,
+  adjacentRouteStopIds,
   clusterShare,
   physicalStops,
   _internals: { physicalStops, chainWithVisit, insertByWindow, insertByRouteOrder, groupUnit, sumPlanningMinutes },

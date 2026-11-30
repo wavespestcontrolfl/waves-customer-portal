@@ -71,7 +71,7 @@ const SERVER_INSTRUCTIONS = [
 const CALENDAR_DAY = /^(\d{4}-\d{2}-\d{2})T00:00:00\.000Z$/;
 
 // `subject` is { type, id } or null (needs-me.js); keepPaths needs its leaves named.
-const ITEM_FIELDS = ['id', 'kind', 'area', 'severity', 'who', 'headline', 'why', 'link', 'subject.type', 'subject.id', 'done_when', 'count', 'amount', 'derived', 'activity_only', 'created_at'];
+const ITEM_FIELDS = ['id', 'kind', 'area', 'severity', 'who', 'sla_hours', 'due_at', 'overdue', 'default_action', 'hold_reason', 'headline', 'why', 'link', 'subject.type', 'subject.id', 'done_when', 'count', 'amount', 'derived', 'activity_only', 'created_at'];
 
 // The allow-list. Keys are action-policy read tools; values are the only
 // response paths that leave the server (keepPaths syntax: `*` steps into a list).
@@ -308,6 +308,13 @@ function shapeAnswer(name, result) {
   return { data: capStrings(kept), untrusted_note: UNTRUSTED_NOTE };
 }
 
+// The short machine reason for a refused or crashed call (e.g. invalid_input),
+// so a new-errors alert names it instead of "(no message)".
+function refusalReason(source) {
+  const code = typeof source?.code === 'string' && source.code ? source.code : (source instanceof Error ? source.name : 'tool_error');
+  return String(code).slice(0, 60);
+}
+
 // A listed tool the registry does not hold as a plain read is left out, so a
 // reclassified or removed tool fails closed instead of running as a write.
 function toolsFor(actor) {
@@ -328,10 +335,13 @@ function toolsFor(actor) {
             actionContext: { isAdmin: true, technicianId: actor.id, actorId: actor.id, readCustomerIds: [], fullAccess: false, ownerAccess: true },
           });
         } catch (err) {
-          recordToolEvent({ source: 'mcp-admin', context: 'mcp', toolName: name, success: false, durationMs: Date.now() - startedAt });
+          // Code or class name only, never the message: it can carry customer
+          // text, and the Tool Health row and new-errors alert need the reason only.
+          recordToolEvent({ source: 'mcp-admin', context: 'mcp', toolName: name, success: false, durationMs: Date.now() - startedAt, errorMessage: refusalReason(err) });
           throw err;
         }
-        recordToolEvent({ source: 'mcp-admin', context: 'mcp', toolName: name, success: !(result && result.error), durationMs: Date.now() - startedAt });
+        const failed = Boolean(result && result.error);
+        recordToolEvent({ source: 'mcp-admin', context: 'mcp', toolName: name, success: !failed, durationMs: Date.now() - startedAt, errorMessage: failed ? refusalReason(result) : null });
         return shapeAnswer(name, result);
       },
     }];

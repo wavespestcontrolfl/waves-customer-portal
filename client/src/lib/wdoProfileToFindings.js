@@ -59,12 +59,12 @@ export function applyProfileToWdoFindings(prev, profile, { overwrite = false } =
   set('structure_type', describeConstructionType(profile));
 
   const ft = clean(profile.foundationType).toLowerCase();
-  if (ft.includes('slab')) append('inaccessible_areas', 'Crawlspace: N/A — slab-on-grade foundation.');
-  else if (ft.includes('crawl')) append('inaccessible_areas', 'Crawlspace present — verify access and clearance on site.');
+  if (ft.includes('crawl')) append('inaccessible_areas', 'Crawlspace present — verify access and clearance on site.');
 
   const ctx = [];
   if (profile.yearBuilt) ctx.push(`Year built ${profile.yearBuilt}.`);
   if (has(profile.constructionMaterial)) ctx.push(`Construction: ${clean(profile.constructionMaterial)}.`);
+  if (has(profile.foundationType)) ctx.push(`Foundation: ${clean(profile.foundationType)}.`);
   if (has(profile.roofType)) ctx.push(`Roof: ${clean(profile.roofType)}.`);
   if (ctx.length) append('comments', `Property record: ${ctx.join(' ')} (verify on site).`);
 

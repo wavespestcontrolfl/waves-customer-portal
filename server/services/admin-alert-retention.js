@@ -170,6 +170,20 @@ const RERING = [
     decision: 'expire: only a new first-visit request from the customer on the estimate page raises it again (one open row per estimate; the settle pass closes it once the estimate is no longer open)' },
   { emitter: 'portal-message', files: ['services/portal-messages.js'], prefixes: ['portal-message:'], kind: 'event',
     decision: 'expire: only a new message the customer writes in their portal thread raises it again (one open row per thread)' },
+  { emitter: 'billing-lane-review', files: ['routes/admin-customers.js'], prefixes: ['billing-lane-review:'], kind: 'event',
+    decision: 'expire: only a new save that stamps monthly_membership without an explicit lane raises it again' },
+  { emitter: 'inventory-margin-watchdog', files: ['services/inventory-margin-watchdog.js'], prefixes: ['inventory-margin-watchdog:'], kind: 'periodic',
+    decision: 'expire, capped: while a vendor cost spike or modeled margin breach still holds, the next daily watchdog sweep raises one fresh row' },
+  { emitter: 'family-drop-below-two', files: ['services/multi-home-family.js'], prefixes: ['family-drop-below-two:'], kind: 'event',
+    decision: 'expire: only another family unlink, archive, or cancellation that drops a family below 2 active homes raises it again' },
+  { emitter: 'call-extraction-outage', files: ['services/call-hygiene-guards.js'], prefixes: ['call-extraction-outage:'], kind: 'event',
+    decision: 'expire: only a new burst of 3+ call extraction failures in 60 minutes raises it again' },
+  { emitter: 'postmaster-tools', files: ['services/email/postmaster-tools.js'], prefixes: ['postmaster-tools:'], kind: 'periodic',
+    decision: 'expire, capped: while Gmail Postmaster compliance or spam-rate issues persist, the next daily check raises one fresh row' },
+  { emitter: 'gbp-place-actions-audit', files: ['services/gbp-place-actions-audit.js'], prefixes: ['gbp-place-actions-audit:'], kind: 'periodic',
+    decision: 'expire, capped: while a GBP Book Online link stays missing or drifted, the next weekly audit raises one fresh row' },
+  { emitter: 'wdo-positive-finding', files: ['services/wdo-positive-finding-alert.js'], prefixes: ['wdo-positive-finding:'], kind: 'event',
+    decision: 'expire: one bell per closed WDO with visible evidence (permanent per-project dedupe); closes early once a termite quote is handed off' },
 ];
 
 const parseMeta = (metadata) => {

@@ -42,6 +42,7 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
+import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import FastCompleteReserviceAsks, { useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
@@ -54,7 +55,7 @@ import {
   LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition,
 } from '../../lib/lawn-targets';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, refusalWithoutContext, startMethodFor, submissionHolds, ProductTileButton, SavedView,
+  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, refusalWithoutContext, startMethodFor, submissionHolds, ProductTileButton, SavedView, useFastCompleteCloseGuard,
   SheetHeader, VisitNote, isSendableRateUnit, toggleInSet, useProductPicker, visitChangedSinceSchedule, detailsHandler,
 } from './FastCompleteParts';
 import {
@@ -250,8 +251,10 @@ const RETRYABLE_REASONS = new Set(['catalog_unavailable', 'profile_unavailable']
 
 const EMPTY_CONTEXT = {
   loading: true, loadError: '', blockedReason: '', rows: [], products: [], methods: [], lawnSqft: null, stockAdvisory: false, oneTap: false, lastVisit: null, customerRequest: null,
-  visitIdentity: null, visit: null, wrapUp: false,
+  visitIdentity: null, visit: null, wrapUp: false, grassProductWarnings: null,
 };
+
+const grassProductWarningsOf = (data) => (data?.grassProductWarnings && Array.isArray(data.grassProductWarnings.rules) ? data.grassProductWarnings : null);
 
 // What decides a row's method and area: the server's offered methods and the
 // property's lawn size (a positive number, else none).
@@ -283,6 +286,7 @@ function contextFrom(data, service) {
     rows: lastVisitRows(products, data?.lastVisit, base),
     lastVisit: data?.lastVisit && typeof data.lastVisit === 'object' ? data.lastVisit : null,
     customerRequest: data?.customerRequest && typeof data.customerRequest === 'object' ? data.customerRequest : null,
+    grassProductWarnings: grassProductWarningsOf(data),
     visitIdentity: recapVisitIdentity(data?.service),
     // The Wrap-up section is on when the server says so.
     wrapUp: data?.wrapUp === true,
@@ -496,20 +500,24 @@ export default function FastCompleteLawnReserviceSheet({ service, request, opera
   // Any dismissal the schedule may be stale for asks the parent to refresh: a
   // sheet blocked on a stale or changed visit, or an attempt whose outcome is
   // unknown or refused (it may have saved).
-  const close = useCallback(() => {
-    if (submitting || wrapChecking) return;
+  const performClose = useCallback(() => {
     // The completion response rides along: admin Dispatch reads its invoice
     // fields to stage the payment handoff.
     if (done) onCompleted?.(done.response || null);
     else onClose?.(ctx.blockedReason || submission.failure ? { refresh: true } : undefined);
-  }, [submitting, wrapChecking, done, ctx.blockedReason, submission.failure, onClose, onCompleted]);
+  }, [done, ctx.blockedReason, submission.failure, onClose, onCompleted]);
+  const { requestClose: close, frameProps } = useFastCompleteCloseGuard({
+    blocked: submitting || wrapChecking,
+    skipConfirm: Boolean(done || ctx.blockedReason || submission.failure || submission.restored),
+    onClose: performClose,
+  });
   closeRef.current = close;
   // Nothing is editable while a save is in flight, unresolved or refused for
   // good; the full form can't resume a /complete attempt.
   const locked = submissionHolds(submission) || wrapChecking;
 
   return (
-    <FastCompleteFrame isMobile={isMobile} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={suspended}>
+    <FastCompleteFrame isMobile={isMobile} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={suspended} {...frameProps}>
       <SheetHeader titleId={titleId} title={done ? 'Lawn re-service complete' : 'Complete lawn re-service'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} onViewDetails={detailsHandler(ctx, onViewDetails)} onClose={close} />
       <SheetBody service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled === true} onWrapChecking={setWrapChecking} />
     </FastCompleteFrame>
@@ -696,7 +704,18 @@ function ProductsSection({ ctx, form, products, locked, other, popover, heardLin
         ))}
       </div>
       {rows.filter((row) => row.active).map((row) => (
-        <ProductEditor key={row.productId} row={row} methods={ctx.methods} sqft={needsSqft(ctx, row)} targetIssues={isPesticideRow(row) ? targetIssuesOf(form) : null} rate={rowRate(row)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} onRemove={() => removeRow(row.productId)} />
+        <ProductEditor
+          key={row.productId}
+          row={row}
+          methods={ctx.methods}
+          sqft={needsSqft(ctx, row)}
+          targetIssues={isPesticideRow(row) ? targetIssuesOf(form) : null}
+          rate={rowRate(row)}
+          note={grassWarningsForProduct(ctx.grassProductWarnings, row.name).join(' ') || null}
+          locked={locked}
+          onChange={(patch) => updateRow(row.productId, patch)}
+          onRemove={() => removeRow(row.productId)}
+        />
       ))}
       {heardLines}
       <OtherProductButton {...other} popover={popover} />
@@ -724,7 +743,7 @@ function ProductTile({ row, locked, onClick }) {
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), then one section per fact the record needs: how it
 // went down, the rate, what it was for, the area and where.
-function ProductEditor({ row, methods, sqft, targetIssues, rate, locked, onChange, onRemove }) {
+function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, locked, onChange, onRemove }) {
   const nameId = useId();
   const amountId = useId();
   const part = { row, locked, onChange };
@@ -742,6 +761,7 @@ function ProductEditor({ row, methods, sqft, targetIssues, rate, locked, onChang
       {!targetIssues && isNutritionRow(row) && <PurposeSection {...part} />}
       {sqft && <SqftSection {...part} />}
       <WhereSection {...part} />
+      {note && <p className="tech-visit-muted" role="status">{note}</p>}
       {row.added && (
         <div className="tech-product-editor-actions">
           <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>

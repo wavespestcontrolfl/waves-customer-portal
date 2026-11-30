@@ -38,6 +38,7 @@ const {
   normalizeEventType,
   normalizeTripMetricsPayload,
   pointFromPayload,
+  tripIdentity,
   webhookDedupeKey,
   tripEndTime,
   explicitTripEndTime,
@@ -138,6 +139,131 @@ async function resolveTechnician(imei) {
 // A last known location counts as the engine-off position only when it was
 // reported at most this long before the trip-end (and never after it).
 const ENGINE_OFF_LAST_LOCATION_MAX_MS = 10 * 60 * 1000;
+// When a 1-point blank-speed trip-data sample arrives after its trip-end,
+// require a tight gap (<= 60s) so a stale highway point can never claim a
+// later stop. Slow awaiting_engine_off points keep the 10-minute window.
+const LATE_TRIP_DATA_NO_SPEED_MAX_GAP_MS = 60 * 1000;
+const CURRENT_SAMPLE_SYNC_TOLERANCE_MS = 2000;
+
+// Serialize webhook processing per IMEI so back-to-back trip-data and trip-end
+// packets (often delivered 1-15ms apart) never race across vehicle_locations
+// and tech_status writes.
+const imeiQueues = new Map();
+
+function enqueueTrackingEvent(imei, task) {
+  const key = imei || '__unknown__';
+  const prev = imeiQueues.get(key);
+  const run = () => new Promise((resolve) => {
+    setImmediate(() => {
+      Promise.resolve().then(task).finally(resolve);
+    });
+  });
+  const next = prev ? prev.then(run, run) : run();
+  const cleanup = () => {
+    if (imeiQueues.get(key) === next) imeiQueues.delete(key);
+  };
+  next.then(cleanup, cleanup);
+  imeiQueues.set(key, next);
+  return next;
+}
+
+function parseLoggedPayload(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  if (typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractTripEndMs(payload, ownPoint = null) {
+  return [explicitTripEndTime(payload), ownPoint?.reported_at, tripEndTime(payload)]
+    .map((value) => Date.parse(String(value ?? '')))
+    .find((ms) => Number.isFinite(ms)) ?? NaN;
+}
+
+function canReconcileDelayedEngineOff({ eventType, arrival, point, techStatus }) {
+  if (eventType !== 'trip-data' || arrival?.arrivalMarked) return false;
+  if (!techStatus?.current_job_id) return false;
+  const awaiting = arrival?.reason === 'awaiting_engine_off';
+  const blankSpeedInside = arrival?.reason === 'inside_radius_moving_too_fast' && point?.speed_mph == null;
+  if (!awaiting && !blankSpeedInside) return false;
+  const pointMs = Date.parse(String(point?.reported_at ?? ''));
+  const techMs = Date.parse(String(techStatus.location_updated_at ?? ''));
+  return Number.isFinite(pointMs)
+    && Number.isFinite(techMs)
+    && Math.abs(techMs - pointMs) <= CURRENT_SAMPLE_SYNC_TOLERANCE_MS;
+}
+
+async function findMatchingRecentTripEnd({ imei, tripId, pointMs, maxGapMs }) {
+  if (!imei || !tripId || !Number.isFinite(pointMs)) return null;
+  let rows;
+  try {
+    const since = new Date(Date.now() - ENGINE_OFF_LAST_LOCATION_MAX_MS);
+    rows = await db('bouncie_webhook_log')
+      .where('vehicle_imei', imei)
+      .where('received_at', '>=', since)
+      .whereIn('event_type', ['trip-end', 'tripEnd'])
+      .orderBy('id', 'desc')
+      .limit(10)
+      .select('id', 'payload');
+  } catch (err) {
+    logger.warn(`[webhooks-bouncie] delayed trip-end lookup failed: ${err.message}`);
+    return null;
+  }
+  for (const row of rows || []) {
+    const logged = parseLoggedPayload(row.payload);
+    if (!logged || normalizeEventType(eventTypeFromPayload(logged)) !== 'trip-end') continue;
+    if (tripIdentity(logged) !== tripId) continue;
+    // A trip-end carrying its own end GPS is authoritative; never override it.
+    if (pointFromPayload(logged, 'trip-end')) continue;
+    const endedMs = extractTripEndMs(logged);
+    if (!Number.isFinite(endedMs)) continue;
+    const gapMs = endedMs - pointMs;
+    if (gapMs >= 0 && gapMs <= maxGapMs) return { logId: row.id, endedMs };
+  }
+  return null;
+}
+
+// Bouncie frequently delivers trip-end milliseconds before the trip's final
+// trip-data batch. When that final trip-data lands inside the arrival radius
+// without already triggering immediate arrival, reconcile it against the
+// already-logged trip-end for the same trip.
+async function maybeReconcileDelayedEngineOff({ tech, eventType, payload, point, techStatus, arrival }) {
+  if (!canReconcileDelayedEngineOff({ eventType, arrival, point, techStatus })) return null;
+  const tripId = tripIdentity(payload);
+  if (!tripId) return null;
+  const pointMs = Date.parse(String(point.reported_at));
+  const maxGapMs = arrival.reason === 'awaiting_engine_off'
+    ? ENGINE_OFF_LAST_LOCATION_MAX_MS
+    : LATE_TRIP_DATA_NO_SPEED_MAX_GAP_MS;
+  const match = await findMatchingRecentTripEnd({ imei: tech.bouncie_imei, tripId, pointMs, maxGapMs });
+  if (!match) return null;
+
+  const delayedEngineOffPoint = {
+    lat: point.lat,
+    lng: point.lng,
+    heading: point.heading ?? null,
+    ignition: false,
+    speed_mph: 0,
+    reported_at: new Date(match.endedMs).toISOString(),
+    engine_off: true,
+    position_source: 'last_location',
+    last_location_gap_s: Math.round((match.endedMs - pointMs) / 1000),
+  };
+  try {
+    return await gpsArrivalDetector.maybeMarkArrivedFromGps({
+      techStatus,
+      point: delayedEngineOffPoint,
+    });
+  } catch (err) {
+    logger.error(`[webhooks-bouncie] delayed engine-off arrival check failed: ${err.message}`);
+    return null;
+  }
+}
 
 // The engine-off point of a trip-end: its own GPS, else the truck's last known
 // location (stored coordinates reused exactly), else a position-less marker the
@@ -148,9 +274,7 @@ const ENGINE_OFF_LAST_LOCATION_MAX_MS = 10 * 60 * 1000;
 // null: the event is handled as before and never as an engine-off.
 async function engineOffPoint({ imei, payload, ownPoint }) {
   // The first READABLE time: the end block's own, the point's, then the event's.
-  const endedMs = [explicitTripEndTime(payload), ownPoint?.reported_at, tripEndTime(payload)]
-    .map((value) => Date.parse(String(value ?? '')))
-    .find((ms) => Number.isFinite(ms)) ?? NaN;
+  const endedMs = extractTripEndMs(payload, ownPoint);
   if (!Number.isFinite(endedMs)) return null;
   const endedAt = new Date(endedMs);
   const base = { ignition: false, speed_mph: 0, reported_at: endedAt.toISOString(), engine_off: true };
@@ -231,6 +355,35 @@ async function recordPoint({ tech, point }) {
 }
 
 
+async function handleTrackedPoint({ tech, eventType, payload, point, logId, verified }) {
+  const techStatus = await recordPoint({ tech, point });
+
+  let arrival = null;
+  try {
+    arrival = await gpsArrivalDetector.maybeMarkArrivedFromGps({ techStatus, point });
+  } catch (err) {
+    logger.error(`[webhooks-bouncie] gps arrival detector failed: ${err.message}`);
+  }
+
+  if (!arrival?.arrivalMarked) {
+    const delayedArrival = await maybeReconcileDelayedEngineOff({
+      tech, eventType, payload, point, techStatus, arrival,
+    });
+    if (delayedArrival?.arrivalMarked) arrival = delayedArrival;
+  }
+
+  // Truck clock-in (GATE_TRUCK_CLOCK_IN; off = returns at once). After the
+  // detector so it can read whether this very point marked an arrival. Own
+  // try/catch: a failure here never changes the detector's work or the 200.
+  try {
+    await truckClockIn.maybeClockInFromTruck({
+      tech, eventType, point, arrival, logId, payload, verified,
+    });
+  } catch (err) {
+    logger.error(`[webhooks-bouncie] truck clock-in failed: ${err.message}`);
+  }
+}
+
 // `verified`: the receiver matched the webhook secret under the enforce verification mode (log and
 // disabled modes accept unmatched requests). Passed to truck clock-in only; nothing else reads it.
 async function processTrackingEvent({ logId, eventType, payload, verified = false }) {
@@ -250,28 +403,11 @@ async function processTrackingEvent({ logId, eventType, payload, verified = fals
     }
 
     let point = null;
-    switch (normalizedEventType) {
-      case 'trip-start':
-      case 'trip-end':
-      case 'connect':
-      case 'disconnect': {
-        point = pointFromPayload(payload, normalizedEventType);
-        break;
-      }
-      case 'trip-data': {
-        point = pointFromPayload(payload, normalizedEventType);
-        break;
-      }
-      case 'trip-metrics': {
-        const metricsEvent = normalizeTripMetricsPayload(payload, tech.bouncie_imei);
-        if (metricsEvent) {
-          await mileageService.processTripWebhook(metricsEvent);
-        }
-        break;
-      }
-      default: {
-        point = pointFromPayload(payload, normalizedEventType);
-      }
+    if (normalizedEventType === 'trip-metrics') {
+      const metricsEvent = normalizeTripMetricsPayload(payload, tech.bouncie_imei);
+      if (metricsEvent) await mileageService.processTripWebhook(metricsEvent);
+    } else {
+      point = pointFromPayload(payload, normalizedEventType);
     }
 
     if (isEngineOffArrivalEvent(normalizedEventType)) {
@@ -279,34 +415,7 @@ async function processTrackingEvent({ logId, eventType, payload, verified = fals
     }
 
     if (point) {
-      const techStatus = await recordPoint({ tech, point });
-
-      let arrival = null;
-      try {
-        arrival = await gpsArrivalDetector.maybeMarkArrivedFromGps({
-          techStatus,
-          point,
-        });
-      } catch (err) {
-        logger.error(`[webhooks-bouncie] gps arrival detector failed: ${err.message}`);
-      }
-
-      // Truck clock-in (GATE_TRUCK_CLOCK_IN; off = returns at once). After the
-      // detector so it can read whether this very point marked an arrival. Own
-      // try/catch: a failure here never changes the detector's work or the 200.
-      try {
-        await truckClockIn.maybeClockInFromTruck({
-          tech,
-          eventType: normalizedEventType,
-          point,
-          arrival,
-          logId,
-          payload,
-          verified,
-        });
-      } catch (err) {
-        logger.error(`[webhooks-bouncie] truck clock-in failed: ${err.message}`);
-      }
+      await handleTrackedPoint({ tech, eventType: normalizedEventType, payload, point, logId, verified });
     }
 
     if (logId) {
@@ -387,11 +496,14 @@ router.post('/', async (req, res) => {
     return;
   }
 
-  setImmediate(() => {
-    processTrackingEvent({ logId, eventType, payload, verified: verify.matched === true && verify.mode === 'enforce' }).catch((err) => {
-      logger.error(`[webhooks-bouncie] setImmediate error: ${err.message}`);
-    });
-  });
+  enqueueTrackingEvent(imei, () => processTrackingEvent({
+    logId,
+    eventType,
+    payload,
+    verified: verify.matched === true && verify.mode === 'enforce',
+  }).catch((err) => {
+    logger.error(`[webhooks-bouncie] setImmediate error: ${err.message}`);
+  }));
 });
 
 module.exports = router;
@@ -400,6 +512,7 @@ router._test = {
   normalizeTripMetricsPayload,
   normalizeLocationReportedAt,
   engineOffPoint,
+  enqueueTrackingEvent,
   processTrackingEvent,
   upsertLocation,
 };

@@ -15,7 +15,7 @@ const CATEGORY = 'lead';
 const STATUS_LABEL = { new: 'no decision yet', bid: 'marked as bid' };
 const WINDOW_LABEL = { '14d': '14-day', '7d': '7-day', '2d': '2-day' };
 
-const linkFor = (bid) => `/admin/bid-desk?bid=${bid.id}`;
+const linkFor = (bid) => `/admin/bids?bid=${bid.id}`;
 const subjectFor = (bid) => ({ type: 'lead', id: bid.id });
 
 function dueWords(bid) {
@@ -59,7 +59,7 @@ function newBidSpec(bid, email) {
       subject: subjectFor(bid),
       doneWhen: 'bid_decided',
       who: 'person',
-      // No bid, and Bid once the due date is confirmed (alert-buttons.js, GATE_BID_ALERT_BUTTONS): the Bid desk's save step.
+      // No bid, and Bid once the due date is confirmed (alert-buttons.js): the Bid desk's save step.
       buttons: require('./alert-buttons').bidButtons(),
     },
     detail: `New bid invite: ${title} from ${buyer}, ${dueWords(bid)}`,

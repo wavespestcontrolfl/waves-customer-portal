@@ -78,6 +78,43 @@ async function unpaidOnDays(conn, rows, start, end) {
   return out;
 }
 
+// Explicit unpaid leave recorded in payroll_time_off (kind 'unpaid') on the days [from, to] of each stay.
+// Per technician among `rows` (each { technician_id, from, to }): Map of id -> minutes.
+async function explicitUnpaidOnDays(conn, rows, start, end) {
+  const out = new Map();
+  if (!rows.length) return out;
+  const booked = await conn('payroll_time_off')
+    .whereIn('technician_id', rows.map((row) => row.technician_id))
+    .whereBetween('work_date', [start, end])
+    .where({ kind: 'unpaid' })
+    .select('technician_id', 'minutes', conn.raw("to_char(work_date, 'YYYY-MM-DD') AS day"));
+  for (const row of rows) {
+    let unpaid = 0;
+    for (const day of booked) {
+      if (day.technician_id !== row.technician_id || day.day < row.from || day.day > row.to) continue;
+      unpaid += hundredths(day.minutes);
+    }
+    out.set(row.technician_id, unpaid / 100);
+  }
+  return out;
+}
+
+// Each row whose technician is inside their stay bounds during [start, end], clipped to [hireDate, lastDay].
+function stayBoundsRows(rows, techs, start, end) {
+  const out = [];
+  for (const row of rows) {
+    const tech = techs.get(row.technician_id);
+    if (!tech || !tech.stay || (tech.stay.lastDay && start > tech.stay.lastDay)) continue;
+    const { hireDate, lastDay } = tech.stay;
+    out.push({
+      technician_id: row.technician_id,
+      from: hireDate && hireDate > start ? hireDate : start,
+      to: lastDay && lastDay < end ? lastDay : end,
+    });
+  }
+  return out;
+}
+
 const NO_HIRE_DATE = 'This employee has a minimum paid week and no readable hire date on file, so the days of the first week '
   + 'cannot be counted. Enter the hire date (Staff).';
 
@@ -132,6 +169,8 @@ async function applyMinimum(conn, rows, { start, end, lock = false }) {
     return { ...row, from: stay.hireDate && stay.hireDate > start ? stay.hireDate : start, to: stay.lastDay };
   });
   const unpaidToLastDay = await unpaidOnDays(conn, lastWeekRows, start, end);
+  // Explicit unpaid leave (kind 'unpaid') lowers the minimum for any technician inside their stay bounds.
+  const explicitUnpaid = await explicitUnpaidOnDays(conn, stayBoundsRows(rows, techs, start, end), start, end);
   const out = rows.map((row) => {
     const tech = techs.get(row.technician_id);
     if (!tech) return row;
@@ -149,9 +188,10 @@ async function applyMinimum(conn, rows, { start, end, lock = false }) {
     // A week before the hire date on file: no minimum.
     if (tech.stay === null) return row;
     // Unpaid time off lowers the minimum (rule a), less the hours the bank set aside as before the hire date. In the
-    // week of the last day, only the hours up to it count.
+    // week of the last day, only the hours up to it count. Explicit unpaid leave inside the stay also lowers it.
     let unpaidMinutes = Math.max(0, Number(bank.unpaidMinutes || 0) - Number(bank.unpaidBeforeHireMinutes || 0));
     if (inLastWeek(tech)) unpaidMinutes = unpaidToLastDay.get(row.technician_id) || 0;
+    unpaidMinutes = (hundredths(unpaidMinutes) + hundredths(explicitUnpaid.get(row.technician_id) || 0)) / 100;
     // A week after the last day of its stay: no minimum.
     if (tech.stay.lastDay && start > tech.stay.lastDay) return row;
     const minimum = minimumWeekMinutes({
@@ -162,4 +202,4 @@ async function applyMinimum(conn, rows, { start, end, lock = false }) {
   return { rows: out, holds };
 }
 
-module.exports = { SCHEDULED_DAYS, NO_HIRE_DATE, minimumWeekMinutes, stayOf, unpaidOnDays, applyMinimum };
+module.exports = { SCHEDULED_DAYS, NO_HIRE_DATE, minimumWeekMinutes, stayOf, unpaidOnDays, explicitUnpaidOnDays, applyMinimum };

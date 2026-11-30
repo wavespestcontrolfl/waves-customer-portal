@@ -20,7 +20,7 @@ describe("grouped workspaces", () => {
     for (const [query, id] of [['Recovery', 'recovery'], ['Payers', 'payers'], ['Taxes', 'taxes'], ['Health', 'toolHealth'], ['dispatch', 'schedule'], ['Reports', 'jobs']]) {
       expect(searchAdminWorkspacePages(admin, query).map((item) => item.id)).toContain(id);
     }
-    expect(searchAdminWorkspacePages(admin, 'accounting').map((item) => item.id)).toEqual(['banking', 'taxes']);
+    expect(searchAdminWorkspacePages(admin, 'accounting').map((item) => item.id)).toEqual(['banking', 'taxes', 'books']);
     const tech = getAdminWorkspaceGroups('technician', { agent_estimate: true });
     expect(searchAdminWorkspacePages(tech, 'Sales')).toEqual([]);
     expect(searchAdminWorkspacePages(tech, 'Contracts')).toEqual([]);
@@ -132,7 +132,7 @@ describe("admin navigation registry", () => {
       { id: "operations", itemIds: ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
       { id: "marketing", itemIds: ["ppc", "seo", "social", "blog", "newsletter", "reviews", "referrals"] },
       { id: "team", itemIds: ["staff", "recruiting"] },
-      { id: "accounting", itemIds: ["banking", "taxes"] },
+      { id: "accounting", itemIds: ["banking", "taxes", "books"] },
       { id: "agents", itemIds: ["agents"] },
       { id: "settings", itemIds: ["settings", "toolHealth"] },
     ]);
@@ -256,18 +256,11 @@ describe("admin navigation registry", () => {
     }
   });
 
-  it("keeps the turf-height review route mounted for OCR triage", () => {
-    // TurfHeightReviewPage is the only client consumer of the
-    // review/resolve endpoints in server/routes/admin-turf-height.js —
-    // the route must stay mounted (off-nav) until that workflow has a
-    // real home in Schedule.
+  it("redirects retired /admin/turf-height bookmarks to Schedule", () => {
     const appSource = readFileSync(new URL("../App.jsx", import.meta.url), "utf8");
 
-    expect(appSource).toContain('<Route path="turf-height"');
-    expect(appSource).toContain("TurfHeightReviewPage");
-    expect(appSource).not.toContain(
-      '<Route path="turf-height" element={<Navigate',
-    );
+    expect(appSource).toContain('<Route path="turf-height" element={<Navigate to="/admin/schedule" replace />} />');
+    expect(appSource).not.toContain("TurfHeightReviewPage");
   });
 });
 

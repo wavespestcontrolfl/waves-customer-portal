@@ -41,7 +41,7 @@ const MODELS = require('../config/models');
 const { anthropicMaxTokens } = require('./llm/anthropic-wire');
 const { parseETDateTime, etDateString, etParts, addETDays, etWallClockOccurrences } = require('../utils/datetime-et');
 const { promiseEvidenceCloseLive } = require('../config/feature-gates');
-const { askedLinesForPromise, estimateMatchesAsk, ASK_CALL_COLUMNS } = require('./call-estimate-service-match');
+const { askedRequiredLinesForPromise, estimatesCoverAskedLines, findCoveringEstimate, ASK_CALL_COLUMNS } = require('./call-estimate-service-match');
 const { STAFF_CALL_SOURCES, STAFF_APPROVED_SMS_TYPES, operatorReply, personCallBack, smsDelivered, operatorSentSql, smsContactSelects, callContactSelects, operatorReplySql, smsDeliveredSql, personCallBackSql } = require('./staff-contact');
 
 // A due time typed by the office arrives either as an ISO instant (the
@@ -1879,10 +1879,10 @@ async function returnedOutboundCall(conn, { after, until = null, phone, customer
     .modify((b) => { if (until) b.where("created_at", "<=", until); })
     .whereRaw("metadata->>'relatedCommitmentId' IS NULL AND COALESCE(metadata->>'callback_policy', '') <> 'card'")
     .whereRaw("COALESCE(duration_seconds, 0) >= 60")
-    // Under GATE_CALLBACK_SPAM_CLOSES_PARENT a callback proves a kept promise
-    // only once SETTLED and not spam: a pass still holding the row's token
-    // may yet write the spam verdict, and a refresh that ran meanwhile would
-    // have recorded a solicitor call as the office keeping its word.
+    // A callback proves a kept promise only once SETTLED and not spam: a pass
+    // still holding the row's token may yet write the spam verdict, and a
+    // refresh that ran meanwhile would have recorded a solicitor call as the
+    // office keeping its word.
     .modify(settledNonSpamCallback)
     .modify((b) => { phoneWhere(b, "to_phone", phone); sameCustomerWhere(b, "customer_id", customerId); afterCursor(b, "call_log", cursor); })
     .orderBy([{ column: "created_at", order: "asc" }, { column: "id", order: "asc" }])
@@ -2029,7 +2029,7 @@ async function estimateSentTo(conn, { after, until, phone, customerId }, accept 
   }
   if (accept) {
     const rows = await estQ.orderByRaw(handoffOrder(conn, after, until)).limit(ASSOCIATION_CANDIDATE_LIMIT).select(...HANDOFF_COLS(conn), "service_interest", "estimate_data");
-    const est = rows.find(accept);
+    const est = typeof accept === "function" ? rows.find(accept) : accept.selectCovering(rows);
     return est ? { id: est.id, at: witnessAt(est, after) } : null;
   }
   const est = await estQ.orderByRaw(handoffOrder(conn, after, until)).first(...HANDOFF_COLS(conn));
@@ -2251,13 +2251,13 @@ const CUSTOMER_LEFT = "customer_left";
 // callback processor asks for the refresh the moment the verdict lands
 // (closeParentOnCallbackSpam); the watchdog's sweep is the fallback.
 const CALLBACK_SPAM = "callback_spam";
-// Under GATE_CALLBACK_SPAM_CLOSES_PARENT a callback proves a kept promise
-// only once SETTLED and not spam: no pass holds its token, and its status is
-// not spam nor one a later pass may still turn into spam (processing, and
-// pending, and the retry states extraction_failed / no_transcription; a row never
-// processed counts only while it has no recording to process). Otherwise a
-// refresh that ran mid-pass would record a solicitor call as the office
-// keeping its word, and the spam settlement scans open promises only.
+// A callback proves a kept promise only once SETTLED and not spam: no pass
+// holds its token, and its status is not spam nor one a later pass may still
+// turn into spam (processing, and pending, and the retry states
+// extraction_failed / no_transcription; a row never processed counts only while
+// it has no recording to process). Otherwise a refresh that ran mid-pass would
+// record a solicitor call as the office keeping its word, and the spam
+// settlement scans open promises only.
 const UNSETTLED_CALLBACK_STATUSES = ["spam", "pending", "processing", "extraction_failed", "no_transcription"];
 // A PARENT voicemail in one of these is not settled either: a pass in flight
 // or a retryable failure (its token cleared, its old markers kept) that a
@@ -2285,7 +2285,6 @@ const settledNonSpamCallbackSql = (t) => `(${t}.processing_token IS NULL AND (($
 // pass will revisit, so nothing it settled may wait on one.
 const terminalNonSpamCallbackSql = (t) => `(${settledNonSpamCallbackSql(t)} OR ${exhaustedExtractionSql(t)})`;
 function settledNonSpamCallback(b) {
-  if (!require("../config/feature-gates").isEnabled("callbackSpamClosesParent")) return;
   // Never a voice-agent sandbox row (the shared exclusion every call_log reader carries).
   require("./voice-agent/relay-protocol").whereNotSandboxCall(b).whereRaw(settledNonSpamCallbackSql("call_log"));
 }
@@ -2327,13 +2326,7 @@ function whereParentStillSettledVoicemail(q, t, parentId) {
       .forShare();
   });
 }
-// `correction`: the rejudge of a dismissal that already stands reads a
-// sibling's settled spam proof through a gate rollback, so the dismissal is
-// re-pointed at it instead of reopened while the cards and stamp still rest
-// on that sibling (codex #6271 r49; standingSpamCallbacks' twin). The gate
-// blocks only NEW settlements.
-async function callbackReachedSolicitor(conn, commitment, { after, phone, correction = false }) {
-  if (!correction && !require("../config/feature-gates").isEnabled("callbackSpamClosesParent")) return null;
+async function callbackReachedSolicitor(conn, commitment, { after, phone }) {
   if (!phone || commitment.kind !== "callback" || commitment.party !== "waves") return null;
   // Both link arms imply an index: relatedCommitmentId its own, relatedCallId
   // the admin-callback + spam partial index (20261010270000). The promise's
@@ -2534,37 +2527,48 @@ async function reusedLeadEstimate({ conn, call, commitment, leadIds, associated 
       .orderByRaw(handoffOrder(conn, after, until));
     // Same service-line vetting as estimateSentTo (audit 2026-10-19).
     const onReused = accept
-      ? (await reusedQ.limit(ASSOCIATION_CANDIDATE_LIMIT).select(...HANDOFF_COLS(conn), "service_interest", "estimate_data")).find(accept)
-      : await reusedQ.first(...HANDOFF_COLS(conn));
-    if (onReused) return { kind: "estimate_sent", record_type: "estimate", record_id: onReused.id, matched_at: witnessAt(onReused, after), strength: "association", basis: "estimate_sent_on_a_lead_reused_from_an_earlier_call", hint_only: true };
+      ? (() => {
+        const rows = reusedQ.limit(ASSOCIATION_CANDIDATE_LIMIT).select(...HANDOFF_COLS(conn), "service_interest", "estimate_data");
+        return rows.then((list) => (typeof accept === "function" ? list.find(accept) : accept.selectCovering(list)));
+      })()
+      : reusedQ.first(...HANDOFF_COLS(conn));
+    const resolvedReused = await onReused;
+    if (resolvedReused) return { kind: "estimate_sent", record_type: "estimate", record_id: resolvedReused.id, matched_at: witnessAt(resolvedReused, after), strength: "association", basis: "estimate_sent_on_a_lead_reused_from_an_earlier_call", hint_only: true };
   }
   return null;
 }
 
 async function resolveSendEstimate(ctx) {
   const { conn, call, commitment, after, phone, customerId, associated } = ctx;
+  let asked;
+  const loadAsked = async () => {
+    if (asked === undefined) {
+      const row = await conn("call_log").where({ id: call.id }).modify((b) => require("./voice-agent/relay-protocol").whereNotSandboxCall(b)).first(...ASK_CALL_COLUMNS);
+      asked = askedRequiredLinesForPromise(commitment, row);
+    }
+    return asked;
+  };
+  const requiredLines = await loadAsked();
   // Direct: the shared primitive above (estimator stamp; lead FK or
-  // public-quote mirror on a lead this call minted).
-  const probe = { key: "call", callId: call.id, twilioCallSid: call.twilio_call_sid, callStartedAt: call.created_at, customerId, phone, after };
+  // public-quote mirror on a lead this call minted). When the caller asked for
+  // multiple service lines (e.g. pest + lawn), direct proof still checks that
+  // the delivered estimate (plus delivered group siblings) covers all asked lines.
+  const probe = {
+    key: "call", callId: call.id, twilioCallSid: call.twilio_call_sid, callStartedAt: call.created_at, customerId, phone, after,
+    ...(requiredLines.length > 1 ? { covers: (row, siblings) => estimatesCoverAskedLines(requiredLines, [row, ...siblings]) } : {}),
+  };
   const direct = (await directEstimatesSentAfter(conn, [probe])).get("call");
   if (direct) return direct;
   // Association is "some estimate reached this customer", so it must be for the
   // service line the caller asked about (audit 2026-10-19, calls 5f7d3fc9 +
   // 8d1e8e2c: a LAWN quote asked, a Pest Control estimate sent 4 days later
-  // closed the promise and no follow-up alert fired). Only the association
-  // paths are vetted; the direct proofs above are exact. Fail-safe: only a clear
+  // closed the promise and no follow-up alert fired). Fail-safe: only a clear
   // conflict rejects an estimate, so an unknown line on either side keeps
   // today's behavior. A rejected estimate is skipped, not fatal: a later one
   // that matches still closes the promise.
-  // The ask comes from the extraction that FILED this promise
-  // (askedLinesForPromise); the one-hour pager applies the same check.
-  let asked;
   const vet = async () => {
-    if (asked === undefined) {
-      const row = await conn("call_log").where({ id: call.id }).modify((b) => require("./voice-agent/relay-protocol").whereNotSandboxCall(b)).first(...ASK_CALL_COLUMNS);
-      asked = askedLinesForPromise(commitment, row);
-    }
-    return asked.length ? (row) => estimateMatchesAsk(asked, row) : null;
+    const lines = await loadAsked();
+    return lines.length ? { selectCovering: (rows) => findCoveringEstimate(lines, rows) } : null;
   };
   return associationProof(ctx, [
     async () => reusedLeadEstimate(ctx, probe, await vet()),
@@ -2584,27 +2588,51 @@ async function resolveSendEstimate(ctx) {
   ]);
 }
 
+async function confirmationEmailTo(conn, { after, until, customerId }) {
+  if (!customerId) return null;
+  const row = await conn("email_messages")
+    .where({ recipient_type: "customer", recipient_id: String(customerId) })
+    .where("template_key", "like", "appointment.confirmation%")
+    .whereIn("status", PROVIDER_ACCEPTED)
+    .where("sent_at", ">", after)
+    .where("sent_at", "<=", until)
+    .orderBy("sent_at", "asc")
+    .first("id", "sent_at");
+  return row ? { id: row.id, at: row.sent_at } : null;
+}
+
 async function resolveAppointmentConfirmation({ conn, commitment, phone, customerId, associated: { after, until } }) {
-  if (!phone) return null;
   // A confirmation that failed or was never delivered is not a kept
   // promise; the earliest surviving row is the hint so a later delivery
   // is not hidden behind an earlier failure (Codex r16 P2). Once the proof
   // CLOSES the promise (PROMISE_EVIDENCE_CLOSE), it must also have reached
   // the provider — a quiet-hours row is still `scheduled` — and, for a linked
-  // call, belong to the same customer (shared household numbers).
+  // call, belong to the same customer (shared household numbers). Both SMS
+  // confirmations and provider-accepted appointment.confirmation% emails count,
+  // unless the promised channel explicitly requires non-email (e.g. 'sms').
   const closing = associationCloses(commitment);
-  const sms = await conn("sms_log")
-    .where({ direction: "outbound", message_type: "confirmation" })
-    .modify((b) => {
-      if (!closing) return b.whereNotIn("status", ["failed", "undelivered", "canceled", "error"]);
-      return b.whereIn("status", PROVIDER_ACCEPTED).modify((q) => sameCustomerWhere(q, "customer_id", customerId));
-    })
-    .where("created_at", ">", after)
-    .where("created_at", "<=", until)
-    .modify((b) => phoneWhere(b, "to_phone", phone))
-    .orderBy("created_at", "asc")
-    .first("id", "created_at", "status");
-  return sms ? { kind: "sms_sent", record_type: "sms_log", record_id: sms.id, matched_at: sms.created_at, strength: "association", basis: `confirmation_text_to_caller_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
+  const promisedChannel = String(commitment?.channel || '').trim().toLowerCase();
+  const emailPermitted = !promisedChannel || promisedChannel === 'email' || promisedChannel === 'unknown';
+  const [sms, email] = await Promise.all([
+    phone ? conn("sms_log")
+      .where({ direction: "outbound", message_type: "confirmation" })
+      .modify((b) => {
+        if (!closing) return b.whereNotIn("status", ["failed", "undelivered", "canceled", "error"]);
+        return b.whereIn("status", PROVIDER_ACCEPTED).modify((q) => sameCustomerWhere(q, "customer_id", customerId));
+      })
+      .where("created_at", ">", after)
+      .where("created_at", "<=", until)
+      .modify((b) => phoneWhere(b, "to_phone", phone))
+      .orderBy("created_at", "asc")
+      .first("id", "created_at", "status") : null,
+    emailPermitted ? confirmationEmailTo(conn, { after, until, customerId }) : null,
+  ]);
+  const smsProof = sms ? { kind: "sms_sent", record_type: "sms_log", record_id: sms.id, matched_at: sms.created_at, strength: "association", basis: `confirmation_text_to_caller_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
+  const emailProof = email ? { kind: "email_sent", record_type: "email_message", record_id: email.id, matched_at: email.at, strength: "association", basis: `confirmation_email_to_customer_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
+  if (smsProof && emailProof) {
+    return new Date(smsProof.matched_at).getTime() <= new Date(emailProof.matched_at).getTime() ? smsProof : emailProof;
+  }
+  return smsProof || emailProof;
 }
 
 // A card-policy attempt (the callback card, or the Call Log action's
@@ -2632,10 +2660,10 @@ async function cardConnectedCall(conn, commitment, { after, until = null, phone,
     .whereRaw("metadata->'customer_leg'->>'status' = 'completed'")
     .whereRaw("CASE WHEN metadata->'customer_leg'->>'duration_seconds' ~ '^[0-9]+$' THEN (metadata->'customer_leg'->>'duration_seconds')::numeric >= 60 ELSE FALSE END")
     .whereRaw("ai_extraction_enriched->'meta'->>'is_voicemail' = 'false'")
-    // Under GATE_CALLBACK_SPAM_CLOSES_PARENT a callback proves a kept promise
-    // only once SETTLED and not spam: a pass still holding the row's token
-    // may yet write the spam verdict, and a refresh that ran meanwhile would
-    // have recorded a solicitor call as the office keeping its word.
+    // A callback proves a kept promise only once SETTLED and not spam: a pass
+    // still holding the row's token may yet write the spam verdict, and a
+    // refresh that ran meanwhile would have recorded a solicitor call as the
+    // office keeping its word.
     .modify(settledNonSpamCallback)
     .modify((b) => { phoneWhere(b, 'to_phone', phone); if (customerId) b.where('customer_id', customerId); })
     .orderBy('created_at', 'asc').first('id', 'created_at', 'metadata');
@@ -3059,16 +3087,13 @@ async function refreshFulfillment(conn, callLogId, call = null) {
     .where({ call_log_id: callLogId })
     .whereNull("human_state")
     .whereRaw(...autoClosedSql(promiseEvidenceCloseLive()));
-  // Under GATE_CALLBACK_SPAM_CLOSES_PARENT a promise kept on a DIRECT
-  // outbound-call proof is judged again too (the refreshable scope, so a
-  // card's confirmed row included): that call reprocessed to spam is a
-  // solicitor, not the office keeping its word, and the resolvers now refuse
-  // it (settledNonSpamCallback) or read it as callback_spam.
-  const keptOnCall = require("../config/feature-gates").isEnabled("callbackSpamClosesParent")
-    ? await conn("call_commitments").where({ call_log_id: callLogId, status: "fulfilled" }).whereRaw(...refreshableVerdictSql())
-      .whereRaw("fulfillment ->> 'record_type' = 'call_log' AND fulfillment ->> 'kind' = 'outbound_call' AND fulfillment ->> 'strength' = 'direct'")
-      .whereNotIn("id", kept.map((k) => k.id))
-    : [];
+  // A promise kept on a DIRECT outbound-call proof is judged again too (the
+  // refreshable scope, so a card's confirmed row included): that call
+  // reprocessed to spam is a solicitor, not the office keeping its word, and
+  // the resolvers refuse it (settledNonSpamCallback) or read it as callback_spam.
+  const keptOnCall = await conn("call_commitments").where({ call_log_id: callLogId, status: "fulfilled" }).whereRaw(...refreshableVerdictSql())
+    .whereRaw("fulfillment ->> 'record_type' = 'call_log' AND fulfillment ->> 'kind' = 'outbound_call' AND fulfillment ->> 'strength' = 'direct'")
+    .whereNotIn("id", kept.map((k) => k.id));
   let fulfilled = 0;
   let hinted = 0;
   let cleared = 0;
@@ -3357,28 +3382,25 @@ async function listLapsedEvidenceClosedCallIds(conn) {
   // reprocessed to spam, or is back in a pass that may yet say so. Listed so
   // refreshFulfillment (keptOnCall) judges it again. Partial index
   // call_commitments_direct_call_proof_index (migration 20261010300000).
-  // Under the callback gate alone: the association kill switch above is
-  // not this proof's.
-  if (require("../config/feature-gates").isEnabled("callbackSpamClosesParent")) {
-    // Driven from the evidence side: outbound calls changed inside the scan
-    // window (a reprocess rewrites updated_at; call_log_outbound_updated_at_index)
-    // that are not settled non-spam, joined to the promises kept on them
-    // through the partial index's expression. Never a walk of every proof.
-    const direct = await conn.raw(
-      `SELECT DISTINCT cc.call_log_id
-         FROM call_log ev
-         JOIN call_commitments cc ON (cc.fulfillment ->> 'record_id') = ev.id::text
-          AND cc.status = 'fulfilled' AND (cc.fulfillment ->> 'record_type') = 'call_log' AND (cc.fulfillment ->> 'strength') = 'direct'
-          AND (cc.fulfillment ->> 'kind') = 'outbound_call'
-        WHERE ev.direction LIKE 'outbound%' AND ev.updated_at > ?
-          AND COALESCE(ev.source, '') <> ?
-          -- IS NOT TRUE, not NOT: a status NULL row with a recording waiting
-          -- (adoption) makes the predicate NULL, and that row is unsettled too.
-          AND (${settledNonSpamCallbackSql("ev")}) IS NOT TRUE`,
-      [new Date(Date.now() - LAPSE_SCAN_DAYS * 24 * 60 * 60 * 1000), require("./voice-agent/relay-protocol").VOICE_RELAY_SANDBOX_SOURCE],
-    );
-    for (const r of direct?.rows || []) if (!ids.includes(r.call_log_id)) ids.push(r.call_log_id);
-  }
+  // Independent of the association kill switch above.
+  // Driven from the evidence side: outbound calls changed inside the scan
+  // window (a reprocess rewrites updated_at; call_log_outbound_updated_at_index)
+  // that are not settled non-spam, joined to the promises kept on them
+  // through the partial index's expression. Never a walk of every proof.
+  const direct = await conn.raw(
+    `SELECT DISTINCT cc.call_log_id
+       FROM call_log ev
+       JOIN call_commitments cc ON (cc.fulfillment ->> 'record_id') = ev.id::text
+        AND cc.status = 'fulfilled' AND (cc.fulfillment ->> 'record_type') = 'call_log' AND (cc.fulfillment ->> 'strength') = 'direct'
+        AND (cc.fulfillment ->> 'kind') = 'outbound_call'
+      WHERE ev.direction LIKE 'outbound%' AND ev.updated_at > ?
+        AND COALESCE(ev.source, '') <> ?
+        -- IS NOT TRUE, not NOT: a status NULL row with a recording waiting
+        -- (adoption) makes the predicate NULL, and that row is unsettled too.
+        AND (${settledNonSpamCallbackSql("ev")}) IS NOT TRUE`,
+    [new Date(Date.now() - LAPSE_SCAN_DAYS * 24 * 60 * 60 * 1000), require("./voice-agent/relay-protocol").VOICE_RELAY_SANDBOX_SOURCE],
+  );
+  for (const r of direct?.rows || []) if (!ids.includes(r.call_log_id)) ids.push(r.call_log_id);
   // The AI check's closes (call-promise-ai-close.js) are read again on a bounded schedule rather than by a field
   // list: the oldest-read few, whose re-judge re-runs the evidence path that admitted them.
   for (const id of await require("./call-promise-ai-close").listRecheckCallIds(conn)) if (!ids.includes(id)) ids.push(id);
@@ -3464,16 +3486,13 @@ async function listLapsedAssociationCloses(conn) {
                     OR md5(COALESCE(ev.transcription, '')) IS DISTINCT FROM (cc.fulfillment ->> 'witness_md5')))))
           -- A close resting on an outbound call (plain, card, or model-judged)
           -- whose call has since been reprocessed to spam, or is back in a pass
-          -- that may yet say spam: under GATE_CALLBACK_SPAM_CLOSES_PARENT the
-          -- resolvers would no longer acquire it (settledNonSpamCallback), so
-          -- the close is judged again.
+          -- that may yet say spam: the resolvers no longer acquire it
+          -- (settledNonSpamCallback), so the close is judged again.
           -- IS NOT TRUE, not NOT (codex #6271 r45): an adopted recording
           -- (status NULL, recording_sid set) makes the predicate NULL, and
           -- that row is unsettled too.
-          ${require("../config/feature-gates").isEnabled("callbackSpamClosesParent")
-    ? `OR ((cc.fulfillment ->> 'record_type') = 'call_log' AND (cc.fulfillment ->> 'kind') IN ('outbound_call', '${PERSON_CONTACT_KIND}')
-              AND ev.id IS NOT NULL AND (${settledNonSpamCallbackSql('ev')}) IS NOT TRUE)`
-    : ''}
+          OR ((cc.fulfillment ->> 'record_type') = 'call_log' AND (cc.fulfillment ->> 'kind') IN ('outbound_call', '${PERSON_CONTACT_KIND}')
+              AND ev.id IS NOT NULL AND (${settledNonSpamCallbackSql('ev')}) IS NOT TRUE)
           -- ... or on a person's delivered text: gone, relinked to another
           -- customer, or no longer a text a person sent that was delivered.
           OR ((cc.fulfillment ->> 'kind') = '${PERSON_CONTACT_KIND}' AND (cc.fulfillment ->> 'record_type') = 'sms_log'

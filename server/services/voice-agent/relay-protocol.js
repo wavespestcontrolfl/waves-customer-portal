@@ -114,6 +114,12 @@ const CALL_TOKEN_TTL_MS = 5 * 60 * 1000;
 // and a relay token never verifies at /ws/voice-live/. A payload with an
 // audience cannot equal one without: its last field is never a 16-hex nonce.
 const LIVE_TOKEN_AUDIENCE = 'voice-live';
+// Separate audience for production GPT-Live calls so a sandbox practice token
+// can never open a production session (and vice versa).
+const LIVE_PROD_TOKEN_AUDIENCE = 'voice-live-prod';
+// Production <Connect action> callback for GPT-Live Media Streams (fail-open
+// to voicemail on stream/bridge failure, or execute office transfer on handoff).
+const LIVE_COMPLETE_ACTION = '/api/webhooks/twilio/live-complete';
 // The GPT-Live trial's Media Streams path. Twilio forbids a query string on a
 // <Stream> url, so the CallSid and the token ride as path segments.
 const LIVE_WS_PREFIX = '/ws/voice-live/';
@@ -271,14 +277,18 @@ function agentName() {
 // when asked. VOICE_RELAY_GREETING overrides the line verbatim; the ONE guard
 // left is that an override may not CLAIM to be human — an identity lie is
 // discarded wholesale (refusing would strand live calls on a bad env value).
-const DEFAULT_WELCOME_GREETING = 'Waves, this is {name}. How can I help you {dayPart}?';
+// Owner 2026-11-28: full brand name ("Waves Pest Control"), punchy opener, and
+// no time-of-day phrase that sounds awkward past midnight.
+const DEFAULT_WELCOME_GREETING = 'Waves Pest Control, this is {name}. How can I help?';
 
-// ET day-part for the greeting: morning until noon, afternoon until 5 PM,
-// evening after — the same clock every other spoken-time rule uses.
+// ET day-part helper (kept for callers/overrides using a time-of-day phrase):
+// midnight through 4:59 AM ET returns 'today' instead of 'this morning';
+// morning 5 AM–11:59 AM, afternoon noon–4:59 PM, evening 5 PM–11:59 PM.
 function greetingDayPart(now = new Date()) {
   const { etParts } = require('../../utils/datetime-et');
   const hour = Number(etParts(now).hour);
   if (!Number.isFinite(hour)) return 'today';
+  if (hour < 5) return 'today';
   if (hour < 12) return 'this morning';
   if (hour < 17) return 'this afternoon';
   return 'this evening';
@@ -541,6 +551,15 @@ function buildRelayTwiML({
 // call's stamp so only the ONE token its cell route issued can open the paid
 // bridge; any other valid token for the same CallSid (the greeting's relay
 // token) is refused.
+function parseCallTokenMeta(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 4 || parts[0] !== CALL_TOKEN_VERSION) return null;
+  const expSec = Number(parts[1]);
+  const nonce = String(parts[2]);
+  if (!Number.isSafeInteger(expSec) || !/^[0-9a-f]{16}$/.test(nonce)) return null;
+  return { expSec, expMs: expSec * 1000, nonce };
+}
+
 function callTokenDigest(token) {
   return require('crypto').createHash('sha256').update(String(token || '')).digest('hex');
 }
@@ -572,7 +591,10 @@ module.exports = {
   appendCallAuth,
   mintCallToken,
   verifyCallToken,
+  parseCallTokenMeta,
   LIVE_TOKEN_AUDIENCE,
+  LIVE_PROD_TOKEN_AUDIENCE,
+  LIVE_COMPLETE_ACTION,
   LIVE_WS_PREFIX,
   publicWsHost,
   liveStreamUrl,

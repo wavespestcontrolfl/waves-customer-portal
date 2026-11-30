@@ -11,12 +11,12 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
-const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { lockTriageCall } = require('../utils/triage-locks');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-router.use(adminAuthenticate, requireTechOrAdmin);
+router.use(adminAuthenticate, requireAdmin);
 
 // Cards whose payload.customer_ids lists the customers to open: the list resolves each to its live merge
 // survivor (owed_customer_open_ids).
@@ -1036,8 +1036,8 @@ async function transition(req, res, nextStatus) {
   // releases (line_e164); the inbox card names none (see releaseNoTextHold).
   const lineCanGetTexts = body.line_can_get_texts === true;
   const lineE164 = (typeof body.line_e164 === 'string' && body.line_e164.trim().slice(0, 40)) || null;
-  // Releasing a named line is the held-lines panel's act, and that panel is admin-only.
-  if (lineE164 && req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+  // Releasing a held no-text line is an admin-only action (whether a line is named or inferred from the card).
+  if ((lineE164 || lineCanGetTexts) && req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
   const expectedUpdatedAt = body.expected_updated_at || null;
   const closed = lineCanGetTexts && nextStatus === 'resolved'
     ? await releaseClosedNoTextHold({ id, expectedUpdatedAt, assignedTo: req.technicianId, lineE164 })
@@ -1608,9 +1608,8 @@ router.post('/:id/confirm-email', async (req, res) => {
 // property-role proposals (occupancy changes, a primary-residence flip with
 // visit pinning + mirror re-sync) inside one transaction and resolves the
 // card. Proposals are re-validated against CURRENT rows — anything stale is
-// skipped and reported, never guessed at. Gated with the staging side
-// (GATE_CALL_PROPERTY_ROLE); cards parked before a gate-off can still be
-// dismissed. No customer communications fire from these writes.
+// skipped and reported, never guessed at. No customer communications fire from
+// these writes.
 router.post('/:id/apply-property-roles', async (req, res) => {
   try {
     // Property writes are admin-territory (admin-customers property routes
@@ -1628,10 +1627,6 @@ router.post('/:id/apply-property-roles', async (req, res) => {
         });
         return res.json(result);
       } catch (error) { if (error.status) return res.status(error.status).json({ error: error.message }); throw error; }
-    }
-    const { gateEnvValue } = require('../config/feature-gates');
-    if (!gateEnvValue('GATE_CALL_PROPERTY_ROLE')) {
-      return res.status(403).json({ error: 'Property-role apply is gated off (GATE_CALL_PROPERTY_ROLE)' });
     }
     const { REASON_CODE, applyPropertyRoleProposals } = require('../services/property-role-proposals');
     const item = await db('triage_items').where({ id: req.params.id }).first();

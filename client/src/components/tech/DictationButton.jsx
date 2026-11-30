@@ -2,6 +2,7 @@ import { useEffect, useId } from "react";
 import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { setDictationPending } from "../../hooks/dictationPending";
+import { formatElapsed } from "../../hooks/useMicMeter";
 
 /**
  * DictationButton — small mic that transcribes speech to text.
@@ -54,6 +55,55 @@ const BUBBLE_LINE_PX = 20;
 function bubbleText(text) {
   const clean = String(text || "").replace(/\s+/g, " ").trim();
   return clean.length > BUBBLE_MAX_CHARS ? `…${clean.slice(clean.length - BUBBLE_MAX_CHARS).replace(/^\S*\s/, "")}` : clean;
+}
+
+export function MicLevelBars({ level = 0, dark = false, migrated = false }) {
+  const clamped = Math.max(0, Math.min(1, Number(level) || 0));
+  const heights = [
+    Math.round(4 + clamped * 10),
+    Math.round(6 + clamped * 12),
+    Math.round(4 + clamped * 9),
+  ];
+  const color = dark ? "bg-white" : migrated ? "bg-zinc-900" : "bg-red-500";
+  return (
+    <span className="inline-flex items-end gap-0.5 h-4" aria-hidden="true" data-testid="dictation-mic-level">
+      {heights.map((h, i) => (
+        <span key={i} className={`w-0.5 rounded-full transition-all duration-75 ${color}`} style={{ height: `${h}px` }} />
+      ))}
+    </span>
+  );
+}
+
+export function RecordingStatusPill({ elapsedSeconds = 0, audioLevel = 0, onCancel, migrated = false }) {
+  return (
+    <span
+      data-testid="dictation-recording-status"
+      data-focused-box-mic="true"
+      className={
+        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-mono tabular-nums shadow-sm " +
+        (migrated ? "border-zinc-300 bg-white text-zinc-800" : "border-red-200 bg-white text-zinc-800")
+      }
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
+    >
+      <MicLevelBars level={audioLevel} migrated={migrated} />
+      <span>{formatElapsed(elapsedSeconds)}</span>
+      {typeof onCancel === "function" ? (
+        <button
+          type="button"
+          data-focused-box-mic="true"
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onCancel}
+          aria-label="Cancel dictation"
+          title="Cancel dictation (Esc)"
+          className="inline-flex h-4 w-4 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+        >
+          ×
+        </button>
+      ) : null}
+    </span>
+  );
 }
 
 // column-reverse pins the text to the bottom of the box, so when it runs past two lines the oldest words scroll off the top.
@@ -110,6 +160,21 @@ function legacyMicStyle({ size, listening, palette }) {
   };
 }
 
+function useEscapeAbandon(active, abandon) {
+  useEffect(() => {
+    if (!active) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      abandon();
+    };
+    // Window capture beats document capture (useModalFocus), so Escape cancels recording instead of closing a dialog.
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [active, abandon]);
+}
+
 export default function DictationButton({
   onAppend,
   palette,
@@ -125,35 +190,25 @@ export default function DictationButton({
 }) {
   const migrated = presentation === "admin";
   const Control = migrated ? Button : "button";
-  const { listening, supported, toggle, cancel, mode, starting, uploading, liveText } = useSpeechDictation(onAppend, { uploadServiceId, clipHandler, dictationContext, resendWanted });
+  const { listening, recording, supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds } = useSpeechDictation(onAppend, { uploadServiceId, clipHandler, dictationContext, resendWanted });
 
-  // A recorded clip has no transcript until it is stopped and transcribed;
-  // a save in that window would go out without it. The window opens at the
-  // tap: while the phone is still asking for the mic, a save would miss the
-  // clip and anything opened over the sheet would sit on a live recording.
-  // (Live speech recognition stops itself when another button is pressed,
-  // so it never holds a save.)
   const pending = mode === "upload" && (starting || listening || uploading);
-  // Unmounting abandons a clip still in flight (the hook stops the recorder
-  // and drops a late transcript), so nothing is pending once the mic is gone.
   useEffect(() => {
     onPendingChange?.(pending);
     return () => onPendingChange?.(false);
   }, [pending, onPendingChange]);
-  // The same window, for any Send / Ask button on the page (dictationPending.js).
   const pendingId = useId();
   useEffect(() => {
     setDictationPending(pendingId, pending);
     return () => setDictationPending(pendingId, false);
   }, [pending, pendingId]);
 
-  // A consumer disables the mic while it is busy (e.g. an AI rewrite of the
-  // same field). Dictation keeps listening through pauses, and a disabled
-  // button can't be tapped to stop it, so disabling it ends the session and
-  // drops a result still in flight.
   useEffect(() => {
     if (disabled && listening) cancel();
   }, [disabled, listening, cancel]);
+
+  const canCancelRecording = Boolean(recording && typeof abandon === "function");
+  useEscapeAbandon(canCancelRecording, abandon);
 
   if (!supported) return null;
 
@@ -189,6 +244,9 @@ export default function DictationButton({
         <line x1="12" y1="19" x2="12" y2="22" />
       </svg>
     </Control>
+    {canCancelRecording ? (
+      <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} migrated={migrated} />
+    ) : null}
     {liveText ? <LiveWordsBubble text={liveText} migrated={migrated} palette={palette} /> : null}
     </>
   );

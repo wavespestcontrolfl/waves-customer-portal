@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 
-// Territories read-out (GATE_TERRITORY_READOUT, owner 2026-10-30, Waves Territory Map
-// build 3): stops a week per technician and area, booked over the next 4 weeks and done
-// over the last 4, so the re-cut rule is a number on the Team tab. The Team tab renders
-// this card only while the roster response marks `territoryReadoutEnabled`. Read only.
+// Territories read-out (owner 2026-10-30, Waves Territory Map build 3): stops a week per
+// technician and area, booked over the next 4 weeks and done over the last 4, so the re-cut
+// rule is a number on the Team tab. Read only.
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 const D = {
@@ -50,6 +49,7 @@ export default function TerritoryReadoutCard() {
   }, []);
 
   const weeks = data?.weeks || 4;
+  const rows = Array.isArray(data?.rows) ? data.rows : null;
   return (
     <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 6, padding: 16, marginBottom: 12 }}>
       <h3 style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 600, color: D.heading }}>Territories</h3>
@@ -59,9 +59,9 @@ export default function TerritoryReadoutCard() {
       {failed && (
         <p role="alert" style={{ margin: 0, fontSize: 14, color: D.red }}>The territory read-out could not be loaded.</p>
       )}
-      {!failed && !data && <p style={{ margin: 0, fontSize: 14, color: D.muted }}>Loading…</p>}
-      {data && data.rows.length === 0 && <p style={{ margin: 0, fontSize: 14, color: D.muted }}>No stops in these weeks.</p>}
-      {data && data.rows.length > 0 && (
+      {!failed && !rows && <p style={{ margin: 0, fontSize: 14, color: D.muted }}>Loading…</p>}
+      {rows && rows.length === 0 && <p style={{ margin: 0, fontSize: 14, color: D.muted }}>No stops in these weeks.</p>}
+      {rows && rows.length > 0 && (
         <div style={{ overflowX: "auto" }}>
           <table style={{ borderCollapse: "collapse", width: "100%" }}>
             <thead>
@@ -73,7 +73,7 @@ export default function TerritoryReadoutCard() {
               </tr>
             </thead>
             <tbody>
-              {groupByTechnician(data.rows).map((group) => {
+              {groupByTechnician(rows).map((group) => {
                 const booked = group.rows.reduce((n, r) => n + r.booked, 0);
                 const done = group.rows.reduce((n, r) => n + r.done, 0);
                 return [

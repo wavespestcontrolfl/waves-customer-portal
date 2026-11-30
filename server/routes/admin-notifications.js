@@ -493,13 +493,16 @@ router.get('/diagnose', requireAdmin, async (req, res, next) => {
       report.checks.pushSubscriptions = { ok: false, error: err.message };
     }
 
-    // 5. notification_preferences — rows with bell/push disabled silently suppress
+    // 5. notification_preferences — rows with bell/push disabled silently suppress.
+    // Exclude 'category:*' bell-policy keys written by PushSettingsV2 (which default
+    // bell_enabled=false for opt-in bell categories and are not trigger mute rows).
     try {
       const prefs = await db('notification_preferences').where({ admin_user_id: userId });
-      const disabled = prefs.filter((p) => !p.bell_enabled || !p.push_enabled);
+      const triggerPrefs = prefs.filter((p) => !(typeof p?.trigger_key === 'string' && p.trigger_key.startsWith('category:')));
+      const disabled = triggerPrefs.filter((p) => !p.bell_enabled || !p.push_enabled);
       report.checks.preferences = {
         ok: disabled.length === 0,
-        totalRows: prefs.length,
+        totalRows: triggerPrefs.length,
         disabledTriggers: disabled.map((p) => ({
           trigger_key: p.trigger_key,
           bell_enabled: p.bell_enabled,
@@ -562,15 +565,16 @@ router.put('/:id/read', async (req, res, next) => {
 
 // PUT /api/admin/notifications/:id/done — mark one done (docs/admin-notifications.md
 // section 4.3). Read is not done: a done row leaves the bell, its unread
-// count and mark-all-read. Same role scope as /:id/read (a technician can
-// only touch a tech-visible row). `resolution` is optional, one plain line.
+// count and mark-all-read. Admin only: the admin bell is shared, so a
+// technician login cannot close an admin alert or settle its follow-up.
+// `resolution` is optional, one plain line.
 // Live overlay rows have no persisted id, so they cannot be marked done.
 // `version` (required): the content version the bell list served for the row.
 // A quiet refresh can rewrite a standing row's text in place, so Done only
 // lands on the text the admin actually saw; a changed row answers 409 and the
 // bell reloads it.
 const NOTIFICATION_VERSION_RE = /^[0-9a-f]{32}$/i;
-router.put('/:id/done', async (req, res, next) => {
+router.put('/:id/done', requireAdmin, async (req, res, next) => {
   try {
     const id = String(req.params.id);
     if (id.startsWith('live:')) return res.status(400).json({ error: 'Live alerts clear when their count does' });

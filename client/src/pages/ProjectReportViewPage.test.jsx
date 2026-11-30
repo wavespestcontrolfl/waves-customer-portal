@@ -128,10 +128,57 @@ describe('ProjectReportViewPage action bar — same four boxes on every report (
     expect(getByRole('link', { name: /portal login/i })).toBeInTheDocument();
   });
 
-  it('a filed WDO report downloads the real FDACS PDF', async () => {
-    const { findByRole } = renderProjectReport(payload('wdo_inspection', { fdacsPdfAvailable: true }));
+  it('a filed WDO report downloads the real FDACS PDF with ?download=1 and renders no duplicate View FDACS button', async () => {
+    const { findByRole, queryByRole } = renderProjectReport(payload('wdo_inspection', { fdacsPdfAvailable: true }));
     const download = await findByRole('link', { name: /download pdf/i });
-    expect(download).toHaveAttribute('href', expect.stringContaining('/fdacs-pdf'));
+    expect(download).toHaveAttribute('href', expect.stringContaining('/fdacs-pdf?download=1'));
+    expect(queryByRole('link', { name: /view fdacs-13645/i })).toBeNull();
+  });
+
+  it('a WDO report without a filed PDF never links to the blank FDACS template', async () => {
+    const { findByText, container } = renderProjectReport(payload('wdo_inspection', { fdacsPdfAvailable: false }));
+    await findByText(/No signed FDACS-13645 PDF copy is attached/i);
+    expect(container.querySelector('a[href*="fdacs-13645-wdo-inspection-report.pdf"]')).toBeNull();
+  });
+
+  it('official WDO reports suppress BookingCta, always keep Section 2 findings visible, and preserve photo caption casing', async () => {
+    const aiNarrative = [
+      'WHAT WE INSPECTED',
+      'Full interior and exterior WDO inspection.',
+      'WHAT WE FOUND',
+      'Live subterranean termites in garage framing.',
+      'WHAT WE RECOMMEND',
+      'Schedule a full perimeter termite treatment promptly.',
+    ].join('\n');
+    const { findByText, queryByRole } = renderProjectReport(payload('wdo_inspection', {
+      fdacsPdfAvailable: true,
+      recommendations: aiNarrative,
+      findings: {
+        wdo_finding: 'Visible evidence of WDO observed',
+        live_wdo: 'Subterranean termites on east garage wall',
+        treated_at_inspection: 'No',
+        pesticide_used: 'Stale pesticide name',
+      },
+      photos: [
+        { id: 'ph-1', visit: 'primary', url: 'https://example.invalid/1.jpg', caption: 'Termidor SC notice near garage', category: 'notice' },
+      ],
+    }));
+    // Section 2 findings remain visible even with AI section headings + filed PDF.
+    expect(await findByText('Subterranean termites on east garage wall')).toBeInTheDocument();
+    // Stale Section 4 treatment fields stay hidden when treated_at_inspection is No.
+    expect(document.body.textContent).not.toContain('Stale pesticide name');
+    // Official WDO report never injects a "Book an appointment" sales button.
+    expect(queryByRole('link', { name: /book an appointment/i })).toBeNull();
+    // Typed caption keeps exact capitalization (no CSS textTransform: capitalize).
+    const captionEl = await findByText('Termidor SC notice near garage');
+    expect(captionEl.style.textTransform).toBe('');
+  });
+
+  it('non-paper termite treatment reports still render the BookingCta when treatment is recommended', async () => {
+    const { findByRole } = renderProjectReport(payload('termite_treatment', {
+      recommendations: 'Recommend follow-up termite treatment in 30 days.',
+    }));
+    expect(await findByRole('link', { name: /book an appointment/i })).toBeInTheDocument();
   });
 });
 
@@ -182,7 +229,7 @@ describe('ProjectReportViewPage Poison Control (owner 2026-09-26)', () => {
   it.each([true, false])('links to the public Products & Safety page (poisonControl %s)', async (poisonControl) => {
     const { findByRole } = renderProjectReport(payload('flea', { poisonControl }));
     const link = await findByRole('link', { name: /see every product we use and our safety protocol/i });
-    expect(link.closest('footer')).not.toBeNull();
+    expect(link.closest('[data-testid="project-report-closing"]')).not.toBeNull();
     expect(link).toHaveAttribute('href', 'https://www.wavespestcontrol.com/products-and-safety/#safety-protocol');
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');

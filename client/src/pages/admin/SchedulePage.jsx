@@ -59,12 +59,13 @@ import BlogPostPicker from "../../components/schedule/BlogPostPicker";
 import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
+import HomeNoteSection from "../tech/HomeNoteSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
-import AutoDispatchLockBox, { autoDispatchLockSeed } from "../../components/schedule/AutoDispatchLockBox";
+import AutoDispatchLockBox, { autoDispatchLockSaveValue, autoDispatchLockSeed, isCoveredByAskedTime } from "../../components/schedule/AutoDispatchLockBox";
 import { elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
 import {
   MAX_REVIEW_DELAY_MS,
@@ -795,6 +796,10 @@ function adminFetch(path, options = {}) {
       try { body = await r.json(); } catch { /* non-JSON error */ }
       const err = new Error(body?.error || `HTTP ${r.status}`);
       err.status = r.status;
+      if (body) {
+        err.body = body;
+        err.details = body;
+      }
       if (body?.code) err.code = body.code;
       if (body?.violations) err.violations = body.violations;
       // Collective series moves: a refused ack hands back the refreshed
@@ -833,16 +838,6 @@ async function generateAiReport(payload) {
 function googleMapsUrl(address) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
 }
-
-// Token per category that /admin/protocols/photos/relevant classifies to the
-// same line the panel renders (its filter matches literal tokens only).
-const PHOTO_LOOKUP_TYPE_BY_CATEGORY = {
-  lawn: "lawn",
-  tree_shrub: "tree shrub",
-  pest: "pest",
-  mosquito: "mosquito",
-  termite: "termite",
-};
 
 // An appointment whose own service is an area add-on (GATE_AREA_ADDONS) is generic work. The name
 // reads "lawn" for "Lawn Insect Spot Treatment" and "pest" for "Web Sweep", and
@@ -1083,11 +1078,10 @@ export function completionStatusPlan(status) {
 }
 
 // The completion route's pre-submit reconciliation 409 (code
-// 'report_reconcile', behind GATE_REPORT_RECONCILE_PROMPT): the server
-// packs the human-readable contradictions into the error string because
-// adminFetch surfaces only message + code. Returns the confirm() text, or
-// null for any other error so the generic handler keeps it. The 409
-// deliberately does NOT reset the idempotency key
+// 'report_reconcile'): the server packs the human-readable contradictions into
+// the error string because adminFetch surfaces only message + code. Returns
+// the confirm() text, or null for any other error so the generic handler keeps
+// it. The 409 deliberately does NOT reset the idempotency key
 // (shouldResetCompletionIdempotencyKey), so a confirmed resubmit replays
 // under the same key.
 export function completionReconcilePrompt(error) {
@@ -2438,8 +2432,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   useEffect(() => {
     let cancelled = false;
     const customerId = service.customerId || service.customer_id;
-    setAddressState("loading");
     setSelectedPropertyId("");
+    if (!customerId) {
+      setAddressOptions([]);
+      setAddressState("ready");
+      return undefined;
+    }
+    setAddressState("loading");
     adminFetch(`/admin/customers/${customerId}/properties?context=appointment_address`)
       .then((data) => {
         if (cancelled) return;
@@ -3254,12 +3253,18 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   const initialScheduledDate = service.scheduledDate
     ? String(service.scheduledDate).split("T")[0]
     : "";
-  const initialWindowStart = service.windowStart || "";
+  const initialWindowStart = String(service.windowStart || "").slice(0, 5);
+  const currentWindowStart = String(form.windowStart || "").slice(0, 5);
   const scheduleMoved =
     (form.scheduledDate !== initialScheduledDate ||
-      (form.windowStart || "") !== initialWindowStart) &&
-    !!form.windowStart;
+      currentWindowStart !== initialWindowStart) &&
+    !!currentWindowStart;
   const moveNotifyOffered = scheduleMoved;
+  const autoDispatchCovered = isCoveredByAskedTime(service, {
+    moveNotifyOffered,
+    customerAskedTime,
+    hasWindowStart: Boolean(currentWindowStart),
+  });
 
   // See lineDiscountSaveBlocked's own comment for the compounding hazard
   // this guards against. Also the ONE condition (interaction between the
@@ -3592,7 +3597,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         body: JSON.stringify({
           ...form,
           // The auto-dispatch box and the value it opened with; the server acts only on a flip.
-          autoDispatchLocked,
+          autoDispatchLocked: autoDispatchLockSaveValue(autoDispatchLocked, autoDispatchLockedSeed, autoDispatchCovered),
           autoDispatchLockedWas: autoDispatchLockedSeed,
           // A shared stop: the server runs the choice in this one request.
           comboMove: comboSlotChanged ? comboMove : undefined,
@@ -6241,6 +6246,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 onChange={setAutoDispatchLocked}
                 disabled={saving}
                 helperColor={D.muted}
+                coveredByAskedTime={autoDispatchCovered}
                 rowProps={{ style: { marginBottom: 14 } }}
               />
               <div
@@ -7342,8 +7348,8 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
 }
 
 // `ticks`: the Use ticks (comma list) the card was read with; the search reads the same plan.
-function JobCardTank({ tank, serviceId, ticks = "", D }) {
-  const [gallons, setGallons] = useState(110);
+function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
+  const [gallons, setGallons] = useState(primaryGallons);
   // A rig row picked in place of the 110 / 1 gal presets: a full tank of
   // that rig, dosed on its own carrier and volume.
   const [rigId, setRigId] = useState(null);
@@ -7434,7 +7440,7 @@ function JobCardTank({ tank, serviceId, ticks = "", D }) {
           <div style={{ fontSize: 13, color: "#C8312F" }}>{tank.reason}. Per-1,000 sq ft amounts for a searched product need a rig calibration or protocol carrier on file to be worked out; per-gallon dilutions still mix.</div>
         )}
         <div style={{ display: "flex", gap: 8 }}>
-          <button type="button" style={pill(!rig && gallons === 110)} onClick={() => { setGallons(110); setRigId(null); }}>110 gal</button>
+          <button type="button" style={pill(!rig && gallons === primaryGallons)} onClick={() => { setGallons(primaryGallons); setRigId(null); }}>{primaryGallons} gal</button>
           <button type="button" style={pill(!rig && gallons === 1)} onClick={() => { setGallons(1); setRigId(null); }}>1 gal</button>
         </div>
         {rigs.length > 0 && (
@@ -7533,9 +7539,9 @@ function JobCardTank({ tank, serviceId, ticks = "", D }) {
   );
 }
 
-// Why the customer booked this visit (GATE_JOB_CARD_CUSTOMER_CONTEXT). Their
-// own typed or texted words are quoted; a call is an AI summary and an
-// office entry is the office's wording, so neither is quoted.
+// Why the customer booked this visit. Their own typed or texted words are
+// quoted; a call is an AI summary and an office entry is the office's wording,
+// so neither is quoted.
 const JOB_CARD_REQUEST_LABELS = {
   picker: { label: "Customer wrote (re-service page)", quoted: true },
   text: { label: "Customer texted", quoted: true },
@@ -7630,6 +7636,52 @@ export function JobCardAwayWatch({ lines, D }) {
   ));
 }
 
+function JobCardWeatherSection({ card, products, D }) {
+  if (!card.hideSprayCheck) return <JobCardSprayCheck sprayCheck={card.sprayCheck} products={products} D={D} />;
+  const heat = card.sprayCheck?.heatSafety;
+  if (!heat?.text) return null;
+  return (
+    <div
+      data-testid="job-card-heat-safety"
+      style={{
+        border: `1px solid ${D.border}`,
+        borderRadius: 2,
+        padding: "10px 12px",
+        marginBottom: 10,
+        fontSize: 13,
+        color: "#B45309",
+        fontWeight: heat.level === "extreme" ? 600 : 500,
+      }}
+    >
+      {heat.text}
+    </div>
+  );
+}
+
+function JobCardMixSection({ card, lawn, D }) {
+  if (lawn?.pending) return null;
+  const ticks = lawn?.ticks || "";
+  const primaryGallons = !card.serviceLine || card.serviceLine === "lawn" || card.serviceLine === "tree_shrub" ? 110 : 4;
+  return (
+    <>
+      {!card.hideTank && (
+        <JobCardTank
+          key={`${card.serviceId}:${ticks}:${primaryGallons}`}
+          tank={card.tank}
+          serviceId={card.serviceId}
+          primaryGallons={primaryGallons}
+          ticks={ticks}
+          D={D}
+        />
+      )}
+      <JobCardMixingOrder title="Mixing order" steps={card.mixingOrder} D={D} />
+      <JobCardRequired title="Required for the mix" notes={card.mixRequired} D={D} />
+      <JobCardMixingOrder title="Bermuda backpack mix" steps={card.bermudaMixingOrder} D={D} />
+      <JobCardRequired title="Required for the Bermuda backpack mix" notes={card.bermudaRequired} D={D} />
+    </>
+  );
+}
+
 // `lawn` (lawn visits): { selectedIds, ticks, pending, onSet(productIds, wanted), onOpenPlan() } from the panel, which
 // holds the "Use" ticks. Only a card the server marks `planOption` (the primary lawn plan's "if needed" line) gets a
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
@@ -7645,6 +7697,7 @@ export function JobCardTab({ card, loading, error, D, lawn = null }) {
   return (
     <div>
       <JobCardStrip strip={card.strip} D={D} />
+      <HomeNoteSection key={card.serviceId} request={adminFetch} serviceId={card.serviceId} framed />
       {card.paragraph?.text && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
       )}
@@ -7664,16 +7717,8 @@ export function JobCardTab({ card, loading, error, D, lawn = null }) {
       {card.notes?.visitNotes && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>Visit note: {card.notes.visitNotes}</p>
       )}
-      <JobCardSprayCheck sprayCheck={card.sprayCheck} products={products} D={D} />
-      {!lawn?.pending && (
-        <>
-          <JobCardTank key={lawn?.ticks || ""} tank={card.tank} serviceId={card.serviceId} ticks={lawn?.ticks || ""} D={D} />
-          <JobCardMixingOrder title="Mixing order" steps={card.mixingOrder} D={D} />
-          <JobCardRequired title="Required for the mix" notes={card.mixRequired} D={D} />
-          <JobCardMixingOrder title="Bermuda backpack mix" steps={card.bermudaMixingOrder} D={D} />
-          <JobCardRequired title="Required for the Bermuda backpack mix" notes={card.bermudaRequired} D={D} />
-        </>
-      )}
+      <JobCardWeatherSection card={card} products={products} D={D} />
+      <JobCardMixSection card={card} lawn={lawn} D={D} />
       {!lawn?.pending && card.planBlocks?.length > 0 && (
         <div style={{ border: "1px solid #C8312F", borderRadius: 2, padding: "10px 12px", margin: "14px 0 0", fontSize: 14, color: D.text }}>
           <div style={{ fontWeight: 500, color: "#C8312F", marginBottom: 4 }}>Lawn plan warnings — amounts shown, check these first</div>
@@ -7725,6 +7770,15 @@ function protocolMonthForService(service) {
   );
 }
 
+function currentETMonthNumber() {
+  try {
+    const m = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "numeric" }).format(new Date()));
+    return Number.isFinite(m) && m >= 1 && m <= 12 ? m : new Date().getMonth() + 1;
+  } catch {
+    return new Date().getMonth() + 1;
+  }
+}
+
 const NO_TICKS = [];
 
 // `initialSection`: the tab to open on ("lawn_plan" from the Plan entry points); lawn visits only.
@@ -7754,10 +7808,6 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
     heading: "#18181B",
     inputBorder: "#D4D4D8",
   };
-  const [photos, setPhotos] = useState([]);
-  const [seasonal, setSeasonal] = useState([]);
-  const [scripts, setScripts] = useState([]);
-  const [equipment, setEquipment] = useState([]);
   const [lawnProtocol, setLawnProtocol] = useState(null);
   const [lawnMix, setLawnMix] = useState(null);
   const [lawnContext, setLawnContext] = useState({
@@ -7813,12 +7863,23 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
     ? "job_card"
     : isLawn
       ? "lawn_protocol"
-      : "overview");
+      : "service_protocol");
   const [requestedSection, setActiveSection] = useState(defaultSection);
+  const userPickedSectionRef = useRef(false);
+  const selectSection = useCallback((sectionId) => {
+    userPickedSectionRef.current = true;
+    setActiveSection(sectionId);
+  }, []);
 
   useEffect(() => {
+    userPickedSectionRef.current = false;
     setActiveSection(defaultSection);
-  }, [service?.id, defaultSection]);
+    // Reset only when switching visits; defaultSection sync runs below while untouched.
+  }, [service?.id]);
+
+  useEffect(() => {
+    if (!userPickedSectionRef.current) setActiveSection(defaultSection);
+  }, [defaultSection]);
 
   useEffect(() => {
     let cancelled = false;
@@ -7901,14 +7962,10 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
       line === "mosquito"
         ? line
         : null;
-    const month = new Date().getMonth() + 1;
+    const month = currentETMonthNumber();
 
     setLoading(true);
     setLoadErrors([]);
-    setPhotos([]);
-    setSeasonal([]);
-    setScripts([]);
-    setEquipment([]);
     setLawnProtocol(null);
     setLawnMix(null);
     setLawnContext({ trackKey: null, lawnSqft: null });
@@ -7950,27 +8007,6 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
 
       const visitMonth = protocolMonthForService(service);
       const results = await Promise.allSettled([
-        adminFetch(
-          // The photos endpoint derives its line from literal tokens
-          // (lawn/turf, tree/shrub, pest, mosquito, termite) — send the
-          // panel's CLASSIFIED category as that token so the lookup always
-          // matches the panel's line, even for raw aliases ("Bora-Care",
-          // "Aeration") carrying none of the tokens. "pest" is also the
-          // classifier's rodent/unknown fallback though, so that token is
-          // only sent when the label genuinely says pest — rodent and
-          // unknown labels keep their token-less (unfiltered) lookup.
-          `/admin/protocols/photos/relevant?serviceType=${encodeURIComponent(
-            (serviceCategory !== "pest" ||
-            /\bpest\b/.test(panelServiceType.toLowerCase())
-              ? PHOTO_LOOKUP_TYPE_BY_CATEGORY[serviceCategory]
-              : null) || service.serviceType,
-          )}&month=${month}`,
-        ),
-        adminFetch(
-          `/admin/protocols/seasonal-index?month=${month}&service_line=${line}`,
-        ),
-        adminFetch(`/admin/protocols/scripts?service_line=${line}`),
-        adminFetch(`/admin/protocols/equipment?service_line=${line}`),
         isLawn && trackKey
           ? adminFetch(`/admin/protocols/programs?track=${trackKey}`)
           : Promise.resolve(null),
@@ -7990,19 +8026,12 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
       ]);
 
       if (cancelled) return;
-      const sectionNames = [
-        "ID guide", "Pest pressure", "Scripts", "Equipment",
-        "Lawn protocol", "Mix quantities", "Service protocol",
-      ];
+      const sectionNames = ["Lawn protocol", "Mix quantities", "Service protocol"];
       results.forEach((result, index) => {
         if (result.status === "rejected") failedSections.push(sectionNames[index]);
       });
-      const [p, s, sc, eq, lp, lm, sp] = results.map((result) => result.value);
+      const [lp, lm, sp] = results.map((result) => result.value);
       setLoadErrors(failedSections);
-      setPhotos(p?.photos || []);
-      setSeasonal(s?.pests || []);
-      setScripts(sc?.scripts || []);
-      setEquipment(eq?.checklists || []);
       setLawnProtocol(lp?.track || null);
       setLawnMix(lm || null);
       setLawnContext({ trackKey, lawnSqft });
@@ -8020,7 +8049,21 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
     return () => {
       cancelled = true;
     };
-  }, [service, isLawn, serviceCategory, loadAttempt]);
+    // Key on stable visit primitives so background schedule polls that recreate
+    // the `service` object reference do not reset ProtocolPanel into a spinner.
+  }, [
+    service.id,
+    service.customerId,
+    service.serviceType,
+    service.serviceTypeRaw,
+    service.scheduledDate,
+    service.lawnType,
+    service.lawn_type,
+    service.lawnSqft,
+    isLawn,
+    serviceCategory,
+    loadAttempt,
+  ]);
 
   const SECTIONS = [
     ...(jobCardEnabled ? [{ id: "job_card", label: "Job", count: null }] : []),
@@ -8046,26 +8089,11 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
           },
         ]
       : []),
-    { id: "overview", label: "Overview", count: null },
-    { id: "seasonal", label: "Pressure", count: seasonal.length },
-    { id: "photos", label: "Guide", count: photos.length },
-    { id: "scripts", label: "Scripts", count: scripts.length },
-    { id: "equipment", label: "Equipment", count: equipment.length },
   ];
 
   const activeSection = SECTIONS.some((section) => section.id === requestedSection)
     ? requestedSection
     : defaultSection;
-
-  // Pest pressure stays ordinal but monochrome — peak gets alert-fg because
-  // it's a genuine "act now" signal; the rest step down a zinc ramp.
-  const pressureColors = {
-    peak: "#C8312F",
-    high: "#18181B",
-    moderate: "#52525B",
-    low: "#71717A",
-    dormant: "#A1A1AA",
-  };
 
   return createPortal(
     <div
@@ -8192,7 +8220,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
           return (
             <button
               key={s.id}
-              onClick={() => setActiveSection(s.id)}
+              onClick={() => selectSection(s.id)}
               style={{
                 flex: "1 0 auto",
                 minWidth: 96,
@@ -8420,7 +8448,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                               }}
                             >
                               {lawnMix.equipment?.systemName ||
-                                "No calibrated rig"}{" "}
+                                "No sprayer selected"}{" "}
                               ·{" "}
                               {fmtProtocolNumber(
                                 lawnMix.equipment?.carrierGalPer1000,
@@ -9007,566 +9035,9 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                 </div>
               )}
 
-            {/* OVERVIEW */}
-            {activeSection === "overview" && (
-              <div>
-                {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 12,
-                  }}
-                >
-                  Service Overview
-                </div>{" "}
-                <div
-                  style={{
-                    background: D.bg,
-                    borderRadius: 10,
-                    padding: 14,
-                    border: `1px solid ${D.border}`,
-                    marginBottom: 12,
-                  }}
-                >
-                  {" "}
-                  <div
-                    style={{ fontSize: 13, color: D.heading, fontWeight: 500 }}
-                  >
-                    {service.serviceType}
-                  </div>{" "}
-                  <div style={{ fontSize: 12, color: D.muted, marginTop: 4 }}>
-                    {service.customerName} — {service.address}
-                  </div>{" "}
-                  <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
-                    Est. duration: {service.estimatedDuration || 30} min
-                  </div>
-                  {service.lawnType && (
-                    <div style={{ fontSize: 12, color: D.teal, marginTop: 2 }}>
-                      {service.lawnType} —{" "}
-                      {service.lotSqft?.toLocaleString() || "?"} sf lot
-                    </div>
-                  )}
-                </div>
-                {/* Quick stats */}
-                <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-                  {" "}
-                  <div
-                    style={{
-                      flex: 1,
-                      background: D.bg,
-                      borderRadius: 8,
-                      padding: 10,
-                      border: `1px solid ${D.border}`,
-                      textAlign: "center",
-                    }}
-                  >
-                    {" "}
-                    <div
-                      style={{ fontSize: 18, fontWeight: 500, color: D.heading }}
-                    >
-                      {seasonal.length}
-                    </div>{" "}
-                    <div
-                      style={{
-                        fontSize: 9,
-                        color: D.muted,
-                        textTransform: "uppercase",
-                        letterSpacing: 0.5,
-                      }}
-                    >
-                      Active Pests
-                    </div>{" "}
-                  </div>{" "}
-                  <div
-                    style={{
-                      flex: 1,
-                      background: D.bg,
-                      borderRadius: 8,
-                      padding: 10,
-                      border: `1px solid ${D.border}`,
-                      textAlign: "center",
-                    }}
-                  >
-                    {" "}
-                    <div
-                      style={{ fontSize: 18, fontWeight: 500, color: D.heading }}
-                    >
-                      {photos.length}
-                    </div>{" "}
-                    <div
-                      style={{
-                        fontSize: 9,
-                        color: D.muted,
-                        textTransform: "uppercase",
-                        letterSpacing: 0.5,
-                      }}
-                    >
-                      ID Refs
-                    </div>{" "}
-                  </div>{" "}
-                  <div
-                    style={{
-                      flex: 1,
-                      background: D.bg,
-                      borderRadius: 8,
-                      padding: 10,
-                      border: `1px solid ${D.border}`,
-                      textAlign: "center",
-                    }}
-                  >
-                    {" "}
-                    <div
-                      style={{ fontSize: 18, fontWeight: 500, color: D.heading }}
-                    >
-                      {scripts.length}
-                    </div>{" "}
-                    <div
-                      style={{
-                        fontSize: 9,
-                        color: D.muted,
-                        textTransform: "uppercase",
-                        letterSpacing: 0.5,
-                      }}
-                    >
-                      Scripts
-                    </div>{" "}
-                  </div>{" "}
-                </div>
-                {/* Property alerts */}
-                {service.propertyAlerts?.length > 0 && (
-                  <div style={{ marginBottom: 12 }}>
-                    {" "}
-                    <div
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 500,
-                        color: D.heading,
-                        marginBottom: 6,
-                      }}
-                    >
-                      Property Alerts
-                    </div>
-                    {service.propertyAlerts.map((a, i) => (
-                      <div
-                        key={i}
-                        style={{
-                          fontSize: 12,
-                          color: a.type === "chemical" ? D.red : D.text,
-                          marginBottom: 3,
-                          paddingLeft: 8,
-                          borderLeft: `2px solid ${a.type === "chemical" ? D.red : D.heading}`,
-                        }}
-                      >
-                        {a.text}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {/* Last service notes — line-scoped (lastLineServiceNotes) so a
-                    pest dashboard never shows the customer's lawn visit notes.
-                    No fallback to the any-line field: cross-line notes here
-                    were the bug, not a degraded mode. */}
-                {service.lastLineServiceNotes &&
-                  stripLegacyBoilerplate(service.lastLineServiceNotes) && (
-                    <div
-                      style={{
-                        background: D.bg,
-                        borderRadius: 10,
-                        padding: 12,
-                        border: `1px solid ${D.border}`,
-                      }}
-                    >
-                      {" "}
-                      <div
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 500,
-                          color: D.muted,
-                          textTransform: "uppercase",
-                          letterSpacing: 0.5,
-                          marginBottom: 4,
-                        }}
-                      >
-                        Last Visit Notes
-                      </div>{" "}
-                      <div
-                        style={{ fontSize: 12, color: D.text, lineHeight: 1.5 }}
-                      >
-                        {stripLegacyBoilerplate(service.lastLineServiceNotes)}
-                      </div>{" "}
-                    </div>
-                  )}
-              </div>
-            )}
-
-            {/* SEASONAL PEST PRESSURE */}
-            {activeSection === "seasonal" && (
-              <div>
-                {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 4,
-                  }}
-                >
-                  This Month in SWFL
-                </div>{" "}
-                <div style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}>
-                  What to look for and how to respond
-                </div>
-                {seasonal.length === 0 ? (
-                  <div
-                    style={{
-                      color: D.muted,
-                      fontSize: 13,
-                      padding: 20,
-                      textAlign: "center",
-                    }}
-                  >
-                    {loadErrors.includes("Pest pressure") ? "Pest pressure unavailable" : "No seasonal data for this service line"}
-                  </div>
-                ) : (
-                  seasonal.map((p, i) => (
-                    <div
-                      key={i}
-                      style={{
-                        background: D.bg,
-                        borderRadius: 10,
-                        padding: 14,
-                        border: `1px solid ${D.border}`,
-                        marginBottom: 8,
-                        borderLeft: `3px solid ${pressureColors[p.pressure_level] || D.gray}`,
-                      }}
-                    >
-                      {" "}
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          marginBottom: 4,
-                        }}
-                      >
-                        {" "}
-                        <span
-                          style={{
-                            fontSize: 13,
-                            fontWeight: 500,
-                            color: D.heading,
-                          }}
-                        >
-                          {p.pest_name}
-                        </span>{" "}
-                        <span
-                          style={{
-                            fontSize: 10,
-                            fontWeight: 500,
-                            textTransform: "uppercase",
-                            padding: "2px 8px",
-                            borderRadius: 8,
-                            background: `${pressureColors[p.pressure_level]}22`,
-                            color: pressureColors[p.pressure_level],
-                          }}
-                        >
-                          {p.pressure_level}
-                        </span>{" "}
-                      </div>{" "}
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: D.muted,
-                          lineHeight: 1.5,
-                        }}
-                      >
-                        {p.description}
-                      </div>
-                      {p.treatment_if_found && (
-                        <div
-                          style={{
-                            fontSize: 11,
-                            color: D.teal,
-                            marginTop: 6,
-                            paddingTop: 6,
-                            borderTop: `1px solid ${D.border}`,
-                          }}
-                        >
-                          {" "}
-                          <strong>If found:</strong>
-                          {p.treatment_if_found}
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            {/* PHOTO ID GUIDE */}
-            {activeSection === "photos" && (
-              <div>
-                {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 4,
-                  }}
-                >
-                  Identification References
-                </div>{" "}
-                <div style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}>
-                  Visual ID guides for this service type
-                </div>
-                {photos.length === 0 ? (
-                  <div
-                    style={{
-                      color: D.muted,
-                      fontSize: 13,
-                      padding: 20,
-                      textAlign: "center",
-                    }}
-                  >
-                    {loadErrors.includes("ID guide") ? "ID guide unavailable" : "No photo references for this service"}
-                  </div>
-                ) : (
-                  photos.map((p, i) => (
-                    <div
-                      key={i}
-                      style={{
-                        background: D.bg,
-                        borderRadius: 10,
-                        padding: 14,
-                        border: `1px solid ${D.border}`,
-                        marginBottom: 8,
-                      }}
-                    >
-                      {" "}
-                      <div
-                        style={{
-                          fontSize: 13,
-                          fontWeight: 500,
-                          color: D.teal,
-                          marginBottom: 6,
-                        }}
-                      >
-                        {p.name}
-                      </div>{" "}
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: D.text,
-                          lineHeight: 1.6,
-                          whiteSpace: "pre-wrap",
-                        }}
-                      >
-                        {p.description}
-                      </div>
-                      {p.photoUrl && (
-                        <img
-                          src={p.photoUrl}
-                          alt={p.name}
-                          style={{
-                            width: "100%",
-                            borderRadius: 8,
-                            marginTop: 8,
-                          }}
-                        />
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            {/* COMMUNICATION SCRIPTS */}
-            {activeSection === "scripts" && (
-              <div>
-                {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 4,
-                  }}
-                >
-                  Customer Communication Scripts
-                </div>{" "}
-                <div style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}>
-                  What to say on the property
-                </div>
-                {scripts.length === 0 ? (
-                  <div
-                    style={{
-                      color: D.muted,
-                      fontSize: 13,
-                      padding: 20,
-                      textAlign: "center",
-                    }}
-                  >
-                    {loadErrors.includes("Scripts") ? "Scripts unavailable" : "No scripts for this service line"}
-                  </div>
-                ) : (
-                  scripts.map((s, i) => (
-                    <div
-                      key={i}
-                      style={{
-                        background: D.bg,
-                        borderRadius: 10,
-                        padding: 14,
-                        border: `1px solid ${D.border}`,
-                        marginBottom: 8,
-                      }}
-                    >
-                      {" "}
-                      <div
-                        style={{
-                          fontSize: 13,
-                          fontWeight: 500,
-                          color: D.heading,
-                          marginBottom: 6,
-                        }}
-                      >
-                        {s.title}
-                      </div>{" "}
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: D.text,
-                          lineHeight: 1.6,
-                          whiteSpace: "pre-wrap",
-                        }}
-                      >
-                        {s.script}
-                      </div>
-                      {s.tone_notes && (
-                        <div
-                          style={{
-                            fontSize: 11,
-                            color: D.amber,
-                            marginTop: 8,
-                            fontStyle: "italic",
-                          }}
-                        >
-                          {s.tone_notes}
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            {/* EQUIPMENT CHECKLIST */}
-            {activeSection === "equipment" && (
-              <div>
-                {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 4,
-                  }}
-                >
-                  Equipment Checklist
-                </div>{" "}
-                <div style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}>
-                  What to grab before this service
-                </div>
-                {equipment.length === 0 ? (
-                  <div
-                    style={{
-                      color: D.muted,
-                      fontSize: 13,
-                      padding: 20,
-                      textAlign: "center",
-                    }}
-                  >
-                    {loadErrors.includes("Equipment") ? "Equipment checklist unavailable" : "No checklist for this service type"}
-                  </div>
-                ) : (
-                  equipment.map((checklist, ci) => (
-                    <div key={ci}>
-                      {" "}
-                      <div
-                        style={{
-                          fontSize: 12,
-                          fontWeight: 500,
-                          color: D.teal,
-                          marginBottom: 8,
-                        }}
-                      >
-                        {checklist.service_type || checklist.serviceType}
-                      </div>
-                      {(
-                        checklist.checklist_items ||
-                        checklist.checklistItems ||
-                        []
-                      ).map((cat, cati) => (
-                        <div key={cati} style={{ marginBottom: 12 }}>
-                          {" "}
-                          <div
-                            style={{
-                              fontSize: 11,
-                              fontWeight: 500,
-                              color: D.amber,
-                              textTransform: "uppercase",
-                              letterSpacing: 0.8,
-                              marginBottom: 6,
-                            }}
-                          >
-                            {cat.category}
-                          </div>
-                          {(cat.items || []).map((item, ii) => (
-                            <div
-                              key={ii}
-                              style={{
-                                display: "flex",
-                                gap: 8,
-                                alignItems: "flex-start",
-                                marginBottom: 4,
-                              }}
-                            >
-                              {" "}
-                              <span
-                                style={{
-                                  fontSize: 14,
-                                  color: item.required ? D.green : D.muted,
-                                  flexShrink: 0,
-                                }}
-                              >
-                                {item.required ? "" : "○"}
-                              </span>{" "}
-                              <div>
-                                {" "}
-                                <div style={{ fontSize: 12, color: D.text }}>
-                                  {item.item}
-                                </div>
-                                {item.note && (
-                                  <div
-                                    style={{
-                                      fontSize: 10,
-                                      color: D.muted,
-                                      marginTop: 1,
-                                    }}
-                                  >
-                                    {item.note}
-                                  </div>
-                                )}
-                              </div>{" "}
-                            </div>
-                          ))}
-                        </div>
-                      ))}
-                    </div>
-                  ))
-                )}
+            {!isLawn && !serviceProtocol && (
+              <div style={{ color: D.muted, fontSize: 13, padding: 20, textAlign: "center" }}>
+                {loadErrors.includes("Service protocol") ? "Service protocol unavailable" : "No protocol matched this visit."}
               </div>
             )}
           </>
@@ -9597,15 +9068,25 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   // A failed load must read as a failure, not as "no suggestions": the
   // dialog shows Retry and points at the custom date picker.
   const [optionsError, setOptionsError] = useState(false);
+  const optionsSeqRef = useRef(0);
+  const sendingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const loadOptions = useCallback(() => {
+    const seq = ++optionsSeqRef.current;
     setLoading(true);
     setOptionsError(false);
     return adminFetch(`/admin/dispatch/${service.id}/reschedule-options`)
       .then((d) => {
+        if (!mountedRef.current || seq !== optionsSeqRef.current) return;
         setOptions(d.options || []);
         setLoading(false);
       })
       .catch(() => {
+        if (!mountedRef.current || seq !== optionsSeqRef.current) return;
         setOptions([]);
         setOptionsError(true);
         setLoading(false);
@@ -9713,6 +9194,8 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   // any other error) reports as before. Gate off: unchanged.
   const [seriesConfirm, setSeriesConfirm] = useState(null);
   const submitReschedule = async (body) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     try {
       const result = await adminFetch(
@@ -9751,8 +9234,10 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
           `Reschedule failed: ${e.message || "the slot may have just been taken — pick another"}`,
         );
       }
+    } finally {
+      sendingRef.current = false;
+      if (mountedRef.current) setSending(false);
     }
-    setSending(false);
   };
   const confirmSeriesMove = () => {
     if (!seriesConfirm) return;
@@ -10740,6 +10225,68 @@ export function completionAddOnWarnings(service, rows, isIncompleteVisit = false
     addOnActualsProblem(service, rows),
     !isIncompleteVisit ? addOnRecordMissingProblem(service, rows) : null,
   ].filter(Boolean);
+}
+
+function companionPesticideComplianceWarning(schema, companionState, scope, paths) {
+  const entry = companionState[schema.type] || EMPTY_COMPANION_ENTRY;
+  const missing = missingTypedPesticideCompliance(
+    schema.fields || [],
+    entry.values,
+    scope,
+    paths[schema.type] || null,
+  );
+  if (!missing.length) return null;
+  return `${schema.label || schema.type}: missing pesticide compliance details: ${missing.join(", ")}.`;
+}
+
+// Non-blocking Tree & Shrub pesticide compliance warnings for primary and
+// companion typed forms (owner ruling 2026-11-26: warn, never block closeout).
+export function completionPesticideComplianceWarnings(input = {}) {
+  if (input.isIncompleteVisit) return [];
+  const scope = input.scope || {};
+  const warnings = [];
+  if (input.isTypedFindings && input.typedFindingsSchema) {
+    const missingPrimary = missingTypedPesticideCompliance(
+      input.typedFindingsSchema.fields || [],
+      input.findingsValues || {},
+      scope,
+      input.typedInsectEvidencePath || null,
+    );
+    if (missingPrimary.length) warnings.push(`Missing pesticide compliance details: ${missingPrimary.join(", ")}.`);
+  }
+  const companionState = input.companionState || {};
+  const paths = input.companionInsectEvidencePaths || {};
+  for (const schema of input.companionSchemas || []) {
+    const warning = companionPesticideComplianceWarning(schema, companionState, scope, paths);
+    if (warning) warnings.push(warning);
+  }
+  return warnings;
+}
+
+function PesticideComplianceWarnings({ warnings, warnColor }) {
+  if (!warnings || warnings.length === 0) return null;
+  const color = warnColor || "#b45309";
+  return (
+    <div
+      role="status"
+      data-testid="typed-pesticide-compliance-warnings"
+      style={{
+        background: `${color}14`,
+        border: `1px solid ${color}`,
+        borderRadius: 10,
+        padding: 10,
+        margin: "0 0 16px",
+        color,
+        fontSize: 13,
+        lineHeight: 1.4,
+      }}
+    >
+      {warnings.map((warning) => <div key={warning}>{warning}</div>)}
+      <div style={{ marginTop: 4, fontSize: 12 }}>
+        Warning only — you can still complete this visit. Missing compliance details will be recorded as warnings on this visit.
+      </div>
+    </div>
+  );
 }
 
 export function completionProductRowProblem(service, rows, typeFor) {
@@ -12505,44 +12052,105 @@ function RecapCapture({ serviceId, onChange }) {
 // Polls the recap render status, plays the MP4 (fetched as an authed blob so the
 // <video> tag doesn't need to carry a JWT), and gates sending on tech approval.
 // Flag-gated (pest-recap-v1) + pest visits only; renders next to FastCloseout.
+function RecapVideoPreview({ videoUrl, videoError, onRetry }) {
+  if (videoUrl) {
+    return <video src={videoUrl} controls playsInline style={{ width: "100%", maxWidth: 240, display: "block", margin: "0 auto 10px", borderRadius: 10, background: "#000" }} />;
+  }
+  if (videoError) {
+    return (
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, fontSize: 12.5, color: D.amber }}>
+        <span>Couldn’t load video preview.</span>
+        <button type="button" onClick={onRetry} style={{ padding: "6px 10px", borderRadius: 8, border: `1px solid ${D.border}`, background: "transparent", color: D.text, fontSize: 12, cursor: "pointer" }}>
+          Retry preview
+        </button>
+      </div>
+    );
+  }
+  return <div style={{ fontSize: 13, color: D.muted, marginBottom: 10 }}>Loading preview…</div>;
+}
+
 export function PestRecapCard({ serviceId }) {
   const [state, setState] = useState({ status: "loading" });
   const [videoUrl, setVideoUrl] = useState(null);
+  const [videoError, setVideoError] = useState(false);
+  const [videoAttempt, setVideoAttempt] = useState(0);
+  const [pollGen, setPollGen] = useState(0);
   const [busy, setBusy] = useState(false);
   const blobRef = useRef(null);
   const { enabled: glassesClips } = useFeatureFlagReady("recap-glasses-v1");
 
-  const refresh = () => adminFetch(`/admin/dispatch/${serviceId}/recap-video`)
-    .then((d) => { setState(d || { status: "none" }); return d; })
-    .catch(() => { setState({ status: "error" }); return null; });
+  const refresh = ({ preserveOnError = false } = {}) => adminFetch(`/admin/dispatch/${serviceId}/recap-video`)
+    .then((d) => {
+      const next = d || { status: "none" };
+      setState(next);
+      if (next.status === "pending" || next.status === "rendering") setPollGen((g) => g + 1);
+      return d;
+    })
+    .catch(() => {
+      if (!preserveOnError) setState({ status: "error" });
+      return null;
+    });
 
   useEffect(() => {
     let alive = true;
+    let id = null;
+    let failures = 0;
+    const stopPolling = () => {
+      if (id != null) { clearInterval(id); id = null; }
+    };
     const fetchStatus = () => adminFetch(`/admin/dispatch/${serviceId}/recap-video`)
-      .then((d) => { if (alive) setState(d || { status: "none" }); })
-      .catch(() => { if (alive) setState({ status: "error" }); });
+      .then((d) => {
+        if (!alive) return;
+        failures = 0;
+        const next = d || { status: "none" };
+        setState(next);
+        if (next.status !== "pending" && next.status !== "rendering") stopPolling();
+      })
+      .catch(() => {
+        if (!alive) return;
+        failures += 1;
+        if (failures >= 3) {
+          setState({ status: "error" });
+          stopPolling();
+        }
+      });
     fetchStatus();
-    const id = setInterval(fetchStatus, 4000);
-    return () => { alive = false; clearInterval(id); if (blobRef.current) URL.revokeObjectURL(blobRef.current); };
+    id = setInterval(fetchStatus, 4000);
+    return () => { alive = false; stopPolling(); };
+  }, [serviceId, pollGen]);
+
+  useEffect(() => () => {
+    if (blobRef.current) {
+      URL.revokeObjectURL(blobRef.current);
+      blobRef.current = null;
+    }
+    setVideoUrl(null);
+    setVideoError(false);
   }, [serviceId]);
 
   useEffect(() => {
     if (!(state.status === "ready" || state.status === "approved") || videoUrl) return undefined;
     let alive = true;
+    setVideoError(false);
     (async () => {
       try {
         const token = localStorage.getItem("waves_admin_token");
         const res = await fetch(`${API_BASE}/admin/dispatch/${serviceId}/recap-video/file`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-        if (!res.ok || !alive) return;
+        if (!res.ok) {
+          if (alive) setVideoError(true);
+          return;
+        }
         const blob = await res.blob();
         if (!alive) return;
         const url = URL.createObjectURL(blob);
         blobRef.current = url;
         setVideoUrl(url);
-      } catch { /* ignore */ }
+      } catch {
+        if (alive) setVideoError(true);
+      }
     })();
     return () => { alive = false; };
-  }, [state.status, videoUrl, serviceId]);
+  }, [state.status, videoUrl, serviceId, videoAttempt]);
 
   // A recap re-rendering (a late clip, Regenerate) drops the old preview; it reloads when ready.
   useEffect(() => {
@@ -12550,18 +12158,26 @@ export function PestRecapCard({ serviceId }) {
       URL.revokeObjectURL(blobRef.current);
       blobRef.current = null;
       setVideoUrl(null);
+      setVideoError(false);
     }
   }, [state.status]);
 
   const act = async (path, body) => {
     setBusy(true);
-    try { await adminFetch(`/admin/dispatch/${serviceId}/recap-video/${path}`, { method: "POST", body: JSON.stringify(body || {}) }); await refresh(); }
-    catch (e) { setState((s) => ({ ...s, error: e.message })); }
-    finally { setBusy(false); }
+    try {
+      await adminFetch(`/admin/dispatch/${serviceId}/recap-video/${path}`, { method: "POST", body: JSON.stringify(body || {}) });
+      await refresh();
+    } catch (e) {
+      const latest = await refresh({ preserveOnError: true });
+      if (!latest || (latest.status !== "pending" && latest.status !== "rendering")) {
+        setState((s) => ({ ...s, error: e.message }));
+      }
+    } finally { setBusy(false); }
   };
   const regenerate = () => {
     if (blobRef.current) { URL.revokeObjectURL(blobRef.current); blobRef.current = null; }
     setVideoUrl(null);
+    setVideoError(false);
     return act("generate", { force: true });
   };
 
@@ -12589,9 +12205,14 @@ export function PestRecapCard({ serviceId }) {
       )}
       {(s === "ready" || s === "approved") && (
         <>
-          {videoUrl
-            ? <video src={videoUrl} controls playsInline style={{ width: "100%", maxWidth: 240, display: "block", margin: "0 auto 10px", borderRadius: 10, background: "#000" }} />
-            : <div style={{ fontSize: 13, color: D.muted, marginBottom: 10 }}>Loading preview…</div>}
+          <RecapVideoPreview
+            videoUrl={videoUrl}
+            videoError={videoError}
+            onRetry={() => setVideoAttempt((n) => n + 1)}
+          />
+          {state.error && (
+            <div role="alert" style={{ fontSize: 12.5, color: D.amber, marginBottom: 8 }}>{state.error}</div>
+          )}
           {s === "approved" ? (
             state.sent ? (
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -12625,7 +12246,27 @@ export function PestRecapCard({ serviceId }) {
           <RecapCapture serviceId={serviceId} onChange={refresh} />
         </div>
       )}
-      {s === "error" && <div style={{ fontSize: 12.5, color: D.muted }}>Couldn’t load recap status.</div>}
+      {s === "error" && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <span style={{ fontSize: 12.5, color: D.muted }}>Couldn’t load recap status.</span>
+          <button
+            type="button"
+            style={{ ...btn("transparent", D.text), flex: "0 0 auto", padding: "6px 10px", border: `1px solid ${D.border}` }}
+            onClick={() => { setState({ status: "loading" }); setPollGen((g) => g + 1); }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DesktopRecapCard({ eligible, serviceId }) {
+  if (!eligible) return null;
+  return (
+    <div style={{ width: "100%", maxWidth: 360, marginTop: 14, textAlign: "left" }}>
+      <PestRecapCard serviceId={serviceId} />
     </div>
   );
 }
@@ -15164,6 +14805,17 @@ export function CompletionPanel({
         isIncompleteVisit,
       })
     : [];
+  const typedPesticideComplianceWarnings = completionPesticideComplianceWarnings({
+    isTypedFindings,
+    isIncompleteVisit,
+    typedFindingsSchema,
+    findingsValues,
+    companionSchemas,
+    companionState,
+    scope: typedPesticideComplianceScope,
+    typedInsectEvidencePath,
+    companionInsectEvidencePaths,
+  });
   const structuredCloseoutRequired =
     (calibrationRequired || treeShrubCloseoutRequired) && !isIncompleteVisit;
   const baseCompletionCtaLabel = submitting
@@ -15243,13 +14895,14 @@ export function CompletionPanel({
   }, []);
 
   useEffect(() => {
-    if (service.customerId) {
-      adminFetch(`/admin/schedule/next-visit?customerId=${service.customerId}`)
-        .then((d) => {
-          if (d.nextVisit) setNextVisit(d.nextVisit);
-        })
-        .catch(() => {});
-    }
+    if (!service.customerId) return undefined;
+    let cancelled = false;
+    adminFetch(`/admin/schedule/next-visit?customerId=${service.customerId}`)
+      .then((d) => {
+        if (!cancelled && d.nextVisit) setNextVisit(d.nextVisit);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, [service.customerId]);
 
   // A restored draft can carry a tip id the library has since retired; the
@@ -18700,12 +18353,9 @@ export function CompletionPanel({
             String(findingsValues[f.key] ?? "").trim() === "",
         )
         .map((f) => f.label);
-      missingTypedRequired.push(...missingTypedPesticideCompliance(
-        typedFindingsSchema.fields || [],
-        findingsValues,
-        typedPesticideComplianceScope,
-        typedInsectEvidencePath,
-      ));
+      // Tree & Shrub pesticide compliance gaps are shown as non-blocking warnings
+      // (completionPesticideComplianceWarnings) and flagged for office review on
+      // the server instead of blocking closeout (owner ruling 2026-11-26).
       // Tech-set-only gauge types (no derive field) still require a score
       // on any completed-side outcome — the server 422s
       // (activity_score_required) the same way. A derive-mapped type has
@@ -18794,12 +18444,8 @@ export function CompletionPanel({
               String(entry.values[f.key] ?? "").trim() === "",
           )
           .map((f) => f.label);
-        missingCompanionRequired.push(...missingTypedPesticideCompliance(
-          schema.fields || [],
-          entry.values,
-          typedPesticideComplianceScope,
-          companionInsectEvidencePaths[schema.type] || null,
-        ));
+        // Companion Tree & Shrub pesticide compliance gaps are non-blocking
+        // warnings (completionPesticideComplianceWarnings, owner 2026-11-26).
         // Same derive-mapped exemption as the primary (owner ruling
         // 2026-09-26): a companion gauge with a findings-derived score is
         // never blocked here, only a tech-set-only one.
@@ -21635,6 +21281,10 @@ export function CompletionPanel({
                 />
               );
             })}
+            <PesticideComplianceWarnings
+              warnings={typedPesticideComplianceWarnings}
+              warnColor={M.warn}
+            />
             <AreaAddOnFields
               service={service}
               selectedProducts={selectedProducts}
@@ -22937,6 +22587,7 @@ export function CompletionPanel({
                   ))}
                 </div>
               )}
+            <DesktopRecapCard eligible={recapEligible} serviceId={service.id} />
             {(recapEligible ||
               (completionResult?.completionAdvisories?.length ?? 0) > 0) &&
               !completionResult?.followupSuggestion?.required && (
@@ -24130,6 +23781,10 @@ export function CompletionPanel({
               />
             );
           })}
+          <PesticideComplianceWarnings
+            warnings={typedPesticideComplianceWarnings}
+            warnColor={D.amber}
+          />
           <AreaAddOnFields
             service={service}
             selectedProducts={selectedProducts}

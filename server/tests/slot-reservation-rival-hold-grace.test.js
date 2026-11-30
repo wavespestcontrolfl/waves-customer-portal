@@ -58,6 +58,9 @@ function makeTrx({ scheduledServicesRows = [] } = {}) {
   const trx = jest.fn((table) => {
     if (table === 'scheduled_services') return chain;
     if (table === 'services') return { select: jest.fn(async () => []) };
+    if (table === 'technicians') {
+      return { where: jest.fn().mockReturnThis(), first: jest.fn(async () => ({ ramp_extra_minutes: 0 })) };
+    }
     throw new Error(`unexpected table ${table}`);
   });
   return { trx, chain, getCapturedTechFilter: () => capturedTechFilter };

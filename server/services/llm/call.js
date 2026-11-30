@@ -34,6 +34,7 @@ const { PROVIDER, MODEL_CATALOG } = require('../../config/models');
 const { anthropicMaxTokens, anthropicEffortFor } = require('./anthropic-wire');
 const agentContext = require('../agent-control/context');
 const { anthropicOnlyLane } = require('./max-plan-lanes');
+const circuitBreaker = require('./circuit-breaker');
 // Top-level (not lazy) so the ledger shares this module's agent-control
 // context instance; every use below is wrapped so it can never break a call.
 const metrics = require('../llm-dispatch-metrics');
@@ -621,8 +622,11 @@ function geminiText(data) {
 }
 
 /**
- * Gemini generateContent. jsonMode sets response_mime_type and joins ALL text
- * parts (a thinking model can emit a thought part before the answer part).
+ * Gemini generateContent. Sends `system` through Gemini's native
+ * `systemInstruction` channel (mirroring OpenAI `instructions` and Anthropic
+ * `system`) so untrusted inbound user content in `contents` never shares the
+ * instruction turn. jsonMode sets response_mime_type and joins ALL text parts
+ * (a thinking model can emit a thought part before the answer part).
  */
 const GEMINI_BLOCK_FINISHES = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII']);
 
@@ -630,10 +634,10 @@ const GEMINI_BLOCK_FINISHES = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PRO
 // turned off. A caller's `thinkingLevel` rides generationConfig.thinkingConfig;
 // anything else is ignored with a warning so a typo never fails the leg.
 const GEMINI_THINKING_LEVELS = new Set(['LOW', 'MEDIUM', 'HIGH']);
+const GEMINI_CACHED_CONTENT_RE = /^cachedContents\/[A-Za-z0-9._-]+$/;
 
-function geminiRequest({ system, text, images, audio = [], jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel }) {
-  const promptText = system ? `${system}\n\n${text || ''}` : (text || '');
-  const parts = [...audio.map(toGeminiAudio), ...withImageLabels(images, toGeminiImage, (label) => ({ text: label })), { text: promptText }];
+function geminiRequest({ system, text, images, audio = [], jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel, cachedContent }) {
+  const parts = [...audio.map(toGeminiAudio), ...withImageLabels(images, toGeminiImage, (label) => ({ text: label })), { text: text || '' }];
   const generationConfig = { temperature, maxOutputTokens: maxTokens };
   if (jsonMode) generationConfig.response_mime_type = 'application/json';
   if (jsonMode && jsonSchema) generationConfig.response_json_schema = jsonSchema;
@@ -642,7 +646,17 @@ function geminiRequest({ system, text, images, audio = [], jsonMode, jsonSchema,
     if (GEMINI_THINKING_LEVELS.has(level)) generationConfig.thinkingConfig = { thinkingLevel: level };
     else logger.warn(`[llm] Gemini thinkingLevel "${thinkingLevel}" ignored (LOW | MEDIUM | HIGH)`);
   }
-  return { contents: [{ parts }], generationConfig };
+  const body = { contents: [{ parts }], generationConfig };
+  if (typeof cachedContent === 'string' && GEMINI_CACHED_CONTENT_RE.test(cachedContent)) {
+    // Gemini API forbids sending systemInstruction alongside cachedContent (already baked into the cache).
+    body.cachedContent = cachedContent;
+  } else {
+    if (cachedContent != null && cachedContent !== '') {
+      logger.warn('[llm] Gemini cachedContent ignored (expected cachedContents/<id>)');
+    }
+    if (system) body.systemInstruction = { parts: [{ text: system }] };
+  }
+  return body;
 }
 
 // The provider's own verdict on a 200 body, or null when the answer stands.
@@ -665,7 +679,16 @@ function geminiVerdict(data, candidate, maxTokens) {
   return code;
 }
 
-async function callGemini({ model, system, text, images = [], audio = [], jsonMode = true, jsonSchema, maxTokens = 2048, temperature = 0.2, thinkingLevel, timeoutMs, signal, laneId, promptVersion, policyLabel } = {}) {
+function geminiEnvelopeError(data, maxTokens = null) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return 'invalid_response';
+  if (data.candidates !== undefined && !Array.isArray(data.candidates)) return 'invalid_response';
+  const verdict = geminiVerdict(data, data.candidates?.[0] || {}, maxTokens);
+  if (verdict) return verdict;
+  try { geminiText(data); } catch { return 'invalid_response'; }
+  return null;
+}
+
+async function callGemini({ model, system, text, images = [], audio = [], jsonMode = true, jsonSchema, maxTokens = 2048, temperature = 0.2, thinkingLevel, cachedContent, timeoutMs, signal, laneId, promptVersion, policyLabel } = {}) {
   const key = geminiKey();
   if (!key) return { ok: false, reason: 'no_key' };
   const base = { provider: 'gemini', requestedModel: model, laneId, promptVersion, policyLabel };
@@ -674,7 +697,7 @@ async function callGemini({ model, system, text, images = [], audio = [], jsonMo
     const resp = await fetch(geminiUrl(model), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify(geminiRequest({ system, text, images, audio, jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel })),
+      body: JSON.stringify(geminiRequest({ system, text, images, audio, jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel, cachedContent })),
       ...abortAfter(timeoutMs, signal),
     });
     if (!resp.ok) {
@@ -835,18 +858,27 @@ async function callAnthropic({ model, system, text, images = [], documents = [],
  * OpenAI/Gemini routes.
  * payload: { system, text, images, documents, audio (Gemini only: [{ mimeType, data }], base64),
  *            jsonMode, jsonSchema, maxTokens, tools, temperature,
- *            thinkingLevel (Gemini), reasoningEffort (OpenAI), cacheTtl (Anthropic: '1h'
+ *            thinkingLevel (Gemini), cachedContent (Gemini: cachedContents/<id>; omits
+ *            systemInstruction when set), reasoningEffort (OpenAI), cacheTtl (Anthropic: '1h'
  *            caches the system prompt for an hour, else 5 minutes), anthropicClient, laneId,
  *            promptVersion } (`anthropicClient` supports
  *            existing injected clients and deterministic tests without bypassing
  *            the router; laneId / promptVersion only label the call-ledger row).
  */
+function geminiOnlyPayloadError(args, provider) {
+  if (provider === PROVIDER.GEMINI) return null;
+  if (args.audio) return 'unsupported_audio_provider';
+  if (args.cachedContent) return 'unsupported_cached_content_provider';
+  return null;
+}
+
 async function dispatch(route, payload = {}) {
   if (!route || !route.provider || !route.model) return { ok: false, reason: 'no_route' };
   const args = { model: route.model, ...payload };
-  // `audio` is a Gemini-only field. Every other adapter would drop it and
-  // answer from the prompt alone, as if it had heard the clip.
-  if (args.audio && route.provider !== PROVIDER.GEMINI) return { ok: false, reason: 'unsupported_audio_provider' };
+  // `audio` and `cachedContent` are Gemini-only fields. Every other adapter
+  // would drop them and answer without the clip or cached context.
+  const geminiOnlyError = geminiOnlyPayloadError(args, route.provider);
+  if (geminiOnlyError) return { ok: false, reason: geminiOnlyError };
   switch (route.provider) {
     case PROVIDER.OPENAI: return callOpenAI(args);
     case PROVIDER.GEMINI:
@@ -938,6 +970,83 @@ function dispatchWithHardDeadline(route, routePayload, legMs) {
   return Promise.race([attempt, timedOut]).finally(() => clearTimeout(timer));
 }
 
+// Literal provider keys (never dereference PROVIDER.* at module load time —
+// tests that mock config/models without PROVIDER load this module via llm/deep).
+const PROVIDER_CAN_SERVE = {
+  openai: () => Boolean(circuitBreaker.providerCredential('openai')),
+  gemini: (p) => !p.documents?.length && Boolean(circuitBreaker.providerCredential('gemini')),
+  anthropic: (p) => Boolean(p.anthropicClient || (Anthropic && circuitBreaker.providerCredential('anthropic'))),
+  typesafe: (p) => Boolean(circuitBreaker.providerCredential('typesafe') && p.questions && typeof p.questions === 'object' && !p.images?.length),
+  cloudflare: (p) => Boolean(circuitBreaker.providerCredential('cloudflare') && p.questions && typeof p.questions === 'object'),
+};
+
+function credentialForPayload(provider, payload = {}) {
+  // Track injected Anthropic clients by instance identity so a failed client
+  // cools down on its own without suppressing unrelated clients or the env key.
+  if (provider === 'anthropic' && payload?.anthropicClient) return payload.anthropicClient;
+  return circuitBreaker.providerCredential(provider);
+}
+
+function modelSupportsPayload(route, payload) {
+  if (route.provider === 'typesafe' && !TYPESAFE_PINNED_MODEL_RE.test(route.model)) return false;
+  if (route.provider === 'cloudflare' && !workersAiDecisionModel(route.model)) return false;
+  // Require affirmative capability evidence from MODEL_CATALOG before short-circuiting
+  // an open primary onto a backup (ordinary fallback after a primary failure still runs).
+  const entry = MODEL_CATALOG?.[route.model];
+  if (!entry || (entry.provider && entry.provider !== route.provider)) return false;
+  const caps = Array.isArray(entry.caps) ? entry.caps : [];
+  if ((payload.images?.length || payload.documents?.length) && !caps.includes('vision')) return false;
+  return true;
+}
+
+function canRouteServePayload(route, payload = {}) {
+  if (!route?.provider || !route.model) return false;
+  if (payload.audio && route.provider !== 'gemini') return false;
+  if (payload.cachedContent && route.provider !== 'gemini') return false;
+  if (payload.tools?.length && route.provider !== 'anthropic') return false;
+  if (!modelSupportsPayload(route, payload)) return false;
+  const check = PROVIDER_CAN_SERVE[route.provider];
+  return typeof check === 'function' ? check(payload) : false;
+}
+
+function takeReservedGate(reservationRef, provider) {
+  if (!reservationRef.current || !provider || reservationRef.current.provider !== provider) return null;
+  const { gate } = reservationRef.current;
+  reservationRef.current = null;
+  return gate;
+}
+
+// Execute one route inside runFallbackChain with optional hardDeadline and
+// sliding-window circuit breaker (GATE_LLM_CIRCUIT_BREAKER, dark by default).
+async function executeFallbackLeg(route, routePayload, legMs, { hardDeadline, backupProviders, reservationRef, signal }) {
+  const reservedGate = reservationRef ? takeReservedGate(reservationRef, route.provider) : null;
+  const gate = reservedGate || circuitBreaker.beforeAttempt(route.provider, { backupProviders });
+  if (!gate.allow) {
+    if (reservationRef && gate.backupReservation) reservationRef.current = gate.backupReservation;
+    return { ok: false, reason: gate.reason || 'circuit_open' };
+  }
+  const credential = credentialForPayload(route.provider, routePayload);
+  let result;
+  try {
+    result = hardDeadline ? await dispatchWithHardDeadline(route, routePayload, legMs) : await dispatch(route, routePayload);
+  } catch (err) {
+    logger.error(`[llm] ${route.provider} dispatch threw: ${err.message}`);
+    result = { ok: false, reason: 'error' };
+  }
+  circuitBreaker.afterAttempt(route.provider, {
+    ok: Boolean(result?.ok),
+    reason: result?.reason || null,
+    aborted: Boolean(signal?.aborted),
+    disabled: Boolean(gate.disabled),
+    probeId: gate.probeId,
+    generation: gate.generation,
+    legMs,
+    model: route.model,
+    credential,
+  });
+  return result;
+}
+
 async function runFallbackChain(policy, payload, { validate, reserveFallbackBudget = false, maxAttemptMs, hardDeadline = false } = {}) {
   // The Mac job's fact-check lanes ride the Max plan, which answers Anthropic only: a fallback to
   // another provider would bill a paid API, so those lanes keep the Anthropic route (max-plan-lanes.js).
@@ -966,62 +1075,69 @@ async function runFallbackChain(policy, payload, { validate, reserveFallbackBudg
   const timeoutBudgetMs = explicitBudget ? payload.timeoutMs : DEFAULT_FALLBACK_BUDGET_MS;
   const attemptCapMs = Number.isFinite(maxAttemptMs) && maxAttemptMs > 0 ? maxAttemptMs : Infinity;
   const deadline = Date.now() + timeoutBudgetMs;
-  for (let index = 0; index < routes.length; index += 1) {
-    if (payload.signal?.aborted) break;
-    const route = routes[index];
-    const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) {
-      failures.push(legFailure(route, 'timeout_budget_exhausted'));
-      break;
-    }
-    const shareMs = explicitBudget && !reserveFallbackBudget
-      ? remainingMs : Math.ceil(remainingMs / (routes.length - index));
-    const legMs = Math.min(shareMs, attemptCapMs);
-    const routePayload = { ...payload, timeoutMs: legMs, policyLabel: chainLabel };
-    let result;
-    try {
-      result = hardDeadline ? await dispatchWithHardDeadline(route, routePayload, legMs) : await dispatch(route, routePayload);
-    } catch (err) {
-      logger.error(`[llm] ${route.provider} dispatch threw: ${err.message}`);
-      result = { ok: false, reason: 'error' };
-    }
-
-    if (!result.ok) {
-      failures.push(legFailure(route, result.reason || 'error', result));
-      continue;
-    }
-
-    // Empty text-mode answers fail in the adapters (`empty_text`), so an ok
-    // result here has content. The caller's validate hook owns its codes
-    // (`too_long`, `trade_name`, `missing_summary`…): a rejection from it is
-    // a model-quality failure, so the failure entry carries that provenance
-    // for classifyFailure.
-    let rejection = null;
-    if (typeof validate === 'function') {
-      try {
-        rejection = validate(result, route) || null;
-      } catch (err) {
-        rejection = `validator_error:${err.message}`;
+  const reservationRef = { current: null };
+  try {
+    for (let index = 0; index < routes.length; index += 1) {
+      if (payload.signal?.aborted) break;
+      const route = routes[index];
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        failures.push(legFailure(route, 'timeout_budget_exhausted'));
+        break;
       }
-    }
-    if (rejection) {
-      // A max_tokens-truncated Anthropic answer never reaches the validator:
-      // callAnthropic fails that leg as anthropic_incomplete first, so a
-      // rejection here is a judgement on a complete answer.
-      failures.push(legFailure(route, String(rejection), result, { validator: true }));
-      rejectLedgerCall(result, String(rejection), true);
-      continue;
-    }
+      const shareMs = explicitBudget && !reserveFallbackBudget
+        ? remainingMs : Math.ceil(remainingMs / (routes.length - index));
+      const legMs = Math.min(shareMs, attemptCapMs);
+      const routePayload = { ...payload, timeoutMs: legMs, policyLabel: chainLabel };
+      const backupProviders = routes.slice(index + 1)
+        .filter((backup) => canRouteServePayload(backup, payload))
+        .map((backup) => ({ provider: backup.provider, model: backup.model, credential: credentialForPayload(backup.provider, payload) }));
+      const result = await executeFallbackLeg(route, routePayload, legMs, {
+        hardDeadline,
+        backupProviders,
+        reservationRef,
+        signal: payload.signal,
+      });
 
-    const outcome = {
-      ...result,
-      provider: route.provider,
-      model: result.model || route.model,
-      fallbackUsed: index > 0,
-      failures,
-    };
-    recordDispatchOutcome(policy, outcome);
-    return outcome;
+      if (!result.ok) {
+        failures.push(legFailure(route, result.reason || 'error', result));
+        continue;
+      }
+
+      // Empty text-mode answers fail in the adapters (`empty_text`), so an ok
+      // result here has content. The caller's validate hook owns its codes
+      // (`too_long`, `trade_name`, `missing_summary`…): a rejection from it is
+      // a model-quality failure, so the failure entry carries that provenance
+      // for classifyFailure.
+      let rejection = null;
+      if (typeof validate === 'function') {
+        try {
+          rejection = validate(result, route) || null;
+        } catch (err) {
+          rejection = `validator_error:${err.message}`;
+        }
+      }
+      if (rejection) {
+        // A max_tokens-truncated Anthropic answer never reaches the validator:
+        // callAnthropic fails that leg as anthropic_incomplete first, so a
+        // rejection here is a judgement on a complete answer.
+        failures.push(legFailure(route, String(rejection), result, { validator: true }));
+        rejectLedgerCall(result, String(rejection), true);
+        continue;
+      }
+
+      const outcome = {
+        ...result,
+        provider: route.provider,
+        model: result.model || route.model,
+        fallbackUsed: index > 0,
+        failures,
+      };
+      recordDispatchOutcome(policy, outcome);
+      return outcome;
+    }
+  } finally {
+    circuitBreaker.releaseReservation(reservationRef.current);
   }
 
   const outcome = { ok: false, reason: 'all_providers_failed', failures };
@@ -1058,6 +1174,9 @@ module.exports = {
   dispatch,
   dispatchWithFallback,
   extractOpenAIText,
+  openAIVerdict,
+  geminiVerdict,
+  geminiEnvelopeError,
   parseLooseJson,
   providerErrorReason,
   OPENAI_RESPONSES_API,

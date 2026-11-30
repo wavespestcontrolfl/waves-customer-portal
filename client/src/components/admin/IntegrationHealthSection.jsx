@@ -10,17 +10,24 @@ import {
   UiSurface,
 } from "../ui";
 
+import { handleAdminUnauthorized } from "../../lib/adminAuth";
+
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 function adminFetch(path, options = {}) {
+  const sentToken = localStorage.getItem("waves_admin_token");
   return fetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
-      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
+      Authorization: `Bearer ${sentToken}`,
       "Content-Type": "application/json",
       ...(options.headers || {}),
     },
   }).then((response) => {
+    if (response.status === 401) {
+      handleAdminUnauthorized(sentToken || "");
+      throw new Error("Session expired");
+    }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
   });

@@ -456,4 +456,70 @@ describe('mintScheduledServiceInvoiceWithDeposit', () => {
       expect(mockCreate).not.toHaveBeenCalled();
     });
   });
+
+  describe('first-visit-only estimate discount settlement', () => {
+    it('appends and claims first_visit_discount on a recurring non-callback visit when unclaimed', async () => {
+      const insertedClaims = [];
+      const baseTrx = makeTrx({
+        lockedSvcRow: { is_recurring: true, is_callback: false, recurring_parent_id: null },
+      });
+      const trx = (table) => {
+        if (table === 'estimates') {
+          return {
+            where: () => ({
+              first: async () => ({
+                estimate_data: {
+                  firstVisitDiscount: { amount: 50, label: '$50 off first visit', internalReason: 'Match' },
+                },
+              }),
+            }),
+          };
+        }
+        if (table === 'estimate_first_visit_discount_claims') {
+          return {
+            where: () => ({ first: async () => null }),
+            insert: (row) => {
+              insertedClaims.push(row);
+              return {
+                onConflict: () => ({
+                  ignore: () => ({
+                    returning: async () => [{ estimate_id: row.estimate_id }],
+                  }),
+                }),
+              };
+            },
+          };
+        }
+        return baseTrx(table);
+      };
+      trx.raw = baseTrx.raw;
+      trx.fn = baseTrx.fn;
+      programTransactions(trx);
+      mockPending.mockResolvedValueOnce(null);
+      mockCreate.mockResolvedValueOnce({ id: 'inv-fvd-1' });
+
+      await mintScheduledServiceInvoiceWithDeposit({
+        svc,
+        buildCreateParams: () => ({
+          customerId: 'cust-1',
+          scheduledServiceId: 'svc-1',
+          lineItems: [{ description: 'Quarterly Pest Control', quantity: 1, unit_price: 135 }],
+        }),
+      });
+
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+      const passedLines = mockCreate.mock.calls[0][0].lineItems;
+      expect(passedLines).toHaveLength(2);
+      expect(passedLines[1]).toMatchObject({
+        _kind: 'discount',
+        category: 'first_visit_discount',
+        description: '$50 off first visit',
+        unit_price: -50,
+        estimate_id: 'est-1',
+      });
+      expect(insertedClaims).toEqual([
+        { estimate_id: 'est-1', invoice_id: 'inv-fvd-1', amount: 50, label: '$50 off first visit' },
+      ]);
+    });
+  });
 });

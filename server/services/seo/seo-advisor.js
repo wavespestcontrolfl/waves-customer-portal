@@ -112,6 +112,7 @@ class SEOAdvisor {
         nonbrandClicks: gsc.current.nonbrandClicks,
         changes: gsc.change,
       },
+      segments: gsc.segments || null,
       topNonBrandQueries: gsc.topQueries
         .filter(q => !q.is_branded)
         .slice(0, 20)

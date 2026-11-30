@@ -122,7 +122,7 @@ export default function NewsletterSignup({
       {blurb && !compact && (
         <div style={{
           fontFamily: FONTS.body,
-          fontSize: 13,
+          fontSize: 14,
           color: blurbColor,
           lineHeight: 1.5,
           marginBottom: 12,
@@ -171,7 +171,7 @@ export default function NewsletterSignup({
             height: 44,
             padding: '0 14px',
             fontFamily: FONTS.body,
-            fontSize: 15,
+            fontSize: 16,
             color: fieldText,
             background: fieldBg,
             border: `1px solid ${fieldBorder}`,
@@ -204,20 +204,25 @@ export default function NewsletterSignup({
         </button>
       </form>
 
-      {(message || error) && (
-        <div
-          role="status"
-          aria-live="polite"
-          style={{
-            marginTop: 10,
-            fontSize: 12,
-            fontFamily: FONTS.body,
-            color: state === 'error' ? errorFg : successFg,
-          }}
-        >
-          {state === 'error' ? error : message}
-        </div>
-      )}
+      {(message || error) && (() => {
+        const notice = state === 'error'
+          ? { role: 'alert', color: errorFg, text: error }
+          : { role: 'status', color: successFg, text: message };
+        return (
+          <div
+            role={notice.role}
+            aria-live="polite"
+            style={{
+              marginTop: 10,
+              fontSize: 14,
+              fontFamily: FONTS.body,
+              color: notice.color,
+            }}
+          >
+            {notice.text}
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -5,16 +5,88 @@
  * Intelligence Bar query route. Renders nothing until the kinds list loads.
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 
-const D = { bg: '#fafaf9', border: '#d6d3d1', teal: '#1c1917', text: '#1c1917', muted: '#57534e' };
+const D = { bg: '#fafaf9', border: '#d6d3d1', teal: '#1c1917', text: '#1c1917', muted: '#57534e', white: '#ffffff' };
 const FONT = "'Roboto', system-ui, sans-serif";
+
+function speechSupported() {
+  return typeof window !== 'undefined'
+    && typeof window.speechSynthesis?.speak === 'function'
+    && typeof window.SpeechSynthesisUtterance === 'function';
+}
+
+function spokenAnswerText(card) {
+  if (!card) return '';
+  return [card.title, ...(card.lines || [])]
+    .map(part => String(part ?? '').trim())
+    .filter(Boolean)
+    .join('. ');
+}
+
+function InstantAnswerCard({ card, canReadAloud, speaking, onToggleReadAloud, onClose }) {
+  const readStyle = {
+    padding: '6px 10px',
+    background: speaking ? D.teal : 'transparent',
+    border: `1px solid ${speaking ? D.teal : D.border}`,
+    borderRadius: 4,
+    color: speaking ? D.white : D.text,
+    fontSize: 14,
+    fontWeight: 500,
+    cursor: 'pointer',
+    fontFamily: FONT,
+  };
+  return (
+    <div style={{ padding: '0 12px 12px' }} aria-live="polite">
+      <div role={card.error ? 'alert' : undefined} style={{ border: `1px solid ${D.border}`, borderRadius: 4, background: D.bg, padding: '10px 12px', fontFamily: FONT }}>
+        <div style={{ fontSize: 14, fontWeight: 500, color: D.text, marginBottom: 6 }}>{card.title}</div>
+        {card.lines.map((line, i) => (
+          <div key={i} style={{ fontSize: 14, lineHeight: 1.6, color: D.text }}>{line}</div>
+        ))}
+        <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {canReadAloud && (
+            <button type="button" onClick={onToggleReadAloud} aria-pressed={speaking} style={readStyle}>
+              {speaking ? 'Stop' : 'Read aloud'}
+            </button>
+          )}
+          <button type="button" onClick={onClose} aria-label="Close answer" style={{
+            padding: '6px 10px', background: 'transparent', border: `1px solid ${D.border}`,
+            borderRadius: 4, color: D.muted, fontSize: 14, fontWeight: 500, cursor: 'pointer', fontFamily: FONT,
+          }}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // techFetch is the bar's own fetch helper (bearer token, throws on non-2xx).
 export default function TechInstantAnswers({ techFetch, expanded, response, loading }) {
   const [kinds, setKinds] = useState([]);
   const [card, setCard] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const speakingRef = useRef(false);
+  const speechTokenRef = useRef(0);
+  const openReqRef = useRef(0);
+
+  const cancelOwnedSpeech = useCallback(() => {
+    speechTokenRef.current += 1;
+    if (!speakingRef.current) return;
+    speakingRef.current = false;
+    if (typeof window !== 'undefined' && typeof window.speechSynthesis?.cancel === 'function') {
+      try { window.speechSynthesis.cancel(); } catch { /* ignore speech synthesis cancel errors */ }
+    }
+  }, []);
+
+  const stopSpeaking = useCallback(() => {
+    cancelOwnedSpeech();
+    setSpeaking(false);
+  }, [cancelOwnedSpeech]);
+
+  useEffect(() => () => {
+    openReqRef.current += 1;
+    cancelOwnedSpeech();
+  }, [cancelOwnedSpeech]);
 
   useEffect(() => {
     let alive = true;
@@ -25,35 +97,85 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
   }, [techFetch]);
 
   // A question sent to the AI bar replaces any instant answer.
-  useEffect(() => { if (loading) setCard(null); }, [loading]);
+  useEffect(() => {
+    if (!loading) return;
+    openReqRef.current += 1;
+    stopSpeaking();
+    setBusy(false);
+    setCard(null);
+  }, [loading, stopSpeaking]);
 
   const open = async (kind) => {
+    const reqId = openReqRef.current + 1;
+    openReqRef.current = reqId;
+    stopSpeaking();
     setBusy(true);
     try {
       const d = await techFetch(`/tech/answers/${encodeURIComponent(kind)}`);
+      if (openReqRef.current !== reqId) return;
       setCard({ title: d.title, lines: Array.isArray(d.lines) ? d.lines : [] });
     } catch {
+      if (openReqRef.current !== reqId) return;
       setCard({ title: 'Not available', lines: ['This answer could not be loaded. Try again.'], error: true });
     }
-    setBusy(false);
+    if (openReqRef.current === reqId) setBusy(false);
+  };
+
+  const closeCard = () => {
+    openReqRef.current += 1;
+    stopSpeaking();
+    setCard(null);
+  };
+
+  // Must invoke cancel() and speak() synchronously inside the tap handler
+  // so iOS Safari / WKWebView transient user activation never drops speech.
+  const toggleReadAloud = () => {
+    if (speakingRef.current) {
+      stopSpeaking();
+      return;
+    }
+    if (!speechSupported()) return;
+    const text = spokenAnswerText(card);
+    if (!text) return;
+
+    const token = speechTokenRef.current + 1;
+    speechTokenRef.current = token;
+    const utterance = new window.SpeechSynthesisUtterance(text);
+    const finish = () => {
+      if (speechTokenRef.current !== token) return;
+      speakingRef.current = false;
+      setSpeaking(false);
+    };
+    utterance.onend = finish;
+    utterance.onerror = finish;
+
+    try {
+      if (typeof window.speechSynthesis.cancel === 'function') {
+        window.speechSynthesis.cancel();
+      }
+      speakingRef.current = true;
+      setSpeaking(true);
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      if (speechTokenRef.current === token) {
+        speakingRef.current = false;
+        setSpeaking(false);
+      }
+    }
   };
 
   if (!kinds.length) return null;
 
   if (card) {
+    const canReadAloud = Boolean(!card.error && speechSupported() && spokenAnswerText(card));
     return (
-      <div style={{ padding: '0 12px 12px' }} aria-live="polite">
-        <div role={card.error ? 'alert' : undefined} style={{ border: `1px solid ${D.border}`, borderRadius: 4, background: D.bg, padding: '10px 12px', fontFamily: FONT }}>
-          <div style={{ fontSize: 14, fontWeight: 500, color: D.text, marginBottom: 6 }}>{card.title}</div>
-          {card.lines.map((line, i) => (
-            <div key={i} style={{ fontSize: 14, lineHeight: 1.6, color: D.text }}>{line}</div>
-          ))}
-          <button onClick={() => setCard(null)} aria-label="Close answer" style={{
-            marginTop: 8, padding: '6px 10px', background: 'transparent', border: `1px solid ${D.border}`,
-            borderRadius: 4, color: D.muted, fontSize: 14, fontWeight: 500, cursor: 'pointer', fontFamily: FONT,
-          }}>Close</button>
-        </div>
-      </div>
+      <InstantAnswerCard
+        card={card}
+        canReadAloud={canReadAloud}
+        speaking={speaking}
+        onToggleReadAloud={toggleReadAloud}
+        onClose={closeCard}
+      />
     );
   }
 
@@ -63,7 +185,7 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
   return (
     <div style={{ padding: '0 12px 10px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
       {kinds.map(k => (
-        <button key={k.kind} onClick={() => open(k.kind)} disabled={busy} style={{
+        <button key={k.kind} type="button" onClick={() => open(k.kind)} disabled={busy} style={{
           display: 'flex', alignItems: 'center', gap: 6, padding: '10px 10px',
           background: D.bg, border: `1px solid ${D.border}`, borderRadius: 4,
           color: D.muted, fontSize: 14, fontWeight: 500, cursor: busy ? 'not-allowed' : 'pointer',

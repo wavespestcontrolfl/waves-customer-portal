@@ -7,7 +7,8 @@ const CUSTOMER = {
 };
 const EMAIL = {
   id: 'email-current', gmail_thread_id: 'thread-1', from_address: CUSTOMER.email,
-  to_address: `Waves <${MAILBOX}>`, subject: 'Service question', body_text: 'Can you confirm my visit?',
+  to_address: `Waves <${MAILBOX}>`, cc_address: '', bcc_address: '', reply_to_invalid: false,
+  subject: 'Service question', body_text: 'Can you confirm my visit?',
   label_ids: ['INBOX'], received_at: '2026-09-10T16:00:00Z', customer_id: CUSTOMER.id,
   authentication_results: 'mx.google.com; dkim=pass header.d=example.test',
 };
@@ -306,5 +307,266 @@ describe('assembleEmailReplyContext', () => {
     expect(result.untrusted.emailThread.messages.find((item) => item.currentInbound).text).toBe(currentQuestion);
     expect(result.limits).toMatchObject({ truncated: true });
     expect(result.limits.omitted).toBeGreaterThan(0);
+  });
+
+  test('uses arrivalStartForService shared arrival window for combined-booking upcoming visits', async () => {
+    const visit = {
+      type: 'Lawn fertilization',
+      date: '2026-09-15',
+      window: '10:00 AM–12:00 PM',
+      status: 'confirmed',
+      tech: 'Technician',
+    };
+    Object.defineProperty(visit, 'scheduledServiceId', { value: 'svc-combined-2', enumerable: false });
+    const baseDb = fakeDatabase();
+    const database = jest.fn((table) => {
+      if (table === 'scheduled_services') {
+        const q = {
+          whereIn: () => q,
+          select: async () => [{
+            id: 'svc-combined-2',
+            window_start: '10:00:00',
+            reservation_service_mix: { allocatedServiceIds: ['svc-combined-1', 'svc-combined-2'] },
+          }],
+        };
+        return q;
+      }
+      return baseDb(table);
+    });
+    database.raw = jest.fn(async (sql, bindings) => {
+      expect(sql).toContain('reservation_arrival_start');
+      expect(bindings).toEqual(['svc-combined-2']);
+      return { rows: [{ window_start: '09:00:00' }] };
+    });
+
+    const result = await assembleEmailReplyContext(EMAIL, {
+      database,
+      aggregator: { getContextForCustomer: jest.fn(async () => aggregatorContext({ upcomingServices: [visit] })) },
+      mailboxAddress: MAILBOX,
+    });
+    expect(result.ok).toBe(true);
+    const visitFact = result.facts.find((f) => f.key === 'upcoming_visit');
+    expect(visitFact.value.window).toBe('between 9:00 AM and 11:00 AM');
+  });
+
+  test('withholds arrival window when combined-booking shared lookup fails and preserves billing uncertainty on $0 balance', async () => {
+    const visit = {
+      type: 'Lawn fertilization',
+      date: '2026-09-15',
+      window: '10:00 AM–12:00 PM',
+      status: 'confirmed',
+      tech: 'Technician',
+    };
+    Object.defineProperty(visit, 'scheduledServiceId', { value: 'svc-combined-2', enumerable: false });
+    const baseDb = fakeDatabase();
+    const database = jest.fn((table) => {
+      if (table === 'scheduled_services') {
+        const q = {
+          whereIn: () => q,
+          select: async () => [{
+            id: 'svc-combined-2',
+            window_start: '10:00:00',
+            reservation_service_mix: { allocatedServiceIds: ['svc-combined-1', 'svc-combined-2'] },
+          }],
+        };
+        return q;
+      }
+      return baseDb(table);
+    });
+    database.raw = jest.fn(async () => { throw new Error('function unavailable'); });
+
+    const result = await assembleEmailReplyContext(EMAIL, {
+      database,
+      aggregator: {
+        getContextForCustomer: jest.fn(async () => aggregatorContext({
+          upcomingServices: [visit],
+          billing: {
+            unavailable: false,
+            outstandingBalance: 0,
+            hasProcessingPayment: true,
+            hasUncountedPartialDue: true,
+            openInvoice: null,
+            payerBilledInvoice: false,
+            recentPayments: [],
+          },
+        })),
+      },
+      mailboxAddress: MAILBOX,
+    });
+    expect(result.ok).toBe(true);
+    const visitFact = result.facts.find((f) => f.key === 'upcoming_visit');
+    expect(visitFact.value.window).toBeNull();
+    const balanceFact = result.facts.find((f) => f.key === 'outstanding_balance');
+    expect(balanceFact.status).toBe('unavailable');
+    expect(balanceFact.value).toBeNull();
+    const uncertaintyFact = result.facts.find((f) => f.key === 'billing_uncertainty');
+    expect(uncertaintyFact.value).toMatchObject({ hasProcessingPayment: true, hasUncountedPartialDue: true });
+  });
+
+  test('excludes multi-recipient/unauthenticated thread emails and strips tokenized SMS URLs before model dispatch', async () => {
+    const groupEmail = {
+      ...EMAIL,
+      id: 'email-group-old',
+      cc_address: 'thirdparty@other.example',
+      body_text: 'Private group-thread note should never leak',
+      received_at: '2026-09-09T12:00:00Z',
+    };
+    const unauthedEmail = {
+      ...EMAIL,
+      id: 'email-unauthed-old',
+      authentication_results: 'mx.google.com; dkim=fail header.d=example.test',
+      body_text: 'Spoofed prior inbound should never enter thread',
+      received_at: '2026-09-08T12:00:00Z',
+    };
+    const uncapturedRecipientsEmail = {
+      ...EMAIL,
+      id: 'email-uncaptured-old',
+      cc_address: null,
+      bcc_address: null,
+      body_text: 'Legacy uncaptured-cc message should never leak',
+      received_at: '2026-09-07T12:00:00Z',
+    };
+    const result = await assembleEmailReplyContext(EMAIL, {
+      database: fakeDatabase({ emails: [EMAIL, groupEmail, unauthedEmail, uncapturedRecipientsEmail] }),
+      aggregator: {
+        getContextForCustomer: jest.fn(async () => aggregatorContext({
+          smsHistory: [{
+            direction: 'outbound',
+            body: 'Manage your visit at https://wavespestcontrol.com/reschedule/secret-bearer-token-999 or wavespestcontrol.com/r/bare-secret-token-777 anytime.',
+            date: '2026-09-09T15:00:00Z',
+          }],
+        })),
+      },
+      mailboxAddress: MAILBOX,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.factsBlock).not.toContain('Private group-thread note');
+    expect(result.factsBlock).not.toContain('Spoofed prior inbound');
+    expect(result.factsBlock).not.toContain('Legacy uncaptured-cc message');
+    expect(result.factsBlock).not.toContain('secret-bearer-token-999');
+    expect(result.factsBlock).not.toContain('bare-secret-token-777');
+    expect(result.factsBlock).toContain('(link omitted)');
+
+    const uncapturedTrigger = await assembleEmailReplyContext({ ...EMAIL, cc_address: null }, {
+      database: fakeDatabase({ emails: [EMAIL] }),
+      aggregator: { getContextForCustomer: jest.fn() },
+      mailboxAddress: MAILBOX,
+    });
+    expect(uncapturedTrigger).toMatchObject({ ok: false, reason: 'recipients_unverified' });
+  });
+
+  test('rejects differing, multi-address, or unparseable Reply-To and forged non-Google auth headers before reading customer data', async () => {
+    const savedStrict = process.env.GATE_EMAIL_AUTH_STRICT;
+    delete process.env.GATE_EMAIL_AUTH_STRICT;
+    try {
+      for (const badReplyTo of [
+        'attacker@evil.test',
+        '"support"@example.test',
+        `${CUSTOMER.email}, attacker@evil.test`,
+        `é${CUSTOMER.email}`,
+        'not-a-valid-address',
+      ]) {
+        const db = fakeDatabase();
+        const agg = { getContextForCustomer: jest.fn() };
+        const res = await assembleEmailReplyContext({ ...EMAIL, reply_to: badReplyTo }, {
+          database: db,
+          aggregator: agg,
+          mailboxAddress: MAILBOX,
+        });
+        expect(res).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
+        expect(db).not.toHaveBeenCalled();
+        expect(agg.getContextForCustomer).not.toHaveBeenCalled();
+      }
+
+      const forgedAuth = 'attacker.example; spf=pass smtp.mailfrom=customer@example.test; dkim=pass header.d=example.test';
+      const dbAuth = fakeDatabase();
+      const aggAuth = { getContextForCustomer: jest.fn() };
+      const resAuth = await assembleEmailReplyContext({ ...EMAIL, authentication_results: forgedAuth }, {
+        database: dbAuth,
+        aggregator: aggAuth,
+        mailboxAddress: MAILBOX,
+      });
+      expect(resAuth).toMatchObject({ ok: false, reason: 'sender_auth_unverified' });
+      expect(dbAuth).not.toHaveBeenCalled();
+      expect(aggAuth.getContextForCustomer).not.toHaveBeenCalled();
+
+      const matchingReplyTo = await assembleEmailReplyContext(
+        { ...EMAIL, reply_to: `Casey Example <${CUSTOMER.email}>` },
+        {
+          database: fakeDatabase(),
+          aggregator: { getContextForCustomer: jest.fn(async () => aggregatorContext()) },
+          mailboxAddress: MAILBOX,
+        },
+      );
+      expect(matchingReplyTo.ok).toBe(true);
+
+      // End-to-end with Gmail parser output: multi-address, malformed, and duplicate Reply-To
+      // headers collapse reply_to to null, so reply_to_invalid must still fail closed.
+      const { parseMessage } = require('../services/email/gmail-client');
+      const gmailRaw = (replyToHeaders) => ({
+        id: 'g-bad-rt',
+        threadId: EMAIL.gmail_thread_id,
+        internalDate: String(new Date(EMAIL.received_at).getTime()),
+        labelIds: ['INBOX'],
+        payload: {
+          headers: [
+            { name: 'From', value: CUSTOMER.email },
+            { name: 'To', value: MAILBOX },
+            { name: 'Subject', value: EMAIL.subject },
+            { name: 'Authentication-Results', value: EMAIL.authentication_results },
+            ...replyToHeaders.map((value) => ({ name: 'Reply-To', value })),
+          ],
+          mimeType: 'text/plain',
+          body: { data: Buffer.from(EMAIL.body_text).toString('base64url') },
+        },
+      });
+      for (const replyHeaders of [
+        [`${CUSTOMER.email}, attacker@evil.test`],
+        ['not-a-valid-address'],
+        [CUSTOMER.email, 'attacker@evil.test'],
+      ]) {
+        const parsed = parseMessage(gmailRaw(replyHeaders));
+        expect(parsed.reply_to).toBeNull();
+        expect(parsed.reply_to_invalid).toBe(true);
+        const dbParsed = fakeDatabase();
+        const aggParsed = { getContextForCustomer: jest.fn() };
+        const resParsed = await assembleEmailReplyContext(
+          { ...EMAIL, reply_to: parsed.reply_to, reply_to_invalid: parsed.reply_to_invalid },
+          { database: dbParsed, aggregator: aggParsed, mailboxAddress: MAILBOX },
+        );
+        expect(resParsed).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
+        expect(dbParsed).not.toHaveBeenCalled();
+        expect(aggParsed.getContextForCustomer).not.toHaveBeenCalled();
+      }
+
+      // Legacy pre-migration row (reply_to_invalid: null) must also fail closed until resync verifies Reply-To.
+      const dbLegacy = fakeDatabase();
+      const aggLegacy = { getContextForCustomer: jest.fn() };
+      const resLegacy = await assembleEmailReplyContext(
+        { ...EMAIL, reply_to: null, reply_to_invalid: null },
+        { database: dbLegacy, aggregator: aggLegacy, mailboxAddress: MAILBOX },
+      );
+      expect(resLegacy).toMatchObject({ ok: false, reason: 'reply_to_mismatch' });
+      expect(dbLegacy).not.toHaveBeenCalled();
+      expect(aggLegacy.getContextForCustomer).not.toHaveBeenCalled();
+
+      // Thread history also uses whole-mailbox comparison: distinct Unicode local part is excluded.
+      const unicodeThreadRow = {
+        ...EMAIL,
+        id: 'email-unicode-reply-to',
+        received_at: '2026-09-09T12:00:00Z',
+        reply_to: `é${CUSTOMER.email}`,
+        body_text: 'UNICODE REPLY-TO SECRET',
+      };
+      const withUnicodeThread = await assembleEmailReplyContext(EMAIL, {
+        database: fakeDatabase({ emails: [EMAIL, unicodeThreadRow] }),
+        aggregator: { getContextForCustomer: jest.fn(async () => aggregatorContext()) },
+        mailboxAddress: MAILBOX,
+      });
+      expect(withUnicodeThread.ok).toBe(true);
+      expect(withUnicodeThread.factsBlock).not.toContain('UNICODE REPLY-TO SECRET');
+    } finally {
+      if (savedStrict !== undefined) process.env.GATE_EMAIL_AUTH_STRICT = savedStrict;
+    }
   });
 });

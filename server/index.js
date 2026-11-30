@@ -138,7 +138,6 @@ const twilioWebhookRoutes = require('./routes/twilio-webhook');
 const reportsPublicRoutes = require('./routes/reports-public');
 const adminInventoryRoutes = require('./routes/admin-inventory');
 const adminPriceMatchRoutes = require('./routes/admin-price-match');
-const adminComplianceRoutes = require('./routes/admin-compliance');
 const adminWorkflowRoutes = require('./routes/admin-workflows');
 const adminAdsRoutes = require('./routes/admin-ads');
 const adminSeoRoutes = require('./routes/admin-seo-v2');
@@ -180,7 +179,7 @@ const cspDirectives = {
   // PostHog (*.posthog.com) is loaded only on the public funnel pages
   // (/book, /estimate, /pay) and only after consent — see the client's
   // PublicFunnelTracking. Listing the host here is harmless when no key is set.
-  scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https://maps.googleapis.com", "https://js.stripe.com", "https://static.cloudflareinsights.com", "https://*.posthog.com", "https://challenges.cloudflare.com", "https://cdn.plaid.com"],
+  scriptSrc: ["'self'", "'unsafe-inline'", "https://maps.googleapis.com", "https://js.stripe.com", "https://static.cloudflareinsights.com", "https://*.posthog.com", "https://challenges.cloudflare.com", "https://cdn.plaid.com"],
   styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
   fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
   imgSrc: ["'self'", "https:", "data:", "blob:"],
@@ -284,6 +283,7 @@ app.use(['/api/public/pest-forecast', '/api/public/yard-calendar', '/api/public/
   res.set('Access-Control-Allow-Headers', 'Content-Type');
   res.set('Access-Control-Max-Age', '86400');
   res.set('Vary', 'Origin');
+  res.set('X-Robots-Tag', 'noindex, nofollow');
   if (req.method === 'OPTIONS') return res.status(204).end();
   next();
 });
@@ -394,6 +394,26 @@ app.use('/api/public/careers/offer', (req, res, next) => {
   }
   next();
 });
+// Interview self-scheduling family (GATE_RECRUITING_COMMS) and careers intake
+// (GATE_JOB_APPLICATIONS): mounted ABOVE cors() and the global /api/ limiter
+// too, so dark OPTIONS preflights answer 404 (with no-store on /interview)
+// instead of 204. Issued /interview and /offer links stay live when intake
+// closes (boundary-matched, case-insensitive).
+app.use('/api/public/careers/interview', require('./middleware/no-store').noStore);
+app.use('/api/public/careers', (req, res, next) => {
+  if (/^\/interview(\/|$)/i.test(req.path)) return next();
+  if (/^\/offer(\/|$)/i.test(req.path)) return next();
+  if (!require('./config/feature-gates').isEnabled('jobApplications')) {
+    return res.status(404).json({ error: 'Not found' });
+  }
+  next();
+});
+app.use('/api/public/careers/interview', (req, res, next) => {
+  if (!require('./config/feature-gates').isEnabled('recruitingComms')) {
+    return res.status(404).json({ error: 'Not found' });
+  }
+  next();
+});
 
 // CORS — allow frontend dev server and production domain
 const { allowedOrigins } = require('./config/cors-origins');
@@ -432,50 +452,15 @@ const limiter = rateLimit({
 });
 // The disabled payer-statement-pay surface must ALWAYS look like Not Found —
 // even ahead of the global /api/ limiter — so an IP that already exhausted the
-// app-wide limit can't observe the surface via a 429 (contract: 404 when
-// GATE_PAYER_STATEMENTS is off). Runs before the limiter; the route's own
-// gate + per-route limiter still apply when the feature is enabled.
-app.use('/api/pay/statement', (req, res, next) => {
-   
-  if (!require('./config/feature-gates').isEnabled('payerStatements')) {
-    return res.status(404).json({ error: 'Not found' });
-  }
-  next();
-});
+// app-wide limit can't observe the surface via a 429 (contract: 404 + noStore/noindex
+// when GATE_PAYER_STATEMENTS is off, B-55).
+app.use('/api/pay/statement', require('./routes/pay-statement').statementDarkPreGuard);
 // Dark photo-assessment funnels carry the same unobservable-when-dark
 // contract: while the gate is off the surface must read 404 even for an IP
 // that already exhausted the global /api/ limiter (a 429 would reveal it).
 app.use('/api/public/lawn-assessment', (req, res, next) => {
    
   if (!require('./config/feature-gates').isEnabled('lawnAssessmentMagnet')) {
-    return res.status(404).json({ error: 'Not found' });
-  }
-  next();
-});
-// Interview self-scheduling family (GATE_RECRUITING_COMMS): token-route
-// privacy headers on EVERY response — mounted ahead of the outer careers
-// gate below so the dark 404 from either gate (jobApplications OR
-// recruitingComms) carries no-store/noindex too (Codex r1 P0).
-app.use('/api/public/careers/interview', require('./middleware/no-store').noStore);
-// Careers funnel: same unobservable-when-dark contract — 404 while
-// GATE_JOB_APPLICATIONS is off, even for a limiter-exhausted IP.
-app.use('/api/public/careers', (req, res, next) => {
-  // Issued interview links stay live when INTAKE closes: /interview/* is
-  // governed by GATE_RECRUITING_COMMS alone (next mount), so turning
-  // GATE_JOB_APPLICATIONS off stops new applications without killing the
-  // bearer links applicants already hold (Codex r5 P0).
-  if (req.path.startsWith('/interview')) return next();
-  // Sent job offers stay live when intake closes: /offer/* answers to GATE_JOB_OFFERS alone (next mount).
-  if (/^\/offer(\/|$)/.test(req.path)) return next();
-  if (!require('./config/feature-gates').isEnabled('jobApplications')) {
-    return res.status(404).json({ error: 'Not found' });
-  }
-  next();
-});
-// Interview family dark gate — ahead of the global /api limiter, so a dark
-// probe can never be answered with a 429 instead of the generic 404.
-app.use('/api/public/careers/interview', (req, res, next) => {
-  if (!require('./config/feature-gates').isEnabled('recruitingComms')) {
     return res.status(404).json({ error: 'Not found' });
   }
   next();
@@ -533,6 +518,9 @@ app.use('/api/public/secure-card', (req, res, next) => {
 // (same reasoning as secure-card above), and POST /:token/view's malformed-
 // token 404 + body-ignore decided before the shared body parsers.
 app.use('/api/public/track', require('./middleware/track-public-preparser').trackPublicPreparser);
+// Digital business card (/api/card/:token, wallet.pkpass, contact.vcf): privacy
+// headers ahead of the global /api limiter so 404s and 429s carry them too.
+app.use('/api/card', require('./middleware/no-store').noStore);
 // Email resubscribe confirm link (GATE_PORTAL_EMAIL_RESUBSCRIBE): privacy headers on every
 // outcome, the GLOBAL /api limiter's 429s and the body parsers' 400s included, and while dark
 // the generic 404 page before either of them (same reasoning as secure-card above).
@@ -616,10 +604,19 @@ app.use('/api/public/reservice', require('./middleware/no-store').noStore, (req,
   }
   next();
 });
-// Re-service photo uploads (GATE_RESERVICE_PHOTOS): same pre-parser 404 as
+// Re-service photo uploads (GATE_VISIT_PREP_PHOTOS): same pre-parser 404 as
 // the appointment route's visitPrepPreParserGuard above.
 app.use('/api/public/reservice', require('./routes/reservice-public').reservicePhotosPreParserGuard);
+app.use('/api/public/reschedule', require('./middleware/no-store').noStore);
+app.use('/api/public/estimates', require('./middleware/no-store').noStore);
 app.use('/api/visit-summary', require('./middleware/no-store').noStore);
+// Google Cloud Pub/Sub push webhook: stamp privacy headers before the global
+// /api limiter (429) and body parser (400/413) per docs/public-route-contracts.md.
+app.use('/api/webhooks/google-pubsub', require('./middleware/no-store').noStore);
+// Token-keyed public review routes: stamp privacy headers before the global
+// /api limiter (429) and rejectUndecodablePath (404) so bearer tokens are never cached.
+app.use('/api/rate', require('./middleware/no-store').noStore);
+app.use('/api/review', require('./middleware/no-store').noStore);
 // Tap to Pay card save (GATE_TAP_SAVE_CARD): these three answers carry a
 // SetupIntent client secret, a terminal bearer token, a customer name or the
 // saved card's details. Privacy headers land BEFORE the mint's dark-gate 404,
@@ -659,11 +656,22 @@ app.use('/api/estimates', estimatePublicRoutes.firstVisitRequestPreGuard);
 // Dark estimate routes whose gate is read in the handler (referral-link, measurement-review, extension-request, service-opt-out,
 // change-request, promo-code, the service-details and warranty-comparison PDFs): same reason, one table in estimate-public.js.
 app.use('/api/estimates', estimatePublicRoutes.darkEstimateRoutePreGuard);
+// Public moving page (/api/public/moving/:token): privacy headers land BEFORE
+// rejectUndecodablePath (404) and the global /api/ limiter (429), matching
+// secure-card so bearer tokens are never cached or leaked via Referer.
+app.use('/api/public/moving', (req, res, next) => {
+  res.set({
+    'Cache-Control': 'private, no-store',
+    'X-Robots-Tag': 'noindex, nofollow',
+    'Referrer-Policy': 'no-referrer',
+  });
+  return next();
+});
 // A token path segment that does not percent-decode answers the mount's generic unknown-token 404 here, before the global limiter,
 // instead of Express's param-decode error (the error handler logs the raw segment and answers 500). After the estimate header
-// guards above (they match the raw path and never decode), so that 404 carries their headers; the secure-card privacy headers
-// are stamped by the secure-card mount further up.
-app.use(['/api/estimates', '/api/pay', '/api/public/secure-card'], require('./middleware/reject-undecodable-path').rejectUndecodablePath);
+// guards above (they match the raw path and never decode), so that 404 carries their headers; the secure-card and moving privacy
+// headers are stamped by their mounts just above.
+app.use(['/api/estimates', '/api/pay', '/api/public/secure-card', '/api/public/careers/interview', '/api/public/careers/offer', '/api/public/moving', '/api/public/estimates', '/api/public/reschedule', '/api/public/reservice', '/api/rate', '/api/review'], require('./middleware/reject-undecodable-path').rejectUndecodablePath);
 
 // Invoice pay page promo code (GATE_PAY_PROMO_CODE) and plan choice (GATE_PAY_PLAN_CHOICE): the dark 404 lands before the global limiter.
 app.use('/api/pay', require('./routes/pay-v2').darkRoutePreGuard);
@@ -931,7 +939,7 @@ app.use('/api/documents', documentRoutes);
 app.use('/api/badges', badgeRoutes);
 app.use('/api/client-errors', require('./routes/client-errors'));
 app.use('/api/push', require('./routes/push'));
-// Customer activity beacons (GATE_PORTAL_ACTIVITY, dark) — authenticated, writes analytics rows only.
+// Customer activity beacons — authenticated, writes analytics rows only.
 app.use('/api/customer/activity', require('./routes/customer-activity'));
 // Store rating pop-up claim for the customer app (GATE_APP_RATING_PROMPT, dark) — authenticated.
 app.use('/api/customer/app-rating', require('./routes/customer-app-rating'));
@@ -961,6 +969,7 @@ app.use('/api/admin/neighborhood-access', require('./routes/admin-neighborhood-a
 app.use('/api/admin/payroll', require('./routes/admin-payroll'));
 app.use('/api/admin/tech-protocol-audits', require('./routes/admin-tech-protocol-audit'));
 app.use('/api/admin/tech-rewards-scoreboard', require('./routes/admin-tech-rewards-scoreboard'));
+app.use('/api/admin/tech-truck-photo-checks', require('./routes/admin-tech-truck-photo-check'));
 app.use('/api/admin/access-codes', require('./routes/admin-access-codes'));
 app.use('/api/admin/customer-geocodes', require('./routes/admin-customer-geocodes'));
 app.use('/api/admin/dashboard', adminDashboardRoutes);
@@ -1093,12 +1102,17 @@ app.use('/api/leads', leadIntakeLimiter, require('./routes/lead-webhook'));
 // Bilingual AI voice agent posts captured leads here (fail-closed shared-secret
 // auth inside the route). JSON body — mounted after express.json above.
 app.use('/api/webhooks/voice-agent', require('./routes/webhooks-voice-agent'));
+// Google Cloud Pub/Sub push webhook for Gmail & GBP instant alerts (fail-closed
+// token/OIDC auth inside the route, gated by GATE_GOOGLE_PUBSUB_ALERTS).
+app.use('/api/webhooks/google-pubsub', require('./routes/webhooks-google-pubsub'));
+app.use('/api/webhooks/google-pubsub', (err, req, res, next) => (
+  require('./routes/webhooks-google-pubsub').pubsubJsonErrorHandler(err, req, res, next)
+));
 app.use('/api/reports', reportsPublicRoutes);
 app.use('/api/visit-summary', require('./routes/visit-summary-public'));
 app.use('/api/admin/inventory', adminInventoryRoutes);
 app.use('/api/admin/price-match', adminPriceMatchRoutes);
 app.use('/api/admin/price-change', require('./routes/admin-price-change'));
-app.use('/api/admin/compliance', adminComplianceRoutes);
 app.use('/api/admin/workflows', adminWorkflowRoutes);
 app.use('/api/admin/ads', adminAdsRoutes);
 app.use('/api/admin/seo/actions', require('./routes/admin-seo-actions'));
@@ -1168,6 +1182,7 @@ app.use('/api/receipt', require('./routes/receipt-v2'));
 app.use('/api/contracts', require('./routes/contracts-public'));
 app.use('/api/rate', require('./routes/review-gate'));
 app.use('/api/admin/tax', require('./routes/admin-tax'));
+app.use('/api/admin/accounting', require('./routes/admin-accounting'));
 app.use('/api/admin/pricing', require('./routes/admin-pricing-strategy'));
 app.use('/api/admin/lawn-assessment', require('./routes/admin-lawn-assessment'));
 // Read-only preview of a not-yet-completed visit's customer report (admin only; sends/writes nothing).
@@ -1223,6 +1238,7 @@ app.use('/api/admin/timesheets', require('./routes/admin-timesheet-approval'));
 app.use('/api/tech/timetracking', require('./routes/tech-timetracking'));
 app.use('/api/tech/payroll', require('./routes/tech-payroll'));
 app.use('/api/tech/rewards-scoreboard', require('./routes/tech-rewards-scoreboard'));
+app.use('/api/tech/truck-photo-check', require('./routes/tech-truck-photo-check'));
 app.use('/api/admin/leads', require('./routes/admin-leads'));
 app.use('/api/admin/consultations', require('./routes/admin-consultations'));
 app.use('/api/admin/equipment-maintenance', require('./routes/admin-equipment-maintenance'));
@@ -1253,6 +1269,7 @@ app.use('/api/tech/field-lead', require('./routes/tech-field-lead'));
 // Technician estimate tool (GATE_TECH_ESTIMATES, dark): every path answers 404 {enabled:false} while the gate or the technician's switch is off.
 app.use('/api/tech/estimates', require('./routes/tech-estimates'));
 app.use('/api/tech/lawn-diagnostic', require('./routes/tech-lawn-diagnostic'));
+app.use('/api/tech/pest-id', require('./routes/tech-pest-id'));
 app.use('/api/tech/social', require('./routes/tech-social'));
 app.use('/api/notification-prefs', require('./routes/notification-prefs'));
 app.use('/api/bouncie', require('./routes/bouncie-webhook'));
@@ -1260,9 +1277,12 @@ app.use('/api/webhooks/bouncie', require('./routes/webhooks-bouncie'));
 app.use('/api/tech/notifications', require('./routes/tech-notifications'));
 app.use('/api/tech/line', require('./routes/tech-line'));
 app.use('/api/tech/answers', require('./routes/tech-answers'));
+app.use('/api/tech/snap-id', require('./routes/tech-snap-id'));
+app.use('/api/tech/mix-plan', require('./routes/tech-mix-plan'));
 app.use('/api/tech/services', require('./routes/tech-track'));
 app.use('/api/tech/dictation', require('./routes/tech-dictation'));
 app.use('/api/tech/truck-check', require('./routes/tech-truck-check'));
+app.use('/api/tech/sos', require('./routes/tech-sos'));
 const adminVehiclesRouter = require('./routes/admin-vehicles');
 app.use('/api/admin/vehicles', adminVehiclesRouter);
 app.use('/api/admin', require('./routes/admin-billing-health'));
@@ -1763,8 +1783,9 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
     // WDO report attention sweep — exception-based bell for reports stalled
     // BEFORE send (inspection never closed out, signed-but-unsent drafts,
     // holds failing release). Quiet when clean; cross-replica
-    // serialized inside the sweep itself. Every 6h with an early first run
-    // so a fresh deploy surfaces existing stalls the same morning.
+    // serialized inside the sweep itself. Runs hourly so the 6-hour
+    // signed-unsent handoff threshold surfaces promptly (not up to 12 hours
+    // later), with an early first run so a fresh deploy surfaces stalls.
     {
       const runWdoAttentionSweep = async () => {
         try {
@@ -1775,7 +1796,7 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         }
       };
       scheduledCron.scheduleTimeout(runWdoAttentionSweep, 2 * 60 * 1000).unref();
-      scheduledCron.scheduleInterval(runWdoAttentionSweep, 6 * 60 * 60 * 1000).unref();
+      scheduledCron.scheduleInterval(runWdoAttentionSweep, 60 * 60 * 1000).unref();
     }
 
     // WDO report hold release sweep — sends a held report once its invoice is paid or covered by

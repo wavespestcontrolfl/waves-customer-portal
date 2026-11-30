@@ -14,7 +14,22 @@ let mockLatest = [];
 let mockLatestIds = null;
 jest.mock('../models/db', () => jest.fn((table) => {
   if (table === 'technicians') {
-    const q = { where: () => q, then: (res, rej) => Promise.resolve([{ id: 1 }]).then(res, rej) };
+    const q = {
+      where: () => q,
+      whereNotNull: () => q,
+      whereIn: () => q,
+      select: () => Promise.resolve([{ id: 1, work_days: null }]),
+      then: (res, rej) => Promise.resolve([{ id: 1 }]).then(res, rej),
+    };
+    return q;
+  }
+  if (table === 'technician_absences') {
+    const q = {
+      whereBetween: () => q,
+      whereNull: () => q,
+      whereIn: () => q,
+      select: () => Promise.resolve([]),
+    };
     return q;
   }
   if (table === 'scheduled_services') {
@@ -62,7 +77,7 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 test('starts today in ET, covers 14 consecutive dates across the Nov 1 DST change', async () => {
-  mockBookedByDate = { '2026-10-29': 3, '2026-11-02': 10 };
+  mockBookedByDate = { '2026-10-29': 3, '2026-11-02': 12 };
   const { heatmap } = await BudgetManager.getWeeklyHeatmap();
   const days = heatmap.all.days;
 
@@ -71,10 +86,10 @@ test('starts today in ET, covers 14 consecutive dates across the Nov 1 DST chang
     '2026-10-29', '2026-10-30', '2026-10-31', '2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04',
     '2026-11-05', '2026-11-06', '2026-11-07', '2026-11-08', '2026-11-09', '2026-11-10', '2026-11-11',
   ]);
-  expect(days[0]).toMatchObject({ dayName: 'Thu', dayLabel: 'Oct 29', booked: 3 });
-  expect(days[3]).toMatchObject({ dayName: 'Sun', dayLabel: 'Nov 1', isSunday: true, slots: 2 });
-  expect(days[4]).toMatchObject({ dayName: 'Mon', dayLabel: 'Nov 2', booked: 10, slots: 8, utilizationPct: 100, colorZone: 'red' });
-  expect(days[2]).toMatchObject({ dayName: 'Sat', slots: 5 });
+  expect(days[0]).toMatchObject({ dayName: 'Thu', dayLabel: 'Oct 29', booked: 3, slots: 12 });
+  expect(days[3]).toMatchObject({ dayName: 'Sun', dayLabel: 'Nov 1', isSunday: true, slots: 12 });
+  expect(days[4]).toMatchObject({ dayName: 'Mon', dayLabel: 'Nov 2', booked: 12, slots: 12, utilizationPct: 100, colorZone: 'red' });
+  expect(days[2]).toMatchObject({ dayName: 'Sat', slots: 12 });
   expect(days.filter((d) => d.isSunday).map((d) => d.date)).toEqual(['2026-11-01', '2026-11-08']);
 });
 

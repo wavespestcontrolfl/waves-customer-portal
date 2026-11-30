@@ -36,6 +36,7 @@ const { INVOICE_UNCOLLECTIBLE_STATUSES, invoiceAmountDue, invoiceWithdrawnFromCu
 const { publicPortalUrl } = require('../utils/portal-url');
 const PaymentLifecycleEmail = require('../services/payment-lifecycle-email');
 const ReceiptDeliveryQueue = require('../services/receipt-delivery-queue');
+const { ledgerInvoiceId } = require('../services/payment-failed-allocation');
 const INVOICE_TERMINAL_PAYMENT_STATUSES = INVOICE_UNCOLLECTIBLE_STATUSES.filter(s => s !== 'processing');
 const OBSERVABLE_SETUP_INTENT_BRANCHES = new Set([
   'estimate_card_hold',
@@ -932,6 +933,7 @@ router.post(
       switch (event.type) {
         case 'payment_intent.succeeded':
           await handlePaymentIntentSucceeded(event.data.object, event.created);
+          await require('../services/payment-failed-alert-close').closePaymentFailedAlertsForMonthlyDues({ paymentIntent: event.data.object });
           // Auto-clear a billing pause on the customer's OWN settled money
           // (owner ruling 2026-08-01: billing goes back to normal once they
           // pay). AFTER the handler so every durable ledger write of
@@ -1088,65 +1090,20 @@ router.post(
 /**
  * payment_intent.succeeded — Update payment/invoice to paid
  */
-// P3 — payer statement PaymentIntents (metadata.waves_statement_id) settle the
-// CONSOLIDATED statement, never an individual invoice. Isolated from the invoice
-// PI lifecycle so legacy invoice_id intents are unchanged. Idempotent: succeeded
-// on an already-paid statement is a no-op; processing/revert are conditional on
-// the statement's ACTIVE PI, so a stale/replaced PI's events match nothing. NOT
-// feature-gated — a confirmed money event must settle regardless of the flag.
-async function handleStatementPaymentIntentEvent(paymentIntent, eventType, eventCreated = null) {
-  const statementId = Number(paymentIntent.metadata?.waves_statement_id);
-  if (!Number.isInteger(statementId) || statementId <= 0) return;
-  const piId = paymentIntent.id;
-  const Settle = require('../services/payer-statement-settle');
-
-  if (eventType === 'succeeded') {
-    const { computeChargeAmount } = require('../services/stripe-pricing');
-    // Funding + method from the ACTUAL confirmed payment — never trust PI
-    // metadata (a failed /finalize can leave a stale surcharge_policy_version on
-    // a reused PI; the same client secret could then be confirmed with a
-    // different tender).
-    const details = await paymentDetailsFromIntent(paymentIntent);
-    // If the actual method/funding couldn't be resolved (transient Stripe lookup
-    // failure), the `paymentMethod` default is `card` — settling now would either
-    // strand a legit ACH (fail-closed on null funding) or mis-validate. THROW so
-    // Stripe retries the webhook; the lookup almost always succeeds on retry.
-    if (!details.resolved) {
-      throw new Error(`statement S-${statementId} PI ${piId}: payment method/funding unresolved (transient lookup) — retrying`);
-    }
-    const methodType = details.paymentMethod || 'card';
-    const funding = details.cardFunding || null;
-    const paymentMethod = methodType === 'us_bank_account' ? 'ach' : 'card';
-    const actualTotalCents = paymentIntent.amount_received || paymentIntent.amount || 0;
-
-    // Returns true ONLY when this PI left the statement `paid` (a fresh settle or
-    // an idempotent already-paid) — every anomaly path returns false so the
-    // post-txn dunning-stop never fires on a still-unpaid statement.
-    let settledPacketInvoiceIds = [];
+async function runStatementSettleTransaction({ Settle, paymentIntent, statementId, piId, settleOpts }) {
+  let settledPacketInvoiceIds = [];
+  try {
     const settledNow = await db.transaction(async (trx) => {
-      // Same per-statement money lock as disputes/refunds — serialize settlement
-      // against any concurrent/out-of-order clawback on this statement.
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['payer.statement.money', String(statementId)]);
       const stmt = await trx('payer_statements').where({ id: statementId }).forUpdate().first();
       if (!stmt) { logger.warn(`[stripe-webhook] statement ${statementId} not found for PI ${piId}`); return false; }
 
-      // Active-PI binding FIRST — before the idempotent-paid shortcut. Settle (or
-      // no-op) only when the statement's stored PI is exactly this PI (NON-NULL
-      // match). A null/different stored PI means this success is stale/orphan/
-      // replaced; even if the statement is already `paid` by another PI/offline,
-      // this PI collected money that needs a durable manual-refund record, not a
-      // silent skip.
       if (String(stmt.stripe_payment_intent_id || '') !== String(piId)) {
         await recordStatementPaymentIssue(paymentIntent, statementId, `orphan/stale success: PI ${piId}, active ${stmt.stripe_payment_intent_id || 'none'} (status ${stmt.status}) — manual refund/review`);
         logger.warn(`[stripe-webhook] statement S-${statementId} non-active-PI success ${piId} (active ${stmt.stripe_payment_intent_id || 'none'})`);
         return false;
       }
       if (stmt.status === 'paid') {
-        // Idempotent — THIS PI already settled (dunning may stop). The packet
-        // children are still reported (Codex #4311 r30 P1): if the first
-        // delivery settled but its review enrollment and recovery marker both
-        // failed, this redelivery is the only path back, and an empty list
-        // would acknowledge the event with those reviews still missing.
         settledPacketInvoiceIds = await trx('invoices')
           .where({ payer_statement_id: statementId })
           .whereNotNull('visit_completion_packet_id')
@@ -1154,126 +1111,132 @@ async function handleStatementPaymentIntentEvent(paymentIntent, eventType, event
           .pluck('id');
         return true;
       }
-
-      // Fail closed on UNVERIFIED card funding: surcharge must derive from the
-      // ACTUAL confirmed funding, but paymentDetailsFromIntent swallows Stripe
-      // charge/PM lookup failures and leaves funding null. For a card-family PI
-      // (created at base) a credit card confirmed without /finalize would then
-      // recompute against funding:null (no surcharge) and settle undercharged.
-      // Record for manual review instead of settling the wrong amount.
-      if (methodType !== 'us_bank_account' && !funding) {
+      if (settleOpts.methodType !== 'us_bank_account' && !settleOpts.funding) {
         await recordStatementPaymentIssue(paymentIntent, statementId, `unverified card funding (lookup failed) for PI ${piId} — surcharge can't be validated, manual review`);
         logger.warn(`[stripe-webhook] statement S-${statementId} PI ${piId} unverified card funding — not settling`);
         return false;
       }
-
-      // Surcharge correctness: recompute the expected total for the ACTUAL
-      // confirmed funding and require the charged amount to match (binds surcharge
-      // to the real tender, not stale finalization metadata). A credit card
-      // confirmed at base, a stale-credit-surcharge on a debit, a wallet bypass —
-      // all mismatch here → quarantine, never settle the wrong amount.
       const base = parseFloat(stmt.total);
       const { baseCents, surchargeCents, totalCents: expectedTotalCents, rateBps, policyVersion } =
-        computeChargeAmount(base, methodType, { funding });
-      if (Math.abs(actualTotalCents - expectedTotalCents) > 1) {
-        await recordStatementPaymentIssue(paymentIntent, statementId, `surcharge mismatch: charged ${actualTotalCents}c, expected ${expectedTotalCents}c for ${methodType}/${funding || 'n/a'} — manual review`);
-        logger.warn(`[stripe-webhook] statement S-${statementId} PI ${piId} surcharge mismatch (charged ${actualTotalCents}c, expected ${expectedTotalCents}c) — not settling`);
+        settleOpts.computeChargeAmount(base, settleOpts.methodType, { funding: settleOpts.funding });
+      if (Math.abs(settleOpts.actualTotalCents - expectedTotalCents) > 1) {
+        await recordStatementPaymentIssue(paymentIntent, statementId, `surcharge mismatch: charged ${settleOpts.actualTotalCents}c, expected ${expectedTotalCents}c for ${settleOpts.methodType}/${settleOpts.funding || 'n/a'} — manual review`);
+        logger.warn(`[stripe-webhook] statement S-${statementId} PI ${piId} surcharge mismatch (charged ${settleOpts.actualTotalCents}c, expected ${expectedTotalCents}c) — not settling`);
         return false;
       }
-
       const settleResult = await Settle.settleStatementPaid(statementId, {
-        paymentMethod,
-        processor: 'stripe',
-        stripePaymentIntentId: piId,
+        ...settleOpts.baseSettlement,
         stripeChargeId: paymentIntent.latest_charge || null,
-        amountCents: actualTotalCents,
+        settledAt: settleOpts.eventCreated ? new Date(settleOpts.eventCreated * 1000) : null,
+        amountCents: settleOpts.actualTotalCents,
         baseAmountCents: baseCents,
         surchargeAmountCents: surchargeCents,
         surchargeRateBps: rateBps,
         surchargePolicyVersion: policyVersion,
-        cardFunding: funding,
-        // Stripe's event timestamp — the settlement moment. The payment row's
-        // payment_date buckets P&L revenue; stamping webhook delivery time
-        // let a delayed/retried event move statement cash across a period
-        // boundary.
-        settledAt: eventCreated ? new Date(eventCreated * 1000) : null,
-        source: 'stripe_webhook',
-      }, { database: trx }); // trx is the THIRD arg — same txn re-locks the row (no self-deadlock)
+      }, { database: trx });
       settledPacketInvoiceIds = settleResult?.packetInvoiceIds || [];
-      // An already-paid statement still reports its packet children, so a
-      // redelivery re-runs the post-commit enrollment (idempotent) instead of
-      // finishing with nothing to do.
       return true;
     });
-    // Only when this PI actually left the statement paid — never on an anomaly
-    // path (orphan/stale PI, unverified funding, surcharge quarantine), which all
-    // leave the statement sent/viewed + unpaid (dunning must keep collecting).
-    if (settledNow) {
-      logger.info(`[stripe-webhook] statement S-${statementId} settled paid via PI ${piId}`);
-      // Every linked child invoice is paid now: close out their open visits,
-      // outside the money txn (GitHub r9 P1 #4127). Best-effort by contract.
-      await require('../services/invoice-issued-closeout').closeOutVisitsForStatement(statementId, { trigger: 'paid' });
-      // The packet-owned children's deferred review asks, enrolled after the
-      // money transaction committed (that closeout refuses packet-owned
-      // visits, so nothing else enrolls them on this rail).
-      // An enrollment whose recovery marker ALSO failed is not something this
-      // rail can drop (Codex #4311 r30 P1): completing the handler marks the
-      // event processed and the requested reviews are gone for good. Throwing
-      // leaves the event unacknowledged, and the redelivery re-enters the
-      // idempotent already-paid path, which reports the same children.
-      const unrecorded = await Settle.enrollSettledPacketReviews(settledPacketInvoiceIds, { source: 'payer_statement_webhook' });
-      // Stop any statement-level dunning now that it's paid (best-effort, outside
-      // the money txn — the eligibility filter already excludes `paid`, so this is
-      // just hygiene and never gates settlement). Runs BEFORE the retry throw so
-      // a redelivery is not the first thing that stops dunning on a paid
-      // statement.
-      await require('../services/payer-statement-followups').stopOnStatementSettled(statementId)
-        .catch((e) => logger.warn(`[payer-statement-followups] stopOnStatementSettled failed: ${e.message}`));
-      if (unrecorded.length) {
-        throw new Error(`statement S-${statementId} settled but ${unrecorded.length} packet review enrollment(s) are unrecorded — retrying on redelivery`);
-      }
+    return { settledNow, settledPacketInvoiceIds };
+  } catch (err) {
+    if (!err?.statementChildBlocked) throw err;
+    await recordStatementPaymentIssue(paymentIntent, statementId, err.message);
+    logger.warn(`[stripe-webhook] statement S-${statementId} PI ${piId} blocked child prevented settlement — rolled back and quarantined: ${err.message}`);
+    return { settledNow: false, settledPacketInvoiceIds: [] };
+  }
+}
+
+// P3 — payer statement PaymentIntents (metadata.waves_statement_id) settle the
+// CONSOLIDATED statement, never an individual invoice. Isolated from the invoice
+// PI lifecycle so legacy invoice_id intents are unchanged. Idempotent: succeeded
+// on an already-paid statement is a no-op; processing/revert are conditional on
+// the statement's ACTIVE PI, so a stale/replaced PI's events match nothing. NOT
+// feature-gated — a confirmed money event must settle regardless of the flag.
+async function handleStatementPaymentIntentSucceeded(Settle, paymentIntent, statementId, piId, eventCreated) {
+  const { computeChargeAmount } = require('../services/stripe-pricing');
+  const details = await paymentDetailsFromIntent(paymentIntent);
+  if (!details.resolved) {
+    throw new Error(`statement S-${statementId} PI ${piId}: payment method/funding unresolved (transient lookup) — retrying`);
+  }
+  const methodType = details.paymentMethod || 'card';
+  const funding = details.cardFunding || null;
+  const paymentMethod = methodType === 'us_bank_account' ? 'ach' : 'card';
+  const actualTotalCents = paymentIntent.amount_received || paymentIntent.amount || 0;
+
+  const { settledNow, settledPacketInvoiceIds } = await runStatementSettleTransaction({
+    Settle,
+    paymentIntent,
+    statementId,
+    piId,
+    settleOpts: {
+      computeChargeAmount,
+      methodType,
+      funding,
+      actualTotalCents,
+      eventCreated,
+      baseSettlement: {
+        paymentMethod,
+        processor: 'stripe',
+        stripePaymentIntentId: piId,
+        cardFunding: funding,
+        source: 'stripe_webhook',
+      },
+    },
+  });
+  if (settledNow) {
+    logger.info(`[stripe-webhook] statement S-${statementId} settled paid via PI ${piId}`);
+    await require('../services/invoice-issued-closeout').closeOutVisitsForStatement(statementId, { trigger: 'paid' });
+    const unrecorded = await Settle.enrollSettledPacketReviews(settledPacketInvoiceIds, { source: 'payer_statement_webhook' });
+    await require('../services/payer-statement-followups').stopOnStatementSettled(statementId)
+      .catch((e) => logger.warn(`[payer-statement-followups] stopOnStatementSettled failed: ${e.message}`));
+    if (unrecorded.length) {
+      throw new Error(`statement S-${statementId} settled but ${unrecorded.length} packet review enrollment(s) are unrecorded — retrying on redelivery`);
     }
+  }
+}
+
+async function handleStatementPaymentIntentProcessing(Settle, statementId, piId) {
+  const stripeClient = getStripe();
+  let current = null;
+  if (stripeClient) {
+    try { current = await stripeClient.paymentIntents.retrieve(piId); }
+    catch (e) { logger.warn(`[stripe-webhook] could not re-read statement PI ${piId} on processing: ${e.message}`); }
+  }
+  if (current && current.status !== 'processing') {
+    logger.warn(`[stripe-webhook] stale processing event for statement S-${statementId} PI ${piId} (now ${current.status}) — skipping`);
+    return;
+  }
+  const moved = await Settle.markStatementProcessing(statementId, piId);
+  if (moved) logger.info(`[stripe-webhook] statement S-${statementId} → processing (ACH in flight) via PI ${piId}`);
+}
+
+async function handleStatementPaymentIntentFailedOrCanceled(Settle, paymentIntent, eventType, statementId, piId) {
+  const reverted = await db.transaction((trx) => Settle.revertStatementProcessing(statementId, piId, { database: trx }));
+  if (eventType !== 'failed' || !reverted) return;
+  const reasonMsg = paymentIntent.last_payment_error?.message || 'bank/card declined';
+  try {
+    await NotificationService.notifyAdmin(
+      'payment',
+      `Statement payment failed: S-${statementId}`,
+      `PI ${piId} failed after confirmation — ${reasonMsg}. Statement reopened for collection.`,
+      { icon: '⚠️', link: '/admin/payers', bell: true },
+    );
+  } catch (e) { logger.error(`[stripe-webhook] statement S-${statementId} failure notification insert failed: ${e.message}`); }
+  logger.warn(`[stripe-webhook] statement S-${statementId} payment FAILED after confirmation via PI ${piId} (${reasonMsg}) — reverted to payable`);
+}
+
+async function handleStatementPaymentIntentEvent(paymentIntent, eventType, eventCreated = null) {
+  const statementId = Number(paymentIntent.metadata?.waves_statement_id);
+  if (!Number.isInteger(statementId) || statementId <= 0) return;
+  const piId = paymentIntent.id;
+  const Settle = require('../services/payer-statement-settle');
+
+  if (eventType === 'succeeded') {
+    await handleStatementPaymentIntentSucceeded(Settle, paymentIntent, statementId, piId, eventCreated);
   } else if (eventType === 'processing') {
-    // Re-read the CURRENT PI status before marking processing — a stale/retried
-    // processing event can arrive AFTER payment_failed/canceled, and re-marking
-    // processing would strand the statement (blocks online pay + admin reconcile).
-    // Only honor it if Stripe still shows the PI processing (when unreachable,
-    // trust the event; a later failed/canceled re-delivery would revert it).
-    const stripeClient = getStripe();
-    let current = null;
-    if (stripeClient) {
-      try { current = await stripeClient.paymentIntents.retrieve(piId); }
-      catch (e) { logger.warn(`[stripe-webhook] could not re-read statement PI ${piId} on processing: ${e.message}`); }
-    }
-    if (current && current.status !== 'processing') {
-      logger.warn(`[stripe-webhook] stale processing event for statement S-${statementId} PI ${piId} (now ${current.status}) — skipping`);
-    } else {
-      const moved = await Settle.markStatementProcessing(statementId, piId);
-      if (moved) logger.info(`[stripe-webhook] statement S-${statementId} → processing (ACH in flight) via PI ${piId}`);
-    }
+    await handleStatementPaymentIntentProcessing(Settle, statementId, piId);
   } else if (eventType === 'failed' || eventType === 'canceled') {
-    const reverted = await db.transaction((trx) => Settle.revertStatementProcessing(statementId, piId, { database: trx }));
-    // A `failed` that actually REVERTED a `processing` statement = a confirmed
-    // payment bounced (ACH return days later, or a post-confirm card decline) —
-    // the silent revert leaves AP/operators no signal, so raise a durable admin
-    // notification. (A `failed` on an unconfirmed PI — a normal pay-page decline,
-    // not processing — reverts nothing and stays quiet; `canceled` is usually our
-    // own replaceable-PI cancel.)
-    if (eventType === 'failed' && reverted) {
-      const reasonMsg = paymentIntent.last_payment_error?.message || 'bank/card declined';
-      try {
-        await NotificationService.notifyAdmin(
-          'payment',
-          `Statement payment failed: S-${statementId}`,
-          `PI ${piId} failed after confirmation — ${reasonMsg}. Statement reopened for collection.`,
-          // bell:true — a confirmed payer payment bouncing is the returned-ACH
-          // case the 2026-09-11 ruling names; a category-only write would
-          // stay silent behind the payment override (codex P2 on #4392).
-          { icon: '⚠️', link: '/admin/payers', bell: true },
-        );
-      } catch (e) { logger.error(`[stripe-webhook] statement S-${statementId} failure notification insert failed: ${e.message}`); }
-      logger.warn(`[stripe-webhook] statement S-${statementId} payment FAILED after confirmation via PI ${piId} (${reasonMsg}) — reverted to payable`);
-    }
+    await handleStatementPaymentIntentFailedOrCanceled(Settle, paymentIntent, eventType, statementId, piId);
   }
 }
 
@@ -1291,6 +1254,205 @@ async function handleStatementPaymentIntentEvent(paymentIntent, eventType, event
  * allocation-vs-captured cents check inside the settle itself. Any refusal
  * records the orphan so captured money is never silently unaccounted.
  */
+/**
+ * Best-effort post-commit setup-fee alert reconciliation for one or more
+ * invoices whose settlement, refund, or dispute state just changed (B-43).
+ * Accepts invoice rows or invoice IDs; never throws into webhook settlement.
+ */
+async function reconcileSetupFeeAlertsForInvoices(invoicesOrIds) {
+  const seen = new Set();
+  const { reconcileSetupFeeAlertForInvoice } = require('../services/setup-fee-alert-reconcile');
+  for (const item of invoicesOrIds || []) {
+    const isObj = Boolean(item && typeof item === 'object');
+    const id = isObj ? item.id : item;
+    if (!id || seen.has(String(id))) continue;
+    seen.add(String(id));
+    try {
+      const row = isObj && 'notes' in item
+        ? item
+        : await db('invoices')
+          .where({ id })
+          .first('id', 'customer_id', 'notes', 'scheduled_service_id', 'service_record_id');
+      if (row) await reconcileSetupFeeAlertForInvoice(row);
+    } catch (err) {
+      logger.warn(`[stripe-webhook] setup-fee alert reconcile failed for invoice ${id}: ${err.message}`);
+    }
+  }
+}
+
+/**
+ * Resolve the invoice, invoice id, and payer-ownership status backing an ACH
+ * PaymentIntent, even after saved-card failure resolution cleared
+ * invoices.stripe_payment_intent_id (B-07). Shared by handleAchFailure and
+ * resetAchFailureStateForSucceededIntent.
+ *
+ * Fail closed on payer verification: honors payment.payer_id /
+ * metadata.payer_id directly, and returns `skipHomeownerAchReason` whenever a
+ * payer owns the debit, an invoice lookup fails, or a known invoice id cannot
+ * be loaded — so callers never mutate homeowner ACH state or message a
+ * homeowner for a debit whose payer cannot be verified.
+ */
+async function loadAchInvoiceRow(paymentIntent, ledgerId) {
+  const byPi = await db('invoices').where({ stripe_payment_intent_id: paymentIntent.id }).first()
+    || await findInvoiceForPaymentIntent(paymentIntent);
+  if (byPi || !ledgerId) return byPi || null;
+  return db('invoices').where({ id: ledgerId }).first();
+}
+
+async function resolveAchInvoice(paymentIntent, payment, preResolvedInvoice, opts) {
+  const ledgerId = ledgerInvoiceId(payment);
+  const directPayerId = payment.payer_id || parsePaymentMeta(payment).payer_id;
+  let invoice = preResolvedInvoice || null;
+  let lookupFailed = false;
+  if (!invoice && !directPayerId) {
+    try {
+      invoice = await loadAchInvoiceRow(paymentIntent, ledgerId);
+    } catch (err) {
+      if (opts && opts.propagateLookupErrors) {
+        logger.error(`[stripe-webhook] ACH invoice lookup failed for PI ${paymentIntent.id} — retrying event: ${err.message}`);
+        throw err;
+      }
+      lookupFailed = true;
+      logger.warn(`[stripe-webhook] ACH invoice lookup failed for PI ${paymentIntent.id}: ${err.message}`);
+    }
+  }
+  const knownInvoiceId = ledgerId || (paymentIntent.metadata && paymentIntent.metadata.waves_invoice_id);
+  const invoiceId = (invoice ? invoice.id : knownInvoiceId) || null;
+  const payerId = directPayerId || (invoice && invoice.payer_id);
+  const skipHomeownerAchReason = payerId
+    ? `payer-billed (${payerId})`
+    : ((lookupFailed || (knownInvoiceId && !invoice)) ? `invoice ${invoiceId} unverifiable` : null);
+  return { invoice, invoiceId, payerId: payerId || null, skipHomeownerAchReason };
+}
+
+function settledMetaFromCharge(charge) {
+  const settledSec = Number(charge?.balance_transaction?.created || charge?.created || 0);
+  if (!(settledSec > 0)) return { settledEventAtIso: null, settledPaymentDate: null };
+  const settledDate = new Date(settledSec * 1000);
+  return { settledEventAtIso: settledDate.toISOString(), settledPaymentDate: etDateString(settledDate) };
+}
+
+/**
+ * Shared live-PI unwind classifier for bounced refunds on ACH rows that were
+ * still `processing` (unsettled) when refunded. Used by both combined and
+ * single-invoice refund.failed unwind paths so a bounced refund never marks
+ * an unsettled or failed ACH debit as `paid`.
+ */
+async function resolveBouncedAchProcessingState(row, nextMeta, fallbackPiId) {
+  const empty = { wasStillProcessing: false, debitAlreadyTerminal: false, settledNow: false, settledEventAtIso: null, settledPaymentDate: null };
+  if (nextMeta.payment_state !== 'processing' || nextMeta.settled_event_at || row.status !== 'refunded') return empty;
+  const livePiId = row.stripe_payment_intent_id || fallbackPiId || null;
+  const bounceStripeCheck = getStripe();
+  if (!bounceStripeCheck) {
+    throw new Error(`Refund bounce for PI ${livePiId || row.id} cannot verify the live debit (Stripe client unavailable); retry`);
+  }
+  if (!livePiId) return { ...empty, wasStillProcessing: true };
+  const liveBouncePi = await bounceStripeCheck.paymentIntents.retrieve(livePiId, {
+    expand: ['latest_charge.balance_transaction'],
+  });
+  const latestCharge = liveBouncePi.latest_charge;
+  const latestChargeId = typeof latestCharge === 'string' ? latestCharge : (latestCharge?.id || null);
+  if (row.stripe_charge_id && latestChargeId && latestChargeId !== row.stripe_charge_id) {
+    const origCharge = await bounceStripeCheck.charges.retrieve(row.stripe_charge_id, { expand: ['balance_transaction'] });
+    if (origCharge.status === 'succeeded') return { ...empty, settledNow: true, ...settledMetaFromCharge(origCharge) };
+    return origCharge.status === 'pending' ? { ...empty, wasStillProcessing: true } : { ...empty, debitAlreadyTerminal: true };
+  }
+  if (liveBouncePi.status === 'succeeded') return { ...empty, settledNow: true, ...settledMetaFromCharge(latestCharge) };
+  return ['processing', 'requires_capture'].includes(liveBouncePi.status)
+    ? { ...empty, wasStillProcessing: true }
+    : { ...empty, debitAlreadyTerminal: true };
+}
+
+async function matchUnchargedProcessingRowForCharge(trx, charge, chargeId) {
+  if (!charge?.payment_intent) return { rows: [], chargeMismatch: false };
+  const candidates = (await trx('payments').where({ stripe_payment_intent_id: charge.payment_intent }).forUpdate())
+    .filter((row) => !row.stripe_charge_id);
+  if (candidates.length !== 1) return { rows: [], chargeMismatch: false };
+  const stripeClient = getStripe();
+  if (!stripeClient) return { rows: [], chargeMismatch: false };
+  const livePi = await stripeClient.paymentIntents.retrieve(charge.payment_intent);
+  const activeChargeId = typeof livePi?.latest_charge === 'string'
+    ? livePi.latest_charge
+    : (livePi?.latest_charge?.id || null);
+  // Require a positive match with the PaymentIntent's active charge before
+  // adopting an uncharged processing row; an older charge mismatch stops all
+  // payment/invoice mutations on the replacement debit.
+  if (activeChargeId && activeChargeId !== chargeId) {
+    return { rows: [], chargeMismatch: true };
+  }
+  if (!activeChargeId) return { rows: [], chargeMismatch: false };
+  return { rows: candidates, chargeMismatch: false };
+}
+
+async function restoreSingleInvoiceOnRefundBounce(trx, { linkedInvoice, paymentRow, rowId, nextMeta, achBounceState }) {
+  const lockedInvoice = await trx('invoices').where({ id: linkedInvoice.id }).forUpdate().first();
+  if (!lockedInvoice || lockedInvoice.status !== 'refunded') {
+    return { duesRestore: null, invoiceRestored: null, restoredPaidInvoiceId: null, restoredFeeInvoiceId: null };
+  }
+  const { refundedPaymentOwnsInvoice } = require('../services/invoice-helpers');
+  if (!refundedPaymentOwnsInvoice(lockedInvoice, {
+    paymentIntentId: paymentRow?.stripe_payment_intent_id,
+    chargeId: paymentRow?.stripe_charge_id,
+  })) {
+    return { duesRestore: null, invoiceRestored: null, restoredPaidInvoiceId: null, restoredFeeInvoiceId: null };
+  }
+  const duesRestore = await require('../services/invoice').prepareMembershipDuesRestore(trx, linkedInvoice.id, { exceptPaymentId: rowId });
+  let originalStatus = null;
+  let restoredPaidInvoiceId = null;
+  if (achBounceState.debitAlreadyTerminal) {
+    originalStatus = nextInvoiceStatusAfterFailedPayment(lockedInvoice);
+    const reopened = await trx('invoices').where({ id: linkedInvoice.id, status: 'refunded' }).update({
+      status: originalStatus,
+      paid_at: null,
+      stripe_payment_intent_id: null,
+      stripe_charge_id: null,
+      ach_processing_notified_at: null,
+      updated_at: new Date(),
+    });
+    if (!(reopened > 0)) return { duesRestore: null, invoiceRestored: null, restoredPaidInvoiceId: null, restoredFeeInvoiceId: null };
+  } else {
+    const updateFields = achBounceState.wasStillProcessing
+      ? { status: 'processing', paid_at: null, updated_at: new Date() }
+      : { status: 'paid', paid_at: nextMeta.settled_event_at || new Date().toISOString(), updated_at: new Date() };
+    const flipped = await trx('invoices').where({ id: linkedInvoice.id, status: 'refunded' }).update(updateFields);
+    if (!(flipped > 0)) return { duesRestore: null, invoiceRestored: null, restoredPaidInvoiceId: null, restoredFeeInvoiceId: null };
+    originalStatus = achBounceState.wasStillProcessing ? 'processing' : 'paid';
+    restoredPaidInvoiceId = achBounceState.wasStillProcessing ? null : linkedInvoice.id;
+  }
+  if (duesRestore) duesRestore.originalStatus = originalStatus;
+  await require('../services/invoice').retireRodentSetupObligationForReinstatedInvoice(trx, linkedInvoice.id);
+  return {
+    duesRestore,
+    invoiceRestored: linkedInvoice.invoice_number || linkedInvoice.id,
+    restoredPaidInvoiceId,
+    restoredFeeInvoiceId: linkedInvoice.id,
+  };
+}
+
+/**
+ * In-lock bounce-fence check shared by fee, combined, and single-invoice
+ * charge.refunded lanes (B-01, B-06): returns true if refund.failed already
+ * fenced `refundId` on any locked payment row's metadata.failed_refund_ids or
+ * in the pre-settlement stripe_failed_refunds table. Uses `trx.schema` so the
+ * check stays on the transaction's own connection and cannot exhaust the pool.
+ */
+async function isRefundFencedInTx(trx, refundId, lockedRows = []) {
+  if (!refundId) return false;
+  const rows = Array.isArray(lockedRows) ? lockedRows : (lockedRows ? [lockedRows] : []);
+  const rowFenced = rows.some((row) => {
+    const meta = parsePaymentMeta(row);
+    return Array.isArray(meta.failed_refund_ids) && meta.failed_refund_ids.includes(refundId);
+  });
+  if (rowFenced) return true;
+  if (await trx.schema.hasTable('stripe_failed_refunds')) {
+    const tableRow = await trx('stripe_failed_refunds')
+      .where({ stripe_refund_id: refundId })
+      .first('stripe_refund_id');
+    if (tableRow) return true;
+  }
+  return false;
+}
+
 async function handleCombinedPaymentIntentSucceeded(paymentIntent, eventCreated = null) {
   const PayCombined = require('../services/pay-combined');
   const piId = paymentIntent.id;
@@ -1493,6 +1655,7 @@ async function handleCombinedPaymentIntentSucceeded(paymentIntent, eventCreated 
       }
     }
     if (reviewNotRecorded) throw reviewNotRecorded;
+    await reconcileSetupFeeAlertsForInvoices(combinedSettleOutcome.invoiceIds);
   }
 
   // ACH failure-state reset BEFORE the mirror (codex r3 P1, same ordering
@@ -2359,6 +2522,7 @@ async function handlePaymentIntentSucceeded(paymentIntent, eventCreated = null) 
       customerInitiated: await isCustomerInitiatedPaymentIntent(paymentIntent),
     });
     ReceiptDeliveryQueue.scheduleReceiptDeliveryDrain({ delayMs: 3000, limit: 5 });
+    await reconcileSetupFeeAlertsForInvoices([paidInvoice]);
   }
 
   // ── Bell + push for the admin team ──
@@ -2411,9 +2575,9 @@ async function resetAchFailureStateForSucceededIntent(paymentIntent) {
         // the payer's payment row sits under the service customer's id but is
         // not the homeowner's bank account. (Symmetric to the handleAchFailure
         // guard.)
-        const achInvoice = await db('invoices').where({ stripe_payment_intent_id: piId }).first().catch(() => null);
-        if (achInvoice?.payer_id) {
-          logger.info(`[stripe-webhook] ACH success on payer-billed invoice ${achInvoice.invoice_number} (PI ${piId}) — not resetting homeowner ACH state`);
+        const { skipHomeownerAchReason } = await resolveAchInvoice(paymentIntent, payment);
+        if (skipHomeownerAchReason) {
+          logger.info(`[stripe-webhook] ACH success (PI ${piId}, ${skipHomeownerAchReason}) — not resetting homeowner ACH state`);
         } else {
           await db('ach_failure_log')
             .where({ customer_id: payment.customer_id, resolved: false })
@@ -2586,17 +2750,12 @@ async function mirrorSavedMethodForSucceededIntent(paymentIntent) {
         // miss falls to the account scope (toward refusing — fail closed).
         let mirrorScopeSsId = null;
         let mirrorInvoiceId = null;
+        let mirrorInvoiceIds = [];
         try {
-          const piInvoice = await db('invoices')
-            .where({ stripe_payment_intent_id: piId })
-            .first('id', 'scheduled_service_id');
-          mirrorScopeSsId = piInvoice?.scheduled_service_id || null;
-          // The INVOICE too (Codex #4311 r45 P1): the enrollment re-judges the
-          // withdrawal stamp and the packet's live owner under its own lock,
-          // which is the only way a payer on a SIBLING billed member is seen.
-          // Without it this mirror could enroll the homeowner for Auto Pay on
-          // debt that moved to AP while the payment was in flight.
-          mirrorInvoiceId = piInvoice?.id || null;
+          const scope = await resolveMirrorInvoiceScope(paymentIntent, piId);
+          mirrorScopeSsId = scope.mirrorScopeSsId;
+          mirrorInvoiceId = scope.mirrorInvoiceId;
+          mirrorInvoiceIds = scope.mirrorInvoiceIds;
         } catch (scopeErr) {
           // FAIL CLOSED (Codex #4311 r47 P1): without the invoice id the
           // transaction below skips invoicePayerOwnedNow and the enrollment
@@ -2616,10 +2775,10 @@ async function mirrorSavedMethodForSucceededIntent(paymentIntent) {
         let mirrorEnrollment = null;
         try {
           await db.transaction(async (trx) => {
-            // Customer FOR UPDATE before the SHARE-taking ownership check.
-            await trx('customers').where({ id: wavesCustomerId }).forUpdate().first('id');
-            if (mirrorInvoiceId
-              && await require('../services/visit-completion-packets').invoicePayerOwnedNow(mirrorInvoiceId, trx)) {
+            // Lock all invoices on this PI (anchor + combined allocation, sorted)
+            // BEFORE customer (billing lock order), then check chemical-review
+            // hold and payer ownership before recording consent or enrolling Auto Pay.
+            if (await webhookInvoiceRefusesEnrollment(trx, mirrorInvoiceId, wavesCustomerId, { extraInvoiceIds: mirrorInvoiceIds })) {
               throw MIRROR_PAYER_BILLED_ROLLBACK;
             }
             if (mirrorNeedsConsentRow) {
@@ -3136,7 +3295,7 @@ async function handlePaymentIntentFailed(paymentIntent, eventId, eventCreated = 
   // ── ACH failure handling ──
   const pmType = paymentIntent.last_payment_error?.payment_method?.type;
   if (pmType === 'us_bank_account') {
-    await handleAchFailure(paymentIntent, failureMessage, eventId);
+    await handleAchFailure(paymentIntent, failureMessage, eventId, { invoice: failedAttemptInvoice });
   }
 
   // ── Customer email for interactive (non-autopay, non-ACH) failures ──
@@ -3471,7 +3630,7 @@ async function handleChargeRefunded(charge) {
         // terminal refunded marker that replay-skips settlement.
         if (refundId) {
           try {
-            if (await db.schema.hasTable('stripe_failed_refunds')) {
+            if (await trx.schema.hasTable('stripe_failed_refunds')) {
               const fencedInLock = await trx('stripe_failed_refunds').where({ stripe_refund_id: refundId }).first('stripe_refund_id');
               if (fencedInLock) {
                 logger.warn(`[stripe-webhook] fee refund ${refundId} already fenced as failed — no pre-settlement marker written`);
@@ -3635,7 +3794,10 @@ async function handleChargeRefunded(charge) {
   // it with the customer's returned credit stranded. Safe to retry: keyed on
   // stripe_charge_id, and returnAppliedCreditOnRefund re-reads credit_applied under a
   // row lock, so a replayed event is a no-op once the credit is back on the balance.
-  let feeRefundFencedInLock = false;
+  let refundFencedInLock = false;
+  let combinedParkedInTx = false;
+  // Owned invoices transitioned to 'refunded' inside the tx (single or combined): setup-fee alerts reconcile post-commit (B-43).
+  const refundedInvoiceIds = [];
   // Full refunds that terminalized an invoice paid partly by hand (single or combined): the office is told after commit (alertMixedRefund).
   const mixedRefunds = [];
   // Combined-charge refund alerts (partial, cumulative-full, pre-settlement): emitted after commit so raiseAdminAlert never opens a second DB transaction while refund locks are held.
@@ -3672,27 +3834,11 @@ async function handleChargeRefunded(charge) {
       // afterwards would mark the bounced refund successful while the
       // failed event's replay sees its fence and skips the unwind. A
       // fence-read failure throws (fail closed → Stripe retries).
-      if (refundId) {
-        if (await db.schema.hasTable('stripe_failed_refunds')) {
-          const fencedInLock = await trx('stripe_failed_refunds').where({ stripe_refund_id: refundId }).first('stripe_refund_id');
-          if (fencedInLock) {
-            logger.warn(`[stripe-webhook] fee refund ${refundId} was fenced as failed while waiting for the lock — skipping stamp + side effects`);
-            feeRefundFencedInLock = true;
-            return null;
-          }
-        }
-        const rowForFence = await trx('payments').where({ stripe_charge_id: chargeId }).first('metadata');
-        if (rowForFence) {
-          let fenceMeta = {};
-          try {
-            fenceMeta = rowForFence.metadata ? (typeof rowForFence.metadata === 'string' ? JSON.parse(rowForFence.metadata) : rowForFence.metadata) : {};
-          } catch { fenceMeta = {}; }
-          if (Array.isArray(fenceMeta.failed_refund_ids) && fenceMeta.failed_refund_ids.includes(refundId)) {
-            logger.warn(`[stripe-webhook] fee refund ${refundId} already recorded as failed on the payments row — skipping stamp + side effects`);
-            feeRefundFencedInLock = true;
-            return null;
-          }
-        }
+      const feeFenceRow = refundId ? await trx('payments').where({ stripe_charge_id: chargeId }).first('metadata') : null;
+      if (await isRefundFencedInTx(trx, refundId, feeFenceRow)) {
+        logger.warn(`[stripe-webhook] fee refund ${refundId} was fenced as failed while waiting for the lock — skipping stamp + side effects`);
+        refundFencedInLock = true;
+        return null;
       }
     }
     // Combined full-balance charge: N per-invoice ledger rows share this
@@ -3704,9 +3850,7 @@ async function handleChargeRefunded(charge) {
     // operator and touch nothing.
     {
       let combinedRows = await trx('payments').where({ stripe_charge_id: chargeId });
-      const rowMeta = (row) => {
-        try { return row.metadata ? (typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata) : {}; } catch { return {}; }
-      };
+      const rowMeta = (row) => parsePaymentMeta(row);
       if (combinedRows.some((r) => rowMeta(r).combined_payment)) {
         // Serialize with refund.failed's combined unwind (codex r12 P1):
         // both combined-row paths take this per-charge lock, rows are
@@ -3719,19 +3863,10 @@ async function handleChargeRefunded(charge) {
           ['combined.refund.fence', String(chargeId)],
         );
         combinedRows = await trx('payments').where({ stripe_charge_id: chargeId });
-        if (refundId) {
-          const rowFenced = combinedRows.some((r) => {
-            const m = rowMeta(r);
-            return Array.isArray(m.failed_refund_ids) && m.failed_refund_ids.includes(refundId);
-          });
-          let tableFenced = false;
-          if (!rowFenced && await db.schema.hasTable('stripe_failed_refunds')) {
-            tableFenced = !!(await trx('stripe_failed_refunds').where({ stripe_refund_id: refundId }).first('stripe_refund_id'));
-          }
-          if (rowFenced || tableFenced) {
-            logger.warn(`[stripe-webhook] combined refund ${refundId} on charge ${chargeId} was already fenced as FAILED — skipping the refund stamp (Stripe kept the money)`);
-            return combinedRows.find((r) => r.customer_id && !(r.status === 'canceled' && rowMeta(r).superseded_reason)) || combinedRows[0] || null;
-          }
+        if (await isRefundFencedInTx(trx, refundId, combinedRows)) {
+          logger.warn(`[stripe-webhook] combined refund ${refundId} on charge ${chargeId} was already fenced as FAILED — skipping the refund stamp (Stripe kept the money)`);
+          refundFencedInLock = true;
+          return null;
         }
         if (isFullRefund && combinedRows.every((r) => rowMeta(r).pre_settlement && r.status === 'refunded')) {
           combinedRefundAlerts.push(buildPreSettlementFullRefundAlert({
@@ -3745,6 +3880,7 @@ async function handleChargeRefunded(charge) {
           return combinedRows[0] || null;
         }
         if (!isFullRefund) {
+          combinedParkedInTx = true;
           logger.error(`[stripe-webhook] PARTIAL refund on combined charge ${chargeId} — cannot attribute to a share; parked for operator`);
           await trx('stripe_orphan_charges')
             .insert({
@@ -3800,6 +3936,7 @@ async function handleChargeRefunded(charge) {
         // takes the clean full unwind below.
         const combinedChargeCents = Number(charge.amount) || 0;
         if (combinedChargeCents && Math.round(refundAmountDollars * 100) < combinedChargeCents) {
+          combinedParkedInTx = true;
           logger.error(`[stripe-webhook] Combined charge ${chargeId} reached FULLY refunded via multiple partials — final contribution parked; operator reconciles all constituents`);
           await trx('stripe_orphan_charges')
             .insert({
@@ -3882,6 +4019,7 @@ async function handleChargeRefunded(charge) {
                 .where({ id: invId })
                 .whereIn('status', ['paid', 'processing'])
                 .update({ status: 'refunded', paid_at: null, updated_at: trx.fn.now() });
+              refundedInvoiceIds.push(invId);
               const combinedHandCents = await handPartsPaidCents(trx, invId);
               if (combinedHandCents > 0) mixedRefunds.push({ invoiceId: invId, handCents: combinedHandCents });
             } else {
@@ -3961,12 +4099,10 @@ async function handleChargeRefunded(charge) {
             'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
             ['combined.refund.fence', String(chargeId)],
           );
-          if (refundId && await db.schema.hasTable('stripe_failed_refunds')) {
-            const bounceFenced = await trx('stripe_failed_refunds').where({ stripe_refund_id: refundId }).first('stripe_refund_id');
-            if (bounceFenced) {
-              logger.warn(`[stripe-webhook] pre-settlement combined refund ${refundId} was already fenced as FAILED — skipping the refunded marker (Stripe kept the money)`);
-              return null;
-            }
+          if (await isRefundFencedInTx(trx, refundId)) {
+            logger.warn(`[stripe-webhook] pre-settlement combined refund ${refundId} was already fenced as FAILED — skipping the refunded marker (Stripe kept the money)`);
+            refundFencedInLock = true;
+            return null;
           }
           // Serialize with COMBINED SETTLEMENT too (codex r10 P1): the
           // succeeded handler settles under stripe.pi.payment, not the
@@ -3995,6 +4131,7 @@ async function handleChargeRefunded(charge) {
             && preChargeCents > 0
             && Math.round(refundAmountDollars * 100) < preChargeCents;
           if (!isFullRefund || cumulativeFullPreSettle) {
+            combinedParkedInTx = true;
             logger.error(`[stripe-webhook] ${cumulativeFullPreSettle ? 'CUMULATIVE-full' : 'PARTIAL'} refund on unsettled combined charge ${chargeId} — parked for operator`);
             await trx('stripe_orphan_charges')
               .insert({
@@ -4058,25 +4195,69 @@ async function handleChargeRefunded(charge) {
         }
       }
     }
+    // Serialize with handleRefundFailed's pre-settlement fence write (and lock
+    // any existing payments rows FOR UPDATE against handleRefundFailed's
+    // row-based unwind) before stamping or inserting a pre-settlement marker
+    // (B-06). If refund.failed committed its fence while this event was in
+    // flight, Stripe kept the money — skip the stamp, marker, and side effects.
+    await trx.raw(
+      'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
+      ['combined.refund.fence', String(chargeId)],
+    );
+    let singleLockedRows = await trx('payments').where({ stripe_charge_id: chargeId }).forUpdate();
+    if (!singleLockedRows.length && charge.payment_intent) {
+      // Processing-stage ACH rows carry stripe_payment_intent_id with
+      // stripe_charge_id NULL — adopt only after verifying via Stripe that
+      // this charge is the active attempt on the PI (never claiming a
+      // replacement debit on a reused PI).
+      const matched = await matchUnchargedProcessingRowForCharge(trx, charge, chargeId);
+      if (matched.chargeMismatch) {
+        logger.warn(`[stripe-webhook] refund ${refundId} for older charge ${chargeId} does not match active charge on reused PI ${charge.payment_intent} — skipping payment/invoice mutations`);
+        refundFencedInLock = true;
+        return null;
+      }
+      singleLockedRows = matched.rows;
+    }
+    if (await isRefundFencedInTx(trx, refundId, singleLockedRows)) {
+      logger.warn(`[stripe-webhook] single-invoice refund ${refundId} on charge ${chargeId} was fenced as FAILED while waiting for the lock — skipping stamp + side effects`);
+      refundFencedInLock = true;
+      return null;
+    }
+    // When we locked a processing-stage PI-only ACH row, stamp THAT row by id
+    // and attach stripe_charge_id (otherwise a full refund inserts a duplicate
+    // marker leaving the original 'processing', and a partial refund goes
+    // unrecorded). Partial refunds on an unsettled 'processing' ACH row keep
+    // status 'processing' until payment_intent.succeeded settles it.
+    const targetPiRow = singleLockedRows.find((r) => r.id && !r.stripe_charge_id);
+    const targetFilter = targetPiRow ? { id: targetPiRow.id } : { stripe_charge_id: chargeId };
+    const targetStatusRow = targetPiRow || singleLockedRows[0] || null;
+    const partialStatus = targetStatusRow?.status === 'processing' ? 'processing' : 'paid';
     await trx('payments')
-      .where({ stripe_charge_id: chargeId })
+      .where(targetFilter)
       .update({
-        status: isFullRefund ? 'refunded' : 'paid',
+        status: isFullRefund ? 'refunded' : partialStatus,
         refund_amount: cumulativeRefundAmountDollars,
         refund_status: isFullRefund ? 'full' : 'partial',
         stripe_refund_id: refundId,
+        ...(targetPiRow ? { stripe_charge_id: chargeId } : {}),
         // The ledger's refund time (Codex #4971 r6 P1: the termite renewal's
         // late-paid alert dates a parent's revocation by it).
         updated_at: trx.fn.now(),
       });
-    const pmt = await trx('payments').where({ stripe_charge_id: chargeId }).first();
+    const pmt = await trx('payments').where(targetFilter).first();
     let result = pmt;
     // Record this refund id as STAMPED (see metadataWithStampedRefund) so a
     // later bounce of it stays attributable even after newer stamps
-    // overwrite stripe_refund_id.
+    // overwrite stripe_refund_id. Preserve payment_state='processing' when an
+    // unsettled ACH row was full-refunded so a bounce unwinds via the live PI
+    // instead of blindly marking the payment/invoice paid.
     if (pmt && refundId) {
+      const nextPmtMeta = metadataWithStampedRefund(pmt.metadata, refundId);
+      if (targetStatusRow?.status === 'processing' && !nextPmtMeta.settled_event_at) {
+        nextPmtMeta.payment_state = 'processing';
+      }
       await trx('payments').where({ id: pmt.id }).update({
-        metadata: JSON.stringify(metadataWithStampedRefund(pmt.metadata, refundId)),
+        metadata: JSON.stringify(nextPmtMeta),
       });
     }
     // Keep the surcharge-returned tracker in step with refunds this app did
@@ -4132,6 +4313,7 @@ async function handleChargeRefunded(charge) {
       if (invId && invoiceOwned) {
         const { returnAppliedCreditOnRefund } = require('../services/customer-credit');
         await returnAppliedCreditOnRefund({ invoiceId: invId, createdBy: 'system:refund_webhook' }, trx);
+        refundedInvoiceIds.push(invId);
         // Part of this bill was paid by hand (a part payment): the card refund cannot return it, so the office decides.
         const handCents = await handPartsPaidCents(trx, invId);
         if (handCents > 0) mixedRefunds.push({ invoiceId: invId, handCents });
@@ -4165,9 +4347,9 @@ async function handleChargeRefunded(charge) {
     return result;
   });
   // A fence discovered under the lock means the refund BOUNCED — nothing
-  // was stamped, and no refund email/notification may fire for money
+  // was stamped, and no refund email/clawback/alerts/bell may fire for money
   // Stripe kept (the refund.failed handler already notified the office).
-  if (feeRefundFencedInLock) return;
+  if (refundFencedInLock) return;
   for (const mixed of mixedRefunds) await alertMixedRefund(mixed, { chargeId, refundId });
   if (refundedPayment?.customer_id) {
     PaymentLifecycleEmail.sendRefundIssued({
@@ -4195,22 +4377,34 @@ async function handleChargeRefunded(charge) {
   // webhook with active coverage still riding on refunded money, and no
   // cron reconciles active terms whose invoices are refunded. Propagate so
   // Stripe redelivers; the refund stamps above are idempotent on replay.
-  {
-    const refundSyncAnchor = await db('payments').where({ stripe_charge_id: chargeId }).first();
-    if (isFullRefund && refundSyncAnchor) {
-      // A combined charge refunds N per-invoice rows — the annual-prepay
-      // sync must see EVERY refunded share, not the arbitrary first row
-      // (codex r4 P1: a prepay invoice elsewhere in the allocation would
-      // keep active coverage on refunded money). Single-invoice charges
-      // have exactly one row, preserving the original behavior.
-      const refundSyncRows = await db('payments')
-        .where({ stripe_charge_id: chargeId, status: 'refunded' });
-      const rowsToSync = refundSyncRows.length ? refundSyncRows : [refundSyncAnchor];
-      for (const refundedRow of rowsToSync) {
-        await require('../services/annual-prepay-renewals').syncTermForRefundedPayment(refundedRow);
-      }
+  // Never fall back to a non-refunded row and skip completely when the
+  // combined charge was parked (B-01): parked cumulative-full partials and
+  // fenced refunds deliberately leave rows 'paid' and must never cancel terms.
+  if (isFullRefund && !combinedParkedInTx) {
+    // A combined charge refunds N per-invoice rows — the annual-prepay
+    // sync must see EVERY refunded share, not the arbitrary first row
+    // (codex r4 P1: a prepay invoice elsewhere in the allocation would
+    // keep active coverage on refunded money). Never fall back to a
+    // non-refunded row (B-01), and lock/recheck each row FOR UPDATE so a
+    // racing refund.failed bounce cannot be superseded by a stale clawback.
+    const refundSyncRows = await db('payments')
+      .where({ stripe_charge_id: chargeId, status: 'refunded' });
+    for (const refundedRow of refundSyncRows) {
+      await db.transaction(async (syncTrx) => {
+        const annualPrepay = require('../services/annual-prepay-renewals');
+        await annualPrepay.acquireTermiteGateForCharge(syncTrx, { paymentIds: [refundedRow.id] });
+        const lockedRow = await syncTrx('payments').where({ id: refundedRow.id }).forUpdate().first();
+        if (!lockedRow || String(lockedRow.status || '').toLowerCase() !== 'refunded'
+          || (await isRefundFencedInTx(syncTrx, refundId, lockedRow))) {
+          return;
+        }
+        await annualPrepay.syncTermForRefundedPayment(lockedRow, syncTrx);
+      });
     }
   }
+
+  // Best-effort setup-fee alert reconcile after refund + prepay claw-back (B-43).
+  await reconcileSetupFeeAlertsForInvoices(refundedInvoiceIds);
 
   // Fire-and-forget health rescore after refund
   try {
@@ -4237,7 +4431,7 @@ async function handleChargeRefunded(charge) {
     await triggerNotification('payment_refunded', {
       amount: refundAmountDollars,
       isFullRefund,
-      invoiceId: refundedPayment?.invoice_id || null,
+      invoiceId: ledgerInvoiceId(refundedPayment) || null,
     }, { dedupeKey: refundNotificationDedupeKey(chargeId, refundId) });
   } catch (e) {
     logger.warn(`[stripe-webhook] refund triggerNotification failed: ${e.message}`);
@@ -4324,6 +4518,7 @@ async function handleRefundFailed(refund) {
       const rowPiId = piId || payment.stripe_payment_intent_id || null;
       let resettleFencedPiId = null;
       const restored = [];
+      const restoredForFeeReconcile = [];
       const duesRestores = [];
       await db.transaction(async (trx) => {
         // Same per-charge lock as charge.refunded's combined branch (codex
@@ -4397,34 +4592,12 @@ async function handleRefundFailed(refund) {
             continue;
           }
           anyUnwound = true;
-          // Rows refunded while the ACH debit was still PROCESSING restore
-          // to 'processing', not 'paid' (codex r29 P1): the refund landed
-          // before settlement, so the eventual debit outcome — not this
-          // bounce — is authoritative. Flipping them 'paid' would leave
-          // every invoice paid and coverage active even if the debit later
-          // fails (the failure path preserves paid rows).
-          let wasStillProcessing = nextMeta.payment_state === 'processing' && !nextMeta.settled_event_at;
-          let debitAlreadyTerminal = false;
-          if (wasStillProcessing && row.status === 'refunded') {
-            // The debit may ALREADY be terminal (codex r34 P1): a
-            // payment_failed/canceled delivered before this bounce skipped
-            // the then-'refunded' rows, so no later intent event remains —
-            // restoring 'processing' from stale metadata would strand the
-            // allocation non-collectible forever. The LIVE intent decides;
-            // fail closed on an unreadable read.
-            const bounceStripeCheck = getStripe();
-            // Fail CLOSED (codex r36 P1): restoring 'processing' without
-            // the live read could strand the allocation forever.
-            if (!bounceStripeCheck) {
-              throw new Error(`Refund bounce for combined PI ${row.stripe_payment_intent_id || rowPiId} cannot verify the live debit (Stripe client unavailable); retry`);
-            }
-            if (row.stripe_payment_intent_id || rowPiId) {
-              const liveBouncePi = await bounceStripeCheck.paymentIntents.retrieve(row.stripe_payment_intent_id || rowPiId);
-              if (!['processing', 'succeeded', 'requires_capture'].includes(liveBouncePi.status)) {
-                debitAlreadyTerminal = true;
-                wasStillProcessing = false;
-              }
-            }
+          const {
+            wasStillProcessing, debitAlreadyTerminal, settledNow, settledEventAtIso, settledPaymentDate,
+          } = await resolveBouncedAchProcessingState(row, nextMeta, rowPiId);
+          if (settledNow) {
+            nextMeta.payment_state = 'paid';
+            if (settledEventAtIso && !nextMeta.settled_event_at) nextMeta.settled_event_at = settledEventAtIso;
           }
           await trx('payments').where({ id: row.id }).update({
             refund_amount: 0,
@@ -4433,6 +4606,7 @@ async function handleRefundFailed(refund) {
             ...(row.status === 'refunded'
               ? {
                 status: debitAlreadyTerminal ? 'failed' : (wasStillProcessing ? 'processing' : 'paid'),
+                ...(settledPaymentDate ? { payment_date: settledPaymentDate } : {}),
                 ...(debitAlreadyTerminal ? { failure_reason: 'ACH debit terminated before settling (refund bounced afterwards)' } : {}),
               }
               : {}),
@@ -4466,6 +4640,7 @@ async function handleRefundFailed(refund) {
                 // The original comes back UNPAID (its debit never settled).
                 if (duesRestore) duesRestore.originalStatus = reopenedStatus;
                 duesRestores.push(duesRestore);
+                restoredForFeeReconcile.push(invId);
                 await require('../services/invoice').retireRodentSetupObligationForReinstatedInvoice(trx, invId);
               }
             }
@@ -4486,12 +4661,13 @@ async function handleRefundFailed(refund) {
                   // paid_at IS NULL as an outstanding balance (codex r11 P1)
                   // — restore the settlement timestamp with the status, from
                   // the ledger row's recorded settle time when available.
-                  paid_at: meta.settled_event_at || new Date().toISOString(),
+                  paid_at: nextMeta.settled_event_at || new Date().toISOString(),
                   updated_at: new Date(),
                 });
             if (flipped > 0) {
               if (duesRestore) duesRestore.originalStatus = wasStillProcessing ? 'processing' : 'paid';
               duesRestores.push(duesRestore);
+              restoredForFeeReconcile.push(invId);
             }
             if (flipped > 0) {
               // Leaving 'refunded' (codex #3591 r47 local P0): the money
@@ -4546,6 +4722,7 @@ async function handleRefundFailed(refund) {
           logger.error(`[stripe-webhook] annual-prepay resync after combined refund bounce failed for invoice ${restoredId}: ${syncErr.message}`);
         }
       }
+      await reconcileSetupFeeAlertsForInvoices(restoredForFeeReconcile);
       // Bounced pre-settlement refund → the money never left after all. If
       // the PI actually succeeded (its settle was fenced into an orphan),
       // run the FULL succeeded lifecycle now — guard chain, allocation
@@ -4777,6 +4954,7 @@ async function handleRefundFailed(refund) {
   }
 
   let restoredInvoiceId = null;
+  let restoredFeeInvoiceId = null;
   let duesRestoreContext = null;
   await db.transaction(async (trx) => {
     if (feeUnwindLockKey) {
@@ -4841,6 +5019,18 @@ async function handleRefundFailed(refund) {
           ),
         }
       : {};
+    const achBounceState = nextRefundCents < rowPaidCents
+      ? await resolveBouncedAchProcessingState(row, nextMeta, piId)
+      : { wasStillProcessing: false, debitAlreadyTerminal: false, settledNow: false, settledEventAtIso: null, settledPaymentDate: null };
+    if (achBounceState.settledNow) {
+      nextMeta.payment_state = 'paid';
+      if (achBounceState.settledEventAtIso && !nextMeta.settled_event_at) {
+        nextMeta.settled_event_at = achBounceState.settledEventAtIso;
+      }
+    }
+    const restoredPaymentStatus = achBounceState.debitAlreadyTerminal
+      ? 'failed'
+      : (achBounceState.wasStillProcessing ? 'processing' : 'paid');
     await trx('payments').where({ id: row.id }).update({
       ...surchargeRewind,
       refund_amount: nextRefundCents / 100,
@@ -4860,45 +5050,35 @@ async function handleRefundFailed(refund) {
         : (row.stripe_refund_id === refundId
           ? { stripe_refund_id: stampedIds.filter((id) => id !== refundId).pop() || null }
           : {})),
-      // A row terminalized to 'refunded' by a refund that never fully
-      // cleared is still (at least partly) collected money — anything
-      // short of the full paid amount reverts to 'paid', matching the
-      // charge.refunded handler's full-vs-partial convention (and the
-      // dashboard's full-refund exclusion).
-      ...(row.status === 'refunded' && nextRefundCents < rowPaidCents ? { status: 'paid' } : {}),
+      // Restore actual debit state when a full refund bounces: an unsettled
+      // processing ACH row verifies the live PaymentIntent and restores to
+      // 'processing', 'failed', or 'paid' (with actual settlement date/time
+      // when the debit succeeded while refunded).
+      ...(row.status === 'refunded' && nextRefundCents < rowPaidCents
+        ? {
+            status: restoredPaymentStatus,
+            ...(achBounceState.settledPaymentDate ? { payment_date: achBounceState.settledPaymentDate } : {}),
+            ...(achBounceState.debitAlreadyTerminal
+              ? { failure_reason: 'ACH debit terminated before settling (refund bounced afterwards)' }
+              : {}),
+          }
+        : {}),
       metadata: JSON.stringify(nextMeta),
     });
 
-    // Restore the linked invoice: a full refund terminalized it to
-    // 'refunded' (returnAppliedCreditOnRefund) — with the money kept by
-    // Stripe that status is now false on every customer/admin surface.
-    // Status-only and mechanical (collected money is a fact); the CREDIT
-    // side of that settle stays a human decision below. The decision rides
-    // the conditional WHERE alone — NOT a pre-trx status read: this trx can
-    // wait on the payments lock while the racing charge.refunded commits
-    // the very flip to 'refunded', and a stale pre-lock 'paid' would skip
-    // the restore entirely.
     let invoiceRestored = null;
     if (linkedInvoice && nextRefundCents < rowPaidCents) {
-      // A stamped dues invoice coming back to life beside a replacement dues
-      // invoice (or a collected month): found under the dues-month lock (a TRY,
-      // THE LOCK RULE) BEFORE the flip; reconciled after the restore commits.
-      const duesRestore = await require('../services/invoice').prepareMembershipDuesRestore(trx, linkedInvoice.id, { exceptPaymentId: row.id });
-      const flipped = await trx('invoices')
-        .where({ id: linkedInvoice.id, status: 'refunded' })
-        // paid_at restored with the status (codex r11 P1, same reasoning
-        // as the combined unwind): AR and overdue alerts key on
-        // paid_at IS NULL, so a status-only restore keeps the invoice on
-        // every outstanding-balance surface.
-        .update({ status: 'paid', paid_at: nextMeta.settled_event_at || new Date().toISOString(), updated_at: new Date() });
-      if (flipped > 0) {
-        duesRestoreContext = duesRestore;
-        invoiceRestored = linkedInvoice.invoice_number || linkedInvoice.id;
-        restoredInvoiceId = linkedInvoice.id;
-        // Leaving 'refunded' (codex #3591 r47 local P0): retire the
-        // refunded-transition setup side effects with the restore.
-        await require('../services/invoice').retireRodentSetupObligationForReinstatedInvoice(trx, linkedInvoice.id);
-      }
+      const restoredOutcome = await restoreSingleInvoiceOnRefundBounce(trx, {
+        linkedInvoice,
+        paymentRow: row,
+        rowId: row.id,
+        nextMeta,
+        achBounceState,
+      });
+      if (restoredOutcome.duesRestore) duesRestoreContext = restoredOutcome.duesRestore;
+      if (restoredOutcome.invoiceRestored) invoiceRestored = restoredOutcome.invoiceRestored;
+      if (restoredOutcome.restoredPaidInvoiceId) restoredInvoiceId = restoredOutcome.restoredPaidInvoiceId;
+      if (restoredOutcome.restoredFeeInvoiceId) restoredFeeInvoiceId = restoredOutcome.restoredFeeInvoiceId;
     }
 
     // Operator signal: the reverts above are mechanical, but the remaining
@@ -4929,6 +5109,7 @@ async function handleRefundFailed(refund) {
       logger.error(`[stripe-webhook] annual-prepay resync after refund bounce failed for invoice ${restoredInvoiceId}: ${err.message}`);
     }
   }
+  await reconcileSetupFeeAlertsForInvoices([restoredFeeInvoiceId]);
   // A replacement dues invoice (or a collected month) that now sits beside the
   // restored original: voided if unpaid, otherwise an office alert (best effort).
   await require('../services/invoice').reconcileMembershipDuesRestore(duesRestoreContext);
@@ -4965,8 +5146,19 @@ async function handleRefundFailed(refund) {
  * dedupes replays. Gated by GATE_CARD_DETAILS_SYNC.
  */
 async function handlePaymentMethodAutomaticallyUpdated(paymentMethod) {
-  if (require('../config/feature-gates').gates?.cardDetailsSync !== true) {
+  const featureGates = require('../config/feature-gates');
+  const syncLive = typeof featureGates.cardDetailsSyncLive === 'function'
+    ? featureGates.cardDetailsSyncLive()
+    : featureGates.gates?.cardDetailsSync === true;
+  if (!syncLive) {
     logger.info(`[stripe-webhook] Card auto-update ignored (GATE_CARD_DETAILS_SYNC off): ${paymentMethod.id}`);
+    return;
+  }
+  const hasLocal = await db('payment_methods')
+    .where({ stripe_payment_method_id: paymentMethod.id })
+    .first('id');
+  if (!hasLocal) {
+    logger.info(`[stripe-webhook] Card auto-update skipped (unknown local PM): ${paymentMethod.id}`);
     return;
   }
   const result = await require('../services/card-details-sync')
@@ -5080,6 +5272,17 @@ async function handlePaymentMethodDetached(paymentMethod) {
 
   for (const row of disabledCustomers) {
     logger.info(`[stripe-webhook] Auto Pay disabled for customer ${row.customer_id} — in-charge method ${row.id} detached out-of-band`);
+  }
+
+  // Record a canonical payment_method_removed audit event so card-on-file
+  // reminders catch out-of-band detachments even if email or email gate is off (B-50).
+  for (const row of removedRows) {
+    await require('../services/autopay-log').logAutopay(row.customer_id, 'payment_method_removed', {
+      paymentMethodId: row.id,
+      details: { source: 'stripe_webhook_detached', stripe_payment_method_id: pmId, method_type: row.method_type || null },
+    }).catch((logErr) => {
+      logger.warn(`[stripe-webhook] payment_method_removed log failed for customer ${row.customer_id}: ${logErr.message}`);
+    });
   }
 
   // The customer cares about the resulting account state, not which surface
@@ -5569,12 +5772,10 @@ async function handleSetupIntentSucceeded(setupIntent, { eventCreatedAt = null }
       let enrollment = null;
       try {
         await db.transaction(async (trx) => {
-          // Customer FOR UPDATE before the SHARE-taking ownership check, so
-          // the enrollment's upgrade of the same row cannot deadlock against
-          // a concurrent consent/enrollment transaction.
-          await trx('customers').where({ id: wavesCustomerId }).forUpdate().first('id');
-          if (coveredInvoiceId
-            && await require('../services/visit-completion-packets').invoicePayerOwnedNow(coveredInvoiceId, trx)) {
+          // Lock invoice BEFORE customer (billing lock order), then check
+          // chemical-review hold and payer ownership before recording consent
+          // or enrolling Auto Pay.
+          if (await webhookInvoiceRefusesEnrollment(trx, coveredInvoiceId, wavesCustomerId)) {
             throw COVERED_PAYER_BILLED_ROLLBACK;
           }
           if (coveredNeedsConsentRow) {
@@ -5925,7 +6126,7 @@ function termiteRenewalReconcilerLive() {
   return typeof gates.gateEnvValue === 'function' && Boolean(gates.gateEnvValue('GATE_TERMITE_ANNUAL_PLAN'));
 }
 
-async function handleAchFailure(paymentIntent, failureReason, eventId = null) {
+async function handleAchFailure(paymentIntent, failureReason, eventId = null, opts) {
   const piId = paymentIntent.id;
 
   try {
@@ -5935,9 +6136,17 @@ async function handleAchFailure(paymentIntent, failureReason, eventId = null) {
     // Third-party Bill-To: an AP bank failure on a payer-billed invoice must not
     // mutate the homeowner's ACH status (suspension, card-default flip) or text
     // them the retry/suspension notices — that bank account is the payer's.
-    const achInvoice = await db('invoices').where({ stripe_payment_intent_id: piId }).first().catch(() => null);
-    if (achInvoice?.payer_id) {
-      logger.info(`[stripe-webhook] ACH failure on payer-billed invoice ${achInvoice.invoice_number} (PI ${piId}) — skipping homeowner ACH handling`);
+    // Resolves pre-passed invoice, PI-linked invoice, metadata fallback, or
+    // payments.metadata.invoice_id so clearing stripe_payment_intent_id during
+    // saved-card failure resolution never blinds these guards (B-07).
+    const { invoiceId: achInvoiceId, skipHomeownerAchReason } = await resolveAchInvoice(
+      paymentIntent,
+      payment,
+      opts?.invoice,
+      { propagateLookupErrors: true },
+    );
+    if (skipHomeownerAchReason) {
+      logger.info(`[stripe-webhook] ACH failure (PI ${piId}, ${skipHomeownerAchReason}) — skipping homeowner ACH handling`);
       return;
     }
     // Codex #4971 r22 P1: a termite annual RENEWAL debit owns its own
@@ -5953,7 +6162,6 @@ async function handleAchFailure(paymentIntent, failureReason, eventId = null) {
     // GATE_TERMITE_ANNUAL_PLAN is off, so a renewal debit that fails after
     // the gate was turned off would have NO owner at all — with the gate
     // off this generic ladder keeps handling it like any other ACH failure.
-    const achInvoiceId = achInvoice?.id || payment.invoice_id || null;
     if (achInvoiceId && termiteRenewalReconcilerLive() && (await isTermiteRenewalPrepayInvoice(achInvoiceId))) {
       logger.info(`[stripe-webhook] ACH failure on termite renewal invoice ${achInvoiceId} (PI ${piId}) — left to the renewal charge's own follow-through, generic ACH ladder skipped`);
       return;
@@ -8037,6 +8245,7 @@ async function handleDisputeCreated(dispute) {
         }
       });
       if (disputeAlreadyFinalized) return; // closure owns the outcome — no reopens, no notification
+      const reopenedCombinedInvoiceIds = [];
       for (const { invoiceId: reopenInvoiceId, rowId: reopenRowId } of reopenPlan) {
         // Same lifecycle hook as the single-invoice reopen (codex r4 P1):
         // prepaid coverage must not ride on provisionally clawed-back
@@ -8071,8 +8280,10 @@ async function handleDisputeCreated(dispute) {
             stripe_charge_id: null,
             updated_at: trx.fn.now(),
           });
+          reopenedCombinedInvoiceIds.push(reopenInvoiceId);
         });
       }
+      await reconcileSetupFeeAlertsForInvoices(reopenedCombinedInvoiceIds);
       try {
         await NotificationService.notifyAdmin(
           'dispute',
@@ -8289,6 +8500,7 @@ async function handleDisputeCreated(dispute) {
         await removeCardSurchargeFromReopenedInvoice(trx, { invoice: lockedInvoice, payment });
       });
         reopenedInvoice = true;
+        await reconcileSetupFeeAlertsForInvoices([invoice]);
       } catch (reopenErr) {
         if (!reopenErr?.disputeReopenSuperseded) throw reopenErr;
         logger.warn(`[stripe-webhook] dispute ${dispute.id}: invoice ${invoice.id} not reopened — the dispute is already final or the invoice is no longer settled by disputed PI ${disputedPi}`);
@@ -8779,7 +8991,10 @@ async function handleDisputeClosed(dispute) {
               // redelivers and the idempotent loop (including the
               // already-restored replay shape) re-runs the sync.
               const freshWon = await db('invoices').where({ id: invoice.id }).first();
-              if (freshWon) await require('../services/annual-prepay-renewals').syncTermForInvoicePayment(freshWon);
+              if (freshWon) {
+                await require('../services/annual-prepay-renewals').syncTermForInvoicePayment(freshWon);
+                await reconcileSetupFeeAlertsForInvoices([freshWon]);
+              }
             }
           }
           continue;
@@ -8822,6 +9037,7 @@ async function handleDisputeClosed(dispute) {
             if (lostDisputeOwnsInvoice) {
               await require('../services/annual-prepay-renewals')
                 .syncTermForInvoicePayment({ id: invId, status: 'refunded', paid_at: null });
+              await reconcileSetupFeeAlertsForInvoices([invId]);
             }
           }
         }
@@ -9177,6 +9393,7 @@ async function handleDisputeClosed(dispute) {
         if (freshWonInvoice) {
           await require('../services/annual-prepay-renewals')
             .syncTermForInvoicePayment(freshWonInvoice);
+          await reconcileSetupFeeAlertsForInvoices([freshWonInvoice]);
         }
       }
     } else if (status === 'lost') {
@@ -9279,6 +9496,7 @@ async function handleDisputeClosed(dispute) {
       if (lostDisputeOwnedInvoice) {
         await require('../services/annual-prepay-renewals')
           .syncTermForInvoicePayment({ id: lostInvoice.id, status: 'refunded', paid_at: null });
+        await reconcileSetupFeeAlertsForInvoices([lostInvoice]);
       }
     }
   }
@@ -9487,8 +9705,75 @@ async function handleSetupIntentFailed(setupIntent, eventId) {
   }
 }
 
+async function resolveMirrorInvoiceScope(paymentIntent, piId) {
+  const metadata = paymentIntent?.metadata || {};
+  const anchorMetaId = metadata.waves_invoice_id || null;
+  const { parseCombinedAllocation, isCombinedPiMetadata } = require('../services/pay-combined');
+  let allocation = null;
+  if (isCombinedPiMetadata(metadata)) {
+    try {
+      allocation = parseCombinedAllocation(metadata);
+    } catch (allocErr) {
+      throw Object.assign(new Error(`Unreadable combined allocation on PI ${piId}: ${allocErr.message}`), {
+        code: 'COMBINED_ALLOCATION_UNREADABLE',
+      });
+    }
+  }
+  const piRows = await db('invoices')
+    .where({ stripe_payment_intent_id: piId })
+    .select('id', 'scheduled_service_id');
+  const rows = Array.isArray(piRows) ? piRows : [];
+  const rawIds = [anchorMetaId, ...(allocation || []).map((a) => a.invoiceId), ...rows.map((r) => r.id)];
+  const mirrorInvoiceIds = [...new Set(rawIds.filter(Boolean).map(String))];
+  let anchorRow = anchorMetaId
+    ? rows.find((r) => String(r.id) === String(anchorMetaId)) || null
+    : rows[0] || null;
+  if (!anchorRow && anchorMetaId) {
+    anchorRow = await db('invoices').where({ id: anchorMetaId }).first('id', 'scheduled_service_id');
+  }
+  return {
+    mirrorInvoiceId: anchorRow?.id || anchorMetaId || null,
+    mirrorScopeSsId: anchorRow?.scheduled_service_id || null,
+    mirrorInvoiceIds,
+  };
+}
+
+// Shared locked enrollment fence for payment_intent.succeeded save-card mirror
+// and setup_intent.succeeded covered_capture (billing lock order: invoice(s)
+// sorted by id → customer → packet/visit SHARE). Refuses consent + Auto Pay
+// enrollment when any covered invoice moved to a chemical-review hold or
+// third-party payer between intent mint and webhook delivery.
+async function webhookInvoiceRefusesEnrollment(trx, invoiceId, customerId, { extraInvoiceIds = [] } = {}) {
+  const ids = [...new Set([
+    ...(invoiceId ? [String(invoiceId)] : []),
+    ...(Array.isArray(extraInvoiceIds) ? extraInvoiceIds.map((id) => String(id)) : []),
+  ].filter(Boolean))].sort();
+  const liveInvs = ids.length
+    ? await trx('invoices').whereIn('id', ids).orderBy('id', 'asc').forUpdate().select('id', 'scheduled_send_error')
+    : [];
+  if (customerId) {
+    const cq = trx('customers').where({ id: customerId }).forUpdate();
+    if (typeof cq.noWait === 'function') {
+      await cq.noWait().first('id');
+    } else {
+      await cq.first('id');
+    }
+  }
+  const { invoiceHeldForChemicalReview } = require('../services/invoice-helpers');
+  if (liveInvs.some((inv) => invoiceHeldForChemicalReview(inv))) {
+    return true;
+  }
+  const { invoicePayerOwnedNow } = require('../services/visit-completion-packets');
+  for (const id of ids) {
+    if (await invoicePayerOwnedNow(id, trx)) return true;
+  }
+  return false;
+}
+
 module.exports = router;
 // Exposed for unit tests.
+module.exports._resolveMirrorInvoiceScope = resolveMirrorInvoiceScope;
+module.exports._webhookInvoiceRefusesEnrollment = webhookInvoiceRefusesEnrollment;
 module.exports._handleRefundFailed = handleRefundFailed;
 module.exports._handlePaymentMethodAutomaticallyUpdated = handlePaymentMethodAutomaticallyUpdated;
 module.exports._withDisputeRenewalGate = withDisputeRenewalGate;
@@ -9506,6 +9791,7 @@ module.exports._isMachineInitiatedPaymentIntent = isMachineInitiatedPaymentInten
 module.exports._isCustomerInitiatedPaymentIntent = isCustomerInitiatedPaymentIntent;
 module.exports.sweepUnacknowledgedAchProcessingAcks = sweepUnacknowledgedAchProcessingAcks;
 module.exports._handleAchFailure = handleAchFailure;
+module.exports._resetAchFailureStateForSucceededIntent = resetAchFailureStateForSucceededIntent;
 module.exports._armMonthlyAutopayRetryForAsyncFailure = armMonthlyAutopayRetryForAsyncFailure;
 module.exports._handlePaymentIntentSucceeded = handlePaymentIntentSucceeded;
 module.exports._handleSetupIntentSucceeded = handleSetupIntentSucceeded;

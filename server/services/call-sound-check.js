@@ -29,7 +29,7 @@ const logger = require('./logger');
 const MODELS = require('../config/models');
 const llmCost = require('./llm-cost');
 const { canonicalTwilioRecordingUrl } = require('../utils/twilio-recording-url');
-const { callSoundCheckLive } = require('../config/feature-gates');
+const { callSoundCheckLive, callSpellingRecoveryLive } = require('../config/feature-gates');
 const { dispatch, rejectCall } = require('./llm/call');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
@@ -257,10 +257,21 @@ async function alreadyHeard(conn, call) {
   return Boolean(await conn(SPEND).where({ call_id: call.id, recording_key: recordingKey(call.recording_url) }).first('id'));
 }
 
+// Serialize the ET-day spend budget across BOTH call-sound-check and targeted
+// spelling recovery so concurrent workers can never reserve past DAILY_CAP_USD.
+async function lockSoundCheckDay(trx, day) {
+  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['call-sound-check-day', String(day)]);
+}
+
 // Claim the call and reserve its worst cost in one transaction. Returns the spend row's id, or null when the claim
-// was lost (another writer, the call changed, or this recording already has a spend row: unique key).
+// was lost (another writer, the call changed, cap exhausted under lock, or this recording already has a spend row).
 async function claimCall(conn, call, claim) {
   return conn.transaction(async (trx) => {
+    await lockSoundCheckDay(trx, claim.day);
+    const spentToday = await daySpendUsd(trx, claim.day);
+    if (spentToday + claim.reserved_usd > DAILY_CAP_USD) {
+      throw Object.assign(new Error('daily cap reached'), { capReached: true });
+    }
     if (!(await writeFirstRecord(trx, call, claim))) return null;
     const rows = await trx(SPEND)
       .insert({ call_id: call.id, recording_key: recordingKey(call.recording_url), day: claim.day, reserved_usd: claim.reserved_usd })
@@ -270,6 +281,7 @@ async function claimCall(conn, call, claim) {
     return rows[0]?.id ?? rows[0];
   }).catch((err) => {
     if (err.alreadyHeard) return null;
+    if (err.capReached) return 'capped';
     throw err;
   });
 }
@@ -343,8 +355,62 @@ async function checkOne(conn, call, ctx) {
 
   const claim = { status: 'started', reserved_usd: round6(reserved), day: now.day, at: now.at };
   const spendId = await claimCall(conn, call, claim);
+  if (spendId === 'capped') return 'capped';
   if (spendId == null) return 'skipped';
   return listen(conn, call, audio, { ...claim, spendId }, ctx.price);
+}
+
+const SPELLING_TRIAGE_REASON_CODES = [
+  'email_unverified',
+  'email_invalid',
+  'address_recovered',
+];
+
+const SPELLING_RECORDING_KEY_SQL = "encode(sha256(convert_to('spelling:' || recording_url, 'UTF8')), 'hex')";
+
+function spellingCandidates(conn, now) {
+  const since = new Date(now.getTime() - LOOKBACK_HOURS * 60 * 60 * 1000);
+  return whereNotSandboxCall(conn('call_log'))
+    .where('processing_status', 'processed')
+    .where('v2_extraction_status', 'valid')
+    .where('created_at', '>=', since)
+    .whereNull('processing_token')
+    .whereRaw("NULLIF(btrim(recording_url), '') IS NOT NULL AND recording_url ~* '\\.mp3$'")
+    .whereRaw('COALESCE(recording_duration_seconds, duration_seconds, 0) >= ?', [MIN_SECONDS])
+    .whereRaw('COALESCE(recording_duration_seconds, duration_seconds, 0) <= ?', [MAX_SECONDS])
+    .whereRaw(NOT_CARD_FLAGGED_SQL)
+    .whereRaw(
+      "jsonb_typeof(COALESCE(metadata, '{}'::jsonb)) = 'object'"
+      + ` AND (metadata->:key IS NULL OR (metadata->:key->>'recording_key') IS DISTINCT FROM ${SPELLING_RECORDING_KEY_SQL})`,
+      { key: SPELLING_METADATA_KEY },
+    )
+    .whereExists(function hasOpenSpellingTriage() {
+      this.select(conn.raw('1'))
+        .from('triage_items as t')
+        .whereRaw('t.call_log_id = call_log.id')
+        .whereIn('t.status', ['open', 'in_progress'])
+        .whereIn('t.reason_code', SPELLING_TRIAGE_REASON_CODES);
+    })
+    .orderBy('created_at', 'asc')
+    .limit(BATCH)
+    .select('id', 'recording_url', 'recording_duration_seconds', 'duration_seconds');
+}
+
+async function runFlaggedSpellingRecovery(conn, ctx) {
+  if (!callSpellingRecoveryLive()) return;
+  let verified = 0;
+  for (const call of await spellingCandidates(conn, ctx.clock())) {
+    try {
+      const res = await verifyCallSpellingFromAudio(conn, call, {
+        clock: ctx.clock, price: ctx.price, download: ctx.download, audioSeconds: ctx.audioSeconds,
+      });
+      if (res.status === 'done') verified += 1;
+      if (res.status === 'capped') break;
+    } catch (err) {
+      logger.warn(`[call-sound-check] spelling recovery failed for call ${call.id}: ${String(err?.message || 'error').slice(0, 120)}`);
+    }
+  }
+  if (verified) logger.info(`[call-sound-check] spelling recovery verified=${verified}`);
 }
 
 /**
@@ -374,8 +440,209 @@ async function runCallSoundCheck({ conn = db, now, clock, download, audioSeconds
     // No room for this call today: it and the calls after it wait for the next ET day, oldest first, or age out.
     if (kind === 'capped') break;
   }
+  if (!tally.capped) await runFlaggedSpellingRecovery(conn, ctx);
   if (tally.done || tally.failed || tally.skipped || tally.capped) logger.info(`[call-sound-check] tick: ${JSON.stringify(tally)}`);
   return tally;
+}
+
+const SPELLING_METADATA_KEY = 'sound_check_recovery';
+const SPELLING_PROMPT_VERSION = 'sound-check-spelling-v1';
+const SPELLING_NOTE_MAX = 120;
+const PHONE_REDACT_RE = /\b(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]?\d{3}[-.\s]?\d{4}\b/g;
+
+const SPELLING_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['no_spelling_heard', 'spelled_email_note', 'spelled_street_note', 'confidence'],
+  properties: {
+    no_spelling_heard: { type: 'boolean' },
+    spelled_email_note: { type: ['string', 'null'] },
+    spelled_street_note: { type: ['string', 'null'] },
+    confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+  },
+};
+
+function sanitizeSpellingField(value) {
+  if (typeof value !== 'string') return { text: null, scrubbed: 0 };
+  const stripped = value.replace(PHONE_REDACT_RE, '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  const out = scrubPansDetailed(stripped);
+  return { text: out.text.slice(0, SPELLING_NOTE_MAX).trim() || null, scrubbed: out.count };
+}
+
+function normalizeSpellingVerificationNote(json) {
+  if (!json || typeof json !== 'object' || !isBoolean(json.no_spelling_heard)) return null;
+  if (!isTextOrNull(json.spelled_email_note) || !isTextOrNull(json.spelled_street_note)) return null;
+  if (!['high', 'medium', 'low'].includes(json.confidence)) return null;
+  if (json.no_spelling_heard) {
+    return { no_spelling_heard: true, spelled_email_note: null, spelled_street_note: null, confidence: json.confidence, advisory_only: true };
+  }
+  const email = sanitizeSpellingField(json.spelled_email_note);
+  const street = sanitizeSpellingField(json.spelled_street_note);
+  if (!email.text && !street.text) return null;
+  const note = {
+    no_spelling_heard: false,
+    spelled_email_note: email.text,
+    spelled_street_note: street.text,
+    confidence: json.confidence,
+    advisory_only: true,
+  };
+  return (email.scrubbed + street.scrubbed) > 0 ? { ...note, pan_scrubbed: true } : note;
+}
+
+async function hearSpellingVerification(audio, { flaggedFields = ['email', 'address'] } = {}) {
+  const fields = (Array.isArray(flaggedFields) && flaggedFields.length ? flaggedFields : ['email', 'address'])
+    .filter((f) => f === 'email' || f === 'address');
+  const prompt = [
+    'Listen only to spelled-out email address or street name letters in this recorded call.',
+    `Verify ONLY: ${(fields.length ? fields : ['email', 'address']).join(', ')}.`,
+    'Never write any payment card number, account number, or phone number.',
+    'Do not transcribe the call. Return JSON with no_spelling_heard, spelled_email_note, spelled_street_note, and confidence (high/medium/low).',
+  ].join('\n');
+  const result = await dispatch(MODELS.ROUTES.callSoundCheck, {
+    text: prompt,
+    audio: [{ mimeType: 'audio/mpeg', data: audio.toString('base64') }],
+    jsonMode: true,
+    jsonSchema: SPELLING_SCHEMA,
+    maxTokens: 512,
+    thinkingLevel: 'LOW',
+    timeoutMs: TIMEOUT_MS,
+    laneId: 'call_sound_check_spelling',
+    promptVersion: SPELLING_PROMPT_VERSION,
+  });
+  const note = result.ok ? normalizeSpellingVerificationNote(result.json) : null;
+  if (result.ok && !note) rejectCall(result, 'invalid_spelling_note');
+  const failure = result.ok ? 'invalid_spelling_note' : String(result.reason || 'error').slice(0, 60);
+  return {
+    note,
+    reason: note ? null : failure,
+    model: result.ok ? result.servedModel || result.model : null,
+    usage: result.usage || null,
+  };
+}
+
+async function prepareSpellingAudioAndReserve(conn, call, { clock, price, download, audioSeconds }) {
+  const url = canonicalTwilioRecordingUrl(call.recording_url);
+  if (!url) return { done: { status: 'skipped', reason: 'not_twilio_url' } };
+  const eligible = await whereNotSandboxCall(conn('call_log').where({ id: call.id, processing_status: 'processed', recording_url: call.recording_url }))
+    .whereNull('processing_token')
+    .whereRaw(NOT_CARD_FLAGGED_SQL)
+    .first('id', 'recording_duration_seconds', 'duration_seconds');
+  if (!eligible) return { done: { status: 'skipped', reason: 'ineligible_or_card_flagged' } };
+  const resolvedPrice = price || await priceOfModel(conn, MODELS.ROUTES.callSoundCheck.model);
+  if (!resolvedPrice) return { done: { status: 'skipped', reason: 'no_usable_price' } };
+  const rowSeconds = Number(eligible.recording_duration_seconds) || Number(eligible.duration_seconds) || 0;
+  if (rowSeconds > MAX_SECONDS) return { done: { status: 'skipped', reason: 'too_long' } };
+  const first = await dayNow(conn, clock);
+  if (worstCaseUsd(resolvedPrice, rowSeconds) > first.room) return { done: { status: 'capped', reason: 'daily_cap_reached' } };
+
+  const pipeline = () => require('./call-recording-processor');
+  const dl = download || ((u, s) => pipeline().downloadRecording(u, { expectedSeconds: s, maxBytes: MAX_AUDIO_BYTES }));
+  const dur = audioSeconds || ((buf) => pipeline().estimateMp3DurationSeconds(buf));
+  const audio = await dl(url, rowSeconds);
+  const seconds = Math.max(rowSeconds, dur(audio) ?? audio.length / 1000);
+  if (audio.length > MAX_AUDIO_BYTES || seconds > MAX_SECONDS) return { done: { status: 'skipped', reason: 'too_long' } };
+  const reserved = round6(worstCaseUsd(resolvedPrice, seconds));
+  const now = await dayNow(conn, clock);
+  if (reserved > now.room) return { done: { status: 'capped', reason: 'daily_cap_reached' } };
+  return { audio, resolvedPrice, reserved, now };
+}
+
+const whereNoSpellingRecord = (qb, spendKey) => qb.whereRaw(
+  "jsonb_typeof(COALESCE(metadata, '{}'::jsonb)) = 'object'"
+  + " AND (metadata->:key IS NULL OR (metadata->:key->>'recording_key') <> :spendKey)",
+  { key: SPELLING_METADATA_KEY, spendKey },
+);
+
+// Atomically serialize on ET day, verify remaining $0.83 cap, re-check all
+// eligibility/sandbox/processing-token/PAN-card guards inside the transaction,
+// stamp `metadata.sound_check_recovery` with `status: 'started'`, and insert
+// the shared `call_sound_check_spend` reservation.
+async function claimSpellingCheck(conn, call, { spendKey, reserved, now }) {
+  const claimRecord = { status: 'started', reserved_usd: reserved, day: now.day, at: now.at, recording_key: spendKey };
+  return conn.transaction(async (trx) => {
+    await lockSoundCheckDay(trx, now.day);
+    const spentToday = await daySpendUsd(trx, now.day);
+    if (spentToday + reserved > DAILY_CAP_USD) return { outcome: 'capped' };
+    const updated = await whereNoSpellingRecord(
+      whereNotSandboxCall(trx('call_log').where({ id: call.id, processing_status: 'processed', recording_url: call.recording_url }))
+        .whereNull('processing_token')
+        .whereRaw(NOT_CARD_FLAGGED_SQL),
+      spendKey,
+    ).update({
+      metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ [SPELLING_METADATA_KEY]: claimRecord })]),
+    });
+    if (!updated) return { outcome: 'skipped', reason: 'ineligible_or_card_flagged' };
+    const rows = await trx(SPEND)
+      .insert({ call_id: call.id, recording_key: spendKey, day: now.day, reserved_usd: reserved })
+      .onConflict(['call_id', 'recording_key']).ignore()
+      .returning('id');
+    if (!rows.length) {
+      throw Object.assign(new Error('already verified'), { alreadyVerified: true });
+    }
+    return { outcome: 'claimed', spendId: rows[0]?.id ?? rows[0] };
+  }).catch((err) => {
+    if (err.alreadyVerified) return { outcome: 'skipped', reason: 'already_verified' };
+    throw err;
+  });
+}
+
+async function settleSpellingCheckOutcome(conn, call, { spendId, spendKey, heard, resolvedPrice, reserved, now }) {
+  const claimed = () => conn('call_log').where({ id: call.id, recording_url: call.recording_url })
+    .whereRaw("metadata->:key->>'status' = 'started'", { key: SPELLING_METADATA_KEY });
+  if (heard.reason === 'no_key') {
+    await claimed().update({ metadata: conn.raw('metadata - ?::text', [SPELLING_METADATA_KEY]) });
+    await conn(SPEND).where({ id: spendId }).del();
+    return { status: 'failed', reason: 'no_key' };
+  }
+  const spent = round6(attemptCostUsd(resolvedPrice, heard.usage, reserved));
+  await conn(SPEND).where({ id: spendId }).update({ spent_usd: spent, settled_at: conn.fn.now() });
+  const record = heard.note
+    ? { status: 'done', note: heard.note, model: heard.model, prompt_version: SPELLING_PROMPT_VERSION, spent_usd: spent, day: now.day, at: now.at, recording_key: spendKey }
+    : { status: 'failed', reason: heard.reason, spent_usd: spent, day: now.day, at: now.at, recording_key: spendKey };
+  await claimed().update({
+    metadata: conn.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ [SPELLING_METADATA_KEY]: record })]),
+  });
+  return { status: record.status, note: heard.note || null, spent_usd: spent };
+}
+
+async function markTerminalSpellingSkip(conn, call, { spendKey, reason, clock }) {
+  const now = await dayNow(conn, clock);
+  const record = { status: 'skipped', reason, day: now.day, at: now.at, recording_key: spendKey };
+  await whereNoSpellingRecord(conn('call_log').where({ id: call.id, recording_url: call.recording_url }), spendKey)
+    .update({ metadata: conn.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ [SPELLING_METADATA_KEY]: record })]) })
+    .catch(() => {});
+}
+
+// Targeted audio spelling verification for flagged email/street fields.
+// Requires BOTH GATE_CALL_SOUND_CHECK=true and GATE_CALL_SPELLING_RECOVERY=true,
+// strictly shares the existing `call_sound_check_spend` ledger and hard
+// `DAILY_CAP_USD = 0.83` ceiling, respects NOT_CARD_FLAGGED_SQL, and writes
+// advisory notes only to `call_log.metadata.sound_check_recovery`.
+async function verifyCallSpellingFromAudio(conn, call, {
+  flaggedFields = ['email', 'address'],
+  clock = () => new Date(),
+  price = null,
+  download = null,
+  audioSeconds = null,
+  hearFn = hearSpellingVerification,
+} = {}) {
+  if (!callSoundCheckLive() || !callSpellingRecoveryLive()) return { status: 'skipped', reason: 'gated_off' };
+  if (!call?.id || !call?.recording_url || !/\.mp3$/i.test(String(call.recording_url))) {
+    return { status: 'skipped', reason: 'not_mp3' };
+  }
+  const spendKey = recordingKey(`spelling:${call.recording_url}`);
+  const prep = await prepareSpellingAudioAndReserve(conn, call, { clock, price, download, audioSeconds });
+  if (prep.done) {
+    if (prep.done.reason === 'too_long') await markTerminalSpellingSkip(conn, call, { spendKey, reason: 'too_long', clock });
+    return prep.done;
+  }
+  const claimed = await claimSpellingCheck(conn, call, { spendKey, reserved: prep.reserved, now: prep.now });
+  if (claimed.outcome === 'capped') return { status: 'capped', reason: 'daily_cap_reached' };
+  if (claimed.outcome !== 'claimed') return { status: 'skipped', reason: claimed.reason || 'already_verified' };
+  const heard = await hearFn(prep.audio, { flaggedFields });
+  return settleSpellingCheckOutcome(conn, call, {
+    spendId: claimed.spendId, spendKey, heard, resolvedPrice: prep.resolvedPrice, reserved: prep.reserved, now: prep.now,
+  });
 }
 
 module.exports = {
@@ -384,6 +651,11 @@ module.exports = {
   hear,
   METADATA_KEY,
   DAILY_CAP_USD,
+  SPELLING_METADATA_KEY,
+  spellingCandidates,
+  normalizeSpellingVerificationNote,
+  hearSpellingVerification,
+  verifyCallSpellingFromAudio,
   // exported for tests
   normalizeNote,
   worstCaseUsd,

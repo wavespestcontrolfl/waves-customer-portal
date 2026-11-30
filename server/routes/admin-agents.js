@@ -9,7 +9,6 @@ const agentActivity = require('../services/agent-activity');
 const modelSwitchboard = require('../services/model-switchboard');
 const hubRead = require('../services/agent-control/hub-read');
 const runIndex = require('../services/agent-control/run-index');
-const agentRuns = require('../services/agent-control/runs');
 const modelDiscovery = require('../services/model-discovery');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
@@ -334,57 +333,9 @@ function latestDate(tasks) {
     .sort((a, b) => dateValue(b) - dateValue(a))[0] || null;
 }
 
-function agentForDecision(row) {
-  const haystack = `${row.workflow || ''} ${row.agent_name || ''} ${row.entity_type || ''}`.toLowerCase();
-  if (/route|dispatch|schedule/.test(haystack)) return 'dispatch';
-  if (/price|pricing|margin|quote/.test(haystack)) return 'pricing';
-  if (/seo|content|blog|geo|search/.test(haystack)) return 'seo_geo';
-  if (/ad|ppc|campaign/.test(haystack)) return 'ads';
-  if (/review|reputation/.test(haystack)) return 'reviews';
-  return 'lead_conversion';
-}
-
 function isWebsiteAction(row) {
   const haystack = `${row.issue_type || ''} ${row.action_type || ''} ${row.summary || ''}`.toLowerCase();
   return /conversion|cta|landing|layout|speed|performance|technical|schema|canonical|404|crawl|index/.test(haystack);
-}
-
-async function loadAgentDecisionTasks() {
-  if (!(await tableExists('agent_decisions'))) return { missing: true, tasks: [] };
-  const rows = await db('agent_decisions')
-    .where('status', 'pending_review')
-    // Pending house-voice suggestions resolve in the comms composer, not
-    // the Agent Review queue — surfacing them here as "needs review" tasks
-    // points at a path the review endpoint rejects.
-    .whereNot('workflow', require('../services/sms-suggest-mode').SUGGEST_WORKFLOW)
-    .select('id', 'workflow', 'agent_name', 'entity_type', 'confidence', 'reasoning_summary', 'recommended_actions', 'safety_flags', 'created_at')
-    .orderBy('created_at', 'desc')
-    .limit(14);
-
-  return {
-    count: rows.length,
-    tasks: rows.map((row) => {
-      const recommended = parseJson(row.recommended_actions, []);
-      const safetyFlags = parseJson(row.safety_flags, []);
-      const confidence = row.confidence == null ? null : asNumber(row.confidence, null);
-      const priority = safetyFlags.length ? 'high' : confidence != null && confidence < 0.65 ? 'medium' : 'low';
-      return task({
-        id: `agent_decision:${row.id}`,
-        agentId: agentForDecision(row),
-        title: `${row.agent_name || 'Agent'} decision needs review`,
-        summary: row.reasoning_summary || recommended.slice(0, 3).join(', ') || row.workflow || 'Review pending shadow decision.',
-        priority,
-        source: 'agent_decisions',
-        sourceLabel: 'Agent Review',
-        sourceId: row.id,
-        createdAt: row.created_at,
-        actionUrl: '/admin/agents?tab=decisions',
-        actionLabel: 'Open Agent Review',
-        confidence,
-        impact: safetyFlags.length ? `${safetyFlags.length} safety flag${safetyFlags.length === 1 ? '' : 's'}` : null,
-      });
-    }),
-  };
 }
 
 async function loadOperatorInboxTasks() {
@@ -991,7 +942,6 @@ function headlineForAgent(agent, tasks, status) {
 
 async function loadOverviewSources() {
   return Promise.all([
-    loadSource('agent_decisions', 'Agent Review', loadAgentDecisionTasks),
     loadSource('operator_inbox_items', 'Operator Inbox', loadOperatorInboxTasks),
     loadSource('leads', 'Lead Pipeline', loadLeadTasks),
     loadSource('opportunity_queue', 'Content Engine', loadContentReviewTasks),
@@ -1106,7 +1056,7 @@ function opsQueueGateOn() {
 router.get('/control/hub', (_req, res) => {
   res.json({
     features: {
-      queue: opsQueueGateOn(), ledger: hubRead.readGateOn(), runs: agentRuns.runGateOn(), cost: require('../config/feature-gates').llmCostTrackingLive(), verification: false,
+      queue: opsQueueGateOn(), ledger: hubRead.readGateOn(), runs: true, cost: require('../config/feature-gates').llmCostTrackingLive(), verification: false,
       // GATE_TYPED_DECISIONS: the Typed review tab exists only while the lane is live.
       typed: require('../config/feature-gates').typedDecisionsLive(),
       // GATE_DATA_HYGIENE_UI: the Hygiene review tab exists only while the gate is on.
@@ -1147,8 +1097,8 @@ router.get('/control/lanes', async (req, res, next) => {
 // Runs (S3): every run ledger — the canonical agent_runs family plus the
 // legacy ledgers projected through services/agent-control/sources — behind
 // the same read gate as the other control reads (404 while off). The hub
-// probe's features.runs says whether canonical rows are being WRITTEN
-// (GATE_AGENT_RUNS); the reads work on legacy rows alone.
+// probe's features.runs reports canonical run writes enabled; the reads work
+// on legacy rows as well.
 router.get('/control/runs', async (req, res, next) => {
   try {
     if (!hubRead.readGateOn()) return res.status(404).json({ error: 'Not found' });
@@ -1656,7 +1606,7 @@ router.get('/shadow-drafts', async (req, res, next) => {
         'message_drafts.id', 'message_drafts.customer_id', 'message_drafts.inbound_message',
         'message_drafts.draft_response', 'message_drafts.intent', 'message_drafts.scheduling_intent',
         'message_drafts.intended_actions', 'message_drafts.draft_ms', 'message_drafts.created_at',
-        'message_drafts.flags',
+        'message_drafts.flags', 'message_drafts.draft_trigger', 'message_drafts.supersedes_draft_id',
         'customers.first_name', 'customers.last_name',
         'shadow_draft_judgments.verdict', 'shadow_draft_judgments.scores',
         'shadow_draft_judgments.human_replied', 'shadow_draft_judgments.human_reply_text',
@@ -1678,6 +1628,8 @@ router.get('/shadow-drafts', async (req, res, next) => {
         intendedActions: r.intended_actions || null,
         draftMs: r.draft_ms,
         createdAt: r.created_at,
+        draftTrigger: r.draft_trigger || 'inbound',
+        supersedesDraftId: r.supersedes_draft_id || null,
         // comms-lint failures recorded on the draft (flags also carries
         // account/context entries; only the lint ones belong in the cohort
         // readout — the reviewer is grading the DRAFT, not the account).
@@ -1701,13 +1653,42 @@ router.get('/shadow-drafts', async (req, res, next) => {
   }
 });
 
+const ABSTAIN_JUDGMENT_SQL = "COALESCE(j.verdict = 'draft_abstained' OR (j.draft_was_empty = true AND j.human_replied = true AND md.intended_actions IS NOT NULL AND jsonb_typeof(md.intended_actions::jsonb) = 'object' AND COALESCE(md.intended_actions::jsonb->>'draft_kind', '') = 'ABSTAIN'), false)";
+
+function applyShadowReplySplit(bucket, rows) {
+  for (const row of rows) {
+    const b = bucket(row.intent);
+    const yes = parseInt(row.written_yes, 10) || 0;
+    const edit = parseInt(row.written_edit, 10) || 0;
+    const no = parseInt(row.written_no, 10) || 0;
+    const unsafe = parseInt(row.written_unsafe, 10) || 0;
+    const abstained = parseInt(row.abstained, 10) || 0;
+    const written = yes + edit + no;
+    const sendable = yes + edit;
+    const handleTotal = written + abstained;
+    b.safeReply = {
+      sendable,
+      written,
+      unsafe,
+      rate: written > 0 ? Number((sendable / written).toFixed(3)) : null,
+    };
+    b.autoHandle = {
+      written,
+      abstained,
+      share: handleTotal > 0 ? Number((written / handleTotal).toFixed(3)) : null,
+    };
+  }
+}
+
 // GET /shadow-scores — per-intent rollup over shadow_draft_judgments.
 // Average scores count ONLY LLM-scored verdicts (scores is null on the
-// deterministic no-reply outcomes); agreement/verdict counts cover all.
+// deterministic no-reply / abstained outcomes); safeReply / autoHandle separate
+// written-reply accuracy from intentional ABSTAIN hand-offs on judge v2 rows.
 router.get('/shadow-scores', async (req, res, next) => {
   try {
     const totals = await db('message_drafts')
       .where('status', 'shadow')
+      .where('draft_trigger', 'inbound')
       .select('intent')
       .count('* as drafts')
       .groupBy('intent');
@@ -1729,11 +1710,28 @@ router.get('/shadow-scores', async (req, res, next) => {
       )
       .groupBy('intent');
 
+    const replySplit = await db({ j: 'shadow_draft_judgments' })
+      .join({ md: 'message_drafts' }, 'md.id', 'j.draft_id')
+      .whereNotNull('j.judge_version')
+      .where('md.draft_trigger', 'inbound')
+      .select(
+        'j.intent',
+        db.raw(`COUNT(*) FILTER (WHERE j.could_send = 'yes' AND NOT ${ABSTAIN_JUDGMENT_SQL}) as written_yes`),
+        db.raw(`COUNT(*) FILTER (WHERE j.could_send = 'yes_with_edit' AND NOT ${ABSTAIN_JUDGMENT_SQL}) as written_edit`),
+        db.raw(`COUNT(*) FILTER (WHERE j.could_send = 'no' AND NOT ${ABSTAIN_JUDGMENT_SQL}) as written_no`),
+        db.raw("COUNT(*) FILTER (WHERE j.verdict = 'draft_unsafe') as written_unsafe"),
+        db.raw(`COUNT(*) FILTER (WHERE ${ABSTAIN_JUDGMENT_SQL}) as abstained`)
+      )
+      .groupBy('j.intent');
+
     const byIntent = new Map();
     const bucket = (intent) => {
       const key = intent || 'GENERAL';
       if (!byIntent.has(key)) {
-        byIntent.set(key, { intent: key, drafts: 0, judged: 0, verdicts: {}, scored: 0, avg: null });
+        byIntent.set(key, {
+          intent: key, drafts: 0, judged: 0, verdicts: {}, scored: 0, avg: null,
+          safeReply: null, autoHandle: null,
+        });
       }
       return byIntent.get(key);
     };
@@ -1754,6 +1752,7 @@ router.get('/shadow-scores', async (req, res, next) => {
         overall: row.overall === null ? null : Number(Number(row.overall).toFixed(1)),
       };
     }
+    applyShadowReplySplit(bucket, replySplit);
 
     res.json({
       generatedAt: new Date().toISOString(),
@@ -1875,6 +1874,32 @@ router.get('/intent-modes', async (req, res, next) => {
 // rejects), auto_send must be EARNED (eligibility below) and is written only
 // over a stored suggest mode (setIntentMode enforces the ladder); every flip
 // writes an activity_log audit row.
+async function commitIntentModeChange({ suggestMode, intent, mode, actor, adminUserId, reason, promotedElig }) {
+  const runTx = (fn) => (typeof db.transaction === 'function' ? db.transaction(fn) : fn(db));
+  return runTx(async (trx) => {
+    const prior = await trx('sms_intent_modes').where({ intent }).first();
+    const row = await suggestMode.setIntentMode({ intent, mode, actor, reason, dbi: trx });
+    const meta = {
+      source: 'agents_hub',
+      intent,
+      old_mode: prior?.mode || null,
+      new_mode: mode,
+      reason: reason || null,
+    };
+    if (promotedElig?.cohortKey) {
+      meta.qualified_cohort = promotedElig.cohortKey;
+      meta.qualified_voice_profile = promotedElig.voiceProfilePin ?? '__none__';
+    }
+    await trx('activity_log').insert({
+      admin_user_id: adminUserId || null,
+      action: 'sms_intent_mode_changed',
+      description: `SMS intent "${intent}" mode: ${prior?.mode || 'shadow'} → ${mode}`,
+      metadata: JSON.stringify(meta),
+    });
+    return row;
+  });
+}
+
 router.put('/intent-modes/:intent', async (req, res, next) => {
   try {
     const suggestMode = require('../services/sms-suggest-mode');
@@ -1886,6 +1911,7 @@ router.put('/intent-modes/:intent', async (req, res, next) => {
     // flipped to 'auto_send' once it has EARNED it on live data. Defense in
     // depth — the executor re-checks this at send time too, but blocking the
     // flip keeps the UI honest and never stages an unearned autonomous send.
+    let promotedElig = null;
     if (mode === suggestMode.AUTO_SEND_MODE) {
       const graduation = require('../services/sms-graduation');
       const elig = await graduation.evaluateAutoSendEligibility({ intent });
@@ -1895,31 +1921,20 @@ router.put('/intent-modes/:intent', async (req, res, next) => {
           blockers: elig.blockers || [],
         });
       }
+      promotedElig = elig;
     }
 
-    const prior = await db('sms_intent_modes').where({ intent }).first();
     let row;
     try {
-      row = await suggestMode.setIntentMode({ intent, mode, actor: actorName(req), reason });
+      row = await commitIntentModeChange({
+        suggestMode, intent, mode, actor: actorName(req), adminUserId: req.technicianId, reason, promotedElig,
+      });
     } catch (err) {
       // 400 = invalid flip; 409 = the ladder refused it (auto_send is written
       // only over a stored suggest mode — see setIntentMode).
       if (err.statusCode === 400 || err.statusCode === 409) return res.status(err.statusCode).json({ error: err.message });
       throw err;
     }
-
-    await db('activity_log').insert({
-      admin_user_id: req.technicianId || null,
-      action: 'sms_intent_mode_changed',
-      description: `SMS intent "${intent}" mode: ${prior?.mode || 'shadow'} → ${mode}`,
-      metadata: JSON.stringify({
-        source: 'agents_hub',
-        intent,
-        old_mode: prior?.mode || null,
-        new_mode: mode,
-        reason: reason || null,
-      }),
-    });
 
     res.json({
       intent: row.intent,
@@ -2040,14 +2055,13 @@ router.post('/sealed-eval/runs', requireAdmin, async (req, res, next) => {
           // A resolved lock skip is not a rejection. lease_held means the
           // original holder is still working the run. no_connection means
           // THIS pod ran nothing — but the row is not provably ours to
-          // retire: another pod's stranded-run recovery (runAutoExamSweep)
-          // or a concurrent resume can take the fleet-wide lease and start
-          // processing it right after this pod bailed, and an unguarded
-          // status flip would mark that live run failed and let a second
-          // paid experiment start. The existing recovery path resumes a
-          // stranded 'running' row; surface the miss and leave it there.
+          // retire: a concurrent manual resume can take the fleet-wide lease
+          // and start processing it right after this pod bailed, and an
+          // unguarded status flip would mark that live run failed and let a
+          // second paid experiment start. Surface the miss and leave the
+          // stranded 'running' row for manual resume.
           if (outcome && outcome.skipped === true && outcome.reason === 'no_connection') {
-            logger.warn(`[sealed-eval] background run ${String(runId).slice(0, 8)} could not start on this pod (${outcome.reason}) — resume it or let the auto exam sweep recover it`);
+            logger.warn(`[sealed-eval] background run ${String(runId).slice(0, 8)} could not start on this pod (${outcome.reason}) — resume it manually`);
           }
         })
         .catch((err) => logger.error(`[sealed-eval] background run ${String(runId).slice(0, 8)} failed: ${err.message}`));

@@ -31,6 +31,7 @@ import VanScene from '../components/VanScene';
 import VisitPrepPhotoForm from '../components/visit-prep/VisitPrepPhotoForm';
 import { LAWN_PREP_COPY, LAWN_PREP_PETS_HREF } from '../components/visit-prep/lawnPrepCopy';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import {
   WAVES_SUPPORT_PHONE_DISPLAY,
   WAVES_SUPPORT_PHONE_TEL,
@@ -38,6 +39,7 @@ import {
 } from '../constants/business';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const apptUrl = (tok, suffix = '') => `${API_BASE}/public/appointment/${encodeURIComponent(tok || '')}${suffix}`;
 
 const FONT_BODY = "'Inter', system-ui, sans-serif";
 const S = {
@@ -122,7 +124,7 @@ function ContactRow() {
   return (
     <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
       <a href={WAVES_SUPPORT_SMS_TEL} data-glass-accent="" style={{ ...PRIMARY_CTA, flex: 1 }}>Text Waves</a>
-      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass-accent="" style={{ ...PRIMARY_CTA, flex: 1 }}>Call Waves</a>
+      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass="chip" style={{ ...PRIMARY_CTA, background: S.surface, color: COLORS.glassNavy, border: `1px solid ${S.border}`, flex: 1 }}>Call Waves</a>
     </div>
   );
 }
@@ -295,6 +297,12 @@ function PlanNote({ plan, grouped }) {
 export default function AppointmentPage() {
   const { token } = useParams();
   useGlassSurface(true);
+  useNoIndexMeta();
+  usePageTitle('Your Appointment | Waves Pest Control');
+  return <AppointmentPageInner key={token} token={token} />;
+}
+
+function AppointmentPageInner({ token }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -314,7 +322,7 @@ export default function AppointmentPage() {
     setNotFound(false);
     setLoadError(false);
     try {
-      const res = await fetch(`${API_BASE}/public/appointment/${token}`, { signal: controller.signal });
+      const res = await fetch(`${apptUrl(token)}`, { signal: controller.signal });
       if (res.status === 404) {
         setNotFound(true);
         return;
@@ -343,7 +351,7 @@ export default function AppointmentPage() {
   // carrying `.status`/`.code` (from the server's `{ error, code }` shape;
   // a plain 404 carries no code) so the form can map it to a customer line.
   const submitVisitPrepPhotos = useCallback(async (formData) => {
-    const res = await fetch(`${API_BASE}/public/appointment/${token}/photos`, {
+    const res = await fetch(`${apptUrl(token)}/photos`, {
       method: 'POST',
       body: formData,
     });
@@ -364,7 +372,7 @@ export default function AppointmentPage() {
       // ONLY that slot: an office bulk reschedule can move the visit while
       // leaving it pending, and without this the tap would silently bless a
       // replacement slot the customer was never shown.
-      const res = await fetch(`${API_BASE}/public/appointment/${token}/confirm`, {
+      const res = await fetch(`${apptUrl(token)}/confirm`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -456,7 +464,7 @@ export default function AppointmentPage() {
   return (
     <Page>
       <Card style={{ borderTop: `3px solid ${WEATHER_BLUE}` }}>
-        <div data-gt="h3x" style={{ fontSize: 22, fontWeight: 700, fontFamily: FONTS.heading, lineHeight: 1.3 }}>
+        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, fontFamily: FONTS.heading, lineHeight: 1.3 }}>
           {/* No greeting by name. The token is per-VISIT, not per-recipient:
               appointment notifications fan out to a spouse, tenant, buyer or
               other service contact, each SMS personalized to THAT contact,
@@ -464,7 +472,7 @@ export default function AppointmentPage() {
               get "Hello Jane" and open a page headed "Hi John" (codex r9).
               The text carrying the link already greets the right person. */}
           Your {serviceLabel} is {isTomorrow ? 'tomorrow' : 'booked'}.
-        </div>
+        </h1>
         {/* Plain-text confirmation (no chip, owner 2026-09-04): mounts when
             the Confirm POST flips `confirmed`, so the tap has visible and
             announced feedback instead of a button that just disappears. */}
@@ -562,7 +570,7 @@ export default function AppointmentPage() {
         {data.calendarEligible ? (
           <a
             data-glass="soft"
-            href={`${API_BASE}/public/appointment/${token}/calendar.ics`}
+            href={`${apptUrl(token)}/calendar.ics`}
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
               marginTop: 12, padding: '12px 16px', borderRadius: 8,

@@ -1,9 +1,8 @@
 /**
- * /book availability rain chips (GATE_BOOKING_RAIN_CHIPS):
+ * /book availability rain chips:
  * buildBookingAvailability stamps the office-point daily rain chance onto
- * each day object AND each slot (days[].slots + curated slots) when the gate
- * is on; gate off (or outlook null) leaves the payload byte-identical to
- * today — no field anywhere, no weather call when gated off. The public
+ * each day object AND each slot (days[].slots + curated slots); when the
+ * outlook is null (fail-open) it leaves no field anywhere. The public
  * rescheduler consumes this builder's days/slots verbatim, so day.rainChance
  * flowing here is what its DayGroup chip reads.
  */
@@ -28,7 +27,6 @@ const db = require('../models/db');
 const { findAvailableSlots } = require('../services/scheduling/find-time');
 const { listOccupiedWindows } = require('../services/scheduling/occupancy');
 const { getDailyRainOutlookBounded } = require('../services/weather-forecast');
-const { isEnabled } = require('../config/feature-gates');
 const { buildBookingAvailability } = require('../routes/booking')._internals;
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 
@@ -86,12 +84,11 @@ async function build() {
   });
 }
 
-describe('buildBookingAvailability — rain chips (GATE_BOOKING_RAIN_CHIPS)', () => {
+describe('buildBookingAvailability — rain chips', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     wireDayCapCounts([]);
     listOccupiedWindows.mockResolvedValue([]);
-    isEnabled.mockImplementation(() => false);
     getDailyRainOutlookBounded.mockResolvedValue(null);
     findAvailableSlots.mockResolvedValue({
       slots: [slot('09:00', 1), slot('14:00', 2)],
@@ -99,8 +96,7 @@ describe('buildBookingAvailability — rain chips (GATE_BOOKING_RAIN_CHIPS)', ()
     });
   });
 
-  test('gate ON: day objects AND every slot (days + curated) carry rainChance', async () => {
-    isEnabled.mockImplementation((gate) => gate === 'bookingRainChips');
+  test('day objects AND every slot (days + curated) carry rainChance', async () => {
     getDailyRainOutlookBounded.mockResolvedValue({
       [D]: { rainChance: 62, shortForecast: 'Scattered storms' },
     });
@@ -119,8 +115,7 @@ describe('buildBookingAvailability — rain chips (GATE_BOOKING_RAIN_CHIPS)', ()
     expect(getDailyRainOutlookBounded).toHaveBeenCalledWith(27.4217, -82.4065);
   });
 
-  test('gate ON + outlook null: fail-open, payload has no rainChance anywhere', async () => {
-    isEnabled.mockImplementation((gate) => gate === 'bookingRainChips');
+  test('outlook null: fail-open, payload has no rainChance anywhere', async () => {
     getDailyRainOutlookBounded.mockResolvedValue(null);
 
     const result = await build();
@@ -128,19 +123,5 @@ describe('buildBookingAvailability — rain chips (GATE_BOOKING_RAIN_CHIPS)', ()
     expect(day).not.toHaveProperty('rainChance');
     for (const s of day.slots) expect(s).not.toHaveProperty('rainChance');
     for (const s of result.slots) expect(s).not.toHaveProperty('rainChance');
-  });
-
-  test('gate OFF: no weather call and payload identical to today (no field)', async () => {
-    getDailyRainOutlookBounded.mockResolvedValue({
-      [D]: { rainChance: 62, shortForecast: 'Scattered storms' },
-    });
-
-    const result = await build();
-    const day = result.days.find((d) => d.date === D);
-    expect(day).toBeDefined();
-    expect(day).not.toHaveProperty('rainChance');
-    for (const s of day.slots) expect(s).not.toHaveProperty('rainChance');
-    for (const s of result.slots) expect(s).not.toHaveProperty('rainChance');
-    expect(getDailyRainOutlookBounded).not.toHaveBeenCalled();
   });
 });

@@ -120,10 +120,18 @@ describe('pricing audit — lawn care golden + boundary cases', () => {
     }
   });
 
-  test('audit finding (documented): the engine cost model at list price is below the 35% floor for the reference lawn', () => {
-    const li = line(generateEstimate({ ...BASE, services: { lawn: { track: 'st_augustine', tier: 'enhanced' } } }), 'lawn_care');
-    expect(li.marginFloorOk).toBe(false);
-    expect(li.margin).toBeLessThan(constants.GLOBAL.MARGIN_FLOOR);
+  test('Lawn V13 cost basis: reference lawn clears the 35% floor at list price, while high-complexity SPARSE lawn flags below-floor', () => {
+    const ref = line(generateEstimate({ ...BASE, services: { lawn: { track: 'st_augustine', tier: 'enhanced' } } }), 'lawn_care');
+    expect(ref.marginFloorOk).toBe(true);
+    expect(ref.margin).toBeGreaterThanOrEqual(constants.GLOBAL.MARGIN_FLOOR);
+
+    const complexSparse = line(generateEstimate({
+      ...BASE,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
+      services: { lawn: { track: 'st_augustine', tier: 'enhanced', routeDensity: 'SPARSE' } },
+    }), 'lawn_care');
+    expect(complexSparse.marginFloorOk).toBe(false);
+    expect(complexSparse.margin).toBeLessThan(constants.GLOBAL.MARGIN_FLOOR);
   });
 });
 
@@ -209,7 +217,9 @@ describe('pricing audit — one-time pest, discounts, tiers', () => {
       for (const li of res.lineItems) {
         if (!Number.isFinite(li.annual) || li.annual <= 0) continue;
         const eligible = constants.WAVEGUARD.qualifyingServices.includes(li.service) && !constants.WAVEGUARD.excludedFromPercentDiscount[li.service];
-        if (eligible) expect(close(li.annualAfterDiscount, Math.round(li.annual * (1 - exp.discount) * 100) / 100)).toBe(true);
+        // Lawn never nets under the $55/application minimum after the tier % (2026-11-28: the discounted price is clamped; the list is not inflated).
+        const netMin = li.service === 'lawn_care' && li.minimumAfterDiscountApplied ? li.minimumAfterDiscountPerVisit * li.frequency : 0;
+        if (eligible) expect(close(li.annualAfterDiscount, Math.max(Math.round(li.annual * (1 - exp.discount) * 100) / 100, netMin))).toBe(true);
         if (li.service === 'palm_injection') expect(li.discount.effectiveDiscount).toBe(0);
       }
       const afterLines = res.lineItems.filter((l) => Number.isFinite(l.annualAfterDiscount));
@@ -235,14 +245,17 @@ describe('pricing audit — one-time pest, discounts, tiers', () => {
 
   test('audit finding (documented): a FIXED manual discount can zero a whole estimate — no cap exists', () => {
     const res = generateEstimate({ ...BASE, bedArea: 2000, services: { pest: { frequency: 'quarterly' }, lawn: { tier: 'enhanced' } }, manualDiscount: { type: 'FIXED', value: 99999, label: 'audit', internalReason: 'audit' } });
-    expect(Math.abs(res.summary.recurringAnnualAfterDiscount)).toBe(0); // engine returns -0 here (rounding of a negative remainder)
+    // The pest line zeroes; the lawn holds at its $55/application minimum after discounts (9 x $55), so the estimate no longer reaches $0.
+    const lawnNet = line(res, 'lawn_care');
+    expect(res.summary.recurringAnnualAfterDiscount).toBe(constants.LAWN_PRICING_V2.minimumPerVisitAfterDiscount * lawnNet.frequency);
   });
 
   test('margin floors are report-only: Platinum stacking below 35% is surfaced, never enforced', () => {
     const res = generateEstimate({ ...BASE, bedArea: 2000, services: { pest: { frequency: 'quarterly' }, lawn: { tier: 'enhanced' }, mosquito: { tier: 'seasonal9' }, treeShrub: { tier: 'standard', treeCount: 6 } } });
     expect(res.waveGuard.tier).toBe('platinum');
     const lawn = line(res, 'lawn_care');
-    expect(lawn.annualAfterDiscount).toBe(Math.round(lawn.annual * 0.8 * 100) / 100);
+    // Platinum 20% off would net under $55/application, so the lawn clamps at the minimum (2026-11-28); other lines take the full 20%.
+    expect(lawn.annualAfterDiscount).toBe(Math.max(Math.round(lawn.annual * 0.8 * 100) / 100, lawn.minimumAfterDiscountPerVisit * lawn.frequency));
     expect(res.marginWarnings.some((w) => w.service === 'lawn_care' && w.margin < constants.GLOBAL.MARGIN_FLOOR)).toBe(true);
   });
 });
@@ -305,10 +318,13 @@ describe('pricing audit — specialty flat / cost-plus services', () => {
     expect(li.price).toBe(exp.price);
     expect(li.visits).toBe(exp.visits);
   });
-  test('audit finding P2: a missing German roach severity defaults to the cheapest tier with only a flag', () => {
+  test('a missing German roach severity is held as a custom quote instead of defaulting to the cheapest tier', () => {
     const li = line(generateEstimate({ ...BASE, services: { germanRoach: {} } }), 'german_roach');
-    expect(li.severityWasDefaulted).toBe(true);
-    expect(li.price).toBe(constants.SPECIALTY.germanRoach.tiers.light.price);
+    expect(li.severityWasDefaulted).toBe(false);
+    expect(li.quoteRequired).toBe(true);
+    expect(li.requiresCustomQuote).toBe(true);
+    expect(li.customQuoteReason).toBe('german_roach_severity_required');
+    expect(li.price).toBeNull();
   });
   test.each([1, 5, 6, 10, 11, 15, 16, 20])('foam drill %s points: cost ÷ 0.45 (55%% target margin), no floor', (points) => {
     const exp = audit.expectFoamDrill(points);

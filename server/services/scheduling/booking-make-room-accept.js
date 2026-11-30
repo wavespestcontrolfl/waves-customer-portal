@@ -49,7 +49,7 @@ async function lockMakeRoomStops(trx, payload) {
  * (isRefusalCode); the caller turns them into the ordinary slot-taken answer, and its rollback undoes every write.
  * Returns the written visits for the after-commit steps.
  */
-async function writeMakeRoomMoves(trx, { dateStr, techId, payload, deps = null }) {
+async function writeMakeRoomMoves(trx, { dateStr, techId, payload, deps = null, excludeServiceIds = [] }) {
   const apply = require('../day-replan/apply');
   const writerDeps = deps || loadDeps();
   const moves = payload.moves.map((move) => ({ id: move.id, toStart: minutesOf(move.to), widthMin: Number(move.widthMin) }));
@@ -62,7 +62,8 @@ async function writeMakeRoomMoves(trx, { dateStr, techId, payload, deps = null }
     initiator: MOVED_BY,
     reasonCode: MOVED_BY,
   });
-  await apply._internals.assertNoClash(trx, writerDeps, { dateStr, techId, written });
+  const extraExclude = Array.isArray(excludeServiceIds) && excludeServiceIds.length ? { excludeServiceIds } : {};
+  await apply._internals.assertNoClash(trx, writerDeps, { dateStr, techId, written, ...extraExclude });
   return written;
 }
 
@@ -131,7 +132,107 @@ async function reconcileMakeRoomMoves(conn, { today, deps = null }) {
   }
 }
 
+function normalizeMoves(moves) {
+  return (moves || []).map((m) => ({
+    id: String(m.id), from: String(m.from).slice(0, 5), to: String(m.to).slice(0, 5), widthMin: Number(m.widthMin),
+  }));
+}
+
+function sameMoveChain(a, b) {
+  return require('node:util').isDeepStrictEqual(normalizeMoves(a?.moves), normalizeMoves(b?.moves));
+}
+
+function makeRoomConfirmGateOn() {
+  const { bookingMakeRoomMode } = require('./booking-make-room');
+  const { capacityEnabled } = require('./policy');
+  return bookingMakeRoomMode() === 'on' && !capacityEnabled();
+}
+
+async function lockAndReverifyConfirmChain(trx, { verifyArgs, proof1, dateStr, techId }) {
+  const { verifyMakeRoomHour } = require('./booking-make-room');
+  const { lockTechDays } = require('./tech-day-lock');
+  await lockTechDays(trx, [{ techId, date: dateStr }, { techId: null, date: dateStr }]);
+  await lockMakeRoomStops(trx, { moves: proof1.moves });
+  if (!makeRoomConfirmGateOn()) return { reason: 'mode_off' };
+
+  const proof2 = await verifyMakeRoomHour(verifyArgs);
+  if (!Array.isArray(proof2?.moves) || !sameMoveChain(proof1, proof2)) {
+    return { reason: proof2?.reason || 'chain_changed' };
+  }
+  const payload = { date: dateStr, techId, shiftMin: proof2.shiftMin, moves: proof2.moves };
+  const { makeRoomChainClash } = require('../slot-reservation')._internals;
+  if (typeof makeRoomChainClash === 'function' && await makeRoomChainClash(trx, { payload })) {
+    return { reason: 'chain_clash' };
+  }
+  return { payload };
+}
+
+function confirmVerifyInput(trx, opts) {
+  if (!opts) return null;
+  const { dateOnlyString } = require('../../utils/date-only');
+  const dateStr = dateOnlyString(opts.date);
+  const startMin = minutesOf(String(opts.startTime || '').slice(0, 5));
+  if (!opts.techId || !dateStr || !Number.isFinite(startMin)) return null;
+  return {
+    dateStr,
+    verifyArgs: {
+      conn: trx,
+      date: dateStr,
+      startMin,
+      techId: opts.techId,
+      durationMinutes: opts.durationMinutes,
+      point: opts.point,
+      candidateExpectedMinutes: opts.candidateExpectedMinutes,
+      prospectiveService: opts.prospectiveService || null,
+      capabilityRows: opts.capabilityRows || null,
+      zoneSlug: opts.zoneSlug || null,
+      excludeServiceIds: opts.excludeServiceIds || [],
+      admit: opts.admit,
+      placement: opts.placement,
+      now: opts.now || new Date(),
+      deps: opts.deps,
+    },
+  };
+}
+
+/**
+ * Re-verifies, row-locks, and applies Make Room stop shifts inside a booking or
+ * reschedule transaction before occupancy conflict probes run. Fails closed
+ * ({ applied: false, reason }) without moving any stop on race or refusal.
+ */
+async function applyMakeRoomAtConfirm(trx, opts) {
+  if (!makeRoomConfirmGateOn()) return { applied: false, reason: 'mode_not_on' };
+  const input = confirmVerifyInput(trx, opts);
+  if (!input) return { applied: false, reason: 'no_hour' };
+
+  const { verifyMakeRoomHour } = require('./booking-make-room');
+  const proof1 = await verifyMakeRoomHour(input.verifyArgs);
+  if (!Array.isArray(proof1?.moves) || !proof1.moves.length) {
+    return { applied: false, reason: proof1?.reason || 'unproven' };
+  }
+
+  const verified = await lockAndReverifyConfirmChain(trx, {
+    verifyArgs: input.verifyArgs, proof1, dateStr: input.dateStr, techId: opts.techId,
+  });
+  if (!verified.payload) return { applied: false, reason: verified.reason };
+
+  try {
+    const excludeServiceIds = input.verifyArgs.excludeServiceIds;
+    const written = await writeMakeRoomMoves(trx, {
+      dateStr: input.dateStr,
+      techId: opts.techId,
+      payload: verified.payload,
+      ...(Array.isArray(excludeServiceIds) && excludeServiceIds.length ? { excludeServiceIds } : {}),
+    });
+    scheduleMakeRoomAfterCommit(trx, { dateStr: input.dateStr, written });
+    return { applied: true, written };
+  } catch (err) {
+    if (!isRefusalCode(err.code)) throw err;
+    return { applied: false, reason: `move_${err.code}` };
+  }
+}
+
 module.exports = {
-  lockMakeRoomStops, writeMakeRoomMoves, makeRoomAfterCommit, scheduleMakeRoomAfterCommit, reconcileMakeRoomMoves, isRefusalCode,
-  _internals: { REFUSAL_CODES, REPAIR_LOOKBACK_DAYS, minutesOf },
+  lockMakeRoomStops, writeMakeRoomMoves, makeRoomAfterCommit, scheduleMakeRoomAfterCommit, reconcileMakeRoomMoves, applyMakeRoomAtConfirm, isRefusalCode,
+  _internals: { REFUSAL_CODES, REPAIR_LOOKBACK_DAYS, minutesOf, sameMoveChain },
 };

@@ -131,7 +131,10 @@ postgres('visit on hold on PostgreSQL', () => {
     test('a technician hold re-checks ownership on the locked row: another technician is refused, the owner is let in', async () => {
       const techA = randomUUID();
       const techB = randomUUID();
-      await trx('technicians').insert([{ id: techA, name: 'Tech A' }, { id: techB, name: 'Tech B' }]);
+      await trx('technicians').insert([
+        { id: techA, name: 'Tech A', employment_status: 'active', field_dispatchable: true, active: true },
+        { id: techB, name: 'Tech B', employment_status: 'active', field_dispatchable: true, active: true },
+      ]);
       const id = await visit({ technician_id: techB });
       const asTech = (technicianId) => ({ techRole: 'technician', technicianId });
       await expect(hold.putVisitOnHold({ visitId: id, scopeReq: asTech(techA) })).rejects.toMatchObject({ status: 404 });
@@ -187,7 +190,10 @@ postgres('visit on hold on PostgreSQL', () => {
     test('with multi-technician confirm on, another technician\'s booking does not block the release', async () => {
       const techA = randomUUID();
       const techB = randomUUID();
-      await trx('technicians').insert([{ id: techA, name: 'Tech A' }, { id: techB, name: 'Tech B' }]);
+      await trx('technicians').insert([
+        { id: techA, name: 'Tech A', employment_status: 'active', field_dispatchable: true, active: true },
+        { id: techB, name: 'Tech B', employment_status: 'active', field_dispatchable: true, active: true },
+      ]);
       const date = ymdOffset(8);
       const id = await visit({ scheduled_date: date, technician_id: techA });
       await hold.putVisitOnHold({ visitId: id });
@@ -467,7 +473,7 @@ postgres('visit on hold on PostgreSQL', () => {
     });
 
     test('day 14 rings ONE bell, never again, and the bell closes when the hold ends', async () => {
-      const id = await visit({ scheduled_date: ymdOffset(-1) });
+      const id = await visit({ scheduled_date: ymdOffset(2) });
       await trx('scheduled_services').where({ id }).update({ held_at: new Date(Date.now() - 15 * 86400000), hold_note: 'x' });
       const young = await visit();
       await trx('scheduled_services').where({ id: young }).update({ held_at: new Date(Date.now() - 5 * 86400000) });
@@ -716,6 +722,223 @@ postgres('visit on hold on PostgreSQL', () => {
       } finally {
         spy.mockRestore();
       }
+    });
+  });
+
+  describe('Part B: day-7 draft, call/text hold suggestion, 2-hold cancel risk', () => {
+    test('migration down/up restores and removes visit_hold_checkin trigger exemption and unique index', async () => {
+      const mig = require('../models/migrations/20261130010000_visit_hold_checkin_drafts');
+      await mig.down(trx);
+      await mig.up(trx);
+      const vId = await visit({ held_at: new Date(Date.now() - 8 * 86400000) });
+      const ref = `${hold.DRAFT_REF_PREFIX}${vId}`;
+      await trx('message_drafts').insert({
+        customer_id: customerId,
+        draft_response: 'Hi Synthetic, checking in on your visit.',
+        intent: hold.DRAFT_INTENT,
+        status: 'pending',
+        source_ref: ref,
+      });
+      await expect(trx('message_drafts').insert({
+        customer_id: customerId,
+        draft_response: 'Duplicate draft',
+        intent: hold.DRAFT_INTENT,
+        status: 'pending',
+        source_ref: ref,
+      })).rejects.toThrow();
+    });
+
+    test('day 7 creates one pending DRAFT (never auto-sent), skips opt-outs, and retires when hold ends', async () => {
+      await trx('customers').where({ id: customerId }).update({ phone: '+19415550111' });
+      const day6 = await visit({ held_at: new Date(Date.now() - 6 * 86400000) });
+      const day7 = await visit({ held_at: new Date(Date.now() - 7 * 86400000) });
+
+      const optedOutCust = randomUUID();
+      await trx('customers').insert({
+        id: optedOutCust, first_name: 'Opt', last_name: 'Out', email: `${optedOutCust}@example.invalid`,
+        phone: '+19415550112',
+      });
+      await trx('notification_prefs').insert({ customer_id: optedOutCust, sms_enabled: false });
+      const optedOutVisit = randomUUID();
+      await trx('scheduled_services').insert({
+        id: optedOutVisit, customer_id: optedOutCust, scheduled_date: ymdOffset(5), service_type: 'Quarterly Pest Control',
+        status: 'confirmed', window_start: '09:00', window_end: '11:00', held_at: new Date(Date.now() - 9 * 86400000),
+      });
+
+      const first = await hold.runVisitHoldSweep({ conn: trx });
+      expect(first.draftsCreated).toBe(1);
+      const drafts = await trx('message_drafts').where({ intent: hold.DRAFT_INTENT, customer_id: customerId });
+      expect(drafts).toHaveLength(1);
+      expect(drafts[0].status).toBe('pending');
+      expect(drafts[0].purpose).toBe('appointment');
+      expect(drafts[0].sms_log_id).toBeNull();
+      expect(drafts[0].source_ref).toBe(`${hold.DRAFT_REF_PREFIX}${day7}`);
+      expect(drafts[0].draft_response).toContain('Waves');
+      expect(await trx('message_drafts').where({ intent: hold.DRAFT_INTENT, source_ref: `${hold.DRAFT_REF_PREFIX}${day6}` })).toHaveLength(0);
+      expect(await trx('message_drafts').where({ intent: hold.DRAFT_INTENT, source_ref: `${hold.DRAFT_REF_PREFIX}${optedOutVisit}` })).toHaveLength(0);
+
+      // Day 8 sweep does not create a second draft.
+      const second = await hold.runVisitHoldSweep({ conn: trx });
+      expect(second.draftsCreated).toBe(0);
+
+      // Releasing the hold retires the pending draft automatically.
+      await hold.releaseVisitHold({ visitId: day7, conn: trx });
+      const retired = await trx('message_drafts').where({ id: drafts[0].id }).first();
+      expect(retired.status).toBe('rejected');
+    });
+
+    test('approving a visit_hold_checkin draft after the hold ended retires it with 409 VISIT_HOLD_ENDED', async () => {
+      const adminId = randomUUID();
+      await trx('technicians').insert({ id: adminId, name: 'Admin Reviewer', role: 'admin' });
+      await trx('customers').where({ id: customerId }).update({ phone: '+19415550113' });
+      const vId = await visit({ held_at: new Date(Date.now() - 8 * 86400000) });
+      const [draft] = await trx('message_drafts').insert({
+        customer_id: customerId,
+        draft_response: 'Hi Synthetic, checking in on your visit.',
+        intent: hold.DRAFT_INTENT,
+        status: 'pending',
+        source_ref: `${hold.DRAFT_REF_PREFIX}${vId}`,
+        flags: JSON.stringify({ origin: hold.DRAFT_INTENT, visit_id: vId, toPhone: '+19415550113' }),
+      }).returning('*');
+
+      // Hold ended before owner clicked approve.
+      await trx('scheduled_services').where({ id: vId }).update({ held_at: null, hold_released_at: new Date() });
+
+      const express = require('express');
+      const app = express();
+      app.use(express.json());
+      const adminAuth = require('../middleware/admin-auth');
+      const authSpy = jest.spyOn(adminAuth, 'adminAuthenticate').mockImplementation((req, _res, next) => {
+        req.technicianId = adminId;
+        req.techRole = 'admin';
+        next();
+      });
+      const adminSpy = jest.spyOn(adminAuth, 'requireAdmin').mockImplementation((_req, _res, next) => next());
+      const techOrAdminSpy = jest.spyOn(adminAuth, 'requireTechOrAdmin').mockImplementation((_req, _res, next) => next());
+      app.use('/api/admin/drafts', require('../routes/admin-drafts'));
+      const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
+      try {
+        const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/drafts/${draft.id}/approve`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        expect(res.status).toBe(409);
+        const body = await res.json();
+        expect(body.code).toBe('VISIT_HOLD_ENDED');
+        expect((await trx('message_drafts').where({ id: draft.id }).first()).status).toBe('rejected');
+      } finally {
+        authSpy.mockRestore();
+        adminSpy.mockRestore();
+        techOrAdminSpy.mockRestore();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+
+    test('call and text "I will get back to you" suggest hold via bell buttons and never auto-hold', async () => {
+      const suggestions = require('../services/visit-hold-suggestions');
+      const { withAlertButtons, runAlertButton } = require('../services/admin-alert-buttons');
+      const techId = randomUUID();
+      await trx('technicians').insert({ id: techId, name: 'Admin Reviewer', role: 'admin' });
+      const vId = await visit({ scheduled_date: ymdOffset(4) });
+
+      // Agent-only phrase does not suggest hold.
+      const agentRes = await suggestions.suggestVisitHoldFromCall({
+        callId: randomUUID(),
+        customerId,
+        transcript: 'Agent: I will get back to you soon.\nCaller: Okay thanks.',
+        conn: trx,
+      });
+      expect(agentRes.raised).toBe(false);
+
+      // Customer SMS deferral phrase raises suggestion bell without holding the visit.
+      const smsRes = await suggestions.suggestVisitHoldFromText({
+        customerId,
+        smsLogId: randomUUID(),
+        body: "I'll get back to you when we are back from vacation.",
+        conn: trx,
+      });
+      expect(smsRes).toMatchObject({ raised: true, visitId: vId });
+      expect((await row(vId)).held_at).toBeNull();
+
+      const { _private: { NOTIFICATION_VERSION_SQL } } = require('../services/notification-service');
+      const [alert] = await trx('notifications')
+        .where({ recipient_type: 'admin' })
+        .whereRaw("metadata->>'dedupeKey' = ?", [`${suggestions.SUGGEST_KEY_PREFIX}${vId}`])
+        .select('*', trx.raw(`${NOTIFICATION_VERSION_SQL} AS version`));
+      expect(alert).toBeTruthy();
+
+      const [served] = await withAlertButtons([alert], { role: 'admin' });
+      expect(served.actions.map((a) => a.id)).toEqual(['put_on_hold', 'not_now']);
+
+      const tap = await runAlertButton({
+        notificationId: alert.id,
+        actionId: 'put_on_hold',
+        version: alert.version,
+        technicianId: techId,
+        role: 'admin',
+      });
+      expect(tap.status).toBe(200);
+      const heldVisit = await row(vId);
+      expect(heldVisit.held_at).not.toBeNull();
+      expect(heldVisit.hold_note).toContain('will call back');
+      expect((await trx('notifications').where({ id: alert.id }).first()).done_at).not.toBeNull();
+
+      // A second visit tested with "Not now" leaves the visit on schedule.
+      const v2 = await visit({ scheduled_date: ymdOffset(8) });
+      const callRes = await suggestions.suggestVisitHoldFromCall({
+        callId: randomUUID(),
+        customerId,
+        transcript: 'Agent: How does next week look?\nCaller: We are not ready, I will get back to you.',
+        conn: trx,
+      });
+      expect(callRes).toMatchObject({ raised: true, visitId: v2 });
+      const [alert2] = await trx('notifications')
+        .where({ recipient_type: 'admin' })
+        .whereRaw("metadata->>'dedupeKey' = ?", [`${suggestions.SUGGEST_KEY_PREFIX}${v2}`])
+        .select('*', trx.raw(`${NOTIFICATION_VERSION_SQL} AS version`));
+      const dismissTap = await runAlertButton({
+        notificationId: alert2.id,
+        actionId: 'not_now',
+        version: alert2.version,
+        technicianId: techId,
+        role: 'admin',
+      });
+      expect(dismissTap.status).toBe(200);
+      expect((await row(v2)).held_at).toBeNull();
+    });
+
+    test('2 consecutive holds set cancelRisk on listHeldVisits and mark high churn risk', async () => {
+      const otherCust = randomUUID();
+      await trx('customers').insert({
+        id: otherCust, first_name: 'Other', last_name: 'Hold', email: `${otherCust}@example.invalid`,
+        phone: '+19415550114',
+      });
+      const otherVisit = randomUUID();
+      await trx('scheduled_services').insert({
+        id: otherVisit, customer_id: otherCust, scheduled_date: ymdOffset(4), service_type: 'Quarterly Pest Control',
+        status: 'confirmed', window_start: '10:00', window_end: '12:00',
+      });
+      await hold.putVisitOnHold({ visitId: otherVisit, conn: trx });
+
+      const firstId = await visit({ scheduled_date: ymdOffset(-20), status: 'skipped', hold_released_at: new Date(Date.now() - 10 * 86400000) });
+      const secondId = await visit({ scheduled_date: ymdOffset(3), status: 'confirmed' });
+      await hold.putVisitOnHold({ visitId: secondId, conn: trx });
+
+      const listed = await hold.listHeldVisits({ conn: trx });
+      const item = listed.find((r) => r.id === secondId);
+      expect(item).toBeTruthy();
+      expect(item.cancelRisk).toBe(true);
+      expect(listed.find((r) => r.id === otherVisit).cancelRisk).toBe(false);
+
+      const health = require('../services/customer-health');
+      const signals = await health.detectChurnSignals(customerId, { overall: 75, payment: 80, service: 70, engagement: 70, satisfaction: 80, loyalty: 70, growth: 70, scoreChange30d: 0 });
+      expect(signals.some((s) => s.signal === 'consecutive_visit_holds')).toBe(true);
+
+      // Completing a visit between holds resets the consecutive hold streak.
+      await trx('scheduled_services').where({ id: firstId }).update({ status: 'completed', hold_released_at: null });
+      const listedAfter = await hold.listHeldVisits({ conn: trx });
+      expect(listedAfter.find((r) => r.id === secondId).cancelRisk).toBe(false);
     });
   });
 });

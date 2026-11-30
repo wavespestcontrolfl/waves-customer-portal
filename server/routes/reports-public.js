@@ -12,7 +12,7 @@ const {
   redactInspectionFeeCues,
   redactInspectionFeeCuesForType,
   redactSpecificAmounts,
-  projectRecordedFeeValues,
+  resolveProjectRecordedFeeValues,
   projectTypeFreeTextKeys,
   projectTypeHasInternalFindingKeys,
   // A legacy archived FDACS PDF was rendered from RAW findings AND raw photo
@@ -70,17 +70,36 @@ function suppressedTypedReport(record) {
   return Boolean(mode) && mode !== 'auto_send';
 }
 
+async function serviceReportSuppressedOrHeld(record) {
+  if (suppressedTypedReport(record)) return true;
+  let notes = record?.structured_notes;
+  if (typeof notes === 'string') {
+    try { notes = JSON.parse(notes); } catch { notes = null; }
+  }
+  const { isServiceRecordProjectReportHeld } = require('../services/project-report-hold');
+  return isServiceRecordProjectReportHeld(notes, db, {
+    serviceRecordId: record?.id || null,
+    scheduledServiceId: record?.scheduled_service_id || null,
+    serviceType: record?.service_type || null,
+    reportTemplateVersion: record?.report_template_version || null,
+  });
+}
+
+async function resolvePublicProjectFeeValues(project, typeCarriesFee) {
+  if (!typeCarriesFee) return [];
+  const lastFiling = project?.project_type === 'wdo_inspection' ? servedWdoFiling(project) : null;
+  const resolved = await resolveProjectRecordedFeeValues(project);
+  if (!Array.isArray(lastFiling?.fee_values) || !lastFiling.fee_values.length) return resolved;
+  return [...new Set([...lastFiling.fee_values, ...resolved])];
+}
+
 // Seasonal pest forecast for the V2 report dashboards (pest + mosquito).
-// Best-effort with a hard 4s cap — a forecast/network hiccup must never
-// block or slow a report render.
+// Non-blocking lookup (350ms cold cap + stale-while-revalidate on same-day
+// cached entries) so an external weather call never slows a report open.
 async function fetchSeasonalForecastSafe(zip) {
   try {
-    const { getForecast } = require('../services/pest-forecast/forecast');
-    const timer = new Promise((resolve) => {
-      const t = setTimeout(() => resolve(null), 4000);
-      if (t.unref) t.unref();
-    });
-    return await Promise.race([getForecast({ zip }), timer]);
+    const { getForecastFast } = require('../services/pest-forecast/forecast');
+    return await getForecastFast({ zip }, { timeoutMs: 350 });
   } catch {
     return null;
   }
@@ -127,8 +146,8 @@ router.param('token', async (req, res, next, token) => {
     if (req.method === 'POST' && RATE_LIMITED_WRITE_RE.test(req.path || '')) return next();
     const record = await db('service_records')
       .where({ report_view_token: token })
-      .first('id', 'structured_notes');
-    if (!record || !suppressedTypedReport(record)) return next();
+      .first('id', 'structured_notes', 'scheduled_service_id', 'service_type', 'report_template_version');
+    if (!record || !(await serviceReportSuppressedOrHeld(record))) return next();
     // Staff bypass is READ-only review access. Writes on suppressed reports
     // mirror customer read eligibility and are rejected for everyone — a
     // staff token must not store customer state (ratings, events, questions)
@@ -182,6 +201,7 @@ const {
 const { pestReportV2PdfSignature } = require('../services/service-report/pest-report-v2');
 const { attachTermiteReportV2, termiteReportV2PdfSignature } = require('../services/service-report/termite-report-v2');
 const { cockroachReportV2PdfSignature, cockroachReportV2RenderedSignature, attachCockroachReportV2 } = require('../services/service-report/cockroach-report-v2');
+const { resolveLivingVisualsMeta } = require('../services/service-report/living-visuals-meta');
 const { reserviceReportPdfSignature, reserviceReportRenderedSignature, reserviceTrendsPdfSignature, reserviceReportCopyGateOn } = require('../services/service-report/reservice-report');
 const { reserviceCardRenderFence } = require('../services/service-report/reservice-report-card');
 const { reportPhotoSetPdfSignature } = require('../services/service-report/photo-set-signature');
@@ -413,6 +433,62 @@ async function recordServiceReportEvent(service, eventName, channel, req, metada
   }
 }
 
+async function loadReportOffers(service, { mode, composeOffers, suppressedOrHeld }) {
+  let crossSell = null;
+  let referral = null;
+  const callbackSuppressesOffers = reserviceReportCopyGateOn() && service?.is_callback === true;
+  if (mode === 'live' && composeOffers && !callbackSuppressesOffers) {
+    const { isEnabled } = require('../config/feature-gates');
+    if (!suppressedOrHeld && isEnabled('reportCrossSell')) {
+      const { buildReportCrossSell } = require('../services/service-report/cross-sell');
+      await Promise.all([
+        (async () => {
+          try {
+            crossSell = await buildReportCrossSell(service, db);
+          } catch { crossSell = null; }
+        })(),
+        (async () => {
+          try {
+            referral = await require('../services/referral-share').composeReferralCard({ customerId: service.customer_id });
+          } catch (err) {
+            logger.warn(`[reports-public] referral card suppressed: ${err.message}`);
+          }
+        })(),
+      ]);
+    }
+  }
+  return { crossSell, referral };
+}
+
+function shouldPrefetchSeasonalForecast(service) {
+  if (!service?.zip) return false;
+  let typedType = null;
+  if (service.service_data) {
+    try {
+      const parsed = typeof service.service_data === 'string' ? JSON.parse(service.service_data) : service.service_data;
+      typedType = parsed?.typedReportSnapshot?.type || null;
+    } catch { typedType = null; }
+  }
+  const serviceLine = service.service_line || detectServiceLine(service.service_type);
+  const { isCockroachTypedReportType } = require('../services/service-report/pest-report-v2');
+  if (process.env.PEST_REPORT_V2 === 'true' && serviceLine === 'pest' && !isCockroachTypedReportType(typedType)) {
+    return true;
+  }
+  return process.env.MOSQUITO_REPORT_V2 === 'true'
+    && serviceLine === 'mosquito'
+    && !typedType
+    && isRecurringMosquitoServiceType(service.service_type);
+}
+
+function maybeAttachLawnWateringCloseOut(data, service, { mode, lawnWateringCloseOut }) {
+  if (mode !== 'live' || !lawnWateringCloseOut) return Promise.resolve();
+  const gates = require('../config/feature-gates');
+  if (typeof gates.lawnWateringForecastLive === 'function' && gates.lawnWateringForecastLive()) {
+    return attachLawnWateringCloseOut(data, service);
+  }
+  return Promise.resolve();
+}
+
 async function buildServiceReportV1ResponseData(service, token, {
   mode = 'live',
   pestPressureConfig,
@@ -471,6 +547,9 @@ async function buildServiceReportV1ResponseData(service, token, {
   // skipped, and the record-keyed dynamic context (AI summary cache insert,
   // pressure/neighborhood reads) is not built: it has no record to key on.
   preview = false,
+  // Optional pre-resolved suppression/hold verdict from the route handler to
+  // avoid running the hold check a second time on the same request.
+  suppressedOrHeld: precomputedSuppressedOrHeld,
 } = {}) {
   // staffViewer gates internal_only companion sections (combined-service
   // completions): report-data omits them from customer payloads entirely.
@@ -484,6 +563,23 @@ async function buildServiceReportV1ResponseData(service, token, {
   // (codex P0 2026-09-28): report-data.js populates it as a side effect but
   // never attaches those facts to `data` itself, so they can only reach the
   // pest V2 expectations builder below, never the public JSON/PDF payload.
+  const isV1Template = service?.report_template_version === 'service_report_v1';
+  const suppressedPromise = isV1Template
+    ? (precomputedSuppressedOrHeld !== undefined
+      ? Promise.resolve(Boolean(precomputedSuppressedOrHeld))
+      : Promise.resolve().then(() => serviceReportSuppressedOrHeld(service)))
+    : Promise.resolve(false);
+  // Start read-only offers (cross-sell + referral) and seasonal forecast
+  // prefetch concurrently with buildReportV1Data so independent DB/pricing/
+  // weather roundtrips overlap instead of running sequentially at the tail.
+  const offersPromise = isV1Template
+    ? suppressedPromise
+      .then((isSuppressed) => loadReportOffers(service, { mode, composeOffers, suppressedOrHeld: isSuppressed }))
+      .catch(() => ({ crossSell: null, referral: null }))
+    : Promise.resolve({ crossSell: null, referral: null });
+  const prefetchedForecastPromise = (isV1Template && !preview && shouldPrefetchSeasonalForecast(service))
+    ? fetchSeasonalForecastSafe(service.zip)
+    : null;
   const expectationFactsOut = {};
   const data = await buildReportV1Data(service, token, db, {
     pestPressureConfig, staffViewer, mode, pinnedLawnAssessmentId, pinnedWeekPlanAvailableAt,
@@ -495,18 +591,13 @@ async function buildServiceReportV1ResponseData(service, token, {
     lawnWaterInRain,
     preview,
   });
-  if (service?.report_template_version !== 'service_report_v1') return data;
+  if (!isV1Template) return data;
 
   // nextAppointment + the V2 snapshot's nextVisit are LIVE-VIEW ONLY — the
   // shared helper documents why and also covers the queued PDF renderer,
   // which builds its payload outside this function (audit 2026-07-18 P2 +
   // codex r2).
   if (mode !== 'live') stripLiveOnlyScheduleFields(data);
-  else if (lawnWateringCloseOut) {
-    // Gate read at call time; a partial gates module (route test doubles) reads as off.
-    const gates = require('../config/feature-gates');
-    if (typeof gates.lawnWateringForecastLive === 'function' && gates.lawnWateringForecastLive()) await attachLawnWateringCloseOut(data, service);
-  }
 
   // The tech photo card is LIVE-VIEW ONLY for the same reason (Codex P2 on
   // #2614): the PDF cache key doesn't vary on GATE_REPORT_TECH_PHOTO, so a
@@ -557,14 +648,32 @@ async function buildServiceReportV1ResponseData(service, token, {
   // but we pass the resolved value to avoid a redundant DB roundtrip
   // (the visibility check loads config + score row).
   const omitPestPressureContext = data.pestPressure === null;
-  const dynamicContext = preview
-    ? { mode }
-    : await buildServiceReportDynamicContext({
-      recordId: service.id,
-      mode,
-      omitPestPressureContext,
-      pestPressureConfig,
-    });
+  const { buildPestReportV2, buildCustomerConcernCard, isCockroachTypedReportType } = require('../services/service-report/pest-report-v2');
+  const needsPestForecast = !preview
+    && process.env.PEST_REPORT_V2 === 'true'
+    && data.serviceLine === 'pest'
+    && !isCockroachTypedReportType(data.typedReport?.type);
+  const needsMosquitoForecast = !preview
+    && process.env.MOSQUITO_REPORT_V2 === 'true'
+    && data.serviceLine === 'mosquito'
+    && !data.typedReport
+    && isRecurringMosquitoServiceType(service.service_type);
+  const forecastPromise = (needsPestForecast || needsMosquitoForecast)
+    ? (prefetchedForecastPromise || fetchSeasonalForecastSafe(service.zip))
+    : Promise.resolve(null);
+  const [, dynamicContext, prefetchedForecast, suppressedOrHeld] = await Promise.all([
+    maybeAttachLawnWateringCloseOut(data, service, { mode, lawnWateringCloseOut }),
+    preview
+      ? Promise.resolve({ mode })
+      : buildServiceReportDynamicContext({
+        recordId: service.id,
+        mode,
+        omitPestPressureContext,
+        pestPressureConfig,
+      }),
+    forecastPromise,
+    suppressedPromise,
+  ]);
   // Suppressed typed reports (internal_only shadow / disabled kill switch)
   // reach this builder only for staff viewers — the param gate 404s everyone
   // else. No PDF exists for these records (renders are deferred until
@@ -606,15 +715,9 @@ async function buildServiceReportV1ResponseData(service, token, {
   // Summary (narrative slot), the What-we-found tiles, and the activity
   // gauge, all of which the dashboard would otherwise suppress. The same
   // classifier drives the PDF cache suffix (pest-report-v2.js).
-  const { buildPestReportV2, buildCustomerConcernCard, isCockroachTypedReportType } = require('../services/service-report/pest-report-v2');
-  if (
-    process.env.PEST_REPORT_V2 === 'true'
-    && data.serviceLine === 'pest'
-    && !isCockroachTypedReportType(data.typedReport?.type)
-    && dynamicContext.premiumExperience
-  ) {
+  const livingVisuals = await resolveLivingVisualsMeta({ data, service, dynamicContext, mode, preview, knex: db });
+  if (needsPestForecast && dynamicContext.premiumExperience) {
     try {
-      const forecast = await fetchSeasonalForecastSafe(service.zip);
       const pestReportV2 = buildPestReportV2({
         premiumExperience: dynamicContext.premiumExperience,
         pestPressure: data.pestPressure,
@@ -626,7 +729,7 @@ async function buildServiceReportV1ResponseData(service, token, {
         // here drops the hero's compact pill on typed visits so the reading
         // shows once; recurring reports keep the hero metric as before.
         activity: data.typedReport ? null : data.activity,
-        forecast,
+        forecast: prefetchedForecast,
         // Tech-reviewed AI report copy. Typed reports are gated out here —
         // their Today's Result card already renders the same copy, so the
         // hero showing it too would print the text twice on one page.
@@ -673,6 +776,9 @@ async function buildServiceReportV1ResponseData(service, token, {
         // spider section's residual-evidence check can tell a genuine eave
         // TREATMENT from a sweep.
         actionEntries: completedProtocolActionEntries(service),
+        techCareCard: livingVisuals.techCareCard,
+        protectionStreak: livingVisuals.protectionStreak,
+        fourteenDayTimeline: livingVisuals.fourteenDayTimeline,
       });
       if (pestReportV2) data.pestReportV2 = pestReportV2;
     } catch { /* best-effort — never block the report */ }
@@ -702,26 +808,22 @@ async function buildServiceReportV1ResponseData(service, token, {
   // the purpose-built activity gauge the dashboard would suppress, and
   // legacy pre-typed-cutover one-time labels must not get recurring
   // "between visits" copy. Best-effort, never blocks.
-  if (
-    process.env.MOSQUITO_REPORT_V2 === 'true'
-    && data.serviceLine === 'mosquito'
-    && !data.typedReport
-    && isRecurringMosquitoServiceType(service.service_type)
-    && dynamicContext.premiumExperience
-  ) {
+  if (needsMosquitoForecast && dynamicContext.premiumExperience) {
     try {
-      const forecast = await fetchSeasonalForecastSafe(service.zip);
       const mosquitoReportV2 = buildMosquitoReportV2({
         premiumExperience: dynamicContext.premiumExperience,
         pestPressure: data.pestPressure,
         activity: data.activity,
         findings: data.findings || [],
         applications: data.applications || [],
-        forecast,
+        forecast: prefetchedForecast,
         // Same typed-report double-print guard as the pest hero.
         technicianReport: !data.typedReport && data.summarySource === 'technician_report'
           ? data.summary
           : null,
+        techCareCard: livingVisuals.techCareCard,
+        protectionStreak: livingVisuals.protectionStreak,
+        fourteenDayTimeline: livingVisuals.fourteenDayTimeline,
       });
       if (mosquitoReportV2) data.mosquitoReportV2 = mosquitoReportV2;
     } catch { /* best-effort — never block the report */ }
@@ -730,11 +832,16 @@ async function buildServiceReportV1ResponseData(service, token, {
   // Termite Report V2 — station-protection dashboard for termite BAIT
   // STATION visits (flag-gated). ONE composer shared with the queued PDF
   // renderer (pdf-queue.js) — see attachTermiteReportV2.
-  attachTermiteReportV2(data, service);
+  attachTermiteReportV2(data, service, {
+    techCareCard: livingVisuals.techCareCard,
+    protectionStreak: livingVisuals.protectionStreak,
+  });
 
   // Cockroach Report V2 — treatment-program dashboard for cockroach typed
   // primaries (flag-gated). Same ONE-composer contract as termite.
-  attachCockroachReportV2(data, service);
+  attachCockroachReportV2(data, service, {
+    techCareCard: livingVisuals.techCareCard,
+  });
 
   // Product TARGETS are free text from the tech's picker, so a chip can carry
   // a compliance claim the permanent PDF would print verbatim (codex P1
@@ -760,7 +867,7 @@ async function buildServiceReportV1ResponseData(service, token, {
     }
   }
 
-  if (suppressedTypedReport(service)) {
+  if (suppressedOrHeld) {
     return { ...data, dynamicContext, pdfUrl: null, internalOnly: true, ...(staffViewer ? { staffViewer: true } : {}) };
   }
 
@@ -770,39 +877,14 @@ async function buildServiceReportV1ResponseData(service, token, {
   // vary on this gate, so a non-live render must never carry it in either
   // gate direction. Best-effort by contract: the builder returns null on any
   // failure/suppression and the report renders exactly as today.
-  let crossSell = null;
-  let referral = null;
   // Owner 2026-08-30 (extends the R4 review-ask ruling): a complaint-driven
   // visit is the wrong moment for an upsell quote or a referral ask, just
   // as it is for a Google ask — callback reports carry neither card while
   // the re-service gate is on. Gate-dark keeps today's behavior.
   const callbackSuppressesOffers = reserviceReportCopyGateOn() && data.isCallback === true;
-  if (mode === 'live' && composeOffers && !callbackSuppressesOffers) {
-    const { isEnabled } = require('../config/feature-gates');
-    if (isEnabled('reportCrossSell')) {
-      const { buildReportCrossSell } = require('../services/service-report/cross-sell');
-      crossSell = await buildReportCrossSell(service, db);
-      // The referral card rides the SAME gate + payload (codex #3367 r5),
-      // and its copy is composed from the LIVE referral program settings
-      // (codex PR r1): a disabled program suppresses the card entirely.
-      // Best-effort: unreadable settings suppress the card. STRICT read
-      // (codex #3367 PR r2): getSettings() falls back to program-active
-      // $25/$25 defaults on a failed or absent row — no live row, no card.
-      // ONE composer (services/referral-share.js) shared with the estimate
-      // screens: static headline + CTA, plus the offer line while
-      // GATE_REFERRAL_STEP2 is on (amounts from the live settings, the
-      // member sentence dropped at the yearly limit). The customer's code
-      // and share text are NOT composed here — rendering a report is a
-      // read, and enrolling a promoter row on a public GET would be a
-      // durable write per view (staff QA reads included). The card's button
-      // fetches them from POST /:token/referral-link on the explicit tap.
-      try {
-        referral = await require('../services/referral-share').composeReferralCard({ customerId: service.customer_id });
-      } catch (err) {
-        logger.warn(`[reports-public] referral card suppressed: ${err.message}`);
-      }
-    }
-  }
+  const { crossSell, referral } = callbackSuppressesOffers
+    ? { crossSell: null, referral: null }
+    : await offersPromise;
 
   return {
     ...data,
@@ -893,7 +975,7 @@ router.get('/project/:token/data', async (req, res, next) => {
     // VALUE pass — a paraphrase without the literal cue ("the $250 charge")
     // is caught on every one of these surfaces (codex #2817).
     const typeCarriesFee = projectTypeHasInternalFindingKeys(project.project_type);
-    const feeValues = typeCarriesFee ? projectRecordedFeeValues(project) : [];
+    const feeValues = await resolvePublicProjectFeeValues(project, typeCarriesFee);
     const freeTextKeys = projectTypeFreeTextKeys(project.project_type);
     const scrubText = (text) => {
       if (!typeCarriesFee || !text) return text;
@@ -1185,8 +1267,9 @@ router.get('/project/:token/fdacs-pdf', async (req, res, next) => {
       }
       throw err;
     }
+    const disposition = String(req.query?.download || '') === '1' ? 'attachment' : 'inline';
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'inline; filename="FDACS-13645.pdf"');
+    res.setHeader('Content-Disposition', `${disposition}; filename="FDACS-13645.pdf"`);
     object.Body.on('error', (err) => {
       logger.warn(`[reports-public] FDACS filing stream failed for ${project.id}: ${err.message}`);
       if (!res.headersSent) res.status(502).end();
@@ -1209,9 +1292,9 @@ router.post('/:token/events', reportEventLimiter, crossSellActionLimiter, async 
     if (!service || service.report_template_version !== 'service_report_v1') {
       return res.status(404).json({ error: 'Report not found' });
     }
-    // Suppressed reports take no event writes from anyone — this route is
+    // Suppressed/held reports take no event writes from anyone — this route is
     // skipped by the central param gate so its limiter runs before DB work.
-    if (suppressedTypedReport(service)) {
+    if (await serviceReportSuppressedOrHeld(service)) {
       return res.status(404).json({ error: 'Report not found' });
     }
 
@@ -1616,7 +1699,7 @@ router.post('/:token/referral-link', reportEventLimiter, crossSellActionLimiter,
     if (!service || service.report_template_version !== 'service_report_v1' || !service.customer_id) {
       return res.status(404).json({ error: 'Report not found' });
     }
-    if (suppressedTypedReport(service)) {
+    if (await serviceReportSuppressedOrHeld(service)) {
       return res.status(404).json({ error: 'Report not found' });
     }
     // Callback reports no longer render the referral card (owner
@@ -1682,9 +1765,9 @@ router.post('/:token/pest-pressure/client-rating', reportEventLimiter, async (re
     if (!service || service.report_template_version !== 'service_report_v1') {
       return res.status(404).json({ error: 'Report not found' });
     }
-    // Suppressed reports take no rating writes from anyone — this route is
+    // Suppressed/held reports take no rating writes from anyone — this route is
     // skipped by the central param gate so its limiter runs before DB work.
-    if (suppressedTypedReport(service)) {
+    if (await serviceReportSuppressedOrHeld(service)) {
       return res.status(404).json({ error: 'Report not found' });
     }
 
@@ -2055,7 +2138,7 @@ router.get('/:token', async (req, res, next) => {
     // Suppressed-report access is enforced by the router.param('token')
     // gate; reaching here with a suppressed record means a staff viewer —
     // their shadow reviews aren't customer views.
-    if (!suppressedTypedReport(service)) await trackServiceReportView(service);
+    if (!(await serviceReportSuppressedOrHeld(service))) await trackServiceReportView(service);
 
     if (service.report_template_version === 'service_report_v1') {
       // Embed a hash of Pest Pressure visibility-affecting config in the
@@ -2441,16 +2524,11 @@ router.get('/:token/data', async (req, res, next) => {
     // staff read of a customer-visible report (reviewing a shadowed
     // companion section) must not stamp report_viewed_at or log a customer
     // report_viewed activity (Codex P2).
-    const staffViewer = await staffCanViewSuppressed(req);
-
-    // Suppressed-report access is enforced by the router.param('token')
-    // gate; a suppressed record here means a staff viewer. Staff reads of
-    // customer-visible reports skip tracking the same way.
-    if (mode === 'live' && !staffViewer && !suppressedTypedReport(service)) {
-      await trackServiceReportView(service);
-    }
-
-    const products = await db('service_products').where({ service_record_id: service.id });
+    const [staffViewer, suppressedOrHeld] = await Promise.all([
+      staffCanViewSuppressed(req),
+      serviceReportSuppressedOrHeld(service),
+    ]);
+    const shouldTrackView = mode === 'live' && !staffViewer && !suppressedOrHeld;
 
     if (service.report_template_version === 'service_report_v1') {
       // ?assessment=<id> pins which lawn assessment this render shows (#3168).
@@ -2492,15 +2570,19 @@ router.get('/:token/data', async (req, res, next) => {
       const pinnedLawnAssessmentId = requestedAssessment;
       const pinnedLawnHistoryIdentity = requestedAssessment ? require('../services/service-report/assessment-pin').assessmentPinHistory(req.query.asig) : null;
       const pinnedWeekPlanAvailableAt = requestedAssessment && requestedPlan ? (requestedPlan === 'none' ? null : requestedPlan) : undefined;
-      const v1Data = await buildServiceReportV1ResponseData(service, req.params.token, {
-        // The render path is the only consumer of the cross-sell/referral
-        // keys, so it is the only caller that pays to compose them.
-        mode, staffViewer, pinnedLawnAssessmentId, pinnedWeekPlanAvailableAt, pinnedLawnHistoryIdentity, composeOffers: true, planSummary: true, upcomingVisitsCard: true, nearYou: true, lawnPhotoFindings: true,
-        lawnLighting: true,
-        lawnWateringCloseOut: true,
-        lawnRainfastWatch: true,
-        lawnWaterInRain: true,
-      });
+      const [v1Data] = await Promise.all([
+        buildServiceReportV1ResponseData(service, req.params.token, {
+          // The render path is the only consumer of the cross-sell/referral
+          // keys, so it is the only caller that pays to compose them.
+          mode, staffViewer, pinnedLawnAssessmentId, pinnedWeekPlanAvailableAt, pinnedLawnHistoryIdentity, composeOffers: true, planSummary: true, upcomingVisitsCard: true, nearYou: true, lawnPhotoFindings: true,
+          lawnLighting: true,
+          lawnWateringCloseOut: true,
+          lawnRainfastWatch: true,
+          lawnWaterInRain: true,
+          suppressedOrHeld,
+        }),
+        shouldTrackView ? trackServiceReportView(service) : Promise.resolve(),
+      ]);
       // "Your Visit, in Motion" — surface the tech-approved recap inside the
       // report (owner ask 2026-07-05; the standalone /recap/:token player was
       // retired 2026-07-09 — the report is now the only surface). Pest reports
@@ -2546,6 +2628,11 @@ router.get('/:token/data', async (req, res, next) => {
       }
       return res.json(v1Data);
     }
+
+    const [products] = await Promise.all([
+      db('service_products').where({ service_record_id: service.id }),
+      shouldTrackView ? trackServiceReportView(service) : Promise.resolve(),
+    ]);
 
     res.json({
       serviceType: service.service_type,

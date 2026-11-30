@@ -3062,11 +3062,24 @@ function estimateOperatorSetupFeeWaived(estimateData = {}) {
 // acceptance's invoice/notes, and the acceptedSetupFeeAmount stamp — must
 // price through this resolver so an in-flight quote can never display one
 // fee and charge another after the constant changes.
+// Kind-aware WaveGuard membership setup-fee quote parser: ignores rodent
+// bait-station setup quotes (kind === 'rodent_bait_setup') so a $0 rodent
+// waiver can never zero out or replace a solo pest/mosquito WaveGuard fee on
+// either public display or converter/acceptance invoicing.
+function waveguardFrozenSetupFeeQuote(estimateData = {}) {
+  const quote = normalizeEstimateData(estimateData)?.setupFeeQuote;
+  if (!quote || typeof quote !== 'object') return null;
+  if (quote.kind === 'rodent_bait_setup') return null;
+  const raw = Number(quote.amount);
+  if (Number.isFinite(raw) && raw > 0) {
+    return { waived: false, amount: Math.round(raw * 100) / 100 };
+  }
+  return { waived: true, amount: 0 };
+}
+
 function frozenSetupFeeAmount(estimateData = {}) {
-  const raw = Number(normalizeEstimateData(estimateData)?.setupFeeQuote?.amount);
-  return (Number.isFinite(raw) && raw > 0)
-    ? Math.round(raw * 100) / 100
-    : WAVEGUARD_SETUP_FEE;
+  const frozen = waveguardFrozenSetupFeeQuote(estimateData);
+  return frozen && frozen.amount > 0 ? frozen.amount : WAVEGUARD_SETUP_FEE;
 }
 
 // Disclosed rodent bait-station setup (owner 2026-08-29): a non-member's
@@ -3131,8 +3144,8 @@ function shouldIncludeWaveGuardSetupFeeForRecurring({ recurringServices = [], es
   // Frozen wizard waiver: /public/quote/calculate persists setupFeeQuote on
   // the draft — amount 0 means the quote DISCLOSED no fee (active member at
   // quote time), and conversion must not re-add one the customer never saw.
-  const frozenQuote = normalizeEstimateData(estimateData)?.setupFeeQuote;
-  if (frozenQuote && !(Number(frozenQuote.amount) > 0)) return false;
+  const frozenQuote = waveguardFrozenSetupFeeQuote(estimateData);
+  if (frozenQuote?.waived) return false;
   // Existing customers never pay the WaveGuard setup again — mirrors the
   // public estimate page, which shows the fee struck through as waived.
   const data = normalizeEstimateData(estimateData);
@@ -3795,7 +3808,79 @@ function lawnProgramMinimumProtectedAnnual(estimateData = {}, { discountRate = 0
 // module invoices when the annual changes — multiplying a new annual by a
 // previously-computed flat "effective rate" goes stale immediately, because
 // the effective rate is itself a function of the annual.
+function formatAnnualPrepayInvoiceCopy({
+  isTermiteAnnualPlanAccept = false,
+  commercialOnlyRecurring = false,
+  prepayPlanPrefix = 'WaveGuard Bronze',
+  prepayDiscountApplied = false,
+  prepayDiscountPctLabel = '5%',
+  prepayWaivesSetupFee = false,
+  estimateId = '',
+  setupFeeAmount = 0,
+} = {}) {
+  const discountNote = `Auto-generated from accepted estimate #${estimateId}. Customer selected "Pay the year upfront" — ${prepayDiscountPctLabel} annual-prepay discount applied to the recurring annual.`;
+  if (isTermiteAnnualPlanAccept) {
+    return {
+      prepayLineDescription: prepayDiscountApplied
+        ? `${prepayPlanPrefix} — 12 months prepaid (${prepayDiscountPctLabel} prepay discount)`
+        : `${prepayPlanPrefix} — 12 months prepaid`,
+      prepayNotes: prepayDiscountApplied
+        ? discountNote
+        : `Auto-generated from accepted estimate #${estimateId}. Customer selected "Pay the year upfront" for the ${prepayPlanPrefix}.`,
+    };
+  }
+  if (prepayDiscountApplied) {
+    return {
+      prepayLineDescription: commercialOnlyRecurring
+        ? `${prepayPlanPrefix} — 12 months prepaid`
+        : `${prepayPlanPrefix} — 12 months prepaid (${prepayDiscountPctLabel} prepay discount)`,
+      prepayNotes: discountNote,
+    };
+  }
+  if (!commercialOnlyRecurring && prepayWaivesSetupFee) {
+    return {
+      prepayLineDescription: 'WaveGuard Membership — 12 months prepaid (setup fee waived)',
+      prepayNotes: `Auto-generated from accepted estimate #${estimateId}. Customer selected "Pay the year upfront" — $${Number(setupFeeAmount).toFixed(2)} setup fee waived per WaveGuard membership policy.`,
+    };
+  }
+  return {
+    prepayLineDescription: `${prepayPlanPrefix} — 12 months prepaid`,
+    prepayNotes: `Auto-generated from accepted estimate #${estimateId}. Customer selected "Pay the year upfront" — 12 months prepaid.`,
+  };
+}
+
+function estimateHasNoYear1PrepayPercent(estimateData = {}) {
+  if (!estimateData || typeof estimateData !== 'object') return false;
+  const carriers = [
+    estimateData.result && estimateData.result.pricingMetadata,
+    estimateData.engineResult && estimateData.engineResult.pricingMetadata,
+    estimateData.pricingMetadata,
+    estimateData.sendSnapshot,
+    estimateData.sendSnapshot && estimateData.sendSnapshot.pricingBundle,
+  ];
+  return carriers.some((carrier) => Boolean(carrier && carrier.year1PrepayNoPercent === true));
+}
+
 function annualPrepayDiscountComponents({ recurringServices = [], estimateData = {} } = {}) {
+  // Owner ruling 2026-11-05 + 2026-11-27 (GATE_NO_YEAR1_PREPAY_DISCOUNT):
+  // New estimates stamped year1PrepayNoPercent = true carry 0% annual prepay
+  // discount in Year 1 across monthly/quarterly/6-week mixes (unwaived solo
+  // pest/mosquito keep the $99 setup waiver; setup-waived offers like
+  // One-Time→Plan and multi-service bundles get 0% in Year 1; 5% starts on
+  // Year 2+ renewals). Mandatory-prepay Subterranean Termite Protection annual
+  // plans have no monthly alternative (TERMITE_ANNUAL_PLAN_REQUIRES_PREPAY),
+  // never stack WaveGuard bundle discounts, and freeze parent.prepay_amount as
+  // the legally disclosed Year 2+ renewal fee (termite-annual-renewal-charge),
+  // so they stay on their annual-plan pricing contract. Pre-gate quotes without
+  // the stamp keep their exact historical 5% replay math.
+  const isMandatoryTermiteAnnualPlan = selectedTermiteAnnualPlanRows(estimateData).length > 0
+    || (Array.isArray(recurringServices) && recurringServices.some(
+      (svc) => String(svc?.service || '').toLowerCase() === 'termite_bait'
+        && String(svc?.plan || '').toLowerCase() === 'annual_protection',
+    ));
+  if (estimateHasNoYear1PrepayPercent(estimateData) && !isMandatoryTermiteAnnualPlan) {
+    return { discountRate: 0, protectedFloor: 0 };
+  }
   // Solo pest/mosquito mixes normally earn NO prepay % — their incentive is
   // the fee-waived-with-prepay. Owner ruling 2026-07-23: when the operator
   // has already waived the setup fee outright, the mix converts to the
@@ -5224,7 +5309,10 @@ async function computeTermiteAnnualFrozenFinancials({
     });
   }
   const subtotal = roundCents(prepayResolved.amount + rodentSetupAmount + (annualPlanSetup?.amount || 0));
-  const taxAmount = taxRate ? roundCents(subtotal * taxRate) : 0;
+  const firstVisitDiscountAmount = require('./estimate-first-visit-discount')
+    .appliedFirstVisitDiscountAmount(estimateData, subtotal);
+  const taxableSubtotal = Math.max(0, roundCents(subtotal - firstVisitDiscountAmount));
+  const taxAmount = taxRate ? roundCents(taxableSubtotal * taxRate) : 0;
   return {
     version: 1,
     annualPrepayAmount: prepayResolved.amount,
@@ -5232,10 +5320,11 @@ async function computeTermiteAnnualFrozenFinancials({
     prepayDiscountRate: prepayResolved.rate,
     rodentSetupAmount,
     annualPlanSetup,
+    ...(firstVisitDiscountAmount > 0 ? { firstVisitDiscountAmount } : {}),
     taxRate,
     subtotal,
     taxAmount,
-    total: roundCents(subtotal + taxAmount),
+    total: roundCents(taxableSubtotal + taxAmount),
   };
 }
 
@@ -5254,11 +5343,14 @@ function isValidFrozenTermiteAnnualFinancials(frozen) {
   const setup = frozen.annualPlanSetup;
   if (setup != null && !(isFiniteNonNegative(setup.amount) && typeof setup.description === 'string')) return false;
   if (frozen.taxRate != null && !isFiniteNonNegative(frozen.taxRate)) return false;
+  const fvdAmt = frozen.firstVisitDiscountAmount != null ? frozen.firstVisitDiscountAmount : 0;
+  if (!isFiniteNonNegative(fvdAmt)) return false;
   const money = [frozen.annualPrepayAmount, frozen.rodentSetupAmount, frozen.subtotal, frozen.taxAmount, frozen.total];
   if (!money.every(isFiniteNonNegative) || !(frozen.annualPrepayAmount > 0)) return false;
   const lineSum = frozen.annualPrepayAmount + frozen.rodentSetupAmount + (setup?.amount || 0);
+  const netSubtotal = Math.max(0, roundCents(frozen.subtotal - fvdAmt));
   return toCents(frozen.subtotal) === toCents(lineSum)
-    && toCents(frozen.total) === toCents(frozen.subtotal + frozen.taxAmount);
+    && toCents(frozen.total) === toCents(netSubtotal + frozen.taxAmount);
 }
 
 function frozenTermiteAnnualFinancialsFor(estimate) {
@@ -5634,6 +5726,18 @@ function recordEstimateLinePick(database, visit) {
   });
 }
 
+function assertMoveEstimateNotAnnualPrepay(billingTerm, estimateData) {
+  if (billingTerm !== 'prepay_annual' || !estimateData?.move?.moveId) return;
+  const err = new Error(
+    'Annual prepay is not supported for moving new-home estimates — convert this estimate as per-application billing.'
+  );
+  err.code = 'ANNUAL_PREPAY_MOVE_ESTIMATE_UNSUPPORTED';
+  err.isOperational = true;
+  err.status = 422;
+  err.statusCode = 422;
+  throw err;
+}
+
 const EstimateConverter = {
   /**
    * Convert an accepted estimate into an active customer with scheduled services.
@@ -5743,6 +5847,10 @@ const EstimateConverter = {
     // transaction, so the move row is share-locked through that commit.
     const newHomeMove = await require('./customer-moves').lockMoveForConversion(database, estimateData);
     estimateData = estimateData || {};
+    // FAIL-CLOSED: moving new-home estimates never convert as annual prepay
+    // (runs before termite signature parking so move-linked termite estimates
+    // never enter awaiting_signature only to fail on activation).
+    assertMoveEstimateNotAnnualPrepay(billingTerm, estimateData);
 
     // Termite annual-plan sign-before-pay (slice 3a restructure, owner
     // ruling 2026-09-24): detected as early as possible — right after
@@ -6150,6 +6258,9 @@ const EstimateConverter = {
         split_by_service: !groupedEstimateAccept,
       });
     }
+    const prepayPriorRateSnapshot = await require('./plan-rate-ledger').capturePrepayPriorRateSnapshot(database, {
+      customerId, effectiveCustomer, createdCustomerId, estimateData, billingTerm, suppressRecurringConversion, groupedEstimateAccept,
+    });
     if (!suppressRecurringConversion && !groupedEstimateAccept) {
       ({ ledgerScalar, ledgerAdvisoryScalar, planRateReviewNeeded } = await applyPlanRateLedgerForAccept(database, {
         customerId, estimateId, estimateData, monthlyRate, effectiveCustomer, addOnContext, addOnPreservedRateBase,
@@ -6387,6 +6498,9 @@ const EstimateConverter = {
         convertedMonthlyRate = Math.round(returnedRate * 100) / 100;
       }
     }
+    await require('./plan-rate-ledger').persistPrepayPriorRateSnapshot(database, {
+      estimateId, snapshot: prepayPriorRateSnapshot, writtenMonthlyRate: convertedMonthlyRate,
+    });
     // Kill-switch consistency (codex #3245 r8): a GATE-OFF accept whose
     // dual-written component sum diverges from the committed legacy scalar
     // (a seeded multi-plan re-quote under legacy replace semantics) must
@@ -6403,7 +6517,7 @@ const EstimateConverter = {
           // Rung 6 when this opens the outermost transaction (standalone
           // path); a caller transaction already holds it (taken above).
           if (!database.isTransaction) await lockCustomerComms(sp, customerId);
-          return PlanRateLedger.resetLedgerToScalar(sp, customerId, convertedMonthlyRate, { source: 'gate_off_divergence' });
+          return PlanRateLedger.resetLedgerToScalar(sp, customerId, convertedMonthlyRate, { source: 'gate_off_divergence', estimateId });
         });
       } catch (divergenceErr) {
         logger.warn(`[estimate-converter] gate-off ledger divergence reset failed for customer ${customerId}: ${divergenceErr.message}`);
@@ -6420,7 +6534,7 @@ const EstimateConverter = {
       && ledgerScalar == null && ledgerAdvisoryScalar == null) {
       const PlanRateLedger = require('./plan-rate-ledger');
       if (PlanRateLedger.planRateLedgerEnabled()) {
-        await PlanRateLedger.syncScalarWriteToLedger(database, customerId, convertedMonthlyRate, { source: 'unsliced_accept' });
+        await PlanRateLedger.syncScalarWriteToLedger(database, customerId, convertedMonthlyRate, { source: 'unsliced_accept', estimateId });
       }
     }
     // Grouped accepts (bypassed above): the committed scalar is #3244's
@@ -6435,7 +6549,7 @@ const EstimateConverter = {
         const existingComponents = await database.transaction((sp) => PlanRateLedger.loadComponents(sp, customerId));
         hadComponents = existingComponents.some((row) => row.family_key !== PlanRateLedger.UNATTRIBUTED);
       } catch { hadComponents = false; }
-      await PlanRateLedger.syncScalarWriteToLedger(database, customerId, convertedMonthlyRate, { source: 'grouped_accept' });
+      await PlanRateLedger.syncScalarWriteToLedger(database, customerId, convertedMonthlyRate, { source: 'grouped_accept', estimateId });
       if (PlanRateLedger.planRateLedgerEnabled() && hadComponents) {
         planRateReviewNeeded = true;
       }
@@ -8415,25 +8529,22 @@ const EstimateConverter = {
             : commercialOnlyRecurring
               ? 'Commercial'
               : `WaveGuard ${tier && tier !== 'none' ? tier : 'Bronze'}`;
-          // Never the WaveGuard "setup fee waived" wording for the termite
-          // annual plan — it carries no WaveGuard setup fee to waive (its
-          // OWN Station Setup line is charged, never waived); the
-          // commercial/WaveGuard branches below are UNCHANGED from before
-          // this lane (every other program stays byte-identical).
-          const prepayLineDescription = isTermiteAnnualPlanAccept
-            ? (prepayDiscountApplied
-              ? `${prepayPlanPrefix} — 12 months prepaid (${prepayDiscountPctLabel} prepay discount)`
-              : `${prepayPlanPrefix} — 12 months prepaid`)
-            : commercialOnlyRecurring
-              ? `${prepayPlanPrefix} — 12 months prepaid`
-              : prepayDiscountApplied
-                ? `${prepayPlanPrefix} — 12 months prepaid (${prepayDiscountPctLabel} prepay discount)`
-                : `WaveGuard Membership — 12 months prepaid (setup fee waived)`;
-          const prepayNotes = prepayDiscountApplied
-            ? `Auto-generated from accepted estimate #${estimateId}. Customer selected "Pay the year upfront" — ${prepayDiscountPctLabel} annual-prepay discount applied to the recurring annual.`
-            : isTermiteAnnualPlanAccept
-              ? `Auto-generated from accepted estimate #${estimateId}. Customer selected "Pay the year upfront" for the ${prepayPlanPrefix}.`
-              : `Auto-generated from accepted estimate #${estimateId}. Customer selected "Pay the year upfront" — $${setupFeeAmount.toFixed(2)} setup fee waived per WaveGuard membership policy.`;
+          // Never claim "setup fee waived" unless prepayment actually waives a
+          // WaveGuard setup fee that would have been billed on standard terms.
+          const prepayWaivesSetupFee = !isTermiteAnnualPlanAccept
+            && !commercialOnlyRecurring
+            && shouldIncludeWaveGuardSetupFeeForRecurring({ recurringServices: recurringServicesForConversion, estimateData })
+            && setupFeeAmount > 0;
+          const { prepayLineDescription, prepayNotes } = formatAnnualPrepayInvoiceCopy({
+            isTermiteAnnualPlanAccept,
+            commercialOnlyRecurring,
+            prepayPlanPrefix,
+            prepayDiscountApplied,
+            prepayDiscountPctLabel,
+            prepayWaivesSetupFee,
+            estimateId,
+            setupFeeAmount,
+          });
           // Commercial prepay tax: pass an explicit BLENDED rate (see
           // resolveCommercialPrepayTaxRate) so only the taxable pest share of a
           // mixed commercial plan is taxed. Non-commercial prepay passes no rate
@@ -8529,6 +8640,8 @@ const EstimateConverter = {
               : 0;
           const annualPlanSetupDescription = frozenAnnualPlanFinancials?.annualPlanSetup?.description
             || annualPlanSetupRow?.name || 'Station Setup';
+          let appliedPrepayFvd = 0;
+          let appliedPrepayFvdTaxDelta = 0;
           {
           const inv = await database.transaction(async (invoiceTrx) => {
             await acquireConverterInvoiceDepositLocks(invoiceTrx, {
@@ -8541,11 +8654,29 @@ const EstimateConverter = {
               throw new Error(`deposit ledger read failed for annual prepay invoice (estimate ${estimateId}): ${ledgerErr.message}`);
             }
             const requestedPrepayDepositCredit = prepayDepositCredit ? Number(prepayDepositCredit.amount) : 0;
-            const created = await InvoiceService.create({
-              database: invoiceTrx,
-              customerId,
-              title: `${prepayPlanPrefix} — Annual Prepay (12 months)`,
-              serviceTypeLabel: 'Annual prepay',
+            const FirstVisitDiscount = require('./estimate-first-visit-discount');
+            const pendingPrepayFvd = frozenAnnualPlanFinancials
+              ? (Number(frozenAnnualPlanFinancials.firstVisitDiscountAmount) > 0
+                ? await FirstVisitDiscount.pendingFirstVisitDiscount(
+                  estimateId,
+                  invoiceTrx,
+                  {
+                    estimateData: {
+                      firstVisitDiscount: {
+                        amount: frozenAnnualPlanFinancials.firstVisitDiscountAmount,
+                        label: FirstVisitDiscount.publicFirstVisitDiscountView(estimateData)?.label
+                          || FirstVisitDiscount.DEFAULT_FIRST_VISIT_DISCOUNT_LABEL,
+                      },
+                    },
+                  },
+                )
+                : null)
+              : await FirstVisitDiscount.pendingFirstVisitDiscount(
+                estimateId,
+                invoiceTrx,
+                { estimateData },
+              );
+            const prepayDraft = {
               lineItems: [{
                 description: prepayManualLabel
                   ? `${prepayLineDescription} — ${prepayManualLabel} applied`
@@ -8567,6 +8698,21 @@ const EstimateConverter = {
                 unit_price: annualPlanSetupFeeAmount,
               }] : []),
               ...mistingInstallInvoiceLines(mistingInstall)],
+            };
+            const prepayFvdLine = pendingPrepayFvd
+              ? FirstVisitDiscount.firstVisitDiscountLine(
+                pendingPrepayFvd,
+                FirstVisitDiscount.lineItemsNetSubtotal(prepayDraft.lineItems),
+                estimateId,
+              )
+              : null;
+            if (prepayFvdLine) prepayDraft.lineItems.push(prepayFvdLine);
+            const created = await InvoiceService.create({
+              database: invoiceTrx,
+              customerId,
+              title: `${prepayPlanPrefix} — Annual Prepay (12 months)`,
+              serviceTypeLabel: 'Annual prepay',
+              lineItems: prepayDraft.lineItems,
               notes: prepayNotes,
               dueDate: etDateString(),
               ...(prepayTaxRate !== undefined ? { taxRate: prepayTaxRate } : {}),
@@ -8574,6 +8720,20 @@ const EstimateConverter = {
                 ? { depositCredit: { amount: requestedPrepayDepositCredit, estimateId } }
                 : {}),
             });
+            if (created?.id && prepayFvdLine) {
+              appliedPrepayFvd = Math.abs(prepayFvdLine.unit_price);
+              const undiscountedSub = Number(created.subtotal || 0);
+              const appliedTaxRate = Number(created.tax_rate || 0);
+              const undiscountedTax = appliedTaxRate > 0 ? Math.round(undiscountedSub * appliedTaxRate * 100) / 100 : 0;
+              appliedPrepayFvdTaxDelta = Math.max(0, Math.round((undiscountedTax - Number(created.tax_amount || 0)) * 100) / 100);
+              await FirstVisitDiscount.claimFirstVisitDiscount({
+                estimateId,
+                invoiceId: created.id,
+                amount: appliedPrepayFvd,
+                label: prepayFvdLine.description,
+                trx: invoiceTrx,
+              });
+            }
             appliedPrepayDepositCredit = Number(created?.applied_deposit_credit) || 0;
             // Frozen-price enforcement (codex round-3 P1): the minted bill
             // must be the accepted one — the same subtotal to the cent, and
@@ -8581,10 +8741,13 @@ const EstimateConverter = {
             // only lower it). Throwing rolls the invoice back.
             if (frozenAnnualPlanFinancials && created?.id) {
               const mintedSubtotalCents = Math.round(Number(created.subtotal) * 100);
+              const mintedDiscountCents = Math.round(Number(created.discount_amount || 0) * 100);
+              const expectedFvdCents = Math.round(Number(frozenAnnualPlanFinancials.firstVisitDiscountAmount || 0) * 100);
               const mintedTaxCents = Math.round(Number(created.tax_amount || 0) * 100);
               if (mintedSubtotalCents !== Math.round(frozenAnnualPlanFinancials.subtotal * 100)
+                || mintedDiscountCents !== expectedFvdCents
                 || mintedTaxCents > Math.round(frozenAnnualPlanFinancials.taxAmount * 100)) {
-                throw new Error(`termite annual invoice for estimate ${estimateId} does not match the accepted price snapshot (subtotal ${created.subtotal} vs ${frozenAnnualPlanFinancials.subtotal}, tax ${created.tax_amount} vs ${frozenAnnualPlanFinancials.taxAmount})`);
+                throw new Error(`termite annual invoice for estimate ${estimateId} does not match the accepted price snapshot (subtotal ${created.subtotal} vs ${frozenAnnualPlanFinancials.subtotal}, discount ${created.discount_amount || 0} vs ${frozenAnnualPlanFinancials.firstVisitDiscountAmount || 0}, tax ${created.tax_amount} vs ${frozenAnnualPlanFinancials.taxAmount})`);
               }
             }
             if (created?.id && appliedPrepayDepositCredit > 0) {
@@ -8808,8 +8971,13 @@ const EstimateConverter = {
               // at its own full effective tax rate (mutually exclusive with
               // prepayRodentSetupAmount by construction — a termite annual
               // estimate is never also a rodent bait estimate).
+              // Keep the term's renewal/coverage basis (prepay_amount) at the
+              // regular undiscounted annual fee — a first-visit-only discount
+              // lowers ONLY the Year-1 invoice total (draftInvoiceAmount) and
+              // must never reduce Year-2 termite renewals (termite-annual-
+              // renewal-charge.js reads parent.prepay_amount) or visit slicing.
               prepayAmount: draftInvoiceAmount != null
-                ? Math.max(0, Math.round((draftInvoiceAmount + appliedPrepayDepositCredit
+                ? Math.max(0, Math.round((draftInvoiceAmount + appliedPrepayDepositCredit + appliedPrepayFvd + appliedPrepayFvdTaxDelta
                   - (prepayRodentSetupAmount + annualPlanSetupFeeAmount + (mistingInstall ? mistingInstall.amount : 0))
                     * (1 + (hasCommercialRecurring ? (Number(prepayCommercialBaseRate) || 0) : 0))) * 100) / 100)
                 : draftInvoiceAmount,
@@ -8937,18 +9105,42 @@ const EstimateConverter = {
                   throw new Error(`deposit ledger read failed for standard invoice (estimate ${estimateId}): ${ledgerErr.message}`);
                 }
                 requestedDepositCredit = depositCredit ? Number(depositCredit.amount) : 0;
+                const FirstVisitDiscount = require('./estimate-first-visit-discount');
+                const pendingStandardFvd = await FirstVisitDiscount.pendingFirstVisitDiscount(
+                  estimateId,
+                  trx,
+                  { estimateData },
+                );
+                const standardLineItems = [...lineItems];
+                const standardFvdLine = pendingStandardFvd
+                  ? FirstVisitDiscount.firstVisitDiscountLine(
+                    pendingStandardFvd,
+                    FirstVisitDiscount.lineItemsNetSubtotal(standardLineItems),
+                    estimateId,
+                  )
+                  : null;
+                if (standardFvdLine) standardLineItems.push(standardFvdLine);
                 const created = await InvoiceService.create({
                   database: trx,
                   customerId,
                   scheduledServiceId,
                   title: invoiceTitle,
-                  lineItems,
+                  lineItems: standardLineItems,
                   notes: invoiceNotes,
                   dueDate: etDateString(),
                   ...(requestedDepositCredit > 0
                     ? { depositCredit: { amount: requestedDepositCredit, estimateId } }
                     : {}),
                 });
+                if (created?.id && standardFvdLine) {
+                  await FirstVisitDiscount.claimFirstVisitDiscount({
+                    estimateId,
+                    invoiceId: created.id,
+                    amount: Math.abs(standardFvdLine.unit_price),
+                    label: standardFvdLine.description,
+                    trx,
+                  });
+                }
                 const effectiveDepositCredit = Number(created?.applied_deposit_credit) || 0;
                 if (created?.id && effectiveDepositCredit > 0) {
                   const allocated = await consumeDepositCredit({
@@ -9575,6 +9767,8 @@ module.exports.resolveLawnProgramMinimumMonthlyIgnoringBreach = resolveLawnProgr
 module.exports.estimateLawnProgramMinimumSignal = estimateLawnProgramMinimumSignal;
 module.exports.estimateManualDiscountFloorBreachAcknowledged = estimateManualDiscountFloorBreachAcknowledged;
 module.exports.annualPrepayDiscountComponents = annualPrepayDiscountComponents;
+module.exports.estimateHasNoYear1PrepayPercent = estimateHasNoYear1PrepayPercent;
+module.exports.formatAnnualPrepayInvoiceCopy = formatAnnualPrepayInvoiceCopy;
 module.exports.annualPrepayDiscountPctLabel = annualPrepayDiscountPctLabel;
 module.exports.resolveCommercialPrepayTaxRate = resolveCommercialPrepayTaxRate;
 module.exports.resolveCommercialPrepayBaseRate = resolveCommercialPrepayBaseRate;
@@ -9585,6 +9779,7 @@ module.exports.shouldAttachScheduledServiceToStandardDraftInvoice = shouldAttach
 module.exports.stampCombinedFirstApplicationInvoiceCoverage = stampCombinedFirstApplicationInvoiceCoverage;
 module.exports.serviceCountsTowardWaveGuardTier = serviceCountsTowardWaveGuardTier;
 module.exports.shouldIncludeWaveGuardSetupFeeForRecurring = shouldIncludeWaveGuardSetupFeeForRecurring;
+module.exports.waveguardFrozenSetupFeeQuote = waveguardFrozenSetupFeeQuote;
 module.exports.estimateOperatorSetupFeeWaived = estimateOperatorSetupFeeWaived;
 module.exports.recurringMixHasMembershipFeeService = recurringMixHasMembershipFeeService;
 module.exports.shouldCreateDraftInvoiceForRecurring = shouldCreateDraftInvoiceForRecurring;

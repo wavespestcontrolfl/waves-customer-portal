@@ -21,6 +21,7 @@ jest.mock('../middleware/admin-auth', () => ({
   requireAdmin: (_req, _res, next) => next(),
 }));
 jest.mock('../services/technician-visit-scope', () => ({
+  ...jest.requireActual('../services/technician-visit-scope'),
   technicianCurrentVisitFilter: (_req, q) => q,
   technicianServicesCustomer: jest.fn(async () => true),
 }));

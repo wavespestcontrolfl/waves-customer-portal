@@ -1424,10 +1424,10 @@ describe('delegation: tools mode (GATE_VOICE_GPT_LIVE_TOOLS)', () => {
     const tools = bridgeMod.buildLiveInstructions({ tools: true });
     expect(tools.endsWith(bridgeMod.TOOLS_LIMITS)).toBe(true);
     expect(tools).not.toContain(bridgeMod.TRIAL_LIMITS);
-    expect(bridgeMod.TOOLS_LIMITS).toMatch(/Delegate only these: prices, services offered, and a new-customer request/);
-    expect(bridgeMod.TOOLS_LIMITS).toMatch(/cannot check open appointment times, accounts/);
-    expect(bridgeMod.TOOLS_LIMITS).not.toMatch(/Delegate[^.]*open (appointment )?times/);
-    expect(bridgeMod.TOOLS_LIMITS).toMatch(/never guess or invent a price or service/);
+    expect(bridgeMod.TOOLS_LIMITS).toMatch(/Delegate only these: prices, services offered, open appointment times by city,\s+and a new-customer request/);
+    expect(bridgeMod.TOOLS_LIMITS).toMatch(/Open times are practice-only and nothing is booked or held/);
+    expect(bridgeMod.TOOLS_LIMITS).toMatch(/cannot check accounts, visits, invoices, estimates, messages or call history/);
+    expect(bridgeMod.TOOLS_LIMITS).toMatch(/never guess or invent\s+a price, service or time/);
     expect(bridgeMod.TOOLS_LIMITS).toMatch(/estimates, messages or call history: if asked,\s+say this practice line cannot check that/);
     expect(bridgeMod.TOOLS_LIMITS.length).toBeLessThan(700);
     expect(bridgeMod.buildLiveInstructions().endsWith(bridgeMod.TRIAL_LIMITS)).toBe(true);
@@ -1448,7 +1448,7 @@ describe('delegation: tools mode (GATE_VOICE_GPT_LIVE_TOOLS)', () => {
     t.openai.receive(created('d1'));
     await waitFor(() => answers(t).length > 0);
     expect(brain.ask).toHaveBeenCalledTimes(1);
-    expect(brain.ask).toHaveBeenCalledWith('When is my next visit?', expect.objectContaining({ onSoft: expect.any(Function), softMs: 6000, deadlineMs: 20000 }));
+    expect(brain.ask).toHaveBeenCalledWith('When is my next visit?', expect.objectContaining({ onSoft: expect.any(Function), softMs: bridgeMod.BRIDGE_HOLD_MS, deadlineMs: 20000 }));
     expect(answers(t)).toEqual([{ type: 'session.commentary.append', delegation_id: 'd1', content: 'Your next visit is Tuesday.' }]);
     // a second delegation gets only the words after the first
     t.openai.receive(said('And how much is it?', 6000, 7000));
@@ -2068,6 +2068,191 @@ describe('delegation: tools mode (GATE_VOICE_GPT_LIVE_TOOLS)', () => {
     expect(t.bridge.agentRecent).toEqual([]);
   });
 
+  test('barge-in trims unplayed tail of agentRecent using Twilio mark acks and drops late cut-off transcript deltas', async () => {
+    const { t, brain } = toolsSetup();
+    await t.ready();
+    const agentText = (words, start, end) => ({ type: 'session.output_transcript.delta', delta: words, start_ms: start, end_ms: end });
+    // Two 1000 ms voiced audio chunks queued at t = 1000 ms (total 2000 ms voiced audio).
+    t.advance(1000);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(8000) });
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(8000) });
+    const marks = t.twilio.sent.filter((m) => m.event === 'mark');
+    expect(marks).toHaveLength(2);
+    // Twilio echoes only the first mark (1000 ms of 2000 ms actually played = 50%).
+    t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: marks[0].mark.name } }));
+    // Transcript arrives with an 8-word sentence including a price at the end.
+    t.openai.receive(agentText('Our quarterly pest plan is ninety nine dollars.', 1000, 3000));
+    // Caller barges in at +1400 ms (still 1600 ms of audio queued).
+    t.advance(400);
+    t.openai.receive(said('Wait what is included?', 1100, 1400));
+    // Late transcript delta from the cut-off reply arrives 100 ms later and must be dropped.
+    t.advance(100);
+    t.openai.receive(agentText(' Plus free callbacks.', 3000, 3400));
+    t.openai.receive(created('d1'));
+    await waitFor(() => answers(t).length === 1);
+    expect(brain.ask.mock.calls[0][0]).toBe('Agent just said: Our quarterly pest plan [interrupted]\nCaller said: Wait what is included?');
+    // Never logs spoken words.
+    const logged = JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls]);
+    expect(logged).not.toMatch(/ninety nine|quarterly pest/);
+  });
+
+  test('barge-in before any voiced audio played drops the unplayed utterance from agentRecent', async () => {
+    const { t, brain } = toolsSetup();
+    await t.ready();
+    t.advance(1000);
+    // First reply finishes normally and echoes its mark so Twilio mark tracking is active.
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(4000) });
+    const firstMark = t.twilio.sent.find((m) => m.event === 'mark');
+    t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: firstMark.mark.name } }));
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Welcome to Waves.', start_ms: 1000, end_ms: 1500 });
+    // Second reply starts after a gap; mark is NOT echoed before caller interrupts.
+    t.advance(2000);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(8000) });
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Tuesday at nine costs ninety nine.', start_ms: 3000, end_ms: 4000 });
+    t.advance(100);
+    t.openai.receive(said('Hold on, I need Wednesday.', 3000, 3300));
+    t.openai.receive(created('d1'));
+    await waitFor(() => answers(t).length === 1);
+    expect(brain.ask.mock.calls[0][0]).toBe('Agent just said: Welcome to Waves.\nCaller said: Hold on, I need Wednesday.');
+  });
+
+  test('barge-in without Twilio mark acks falls back to elapsed wall-clock playback and allows the next reply cleanly', async () => {
+    const { t, brain } = toolsSetup();
+    await t.ready();
+    t.advance(1000);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(8000) }); // 1000 ms queued
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'One two three four five six.', start_ms: 1000, end_ms: 2000 });
+    t.advance(500); // 500 ms of 1000 ms played -> 50% -> 3 words kept
+    t.openai.receive(said('Stop right there.', 1200, 1500));
+    // A brand-new reply arrives after the barge-in gap and records normally (not glued onto [interrupted]).
+    t.advance(400);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(4000) });
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Sure, what works for you?', start_ms: 2000, end_ms: 2500 });
+    expect(t.bridge.agentRecent.map((u) => u.text)).toEqual([
+      'One two three [interrupted]',
+      'Sure, what works for you?',
+    ]);
+    t.advance(600); // let the 500 ms reply finish playing before the caller answers
+    t.openai.receive(said('Friday afternoon.', 3000, 3500));
+    t.openai.receive(created('d1'));
+    await waitFor(() => answers(t).length === 1);
+    expect(brain.ask.mock.calls[0][0]).toBe('Agent just said: Sure, what works for you?\nCaller said: Stop right there. Friday afternoon.');
+  });
+
+  test('separates back-to-back audio replies in agentRecent even when transcript gap < UTTERANCE_GAP_MS', async () => {
+    const { t } = toolsSetup();
+    await t.ready();
+    t.advance(1000);
+    // Reply 1 finishes cleanly with mark ack.
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(4000) });
+    const mark1 = t.twilio.sent.find((m) => m.event === 'mark');
+    t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: mark1.mark.name } }));
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Got your address.', start_ms: 1000, end_ms: 1400 });
+    // Reply 2 starts after arrival gap >= 250 ms, but its transcript start_ms is only 400 ms after Reply 1 end_ms (< 1200 ms).
+    t.advance(400);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(8000) });
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'That quote is two hundred.', start_ms: 1800, end_ms: 2400 });
+    expect(t.bridge.agentRecent.map((u) => u.text)).toEqual([
+      'Got your address.',
+      'That quote is two hundred.',
+    ]);
+    // Interrupting Reply 2 before its mark must drop ONLY Reply 2, never Reply 1.
+    t.advance(300);
+    t.openai.receive(said('Wait.', 1450, 1700));
+    expect(t.bridge.agentRecent.map((u) => u.text)).toEqual(['Got your address.']);
+  });
+
+  test('preserves a fast new reply transcript arriving right before its audio inside the barge-in tail window', async () => {
+    const { t, brain } = toolsSetup();
+    await t.ready();
+    t.advance(1000);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(8000) });
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'One two three four five six.', start_ms: 1000, end_ms: 2000 });
+    t.advance(500);
+    t.openai.receive(said('Hold on.', 1200, 1500)); // barge-in at t = 1500 -> dropUntilWall = 3000
+    // Model answers within 1500 ms and its transcript arrives 200 ms BEFORE its first audio chunk.
+    t.advance(700);
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Sure, Wednesday', start_ms: 2200, end_ms: 2600 });
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: ' works too.', start_ms: 2600, end_ms: 2900 });
+    t.advance(200);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(4000) });
+    expect(t.bridge.agentRecent.map((u) => u.text)).toEqual([
+      'One two three [interrupted]',
+      'Sure, Wednesday works too.',
+    ]);
+    t.advance(600);
+    t.openai.receive(said('Book it.', 3000, 3400));
+    t.openai.receive(created('d1'));
+    await waitFor(() => answers(t).length === 1);
+    expect(brain.ask.mock.calls[0][0]).toBe('Agent just said: Sure, Wednesday works too.\nCaller said: Hold on. Book it.');
+  });
+
+  test('associates reply 2+ pre-audio transcripts with the upcoming reply without misattributing or keeping unacked words', async () => {
+    const { t } = toolsSetup();
+    await t.ready();
+    t.advance(1000);
+    // Reply 1 finishes cleanly with mark ack.
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(4000) });
+    const mark1 = t.twilio.sent.find((m) => m.event === 'mark');
+    t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: mark1.mark.name } }));
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Welcome to Waves.', start_ms: 1000, end_ms: 1500 });
+    // Caller speaks cleanly after reply 1.
+    t.advance(600);
+    t.twilio.emit('message', JSON.stringify({ event: 'media', media: { payload: Buffer.alloc(960, 0x00).toString('base64'), timestamp: '0' } }));
+    t.openai.receive(said('How much is pest?', 1550, 1650));
+    // Reply 2's transcript arrives 200 ms BEFORE its audio chunk.
+    t.advance(200);
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Our plan is ninety nine dollars.', start_ms: 1700, end_ms: 2100 });
+    t.advance(200);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(8000) });
+    // Caller interrupts Reply 2 before any mark ack plays.
+    t.advance(200);
+    t.openai.receive(said('Wait a second.', 2100, 2300));
+    expect(t.bridge.agentRecent.map((u) => u.text)).toEqual(['Welcome to Waves.']);
+  });
+
+  test('accounts for discarded transcript prefixes so >1000-char utterances trim from word 1 rather than tail words', async () => {
+    const { t } = toolsSetup();
+    await t.ready();
+    const words = Array.from({ length: 200 }, (_, i) => `word${String(i + 1).padStart(3, '0')}`);
+    const fullText = words.join(' ');
+    expect(fullText.length).toBeGreaterThan(1000);
+    t.advance(1000);
+    // Queue 2000 ms of voiced audio across 4 marks (500 ms each) and ack 1 mark (25%).
+    for (let i = 0; i < 4; i += 1) {
+      t.openai.receive({ type: 'session.output_audio.delta', delta: b64(4000) });
+    }
+    const marks = t.twilio.sent.filter((m) => m.event === 'mark');
+    expect(marks).toHaveLength(4);
+    t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: marks[0].mark.name } }));
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: fullText, start_ms: 1000, end_ms: 3000 });
+    t.advance(600);
+    t.openai.receive(said('Hold on.', 1400, 1700));
+    expect(t.bridge.agentRecent.map((u) => u.text)).toEqual([
+      `${words.slice(0, 50).join(' ')} [interrupted]`,
+    ]);
+  });
+
+  test('keeps active reply transcript deltas attached to replySeq even when caller starts overlapping speech mid-reply', async () => {
+    const { t } = toolsSetup();
+    await t.ready();
+    t.advance(1000);
+    // 2000 ms voiced audio queued at Twilio -> active reply plays until t = 3000.
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(16000) });
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Our quarterly plan', start_ms: 1000, end_ms: 1600 });
+    // Caller starts speaking over the active reply (120 ms voiced audio triggers callerSpokeSinceReply before interrupt transcript arrives).
+    t.advance(100);
+    for (let ms = 0; ms < 120; ms += 20) {
+      t.twilio.emit('message', JSON.stringify({ event: 'media', media: { payload: Buffer.alloc(160, 0x00).toString('base64'), timestamp: String(ms) } }));
+    }
+    // Second delta of the active reply arrives while caller is already speaking over it.
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: ' costs ninety nine dollars.', start_ms: 1600, end_ms: 2400 });
+    // Caller's interruption transcript triggers barge-in before any mark acks play -> whole active reply must drop cleanly.
+    t.advance(100);
+    t.openai.receive(said('Wait a minute.', 1100, 1300));
+    expect(t.bridge.agentRecent).toEqual([]);
+  });
+
   test('the summary counts asks, soft and hard timeouts and each ask\'s timing parts, and holds no words', async () => {
     const { t, brain } = toolsSetup({
       reply: async () => { t.advance(700); return 'Your next visit is Tuesday, the secret-gate-code reply.'; },
@@ -2454,5 +2639,187 @@ describe('instructions', () => {
     expect(bridgeMod.TRIAL_LIMITS.replace(/\s+/g, ' ')).toMatch(/cannot look anything up: no open appointment times, prices, accounts or records\. You cannot book, take a lead, send a text or transfer the call/);
     expect(bridgeMod.TRIAL_LIMITS).toMatch(/call or text the Waves office/);
     expect(bridgeMod.TRIAL_LIMITS).not.toMatch(/will call (them|you) back/);
+  });
+});
+
+describe('outbound audio volume optimizer (LUT gain + soft-clip limiter)', () => {
+  const {
+    mulawToLinear,
+    linearToMulaw,
+    OUTBOUND_GAIN_LUTS,
+    OUTBOUND_TARGET_RMS,
+    OUTBOUND_LIMITER_CEILING,
+  } = bridgeMod;
+
+  const rmsOf = (b64Payload) => {
+    const buf = Buffer.from(b64Payload, 'base64');
+    let sq = 0;
+    for (let i = 0; i < buf.length; i += 1) sq += mulawToLinear(buf[i]) ** 2;
+    return Math.sqrt(sq / buf.length);
+  };
+  const maxAbsOf = (b64Payload) => {
+    const buf = Buffer.from(b64Payload, 'base64');
+    let max = 0;
+    for (let i = 0; i < buf.length; i += 1) max = Math.max(max, Math.abs(mulawToLinear(buf[i])));
+    return max;
+  };
+  const toneChunk = (amplitude, length = 160) => {
+    const buf = Buffer.alloc(length);
+    for (let i = 0; i < length; i += 1) {
+      // Alternating sign wave at fixed linear magnitude so voiced RMS === amplitude
+      buf[i] = linearToMulaw(i % 2 === 0 ? amplitude : -amplitude);
+    }
+    return buf.toString('base64');
+  };
+
+  test('linearToMulaw is the exact inverse of mulawToLinear across all 255 non-negative-zero mu-law codes', () => {
+    for (let b = 0; b < 256; b += 1) {
+      if (b === 0x7f) {
+        expect(linearToMulaw(mulawToLinear(b))).toBe(0xff); // -0 normalizes to +0
+      } else {
+        expect(linearToMulaw(mulawToLinear(b))).toBe(b);
+      }
+    }
+  });
+
+  test('all precomputed LUTs preserve silence, leave noise floor (<100) untouched, stay monotonic, and never exceed the -1.5 dBFS ceiling', () => {
+    expect(OUTBOUND_GAIN_LUTS.length).toBe(21); // 0.0 dB through +10.0 dB in 0.5 dB steps
+    for (let step = 0; step < OUTBOUND_GAIN_LUTS.length; step += 1) {
+      const lut = OUTBOUND_GAIN_LUTS[step];
+      expect(lut[0xff]).toBe(0xff);
+      expect(lut[0x7f]).toBe(0x7f);
+      if (step === 0) {
+        for (let b = 0; b < 256; b += 1) expect(lut[b]).toBe(b);
+        continue;
+      }
+      // Check monotonicity by positive magnitude order (0xff -> 0x80) and negative (0x7f -> 0x00)
+      let prevPos = 0;
+      let prevNeg = 0;
+      for (let b = 0xff; b >= 0x80; b -= 1) {
+        const linIn = mulawToLinear(b);
+        const linOut = mulawToLinear(lut[b]);
+        if (Math.abs(linIn) < 100) expect(lut[b]).toBe(b);
+        expect(linOut).toBeGreaterThanOrEqual(prevPos);
+        expect(linOut).toBeLessThanOrEqual(OUTBOUND_LIMITER_CEILING);
+        prevPos = linOut;
+      }
+      for (let b = 0x7f; b >= 0x00; b -= 1) {
+        const linIn = mulawToLinear(b);
+        const linOut = Math.abs(mulawToLinear(lut[b]));
+        if (Math.abs(linIn) < 100) expect(lut[b]).toBe(b);
+        expect(linOut).toBeGreaterThanOrEqual(prevNeg);
+        expect(linOut).toBeLessThanOrEqual(OUTBOUND_LIMITER_CEILING);
+        prevNeg = linOut;
+      }
+    }
+  });
+
+  test('boosts quiet -26 dBFS model speech cleanly toward -16 dBFS on syllable #1 without clipping', async () => {
+    const t = setup();
+    await t.ready();
+    const quiet = toneChunk(1640, 160); // ~-26 dBFS voiced RMS
+    const inRms = rmsOf(quiet);
+    expect(inRms).toBeGreaterThan(1500);
+    expect(inRms).toBeLessThan(1800);
+
+    t.openai.receive({ type: 'session.output_audio.delta', delta: quiet });
+    const sent = t.twilio.sent.filter((m) => m.event === 'media').map((m) => m.media.payload);
+    expect(sent).toHaveLength(1);
+    const outRms = rmsOf(sent[0]);
+    expect(outRms).toBeGreaterThan(OUTBOUND_TARGET_RMS * 0.88);
+    expect(outRms).toBeLessThan(OUTBOUND_TARGET_RMS * 1.12);
+    expect(maxAbsOf(sent[0])).toBeLessThanOrEqual(OUTBOUND_LIMITER_CEILING);
+  });
+
+  test('passes silence-only and already-loud chunks through byte-identically (including immediately after a quiet chunk) and soft-clips embedded peaks', async () => {
+    const t = setup();
+    await t.ready();
+    const silent = Buffer.alloc(160, 0xff).toString('base64');
+    const loud = toneChunk(8000, 160); // already above -16 dBFS (5193)
+
+    t.openai.receive({ type: 'session.output_audio.delta', delta: silent });
+    t.openai.receive({ type: 'session.output_audio.delta', delta: loud });
+    let sent = t.twilio.sent.filter((m) => m.event === 'media').map((m) => m.media.payload);
+    expect(sent[0]).toBe(silent);
+    expect(sent[1]).toBe(loud);
+
+    // Quiet -> silence -> already-loud transition:
+    // 1) Quiet chunk (-26 dBFS) gets boosted toward -16 dBFS.
+    // 2) Inter-word silence pause passes through untouched without boosting noise.
+    // 3) Immediate above-target loud chunk resets gain to 0 dB and passes through byte-identically (no residual jump).
+    const t2 = setup();
+    await t2.ready();
+    t2.openai.receive({ type: 'session.output_audio.delta', delta: toneChunk(1640, 160) });
+    t2.openai.receive({ type: 'session.output_audio.delta', delta: silent });
+    t2.openai.receive({ type: 'session.output_audio.delta', delta: loud });
+    sent = t2.twilio.sent.filter((m) => m.event === 'media').map((m) => m.media.payload);
+    expect(rmsOf(sent[0])).toBeGreaterThan(OUTBOUND_TARGET_RMS * 0.88);
+    expect(sent[1]).toBe(silent);
+    expect(sent[2]).toBe(loud); // byte-identical immediately after a +10 dB quiet chunk
+
+    // Embedded loud transient inside a quiet-average chunk: gain boosts the quiet speech
+    // while the soft-clip limiter strictly caps the peak at or below OUTBOUND_LIMITER_CEILING (-1.68 dBFS).
+    const spiky = Buffer.alloc(160);
+    for (let i = 0; i < 160; i += 1) spiky[i] = linearToMulaw(i % 2 === 0 ? 1200 : -1200);
+    spiky[40] = 0x00; // -32124 full-scale spike inside a quiet chunk
+    spiky[41] = 0x80; // +32124 full-scale spike inside a quiet chunk
+    const t3 = setup();
+    await t3.ready();
+    t3.openai.receive({ type: 'session.output_audio.delta', delta: spiky.toString('base64') });
+    const spikySent = t3.twilio.sent.filter((m) => m.event === 'media').map((m) => m.media.payload);
+    expect(maxAbsOf(spikySent[0])).toBeLessThanOrEqual(OUTBOUND_LIMITER_CEILING);
+  });
+
+  test('buildLiveInstructions includes SPOKEN_DYNAMICS_ADDENDUM before trial/tools limits and pickHoldingReply adapts to caller topic', async () => {
+    const { buildLiveInstructions, SPOKEN_DYNAMICS_ADDENDUM, TOOLS_LIMITS, TRIAL_LIMITS, pickHoldingReply, BRIDGE_HOLD_MS } = bridgeMod;
+    expect(BRIDGE_HOLD_MS).toBe(2200);
+    const trialPrompt = buildLiveInstructions({ tools: false });
+    expect(trialPrompt).toContain(SPOKEN_DYNAMICS_ADDENDUM);
+    expect(trialPrompt.indexOf(SPOKEN_DYNAMICS_ADDENDUM)).toBeLessThan(trialPrompt.indexOf(TRIAL_LIMITS));
+
+    const toolsPrompt = buildLiveInstructions({ tools: true });
+    expect(toolsPrompt).toContain(SPOKEN_DYNAMICS_ADDENDUM);
+    expect(toolsPrompt.indexOf(SPOKEN_DYNAMICS_ADDENDUM)).toBeLessThan(toolsPrompt.indexOf(TOOLS_LIMITS));
+
+    expect(pickHoldingReply('Do you have any open times in Bradenton tomorrow?')).toBe('Let me check open times for you.');
+    expect(pickHoldingReply('How much does quarterly pest control cost?')).toBe('Let me check pricing on that.');
+    expect(pickHoldingReply('Do you treat wasps and ghost ants?')).toBe('One second while I check that for you.');
+    expect(pickHoldingReply('Hello there')).toBe('Still pulling that up.');
+  });
+
+  test('slow delegation holding line classifies only caller words, never the preceding agent sentence', async () => {
+    let releaseAsk;
+    const brain = {
+      ask: jest.fn((_text, opts) => new Promise((resolve) => {
+        // Trigger the soft holding callback once ask starts
+        setImmediate(() => { if (opts && opts.onSoft) opts.onSoft(); });
+        releaseAsk = () => resolve('Quarterly pest starts at $139.');
+      })),
+      end: jest.fn(async () => {}),
+    };
+    const t = setup({
+      deps: {
+        toolsOn: () => true,
+        brainFactory: async () => brain,
+        transcriptQuietMs: 0,
+        brainSoftMs: 5000,
+        brainHardMs: 20000,
+      },
+    });
+    await t.ready();
+    // Agent mentions open appointment times first; caller then asks about pricing.
+    t.openai.receive({ type: 'session.output_transcript.delta', delta: 'Would you like me to check open appointment times tomorrow?', start_ms: 100, end_ms: 900 });
+    t.openai.receive({ type: 'session.input_transcript.delta', delta: 'How much does it cost?', start_ms: 1200, end_ms: 1900 });
+    t.openai.receive({ type: 'session.delegation.created', delegation: { id: 'd-price', target: 'client' }, offset_ms: 100 });
+    await waitFor(() => t.openai.sent.some((m) => m.type === 'session.commentary.append' && m.delegation_id === 'd-price'));
+    const holdMsg = t.openai.sent.find((m) => m.type === 'session.commentary.append' && m.delegation_id === 'd-price');
+    expect(holdMsg.content).toBe('Let me check pricing on that.');
+    // Brain still received the full combined prompt (agent + caller)
+    expect(brain.ask.mock.calls[0][0]).toContain('Agent just said: Would you like me to check open appointment times tomorrow?');
+    expect(brain.ask.mock.calls[0][0]).toContain('Caller said: How much does it cost?');
+    releaseAsk();
+    await waitFor(() => t.openai.sent.filter((m) => m.type === 'session.commentary.append' && m.delegation_id === 'd-price').length === 2);
+    t.twilioStop();
+    await finalized(t);
   });
 });

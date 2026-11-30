@@ -2415,8 +2415,8 @@ describe('rain term shadow (GATE_AUTO_DISPATCH_RAIN_TERM, owner 2026-11-26)', ()
     if (prevEnv === undefined) delete process.env[ENV]; else process.env[ENV] = prevEnv;
   });
 
-  test('off (unset or true): no forecast call, no rain_term on any row, no summary row', async () => {
-    for (const value of [undefined, 'true']) {
+  test('off (unset or false): no forecast call, no rain_term on any row, no summary row', async () => {
+    for (const value of [undefined, 'false']) {
       if (value === undefined) delete process.env[ENV]; else process.env[ENV] = value;
       audit.logDecision.mockClear();
       await runAutoDispatch({ mode: 'dry_run' });
@@ -2426,6 +2426,7 @@ describe('rain term shadow (GATE_AUTO_DISPATCH_RAIN_TERM, owner 2026-11-26)', ()
       for (const row of rows) expect(row.constraints || {}).not.toHaveProperty('rain_term');
     }
     expect(recordAuditEvent).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'auto_dispatch.rain_term_shadow' }));
+    expect(recordAuditEvent).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'auto_dispatch.rain_term_live' }));
   });
 
   test('shadow: the evaluated visit gets a rain_term row beside an unchanged decision, and the run writes one summary', async () => {

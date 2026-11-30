@@ -34,3 +34,29 @@ describe('addMonthsSameDay', () => {
     expect(addMonthsSameDay('not a date', 12)).toBeNull();
   });
 });
+
+describe('addDateOnlyDays / dateOnlyWeekday / diffDateOnlyDays', () => {
+  const { addDateOnlyDays, dateOnlyWeekday, diffDateOnlyDays } = require('../utils/date-only');
+
+  test('steps across leap days, year boundaries, and DST transitions exactly', () => {
+    expect(addDateOnlyDays('2024-02-28', 1)).toBe('2024-02-29');
+    expect(addDateOnlyDays('2025-02-28', 1)).toBe('2025-03-01');
+    expect(addDateOnlyDays('2026-03-07', 2)).toBe('2026-03-09');
+    expect(addDateOnlyDays('2026-10-31', 2)).toBe('2026-11-02');
+    expect(addDateOnlyDays('2026-01-02', -5)).toBe('2025-12-28');
+  });
+
+  test('computes calendar weekday and day differences', () => {
+    expect(dateOnlyWeekday('2026-11-28')).toBe(6);
+    expect(dateOnlyWeekday('2026-11-29')).toBe(0);
+    expect(diffDateOnlyDays('2026-03-07', '2026-03-09')).toBe(2);
+    expect(diffDateOnlyDays('2026-11-02', '2026-10-31')).toBe(-2);
+  });
+
+  test('returns null on invalid calendar dates or non-integer offsets', () => {
+    expect(addDateOnlyDays('2026-02-31', 1)).toBeNull();
+    expect(addDateOnlyDays('2026-05-01', 1.5)).toBeNull();
+    expect(dateOnlyWeekday('2026-02-30')).toBeNull();
+    expect(diffDateOnlyDays('2026-02-30', '2026-03-01')).toBeNull();
+  });
+});

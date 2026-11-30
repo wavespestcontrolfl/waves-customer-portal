@@ -162,6 +162,11 @@ Rules in v4.3:
    services instead. The two never combine on the same line item.
 3. **Excluded services** (`WAVEGUARD.excludedFromPercentDiscount`) get
    no percentage discount. Some get a fixed flat credit:
+   - `termite_bait` (owner ruling 2026-11-28, new quotes only): stays in
+     `WAVEGUARD.qualifyingServices` (still counts toward Bronze/Silver/Gold/Platinum
+     so bundling with Termite Bait unlocks the tier discount on other qualifying
+     services), but receives 0% tier/bundle percentage discount itself. Saved
+     pre-change quotes replay frozen via `legacyTermiteBaitPercentDiscount`.
    - `palm_injection`: $10/palm/yr for Gold+ members
    - `rodent_bait` left this list 2026-08-29 (owner directive): it now
      tier-counts AND takes the tier %. Footprint-bracket pricing,
@@ -182,6 +187,15 @@ Rules in v4.3:
    separate application discount service at its integration boundary.
    `validateEstimateDiscounts` is retired and returns no warnings; margin
    reporting remains the operator signal described above.
+5. **Lawn minimum per application (owner ruling 2026-11-28, new quotes
+   only).** A recurring residential lawn never nets under
+   `LAWN_PRICING_V2.minimumPerVisitAfterDiscount` ($55) an application after
+   the tier % and any typed discount. The DISCOUNTED price is clamped at the
+   minimum; the crossed-out list stays the real list price (it is only lifted
+   when the market list itself is under $55 an application). The customer card
+   says "$55/application minimum applies". Quotes saved Nov 6-28 (#7709) replay
+   the old behavior (list inflated until list x discount lands on $55) through
+   the `legacyLawnMinRaiseList` stamp, so no saved quote or live price moves.
 
 **Open question (v4.4 backlog).** Do we want to formalize an explicit
 composite cap and validation policy in the application discount integration?

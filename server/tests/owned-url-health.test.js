@@ -228,6 +228,53 @@ describe('mapSharedResultToVerdict', () => {
     });
   });
 
+  // 2026-11-29: hub per-service /estimate/<slug>/ pages (Astro PR #957) and
+  // hub-only /quote/ (Astro PR #1009) stay live at HTTP 200 with noindex,follow.
+  describe('noindex on intentional hub lead-funnel pages', () => {
+    const HUB_ESTIMATE_SLUG = 'https://www.wavespestcontrol.com/estimate/termite-treatment/';
+    test.each([
+      HUB_ESTIMATE_SLUG,
+      'https://wavespestcontrol.com/estimate/lawn-care',
+      'https://www.wavespestcontrol.com/quote/',
+      'https://wavespestcontrol.com/quote',
+    ])('%s is ok', (url) => {
+      const result = mapSharedResultToVerdict(shared({ target_url: url, final_url: url, live_status: 'noindex', noindex_detected: true }));
+      expect(result.verdict).toBe('ok');
+    });
+
+    test('a hub funnel page reached through a redirect is redirect_ok', () => {
+      const result = mapSharedResultToVerdict(shared({
+        target_url: 'https://wavespestcontrol.com/estimate/wdo-inspection/',
+        final_url: 'https://www.wavespestcontrol.com/estimate/wdo-inspection/',
+        http_status: '301',
+        redirect_target_url: 'https://www.wavespestcontrol.com/estimate/wdo-inspection/',
+        live_status: 'noindex',
+        noindex_detected: true,
+      }));
+      expect(result.verdict).toBe('redirect_ok');
+    });
+
+    test('a hub funnel page that reads as not found still fails', () => {
+      const result = mapSharedResultToVerdict(shared({ final_url: HUB_ESTIMATE_SLUG, live_status: 'noindex', noindex_detected: true, soft_not_found: true }));
+      expect(result.verdict).toBe('noindex');
+    });
+
+    test.each([
+      'https://www.wavespestcontrol.com/estimate/',
+      'https://www.wavespestcontrol.com/estimate/termite-treatment/extra/',
+      'https://www.bradentonflpestcontrol.com/quote/',
+      'https://www.veniceexterminator.com/estimate/lawn-care/',
+    ])('noindex on non-funnel or spoke path %s still fails', (url) => {
+      const result = mapSharedResultToVerdict(shared({ target_url: url, final_url: url, live_status: 'noindex', noindex_detected: true }));
+      expect(result.verdict).toBe('noindex');
+    });
+
+    test('a hub funnel path with another bad status is not excused', () => {
+      expect(mapSharedResultToVerdict(shared({ final_url: HUB_ESTIMATE_SLUG, live_status: 'missing', http_status: '404' })).verdict).toBe('not_found');
+      expect(mapSharedResultToVerdict(shared({ final_url: HUB_ESTIMATE_SLUG, live_status: 'challenge' })).verdict).toBe('challenge');
+    });
+  });
+
   test('a shared "canonicalized" classifies as canonical_elsewhere, carrying the canonical target', () => {
     const result = mapSharedResultToVerdict(shared({ live_status: 'canonicalized', canonical_target_url: 'https://wavespestcontrol.com/other-page/' }));
     expect(result).toMatchObject({ verdict: 'canonical_elsewhere', detail: { canonicalUrl: 'https://wavespestcontrol.com/other-page/' } });

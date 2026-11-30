@@ -288,10 +288,14 @@ function chainCandidate({ day, startMin, env, request, slot, shiftMin, emptyHour
   const { prev } = neighbours(day.own, startMin, day.home);
   candidate.detourMin = addedDrive(env.legMin, prev, request.point, pointOf(chain.moves[0].row));
   candidate.savingMin = request.bestFree ? request.bestFree.detourMin - candidate.detourMin : null;
-  // The sooner pass (request.soonerCap) swaps the saving bar for the self-serve drive cap; the saving is still logged.
-  if (request.soonerCap) {
-    if (candidate.detourMin > request.soonerCap(day.dateStr, day.techId)) return { reason: 'over_drive_cap' };
-  } else if (candidate.savingMin != null && candidate.savingMin < MIN_SAVING_MIN) return { reason: 'saving_below_bar' };
+  // The sooner pass (request.soonerCap) swaps the saving bar for the self-serve drive cap; the saving-pass offer
+  // enforces both so any offered swap also passes verifyMakeRoomHour's soonerCap proof.
+  if (request.soonerCap && candidate.detourMin > request.soonerCap(day.dateStr, day.techId)) {
+    return { reason: 'over_drive_cap' };
+  }
+  if ((!request.soonerCap || request.enforceSavingBar) && candidate.savingMin != null && candidate.savingMin < MIN_SAVING_MIN) {
+    return { reason: 'saving_below_bar' };
+  }
   return { candidate };
 }
 
@@ -421,7 +425,10 @@ function screenShift(candidate, rows, { env, request }) {
     windowMinutes: durationMin,
     expectedMinutes: Number.isFinite(expected) ? Math.min(expected, durationMin) : durationMin,
   };
-  const [first] = env.travelGapConflicts(entity, stops);
+  const [first] = env.travelGapConflicts(entity, stops, {
+    technicianId: candidate.techId || null,
+    requireAssignedTech: true,
+  });
   if (!first) return null;
   if (first.reason === 'overlap') return 'overlap';
   return first.stop.endMin <= entity.startMin ? 'gap_before' : 'gap_after';
@@ -453,7 +460,11 @@ async function routeKeepsWindows(candidate, { conn, env, request, caches }) {
   if (!env.arrivalWindowsOn()) return 'arrival_windows_off';
   const context = await cached(caches.routes, `${candidate.dateStr}|${candidate.techId}`, () => env.loadArrivalRouteContext({
     conn, date: candidate.dateStr, technicianId: candidate.techId, now: request.now,
-    prospective: { lat: request.point.lat, lng: request.point.lng, estimated_duration_minutes: candidate.durationMin },
+    prospective: {
+      lat: request.point.lat, lng: request.point.lng, estimated_duration_minutes: candidate.durationMin,
+      ...(request.prospectiveService || {}),
+    },
+    ...(request.excludeServiceIds?.length ? { excludeServiceIds: request.excludeServiceIds } : {}),
     ...(request.estimateId ? { excludeEstimateId: request.estimateId } : {}),
   }));
   if (!context) return 'route_unverified';
@@ -518,18 +529,29 @@ async function moveBlockedReason(move, { conn, env, day, techId, budget = NO_LIM
   let prefs;
   let pref;
   try {
-    if (budget.spent()) return TIMED_OUT;
-    // On the caller's connection: inside a reserve or extend that is the hold's transaction, never a second pool read.
-    prefs = await env.getReminderPrefs(row.customer_id, { scheduledServiceId: row.id, conn });
-    if (!remindersOn(prefs)) return 'reminders_off';
-    // true, false, or TIMED_OUT (passed on as it is).
-    const byText = await remindersByText(prefs, row, env, conn, budget);
-    if (byText !== true) return byText || 'reminders_not_text';
-    if (budget.spent()) return TIMED_OUT;
-    pref = await env.loadPref(conn, row);
-  } catch {
-    return 'prefs_unreadable';
+    const { savepointRead } = require('./savepoint-read');
+    const loaded = await savepointRead(conn, async (dbh) => {
+      if (budget.spent()) return { blocked: TIMED_OUT };
+      // On the caller's connection: inside a reserve or extend that is the hold's transaction, never a second pool read.
+      const p = await env.getReminderPrefs(row.customer_id, { scheduledServiceId: row.id, conn: dbh });
+      // getReminderPrefs catches its own SQL errors and returns { unavailable: true }:
+      // throw inside the savepoint so Knex rolls back an aborted subtransaction instead
+      // of trying to RELEASE SAVEPOINT on a 25P02-aborted transaction.
+      if (p?.unavailable === true) throw Object.assign(new Error('reminder prefs unavailable'), { code: 'PREFS_UNAVAILABLE' });
+      if (!remindersOn(p)) return { blocked: 'reminders_off' };
+      // true, false, or TIMED_OUT (passed on as it is).
+      const byText = await remindersByText(p, row, env, dbh, budget);
+      if (byText !== true) return { blocked: byText || 'reminders_not_text' };
+      if (budget.spent()) return { blocked: TIMED_OUT };
+      return { prefs: p, pref: await env.loadPref(dbh, row) };
+    });
+    if (loaded.blocked) return loaded.blocked;
+    prefs = loaded.prefs;
+    pref = loaded.pref;
+  } catch (err) {
+    return err?.code === 'PREFS_UNAVAILABLE' ? 'reminders_off' : 'prefs_unreadable';
   }
+  void prefs;
   return pref && !(move.toMin >= pref.startMin && move.toMin < pref.endMin) ? 'preference' : null;
 }
 
@@ -717,7 +739,10 @@ function defaultDeps({ writeProof = false } = {}) {
     },
     // The sooner pass's travel-gap screen (the page's own rule and entities).
     travelGapEnabled: require('./travel-gap').travelGapEnabled,
-    travelGapConflicts: require('./travel-gap').travelGapConflicts,
+    travelGapConflicts: (candidate, stops, opts = {}) => require('./travel-gap').travelGapConflicts(candidate, stops, {
+      arrivalGraceMinutes: require('./travel-gap').travelGapArrivalGraceMinutes(),
+      ...(opts || {}),
+    }),
     stopExpectedMinutesSync: require('./expected-service-minutes').stopExpectedMinutesSync,
     ensureCatalogLoaded: require('./expected-service-minutes').ensureCatalogLoaded,
     multiTechConfirmLive: require('../../config/feature-gates').multiTechConfirmLive,
@@ -858,7 +883,7 @@ function plannedMinutes(durationMinutes) {
 
 // The reads the finder and the hold's proof both start from, under one budget: { env, dayRows, open, caps }, or null when
 // the budget ran out (report.timedOut) or a day read failed (loadDays records it).
-async function loadCheckFacts(conn, deps, { dates, estimateId, capabilityRows, zoneSlug, budget, report, now, writeProof = false }) {
+async function loadCheckFacts(conn, deps, { dates, estimateId, excludeServiceIds = [], capabilityRows, zoneSlug, budget, report, now, writeProof = false }) {
   const base = deps || defaultDeps({ writeProof });
   const homes = await budget.race(() => base.loadTechStartPoints(conn));
   const holdIds = homes === TIMED_OUT ? TIMED_OUT : await budget.race(() => base.ownHoldIds(conn, estimateId));
@@ -866,8 +891,9 @@ async function loadCheckFacts(conn, deps, { dates, estimateId, capabilityRows, z
     report.timedOut = true;
     return null;
   }
+  const excludedIds = new Set([...holdIds, ...(excludeServiceIds || []).map(String)]);
   const env = { ...base, homeOf: (techId) => base.homeFromMap(homes, techId), techBlind: base.techBlind() };
-  const dayRows = await loadDays(conn, env, { dates, holdIds, budget, report });
+  const dayRows = await loadDays(conn, env, { dates, holdIds: excludedIds, budget, report });
   if (!dayRows) return null;
   const open = await budget.race(() => loadOpenTechDays(conn, env, { dates, capabilityRows, budget }));
   const caps = open === TIMED_OUT ? TIMED_OUT : await budget.race(() => loadDetourCaps(conn, env, zoneSlug));
@@ -888,25 +914,57 @@ async function loadCheckFacts(conn, deps, { dates, estimateId, capabilityRows, z
   return { env, dayRows, open, caps };
 }
 
-async function findMakeRoom(report, { conn, pool, point, durationMin, candidateExpectedMinutes, estimateId, capabilityRows, zoneSlug, dateFrom, dateTo, admit, placement, now, budget, deps, offerOnly = false }) {
+async function runSavingOfferPass(report, { dayRows, open, soonerCap = null, request, conn, env, budget, caches }) {
+  if (!request.includeSavingPass || report.sooner.passed.length || report.timedOut || budget.spent() || !request.bestFree) return;
+  const savingRequest = soonerCap ? { ...request, soonerCap, enforceSavingBar: true } : request;
+  const candidates = collectCandidates(dayRows, { open, env, request: savingRequest, report });
+  report.candidates = candidates.length;
+  await checkCandidates(candidates, { conn, env, request: savingRequest, budget, report, caches, stopAfterPass: true });
+}
+
+function buildMakeRoomRequest({ point, durationMin, admit, placement, now, bestFree = null, estimateId = null, excludeServiceIds = [], detourCap, soonerCap, candidateExpectedMinutes, prospectiveService = null, offerOnly = false, includeSavingPass = false }) {
+  return {
+    point,
+    durationMin,
+    admit,
+    placement,
+    now,
+    bestFree,
+    estimateId,
+    excludeServiceIds: Array.isArray(excludeServiceIds) ? excludeServiceIds.map(String) : [],
+    detourCap,
+    ...(soonerCap !== undefined ? { soonerCap } : {}),
+    candidateExpectedMinutes,
+    prospectiveService,
+    otherChains: offerOnly,
+    includeSavingPass,
+  };
+}
+
+async function findMakeRoom(report, { conn, pool, point, durationMin, candidateExpectedMinutes, prospectiveService = null, estimateId, excludeServiceIds = [], capabilityRows, zoneSlug, dateFrom, dateTo, admit, placement, now, budget, deps, offerOnly = false, includeSavingPass = false }) {
   const dates = datesFor({ dateFrom, dateTo, pool });
   report.dates = dates.length;
   // The setup reads run under the same budget as every later read.
-  const facts = await loadCheckFacts(conn, deps, { dates, estimateId, capabilityRows, zoneSlug, budget, report, now });
+  const facts = await loadCheckFacts(conn, deps, { dates, estimateId, excludeServiceIds, capabilityRows, zoneSlug, budget, report, now });
   if (!facts) return;
   const { env, dayRows, open, caps } = facts;
   const bestFree = bestFreeTime(pool, { dayRows, homeOf: env.homeOf, point, legMin: env.legMin });
   report.free = { count: pool.length, best: bestFree };
   // otherChains: the page's offer also skips a chain another live make-room hold takes (otherHoldTakesChain).
-  const request = { point, durationMin, admit, placement, now, bestFree, estimateId, detourCap: caps.detourCap, candidateExpectedMinutes, otherChains: offerOnly };
+  const request = buildMakeRoomRequest({
+    point, durationMin, admit, placement, now, bestFree, estimateId, excludeServiceIds,
+    detourCap: caps.detourCap, candidateExpectedMinutes, prospectiveService, offerOnly, includeSavingPass,
+  });
   // Both passes share what the reads return. The saving pass (the approved offer rule) runs first and unchanged; the
   // log-only sooner pass gets what is left of the budget.
   const caches = { blocks: new Map(), routes: new Map(), days: new Map(), moved: new Map() };
   if (offerOnly) {
-    // Mode on: the sooner rule is the offer rule; the saving pass is not needed. The row records the offer's hours.
+    // Mode on: offer the earliest passing sooner slot; when no sooner slot passes and a free baseline exists,
+    // fall back to a route-tightening swap (MIN_SAVING_MIN+ drive minutes saved) bounded by soonerCap so verifyMakeRoomHour agrees.
     report.offerOnly = true;
     await runSoonerPass(report, { dayRows, pool, open, soonerCap: caps.soonerCap, request, conn, env, budget, caches, offerOnly });
-    report.passed = report.sooner.passed;
+    await runSavingOfferPass(report, { dayRows, open, soonerCap: caps.soonerCap, request, conn, env, budget, caches });
+    report.passed = report.sooner.passed.length ? report.sooner.passed : report.passed;
     return;
   }
   const candidates = collectCandidates(dayRows, { open, env, request, report });
@@ -977,8 +1035,8 @@ async function recordMakeRoomCheck(args = {}) {
 }
 
 // The check itself, without its log row: { report, knex, budget }.
-async function runCheck({ mode, surface = 'estimate', estimateId = null, pool, coords, durationMinutes, candidateExpectedMinutes, capabilityRows, zoneSlug,
-  dateFrom, dateTo, admit, placement, now = new Date(), conn, deps, budgetMs = DEFAULT_BUDGET_MS, offerOnly = false } = {}) {
+async function runCheck({ mode, surface = 'estimate', estimateId = null, excludeServiceIds = [], pool, coords, durationMinutes, candidateExpectedMinutes, prospectiveService = null, capabilityRows, zoneSlug,
+  dateFrom, dateTo, admit, placement, now = new Date(), conn, deps, budgetMs = DEFAULT_BUDGET_MS, offerOnly = false, includeSavingPass = false } = {}) {
   const startedAt = Date.now();
   const budget = makeBudget(startedAt + budgetMs);
   const report = { mode, surface, estimateId, durationMin: null, free: null, dates: 0, tried: 0, candidates: 0, checked: 0, twoHourTried: 0, passed: [], byReason: {}, timedOut: false, skipped: null, error: null, ms: 0, sooner: null };
@@ -990,9 +1048,9 @@ async function runCheck({ mode, surface = 'estimate', estimateId = null, pool, c
     else if (typeof admit !== 'function' || typeof placement !== 'function' || !dateFrom || !dateTo) report.skipped = 'no_request';
     else {
       await findMakeRoom(report, {
-        conn: knex, pool: Array.isArray(pool) ? pool : [], point, durationMin: report.durationMin, candidateExpectedMinutes, estimateId,
+        conn: knex, pool: Array.isArray(pool) ? pool : [], point, durationMin: report.durationMin, candidateExpectedMinutes, prospectiveService, estimateId, excludeServiceIds,
         capabilityRows, zoneSlug,
-        dateFrom, dateTo, admit, placement, now, budget, deps, offerOnly,
+        dateFrom, dateTo, admit, placement, now, budget, deps, offerOnly, includeSavingPass,
       });
     }
   } catch (err) {
@@ -1055,13 +1113,13 @@ async function findMakeRoomOffers(args = {}) {
   const token = Symbol('offer');
   offersInFlight.add(token);
   try {
-    const run = await runCheck({ ...args, mode: 'on', surface: 'estimate', offerOnly: true, budgetMs: args.budgetMs ?? OFFER_BUDGET_MS });
+    const run = await runCheck({ ...args, mode: 'on', surface: args.surface || 'estimate', offerOnly: true, budgetMs: args.budgetMs ?? OFFER_BUDGET_MS });
     finishCheck(run.knex, run.report, { budget: run.budget, lingerMs: args.lingerMs ?? LINGER_MS })
       .catch(() => {})
       .finally(() => offersInFlight.delete(token));
     const { report } = run;
-    const hours = report.error || report.skipped ? [] : [...(report.sooner?.passed || [])]
-      .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+    const passed = report.error || report.skipped ? [] : (report.passed || []);
+    const hours = [...passed].sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
     return { hours, report };
   } catch {
     offersInFlight.delete(token);
@@ -1078,30 +1136,42 @@ async function findMakeRoomOffers(args = {}) {
  *   candidateExpectedMinutes, capabilityRows, zoneSlug, admit, placement (the same two functions the offer used)
  * @returns {Promise<{ shiftMin, moves: Array<{ id, from, to, widthMin }> } | { reason }>} never throws
  */
-async function verifyMakeRoomHour({ conn, date, startMin, techId, durationMinutes, point, estimateId = null, candidateExpectedMinutes, capabilityRows, zoneSlug,
-  admit, placement, now = new Date(), deps, budgetMs = VERIFY_BUDGET_MS } = {}) {
-  const budget = makeBudget(Date.now() + budgetMs);
+function validateVerifyInput(opts) {
+  const pin = pointOf(opts.point);
+  if (!pin) return { reason: 'no_pin' };
+  if (!opts.techId || !opts.date || !Number.isFinite(opts.startMin)) return { reason: 'no_hour' };
+  if (typeof opts.admit !== 'function' || typeof opts.placement !== 'function') return { reason: 'no_request' };
+  return { pin };
+}
+
+async function verifyMakeRoomHour(opts = {}) {
+  const budget = makeBudget(Date.now() + (opts.budgetMs || VERIFY_BUDGET_MS));
   const timedOut = { reason: 'timed_out' };
   try {
-    const pin = pointOf(point);
-    if (!pin) return { reason: 'no_pin' };
-    if (!techId || !date || !Number.isFinite(startMin)) return { reason: 'no_hour' };
-    if (typeof admit !== 'function' || typeof placement !== 'function') return { reason: 'no_request' };
+    const checked = validateVerifyInput(opts);
+    if (checked.reason) return { reason: checked.reason };
     const scratch = { byReason: {}, timedOut: false, twoHourTried: 0 };
+    const effectiveNow = opts.now || new Date();
     // Recheck the destination under the booking locks, including stops staff booked from this estimate.
-    const facts = await loadCheckFacts(conn, deps, {
-      dates: [date], estimateId, capabilityRows, zoneSlug, budget, report: scratch, now, writeProof: true,
+    const facts = await loadCheckFacts(opts.conn, opts.deps, {
+      dates: [opts.date], estimateId: opts.estimateId || null, excludeServiceIds: opts.excludeServiceIds || [],
+      capabilityRows: opts.capabilityRows, zoneSlug: opts.zoneSlug, budget, report: scratch, now: effectiveNow, writeProof: true,
     });
     if (!facts) return timedOut;
     const { env, dayRows, open, caps } = facts;
-    if (!open(date, techId)) return { reason: 'tech_day_closed' };
-    const request = { point: pin, durationMin: plannedMinutes(durationMinutes), admit, placement, now, bestFree: null, estimateId, detourCap: caps.detourCap, soonerCap: caps.soonerCap, candidateExpectedMinutes };
-    const { day, reason: dayReason } = dayFacts({ dateStr: date, rows: dayRows.get(date), techId, env, request });
+    if (!open(opts.date, opts.techId)) return { reason: 'tech_day_closed' };
+    const request = buildMakeRoomRequest({
+      point: checked.pin, durationMin: plannedMinutes(opts.durationMinutes), admit: opts.admit, placement: opts.placement,
+      now: effectiveNow, estimateId: opts.estimateId || null, excludeServiceIds: opts.excludeServiceIds || [],
+      detourCap: caps.detourCap, soonerCap: caps.soonerCap,
+      candidateExpectedMinutes: opts.candidateExpectedMinutes, prospectiveService: opts.prospectiveService,
+    });
+    const { day, reason: dayReason } = dayFacts({ dateStr: opts.date, rows: dayRows.get(opts.date), techId: opts.techId, env, request });
     if (!day) return { reason: dayReason };
-    const hour = tryHour({ day, startMin, env, request });
+    const hour = tryHour({ day, startMin: opts.startMin, env, request });
     if (!hour.candidate) return { reason: hour.reason };
     const caches = { blocks: new Map(), routes: new Map(), days: new Map(), moved: new Map() };
-    const { why, checkedMove } = await checkHour(hour.candidate, { conn, env, request, budget, caches }, scratch);
+    const { why, checkedMove } = await checkHour(hour.candidate, { conn: opts.conn, env, request, budget, caches }, scratch);
     if (why === TIMED_OUT) return timedOut;
     if (why) return { reason: why };
     return {

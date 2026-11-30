@@ -354,7 +354,9 @@ describe('admin schedule appointment discount eligibility', () => {
     // discount since 2026-08-29 (it joined WAVEGUARD.excludedFromPercentDiscount).
     expect(lineExcludedFromPercentDiscount('rodent_bait_setup', catalog)).toBe(true);
     expect(lineExcludedFromPercentDiscount('bed_bug_treatment', catalog)).toBe(true);
-    expect(lineExcludedFromPercentDiscount('termite_bait', catalog)).toBe(false);
+    // Owner ruling 2026-11-28: termite_bait counts toward WaveGuard tier but is
+    // excluded from percentage discounts.
+    expect(lineExcludedFromPercentDiscount('termite_bait', catalog)).toBe(true);
     // no engine link → pricing map, then the explicit alias table
     expect(lineExcludedFromPercentDiscount('termite_bond', catalog)).toBe(true);
     expect(lineExcludedFromPercentDiscount('termite_bond_1yr', catalog)).toBe(true);
@@ -378,9 +380,9 @@ describe('admin schedule appointment discount eligibility', () => {
     expect(appointmentDiscountIdentityChanged({ discount_id: null }, undefined)).toBe(false);
   });
 
-  test('keeps the termite bond out of a percentage appointment discount', () => {
+  test('keeps termite bait and termite bond out of a percentage appointment discount', () => {
     // Quarterly pest $117 + bait $105.30 + bond $60, WaveGuard Silver 10%:
-    // the bond is a fixed warranty rider and never takes the bundle %.
+    // both termite_bait (owner 2026-11-28) and the bond rider never take %.
     const financials = calculateVisitFinancialsForAddons({
       primaryNet: 117,
       primaryServiceKey: 'pest_general_quarterly',
@@ -397,8 +399,8 @@ describe('admin schedule appointment discount eligibility', () => {
     ]);
 
     expect(financials).toEqual({
-      price: 260.07,
-      appointmentDiscountDollars: 22.23,
+      price: 270.6,
+      appointmentDiscountDollars: 11.7,
     });
   });
 
@@ -571,7 +573,7 @@ describe('admin schedule appointment discount eligibility', () => {
     expect(financials).toEqual({ price: 135, appointmentDiscountDollars: 25 });
   });
 
-  test('keeps the bond out of the percentage base on stored replays', () => {
+  test('preserves legacy sold termite bait % discount on unstamped stored replays while keeping termite bond excluded', () => {
     const parent = {
       service_id: 'pest-service',
       service_key_snapshot: 'pest_general_quarterly',
@@ -588,6 +590,27 @@ describe('admin schedule appointment discount eligibility', () => {
     expect(calculateStoredVisitFinancials(parent, addons, addons, null)).toEqual({
       price: 260.07,
       appointmentDiscountDollars: 22.23,
+    });
+  });
+
+  test('keeps termite bait and bond out of the percentage base on new-rule stamped stored replays', () => {
+    const parent = {
+      service_id: 'pest-service',
+      service_key_snapshot: 'pest_general_quarterly',
+      primary_line_price: 117,
+      line_discount_dollars: 0,
+      discount_type: 'percentage',
+      discount_amount: 10,
+      pricing_provenance: { termite_bait_pct_excluded: true },
+    };
+    const addons = [
+      { service_id: 'bait-service', service_key_snapshot: 'termite_bait', estimated_price: 105.3 },
+      { service_id: 'bond-service', service_key_snapshot: 'termite_bond_1yr', estimated_price: 60 },
+    ];
+
+    expect(calculateStoredVisitFinancials(parent, addons, addons, null)).toEqual({
+      price: 270.6,
+      appointmentDiscountDollars: 11.7,
     });
   });
 

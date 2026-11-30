@@ -41,6 +41,8 @@ const { reapStuckRuns } = require('./reaper');
 const {
   normalizationCandidatesForCustomer,
   normalizationCandidatesForCustomerAccount,
+  normalizationCandidatesForReminderContact,
+  normalizationCandidatesForScheduledService,
 } = require('./normalizers');
 const {
   upsertProposal,
@@ -173,6 +175,8 @@ async function runNormalizationPhase({ runId, dryRun = false }) {
   const counts = createCounts(['normalization']);
   await scanCustomers({ runId, counts, dryRun });
   await scanCustomerAccounts({ runId, counts, dryRun });
+  await scanReminderContacts({ runId, counts, dryRun });
+  await scanScheduledServices({ runId, counts, dryRun });
   return counts;
 }
 
@@ -250,6 +254,163 @@ async function scanCustomerAccounts({ runId, counts, dryRun }) {
   }
 }
 
+async function scanReminderContacts({ runId, counts, dryRun }) {
+  let lastId = null;
+  while (true) {
+    const query = db('customer_reminder_contacts')
+      .select('id', 'customer_id', 'phone_e164', 'phone_key')
+      .whereNull('stopped_at')
+      .whereNull('texts_stopped_at')
+      .orderBy('id', 'asc')
+      .limit(BATCH_SIZE);
+    if (lastId) query.where('id', '>', lastId);
+
+    const rows = await query;
+    if (!rows.length) break;
+
+    for (const row of rows) {
+      counts.scanned.customer_reminder_contacts += 1;
+      await handleRow({
+        runId,
+        counts,
+        dryRun,
+        row,
+        candidates: normalizationCandidatesForReminderContact(row),
+        resource_type: 'customer_reminder_contact',
+        resource_id: row.id,
+        currentValues: { phone_e164: row.phone_e164 },
+      });
+    }
+
+    lastId = rows[rows.length - 1].id;
+    if (rows.length < BATCH_SIZE) break;
+  }
+}
+
+const TERMINAL_VISIT_STATUSES = ['cancelled', 'skipped', 'no_show', 'rescheduled', 'completed'];
+
+async function loadVisitScanContext(rows) {
+  const custIds = [...new Set(rows.map((r) => r.customer_id).filter(Boolean))];
+  const visitIds = rows.map((r) => r.id);
+  const propsByCust = new Map();
+  const holdCustIds = new Set();
+  const invoicedVisitIds = new Set();
+  const addonVisitIds = new Set();
+
+  if (custIds.length) {
+    const props = await db('customer_properties')
+      .select('id', 'customer_id', 'address_line1', 'address_line2', 'city', 'zip')
+      .whereIn('customer_id', custIds)
+      .where({ active: true });
+    for (const p of props) {
+      if (!propsByCust.has(p.customer_id)) propsByCust.set(p.customer_id, []);
+      propsByCust.get(p.customer_id).push(p);
+    }
+
+    const holds = await db('triage_items as ti')
+      .leftJoin('call_log as cl', 'cl.id', 'ti.call_log_id')
+      .select(db.raw('coalesce(ti.related_customer_id, cl.customer_id) as cust_id'))
+      .where('ti.reason_code', 'second_service_address')
+      .whereIn('ti.status', ['open', 'in_progress'])
+      .whereRaw('coalesce(ti.related_customer_id, cl.customer_id) = ANY(?::uuid[])', [custIds]);
+    for (const h of holds) {
+      if (h.cust_id) holdCustIds.add(h.cust_id);
+    }
+  }
+
+  if (visitIds.length) {
+    const invs = await db('invoices as inv')
+      .leftJoin('service_records as sr', 'sr.id', 'inv.service_record_id')
+      .select(db.raw('coalesce(inv.scheduled_service_id, sr.scheduled_service_id) as visit_id'))
+      .whereNot('inv.status', 'void')
+      .whereNull('inv.archived_at')
+      .whereRaw('coalesce(inv.scheduled_service_id, sr.scheduled_service_id) = ANY(?::uuid[])', [visitIds]);
+    for (const inv of invs) {
+      if (inv.visit_id) invoicedVisitIds.add(inv.visit_id);
+    }
+
+    const addons = await db('scheduled_service_addons')
+      .distinct('scheduled_service_id')
+      .whereIn('scheduled_service_id', visitIds)
+      .whereRaw('(coalesce(estimated_price, 0) > 0 OR coalesce(base_price, 0) > 0)');
+    for (const a of addons) {
+      if (a.scheduled_service_id) addonVisitIds.add(a.scheduled_service_id);
+    }
+  }
+
+  return { propsByCust, holdCustIds, invoicedVisitIds, addonVisitIds };
+}
+
+async function scanScheduledServices({ runId, counts, dryRun }) {
+  let lastId = null;
+  while (true) {
+    const query = db('scheduled_services as ss')
+      .leftJoin('services as svc', 'svc.id', 'ss.service_id')
+      .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+      .leftJoin('estimates as est', 'est.id', 'ss.source_estimate_id')
+      .select(
+        'ss.id',
+        'ss.customer_id',
+        'ss.property_id',
+        'ss.source_estimate_id',
+        'est.address as quote_address',
+        'ss.service_address_line1',
+        'ss.service_address_line2',
+        'ss.service_address_city',
+        'ss.service_address_state',
+        'ss.service_address_zip',
+        'c.address_line1 as customer_address_line1',
+        'c.address_line2 as customer_address_line2',
+        'c.city as customer_city',
+        'c.zip as customer_zip',
+        'ss.followup_included',
+        'ss.estimated_price',
+        'ss.prepaid_amount',
+        'ss.annual_prepay_term_id',
+        db.raw('coalesce(svc.service_key, ss.service_key_snapshot) as service_key')
+      )
+      .whereRaw(`ss.scheduled_date >= (now() at time zone 'America/New_York')::date`)
+      .where((q) => q.whereNull('ss.status').orWhereNotIn('ss.status', TERMINAL_VISIT_STATUSES))
+      .where((q) => q
+        .whereNull('ss.property_id')
+        .orWhere((f) => f.where('ss.followup_included', true).where('ss.estimated_price', '>', 0)))
+      .orderBy('ss.id', 'asc')
+      .limit(BATCH_SIZE);
+    if (lastId) query.where('ss.id', '>', lastId);
+
+    const rows = await query;
+    if (!rows.length) break;
+
+    const { propsByCust, holdCustIds, invoicedVisitIds, addonVisitIds } = await loadVisitScanContext(rows);
+    for (const row of rows) {
+      counts.scanned.scheduled_services += 1;
+      await handleRow({
+        runId,
+        counts,
+        dryRun,
+        row,
+        candidates: normalizationCandidatesForScheduledService({
+          visit: row,
+          properties: propsByCust.get(row.customer_id) || [],
+          hasSecondAddressHold: holdCustIds.has(row.customer_id),
+          hasActiveInvoice: invoicedVisitIds.has(row.id),
+          hasAddons: addonVisitIds.has(row.id),
+          serviceKey: row.service_key,
+        }),
+        resource_type: 'scheduled_service',
+        resource_id: row.id,
+        currentValues: {
+          property_id: row.property_id,
+          estimated_price: row.estimated_price,
+        },
+      });
+    }
+
+    lastId = rows[rows.length - 1].id;
+    if (rows.length < BATCH_SIZE) break;
+  }
+}
+
 async function handleRow({
   runId,
   counts,
@@ -307,6 +468,8 @@ function createCounts(phases = []) {
     scanned: {
       customers: 0,
       customer_accounts: 0,
+      customer_reminder_contacts: 0,
+      scheduled_services: 0,
       messages: 0,
     },
     by_source: {},
@@ -325,6 +488,8 @@ function mergeCounts(target, source) {
   target.skipped_phases.push(...(source.skipped_phases || []));
   target.scanned.customers += source.scanned?.customers || 0;
   target.scanned.customer_accounts += source.scanned?.customer_accounts || 0;
+  target.scanned.customer_reminder_contacts += source.scanned?.customer_reminder_contacts || 0;
+  target.scanned.scheduled_services += source.scanned?.scheduled_services || 0;
   target.scanned.messages += source.scanned?.messages || 0;
   mergeMap(target.by_source, source.by_source);
   mergeMap(target.by_rule, source.by_rule);

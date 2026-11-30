@@ -148,7 +148,7 @@ function normalizeArticle(article, fallback, index) {
 // is an arbitrary-file-read (/proc/self/environ, knexfile, …) primitive.
 // Allowed roots: the repo wiki/ folder and, optionally, KNOWLEDGE_SOURCES_DIR.
 // ---------------------------------------------------------------------------
-const ALLOWED_SOURCE_FILE_TYPES = ['md', 'txt', 'csv', 'json', 'js', 'xlsx'];
+const ALLOWED_SOURCE_FILE_TYPES = ['md', 'txt', 'csv', 'json', 'js'];
 
 function knowledgeSourceRoots() {
   const roots = [path.resolve(__dirname, '../../../wiki')];
@@ -384,15 +384,6 @@ ${content.substring(0, 50000)}`
         return JSON.stringify(JSON.parse(fs.readFileSync(filePath, 'utf-8')), null, 2);
       case 'js':
         return fs.readFileSync(filePath, 'utf-8');
-      case 'xlsx': {
-        let XLSX;
-        try { XLSX = require('xlsx'); } catch { return '[xlsx module not installed]'; }
-        const workbook = XLSX.readFile(filePath);
-        return workbook.SheetNames.map(name => {
-          const sheet = XLSX.utils.sheet_to_csv(workbook.Sheets[name]);
-          return `## Sheet: ${name}\n${sheet}`;
-        }).join('\n\n');
-      }
       default:
         // Unreachable after assertAllowedSourceFileType; never a catch-all read.
         return null;

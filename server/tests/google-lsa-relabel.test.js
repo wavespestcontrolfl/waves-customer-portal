@@ -18,7 +18,12 @@ function builder(rawTable, inTrx) {
   const table = rawTable.split(' as ')[0]; // 'ad_service_attribution as asa' -> the table
   const b = {};
   const record = (op) => (...args) => { mockOps.push({ table, op, args, trx: inTrx }); return b; };
-  for (const op of ['where', 'whereNot', 'whereNull', 'whereNotNull', 'whereIn', 'select', 'orderBy', 'forUpdate', 'update', 'leftJoin']) b[op] = jest.fn(record(op));
+  for (const op of ['where', 'whereNot', 'whereNull', 'whereNotNull', 'whereIn', 'whereRaw', 'select', 'orderBy', 'limit', 'forUpdate', 'update', 'insert', 'leftJoin']) b[op] = jest.fn(record(op));
+  b.returning = jest.fn((...args) => {
+    mockOps.push({ table, op: 'returning', args, trx: inTrx });
+    const rows = mockState.returning?.[table] || [{ id: 'lsa-src-1', name: 'Google Local Services Ads', source_type: 'google_lsa', channel: 'paid' }];
+    return Promise.resolve(rows);
+  });
   b.first = jest.fn((...args) => {
     mockOps.push({ table, op: 'first', args, trx: inTrx });
     // Defaults: the lsa_leads row still holds the batch's match; the lead was
@@ -44,6 +49,7 @@ mockDb.schema = { hasTable: jest.fn() };
 mockDb.transaction = jest.fn(async (fn) => {
   if (mockState.txError) throw mockState.txError;
   const trx = (table) => builder(table, true);
+  trx.raw = mockDb.raw;
   return fn(trx);
 });
 jest.mock('../models/db', () => mockDb);
@@ -61,7 +67,19 @@ jest.mock('google-ads-api', () => ({ GoogleAdsApi: jest.fn(() => ({ Customer: ()
 const logger = require('../services/logger');
 const Leads = require('../services/ads/google-lsa-leads');
 const { lsaSummary, lsaSpend, costPerWon } = require('../services/ads/lsa-summary');
-const { relabelAction, relabelInTransaction, relabelMatches } = Leads._private;
+const {
+  resolveLsaCampaignId,
+  linkUnlinkedLsaCampaignRows,
+  relabelAction,
+  relabelInTransaction,
+  relabelMatches,
+  LSA_LEAD_SOURCE_NAME,
+  CAMPAIGN_LINK_BASIS,
+  ensureLsaLeadSource,
+  canRepointLeadSource,
+  repointLeadInTransaction,
+  repointMatchedLeadSources,
+} = Leads._private;
 
 const CALL_ID = '11111111-1111-4111-8111-111111111111';
 const LSA = mockLsa;
@@ -475,5 +493,216 @@ describe('pre-push audit r3 (step B)', () => {
     mockBridgeStage.mockResolvedValueOnce({ updated: 0, reason: 'error' });
     await expect(relabelInTransaction((t) => builderFor(t), LSA, null)).rejects.toMatchObject({ code: 'stage_replay' });
     expect(ops('lsa_leads', 'update', true)).toHaveLength(0);
+  });
+});
+
+describe('Step C: repointMatchedLeadSources (Leads screen source)', () => {
+  const OFFICE_SRC_ID = 'src-bradenton-office';
+  const LSA_SRC_ID = 'src-google-lsa';
+  const officeIds = new Set([OFFICE_SRC_ID]);
+  const callLead = (over = {}) => ({
+    id: 'lead-1',
+    customer_id: 'cust-1',
+    twilio_call_sid: 'CA-1',
+    lead_source_id: OFFICE_SRC_ID,
+    first_contact_channel: 'call',
+    lead_type: 'inbound_call',
+    extracted_data: null,
+    deleted_at: null,
+    ...over,
+  });
+
+  test('canRepointLeadSource only allows call-origin leads with empty or office source and no persisted evidence', () => {
+    expect(canRepointLeadSource(callLead(), officeIds, LSA_SRC_ID)).toBe(true);
+    expect(canRepointLeadSource(callLead({ lead_source_id: null }), officeIds, LSA_SRC_ID)).toBe(true);
+    expect(canRepointLeadSource(callLead({ lead_source_id: LSA_SRC_ID }), officeIds, LSA_SRC_ID)).toBe(false);
+    expect(canRepointLeadSource(callLead({ lead_source_id: 'manual-referral-src' }), officeIds, LSA_SRC_ID)).toBe(false);
+    expect(canRepointLeadSource(callLead({ deleted_at: new Date() }), officeIds, LSA_SRC_ID)).toBe(false);
+    expect(canRepointLeadSource(callLead({ first_contact_channel: 'form', lead_type: 'quote_wizard' }), officeIds, LSA_SRC_ID)).toBe(false);
+    expect(canRepointLeadSource(callLead({
+      extracted_data: { source_evidence: { kind: 'website', label: 'Website', basis: 'Observed visit.' } },
+    }), officeIds, LSA_SRC_ID)).toBe(false);
+  });
+
+  test('ensureLsaLeadSource returns existing active phone-less google_lsa row without a transaction', async () => {
+    const existing = { id: LSA_SRC_ID, name: LSA_LEAD_SOURCE_NAME, source_type: 'google_lsa', channel: 'paid' };
+    mockState.first = { lead_sources: existing };
+    const out = await ensureLsaLeadSource();
+    expect(out).toEqual(existing);
+    expect(mockDb.transaction).not.toHaveBeenCalled();
+  });
+
+  test('ensureLsaLeadSource creates the phone-less row under an advisory lock when missing', async () => {
+    mockState.first = { lead_sources: undefined };
+    const created = { id: LSA_SRC_ID, name: LSA_LEAD_SOURCE_NAME, source_type: 'google_lsa', channel: 'paid' };
+    mockState.returning = { lead_sources: [created] };
+    const out = await ensureLsaLeadSource();
+    expect(out).toEqual(created);
+    expect(mockDb.transaction).toHaveBeenCalledTimes(1);
+    expect(mockDb.raw).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext(?))', [`lead_source:${LSA_LEAD_SOURCE_NAME}`]);
+    const [ins] = ops('lead_sources', 'insert', true);
+    expect(ins.args[0]).toMatchObject({
+      name: LSA_LEAD_SOURCE_NAME,
+      source_type: 'google_lsa',
+      channel: 'paid',
+      cost_type: 'paid',
+      twilio_phone_number: null,
+      is_active: true,
+    });
+  });
+
+  test('repointLeadInTransaction locks in order and repoints leads.lead_source_id when funnel row is proven google_lsa', async () => {
+    mockState.first = {
+      lsa_leads: { lead_id: 'lead-1', customer_id: 'cust-1', call_log_id: CALL_ID, match_basis: 'phone_time', relabel_result: 'created' },
+      leads: callLead(),
+      ad_service_attribution: { id: 'attr-1', lead_source: 'google_lsa', source_call_id: CALL_ID },
+    };
+    const out = await repointLeadInTransaction((t) => builderFor(t), { ...LSA, relabel_result: 'created' }, LSA_SRC_ID, officeIds);
+    expect(out).toEqual({ repointed: true });
+    const order = mockOps.filter((o) => o.op === 'forUpdate').map((o) => o.table);
+    expect(order).toEqual(['lsa_leads', 'leads', 'ad_service_attribution']);
+    const [upd] = ops('leads', 'update', true);
+    expect(upd.args[0]).toMatchObject({ lead_source_id: LSA_SRC_ID });
+  });
+
+  test('repointLeadInTransaction skips when call provenance fails, source was edited, or funnel row is not this call', async () => {
+    mockState.first = {
+      lsa_leads: { lead_id: 'lead-1', customer_id: 'cust-1', call_log_id: CALL_ID, match_basis: 'phone_time', relabel_result: 'created' },
+      leads: callLead(),
+      ad_service_attribution: { id: 'attr-1', lead_source: 'google_lsa', source_call_id: CALL_ID },
+    };
+    mockProvenance.mockResolvedValueOnce({ refusedReason: 'call_unsettled' });
+    expect(await repointLeadInTransaction((t) => builderFor(t), LSA, LSA_SRC_ID, officeIds)).toEqual({ skipped: 'call_unsettled' });
+    expect(ops('leads', 'update', true)).toHaveLength(0);
+
+    mockOps.length = 0;
+    mockState.first = {
+      lsa_leads: { lead_id: 'lead-1', customer_id: 'cust-1', call_log_id: CALL_ID, match_basis: 'phone_time', relabel_result: 'relabeled' },
+      leads: callLead({ lead_source_id: 'manual-referral-src' }),
+      ad_service_attribution: { id: 'attr-1', lead_source: 'google_lsa', source_call_id: CALL_ID },
+    };
+    expect(await repointLeadInTransaction((t) => builderFor(t), LSA, LSA_SRC_ID, officeIds)).toEqual({ skipped: 'kept_source' });
+    expect(ops('leads', 'update', true)).toHaveLength(0);
+
+    mockOps.length = 0;
+    mockState.first = {
+      lsa_leads: { lead_id: 'lead-1', customer_id: 'cust-1', call_log_id: CALL_ID, match_basis: 'phone_time', relabel_result: 'created' },
+      leads: callLead(),
+      ad_service_attribution: { id: 'attr-1', lead_source: 'waves_website', source_call_id: CALL_ID },
+    };
+    expect(await repointLeadInTransaction((t) => builderFor(t), LSA, LSA_SRC_ID, officeIds)).toEqual({ skipped: 'funnel_not_lsa' });
+    expect(ops('leads', 'update', true)).toHaveLength(0);
+  });
+
+  test('repointMatchedLeadSources skips cleanly on empty rows and non-office leads without opening transactions', async () => {
+    mockState.rows = { lsa_leads: [] };
+    expect(await repointMatchedLeadSources()).toEqual({ repointed: 0, skipped: 0, failed: 0 });
+    expect(mockDb.transaction).not.toHaveBeenCalled();
+
+    mockState.rows = {
+      lsa_leads: [{ ...LSA, relabel_result: 'created' }],
+      lead_sources: [{ id: OFFICE_SRC_ID, source_type: 'main_site', twilio_phone_number: '+19413187612' }],
+      leads: [callLead({ lead_source_id: 'manual-referral-src' })],
+    };
+    expect(await repointMatchedLeadSources()).toEqual({ repointed: 0, skipped: 1, failed: 0 });
+    expect(mockDb.transaction).not.toHaveBeenCalled();
+  });
+
+  test('repointMatchedLeadSources repoints eligible already-relabeled leads and logs DB errors safely', async () => {
+    mockState.rows = {
+      lsa_leads: [
+        { ...LSA, relabel_result: 'created' },
+        { ...LSA, id: 'lsa-2', call_log_id: '22222222-2222-4222-8222-222222222222', lead_id: 'lead-2', relabel_result: 'already_lsa' },
+      ],
+      lead_sources: [{ id: OFFICE_SRC_ID, source_type: 'main_site', twilio_phone_number: '+19413187612' }],
+      leads: [callLead(), callLead({ id: 'lead-2' })],
+    };
+    mockState.first = {
+      lead_sources: { id: LSA_SRC_ID, name: LSA_LEAD_SOURCE_NAME, source_type: 'google_lsa', channel: 'paid' },
+      lsa_leads: { lead_id: 'lead-2', customer_id: 'cust-1', call_log_id: '22222222-2222-4222-8222-222222222222', match_basis: 'phone_time', relabel_result: 'already_lsa' },
+      leads: callLead({ id: 'lead-2' }),
+      ad_service_attribution: { id: 'attr-2', lead_source: 'google_lsa', source_call_id: '22222222-2222-4222-8222-222222222222' },
+    };
+    mockDb.transaction.mockImplementationOnce(async () => {
+      throw Object.assign(new Error('Key (phone)=(+19415550142) failed'), { code: '23505', table: 'leads' });
+    });
+    mockProvenance.mockResolvedValueOnce({ sourceCallId: '22222222-2222-4222-8222-222222222222' });
+    const out = await repointMatchedLeadSources();
+    expect(out).toEqual({ repointed: 1, skipped: 0, failed: 1 });
+    const logged = logger.error.mock.calls.map((c) => c[0]).join('\n');
+    expect(logged).toContain('step repoint');
+    expect(logged).toContain('code 23505');
+    expect(logged).not.toContain('19415550142');
+  });
+});
+
+describe('LSA campaign_id linking', () => {
+  test('resolveLsaCampaignId looks up the account campaign row by metadata.lsa_customer_id', async () => {
+    expect(await resolveLsaCampaignId(null)).toBeNull();
+    mockState.rows = { ad_campaigns: [{ id: 'camp-lsa-1' }] };
+    expect(await resolveLsaCampaignId('7636809139')).toBe('camp-lsa-1');
+    expect(ops('ad_campaigns', 'where')[0].args[0]).toEqual({ platform: 'google_lsa' });
+    expect(ops('ad_campaigns', 'whereRaw')[0].args).toEqual(["metadata ->> 'lsa_customer_id' = ?", ['7636809139']]);
+  });
+
+  test('relabelInTransaction passes lsaCampaignId on create, fills null campaign_id on relabel/already_lsa, and never overwrites an existing campaign_id', async () => {
+    mockState.first = { leads: { id: 'lead-1', customer_id: 'cust-1', twilio_call_sid: 'CA-1' }, ad_service_attribution: undefined };
+    mockRecord.mockResolvedValueOnce({ recorded: true });
+    await relabelInTransaction((t) => builderFor(t), LSA, null, 'camp-lsa-1');
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({ campaignId: 'camp-lsa-1', campaignLinkBasis: CAMPAIGN_LINK_BASIS });
+
+    mockOps.length = 0;
+    mockState.first = {
+      leads: { id: 'lead-1', customer_id: 'cust-1', twilio_call_sid: 'CA-1' },
+      ad_service_attribution: { id: 'a-1', lead_source: 'waves_website', source_call_id: CALL_ID, campaign_id: null },
+    };
+    await relabelInTransaction((t) => builderFor(t), LSA, null, 'camp-lsa-1');
+    expect(ops('ad_service_attribution', 'update', true)[0].args[0]).toMatchObject({
+      lead_source: 'google_lsa',
+      campaign_id: 'camp-lsa-1',
+      campaign_link_basis: CAMPAIGN_LINK_BASIS,
+    });
+
+    mockOps.length = 0;
+    mockState.first = {
+      leads: { id: 'lead-1', customer_id: 'cust-1', twilio_call_sid: 'CA-1' },
+      ad_service_attribution: { id: 'a-1', lead_source: 'google_lsa', source_call_id: CALL_ID, campaign_id: null },
+    };
+    expect(await relabelInTransaction((t) => builderFor(t), LSA, null, 'camp-lsa-1')).toEqual({ result: 'already_lsa' });
+    expect(ops('ad_service_attribution', 'update', true)[0].args[0]).toMatchObject({
+      campaign_id: 'camp-lsa-1',
+      campaign_link_basis: CAMPAIGN_LINK_BASIS,
+    });
+
+    mockOps.length = 0;
+    mockState.first = {
+      leads: { id: 'lead-1', customer_id: 'cust-1', twilio_call_sid: 'CA-1' },
+      ad_service_attribution: { id: 'a-1', lead_source: 'google_lsa', source_call_id: CALL_ID, campaign_id: 'existing-camp' },
+    };
+    expect(await relabelInTransaction((t) => builderFor(t), LSA, null, 'camp-lsa-1')).toEqual({ result: 'already_lsa' });
+    expect(ops('ad_service_attribution', 'update', true)).toHaveLength(0);
+  });
+
+  test('linkUnlinkedLsaCampaignRows only backfills google_lsa rows with NULL campaign_id belonging to the account', async () => {
+    await linkUnlinkedLsaCampaignRows('7636809139', 'camp-lsa-1');
+    expect(ops('ad_service_attribution', 'where')[0].args[0]).toEqual({ lead_source: 'google_lsa' });
+    expect(ops('ad_service_attribution', 'whereNull')[0].args[0]).toBe('campaign_id');
+    expect(ops('ad_service_attribution', 'whereIn')[0].args[0]).toBe('lead_id');
+    expect(ops('lsa_leads', 'where')[0].args[0]).toEqual({ account_id: '7636809139' });
+    expect(ops('lsa_leads', 'whereNotNull')[0].args[0]).toBe('lead_id');
+    expect(ops('ad_service_attribution', 'update')[0].args[0]).toMatchObject({
+      campaign_id: 'camp-lsa-1',
+      campaign_link_basis: CAMPAIGN_LINK_BASIS,
+    });
+  });
+
+  test('relabelInTransaction ignores lsaCampaignId when locked lsa_leads row belongs to another account', async () => {
+    mockState.first = {
+      lsa_leads: { ...LSA, match_basis: 'phone_time', relabeled_at: null, account_id: 'old-account' },
+      leads: { id: 'lead-1', customer_id: 'cust-1', twilio_call_sid: 'CA-1' },
+      ad_service_attribution: { id: 'a-1', lead_source: 'google_lsa', source_call_id: CALL_ID, campaign_id: null },
+    };
+    await relabelInTransaction((t) => builderFor(t), LSA, null, 'camp-new-account', 'new-account');
+    expect(ops('ad_service_attribution', 'update', true)).toHaveLength(0);
   });
 });

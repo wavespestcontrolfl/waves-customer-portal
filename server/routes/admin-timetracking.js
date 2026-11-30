@@ -3,13 +3,13 @@ const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
 const timeTracking = require('../services/time-tracking');
+const { resolveConfiguredLaborRate, resolveTechnicianWageFallback } = require('../services/labor-rate');
 const featureGates = require('../config/feature-gates');
 const { techWorkDaysLive } = featureGates;
 // Looked up at call time: a missing reader (a partial feature-gates mock) reads as off.
 const serviceLineMode = () => (typeof featureGates.serviceLineMapMode === 'function' ? featureGates.serviceLineMapMode() : 'off');
 // The Team tab card and its endpoints work in 'shadow' and 'live' alike.
 const serviceLineMapOn = () => ['shadow', 'live'].includes(serviceLineMode());
-const territoryReadoutOn = () => (typeof featureGates.territoryReadoutLive === 'function' ? featureGates.territoryReadoutLive() : false);
 // GATE_TECH_SHIFT_HOURS: the Team tab "Shift hours" row; looked up at call time like the readers above.
 const techShiftHoursOn = () => (typeof featureGates.techShiftHoursLive === 'function' ? featureGates.techShiftHoursLive() : false);
 const PushService = require('../services/push-notifications');
@@ -18,6 +18,7 @@ const {
   isEmploymentStatus, employmentPatch, isAssignable, isOffDay, loadTechShifts, shiftWarning, storedShift,
 } = require('../services/technician-eligibility');
 const { rowBlockMinutes } = require('../services/scheduling/window-rules');
+const { normalizeRampMinutes, validateRampMinutesInput } = require('../services/scheduling/tech-ramp');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const {
   categoriesForServices,
@@ -28,6 +29,7 @@ const {
   writeCapabilities,
 } = require('../services/technician-capabilities');
 const { etParts, etDateString, addETDays, parseETDateTime, etWeekStart } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const {
   addStaffWorkDays,
   staffWorkDate,
@@ -46,6 +48,32 @@ const googleSignin = require('../services/staff-google-signin');
 const analyticsMath = require('../services/time-tracking-analytics');
 const { validDateOnly } = require('../utils/date-only');
 const { recordAuditEvent } = require('../services/audit-log');
+const {
+  ALLOWED_DOC_CATEGORIES,
+  validateStaffPhotoUpload,
+  validateCompanyDocumentUpload,
+  safeDownloadFilename,
+} = require('../utils/staff-upload-validation');
+
+const UUID_PARAM_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+router.param('id', (req, res, next, id) => {
+  if (String(req.path || req.url || '').split('?')[0].endsWith('/voice-pin')) return next();
+  if (!UUID_PARAM_RE.test(String(id || ''))) {
+    return res.status(400).json({ error: 'Invalid ID' });
+  }
+  return next();
+});
+
+function dateFilterError(query) {
+  for (const field of ['startDate', 'endDate']) {
+    const value = query?.[field];
+    if (value !== undefined && value !== '' && !validDateOnly(value)) {
+      return `${field} must be a valid YYYY-MM-DD date`;
+    }
+  }
+  return null;
+}
 
 const STAFF_ENTRY_WORK_DATE_SQL = staffWorkDateSql('time_entries.clock_in');
 
@@ -117,6 +145,8 @@ const ADMIN_TECH_RESPONSE_FIELDS = [
   'work_days',
   // Team tab "Shift hours" (GATE_TECH_SHIFT_HOURS); dropped from the response while the gate is off.
   'shift_start', 'shift_end',
+  // Month-1 per-stop buffer (0..60 min, default 0).
+  'ramp_extra_minutes',
 ];
 
 function pickTechResponseFields(tech, fields) {
@@ -155,6 +185,7 @@ function sanitizeTechForAdmin(tech) {
     if (out && !techShiftHoursOn()) delete out[f];
     else if (out && out[f] != null) out[f] = String(out[f]).slice(0, 5);
   }
+  if (out) out.ramp_extra_minutes = normalizeRampMinutes(out.ramp_extra_minutes);
   // Team tab Google sign-in (GATE_STAFF_GOOGLE_SIGNIN): the linked address and
   // whether its first sign-in pinned a Google account; never Google's id.
   if (out && googleSignin.staffGoogleSigninLive()) {
@@ -200,6 +231,20 @@ function normalizeShiftHoursInput(value) {
     return { error: SHIFT_HOURS_ERROR };
   }
   return { patch: { shift_start: start, shift_end: end } };
+}
+
+function collectScheduleAndLinePatches(body) {
+  const patch = {};
+  for (const check of [
+    normalizeTechLine(body.twilioNumber),
+    normalizeWorkDaysInput(body.workDays),
+    normalizeShiftHoursInput(body.shiftHours),
+    validateRampMinutesInput(body.rampExtraMinutes),
+  ]) {
+    if (check.error) return { error: check.error };
+    Object.assign(patch, check.patch);
+  }
+  return { patch };
 }
 
 const START_ADDRESS_MAX = 300;
@@ -366,6 +411,14 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
     }
 
     const isAdminRequest = isAdminCaller(req);
+    const defaultLaborRate = isAdminRequest ? await resolveConfiguredLaborRate(db) : undefined;
+    const dashboardTechs = isAdminRequest
+      ? await Promise.all(allTechs.map(async (tech) => {
+        const hasPayRate = tech.pay_rate != null && tech.pay_rate !== '' && Number.isFinite(Number(tech.pay_rate));
+        if (hasPayRate) return tech;
+        return { ...tech, fallback_pay_rate: await resolveTechnicianWageFallback(db, tech.id, { onDate: today }) };
+      }))
+      : allTechs;
     res.json({
       // codex round-1 P2: the projected summaries drop job_count/
       // total_job_minutes/revenue_generated/utilization_pct entirely for a
@@ -375,10 +428,11 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
       // tells the client which shape it got so it can hide those tiles/
       // columns instead of rendering an absent value as a real zero.
       viewerRole: isAdminRequest ? 'admin' : 'technician',
+      ...(isAdminRequest ? { defaultLaborRate } : {}),
       activeShifts: isAdminRequest ? liveStatus : liveStatus.map(techSafeActiveShift),
       todaySummaries: isAdminRequest ? todaySummaries : todaySummaries.map(techSafeDailySummary),
       weekDailies: isAdminRequest ? weekDailies : weekDailies.map(techSafeDailySummary),
-      allTechs,
+      allTechs: dashboardTechs,
       today,
       weekStart: weekStartStr,
     });
@@ -392,15 +446,19 @@ router.get('/', requireTechOrAdmin, async (req, res, next) => {
 // ---------------------------------------------------------------------------
 router.get('/entries', requireAdmin, async (req, res, next) => {
   try {
-    const { technicianId, startDate, endDate, entryType, status, limit, offset } = req.query;
+    const badDate = dateFilterError(req.query);
+    if (badDate) return res.status(400).json({ error: badDate });
+    const { technicianId, startDate, endDate, entryType, status } = req.query;
+    const rawLimit = Number.parseInt(req.query.limit, 10);
+    const rawOffset = Number.parseInt(req.query.offset, 10);
     const result = await timeTracking.getEntries({
       technicianId,
       startDate,
       endDate,
       entryType,
       status,
-      limit: parseInt(limit) || 50,
-      offset: parseInt(offset) || 0,
+      limit: Number.isInteger(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 200) : 50,
+      offset: Number.isSafeInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0,
     });
     res.json(result);
   } catch (err) {
@@ -442,14 +500,16 @@ router.get('/entries/:id', requireAdmin, async (req, res, next) => {
 router.post('/entries', requireAdmin, async (req, res, next) => {
   try {
     const { technician_id, clock_in, clock_out, notes, edit_reason } = req.body || {};
-    if (!edit_reason) return res.status(400).json({ error: 'edit_reason is required' });
+    if (typeof edit_reason !== 'string' || !edit_reason.trim()) {
+      return res.status(400).json({ error: 'edit_reason is required' });
+    }
 
     const created = await timeTracking.adminAddEntry({
       technician_id,
       clock_in,
       clock_out,
       notes,
-      edit_reason,
+      edit_reason: edit_reason.trim(),
       edited_by: req.technicianId,
     });
     res.status(201).json(created);
@@ -463,15 +523,17 @@ router.post('/entries', requireAdmin, async (req, res, next) => {
 // ---------------------------------------------------------------------------
 router.put('/entries/:id', requireAdmin, async (req, res, next) => {
   try {
-    const { clock_in, clock_out, entry_type, notes, edit_reason } = req.body;
-    if (!edit_reason) return res.status(400).json({ error: 'edit_reason is required' });
+    const { clock_in, clock_out, entry_type, notes, edit_reason } = req.body || {};
+    if (typeof edit_reason !== 'string' || !edit_reason.trim()) {
+      return res.status(400).json({ error: 'edit_reason is required' });
+    }
 
     const updated = await timeTracking.adminEditEntry(req.params.id, {
       clock_in,
       clock_out,
       entry_type,
       notes,
-      edit_reason,
+      edit_reason: edit_reason.trim(),
       edited_by: req.technicianId,
     });
     res.json(updated);
@@ -516,6 +578,8 @@ router.delete('/entries/:id', requireAdmin, async (req, res, next) => {
 // ---------------------------------------------------------------------------
 router.get('/daily', requireAdmin, async (req, res, next) => {
   try {
+    const badDate = dateFilterError(req.query);
+    if (badDate) return res.status(400).json({ error: badDate });
     const { technicianId, startDate, endDate, status } = req.query;
     const summaries = await timeTracking.getDailySummaries({ technicianId, startDate, endDate, status });
     res.json(summaries);
@@ -578,6 +642,8 @@ router.post('/daily/bulk-approve', requireAdmin, retiredDailyApproval);
 // ---------------------------------------------------------------------------
 router.get('/weekly', requireAdmin, async (req, res, next) => {
   try {
+    const badDate = dateFilterError(req.query);
+    if (badDate) return res.status(400).json({ error: badDate });
     const { technicianId, startDate, endDate } = req.query;
     const summaries = await timeTracking.getWeeklySummaries({ technicianId, startDate, endDate });
     res.json(summaries);
@@ -648,6 +714,8 @@ async function withVisitGroupMinutes(entryRows) {
 // ---------------------------------------------------------------------------
 router.get('/analytics', requireAdmin, async (req, res, next) => {
   try {
+    const badDate = dateFilterError(req.query);
+    if (badDate) return res.status(400).json({ error: badDate });
     const { startDate, endDate, technicianId } = req.query;
     const now = new Date();
     const { start, end } = staffAnalyticsDateRange({ startDate, endDate }, now);
@@ -689,7 +757,7 @@ router.get('/analytics', requireAdmin, async (req, res, next) => {
       .select(
         'technicians.name as tech_name',
         'time_weekly_summary.technician_id',
-        'time_weekly_summary.week_start',
+        db.raw("to_char(time_weekly_summary.week_start, 'YYYY-MM-DD') as week_start"),
         'time_weekly_summary.avg_rpmh',
         'time_weekly_summary.total_revenue',
         'time_weekly_summary.total_shift_minutes',
@@ -703,7 +771,7 @@ router.get('/analytics', requireAdmin, async (req, res, next) => {
       .leftJoin('technicians', 'time_weekly_summary.technician_id', 'technicians.id')
       .select(
         'technicians.name as tech_name',
-        'time_weekly_summary.week_start',
+        db.raw("to_char(time_weekly_summary.week_start, 'YYYY-MM-DD') as week_start"),
         'time_weekly_summary.overtime_minutes',
         'time_weekly_summary.utilization_pct',
       )
@@ -757,6 +825,7 @@ router.get('/analytics', requireAdmin, async (req, res, next) => {
     if (technicianId) trailingQuery = trailingQuery.where('technician_id', technicianId);
     const trailingRows = await trailingQuery;
 
+    const defaultLaborRate = await resolveConfiguredLaborRate(db);
     res.json({
       serviceTypeStats,
       utilizationByTech,
@@ -764,6 +833,7 @@ router.get('/analytics', requireAdmin, async (req, res, next) => {
       overtimeTrend,
       efficiencyByTech,
       efficiencyBands: analyticsMath.EFFICIENCY_BANDS,
+      defaultLaborRate,
       loadAhead: {
         weeks: analyticsMath.buildLoadAhead(aheadDays, now, { technicianId: technicianId || null }),
         trailing: analyticsMath.buildTrailing(trailingRows),
@@ -780,6 +850,8 @@ router.get('/analytics', requireAdmin, async (req, res, next) => {
 // ---------------------------------------------------------------------------
 router.get('/analytics/comparison', requireAdmin, async (req, res, next) => {
   try {
+    const badDate = dateFilterError(req.query);
+    if (badDate) return res.status(400).json({ error: badDate });
     const { startDate, endDate } = req.query;
     const { start, end } = staffAnalyticsDateRange({ startDate, endDate });
 
@@ -906,7 +978,6 @@ async function listTechnicians(req, res, next) {
       ...(techWorkDaysLive() ? { workDaysEnabled: true } : {}),
       ...(techShiftHoursOn() ? { shiftHoursEnabled: true } : {}),
       ...(serviceLineMapOn() ? { serviceLinesEnabled: true } : {}),
-      ...(territoryReadoutOn() ? { territoryReadoutEnabled: true } : {}),
       ...(callerIsAdmin && googleSignin.staffGoogleSigninLive() ? { googleSigninEnabled: true } : {}),
     });
   } catch (err) { next(err); }
@@ -954,6 +1025,37 @@ function payRateError(body) {
 // the column, as for the pay rate.
 function hireDateError(body) {
   return body.hireDate != null && body.hireDate !== '' && !validDateOnly(body.hireDate) ? 'Hire date must be a valid YYYY-MM-DD date' : null;
+}
+
+function dobError(body) {
+  return body.dob != null && body.dob !== '' && !validDateOnly(body.dob) ? 'Date of birth must be a valid YYYY-MM-DD date' : null;
+}
+
+function employmentTypeError(body) {
+  const v = body.employmentType;
+  return v != null && v !== '' && !['w2', '1099'].includes(v) ? "Employment type must be 'w2' or '1099'" : null;
+}
+
+function jobTitleError(body) {
+  const v = body.jobTitle;
+  return v != null && v !== '' && (typeof v !== 'string' || v.length > 100) ? 'Job title must be 100 characters or fewer' : null;
+}
+
+function ssnLast4Error(body) {
+  const v = body.ssnLast4;
+  if (v == null || v === '') return null;
+  if (typeof v !== 'string' && typeof v !== 'number') return 'SSN last 4 must be 4 digits';
+  const digits = String(v).replace(/\D/g, '');
+  return digits.length === 4 ? null : 'SSN last 4 must be 4 digits';
+}
+
+function profileFieldError(body) {
+  if (body.name !== undefined && typeof body.name === 'string' && body.name.trim().length > 120) {
+    return 'Name must be 120 characters or fewer';
+  }
+  return [payRateError, hireDateError, dobError, employmentTypeError, jobTitleError, ssnLast4Error, supplyStoreError]
+    .map((check) => check(body))
+    .find(Boolean) || null;
 }
 
 // One audit row when a save changes the pay rate (the old and new rate only; no other pay data).
@@ -1045,7 +1147,17 @@ async function outsideNewShiftReply(conn, before, tech) {
 
 // A staff row with any operational or pay history is a person, not a slot.
 async function technicianHasHistory(conn, technicianId) {
-  for (const table of ['scheduled_services', 'service_records', 'time_entries', 'review_incentive_payouts']) {
+  const tables = [
+    'scheduled_services',
+    'service_records',
+    'time_entries',
+    'review_incentive_payouts',
+    'payroll_checks',
+    'payroll_pay_lines',
+    'payroll_time_off',
+    'payroll_w4_elections',
+  ];
+  for (const table of tables) {
     if (await conn(table).where({ technician_id: technicianId }).first('id')) return true;
   }
   return false;
@@ -1153,14 +1265,10 @@ async function createTechnician(req, res, next) {
     if (!normalizedEmail.value && status === 'active') {
       return res.status(400).json({ error: 'An active technician requires a valid staff email' });
     }
-    const techLine = normalizeTechLine(body.twilioNumber);
-    if (techLine.error) return res.status(400).json({ error: techLine.error });
-    const workDays = normalizeWorkDaysInput(body.workDays);
-    if (workDays.error) return res.status(400).json({ error: workDays.error });
-    const shiftHours = normalizeShiftHoursInput(body.shiftHours);
-    if (shiftHours.error) return res.status(400).json({ error: shiftHours.error });
-    const badHireDate = hireDateError(body);
-    if (badHireDate) return res.status(400).json({ error: badHireDate });
+    const schedulePatches = collectScheduleAndLinePatches(body);
+    if (schedulePatches.error) return res.status(400).json({ error: schedulePatches.error });
+    const badProfile = profileFieldError(body);
+    if (badProfile) return res.status(400).json({ error: badProfile });
 
     const insertRow = {
       name: name.trim(),
@@ -1181,9 +1289,8 @@ async function createTechnician(req, res, next) {
     // the tech out. Falsy explicit value → false; undefined → leave
     // it to the column DEFAULT.
     if (autoFlipEnabled !== undefined) insertRow.auto_flip_enabled = !!autoFlipEnabled;
-    Object.assign(insertRow, techLine.patch);
-    Object.assign(insertRow, workDays.patch);
-    Object.assign(insertRow, shiftHours.patch);
+    Object.assign(insertRow, schedulePatches.patch);
+    Object.assign(insertRow, supplyStorePatch(body.supplyStore));
     applyPayrollProfileFields(insertRow, body);
 
     const outcome = await db.transaction(async (trx) => {
@@ -1193,6 +1300,9 @@ async function createTechnician(req, res, next) {
       }
       if (await techLineHeldByAnother(trx, insertRow.twilio_number)) return { lineTaken: true };
       const [tech] = await trx('technicians').insert(insertRow).returning('*');
+      if (insertRow.pay_rate != null) {
+        await auditPayRateChange(trx, req, { id: tech.id, pay_rate: null }, { pay_rate: insertRow.pay_rate });
+      }
       // Every hire starts able to take every service, pending review — the
       // Team tab's Capabilities editor is where a category becomes Qualified.
       await seedNewHireCapabilities(trx, tech.id);
@@ -1249,15 +1359,11 @@ async function updateTechnician(req, res, next) {
     const active = requestedStatus === undefined ? undefined : requestedStatus === 'active';
     const normalizedEmail = normalizeTechnicianEmail(email);
     if (normalizedEmail.error) return res.status(400).json({ error: normalizedEmail.error });
-    const techLine = normalizeTechLine(body.twilioNumber);
-    if (techLine.error) return res.status(400).json({ error: techLine.error });
     const startPoint = normalizeStartPoint(body.startPoint);
     if (startPoint.error) return res.status(400).json({ error: startPoint.error });
-    const workDays = normalizeWorkDaysInput(body.workDays);
-    if (workDays.error) return res.status(400).json({ error: workDays.error });
-    const shiftHours = normalizeShiftHoursInput(body.shiftHours);
-    if (shiftHours.error) return res.status(400).json({ error: shiftHours.error });
-    const badBody = [payRateError, hireDateError, supplyStoreError].map((check) => check(body)).find(Boolean);
+    const schedulePatches = collectScheduleAndLinePatches(body);
+    if (schedulePatches.error) return res.status(400).json({ error: schedulePatches.error });
+    const badBody = profileFieldError(body);
     if (badBody) return res.status(400).json({ error: badBody });
 
     const outcome = await db.transaction(async (trx) => {
@@ -1269,13 +1375,20 @@ async function updateTechnician(req, res, next) {
         .forUpdate()
         .first();
       if (!target) return { notFound: true };
+      const storedEmail = canonicalStaffEmail(target.email);
+      const emailChanged = email !== undefined && normalizedEmail.value !== storedEmail;
+      if (emailChanged) {
+        const fullAccessEmailGuard = assertMayChangeFullAccessEmail(req, { fromEmail: storedEmail, toEmail: normalizedEmail.value });
+        if (fullAccessEmailGuard) return { fullAccessEmailGuard };
+      }
+      // Protect EVERY field on the owner (full-access) row — pay rate, SSN, DOB,
+      // capabilities, dispatchable status, etc. — not just active/inactive changes.
+      const ownerRowGuard = ownerRowRefusal(req, target);
+      if (ownerRowGuard) return { ownerRowGuard };
       const currentStatus = target.employment_status || (target.active ? 'active' : 'inactive');
       const activeChanged = requestedStatus !== undefined && requestedStatus !== currentStatus;
-      const ownerRowGuard = activeChanged ? ownerRowRefusal(req, target) : null;
-      if (ownerRowGuard) return { ownerRowGuard };
-      if (await techLineHeldByAnother(trx, techLine.patch.twilio_number, target.id)) return { lineTaken: true };
+      if (await techLineHeldByAnother(trx, schedulePatches.patch.twilio_number, target.id)) return { lineTaken: true };
 
-      const storedEmail = canonicalStaffEmail(target.email);
       const resultingEmail = email === undefined ? storedEmail : normalizedEmail.value;
       const resultingActive = active === undefined ? Boolean(target.active) : active;
       if (resultingActive && !resultingEmail) return { missingEmail: true };
@@ -1311,30 +1424,13 @@ async function updateTechnician(req, res, next) {
       if (fieldDispatchable !== undefined) updates.field_dispatchable = fieldDispatchable;
       if (canMoveVisits !== undefined) updates.can_move_visits = canMoveVisits;
       Object.assign(updates, estimateSwitch.patch);
-      Object.assign(updates, techLine.patch);
+      Object.assign(updates, schedulePatches.patch);
       Object.assign(updates, startPoint.patch);
       Object.assign(updates, supplyStorePatch(body.supplyStore));
-      Object.assign(updates, workDays.patch);
-      Object.assign(updates, shiftHours.patch);
 
       // Any transition that leaves `active` (→ inactive OR → prospective)
       // revokes sessions; entering active from prospective also rotates so a
       // token minted under the old state cannot carry over.
-      const emailChanged = email !== undefined && normalizedEmail.value !== storedEmail;
-      // Owner-only access model (owner ruling 2026-09-28): gated on an
-      // ACTUAL change (emailChanged), never on the edit form simply
-      // resending the row's existing, unchanged email — an ordinary edit
-      // of another field on the owner's own profile by a different admin
-      // must not be blocked just because the payload still carries it.
-      // Both directions covered: assigning a full-access email to this row
-      // (toEmail), and moving this row's CURRENT full-access email away to
-      // something else (fromEmail: storedEmail) — the latter would
-      // otherwise let a non-owner admin permanently strip the owner's own
-      // access with no in-product way to reassign it back.
-      if (emailChanged) {
-        const fullAccessEmailGuard = assertMayChangeFullAccessEmail(req, { fromEmail: storedEmail, toEmail: normalizedEmail.value });
-        if (fullAccessEmailGuard) return { fullAccessEmailGuard };
-      }
       const credentialsChanged = activeChanged || emailChanged;
       if (credentialsChanged) {
         updates.auth_token_version = Number(target.auth_token_version || 0) + 1;
@@ -1443,6 +1539,9 @@ async function putTechnicianGoogleSignin(req, res, next) {
       await trx('technicians').where({ id: target.id }).update({
         google_email: parsed.value,
         google_sub: null,
+        // Clearing Google sign-in also clears google_only_login_at so the staff
+        // member can recover via Forgot password instead of being permanently locked out.
+        ...(parsed.value === null ? { google_only_login_at: null } : {}),
         ...(revoke ? { auth_token_version: Number(target.auth_token_version || 0) + 1 } : {}),
         updated_at: new Date(),
       });
@@ -1622,10 +1721,13 @@ async function hireTechnician(req, res, next) {
         auth_token_version: Number(target.auth_token_version || 0) + 1,
         updated_at: now,
       });
+      if ('pay_rate' in parsed.patch) {
+        await auditPayRateChange(trx, req, target, parsed.patch);
+      }
       await PushService.deactivateStaffUser(target.id, trx);
       // Ids only: no email, phone or pay in the audit row.
       await recordAuditEvent({
-        actor_type: 'technician',
+        actor_type: 'admin',
         actor_id: req.technicianId || null,
         action: 'staff.hired',
         resource_type: 'technician',
@@ -1634,6 +1736,21 @@ async function hireTechnician(req, res, next) {
         critical: true,
         trx,
       });
+      // Sync Recruiting's first-days checklist when this prospective hire came
+      // from a signed job offer (best-effort inside the transaction).
+      try {
+        const JobOffers = require('../services/job-offers');
+        if (typeof JobOffers.markOfferLoginActivated === 'function') {
+          await JobOffers.markOfferLoginActivated(
+            trx,
+            target.id,
+            { id: req.technicianId || null, name: (req.technician && req.technician.name) || null },
+            now,
+          );
+        }
+      } catch (syncErr) {
+        logger.warn(`[team] job-offer login checklist sync skipped for technician id=${target.id}: ${syncErr.code || syncErr.message}`);
+      }
       return { tech: await trx('technicians').where({ id: target.id }).first() };
     });
 
@@ -1692,8 +1809,10 @@ async function putTechnicianCapabilities(req, res, next) {
     let outcome;
     try {
       outcome = await db.transaction(async (trx) => {
-        const target = await trx('technicians').where({ id: req.params.id }).forUpdate().first('id');
+        const target = await trx('technicians').where({ id: req.params.id }).forUpdate().first('id', 'email');
         if (!target) return { notFound: true };
+        const ownerRowGuard = ownerRowRefusal(req, target);
+        if (ownerRowGuard) return { ownerRowGuard };
         await writeCapabilities(trx, target.id, entries, req.technicianId);
         const turnedOff = new Set(entries.filter((e) => e.state === 'off').map((e) => e.service_category));
         let futureAssignedVisits = [];
@@ -1711,6 +1830,7 @@ async function putTechnicianCapabilities(req, res, next) {
       return res.status(409).json({ error: err.message, code: err.code, service_category: err.service_category });
     }
     if (outcome.notFound) return res.status(404).json({ error: 'Technician not found' });
+    if (outcome.ownerRowGuard) return res.status(403).json(outcome.ownerRowGuard);
 
     logger.info(`[team] Updated capabilities for technician id=${req.params.id} (${entries.map((e) => `${e.service_category}=${e.state}`).join(', ')}) by staff id=${req.technicianId}`);
     return res.json({
@@ -1924,14 +2044,13 @@ router.get('/service-lines/shadow-summary', requireAdmin, async (req, res, next)
   }
 });
 
-// GET /territory-readout?weeks=4 — territories by ZIP, build 3 (GATE_TERRITORY_READOUT, owner
-// 2026-10-30): stops per technician and area, booked over the next `weeks` and done over the
+// GET /territory-readout?weeks=4 — territories by ZIP, build 3 (owner 2026-10-30):
+// stops per technician and area, booked over the next `weeks` and done over the
 // last `weeks` (1-13, default 4), so the re-cut rule is a number on the Team tab. Read only.
 const TERRITORY_READOUT_DEFAULT_WEEKS = 4;
 const TERRITORY_READOUT_MAX_WEEKS = 13;
 router.get('/territory-readout', requireAdmin, async (req, res, next) => {
   try {
-    if (!territoryReadoutOn()) return res.status(404).json({ error: 'Not found' });
     const asked = Number.parseInt(req.query.weeks, 10);
     const weeks = Number.isInteger(asked) && asked > 0 ? Math.min(asked, TERRITORY_READOUT_MAX_WEEKS) : TERRITORY_READOUT_DEFAULT_WEEKS;
     const now = new Date();
@@ -1944,6 +2063,58 @@ router.get('/territory-readout', requireAdmin, async (req, res, next) => {
     return next(err);
   }
 });
+
+async function computeEarningsPay(rows, { techId, configuredRate, regMin, otMin, to }) {
+  if (configuredRate != null) {
+    const regularPay = Number(((regMin / 60) * configuredRate).toFixed(2));
+    const overtimePay = Number(((otMin / 60) * configuredRate * 1.5).toFixed(2));
+    return {
+      payRate: configuredRate,
+      multiplePayRates: false,
+      regularPay,
+      overtimePay,
+      grossPay: Number((regularPay + overtimePay).toFixed(2)),
+    };
+  }
+  let regularPayRaw = 0;
+  let overtimePayRaw = 0;
+  const rateByDate = new Map();
+  const workedRates = new Set();
+  for (const r of rows) {
+    const dayKey = dateOnlyString(r.work_date) || dateOnlyString(to) || to;
+    if (!rateByDate.has(dayKey)) {
+      rateByDate.set(dayKey, await resolveTechnicianWageFallback(db, techId, { onDate: dayKey }));
+    }
+    const dayRate = rateByDate.get(dayKey);
+    const shift = parseFloat(r.total_shift_minutes || 0);
+    const unpaid = Math.min(shift, parseFloat(r.unpaid_meal_minutes || 0));
+    const dayOt = parseFloat(r.overtime_minutes || 0);
+    const dayReg = Math.max(0, shift - unpaid - dayOt);
+    if (dayReg > 0 || dayOt > 0) workedRates.add(dayRate);
+    regularPayRaw += (dayReg / 60) * dayRate;
+    overtimePayRaw += (dayOt / 60) * dayRate * 1.5;
+  }
+  const regularPay = Number(regularPayRaw.toFixed(2));
+  const overtimePay = Number(overtimePayRaw.toFixed(2));
+  const grossPay = Number((regularPay + overtimePay).toFixed(2));
+  const distinctRates = [...workedRates];
+  let payRate;
+  if (distinctRates.length === 1) {
+    payRate = distinctRates[0];
+  } else if (distinctRates.length > 1) {
+    const weightedHours = (regMin + otMin * 1.5) / 60;
+    payRate = weightedHours > 0 ? Number((grossPay / weightedHours).toFixed(2)) : distinctRates[distinctRates.length - 1];
+  } else {
+    payRate = await resolveTechnicianWageFallback(db, techId, { onDate: to });
+  }
+  return {
+    payRate,
+    multiplePayRates: distinctRates.length > 1,
+    regularPay,
+    overtimePay,
+    grossPay,
+  };
+}
 
 // GET /technicians/:id/earnings — hours × pay_rate breakdown for a
 // window. OT pays at 1.5×. Falls back to $35/hr if pay_rate is unset
@@ -1990,6 +2161,9 @@ router.get('/technicians/:id/earnings', requireAdmin, async (req, res, next) => 
     if (from > to) {
       return res.status(400).json({ error: 'from must be on or before to' });
     }
+    if (to > addCalendarDaysToYMD(from, 400)) {
+      return res.status(400).json({ error: 'Date range cannot exceed 400 days' });
+    }
 
     // Recompute the weekly summaries that overlap the window before
     // reading dailies. time_entry_daily_summary.overtime_minutes is
@@ -2010,7 +2184,13 @@ router.get('/technicians/:id/earnings', requireAdmin, async (req, res, next) => 
       .where({ technician_id: tech.id })
       .where('work_date', '>=', from)
       .where('work_date', '<=', to)
-      .select('work_date', 'total_shift_minutes', 'unpaid_meal_minutes', 'overtime_minutes', 'job_count');
+      .select(
+        db.raw("to_char(work_date, 'YYYY-MM-DD') as work_date"),
+        'total_shift_minutes',
+        'unpaid_meal_minutes',
+        'overtime_minutes',
+        'job_count',
+      );
 
     // Pay is on PAID minutes: shift less the day's stored unpaid meal (0:
     // every clocked minute is paid). overtime_minutes is already a share of the paid minutes.
@@ -2023,17 +2203,16 @@ router.get('/technicians/:id/earnings', requireAdmin, async (req, res, next) => 
       return s + Math.max(0, shift - unpaid - parseFloat(r.overtime_minutes || 0));
     }, 0);
 
-    const rate = parseFloat(tech.pay_rate) > 0 ? parseFloat(tech.pay_rate) : 35;
-    // Round line items to cents and reconcile gross from those rounded
-    // components so the response is internally self-consistent — the
-    // earnings modal renders reg + ot + gross side by side, and admins
-    // double-checking payroll should never see line items that don't
-    // sum to the displayed gross. computeDailySummary leaves zero rows
-    // in place after voids, so daysWorked filters on actual worked
-    // time too.
-    const regularPay = Number(((regMin / 60) * rate).toFixed(2));
-    const overtimePay = Number(((otMin / 60) * rate * 1.5).toFixed(2));
-    const grossPay = Number((regularPay + overtimePay).toFixed(2));
+    const hasConfiguredRate = tech.pay_rate != null && tech.pay_rate !== '' && Number.isFinite(Number(tech.pay_rate));
+    const {
+      payRate: rate, multiplePayRates, regularPay, overtimePay, grossPay,
+    } = await computeEarningsPay(rows, {
+      techId: tech.id,
+      configuredRate: hasConfiguredRate ? Number(tech.pay_rate) : null,
+      regMin,
+      otMin,
+      to,
+    });
     const daysWorked = rows.filter(r =>
       parseFloat(r.total_shift_minutes || 0) > 0 || (r.job_count || 0) > 0
     ).length;
@@ -2044,7 +2223,8 @@ router.get('/technicians/:id/earnings', requireAdmin, async (req, res, next) => 
       from,
       to,
       payRate: rate,
-      payRateSource: parseFloat(tech.pay_rate) > 0 ? 'tech' : 'default',
+      payRateSource: hasConfiguredRate ? 'tech' : 'default',
+      multiplePayRates,
       regularMinutes: regMin,
       overtimeMinutes: otMin,
       totalMinutes: totalMin,
@@ -2099,19 +2279,26 @@ router.post(
   (req, res, next) => upload.single('photo')(req, res, next),
   async (req, res, next) => {
     try {
+      if (!UUID_PARAM_RE.test(String(req.params.id || ''))) {
+        return res.status(400).json({ error: 'Invalid ID' });
+      }
       if (!req.file) return res.status(400).json({ error: 'No file provided' });
+      const photoCheck = validateStaffPhotoUpload(req.file);
+      if (photoCheck.error) return res.status(400).json({ error: photoCheck.error });
       if (!config.s3?.bucket) return res.status(500).json({ error: 'S3 not configured' });
 
-      const tech = await db('technicians').where({ id: req.params.id }).first('id', 'name');
+      const tech = await db('technicians').where({ id: req.params.id }).first('id', 'email');
       if (!tech) return res.status(404).json({ error: 'Technician not found' });
+      const ownerRowGuard = ownerRowRefusal(req, tech);
+      if (ownerRowGuard) return res.status(403).json(ownerRowGuard);
 
-      const safeName = req.file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const key = `${PHOTO_PREFIX}${tech.id}/${Date.now()}-${safeName}`;
+      const key = `${PHOTO_PREFIX}${tech.id}/${Date.now()}.${photoCheck.ext}`;
       await s3.send(new PutObjectCommand({
         Bucket: config.s3.bucket,
         Key: key,
         Body: req.file.buffer,
-        ContentType: req.file.mimetype,
+        ContentType: photoCheck.contentType,
+        ContentDisposition: 'attachment',
       }));
 
       await db('technicians').where({ id: tech.id }).update({
@@ -2119,7 +2306,7 @@ router.post(
         updated_at: new Date(),
       });
 
-      logger.info(`[team] Uploaded photo for ${tech.name}: ${key}`);
+      logger.info(`[team] Uploaded photo for technician id=${tech.id}`);
 
       // Return the row with avatar_url presigned from the new
       // photo_s3_key — same shape as GET /technicians, so the
@@ -2172,6 +2359,7 @@ async function deactivateTechnician(req, res, next) {
       if (wasOnStaff) {
         await trx('technicians').where({ id: target.id }).update({
           ...employmentPatch('inactive'),
+          twilio_number: null,
           auth_token_version: Number(target.auth_token_version || 0) + 1,
           password_reset_token_hash: null,
           password_reset_expires_at: null,
@@ -2179,6 +2367,7 @@ async function deactivateTechnician(req, res, next) {
           updated_at: new Date(),
         });
       }
+      await trx('tech_voice_pins').where({ technician_id: target.id }).del();
       await PushService.deactivateStaffUser(target.id, trx);
       const tech = wasOnStaff
         ? await trx('technicians').where({ id: target.id }).first()
@@ -2265,10 +2454,18 @@ async function ensureDocTable() {
 // license, cert expirations). Tech-role tokens must not be able to
 // list/read/upload/edit those, even their own — pre-existing tech
 // access to company-wide SOPs is acceptable collateral here.
+router.use('/documents', (_req, res, next) => {
+  res.set('Cache-Control', 'private, no-store');
+  next();
+});
+
 router.get('/documents', requireAdmin, async (req, res, next) => {
   try {
     await ensureDocTable();
     const { category, technicianId, archived } = req.query;
+    if (technicianId && technicianId !== 'company' && !UUID_PARAM_RE.test(String(technicianId))) {
+      return res.status(400).json({ error: 'technicianId must be a valid ID or "company"' });
+    }
     let query = db('company_documents')
       .leftJoin('technicians', 'company_documents.technician_id', 'technicians.id')
       .where('company_documents.is_archived', archived === 'only')
@@ -2288,34 +2485,105 @@ router.get('/documents', requireAdmin, async (req, res, next) => {
 // POST /documents/upload — upload a file. Optional binding:
 //   technicianId — bind to one tech (omit / empty for company-wide)
 //   expirationDate — YYYY-MM-DD for licenses, certs, I-9s with reverify dates
+function validateDocumentUploadBody(body, file) {
+  const { title, category, description, technicianId, expirationDate } = body || {};
+  const finalTitle = title !== undefined && String(title).trim()
+    ? String(title).trim()
+    : String(file.originalname || '').trim();
+  if (!finalTitle || finalTitle.length > 200) {
+    return { error: 'Title must be 1 to 200 characters' };
+  }
+  const finalCategory = category || 'general';
+  if (!ALLOWED_DOC_CATEGORIES.has(finalCategory)) {
+    return { error: 'Invalid document category' };
+  }
+  if (technicianId && !UUID_PARAM_RE.test(String(technicianId))) {
+    return { error: 'technicianId must be a valid ID' };
+  }
+  if (expirationDate && !validDateOnly(expirationDate)) {
+    return { error: 'expirationDate must be a valid YYYY-MM-DD date' };
+  }
+  return {
+    finalTitle,
+    finalCategory,
+    description: description || null,
+    technicianId: technicianId || null,
+    expirationDate: expirationDate || null,
+  };
+}
+
+function buildDocumentUpdatePatch(body) {
+  const { title, category, description, technicianId, expirationDate } = body || {};
+  const updates = { updated_at: new Date() };
+  if (title !== undefined) {
+    const trimmed = typeof title === 'string' ? title.trim() : '';
+    if (!trimmed || trimmed.length > 200) return { error: 'Title must be 1 to 200 characters' };
+    updates.title = trimmed;
+  }
+  if (category !== undefined) {
+    if (!ALLOWED_DOC_CATEGORIES.has(category)) return { error: 'Invalid document category' };
+    updates.category = category;
+  }
+  if (description !== undefined) updates.description = description;
+  if (technicianId !== undefined) {
+    if (technicianId !== '' && technicianId !== null && !UUID_PARAM_RE.test(String(technicianId))) {
+      return { error: 'technicianId must be a valid ID' };
+    }
+    updates.technician_id = technicianId === '' ? null : technicianId;
+  }
+  if (expirationDate !== undefined) {
+    if (expirationDate !== '' && expirationDate !== null && !validDateOnly(expirationDate)) {
+      return { error: 'expirationDate must be a valid YYYY-MM-DD date' };
+    }
+    updates.expiration_date = expirationDate === '' ? null : expirationDate;
+  }
+  return { updates };
+}
+
 router.post('/documents/upload', requireAdmin, upload.single('file'), async (req, res, next) => {
   try {
     await ensureDocTable();
     if (!req.file) return res.status(400).json({ error: 'No file provided' });
+    const fileCheck = validateCompanyDocumentUpload(req.file);
+    if (fileCheck.error) return res.status(400).json({ error: fileCheck.error });
 
-    const { title, category, description, technicianId, expirationDate } = req.body;
-    const ext = req.file.originalname.split('.').pop().toLowerCase();
-    const key = `${DOC_PREFIX}${Date.now()}-${req.file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const bodyCheck = validateDocumentUploadBody(req.body, req.file);
+    if (bodyCheck.error) return res.status(400).json({ error: bodyCheck.error });
+    if (!config.s3?.bucket) return res.status(500).json({ error: 'S3 not configured' });
+
+    const ext = fileCheck.ext;
+    const safeOrig = String(req.file.originalname || `document.${ext}`).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+    const key = `${DOC_PREFIX}${Date.now()}-${safeOrig}`;
 
     await s3.send(new PutObjectCommand({
       Bucket: config.s3.bucket,
       Key: key,
       Body: req.file.buffer,
-      ContentType: req.file.mimetype,
+      ContentType: fileCheck.contentType,
+      ContentDisposition: 'attachment',
     }));
 
     const [doc] = await db('company_documents').insert({
-      title: title || req.file.originalname,
-      category: category || 'general',
-      description: description || null,
-      file_name: req.file.originalname,
+      title: bodyCheck.finalTitle,
+      category: bodyCheck.finalCategory,
+      description: bodyCheck.description,
+      file_name: String(req.file.originalname || '').slice(0, 255),
       file_type: ext,
       file_size: req.file.size,
       s3_key: key,
       uploaded_by: req.technicianId || null,
-      technician_id: technicianId || null,
-      expiration_date: expirationDate || null,
+      technician_id: bodyCheck.technicianId,
+      expiration_date: bodyCheck.expirationDate,
     }).returning('*');
+
+    await recordAuditEvent({
+      actor_type: 'admin',
+      actor_id: req.technicianId || null,
+      action: 'company_document.uploaded',
+      resource_type: 'company_documents',
+      resource_id: doc.id,
+      metadata: { category: doc.category, file_type: ext, technician_id: doc.technician_id || null },
+    });
 
     // Log structural metadata only — titles and filenames for HR
     // documents (W-4, I-9, licenses) commonly embed employee names
@@ -2328,17 +2596,22 @@ router.post('/documents/upload', requireAdmin, upload.single('file'), async (req
 // GET /documents/:id/download — get presigned download URL
 router.get('/documents/:id/download', requireAdmin, async (req, res, next) => {
   try {
+    if (!UUID_PARAM_RE.test(String(req.params.id || ''))) {
+      return res.status(400).json({ error: 'Invalid ID' });
+    }
     const doc = await db('company_documents').where({ id: req.params.id }).first();
     if (!doc) return res.status(404).json({ error: 'Document not found' });
 
+    const safeFile = safeDownloadFilename(doc.file_name);
     const url = await getSignedUrl(s3, new GetObjectCommand({
       Bucket: config.s3.bucket,
       Key: doc.s3_key,
+      ResponseContentDisposition: `attachment; filename="${safeFile}"`,
     }), { expiresIn: 3600 });
 
     await recordAuditEvent({
       actor_type: 'admin',
-      actor_id: req.technicianId,
+      actor_id: req.technicianId || null,
       action: 'hr_document.download_url_issued',
       resource_type: 'company_document',
       resource_id: doc.id,
@@ -2360,15 +2633,21 @@ router.get('/documents/:id/download', requireAdmin, async (req, res, next) => {
 // clear an expiration.
 router.put('/documents/:id', requireAdmin, async (req, res, next) => {
   try {
-    const { title, category, description, technicianId, expirationDate } = req.body;
-    const updates = { updated_at: new Date() };
-    if (title !== undefined) updates.title = title;
-    if (category !== undefined) updates.category = category;
-    if (description !== undefined) updates.description = description;
-    if (technicianId !== undefined) updates.technician_id = technicianId === '' ? null : technicianId;
-    if (expirationDate !== undefined) updates.expiration_date = expirationDate === '' ? null : expirationDate;
-    await db('company_documents').where({ id: req.params.id }).update(updates);
-    const doc = await db('company_documents').where({ id: req.params.id }).first();
+    if (!UUID_PARAM_RE.test(String(req.params.id || ''))) {
+      return res.status(400).json({ error: 'Invalid ID' });
+    }
+    const patch = buildDocumentUpdatePatch(req.body);
+    if (patch.error) return res.status(400).json({ error: patch.error });
+    const [doc] = await db('company_documents').where({ id: req.params.id }).update(patch.updates).returning('*');
+    if (!doc) return res.status(404).json({ error: 'Document not found' });
+    await recordAuditEvent({
+      actor_type: 'admin',
+      actor_id: req.technicianId || null,
+      action: 'company_document.updated',
+      resource_type: 'company_documents',
+      resource_id: doc.id,
+      metadata: { category: doc.category, technician_id: doc.technician_id || null },
+    });
     res.json(doc);
   } catch (err) { next(err); }
 });
@@ -2376,7 +2655,22 @@ router.put('/documents/:id', requireAdmin, async (req, res, next) => {
 // DELETE /documents/:id — archive (soft delete)
 router.delete('/documents/:id', requireAdmin, async (req, res, next) => {
   try {
-    await db('company_documents').where({ id: req.params.id }).update({ is_archived: true, updated_at: new Date() });
+    if (!UUID_PARAM_RE.test(String(req.params.id || ''))) {
+      return res.status(400).json({ error: 'Invalid ID' });
+    }
+    const [archived] = await db('company_documents')
+      .where({ id: req.params.id })
+      .update({ is_archived: true, updated_at: new Date() })
+      .returning('id');
+    if (!archived) return res.status(404).json({ error: 'Document not found' });
+    await recordAuditEvent({
+      actor_type: 'admin',
+      actor_id: req.technicianId || null,
+      action: 'company_document.archived',
+      resource_type: 'company_documents',
+      resource_id: req.params.id,
+      metadata: {},
+    });
     logger.info(`[docs] Archived document: ${req.params.id}`);
     res.json({ success: true });
   } catch (err) { next(err); }
@@ -2387,11 +2681,22 @@ router.delete('/documents/:id', requireAdmin, async (req, res, next) => {
 // that is not archived is returned unchanged.
 router.post('/documents/:id/restore', requireAdmin, async (req, res, next) => {
   try {
+    if (!UUID_PARAM_RE.test(String(req.params.id || ''))) {
+      return res.status(400).json({ error: 'Invalid ID' });
+    }
     const [restored] = await db('company_documents')
       .where({ id: req.params.id, is_archived: true })
       .update({ is_archived: false, updated_at: new Date() })
       .returning('*');
     if (restored) {
+      await recordAuditEvent({
+        actor_type: 'admin',
+        actor_id: req.technicianId || null,
+        action: 'company_document.restored',
+        resource_type: 'company_documents',
+        resource_id: req.params.id,
+        metadata: {},
+      });
       logger.info(`[docs] Restored document: ${req.params.id}`);
       return res.json(restored);
     }

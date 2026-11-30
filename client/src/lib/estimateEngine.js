@@ -42,12 +42,28 @@
 // engine (@waves/lawn-cost-floor) so the previewed price and the server-
 // authoritative billed price cannot drift.
 import {
+  LAWN_V13_WHOLE_LAWN_PER_1K_YR,
+  LAWN_V13_SPOT_RESERVE_PER_1K_VISIT,
+  LAWN_V13_ANNUAL_PER_1K_YR,
   lawnMaterialBudget,
   lawnMaterialCostPerVisit,
   lawnComplexityMinutes,
   computeLawnCostFloor,
 } from '@waves/lawn-cost-floor';
 import { assertNoAreaAddOns } from './areaAddOns';
+
+// Current catalog/wholesale bottle & lawn V13 cost basis (2026-11-28 audit) for
+// margin reporting parity. Customer-facing quote list prices keep their frozen
+// pricing-basis constants (Taurus SC $95.00, Bora-Care $91.98, Foam $39.08) so
+// cheaper vendor swaps stay with Waves and quote list prices do not drift.
+export const CATALOG_BOTTLE_COST_BASIS = Object.freeze({
+  taurusSc78oz: 86.63,
+  boraCareGal: 88.75,
+  termidorFoamCan: 37.37,
+  lawnV13WholeLawnPer1kYr: LAWN_V13_WHOLE_LAWN_PER_1K_YR,
+  lawnV13SpotReservePer1kVisit: LAWN_V13_SPOT_RESERVE_PER_1K_VISIT,
+  lawnV13AnnualPer1kYr: LAWN_V13_ANNUAL_PER_1K_YR,
+});
 
 /* ── helpers ────────────────────────────────────────────────── */
 
@@ -2179,6 +2195,8 @@ export function calculateEstimate(inputs) {
     // preview's own record only: the server never stores a browser-priced lawn row (409), and writes its own reading of this stamp
     // on a save it could not price.
     legacyLawnOneLane: false,
+    // Termite bait % discount exclusion (owner 2026-11-28): termite_bait counts toward WaveGuard tier, receives 0% discount.
+    legacyTermiteBaitPercentDiscount: false,
     // Resolved program minimum for THIS run (0 = disarmed) — same replay
     // rule: estimate-public and the converter clamp/protect a saved fallback
     // quote at the minimum it was priced with, never the live global at
@@ -2988,6 +3006,13 @@ export function calculateEstimate(inputs) {
         // (perApp = monthly × 3, exact by construction).
         perTreatment: Math.round(monMonthly * 3 * 100) / 100,
         visitsPerYear: 4,
+        countsTowardWaveGuardTier: true,
+        waveGuardTierEligible: true,
+        discountable: false,
+        discountEligible: false,
+        waveGuardDiscountEligible: false,
+        excludeFromPctDiscount: true,
+        legacyTermiteBaitPercentDiscount: false,
       });
       // Bond rider (owner 2026-07-20) — mirrors server priceTermiteBond +
       // the engine's quote-time bondOptions snapshot. Fixed quarterly rate
@@ -3707,33 +3732,62 @@ export function calculateEstimate(inputs) {
         heavy: 'heavy', high: 'heavy', severe: 'heavy',
       };
       const rawSev = String(roachSeverity || '').trim().toLowerCase();
-      const tierKey = GERMAN_ROACH_TIERS[sevAlias[rawSev]] ? sevAlias[rawSev] : 'light';
-      const tier = GERMAN_ROACH_TIERS[tierKey];
-      const price = tier.price;
-      const visits = tier.visits;
-      const warning = 'German initial knockdown and German Roach Cleanout are both selected. Verify this is intentional.';
-      if (R.pestRoachMod === 'GERMAN') {
+      const tierKey = GERMAN_ROACH_TIERS[sevAlias[rawSev]] ? sevAlias[rawSev] : null;
+      const bothSelected = R.pestRoachMod === 'GERMAN';
+      const bothWarning = 'German initial knockdown and German Roach Cleanout are both selected. Verify this is intentional.';
+      if (bothSelected) {
         addManualReviewReason('german_roach_initial_and_cleanout_both_selected');
-        addRoutingWarning(warning);
+        addRoutingWarning(bothWarning);
       }
-      specItems.push({
-        service: 'german_roach',
-        name: `German Roach Cleanout Service — ${visits} Visit Program`,
-        price,
-        det: 'Gel+IGR+monitoring',
-        source: 'german_roach_cleanout_selected',
-        pricingModel: 'german_roach_severity_tier_cleanout',
-        severity: tierKey,
-        visits,
-        setupCharge: 0,
-        total: price,
-        noRecurringDiscount: true,
-        requiresManualReview: R.pestRoachMod === 'GERMAN',
-        manualReviewReasons: R.pestRoachMod === 'GERMAN'
-          ? ['german_roach_initial_and_cleanout_both_selected']
-          : [],
-        warnings: R.pestRoachMod === 'GERMAN' ? [warning] : [],
-      });
+      if (!tierKey) {
+        const missingWarning = 'German roach infestation severity is required before quoting a price.';
+        addManualReviewReason('german_roach_severity_required');
+        addRoutingWarning(missingWarning);
+        specItems.push({
+          service: 'german_roach',
+          name: 'German Roach Cleanout Service — Severity Required',
+          price: null,
+          det: 'Gel+IGR+monitoring',
+          source: 'german_roach_cleanout_selected',
+          pricingModel: 'german_roach_severity_tier_cleanout',
+          severity: null,
+          visits: null,
+          setupCharge: 0,
+          total: null,
+          noRecurringDiscount: true,
+          quoteRequired: true,
+          requiresCustomQuote: true,
+          customQuoteReason: 'german_roach_severity_required',
+          reason: 'Select German roach infestation severity (light, moderate, or heavy) to price this cleanout.',
+          requiresManualReview: true,
+          manualReviewReasons: bothSelected
+            ? ['german_roach_initial_and_cleanout_both_selected', 'german_roach_severity_required']
+            : ['german_roach_severity_required'],
+          warnings: bothSelected ? [bothWarning, missingWarning] : [missingWarning],
+        });
+      } else {
+        const tier = GERMAN_ROACH_TIERS[tierKey];
+        const price = tier.price;
+        const visits = tier.visits;
+        specItems.push({
+          service: 'german_roach',
+          name: `German Roach Cleanout Service — ${visits} Visit Program`,
+          price,
+          det: 'Gel+IGR+monitoring',
+          source: 'german_roach_cleanout_selected',
+          pricingModel: 'german_roach_severity_tier_cleanout',
+          severity: tierKey,
+          visits,
+          setupCharge: 0,
+          total: price,
+          noRecurringDiscount: true,
+          requiresManualReview: bothSelected,
+          manualReviewReasons: bothSelected
+            ? ['german_roach_initial_and_cleanout_both_selected']
+            : [],
+          warnings: bothSelected ? [bothWarning] : [],
+        });
+      }
     }
   }
 
@@ -3827,7 +3881,9 @@ export function calculateEstimate(inputs) {
     const termiteMonthly = R.tmBait.monMonthly ?? termiteMonitoringMonthly(R.tmBait.sta);
     ac++;
     ra += termiteMonthly * 12;
-    lineItems.push({ name: 'Termite Bait', service: 'termite_bait', ann: termiteMonthly * 12, discountable: true });
+    // Owner ruling 2026-11-28: termite_bait counts toward WaveGuard tier (ac++),
+    // but receives 0% tier/bundle percentage discount on new quotes.
+    lineItems.push({ name: 'Termite Bait', service: 'termite_bait', ann: termiteMonthly * 12, discountable: false });
     // Bond rider: in the recurring totals, no tier count (no ac++), no
     // bundle % discount — mirrors server excludedFromPercentDiscount.
     if (R.tmBond) {
@@ -4218,6 +4274,8 @@ export function calculateEstimate(inputs) {
           ...(s.fleaSizeBasis ? { fleaSizeBasis: s.fleaSizeBasis } : {}),
           quoteRequired: !!s.quoteRequired,
           reason: s.reason,
+          ...(s.requiresCustomQuote !== undefined ? { requiresCustomQuote: !!s.requiresCustomQuote } : {}),
+          ...(s.customQuoteReason !== undefined ? { customQuoteReason: s.customQuoteReason } : {}),
           commercialPricingMode: s.commercialPricingMode,
           isCommercial: !!s.isCommercial,
           commercialSubtype: s.commercialSubtype || null,

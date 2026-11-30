@@ -27,7 +27,13 @@ const {
   mergeCallRoutingConfig,
 } = require('../services/call-routing-config');
 const { isEnabled, settingsGateFlipLive } = require('../config/feature-gates');
-const { listGates, gateSetting, mentionedGates, readsOnFor } = require('../services/gate-list');
+const {
+  listGates,
+  gateSetting,
+  mentionedGates,
+  readsOnFor,
+  activeRestartBlackoutWindow,
+} = require('../services/gate-list');
 const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const { decideVoiceRoute } = require('../services/voice-route-decision');
 
@@ -94,34 +100,46 @@ router.get('/google/auth-url', adminAuthenticate, requireAdmin, async (req, res)
 router.get('/google/auth', adminAuthenticate, requireAdmin, async (req, res) => {
   try {
     const locationId = String(req.query.location || '');
-    if (!locationId) return res.status(400).send('Missing ?location= parameter. Use: bradenton, parrish, sarasota, or venice');
-    if (!GOOGLE_BUSINESS_LOCATION_IDS.has(locationId)) return res.status(400).send('Unknown location. Use: bradenton, parrish, sarasota, or venice');
+    if (!locationId) return res.status(400).json({ error: 'Missing ?location= parameter. Use: bradenton, parrish, sarasota, or venice' });
+    if (!GOOGLE_BUSINESS_LOCATION_IDS.has(locationId)) return res.status(400).json({ error: 'Unknown location. Use: bradenton, parrish, sarasota, or venice' });
 
     const state = await createGoogleOAuthState(locationId, req.technician, req.staffToken);
     const authUrl = gbp.getAuthUrl(locationId, state);
-    res.redirect(authUrl);
+    return res.redirect(authUrl);
   } catch (err) {
-    res.status(500).send(`Error: ${err.message}`);
+    logger.error(`GBP OAuth start failed: ${err.message}`);
+    return res.status(500).json({ error: 'Unable to start Google Business Profile sign-in.' });
   }
 });
 
-// GET /api/admin/settings/google/callback — OAuth callback
-// Google redirects here after user authorizes.
+// GET /api/admin/settings/google/callback — OAuth callback (public).
+// Never echo query params or error messages as text/html on the portal origin
+// (reflected-XSS vector where admin tokens live in localStorage). Log detail
+// server-side and always bounce back to the SPA with a generic outcome flag.
 router.get('/google/callback', async (req, res) => {
+  const settingsUrl = (outcome, locationId) => {
+    const base = `${publicPortalUrl()}/admin/settings?tab=integrations&gbpOAuth=${outcome}`;
+    return locationId ? `${base}&location=${encodeURIComponent(locationId)}` : base;
+  };
   try {
-    const { code, state } = req.query;
-    if (!code) return res.status(400).send('Missing authorization code');
+    const { code, state, error, error_description } = req.query;
+    if (error) {
+      logger.warn(`[admin-settings] GBP OAuth denied: ${String(error_description || error).slice(0, 200)}`);
+      return res.redirect(settingsUrl('error'));
+    }
+    if (!code) {
+      logger.warn('[admin-settings] GBP OAuth callback missing authorization code');
+      return res.redirect(settingsUrl('error'));
+    }
     const locationId = await consumeGoogleOAuthState(
       state,
       (claimedLocationId) => gbp.handleCallback(code, claimedLocationId),
     );
     logger.info(`[admin-settings] GBP OAuth connected for ${locationId}`);
-
-    const clientUrl = publicPortalUrl();
-    res.redirect(`${clientUrl}/admin/settings?tab=integrations&gbpOAuth=success&location=${encodeURIComponent(locationId)}`);
+    return res.redirect(settingsUrl('success', locationId));
   } catch (err) {
     logger.error(`GBP OAuth callback failed: ${err.message}`);
-    res.status(500).send(`OAuth failed: ${err.message}`);
+    return res.redirect(settingsUrl('error'));
   }
 });
 
@@ -270,6 +288,7 @@ router.post('/gates/:name/preview', adminAuthenticate, requireAdmin, gateFlipEna
       const setting = gateSetting(name);
       return { name, set: setting.set, value: setting.value, readsOn: readsOnFor(name, require('../config/feature-gates').knownGateCatalog().get(name)) };
     });
+    const blackoutWindow = activeRestartBlackoutWindow();
     return res.json({
       gate: gate.name,
       description: result.controls,
@@ -280,6 +299,7 @@ router.post('/gates/:name/preview', adminAuthenticate, requireAdmin, gateFlipEna
       redeployNotice: result.redeploy_notice,
       customerFacing: CUSTOMER_FACING_RE.test(String(gate.description || '')),
       prerequisites,
+      blackoutWindow,
       requireTypedName: value === 'true',
       pendingActionId: pending.id,
     });
@@ -289,10 +309,33 @@ router.post('/gates/:name/preview', adminAuthenticate, requireAdmin, gateFlipEna
 // HTTP status for each outcome recordGateFlipAudit records.
 const GATE_FLIP_STATUS = { written: 200, outcome_unknown: 202, target_changed: 409, refused: 400 };
 
+function checkGateFlipBlackout(req, res) {
+  const blackoutWindow = activeRestartBlackoutWindow();
+  if (!blackoutWindow) return { blocked: false, blackoutOverride: null };
+  const overrideBlackout = req.body?.overrideBlackout === true;
+  const overrideReason = typeof req.body?.overrideReason === 'string'
+    ? req.body.overrideReason.trim().slice(0, 500)
+    : '';
+  if (!overrideBlackout || !overrideReason) {
+    res.status(409).json({
+      error: `Production restart blackout window active (${blackoutWindow.label}). Wait until the window ends, or provide an override reason to proceed.`,
+      code: 'blackout_window',
+      blackoutWindow,
+    });
+    return { blocked: true, blackoutOverride: null };
+  }
+  return {
+    blocked: false,
+    blackoutOverride: { window: blackoutWindow.key, label: blackoutWindow.label, reason: overrideReason },
+  };
+}
+
 router.post('/gates/:name/commit', adminAuthenticate, requireAdmin, gateFlipEnabled, requireFullAccess, async (req, res, next) => {
   try {
     res.set('Cache-Control', 'no-store');
     if (!flippableGateOr404(req, res)) return;
+    const blackoutCheck = checkGateFlipBlackout(req, res);
+    if (blackoutCheck.blocked) return;
     const PendingActions = require('../services/intelligence-bar/pending-actions');
     const id = String(req.body?.pendingActionId || '').trim();
     const actor = gateFlipActor(req);
@@ -326,6 +369,24 @@ router.post('/gates/:name/commit', adminAuthenticate, requireAdmin, gateFlipEnab
       ip: req.ip,
       userAgent: req.get('user-agent'),
     });
+    if (blackoutCheck.blackoutOverride) {
+      await recordAuditEvent({
+        actor_type: 'technician',
+        actor_id: req.technicianId,
+        action: 'settings.gate_flip.blackout_override',
+        resource_type: 'railway_gate',
+        metadata: {
+          gate: verified._verified_railway_gate_name,
+          value: verified._verified_railway_gate_value,
+          outcome,
+          blackoutWindow: blackoutCheck.blackoutOverride.window,
+          blackoutLabel: blackoutCheck.blackoutOverride.label,
+          overrideReason: blackoutCheck.blackoutOverride.reason,
+        },
+        ip_address: req.ip,
+        user_agent: req.get('user-agent'),
+      });
+    }
     return res.status(GATE_FLIP_STATUS[outcome]).json({
       outcome,
       success: outcome === 'written',

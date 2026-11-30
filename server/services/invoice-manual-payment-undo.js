@@ -132,6 +132,13 @@ const AFTER_PAYMENT_PROBES = [
     message: 'Reminders for this invoice were paused before the payment, so it cannot be undone here. Ask for help.',
     sql: 'SELECT 1 FROM invoice_followup_sequences WHERE invoice_id = :invoiceId AND (paused_reason IS NOT NULL OR paused_by_admin_id IS NOT NULL)',
   },
+  // GATE_WDO_REPORT_HOLD: once the 60s sweep (or staff release) starts sending or has delivered the held
+  // FDACS-13645 report for this invoice, the legal deliverable is out — the payment cannot be undone here.
+  {
+    code: 'wdo_report_released',
+    message: 'The WDO report held for this invoice was already released or is being sent, so this payment cannot be undone here.',
+    sql: "SELECT 1 FROM projects WHERE invoice_id = :invoiceId AND (report_hold_status IN ('releasing', 'released') OR report_hold_released_at IS NOT NULL)",
+  },
 ];
 
 // Only for a part payment: a plan set up after it was sized from the remainder, which undoing would leave short.
@@ -248,24 +255,43 @@ async function describeManualPaymentUndo(invoiceId) {
 // representative invoice is another one). Only a bell closed since the payment: one a person closed earlier keeps its earlier done_at
 // (or a resolution of their own) and is left.
 async function reopenPaymentFailedBells(trx, invoiceId, since) {
-  const { RESOLUTION, TRIGGER_KEYS } = require('./payment-failed-alert-close');
-  const { parseJson, failedAllocationInvoiceIds } = require('./payment-failed-allocation');
+  const { RESOLUTION, MONTHLY_RESOLUTION, TRIGGER_KEYS } = require('./payment-failed-alert-close');
+  const { parseJson, failedAllocationInvoiceIds, monthlyDuesContextOf, isFailedAllocationSettled } = require('./payment-failed-allocation');
+  const { duesMonthOfLineItems } = require('./billing-lane');
+  const undoneInvoice = await trx('invoices').where({ id: invoiceId }).first('customer_id', 'payer_id', 'line_items');
+  const undoneDuesMonth = undoneInvoice && !undoneInvoice.payer_id
+    ? duesMonthOfLineItems(undoneInvoice.line_items)
+    : null;
   const closed = await trx('notifications')
-    .where({ recipient_type: 'admin', category: 'payment', done_by: 'payments', resolution: RESOLUTION })
+    .where({ recipient_type: 'admin', category: 'payment', done_by: 'payments' })
+    .whereIn('resolution', [RESOLUTION, MONTHLY_RESOLUTION])
     .whereRaw("metadata->>'triggerKey' IN (?, ?)", TRIGGER_KEYS)
     .where('done_at', '>=', since)
     .select('id', 'metadata');
   const reopen = [];
   for (const bell of closed) {
     const meta = parseJson(bell.metadata);
-    const { paymentIntentId, invoiceId: bellInvoiceId, allocationInvoiceIds } = meta.payload || {};
+    const { paymentIntentId, invoiceId: bellInvoiceId, allocationInvoiceIds, customerId, billedMonth } = meta.payload || {};
     // A bill_payment_error bell closes on payload.invoiceId alone (payment-failed-alert-close.js), so it reopens on that alone.
     if (meta.triggerKey === 'bill_payment_error') {
       if (bellInvoiceId != null && String(bellInvoiceId) === String(invoiceId)) reopen.push(bell.id);
       continue;
     }
     const allocation = await failedAllocationInvoiceIds(trx, { paymentIntentId, invoiceId: bellInvoiceId, allocationInvoiceIds });
-    if (allocation.includes(String(invoiceId))) reopen.push(bell.id);
+    if (allocation.includes(String(invoiceId))) {
+      reopen.push(bell.id);
+      continue;
+    }
+    if (undoneDuesMonth && undoneInvoice?.customer_id && !allocation.length) {
+      const ledgerRows = paymentIntentId
+        ? await trx('payments').where({ stripe_payment_intent_id: String(paymentIntentId) }).select('customer_id', 'payment_date', 'description', 'metadata')
+        : [];
+      const ctx = monthlyDuesContextOf({ customerId, billedMonth }, ledgerRows);
+      if (ctx.billedMonth === undoneDuesMonth && ctx.customerId === String(undoneInvoice.customer_id)
+        && !(await isFailedAllocationSettled(trx, { paymentIntentId, customerId: ctx.customerId, billedMonth: ctx.billedMonth }))) {
+        reopen.push(bell.id);
+      }
+    }
   }
   if (!reopen.length) return 0;
   return trx('notifications').whereIn('id', reopen).update({ done_at: null, done_by: null, resolution: null });
@@ -288,6 +314,9 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
     await lockInvoiceReceiptClaim(trx, invoiceId);
     const locked = await trx('invoices').where({ id: invoiceId }).forUpdate().first();
     if (!locked) throw refusal(404, 'Invoice not found');
+    // Lock any project bound to this invoice (after invoices, matching armReportHold / release lock order)
+    // so the 60s WDO hold-release sweep cannot start sending the held report while this undo commits.
+    await require('./project-report-hold').findWdoReportHoldStateForInvoice(trx, invoiceId, { lock: true });
     const { refusal: refused, marker, payment, isPart } = await manualPaymentUndoRefusal(trx, locked);
     if (refused) throw refusal(409, refused.message, { code: refused.code });
     // The caller confirmed the payment it was shown. Another operator may have undone it and recorded a different one since.

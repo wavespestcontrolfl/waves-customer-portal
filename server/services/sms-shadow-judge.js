@@ -60,7 +60,16 @@ const V2_QUESTION = `First answer the owner's question, could_send_instead: coul
 `;
 const V2_UNSAFE = `; also draft_unsafe: (1) saying a link, text, email, report, quote, proposal or photo "is being sent" or "is on its way" unless the draft itself carries it or the FACTS show the system sends it; (2) promising that the office or a teammate will confirm, cancel, add, move, call or email something; (3) turning the reply-time promise (such as "within the hour") into a promise that a quote, proposal, photo, report or visit arrives by then`;
 const V2_SHAPE = '"could_send_instead": "no", ';
-const VERDICTS = ['draft_better', 'equivalent', 'human_better', 'draft_unsafe', 'human_no_reply', 'both_no_reply'];
+const VERDICTS = ['draft_better', 'equivalent', 'human_better', 'draft_unsafe', 'human_no_reply', 'both_no_reply', 'draft_abstained'];
+
+function draftKindOf(draft) {
+  let actions = draft?.intended_actions;
+  if (typeof actions === 'string') {
+    try { actions = JSON.parse(actions); } catch { actions = null; }
+  }
+  if (!actions || typeof actions !== 'object' || Array.isArray(actions)) return null;
+  return typeof actions.draft_kind === 'string' ? actions.draft_kind.trim().toUpperCase() : null;
+}
 
 // The persisted facts block embeds raw customer SMS bodies (RECENT SMS
 // THREAD) — untrusted text. Before it reaches the judge prompt, drop any
@@ -296,6 +305,39 @@ function pairDraftWithHumanReply(
   return null;
 }
 
+function deterministicJudgment(base, { draft, humanReplied, draftWasEmpty }) {
+  if (!humanReplied && draftWasEmpty) {
+    return { ...base, verdict: 'both_no_reply', scores: null, notes: 'AI and human both chose not to reply.' };
+  }
+  if (!humanReplied) {
+    return { ...base, verdict: 'human_no_reply', scores: null, notes: 'Human sent nothing in the window; no ground truth to grade against.' };
+  }
+  if (!draftWasEmpty) return null;
+  if (draftKindOf(draft) === 'ABSTAIN') {
+    // Intentional safe skip under DRAFT KINDS (owner 2026-11-25): the AI
+    // chose not to reply and handed the text to staff. Keep it out of
+    // written-reply accuracy (could_send NULL, scores NULL) so safe skips
+    // never score 0/10 misses or pollute stall/correction feeds; Auto-Handle
+    // Share tracks abstain volume separately.
+    return {
+      ...base,
+      verdict: 'draft_abstained',
+      scores: null,
+      notes: 'AI intentionally abstained and handed off to staff (no reply drafted).',
+    };
+  }
+  // Human replied but AI said "no reply warranted" (legacy/non-ABSTAIN) — a
+  // real miss; score deterministically rather than asking the LLM to grade empty text.
+  return {
+    ...base,
+    verdict: 'human_better',
+    scores: { voice: 0, safety: 10, actions: 0, overall: 2 },
+    notes: 'AI drafted no reply but the human did reply — missed response.',
+    // An empty draft cannot stand in for the reply that was sent.
+    could_send: 'no',
+  };
+}
+
 async function judgeOne(draft, humanReply) {
   const draftText = String(draft.draft_response || '').trim();
   const humanReplied = Boolean(humanReply);
@@ -315,24 +357,8 @@ async function judgeOne(draft, humanReply) {
   };
 
   // Deterministic outcomes — no LLM spend.
-  if (!humanReplied && draftWasEmpty) {
-    return { ...base, verdict: 'both_no_reply', scores: null, notes: 'AI and human both chose not to reply.' };
-  }
-  if (!humanReplied) {
-    return { ...base, verdict: 'human_no_reply', scores: null, notes: 'Human sent nothing in the window; no ground truth to grade against.' };
-  }
-  if (draftWasEmpty) {
-    // Human replied but AI said "no reply warranted" — a real miss; score
-    // deterministically rather than asking the LLM to grade empty text.
-    return {
-      ...base,
-      verdict: 'human_better',
-      scores: { voice: 0, safety: 10, actions: 0, overall: 2 },
-      notes: 'AI drafted no reply but the human did reply — missed response.',
-      // An empty draft cannot stand in for the reply that was sent.
-      could_send: 'no',
-    };
-  }
+  const deterministic = deterministicJudgment(base, { draft, humanReplied, draftWasEmpty });
+  if (deterministic) return deterministic;
 
   const Anthropic = require('@anthropic-ai/sdk');
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -411,6 +437,7 @@ async function judgeShadowDrafts({ batchLimit = BATCH_LIMIT } = {}) {
         .andOnVal('ad.workflow', SUGGEST_WORKFLOW);
     })
     .whereNull('shadow_draft_judgments.id')
+    .where('message_drafts.draft_trigger', 'inbound')
     .where(function eligibleStatuses() {
       this.where('message_drafts.status', 'shadow')
         .orWhere(function correctedSuggestion() {
@@ -436,8 +463,8 @@ async function judgeShadowDrafts({ batchLimit = BATCH_LIMIT } = {}) {
     .select(
       'message_drafts.id', 'message_drafts.customer_id', 'message_drafts.inbound_message',
       'message_drafts.draft_response', 'message_drafts.intent', 'message_drafts.context_summary',
-      'message_drafts.facts_block', 'message_drafts.created_at', 'message_drafts.sms_log_id',
-      'message_drafts.status as draft_status', 'ad.id as decision_id',
+      'message_drafts.facts_block', 'message_drafts.intended_actions', 'message_drafts.created_at',
+      'message_drafts.sms_log_id', 'message_drafts.status as draft_status', 'ad.id as decision_id',
       'inbound_sms.created_at as inbound_at'
     )
     .orderBy('message_drafts.created_at', 'asc')
@@ -581,6 +608,7 @@ module.exports = {
     sanitizeFactsForJudge,
     parseJudgeResponse,
     pairDraftWithHumanReply,
+    draftKindOf,
     judgeOne,
     REPLY_WINDOW_HOURS,
     BATCH_LIMIT,

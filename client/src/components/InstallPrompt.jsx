@@ -17,15 +17,22 @@ export default function InstallPrompt() {
   }, []);
 
   useEffect(() => {
-    const dismissed = sessionStorage.getItem('pwaPromptDismissed');
-    if (dismissed) return;
+    let dismissed = null;
+    try {
+      dismissed = sessionStorage.getItem('pwaPromptDismissed');
+    } catch {
+      // Private browsing / restricted storage — fall through cleanly.
+    }
+    if (dismissed) return undefined;
 
+    let timerId = null;
     function handlePrompt(e) {
       e.preventDefault();
       setDeferredPrompt(e);
+      if (timerId) clearTimeout(timerId);
       // Show after 30 seconds on login only; the authenticated portal has
       // fixed navigation and support actions at the bottom of the screen.
-      setTimeout(() => {
+      timerId = setTimeout(() => {
         if (window.location.pathname !== '/login') return;
         if (!window.matchMedia('(max-width: 900px)').matches) return;
         setShow(true);
@@ -33,7 +40,10 @@ export default function InstallPrompt() {
     }
 
     window.addEventListener('beforeinstallprompt', handlePrompt);
-    return () => window.removeEventListener('beforeinstallprompt', handlePrompt);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handlePrompt);
+      if (timerId) clearTimeout(timerId);
+    };
   }, []);
 
   useEffect(() => {
@@ -53,7 +63,11 @@ export default function InstallPrompt() {
 
   function dismiss() {
     setShow(false);
-    sessionStorage.setItem('pwaPromptDismissed', '1');
+    try {
+      sessionStorage.setItem('pwaPromptDismissed', '1');
+    } catch {
+      // Private browsing / restricted storage.
+    }
   }
 
   if (!show || !mobileEligible || pathname !== '/login') return null;
@@ -74,7 +88,7 @@ export default function InstallPrompt() {
           gradient + blur, gold accent CTA, navy text; same recipe as the
           glass-components.css chips/CTAs, inlined because the login page
           isn't mounted under [data-glass-theme]. */}
-      <div data-glass-motion="card" style={{
+      <div data-glass="card" data-glass-motion="card" style={{
         maxWidth: 480,
         margin: '0 auto',
         background: 'linear-gradient(135deg, rgba(255,255,255,0.62), rgba(255,255,255,0.34)), rgba(255,255,255,0.3)',
@@ -115,11 +129,12 @@ export default function InstallPrompt() {
           </p>
         </div>
 
-        <button onClick={handleInstall} style={{
+        <button type="button" data-glass-accent="" data-glass-pill="" onClick={handleInstall} style={{
           background: 'linear-gradient(135deg, rgba(255,222,120,0.85), rgba(244,176,20,0.75)), rgba(240,165,0,0.5)',
           color: '#04395E',
           border: '1px solid rgba(255,238,180,0.92)',
           borderRadius: 999,
+          minHeight: 44,
           padding: '9px 16px',
           fontSize: 14,
           fontWeight: 700,
@@ -131,7 +146,7 @@ export default function InstallPrompt() {
         }}>Install</button>
 
         {/* Dismiss — 44×44 hit target; the × stays visually small. */}
-        <button onClick={dismiss} aria-label="Dismiss install prompt" style={{
+        <button type="button" onClick={dismiss} aria-label="Dismiss install prompt" style={{
           background: 'none',
           border: 'none',
           color: '#04395E',

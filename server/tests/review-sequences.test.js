@@ -19,6 +19,7 @@ jest.mock('../config/feature-gates', () => ({
   reviewYearlyAskLive: () => mockGates.reviewYearlyAsk === true,
   // GATE_REVIEW_ASK_RESULTS_VISIT: the call-time reader, driven by the same flags object.
   reviewAskResultsVisitLive: () => mockGates.reviewAskResultsVisit === true,
+  reviewAskDay0CommsLive: () => mockGates.reviewAskDay0Comms === true,
   gates: mockGates,
 }));
 // Personalized-ask drafter (own suite: review-ask-drafter.test.js). Default
@@ -26,6 +27,7 @@ jest.mock('../config/feature-gates', () => ({
 const mockDraftAskBody = jest.fn(async () => null);
 const mockDraftEmailIntro = jest.fn(async () => null);
 const mockDraftTechVoice = jest.fn(async () => null);
+const mockHoldIfRecentFriction = jest.fn(async () => false);
 // The review-ask payment hold, stood in for in every test (askHold itself
 // runs for real): no hold unless a test says otherwise.
 let mockPaymentHold;
@@ -33,9 +35,11 @@ jest.mock('../services/review-ask-drafter', () => ({
   // The real verifiers: the send path re-checks a reused older draft with them.
   verifyDraftBody: jest.requireActual('../services/review-ask-drafter').verifyDraftBody,
   verifyEmailIntro: jest.requireActual('../services/review-ask-drafter').verifyEmailIntro,
+  HeldTouch: jest.requireActual('../services/review-ask-drafter').HeldTouch,
   draftAskBody: (...a) => mockDraftAskBody(...a),
   draftEmailIntro: (...a) => mockDraftEmailIntro(...a),
   draftTechVoice: (...a) => mockDraftTechVoice(...a),
+  holdIfRecentFriction: (...a) => mockHoldIfRecentFriction(...a),
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 // The per-customer send lock needs a real pool; its own suite covers it.
@@ -200,10 +204,12 @@ beforeEach(() => {
   mockDraftAskBody.mockReset().mockResolvedValue(null);
   mockDraftEmailIntro.mockReset().mockResolvedValue(null);
   mockDraftTechVoice.mockReset().mockResolvedValue(null);
+  mockHoldIfRecentFriction.mockReset().mockResolvedValue(false);
   const Holds = require('../services/review-ask-holds');
   mockPaymentHold?.mockRestore();
   mockPaymentHold = jest.spyOn(Holds, 'paymentHold').mockResolvedValue(null);
   delete mockGates.reviewAskTechVoice;
+  delete mockGates.reviewAskDay0Comms;
 });
 
 describe('review sequences — cadence engine', () => {
@@ -282,11 +288,13 @@ describe('review sequences — cadence engine', () => {
         plan: JSON.stringify([{ day: 0, channel: 'sms', templateKey: 'friendly_ask' }, { day: 3, channel: 'sms', templateKey: 'soft_reminder' }]),
         started_at: new Date(Date.now() - 4 * 86400000), next_run_at: new Date(Date.now() - 60000),
       }],
-      // 3 delivered review asks already exist (e.g. 2 prior + the cadence Day-0).
+      // 3 delivered review asks already exist inside the 180-day cap window
+      // (e.g. 2 prior + the cadence Day-0). Use dates relative to now so the
+      // oldest ask does not age past the rolling 180-day cap window.
       review_requests: [
-        { customer_id: 'cap1', channel: 'sms', sms_sent_at: new Date('2026-06-01') },
-        { customer_id: 'cap1', channel: 'sms', sms_sent_at: new Date('2026-06-10') },
-        { customer_id: 'cap1', sequence_id: 'seqCap', channel: 'sms', sms_sent_at: new Date('2026-06-20') },
+        { customer_id: 'cap1', channel: 'sms', sms_sent_at: new Date(Date.now() - 30 * 86400000) },
+        { customer_id: 'cap1', channel: 'sms', sms_sent_at: new Date(Date.now() - 20 * 86400000) },
+        { customer_id: 'cap1', sequence_id: 'seqCap', channel: 'sms', sms_sent_at: new Date(Date.now() - 4 * 86400000) },
       ],
     });
     db.mockImplementation(mock);
@@ -7935,6 +7943,68 @@ describe('review-ask holds (GATE_REVIEW_ASK_TECH_VOICE, build plan PR 2)', () =>
       reason: 'ask_held_repeat',
       detail: { step: 1, heldBody: 'How are the ants? {review_url}', sentence: 'How are the ants?', earlierQuote: 'How are the ants doing', earlierStep: 0 },
     });
+  });
+
+  test('a recent friction hold on Day 0 records ask_held_friction, sends nothing, and advances the cadence', async () => {
+    mockGates.reviewAskTechVoice = true;
+    mockGates.reviewAskDay0Comms = true;
+    const mock = book({ current_step: 0, service_record_id: 'sr-hold' });
+    mock.__state.rows.service_records = [{ id: 'sr-hold', customer_id: 'hold-1', service_type: 'pest control', status: 'completed', service_date: new Date() }];
+    db.mockImplementation(mock);
+    mockDraftTechVoice.mockRejectedValueOnce(Object.assign(new Error('friction'), {
+      heldTouch: { step: 0, kind: 'friction', reason: 'recent_friction', source: 'sms', signal: 'billing_dispute' },
+    }));
+    const out = await ReviewService._runSequenceStep('seq-hold');
+    expect(out).toMatchObject({ stepSkipped: true, reason: 'ask_held_friction', step: 0 });
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    expect(mock.__state.rows.review_requests || []).toHaveLength(0);
+    expect(decisionOf(mock)).toMatchObject({
+      reason: 'ask_held_friction',
+      detail: { step: 0, kind: 'friction', reason: 'recent_friction', source: 'sms', signal: 'billing_dispute' },
+    });
+  });
+
+  test('same-day retry rechecks friction BEFORE reusing a saved Day-0 or Day-4 draft', async () => {
+    const { HeldTouch } = require('../services/review-ask-drafter');
+    mockGates.reviewAskTechVoice = true;
+    mockGates.reviewAskDay0Comms = true;
+    const savedBody = "Hi Hold, thanks for chatting about those ants. A Google review helps: {review_url}";
+    for (const [step, templateKey] of [[0, 'day0_ask_tech_voice'], [1, 'review_followup_sms_tech_voice']]) {
+      const now = new Date();
+      const heldMock = book({ current_step: step, service_record_id: 'sr-hold', service_date: now });
+      heldMock.__state.rows.service_records = [{ id: 'sr-hold', customer_id: 'hold-1', service_type: 'pest control', status: 'completed', service_date: now }];
+      heldMock.__state.rows.review_requests = [{
+        id: `prior-${step}`,
+        sequence_id: 'seq-hold',
+        sequence_step: step,
+        channel: 'sms',
+        template_key: templateKey,
+        custom_body: savedBody,
+        technician_id: null,
+        service_type: 'pest control',
+        service_record_id: 'sr-hold',
+        service_date: now,
+        created_at: now,
+      }];
+      db.mockImplementation(heldMock);
+      mockHoldIfRecentFriction.mockRejectedValueOnce(new HeldTouch({ step, kind: 'friction', reason: 'recent_friction', source: 'sms', signal: 'complaint' }));
+      const heldOut = await ReviewService._runSequenceStep('seq-hold');
+      expect(heldOut).toMatchObject({ stepSkipped: true, reason: 'ask_held_friction', step });
+      expect(mockDraftTechVoice).not.toHaveBeenCalled();
+      expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+
+      // Clean retry reuses the saved draft without calling draftTechVoice.
+      const cleanMock = book({ current_step: step, service_record_id: 'sr-hold', service_date: now });
+      cleanMock.__state.rows.service_records = [{ id: 'sr-hold', customer_id: 'hold-1', service_type: 'pest control', status: 'completed', service_date: now }];
+      cleanMock.__state.rows.review_requests = [...heldMock.__state.rows.review_requests];
+      db.mockImplementation(cleanMock);
+      mockHoldIfRecentFriction.mockResolvedValueOnce(true);
+      await ReviewService._runSequenceStep('seq-hold');
+      expect(mockDraftTechVoice).not.toHaveBeenCalled();
+      expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
+      expect(mockSendCustomerMessage.mock.calls[0][0].body).toContain('thanks for chatting about those ants.');
+      mockSendCustomerMessage.mockClear();
+    }
   });
 });
 

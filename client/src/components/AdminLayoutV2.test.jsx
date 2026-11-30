@@ -467,4 +467,60 @@ describe("AdminLayoutV2", () => {
     expect(screen.getByTestId("where")).toHaveTextContent("/admin/today");
     expect(screen.queryByText("Schedule page")).not.toBeInTheDocument();
   });
+
+  it("sign-out notifies /admin/auth/logout and unsubscribes Web Push with the bearer token before deleting waves_admin_token", async () => {
+    localStorage.setItem("waves_admin_token", "desktop-jwt");
+    const unsubscribe = vi.fn(async () => true);
+    const prevSw = navigator.serviceWorker;
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: {
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        getRegistration: vi.fn(async () => ({
+          pushManager: { getSubscription: async () => ({ endpoint: "https://push.example/desktop", unsubscribe }) },
+        })),
+      },
+    });
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      render(
+        <MemoryRouter initialEntries={["/admin/dashboard"]}>
+          <Routes>
+            <Route element={<AdminLayoutV2 />}>
+              <Route path="/admin/dashboard" element={<div>Admin child</div>} />
+            </Route>
+            <Route path="/admin/login" element={<div>Signed out</div>} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await screen.findByText("Admin child");
+      fireEvent.click(screen.getByRole("button", { name: /Sign out/i }));
+      expect(await screen.findByText("Signed out")).toBeInTheDocument();
+      expect(localStorage.getItem("waves_admin_token")).toBeNull();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/admin/auth/logout",
+        expect.objectContaining({
+          method: "POST",
+          keepalive: true,
+          headers: expect.objectContaining({ Authorization: "Bearer desktop-jwt" }),
+        }),
+      );
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/admin/push/unsubscribe",
+        expect.objectContaining({
+          method: "POST",
+          keepalive: true,
+          headers: expect.objectContaining({ Authorization: "Bearer desktop-jwt" }),
+          body: JSON.stringify({ endpoint: "https://push.example/desktop" }),
+        }),
+      );
+      expect(unsubscribe).toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: prevSw });
+      vi.unstubAllGlobals();
+    }
+  });
 });

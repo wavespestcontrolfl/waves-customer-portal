@@ -437,3 +437,52 @@ it.each([['2027-03-14', '01:00', '1:00 AM–3:00 AM ET'], ['2027-11-07', '00:00'
   expect(screen.getByText(/^Requested time identified from transcript:/)).toHaveTextContent(label);
   expect(screen.getByText(/Customer primary phone:/)).toHaveTextContent(ROW.phone);
 });
+
+it('previews a cancel proposal via /preview-cancel and pins /confirm-cancel to its preview_hash', async () => {
+  const cancelRow = {
+    ...ROW,
+    id: 'cancel-proposal-1',
+    card_kind: 'cancel_proposal',
+    one_tap_action: 'confirm_cancel',
+    proposal: { quote: 'Please cancel my Thursday appointment this week.', requested_date: '2026-10-12' },
+    requested_window: null,
+  };
+  const cancelPreview = {
+    preview_hash: 'b'.repeat(64),
+    visit_id: SECOND.id,
+    customer_notice: 'may_send',
+    technician_notice: 'none',
+    selected: SECOND,
+    customer: { id: 'customer-1', first_name: 'Synthetic', last_name: 'Caller' },
+    quote: cancelRow.proposal.quote,
+    updated_at: cancelRow.updated_at,
+  };
+  adminFetch.mockImplementation(async (url, options) => {
+    if (url.endsWith('/preview-cancel')) return cancelPreview;
+    if (url.endsWith('/confirm-cancel')) return { outcome: 'cancelled', scheduled_service_id: SECOND.id, proposal_id: cancelRow.id };
+    if (!options) return { proposals: [cancelRow], has_more: false, next_offset: 100 };
+    throw new Error(`Unexpected request ${url}`);
+  });
+
+  render(<RescheduleProposalCards ui={ui} />);
+  await screen.findByText('Cancel request · Synthetic Caller');
+  expect(screen.getByRole('button', { name: 'Review cancel' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Confirm cancel' })).not.toBeInTheDocument();
+
+  selectSecond();
+  fireEvent.click(screen.getByRole('button', { name: 'Review cancel' }));
+  await screen.findByRole('button', { name: 'Confirm cancel' });
+  expect(screen.getByText(/shared cancellation hook may text the customer/i)).toBeInTheDocument();
+  expect(screen.getByText(/Technician notice: none/i)).toBeInTheDocument();
+  expect(adminFetch).toHaveBeenCalledWith('/admin/call-recordings/proposals/cancel-proposal-1/preview-cancel', {
+    method: 'POST',
+    body: JSON.stringify({ visit_id: SECOND.id, expected_at: cancelRow.updated_at }),
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm cancel' }));
+  await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/call-recordings/proposals/cancel-proposal-1/confirm-cancel', {
+    method: 'POST',
+    body: JSON.stringify({ visit_id: SECOND.id, expected_at: cancelRow.updated_at, preview_hash: cancelPreview.preview_hash }),
+  }));
+  expect(await screen.findByRole('status')).toHaveTextContent(/Cancelled Synthetic Caller's appointment/);
+});

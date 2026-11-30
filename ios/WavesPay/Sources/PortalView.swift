@@ -57,6 +57,18 @@ enum Portal {
     static func isPortal(_ url: URL) -> Bool {
         url.scheme == origin.scheme && url.host == origin.host
     }
+
+    // Strips directory traversal segments and control characters from a
+    // WKDownload suggested filename so the file always stays inside the
+    // per-download temporary directory.
+    static func safeDownloadFilename(_ suggested: String) -> String {
+        let normalized = suggested.replacingOccurrences(of: "\\", with: "/")
+        let leaf = URL(fileURLWithPath: normalized).lastPathComponent
+        let cleaned = String(leaf.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F })
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, cleaned != ".", cleaned != ".." else { return "download" }
+        return cleaned
+    }
 }
 
 struct TapToPayResult {
@@ -586,7 +598,7 @@ final class PortalCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
         } catch {
             return completionHandler(nil)
         }
-        let file = folder.appendingPathComponent(suggestedFilename.isEmpty ? "download" : suggestedFilename)
+        let file = folder.appendingPathComponent(Portal.safeDownloadFilename(suggestedFilename))
         downloads[ObjectIdentifier(download)] = file
         completionHandler(file)
     }

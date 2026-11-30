@@ -7,7 +7,7 @@ jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn() }));
 
 const {
   hoursToHundredths, minutesText, checkWorkDate,
-  createTimeOff, updateTimeOff, deleteTimeOff, setPtoAllowance, listTimeOff, balance,
+  createTimeOff, updateTimeOff, deleteTimeOff, setPtoAllowance, setWeekMinimum, listTimeOff, balance,
 } = require('../services/payroll-time-off');
 const { PAYROLL_LOCK_NS, PAYROLL_LOCK_KEY } = require('../services/payroll-runs');
 
@@ -73,8 +73,8 @@ describe('input checks stop before the connection is used', () => {
     ['no technician', { technicianId: undefined }, /Pick a technician/],
     ['a technician id that is not a UUID', { technicianId: 'nope' }, /Technician not found/],
     ['no date', { workDate: undefined }, /Pick a date/],
-    ['a bad kind', { kind: 'sick' }, /Pick paid time off or holiday/],
-    ['no kind', { kind: undefined }, /Pick paid time off or holiday/],
+    ['a bad kind', { kind: 'sick' }, /Pick paid time off, holiday, or unpaid time off/],
+    ['no kind', { kind: undefined }, /Pick paid time off, holiday, or unpaid time off/],
     ['no hours', { hours: undefined }, /Enter the hours/],
     ['zero hours', { hours: 0 }, /more than 0/],
     ['25 hours', { hours: 25 }, /24 or fewer/],
@@ -86,11 +86,13 @@ describe('input checks stop before the connection is used', () => {
     await expect(createTimeOff(good(patch), TECH_ID, untouched)).rejects.toMatchObject({ message: expect.stringMatching(message) });
   });
 
-  it('refuses an illness mark that is not yes or no, and one on a holiday, on create and on change', async () => {
+  it('refuses an illness mark that is not yes or no, and one on a holiday or unpaid leave, on create and on change', async () => {
     await expect(createTimeOff(good({ illness: 'maybe' }), TECH_ID, untouched)).rejects.toMatchObject({ status: 400, message: 'Illness must be yes or no' });
     const onHoliday = { status: 400, message: 'Only a paid time off day can be marked as illness' };
     await expect(createTimeOff(good({ kind: 'holiday', illness: true }), TECH_ID, untouched)).rejects.toMatchObject(onHoliday);
     await expect(updateTimeOff(ENTRY_ID, { kind: 'holiday', hours: 8, illness: true }, TECH_ID, untouched)).rejects.toMatchObject(onHoliday);
+    await expect(createTimeOff(good({ kind: 'unpaid', illness: true }), TECH_ID, untouched)).rejects.toMatchObject(onHoliday);
+    await expect(updateTimeOff(ENTRY_ID, { kind: 'unpaid', hours: 8, illness: true }, TECH_ID, untouched)).rejects.toMatchObject(onHoliday);
   });
 
   it('create refuses an unknown field', async () => {
@@ -189,5 +191,77 @@ describe('writes', () => {
     await expect(createTimeOff(good(), TECH_ID, conn)).rejects.toMatchObject({
       status: 409, message: expect.stringMatching(/already has time off recorded for that date/),
     });
+  });
+
+  it('setWeekMinimum honors an explicit fromWeek even when minimum hours match current hours, and guards finalized checks and unpaid-only runs', async () => {
+    const inserted = [];
+    let hasFinalizedCheck = false;
+    let hasFinalizedUnpaidRun = false;
+    const trx = (table) => {
+      if (table === 'technicians') {
+        const q = {
+          where: () => q,
+          forUpdate: () => q,
+          first: () => Promise.resolve({
+            id: TECH_ID,
+            employment_type: 'w2',
+            paid_week_minimum_hours: '32.00',
+            last_day: null,
+            hire_date: '2026-01-05',
+          }),
+          update: () => Promise.resolve(1),
+        };
+        return q;
+      }
+      if (table === 'payroll_checks') {
+        const q = {
+          where: () => q,
+          first: () => Promise.resolve(hasFinalizedCheck ? { id: 'chk-1' } : null),
+        };
+        return q;
+      }
+      if (table === 'payroll_runs') {
+        const q = {
+          where: () => q,
+          whereRaw: () => q,
+          first: () => Promise.resolve(hasFinalizedUnpaidRun ? { id: 'run-unpaid-1' } : null),
+        };
+        return q;
+      }
+      if (table === 'payroll_week_minimum_changes') {
+        return {
+          insert: (row) => {
+            inserted.push(row);
+            return { onConflict: () => ({ merge: () => Promise.resolve(1) }) };
+          },
+        };
+      }
+      throw new Error(`Unexpected table ${table}`);
+    };
+    trx.raw = jest.fn(async () => ({ rows: [] }));
+    trx.fn = { now: () => 'now' };
+    const conn = { transaction: (callback) => callback(trx) };
+
+    const result = await setWeekMinimum(TECH_ID, { hours: 32, fromWeek: '2026-09-14' }, TECH_ID, conn);
+    expect(result).toEqual({ id: TECH_ID, paidWeekMinimumHours: 32, paidWeekMinimumLastDay: null });
+    expect(inserted).toEqual([{ technician_id: TECH_ID, from_week: '2026-09-14', hours: '32' }]);
+
+    // Without fromWeek and with unchanged hours, no history row is written.
+    inserted.length = 0;
+    await setWeekMinimum(TECH_ID, { hours: 32 }, TECH_ID, conn);
+    expect(inserted).toEqual([]);
+
+    // Explicit fromWeek is refused when a finalized unpaid-only run exists on or after that week.
+    hasFinalizedUnpaidRun = true;
+    await expect(setWeekMinimum(TECH_ID, { hours: 32, fromWeek: '2026-09-14' }, TECH_ID, conn))
+      .rejects.toMatchObject({ status: 409, message: expect.stringMatching(/2026-09-14/) });
+    expect(inserted).toEqual([]);
+
+    // Explicit fromWeek is also refused when a finalized check exists on or after that week.
+    hasFinalizedUnpaidRun = false;
+    hasFinalizedCheck = true;
+    await expect(setWeekMinimum(TECH_ID, { hours: 32, fromWeek: '2026-09-14' }, TECH_ID, conn))
+      .rejects.toMatchObject({ status: 409, message: expect.stringMatching(/2026-09-14/) });
+    expect(inserted).toEqual([]);
   });
 });

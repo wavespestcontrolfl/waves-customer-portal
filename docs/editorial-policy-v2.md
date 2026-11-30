@@ -105,9 +105,9 @@ For corrections, source questions, or editorial feedback:
 
 For business and service inquiries, use the main Waves contact channels — this mailbox is specifically for editorial matters.
 
-Waves Pest Control & Lawn Care
-9040 Town Center Pkwy
-Lakewood Ranch, FL 34202
+Waves Pest Control
+13649 Luxe Ave #110
+Bradenton, FL 34211
 
 **Response SLA.** Standard correction requests: within **five business days**. Harmful-content corrections — wrong pesticide rate, wrong PPE, wrong timing for a weather-sensitive application — **acknowledged within 4 hours**, **fixed within 24 hours**.
 

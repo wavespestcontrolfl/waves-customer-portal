@@ -67,7 +67,7 @@ Use for: "text Henderson tomorrow at 10 AM that we're on our way", "schedule a r
         customer_name: { type: 'string', description: 'Or the customer name (use customer_id when you have it)' },
         message: { type: 'string', description: 'The exact text to send, as the operator wants it worded' },
         send_date: { type: 'string', format: 'date', description: 'Day to send, YYYY-MM-DD, Eastern Time' },
-        send_time: { type: 'string', description: 'Time to send, 24-hour HH:MM, Eastern Time. 08:00 to 19:59 only.' },
+        send_time: { type: 'string', description: 'Time to send, 24-hour HH:MM, Eastern Time. 08:00 to 19:45 only.' },
       },
       required: ['message', 'send_date', 'send_time'],
     },

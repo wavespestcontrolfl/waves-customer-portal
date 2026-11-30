@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   MARKED_PHOTO_INTRO, markColor, markedPhotoCaption,
 } from './markedPhotoCopy';
+import './livingVisuals/livingVisuals.css';
 
 // Marked-photo card — treated points the technician tapped onto a photo of the
 // area they actually treated (GATE_PHOTO_MARKS, dark).
@@ -39,6 +40,9 @@ export default function MarkedPhotoCard({ marked, live = true }) {
   // and positioned pins over a broken-image frame — pins over nothing is a
   // worse claim than no card at all.
   const [imageFailed, setImageFailed] = useState(false);
+  // Optional live filter by legend kind — lets homeowners inspect one kind of
+  // mark cleanly without ever stating or tallying a pin count.
+  const [activeKind, setActiveKind] = useState(null);
 
   const marks = Array.isArray(marked?.marks) ? marked.marks : [];
   const hasMarks = marks.length > 0;
@@ -101,9 +105,14 @@ export default function MarkedPhotoCard({ marked, live = true }) {
               to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
             }
             .marked-pin-pop { animation: markedPinPop .42s cubic-bezier(.2,1.5,.4,1) backwards; }
+            @media (prefers-reduced-motion: reduce), print {
+              .marked-pin-pop { animation: none; }
+            }
           `}</style>
         )}
-        {marks.map((mark, i) => (
+        {marks.map((mark, i) => {
+          const dimmed = Boolean(activeKind && mark.kind !== activeKind);
+          return (
           <div
             key={`${mark.n}-${mark.kind}`}
             className={pinsLive ? 'marked-pin-pop' : undefined}
@@ -116,6 +125,8 @@ export default function MarkedPhotoCard({ marked, live = true }) {
               top: `${mark.y * 100}%`,
               transform: 'translate(-50%, -50%)',
               pointerEvents: 'none',
+              opacity: dimmed ? 0.3 : 1,
+              transition: 'opacity 0.18s ease',
               ...(pinsLive ? { animationDelay: `${i * 90}ms` } : null),
             }}
             role="img"
@@ -162,24 +173,47 @@ export default function MarkedPhotoCard({ marked, live = true }) {
               {mark.n}
             </span>
           </div>
-        ))}
+          );
+        })}
       </div>
       {legend.length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 16px', margin: '12px 0 0' }}>
-          {legend.map((entry) => (
-            <span
-              key={entry.kind}
-              style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 14, color: '#04395E' }}
-            >
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 12px', margin: '12px 0 0' }}>
+          {legend.map((entry) => {
+            const interactive = live && legend.length > 1;
+            const pressed = activeKind === entry.kind;
+            const dot = (
               <span
                 style={{
                   width: 11, height: 11, borderRadius: '50%', flex: 'none',
                   background: markColor(entry.kind),
+                  border: pressed ? '1.5px solid #FFFFFF' : 'none',
                 }}
               />
-              {entry.label}
-            </span>
-          ))}
+            );
+            if (interactive) {
+              return (
+                <button
+                  key={entry.kind}
+                  type="button"
+                  className="wv-marked-legend-btn"
+                  aria-pressed={pressed}
+                  onClick={() => setActiveKind((cur) => (cur === entry.kind ? null : entry.kind))}
+                >
+                  {dot}
+                  {entry.label}
+                </button>
+              );
+            }
+            return (
+              <span
+                key={entry.kind}
+                style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 14, color: '#04395E' }}
+              >
+                {dot}
+                {entry.label}
+              </span>
+            );
+          })}
         </div>
       )}
       <p style={{ fontSize: 14, color: '#04395E', margin: '10px 0 0', lineHeight: 1.5 }}>

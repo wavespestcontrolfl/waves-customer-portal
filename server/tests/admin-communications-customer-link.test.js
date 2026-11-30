@@ -678,9 +678,20 @@ describe('POST /admin/communications/customer-link', () => {
         expect(body).toMatchObject({ kind: 'review_request', channel: 'email', sent: true, requestId: 'rr-9' });
         expect(body.url).toBeUndefined();
         expect(ReviewService.sendGatedAsk).toHaveBeenCalledWith(
-          expect.objectContaining({ customerId: CUSTOMER_UUID, channel: 'email', triggeredBy: 'admin', strictChannel: true }),
+          expect.objectContaining({ customerId: CUSTOMER_UUID, channel: 'email', triggeredBy: 'admin', strictChannel: true, staffComposer: true }),
         );
         expect(builders.buildReviewRequestLink).not.toHaveBeenCalled();
+      });
+    });
+
+    test('email: an unresolved prior review send still surfaces as 409 REVIEW_SEND_UNRESOLVED', async () => {
+      wireDb({ customers: soloCustomer() });
+      const reason = 'A review text to this customer is still being confirmed. Check the thread before sending again.';
+      ReviewService.sendGatedAsk.mockResolvedValue({ outcome: 'blocked', code: 'REVIEW_SEND_UNRESOLVED', reason, httpStatus: 409 });
+      await withServer(async (baseUrl) => {
+        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
+        expect(res.status).toBe(409);
+        expect(await res.json()).toMatchObject({ outcome: 'blocked', code: 'REVIEW_SEND_UNRESOLVED', error: reason });
       });
     });
 

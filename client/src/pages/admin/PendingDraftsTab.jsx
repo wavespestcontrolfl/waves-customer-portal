@@ -45,6 +45,7 @@ const INTENT_LANES = {
   click_followup: "click_followup",
   estimate_clarify: "estimate_clarify",
   photo_triage: "photo_triage",
+  visit_hold_checkin: "visit_hold_checkin",
 };
 
 function laneOf(draft) {
@@ -58,6 +59,7 @@ const LANE_LABELS = {
   reactivation: "Seasonal",
   estimate_clarify: "Estimate clarify",
   photo_triage: "Photo triage",
+  visit_hold_checkin: "Hold check-in",
   reply_draft: "Reply draft",
 };
 

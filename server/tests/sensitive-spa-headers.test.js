@@ -13,6 +13,7 @@ const {
   isCareersInterviewPath,
   isCareersOfferPath,
   isInspectionPath,
+  isMovingPath,
 } = require('../utils/sensitive-spa-headers');
 
 const VALID_TOKEN = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -59,14 +60,14 @@ describe('sensitive SPA document headers', () => {
     expect(res.set).toHaveBeenCalledWith('Referrer-Policy', 'no-referrer');
   });
 
-  test('marks the portal home and login page noindex only', () => {
-    for (const path of ['/', '/login', '/login/']) {
+  test('marks the portal home, login, and booking pages noindex only', () => {
+    for (const path of ['/', '/login', '/login/', '/LOGIN', '/%6Cogin', '/login//', '/book', '/book/', '/BOOK', '/%62ook', '/book//']) {
       const res = mockResponse();
       applySensitiveSpaHeaders(path, res);
       expect(res.set).toHaveBeenCalledTimes(1);
       expect(res.set).toHaveBeenCalledWith('X-Robots-Tag', 'noindex');
     }
-    for (const path of ['/book', '/login-help', '/loginx']) {
+    for (const path of ['/booking-help', '/login-help', '/loginx']) {
       const res = mockResponse();
       applySensitiveSpaHeaders(path, res);
       expect(res.set).not.toHaveBeenCalled();
@@ -106,11 +107,14 @@ describe('sensitive SPA document headers', () => {
     expect(res.set).toHaveBeenCalledWith('Cache-Control', 'no-store');
   });
 
-  test('recognizes only full careers interview 64-hex token document paths', () => {
+  test('matches every path the interview route opens, and no other (parity with offer)', () => {
     expect(isCareersInterviewPath(`/careers/interview/${'a'.repeat(64)}`)).toBe(true);
     expect(isCareersInterviewPath(`/careers/interview/${'a'.repeat(64)}/`)).toBe(true);
-    expect(isCareersInterviewPath(`/careers/interview/${'A'.repeat(64)}`)).toBe(false);
-    expect(isCareersInterviewPath('/careers/interview/not-a-token')).toBe(false);
+    expect(isCareersInterviewPath(`/Careers/Interview/${'A'.repeat(64)}//`)).toBe(true);
+    expect(isCareersInterviewPath(`/careers/%69nterview/${'a'.repeat(64)}`)).toBe(true);
+    expect(isCareersInterviewPath('/careers/interview/not-a-token')).toBe(true);
+    expect(isCareersInterviewPath('/careers/interview/')).toBe(false);
+    expect(isCareersInterviewPath('/careers/interview/a/b')).toBe(false);
     expect(isCareersInterviewPath('/careers')).toBe(false);
   });
 
@@ -331,5 +335,26 @@ describe('contract signing shell (/contract/<token>)', () => {
     expect(res.set).toHaveBeenCalledWith('X-Robots-Tag', 'noindex, nofollow, noarchive');
     expect(res.set).toHaveBeenCalledWith('Referrer-Policy', 'no-referrer');
     expect(res.set).toHaveBeenCalledWith('Cache-Control', 'no-store');
+  });
+
+  test('protects /moving/:token across case, percent-encoding, and trailing slashes', () => {
+    const MOVE_TOKEN = 'ab'.repeat(24);
+    for (const path of [
+      `/moving/${MOVE_TOKEN}`,
+      `/Moving/${MOVE_TOKEN}/`,
+      `/MOVING/${MOVE_TOKEN.toUpperCase()}//`,
+      `/%6Doving/${MOVE_TOKEN}`,
+      '/moving/not-a-token',
+    ]) {
+      expect(isMovingPath(path)).toBe(true);
+      const res = mockResponse();
+      applySensitiveSpaHeaders(path, res);
+      expect(res.set).toHaveBeenCalledWith('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      expect(res.set).toHaveBeenCalledWith('Referrer-Policy', 'no-referrer');
+      expect(res.set).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    }
+    expect(isMovingPath('/moving/')).toBe(false);
+    expect(isMovingPath('/moving/a/b')).toBe(false);
+    expect(isMovingPath(`/api/public/moving/${MOVE_TOKEN}`)).toBe(false);
   });
 });

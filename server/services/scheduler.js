@@ -587,11 +587,11 @@ async function recoverStaleScheduledEstimateClaims(now) {
   // window is a crashed send; surface it as `send_failed` so it stays editable
   // and re-sendable rather than permanently locked.
   //
-  // EXCLUDE lead-auto-send claims: they reuse the same row shape
-  // (source='lead_webhook', status='sending', no scheduled_at) but have their
-  // OWN recovery that returns an unattempted claim to `draft` for retry. Leave
-  // a row that still has an unattempted autoSend claim to that recovery so a
-  // crashed auto-send isn't downgraded to a manual `send_failed`.
+  // EXCLUDE automated quote-send claims (lead_webhook and estimator_engine):
+  // they reuse the same row shape (status='sending', no scheduled_at) but have
+  // their OWN recovery that preserves their auto-send / uncertain-delivery state.
+  // Leave rows with an unattempted autoSend claim to that recovery so a crashed
+  // auto-send isn't downgraded to a manual `send_failed`.
   const immediate = await db.raw(`
     UPDATE estimates
     SET status = 'send_failed',
@@ -601,7 +601,7 @@ async function recoverStaleScheduledEstimateClaims(now) {
       AND scheduled_at IS NULL
       AND updated_at <= ?
       AND NOT (
-        source = 'lead_webhook'
+        source IN ('lead_webhook', 'estimator_engine')
         AND COALESCE(
           estimate_data->'automation'->'autoSend'->>'claimedAt',
           estimate_data->'automation'->'autoSend'->>'claimed_at'
@@ -2562,6 +2562,26 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`Weekly lawn pricing invariant sweep failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY INVENTORY COST-SPIKE & MARGIN WATCHDOG (gated: cronJobs AND GATE_INVENTORY_MARGIN_WATCHDOG)
+  // Read-only one-way alert for >10% approved vendor cost spikes, <35% modeled
+  // service gross margins, and missing/broken material COGS mappings. Never
+  // mutates retail prices. Daily 6:35am ET (after the 6:00am price scan).
+  // =========================================================================
+  cron.schedule('35 6 * * *', async () => {
+    if (!require('../config/feature-gates').inventoryMarginWatchdogLive?.()) return;
+    logger.info('Running: Daily inventory cost-spike & margin watchdog');
+    try {
+      await runExclusive('inventory-margin-watchdog', async () => {
+        const { runInventoryMarginWatchdog } = require('./inventory-margin-watchdog');
+        const result = await runInventoryMarginWatchdog();
+        logger.info(`[inventory-margin-watchdog] cron run: alerted=${!!result.alerted} spikes=${result.spikes?.length || 0} lowMargins=${result.lowMargins?.length || 0} missingCogs=${result.missingCogs?.length || 0}`);
+      });
+    } catch (err) {
+      logger.error(`Daily inventory margin watchdog failed: ${err.code || err.name || 'ERROR'}`);
     }
   }, { timezone: 'America/New_York' });
 
@@ -4606,15 +4626,18 @@ function initScheduledJobs() {
     logger.info('Running: SMS suggestion recovery + expiry sweep');
     try {
       const { runExclusive } = require('../utils/cron-lock');
-      const { recoverSuggestionHoldingStates, expireStaleSuggestions } = require('./sms-suggest-mode');
+      const { recoverSuggestionHoldingStates, expireStaleSuggestions, expireLegacyShadowDecisions } = require('./sms-suggest-mode');
       const { reconcileAutoSendClaims } = require('./sms-auto-send');
+      const { enforceAutoSendDemotions } = require('./sms-graduation');
       await runExclusive('sms-suggest-expiry', async () => {
         await recoverSuggestionHoldingStates();
         if (isEnabled('smsSuggestMode')) await expireStaleSuggestions();
+        await expireLegacyShadowDecisions();
         // UNGATED like the suggestion recovery: an auto-send claim left in
         // 'sending' by a crash must be reconciled even if the gate was since
         // turned off (a turned-off gate just stops NEW claims).
         await reconcileAutoSendClaims();
+        await enforceAutoSendDemotions();
       });
     } catch (err) {
       logger.error(`SMS suggestion recovery/expiry sweep failed: ${err.message}`);
@@ -4628,8 +4651,7 @@ function initScheduledJobs() {
   // (inbound + day-of facts_block + human reply) into sms_sealed_eval_items
   // until the pool reaches SEALED_EVAL_TARGET, so the locked exam keeps
   // coverage as intents shift. Idempotent (anti-join + unique source draft);
-  // no-ops once full. Exam RUNS: manual endpoint, plus the gated nightly
-  // auto-run sweep below (smsSealedExamAutoRun).
+  // no-ops once full. Exam RUNS: manual endpoint and the Mac weekly loop.
   // =========================================================================
   cron.schedule('5 3 * * 0', async () => {
     if (!isEnabled('smsSealedEval')) return;
@@ -4640,26 +4662,6 @@ function initScheduledJobs() {
       await runExclusive('sms-sealed-eval-seal', () => sealEvalItems());
     } catch (err) {
       logger.error(`Sealed-eval freezer failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
-  // DAILY 5:10AM — Sealed-exam auto-run. Ensures the CURRENT drafter
-  // PROMPT_VERSION has a completed exam on every leg (first baselines +
-  // every prompt bump); cheap no-op between bumps. Runs after the nightly
-  // judge (3:55) and Sunday freezer (3:05) so fresh items/judgments are in.
-  // Doubly gated: smsSealedEval (harness live) AND smsSealedExamAutoRun
-  // (spend opt-in, kill = unset GATE_SMS_SEALED_EXAM_AUTORUN).
-  // =========================================================================
-  cron.schedule('10 5 * * *', async () => {
-    if (!isEnabled('smsSealedEval') || !isEnabled('smsSealedExamAutoRun')) return;
-    logger.info('Running: Sealed-exam auto-run sweep');
-    try {
-      const { runExclusive } = require('../utils/cron-lock');
-      const { runAutoExamSweep } = require('./sms-sealed-eval');
-      await runExclusive('sms-sealed-eval-autorun', () => runAutoExamSweep());
-    } catch (err) {
-      logger.error(`Sealed-exam auto-run sweep failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
@@ -5234,6 +5236,34 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // EVERY 15 MIN — Phone-only residential new-lead SMS follow-up drip (Day 2 & Day 5).
+  // Ships 100% DARK behind GATE_NEW_LEAD_DRIP_EXTENDED; exits BEFORE acquiring DB lock while off.
+  cron.schedule('*/15 * * * *', async () => {
+    if (require('../config/feature-gates').newLeadDripExtendedLive?.() !== true) return;
+    try {
+      await runExclusive('new-lead-phone-sms-drip', async () => {
+        const { processPhoneOnlyLeadSmsDrip } = require('./new-lead-phone-sms-drip');
+        await processPhoneOnlyLeadSmsDrip();
+      });
+    } catch (err) {
+      logger.error(`[new-lead-phone-sms-drip] tick failed: ${err.code || err.name || 'error'}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // EVERY 15 MIN — Call follow-up autopilot warm-lead rescue SMS (PR C2).
+  // Ships 100% DARK behind GATE_CALL_FOLLOWUP_AUTOPILOT; exits BEFORE acquiring DB lock while off.
+  cron.schedule('*/15 * * * *', async () => {
+    if (require('../config/feature-gates').callFollowupAutopilotLive?.() !== true) return;
+    try {
+      await runExclusive('call-followup-autopilot', async () => {
+        const { runCallFollowupAutopilot } = require('./call-followup-autopilot');
+        await runCallFollowupAutopilot();
+      });
+    } catch (err) {
+      logger.error(`[call-followup-autopilot] tick failed: ${err.code || err.name || 'error'}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   // EVERY MIN — booked lead calls: the
   // 15-minute reminder, the press-1 ring at the booked time, and the 8 AM
   // bell for a time question never answered (lead-callback-scheduler.js).
@@ -5529,7 +5559,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Pages poll failed: ${err.message}`);
     }
-  });
+  }, { timezone: 'America/New_York' });
 
   // =========================================================================
   // EVERY 2 MIN — Autonomous blog PR lifecycle. Autonomous publishes have no
@@ -5561,7 +5591,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Autonomous PR poll failed: ${err.message}`);
     }
-  });
+  }, { timezone: 'America/New_York' });
 
   // =========================================================================
   // DAILY 5:40AM ET — Post-publish visibility sweep. Re-runs the visibility
@@ -7862,6 +7892,70 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // HOURLY AT :18 — Email-only ($0) fulfillment of safe non-quote caller
+  // promises (owner 2026-11-28 "ok go", Wave 1C: appointment confirmation &
+  // non-WDO service report). Dark behind GATE_CALL_PROMISE_AUTO_FULFILL;
+  // off = zero DB queries, zero sends.
+  // =========================================================================
+  cron.schedule('18 * * * *', async () => {
+    if (!require('../config/feature-gates').callPromiseAutoFulfillLive()) return;
+    await runExclusive('call_promise_auto_fulfill', async () => {
+      const {
+        callPromiseAutoFulfillConfigFromEnv,
+        processCallPromiseAutoFulfillBatch,
+      } = require('./call-promise-auto-fulfill');
+      const result = await processCallPromiseAutoFulfillBatch({
+        config: callPromiseAutoFulfillConfigFromEnv(),
+      });
+      if (result.scanned || result.fulfilled || result.alreadyFulfilled || result.failed) {
+        logger.info(`[call-promise-auto-fulfill] scanned=${result.scanned} fulfilled=${result.fulfilled} alreadyFulfilled=${result.alreadyFulfilled} skipped=${result.skipped} failed=${result.failed}`);
+      }
+    });
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // EVERY 15 MINUTES — Auto-send call-promised estimator_engine quote drafts
+  // (owner 2026-11-28 "ok go", Wave 1B). Dark by default behind
+  // GATE_CALL_ESTIMATE_AUTO_SEND; off = zero DB queries, zero sends.
+  // =========================================================================
+  cron.schedule('*/15 * * * *', async () => {
+    if (!require('../config/feature-gates').callEstimateAutoSendLive()) return;
+    await runExclusive('call_estimate_auto_send', async () => {
+      const {
+        callEstimateAutoSendConfigFromEnv,
+        processCallEstimateAutoSendBatch,
+      } = require('./estimator-engine/call-estimate-auto-send');
+      const result = await processCallEstimateAutoSendBatch({
+        config: callEstimateAutoSendConfigFromEnv(),
+      });
+      if (result.scanned || result.sent || result.blocked || result.failed || result.recovered || result.staleBlocked) {
+        logger.info(`[call-estimate-auto-send] scanned=${result.scanned} sent=${result.sent} blocked=${result.blocked} failed=${result.failed} skipped=${result.skipped} recovered=${result.recovered} staleBlocked=${result.staleBlocked}`);
+      }
+    });
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY AT 10:15 AM ET — Auto-send exact-match completed-visit draft
+  // invoices (owner 2026-11-28 "ok go", Wave 2A). Dark by default behind
+  // GATE_DRAFT_INVOICE_AUTO_SEND; off = zero DB queries, zero sends.
+  // =========================================================================
+  cron.schedule('15 10 * * *', async () => {
+    if (!require('../config/feature-gates').draftInvoiceAutoSendLive()) return;
+    await runExclusive('draft_invoice_auto_send', async () => {
+      const {
+        draftInvoiceAutoSendConfigFromEnv,
+        processDraftInvoiceAutoSendBatch,
+      } = require('./draft-invoice-auto-send');
+      const result = await processDraftInvoiceAutoSendBatch({
+        config: draftInvoiceAutoSendConfigFromEnv(),
+      });
+      if (result.scanned || result.sent || result.failed || result.pausedByDailyCap) {
+        logger.info(`[draft-invoice-auto-send] scanned=${result.scanned} sent=${result.sent} skipped=${result.skipped} failed=${result.failed} pausedByDailyCap=${result.pausedByDailyCap}`);
+      }
+    });
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // EVERY 5 MINUTES — Send scheduled invoices whose time has arrived
   // =========================================================================
   cron.schedule('*/5 * * * *', async () => {
@@ -7901,7 +7995,6 @@ function initScheduledJobs() {
     const results = await Promise.allSettled([
       Promise.resolve().then(() => require('./missed-call-bell').sweepMissedCalls()),
       Promise.resolve().then(() => require('./missed-call-bell').retireCalledBackMissedCalls()),
-      Promise.resolve().then(() => require('./repeat-caller-bell').sweepRepeatCallers()),
       Promise.resolve().then(() => require('./missed-call-text-back').sweepMissedCallTextBacks()),
       // The promise-chaser bell's ONE path: a stateless, idempotent sweep
       // (see that file's docstring — eligibility is now a per-call stamp,
@@ -7925,7 +8018,7 @@ function initScheduledJobs() {
       Promise.resolve().then(() => require('./missed-call-repush').sweepMissedCallRepush()),
     ]);
     results.forEach((result, index) => {
-      if (result.status === 'rejected') logger.warn(`[scheduler] ${['missed-call', 'missed-call-retire', 'repeat-caller', 'missed-call-text-back', 'promise-chaser', 'missed-call-repush'][index]} sweep failed: ${result.reason.message}`);
+      if (result.status === 'rejected') logger.warn(`[scheduler] ${['missed-call', 'missed-call-retire', 'missed-call-text-back', 'promise-chaser', 'missed-call-repush'][index]} sweep failed: ${result.reason.message}`);
     });
   }, { timezone: 'America/New_York' });
 
@@ -8020,11 +8113,12 @@ function initScheduledJobs() {
         const unsubscribed = emails.filter(e => e.auto_action && e.auto_action.startsWith('newsletter_unsubscribed')).length;
         if (unsubscribed > 0) parts.push(`${unsubscribed} unsubscribed`);
         // Real Gmail draft ids only — 'pending' claims, reconciliation
-        // sentinels (reconciled_replied / reconciled_existing_draft) and a
-        // draft refused for a blank (refused_blank) are not drafts this agent
-        // created.
+        // sentinels (reconciled_replied / reconciled_existing_draft) and drafts
+        // refused for a blank or safety verifier (refused_blank / refused_verifier)
+        // are not drafts this agent created.
         const drafted = emails.filter(e => e.draft_gmail_id
-          && !['pending', 'reconciled_existing_draft', 'reconciled_replied', 'refused_blank'].includes(e.draft_gmail_id)).length;
+          && !['pending', 'pending_auto_send', 'reconciled_existing_draft', 'reconciled_replied', 'refused_blank', 'refused_verifier'].includes(e.draft_gmail_id)
+          && !String(e.draft_gmail_id).startsWith('auto_sent:')).length;
         if (drafted > 0) parts.push(`${drafted} repl${drafted > 1 ? 'ies' : 'y'} drafted`);
 
         // Follow-up nudges: inbound conversation mail nobody has answered.
@@ -10081,6 +10175,32 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // =========================================================================
+  // DAILY AT 10:25 AM ET — Smart retry for soft-declined invoice saved-card
+  // failures + single free email pay-link fallback (owner 2026-11-28 "ok go",
+  // Wave 2B). Dark by default behind GATE_FAILED_CARD_SMART_RETRY; off = zero
+  // DB queries, zero charges, zero sends.
+  // =========================================================================
+  cron.schedule('25 10 * * *', async () => {
+    if (!require('../config/feature-gates').failedCardSmartRetryLive()) return;
+    try {
+      await runExclusive('invoice_card_smart_retry', async () => {
+        const {
+          failedCardSmartRetryConfigFromEnv,
+          processFailedCardSmartRetryBatch,
+        } = require('./invoice-card-smart-retry');
+        const result = await processFailedCardSmartRetryBatch({
+          config: failedCardSmartRetryConfigFromEnv(),
+        });
+        if (result.reconciled || result.scanned || result.retried || result.payLinksSent || result.failed) {
+          logger.info(`[invoice-card-smart-retry] reconciled=${result.reconciled} scanned=${result.scanned} retried=${result.retried} succeeded=${result.succeeded} declined=${result.declined} payLinksSent=${result.payLinksSent} skipped=${result.skipped} failed=${result.failed}`);
+        }
+      });
+    } catch (err) {
+      logger.error(`Invoice card smart retry cron failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   // Payment retry timing stays on the billing cron. This bounded sweep only
   // materializes Email decisions that were committed with that retry state
   // but could not be queued during the originating process.
@@ -10153,20 +10273,20 @@ function initScheduledJobs() {
   }
 
   // =========================================================================
-  // DAILY 8:31 AM — Card details sync (GATE_CARD_DETAILS_SYNC)
-  // Stripe's card account updater renews saved cards without telling us. This
-  // safety net re-reads the cards the portal thinks are expired or expiring
-  // from Stripe. It runs before the 9:00 Auto Pay pre-charge and payment-expiry
-  // jobs and the Monday 9:17 expiry warnings so they read Stripe's current
-  // expiry. Minute :31 at 8 AM is unused (one-minute-per-job rule above).
+  // DAILY 7:30 AM — Card details sync (GATE_CARD_DETAILS_SYNC)
+  // Runs BEFORE the 8:00 AM Auto Pay billing cron (and outside 8:40-9:40 AM
+  // deploy blackout) so renewed expiries are updated before Auto Pay runs (B-52).
   // =========================================================================
-  cron.schedule('31 8 * * *', async () => {
+  cron.schedule('30 7 * * *', async () => {
     logger.info('Running: card details sync');
     try {
       await runExclusive('card-details-sync', async () => {
         const result = await require('./card-details-sync').syncNearExpiryCards();
         if (result.updated > 0) {
           logger.info(`Card details sync: ${result.updated} refreshed of ${result.checked} checked (${result.detached} detached, ${result.errors} errors)`);
+        }
+        if (result.checked > 0 && result.errors >= result.checked && result.updated === 0) {
+          throw new Error(`Card details sync failed for all ${result.checked} checked card(s)`);
         }
       });
     } catch (err) {
@@ -10204,24 +10324,33 @@ function initScheduledJobs() {
       const missedAppointment = require('./workflows/missed-appointment');
       if (missedAppointment.onSkip) {
         // Find recent services that were scheduled but not completed.
-        // In-progress statuses (en_route / on_site) are intentionally
-        // excluded along with completed/cancelled/skipped/rescheduled —
-        // a tech actively on the job is not a no-show. The range reaches
-        // back to yesterday so evening windows that hadn't elapsed at
-        // yesterday's 6 PM sweep — and genuinely closed as no-shows —
-        // are picked up today instead of never counting.
+        // Today's en_route / on_site visits are excluded (tech actively working);
+        // YESTERDAY's en_route / on_site visits are stuck past visits and MUST
+        // surface in the Action Queue as visit_not_closed_out (P1-16).
         const today = etDateString();
         const yesterday = etDateString(addETDays(new Date(), -1));
-        const candidates = await require('./visit-hold').excludeHeld(db('scheduled_services')
-          .whereBetween('scheduled_date', [yesterday, today])
-          .whereIn('status', ['pending', 'confirmed'])
+        const { isInternalTestCustomerId } = require('./internal-test-customers');
+        // Include yesterday's stuck en_route/on_site visits ONLY when the
+        // notClosedOutQueue decision queue is enabled (P1-16 + Codex P2): when
+        // the queue is off, onSkip() counts every row as a customer no-show.
+        const yesterdayStatuses = require('../config/feature-gates').isEnabled('notClosedOutQueue')
+          ? ['pending', 'confirmed', 'en_route', 'on_site']
+          : ['pending', 'confirmed'];
+        const rawCandidates = await require('./visit-hold').excludeHeld(db('scheduled_services')
+          .where((q) => {
+            q.where((todayQ) => todayQ.where('scheduled_date', today).whereIn('status', ['pending', 'confirmed']))
+              .orWhere((prevQ) => prevQ.where('scheduled_date', yesterday).whereIn('status', yesterdayStatuses));
+          })
+          .where((q) => q.whereNotNull('customer_id').orWhereNull('reservation_expires_at'))
+          .where((q) => q.whereNull('track_state').orWhereNotIn('track_state', ['complete', 'cancelled']))
           // A street-level address hold the office has not cleared was never dispatched, so it cannot be
           // a customer no-show (no customer_noshow row, no repeated-miss outreach).
           .whereNotExists(function unclearedAddressHold() {
             require('./street-level-hold').heldVisitSubquery(this, 'scheduled_services');
           }), 'scheduled_services')
           // GATE_VISIT_HOLD (above): a visit the customer asked us to hold was never due, so it cannot be a no-show.
-          .select('id', 'scheduled_date', 'window_start', 'window_end');
+          .select('id', 'customer_id', 'status', 'scheduled_date', 'window_start', 'window_end');
+        const candidates = rawCandidates.filter((row) => !isInternalTestCustomerId(row.customer_id));
 
         // Only flag services whose arrival window has already elapsed at
         // sweep time. Evening jobs (e.g. a 6–8 PM window that completes at
@@ -10806,7 +10935,17 @@ function initScheduledJobs() {
   cron.schedule('*/5 * * * *', async () => {
     try {
       const { runTechLateCheck } = require('./tech-late-detector');
-      await runTechLateCheck();
+      // When no-show-detector is live, runTechLateCheck acquires its own
+      // runExclusive('no-show-detector') lease; otherwise wrap here so legacy
+      // ticks also serialize across deploys and record job_health (P1-18).
+      if (require('./no-show-detector').enabled()) {
+        await runTechLateCheck();
+      } else {
+        await runExclusive('tech-late-detector', async () => {
+          const result = await runTechLateCheck();
+          if (result?.error) throw new Error(result.error);
+        });
+      }
     } catch (err) {
       logger.error(`[tech-late-detector] tick failed: ${err.message}`);
     }
@@ -10824,8 +10963,11 @@ function initScheduledJobs() {
   // unconditional and safe to leave on cronJobs alone.
   cron.schedule('*/5 * * * *', async () => {
     try {
-      const { sweepAbsentTechDays } = require('./tech-out');
-      await sweepAbsentTechDays();
+      await runExclusive('tech-out-absent-day-sweep', async () => {
+        const { sweepAbsentTechDays } = require('./tech-out');
+        const res = await sweepAbsentTechDays();
+        if (res?.failed > 0) throw new Error(`absent-day sweep had ${res.failed} failure(s)`);
+      });
     } catch (err) {
       logger.error(`[tech-out] sweep tick failed: ${err.message}`);
     }
@@ -10842,8 +10984,11 @@ function initScheduledJobs() {
   // (migration 20260427000003).
   cron.schedule('*/5 * * * *', async () => {
     try {
-      const { runUnassignedOverdueCheck } = require('./unassigned-overdue-detector');
-      await runUnassignedOverdueCheck();
+      await runExclusive('unassigned-overdue-detector', async () => {
+        const { runUnassignedOverdueCheck } = require('./unassigned-overdue-detector');
+        const result = await runUnassignedOverdueCheck();
+        if (result?.error) throw new Error(result.error);
+      });
     } catch (err) {
       logger.error(`[unassigned-overdue-detector] tick failed: ${err.message}`);
     }
@@ -11167,6 +11312,103 @@ function initScheduledJobs() {
       logger.error(`Email area-intel recompute tick failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
+
+  // DAILY 7:33 AM ET — Gmail Postmaster Tools v2 deliverability & spam-rate
+  // monitor (read-only, $0 Google API). Gracefully no-ops until the
+  // postmaster.traffic.readonly OAuth scope is granted. See
+  // server/services/email/postmaster-tools.js.
+  cron.schedule('33 7 * * *', async () => {
+    try {
+      const result = await runExclusive('postmaster-tools-daily', () =>
+        require('./email/postmaster-tools').runDailyPostmasterCheck());
+      if (result && !result.skipped && (result.alerted > 0 || result.closed > 0)) {
+        logger.info(`[postmaster-tools] daily check: checked=${result.checked} alerted=${result.alerted} closed=${result.closed}`);
+      }
+    } catch (err) {
+      logger.error(`[postmaster-tools] daily check tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // WEEKLY Tuesday 7:42 AM ET — Google Business Profile "Book Online" link & UTM
+  // audit (strictly read-only GET, $0 Google Place Actions API). Raises a
+  // needs-you bell per location on missing/drift and auto-closes on recovery.
+  // See server/services/gbp-place-actions-audit.js.
+  cron.schedule('42 7 * * 2', async () => {
+    try {
+      const result = await runExclusive('gbp-place-actions-weekly', () =>
+        require('./gbp-place-actions-audit').runWeeklyGbpPlaceActionsAudit());
+      if (result && !result.skipped && (result.alerted > 0 || result.closed > 0)) {
+        logger.info(`[gbp-place-actions-audit] weekly check: total=${result.summary?.total || 0} alerted=${result.alerted} closed=${result.closed}`);
+      }
+    } catch (err) {
+      logger.error(`[gbp-place-actions-audit] weekly check tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 5:15 AM ET — Renew Gmail Pub/Sub watch (expires every 7 days)
+  // Gated behind GATE_GOOGLE_PUBSUB_ALERTS (dark by default). Outside all
+  // restart blackout windows (3:50-4:20, 6:40-7:15 Mon, 8:40-9:40).
+  // =========================================================================
+  cron.schedule('15 5 * * *', async () => {
+    const { isGooglePubsubAlertsLive } = require('../config/feature-gates');
+    if (!isGooglePubsubAlertsLive()) return;
+    try {
+      await runExclusive('gmail-pubsub-watch-renew', async () => {
+        const { renewGmailWatch } = require('./google-pubsub-alerts');
+        await renewGmailWatch();
+      });
+    } catch (err) {
+      logger.error(`[google-pubsub] Daily Gmail watch renewal failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 6:20 AM ET — Google Ads offline conversion adjustments (retractions
+  // for void/refunded invoices or disqualified leads; restatements for
+  // invoice value changes >= $0.50). Gated behind
+  // GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS (dark by default).
+  // =========================================================================
+  cron.schedule('20 6 * * *', async () => {
+    const { isGoogleAdsConversionAdjustmentsLive } = require('../config/feature-gates');
+    if (typeof isGoogleAdsConversionAdjustmentsLive !== 'function' || !isGoogleAdsConversionAdjustmentsLive()) {
+      return;
+    }
+    try {
+      const result = await runExclusive(
+        'google-ads-conversion-adjustments-daily',
+        () => require('./ads/conversion-adjustments-sync').runDailyConversionAdjustmentsSync(),
+      );
+      if (result && !result.skipped && result.count > 0) {
+        logger.info(`[google-conversion-adjustments] daily sync: count=${result.count} applied=${result.appliedCount} failed=${result.failedCount} stamped=${result.stampedCount}`);
+      }
+    } catch (err) {
+      logger.error(`[google-conversion-adjustments] daily sync tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 2:35 AM ET — Nightly GL subledger sync (45-day rolling window).
+  // Self-gated on accountingGlLive(). Never modifies unreviewed bank rows.
+  // =========================================================================
+  const runAccountingNightlyGlSyncTick = () => runExclusive('accounting-nightly-gl-sync', async () => {
+    const res = await require('./accounting/nightly-sync-and-packet').runNightlyGlSync();
+    if (!res?.skipped) logger.info(`[accounting-nightly-gl-sync] ${JSON.stringify({ fromDate: res.fromDate, toDate: res.toDate })}`);
+  }).catch((err) => logger.error(`[accounting-nightly-gl-sync] failed: ${err.message}`));
+  cron.schedule('35 2 * * *', runAccountingNightlyGlSyncTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('accounting-nightly-gl-sync', runAccountingNightlyGlSyncTick);
+
+  // =========================================================================
+  // MONTHLY, 1st at 7:22 AM ET — Prior-month close packet bell (P&L accrual &
+  // cash, FL DR-15 sales tax, Stripe clearing 1050 check, unreviewed bank count).
+  // Self-gated on accountingGlLive(); minute 22 unused elsewhere at 7 AM.
+  // =========================================================================
+  const runMonthlyClosePacketTick = () => runExclusive('accounting-monthly-close-packet', async () => {
+    const res = await require('./accounting/nightly-sync-and-packet').runMonthlyClosePacket();
+    if (!res?.skipped) logger.info(`[accounting-monthly-close-packet] ${res.packet.month} exceptions=${res.packet.exceptions.length}`);
+  }).catch((err) => logger.error(`[accounting-monthly-close-packet] failed: ${err.message}`));
+  cron.schedule('22 7 1 * *', runMonthlyClosePacketTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('accounting-monthly-close-packet', runMonthlyClosePacketTick);
 
   logger.info('Scheduled jobs initialized');
 }

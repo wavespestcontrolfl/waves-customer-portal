@@ -1,6 +1,6 @@
 import React from 'react';
 import { estimateCard } from './cardStyles';
-import { fmtMoney } from '../../lib/money';
+import { fmtMoney, fmtMoneySigned } from '../../lib/money';
 import { CARD_CONSENT_TEXT } from '../../lib/paymentMethodConsentText';
 import { W } from './tokens';
 
@@ -253,6 +253,9 @@ export default function PaymentPreferenceButtons({
   paymentTiming = null,
   // Server recurringCardPolicy.setupFeeAfterFirstVisit (GATE_PAF_SETUP_FEE).
   setupFeeAfterFirstVisit = false,
+  // First-visit-only discount ({ amount, label }) — reduces only the first bill
+  // (pay-per-application first invoice or Year-1 prepay), leaving ongoing rates unchanged.
+  firstVisitDiscount = null,
 }) {
   const isOneTime = serviceMode === 'one_time';
   const oneTimeBooking = isOneTime && !invoiceOnly;
@@ -295,13 +298,27 @@ export default function PaymentPreferenceButtons({
   // Held estimates preview NO exact invoice rows — a "First service visit $X"
   // figure would contradict the "$X–$Y, confirmed on site" range, and the
   // accept intentionally creates no invoice to open.
-  const invoiceRows = heldRecurring ? [] : [
+  const baseInvoiceRows = heldRecurring ? [] : [
     ...upFrontRows,
     // The page states what each month bills (monthly average), so this row names the
     // FIRST application's bill rather than the price of every application (EST-2026-1185).
     ...(firstVisit ? [{ label: 'First application', amount: firstVisit }] : []),
   ];
-  const invoiceTotal = Math.round(invoiceRows.reduce((sum, row) => sum + Number(row.amount || 0), 0) * 100) / 100;
+  const activeFirstVisitDiscount = !isOneTime && !heldRecurring
+    && firstVisitDiscount && Number(firstVisitDiscount.amount) > 0
+    ? {
+      amount: Math.round(Number(firstVisitDiscount.amount) * 100) / 100,
+      label: String(firstVisitDiscount.label || '').trim() || 'First-visit discount',
+    }
+    : null;
+  const invoiceSubtotal = Math.round(baseInvoiceRows.reduce((sum, row) => sum + Number(row.amount || 0), 0) * 100) / 100;
+  const appliedFirstVisitDiscount = activeFirstVisitDiscount && invoiceSubtotal > 0
+    ? Math.round(Math.min(activeFirstVisitDiscount.amount, invoiceSubtotal) * 100) / 100
+    : 0;
+  const invoiceRows = appliedFirstVisitDiscount > 0
+    ? [...baseInvoiceRows, { label: activeFirstVisitDiscount.label, amount: -appliedFirstVisitDiscount, isDiscount: true }]
+    : baseInvoiceRows;
+  const invoiceTotal = Math.max(0, Math.round((invoiceSubtotal - appliedFirstVisitDiscount) * 100) / 100);
   // Setup-only shape on the card rail: no invoice is minted at accept — the
   // fee is billed with the first visit — so no "Invoice total" row and no
   // "we send the invoice" fine print.
@@ -314,6 +331,13 @@ export default function PaymentPreferenceButtons({
   // can differ in either direction. The exact charge is quoted at the
   // confirm step (prepayChargeQuote / the minted invoice).
   const annualAmount = firstPositiveNumber(selectedFrequency?.annual);
+  const prepayExtraTotal = (Array.isArray(extraInvoiceRows) ? extraInvoiceRows : [])
+    .filter((row) => Number(row?.amount) > 0)
+    .reduce((sum, row) => sum + Math.round(Number(row.amount) * 100) / 100, 0);
+  const prepayBaseForDiscount = Math.round(((annualAmount || 0) + prepayExtraTotal) * 100) / 100;
+  const appliedPrepayFirstVisitDiscount = activeFirstVisitDiscount && prepayBaseForDiscount > 0
+    ? Math.round(Math.min(activeFirstVisitDiscount.amount, prepayBaseForDiscount) * 100) / 100
+    : 0;
   const prepayRows = !heldRecurring && annualAmount ? [
     ...(hasSetupInvoice && waivableSetupFee ? [{ label: 'WaveGuard Membership Setup', amountText: 'Waived' }] : []),
     // The rodent bait-station setup is NOT prepay-waived — the converter
@@ -324,6 +348,9 @@ export default function PaymentPreferenceButtons({
       .filter((row) => Number(row?.amount) > 0)
       .map((row) => ({ label: row.label || 'Setup', amountText: fmtMoney(Math.round(Number(row.amount) * 100) / 100) })),
     { label: '12-month plan', amountText: fmtMoney(annualAmount) },
+    ...(appliedPrepayFirstVisitDiscount > 0
+      ? [{ label: `${activeFirstVisitDiscount.label} (Year 1)`, amountText: fmtMoneySigned(-appliedPrepayFirstVisitDiscount), isDiscount: true }]
+      : []),
   ] : [];
   const invoiceBox = {
     // Fill the shared box row so both boxes match top AND bottom.
@@ -426,6 +453,12 @@ export default function PaymentPreferenceButtons({
           {oneTimeBooking ? 'Book your visit' : 'Accept your estimate'}
         </div>
 
+        {activeFirstVisitDiscount ? (
+          <div style={{ fontSize: 14, color: '#15803D', marginBottom: 12, lineHeight: 1.45 }}>
+            Includes <strong>{activeFirstVisitDiscount.label}</strong> ({fmtMoneySigned(-activeFirstVisitDiscount.amount)}) on your first invoice only; ongoing visits are at the regular rate.
+          </div>
+        ) : null}
+
         <button
           type="button"
           disabled={disabled}
@@ -495,15 +528,20 @@ export default function PaymentPreferenceButtons({
           {invoiceRows.length > 0 ? (
             <div style={invoiceBox}>
               {invoiceRows.map((row) => (
-                <div key={row.label} style={invoiceRowStyle}>
+                <div key={row.label} style={row.isDiscount ? { ...invoiceRowStyle, color: '#15803D' } : invoiceRowStyle}>
                   <span>{row.label}</span>
-                  <strong style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(row.amount)}</strong>
+                  <strong style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmtMoneySigned(row.amount)}</strong>
                 </div>
               ))}
-              {invoiceTotal > 0 && !setupBilledWithFirstVisit ? (
+              {(invoiceTotal > 0 || appliedFirstVisitDiscount > 0) && !setupBilledWithFirstVisit ? (
                 <div style={invoiceTotalStyle}>
                   <span>Invoice total</span>
                   <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(invoiceTotal)}</strong>
+                </div>
+              ) : null}
+              {appliedFirstVisitDiscount > 0 ? (
+                <div style={{ fontSize: 14, color: '#15803D', lineHeight: 1.45, marginTop: 8 }}>
+                  Applies to your first bill only; ongoing visits are at the regular rate.
                 </div>
               ) : null}
               {invoiceBoxNote || Number(oneTimeExtrasTotal) > 0 ? (
@@ -529,11 +567,16 @@ export default function PaymentPreferenceButtons({
             {prepayRows.length > 0 ? (
               <div style={invoiceBox}>
                 {prepayRows.map((row) => (
-                  <div key={row.label} style={invoiceRowStyle}>
+                  <div key={row.label} style={row.isDiscount ? { ...invoiceRowStyle, color: '#15803D' } : invoiceRowStyle}>
                     <span>{row.label}</span>
                     <strong style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{row.amountText}</strong>
                   </div>
                 ))}
+                {appliedPrepayFirstVisitDiscount > 0 ? (
+                  <div style={{ fontSize: 14, color: '#15803D', lineHeight: 1.45, marginTop: 8 }}>
+                    Applies to Year 1 only; renewal is at the regular rate.
+                  </div>
+                ) : null}
                 {prepayInLane ? (
                   <div style={{ fontSize: 14, color: W.textCaption, lineHeight: 1.5, marginTop: 12 }}>
                     {prepayAfterFirstVisit

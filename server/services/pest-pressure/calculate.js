@@ -90,22 +90,26 @@ function meetsMinimum(components, minimumDataRequired) {
 }
 
 function applyMissingDataBehavior(components, behavior, minimumDataRequired) {
+  const present = components.filter((c) => c.present);
+  if (present.length === 0) {
+    return { components: [], weightDenominator: 0 };
+  }
+
   if (behavior === 'treat_missing_as_zero') {
     const filled = components.map((c) => ({ ...c, value: c.present ? c.value : 0 }));
-    return { components: filled, weightDenominator: 100 };
+    const denom = filled.reduce((s, c) => s + c.weight, 0);
+    return { components: filled, weightDenominator: denom };
   }
 
   if (behavior === 'require_minimum') {
     if (!meetsMinimum(components, minimumDataRequired)) {
-      return { components: components.filter((c) => c.present), weightDenominator: 0 };
+      return { components: [], weightDenominator: 0 };
     }
-    const present = components.filter((c) => c.present);
     const denom = present.reduce((s, c) => s + c.weight, 0);
     return { components: present, weightDenominator: denom };
   }
 
   // Default: recalculate_available_components
-  const present = components.filter((c) => c.present);
   const denom = present.reduce((s, c) => s + c.weight, 0);
   return { components: present, weightDenominator: denom };
 }
@@ -209,26 +213,12 @@ function calculatePestPressureScore(input, config) {
 
   // A direct technician tap always has enough data to score, even when the
   // blended engine's own minimum/weight gates would otherwise report
-  // insufficient — the tap doesn't need corroborating components.
-  const meetsMin = meetsMinimum(allComponents, config.minimumDataRequired);
-
-  if (!meetsMin && !hasTechnicianDirectRating) {
-    const summary = resolveCustomerSummary({ trend: 'insufficient_data', label: null, dataCompleteness: 'insufficient' });
-    return {
-      score: null,
-      displayedScore: null,
-      label: null,
-      trend: 'insufficient_data',
-      trendDelta: null,
-      dataCompleteness: 'insufficient',
-      summary,
-      ...buildSharedAudit([], 0),
-    };
-  }
-
-  const { components: scoringComponents, weightDenominator } = meetsMin
-    ? applyMissingDataBehavior(allComponents, config.missingDataBehavior, config.minimumDataRequired)
-    : { components: [], weightDenominator: 0 };
+  // insufficient — the tap doesn't need corroborating components. Otherwise,
+  // missingDataBehavior decides whether minimumDataRequired gates scoring,
+  // missing components are filled as zero, or available components renormalize.
+  const { components: scoringComponents, weightDenominator } = hasTechnicianDirectRating
+    ? { components: [], weightDenominator: 0 }
+    : applyMissingDataBehavior(allComponents, config.missingDataBehavior, config.minimumDataRequired);
 
   const blendedScore = computeWeightedScore(scoringComponents, weightDenominator);
 

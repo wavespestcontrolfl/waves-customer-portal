@@ -150,7 +150,6 @@ export default function KnowledgeSources() {
                 <Field label="File type">
                   <Select value={addForm.file_type} onChange={updateForm("file_type")}>
                     <option value="csv">CSV</option>
-                    <option value="xlsx">Excel</option>
                     <option value="md">Markdown</option>
                     <option value="txt">Text</option>
                     <option value="json">JSON</option>

@@ -45,7 +45,7 @@ describe('CustomerMap', () => {
     localStorage.setItem('waves_admin_token', 'test-token');
     installGoogleMaps();
     vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('CustomerMap must not fetch'))));
-    ({ CustomerMap } = await import('./CustomersPage'));
+    ({ CustomerMap } = await import('../../components/admin/CustomerMap'));
   });
 
   afterEach(() => {
