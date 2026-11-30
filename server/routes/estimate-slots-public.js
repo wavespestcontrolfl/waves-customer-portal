@@ -71,6 +71,8 @@ const {
   resolveEstimateInvoiceMode,
   resolveEstimateQuoteRequirement,
   resolveEstimateAcceptance,
+  findLinkedUpcomingAppointment,
+  adoptionServiceModesForContract,
   estimateRendersMonthlyBilling,
   verifyEstimateAskToken,
 } = require('./estimate-public');
@@ -510,6 +512,51 @@ async function slotBrowseRefusal(estimate) {
   return null;
 }
 
+const MULTI_HOUR_MANUAL_SCHEDULE_MESSAGE = 'Because this service takes over 2 hours, approve online and our office will call to schedule your dedicated time block.';
+
+async function hasLinkedUpcomingAppointmentForEstimate(estimate, estData) {
+  if (typeof findLinkedUpcomingAppointment !== 'function') return false;
+  const serviceModes = typeof adoptionServiceModesForContract === 'function'
+    ? adoptionServiceModesForContract(estimate, estData)
+    : undefined;
+  return !!(await findLinkedUpcomingAppointment(estimate, estData, serviceModes ? { serviceModes } : {}));
+}
+
+function multiHourScheduleRefusal(estimate, { serviceMode = 'recurring', selectedFrequency = '', serviceCadences = undefined, browse = false } = {}) {
+  const estData = parseEstimateData(estimate);
+  if (isCommercialAutoEstimate(estimate) || isRodentGuaranteeOnlyEstimate(estimate, estData)) return null;
+  const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
+  const check = evaluateMultiHourOfficeSchedule(estimate, estData, {
+    serviceMode,
+    selectedFrequency,
+    serviceCadences,
+  });
+  if (!check.multiHourOfficeSchedule) return null;
+  const durationFields = {
+    ...(check.slotMinutes || check.onSiteMinutes ? { estimatedMinutes: check.slotMinutes || check.onSiteMinutes } : {}),
+    ...(check.multiDay ? { multiDay: true } : {}),
+  };
+  if (browse) {
+    return {
+      status: 200,
+      body: {
+        primary: [], expander: [], availableSlots: [], summary: null,
+        multiHourManualScheduling: true,
+        ...durationFields,
+        message: MULTI_HOUR_MANUAL_SCHEDULE_MESSAGE,
+      },
+    };
+  }
+  return {
+    status: 409,
+    body: {
+      error: MULTI_HOUR_MANUAL_SCHEDULE_MESSAGE,
+      multiHourManualScheduling: true,
+      ...durationFields,
+    },
+  };
+}
+
 router.get('/:token/available-slots', async (req, res) => {
   const token = req.params.token;
   if (!token || !TOKEN_RE.test(token)) {
@@ -554,6 +601,13 @@ router.get('/:token/available-slots', async (req, res) => {
         }
       } catch { /* malformed axis param — ignore, stored-row profile applies */ }
     }
+    const multiHourBrowse = multiHourScheduleRefusal(estimate, {
+      serviceMode: opts.serviceMode,
+      selectedFrequency: opts.selectedFrequency,
+      serviceCadences: opts.serviceCadences,
+      browse: true,
+    });
+    if (multiHourBrowse) return res.status(multiHourBrowse.status).json(multiHourBrowse.body);
     // Specific-date browse: ?date=YYYY-MM-DD pins the lookup to a single day.
     // Horizon parity with reserveSlot (slot-reservation.js): the reserve path
     // rejects any slot past the horizon in ET, so browsing must not display
@@ -730,6 +784,13 @@ router.post('/:token/find-slots', findSlotsLimiter, async (req, res) => {
       && !Array.isArray(req.body.serviceCadences)
       ? req.body.serviceCadences
       : undefined;
+    const multiHourFind = multiHourScheduleRefusal(estimate, {
+      serviceMode,
+      selectedFrequency,
+      serviceCadences: findServiceCadences,
+      browse: true,
+    });
+    if (multiHourFind) return res.status(multiHourFind.status).json(multiHourFind.body);
     const result = await findEstimateSlots(estimate.id, {
       query, serviceMode, selectedFrequency, serviceCadences: findServiceCadences, offer: true,
     });
@@ -820,6 +881,13 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
         invoiceOnlyAcceptance: true,
       });
     }
+    const multiHourReserve = multiHourScheduleRefusal(estimate, {
+      serviceMode: slotOpts.serviceMode,
+      selectedFrequency: slotOpts.selectedFrequency,
+      serviceCadences: slotOpts.serviceCadences,
+      browse: false,
+    });
+    if (multiHourReserve) return res.status(multiHourReserve.status).json(multiHourReserve.body);
 
     try {
       const { scheduledServiceId, expiresAt } = await slotReservation.reserveSlot({
@@ -835,7 +903,13 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
           // add-on (or a gate turned off) after the pre-transaction read must not take a hold the accept would refuse.
           return (await lockedContactReviewRefusal(row, trx))
             || lockedAreaAddOnRuleRefusal(row, requestedServiceMode)
-            || lockedAreaAddOnLimitRefusal(row, trx, date);
+            || (await lockedAreaAddOnLimitRefusal(row, trx, date))
+            || multiHourScheduleRefusal(row, {
+              serviceMode: resolveSlotServiceMode(row, requestedServiceMode),
+              selectedFrequency: slotOpts.selectedFrequency,
+              serviceCadences: slotOpts.serviceCadences,
+              browse: false,
+            });
         },
       });
       stuckAlert.noteHoldStarted(req, estimate, { scheduledServiceId, expiresAt });
@@ -970,6 +1044,14 @@ router.post('/:token/card-hold-intent', depositLimiter, async (req, res) => {
       }
     }
     const treatAsOneTime = req.body?.serviceMode === 'one_time' || isOneTimeOnly;
+    if (treatAsOneTime
+      && multiHourScheduleRefusal(estimate, { serviceMode: 'one_time', browse: false })
+      && !(await hasLinkedUpcomingAppointmentForEstimate(estimate, estData))) {
+      return await sendRecheckedIntentResponse(res, estimate, 409, {
+        error: 'No card hold is required for this estimate',
+        exemptReason: 'multi_hour_office_schedule',
+      });
+    }
 
     const policy = resolveCardHoldPolicy({
       treatAsOneTime,
@@ -1124,6 +1206,11 @@ router.post('/:token/recurring-card-intent', depositLimiter, async (req, res) =>
         billByInvoice: resolveEstimateInvoiceMode(estimate, estData),
       })) {
         return await sendRecheckedIntentResponse(res, estimate, 409, { error: 'No card on file is required for this estimate', exemptReason: 'commercial_manual_billing' }, { retireSetupIntentId: replaceSetupIntentId || null });
+      }
+      if (!treatAsOneTime
+        && multiHourScheduleRefusal(estimate, { serviceMode: 'recurring', browse: false })
+        && !(await hasLinkedUpcomingAppointmentForEstimate(estimate, estData))) {
+        return await sendRecheckedIntentResponse(res, estimate, 409, { error: 'No card on file is required for this estimate', exemptReason: 'multi_hour_office_schedule' }, { retireSetupIntentId: replaceSetupIntentId || null });
       }
     }
     const membership = await buildEstimateMembershipContext(estimate);
@@ -1284,7 +1371,7 @@ router.post('/:token/reserve/:scheduledServiceId/extend', reserveLimiter, async 
     // the service under the estimate's row lock (codex r6 P1) — the route's
     // read can go stale while the txn waits, and these shapes live in
     // estimate_data, which the locked viewability check does not re-derive.
-    const noBookingRefusal = async (row, trx) => {
+    const noBookingRefusal = async (row, trx, { holdRow = null } = {}) => {
       // The shared blocking-state check FIRST (see slotBrowseRefusal), on the locked row inside the service as well:
       // the locked read of the phone candidate is FOR SHARE NOWAIT in a savepoint, and a briefly held customer row
       // skips it (`skipOnBusy`) rather than failing the extension.
@@ -1316,6 +1403,29 @@ router.post('/:token/reserve/:scheduledServiceId/extend', reserveLimiter, async 
           },
         };
       }
+      const { inferHeldReservationServiceMode } = require('../services/pricing-engine/service-duration');
+      let resolvedHold = holdRow;
+      let extendMode = inferHeldReservationServiceMode(resolvedHold);
+      if (!extendMode) {
+        const defaultMode = resolveSlotServiceMode(row, req.body?.serviceMode || '');
+        const defaultRefusal = multiHourScheduleRefusal(row, { serviceMode: defaultMode, browse: false });
+        if (!defaultRefusal) return null;
+        if (row.show_one_time_option && !resolvedHold) {
+          const altMode = defaultMode === 'one_time' ? 'recurring' : 'one_time';
+          const altRefusal = multiHourScheduleRefusal(row, { serviceMode: altMode, browse: false });
+          if (!altRefusal) {
+            resolvedHold = await (trx || db)('scheduled_services')
+              .where({ id: scheduledServiceId, source_estimate_id: row.id })
+              .whereNull('customer_id')
+              .whereNotNull('reservation_expires_at')
+              .first('id', 'service_type', 'service_key_snapshot', 'notes', 'reservation_service_mix');
+            extendMode = inferHeldReservationServiceMode(resolvedHold);
+          }
+        }
+        if (!extendMode) return defaultRefusal;
+      }
+      const multiHourExtend = multiHourScheduleRefusal(row, { serviceMode: extendMode, browse: false });
+      if (multiHourExtend) return multiHourExtend;
       return null;
     };
     const preTxnRefusal = await noBookingRefusal(estimate);

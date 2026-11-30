@@ -71,8 +71,11 @@ jest.mock('../routes/estimate-public', () => ({
   // The page's acceptance contract (/data): the slot picker renders only for
   // standard_slot_pick, so the texting AI offers times only then.
   resolveEstimateAcceptance: jest.fn(async () => ({ acceptance: { mode: 'standard_slot_pick' } })),
+  findLinkedUpcomingAppointment: jest.fn(async () => null),
+  adoptionServiceModesForContract: jest.fn(() => undefined),
   isStructuralOneTimeOnlyEstimate: jest.fn(() => false),
   isRodentGuaranteeOnlyEstimate: jest.fn(() => false),
+  commercialAcceptDepositExempt: jest.fn(() => false),
   estimateTrenchingReviewRequired: jest.fn(() => false),
   resolveEstimateInvoiceMode: jest.fn(() => false),
   // B18 park (the real implementations are pinned in estimate-public-accept-phone-match / -atomicity).
@@ -100,6 +103,7 @@ const TOKEN = 'test-token-abc123';
 let server;
 let base;
 let currentEstimate;
+let currentHoldRow = null;
 // customers row the texting AI's phone-fallback ownership reads (by id).
 let customersById = {};
 let lastFirstArgs;
@@ -113,6 +117,15 @@ beforeAll((done) => {
         where: jest.fn((w) => { id = w?.id; return q; }),
         whereNull: jest.fn(() => q),
         first: jest.fn(async () => customersById[id]),
+      };
+      return q;
+    }
+    if (table === 'scheduled_services') {
+      const q = {
+        where: jest.fn(() => q),
+        whereNull: jest.fn(() => q),
+        whereNotNull: jest.fn(() => q),
+        first: jest.fn(async () => currentHoldRow),
       };
       return q;
     }
@@ -1791,7 +1804,7 @@ describe('offerableEstimateSlots — the page\'s acceptance contract', () => {
     getAvailableSlots.mockResolvedValue({ primary: [{ date: '2027-05-20', windowStart: '09:00' }], expander: [] });
   });
 
-  test.each(['quote_required', 'existing_appointment', 'invoice_only', 'contact_office', 'commercial_site_confirmation'])(
+  test.each(['quote_required', 'existing_appointment', 'invoice_only', 'contact_office', 'commercial_site_confirmation', 'multi_hour_office_schedule'])(
     '%s → no picker on the page → no times, draft or fresh recheck',
     async (mode) => {
       resolveEstimateAcceptance.mockResolvedValue({ acceptance: { mode } });
@@ -1907,5 +1920,248 @@ describe('the office stuck-booking alert hears every slot answer (estimate page 
     expect(stuckAlert.noteHoldReleased).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'est-1' }), {
       scheduledServiceId: HOLD, released: true,
     });
+  });
+});
+
+describe('multi-hour (>2h) office-schedule hold on public slot and card-intent routes', () => {
+  const { isStructuralOneTimeOnlyEstimate } = require('../routes/estimate-public');
+  const HOLD = '22222222-2222-4222-8222-222222222222';
+  const post = (leg, body = {}) => fetch(`${base}/${TOKEN}/${leg}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const BORA_ROW = {
+    id: 'est-bora-hold',
+    token: TOKEN,
+    status: 'sent',
+    expires_at: null,
+    archived_at: null,
+    customer_id: 'cust-1',
+    onetime_total: 2450,
+    monthly_total: 0,
+    estimate_data: {
+      engineResult: {
+        lineItems: [{ service: 'bora_care', atticSqFt: 2400, laborHrs: 3.3, price: 2450 }],
+      },
+      oneTimeBreakdown: {
+        items: [{ service: 'bora_care', name: 'Bora-Care Attic Treatment', price: 2450 }],
+      },
+    },
+  };
+  const ESTATE_LAWN_ROW = {
+    id: 'est-estate-lawn',
+    token: TOKEN,
+    status: 'sent',
+    expires_at: null,
+    archived_at: null,
+    customer_id: 'cust-1',
+    monthly_total: 420,
+    onetime_total: 0,
+    estimate_data: {
+      services: [{ service: 'lawn_care', name: 'Lawn Care', mo: 420, visitsPerYear: 9, estimatedOnSiteMinutes: 200 }],
+      engineResult: {
+        property: { turfSf: 130680 },
+        lineItems: [{ service: 'lawn_care', lawnSqFt: 130680, estimatedOnSiteMinutes: 200 }],
+      },
+    },
+  };
+
+  beforeEach(() => {
+    currentEstimate = BORA_ROW;
+    isStructuralOneTimeOnlyEstimate.mockReturnValue(true);
+    getAvailableSlots.mockClear();
+    findEstimateSlots.mockClear();
+    slotReservation.reserveSlot.mockClear();
+    slotReservation.extendReservation.mockClear();
+  });
+
+  afterEach(() => {
+    isStructuralOneTimeOnlyEstimate.mockReturnValue(false);
+  });
+
+  test('one-time >2h Bora-Care returns 200 empty manual-scheduling on browse/find and 409 on reserve/extend/card-hold', async () => {
+    const browse = await fetch(`${base}/${TOKEN}/available-slots?serviceMode=one_time`);
+    expect(browse.status).toBe(200);
+    expect(await browse.json()).toMatchObject({
+      primary: [],
+      availableSlots: [],
+      multiHourManualScheduling: true,
+      estimatedMinutes: 210,
+    });
+    expect(getAvailableSlots).not.toHaveBeenCalled();
+
+    const found = await post('find-slots', { query: 'next week', serviceMode: 'one_time' });
+    expect(found.status).toBe(200);
+    expect(await found.json()).toMatchObject({
+      primary: [],
+      multiHourManualScheduling: true,
+      estimatedMinutes: 210,
+    });
+    expect(findEstimateSlots).not.toHaveBeenCalled();
+
+    const reserved = await post('reserve', { slotId: '2030-01-01_09-00_unassigned', serviceMode: 'one_time' });
+    expect(reserved.status).toBe(409);
+    expect(await reserved.json()).toMatchObject({
+      multiHourManualScheduling: true,
+      estimatedMinutes: 210,
+    });
+    expect(slotReservation.reserveSlot).not.toHaveBeenCalled();
+
+    const extended = await post(`reserve/${HOLD}/extend`, {});
+    expect(extended.status).toBe(409);
+    expect(await extended.json()).toMatchObject({
+      multiHourManualScheduling: true,
+      estimatedMinutes: 210,
+    });
+    expect(slotReservation.extendReservation).not.toHaveBeenCalled();
+
+    const cardHold = await post('card-hold-intent', { serviceMode: 'one_time' });
+    expect(cardHold.status).toBe(409);
+    expect(await cardHold.json()).toMatchObject({ exemptReason: 'multi_hour_office_schedule' });
+  });
+
+  test('recurring >2h estate lawn exempts recurring-card-intent and refuses reserve with 409', async () => {
+    currentEstimate = ESTATE_LAWN_ROW;
+    isStructuralOneTimeOnlyEstimate.mockReturnValue(false);
+
+    const reserved = await post('reserve', { slotId: '2030-01-01_09-00_unassigned', serviceMode: 'recurring' });
+    expect(reserved.status).toBe(409);
+    expect(await reserved.json()).toMatchObject({
+      multiHourManualScheduling: true,
+      estimatedMinutes: 210,
+    });
+
+    const recurringCard = await post('recurring-card-intent', { serviceMode: 'recurring' });
+    expect(recurringCard.status).toBe(409);
+    expect(await recurringCard.json()).toMatchObject({ exemptReason: 'multi_hour_office_schedule' });
+  });
+
+  test('locked reserve revalidateEstimate awaits add-on limit check and refuses an estimate revised above 2h', async () => {
+    currentEstimate = {
+      id: 'est-routine-then-big',
+      token: TOKEN,
+      status: 'sent',
+      expires_at: null,
+      archived_at: null,
+      estimate_data: {
+        oneTimeBreakdown: { items: [{ service: 'one_time_pest', name: 'One-Time Pest Control', price: 249 }] },
+        engineResult: { lineItems: [{ service: 'one_time_pest', diagnosticEstimatedMinutes: 35, price: 249 }] },
+      },
+    };
+    isStructuralOneTimeOnlyEstimate.mockReturnValue(true);
+    const limits = require('../services/area-addon-limits');
+    const limitSpy = jest.spyOn(limits, 'areaAddOnLimitRefusal').mockResolvedValueOnce(null);
+    slotReservation.reserveSlot.mockImplementationOnce(async (args) => {
+      const refusal = await args.revalidateEstimate(BORA_ROW, undefined, { date: '2030-01-01' });
+      expect(refusal).toMatchObject({
+        status: 409,
+        body: { multiHourManualScheduling: true, estimatedMinutes: 210 },
+      });
+      const err = new Error('estimate cannot be self-booked');
+      err.code = 'ESTIMATE_NO_BOOKING';
+      err.response = refusal;
+      throw err;
+    });
+    try {
+      const res = await post('reserve', { slotId: '2030-01-01_09-00_unassigned', serviceMode: 'one_time' });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({
+        multiHourManualScheduling: true,
+        estimatedMinutes: 210,
+      });
+    } finally {
+      limitSpy.mockRestore();
+    }
+  });
+
+  test('linked upcoming appointment preserves card capture on /card-hold-intent and /recurring-card-intent for >2h estimates', async () => {
+    const { findLinkedUpcomingAppointment } = require('../routes/estimate-public');
+    const { resolveCardHoldPolicy, createCardHoldSetupIntentForEstimate } = require('../services/estimate-card-holds');
+    findLinkedUpcomingAppointment.mockClear();
+    findLinkedUpcomingAppointment.mockResolvedValue({ id: 'ss-linked-1', scheduled_date: '2030-01-15' });
+    resolveCardHoldPolicy.mockReturnValue({ enforced: true, required: true });
+    createCardHoldSetupIntentForEstimate.mockResolvedValue({
+      clientSecret: 'seti_hold_secret',
+      setupIntentId: 'seti_hold_1',
+      noShowFeeAmount: 50,
+      cancelWindowHours: 24,
+    });
+    try {
+      currentEstimate = BORA_ROW;
+      isStructuralOneTimeOnlyEstimate.mockReturnValue(true);
+      const holdRes = await post('card-hold-intent', { serviceMode: 'one_time' });
+      expect(holdRes.status).toBe(200);
+      expect(await holdRes.json()).toMatchObject({ success: true, setupIntentId: 'seti_hold_1' });
+
+      currentEstimate = ESTATE_LAWN_ROW;
+      isStructuralOneTimeOnlyEstimate.mockReturnValue(false);
+      const recRes = await post('recurring-card-intent', { serviceMode: 'recurring' });
+      const recBody = await recRes.json();
+      expect(recBody.exemptReason).not.toBe('multi_hour_office_schedule');
+      expect(findLinkedUpcomingAppointment).toHaveBeenCalledTimes(2);
+    } finally {
+      findLinkedUpcomingAppointment.mockReset();
+      findLinkedUpcomingAppointment.mockResolvedValue(null);
+      resolveCardHoldPolicy.mockReset();
+      createCardHoldSetupIntentForEstimate.mockReset();
+    }
+  });
+
+  test('extend revalidates using the held reservation service mode (one-time hold extends on a >2h combined recurring bundle)', async () => {
+    const prevCombo = process.env.GATE_VISIT_COMBINED_CAPACITY;
+    process.env.GATE_VISIT_COMBINED_CAPACITY = 'true';
+    const mixedRow = {
+      id: 'est-mixed-extend',
+      token: TOKEN,
+      status: 'sent',
+      expires_at: null,
+      archived_at: null,
+      show_one_time_option: true,
+      estimate_data: {
+        engineResult: {
+          property: { homeSqFt: 2500, turfSf: 50000 },
+          lineItems: [
+            { service: 'pest_control', monthly: 55, diagnosticEstimatedMinutes: 28 },
+            { service: 'lawn_care', lawnSqFt: 50000, monthly: 179, estimatedOnSiteMinutes: 100 },
+          ],
+        },
+      },
+    };
+    currentEstimate = mixedRow;
+    isStructuralOneTimeOnlyEstimate.mockReturnValue(false);
+    currentHoldRow = {
+      id: HOLD,
+      service_type: 'One-Time Pest Control',
+      service_key_snapshot: 'one_time_pest',
+      notes: 'Accepted service mix: One-Time Pest Control.',
+      reservation_service_mix: null,
+    };
+    slotReservation.extendReservation.mockImplementationOnce(async ({ revalidateEstimate }) => {
+      const refusal = await revalidateEstimate(mixedRow, undefined, { holdRow: currentHoldRow });
+      expect(refusal).toBeNull();
+      return { scheduledServiceId: HOLD, expiresAt: '2030-01-01T10:00:00.000Z' };
+    });
+    try {
+      const ok = await post(`reserve/${HOLD}/extend`, {});
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toMatchObject({ scheduledServiceId: HOLD });
+
+      // Conversely, a recurring combined hold on the same estimate IS refused with 409.
+      currentHoldRow = {
+        id: HOLD,
+        service_type: 'Pest Control',
+        service_key_snapshot: 'pest_quarterly',
+        notes: 'Accepted service mix: Pest Control + Lawn Care.',
+        reservation_service_mix: { version: 2, services: ['pest_control', 'lawn_care'], durations: [60, 105], durationMinutes: 165 },
+      };
+      const refused = await post(`reserve/${HOLD}/extend`, {});
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ multiHourManualScheduling: true });
+    } finally {
+      currentHoldRow = null;
+      if (prevCombo === undefined) delete process.env.GATE_VISIT_COMBINED_CAPACITY;
+      else process.env.GATE_VISIT_COMBINED_CAPACITY = prevCombo;
+    }
   });
 });

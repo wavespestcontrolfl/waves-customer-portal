@@ -4462,7 +4462,7 @@ export function ReviewPhase({ website = false, firstVisitAmount, slotId, slotMet
       <div hidden={website} style={{ fontSize: 14, fontWeight: 600, color: ESTIMATE_BUTTON_BG, textTransform: 'uppercase', letterSpacing: 0.5 }}>
         {invoiceOnly
           ? 'Confirm your acceptance'
-          : heldForSiteConfirmation
+          : (heldForSiteConfirmation || manualScheduling)
             ? 'Confirm your approval'
             : usingExistingAppointment ? 'Confirm invoice option' : 'Confirm your booking'}
       </div>
@@ -4682,6 +4682,19 @@ export function SuccessCard({ acceptResult, appointmentLabel = null, firstVisit,
         <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
           Your Waves account manager will confirm the exact price on a quick site visit, then send your first
           invoice. Nothing is charged until that's done.
+        </div>
+      </div>
+    );
+  }
+
+  if (nextStep === 'office_schedule') {
+    return (
+      <div style={{ ...estimateCard({ padding: 24, textAlign: 'center' }), borderTop: `4px solid ${W.green}` }}>
+        <div style={{ fontSize: 24, fontWeight: 700, color: COLORS.navy, marginTop: 8 }}>
+          You're approved — we'll call to schedule.
+        </div>
+        <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
+          Your estimate is approved. A Waves team member will call you to set up a dedicated time block for your service.
         </div>
       </div>
     );
@@ -5020,6 +5033,19 @@ function AcceptanceModeCard({ acceptance }) {
           No appointment to pick here: after you approve, a Waves team member reaches out to
           schedule your commercial service, and your account manager confirms the exact price
           on a quick site visit before your first invoice.
+        </div>
+      </div>
+    );
+  }
+  if (acceptance.mode === 'multi_hour_office_schedule') {
+    return (
+      <div style={estimateCard()}>
+        <div style={{ fontSize: 20, fontWeight: 700, color: ESTIMATE_TEXT, marginBottom: 8 }}>
+          Approve online — our office will schedule your visit.
+        </div>
+        <div style={{ fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.5 }}>
+          This service takes over 2 hours, so we reserve a dedicated time block rather than a standard
+          arrival window. Approve below and a Waves team member will call to schedule your visit.
         </div>
       </div>
     );
@@ -6794,7 +6820,28 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   }, []);
 
   const services = useMemo(() => pricingServices(data?.pricing), [data]);
-  const acceptance = data?.estimate?.acceptance || { mode: 'standard_slot_pick' };
+  const rawAcceptance = data?.estimate?.acceptance || { mode: 'standard_slot_pick' };
+  const modeMultiHourOverride = rawAcceptance.multiHourByMode?.[serviceMode] || null;
+  const acceptance = useMemo(() => {
+    if (!modeMultiHourOverride) return rawAcceptance;
+    if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
+      return {
+        ...rawAcceptance,
+        mode: 'multi_hour_office_schedule',
+        ctaLabel: 'Approve estimate',
+        ...(modeMultiHourOverride.estimatedMinutes ? { estimatedMinutes: modeMultiHourOverride.estimatedMinutes } : {}),
+        ...(modeMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
+      };
+    }
+    if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
+      return {
+        ...rawAcceptance,
+        mode: 'standard_slot_pick',
+        ctaLabel: 'Pick appointment',
+      };
+    }
+    return rawAcceptance;
+  }, [rawAcceptance, modeMultiHourOverride]);
   // C4 plan-restart quote: server-frozen offer (see /data planRestart) —
   // the repricing controls and the one-time mode toggle are omitted.
   // A plan offer's quote (/data planOffer: the quarterly plan with the setup fee waived) is frozen the same way.
@@ -6803,11 +6850,12 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // Payment-only accept (guarantee-only renewal): no slot picker, no
   // reservation — accept goes straight to review, then invoice.
   const invoiceOnlyAccept = acceptance.mode === 'invoice_only';
-  // Held (site-confirmation) commercial estimate with no linked appointment:
-  // no self-servable slots exist (the slots endpoints return the empty
-  // commercial-manual list), so the accept CTA renders WITHOUT a slot pick —
-  // the team schedules after approval.
-  const manualScheduleAccept = acceptance.mode === 'commercial_site_confirmation';
+  // Held (site-confirmation) commercial or multi-hour (>2h) estimate with no
+  // linked appointment: no self-servable slots exist, so the accept CTA renders
+  // WITHOUT a slot pick — the team schedules after approval.
+  const commercialManualScheduleAccept = acceptance.mode === 'commercial_site_confirmation';
+  const multiHourManualScheduleAccept = acceptance.mode === 'multi_hour_office_schedule';
+  const manualScheduleAccept = commercialManualScheduleAccept || multiHourManualScheduleAccept;
   const firstVisitRequestOffered = acceptance.preferredTime?.offered === true && !restartQuote;
   const pendingFirstVisitRequest = sentFirstVisitRequest;
   const selectedFrequency = useMemo(() => selectedPricingFrequencyKey(data?.pricing, services, selected), [data?.pricing, services, selected]);
@@ -8139,13 +8187,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       setError(null);
       return;
     }
-    if (manualScheduleAccept && serviceMode !== 'one_time') {
-      // Held commercial accept: no slot to reserve — the team schedules after
-      // approval. The sentinel keeps the review phase rendered (it's gated on
-      // a truthy reservation) and tells ReviewPhase to show the manual-
-      // scheduling line instead of a slot + countdown. Recurring only: the
-      // one-time toggle is hidden for this mode (a one-time card-hold/deposit
-      // accept requires a booked appointment that can't exist here).
+    if (multiHourManualScheduleAccept || (commercialManualScheduleAccept && serviceMode !== 'one_time')) {
+      // Held commercial or >2h multi-hour accept: no slot to reserve — the team
+      // schedules after approval. The sentinel keeps the review phase rendered
+      // and shows the manual-scheduling line instead of a slot + countdown.
       setPaymentPreference(pref);
       setReservation({ manualScheduling: true });
       setCtaPhase('review');
@@ -8226,7 +8271,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       setError(err.message);
       setCtaPhase('configure');
     }
-  }, [readOnlyPreview, consumerNoticeBlocked, staleQuoteNote, existingAppointment, invoiceOnlyAccept, manualScheduleAccept, loadEstimate, releaseHeldReservation, selectedSlotId, serviceMode, selectedFrequency, serviceCadences, token]);
+  }, [readOnlyPreview, consumerNoticeBlocked, staleQuoteNote, existingAppointment, invoiceOnlyAccept, commercialManualScheduleAccept, multiHourManualScheduleAccept, loadEstimate, releaseHeldReservation, selectedSlotId, serviceMode, selectedFrequency, serviceCadences, token]);
 
   const handleFrequencyChange = useCallback((sectionKey, nextFrequency) => {
     // With per-service combos: combo-axis sections (pest + lawn/tree) are
@@ -9438,7 +9483,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // matched combo's server-stamped flag wins (codex r18 P1), a seasonal
     // axis without one disables, then the tier/estimate-level flags.
     let eligible;
-    if (selectedCombo && typeof selectedCombo.annualPrepayEligible === 'boolean') {
+    if (multiHourManualScheduleAccept && pricingState.annualPrepayEligible !== true) {
+      eligible = false;
+    } else if (selectedCombo && typeof selectedCombo.annualPrepayEligible === 'boolean') {
       eligible = selectedCombo.annualPrepayEligible;
     } else {
       eligible = !cadencesRequestSeasonal(serviceCadences)
@@ -9754,6 +9801,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // estimate, which the estimate-level flag alone cannot); a seasonal axis
   // without a stamped combo still disables prepay.
   const annualPrepayEligibleEffective = (() => {
+    if (multiHourManualScheduleAccept && pricing.annualPrepayEligible !== true) return false;
     if (selectedCombo && typeof selectedCombo.annualPrepayEligible === 'boolean') {
       return selectedCombo.annualPrepayEligible;
     }
@@ -10982,7 +11030,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             prefSwitch={seamlessAutoPay && !existingAppointment && serviceMode !== 'one_time'
               && !estimate.billByInvoice && !estimate.siteConfirmationHold
               // Tier-aware: the stored setupFee flag reflects the default
-              // tier; the effective flag already folds the selected one in.
+              // tier; the effective flag already folds the selected one in
+              // (and closes prepay for non-sign-before-pay >2h holds).
               && annualPrepayEligibleEffective
               ? (
                 <button
@@ -11105,7 +11154,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     ? <SoftExitLink onOpen={() => setSoftExitOpen(true)} /> : null;
 
   const paymentContent = (
-    (existingAppointment || invoiceOnlyAccept || (canShowSlotPicker && selectedSlotId) || (manualScheduleAccept && serviceMode !== 'one_time')) ? (
+    (existingAppointment || invoiceOnlyAccept || (canShowSlotPicker && selectedSlotId) || multiHourManualScheduleAccept || (commercialManualScheduleAccept && serviceMode !== 'one_time')) ? (
             <div id={PAYMENT_SECTION_ID} style={{ scrollMarginTop: 76 }}>
               <ConsumerNoticeHint blocked={consumerNoticeBlocked} />
               <PaymentPreferenceButtons
@@ -11195,7 +11244,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         ) : null}
         phone={WAVES_PHONE_DISPLAY} phoneHref={`tel:${WAVES_PHONE_TEL}`}
         callbackContent={<WebsiteCallbackButton token={token} />}
-        canBook={canShowSlotPicker && cta.canAccept} error={<EstimateErrorBanner error={error} />}
+        canBook={(canShowSlotPicker || (multiHourManualScheduleAccept && !staleQuoteNote)) && cta.canAccept}
+        bookLabel={multiHourManualScheduleAccept ? 'Approve Estimate →' : undefined}
+        bookingTitle={multiHourManualScheduleAccept ? 'Approve Your Estimate' : undefined}
+        reviewTitle={multiHourManualScheduleAccept ? 'Confirm Your Approval' : undefined}
+        error={<EstimateErrorBanner error={error} />}
       />
     );
   }
@@ -11254,7 +11307,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               dead-ends — no slots exist, and the one-time card-hold/deposit
               gates require a booked appointment the customer can't pick. */}
           {tiered ? (
-            !estimate.isOneTimeOnly && !manualScheduleAccept && !restartQuote ? (
+            !estimate.isOneTimeOnly && !commercialManualScheduleAccept && !restartQuote ? (
               <OfferTierPicker
                 tiers={offerTiers}
                 selectedKey={selectedOfferTierKey(offerTiers, serviceMode)}
@@ -11278,7 +11331,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 } : null}
               />
             ) : null
-          ) : !estimate.isOneTimeOnly && !manualScheduleAccept && !restartQuote && estimate.showOneTimeOption && (pricing.anchorOneTimePrice || 0) > 0 ? (
+          ) : !estimate.isOneTimeOnly && !commercialManualScheduleAccept && !restartQuote && estimate.showOneTimeOption && (pricing.anchorOneTimePrice || 0) > 0 ? (
             <OneTimeModeToggle
               mode={serviceMode}
               oneTimePrice={pricing.anchorOneTimePrice}

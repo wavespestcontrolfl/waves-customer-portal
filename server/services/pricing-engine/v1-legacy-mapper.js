@@ -903,6 +903,8 @@ function mapV1ToLegacyShape(v1Result) {
   // lawn → pest → tree_shrub → mosquito → termite_bait.
   // perTreatment + visitsPerYear are forwarded so the customer-facing estimate
   // can render per-application pricing per service.
+  const hasEnlargedRecurringMember = (v1Result.lineItems || [])
+    .some((item) => item && (Number(item.estimatedOnSiteMinutes) > 60 || Number(item.installEstimatedOnSiteMinutes) > 60));
   const services = [];
   const svcAdd = (name, li, extra = {}) => {
     if (!li) return;
@@ -919,10 +921,14 @@ function mapV1ToLegacyShape(v1Result) {
       ? Number(li.annualAfterDiscount) : null;
     const manualFinalAnnual = Number.isFinite(Number(li.manualFinalAnnual))
       ? Number(li.manualFinalAnnual) : null;
+    const estMin = Number(li.estimatedOnSiteMinutes);
+    const keepEstMin = estMin > 60 || (hasEnlargedRecurringMember && estMin > 0);
     services.push({
       name, mo, monthly: mo, perTreatment, visitsPerYear,
       ...(annualAfterDiscount != null ? { annualAfterDiscount } : {}),
       ...(manualFinalAnnual != null ? { manualFinalAnnual } : {}),
+      ...(keepEstMin ? { estimatedOnSiteMinutes: Math.round(estMin) } : {}),
+      ...(li.multiDay === true ? { multiDay: true } : {}),
       ...measurementMetadataFields(li), ...extra,
     });
   };
@@ -1257,6 +1263,7 @@ function mapV1ToLegacyShape(v1Result) {
       // The perk rate itself, so a stored row is self-describing even where a
       // reader only has the net price (codex #3521 r8 P0).
       if (perkRateOf(li) > 0) item.recurringCustomerDiscountRate = perkRateOf(li);
+      Object.assign(item, require('./service-duration').mappedBigJobDurationFields(li));
       v1OtItems.push(item);
       if (li.service === 'trenching' && !quoteRequired) R.trench = true;
     } else {
@@ -1268,6 +1275,7 @@ function mapV1ToLegacyShape(v1Result) {
         ...(Number(li.areaSqFt) > 0 ? { areaSqFt: Number(li.areaSqFt) } : {}),
         ...(Number(li.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(li.onSiteMinutes)) } : {}),
         ...standaloneFireAntSpecFields(li),
+        ...require('./service-duration').mappedBigJobDurationFields(li),
         // Accepted NET after a manual discount hit this specialty line —
         // `price` stays GROSS, same contract as the ONE_TIME_SERVICES
         // branch. Zero is a real accepted value.
@@ -1368,6 +1376,9 @@ function mapV1ToLegacyShape(v1Result) {
         ? `${tbLI.stations} stations · $${tbLI.setup?.perStation ?? ''} per station · Waves-owned`
         : `${tbLI.stations} stations · ${tbLI.perimeter} linear ft perimeter`,
       ...(isSetup ? { kind: 'setup', tierDiscountable: false } : {}),
+      ...(Number(tbLI.stations) > 0 ? { stations: Number(tbLI.stations) } : {}),
+      ...(Number(tbLI.installEstimatedOnSiteMinutes) > 60 ? { estimatedOnSiteMinutes: Math.round(Number(tbLI.installEstimatedOnSiteMinutes)) } : {}),
+      ...(tbLI.installMultiDay === true ? { multiDay: true } : {}),
       ...measurementMetadataFields(tbLI),
     });
   }
@@ -1654,6 +1665,7 @@ function mapV1ToLegacyShape(v1Result) {
           ...areaAddOnFields(s),
           ...measurementMetadataFields(s),
           ...termiticideMetadataFields(s),
+          ...require('./service-duration').mappedBigJobDurationFields(s),
         })),
       total: oneTimeTotal,
       tmInstall,

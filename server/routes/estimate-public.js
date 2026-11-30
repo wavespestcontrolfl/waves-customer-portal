@@ -9777,12 +9777,14 @@ async function handleEstimateView(req, res, next) {
       // renderer for a capture step they'll never see.
       && !(() => {
         const lc = commercialLowConfidenceRange(estData);
-        return commercialAcceptDepositExempt({
+        if (commercialAcceptDepositExempt({
           isCommercialAccept: isCommercialAutoAcceptEstimate(estimate),
           siteConfirmationHold: lc.hasLowConfidence && !lc.forceSiteQuote,
           treatAsOneTime: false,
           billByInvoice: effectiveInvoiceMode,
-        });
+        })) return true;
+        return require('../services/pricing-engine/service-duration')
+          .evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: 'recurring' }).multiHourOfficeSchedule;
       })()
       && await (async () => {
         const viewPolicy = await RecurringCards.resolveRecurringCardPolicyForEstimate({
@@ -9894,6 +9896,22 @@ async function handleEstimateView(req, res, next) {
     // above (holdback excluded, the /api/estimates mount redirects). The mint never sets use_v2_view.
     const planQuoteForcesReactView = isEstimateAcceptActive(estimate)
       && (estimate.source === 'plan_restart' || estimate.source === 'plan_start');
+    // Multi-hour jobs (>2h) approve slotless on the React view; the legacy HTML
+    // renderer hides payment controls until a slot is selected, which dead-ends
+    // customers when /available-slots returns empty multiHourManualScheduling.
+    const multiHourForcesReactView = isEstimateAcceptActive(estimate)
+      && !effectiveInvoiceMode
+      && !isCommercialAutoAcceptEstimate(estimate)
+      && (() => {
+        const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
+        const defaultMode = isStructuralOneTimeOnlyEstimate(estData, estimate) ? 'one_time' : 'recurring';
+        if (evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: defaultMode }).multiHourOfficeSchedule) {
+          return true;
+        }
+        return Boolean(estimate.show_one_time_option)
+          && defaultMode !== 'one_time'
+          && evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: 'one_time' }).multiHourOfficeSchedule;
+      })();
     let shouldUseReactEstimateView = estimate.use_v2_view === true
       || effectiveInvoiceMode
       || cardHoldForcesReactView
@@ -9903,7 +9921,8 @@ async function handleEstimateView(req, res, next) {
       || contactGapsForceReactView
       || parkedForcesReactView
       || consumerNoticeForcesReactView
-      || planQuoteForcesReactView;
+      || planQuoteForcesReactView
+      || multiHourForcesReactView;
 
     // Estimate-view v1/v2 holdback experiment (GATE_GROWTHBOOK). Only the plain
     // v2-by-default population is eligible: published, not an admin preview, not
@@ -9931,6 +9950,7 @@ async function handleEstimateView(req, res, next) {
       && !parkedForcesReactView
       && !consumerNoticeForcesReactView
       && !planQuoteForcesReactView
+      && !multiHourForcesReactView
       && !adminPreviewRequested
       // Only estimates that can still convert: isEstimateAcceptActive excludes
       // unpublished, terminal (accepted/declined/expired/send_failed), archived,
@@ -9965,7 +9985,7 @@ async function handleEstimateView(req, res, next) {
     // the React URL for the same estimate instead of a dead-end 409. After
     // the expired carve-out: an expired estimate cannot accept, so it keeps
     // its personalized SSR expired page.
-    if (acceptanceTermsForcesReactView || contactGapsForceReactView || pafExistingForcesReactView || parkedForcesReactView || consumerNoticeForcesReactView || planQuoteForcesReactView) {
+    if (acceptanceTermsForcesReactView || contactGapsForceReactView || pafExistingForcesReactView || parkedForcesReactView || consumerNoticeForcesReactView || planQuoteForcesReactView || multiHourForcesReactView) {
       const qs = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
       return res.redirect(302, `/estimate/${encodeURIComponent(estimate.token)}${qs}`);
     }
@@ -10137,7 +10157,9 @@ async function handleEstimateView(req, res, next) {
       && !effectiveInvoiceMode && !depositStructuralOneTime) {
       try {
         const lcForPayAfter = commercialLowConfidenceRange(estData);
-        if (!commercialAcceptDepositExempt({
+        const multiHourForPayAfter = require('../services/pricing-engine/service-duration')
+          .evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: 'recurring' }).multiHourOfficeSchedule;
+        if (!multiHourForPayAfter && !commercialAcceptDepositExempt({
           isCommercialAccept: isCommercialAutoAcceptEstimate(estimate),
           siteConfirmationHold: lcForPayAfter.hasLowConfidence && !lcForPayAfter.forceSiteQuote,
           treatAsOneTime: false,
@@ -10786,7 +10808,13 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       return res.status(400).json({ error: 'annual prepay is not available for invoice-mode estimates' });
     }
     if (annualPrepaySelected && !slotId && !existingAppointmentId && !isCommercialAccept) {
-      return res.status(400).json({ error: 'annual prepay requires selecting a service appointment first' });
+      const allowSlotlessTermiteSignBeforePay = require('../services/estimate-converter')
+        .isTermiteAnnualSignBeforePayAccept(estimate, parseEstimateDataSafe(estimate), 'prepay_annual')
+        && require('../services/pricing-engine/service-duration')
+          .evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode: 'recurring' }).multiHourOfficeSchedule;
+      if (!allowSlotlessTermiteSignBeforePay) {
+        return res.status(400).json({ error: 'annual prepay requires selecting a service appointment first' });
+      }
     }
     // A plan-start quote (GATE_PORTAL_PLAN_START) is the portal card's booking path: its accept
     // must carry the visit it books, a held slot or the appointment the page shows, so it never
@@ -10794,7 +10822,11 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // (standard_slot_pick); this refuses a slotless request and leaves the quote open. Both ids
     // are verified below as on every accept.
     if (estimate.source === 'plan_start' && !slotId && !existingAppointmentId) {
-      return res.status(400).json({ error: 'Pick a visit time to start your plan.', code: 'plan_start_slot_required' });
+      const planStartMultiHour = require('../services/pricing-engine/service-duration')
+        .evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode }).multiHourOfficeSchedule;
+      if (!planStartMultiHour) {
+        return res.status(400).json({ error: 'Pick a visit time to start your plan.', code: 'plan_start_slot_required' });
+      }
     }
     if (billByInvoice && !estimate.customer_id && !estimate.customer_phone) {
       return res.status(400).json({ error: 'invoice-mode estimates require a linked customer or customer phone before online acceptance' });
@@ -10872,25 +10904,34 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     if (slotId && isRodentGuaranteeOnlyEstimate(estimate, estData)) {
       return res.status(409).json({ error: 'No appointment is needed for this renewal — accept without selecting a slot.' });
     }
-    // …and the SAME refusal for an adopted UNCOMMITTED hold (codex r14 P1).
-    // The comment above says a linked appointment keeps precedence, and that
-    // is right for a COMMITTED visit — it exists whatever this estimate
-    // becomes. A hold is different: it is this estimate's own pending
-    // booking, /reserve and /extend both refuse the reshaped estimate, and
-    // graduating it would mint the very phantom appointment those refusals
-    // exist to prevent. Read before the adoption lookup so a guarantee-only
-    // or trenching-review reshape cannot ride in on a stale hold id; a
-    // committed row (customer_id set) is untouched and still adopts.
-    // isCommercialAutoAcceptEstimate is the third shape (codex r15 P1): staff
-    // can set commercialEstimatedPricing on an existing quote without
-    // touching its service rows, so family matching keeps passing and the
-    // hold would graduate the very appointment commercial scheduling is
-    // supposed to place by hand. /reserve and /extend both answer
-    // commercialManualScheduling for that same estimate.
+    const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
+    const preflightServiceMode = (requestedOneTime || isStructuralOneTimeOnlyEstimate(estData, estimate)) ? 'one_time' : 'recurring';
+    const preflightCadences = req.body?.serviceCadences && typeof req.body.serviceCadences === 'object' && !Array.isArray(req.body.serviceCadences)
+      ? req.body.serviceCadences
+      : undefined;
+    const preflightMultiHour = (!isRodentGuaranteeOnlyEstimate(estimate, estData)
+      && !estimateTrenchingReviewRequired(estData)
+      && !isCommercialAutoAcceptEstimate(estimate))
+      ? evaluateMultiHourOfficeSchedule(estimate, estData, {
+        serviceMode: preflightServiceMode,
+        selectedFrequency: selectedFrequencyKey,
+        serviceCadences: preflightCadences,
+      })
+      : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
+    if (slotId && preflightMultiHour.multiHourOfficeSchedule) {
+      return res.status(409).json({
+        error: 'Because this service takes over 2 hours, approve online and our office will call to schedule your dedicated time block.',
+        multiHourManualScheduling: true,
+        ...(preflightMultiHour.slotMinutes || preflightMultiHour.onSiteMinutes
+          ? { estimatedMinutes: preflightMultiHour.slotMinutes || preflightMultiHour.onSiteMinutes } : {}),
+        ...(preflightMultiHour.multiDay ? { multiDay: true } : {}),
+      });
+    }
     if (existingAppointmentId
       && (isRodentGuaranteeOnlyEstimate(estimate, estData)
         || estimateTrenchingReviewRequired(estData)
-        || isCommercialAutoAcceptEstimate(estimate))) {
+        || isCommercialAutoAcceptEstimate(estimate)
+        || preflightMultiHour.multiHourOfficeSchedule)) {
       const adoptedIsHold = await db('scheduled_services')
         .where({ id: String(existingAppointmentId) })
         .whereNull('customer_id')
@@ -10910,10 +10951,19 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             reason: 'termite_trenching_review',
           });
         }
-        // Same body /reserve and /extend return for this shape.
+        if (isCommercialAutoAcceptEstimate(estimate)) {
+          // Same body /reserve and /extend return for this shape.
+          return res.status(409).json({
+            error: 'Commercial service is scheduled by our team — no self-booking.',
+            commercialManualScheduling: true,
+          });
+        }
         return res.status(409).json({
-          error: 'Commercial service is scheduled by our team — no self-booking.',
-          commercialManualScheduling: true,
+          error: 'Because this service takes over 2 hours, approve online and our office will call to schedule your dedicated time block.',
+          multiHourManualScheduling: true,
+          ...(preflightMultiHour.slotMinutes || preflightMultiHour.onSiteMinutes
+            ? { estimatedMinutes: preflightMultiHour.slotMinutes || preflightMultiHour.onSiteMinutes } : {}),
+          ...(preflightMultiHour.multiDay ? { multiDay: true } : {}),
         });
       }
     }
@@ -11137,6 +11187,20 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // pay-at-visit semantics stay untouched: the hold is an orthogonal saved
     // card, not a payment method. A required hold means a one-time accept must
     // carry a captured SetupIntent before it can commit.
+    const multiHourAcceptCheck = (!existingAppointmentRow
+      && !isCommercialAutoAcceptEstimate(estimate)
+      && !holdFirstInvoiceForSiteConfirmation
+      && !isRodentGuaranteeOnlyEstimate(estimate, estData))
+      ? evaluateMultiHourOfficeSchedule(estimate, estData, {
+        serviceMode: treatAsOneTime ? 'one_time' : 'recurring',
+        selectedFrequency: selectedFrequencyKey,
+        serviceCadences: preflightCadences,
+      })
+      : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
+    const multiHourOfficeSchedule = multiHourAcceptCheck.multiHourOfficeSchedule === true;
+    const multiHourMinutes = multiHourAcceptCheck.slotMinutes || multiHourAcceptCheck.onSiteMinutes || null;
+    const multiHourMultiDay = multiHourAcceptCheck.multiDay === true;
+
     const cardHoldSetupIntentId = typeof req.body?.cardHoldSetupIntentId === 'string'
       ? req.body.cardHoldSetupIntentId.trim() : '';
     const cardHoldPolicy = CardHolds.resolveCardHoldPolicy({
@@ -11144,6 +11208,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       billByInvoice,
       paymentMethodPreference,
     });
+    if (multiHourOfficeSchedule && cardHoldPolicy.required) {
+      cardHoldPolicy.required = false;
+      cardHoldPolicy.exemptReason = 'multi_hour_office_schedule';
+    }
     let cardHoldVerification = null;
     // The fee/window the hold row was FROZEN with (recordCardHoldHeld's
     // return): the post-commit consent snapshot carries these, never the
@@ -11225,6 +11293,11 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       depositPolicy.slotRequired = false;
       depositPolicy.exemptReason = 'commercial_manual_billing';
     }
+    if (multiHourOfficeSchedule) {
+      depositPolicy.required = false;
+      depositPolicy.slotRequired = false;
+      depositPolicy.exemptReason = 'multi_hour_office_schedule';
+    }
     // Card hold supersedes the one-time deposit: a required card hold means NO
     // money is taken at booking, so don't ALSO require/charge a deposit when
     // both rollout flags happen to be on (ONE_TIME_CARD_HOLD + the deposit).
@@ -11285,6 +11358,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         billByInvoice,
       }),
     });
+    if (!treatAsOneTime && multiHourOfficeSchedule) {
+      RecurringCards.applyMultiHourOfficeScheduleExemption(recurringCardPolicy, { multiHourOfficeSchedule: true });
+    }
     const recurringCardLaneActive = RecurringCards.payAfterFirstVisitInvoiceRail(recurringCardPolicy);
     // PR-B (GATE_PAF_EXISTING_CUSTOMERS) / GitHub Codex #5481 r3: the consent a
     // capture records is ONE shared "collection promise"
@@ -14158,7 +14234,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           // commercial estimate is held for on-site price confirmation and is
           // handled the same way (hold implies commercial, but fold it in
           // explicitly so the invariant can't depend on the detector shape).
-          skipAutoSchedule: isCommercialAccept || holdFirstInvoiceForSiteConfirmation,
+          skipAutoSchedule: isCommercialAccept || holdFirstInvoiceForSiteConfirmation || multiHourOfficeSchedule,
           autoSendInvoice: false,
           skipMembershipEmail: true,
           deferFollowUpReminderRegistration: true,
@@ -14227,7 +14303,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         // global pool. Same skip set as the old post-commit converter call:
         // invoice-mode minted above; commercial + site-confirmation holds
         // invoice manually after on-site confirmation.
-        if (!billByInvoice && !isCommercialAccept && !holdFirstInvoiceForSiteConfirmation
+        if (!billByInvoice && !isCommercialAccept && !holdFirstInvoiceForSiteConfirmation && !multiHourOfficeSchedule
           && standardConversionResult?.recurringConversionSkipped !== true) {
           const conversionEstData = acceptedEstimateForScheduling.estimate_data || {};
           const conversionRecurringServices = EstimateConverter.recurringServicesFromEstimateData(conversionEstData);
@@ -16363,7 +16439,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     let bookingUrl = null;
     let oneTimeBookingService = null;
     const confirmedAppointmentRow = reservationRow || (existingAppointmentId ? existingAppointmentRow : null);
-    if (treatAsOneTime && !billByInvoice && !reservationCommitted) {
+    if (treatAsOneTime && !billByInvoice && !reservationCommitted && !multiHourOfficeSchedule) {
       oneTimeBookingService = bookingServiceFor(acceptedOneTimeServiceLabel || oneTimeList[0]?.name || '');
       // estimate_id carries the estimate correlation into the /book flow so
       // the resulting scheduled_services row gets source_estimate_id stamped —
@@ -17027,6 +17103,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         firstVisitDate: acceptedFirstVisit.firstVisitDate,
         firstVisitBooked: acceptedFirstVisit.firstVisitBooked,
         billingVisitDate: acceptedFirstVisit.billingVisitDate,
+        multiHourOfficeSchedule,
+        multiHourMinutes,
+        multiHourMultiDay,
       });
       // bell: true \u2014 accepted estimates must ring the admin bell even under
       // GATE_ADMIN_BELL_POLICY (category 'estimate' is otherwise silenced).
@@ -17107,6 +17186,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       treatAsOneTime,
       reservationCommitted,
       siteConfirmationHold: holdFirstInvoiceForSiteConfirmation,
+      multiHourOfficeSchedule,
+      multiHourMinutes,
+      multiHourMultiDay,
       // Auto-charged prepay is settled money (an initiated ACH debit counts
       // — isInvoiceCollectibleStatus treats 'processing' as settled too) —
       // the success payload must say "confirmed", never "pay your prepay
@@ -23176,6 +23258,9 @@ function buildAcceptSuccessPayload({
   treatAsOneTime = false,
   reservationCommitted = false,
   siteConfirmationHold = false,
+  multiHourOfficeSchedule = false,
+  multiHourMinutes = null,
+  multiHourMultiDay = false,
   invoiceSettled = false,
   // 'paid' | 'processing' | null — prepay auto-charge outcome for the
   // success card's payment copy (GATE_PREPAY_CARD_AND_CHARGE).
@@ -23211,12 +23296,12 @@ function buildAcceptSuccessPayload({
   // Third-party Bill-To: a payer-billed invoice is the payer's to pay — the
   // homeowner has no pay-invoice step (the invoice went to the payer AP inbox).
   else if (!payerBilled && (invoiceMode || (!treatAsOneTime && invoiceId && invoicePayUrl))) nextStep = 'pay_invoice';
-  else if (treatAsOneTime && !reservationCommitted) nextStep = 'book_one_time';
   // Sign-before-pay (termite annual-plan restructure, P2): a deferred
   // annual-plan accept has no invoice yet at all — money and the plan
-  // itself wait on the customer's signature. Checked BEFORE the generic
-  // 'prepay_invoice' branch below (billingTerm is still 'prepay_annual'
-  // here, so that branch would otherwise claim it first).
+  // itself wait on the customer's signature. Checked BEFORE multi-hour
+  // office_schedule and the generic 'prepay_invoice' branch below so a >2h
+  // termite annual plan never hides signing, activation_pending, or
+  // offer_closed outcomes.
   else if (invoiceKind === 'annual_prepay_deferred') nextStep = 'sign_agreement';
   // Signed, but the plan is still being set up (activation running, or
   // held for staff) — the signing link is burned, so never ask again.
@@ -23227,6 +23312,8 @@ function buildAcceptSuccessPayload({
   // 'prepay_invoice' branch below could otherwise claim it (billingTerm is
   // still 'prepay_annual' here). Never 'sign_agreement' — that link is dead.
   else if (invoiceKind === 'annual_prepay_signature_expired') nextStep = 'offer_closed';
+  else if (multiHourOfficeSchedule && !reservationCommitted) nextStep = 'office_schedule';
+  else if (treatAsOneTime && !reservationCommitted) nextStep = 'book_one_time';
   // A payer-billed annual-prepay accept also has no homeowner step — the prepay
   // invoice went to the payer AP inbox, so don't surface prepay follow-up copy.
   else if (!payerBilled && !treatAsOneTime && billingTerm === 'prepay_annual') nextStep = 'prepay_invoice';
@@ -23259,6 +23346,11 @@ function buildAcceptSuccessPayload({
     prepayChargedTotal,
     prepayCoveredByCredit,
     ...(setupFeeAfterFirstVisit ? { setupFeeAfterFirstVisit: true } : {}),
+    ...(multiHourOfficeSchedule && !reservationCommitted ? {
+      multiHourOfficeSchedule: true,
+      ...(multiHourMinutes ? { estimatedMinutes: multiHourMinutes } : {}),
+      ...(multiHourMultiDay ? { multiDay: true } : {}),
+    } : {}),
   };
 }
 
@@ -23432,8 +23524,19 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
   // honors label/service fields — so a lawn estimate whose FIRST row is a
   // discount line still routes to the lawn funnel instead of
   // bookingServiceFor('')'s pest-control default.
+  const retryMultiHourCheck = (!reservationCommitted && !siteConfirmationHold
+    && !isCommercialAutoAcceptEstimate(estimate)
+    && !isRodentGuaranteeOnlyEstimate(estimate, estData))
+    ? require('../services/pricing-engine/service-duration').evaluateMultiHourOfficeSchedule(
+      estimate, estData, { serviceMode: treatAsOneTime ? 'one_time' : 'recurring' },
+    )
+    : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
+  const retryMultiHourOfficeSchedule = retryMultiHourCheck.multiHourOfficeSchedule === true;
+  const retryMultiHourMinutes = retryMultiHourCheck.slotMinutes || retryMultiHourCheck.onSiteMinutes || null;
+  const retryMultiHourMultiDay = retryMultiHourCheck.multiDay === true;
+
   let bookingUrl = null;
-  if (treatAsOneTime && !billByInvoice && !reservationCommitted) {
+  if (treatAsOneTime && !billByInvoice && !reservationCommitted && !retryMultiHourOfficeSchedule) {
     const { oneTimeList } = acceptanceServiceLists(estData);
     const retryServiceLabel = buildOneTimeInvoiceServiceLabel({
       estimate,
@@ -23643,6 +23746,9 @@ async function buildAlreadyAcceptedSuccessPayload(estimate) {
       treatAsOneTime,
       reservationCommitted,
       siteConfirmationHold,
+      multiHourOfficeSchedule: retryMultiHourOfficeSchedule,
+      multiHourMinutes: retryMultiHourMinutes,
+      multiHourMultiDay: retryMultiHourMultiDay,
       setupFeeAfterFirstVisit: rawEstData?.setupFeeDeferredToFirstVisit === true,
       // An unresolved auto-charge job renders as a confirmed outcome with
       // no pay step — the sweep owns the resolution (hook P0 r13). A
@@ -23855,6 +23961,11 @@ function buildAcceptNotificationCopy({
   // application invoice is attached to, else (fee billed at each visit) the
   // earliest visit. Null = unknown, and the copy says "the first visit".
   billingVisitDate = null,
+  // Multi-hour job (>2 hours) held from self-booking: customer approved online
+  // and office calls to schedule a dedicated block.
+  multiHourOfficeSchedule = false,
+  multiHourMinutes = null,
+  multiHourMultiDay = false,
 } = {}) {
   // Sign-before-pay (codex round-3 P2 on #4819): the durable notifications
   // must send the customer to the signature, never read as "approved,
@@ -24016,6 +24127,12 @@ function buildAcceptNotificationCopy({
       customerBody: `Your ${waveguardTier} WaveGuard plan is approved. Use the invoice pay link if you want to pay now and save a card, or pay later.`,
       customerLink: invoicePayUrl || '/?tab=billing',
     };
+  }
+
+  if (multiHourOfficeSchedule && !reservationCommitted && !billByInvoice && billingTerm !== 'prepay_annual') {
+    return require('../services/pricing-engine/service-duration').buildMultiHourAcceptNotification({
+      customerName, serviceLabel, waveguardTier, monthlyText, proposedNote, treatAsOneTime, multiHourMinutes, multiHourMultiDay,
+    });
   }
 
   if (treatAsOneTime) {
@@ -29514,6 +29631,21 @@ function withMultiServicePrepayClosed(payload, estData, estimate) {
   };
 }
 
+function closeAnnualPrepayOnBundle(payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const closed = (entry) => ({ ...entry, annualPrepayEligible: false });
+  const noWaiver = (fee) => (fee && fee.waivedWithPrepay === true ? { ...fee, waivedWithPrepay: false } : fee);
+  return {
+    ...payload,
+    annualPrepayEligible: false,
+    ...(Array.isArray(payload.frequencies) ? { frequencies: payload.frequencies.map(closed) } : {}),
+    ...(Array.isArray(payload.hiddenLawnFrequencies) ? { hiddenLawnFrequencies: payload.hiddenLawnFrequencies.map(closed) } : {}),
+    ...(Array.isArray(payload.firstVisitFees) ? { firstVisitFees: payload.firstVisitFees.map(noWaiver) } : {}),
+    ...(payload.setupFee ? { setupFee: noWaiver(payload.setupFee) } : {}),
+    ...(Array.isArray(payload.serviceCadenceCombos) ? { serviceCadenceCombos: payload.serviceCadenceCombos.map(closed) } : {}),
+  };
+}
+
 function finalizePricingBundle(payload = {}, estimate = {}, estData = {}, opts = {}) {
   // Engine-invocation path: the displayed frequencies were priced from a
   // freshly generated anchorEngineResult, NOT the stored estData (codex
@@ -29635,7 +29767,43 @@ function estimateAcceptanceHolds(estimate, estData, pricingBundle) {
   // payment-only (invoice) accept. An existing linked appointment keeps
   // precedence inside the contract — accepting against it works as-is.
   const guaranteeOnlyAccept = isRodentGuaranteeOnlyEstimate(estimate, estData);
-  return { defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept };
+  const { evaluateMultiHourOfficeSchedule, multiHourMetadataFields } = require('../services/pricing-engine/service-duration');
+  const EMPTY_MULTI_HOUR = { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
+  const multiHourEligible = !quoteRequirement.quoteRequired
+    && !guaranteeOnlyAccept
+    && !siteConfirmationHold
+    && !isCommercialAutoAcceptEstimate(estimate)
+    && !estimateTrenchingReviewRequired(estData);
+  const recurringMultiHourCheck = multiHourEligible
+    ? evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: 'recurring' })
+    : EMPTY_MULTI_HOUR;
+  const oneTimeMultiHourCheck = multiHourEligible
+    ? evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: 'one_time' })
+    : EMPTY_MULTI_HOUR;
+  const multiHourCheck = defaultServiceMode === 'one_time' ? oneTimeMultiHourCheck : recurringMultiHourCheck;
+  const multiHourByMode = recurringMultiHourCheck.multiHourOfficeSchedule !== oneTimeMultiHourCheck.multiHourOfficeSchedule
+    ? {
+      recurring: {
+        multiHourOfficeSchedule: recurringMultiHourCheck.multiHourOfficeSchedule === true,
+        ...multiHourMetadataFields(recurringMultiHourCheck),
+      },
+      one_time: {
+        multiHourOfficeSchedule: oneTimeMultiHourCheck.multiHourOfficeSchedule === true,
+        ...multiHourMetadataFields(oneTimeMultiHourCheck),
+      },
+    }
+    : null;
+  return {
+    defaultServiceMode,
+    quoteRequirement,
+    siteConfirmationHold,
+    guaranteeOnlyAccept,
+    multiHourOfficeSchedule: multiHourCheck.multiHourOfficeSchedule === true,
+    recurringMultiHourOfficeSchedule: recurringMultiHourCheck.multiHourOfficeSchedule === true,
+    multiHourMinutes: multiHourCheck.slotMinutes || multiHourCheck.onSiteMinutes || null,
+    multiHourMultiDay: multiHourCheck.multiDay === true,
+    multiHourByMode,
+  };
 }
 
 // The page's acceptance contract (acceptance.mode: whether the slot picker
@@ -29644,7 +29812,11 @@ function estimateAcceptanceHolds(estimate, estData, pricingBundle) {
 // offerableEstimateSlots), so SMS offers times only where the page would
 // let the customer pick one.
 async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
-  const { defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept } = estimateAcceptanceHolds(estimate, estData, pricingBundle);
+  const {
+    defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
+    multiHourOfficeSchedule, recurringMultiHourOfficeSchedule,
+    multiHourMinutes, multiHourMultiDay, multiHourByMode,
+  } = estimateAcceptanceHolds(estimate, estData, pricingBundle);
   const linkedAppointment = await withDayOnlyDisplay(await findLinkedUpcomingAppointment(estimate, estData, {
     serviceModes: adoptionServiceModesForContract(estimate, estData),
   }));
@@ -29660,12 +29832,23 @@ async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
     invoiceOnly: guaranteeOnlyAccept && invoiceOnlyBillable,
     invoiceOnlyContactRequired: guaranteeOnlyAccept && !invoiceOnlyBillable,
     commercialNoSlotAccept,
+    multiHourOfficeSchedule,
+    multiHourMinutes,
+    multiHourMultiDay,
+    multiHourByMode,
     preferredTime: await firstVisitRequestOffer(estimate, estData),
   });
-  return { defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept, acceptance };
+  return {
+    defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
+    multiHourOfficeSchedule: multiHourOfficeSchedule && !linkedAppointment,
+    recurringMultiHourOfficeSchedule: recurringMultiHourOfficeSchedule && !linkedAppointment,
+    multiHourMinutes,
+    multiHourMultiDay,
+    acceptance,
+  };
 }
 
-function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppointment = null, invoiceOnly = false, invoiceOnlyContactRequired = false, commercialNoSlotAccept = false, preferredTime = null } = {}) {
+function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppointment = null, invoiceOnly = false, invoiceOnlyContactRequired = false, commercialNoSlotAccept = false, multiHourOfficeSchedule = false, multiHourMinutes = null, multiHourMultiDay = false, multiHourByMode = null, preferredTime = null } = {}) {
   if (quoteRequirement.quoteRequired) {
     return {
       mode: 'quote_required',
@@ -29716,12 +29899,25 @@ function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppoin
       reason: null,
     };
   }
+  // Multi-hour jobs (>2 hours): customer approves online without picking a
+  // 1-hour arrival window, then the office calls to schedule a dedicated block.
+  if (multiHourOfficeSchedule) {
+    const { multiHourMetadataFields } = require('../services/pricing-engine/service-duration');
+    return {
+      mode: 'multi_hour_office_schedule',
+      ctaLabel: 'Approve estimate',
+      reason: null,
+      ...multiHourMetadataFields({ estimatedMinutes: multiHourMinutes, multiDay: multiHourMultiDay }),
+      ...(multiHourByMode ? { multiHourByMode } : {}),
+    };
+  }
   return {
     mode: 'standard_slot_pick',
     ctaLabel: 'Pick appointment',
     reason: null,
     // GATE_ESTIMATE_APPROVE_PREFERRED_TIME: the first-visit request under the picker (absent with the gate off).
     ...(preferredTime ? { preferredTime } : {}),
+    ...(multiHourByMode ? { multiHourByMode } : {}),
   };
 }
 
@@ -32575,10 +32771,17 @@ async function composeEstimateDataPayload(estimate, {
     // cta.monthlyBilled below are read by the same page, so resolving twice
     // risks handing it two different answers (pre-push audit P1).
     const monthlyBilledEstimate = await estimateRendersMonthlyBilling(estimate);
-    const pricingBundle = await buildPricingBundle(estimate, { monthlyBilled: monthlyBilledEstimate });
+    const rawPricingBundle = await buildPricingBundle(estimate, { monthlyBilled: monthlyBilledEstimate });
     const {
-      defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept, acceptance,
-    } = await resolveEstimateAcceptance(estimate, estimateDataForIntelligence, pricingBundle);
+      defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
+      recurringMultiHourOfficeSchedule, acceptance,
+    } = await resolveEstimateAcceptance(estimate, estimateDataForIntelligence, rawPricingBundle);
+    // Non-sign-before-pay recurring >2h jobs hide self-booking and approve
+    // slotless; close annual prepay on /data so the UI matches /accept's
+    // slot-required prepay guard (Codex r1 P2).
+    const closePrepayForMultiHour = recurringMultiHourOfficeSchedule
+      && !require('../services/estimate-converter').isTermiteAnnualSignBeforePayAccept(estimate, estimateDataForIntelligence, 'prepay_annual');
+    const pricingBundle = closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle;
     const trenchingReviewBeforeBooking = !quoteRequirement.quoteRequired
       && estimateTrenchingReviewRequired(estimateDataForIntelligence);
     const recurringServicesForIntelligence = recurringServicesWithSupplements(
@@ -32718,6 +32921,13 @@ async function composeEstimateDataPayload(estimate, {
       billByInvoice: effectiveInvoiceMode,
       paymentMethodPreference: null,
     });
+    const oneTimeMultiHourForData = acceptance?.mode !== 'existing_appointment'
+      && require('../services/pricing-engine/service-duration')
+        .evaluateMultiHourOfficeSchedule(estimate, depositEstData, { serviceMode: 'one_time' }).multiHourOfficeSchedule;
+    if (oneTimeMultiHourForData && cardHoldOneTimePolicyForData.required) {
+      cardHoldOneTimePolicyForData.required = false;
+      cardHoldOneTimePolicyForData.exemptReason = 'multi_hour_office_schedule';
+    }
     // Recurring card-on-file policy for the React capture UI — the page
     // enforces it on a recurring accept with the pay-per-application choice,
     // and on the prepay choice too when GATE_PREPAY_CARD_AND_CHARGE is on
@@ -32747,6 +32957,9 @@ async function composeEstimateDataPayload(estimate, {
         billByInvoice: effectiveInvoiceMode,
       }),
     });
+    if (!depositStructuralOneTime && recurringMultiHourOfficeSchedule) {
+      RecurringCards.applyMultiHourOfficeScheduleExemption(recurringCardPolicyForData, { multiHourOfficeSchedule: true });
+    }
     // Card lane supersedes the deposit (mirrors the accept gate) — the
     // client keys the deposit modal off this policy, so during the rollout
     // window with both flags on it must see required:false or the "$0
@@ -34651,3 +34864,4 @@ async function projectPrepayAcceptCredits(estimate, customerId, projectedDue, co
 
 module.exports.oneTimeChoiceClassificationItems = oneTimeChoiceClassificationItems;
 module.exports.projectPrepayAcceptCredits = projectPrepayAcceptCredits;
+module.exports.closeAnnualPrepayOnBundle = closeAnnualPrepayOnBundle;

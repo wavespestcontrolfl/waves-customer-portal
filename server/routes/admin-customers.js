@@ -778,7 +778,7 @@ function isSchedulableOneTimeEstimateLine(line) {
   return !(text.includes('waveguard') && (text.includes('setup') || text.includes('membership')));
 }
 
-function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurringDiscounted = false, includeSourceLines = false }) {
+function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurringDiscounted = false, includeSourceLines = false, durationState = null }) {
   const name = String(line?.displayName || line?.label || line?.name || line?.serviceName || line?.service || '').trim();
   if (!name) return null;
   // Per-VISIT fields first; the monthly fields are a last resort and carry
@@ -860,6 +860,8 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
   };
   const rawServiceKey = String(line?.service || matched?.service_key || '').trim();
   const resolvedServiceKey = CATALOG_TO_ENGINE_KEY[rawServiceKey] || rawServiceKey;
+  const durationFields = require('../services/pricing-engine/service-duration')
+    .resolveAdminScheduleLineDuration(line, matched, estimate, kind, durationState);
   return {
     serviceId: matched?.id || null,
     serviceKey: matched?.service_key || line?.service || null,
@@ -869,7 +871,7 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
     billingType: matched?.billing_type || (kind === 'recurring' ? 'recurring' : 'one_time'),
     frequency: matched?.frequency || line?.frequency || null,
     visitsPerYear: matched?.visits_per_year || line?.visitsPerYear || null,
-    duration: matched?.default_duration_minutes || null,
+    ...durationFields,
     price,
     cadence: schedulerCadence,
     intervalDays: cadence === 'every_6_weeks' ? 42 : null,
@@ -1129,15 +1131,16 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
     && schedulableOneTimeList.length === 0;
   const suppressFallback = onlyFilteredBillingRows && !hasRecurringEstimateTotal;
 
+  const durationState = { exclusionAllocated: false };
   const lines = [
     ...recurringSvcList.map((line, index) => {
-      const formatted = formatEstimateLine(line, { kind: 'recurring', estimate, serviceIndex, parentRecurringDiscounted, includeSourceLines });
+      const formatted = formatEstimateLine(line, { kind: 'recurring', estimate, serviceIndex, parentRecurringDiscounted, includeSourceLines, durationState });
       return formatted && includeSourceLines
         ? { ...formatted, sourceLine: line, sourceLineKey: `recurring:${index}`, parentRecurringDiscounted }
         : formatted;
     }),
     ...schedulableOneTimeList.map((line, index) => {
-      const formatted = formatEstimateLine(line, { kind: 'one_time', estimate, serviceIndex });
+      const formatted = formatEstimateLine(line, { kind: 'one_time', estimate, serviceIndex, durationState });
       return formatted && includeSourceLines
         ? { ...formatted, sourceLine: line, sourceLineKey: `one_time:${index}` }
         : formatted;
@@ -1185,6 +1188,7 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
       matched = serviceIndex.byKey.get('palm_injection') || null;
       if (!matched) return lines;
     }
+    const { serviceDurationMinutes } = require('../services/service-library');
     lines.push({
       serviceId: matched?.id || null,
       serviceKey: matched?.service_key || null,
@@ -1194,7 +1198,7 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
       billingType: matched?.billing_type || (fallbackIsRecurring ? 'recurring' : 'one_time'),
       frequency: matched?.frequency || null,
       visitsPerYear: matched?.visits_per_year || null,
-      duration: matched?.default_duration_minutes || null,
+      duration: matched ? serviceDurationMinutes(matched, matched.default_duration_minutes || null) : null,
       price: fallbackPrice,
       cadence: fallbackIsRecurring ? 'quarterly' : 'one_time',
       source: fallbackIsRecurring ? 'recurring' : 'one_time',
@@ -3458,7 +3462,7 @@ router.get('/:id/schedule-estimates', requireAdmin, async (req, res, next) => {
         .where((q) => q.where({ is_active: true }).orWhere({ service_key: 'mosquito_seasonal' }))
         .select(
           'id', 'service_key', 'name', 'short_name', 'category', 'billing_type',
-          'frequency', 'visits_per_year', 'default_duration_minutes',
+          'frequency', 'visits_per_year', 'default_duration_minutes', 'min_duration_minutes',
           'base_price', 'price_range_min', 'price_range_max',
         )
         .catch(() => []),

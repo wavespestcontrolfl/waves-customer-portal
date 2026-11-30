@@ -124,7 +124,7 @@ describe('a refused plan quote (RESTART_STATE_CHANGED / PLAN_START_STATE_CHANGED
 
   it('shows the banner on the website flow\'s quote step, where booking is off (codex pre-push P1)', () => {
     const at = pageSource.indexOf('<WebsiteEstimateFlow');
-    const flow = pageSource.slice(at, pageSource.indexOf('canBook={canShowSlotPicker && cta.canAccept}', at));
+    const flow = pageSource.slice(at, pageSource.indexOf('canBook={(canShowSlotPicker || (multiHourManualScheduleAccept && !staleQuoteNote)) && cta.canAccept}', at));
     expect(flow).toContain('quoteNotice={staleQuoteNote ? slotIssueBanner : null}');
   });
 
@@ -157,7 +157,7 @@ describe('a refused plan quote (RESTART_STATE_CHANGED / PLAN_START_STATE_CHANGED
     expect(pageSource.match(/disabled=\{readOnlyPreview \|\| consumerNoticeBlocked \|\| !!staleQuoteNote \|\| /g)).toHaveLength(2);
     expect(pageSource).toContain("const canShowSlotPicker = acceptance.mode === 'standard_slot_pick' && !staleQuoteNote;");
     expect(pageSource.match(/const canShowSlotPicker = /g)).toHaveLength(1);
-    expect(pageSource).toContain('canBook={canShowSlotPicker && cta.canAccept}');
+    expect(pageSource).toContain('canBook={(canShowSlotPicker || (multiHourManualScheduleAccept && !staleQuoteNote)) && cta.canAccept}');
   });
 
   it('keeps its banner above the slot banners, below only a stuck hold release', () => {

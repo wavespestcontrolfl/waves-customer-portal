@@ -43,7 +43,7 @@ describeWithPostgres('pending estimates in the appointment picker (PostgreSQL)',
       CREATE TEMP TABLE services (
         id uuid, service_key text, name text, short_name text, category text,
         billing_type text, frequency text, visits_per_year integer,
-        default_duration_minutes integer, base_price numeric, price_range_min numeric,
+        default_duration_minutes integer, min_duration_minutes integer, base_price numeric, price_range_min numeric,
         price_range_max numeric, is_active boolean
       );
       CREATE TEMP TABLE scheduled_services (

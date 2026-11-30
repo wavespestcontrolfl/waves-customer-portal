@@ -3927,6 +3927,9 @@ function generateEstimate(input) {
     if (line && PRICE_RULE_FIX_SERVICES.has(line.service)) line.legacyPricingRules = legacyPricingRules(input, line.service === 'commercial_pest' ? 'pest_control' : null);
   }
 
+  const { stampLineItemDurations } = require('./service-duration');
+  stampLineItemDurations(lineItems, property);
+
   // ── 8. Build estimate output ───────────────────────────────
   return {
     // Property
