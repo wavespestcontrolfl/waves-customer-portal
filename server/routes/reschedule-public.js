@@ -896,7 +896,24 @@ async function saveVisitPin(svc, location, address) {
   }
 }
 
-async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove }) {
+function rescheduleAvailabilityPayload(availability, range) {
+  const { stripMakeRoomFlag } = require('./booking')._internals;
+  const clean = stripMakeRoomFlag(availability);
+  return {
+    slots: clean.slots,
+    days: clean.days,
+    nearby: availability.nearby,
+    rangeFrom: range.rangeFrom,
+    rangeTo: range.rangeTo,
+  };
+}
+
+function rescheduleMakeRoomAllowed(svc, rangeFrom, rangeTo, singleMove, allowMakeRoom) {
+  if (allowMakeRoom !== undefined) return allowMakeRoom;
+  return !svc.visit_id && !pickerMayReanchor(svc, rangeFrom, rangeTo, singleMove);
+}
+
+async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom }) {
   const booking = require('./booking');
   const { resolveBookingCoords, buildBookingAvailability, normalizeBookingServiceKey, bookInsertionOffersLive } = booking._internals;
 
@@ -925,6 +942,7 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
   // checks — only the offered geometry.
   const serviceKey = normalizeBookingServiceKey(svc.service_type);
   const serviceIdentity = { catalogServiceKey: svc.service_key_snapshot || null, serviceType: svc.service_type || null };
+  const allowMakeRoomOffer = rescheduleMakeRoomAllowed(svc, rangeFrom, rangeTo, singleMove, allowMakeRoom);
   const availability = await buildBookingAvailability({
     lat,
     lng,
@@ -939,6 +957,7 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     // The two list routes also omit it while a late-move limit holds the page back: the limit
     // drops later days AFTER this build, so the route check could not judge its floor on the final list.
     ...(offer ? { surface: 'reschedule' } : {}),
+    allowMakeRoom: allowMakeRoomOffer,
     serviceKey,
     serviceIdentity,
     // Self-serve surface — a new target starting within the notice window
@@ -1083,13 +1102,7 @@ router.get('/:token', async (req, res, next) => {
       // moveLimit. Gate off / missed visit / unreadable history: key omitted.
       ...limited.payload,
       availability: availability
-        ? {
-          slots: availability.slots,
-          days: availability.days,
-          nearby: availability.nearby,
-          rangeFrom: range.rangeFrom,
-          rangeTo: range.rangeTo,
-        }
+        ? rescheduleAvailabilityPayload(availability, range)
         : null,
     });
   } catch (err) {
@@ -1169,13 +1182,7 @@ router.post('/:token/find-slots', findSlotsLimiter, async (req, res, next) => {
       understood: when.understood,
       window: { date_from: when.dateFrom, date_to: when.dateTo },
       time_of_day: when.timeOfDay,
-      availability: {
-        slots: availability.slots,
-        days: availability.days,
-        nearby: availability.nearby,
-        rangeFrom: range.rangeFrom,
-        rangeTo: range.rangeTo,
-      },
+      availability: rescheduleAvailabilityPayload(availability, range),
     });
   } catch (err) {
     next(err);
@@ -1377,7 +1384,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
         ...(nextVisit ? { nextVisit } : {}),
         ...limited.payload,
         availability: refreshed
-          ? { slots: refreshed.slots, days: refreshed.days, nearby: refreshed.nearby, rangeFrom: range.rangeFrom, rangeTo: range.rangeTo }
+          ? rescheduleAvailabilityPayload(refreshed, range)
           : null,
       });
     };
@@ -1558,6 +1565,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
             ...(await dayPromiseMoveIntent(svc)),
             // GATE_VISIT_HOLD: the customer's own link is the "I will call you when ready" call; it ends a hold.
             ...holdRelease,
+            allowMakeRoom: slot.make_room === true,
             // No arrivalGraceMinutes (owner ruling 2026-09-28, scope cut
             // Codex r1 P1 #5314): this page's own commit runs a STRICT
             // pre-verify travel probe that a grace-kept slot would fail

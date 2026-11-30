@@ -362,6 +362,84 @@ function seriesWindowChanged(sib, updateData, sibDateChanges, anchorTechChanges)
     || String(updateData.window_start).slice(0, 5) !== String(sib.window_start || '').slice(0, 5));
 }
 
+async function rescheduleStopPin(trx, serviceId, service) {
+  const stopCoords = await resolveStopCoords(trx, serviceId);
+  if (stopCoords?.lat != null && stopCoords?.lng != null) {
+    return { lat: Number(stopCoords.lat), lng: Number(stopCoords.lng) };
+  }
+  if (service?.lat != null && service?.lng != null) {
+    return { lat: Number(service.lat), lng: Number(service.lng) };
+  }
+  if (service?.customer_id) {
+    const cust = await trx('customers').where({ id: service.customer_id }).first('latitude', 'longitude');
+    if (cust?.latitude != null && cust?.longitude != null) {
+      return { lat: Number(cust.latitude), lng: Number(cust.longitude) };
+    }
+  }
+  return null;
+}
+
+async function maybeApplyRescheduleMakeRoom(trx, {
+  options, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, useArrivalWindows, sharedHourAllowed,
+}) {
+  if (!options?.allowMakeRoom) return;
+  const { bookingMakeRoomMode } = require('./scheduling/booking-make-room');
+  const { capacityEnabled } = require('./scheduling/policy');
+  if (bookingMakeRoomMode() !== 'on' || capacityEnabled()
+    || !keptTechId || !updates.window_start || !occupancyGateEnd
+    || useArrivalWindows || sharedHourAllowed || service.visit_id) {
+    throw Object.assign(new Error('That time is no longer open. Here are the latest available times.'), {
+      statusCode: 409, isOperational: true, code: 'SLOT_TAKEN',
+    });
+  }
+  const booking = require('../routes/booking');
+  const {
+    loadBookingConfig, bookingExpectedMinutes, loadTechShifts,
+    bookingMakeRoomAdmit, bookingMakeRoomPlacement, bookingProspectiveService, bookingCapabilityRows,
+  } = booking._internals;
+  const { parseHHMM } = require('./scheduling/window-rules');
+  const duration = Number(service.estimated_duration_minutes) > 0
+    ? Number(service.estimated_duration_minutes)
+    : (parseHHMM(occupancyGateEnd) - parseHHMM(updates.window_start) || 60);
+  const point = await rescheduleStopPin(trx, serviceId, service);
+  if (!point) {
+    throw Object.assign(new Error('That time is no longer open. Here are the latest available times.'), {
+      statusCode: 409, isOperational: true, code: 'SLOT_TAKEN',
+    });
+  }
+  const [config, shiftOf, expectedMinutes] = await Promise.all([
+    loadBookingConfig(),
+    loadTechShifts(trx),
+    bookingExpectedMinutes(trx, '', duration, {
+      catalogServiceKey: service.service_key_snapshot || null,
+      serviceType: service.service_type || null,
+    }),
+  ]);
+  const zoneSlug = await require('./scheduling/zone-route-days').resolveZoneRouteDaySlug({ lat: point.lat, lng: point.lng, conn: trx });
+  const serviceIdentity = service.service_type ? { serviceType: service.service_type } : null;
+  const excludeServiceIds = [...new Set([String(serviceId), ...(options.excludeServiceIds || []).map(String)])];
+  const { applyMakeRoomAtConfirm } = require('./scheduling/booking-make-room-accept');
+  const res = await applyMakeRoomAtConfirm(trx, {
+    date: newDateStr,
+    startTime: updates.window_start,
+    techId: keptTechId,
+    durationMinutes: duration,
+    point,
+    candidateExpectedMinutes: expectedMinutes,
+    prospectiveService: bookingProspectiveService({ serviceIdentity }),
+    capabilityRows: bookingCapabilityRows({ serviceIdentity }),
+    zoneSlug,
+    excludeServiceIds,
+    admit: bookingMakeRoomAdmit({ today: new Date(), duration, config, shiftOf, selfServeNotice: true, technicianId: keptTechId }),
+    placement: bookingMakeRoomPlacement({ lat: point.lat, lng: point.lng, duration, candidateExpectedMinutes: expectedMinutes, excludeServiceIds, conn: trx }),
+  });
+  if (!res?.applied) {
+    throw Object.assign(new Error('That time is no longer open. Here are the latest available times.'), {
+      statusCode: 409, isOperational: true, code: 'SLOT_TAKEN',
+    });
+  }
+}
+
 async function probeMoveConflicts({
   conn, target, excludeServiceIds, options = {}, travel, arrivalExcludeServiceIds,
 }) {
@@ -2620,6 +2698,9 @@ class SmartRebooker {
         }
       }
       const sharedHourAllowed = isSharedArrivalMoveAllowed({ initiatedBy, options, service, keptTechId, overlapAdvisory });
+      await maybeApplyRescheduleMakeRoom(trx, {
+        options, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, useArrivalWindows, sharedHourAllowed,
+      });
       let sharedRouteOrder = null;
       if (shouldRunKeptTechOverlap({ keptTechId, updates, occupancyGateEnd, useArrivalWindows, sharedHourAllowed })) {
         const overlap = await require('./visit-hold').excludeHeld(trx('scheduled_services')

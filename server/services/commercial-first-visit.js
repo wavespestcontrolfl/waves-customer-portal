@@ -329,6 +329,7 @@ function availabilityFor(context, { rangeFrom, rangeTo, config, offer = false })
     // bookInsertionOffersLive() is live (the inspection page's contract, see inspection-public.js).
     capacityPlacement: booking.bookInsertionOffersLive(),
     bookArrivalGrace: true,
+    allowMakeRoom: true,
     mintSignedOffers: false,
   });
 }
@@ -341,10 +342,13 @@ async function firstVisitAvailability(estimate, { conn = db } = {}) {
   const config = await context.booking.loadBookingConfig();
   const range = bookingRange(config);
   const availability = await availabilityFor(context, { ...range, config, offer: true });
+  const clean = context.booking.stripMakeRoomFlag
+    ? context.booking.stripMakeRoomFlag(availability)
+    : availability;
   return {
     ok: true,
-    days: availability.days,
-    slots: availability.slots,
+    days: clean.days,
+    slots: clean.slots,
     nearby: availability.nearby,
     rangeFrom: range.rangeFrom,
     rangeTo: range.rangeTo,
@@ -540,6 +544,7 @@ async function bookFirstVisit(estimate, { date, time, openFor }) {
       isCallback: false,
       dedupeLane: false,
       expectedLocation: location,
+      allowMakeRoom: slot.make_room === true,
       alertLabel: ALERT_LABEL,
       billing: { estimatedPrice: plan.pricePerVisit },
       estimateGuard: guard,

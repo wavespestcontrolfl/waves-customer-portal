@@ -1012,6 +1012,7 @@ async function buildAvailabilityForLead(coords, { rangeFrom, rangeTo, config, du
     // the rebuild and the commit run in the same request, so both see the
     // same gate and grace value.
     bookArrivalGrace: true,
+    allowMakeRoom: true,
     ...(timeOfDay ? { timeOfDay } : {}),
     ...(zoneInputs ? {
       zoneFunnelAddress: zoneInputs.address,
@@ -1023,9 +1024,11 @@ async function buildAvailabilityForLead(coords, { rangeFrom, rangeTo, config, du
 }
 
 function shapeAvailability(availability, range) {
+  const { stripMakeRoomFlag } = require('./booking')._internals;
+  const clean = stripMakeRoomFlag(availability);
   return {
-    slots: availability.slots,
-    days: availability.days,
+    slots: clean.slots,
+    days: clean.days,
     nearby: availability.nearby,
     rangeFrom: range.rangeFrom,
     rangeTo: range.rangeTo,
@@ -2551,6 +2554,7 @@ async function bookAssessmentVisit({
       // refuses (409) under its customer fence if the customer's stored pin
       // has moved since (Codex #4737 r5 P1).
       expectedLocation: bookingLocation,
+      allowMakeRoom: bookingSlot.make_room === true,
       alertLabel,
       leadDedupe,
       // The estimate-token page's in-transaction re-check (estimate-assessment-public.js); absent for a lead link.
