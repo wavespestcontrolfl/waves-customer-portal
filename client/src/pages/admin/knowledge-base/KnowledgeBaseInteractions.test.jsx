@@ -180,6 +180,27 @@ describe("Unified Knowledge interactions", () => {
     expect(screen.getByText(/236 docs · 236 chunks/)).toBeInTheDocument();
   });
 
+  it("paginates collections larger than 50 entries so rows 51+ stay browsable", async () => {
+    const pageTwoEntry = { ...ENTRY, id: "kb-51", title: "Page two cited fact" };
+    adminFetch.mockImplementation(async (path) => {
+      if (path.includes("page=2")) return { entries: [pageTwoEntry], total: 120 };
+      if (path.startsWith("/admin/kb?")) return { entries: [ENTRY], total: 120 };
+      return {};
+    });
+
+    surface(<BrowseTab showFeedback={vi.fn()} onRefresh={vi.fn()} isMobile={false} canEdit />);
+    expect(await screen.findByText("Page 1 of 3")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Page two cited fact")).toBeInTheDocument();
+    expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+    expect(adminFetch).toHaveBeenCalledWith(expect.stringContaining("page=2"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(await screen.findByText("Rodent exclusion protocol")).toBeInTheDocument();
+  });
+
   it("renders TokensTab self-contained inside Settings -> Integrations without a parent showFeedback prop", async () => {
     adminFetch.mockImplementation(async (path, options = {}) => {
       if (path === "/admin/kb/tokens/status") {

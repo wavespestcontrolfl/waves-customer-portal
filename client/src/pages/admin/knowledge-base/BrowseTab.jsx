@@ -54,8 +54,11 @@ function errorForEntry(error, id) {
   return error?.id === String(id) ? error.message : "";
 }
 
-function buildKbParams({ canEdit, view, filterCategory, filterStatus }) {
-  const params = new URLSearchParams({ limit: "50" });
+const PAGE_SIZE = 50;
+
+function buildKbParams({ canEdit, view, filterCategory, filterStatus, page = 1 }) {
+  const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
+  if (page > 1) params.set("page", String(page));
   if (filterCategory) params.set("category", filterCategory);
   if (filterStatus) params.set("status", filterStatus);
   if (canEdit) {
@@ -351,6 +354,37 @@ function BrowseListBody({ loading, loadError, onRetry, entries, searchQuery, sel
   );
 }
 
+function BrowsePagination({ page, total, loading, hidden, onPageChange }) {
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (hidden || totalPages <= 1) return null;
+  return (
+    <nav
+      aria-label="Article pages"
+      className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border-hairline border-zinc-200 bg-white px-3 py-2"
+    >
+      <span className="text-ui-caption text-ink-secondary u-nums">
+        Page {page} of {totalPages}
+      </span>
+      <div className="flex items-center gap-2">
+        <Button
+          variant="secondary"
+          disabled={loading || page <= 1}
+          onClick={() => onPageChange(page - 1)}
+        >
+          Previous
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={loading || page >= totalPages}
+          onClick={() => onPageChange(page + 1)}
+        >
+          Next
+        </Button>
+      </div>
+    </nav>
+  );
+}
+
 export default function BrowseTab({
   showFeedback,
   onRefresh,
@@ -361,6 +395,7 @@ export default function BrowseTab({
   refreshToken = 0,
 }) {
   const [view, setView] = useState(canEdit ? initialView : "written");
+  const [page, setPage] = useState(1);
   const [entries, setEntries] = useState([]);
   const [total, setTotal] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
@@ -380,6 +415,10 @@ export default function BrowseTab({
   useEffect(() => {
     if (!canEdit && view !== "written") setView("written");
   }, [canEdit, view]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [view, searchQuery, filterCategory, filterStatus]);
 
   const beginWrite = (key) => {
     if (writesRef.current.has(key)) return false;
@@ -410,7 +449,7 @@ export default function BrowseTab({
         return;
       }
 
-      const params = buildKbParams({ canEdit, view, filterCategory, filterStatus });
+      const params = buildKbParams({ canEdit, view, filterCategory, filterStatus, page });
       const data = searchQuery.trim()
         ? await adminFetch(
           `/admin/kb/search?q=${encodeURIComponent(searchQuery)}&${params}`,
@@ -418,8 +457,13 @@ export default function BrowseTab({
         : await adminFetch(`/admin/kb?${params}`);
       if (sequence !== requestSequence.current) return;
       const list = searchQuery.trim() ? (data.results || []) : (data.entries || []);
+      const nextTotal = searchQuery.trim() ? list.length : (data.total || 0);
+      if (page > 1 && list.length === 0 && nextTotal > 0) {
+        setPage((current) => Math.max(1, current - 1));
+        return;
+      }
       setEntries(list);
-      setTotal(searchQuery.trim() ? list.length : (data.total || 0));
+      setTotal(nextTotal);
     } catch {
       if (sequence !== requestSequence.current) return;
       setEntries([]);
@@ -428,7 +472,7 @@ export default function BrowseTab({
     } finally {
       if (sequence === requestSequence.current) setLoading(false);
     }
-  }, [canEdit, view, filterCategory, filterStatus, searchQuery]);
+  }, [canEdit, view, filterCategory, filterStatus, searchQuery, page]);
 
   useEffect(() => {
     load();
@@ -611,6 +655,13 @@ export default function BrowseTab({
             canEdit={canEdit}
             readOnly={readOnly}
             onSelect={selectEntry}
+          />
+          <BrowsePagination
+            page={page}
+            total={total}
+            loading={loading}
+            hidden={Boolean(searchQuery.trim()) || view === "ops-rules"}
+            onPageChange={setPage}
           />
         </div>
 
