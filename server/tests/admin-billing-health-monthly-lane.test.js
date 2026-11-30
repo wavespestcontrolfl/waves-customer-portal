@@ -45,7 +45,7 @@ jest.mock('../middleware/admin-auth', () => ({
 const express = require('express');
 const db = require('../models/db');
 const StripeService = require('../services/stripe');
-const { MONTHLY_LANE_SQL } = require('../services/billing-lane');
+const { MONTHLY_LANE_SQL, MEMBERSHIP_TIER_SQL } = require('../services/billing-lane');
 const router = require('../routes/admin-billing-health');
 
 // Recording query builder: every chain method returns the same recorder and
@@ -214,16 +214,22 @@ describe('billing-health population queries select the monthly LANE', () => {
   const hasRatePredicate = (rec) =>
     rec.calls.some((c) => c[0] === 'where' && /^(c\.)?monthly_rate$/.test(String(c[1])) && c[2] === '>' && c[3] === 0);
   const hasLaneSql = (rec) => rec.calls.some((c) => c[0] === 'whereRaw' && c[1] === MONTHLY_LANE_SQL);
+  const hasMembershipSql = (rec) => rec.calls.some((c) => c[0] === 'whereRaw' && c[1] === MEMBERSHIP_TIER_SQL);
 
-  test('GET /billing-health: every monthly_rate > 0 population query also applies MONTHLY_LANE_SQL', async () => {
+  test('GET /billing-health: every monthly_rate > 0 population query applies MONTHLY_LANE_SQL (7) or MEMBERSHIP_TIER_SQL (2)', async () => {
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/admin/billing-health`);
       expect(res.status).toBe(200);
     });
     const rateScoped = customersRecorders.filter(hasRatePredicate);
-    // billable, enabled, disabled, paused, chargeable, unchargeable, noMethod
-    expect(rateScoped).toHaveLength(7);
-    for (const rec of rateScoped) expect(hasLaneSql(rec)).toBe(true);
+    // 7 monthly-lane queries (billable, enabled, disabled, paused, chargeable,
+    // unchargeable, noMethod) + 2 all-recurring-plans queries (total, chargeable).
+    expect(rateScoped).toHaveLength(9);
+    const monthlyScoped = rateScoped.filter(hasLaneSql);
+    const membershipScoped = rateScoped.filter(hasMembershipSql);
+    expect(monthlyScoped).toHaveLength(7);
+    expect(membershipScoped).toHaveLength(2);
+    for (const rec of rateScoped) expect(hasLaneSql(rec) || hasMembershipSql(rec)).toBe(true);
   });
 
   test('GET /billing-health/at-risk: the no-payment-method list is lane-scoped', async () => {

@@ -99,7 +99,7 @@ export default function DashboardPageV2() {
     data, kpis, compare, salesCapture, funnel, aging, mrrTrend, cohort, capAlloc,
     callsBySource, leadsBySource, channelMix, leadFunnel, channelRoi, serviceLines, mix,
     revenueByCity, reviewTrend, today, billing, alerts, kpiHistory, ebitda, officeCost, crossSell, opsMetrics,
-    mrrBridge, revenueOverview, churnReasons, staleVisits, buyerView,
+    mrrBridge, recurringPlansBridge, revenueOverview, churnReasons, staleVisits, buyerView,
     opsScoreboard, weeklyBi, organicTraffic, reportEngagement, cashForecast,
   } = values;
   const kpiTargets = useMemo(() => Object.fromEntries(
@@ -282,6 +282,7 @@ export default function DashboardPageV2() {
           onRetry={retryFeed}
           mrrTrend={mrrTrend}
           mrrBridge={mrrBridge}
+          recurringPlansBridge={recurringPlansBridge}
           churnReasons={churnReasons}
           cohort={cohort}
           reviewTrend={reviewTrend}

@@ -2715,6 +2715,17 @@ router.delete('/widgets/:id', requireAiChartsEnabled, async (req, res, next) => 
   }
 });
 
+// GET /api/admin/dashboard/recurring-plans-bridge?months=12
+// All active WaveGuard recurring plans across every billing lane (per-application,
+// annual prepay, monthly dues, per-visit). Distinct from MRR (#3669).
+router.get('/recurring-plans-bridge', dashboardCache, async (req, res, next) => {
+  try {
+    const { computeRecurringPlansBridge } = require('../services/recurring-plans-bridge');
+    const months = Math.max(1, Math.min(24, parseInt(req.query.months, 10) || 12));
+    res.json(await computeRecurringPlansBridge(months));
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/dashboard/organic-traffic — GSC + GA4 trailing 30d vs prior 30d ($0 read-only)
 router.get('/organic-traffic', dashboardCache, async (_req, res, next) => {
   try {

@@ -10,6 +10,7 @@ const { renderRequiredSmsTemplate } = require('../services/sms-template-renderer
 const { logAutopay } = require('../services/autopay-log');
 const { etDateString, etParts, addETDays } = require('../utils/datetime-et');
 const { isPaused, autopayActivePredicate } = require('../services/autopay-eligibility');
+const { whereRecurringPlanCustomer } = require('../services/mrr-breakdown');
 const { MONTHLY_LANE_SQL, resolveBillingLane, findLiveStampedDuesInvoice } = require('../services/billing-lane');
 const { withCustomerBillingLock } = require('../utils/customer-billing-lock');
 const { hasUnresolvedSiblingStripeOutcome, deriveMonthlyChargeIdempotencyKey } = require('../services/retry-collectibility');
@@ -680,6 +681,26 @@ router.post('/customers/:id/charge-now', async (req, res, next) => {
  * GET /api/admin/billing-health
  * Returns a dashboard-ready snapshot of autopay health.
  */
+async function queryRecurringPlansBillingSummary(now, chargeableSql, chargeableBinding) {
+  try {
+    const [totalRow, coveredRow] = await Promise.all([
+      whereRecurringPlanCustomer(db('customers as c'), db, 'c')
+        .count('* as n')
+        .first(),
+      whereRecurringPlanCustomer(db('customers as c'), db, 'c')
+        .whereRaw(chargeableSql, [chargeableBinding])
+        .count('* as n')
+        .first(),
+    ]);
+    const total = parseInt(totalRow?.n || 0, 10);
+    const chargeable = parseInt(coveredRow?.n || 0, 10);
+    return { total, autopay_chargeable: chargeable, uncovered: Math.max(0, total - chargeable) };
+  } catch (err) {
+    logger.warn(`[billing-health] recurring_plans summary failed: ${err.message}`);
+    return null;
+  }
+}
+
 router.get('/billing-health', async (req, res, next) => {
   try {
     const now = new Date();
@@ -814,6 +835,8 @@ router.get('/billing-health', async (req, res, next) => {
       )
       .count('* as n').first();
 
+    const recurringPlansSummary = await queryRecurringPlansBillingSummary(now, chargeableSql, chargeableBinding);
+
     res.json({
       summary: {
         total_billable: totalBillable,
@@ -828,6 +851,7 @@ router.get('/billing-health', async (req, res, next) => {
         in_retry_queue: parseInt(inRetry.n) || 0,
         escalated_last_30_days: parseInt(escalated.n) || 0,
         expiring_cards_60_days: parseInt(expiringCards.n) || 0,
+        ...(recurringPlansSummary ? { recurring_plans: recurringPlansSummary } : {}),
       },
     });
   } catch (err) { next(err); }

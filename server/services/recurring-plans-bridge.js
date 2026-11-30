@@ -1,0 +1,176 @@
+'use strict';
+
+/**
+ * All Recurring Plans trend & monthly movement bridge across EVERY billing
+ * lane (per-application, annual prepay, monthly dues, per-visit).
+ *
+ * Distinct from MRR (#3669): MRR (`mrr_snapshots`, `customer_mrr_snapshots`)
+ * measures the monthly-dues lane only. This module surfaces the full WaveGuard
+ * recurring-plan population (MEMBERSHIP_TIER_SQL + monthly_rate > 0, internal
+ * accounts excluded) reconstructed from customer lifecycle dates at current
+ * plan rates — clearly marked `reconstructed: true` so it never masquerades as
+ * snapshot-exact MRR.
+ *
+ * Read-only, $0 cost.
+ */
+const db = require('../models/db');
+const { etDateString } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
+const { MEMBERSHIP_TIER_SQL, resolveBillingLane } = require('./billing-lane');
+const { CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('./customer-stages');
+const { excludeInternalTestCustomers } = require('./mrr-breakdown');
+
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+function monthKeysEndingAt(today, count) {
+  const y = Number(String(today).slice(0, 4));
+  const m = Number(String(today).slice(5, 7));
+  const keys = [];
+  for (let i = count - 1; i >= 0; i -= 1) {
+    const d = new Date(Date.UTC(y, m - 1 - i, 1));
+    const yy = d.getUTCFullYear();
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    keys.push(`${yy}-${mm}-01`);
+  }
+  return keys;
+}
+
+function monthLabelOf(monthKey) {
+  const mIdx = Number(String(monthKey).slice(5, 7)) - 1;
+  return `${MONTH_ABBR[mIdx]} ’${String(monthKey).slice(2, 4)}`;
+}
+
+function isLivePlanMember(row) {
+  return row.active === true
+    && row.deleted_at == null
+    && CUSTOMER_STAGES.includes(row.pipeline_stage);
+}
+
+function exitMonthOf(row) {
+  if (isLivePlanMember(row)) return null;
+  const rawDate = dateOnlyString(row.churned_at)
+    || (['churned', 'dormant'].includes(row.pipeline_stage) ? dateOnlyString(row.stage_changed_et) : null)
+    || dateOnlyString(row.deleted_et);
+  return rawDate ? rawDate.slice(0, 7) : null;
+}
+
+function buildRecurringPlansSeries(rows, { months = 12, today = etDateString() } = {}) {
+  const clamped = Math.max(1, Math.min(24, parseInt(months, 10) || 12));
+  const keys = monthKeysEndingAt(today, clamped);
+  const currentYm = String(today).slice(0, 7);
+
+  const normalized = rows.map((r) => {
+    const live = isLivePlanMember(r);
+    // GATE_CANCEL_FLOW_V2 clears monthly_rate + waveguard_tier on cancel after
+    // snapshotting the plan rate into churn_mrr; read churn_mrr for inactive rows.
+    const rate = live
+      ? Math.max(0, parseFloat(r.monthly_rate) || 0)
+      : Math.max(0, parseFloat(r.monthly_rate) || parseFloat(r.churn_mrr) || 0);
+    const convDate = dateOnlyString(r.conversion_date);
+    const convYm = convDate ? convDate.slice(0, 7) : null;
+    const exitYm = exitMonthOf(r);
+    const lane = resolveBillingLane(r).mode || 'other';
+    return { rate, convYm, exitYm, live, lane };
+  }).filter((r) => r.rate > 0);
+
+  const series = keys.map((key) => {
+    const ym = key.slice(0, 7);
+    let activeMonthly = 0;
+    let activeCustomers = 0;
+    let addedMonthly = 0;
+    let addedCount = 0;
+    let lostMonthly = 0;
+    let lostCount = 0;
+
+    for (const r of normalized) {
+      if (r.convYm === ym) {
+        addedMonthly += r.rate;
+        addedCount += 1;
+      }
+      if (r.exitYm === ym) {
+        lostMonthly += r.rate;
+        lostCount += 1;
+      }
+      const startedByEnd = r.convYm != null && r.convYm <= ym;
+      const activeAtEnd = ym === currentYm
+        ? r.live
+        : startedByEnd && (r.live || (r.exitYm != null && r.exitYm > ym));
+      if (activeAtEnd) {
+        activeMonthly += r.rate;
+        activeCustomers += 1;
+      }
+    }
+
+    return {
+      month: key,
+      label: monthLabelOf(key),
+      inProgress: ym === currentYm,
+      reconstructed: true,
+      monthly: round2(activeMonthly),
+      customers: activeCustomers,
+      added: { monthly: round2(addedMonthly), count: addedCount },
+      lost: { monthly: round2(lostMonthly), count: lostCount },
+      net: round2(addedMonthly - lostMonthly),
+    };
+  });
+
+  const byLane = {};
+  let currentCustomers = 0;
+  let currentMonthly = 0;
+  for (const r of normalized) {
+    if (!r.live) continue;
+    currentCustomers += 1;
+    currentMonthly += r.rate;
+    byLane[r.lane] = (byLane[r.lane] || 0) + 1;
+  }
+
+  return {
+    today,
+    reconstructed: true,
+    basis: 'customers_lifecycle',
+    summary: {
+      customers: currentCustomers,
+      monthly: round2(currentMonthly),
+      byLane,
+    },
+    months: series,
+  };
+}
+
+async function computeRecurringPlansBridge(months = 12, conn = db) {
+  const rows = await conn('customers as c')
+    .where((qb) => {
+      qb.where((live) => live.where('c.monthly_rate', '>', 0).whereRaw(MEMBERSHIP_TIER_SQL))
+        .orWhere((woundDown) => woundDown
+          .where('c.churn_mrr', '>', 0)
+          .where((tier) => tier.whereNull('c.waveguard_tier').orWhereRaw(MEMBERSHIP_TIER_SQL))
+          .where((inactive) => inactive
+            .where('c.active', false)
+            .orWhereNotNull('c.deleted_at')
+            .orWhereNotIn('c.pipeline_stage', CUSTOMER_STAGES))
+          .where((exit) => exit.whereNotNull('c.churned_at').orWhereIn('c.pipeline_stage', ['churned', 'dormant'])));
+    })
+    .modify(excludeInternalTestCustomers(conn))
+    .select(
+      'c.id',
+      'c.active',
+      'c.pipeline_stage',
+      'c.monthly_rate',
+      'c.churn_mrr',
+      'c.billing_mode',
+      'c.waveguard_tier',
+      'c.churned_at',
+      'c.deleted_at',
+      conn.raw(`${CONVERSION_DATE_SQL} as conversion_date`),
+      conn.raw("(c.pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date as stage_changed_et"),
+      conn.raw("(c.deleted_at AT TIME ZONE 'America/New_York')::date as deleted_et"),
+    );
+  return buildRecurringPlansSeries(rows, { months });
+}
+
+module.exports = {
+  buildRecurringPlansSeries,
+  computeRecurringPlansBridge,
+  monthKeysEndingAt,
+};
