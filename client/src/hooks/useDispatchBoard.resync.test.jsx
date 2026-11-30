@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { io } from 'socket.io-client';
+import { ADMIN_TOKEN_REFRESHED_EVENT } from '../lib/adminAuth';
 import { useDispatchBoard, RESYNC_DEBOUNCE_MS } from './useDispatchBoard';
 
 const socketHandlers = vi.hoisted(() => ({}));
@@ -254,6 +256,17 @@ describe('board recovery after a missed broadcast', () => {
     expect(result.current.boardStatus).toBe('stale');
     await settleDebounce(); // the post-connect recovery read fails
     expect(result.current.boardStatus).toBe('stale');
+  });
+
+  it('recreates the dispatch socket with the refreshed token when ADMIN_TOKEN_REFRESHED_EVENT fires', async () => {
+    const hook = await mounted();
+    io.mockClear();
+    localStorage.setItem('waves_admin_token', 'board-refreshed-jwt');
+    act(() => {
+      window.dispatchEvent(new CustomEvent(ADMIN_TOKEN_REFRESHED_EVENT, { detail: { token: 'board-refreshed-jwt' } }));
+    });
+    expect(io).toHaveBeenCalledWith(expect.objectContaining({ auth: { token: 'board-refreshed-jwt' } }));
+    hook.unmount();
   });
 });
 

@@ -41,6 +41,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
+import { bindStaffSocketTokenExpiry, subscribeAdminTokenRefresh } from '../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -313,6 +314,9 @@ export function useDispatchAlerts() {
     };
   }, [requestResync]);
 
+  const [socketAuthEpoch, setSocketAuthEpoch] = useState(0);
+  useEffect(() => subscribeAdminTokenRefresh(() => setSocketAuthEpoch((n) => n + 1)), []);
+
   // ---- socket subscription ----
   useEffect(() => {
     const token = localStorage.getItem('waves_admin_token');
@@ -370,14 +374,16 @@ export function useDispatchAlerts() {
     socket.on('dispatch:alert', handleAlert);
     socket.on('dispatch:alert_resolved', handleResolved);
     socket.on('connect', handleConnect);
+    const unbindTokenExpiry = bindStaffSocketTokenExpiry(socket, token);
 
     return () => {
       socket.off('dispatch:alert', handleAlert);
       socket.off('dispatch:alert_resolved', handleResolved);
       socket.off('connect', handleConnect);
+      unbindTokenExpiry();
       socket.disconnect();
     };
-  }, [hydrate, markResolved, requestResync]);
+  }, [hydrate, markResolved, requestResync, socketAuthEpoch]);
 
   // ---- resolve action ----
   // Optimistic removal: drop the row locally on success and let the

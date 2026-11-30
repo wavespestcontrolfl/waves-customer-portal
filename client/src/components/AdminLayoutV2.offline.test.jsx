@@ -609,4 +609,61 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
     expect(localStorage.getItem("waves_tech_route_snapshot")).toBeNull();
     expect(localStorage.getItem("waves_tech_offline_pass")).toBeNull();
   });
+
+  it("keeps mounted page state intact when another tab silently renews the exact same staff session", async () => {
+    const makeStaffJwt = (sig) => {
+      const h = btoa(JSON.stringify({ alg: "HS256", typ: "JWT" })).replace(/=/g, "");
+      const p = btoa(JSON.stringify({
+        technicianId: TECH.id,
+        role: TECH.role,
+        type: "access",
+        tokenVersion: 2,
+        mfa: true,
+        exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+      })).replace(/=/g, "");
+      return `${h}.${p}.${sig}`;
+    };
+    const token1 = makeStaffJwt("sig-one");
+    const token2 = makeStaffJwt("sig-two");
+    localStorage.setItem("waves_admin_token", token1);
+    const onMount = vi.fn();
+    function DraftPage() {
+      React.useEffect(() => { onMount(); }, []);
+      return <div>Unsaved draft page</div>;
+    }
+    vi.stubGlobal("fetch", vi.fn(async (url) => (String(url).endsWith("/admin/auth/me")
+      ? response(200, TECH)
+      : response(200, {}))));
+    render(
+      <MemoryRouter initialEntries={["/admin/today"]}>
+        <Routes>
+          <Route element={<AdminLayoutV2 />}>
+            <Route path="/admin/today" element={<DraftPage />} />
+          </Route>
+          <Route path="/admin/login" element={<div>Login</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Unsaved draft page")).toBeInTheDocument();
+    expect(onMount).toHaveBeenCalledTimes(1);
+
+    const refreshedEvents = [];
+    const onRefreshed = (e) => refreshedEvents.push(e.detail?.token);
+    window.addEventListener("waves:admin-token-refreshed", onRefreshed);
+    try {
+      localStorage.setItem("waves_admin_token", token2);
+      await act(async () => {
+        window.dispatchEvent(new StorageEvent("storage", {
+          key: "waves_admin_token",
+          oldValue: token1,
+          newValue: token2,
+        }));
+      });
+      expect(screen.getByText("Unsaved draft page")).toBeInTheDocument();
+      expect(onMount).toHaveBeenCalledTimes(1);
+      expect(refreshedEvents).toEqual([token2]);
+    } finally {
+      window.removeEventListener("waves:admin-token-refreshed", onRefreshed);
+    }
+  });
 });

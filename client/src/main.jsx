@@ -8,7 +8,7 @@ import { initNativePush } from './native/nativePush';
 import { initNativeLinks } from './native/nativeLinks';
 import { initNativeBackButton } from './native/nativeBackButton';
 import { initNativeChrome } from './native/nativeChrome';
-import { clearStaffDeviceData, getAdminAuthToken } from './lib/adminAuth';
+import { clearStaffDeviceData, getAdminAuthToken, handleExpiredStaffToken } from './lib/adminAuth';
 import { installStaffSessionGuard } from './lib/staffSessionGuard';
 import { installPortalVersionWatch } from './lib/portalVersion';
 import { handleVitePreloadError, stripNetworkOnlyParam, watchPageUse } from './lib/staleChunkReload';
@@ -27,7 +27,12 @@ installPortalVersionWatch();
 // A staff session the server refuses anywhere in the app (admin pages too)
 // deletes the offline route copy and offline pass, so a later no-signal
 // reopen of /tech cannot show customer data from a refused session.
-installStaffSessionGuard({ getToken: getAdminAuthToken, onRejected: clearStaffDeviceData, onEnrollmentRequired: clearStaffDeviceData });
+installStaffSessionGuard({
+  getToken: getAdminAuthToken,
+  onRejected: clearStaffDeviceData,
+  onEnrollmentRequired: clearStaffDeviceData,
+  onExpired: handleExpiredStaffToken,
+});
 
 // Stale-chunk healing for tabs that live across a deploy: Vite's dependency
 // preloader throws a plain Error that lazyWithRetry's chunk-message regex never

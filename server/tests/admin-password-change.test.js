@@ -98,16 +98,17 @@ describe('staff password rotation', () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.body.user.mustChangePassword).toBe(true);
-    expect(jwt.verify(response.body.token, 'test-secret')).toMatchObject({
+    expect(response.body.refreshToken).toBeUndefined();
+    const accessClaims = jwt.verify(response.body.token, 'test-secret');
+    expect(accessClaims).toMatchObject({
       technicianId: forcedTech.id,
       type: 'access',
       tokenVersion: 5,
     });
-    expect(jwt.verify(response.body.refreshToken, 'test-secret')).toMatchObject({
-      technicianId: forcedTech.id,
-      type: 'refresh',
-      tokenVersion: 5,
-    });
+    expect(accessClaims.jti).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+    expect(accessClaims.exp - accessClaims.iat).toBe(12 * 60 * 60);
+    // Forced password-change sessions never receive a 30-day refresh cookie.
+    expect(response.cookie).not.toHaveBeenCalledWith('waves_admin_refresh', expect.anything(), expect.anything());
   });
 
   test('rotates the hash and token version after verifying the current password', async () => {
@@ -130,7 +131,20 @@ describe('staff password rotation', () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.body.user.mustChangePassword).toBe(false);
+    expect(response.body.refreshToken).toBeUndefined();
     expect(jwt.verify(response.body.token, 'test-secret').tokenVersion).toBe(6);
+    const refreshCall = response.cookie.mock.calls.find(([name]) => name === 'waves_admin_refresh');
+    expect(refreshCall).toBeDefined();
+    expect(jwt.verify(refreshCall[1], 'test-secret')).toMatchObject({
+      technicianId: forcedTech.id,
+      type: 'refresh',
+      tokenVersion: 6,
+    });
+    expect(refreshCall[2]).toEqual(expect.objectContaining({
+      httpOnly: true,
+      sameSite: 'strict',
+      path: '/api/admin/auth',
+    }));
     expect(writes).toContainEqual(expect.objectContaining({
       password_hash: 'new-hash',
       auth_token_version: 6,

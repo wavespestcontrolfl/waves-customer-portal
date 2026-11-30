@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { _resetRefreshSessionState } from "../lib/adminAuth";
 import { adminFetch } from "./admin-fetch";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  _resetRefreshSessionState();
+});
 describe("admin session return target", () => {
   it("preserves the actual document URL on an expired-token hard redirect", async () => {
     const location = { pathname: "/admin/data-hygiene", search: "?status=auto_applied&tag=a&tag=b", hash: "#evidence", href: "" };
@@ -62,5 +67,56 @@ describe("non-JSON error bodies", () => {
   it("still surfaces a plain-text server message (Express labels res.send strings text/html)", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => response(400, "Missing ?location= parameter", "text/html; charset=utf-8")));
     await expect(adminFetch("/admin/settings/x")).rejects.toMatchObject({ status: 400, message: "Missing ?location= parameter" });
+  });
+});
+
+describe("silent refresh on 401 TOKEN_EXPIRED", () => {
+  it("refreshes once via HttpOnly cookie and retries the original request", async () => {
+    localStorage.setItem("waves_admin_token", "old-token");
+    const fetchMock = vi.fn(async (url, init) => {
+      if (url === "/api/admin/auth/refresh") {
+        return { ok: true, status: 200, json: async () => ({ token: "new-token", user: { id: "t1", role: "admin" } }) };
+      }
+      if (init.headers.Authorization === "Bearer old-token") {
+        return { ok: false, status: 401, clone: () => ({ json: async () => ({ code: "TOKEN_EXPIRED" }) }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const data = await adminFetch("/admin/dashboard/summary", { redirectOn401: false });
+    expect(data).toEqual({ ok: true });
+    expect(localStorage.getItem("waves_admin_token")).toBe("new-token");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not refresh on 401 TOKEN_REVOKED and preserves the error code", async () => {
+    localStorage.setItem("waves_admin_token", "revoked-token");
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      clone: () => ({ json: async () => ({ code: "TOKEN_REVOKED" }) }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(adminFetch("/admin/dashboard/summary", { redirectOn401: false }))
+      .rejects.toMatchObject({ status: 401, code: "TOKEN_REVOKED" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves the session and does not redirect when refresh fails transiently (503/429)", async () => {
+    const location = { pathname: "/admin/dashboard", search: "", hash: "", href: "" };
+    vi.stubGlobal("window", { location });
+    localStorage.setItem("waves_admin_token", "expired-token");
+    const fetchMock = vi.fn(async (url) => {
+      if (url === "/api/admin/auth/refresh") return { ok: false, status: 503 };
+      return { ok: false, status: 401, clone: () => ({ json: async () => ({ code: "TOKEN_EXPIRED" }) }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(adminFetch("/admin/dashboard/summary"))
+      .rejects.toMatchObject({ status: 503, transient: true });
+    expect(localStorage.getItem("waves_admin_token")).toBe("expired-token");
+    expect(location.href).toBe("");
   });
 });

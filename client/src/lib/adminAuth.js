@@ -42,14 +42,54 @@ function tokenBinding(token) {
   return parts.length === 3 && parts[2] ? parts[2] : null;
 }
 
-function tokenUnexpired(token, now = Date.now()) {
+function parseTokenPayload(token) {
   try {
-    const segment = String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    const { exp } = JSON.parse(atob(segment.padEnd(Math.ceil(segment.length / 4) * 4, '=')));
-    return typeof exp === 'number' && exp * 1000 > now;
+    const parts = String(token || '').split('.');
+    if (parts.length !== 3 || !parts[1]) return null;
+    const segment = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const parsed = JSON.parse(atob(segment.padEnd(Math.ceil(segment.length / 4) * 4, '=')));
+    return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function parseTokenExpMs(token) {
+  const payload = parseTokenPayload(token);
+  return typeof payload?.exp === 'number' && Number.isFinite(payload.exp) ? payload.exp * 1000 : null;
+}
+
+// True ONLY when both values are structured staff access JWTs for the exact
+// same technician, role, credential version, and MFA proof, and the replacement
+// is unexpired. Used by cross-tab storage listeners so a background silent
+// refresh in another tab does not unmount unsaved forms in this tab, while
+// sign-out, account switches, and credential rotations still tear down at once.
+export function isSameStaffSessionRenewal(oldToken, newToken, verifiedUser = null, now = Date.now()) {
+  const prev = parseTokenPayload(oldToken);
+  const next = parseTokenPayload(newToken);
+  if (!prev || !next) return false;
+  if (prev.type !== 'access' || next.type !== 'access') return false;
+  if (!prev.technicianId || String(prev.technicianId) !== String(next.technicianId)) return false;
+  if (verifiedUser?.id && String(verifiedUser.id) !== String(next.technicianId)) return false;
+  if (!prev.role || prev.role !== next.role) return false;
+  if (!Number.isInteger(prev.tokenVersion) || prev.tokenVersion !== next.tokenVersion) return false;
+  if (Boolean(prev.mfa) !== Boolean(next.mfa)) return false;
+  return typeof next.exp === 'number' && Number.isFinite(next.exp) && next.exp * 1000 > now;
+}
+
+function tokenUnexpired(token, now = Date.now()) {
+  const expMs = parseTokenExpMs(token);
+  return expMs !== null && expMs > now;
+}
+
+export function isTokenExpiredJwt(token, now = Date.now()) {
+  const expMs = parseTokenExpMs(token);
+  return expMs !== null && expMs <= now;
+}
+
+export function tokenExpiresWithin(token, windowMs, now = Date.now()) {
+  const expMs = parseTokenExpMs(token);
+  return expMs !== null && expMs <= now + windowMs;
 }
 
 // Pass format version. 2 = written by a build that checks the two-step
@@ -103,15 +143,170 @@ export function getAdminDisplayName(fallback = 'Tech') {
   return user?.name || localStorage.getItem('techName') || localStorage.getItem('adminName') || fallback;
 }
 
-// Best-effort server logout (clears HttpOnly waves_staff_device MFA cookie and
-// disconnects live sockets). Must be called BEFORE removing waves_admin_token
-// from localStorage. Never rejects.
+export const ADMIN_TOKEN_REFRESHED_EVENT = 'waves:admin-token-refreshed';
+
+let inFlightRefresh = null;
+let inFlightRefreshForToken = null;
+let lastFailedRefreshToken = null;
+const transientRefreshResponses = new WeakMap();
+
+export function _resetRefreshSessionState() {
+  inFlightRefresh = null;
+  inFlightRefreshForToken = null;
+  lastFailedRefreshToken = null;
+}
+
+export function markTransientRefreshResponse(response, error) {
+  if (response && typeof response === 'object') {
+    transientRefreshResponses.set(response, error || makeTransientRefreshError());
+  }
+}
+
+export function getTransientRefreshError(response) {
+  return response && typeof response === 'object' ? transientRefreshResponses.get(response) || null : null;
+}
+
+function makeTransientRefreshError(status) {
+  const err = new Error(`Session refresh temporarily unavailable${status ? ` (${status})` : ''}`);
+  if (Number.isInteger(status)) err.status = status;
+  err.code = status === 429 ? 'RATE_LIMITED' : 'REFRESH_TRANSIENT';
+  err.transient = true;
+  return err;
+}
+
+function emitAdminTokenRefreshed(token) {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  try {
+    const event = typeof CustomEvent === 'function'
+      ? new CustomEvent(ADMIN_TOKEN_REFRESHED_EVENT, { detail: { token } })
+      : new Event(ADMIN_TOKEN_REFRESHED_EVENT);
+    window.dispatchEvent(event);
+  } catch { /* non-DOM env */ }
+}
+
+export function notifyAdminTokenRefreshed(token) {
+  lastFailedRefreshToken = null;
+  emitAdminTokenRefreshed(token);
+}
+
+export function subscribeAdminTokenRefresh(listener) {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return () => {};
+  const onEvent = (event) => listener(event?.detail?.token || getAdminAuthToken());
+  window.addEventListener(ADMIN_TOKEN_REFRESHED_EVENT, onEvent);
+  return () => window.removeEventListener(ADMIN_TOKEN_REFRESHED_EVENT, onEvent);
+}
+
+// Reauthenticates a live staff Socket.io connection when the server rejects or
+// drops it for 12h access-token expiry.
+export function bindStaffSocketTokenExpiry(socket, token, onConnectError = null) {
+  const triggerRefresh = () => { refreshAdminSession(token).catch(() => {}); };
+  const handleAuthRevoked = (payload) => {
+    if (payload?.reason === 'token_expired') triggerRefresh();
+  };
+  const handleConnectError = (err) => {
+    if (err?.data?.code === 'TOKEN_EXPIRED') triggerRefresh();
+    if (typeof onConnectError === 'function') onConnectError(err);
+  };
+  socket.on('auth:revoked', handleAuthRevoked);
+  socket.on('connect_error', handleConnectError);
+  return () => {
+    socket.off('auth:revoked', handleAuthRevoked);
+    socket.off('connect_error', handleConnectError);
+  };
+}
+
+// Exchanges the HttpOnly waves_admin_refresh cookie for a fresh 12h access
+// token. Returns { token, user } on success, null on definitive auth rejection
+// (401/403), and throws a retryable error on transient failures (429/5xx/
+// network/malformed response) so callers never destroy a valid session.
+export async function refreshAdminSession(expectedToken = null, { signal } = {}) {
+  if (typeof fetch !== 'function') return null;
+  const current = getAdminAuthToken();
+  if (!current) return null;
+  if (expectedToken && current !== expectedToken) {
+    return isSameStaffSessionRenewal(expectedToken, current)
+      ? { token: current, user: getAdminUser() }
+      : null;
+  }
+  const targetToken = expectedToken || current;
+  if (lastFailedRefreshToken && lastFailedRefreshToken === targetToken) return null;
+  if (inFlightRefresh && inFlightRefreshForToken === targetToken) return inFlightRefresh;
+
+  const run = (async () => {
+    const response = await fetch(`${API_BASE}/admin/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Waves-Refresh': '1' },
+      ...(signal ? { signal } : {}),
+    });
+    if (!response?.ok) {
+      if (response?.status === 401 || response?.status === 403) {
+        lastFailedRefreshToken = targetToken;
+        return null;
+      }
+      throw makeTransientRefreshError(response?.status);
+    }
+    const data = await response.json().catch(() => null);
+    if (!data?.token || typeof data.token !== 'string') {
+      throw makeTransientRefreshError(response?.status);
+    }
+    const latest = getAdminAuthToken();
+    if (!latest) return null;
+    if (latest !== targetToken) {
+      if (isSameStaffSessionRenewal(targetToken, latest)) {
+        lastFailedRefreshToken = null;
+        return { token: latest, user: getAdminUser() || data.user };
+      }
+      return null;
+    }
+    lastFailedRefreshToken = null;
+    try {
+      localStorage.setItem('waves_admin_token', data.token);
+      if (data.user) {
+        localStorage.setItem('waves_admin_user', JSON.stringify(data.user));
+        saveStaffOfflinePass(data.token, data.user);
+      }
+    } catch {
+      throw makeTransientRefreshError();
+    }
+    emitAdminTokenRefreshed(data.token);
+    return { token: data.token, user: data.user || getAdminUser() };
+  })();
+
+  inFlightRefresh = run;
+  inFlightRefreshForToken = targetToken;
+  try {
+    return await run;
+  } finally {
+    if (inFlightRefresh === run) {
+      inFlightRefresh = null;
+      inFlightRefreshForToken = null;
+    }
+  }
+}
+
+export async function handleExpiredStaffToken(expiredToken) {
+  try {
+    const refreshed = await refreshAdminSession(expiredToken);
+    return refreshed?.token
+      ? { status: 'refreshed', token: refreshed.token }
+      : { status: 'unauthorized' };
+  } catch (error) {
+    return { status: 'transient', error };
+  }
+}
+
+// Best-effort server logout (revokes access + refresh token jtis, clears
+// HttpOnly cookies, and disconnects live sockets). Must be called BEFORE
+// removing waves_admin_token from localStorage. Never rejects.
 export function notifyServerLogout(token) {
+  lastFailedRefreshToken = null;
   const authToken = token || getAdminAuthToken();
   if (!authToken || typeof fetch !== 'function') return Promise.resolve();
   try {
     return Promise.resolve(fetch(`${API_BASE}/admin/auth/logout`, {
       method: 'POST',
+      credentials: 'include',
       keepalive: true,
       headers: { Authorization: `Bearer ${authToken}` },
     })).catch(() => {});
@@ -165,6 +360,7 @@ export function releaseWebPushOnSignOut(token) {
 // keys (unless another tab already replaced the session), and redirects to
 // /admin/login preserving the current ?next= path.
 export function handleAdminUnauthorized(sentToken) {
+  lastFailedRefreshToken = null;
   const current = getAdminAuthToken();
   if (!sentToken || !current || current === sentToken) {
     clearStaffDeviceData();

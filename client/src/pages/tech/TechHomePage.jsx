@@ -88,7 +88,14 @@ import TechEstimateSheet from '../../components/tech/TechEstimateSheet';
 import useTechEstimateSetup from '../../components/tech/useTechEstimates';
 import VisualNotesPanel from '../../components/tech/VisualNotesPanel';
 import { useFeatureFlag, useFeatureFlagReady } from '../../hooks/useFeatureFlag';
-import { clearStaffDeviceData, getAdminAuthToken, getAdminDisplayName, getAdminUser } from '../../lib/adminAuth';
+import {
+  bindStaffSocketTokenExpiry,
+  clearStaffDeviceData,
+  getAdminAuthToken,
+  getAdminDisplayName,
+  getAdminUser,
+  subscribeAdminTokenRefresh,
+} from '../../lib/adminAuth';
 import { etDateString } from '../../lib/timezone';
 import {
   PICK_KEY, customerFirstName, customerLastName, readOptionsAnswer, summarizeCustomerPickResult, summarizeQuickMoveResult, usablePick,
@@ -776,6 +783,9 @@ export default function TechHomePage({ section = 'today' }) {
   // Cleanup: socket.off + socket.disconnect on unmount, matching the
   // pattern in useDispatchAlerts / useDispatchBoard / TrackPage.
   // Either alone leaks on every navigation away from the tech home.
+  const [socketAuthEpoch, setSocketAuthEpoch] = useState(0);
+  useEffect(() => subscribeAdminTokenRefresh(() => setSocketAuthEpoch((n) => n + 1)), []);
+
   useEffect(() => {
     const token = getAdminAuthToken();
     if (!token) return undefined;
@@ -786,13 +796,15 @@ export default function TechHomePage({ section = 'today' }) {
     function handleJobUpdate() {
       refreshRoute();
     }
+    const unbindTokenExpiry = bindStaffSocketTokenExpiry(socket, token);
     socket.on('dispatch:job_update', handleJobUpdate);
 
     return () => {
+      unbindTokenExpiry();
       socket.off('dispatch:job_update', handleJobUpdate);
       socket.disconnect();
     };
-  }, [refreshRoute]);
+  }, [refreshRoute, socketAuthEpoch]);
 
   // Scope to this tech's own jobs. /api/admin/schedule returns the
   // entire dispatch board, so nextStop, counts, and the Today's

@@ -70,6 +70,7 @@ const {
 } = require('../middleware/staff-maintenance');
 const { isStaffAccessToken, staffTokenVersionMatches } = require('../middleware/admin-auth');
 const { sessionMfaBlock } = require('../services/staff-mfa');
+const { isStaffTokenRevoked } = require('../services/staff-token-revocation');
 
 // Track tokens are 64-char lowercase hex — generated as
 // encode(gen_random_bytes(32), 'hex') in
@@ -185,10 +186,12 @@ async function socketAuth(socket, next) {
     // header comment for why this lookup matters now (PR #284 added
     // the dispatch:admins broadcast room).
     let tech;
+    let tokenRevoked = false;
     try {
       tech = await db('technicians')
         .where({ id: decoded.technicianId })
         .first('id', 'active', 'role', 'auth_token_version', 'must_change_password', 'mfa_enabled_at');
+      tokenRevoked = await isStaffTokenRevoked(decoded.jti);
     } catch (err) {
       logger.error(`[socket-auth] technicians lookup failed: ${err.message}`);
       // Closed-fail: a DB blip shouldn't grant a stale token access.
@@ -202,12 +205,11 @@ async function socketAuth(socket, next) {
 
     // Same two-step rule as adminAuthenticate (GATE_ADMIN_MFA): a session
     // without the code, or an admin still owed enrollment, gets no socket.
-    if (!staffTokenVersionMatches(decoded, tech) || tech.must_change_password || sessionMfaBlock(decoded, tech)) {
+    if (tokenRevoked || !staffTokenVersionMatches(decoded, tech) || tech.must_change_password || sessionMfaBlock(decoded, tech)) {
       return next(rejectionError('Identity revoked', 'IDENTITY_REVOKED'));
     }
 
-    const dbIsStaff = tech.role === 'admin' || tech.role === 'technician';
-    if (!dbIsStaff) {
+    if (!['admin', 'technician'].includes(tech.role)) {
       logger.warn(`[socket-auth] rejecting non-staff role: tech_id=${decoded.technicianId} role=${tech.role}`);
       return next(rejectionError('Identity revoked', 'IDENTITY_REVOKED'));
     }
@@ -226,6 +228,7 @@ async function socketAuth(socket, next) {
     socket.userId = decoded.technicianId;
     socket.staffTokenVersion = decoded.tokenVersion;
     socket.staffTokenMfa = decoded.mfa === true;
+    socket.staffTokenJti = decoded.jti;
     socket.staffTokenExpiresAt = Number.isInteger(decoded.exp) ? decoded.exp * 1000 : null;
     socket.staffTokenIssuedAt = Number.isInteger(decoded.iat) ? decoded.iat * 1000 : null;
     return next();

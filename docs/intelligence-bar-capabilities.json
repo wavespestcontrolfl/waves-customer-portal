@@ -42650,7 +42650,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/lib/adminAuth.js",
-        "line": 113,
+        "line": 197,
         "handler": "notifyServerLogout"
       },
       "operation": {
@@ -42659,9 +42659,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "CuI-YL2INS9AXxW36Ik80ELLoDwOMd4Rdh7wfMGw584",
+      "reviewedFingerprint": "e3Gs3AgFVY5W4HvRYSDTCLmft5UQQXiOfVpyN_pCznk",
       "exception": {
-        "review": "Track 3 auth hardening (PR fix/audit-auth-settings-health): client/src/lib/adminAuth.js notifyServerLogout calls POST /api/admin/auth/logout with keepalive before deleting waves_admin_token so the server clears HttpOnly waves_staff_device and disconnects live sockets. Covered by server/tests/staff-mfa-routes.test.js and client logout tests.",
+        "review": "Staff session hardening (PR feat/security-admin-sessions-20261129): client/src/lib/adminAuth.js notifyServerLogout calls POST /api/admin/auth/logout with credentials: 'include' and keepalive before deleting waves_admin_token so the server revokes access + refresh jtis, clears HttpOnly cookies, and disconnects live sockets. Covered by server/tests/staff-session-revocation-refresh.test.js and client logout tests.",
         "reason": "Staff session sign-out transport helper; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
       }
     },
@@ -42690,7 +42690,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/lib/adminAuth.js",
-        "line": 144,
+        "line": 229,
         "handler": "releaseWebPushOnSignOut"
       },
       "operation": {
@@ -42703,6 +42703,26 @@
       "exception": {
         "review": "Track 3 auth hardening (PR fix/audit-auth-settings-health): client/src/lib/adminAuth.js releaseWebPushOnSignOut posts the active service-worker push endpoint to POST /api/admin/push/unsubscribe with keepalive and unsubscribes locally before sign-out clears the token, preventing cross-account Web Push leaks on shared browsers. Covered by server/tests/admin-push-session-version.test.js and client logout tests.",
         "reason": "Browser Web Push sign-out cleanup helper; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "e8611a65a1886b9991e9cd86",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/lib/adminAuth.js",
+        "line": 148,
+        "handler": "refreshAdminSession"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/auth/refresh",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "C4WagaR0K7ARJHr56ZJd7KrXOYTdSmE5K6ZcPLDP7fM",
+      "exception": {
+        "review": "Staff session hardening (PR feat/security-admin-sessions-20261129): client/src/lib/adminAuth.js refreshAdminSession exchanges the HttpOnly waves_admin_refresh cookie (with X-Waves-Refresh: 1 CSRF header) for a fresh 12h access token when an access JWT nears or passes expiry. Covered by server/tests/staff-session-revocation-refresh.test.js and client/src/lib/adminAuth.refresh.test.js.",
+        "reason": "Staff session token-renewal transport helper; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
       }
     }
   ],
