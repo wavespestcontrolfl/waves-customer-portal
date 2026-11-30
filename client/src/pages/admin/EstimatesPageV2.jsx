@@ -64,7 +64,7 @@ import {
   isCallTodayEstimate,
   lastEngagementMs,
 } from "@estimate-call-today";
-import { TIMEZONE, etDateString, etParts, formatETDate, formatETTime } from "../../lib/timezone";
+import { TIMEZONE, etDateString, formatETDate, formatETTime } from "../../lib/timezone";
 import {
   FollowUpModalV2,
   DeclineModalV2,
@@ -3701,20 +3701,39 @@ const MOBILE_SORT_OPTIONS = [
     label: "Amount: low → high",
   },
 ];
-function mobileMatchesDate(createdAt, dateKey, nowTs) {
+const ET_YMD_FMT = new Intl.DateTimeFormat("en-US", {
+  timeZone: TIMEZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function etYearMonthDay(date) {
+  const parts = ET_YMD_FMT.formatToParts(date);
+  let year = "";
+  let month = "";
+  let day = "";
+  for (const part of parts) {
+    if (part.type === "year") year = part.value;
+    else if (part.type === "month") month = part.value;
+    else if (part.type === "day") day = part.value;
+  }
+  return { year, month, day, iso: `${year}-${month}-${day}` };
+}
+
+function mobileMatchesDate(createdAt, dateKey, nowTs, nowYmd = etYearMonthDay(new Date(nowTs))) {
   if (dateKey === "all") return true;
   if (!createdAt) return false;
   const ts = new Date(createdAt).getTime();
   if (Number.isNaN(ts)) return false;
   if (dateKey === "today") {
-    return etDateString(new Date(ts)) === etDateString(new Date(nowTs));
+    return etYearMonthDay(new Date(ts)).iso === nowYmd.iso;
   }
   const MS_DAY = 86400000;
   if (dateKey === "week") return nowTs - ts <= 7 * MS_DAY;
   if (dateKey === "month") {
-    const a = etParts(new Date(ts));
-    const b = etParts(new Date(nowTs));
-    return a.year === b.year && a.month === b.month;
+    const rowYmd = etYearMonthDay(new Date(ts));
+    return rowYmd.year === nowYmd.year && rowYmd.month === nowYmd.month;
   }
   if (dateKey === "last30") return nowTs - ts <= 30 * MS_DAY;
   return true;
@@ -3904,6 +3923,7 @@ function canMarkEstimateWon(estimate) {
 }
 function canExtendEstimate(estimate) {
   if (estimate.archivedAt || estimate.fixedBidValidity) return false;
+  if (typeof estimate.extendEligible === "boolean") return estimate.extendEligible;
   return (
     ["sent", "viewed", "expired"].includes(estimate.status) &&
     Boolean(estimate.sentAt || estimate.viewedAt)
@@ -4729,8 +4749,9 @@ function EstimatesMobileListView({
       list = list.filter((e) => estimateMatchesFilter(e, filter));
     }
     if (dateFilter !== "all") {
+      const nowYmd = etYearMonthDay(new Date(now));
       list = list.filter((e) =>
-        mobileMatchesDate(e.createdAt, dateFilter, now),
+        mobileMatchesDate(e.createdAt, dateFilter, now, nowYmd),
       );
     }
     list = list.filter((e) =>
@@ -4755,7 +4776,7 @@ function EstimatesMobileListView({
       const d = e.createdAt ? new Date(e.createdAt) : null;
       const key =
         d && !Number.isNaN(d.getTime())
-          ? Date.parse(`${etDateString(d)}T12:00:00Z`)
+          ? Date.parse(`${etYearMonthDay(d).iso}T12:00:00Z`)
           : 0;
       if (!byDay.has(key)) byDay.set(key, []);
       byDay.get(key).push(e);

@@ -167,12 +167,53 @@ describe('the count is the page list', () => {
     await countCallToday(NOW.getTime());
     expect(estimateCalls).toContainEqual(['limit', 2000]);
     expect(estimateCalls).toContainEqual(['whereNull', 'estimates.archived_at']);
-    // The sent-list scope: a row with sent_at, or a delivery-attempt / terminal status. A viewed row never sent is outside it.
+    // The sent-list scope: a row with sent_at, a delivery-attempt status, accepted (verbal/mid-flight),
+    // or a declined row with customer/delivery evidence (never-sent draft declines stay excluded).
     const scope = estimateCalls.find(([name, arg]) => name === 'where' && typeof arg === 'function');
     const inner = [];
-    const rec = { whereNotNull: (...a) => { inner.push(['whereNotNull', ...a]); return rec; }, orWhereIn: (...a) => { inner.push(['orWhereIn', ...a]); return rec; } };
-    scope[1].call(rec);
-    expect(inner).toEqual([['whereNotNull', 'estimates.sent_at'], ['orWhereIn', 'estimates.status', ['scheduled', 'sending', 'send_failed', 'accepted', 'declined']]]);
+    const makeRecorder = (target) => {
+      const r = {
+        where: (...a) => {
+          if (typeof a[0] === 'function') {
+            const sub = [];
+            a[0].call(makeRecorder(sub));
+            target.push(['where', sub]);
+          } else {
+            target.push(['where', ...a]);
+          }
+          return r;
+        },
+        orWhere: (...a) => {
+          if (typeof a[0] === 'function') {
+            const sub = [];
+            a[0].call(makeRecorder(sub));
+            target.push(['orWhere', sub]);
+          } else {
+            target.push(['orWhere', ...a]);
+          }
+          return r;
+        },
+        whereNotNull: (...a) => { target.push(['whereNotNull', ...a]); return r; },
+        orWhereNotNull: (...a) => { target.push(['orWhereNotNull', ...a]); return r; },
+        orWhereIn: (...a) => { target.push(['orWhereIn', ...a]); return r; },
+        orWhereRaw: (...a) => { target.push(['orWhereRaw', ...a]); return r; },
+      };
+      return r;
+    };
+    scope[1].call(makeRecorder(inner));
+    expect(inner).toEqual([
+      ['whereNotNull', 'estimates.sent_at'],
+      ['orWhereIn', 'estimates.status', ['scheduled', 'sending', 'send_failed']],
+      ['orWhere', 'estimates.status', 'accepted'],
+      ['orWhere', [
+        ['where', 'estimates.status', 'declined'],
+        ['where', [
+          ['whereNotNull', 'estimates.viewed_at'],
+          ['orWhereNotNull', 'estimates.send_method'],
+          ['orWhereRaw', "COALESCE(estimates.estimate_data #>> '{deliveryState,firstDeliveredAt}', estimates.estimate_data #>> '{deliveryState,lastDeliveredAt}', '') <> ''"],
+        ]],
+      ]],
+    ]);
   });
 
   test('an estimate older than the newest 2000 the page loads is not counted', async () => {
