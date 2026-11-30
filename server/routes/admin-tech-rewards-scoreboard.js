@@ -1,21 +1,25 @@
 /**
- * Owner preview of a technician's rewards scoreboard (Tech Rewards Plan D5-4). Admin only, NOT behind
- * GATE_TECH_REWARDS_SCOREBOARD: the owner checks the numbers here before he turns the technician view on.
+ * Owner preview of technician Scoreboard v2 (Monthly Scorecard v2 PR 8). Admin only, NOT behind
+ * GATE_TECH_REWARDS_SCOREBOARD so the owner checks numbers and handles reviews before turning tech view on.
  *
- * GET /                    { technicians: [{ id, name }] }  for the picker: active technicians, and a former one who has a
- *                          finalized paycheck (that one carries active: false), so their pay statement stays reachable.
- * GET /:technicianId       { scoreboard }  exactly what that technician would see (same service, same numbers).
- * GET /:technicianId/year-statement?year=YYYY  { statement }  that technician's pay statement for one calendar year
- *                          (services/tech-rewards-year-statement.js, Plan D5-6). No year = this year.
+ * GET  /                                        { technicians: [{ id, name, active? }] }
+ * GET  /waiting-on-you                          { waitingOnYou: { totalCount, truckPhotoChecks, topPrizeChoices, missingHireDates } }
+ * POST /truck-photo-checks/:checkId/resolve     resolve a flagged payday truck photo check (owner-only)
+ * GET  /:technicianId?month=YYYY-MM             { scoreboard } (Scoreboard v2, same service & numbers as tech view)
+ * PUT  /:technicianId/season-prize-choice       set Cash ($500) vs 2 paid days off for busy-season top prize (owner-only)
+ * GET  /:technicianId/year-statement?year=YYYY  { statement } (yearly pay statement)
  *
- * Read only; writes nothing. 404 for an unknown technician, 400 for a malformed id. No-store.
+ * Owner monthly rating was removed per owner 2026-11-27 ruling. No-store.
  */
 const express = require('express');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const scoreboard = require('../services/tech-rewards-scoreboard');
-const scores = require('../services/tech-rewards-scores');
+const scoreboardV2 = require('../services/tech-scorecard-v2-scoreboard');
+const { setSeasonPrizeChoice } = require('../services/tech-rewards-pay-lines');
+const { PayrollError } = require('../services/payroll-w4');
+const truckPhotoCheck = require('../services/tech-truck-photo-check');
 const { getYearStatement } = require('../services/tech-rewards-year-statement');
 
 const router = express.Router();
@@ -25,9 +29,9 @@ router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }
 
 function fail(res, err, what) {
   if (err instanceof scoreboard.ScoreboardError) return res.status(err.status).json({ error: err.message });
-  if (err instanceof scores.TechRewardsScoresError) {
-    const status = err.code === 'NOT_FOUND' ? 404 : 400;
-    return res.status(status).json({ error: err.message, code: err.code });
+  if (err instanceof PayrollError) return res.status(err.status).json({ error: err.message });
+  if (err && err.statusCode) {
+    return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
   }
   logger.error(`[admin-tech-rewards-scoreboard] ${what} failed (${err.code || err.name || 'error'})`);
   return res.status(500).json({ error: `Could not ${what}.` });
@@ -39,46 +43,38 @@ router.get('/', async (req, res) => {
   } catch (err) { fail(res, err, 'list technicians'); }
 });
 
-router.get('/owner-ratings', requireFullAccess, async (req, res) => {
+router.get('/waiting-on-you', async (req, res) => {
   try {
-    res.json(await scores.listOwnerRatings(req.query.month));
-  } catch (err) { fail(res, err, 'load owner ratings'); }
+    res.json({ waitingOnYou: await scoreboardV2.getWaitingOnYou() });
+  } catch (err) { fail(res, err, 'load waiting-on-you items'); }
 });
 
-router.put('/owner-ratings', requireFullAccess, async (req, res) => {
+router.post('/truck-photo-checks/:checkId/resolve', requireFullAccess, async (req, res) => {
   try {
-    const rating = await scores.saveOwnerRating({
-      technicianId: req.body?.technicianId,
-      month: req.body?.month,
-      rating: req.body?.rating,
-      note: req.body?.note,
-      ratedBy: req.technicianId,
-    });
-    res.json({ rating });
-  } catch (err) { fail(res, err, 'save the owner rating'); }
+    const check = await truckPhotoCheck.resolveTruckPhotoReview(
+      req.params.checkId,
+      req.body || {},
+      { actorId: req.technicianId || null },
+    );
+    res.json({ check });
+  } catch (err) { fail(res, err, 'resolve the truck photo check'); }
 });
 
-router.get('/settings', requireFullAccess, async (req, res) => {
+router.put('/:technicianId/season-prize-choice', requireFullAccess, async (req, res) => {
   try {
-    res.json(await scores.listSettings());
-  } catch (err) { fail(res, err, 'load score settings'); }
-});
-
-router.post('/settings', requireFullAccess, async (req, res) => {
-  try {
-    const settings = await scores.saveSettings({
-      weights: req.body?.weights,
-      cutLines: req.body?.cutLines,
-      effectiveFrom: req.body?.effectiveFrom,
-      preserveBaseline: true,
-    }, req.technicianId);
-    res.status(201).json({ settings });
-  } catch (err) { fail(res, err, 'save score settings'); }
+    const saved = await setSeasonPrizeChoice(
+      req.params.technicianId,
+      req.body?.seasonYear,
+      req.body?.choice,
+      { id: req.technicianId || null },
+    );
+    res.json({ choice: saved });
+  } catch (err) { fail(res, err, 'save the busy-season prize choice'); }
 });
 
 router.get('/:technicianId', async (req, res) => {
   try {
-    res.json({ scoreboard: await scoreboard.getScoreboard(req.params.technicianId) });
+    res.json({ scoreboard: await scoreboardV2.getScoreboardV2(req.params.technicianId, { month: req.query.month }) });
   } catch (err) { fail(res, err, 'load the scoreboard'); }
 });
 

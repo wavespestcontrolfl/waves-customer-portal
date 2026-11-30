@@ -16665,7 +16665,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/techRewards/Scoreboard.jsx",
-        "line": 168,
+        "line": 337,
         "handler": "call"
       },
       "operation": {
@@ -16676,8 +16676,8 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "tEHr43V4_2vKf7RUvzHhKtBbLhzQDlTEizqNLyCGqN4",
       "exception": {
-        "review": "Tech Rewards Plan D5-4 owner scoreboard preview and owner rewards controls (Scoreboard.jsx call -> server/routes/admin-tech-rewards-scoreboard.js): GET list/scoreboard preview (admin only) plus owner-only POST /ratings and PUT /settings (ibFullAccess). Covered by server/tests/tech-rewards-scoreboard-route.test.js and client Scoreboard.test.jsx.",
-        "reason": "Owner-only Tech Rewards scoreboard preview, monthly owner ratings, and scoring settings stay on the Staff Pay & Rewards screen; the Intelligence Bar does not modify reward scores or bonus thresholds. Parity remains unsupported and unverified."
+        "review": "Monthly Scorecard v2 PR 8 owner scoreboard preview and Waiting-on-you panel (Scoreboard.jsx call -> server/routes/admin-tech-rewards-scoreboard.js): GET list/waiting-on-you/scoreboard preview (admin only) plus owner-only POST /truck-photo-checks/:checkId/resolve and PUT /:technicianId/season-prize-choice (requireFullAccess). Covered by server/tests/tech-rewards-scoreboard-route.test.js, tech-scorecard-v2-scoreboard-postgres.test.js, and client Scoreboard.test.jsx.",
+        "reason": "Owner-only Tech Scorecard v2 preview, flagged truck photo resolution, and busy-season top-prize payout choice stay on the Staff Team > Scoreboard preview screen; the Intelligence Bar does not resolve truck photo appeals or modify bonus payout choices. Parity remains unsupported and unverified."
       }
     },
     {
@@ -20527,10 +20527,10 @@
         "resolution": "unresolved"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "HqUrqXf0hQ01sgsaInMrGM-jS34vgAaemHIMtUIMD-E",
+      "reviewedFingerprint": "dj9bjy5UVIPDjZdRscOxKGsxb7BDs0PUDUbIeG4HIgk",
       "exception": {
-        "review": "GATE_TECH_REWARDS_SCOREBOARD tech scoreboard (Tech Rewards Plan D5-4), 2026-11-20: traced in-session against server/routes/tech-rewards-scoreboard.js and services/tech-rewards-scoreboard.js; server/tests/tech-rewards-scoreboard-route.test.js covers the dark gate (404 before any read), the authenticated-id scope and 403 for another technician's id, tech-rewards-scoreboard-postgres.test.js covers the own-only sums, Scoreboard.test.jsx covers the tab and the gate off.",
-        "reason": "Read-only availability and board request (GET /tech/rewards-scoreboard) for the GATE_TECH_REWARDS_SCOREBOARD kill switch; a 404 hides the Scoreboard tab and nothing else is asked. It performs no domain action. Intelligence Bar action support remains unverified, with no tool parity claim."
+        "review": "GATE_TECH_REWARDS_SCOREBOARD tech scoreboard v2 (Monthly Scorecard PR 8), 2026-11-29: traced in-session against server/routes/tech-rewards-scoreboard.js and services/tech-scorecard-v2-scoreboard.js; supports optional ?month=YYYY-MM; server/tests/tech-rewards-scoreboard-route.test.js covers the dark gate (404 before any read) and 403 for another technician's id, tech-scorecard-v2-scoreboard-postgres.test.js covers the own-only monthly snapshot, Scoreboard.test.jsx covers month switching and gate off.",
+        "reason": "Read-only technician Scoreboard v2 fetch (GET /tech/rewards-scoreboard with optional ?month=YYYY-MM) behind GATE_TECH_REWARDS_SCOREBOARD; a 404 hides the Scoreboard tab. Performs no domain write action. Intelligence Bar action support remains unverified, with no tool parity claim."
       }
     },
     {
