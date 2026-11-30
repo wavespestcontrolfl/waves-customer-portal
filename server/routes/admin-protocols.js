@@ -92,6 +92,7 @@ const PROGRAM_KEYS = [
   'cockroach',
   'flea',
   'bed_bug',
+  'bee_wasp',
   'termite',
   'mosquito_misting',
 ];
@@ -2298,6 +2299,7 @@ router.get('/programs', async (req, res, next) => {
       cockroach: programSummary('cockroach', protocols.cockroach),
       flea: programSummary('flea', protocols.flea),
       bed_bug: programSummary('bed_bug', protocols.bed_bug),
+      bee_wasp: programSummary('bee_wasp', protocols.bee_wasp),
       termite: programSummary('termite', protocols.termite),
       mosquito_misting: programSummary('mosquito_misting', protocols.mosquito_misting),
     }));

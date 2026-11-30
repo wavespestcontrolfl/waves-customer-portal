@@ -65,15 +65,13 @@ beforeEach(() => {
 });
 
 describe('the matcher: a service no rule claims has no card', () => {
-  // Each active catalog service that fell to the general pest card on 2026-11-26 (production read), with its key.
+  // Each active catalog service that still has no card (D18) keeps no_protocol.
   test.each([
-    ['Bee / Wasp Nest Removal Service', 'bee_wasp_removal'],
     ['Mud Dauber Nest Removal Service', 'mud_dauber_removal'],
     ['Roof-Entry Cover / Bird Box Service', 'rodent_bird_box'],
     ['WaveGuard Initial Setup Service', 'waveguard_initial_setup'],
     ['WaveGuard Membership', 'waveguard_membership'],
     ['Web Sweep', 'area_addon_web_sweep'],
-    ['Stinging Insect Removal', null],
     ['One-Time Service', null],
   ])('%s gets no card', (name, key) => {
     expect(match(name, key)).toEqual(NO_CARD);
@@ -121,14 +119,14 @@ describe('the matcher: a service no rule claims has no card', () => {
     expect(match('Lawn Care Re-Service', 'lawn_re_service').slice(0, 1)).toEqual(['lawn']);
     expect(match('Termite Re-Service').slice(0, 1)).toEqual(['termite']);
     expect(match('Mosquito Callback').slice(0, 1)).toEqual(['mosquito']);
-    expect(match('Service Visit', 'bee_wasp_removal')).toEqual(NO_CARD);
+    expect(match('Service Visit', 'mud_dauber_removal')).toEqual(NO_CARD);
     // The bare-name words count only with no catalog key: a keyed service no rule claims keeps no card.
     expect(match('Wildlife Trapping Re-Service', 'wildlife_trapping')).toEqual(NO_CARD);
     // With no key, the WHOLE name must be the bare word: a longer name keeps no card.
     expect(match('Wildlife Trapping Re-Service')).toEqual(NO_CARD);
-    expect(match('Bee / Wasp Nest Removal Callback')).toEqual(NO_CARD);
+    expect(match('Mud Dauber Nest Removal Callback')).toEqual(NO_CARD);
     expect(match('Re-Service Visit')).toEqual(['pest', 1, 'general_pest', true]);
-    expect(match('Re-Service', 'bee_wasp_removal')).toEqual(NO_CARD);
+    expect(match('Re-Service', 'mud_dauber_removal')).toEqual(NO_CARD);
     expect(match('Callback', 'bird_box_install')).toEqual(NO_CARD);
     // A general pest key keeps the card under these names.
     expect(match('Re-Service', 'pest_re_service')).toEqual(['pest', 1, 'general_pest', true]);
@@ -142,7 +140,7 @@ describe('the matcher: a service no rule claims has no card', () => {
   });
 
   test('a follow-up of a service with no card has no card either', () => {
-    expect(followupVisitMatch(matchServiceProtocol(protocols, 'Bee / Wasp Nest Removal Service', { serviceKey: 'bee_wasp_removal' }), true)).toMatchObject({ program: null, matchedVisit: null, reason: 'no_protocol' });
+    expect(followupVisitMatch(matchServiceProtocol(protocols, 'Mud Dauber Nest Removal Service', { serviceKey: 'mud_dauber_removal' }), true)).toMatchObject({ program: null, matchedVisit: null, reason: 'no_protocol' });
   });
 });
 
@@ -221,9 +219,9 @@ describe('a pest control row no rule claims has no card on the job card either',
 
 describe('a service with no card on the schedule panel and the close-out', () => {
   test('/match answers with no program and the note, not a failed read', async () => {
-    const { status, body } = await call('/match', { serviceType: 'Bee / Wasp Nest Removal Service' });
+    const { status, body } = await call('/match', { serviceType: 'Mud Dauber Nest Removal Service' });
     expect(status).toBe(200);
-    expect(body).toEqual({ serviceType: 'Bee / Wasp Nest Removal Service', programKey: null, program: null, matchedVisit: null, matched: false, reason: 'no_protocol', note: NOTE });
+    expect(body).toEqual({ serviceType: 'Mud Dauber Nest Removal Service', programKey: null, program: null, matchedVisit: null, matched: false, reason: 'no_protocol', note: NOTE });
   });
 
   test('/completion-actions answers with no action and the note', async () => {
@@ -272,7 +270,7 @@ describe('a service with no card on the schedule panel and the close-out', () =>
   });
 
   test('the close-out seeds no product for a service with no card', () => {
-    expect(resolveCompletionDefaultProductNames({ protocols, serviceType: 'Bee / Wasp Nest Removal Service', serviceKey: 'bee_wasp_removal' }))
+    expect(resolveCompletionDefaultProductNames({ protocols, serviceType: 'Mud Dauber Nest Removal Service', serviceKey: 'mud_dauber_removal' }))
       .toMatchObject({ programKey: null, source: 'none', entries: [] });
   });
 });

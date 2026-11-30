@@ -61,6 +61,33 @@ const MATCH_RULES = [
     serviceKeys: ['flea_tick'],
     terms: ['flea', 'fleas'],
   },
+  // Bee & Wasp (owner pick D14, 2026-11-25): visit 1 covers species identification, paper wasps, yellowjackets,
+  // honey bee referral/eradication (FL R. 5E-14.151), and carpenter bees; visit 2 covers 48 h+ follow-up and mandatory
+  // honey bee comb removal. Mud daubers stay separate (no_protocol until their own card ships).
+  {
+    programKey: 'bee_wasp',
+    visit: 2,
+    reason: 'bee_wasp_followup',
+    explicitStage: true,
+    followupOf: ['bee_wasp_removal'],
+    terms: [
+      'bee follow', 'wasp follow', 'bee recheck', 'wasp recheck',
+      'stinging insect follow', 'stinging insect recheck',
+      'comb removal', 'honeycomb removal', 'comb out', 'comb-out',
+      'callback', 'call back', 're service', 'reservice',
+    ],
+  },
+  {
+    programKey: 'bee_wasp',
+    visit: 1,
+    reason: 'bee_wasp_removal',
+    serviceKeys: ['bee_wasp_removal'],
+    terms: [
+      'bee', 'bees', 'beehive', 'wasp', 'wasps', 'hornet', 'hornets',
+      'yellowjacket', 'yellowjackets', 'yellow jacket', 'yellow jackets',
+      'stinging insect', 'stinging insects', 'carpenter bee', 'honey bee', 'honeybee',
+    ],
+  },
   // A car, truck or van job has its own cards: the house card's kitchens and appliance motors do not apply, and the
   // labels' limits inside a vehicle do. The catalog key routes it whatever the visit is named. The add-on (the rider on
   // a home German roach job) is gel bait and growth regulator only; the vehicle job adds the non-repellent treatment.
@@ -415,6 +442,18 @@ function pestOrFleaProgram(normalized) {
   return (names('flea') || names('fleas')) && !names('tick') && !names('ticks') ? 'flea' : null;
 }
 
+const BEE_WASP_TOKENS = [
+  'bee', 'bees', 'beehive', 'wasp', 'wasps', 'hornet', 'hornets',
+  'yellowjacket', 'yellowjackets', 'honeybee', 'honeybees', 'honeycomb',
+];
+const BEE_WASP_PHRASES = ['yellow jacket', 'stinging insect', 'comb removal'];
+
+function defaultPestProgram(normalized) {
+  const isBeeWasp = BEE_WASP_TOKENS.some((token) => hasToken(normalized, token))
+    || BEE_WASP_PHRASES.some((phrase) => normalized.includes(phrase));
+  return isBeeWasp ? 'bee_wasp' : 'pest';
+}
+
 function programKeyForService(serviceType) {
   const normalized = normalize(serviceType);
   // The misting SYSTEM's plan phrase is its own program (a keyless row); bare "misting" below stays the barrier program.
@@ -478,7 +517,7 @@ function programKeyForService(serviceType) {
     normalized.includes('trench')
   ) return 'termite';
   if (normalized.includes('tree') || normalized.includes('shrub') || normalized.includes('palm') || normalized.includes('ornamental') || normalized.includes('arborjet')) return 'tree_shrub';
-  return 'pest';
+  return defaultPestProgram(normalized);
 }
 
 function findVisit(program, visitNumber) {
@@ -538,7 +577,7 @@ function mistingSystemMatchOverride(serviceType, serviceKey) {
 // Package programs whose later visit has its own card. A name that states a later stage anywhere ("Flea Control Service
 // Recheck", "German Roach Treatment 2", "Bed Bug Treatment Follow-Up") gets that card: the rule terms alone need the words
 // side by side ("flea recheck"), so such a name fell to the first treatment and its growth regulator.
-const STAGE_BY_NAME_RULES = { bed_bug: 'bed_bug_followup', flea: 'flea_followup', cockroach: 'cockroach_followup' };
+const STAGE_BY_NAME_RULES = { bed_bug: 'bed_bug_followup', flea: 'flea_followup', cockroach: 'cockroach_followup', bee_wasp: 'bee_wasp_followup' };
 const LATER_STAGE_WORD = '(?:re-?check|follow[\\s-]?up|clearance)';
 const LATER_STAGE_RE = new RegExp(`\\b${LATER_STAGE_WORD}\\b`, 'i');
 // "Treatment 2", "Visit #3", "Treatment 2 Day 14", "2nd treatment", "third visit". The number must end the phrase or carry a day:
@@ -600,7 +639,7 @@ function matchServiceProtocol(protocols, serviceType, { serviceKey = null, month
   const program = protocols?.[programKey] || null;
   if (!program) return { programKey, program: null, matchedVisit: null, matched: false, reason: 'program_missing' };
   // No protocol = no chemical plan (owner pick D18, 2026-11-25). "pest" is where a name that says nothing lands
-  // (programKeyForService's last line), so a service no pest rule claims (bee and wasp removal, a bird box, wildlife
+  // (programKeyForService's last line), so a service no pest rule claims (mud dauber removal, a bird box, wildlife
   // trapping) used to get the general pest card and its products. It gets no card: every surface then shows its own
   // "no treatment protocol" state and prefills nothing, until the service has a card.
   if (!matchedRule && programKey === 'pest') return { programKey: null, program: null, matchedVisit: null, matched: false, reason: 'no_protocol' };
