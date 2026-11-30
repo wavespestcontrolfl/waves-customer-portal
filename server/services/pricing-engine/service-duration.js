@@ -740,7 +740,8 @@ function unpackEstimateInput(estimateOrData = {}, options = {}) {
     ?? estData?.pricingAuthorityAtLock
     ?? null;
   const showOneTimeOption = resolveShowOneTimeOption(estimateOrData, estData, options);
-  return { estData, pricingAuthority, showOneTimeOption };
+  const estimateRow = options.estimate || (hasRowEnvelope ? estimateOrData : null);
+  return { estData, pricingAuthority, showOneTimeOption, estimateRow };
 }
 
 const ONE_TIME_EQUIVALENTS_BY_PRIMARY = Object.freeze({
@@ -799,21 +800,43 @@ function activeDurationRows(estData, { serviceMode, pricingAuthority, showOneTim
   return rows;
 }
 
-function selectRecurringVisitRows(rows, { combinedVisits } = {}) {
+function filterPestOnlyRecurringChoice(rows, { estimateRow, estData, showOneTimeOption }) {
+  if (!showOneTimeOption || rows.length <= 1) return rows;
+  try {
+    const { shouldPersistPestOnlyRecurringChoice, isPestServiceName } = require('../../routes/estimate-public');
+    if (typeof shouldPersistPestOnlyRecurringChoice === 'function') {
+      const est = estimateRow || { show_one_time_option: true, estimate_data: estData };
+      if (shouldPersistPestOnlyRecurringChoice(est, estData)) {
+        const pestRows = rows.filter((row) => inferCanonicalServiceKey(row) === 'pest_control'
+          || (typeof isPestServiceName === 'function' && isPestServiceName(row.name || row.label || row.service)));
+        if (pestRows.length > 0) return pestRows;
+      }
+    }
+  } catch { /* fall through when estimate-public is unavailable */ }
+  return rows;
+}
+
+function selectRecurringVisitRows(rows, { combinedVisits, estimateRow, estData, showOneTimeOption } = {}) {
+  const scoped = filterPestOnlyRecurringChoice(rows, { estimateRow, estData, showOneTimeOption });
   const combined = combinedVisits ?? (process.env.GATE_VISIT_COMBINED_CAPACITY === 'true');
-  if (combined || rows.length <= 1) return rows;
-  const primary = rows.find((row) => inferCanonicalServiceKey(row) === 'pest_control') || rows[0];
+  if (combined || scoped.length <= 1) return scoped;
+  const primary = scoped.find((row) => inferCanonicalServiceKey(row) === 'pest_control') || scoped[0];
   return primary ? [primary] : [];
 }
 
 function estimateVisitDurationSummary(estimateOrData = {}, options = {}) {
-  const { estData, pricingAuthority, showOneTimeOption } = unpackEstimateInput(estimateOrData, options);
+  const { estData, pricingAuthority, showOneTimeOption, estimateRow } = unpackEstimateInput(estimateOrData, options);
   const serviceMode = options.serviceMode === 'one_time' ? 'one_time' : 'recurring';
   const property = propertyFromEstimateData(estData, { pricingAuthority });
   const allRows = activeDurationRows(estData, { serviceMode, pricingAuthority, showOneTimeOption });
   const rows = serviceMode === 'one_time'
     ? allRows
-    : selectRecurringVisitRows(allRows, { combinedVisits: options.combinedVisits });
+    : selectRecurringVisitRows(allRows, {
+      combinedVisits: options.combinedVisits,
+      estimateRow,
+      estData,
+      showOneTimeOption,
+    });
   const { totalMinutes, maxLineMinutes, lines } = summarizeDurationRows(rows, property, {
     isOneTime: serviceMode === 'one_time',
   });
@@ -900,6 +923,7 @@ function evaluateMultiHourOfficeSchedule(estimate = {}, estDataOverride = null, 
     serviceCadences: options.serviceCadences,
     pricingAuthority,
     showOneTimeOption,
+    estimate,
   });
   return {
     multiHourOfficeSchedule: summary.exceedsSelfBookCutoff === true,
@@ -991,21 +1015,31 @@ function mappedBigJobDurationFields(line = {}) {
   return fields;
 }
 
-function resolveAdminScheduleLineDuration(line, matched, estimate, kind) {
+function isExclusionScheduleLine(line, matched) {
+  const key = inferCanonicalServiceKey(line) || inferCanonicalServiceKey(matched);
+  return key === 'rodent_exclusion' || key === 'exclusion';
+}
+
+function resolveAdminScheduleLineDuration(line, matched, estimate, kind, durationState = null) {
+  const isExclusion = isExclusionScheduleLine(line, matched);
+  if (isExclusion && durationState && durationState.exclusionAllocated) {
+    return { duration: 0 };
+  }
   const { serviceDurationMinutes } = require('../service-library');
   const catalogDuration = matched ? serviceDurationMinutes(matched, matched.default_duration_minutes || null) : null;
-  const pricingAuthority = estimate?.pricing_authority ?? estimate?.pricingAuthority ?? null;
-  const engineMinutes = resolveDurationForMappedLine(line, estimate?.estimate_data, {
+  const pricingAuthority = (estimate && (estimate.pricing_authority ?? estimate.pricingAuthority)) ?? null;
+  const engineMinutes = resolveDurationForMappedLine(line, estimate && estimate.estimate_data, {
     isInstall: kind !== 'recurring',
     pricingAuthority,
   });
-  const isBig = !!(engineMinutes && engineMinutes > ROUTINE_SLOT_THRESHOLD_MINUTES);
-  const engineSlot = isBig ? roundUpToQuarterHour(engineMinutes) : null;
-  const duration = Math.max(Number(catalogDuration) || 0, Number(engineSlot) || 0) || null;
+  const isBig = Number(engineMinutes) > ROUTINE_SLOT_THRESHOLD_MINUTES;
+  const engineSlot = isBig ? roundUpToQuarterHour(engineMinutes) : 0;
+  const duration = Math.max(Number(catalogDuration) || 0, engineSlot) || null;
+  if (isExclusion && durationState) durationState.exclusionAllocated = true;
   return {
     duration,
     ...(isBig ? { estimatedOnSiteMinutes: engineMinutes } : {}),
-    ...(engineMinutes && engineMinutes > MULTI_DAY_THRESHOLD_MINUTES ? { multiDay: true } : {}),
+    ...(Number(engineMinutes) > MULTI_DAY_THRESHOLD_MINUTES ? { multiDay: true } : {}),
   };
 }
 

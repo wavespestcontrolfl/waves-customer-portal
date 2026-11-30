@@ -778,7 +778,7 @@ function isSchedulableOneTimeEstimateLine(line) {
   return !(text.includes('waveguard') && (text.includes('setup') || text.includes('membership')));
 }
 
-function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurringDiscounted = false, includeSourceLines = false }) {
+function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurringDiscounted = false, includeSourceLines = false, durationState = null }) {
   const name = String(line?.displayName || line?.label || line?.name || line?.serviceName || line?.service || '').trim();
   if (!name) return null;
   // Per-VISIT fields first; the monthly fields are a last resort and carry
@@ -861,7 +861,7 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
   const rawServiceKey = String(line?.service || matched?.service_key || '').trim();
   const resolvedServiceKey = CATALOG_TO_ENGINE_KEY[rawServiceKey] || rawServiceKey;
   const durationFields = require('../services/pricing-engine/service-duration')
-    .resolveAdminScheduleLineDuration(line, matched, estimate, kind);
+    .resolveAdminScheduleLineDuration(line, matched, estimate, kind, durationState);
   return {
     serviceId: matched?.id || null,
     serviceKey: matched?.service_key || line?.service || null,
@@ -1131,15 +1131,16 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
     && schedulableOneTimeList.length === 0;
   const suppressFallback = onlyFilteredBillingRows && !hasRecurringEstimateTotal;
 
+  const durationState = { exclusionAllocated: false };
   const lines = [
     ...recurringSvcList.map((line, index) => {
-      const formatted = formatEstimateLine(line, { kind: 'recurring', estimate, serviceIndex, parentRecurringDiscounted, includeSourceLines });
+      const formatted = formatEstimateLine(line, { kind: 'recurring', estimate, serviceIndex, parentRecurringDiscounted, includeSourceLines, durationState });
       return formatted && includeSourceLines
         ? { ...formatted, sourceLine: line, sourceLineKey: `recurring:${index}`, parentRecurringDiscounted }
         : formatted;
     }),
     ...schedulableOneTimeList.map((line, index) => {
-      const formatted = formatEstimateLine(line, { kind: 'one_time', estimate, serviceIndex });
+      const formatted = formatEstimateLine(line, { kind: 'one_time', estimate, serviceIndex, durationState });
       return formatted && includeSourceLines
         ? { ...formatted, sourceLine: line, sourceLineKey: `one_time:${index}` }
         : formatted;

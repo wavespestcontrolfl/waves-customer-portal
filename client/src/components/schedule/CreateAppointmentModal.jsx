@@ -2662,8 +2662,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         billing_type: line.billingType || undefined,
         frequency: line.frequency || undefined,
         visits_per_year: line.visitsPerYear || undefined,
-        duration: line.duration || 30,
-        default_duration_minutes: line.duration || 30,
+        duration: line.duration ?? 30,
+        default_duration_minutes: line.duration ?? 30,
         estimatedOnSiteMinutes: line.estimatedOnSiteMinutes || null,
         multiDay: line.multiDay === true,
         priceMin: line.price,
@@ -3181,7 +3181,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // stack — the chips and the header figure must not show pre-stack dollars.
   const totalDuration = useMemo(() => {
     if (services.length === 0) return defaultDurationMinutes || 60;
-    return services.reduce((sum, s) => sum + (s.duration || s.default_duration_minutes || 30), 0);
+    return services.reduce((sum, s) => sum + (s.duration ?? s.default_duration_minutes ?? 30), 0);
   }, [services, defaultDurationMinutes]);
 
   // Fetch technicians + discounts on mount. Services are fetched on-demand
@@ -4452,7 +4452,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const slotCheckDuration = groupServicesForAppointmentSubmit(services).reduce(
     (max, group) => Math.max(
       max,
-      group.lines.reduce((sum, s) => sum + (s.duration || s.default_duration_minutes || 30), 0),
+      group.lines.reduce((sum, s) => sum + (s.duration ?? s.default_duration_minutes ?? 30), 0),
     ), 0,
   );
   const { conflicts: slotConflicts, shiftWarning: slotShiftWarning } = useSlotConflicts({
@@ -4668,7 +4668,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           const [primary, ...extras] = group.lines;
           const groupSubtotal = group.lines.reduce((sum, s) => sum + lineEffectiveNetAmount(s), 0);
           const groupHasPrice = groupShowsPrice(group.lines);
-          const groupDuration = group.lines.reduce((sum, s) => sum + (s.duration || s.default_duration_minutes || 30), 0);
+          const groupDuration = group.lines.reduce((sum, s) => sum + (s.duration ?? s.default_duration_minutes ?? 30), 0);
           const addons = extras.map((s) => {
             const basePrice = lineBaseAmount(s);
             const p = lineNetAmount(s);

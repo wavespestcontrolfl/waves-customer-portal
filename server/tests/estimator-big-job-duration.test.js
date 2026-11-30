@@ -1112,4 +1112,64 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
     expect(inferHeldReservationServiceMode({ service_key_snapshot: 'bed_bug', service_type: 'Bed Bug Treatment' })).toBe('one_time');
     expect(inferHeldReservationServiceMode({ service_key_snapshot: 'termite_installation_setup', service_type: 'Trelona Installation' })).toBe('one_time');
   });
+
+  test('pest-only recurring choice with show_one_time_option filters companions before >2h combined cutoff', () => {
+    const prevCombo = process.env.GATE_VISIT_COMBINED_CAPACITY;
+    process.env.GATE_VISIT_COMBINED_CAPACITY = 'true';
+    try {
+      const mixedEngine = generateEstimate({
+        homeSqFt: 2500,
+        footprint: 2500,
+        lotSqFt: 65000,
+        measuredTurfSf: 50000,
+        stories: 1,
+        serviceZone: 'A',
+        services: { pest: true, lawn: true },
+      });
+      const mixedMapped = mapV1ToLegacyShape(mixedEngine);
+      const pestOnlyChoiceEst = {
+        show_one_time_option: true,
+        estimate_data: { result: mixedMapped, engineResult: mixedEngine },
+      };
+      // shouldPersistPestOnlyRecurringChoice is true for a show_one_time_option quote -> only Pest counts (<=60m, self-bookable)!
+      const verdict = evaluateMultiHourOfficeSchedule(pestOnlyChoiceEst, null, { serviceMode: 'recurring' });
+      expect(verdict.multiHourOfficeSchedule).toBe(false);
+      expect(verdict.onSiteMinutes).toBeLessThanOrEqual(60);
+    } finally {
+      if (prevCombo === undefined) delete process.env.GATE_VISIT_COMBINED_CAPACITY;
+      else process.env.GATE_VISIT_COMBINED_CAPACITY = prevCombo;
+    }
+  });
+
+  test('scheduleLinesFromEstimate allocates itemized rodent exclusion job duration ONCE across component rows while preserving prices', () => {
+    const serviceIndex = adminCustomersPrivate.indexServicesForSchedule([
+      { id: 'svc-excl', service_key: 'rodent_exclusion', name: 'Rodent Exclusion', category: 'rodent', billing_type: 'one_time', default_duration_minutes: 60 },
+    ]);
+    const excl = priceRodentExclusionV2({
+      standardWireMeshPoints: 4,
+      barrelEaveFt: 10,
+      roofStyle: 'barrel_tile',
+      stories: 1,
+    });
+    expect(excl.estimatedOnSiteMinutes).toBe(85);
+    const exclEst = {
+      id: 'est-excl-admin',
+      onetime_total: excl.total,
+      estimate_data: {
+        oneTimeBreakdown: {
+          items: [
+            { service: 'rodent_exclusion', name: 'Rodent Exclusion — Wire Mesh Points', price: 320, jobEstimatedOnSiteMinutes: 85 },
+            { service: 'rodent_exclusion', name: 'Barrel Tile Eave Closure', price: 395, jobEstimatedOnSiteMinutes: 85 },
+            { service: 'rodent_exclusion', name: 'Rodent Exclusion — Inspection', price: 150, jobEstimatedOnSiteMinutes: 85 },
+          ],
+        },
+        engineResult: { lineItems: excl.lineItems },
+      },
+    };
+    const lines = adminCustomersPrivate.scheduleLinesFromEstimate(exclEst, serviceIndex);
+    expect(lines).toHaveLength(3);
+    expect(lines.map((l) => l.price)).toEqual(excl.lineItems.map((li) => li.price));
+    expect(lines.map((l) => l.duration)).toEqual([90, 0, 0]);
+    expect(lines.reduce((sum, l) => sum + (l.duration ?? 30), 0)).toBe(90);
+  });
 });
