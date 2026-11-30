@@ -55,9 +55,17 @@ async function isStaffTokenRevoked(jti, conn = db) {
   return Boolean(row);
 }
 
+// Terminal-scoped 15m Tap-to-Pay handoff JWTs carry terminal_handoff_tokens.jti,
+// not a staff login session jti (they still follow auth_token_version on logout-all).
+async function isStaffSessionRevoked(decoded, conn = db) {
+  if (!decoded || decoded.scope === 'terminal') return false;
+  return isStaffTokenRevoked(decoded.jti, conn);
+}
+
 module.exports = {
   JTI_RE,
   isValidJti,
+  isStaffSessionRevoked,
   isStaffTokenRevoked,
   revokeStaffToken,
 };

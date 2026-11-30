@@ -16,7 +16,7 @@ const {
 const { isEnabled } = require('../config/feature-gates');
 const { noStore } = require('../middleware/no-store');
 const { sessionMfaBlock } = require('../services/staff-mfa');
-const { isStaffTokenRevoked } = require('../services/staff-token-revocation');
+const { isStaffSessionRevoked } = require('../services/staff-token-revocation');
 const {
   buildSurchargeAmountDetails,
   computeSurchargeCents,
@@ -133,7 +133,7 @@ async function authenticateTerminalToken(req, res, next, allow) {
     if (!['admin', 'technician'].includes(tech.role)) {
       return res.status(401).json({ error: 'Account not found or inactive' });
     }
-    if (!staffTokenVersionMatches(decoded, tech) || tech.must_change_password || await isStaffTokenRevoked(decoded.jti)) {
+    if (!staffTokenVersionMatches(decoded, tech) || tech.must_change_password || await isStaffSessionRevoked(decoded)) {
       return res.status(401).json({ error: 'Session has been revoked', code: 'TOKEN_REVOKED' });
     }
     // Every token here follows the two-step rule (GATE_ADMIN_MFA), judged

@@ -5,7 +5,7 @@ const { installStaffCallRecordingPrivacy } = require('./staff-call-recording-pri
 const { stampPortalBuild } = require('./portal-build-header');
 const { enforceTechnicianScope } = require('./technician-scope');
 const { sessionMfaBlock } = require('../services/staff-mfa');
-const { isStaffTokenRevoked } = require('../services/staff-token-revocation');
+const { isStaffSessionRevoked } = require('../services/staff-token-revocation');
 
 function isStaffAccessToken(decoded) {
   return decoded?.type === 'access'
@@ -83,7 +83,7 @@ async function adminAuthenticate(req, res, next) {
     if (!staffTokenVersionMatches(decoded, tech)) {
       return res.status(401).json({ error: 'Session has been revoked', code: 'TOKEN_REVOKED' });
     }
-    if (!logoutRequest && await isStaffTokenRevoked(decoded.jti)) {
+    if (!logoutRequest && await isStaffSessionRevoked(decoded)) {
       return res.status(401).json({ error: 'Session has been revoked', code: 'TOKEN_REVOKED' });
     }
     if (tech.must_change_password && !passwordChangeRouteAllowed(req)) {
@@ -142,7 +142,7 @@ async function verifyStaffBearer(req) {
     const tech = await db('technicians').where({ id: decoded.technicianId }).first();
     if (!isActiveStaffAccount(tech)) return null;
     if (!staffTokenVersionMatches(decoded, tech)) return null;
-    if (await isStaffTokenRevoked(decoded.jti)) return null;
+    if (await isStaffSessionRevoked(decoded)) return null;
     if (tech.must_change_password) return null;
     if (sessionMfaBlock(decoded, tech)) return null;
     return tech;
