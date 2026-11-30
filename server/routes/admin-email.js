@@ -82,12 +82,26 @@ router.get('/oauth/start', async (req, res) => {
   }
 });
 
-// GET /oauth/callback — handle Google callback
+// GET /oauth/callback — handle Google callback (public).
+// Never echo query params or error messages as text/html on the portal origin
+// (reflected-XSS vector where admin tokens live in localStorage). Log detail
+// server-side and always bounce back to the SPA with a generic outcome flag.
 router.get('/oauth/callback', async (req, res) => {
+  const emailUrl = (outcome) => (
+    outcome
+      ? `${publicPortalUrl()}/admin/email?gmailOAuth=${outcome}`
+      : `${publicPortalUrl()}/admin/email`
+  );
   try {
-    const { code, state } = req.query;
-    if (!code) return res.status(400).send('Missing authorization code');
-    if (!state) return res.status(400).send('Missing OAuth state');
+    const { code, state, error, error_description } = req.query;
+    if (error) {
+      logger.warn(`[email] Gmail OAuth denied: ${String(error_description || error).slice(0, 200)}`);
+      return res.redirect(emailUrl('error'));
+    }
+    if (!code || !state) {
+      logger.warn('[email] Gmail OAuth callback missing authorization code or state');
+      return res.redirect(emailUrl('error'));
+    }
 
     await withClaimedStaffOAuthState({
       prefix: GMAIL_OAUTH_STATE_PREFIX,
@@ -104,14 +118,10 @@ router.get('/oauth/callback', async (req, res) => {
     });
 
     // Redirect to the email page
-    const clientUrl = publicPortalUrl();
-    res.redirect(`${clientUrl}/admin/email`);
+    return res.redirect(emailUrl());
   } catch (err) {
     logger.error(`[email] OAuth callback error: ${err.message}`);
-    if (err.code === 'STAFF_OAUTH_STATE_INVALID') {
-      return res.status(400).send('Invalid or expired OAuth state');
-    }
-    res.status(500).send(`OAuth failed: ${err.message}`);
+    return res.redirect(emailUrl('error'));
   }
 });
 

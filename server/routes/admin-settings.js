@@ -100,14 +100,15 @@ router.get('/google/auth-url', adminAuthenticate, requireAdmin, async (req, res)
 router.get('/google/auth', adminAuthenticate, requireAdmin, async (req, res) => {
   try {
     const locationId = String(req.query.location || '');
-    if (!locationId) return res.status(400).send('Missing ?location= parameter. Use: bradenton, parrish, sarasota, or venice');
-    if (!GOOGLE_BUSINESS_LOCATION_IDS.has(locationId)) return res.status(400).send('Unknown location. Use: bradenton, parrish, sarasota, or venice');
+    if (!locationId) return res.status(400).json({ error: 'Missing ?location= parameter. Use: bradenton, parrish, sarasota, or venice' });
+    if (!GOOGLE_BUSINESS_LOCATION_IDS.has(locationId)) return res.status(400).json({ error: 'Unknown location. Use: bradenton, parrish, sarasota, or venice' });
 
     const state = await createGoogleOAuthState(locationId, req.technician, req.staffToken);
     const authUrl = gbp.getAuthUrl(locationId, state);
-    res.redirect(authUrl);
+    return res.redirect(authUrl);
   } catch (err) {
-    res.status(500).send(`Error: ${err.message}`);
+    logger.error(`GBP OAuth start failed: ${err.message}`);
+    return res.status(500).json({ error: 'Unable to start Google Business Profile sign-in.' });
   }
 });
 

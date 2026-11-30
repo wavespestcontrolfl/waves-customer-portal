@@ -146,11 +146,33 @@ inject_fcm_manifest_metadata() {
   echo "==> FCM default notification icon, color, and channel injected into $manifest ✓"
 }
 
+pin_android_allow_backup_false() {
+  local manifest="${1:-${WAVES_ANDROID_MANIFEST:-android/app/src/main/AndroidManifest.xml}}"
+  [ -f "$manifest" ] || return 0
+  # Disable Android Auto Backup so WebView storage and session tokens are not
+  # copied to Google Drive backups. Idempotent: rewrites an existing true/other
+  # attribute or inserts the attribute on <application when absent.
+  perl -0pi -e '
+    if (m{<application\b[^>]*android:allowBackup="[^"]*"}) {
+      s{(<application\b[^>]*android:allowBackup=)"[^"]*"}{$1"false"}s;
+    } else {
+      s{(<application\b)}{$1\n        android:allowBackup="false"}s;
+    }
+  ' "$manifest"
+  if grep -q 'android:allowBackup="false"' "$manifest" && ! grep -q 'android:allowBackup="true"' "$manifest"; then
+    echo "==> Pinned android:allowBackup=false in $manifest ✓"
+  else
+    echo "==> ERROR: could not pin android:allowBackup=false in $manifest." >&2
+    exit 1
+  fi
+}
+
 # Reinstall tracked Waves Android icons/splash/notification drawables without
 # running npm, Capacitor, or Android Studio. Safe for hermetic fixture tests.
 if [ "${1:-}" = "--assets-only" ]; then
   install_brand_assets
   if [ -n "${WAVES_ANDROID_MANIFEST:-}" ]; then
+    pin_android_allow_backup_false "$WAVES_ANDROID_MANIFEST"
     inject_fcm_manifest_metadata "$WAVES_ANDROID_MANIFEST"
   fi
   exit 0
@@ -233,6 +255,7 @@ else
   echo "==> ERROR: could not pin enableOnBackInvokedCallback=false in $MANIFEST."
   exit 1
 fi
+pin_android_allow_backup_false "$MANIFEST"
 
 # Android App Links: verified https://portal.wavespestcontrol.com URLs open the
 # installed app directly. Needs (a) this autoVerify intent-filter on MainActivity
