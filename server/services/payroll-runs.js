@@ -776,8 +776,8 @@ async function lineGuardWeek(conn, technicianId, line) {
   return [waitingOn, unreviewed].filter(Boolean).sort()[0] || null;
 }
 
-// GATE_PAYROLL_TIME_OFF: paid time off and holiday minutes of W-2 technicians
-// dated inside the week, summed per technician. Map of id -> { pto, holiday }.
+// GATE_PAYROLL_TIME_OFF: paid time off, holiday, and unpaid leave minutes of W-2 technicians
+// dated inside the week, summed per technician. Map of id -> { pto, holiday, unpaid }.
 async function timeOffByTechnician(conn, start, end) {
   const rows = await conn('payroll_time_off as o')
     .join('technicians as t', 't.id', 'o.technician_id')
@@ -788,8 +788,10 @@ async function timeOffByTechnician(conn, start, end) {
     .select('o.technician_id', 'o.kind', conn.raw('SUM(o.minutes) AS minutes'));
   const byTech = new Map();
   for (const row of rows) {
-    const entry = byTech.get(row.technician_id) || { pto: 0, holiday: 0 };
-    entry[row.kind === 'holiday' ? 'holiday' : 'pto'] = Number(row.minutes);
+    const entry = byTech.get(row.technician_id) || { pto: 0, holiday: 0, unpaid: 0 };
+    if (row.kind === 'holiday') entry.holiday = Number(row.minutes);
+    else if (row.kind === 'unpaid') entry.unpaid = Number(row.minutes);
+    else entry.pto = Number(row.minutes);
     byTech.set(row.technician_id, entry);
   }
   return byTech;
@@ -978,7 +980,11 @@ async function evaluate(conn, run, { lock = false, shareInputs = null } = {}) {
     });
     const workedIds = new Set(workedRows.map((row) => row.technician_id));
     // A technician whose time-off bank this run pays out gets a row with no time off in the week too.
-    const offOrPayoutIds = new Set([...timeOff.keys(), ...(await timeOffBank.payoutTechnicianIds(conn, start))]);
+    // Unpaid leave alone (0 worked, 0 PTO, 0 holiday) creates no paycheck and needs no unpaid PTO decision.
+    const payableTimeOffIds = [...timeOff.entries()]
+      .filter(([, off]) => off.pto > 0 || off.holiday > 0)
+      .map(([id]) => id);
+    const offOrPayoutIds = new Set([...payableTimeOffIds, ...(await timeOffBank.payoutTechnicianIds(conn, start))]);
     const offOnlyIds = [...offOrPayoutIds].filter((id) => !workedIds.has(id) && !waitingIds.has(id));
     if (offOnlyIds.length) {
       const techs = await conn('technicians').whereIn('id', offOnlyIds).where({ employment_type: 'w2' })

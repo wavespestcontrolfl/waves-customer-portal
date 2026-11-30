@@ -42,13 +42,13 @@ const bank = require('./payroll-time-off-bank');
 const holidayWork = require('./payroll-holiday-work');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const KINDS = ['pto', 'holiday'];
+const KINDS = ['pto', 'holiday', 'unpaid'];
 const MAX_NOTE = 500;
 const MAX_DAYS_AWAY = 400;
 const MAX_ALLOWANCE_HOURS = 400;
 const LOCKED_MESSAGE = "This week's pay run is final. Void it first to change its pay.";
 const HOLIDAY_SHIFT_PAID = 'A final pay run already paid a shift that runs into that day. Void that pay run first to change its pay.';
-const KIND_WORDS = { pto: 'Paid time off', holiday: 'Holiday' };
+const KIND_WORDS = { pto: 'Paid time off', holiday: 'Holiday', unpaid: 'Unpaid time off' };
 
 function validate(schema, input) {
   const { value, error } = schema.validate(input || {}, { abortEarly: true, convert: true, allowUnknown: false });
@@ -87,7 +87,7 @@ const minutesText = (hundredths) => {
 const hoursText = (minutes) => (Math.round((Number(minutes) || 0) / 60 * 100) / 100).toFixed(2);
 
 const kindSchema = Joi.string().valid(...KINDS).required()
-  .messages({ 'any.only': 'Pick paid time off or holiday', 'any.required': 'Pick paid time off or holiday', 'string.base': 'Pick paid time off or holiday' });
+  .messages({ 'any.only': 'Pick paid time off, holiday, or unpaid time off', 'any.required': 'Pick paid time off, holiday, or unpaid time off', 'string.base': 'Pick paid time off, holiday, or unpaid time off' });
 const hoursSchema = Joi.any().custom((value, helpers) => {
   if (value == null || value === '') return helpers.message('Enter the hours');
   try { return hoursToHundredths(value); } catch (err) { return helpers.message(err.message); }

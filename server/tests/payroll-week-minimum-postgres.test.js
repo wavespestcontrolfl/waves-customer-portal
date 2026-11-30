@@ -413,4 +413,35 @@ postgres('payroll minimum paid week', () => {
     expect((await api('PUT', `/technicians/${id}/week-minimum`, { body: { hours: '40', lastDay: addDays(W1, 1) }, email: OWNER })).status).toBe(200);
     expect((await api('POST', `/runs/${created.id}/finalize`, { body: { token: shown.token } })).status).toBe(409);
   });
+
+  it('explicit unpaid time off lowers the weekly minimum without draining the PTO bank, and never creates a $0 check alone', async () => {
+    const id = await tech('Sample Alpha', { hours: 80 });
+    await worked(id, W1, 20);
+    // 10 h explicit unpaid leave lowers 40 h minimum -> 30 h target (10 h added), leaving PTO paid at 0.
+    const saved = await api('POST', '/time-off', { body: { technicianId: id, workDate: addDays(W1, 2), kind: 'unpaid', hours: '10', note: 'Agreed day off' } });
+    expect([saved.status, saved.body.entry.kind, saved.body.warning]).toEqual([201, 'unpaid', null]);
+    const run = (await draft(W1)).body.run;
+    expect(byName(run, 'Sample Alpha')).toMatchObject({
+      regularHours: '20.00', ptoHours: '0.00', holidayHours: '0.00', minimumWeekHours: '10.00',
+    });
+    expect(run.unpaidTimeOff || []).toEqual([]);
+
+    // Adding a second unpaid day while the draft is open makes the draft token stale on finalize.
+    const shown = (await api('GET', `/runs/${run.id}`)).body.run;
+    const extra = await api('POST', '/time-off', { body: { technicianId: id, workDate: addDays(W1, 3), kind: 'unpaid', hours: '5' } });
+    expect(extra.status).toBe(201);
+    expect((await api('POST', `/runs/${run.id}/finalize`, { body: { token: shown.token } })).status).toBe(409);
+    const recomputed = (await api('POST', `/runs/${run.id}/recompute`)).body.run;
+    expect(byName(recomputed, 'Sample Alpha')).toMatchObject({ minimumWeekHours: '5.00' });
+    expect((await finalize(run.id)).status).toBe(200);
+    // Once finalized, unpaid entries for that week cannot be deleted.
+    expect((await api('DELETE', `/time-off/${extra.body.entry.id}`)).status).toBe(409);
+
+    // Unpaid leave alone in a later week creates no paycheck and does not count as an unpaid week.
+    const w2 = addDays(W1, 7);
+    await offDay(id, addDays(w2, 1), 10, 'unpaid');
+    const solo = await draft(w2);
+    expect(solo.status).not.toBe(500);
+    expect(solo.status === 201 ? solo.body.run.checks : []).toEqual([]);
+  });
 });
