@@ -71,6 +71,8 @@ jest.mock('../routes/estimate-public', () => ({
   // The page's acceptance contract (/data): the slot picker renders only for
   // standard_slot_pick, so the texting AI offers times only then.
   resolveEstimateAcceptance: jest.fn(async () => ({ acceptance: { mode: 'standard_slot_pick' } })),
+  findLinkedUpcomingAppointment: jest.fn(async () => null),
+  adoptionServiceModesForContract: jest.fn(() => undefined),
   isStructuralOneTimeOnlyEstimate: jest.fn(() => false),
   isRodentGuaranteeOnlyEstimate: jest.fn(() => false),
   commercialAcceptDepositExempt: jest.fn(() => false),
@@ -2060,6 +2062,39 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
       });
     } finally {
       limitSpy.mockRestore();
+    }
+  });
+
+  test('linked upcoming appointment preserves card capture on /card-hold-intent and /recurring-card-intent for >2h estimates', async () => {
+    const { findLinkedUpcomingAppointment } = require('../routes/estimate-public');
+    const { resolveCardHoldPolicy, createCardHoldSetupIntentForEstimate } = require('../services/estimate-card-holds');
+    findLinkedUpcomingAppointment.mockClear();
+    findLinkedUpcomingAppointment.mockResolvedValue({ id: 'ss-linked-1', scheduled_date: '2030-01-15' });
+    resolveCardHoldPolicy.mockReturnValue({ enforced: true, required: true });
+    createCardHoldSetupIntentForEstimate.mockResolvedValue({
+      clientSecret: 'seti_hold_secret',
+      setupIntentId: 'seti_hold_1',
+      noShowFeeAmount: 50,
+      cancelWindowHours: 24,
+    });
+    try {
+      currentEstimate = BORA_ROW;
+      isStructuralOneTimeOnlyEstimate.mockReturnValue(true);
+      const holdRes = await post('card-hold-intent', { serviceMode: 'one_time' });
+      expect(holdRes.status).toBe(200);
+      expect(await holdRes.json()).toMatchObject({ success: true, setupIntentId: 'seti_hold_1' });
+
+      currentEstimate = ESTATE_LAWN_ROW;
+      isStructuralOneTimeOnlyEstimate.mockReturnValue(false);
+      const recRes = await post('recurring-card-intent', { serviceMode: 'recurring' });
+      const recBody = await recRes.json();
+      expect(recBody.exemptReason).not.toBe('multi_hour_office_schedule');
+      expect(findLinkedUpcomingAppointment).toHaveBeenCalledTimes(2);
+    } finally {
+      findLinkedUpcomingAppointment.mockReset();
+      findLinkedUpcomingAppointment.mockResolvedValue(null);
+      resolveCardHoldPolicy.mockReset();
+      createCardHoldSetupIntentForEstimate.mockReset();
     }
   });
 });

@@ -880,7 +880,7 @@ function seasonalDateSegments(dateFrom, dateTo, seasonal) {
 // the cap lowered would not be a floor. With the capacity gate on the catalog pass
 // sums the same minutes per service (resolveCatalogSlotProfile).
 const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'area_addon_fire_ant_yard', 'rodent_dead_animal_removal']);
-function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null, pricingAuthority = null) {
+function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null, pricingAuthority = null, showOneTimeOption = false) {
   if (serviceMode !== 'one_time') return base;
   let duration = base;
   const addOns = services.filter((row) => ON_SITE_MINUTE_ENGINE_KEYS.has(row.engineKey));
@@ -891,7 +891,7 @@ function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null
   }
   if (estData) {
     const { estimateVisitDurationSummary } = require('./pricing-engine/service-duration');
-    const summary = estimateVisitDurationSummary(estData, { serviceMode: 'one_time', pricingAuthority });
+    const summary = estimateVisitDurationSummary(estData, { serviceMode: 'one_time', pricingAuthority, showOneTimeOption });
     if (summary.onSiteMinutes && summary.onSiteMinutes > 60) {
       const calibrated = capacityEnabled()
         ? Math.ceil(summary.onSiteMinutes)
@@ -998,10 +998,11 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
     ? Number(primaryBookedService.durationMinutes)
     : 0;
   const pricingAuthority = estimate.pricing_authority ?? estimate.pricingAuthority ?? null;
+  const showOneTimeOption = Boolean(estimate.show_one_time_option || estimate.showOneTimeOption);
   const durationMinutes = reservationServiceMix
     ? reservationServiceMix.durationMinutes
     : Math.max(
-      oneTimeVisitDurationMinutes(baseSlotDuration, services, serviceMode, estData, pricingAuthority),
+      oneTimeVisitDurationMinutes(baseSlotDuration, services, serviceMode, estData, pricingAuthority, showOneTimeOption),
       singleBigJobDuration,
     );
   const serviceLabel = formatServiceProfileLabel(services)

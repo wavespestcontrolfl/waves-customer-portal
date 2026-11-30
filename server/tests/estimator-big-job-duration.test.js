@@ -775,3 +775,61 @@ describe('Codex Round 2 regressions (mapped termite install in recurring checks,
     }).multiHourByMode).toBeUndefined();
   });
 });
+
+describe('Codex Round 3 regressions (synthetic primary one-time duration)', () => {
+  test('show_one_time_option includes synthetic primary pest duration alongside 2-room bed bug (19m + 105m = 124m > 2h)', () => {
+    const pestPlusBedBugEngine = generateEstimate({
+      homeSqFt: 2000,
+      footprint: 2000,
+      lotSqFt: 10000,
+      turfSf: 5000,
+      stories: 1,
+      serviceZone: 'A',
+      services: {
+        pest: true,
+        bedBug: { rooms: 2, method: 'CHEMICAL', severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' },
+      },
+    });
+    const pestLine = pestPlusBedBugEngine.lineItems.find((li) => li.service === 'pest_control');
+    const pestMin = Math.round(pestLine.diagnosticEstimatedMinutes || pestLine.estimatedOnSiteMinutes);
+    const mapped = mapV1ToLegacyShape(pestPlusBedBugEngine);
+    const estimate = {
+      show_one_time_option: true,
+      estimate_data: { result: mapped, engineResult: pestPlusBedBugEngine },
+    };
+
+    // Recurring mode only runs pest (routine <= 60m) -> self-bookable.
+    const recurringVerdict = evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode: 'recurring' });
+    expect(recurringVerdict.multiHourOfficeSchedule).toBe(false);
+
+    // One-time mode includes synthetic primary pest + 2-room bed bug (105m) -> > 120m hold!
+    const oneTimeVerdict = evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode: 'one_time' });
+    expect(oneTimeVerdict.onSiteMinutes).toBe(pestMin + 105);
+    expect(oneTimeVerdict.multiHourOfficeSchedule).toBe(true);
+
+    // Smaller combo (pest + 1-room bed bug 60m = ~79m) stays self-bookable and reserves calibrated 90m slot in plan mode.
+    const pestPlus1RoomEngine = generateEstimate({
+      homeSqFt: 2000,
+      footprint: 2000,
+      lotSqFt: 10000,
+      turfSf: 5000,
+      stories: 1,
+      serviceZone: 'A',
+      services: {
+        pest: true,
+        bedBug: { rooms: 1, method: 'CHEMICAL', severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' },
+      },
+    });
+    const mapped1Room = mapV1ToLegacyShape(pestPlus1RoomEngine);
+    const est1Room = {
+      show_one_time_option: true,
+      estimate_data: { result: mapped1Room, engineResult: pestPlus1RoomEngine },
+    };
+    const verdict1Room = evaluateMultiHourOfficeSchedule(est1Room, null, { serviceMode: 'one_time' });
+    expect(verdict1Room.onSiteMinutes).toBe(pestMin + 60);
+    expect(verdict1Room.multiHourOfficeSchedule).toBe(false);
+    expect(resolveEstimateSlotProfile(est1Room, { serviceMode: 'one_time' }).durationMinutes).toBe(
+      roundUpToQuarterHour(pestMin + 60),
+    );
+  });
+});

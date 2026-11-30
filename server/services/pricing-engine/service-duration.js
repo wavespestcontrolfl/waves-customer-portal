@@ -180,7 +180,7 @@ function pestOnSiteMinutes(line = {}, property = {}) {
   if (homeSqFt && homeSqFt > 4000) {
     return Math.round(25 + ((homeSqFt - 4000) / 1000) * 7);
   }
-  return null;
+  return line._syntheticOneTimePrimary === true ? 25 : null;
 }
 
 function mosquitoOnSiteMinutes(line = {}, property = {}) {
@@ -698,6 +698,16 @@ function enrichActiveRowFromUnrevisedEngine(row, estData, { pricingAuthority }) 
   return { ...match, ...row };
 }
 
+function resolveShowOneTimeOption(estimateOrData = {}, estData = {}, options = {}) {
+  return Boolean(
+    options.showOneTimeOption
+    ?? estimateOrData?.show_one_time_option
+    ?? estimateOrData?.showOneTimeOption
+    ?? estData?.show_one_time_option
+    ?? estData?.showOneTimeOption,
+  );
+}
+
 function unpackEstimateInput(estimateOrData = {}, options = {}) {
   const hasRowEnvelope = !!(estimateOrData && Object.prototype.hasOwnProperty.call(estimateOrData, 'estimate_data'));
   const estData = parseEstimateDataSafe(hasRowEnvelope ? estimateOrData.estimate_data : estimateOrData);
@@ -705,25 +715,71 @@ function unpackEstimateInput(estimateOrData = {}, options = {}) {
     ?? (hasRowEnvelope ? (estimateOrData.pricing_authority ?? estimateOrData.pricingAuthority) : null)
     ?? estData?.pricingAuthorityAtLock
     ?? null;
-  return { estData, pricingAuthority };
+  const showOneTimeOption = resolveShowOneTimeOption(estimateOrData, estData, options);
+  return { estData, pricingAuthority, showOneTimeOption };
 }
 
-function activeDurationRows(estData, { serviceMode, pricingAuthority }) {
+const ONE_TIME_EQUIVALENTS_BY_PRIMARY = Object.freeze({
+  pest_control: new Set(['pest_control', 'one_time_pest']),
+  lawn_care: new Set(['lawn_care', 'one_time_lawn', 'lawn_pest_control']),
+  mosquito: new Set(['mosquito', 'one_time_mosquito']),
+  tree_shrub: new Set(['tree_shrub']),
+});
+
+function resolveSyntheticPrimaryCategory(estData, recurringRows) {
+  try {
+    const { serviceCategoryForOneTimeChoice } = require('../../routes/estimate-public');
+    if (typeof serviceCategoryForOneTimeChoice === 'function') {
+      const derived = serviceCategoryForOneTimeChoice(estData);
+      if (derived && derived !== 'bundle') return derived;
+    }
+  } catch { /* fall back to container recurring rows */ }
+  const keys = recurringRows.map((row) => inferCanonicalServiceKey(row)).filter(Boolean);
+  if (keys.includes('pest_control')) return 'pest_control';
+  return keys[0] || null;
+}
+
+function syntheticPrimaryOneTimeRow(sourceContainer, estData, oneTimeRows, removed, { authoritative, pricingAuthority }) {
+  const recurringRows = containerRecurringRows(sourceContainer, estData, removed);
+  if (recurringRows.length === 0) return null;
+  const primaryCategory = resolveSyntheticPrimaryCategory(estData, recurringRows);
+  if (!primaryCategory) return null;
+  const equivKeys = ONE_TIME_EQUIVALENTS_BY_PRIMARY[primaryCategory] || new Set([primaryCategory]);
+  const alreadyPresent = oneTimeRows.some((row) => equivKeys.has(inferCanonicalServiceKey(row)));
+  if (alreadyPresent) return null;
+  const matched = recurringRows.find((row) => inferCanonicalServiceKey(row) === primaryCategory) || null;
+  if (!matched) return null;
+  const enriched = authoritative && authoritative !== estData.engineResult
+    ? enrichActiveRowFromUnrevisedEngine(matched, estData, { pricingAuthority })
+    : matched;
+  return { ...enriched, _syntheticOneTimePrimary: true };
+}
+
+function activeDurationRows(estData, { serviceMode, pricingAuthority, showOneTimeOption = false }) {
   const authoritative = authoritativeContainerFor(estData, pricingAuthority);
   const sourceContainer = authoritative || estData;
   const removed = collectRemovedServiceKeys(estData);
   const rawRows = serviceMode === 'one_time'
     ? containerOneTimeRows(sourceContainer)
     : containerRecurringRows(sourceContainer, estData, removed);
-  if (!authoritative || authoritative === estData.engineResult) return rawRows;
-  return rawRows.map((row) => enrichActiveRowFromUnrevisedEngine(row, estData, { pricingAuthority }));
+  const rows = !authoritative || authoritative === estData.engineResult
+    ? [...rawRows]
+    : rawRows.map((row) => enrichActiveRowFromUnrevisedEngine(row, estData, { pricingAuthority }));
+  if (serviceMode === 'one_time' && showOneTimeOption) {
+    const syntheticPrimary = syntheticPrimaryOneTimeRow(sourceContainer, estData, rows, removed, {
+      authoritative,
+      pricingAuthority,
+    });
+    if (syntheticPrimary) rows.unshift(syntheticPrimary);
+  }
+  return rows;
 }
 
 function estimateVisitDurationSummary(estimateOrData = {}, options = {}) {
-  const { estData, pricingAuthority } = unpackEstimateInput(estimateOrData, options);
+  const { estData, pricingAuthority, showOneTimeOption } = unpackEstimateInput(estimateOrData, options);
   const serviceMode = options.serviceMode === 'one_time' ? 'one_time' : 'recurring';
   const property = propertyFromEstimateData(estData);
-  const rows = activeDurationRows(estData, { serviceMode, pricingAuthority });
+  const rows = activeDurationRows(estData, { serviceMode, pricingAuthority, showOneTimeOption });
   const { totalMinutes, maxLineMinutes, lines } = summarizeDurationRows(rows, property, {
     isOneTime: serviceMode === 'one_time',
   });
@@ -799,6 +855,7 @@ function resolveDurationForMappedLine(mappedRow = {}, estData = {}, { isInstall 
 function evaluateMultiHourOfficeSchedule(estimate = {}, estDataOverride = null, options = {}) {
   const estData = estDataOverride ? parseEstimateDataSafe(estDataOverride) : parseEstimateDataSafe(estimate?.estimate_data);
   const pricingAuthority = options.pricingAuthority ?? estimate?.pricing_authority ?? estimate?.pricingAuthority ?? null;
+  const showOneTimeOption = resolveShowOneTimeOption(estimate, estData, options);
   const { estimateDataCarriesAreaAddOns } = require('./v1-legacy-mapper');
   if (estimateDataCarriesAreaAddOns(estData, { pricingAuthority })) {
     return { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
@@ -808,6 +865,7 @@ function evaluateMultiHourOfficeSchedule(estimate = {}, estDataOverride = null, 
     selectedFrequency: options.selectedFrequency,
     serviceCadences: options.serviceCadences,
     pricingAuthority,
+    showOneTimeOption,
   });
   return {
     multiHourOfficeSchedule: summary.exceedsSelfBookCutoff === true,

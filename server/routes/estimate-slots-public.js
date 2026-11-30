@@ -71,6 +71,8 @@ const {
   resolveEstimateInvoiceMode,
   resolveEstimateQuoteRequirement,
   resolveEstimateAcceptance,
+  findLinkedUpcomingAppointment,
+  adoptionServiceModesForContract,
   estimateRendersMonthlyBilling,
   verifyEstimateAskToken,
 } = require('./estimate-public');
@@ -511,6 +513,14 @@ async function slotBrowseRefusal(estimate) {
 }
 
 const MULTI_HOUR_MANUAL_SCHEDULE_MESSAGE = 'Because this service takes over 2 hours, approve online and our office will call to schedule your dedicated time block.';
+
+async function hasLinkedUpcomingAppointmentForEstimate(estimate, estData) {
+  if (typeof findLinkedUpcomingAppointment !== 'function') return false;
+  const serviceModes = typeof adoptionServiceModesForContract === 'function'
+    ? adoptionServiceModesForContract(estimate, estData)
+    : undefined;
+  return !!(await findLinkedUpcomingAppointment(estimate, estData, serviceModes ? { serviceModes } : {}));
+}
 
 function multiHourScheduleRefusal(estimate, { serviceMode = 'recurring', selectedFrequency = '', serviceCadences = undefined, browse = false } = {}) {
   const estData = parseEstimateData(estimate);
@@ -1034,7 +1044,9 @@ router.post('/:token/card-hold-intent', depositLimiter, async (req, res) => {
       }
     }
     const treatAsOneTime = req.body?.serviceMode === 'one_time' || isOneTimeOnly;
-    if (treatAsOneTime && multiHourScheduleRefusal(estimate, { serviceMode: 'one_time', browse: false })) {
+    if (treatAsOneTime
+      && multiHourScheduleRefusal(estimate, { serviceMode: 'one_time', browse: false })
+      && !(await hasLinkedUpcomingAppointmentForEstimate(estimate, estData))) {
       return await sendRecheckedIntentResponse(res, estimate, 409, {
         error: 'No card hold is required for this estimate',
         exemptReason: 'multi_hour_office_schedule',
@@ -1195,7 +1207,9 @@ router.post('/:token/recurring-card-intent', depositLimiter, async (req, res) =>
       })) {
         return await sendRecheckedIntentResponse(res, estimate, 409, { error: 'No card on file is required for this estimate', exemptReason: 'commercial_manual_billing' }, { retireSetupIntentId: replaceSetupIntentId || null });
       }
-      if (!treatAsOneTime && multiHourScheduleRefusal(estimate, { serviceMode: 'recurring', browse: false })) {
+      if (!treatAsOneTime
+        && multiHourScheduleRefusal(estimate, { serviceMode: 'recurring', browse: false })
+        && !(await hasLinkedUpcomingAppointmentForEstimate(estimate, estData))) {
         return await sendRecheckedIntentResponse(res, estimate, 409, { error: 'No card on file is required for this estimate', exemptReason: 'multi_hour_office_schedule' }, { retireSetupIntentId: replaceSetupIntentId || null });
       }
     }
