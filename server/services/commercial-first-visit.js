@@ -311,7 +311,7 @@ function bookingRange(config, now = new Date()) {
   };
 }
 
-function availabilityFor(context, { rangeFrom, rangeTo, config, offer = false }) {
+function availabilityFor(context, { rangeFrom, rangeTo, config, offer = false, makeRoomTargetStart }) {
   const { booking, plan, location } = context;
   return booking.buildBookingAvailability({
     lat: location.lat,
@@ -330,6 +330,7 @@ function availabilityFor(context, { rangeFrom, rangeTo, config, offer = false })
     capacityPlacement: booking.bookInsertionOffersLive(),
     bookArrivalGrace: true,
     allowMakeRoom: true,
+    ...(makeRoomTargetStart ? { makeRoomTargetStart } : {}),
     mintSignedOffers: false,
   });
 }
@@ -521,7 +522,7 @@ async function bookFirstVisit(estimate, { date, time, openFor }) {
   const range = bookingRange(config);
   if (date < range.rangeFrom || date > range.rangeTo) return refusal(409, 'slot_taken', SLOT_TAKEN);
   // Anti-forgery: the slot must be in a fresh single-day build at the visit length (the inspection page's model).
-  const slot = findSlot(await availabilityFor(context, { rangeFrom: date, rangeTo: date, config }), date, time);
+  const slot = findSlot(await availabilityFor(context, { rangeFrom: date, rangeTo: date, config, makeRoomTargetStart: time }), date, time);
   if (!slot) return refusal(409, 'slot_taken', SLOT_TAKEN);
 
   const guard = estimateGuardFor(estimate, { openFor });

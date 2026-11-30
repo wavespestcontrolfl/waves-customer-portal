@@ -2225,9 +2225,13 @@ slots minted by Make Room are HMAC-signed under `MAKE_ROOM_OFFER_POLICY`, so
 re-reads `GATE_BOOKING_MAKE_ROOM` live and fails closed (`409`) if the gate is
 off, capacity mode is on, or the token is tampered. Callback pickers
 (`/reservice`, `/inspection`, `/estimate-assessment`, `commercial-first-visit`)
-re-build single-day availability in the confirm handler and pass
+re-build single-day availability in the confirm handler with the selected hour
+(`makeRoomTargetStart`, so Make Room directly revalidates that hour via
+`verifyMakeRoomHour` and `makeRoomChainClash` when it is not already in the free
+pool — independent of earlier open or filtered hours) and pass
 `allowMakeRoom: slot.make_room === true` into `createSelfBooking`, while
-`/reschedule` (`SmartRebooker.reschedule` -> `rescheduleOnce`) passes
+`/reschedule` (`SmartRebooker.reschedule` -> `rescheduleOnce`) rebuilds with
+the same `makeRoomTargetStart` direct hour revalidation and passes
 `allowMakeRoom: slot.make_room === true` and `excludeServiceIds: [serviceId]`.
 Before occupancy conflict probes run inside the booking or reschedule
 transaction, `applyMakeRoomAtConfirm` re-verifies the slot (`verifyMakeRoomHour`),

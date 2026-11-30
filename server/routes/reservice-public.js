@@ -241,7 +241,7 @@ async function loadLaneCatalog(database = db) {
 // the stored pin, else a staff-verified pin or the canonical geocode) — an
 // offer made anywhere else would be for a location the commit never uses
 // (Codex #4992 P1). Nothing resolvable, no offers.
-async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, config, duration, timeOfDay, lanes, serviceIdentity = null, offer = false, onLocation = null }) {
+async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, config, duration, timeOfDay, lanes, serviceIdentity = null, offer = false, onLocation = null, makeRoomTargetStart }) {
   const booking = require('./booking');
   const { customerBookingLocation, buildBookingAvailability, bookInsertionOffersLive, funnelServiceLines } = booking._internals;
 
@@ -290,6 +290,7 @@ async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, conf
     // same gate and grace value.
     bookArrivalGrace: true,
     allowMakeRoom: true,
+    ...(makeRoomTargetStart ? { makeRoomTargetStart } : {}),
     ...(timeOfDay ? { timeOfDay } : {}),
     mintSignedOffers: false,
   });
@@ -576,6 +577,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
       duration: catalog.durationMinutes,
       lanes: [lane],
       serviceIdentity,
+      makeRoomTargetStart: startTime,
       onLocation: (location) => { rebuildLocation = location; },
     });
     const day = dayAvailability?.days?.find((d) => d.date === date);

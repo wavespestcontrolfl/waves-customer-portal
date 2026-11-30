@@ -362,7 +362,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     const lineScope = await inspection().assessmentServiceLines(setup.customer, setup.leadId);
     const day = await inspection().buildAvailabilityForLead(setup.location, {
       rangeFrom: date, rangeTo: date, config: setup.config, duration: setup.catalog.durationMinutes,
-      address: customerBookingAddress(setup.customer), customer: setup.customer, leadId: setup.leadId, lineScope,
+      address: customerBookingAddress(setup.customer), customer: setup.customer, leadId: setup.leadId, lineScope, makeRoomTargetStart: time,
     });
     const slot = inspection().findSlotIn(day, date, time);
     if (!slot) return sendSlotTakenNow(req.params.token, res);

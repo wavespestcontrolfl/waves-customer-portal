@@ -913,7 +913,7 @@ function rescheduleMakeRoomAllowed(svc, rangeFrom, rangeTo, singleMove, allowMak
   return !svc.visit_id && !pickerMayReanchor(svc, rangeFrom, rangeTo, singleMove);
 }
 
-async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom }) {
+async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom, makeRoomTargetStart }) {
   const booking = require('./booking');
   const { resolveBookingCoords, buildBookingAvailability, normalizeBookingServiceKey, bookInsertionOffersLive } = booking._internals;
 
@@ -958,6 +958,7 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     // drops later days AFTER this build, so the route check could not judge its floor on the final list.
     ...(offer ? { surface: 'reschedule' } : {}),
     allowMakeRoom: allowMakeRoomOffer,
+    makeRoomTargetStart,
     serviceKey,
     serviceIdentity,
     // Self-serve surface — a new target starting within the notice window
@@ -1397,6 +1398,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
       rangeFrom: date,
       rangeTo: date,
       config,
+      makeRoomTargetStart: startTime,
     });
     const day = dayAvailability?.days?.find((d) => d.date === date);
     const slot = day?.slots?.find((s) => s.start_time === startTime);

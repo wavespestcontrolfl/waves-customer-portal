@@ -544,6 +544,86 @@ describe('booking.js stripMakeRoomFlag & MAKE_ROOM_OFFER_POLICY confirm gate', (
     expect(seededAdmit({ date: DAY1, windowStart: '09:00', techId: TECH })).toBe(true);
     expect(seededAdmit({ date: '2027-06-17', windowStart: '09:00', techId: TECH })).toBe(false);
   });
+
+  test('maybeAddBookingMakeRoomSlot directly revalidates makeRoomTargetStart on callback confirm rebuilds without losing afternoon Make Room slots', async () => {
+    process.env.GATE_BOOKING_MAKE_ROOM = 'true';
+    process.env.GATE_SCHEDULING_CAPACITY = 'false';
+
+    await jest.isolateModulesAsync(async () => {
+      const findMakeRoomOffers = jest.fn();
+      const verifyMakeRoomHour = jest.fn(async ({ techId }) => (
+        techId === 'tech-2'
+          ? { shiftMin: 60, moves: [{ id: 'visit-afternoon', from: '13:00', to: '14:00', widthMin: 60 }] }
+          : { reason: 'no_move' }
+      ));
+      const makeRoomChainClash = jest.fn(async () => false);
+      const select = jest.fn(async () => [{ id: 'tech-2' }, { id: TECH }]);
+      const applyAssignable = jest.fn(() => ({ select }));
+
+      jest.doMock('../models/db', () => jest.fn(() => ({})));
+      jest.doMock('../services/scheduling/booking-make-room', () => ({
+        bookingMakeRoomMode: jest.fn(() => 'on'),
+        findMakeRoomOffers,
+        verifyMakeRoomHour,
+        _internals: { MOVED_BY: 'booking_make_room' },
+      }));
+      jest.doMock('../services/slot-reservation', () => ({
+        _internals: { makeRoomChainClash },
+      }));
+      jest.doMock('../services/technician-eligibility', () => ({
+        ...jest.requireActual('../services/technician-eligibility'),
+        applyAssignable,
+      }));
+
+      const { maybeAddBookingMakeRoomSlot, bookingOfferLocationKey } = require('../routes/booking')._internals;
+      const candidateMap = new Map([
+        [`${DAY1}|09:00`, { date: DAY1, start_time: '09:00', technician_id: TECH }],
+      ]);
+      const lineRanking = { rankOf: (id) => ({ 'tech-1': 1, 'tech-2': 0 }[id] ?? null) };
+
+      await maybeAddBookingMakeRoomSlot({
+        allowMakeRoom: true,
+        makeRoomTargetStart: '13:00',
+        surface: undefined,
+        noCustomerReads: false,
+        verifiedOnly: false,
+        lat: LOC_NEW.lat,
+        lng: LOC_NEW.lng,
+        duration: 60,
+        rangeFrom: DAY1,
+        rangeTo: DAY1,
+        excludeServiceIds: [],
+        candidateMap,
+        offerFunnel: null,
+        zoneSlug: null,
+        serviceKey: 'pest_control',
+        serviceIdentity: null,
+        serviceLabels: null,
+        candidateExpectedMinutes: 60,
+        config: { day_start: '08:00', day_end: '18:00', advance_days_min: 0 },
+        today: new Date(`${DAY1}T08:00:00Z`),
+        shiftOf: () => null,
+        selfServeNotice: false,
+        timeOfDay: 'any',
+        technicianId: null,
+        offerLocationKey: bookingOfferLocationKey(LOC_NEW.lat, LOC_NEW.lng),
+        lineRanking,
+      });
+
+      expect(findMakeRoomOffers).not.toHaveBeenCalled();
+      expect(verifyMakeRoomHour).toHaveBeenCalledWith(expect.objectContaining({
+        date: DAY1,
+        startMin: 13 * 60,
+        techId: 'tech-2',
+      }));
+      expect(candidateMap.get(`${DAY1}|13:00`)).toMatchObject({
+        date: DAY1,
+        start_time: '13:00',
+        technician_id: 'tech-2',
+        make_room: true,
+      });
+    });
+  });
 });
 
 describe('rebooker rescheduleOnce: allowMakeRoom wiring with excludeServiceIds', () => {

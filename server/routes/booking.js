@@ -2054,44 +2054,136 @@ function buildMakeRoomCandidate({ hour, duration, serviceKey, offerLocationKey }
   };
 }
 
-async function maybeAddBookingMakeRoomSlot({
-  allowMakeRoom = null, surface, noCustomerReads, verifiedOnly, lat, lng, duration,
-  rangeFrom, rangeTo, excludeServiceIds = [], candidateMap, offerFunnel, funnelSeedDate = null, zoneSlug,
-  serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes,
-  config, today, shiftOf, selfServeNotice, timeOfDay, technicianId, offerLocationKey, lineRanking,
+async function orderedMakeRoomTechIds(technicianId, lineRanking) {
+  let ids;
+  if (technicianId) {
+    ids = [String(technicianId)];
+  } else {
+    const { applyAssignable } = require('../services/technician-eligibility');
+    const rows = await applyAssignable(db('technicians')).select('id');
+    ids = rows.map((r) => String(r.id)).sort((a, b) => a.localeCompare(b));
+  }
+  if (!lineRanking) return ids;
+  return ids
+    .filter((id) => lineRanking.rankOf(id) != null)
+    .sort((a, b) => lineRanking.rankOf(a) - lineRanking.rankOf(b) || a.localeCompare(b));
+}
+
+function runBookingMakeRoomSearch({
+  targetStart, surface, excludeServiceIds, candidateMap, lat, lng, duration, candidateExpectedMinutes,
+  prospectiveService, capabilityRows, zoneSlug, rangeFrom, rangeTo, admit, placement, technicianId, lineRanking,
 }) {
-  if (noCustomerReads || verifiedOnly || lat == null || lng == null) return;
-  const enabledSurface = allowMakeRoom === true || (allowMakeRoom !== false && MAKE_ROOM_SURFACES.has(surface));
-  if (!enabledSurface) return;
-  const { bookingMakeRoomMode, findMakeRoomOffers } = require('../services/scheduling/booking-make-room');
-  if (bookingMakeRoomMode() !== 'on' || capacityEnabled()) return;
+  if (targetStart) {
+    return verifyBookingMakeRoomTarget({
+      date: rangeFrom, startTime: targetStart, lat, lng, duration, candidateExpectedMinutes,
+      excludeServiceIds, prospectiveService, capabilityRows, zoneSlug, admit, placement, technicianId, lineRanking,
+    });
+  }
+  const { findMakeRoomOffers } = require('../services/scheduling/booking-make-room');
+  return findMakeRoomOffers({
+    surface: surface || 'booking',
+    includeSavingPass: true,
+    excludeServiceIds,
+    pool: [...candidateMap.values()].map((c) => ({ date: c.date, windowStart: c.start_time, techId: c.technician_id })),
+    coords: { lat, lng },
+    durationMinutes: duration,
+    candidateExpectedMinutes,
+    prospectiveService,
+    capabilityRows,
+    zoneSlug,
+    dateFrom: rangeFrom,
+    dateTo: rangeTo,
+    admit,
+    placement,
+  });
+}
+
+async function verifyBookingMakeRoomTarget({
+  date, startTime, lat, lng, duration, candidateExpectedMinutes, excludeServiceIds,
+  prospectiveService, capabilityRows, zoneSlug, admit, placement, technicianId, lineRanking,
+}) {
+  const { verifyMakeRoomHour } = require('../services/scheduling/booking-make-room');
+  const { makeRoomChainClash } = require('../services/slot-reservation')._internals;
+  const startMin = timeToMin(startTime);
+  if (!Number.isFinite(startMin)) return null;
+  const techIds = await orderedMakeRoomTechIds(technicianId, lineRanking);
+  for (const techId of techIds) {
+    const proof = await verifyMakeRoomHour({
+      conn: db,
+      date,
+      startMin,
+      techId,
+      durationMinutes: duration,
+      point: { lat, lng },
+      candidateExpectedMinutes,
+      prospectiveService,
+      capabilityRows,
+      zoneSlug,
+      excludeServiceIds,
+      admit,
+      placement,
+      budgetMs: MAKE_ROOM_WAIT_MS,
+    });
+    if (!Array.isArray(proof?.moves) || !proof.moves.length) continue;
+    const clash = typeof makeRoomChainClash === 'function'
+      && await makeRoomChainClash(db, { payload: { date, techId, shiftMin: proof.shiftMin, moves: proof.moves } });
+    if (!clash) return { date, start: startTime, techId, detourMin: 0 };
+  }
+  return null;
+}
+
+function canRunMakeRoomSlot(opts) {
+  if (opts.noCustomerReads || opts.verifiedOnly || opts.lat == null || opts.lng == null) return false;
+  const enabledSurface = opts.allowMakeRoom === true
+    || (opts.allowMakeRoom !== false && MAKE_ROOM_SURFACES.has(opts.surface));
+  if (!enabledSurface) return false;
+  const { bookingMakeRoomMode } = require('../services/scheduling/booking-make-room');
+  return bookingMakeRoomMode() === 'on' && !capacityEnabled();
+}
+
+async function maybeAddBookingMakeRoomSlot(opts) {
+  if (!canRunMakeRoomSlot(opts)) return;
+  const targetStart = opts.makeRoomTargetStart && opts.rangeFrom === opts.rangeTo
+    ? String(opts.makeRoomTargetStart).slice(0, 5)
+    : null;
+  if (targetStart && opts.candidateMap.has(`${opts.rangeFrom}|${targetStart}`)) return;
+  const excludeServiceIds = opts.excludeServiceIds || [];
   let timer;
   try {
-    const pool = [...candidateMap.values()].map((c) => ({ date: c.date, windowStart: c.start_time, techId: c.technician_id }));
-    const found = await Promise.race([
-      findMakeRoomOffers({
-        surface: surface || 'booking',
-        includeSavingPass: true,
+    const result = await Promise.race([
+      runBookingMakeRoomSearch({
+        targetStart,
+        surface: opts.surface,
         excludeServiceIds,
-        pool,
-        coords: { lat, lng },
-        durationMinutes: duration,
-        candidateExpectedMinutes,
-        prospectiveService: bookingProspectiveService({ serviceKey, serviceIdentity, serviceLabels }),
-        capabilityRows: bookingCapabilityRows({ serviceIdentity, serviceLabels }),
-        zoneSlug,
-        dateFrom: rangeFrom,
-        dateTo: rangeTo,
-        admit: bookingMakeRoomAdmit({ today, duration, config, shiftOf, selfServeNotice, timeOfDay, technicianId, offerFunnel, funnelSeedDate }),
-        placement: bookingMakeRoomPlacement({ lat, lng, duration, candidateExpectedMinutes, excludeServiceIds, lineRanking }),
+        candidateMap: opts.candidateMap,
+        lat: opts.lat,
+        lng: opts.lng,
+        duration: opts.duration,
+        candidateExpectedMinutes: opts.candidateExpectedMinutes,
+        prospectiveService: bookingProspectiveService({ serviceKey: opts.serviceKey, serviceIdentity: opts.serviceIdentity, serviceLabels: opts.serviceLabels }),
+        capabilityRows: bookingCapabilityRows({ serviceIdentity: opts.serviceIdentity, serviceLabels: opts.serviceLabels }),
+        zoneSlug: opts.zoneSlug,
+        rangeFrom: opts.rangeFrom,
+        rangeTo: opts.rangeTo,
+        admit: bookingMakeRoomAdmit({
+          today: opts.today, duration: opts.duration, config: opts.config, shiftOf: opts.shiftOf,
+          selfServeNotice: opts.selfServeNotice, timeOfDay: opts.timeOfDay, technicianId: opts.technicianId,
+          offerFunnel: opts.offerFunnel, funnelSeedDate: opts.funnelSeedDate || null,
+        }),
+        placement: bookingMakeRoomPlacement({
+          lat: opts.lat, lng: opts.lng, duration: opts.duration,
+          candidateExpectedMinutes: opts.candidateExpectedMinutes, excludeServiceIds, lineRanking: opts.lineRanking,
+        }),
+        technicianId: opts.technicianId,
+        lineRanking: opts.lineRanking,
       }),
       new Promise((resolve) => { timer = setTimeout(() => resolve(null), MAKE_ROOM_WAIT_MS); }),
     ]);
-    const hour = found?.hours?.[0];
+    const hour = targetStart ? result : result?.hours?.[0];
     if (!hour) return;
     const key = `${hour.date}|${String(hour.start).slice(0, 5)}`;
-    if (!candidateMap.has(key)) {
-      candidateMap.set(key, buildMakeRoomCandidate({ hour, duration, serviceKey, offerLocationKey }));
+    if (!opts.candidateMap.has(key)) {
+      opts.candidateMap.set(key, buildMakeRoomCandidate({ hour, duration: opts.duration, serviceKey: opts.serviceKey, offerLocationKey: opts.offerLocationKey }));
     }
   } catch (err) {
     logger.warn(`[booking-make-room] offer skipped: ${err.message}`);
@@ -2177,7 +2269,7 @@ function routeCheckSurfaceFor(surface, noCustomerReads) {
   return noCustomerReads ? null : surface;
 }
 
-async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, allowMakeRoom, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue }) {
+async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo, config, today, timeOfDay = 'any', expandOpenDays = false, excludeServiceIds = [], serviceKey = '', serviceIdentity = null, preferServiceIdentity, selfServeNotice = false, rankProfile, capacityPlacement, bookArrivalGrace, surface, allowMakeRoom, makeRoomTargetStart, serviceLines, bestSlotCount, technicianId, zoneFunnelAddress, zoneFunnelCity = null, zoneFunnelCustomerCity, paidLookups, noCustomerReads = false, crew, verifiedOnly, mintSignedOffers, includeVoiceAreaCue }) {
   config = applySchedulingPolicy(config);
   // Service-line map LIVE (GATE_SERVICE_LINE_MAP=live): null (no query) unless the
   // caller names `serviceLines`, the gate is live and a line has a technician set.
@@ -2622,7 +2714,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   const mrMap = new Map(routeCandidates.map((c) => [`${c.date}|${c.start_time}`, c]));
   const funnelSeedDate = resolveMakeRoomFunnelSeedDate(offerFunnel, funneledCandidates);
   await maybeAddBookingMakeRoomSlot({
-    allowMakeRoom, surface, noCustomerReads, verifiedOnly, lat, lng, duration, rangeFrom, rangeTo, excludeServiceIds,
+    allowMakeRoom, makeRoomTargetStart, surface, noCustomerReads, verifiedOnly, lat, lng, duration, rangeFrom, rangeTo, excludeServiceIds,
     candidateMap: mrMap, offerFunnel, funnelSeedDate, zoneSlug, serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes,
     config, today, shiftOf, selfServeNotice, timeOfDay, technicianId, offerLocationKey, lineRanking,
   });
@@ -8265,6 +8357,7 @@ module.exports._internals = {
   MAKE_ROOM_OFFER_POLICY,
   verifyBookingOfferAuth,
   maybeApplyBookingMakeRoom,
+  maybeAddBookingMakeRoomSlot,
   stripMakeRoomFlag,
   bookingMakeRoomAdmit,
   bookingMakeRoomPlacement,
