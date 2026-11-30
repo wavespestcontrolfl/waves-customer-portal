@@ -17147,6 +17147,9 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
           // consumers append NULLs last.
           updates.route_order = null;
         }
+        await require('../services/scheduling/route-order-horizon').clearFarRouteOrderInUpdates(trx, {
+          serviceId: req.params.id, updates, existingRow: preTupleRow,
+        });
         // Assigning a payer must first release any UNCONFIRMED combined
         // pay-page session riding this visit's invoices (codex #3427 r8
         // P1): the browser confirms a combined ACH PI directly after the
@@ -25169,6 +25172,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
         // sequence number on its new tech-day. Each write is constrained to
         // the tech-day the stop was optimized FOR; any miss aborts the whole
         // rewrite untouched (operator reloads and retries).
+        const { routeOrderValueForDate } = require('../services/scheduling/route-order-horizon');
         const techById = new Map(services.map((s) => [s.id, s.technician_id || null]));
         for (let i = 0; i < finalOrdered.length; i++) {
           const stopId = finalOrdered[i].id;
@@ -25177,7 +25181,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
             .where({ id: stopId })
             .where('scheduled_date', dateStr)
             .modify((q) => (expectTech ? q.where('technician_id', expectTech) : q.whereNull('technician_id')))
-            .update({ route_order: i + 1 });
+            .update({ route_order: routeOrderValueForDate(dateStr, i + 1) });
           if (updated !== 1) {
             throw Object.assign(new Error('schedule changed while optimizing'), { code: 'STALE_OPTIMIZE' });
           }
@@ -25373,12 +25377,13 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
         });
         // Stale-snapshot guard — same contract as /optimize above: the stop
         // must still be on THIS tech-day or the whole rewrite aborts.
+        const { routeOrderValueForDate } = require('../services/scheduling/route-order-horizon');
         for (let i = 0; i < finalOrdered.length; i++) {
           const updated = await trx('scheduled_services')
             .where({ id: finalOrdered[i].id })
             .where('scheduled_date', dateStr)
             .where('technician_id', technicianId)
-            .update({ route_order: i + 1 });
+            .update({ route_order: routeOrderValueForDate(dateStr, i + 1) });
           if (updated !== 1) {
             throw Object.assign(new Error('schedule changed while optimizing'), { code: 'STALE_OPTIMIZE' });
           }

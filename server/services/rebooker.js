@@ -347,8 +347,16 @@ function shouldRejectOccupancy(occupancyClash, sharedCheck) {
   return (occupancyClash.length > 0 && !sharedCheck.cleared) || sharedCheck.blocked === true;
 }
 
-async function persistSharedArrivalRouteOrder(trx, routeOrder) {
+async function persistSharedArrivalRouteOrder(trx, routeOrder, scheduledDate = null, now = new Date()) {
   if (!Array.isArray(routeOrder) || !routeOrder.length) return;
+  const { isBeyondRouteOrderHorizon } = require('./scheduling/route-order-horizon');
+  if (scheduledDate && isBeyondRouteOrderHorizon(scheduledDate, now)) {
+    await trx('scheduled_services')
+      .whereIn('id', routeOrder)
+      .whereNotNull('route_order')
+      .update({ route_order: null });
+    return;
+  }
   for (let idx = 0; idx < routeOrder.length; idx += 1) {
     await trx('scheduled_services')
       .where({ id: routeOrder[idx] })
@@ -3029,8 +3037,8 @@ class SmartRebooker {
         });
       }
       // When a shared-hour overlap was cleared, persist its certified route_order
-      // unconditionally so the committed board order matches the verified simulation.
-      await persistSharedArrivalRouteOrder(trx, sharedRouteOrder);
+      // unconditionally inside the 14-day horizon (and keep days 15+ unnumbered).
+      await persistSharedArrivalRouteOrder(trx, sharedRouteOrder, newDateStr);
       if (routeOrderInvalidated && service.technician_id) {
         await clearLoneSourceDayRouteOrder(trx, {
           date: originalDate,

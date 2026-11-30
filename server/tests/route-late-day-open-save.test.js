@@ -30,8 +30,9 @@ jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn(async () =
 
 const { placeMovedVisit } = require('../services/scheduling/arrival-route');
 const { placeStaffSavedVisit, placeAutoSavedVisit } = require('../services/scheduling/staff-save-route-check');
+const { etDateString, addETDays } = require('../utils/datetime-et');
 
-const DATE = '2099-03-01';
+const DATE = etDateString(addETDays(new Date(), 10));
 const P1 = { lat: 27.5, lng: -82.4 };
 const P2 = { lat: 27.6, lng: -82.4 };
 const row = (id, windowStart, windowEnd, minutes, point, over = {}) => ({
