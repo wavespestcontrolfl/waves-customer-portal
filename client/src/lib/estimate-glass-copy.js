@@ -278,6 +278,10 @@ const GLASS_PACKS = {
     heroH1: 'Hello {first}, your landscape protection plan is ready!',
     heroSub: 'Professional care for the palms, trees, and shrubs you’ve invested in — insects, mites, disease, and nutrition handled before problems cost you a plant.',
     eyebrow: 'Your tree & shrub program',
+    // Tree & shrub service details explicitly note no company can guarantee
+    // plant health: keep cancel-anytime + between-visit service calls without
+    // inheriting the pest unlimited-callbacks / money-back guarantee line.
+    ctaMicro: 'Cancel online anytime · Free between-visit service calls',
     aiTitle: 'Priced from your actual landscape — bed by bed',
     aiBody: 'We reviewed your beds, trees, and treatment needs before pricing this program — care matched to what’s actually planted.',
     askChips: [
@@ -286,6 +290,23 @@ const GLASS_PACKS = {
       'When do visits start?',
       'Can I prepay annually?',
     ],
+  },
+  // Palm injections carry no guarantee (protocols.json: "Protection, never a
+  // cure, never a guarantee") — keep a dedicated neutral pack so palm quotes
+  // never inherit the pest money-back guarantee or fallback bundle copy.
+  palm_injection: {
+    heroH1: 'Hello {first}, your palm injection quote is ready!',
+    heroSub: 'Trunk injections dosed per palm from the diagnosis — protection tailored to your palms, documented in writing on every visit.',
+    eyebrow: 'Your palm injection plan',
+    aiTitle: 'Dosed per palm — never a flat guess',
+    aiBody: 'We reviewed the palm species, count, and diagnosis before pricing this service — priced per palm, not an average.',
+    askChips: [
+      'Which palms get injected?',
+      'How often are injections done?',
+      'Is lab testing needed first?',
+      'When am I charged?',
+    ],
+    ctaMicro: NO_GUARANTEE_CTA_MICRO,
   },
   termite_bait: {
     heroH1: 'Hello {first}, your termite defense plan is ready!',
@@ -560,7 +581,7 @@ function ctaMicroForKeyList(keys) {
   if (slugs.includes(null)) return NO_GUARANTEE_CTA_MICRO;
   const distinct = [...new Set(slugs.map((slug) => glassCtaMicroFor(slug)))];
   if (distinct.length === 1) return distinct[0];
-  return slugs.some((slug) => TERMITE_SLUGS.has(slug)) ? NO_GUARANTEE_CTA_MICRO : NEUTRAL_CTA_MICRO;
+  return slugs.some((slug) => TERMITE_SLUGS.has(slug) || slug === 'palm_injection') ? NO_GUARANTEE_CTA_MICRO : NEUTRAL_CTA_MICRO;
 }
 
 // Section-key → glass slug. Same substring vocabulary as PriceCard's
@@ -636,7 +657,7 @@ export function glassPestInclusions(visitsPerYear, includeSetupBullet = false) {
   const bullets = [
     'Premium non-repellent + repellent solutions, matched to the target pest',
     `Protected ${visits}× a year — full perimeter, entry points, eaves & harborage zones, every visit`,
-    'Interior treatment included — no awkward upsell, no surprise charge',
+    'Interior treatment on your first visit, then whenever you ask — no awkward upsell, no surprise charge',
     'If pests come back, so do we — unlimited free callbacks, 100% guaranteed',
     'Money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
     'No contract, no cancellation fee — cancel online in three steps, no phone call',

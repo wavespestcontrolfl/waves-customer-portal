@@ -4,17 +4,17 @@
     "outcomeNoGuarantee": "Your home back — every room, not just the kitchen. {Visits} targeted visits that treat the roaches and the eggs they left behind.",
     "includes": [
       "Gel bait placed where German roaches actually live — kitchens, baths, hinges, appliances, plumbing voids, and anywhere else we find activity",
-      "ULV fogging with a non-repellent plus an insect growth regulator (IGR), so the population collapses — not just the visible bugs",
+      "Non-repellent crack-and-crevice spray plus a one-time insect growth regulator (IGR), so the population collapses — not just the visible bugs",
       "Every visit works in tandem: the bait keeps working between visits while the IGR stops the next generation from hatching",
       "Monitors placed and counted — you see the activity drop in your service report",
       "A prep email before your first visit — what to clear and how to get the most out of the treatment"
     ],
     "includesByVisits": {
       "2": [
-        "Visit 2 about 10–14 days later — re-fog, re-bait, and confirm zero live activity"
+        "Visit 2 about 10–14 days later — inspect monitors, refresh bait where consumed, and spot-treat any remaining activity"
       ],
       "default": [
-        "Follow-up visits every 10–14 days — re-fog, re-bait, and confirm zero live activity — {visits} in total"
+        "Follow-up visits every 10–14 days — inspect monitors, refresh bait where consumed, and spot-treat any remaining activity — {visits} in total"
       ]
     },
     "assurance": "If they come back, so do we — 100% guaranteed with the Waves Guarantee",
@@ -66,10 +66,10 @@
     "includes": [
       "Indoor insect growth regulator (IGR) treatment to break the breeding cycle",
       "Yard treatment focused on shaded harborage where flea larvae develop",
-      "Follow-up visit at the 14-day egg-hatch window — the second half of the package, not an add-on",
-      "Products chosen with pets in mind — treated areas are safe once dry, and your technician confirms the re-entry timing on the day",
+      "Follow-up visit at the 14-day egg-hatch window — inspect first and spot-treat any live activity (no repeat growth regulator needed)",
+      "Products chosen with pets in mind — keep people and pets off treated areas until dry, and your technician confirms the re-entry timing on the day",
       "Coordination guidance with your pet’s vet treatment — the pet is half the job",
-      "A prep email before your visit — what to wash, what to clear, and how to get pets ready"
+      "A prep email before your visit — what to wash, what to clear, daily vacuuming, and how to get pets ready"
     ],
     "assurance": "If they come back after the follow-up, so do we — retreat guaranteed with the Waves Guarantee once the prep checklist and pet treatment are done",
     "assuranceWindow": "If they come back after the follow-up, so do we — {retreats} within {days} days, backed by the Waves Guarantee once the prep checklist and pet treatment are done",
@@ -97,8 +97,8 @@
       "Nest treatment and physical removal",
       "Eave, soffit, and roofline inspection for hidden nests",
       "Ground-to-roof reach with extension equipment for high nests, plus a specific protocol for yellowjacket ground nests",
-      "Pesticide cleanup after treatment — treated areas are safe once dry, and your technician confirms when the yard is ready",
-      "Optional follow-up to verify the nest is dead"
+      "Pesticide cleanup after treatment — keep people and pets off treated areas until dry, and your technician confirms when the yard is ready",
+      "Treatment areas documented in your service report"
     ],
     "assurance": "30-day callback — if activity returns within a month, so do we, free",
     "terms": "Pay on service day. No recurring schedule.",
@@ -126,7 +126,7 @@
     "outcome": "Sleep in your own bed again. A full treatment cycle sized to the infestation, with a follow-up at the egg-hatch window.",
     "includes": [
       "On-site inspection and species confirmation — it's not always bed bugs",
-      "Mattress and box-spring encasements where appropriate",
+      "Mattress and box-spring encasements fitted when purchased",
       "Interceptor traps under bed legs for post-treatment monitoring",
       "Follow-up visit at the 10–14 day egg-hatch window",
       "A prep email before your visit — what to bag, wash, and clear so the treatment reaches everywhere"
@@ -136,7 +136,7 @@
         "Whole-room heat to 120°F+ eliminates every life stage in one session — the home is unoccupied while it runs; your technician confirms the timing"
       ],
       "chemical": [
-        "Liquid and dust treatment in every harborage zone — treated areas are safe once dry, and your technician confirms the re-entry timing"
+        "Liquid and dust treatment in every harborage zone — keep people and pets off treated areas until dry, and your technician confirms the re-entry timing"
       ],
       "hybrid": [
         "Heat where the infestation is concentrated, liquid and dust in the surrounding harborage zones"
@@ -189,10 +189,10 @@
     "termsReentry": "Pay on service day. Renew the guarantee yearly for ${renewal}."
   },
   "rodent_trapping": {
-    "outcome": "The fastest way to drop an active interior population — we set the traps, come back to check and reset them, then hand off to exclusion.",
+    "outcome": "The fastest way to drop an active interior population — we set attic snap traps along active travel routes, return when you report activity, then hand off to exclusion.",
     "includes": [
-      "Interior snap and electronic traps in active areas — real interior trap lines, not just exterior bait",
-      "Setup visit plus {Checks} — additional checks are billed separately if the job needs them",
+      "Up to 8 attic snap traps placed along active travel routes and mapped — real interior trapping, not just exterior bait",
+      "Setup visit plus {Checks} when you report a catch, sound, or odor — additional checks are billed separately if the job needs them",
       "Documentation of what we catch and where",
       "Handoff to exclusion to keep the next ones out"
     ],
@@ -209,10 +209,10 @@
     "hero": {
       "eyebrow": "Your rodent trapping plan",
       "h1": "Hello {first}, your rodent trapping quote is ready!",
-      "sub": "Interior trap lines set, then checked and reset on a follow-up visit — approve online and pick a start day. Licensed & insured.",
+      "sub": "Attic trap lines set and mapped, with follow-up checks when you report activity — approve online and pick a start day. Licensed & insured.",
       "subLegacy": "Interior trap lines set, checked, and cleared until the activity stops — approve online and pick a start day. Licensed & insured."
     },
-    "checksBullet": "Setup visit plus {Checks} — additional checks are billed separately if the job needs them",
+    "checksBullet": "Setup visit plus {Checks} when you report a catch, sound, or odor — additional checks are billed separately if the job needs them",
     "outcomeLegacy": "The fastest way to drop an active interior population — we set, monitor, and clear traps until the activity stops.",
     "checksBulletLegacy": "Trap-check visits during the active window",
     "aiBodyLegacy": "Rodent trapping is one standard plan — interior trap lines set, checked, and cleared for the same active job at one price, with a surcharge only when you need an emergency start."
@@ -396,7 +396,7 @@
     "includes": [
       "Bora-Care applied to bare, accessible wood — sill plates, studs, headers, band joists, and attic framing where accessible",
       "Applied to wetness on all exposed sides; foaming and gallery injection where drywood activity calls for it",
-      "Once dry inside the wood it does not volatilize or break down — treated areas are safe once dry, and your technician confirms the timing",
+      "Once dry inside the wood it does not volatilize or break down — keep people and pets off treated areas until dry, and your technician confirms the timing",
       "Treatment areas documented in your service report"
     ],
     "assurance": null,

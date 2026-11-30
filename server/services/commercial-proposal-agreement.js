@@ -202,10 +202,37 @@ const termsNote = (conflict) => `Online signing needs the proposal terms to matc
 // visit bills would take the account's commercial tax. It reuses the terms_conflict reason, so the customer card, the builder
 // line and the generic 404 already behave (no new customer text). Mark won is NOT gated: the first visit books before the win.
 const BUILDING_USE_NOTE = 'Online signing needs the building use: pick it in the builder and save.';
+const NON_PEST_SCOPE_NOTE = 'Online signing currently supports Commercial Pest proposals only. Send a tailored service agreement manually for non-pest commercial services.';
+
+// The online signing template is strictly `service_agreement.commercial_pest`
+// ("Commercial Pest Service Agreement"). Block signing when the proposal's
+// recurring services include any non-pest family (lawn, tree & shrub, mosquito,
+// termite, rodent) so Waves never issues a pest contract for a non-pest job.
+function proposalHasNonPestRecurringScope(proposal) {
+  const { proposalServiceFamilies } = require('./estimate-before-you-book');
+  const recurringOnly = {
+    buildings: (Array.isArray(proposal?.buildings) ? proposal.buildings : []).map((building) => ({
+      ...building,
+      lineItems: (Array.isArray(building?.lineItems) ? building.lineItems : [])
+        .filter((item) => item && item.frequency !== 'one_time'),
+    })),
+    programs: (Array.isArray(proposal?.programs) ? proposal.programs : [])
+      .filter((program) => program && Number(program.frequencyPerYear) > 0),
+    correctiveWork: [],
+  };
+  const families = proposalServiceFamilies(recurringOnly);
+  for (const family of families) {
+    if (family !== 'pest') return true;
+  }
+  return false;
+}
 
 function signEligibility(estimate) {
   const found = signableProposal(estimate);
   if (!found) return { ok: false, reason: 'not_signable' };
+  if (proposalHasNonPestRecurringScope(found.proposal)) {
+    return { ok: false, reason: 'terms_conflict', field: 'serviceScope', note: NON_PEST_SCOPE_NOTE, ...found };
+  }
   if (!found.proposal.buildingUse) {
     return { ok: false, reason: 'terms_conflict', field: 'buildingUse', note: BUILDING_USE_NOTE, ...found };
   }
