@@ -329,9 +329,10 @@ function loadRecapCatalogProducts(knex = db, { extraColumns = [] } = {}) {
       'max_label_rate_per_1000',
       'application_method',
       // Fast Complete product picker: the short label, stock on hand for
-      // its "0 in stock" warning, and the formulation that names a gel bait
-      // its name doesn't (Vendetta Plus), so it is weighed in grams.
-      'display_name', 'inventory_unit', 'inventory_on_hand', 'formulation',
+      // its "0 in stock" warning, EPA reg no. for Taurus identity matching,
+      // and the formulation that names a gel bait its name doesn't (Vendetta Plus),
+      // so it is weighed in grams.
+      'display_name', 'inventory_unit', 'inventory_on_hand', 'formulation', 'epa_reg_number',
       ...extraColumns,
     )
     .then((rows) => rows.map((row) => ({ ...row, inventory_on_hand: numberOrNull(row.inventory_on_hand) })));

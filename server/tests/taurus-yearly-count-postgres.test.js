@@ -27,7 +27,10 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
   let schema;
   let taurusId;
   let retiredTaurusId;
+  let epaOnlyTaurusId;
   let otherId;
+  let termiteServiceId;
+  let pestServiceId;
   const propA = randomUUID();
   const propB = randomUUID();
 
@@ -35,21 +38,37 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
   async function application({
     cust, property = null, date = NEW, product = taurusId, ledgerProperty = null, rate = null, unit = null, dilution = null,
     quantity = null, quantityUnit = null, retracted = false, withVisit = true,
+    serviceId = null, serviceType = null, serviceKeySnapshot = null, serviceCategorySnapshot = null,
+    serviceLine = null, applicationMethod = null, epaRegistrationNumber = null,
   }) {
     const ssId = randomUUID();
     const srId = randomUUID();
-    if (withVisit) await db('scheduled_services').insert({ id: ssId, customer_id: cust, property_id: property });
-    await db('service_records').insert({ id: srId, customer_id: cust, scheduled_service_id: withVisit ? ssId : null, service_date: date });
-    await ledgerRow({ cust, srId, date, product, ledgerProperty, rate, unit, dilution, quantity, quantityUnit, retracted });
+    if (withVisit) {
+      await db('scheduled_services').insert({
+        id: ssId, customer_id: cust, property_id: property, service_id: serviceId,
+        service_type: serviceType, service_key_snapshot: serviceKeySnapshot,
+        service_category_snapshot: serviceCategorySnapshot,
+      });
+    }
+    await db('service_records').insert({
+      id: srId, customer_id: cust, scheduled_service_id: withVisit ? ssId : null,
+      service_id: serviceId, service_type: serviceType, service_line: serviceLine, service_date: date,
+    });
+    await ledgerRow({
+      cust, srId, date, product, ledgerProperty, rate, unit, dilution, quantity, quantityUnit, retracted,
+      applicationMethod, epaRegistrationNumber,
+    });
     return { ssId, srId };
   }
   const ledgerRow = ({
     cust, srId, date = NEW, product = taurusId, ledgerProperty = null, rate = null, unit = null, dilution = null,
     quantity = null, quantityUnit = null, retracted = false, serviceProductId = null,
+    applicationMethod = null, epaRegistrationNumber = null,
   }) => db('property_application_history').insert({
     customer_id: cust, service_record_id: srId, product_id: product, application_date: date, property_id: ledgerProperty,
     application_rate: rate, rate_unit: unit, dilution_rate: dilution, quantity_applied: quantity, quantity_unit: quantityUnit,
-    service_product_id: serviceProductId, retracted_at: retracted ? new Date() : null,
+    service_product_id: serviceProductId, application_method: applicationMethod,
+    epa_registration_number: epaRegistrationNumber, retracted_at: retracted ? new Date() : null,
   });
   const count = (cust, property, visitId = randomUUID(), now = NOW, scheduledDate = undefined) => taurusYearlyCount({
     id: visitId, customer_id: cust, property_id: property, scheduled_date: scheduledDate,
@@ -63,20 +82,31 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
     schema = `taurus_yearly_${randomUUID().replace(/-/g, '')}`;
     db = knexLib({ client: 'pg', connection: url.toString(), searchPath: [schema], pool: { min: 0, max: 4 } });
     await db.raw('CREATE SCHEMA ??', [schema]);
-    await db.raw('CREATE TABLE products_catalog (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, active boolean DEFAULT true)');
-    await db.raw('CREATE TABLE scheduled_services (id uuid PRIMARY KEY, customer_id uuid, property_id uuid)');
-    await db.raw('CREATE TABLE service_records (id uuid PRIMARY KEY, customer_id uuid, scheduled_service_id uuid, service_date date NOT NULL)');
+    await db.raw('CREATE TABLE products_catalog (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text, epa_reg_number text, active boolean DEFAULT true)');
+    await db.raw('CREATE TABLE services (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), service_key text, name text, category text)');
+    await db.raw(`CREATE TABLE scheduled_services (
+      id uuid PRIMARY KEY, customer_id uuid, property_id uuid, service_id uuid,
+      service_type text, service_key_snapshot text, service_category_snapshot text
+    )`);
+    await db.raw(`CREATE TABLE service_records (
+      id uuid PRIMARY KEY, customer_id uuid, scheduled_service_id uuid, service_id uuid,
+      service_type text, service_line text, service_date date NOT NULL
+    )`);
     await db.raw(`CREATE TABLE property_application_history (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid NOT NULL, service_record_id uuid, product_id uuid,
       application_date date NOT NULL, application_rate numeric(8,4), rate_unit varchar(30), dilution_rate varchar(100),
       quantity_applied numeric(8,3), quantity_unit varchar(20), service_product_id uuid,
+      application_method varchar(50), epa_registration_number varchar(50),
       property_id uuid, retracted_at timestamptz
     )`);
-    await db.raw('CREATE TABLE service_products (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), service_record_id uuid, product_name text)');
-    [taurusId] = (await db('products_catalog').insert({ name: 'Taurus SC' }).returning('id')).map((r) => r.id);
-    [retiredTaurusId] = (await db('products_catalog').insert({ name: '  TAURUS SC 9.7%  ', active: false }).returning('id')).map((r) => r.id);
-    [otherId] = (await db('products_catalog').insert([{ name: 'LESCO Crosscheck Plus' }]).returning('id')).map((r) => r.id);
+    await db.raw('CREATE TABLE service_products (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), service_record_id uuid, product_name text, epa_reg_number text, application_method text)');
+    [taurusId] = (await db('products_catalog').insert({ name: 'Taurus SC', epa_reg_number: '53883-279' }).returning('id')).map((r) => r.id);
+    [retiredTaurusId] = (await db('products_catalog').insert({ name: '  TAURUS SC 9.7%  ', epa_reg_number: '53883-279', active: false }).returning('id')).map((r) => r.id);
+    [epaOnlyTaurusId] = (await db('products_catalog').insert({ name: 'CSI Fipronil 9.1% Termiticide/Insecticide', epa_reg_number: '53883-279' }).returning('id')).map((r) => r.id);
+    [otherId] = (await db('products_catalog').insert([{ name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120' }]).returning('id')).map((r) => r.id);
     await db('products_catalog').insert({ name: 'Taurus SCX' });
+    [termiteServiceId] = (await db('services').insert({ service_key: 'termite_liquid_perimeter', name: 'Subterranean Termite Liquid Treatment', category: 'termite' }).returning('id')).map((r) => r.id);
+    [pestServiceId] = (await db('services').insert({ service_key: 'pest_general_quarterly', name: 'General Pest Control (Quarterly)', category: 'pest_control' }).returning('id')).map((r) => r.id);
   });
 
   // Homes are shared across tests and every account's rows at a home now count, so each test starts empty.
@@ -182,13 +212,33 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
     expect(await count(cust, null, undefined, new Date('2027-01-01T06:00:00Z'))).toMatchObject({ count: 1, year: 2027 });
   });
 
-  it('finds the product by the picker\'s name rule, a retired catalog row included, and not a lookalike', async () => {
+  it('finds the product by EPA 53883-279 even when renamed, as well as by the name rule, and not a lookalike', async () => {
     const cust = randomUUID();
     await application({ cust, property: propA, product: retiredTaurusId });
     await application({ cust, property: propA });
+    await application({ cust, property: propA, product: epaOnlyTaurusId });
     const [{ id: lookalike }] = await db('products_catalog').where({ name: 'Taurus SCX' }).select('id');
     await application({ cust, property: propA, product: lookalike });
-    expect((await count(cust, propA)).count).toBe(2);
+    expect((await count(cust, propA)).count).toBe(3);
+  });
+
+  it('excludes subterranean termite trenching and pre-slab applications from the exterior perimeter pest count', async () => {
+    const cust = randomUUID();
+    // Subterranean termite trenching via service catalog category/key
+    await application({ cust, property: propA, serviceId: termiteServiceId, rate: 0.8, unit: 'fl_oz/gal' });
+    // Pre-slab treatment via service_type + snapshot key
+    await application({ cust, property: propA, serviceType: 'Termite Pre-Slab Treatment', serviceKeySnapshot: 'termite_slab_pretreat', rate: 0.8, unit: 'fl_oz/gal' });
+    // Standalone ledger row marked trench_rod / sub_slab_injection
+    await application({ cust, property: propA, withVisit: false, applicationMethod: 'trench_rod', rate: 0.8, unit: 'fl_oz/gal' });
+    await application({ cust, property: propA, withVisit: false, applicationMethod: 'sub_slab_injection', rate: 0.8, unit: 'fl_oz/gal' });
+    // Real quarterly exterior perimeter spray DOES count
+    await application({ cust, property: propA, serviceId: pestServiceId, serviceType: 'General Pest Control (Quarterly)', applicationMethod: 'perimeter_spray' });
+    expect(await count(cust, propA)).toMatchObject({ high: 0, low: 1, count: 1, eligible: true, eligibleHigh: true });
+    // Batched projection agrees: termite treatments never block upcoming perimeter pest visits.
+    const visit = { id: randomUUID(), customer_id: cust, property_id: propA, scheduled_date: '2026-12-11' };
+    const { fits, failed } = await projectTaurusEligibility([visit], { knex: db, now: NOW });
+    expect(failed).toBe(false);
+    expect(fits.get(visit.id)).toBe(true);
   });
 
   it('counts a legacy ledger row with no product_id through its service product row\'s name', async () => {

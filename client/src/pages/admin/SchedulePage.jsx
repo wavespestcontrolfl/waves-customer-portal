@@ -149,6 +149,7 @@ import {
 } from "../../lib/protocol-completion-defaults";
 import {
   applyTaurusYearlyLimit,
+  productEpaRegNumber,
   taurusYearlyNote,
   taurusYearlyOf,
 } from "../../lib/taurus-yearly-limit";
@@ -17461,6 +17462,7 @@ export function CompletionPanel({
           product.activeIngredient ??
           (products || []).find((p) => String(p.id) === String(product.id))?.active_ingredient ??
           null,
+        epaRegNumber: productEpaRegNumber(product, products),
         rate: prefillRate,
         rateUnit: prefillRateUnit,
         catalogRateUnit: hasMlLabelUnit(product) ? "" : product.rateUnit || product.rate_unit || defaultUnit,
@@ -19810,7 +19812,12 @@ export function CompletionPanel({
         : null
   );
   // Taurus SC's yearly label limit at this home, shown in both layouts. Warns only, never blocks the save.
-  const taurusNoteText = taurusYearlyNote(taurusYearly, selectedProducts, { mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled });
+  // Subterranean termite visits are governed by the separate termite label section, not the exterior perimeter pest cap.
+  const taurusNoteText = taurusYearlyNote(taurusYearly, selectedProducts, {
+    mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
+    countChecked: protocolCompletionDefaultsSettled,
+    service,
+  });
   if (isMobile) {
     const M = {
       page: "#FAFAFA",
