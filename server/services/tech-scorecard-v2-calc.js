@@ -19,6 +19,9 @@
  *       reviews: >= 4 Google reviews -> 100; 2 or 3 -> 50; 0 or 1 -> 0.
  */
 
+const { validCalendarDate } = require('../utils/datetime-et');
+const { addStaffWorkDays } = require('../utils/staff-time-work-date');
+
 const MONTHLY_PART_KEYS = Object.freeze([
   'callbacks', 'arrival', 'productUse', 'truck', 'closeout', 'reviews',
 ]);
@@ -57,8 +60,6 @@ const STAY_BONUS_FLAT_MILESTONES = Object.freeze([
   Object.freeze({ years: 3, cents: 300000 }),
   Object.freeze({ years: 5, cents: 500000 }),
 ]);
-
-const DATE_RE = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 const CALLBACK_FULL_PER_100 = 2;
 const CALLBACK_ZERO_PER_100 = 6;
@@ -425,13 +426,9 @@ function seasonTopPrize(opts) {
 }
 
 function parseDateParts(ymdStr, code, label) {
-  if (typeof ymdStr !== 'string') fail(code, `${label} must be YYYY-MM-DD`);
-  const match = DATE_RE.exec(ymdStr);
-  if (!match) fail(code, `${label} must be YYYY-MM-DD`);
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (day > daysInMonth(year, month)) fail(code, `${label} is not a real calendar date`);
+  const valid = typeof ymdStr === 'string' ? validCalendarDate(ymdStr) : null;
+  if (!valid) fail(code, `${label} must be a valid YYYY-MM-DD date`);
+  const [year, month, day] = valid.split('-').map(Number);
   return { year, month, day };
 }
 
@@ -445,12 +442,6 @@ function addCalendarYears(ymdStr, years, code = 'INVALID_DATE', label = 'date') 
   return `${String(targetYear).padStart(4, '0')}-${pad2(month)}-${pad2(day)}`;
 }
 
-function addCalendarDays(ymdStr, days) {
-  const { year, month, day } = parseDateParts(ymdStr, 'INVALID_DATE', 'date');
-  const d = new Date(Date.UTC(year, month - 1, day + days));
-  return `${String(d.getUTCFullYear()).padStart(4, '0')}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
-}
-
 /** Calendar month immediately before `yearMonth` ('YYYY-MM'). */
 function previousYearMonth(yearMonth) {
   const { year, month } = parseYearMonth(yearMonth);
@@ -462,7 +453,7 @@ function firstFridayAfterMonth(yearMonth) {
   const { to } = monthWindow(yearMonth);
   const endDow = new Date(`${to}T12:00:00Z`).getUTCDay(); // 0=Sun..6=Sat
   const delta = ((FRIDAY - endDow + 7) % 7) || 7; // strictly after month end: 1..7 days
-  return addCalendarDays(to, delta);
+  return addStaffWorkDays(to, delta);
 }
 
 /** Busy-season window (Mar 1 - Aug 31) for `year`. */
@@ -484,7 +475,7 @@ function seasonTopPrizePayDate(year) {
   const sep30 = `${year}-09-30`;
   const dow = new Date(`${sep30}T12:00:00Z`).getUTCDay();
   const delta = (dow - FRIDAY + 7) % 7;
-  return addCalendarDays(sep30, -delta);
+  return addStaffWorkDays(sep30, -delta);
 }
 
 /**
