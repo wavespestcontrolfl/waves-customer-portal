@@ -5555,22 +5555,11 @@ async function searchFieldIntelligence(input) {
     }
   }
 
-  // Vector recall: hybrid can surface trusted wiki/KB pages whose vocabulary
+  // Vector recall: hybrid can surface written KB articles whose vocabulary
   // never matches the query tokens. Fetch the ones unifiedSearch missed so
-  // the sections below include them (trust gates re-applied here).
+  // the sections below include them (active + non-mirror gates re-applied).
   const hybridSlugs = (source) => (hybrid?.results || []).filter((r) => r.source === source).map((r) => r.sourceId);
-  const missingWikiSlugs = hybridSlugs('wiki').filter((slug) => !wiki.some((w) => w.slug === slug));
   const missingKbSlugs = hybridSlugs('kb').filter((slug) => !claudeopedia.some((k) => k.slug === slug));
-  if (missingWikiSlugs.length) {
-    try {
-      const { TRUSTED_STATUSES } = require('../agronomic-wiki');
-      const extra = await db('knowledge_entries')
-        .whereIn('slug', missingWikiSlugs)
-        .whereIn('review_status', TRUSTED_STATUSES)
-        .select('id', 'slug', 'title', 'category', 'confidence', 'data_point_count', 'updated_at', 'kb_entry_id', 'review_tier', 'review_status');
-      wiki.push(...extra.map((e) => ({ ...e, source: 'agronomic_wiki' })));
-    } catch { /* vector recall is additive-only */ }
-  }
   if (missingKbSlugs.length) {
     try {
       const extra = await db('knowledge_base')
@@ -5579,6 +5568,7 @@ async function searchFieldIntelligence(input) {
         // A stale embedding can still name a row an admin has since switched
         // off (active=false, status still 'active'); NULL counts as on.
         .whereRaw('active IS NOT FALSE')
+        .whereRaw("COALESCE(source, '') NOT IN ('auto-sync', 'wiki-sync', 'wiki-import')")
         .select('id', 'slug', 'title', 'category', 'confidence', 'updated_at', 'wiki_entry_id');
       claudeopedia.push(...extra.map((e) => ({ ...e, source: 'claudeopedia' })));
     } catch { /* vector recall is additive-only */ }

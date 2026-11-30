@@ -6,12 +6,12 @@
  * are read-only and defensive: a connector that throws is skipped for the run
  * (logged), never fatal to the sync.
  *
- * v1 corpus decisions (scope doc, Adam-approved 2026-07-18):
+ * v1 corpus decisions (scope doc, Adam-approved 2026-07-18; updated 2026-11-29):
  *  - blog_posts EXCLUDED (marketing voice pollutes ops answers)
  *  - SMS/email marketing templates EXCLUDED (prep guides ARE included)
- *  - wiki: TRUSTED pages only (same review gate every agent read uses)
- *  - kb: active rows, wiki-sync mirrors EXCLUDED (their source page is
- *    already indexed — mirrors would double-hit every wiki topic)
+ *  - kb: active written articles only — mirror rows (wiki-sync, auto-sync,
+ *    wiki-import) EXCLUDED because direct connectors read live tables/files
+ *  - agronomic wiki (knowledge_entries) RETIRED; useful lawn notes archive into kb
  */
 
 const fs = require('fs');
@@ -19,7 +19,6 @@ const path = require('path');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { RETIRED_SALE_SERVICE_KEYS } = require('../pricing-engine/retired-sale-catalog');
-const { TRUSTED_STATUSES } = require('../agronomic-wiki');
 const {
   slugify,
   formatCogsEntryContent,
@@ -32,30 +31,16 @@ const {
 const clean = (v) => String(v || '').trim();
 const joinParts = (parts) => parts.map(clean).filter(Boolean).join('\n\n');
 
-// ── wiki: knowledge_entries (agronomic wiki, trusted only) ──────────
-async function loadWiki() {
-  const rows = await db('knowledge_entries')
-    .whereIn('review_status', TRUSTED_STATUSES)
-    .select('slug', 'title', 'category', 'summary', 'content', 'confidence', 'data_point_count', 'updated_at');
-  return rows
-    .filter((r) => !clean(r.content).includes('*Pending AI generation'))
-    .map((r) => ({
-      sourceId: r.slug,
-      title: r.title,
-      content: joinParts([r.summary, r.content]),
-      metadata: { category: r.category, confidence: r.confidence, dataPoints: r.data_point_count },
-      sourceUpdatedAt: r.updated_at,
-    }));
-}
-
-// ── kb: knowledge_base (Claudeopedia, active, no wiki-sync mirrors) ─
+// ── kb: knowledge_base (active written articles, mirrors excluded) ─
 async function loadKb() {
   const rows = await db('knowledge_base')
     .where({ status: 'active' })
     // A row an admin switched off (active=false, status still 'active') is
     // not shared knowledge; the nightly rebuild prunes its chunks.
     .whereRaw('active IS NOT FALSE')
-    .whereNot({ source: 'wiki-sync' })
+    // Exclude retired mirror rows (owner 2026-11-29 unification); direct
+    // connectors index live products, protocols, pricing, COGS, and ops rules.
+    .whereRaw("COALESCE(source, '') NOT IN ('wiki-sync', 'auto-sync', 'wiki-import')")
     .select('slug', 'title', 'category', 'summary', 'content', 'confidence', 'updated_at');
   return rows.map((r) => ({
     sourceId: r.slug,
@@ -522,7 +507,6 @@ async function loadCogs() {
 }
 
 const CONNECTORS = [
-  { source: 'wiki', load: loadWiki },
   { source: 'kb', load: loadKb },
   { source: 'company_facts', load: loadCompanyFacts },
   { source: 'service', load: loadServices },

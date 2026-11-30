@@ -28,8 +28,8 @@ const DEFAULT_MAX_EMBEDS_PER_RUN = 2000;
 const hashChunk = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 const toVectorLiteral = (vector) => `[${vector.join(',')}]`;
 
-// The two corpora the lawn program feeds: each keeps a marker of the program its chunks hold.
-const LAWN_PROGRAM_CORPORA = new Set(['protocol', 'kb']);
+// The index corpus the lawn program feeds directly: keeps a marker of the program its chunks hold.
+const LAWN_PROGRAM_CORPORA = new Set(['protocol']);
 
 async function syncCorpus(connector) {
   // The lawn program this corpus is about to load, read before the load. The marker is

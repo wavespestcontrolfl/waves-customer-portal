@@ -248,6 +248,7 @@ describe('IB search_field_intelligence', () => {
     const refetch = state.calls.knowledge_base.find((c) => c.ops.some(([m, a]) => m === 'whereIn' && a[0] === 'slug'));
     expect(refetch).toBeTruthy();
     expect(refetch.ops).toEqual(expect.arrayContaining([['whereRaw', ['active IS NOT FALSE']]]));
+    expect(refetch.ops).toEqual(expect.arrayContaining([['whereRaw', ["COALESCE(source, '') NOT IN ('auto-sync', 'wiki-sync', 'wiki-import')"]]]));
     expect(refetch.ops).toEqual(expect.arrayContaining([['where', [{ status: 'active' }]]]));
     spy.mockRestore(); hybridSpy.mockRestore(); gateSpy.mockRestore();
   });

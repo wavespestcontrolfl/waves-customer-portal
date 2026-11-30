@@ -160,12 +160,12 @@ router.post('/audit/run', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /auto-sync — trigger auto-sync from live data sources
-router.post('/auto-sync', requireAdmin, async (req, res, next) => {
-  try {
-    const result = await KBService.autoSync();
-    res.json(result);
-  } catch (err) { next(err); }
+// POST /auto-sync — retired 2026-11-29 (owner unification: zero live-data mirrors;
+// search and MCP read live products, protocols, pricing, and COGS directly).
+router.post('/auto-sync', requireAdmin, (req, res) => {
+  res.status(410).json({
+    error: 'Knowledge Base mirror auto-sync has been retired. Search reads live inventory, protocols, pricing, and COGS directly.',
+  });
 });
 
 // ═══════════════════════════════════════════

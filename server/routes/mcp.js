@@ -46,7 +46,7 @@ const MAX_BATCH_TOOL_CALLS = 5;
 // bridge aborting the whole search.
 const EMBED_TIMEOUT_MS = 8000;
 const KNOWN_SOURCES = [
-  'wiki', 'kb', 'company_facts', 'service', 'protocol', 'lawn_module',
+  'kb', 'company_facts', 'service', 'protocol', 'lawn_module',
   'jurisdiction', 'product_catalog', 'product_label', 'prep_guide',
   'ops_rule', 'pricing', 'cogs', 'resolution', 'species', 'species_tech',
 ];
@@ -196,7 +196,7 @@ async function listSources() {
 const MCP_TOOLS = [
   {
     name: 'search_knowledge',
-    description: 'Hybrid (semantic + full-text) search over the Waves knowledge index: company facts, curated KB, agronomic wiki, services, protocols, product catalog specs, product-label compliance summaries, county fertilizer rules, prep guides, ops rules, live pricing, cost of goods, species catalog, and past-resolution memory. Returns raw evidence rows. Each snippet is one matching passage of at most 500 characters. When partial is true the entry holds more text: read the whole entry with get_document before you state what Waves uses (products, rotations, timing, rates, rules).',
+    description: 'Hybrid (semantic + full-text) search over the Waves knowledge index: company facts, curated KB articles (including archived lawn notes), services, protocols, product catalog specs, product-label compliance summaries, county fertilizer rules, prep guides, ops rules, live pricing, cost of goods, species catalog, and past-resolution memory. Returns raw evidence rows. Each snippet is one matching passage of at most 500 characters. When partial is true the entry holds more text: read the whole entry with get_document before you state what Waves uses (products, rotations, timing, rates, rules).',
     inputSchema: {
       type: 'object',
       properties: {

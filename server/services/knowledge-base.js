@@ -10,9 +10,6 @@ const { etDateString } = require('../utils/datetime-et');
 const {
   cogsLineForUsage,
   cogsTotalLine,
-  formatCogsEntryContent,
-  formatPricingEngineContent,
-  formatProductCatalogContent,
 } = require('./knowledge-index/live-snapshots');
 
 // ══════════════════════════════════════════════════════════════
@@ -30,14 +27,6 @@ function slugify(text, fallback = 'knowledge-entry') {
     .replace(/^-|-$/g, '')
     .substring(0, 190);
   return slug || fallback;
-}
-
-function humanizeSlug(slug) {
-  return cleanText(slug)
-    .replace(/^(product|protocol|cogs)-/, '')
-    .replace(/[-_]+/g, ' ')
-    .replace(/\b\w/g, char => char.toUpperCase())
-    || 'Knowledge Base Entry';
 }
 
 function normalizeCategory(category) {
@@ -175,83 +164,18 @@ async function flagIsFromAIAudit(entry, conn = db) {
 // COGS helpers live in ./knowledge-index/live-snapshots.js (shared with the
 // direct `cogs` knowledge-index connector and re-exported on _internals below).
 
-// Tag on the four lawn protocol entries while they hold the v13 program.
-const LAWN_V13_TAG = 'lawn-v13';
-// Tag on them while they hold the reclaimed-water wording (a v13-only text: "the app halves the N"). It is a
-// second axis of what the entries say, so it also marks the KB and both corpora stale for the 15-minute reconcile,
-// instead of leaving "the tech logs half" searchable until the nightly sync (a tech could then halve a dose the app already halved).
-const LAWN_RECLAIMED_TAG = 'lawn-reclaimed-half-n';
 function lawnWordingLive() {
   const gates = require('../config/feature-gates');
   const v13 = gates.lawnV13Live?.() === true;
   return { v13, reclaimed: v13 };
 }
-// Which program each index corpus last finished syncing ('v13' | 'legacy'), written to
-// system_settings only AFTER that corpus's sync succeeds. The four entry tags say what the
-// KB entries hold; these say what the index chunks hold, so a failure after the entries
-// were rewritten still reads as stale on the next tick. An absent marker is unknown and reads as stale
-// (the corpus may hold either program), so the first tick after deploy syncs it once.
-const LAWN_CORPUS_MARKERS = { protocol: 'lawn_knowledge.protocol_corpus', kb: 'lawn_knowledge.kb_corpus' };
-// Every slug a lawn program has ever filed an entry under. The old program has four tracks; v13 has no
-// bahia track (owner 2026-10-06), so the entries a program holds are lawnTrackSlugs(), a subset of this.
-const LAWN_TRACK_SLUGS = ['st_augustine', 'bermuda', 'zoysia', 'bahia'].map((trackId) => `protocol-${slugify(trackId)}`);
-function lawnTrackSlugs() {
-  const { lawnProtocols } = require('./lawn-program');
-  return Object.keys(lawnProtocols() || {}).map((trackId) => `protocol-${slugify(trackId)}`);
-}
+// Which program the direct `protocol` index corpus last finished syncing
+// ('v13:...' | 'legacy'), written to system_settings only AFTER that corpus's
+// sync succeeds. An absent marker is unknown and reads as stale (the corpus
+// may hold either program), so the first tick after deploy syncs it once.
+const LAWN_CORPUS_MARKERS = { protocol: 'lawn_knowledge.protocol_corpus' };
 
-// Upsert one auto-synced entry by slug: 'created' | 'updated' | 'skipped' (unchanged,
-// or an insert that lost a race). The one writer both the full sync and the lawn-only
-// sync use.
-async function upsertKnowledgeEntry(slug, title, content, category, tags = []) {
-  const safeSlug = slugify(slug || title);
-  const safeTitle = cleanText(title) || humanizeSlug(safeSlug);
-  const safeCategory = normalizeCategory(category);
-  const safeContent = cleanText(content);
-  const safeTags = normalizeTags(tags);
-  const safePath = knowledgePath(safeCategory, safeSlug);
-  const existing = await db('knowledge_base')
-    .where({ slug: safeSlug })
-    .orWhere({ path: safePath })
-    .first();
-  if (existing) {
-    const tagJson = JSON.stringify(safeTags);
-    const existingTagJson = JSON.stringify(normalizeTags(existing.tags));
-    const unchanged = existing.content === safeContent && existing.title === safeTitle && existing.path === safePath
-      && existing.category === safeCategory && existingTagJson === tagJson;
-    if (unchanged) return 'skipped';
-    // A content change returns an AI-hidden entry to search
-    // (kb_restore_ai_flag_on_content_change trigger).
-    await db('knowledge_base').where({ id: existing.id }).update({
-      slug: safeSlug,
-      path: safePath,
-      content: safeContent,
-      title: safeTitle,
-      category: safeCategory,
-      tags: tagJson,
-      last_verified_at: new Date(), verified_by: 'auto-sync', updated_at: new Date(),
-    });
-    return 'updated';
-  }
-  try {
-    await db('knowledge_base').insert({
-      path: safePath,
-      slug: safeSlug,
-      title: safeTitle,
-      content: safeContent,
-      category: safeCategory,
-      tags: JSON.stringify(safeTags),
-      source: 'auto-sync', confidence: 'high', status: 'active',
-      last_verified_at: new Date(), verified_by: 'auto-sync',
-    });
-    return 'created';
-  } catch (e) {
-    if (!e.message?.includes('duplicate')) logger.error(`[kb-sync] Insert failed: ${e.message}`);
-    return 'skipped';
-  }
-}
-
-// ── Protocol entries (the same rendering for the full sync and the lawn-only sync) ──
+// ── Protocol entry formatting helper (kept for protocol rendering tests) ──
 // Visit costs are NUMERIC only on the lawn tracks; the other programs carry token
 // costs ('inventory', 'standard'), which once rendered as literal "$inventory" garbage.
 function protocolCostLine(v) {
@@ -292,19 +216,6 @@ function protocolEntry(programKey, track, tags) {
   return { slug: `protocol-${slugify(programKey)}`, title: track.name || programKey, content: lines.join('\n'), category: 'protocols', tags };
 }
 
-// The lawn entries (one per track) from lawnProtocols(). They carry a 'lawn-v13' tag while they
-// hold the v13 program, so a sync after the gate flips either way replaces them (the
-// tag is part of what the upsert compares) and lawnKnowledgeStale can tell which
-// program they hold.
-function lawnProtocolEntries() {
-  const { lawnProtocols } = require('./lawn-program');
-  const live = lawnWordingLive();
-  const v13Tags = [...(live.v13 ? [LAWN_V13_TAG] : []), ...(live.reclaimed ? [LAWN_RECLAIMED_TAG] : [])];
-  return Object.entries(lawnProtocols() || {})
-    .map(([trackId, track]) => protocolEntry(trackId, track, ['lawn', trackId, ...v13Tags]))
-    .filter(Boolean);
-}
-
 // What a corpus marker says its chunks hold: 'legacy' for the old program, or 'v13:' plus the sorted
 // track keys of the v13 recipe. The track set is part of the marker so a recipe that gains or loses a
 // track (v13 dropped bahia) marks an already-indexed corpus stale, and the next 15-minute reconcile
@@ -321,8 +232,7 @@ async function staleCorpora(gateOn, reclaimedOn = false) {
   const keys = Object.values(LAWN_CORPUS_MARKERS);
   const stored = Object.fromEntries((await db('system_settings').whereIn('key', keys).select('key', 'value')).map((row) => [row.key, row.value]));
   const stale = Object.keys(LAWN_CORPUS_MARKERS).filter((source) => stored[LAWN_CORPUS_MARKERS[source]] !== want);
-  // A corpus is checked only while it has chunks; each source on its own (the nightly can
-  // leave one corpus populated and the other empty after a connector failure).
+  // A corpus is checked only while it has chunks.
   const inUse = await Promise.all(stale.map((source) => db('knowledge_embeddings').where({ source }).first('id')));
   return stale.filter((_, i) => inUse[i]);
 }
@@ -814,145 +724,33 @@ const KnowledgeBaseService = {
   },
 
   // ══════════════════════════════════════════════════════════════
-  // AUTO-SYNC — populate KB from live data sources
+  // LAWN PROTOCOL INDEX RECONCILE — keeps direct `protocol` corpus
+  // aligned with GATE_LAWN_V13 (auto-sync KB mirrors retired 2026-11-29).
   // ══════════════════════════════════════════════════════════════
-  async autoSync() {
-    const tally = { created: 0, updated: 0, skipped: 0 };
-    const upsert = async (...entry) => { tally[await upsertKnowledgeEntry(...entry)] += 1; };
 
-    // ── 1. PRODUCTS from products_catalog ──
-    try {
-      const products = await db('products_catalog').where({ active: true }).orderBy('name');
-      for (const p of products) {
-        const slug = `product-${slugify(p.name)}`;
-        const tags = [p.category, p.moa_group, p.active_ingredient].filter(Boolean);
-        await upsert(slug, p.name, formatProductCatalogContent(p), 'chemicals', tags);
-      }
-      logger.info(`[kb-sync] Products: ${products.length} processed`);
-    } catch (e) { logger.error(`[kb-sync] Products sync failed: ${e.message}`); }
-
-    // ── 2. PROTOCOLS from protocols.json ──
-    // Every program category syncs (lawn nests per-turf tracks; the rest are
-    // single programs at the top level). Visit costs are NUMERIC only on the
-    // lawn tracks — the other programs carry token costs ('inventory',
-    // 'standard'), which previously rendered as literal "$inventory" garbage.
-    try {
-      const protocols = require('../config/protocols.json');
-      const entries = [
-        ...lawnProtocolEntries(),
-        ...Object.entries(protocols).filter(([programKey]) => programKey !== 'lawn')
-          .map(([programKey, program]) => protocolEntry(programKey, program, [programKey])).filter(Boolean),
-      ];
-      for (const entry of entries) await upsert(entry.slug, entry.title, entry.content, entry.category, entry.tags);
-      logger.info(`[kb-sync] Protocols synced (all categories)`);
-    } catch (e) { logger.error(`[kb-sync] Protocols sync failed: ${e.message}`); }
-
-    // ── 3. PRICING ENGINE snapshot ──
-    try {
-      // Rendered from the LIVE engine constants after a DB sync — pricing is
-      // DB-authoritative, and this doc's previous hardcoded copy drifted
-      // (retired v1 cadence curve, invented tree/driveway adjustments that
-      // never existed in the engine; audit 2026-07-28). Values here now move
-      // with pricing_config / admin edits on the next KB sync, no code edit.
-      const pricingEngine = require('./pricing-engine');
-      // syncConstantsFromDB reports failure by RETURNING false (it restores
-      // defaults/cached constants instead of throwing) — a failed sync must
-      // not overwrite the KB doc with values that may not match pricing_config
-      // (codex P2 on #3040). Keep the previous snapshot and let the next sync
-      // refresh it.
-      const pricingSyncOk = await pricingEngine.syncConstantsFromDB(db);
-      if (pricingSyncOk === false) {
-        throw new Error('live pricing sync unavailable — keeping previous snapshot');
-      }
-      const pricingContent = formatPricingEngineContent(pricingEngine.constants);
-      await upsert('pricing-engine-current', 'Pest & Lawn Pricing Engine', pricingContent, 'pricing', ['pest', 'lawn', 'modifiers']);
-      logger.info('[kb-sync] Pricing snapshot synced');
-    } catch (e) { logger.error(`[kb-sync] Pricing sync failed: ${e.message}`); }
-
-    // ── 4. SERVICE COGS from service_product_usage ──
-    try {
-      const usage = await db('service_product_usage')
-        .join('products_catalog', 'service_product_usage.product_id', 'products_catalog.id')
-        .select('service_product_usage.*', 'products_catalog.name as product_name',
-          'products_catalog.best_price', 'products_catalog.active_ingredient',
-          'products_catalog.unit_size_oz', 'products_catalog.cost_per_unit', 'products_catalog.cost_unit',
-          'products_catalog.container_size', 'products_catalog.inventory_unit')
-        .orderBy('service_type');
-
-      const grouped = {};
-      usage.forEach(u => {
-        if (!grouped[u.service_type]) grouped[u.service_type] = [];
-        grouped[u.service_type].push(u);
-      });
-
-      for (const [svcType, products] of Object.entries(grouped)) {
-        const slug = `cogs-${slugify(svcType)}`;
-        await upsert(slug, `${svcType} — COGS Breakdown`, formatCogsEntryContent(svcType, products), 'pricing', ['cogs', svcType.toLowerCase()]);
-      }
-      logger.info('[kb-sync] COGS synced');
-    } catch (e) { logger.error(`[kb-sync] COGS sync failed: ${e.message}`); }
-
-    logger.info(`[kb-sync] Auto-sync complete: ${tally.created} created, ${tally.updated} updated, ${tally.skipped} unchanged`);
-    return tally;
-  },
-
-  // Just the four lawn protocol entries (what reconcileLawnProtocolKnowledge needs
-  // when GATE_LAWN_V13 changes): the same writer and rendering as autoSync.
-  async syncLawnProtocolEntries() {
-    const tally = { created: 0, updated: 0, skipped: 0 };
-    for (const entry of lawnProtocolEntries()) {
-      tally[await upsertKnowledgeEntry(entry.slug, entry.title, entry.content, entry.category, entry.tags)] += 1;
-    }
-    // An insert that failed reports 'skipped': never advance the corpora on a partial set.
-    const slugs = lawnTrackSlugs();
-    const stored = await db('knowledge_base').whereIn('slug', slugs).select('slug');
-    if (stored.length < slugs.length) throw new Error(`lawn KB entries incomplete (${stored.length} of ${slugs.length})`);
-    // A track the program no longer has (the old bahia entry, once v13 is live) leaves the KB; the
-    // sync that returns the old program files it again.
-    const dropped = LAWN_TRACK_SLUGS.filter((slug) => !slugs.includes(slug));
-    if (dropped.length) await db('knowledge_base').whereIn('slug', dropped).where({ source: 'auto-sync' }).del();
-    return tally;
-  },
-
-  // True when the stored lawn knowledge holds the other program than the one
-  // GATE_LAWN_V13 selects now: a KB entry tagged for the other program, or (only while the
-  // knowledge index is in use) an index corpus whose last finished sync was for the other
-  // program. No entry yet is not stale: the nightly sync creates it; a partial set (some of
-  // the four missing) is. Two small reads when nothing changed.
+  // True when the direct `protocol` knowledge-index corpus holds the other
+  // program than GATE_LAWN_V13 selects now (a corpus with no chunks is never
+  // stale). One small settings read when nothing changed.
   async lawnKnowledgeStale() {
     const { v13: gateOn, reclaimed: reclaimedOn } = lawnWordingLive();
-    const slugs = lawnTrackSlugs();
-    const rows = await db('knowledge_base').whereIn('slug', LAWN_TRACK_SLUGS).select('slug', 'tags');
-    const held = rows.filter((row) => slugs.includes(row.slug));
-    if (held.length && held.length < slugs.length) return true;
-    // An entry for a track this program does not have (bahia once v13 is live) is the other program's.
-    if (held.length < rows.length) return true;
-    if (rows.some((row) => normalizeTags(row.tags).includes(LAWN_V13_TAG) !== gateOn)) return true;
-    if (rows.some((row) => normalizeTags(row.tags).includes(LAWN_RECLAIMED_TAG) !== reclaimedOn)) return true;
     return (await staleCorpora(gateOn, reclaimedOn)).length > 0;
   },
 
-  // The lawn program an index corpus is ABOUT to load, read before its load so a gate flip
-  // mid-sync can only make the marker conservative: 'protocol' loads lawnProtocols() (the
-  // gate); 'kb' loads the stored KB entries (what their tags say they hold).
+  // The lawn program the `protocol` index corpus is ABOUT to load, read before
+  // its load so a gate flip mid-sync can only make the marker conservative.
   async lawnCorpusProgram(source) {
-    if (source === 'protocol') {
-      const live = lawnWordingLive();
-      return lawnCorpusMarker(live.v13, live.reclaimed);
-    }
-    const rows = await db('knowledge_base').whereIn('slug', LAWN_TRACK_SLUGS).select('slug', 'tags');
-    // What the stored entries hold does not depend on the gate: the complete v13 set (its own tracks) all tagged v13.
-    const v13Slugs = Object.keys(require('../config/lawn-protocol-v13.json')).map((trackId) => `protocol-${slugify(trackId)}`);
-    const v13 = rows.length === v13Slugs.length && rows.every((row) => v13Slugs.includes(row.slug) && normalizeTags(row.tags).includes(LAWN_V13_TAG));
-    return lawnCorpusMarker(v13, v13 && rows.every((row) => normalizeTags(row.tags).includes(LAWN_RECLAIMED_TAG)));
+    if (source !== 'protocol') return null;
+    const live = lawnWordingLive();
+    return lawnCorpusMarker(live.v13, live.reclaimed);
   },
 
-  // Called by syncCorpus for the 'protocol' and 'kb' corpora after a sync that really ran
-  // (never a skipped one), by the reconcile and the nightly alike: the marker says which
-  // program those chunks now hold. One writer at a time (the knowledge-index lock):
-  // update, else insert.
+  // Called by syncCorpus for the 'protocol' corpus after a sync that really ran
+  // (never a skipped one), by the reconcile and the nightly alike: the marker says
+  // which program those chunks now hold. One writer at a time (the knowledge-index
+  // lock): update, else insert.
   async recordLawnCorpusProgram(source, program) {
     const key = LAWN_CORPUS_MARKERS[source];
+    if (!key || !program) return;
     const updated = await db('system_settings').where({ key }).update({ value: program, updated_at: new Date() });
     if (!updated) await db('system_settings').insert({ key, value: program, category: 'knowledge', updated_at: new Date() });
   },
@@ -971,19 +769,14 @@ const KnowledgeBaseService = {
     );
   },
 
-  // Unsetting (or setting) GATE_LAWN_V13 must not wait for the 2:40 / 3:30 AM runs:
-  // the lawn protocol entries and the knowledge-index corpora built from them
-  // (protocol directly, kb through those entries) are rewritten from lawnProtocols()
-  // as soon as this notices they hold the other program. Cheap no-op otherwise.
+  // Unsetting (or setting) GATE_LAWN_V13 must not wait for the 2:40 AM run:
+  // the direct `protocol` knowledge-index corpus is rebuilt from lawnProtocols()
+  // as soon as this notices it holds the other program. Cheap no-op otherwise.
   // The index rows re-embed on the next nightly run; full-text search is current now.
   async reconcileLawnProtocolKnowledge() {
     if (!(await this.lawnKnowledgeStale())) return { stale: false };
     const live = lawnWordingLive();
-    const kb = await this.syncLawnProtocolEntries();
     const index = {};
-    // Each corpus that still holds the other program, kb after the entries above so the
-    // index never re-persists the old text. A failure here is retried on the next tick
-    // (the finished corpora are skipped).
     const { syncCorpus } = require('./knowledge-index/ingest');
     const { CONNECTORS } = require('./knowledge-index/connectors');
     // syncCorpus itself writes the marker (see recordLawnCorpusProgram), and only when the
@@ -991,8 +784,8 @@ const KnowledgeBaseService = {
     for (const source of await staleCorpora(live.v13, live.reclaimed)) {
       index[source] = await syncCorpus(CONNECTORS.find((connector) => connector.source === source));
     }
-    logger.info(`[kb-sync] Lawn protocol knowledge reconciled: ${JSON.stringify({ kb, index })}`);
-    return { stale: true, kb, index };
+    logger.info(`[kb-sync] Lawn protocol knowledge reconciled: ${JSON.stringify({ index })}`);
+    return { stale: true, index };
   },
 };
 

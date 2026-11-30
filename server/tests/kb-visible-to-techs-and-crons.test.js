@@ -1,16 +1,19 @@
 'use strict';
 
 /**
- * Phase 2A invariants (owner 2026-11-29):
+ * Phase 2A + 2B invariants (owner 2026-11-29):
  *  - visible_to_techs migration adds boolean NOT NULL DEFAULT false + partial index
- *  - admin-kb & admin-knowledge reject non-boolean visible_to_techs (so "false" can never flip true)
- *  - scheduler.js no longer schedules nightly KBService.autoSync() or paid Friday KBService.runAIAudit()
+ *  - scheduler.js retires KBService.autoSync, KBService.runAIAudit, weeklyRefreshIfDue,
+ *    syncToClaudeopediaIfDue, and sendYellowDigestIfDue, while keeping live
+ *    sweepMissingOutcomeWeather and runLawnKnowledgeReconcile
+ *  - GATE_LAWN_WIKI_PAUSE and GATE_WIKI_YELLOW_DIGEST are removed
+ *  - knowledge-index CONNECTORS excludes retired `wiki` corpus
  */
 
 const fs = require('fs');
 const path = require('path');
 
-describe('Phase 2A: visible_to_techs migration & retired KB crons', () => {
+describe('Phase 2A+2B: visible_to_techs migration, retired crons, and gate cleanup', () => {
   test('migration adds visible_to_techs boolean NOT NULL DEFAULT false and drops cleanly', async () => {
     const migration = require('../models/migrations/20261129233000_kb_visible_to_techs');
     const ops = [];
@@ -43,8 +46,24 @@ describe('Phase 2A: visible_to_techs migration & retired KB crons', () => {
     expect(ops).toContainEqual({ table: 'knowledge_base', dropCol: 'visible_to_techs' });
   });
 
-  test('scheduler.js no longer runs the paid weekly Railway KBService.runAIAudit cron', () => {
+  test('scheduler.js retires paid AI audit, autoSync mirror, and lawn-wiki AI refresh crons while keeping weather sweep & protocol reconcile', () => {
     const src = fs.readFileSync(path.join(__dirname, '../services/scheduler.js'), 'utf8');
     expect(src).not.toMatch(/KBService\.runAIAudit\s*\(/);
+    expect(src).not.toMatch(/KBService\.autoSync\s*\(/);
+    expect(src).not.toMatch(/weeklyRefreshIfDue\s*\(/);
+    expect(src).not.toMatch(/syncToClaudeopediaIfDue\s*\(/);
+    expect(src).not.toMatch(/sendYellowDigestIfDue\s*\(/);
+    expect(src).toMatch(/sweepMissingOutcomeWeather\s*\(/);
+    expect(src).toMatch(/runLawnKnowledgeReconcile\s*\(/);
+  });
+
+  test('GATE_LAWN_WIKI_PAUSE and wiki-yellow-digest are deleted and CONNECTORS omits wiki', () => {
+    const gatesSrc = fs.readFileSync(path.join(__dirname, '../config/feature-gates.js'), 'utf8');
+    expect(gatesSrc).not.toContain('GATE_LAWN_WIKI_PAUSE');
+    expect(gatesSrc).not.toContain('lawnWikiPauseLive');
+    expect(fs.existsSync(path.join(__dirname, '../services/wiki-yellow-digest.js'))).toBe(false);
+
+    const { CONNECTORS } = require('../services/knowledge-index/connectors');
+    expect(CONNECTORS.map((c) => c.source)).not.toContain('wiki');
   });
 });

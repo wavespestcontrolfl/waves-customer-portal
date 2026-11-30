@@ -111,13 +111,7 @@ function applyKbTrustGate(queryBuilder, trustedOnly) {
   });
 }
 
-function applyWikiTrustGate(queryBuilder, trustedOnly) {
-  if (!trustedOnly) return queryBuilder;
-  return queryBuilder.whereIn('review_status', TRUSTED_STATUSES);
-}
-
 const KB_SEARCH_COLUMNS = ['id', 'slug', 'path', 'title', 'category', 'confidence', 'updated_at', 'wiki_entry_id', 'visible_to_techs'];
-const WIKI_SEARCH_COLUMNS = ['id', 'slug', 'title', 'category', 'confidence', 'data_point_count', 'updated_at', 'kb_entry_id', 'review_tier', 'review_status'];
 
 // Audience filter on knowledge_base reads: technician searches require explicit
 // visible_to_techs=true and always exclude internal wiki/_* aggregate pages
@@ -140,7 +134,8 @@ function kbFtsQuery(q, trustedOnly, limit, audienceOpts) {
     db('knowledge_base')
       .whereRaw("search_vector @@ websearch_to_tsquery('english', ?)", [q])
       .where({ status: 'active' })
-      .whereRaw('active IS NOT FALSE'), // an admin's active=false hides the row (NULL counts as on)
+      .whereRaw('active IS NOT FALSE') // an admin's active=false hides the row (NULL counts as on)
+      .whereRaw("COALESCE(source, '') NOT IN ('auto-sync', 'wiki-sync', 'wiki-import')"),
     trustedOnly,
   ), audienceOpts)
     .select(...KB_SEARCH_COLUMNS, db.raw("ts_rank(search_vector, websearch_to_tsquery('english', ?)) as rank", [q]))
@@ -157,39 +152,13 @@ function kbIlikeQuery(term, trustedOnly, limit, audienceOpts) {
           .orWhere('content', 'ilike', term);
       })
       .where({ status: 'active' })
-      .whereRaw('active IS NOT FALSE'),
+      .whereRaw('active IS NOT FALSE')
+      .whereRaw("COALESCE(source, '') NOT IN ('auto-sync', 'wiki-sync', 'wiki-import')"),
     trustedOnly,
   ), audienceOpts)
     .orderBy('updated_at', 'desc')
     .limit(limit)
     .select(...KB_SEARCH_COLUMNS);
-}
-
-function wikiFtsQuery(q, trustedOnly, limit) {
-  return applyWikiTrustGate(
-    db('knowledge_entries')
-      .whereRaw("search_vector @@ websearch_to_tsquery('english', ?)", [q]),
-    trustedOnly,
-  )
-    .select(...WIKI_SEARCH_COLUMNS, db.raw("ts_rank(search_vector, websearch_to_tsquery('english', ?)) as rank", [q]))
-    .orderBy('rank', 'desc')
-    .orderBy('data_point_count', 'desc')
-    .limit(limit);
-}
-
-function wikiIlikeQuery(term, trustedOnly, limit) {
-  return applyWikiTrustGate(
-    db('knowledge_entries')
-      .where(function () {
-        this.where('title', 'ilike', term)
-          .orWhere('content', 'ilike', term)
-          .orWhere('summary', 'ilike', term);
-      }),
-    trustedOnly,
-  )
-    .orderBy('data_point_count', 'desc')
-    .limit(limit)
-    .select(...WIKI_SEARCH_COLUMNS);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1010,9 +979,8 @@ const KnowledgeBridge = {
     const limit = Math.min(options.limit || 20, 50);
 
     let claudeopedia = [];
-    let wiki = [];
+    const wiki = [];
     let kbMethod = 'fts';
-    let wikiMethod = 'fts';
 
     const audienceOpts = { kbCategories: options.kbCategories, visibleToTechsOnly: options.visibleToTechsOnly === true };
     try {
@@ -1025,17 +993,9 @@ const KnowledgeBridge = {
       claudeopedia = await kbIlikeQuery(term, options.trustedOnly, limit, audienceOpts);
     }
 
-    try {
-      wiki = await wikiFtsQuery(q, options.trustedOnly, limit);
-    } catch (err) {
-      logger.warn(`[knowledge-bridge] wiki FTS search failed, falling back to ILIKE: ${err.message}`);
-    }
-    if (!wiki.length) {
-      wikiMethod = 'ilike';
-      wiki = await wikiIlikeQuery(term, options.trustedOnly, limit);
-    }
-
-    const searchMethod = kbMethod === wikiMethod ? kbMethod : 'mixed';
+    // Agronomic wiki (knowledge_entries) retired 2026-11-29; archived lawn notes
+    // live directly in knowledge_base (source='lawn-archive') and surface above.
+    const searchMethod = kbMethod;
 
     // Find bridged pairs. Migration 20260718000004 reshaped knowledge_bridge
     // to the kb_entry_id/wiki_entry_id schema this service targets (000015's
