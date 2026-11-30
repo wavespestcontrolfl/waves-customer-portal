@@ -355,15 +355,19 @@ async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, f
 }
 
 /** The final state, in this transaction, must pass the app's occupancy predicate for every moved visit (the others at their new hours too). */
-async function assertNoClash(trx, deps, { dateStr, techId, written, route = null, fresh = null, env = null }) {
+async function assertNoClash(trx, deps, { dateStr, techId, written, route = null, fresh = null, env = null, excludeServiceIds = [] }) {
   const { sharedArrivalWindowsLive, isHardConflictRow } = require('../scheduling/shared-arrival-windows');
   const sharedLive = sharedArrivalWindowsLive() && Boolean(route);
   const allowedIds = sharedLive ? new Set((route.order || []).map(String)) : null;
+  const callerExcluded = Array.isArray(excludeServiceIds) ? excludeServiceIds.map(String).filter(Boolean) : [];
   let sharedClashSeen = false;
   for (const w of written) {
-    const excludeServiceIds = w.coVisitIds && w.coVisitIds.length > 1 ? w.coVisitIds : [w.id];
+    const ownExcluded = w.coVisitIds && w.coVisitIds.length > 1 ? w.coVisitIds : [w.id];
+    const rowExcludeIds = callerExcluded.length
+      ? [...new Set([...ownExcluded.map(String), ...callerExcluded])]
+      : ownExcluded;
     const clashes = await deps.findConflicts({
-      db: trx, date: dateStr, windowStart: w.start, windowEnd: w.end, excludeServiceIds, technicianId: techId, excludeStatuses: deps.occupancyExcludeStatuses,
+      db: trx, date: dateStr, windowStart: w.start, windowEnd: w.end, excludeServiceIds: rowExcludeIds, technicianId: techId, excludeStatuses: deps.occupancyExcludeStatuses,
     });
     if (!clashes.length) continue;
     if (!sharedLive) throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
