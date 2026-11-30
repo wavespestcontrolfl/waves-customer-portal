@@ -371,6 +371,26 @@ describe('Phase 4A Specialty Living Visuals', () => {
     expect(inspRodent.guaranteeBadge).toBeNull();
     expect(inspRodent.subtitle).not.toMatch(/reinforced/i);
 
+    // 1b. Dead Rodent Removal not-found preserves search/odor outcome instead of claiming disinfection cleanup
+    const notFoundSanitation = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Dead Rodent Removal & Odor Treatment' },
+      data: {
+        serviceLine: 'rodent',
+        typedReport: {
+          type: 'rodent_sanitation',
+          findings: [
+            { fieldKey: 'sanitation_work_completed', customerValueParts: ['Rodent not found after search', 'Odor treated where strongest'] },
+          ],
+        },
+      },
+    });
+    expect(notFoundSanitation.subtype).toBe('sanitation');
+    expect(notFoundSanitation.title).toBe('Search & Odor-Control Review');
+    expect(notFoundSanitation.subtitle).toMatch(/without locating remains/i);
+    expect(notFoundSanitation.subtitle).not.toMatch(/cleanup|disinfection|containment/i);
+    expect(notFoundSanitation.scopeNote).toMatch(/14 days/i);
+
     // 2. Partial setup uses verified visit count (checked), not full network total
     const partialSetup = buildSpecialtyVisualV2({
       mode: 'live',

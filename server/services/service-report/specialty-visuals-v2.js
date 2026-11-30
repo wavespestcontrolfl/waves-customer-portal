@@ -182,6 +182,49 @@ function hasActiveExclusionWork(rawWork, cleanWork, sig = '') {
   return values.some((item) => !/^(?:inspection only|none|n\/?a)$/i.test(String(item || '').trim()));
 }
 
+function buildRodentSanitationVisual({ reports, workCompleted, remainingConcerns, clean }) {
+  const sanWorkText = findFieldValues(reports, ['sanitation_work_completed']).join(' ');
+  const hasCleanup = /\b(removed|hepa|disinfected|sanitized|bagged)\b/i.test(sanWorkText);
+  const notFound = /rodent not found after search/i.test(sanWorkText) && !hasCleanup;
+  const odorTreated = /odor treated|deodorized/i.test(sanWorkText);
+  if (notFound) {
+    return {
+      family: 'rodent_suite',
+      subtype: 'sanitation',
+      eyebrow: 'Odor Treatment & Search',
+      title: 'Search & Odor-Control Review',
+      subtitle: clean(
+        odorTreated
+          ? 'Thorough search completed across accessible areas without locating remains; odor treatment applied where strongest.'
+          : 'Thorough search completed across accessible areas without locating remains.',
+        'Accessible search and odor control documented on this visit.',
+      ),
+      entryPoints: [],
+      materials: [],
+      workCompleted,
+      remainingConcerns,
+      guaranteeBadge: null,
+      scopeNote: 'One complimentary follow-up recheck is available within 14 days if odor persists.',
+    };
+  }
+  const subtitle = hasCleanup
+    ? 'Targeted cleanup, disinfection, and containment documented for serviced areas.'
+    : 'Accessible zone review and documented service steps recorded for this visit.';
+  return {
+    family: 'rodent_suite',
+    subtype: 'sanitation',
+    eyebrow: 'Rodent Sanitation Cleanup',
+    title: 'Attic & Affected Zone Remediation',
+    subtitle: clean(subtitle, 'Documented sanitation review completed on this visit.'),
+    entryPoints: [],
+    materials: [],
+    workCompleted,
+    remainingConcerns,
+    guaranteeBadge: null,
+    scopeNote: null,
+  };
+}
+
 function buildRodentSuiteVisual({ data, service, reports, commercialMode }) {
   const sig = combinedServiceSignature(data, service);
   const subtype = detectRodentSubtype(sig, reports, data.stationMap);
@@ -249,19 +292,7 @@ function buildRodentSuiteVisual({ data, service, reports, commercialMode }) {
   }
 
   if (subtype === 'sanitation') {
-    return {
-      family: 'rodent_suite',
-      subtype: 'sanitation',
-      eyebrow: 'Rodent Sanitation Cleanup',
-      title: 'Attic & Affected Zone Remediation',
-      subtitle: 'Targeted cleanup, disinfection, and containment documented for serviced areas.',
-      entryPoints: [],
-      materials: [],
-      workCompleted,
-      remainingConcerns,
-      guaranteeBadge: null,
-      scopeNote: null,
-    };
+    return buildRodentSanitationVisual({ reports, workCompleted, remainingConcerns, clean });
   }
 
   return {
