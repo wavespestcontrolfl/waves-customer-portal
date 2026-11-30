@@ -198,13 +198,14 @@ function mosquitoOnSiteMinutes(line = {}, property = {}) {
 }
 
 function mosquitoMistingInstallMinutes(line = {}) {
+  if (line.quoteRequired === true) return null;
   const nozzles = nonNegativeNumber(line.nozzles);
   const risers = nonNegativeNumber(line.risers);
   if (!(nozzles > 0 || risers > 0)) {
     return positiveNumber(line.installEstimatedOnSiteMinutes);
   }
-  const crewHours = (4 + nozzles * (12 / 60) + risers * (20 / 60)) / 2;
-  return Math.round(crewHours * 60);
+  const crewMinutes = (4 + nozzles * (12 / 60) + risers * (20 / 60)) * 30;
+  return Number.isFinite(crewMinutes) && crewMinutes > 0 ? Math.round(crewMinutes) : null;
 }
 
 function termiteBaitInstallMinutes(line = {}) {

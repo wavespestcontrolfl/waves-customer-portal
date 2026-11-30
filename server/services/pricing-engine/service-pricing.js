@@ -5418,7 +5418,9 @@ function priceMosquitoMisting(property, options = {}) {
     solution: choice.solution,
     nozzles,
     risers,
-    installEstimatedOnSiteMinutes: require('./service-duration')._internals.mosquitoMistingInstallMinutes({ nozzles, risers }),
+    installEstimatedOnSiteMinutes: (nozzlesOversize || risersOversize)
+      ? null
+      : require('./service-duration')._internals.mosquitoMistingInstallMinutes({ nozzles, risers }),
     extraNozzles: Math.max(0, nozzles - basis.includedNozzles),
     extraRisers: Math.max(0, risers - basis.includedRisers),
     refill: {
