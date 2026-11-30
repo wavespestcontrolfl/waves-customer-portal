@@ -309,6 +309,12 @@ function sendPolicyForDraft(draft, recipient) {
       },
     };
   }
+  if (draft.intent === 'visit_hold_checkin') {
+    return {
+      audience: recipient.customerId ? 'customer' : 'lead',
+      purpose: draft.purpose || 'appointment',
+    };
+  }
   return draftSendPolicyFields(draft, recipient);
 }
 
@@ -681,6 +687,92 @@ async function guardCampaignSend(draft, req, res, releaseFields = {}) {
   return { blocked: true };
 }
 
+const VISIT_HOLD_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function visitHoldDraftVisitId(draft, prefix) {
+  const flags = parseFlags(draft.flags);
+  const raw = flags.visit_id || (String(draft.source_ref || '').startsWith(prefix)
+    ? String(draft.source_ref).slice(prefix.length)
+    : null);
+  return raw && VISIT_HOLD_UUID_RE.test(String(raw)) ? String(raw) : null;
+}
+
+function visitHoldCheckinLateCheck(visitId) {
+  return async () => {
+    const visitHold = require('../services/visit-hold');
+    if (!visitHold.visitHoldLive()) {
+      return { ok: false, code: 'VISIT_HOLD_GATE_OFF', reason: 'Visit hold is disabled (GATE_VISIT_HOLD is off) — draft left pending' };
+    }
+    try {
+      const visit = visitId
+        ? await db('scheduled_services').where({ id: visitId }).first('id', 'held_at', 'status')
+        : null;
+      if (!visit || !visit.held_at || !visitHold.HOLDABLE_STATUSES.includes(String(visit.status || '').toLowerCase())) {
+        return { ok: false, code: 'VISIT_HOLD_ENDED', reason: 'This visit is no longer on hold — check-in draft was retired.' };
+      }
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        code: 'VISIT_HOLD_CHECK_UNAVAILABLE',
+        reason: 'Visit hold check unavailable — draft left pending, try again',
+        retryable: true,
+      };
+    }
+  };
+}
+
+async function guardVisitHoldCheckinSend(draft, res, releaseFields = {}) {
+  if (draft.intent !== 'visit_hold_checkin') return { blocked: false };
+  const visitHold = require('../services/visit-hold');
+  if (!visitHold.visitHoldLive()) {
+    await releaseUndecidedClaim(draft, releaseFields);
+    res.status(409).json({
+      error: 'Visit hold is disabled (GATE_VISIT_HOLD is off) — draft left pending',
+      code: 'VISIT_HOLD_GATE_OFF',
+    });
+    return { blocked: true };
+  }
+  const visitId = visitHoldDraftVisitId(draft, visitHold.DRAFT_REF_PREFIX);
+  let visit;
+  try {
+    visit = visitId
+      ? await db('scheduled_services').where({ id: visitId }).first('id', 'held_at', 'status')
+      : null;
+  } catch (err) {
+    logger.warn(`[admin-drafts] visit-hold check failed for draft ${draft.id} (code=${err?.code || 'none'})`);
+    await releaseUndecidedClaim(draft, releaseFields);
+    res.status(503).json({
+      error: 'Visit hold check unavailable — draft left pending, try again',
+      code: 'VISIT_HOLD_CHECK_UNAVAILABLE',
+    });
+    return { blocked: true };
+  }
+  if (!visit || !visit.held_at || !visitHold.HOLDABLE_STATUSES.includes(String(visit.status || '').toLowerCase())) {
+    try {
+      await db('message_drafts')
+        .where({ id: draft.id })
+        .whereIn('status', ['approved', 'revised'])
+        .whereNull('sent_at')
+        .update({
+          status: 'rejected',
+          approved_by: null,
+          approved_at: null,
+          ...releaseFields,
+        });
+    } catch (retireErr) {
+      logger.warn(`[admin-drafts] failed to retire ended-hold draft ${draft.id} (code=${retireErr?.code || 'none'})`);
+      await releaseUndecidedClaim(draft, releaseFields);
+    }
+    res.status(409).json({
+      error: 'This visit is no longer on hold — check-in draft was retired.',
+      code: 'VISIT_HOLD_ENDED',
+    });
+    return { blocked: true };
+  }
+  return { blocked: false, preProviderCheck: visitHoldCheckinLateCheck(visitId) };
+}
+
 /** Finalize a draft after a REAL provider send. */
 async function finalizeDraftSend(draft, updates) {
   await db('message_drafts').where({ id: draft.id }).update(updates);
@@ -845,6 +937,8 @@ router.put('/:id/approve', async (req, res, next) => {
     // Leftover campaign drafts cannot be sent (guardCampaignSend).
     const campaignGuard = await guardCampaignSend(draft, req, res);
     if (campaignGuard.blocked) return;
+    const holdCheckinGuard = await guardVisitHoldCheckinSend(draft, res);
+    if (holdCheckinGuard.blocked) return;
 
     // Recipient + policy resolve BEFORE the clarify decision: both are
     // decision-invariant (toPhone, provenance, and estimate linkage never
@@ -889,8 +983,8 @@ router.put('/:id/approve', async (req, res, next) => {
         ...sendPolicy,
         // At most one is set: clarify and photo-triage drafts are distinct intents.
         preDispatchCheck: clarifyGuard.preDispatchCheck || photoTriageGuard.preDispatchCheck,
-        // Recipient recheck first; the photo-triage offer recheck runs on a pass.
-        preProviderCheck: recipientGuard.lateCheck(photoTriageGuard.preProviderCheck),
+        // Recipient recheck first; the photo-triage or visit-hold recheck runs on a pass.
+        preProviderCheck: recipientGuard.lateCheck(photoTriageGuard.preProviderCheck || holdCheckinGuard.preProviderCheck),
         customerId: recipient.customerId || undefined,
         identityTrustLevel: recipient.identityTrustLevel,
         entryPoint: 'admin_draft_approve',
@@ -1005,6 +1099,8 @@ router.put('/:id/revise', async (req, res, next) => {
     // Leftover campaign drafts cannot be sent (guardCampaignSend).
     const campaignGuard = await guardCampaignSend(draft, req, res, { revised_response: null, final_response: null });
     if (campaignGuard.blocked) return;
+    const holdCheckinGuard = await guardVisitHoldCheckinSend(draft, res, { revised_response: null, final_response: null });
+    if (holdCheckinGuard.blocked) return;
 
     // Same order contract as the approve route: recipient + policy are
     // decision-invariant and resolve pre-commitment; the clarify decision
@@ -1038,7 +1134,7 @@ router.put('/:id/revise', async (req, res, next) => {
         // shape exactly.
         ...sendPolicy,
         preDispatchCheck: clarifyGuard.preDispatchCheck,
-        preProviderCheck: recipientGuard.lateCheck(),
+        preProviderCheck: recipientGuard.lateCheck(holdCheckinGuard.preProviderCheck),
         customerId: recipient.customerId || undefined,
         identityTrustLevel: recipient.identityTrustLevel,
         entryPoint: 'admin_draft_revise',

@@ -1136,6 +1136,11 @@ router.post('/sms', async (req, res) => {
       res.once('finish', () => {
         void require('../services/sms-operational-actions').runSmsOperationalActions()
           .catch(() => logger.warn('[sms-operations] inbound kick deferred to recovery sweep'));
+        void require('../services/visit-hold-suggestions').suggestVisitHoldFromText({
+          customerId: customer.id,
+          smsLogId: smsLogEntry?.id || null,
+          body: Body,
+        }).catch((err) => logger.warn(`[visit-hold-suggest] sms suggestion failed: ${err.code || err.name || 'error'}`));
       });
     }
 

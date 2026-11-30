@@ -23,10 +23,17 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString, etCalendarDaysUntil } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
+const { toE164, isValidNanpNumber } = require('../utils/phone');
 
 // A visit can only be put on hold while it is plain scheduled work: not underway, not finished, not dead.
 const HOLDABLE_STATUSES = Object.freeze(['pending', 'confirmed']);
 const NOTE_MAX_CHARS = 280;
+// Day-7 check-in (owner ruling): created strictly as a pending DRAFT for owner review, never auto-sent.
+const DRAFT_DAY = 7;
+const DRAFT_INTENT = 'visit_hold_checkin';
+const DRAFT_REF_PREFIX = 'visit-hold-day7:';
+// 2 consecutive holds without a completed visit between them = likely-to-cancel risk indicator.
+const CONSECUTIVE_HOLD_RISK_THRESHOLD = 2;
 // The bell at day 14 (owner ruling): one bell, never repeated.
 const BELL_DAY = 14;
 const BELL_CATEGORY = 'schedule';
@@ -108,10 +115,18 @@ function cleanNote(note) {
  * re-checked here on the LOCKED row, so a reassignment between the route's pre-check and this write cannot let the
  * former technician hold the visit (404, like every other per-visit miss). An admin request is unscoped.
  */
-async function putVisitOnHold({ visitId, note, heldBy = null, scopeReq = null, now = new Date(), conn = db } = {}) {
+async function putVisitOnHold({
+  visitId,
+  note,
+  heldBy = null,
+  scopeReq = null,
+  now = new Date(),
+  conn = db,
+  closeSuggestionBell = true,
+} = {}) {
   if (!visitHoldLive()) throw holdError(404, 'visit_hold_off', 'Visit hold is not enabled');
   const cleaned = cleanNote(note);
-  return conn.transaction(async (trx) => {
+  const result = await conn.transaction(async (trx) => {
     const row = await trx('scheduled_services').where({ id: visitId }).forUpdate()
       .first('id', 'status', 'held_at', 'customer_id', 'scheduled_date', 'reservation_expires_at', 'visit_id');
     if (!row) throw holdError(404, 'not_found', 'Scheduled service not found');
@@ -158,14 +173,22 @@ async function putVisitOnHold({ visitId, note, heldBy = null, scopeReq = null, n
     });
     return { changed: true, visitId: row.id, heldAt: now, customerId: row.customer_id };
   });
+  if (result.changed && closeSuggestionBell) {
+    await require('./visit-hold-suggestions').closeHoldSuggestionBell(visitId, 'hold_started', { now, conn });
+  }
+  return result;
 }
 
-// Close the day-14 bell of a visit whose hold ended. Never throws: the release itself already committed.
+// Close the day-14 bell (and any open hold suggestion bell / pending day-7 draft) of a visit whose hold ended.
+// Never throws: the release itself already committed.
 async function closeHoldBell(visitId, reason, { now = new Date(), conn = db } = {}) {
   try {
-    return Number(await require('./admin-alert-episodes').closeAdminAlertKeys(conn, [`${BELL_KEY_PREFIX}${visitId}`], reason, {
+    const closed = Number(await require('./admin-alert-episodes').closeAdminAlertKeys(conn, [`${BELL_KEY_PREFIX}${visitId}`], reason, {
       now, resolution: 'The hold ended',
     })) || 0;
+    await require('./visit-hold-suggestions').closeHoldSuggestionBell(visitId, reason || 'hold_ended', { now, conn });
+    await retireCheckinDraftForVisit(visitId, { conn });
+    return closed;
   } catch (err) {
     logger.warn(`[visit-hold] bell close failed for ${visitId}: ${err.code || err.name || 'error'}`);
     return 0;
@@ -279,6 +302,7 @@ async function listHeldVisits({ conn = db, limit = 200 } = {}) {
       't.name as tech_name', 'hb.name as held_by_name',
     );
   const now = new Date();
+  const riskCustomerIds = await consecutiveHoldRiskCustomerIds(rows.map((r) => r.customer_id), { conn });
   return rows.map((r) => ({
     id: r.id,
     customerId: r.customer_id,
@@ -298,6 +322,7 @@ async function listHeldVisits({ conn = db, limit = 200 } = {}) {
     daysOnHold: daysBetweenET(r.held_at, now),
     // Same predicate the sweep closes on: a recurring plan visit (a booster month never closes by itself).
     inSeries: r.is_recurring === true,
+    cancelRisk: Boolean(r.customer_id && riskCustomerIds.has(String(r.customer_id))),
   }));
 }
 
@@ -429,39 +454,270 @@ async function ringDay14Bells({ now = new Date(), conn = db } = {}) {
 
 // Close a day-14 bell whose visit is no longer on hold (a release path that did not run closeHoldBell, a cancel).
 async function closeStaleBells({ now = new Date(), conn = db } = {}) {
-  const open = await conn('notifications')
-    .where({ recipient_type: 'admin' })
-    .whereRaw("starts_with(metadata->>'dedupeKey', ?)", [BELL_KEY_PREFIX])
-    .whereRaw("metadata->>'autoCleared' IS DISTINCT FROM 'true'")
-    .select(conn.raw("metadata->>'dedupeKey' as dedupe_key"));
-  const keys = [...new Set(open.map((r) => r.dedupe_key))];
-  if (!keys.length) return 0;
-  const ids = keys.map((k) => k.slice(BELL_KEY_PREFIX.length));
-  const stillHeld = await conn('scheduled_services').whereIn('id', ids).whereNotNull('held_at')
-    .whereIn('status', HOLDABLE_STATUSES).select('id');
+  const { SUGGEST_KEY_PREFIX } = require('./visit-hold-suggestions');
+  const todayEt = etDateString(now);
+  let closed = 0;
+  for (const [prefix, reason] of [[BELL_KEY_PREFIX, 'hold_ended'], [SUGGEST_KEY_PREFIX, 'hold_resolved']]) {
+    const open = await conn('notifications')
+      .where({ recipient_type: 'admin' })
+      .whereRaw("starts_with(metadata->>'dedupeKey', ?)", [prefix])
+      .whereRaw("metadata->>'autoCleared' IS DISTINCT FROM 'true'")
+      .select(conn.raw("metadata->>'dedupeKey' as dedupe_key"));
+    const keys = [...new Set(open.map((r) => r.dedupe_key))];
+    if (!keys.length) continue;
+    const ids = keys.map((k) => k.slice(prefix.length));
+    let keepQuery = conn('scheduled_services').whereIn('id', ids).whereIn('status', HOLDABLE_STATUSES);
+    keepQuery = prefix === BELL_KEY_PREFIX
+      ? keepQuery.whereNotNull('held_at')
+      : keepQuery.whereNull('held_at').whereNull('visit_id').where('scheduled_date', '>=', todayEt);
+    const keepRows = await keepQuery.select('id');
+    const keepSet = new Set(keepRows.map((r) => String(r.id)));
+    const toClose = keys.filter((k) => !keepSet.has(k.slice(prefix.length)));
+    if (!toClose.length) continue;
+    closed += Number(await require('./admin-alert-episodes').closeAdminAlertKeys(conn, toClose, reason, {
+      now, resolution: 'The hold ended',
+    })) || 0;
+  }
+  return closed;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Day-7 check-in DRAFT (owner 2026-11-27): created strictly as status='pending' for owner approval, NEVER auto-sent.
+// ---------------------------------------------------------------------------------------------------------------
+
+function buildDay7CheckinDraftBody({ firstName = null, serviceType = null } = {}) {
+  const { safePublicFirstName } = require('../utils/public-report-egress');
+  const { countSegments } = require('./messaging/segment-counter');
+  const rawService = String(serviceType || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const serviceLabel = rawService || 'scheduled';
+  const compose = (name) => `Hi${name ? ` ${name}` : ''}, this is Waves checking in on your ${serviceLabel} visit that's on hold. Whenever you're ready to get it back on the schedule, just reply here or give us a call.`;
+  const named = compose(safePublicFirstName(firstName));
+  return countSegments(named).segmentCount <= 2 ? named : compose(null);
+}
+
+async function isHoldCheckinSuppressed(phoneE164, conn) {
+  if (!phoneE164) return true;
+  try {
+    const row = await conn('messaging_suppression').where({ phone: phoneE164, active: true }).first('phone');
+    return Boolean(row);
+  } catch (err) {
+    logger.warn(`[visit-hold] suppression check failed: ${err.code || err.name || 'error'}`);
+    return true;
+  }
+}
+
+async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
+  if (!visitHoldLive()) return [];
+  const held = await conn('scheduled_services as ss')
+    .leftJoin('customers as c', 'ss.customer_id', 'c.id')
+    .leftJoin('notification_prefs as np', 'ss.customer_id', 'np.customer_id')
+    .whereNotNull('ss.held_at')
+    .whereIn('ss.status', HOLDABLE_STATUSES)
+    .select(
+      'ss.id', 'ss.customer_id', 'ss.service_type', 'ss.held_at',
+      'c.first_name', 'c.phone', 'c.deleted_at',
+      'np.sms_enabled',
+    );
+  const due = held.filter((row) => daysBetweenET(row.held_at, now) >= DRAFT_DAY);
+  if (!due.length) return [];
+
+  const refs = due.map((row) => `${DRAFT_REF_PREFIX}${row.id}`);
+  const existingRows = await conn('message_drafts')
+    .where({ intent: DRAFT_INTENT })
+    .whereIn('source_ref', refs)
+    .select('source_ref');
+  const existingRefs = new Set(existingRows.map((r) => r.source_ref));
+
+  const created = [];
+  for (const row of due) {
+    const sourceRef = `${DRAFT_REF_PREFIX}${row.id}`;
+    if (existingRefs.has(sourceRef)) continue;
+    if (!row.customer_id || row.deleted_at || row.sms_enabled === false) continue;
+    if (!isValidNanpNumber(row.phone)) continue;
+    const toPhone = toE164(row.phone);
+    if (!toPhone || await isHoldCheckinSuppressed(toPhone, conn)) continue;
+
+    const days = daysBetweenET(row.held_at, now);
+    const body = buildDay7CheckinDraftBody({ firstName: row.first_name, serviceType: row.service_type });
+    try {
+      await conn('message_drafts').insert({
+        customer_id: row.customer_id,
+        sms_log_id: null,
+        draft_response: body,
+        intent: DRAFT_INTENT,
+        purpose: 'appointment',
+        status: 'pending',
+        source_ref: sourceRef,
+        context_summary: `Visit on hold since ${shortDate(row.held_at)} (${days} days). Review and send to check in — never auto-sent.`,
+        flags: JSON.stringify({
+          origin: DRAFT_INTENT,
+          visit_id: String(row.id),
+          held_at: new Date(row.held_at).toISOString(),
+          toPhone,
+        }),
+      });
+      created.push(row.id);
+    } catch (err) {
+      if (err.code !== '23505') {
+        logger.error(`[visit-hold] day-7 draft insert failed for ${row.id}: ${err.message}`);
+      }
+    }
+  }
+  return created;
+}
+
+async function retireCheckinDraftForVisit(visitId, { conn = db } = {}) {
+  if (!visitId) return 0;
+  return Number(await conn('message_drafts')
+    .where({ intent: DRAFT_INTENT, source_ref: `${DRAFT_REF_PREFIX}${visitId}`, status: 'pending' })
+    .whereNull('sent_at')
+    .update({ status: 'rejected' })) || 0;
+}
+
+async function retireStaleCheckinDrafts({ conn = db } = {}) {
+  const open = await conn('message_drafts')
+    .where({ intent: DRAFT_INTENT, status: 'pending' })
+    .whereNull('sent_at')
+    .whereNotNull('source_ref')
+    .select('id', 'source_ref');
+  const rows = open.filter((r) => String(r.source_ref || '').startsWith(DRAFT_REF_PREFIX));
+  if (!rows.length) return 0;
+  const visitIds = rows.map((r) => r.source_ref.slice(DRAFT_REF_PREFIX.length));
+  const stillHeld = await conn('scheduled_services')
+    .whereIn('id', visitIds)
+    .whereNotNull('held_at')
+    .whereIn('status', HOLDABLE_STATUSES)
+    .select('id');
   const heldSet = new Set(stillHeld.map((r) => String(r.id)));
-  const toClose = keys.filter((k) => !heldSet.has(k.slice(BELL_KEY_PREFIX.length)));
-  if (!toClose.length) return 0;
-  return Number(await require('./admin-alert-episodes').closeAdminAlertKeys(conn, toClose, 'hold_ended', {
-    now, resolution: 'The hold ended',
-  })) || 0;
+  const staleIds = rows
+    .filter((r) => !heldSet.has(r.source_ref.slice(DRAFT_REF_PREFIX.length)))
+    .map((r) => r.id);
+  if (!staleIds.length) return 0;
+  return Number(await conn('message_drafts')
+    .whereIn('id', staleIds)
+    .where({ status: 'pending' })
+    .whereNull('sent_at')
+    .update({ status: 'rejected' })) || 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Consecutive holds cancel-risk indicator (owner 2026-11-27: 2 holds in a row = likely-to-cancel mark).
+// ---------------------------------------------------------------------------------------------------------------
+
+function isUncompletedHold(row) {
+  return Boolean(row && (row.held_at || row.hold_released_at) && String(row.status || '').toLowerCase() !== 'completed');
 }
 
 /**
- * Daily sweep (scheduler.js): series close first, then the day-14 bell, then any bell whose hold already ended.
+ * Pure helper: given a customer's completed or held/formerly-held visits sorted newest-first,
+ * counts how many consecutive visits at the tail were placed on hold without a completed visit.
+ */
+function countTrailingConsecutiveHolds(rows = []) {
+  let count = 0;
+  let latestHeldAt = null;
+  for (const row of rows) {
+    if (!isUncompletedHold(row)) break;
+    count += 1;
+    if (!latestHeldAt) latestHeldAt = row.held_at || row.hold_released_at || null;
+  }
+  return {
+    likelyToCancel: count >= CONSECUTIVE_HOLD_RISK_THRESHOLD,
+    consecutiveHolds: count,
+    latestHeldAt,
+  };
+}
+
+async function loadConsecutiveHoldRows(customerIds, conn) {
+  const ids = [...new Set((customerIds || []).filter(Boolean).map(String))];
+  if (!ids.length) return [];
+  if (ids.length === 1) {
+    return conn('scheduled_services')
+      .where('customer_id', ids[0])
+      .whereNot('status', 'rescheduled')
+      .where(function relevant() {
+        this.where('status', 'completed')
+          .orWhereNotNull('held_at')
+          .orWhereNotNull('hold_released_at');
+      })
+      .orderByRaw('COALESCE(date_exception_cadence_date, scheduled_date) DESC NULLS LAST')
+      .orderBy('created_at', 'desc')
+      .limit(6)
+      .select('id', 'customer_id', 'status', 'held_at', 'hold_released_at');
+  }
+  const placeholders = ids.map(() => '?').join(', ');
+  const res = await conn.raw(
+    `SELECT id, customer_id, status, held_at, hold_released_at
+       FROM (
+         SELECT id, customer_id, status, held_at, hold_released_at,
+                ROW_NUMBER() OVER (
+                  PARTITION BY customer_id
+                  ORDER BY COALESCE(date_exception_cadence_date, scheduled_date) DESC NULLS LAST, created_at DESC
+                ) AS rn
+           FROM scheduled_services
+          WHERE customer_id IN (${placeholders})
+            AND status <> 'rescheduled'
+            AND (status = 'completed' OR held_at IS NOT NULL OR hold_released_at IS NOT NULL)
+       ) ranked
+      WHERE rn <= 6
+      ORDER BY rn ASC`,
+    ids,
+  );
+  return res?.rows || [];
+}
+
+async function hasConsecutiveHoldCancelRisk(customerId, { conn = db } = {}) {
+  if (!customerId || !visitHoldLive()) {
+    return { likelyToCancel: false, consecutiveHolds: 0, latestHeldAt: null };
+  }
+  const rows = await loadConsecutiveHoldRows([customerId], conn);
+  return countTrailingConsecutiveHolds(rows);
+}
+
+async function consecutiveHoldRiskCustomerIds(customerIds, { conn = db } = {}) {
+  const ids = [...new Set((customerIds || []).filter(Boolean).map(String))];
+  if (!ids.length || !visitHoldLive()) return new Set();
+  const rows = await loadConsecutiveHoldRows(ids, conn);
+  const byCustomer = new Map();
+  for (const row of rows) {
+    const cid = String(row.customer_id);
+    if (!byCustomer.has(cid)) byCustomer.set(cid, []);
+    byCustomer.get(cid).push(row);
+  }
+  const risky = new Set();
+  for (const [cid, list] of byCustomer) {
+    if (countTrailingConsecutiveHolds(list).likelyToCancel) risky.add(cid);
+  }
+  return risky;
+}
+
+/**
+ * Daily sweep (scheduler.js): series close first, then day-7 drafts, stale draft retirement, day-14 bells, stale bells.
  * Inert while the gate is off.
  */
 async function runVisitHoldSweep({ now = new Date(), conn = db } = {}) {
   if (!visitHoldLive()) return { skipped: true };
   const closed = await closeExpiredSeriesHolds({ now, conn });
+  const draftsCreated = await createDay7CheckinDrafts({ now, conn });
+  const draftsRetired = await retireStaleCheckinDrafts({ conn });
   const rang = await ringDay14Bells({ now, conn });
   const bellsClosed = await closeStaleBells({ now, conn });
-  return { skipped: false, closed: closed.length, rang: rang.length, bellsClosed };
+  return {
+    skipped: false,
+    closed: closed.length,
+    draftsCreated: draftsCreated.length,
+    draftsRetired,
+    rang: rang.length,
+    bellsClosed,
+  };
 }
 
 module.exports = {
   HOLDABLE_STATUSES,
   NOTE_MAX_CHARS,
+  DRAFT_DAY,
+  DRAFT_INTENT,
+  DRAFT_REF_PREFIX,
+  CONSECUTIVE_HOLD_RISK_THRESHOLD,
   BELL_DAY,
   BELL_KEY_PREFIX,
   HOLD_EXPIRED_NOTE,
@@ -484,6 +740,13 @@ module.exports = {
   daysBetweenET,
   nextSeriesVisitReached,
   closeExpiredSeriesHolds,
+  buildDay7CheckinDraftBody,
+  createDay7CheckinDrafts,
+  retireCheckinDraftForVisit,
+  retireStaleCheckinDrafts,
+  countTrailingConsecutiveHolds,
+  hasConsecutiveHoldCancelRisk,
+  consecutiveHoldRiskCustomerIds,
   ringDay14Bells,
   closeStaleBells,
   runVisitHoldSweep,
