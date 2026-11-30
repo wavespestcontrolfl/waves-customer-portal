@@ -16791,7 +16791,7 @@
       "module": "useCustomerEditor.jsx",
       "ui": {
         "file": "client/src/pages/admin/useCustomerEditor.jsx",
-        "line": 46,
+        "line": 60,
         "handler": "saveEdit"
       },
       "operation": {
@@ -16800,10 +16800,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_exception",
-      "reviewedFingerprint": "IuP-7FLWGTBAMhxUpc9gPPOK58MGFUXz_SUU09sn4sc",
+      "reviewedFingerprint": "cdN_VTVAH89G5MECCOD-qyMfKSf-RzCMBpmwKEDzKhs",
       "exception": {
-        "review": "Customer 360 refactor #4117 release preparation, 2026-09-08; compared with main f77a587b1",
-        "reason": "Existing PUT /admin/customers/:param request moved into saveEdit; its request fingerprint is identical to main row 5500f7a06c9f44b4e48f435e. Presentation/state extraction adds no endpoint, permission, approval, or effect. Intelligence Bar support remains unverified; this exception covers only the relocated UI request."
+        "review": "Cancel-reason picker PR 2026-11-29 (prior refactor #4117 row 669f3534d9d1cacd02adb89a): verified admin-only PUT /admin/customers/:param in saveEdit now builds payload with applyChurnReasonToPayload.",
+        "reason": "Existing PUT /admin/customers/:param request in saveEdit adds optional churnReasonCode via applyChurnReasonToPayload when moving to churned; same admin-only endpoint and write behavior, and cancel/customer edits already exist in Intelligence Bar tools."
       },
       "supersedes": "5500f7a06c9f44b4e48f435e"
     },

@@ -12,6 +12,7 @@ const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../midd
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
+const { normalizeChurnReasonCode } = require('../services/churn-reason-map');
 const LifecycleGuard = require('../services/customer-lifecycle-guard');
 const { summarizeLedgerRows } = require('../services/nutrient-ledger');
 const { etDateString } = require('../utils/datetime-et');
@@ -84,7 +85,7 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 // or CRM/marketing state.
 const TECH_LIST_STRIPPED_FIELDS = [
   'lifetimeRevenue', 'balanceOwed', 'overdueInvoiceCount', 'cardsOnFile', 'healthScore', 'healthGrade',
-  'pipelineStage', 'leadScore', 'leadSource', 'leadSourceDetail',
+  'pipelineStage', 'churnReasonCode', 'leadScore', 'leadSource', 'leadSourceDetail',
   'landingPageUrl', 'lastContactDate', 'lastContactType', 'nextFollowUp',
   'lastRating', 'tags',
   // The address of the customer's other home a search matched.
@@ -151,7 +152,7 @@ const TECH_360_STRIPPED_KEYS = [
 ];
 const TECH_360_STRIPPED_CUSTOMER_FIELDS = [
   'payerId', 'billingMode', 'monthlyRate', 'annualValue', 'lifetimeRevenue',
-  'pipelineStage', 'leadScore', 'leadSource', 'leadSourceDetail',
+  'pipelineStage', 'churnReasonCode', 'leadScore', 'leadSource', 'leadSourceDetail',
   'landingPageUrl', 'lastContactDate', 'nextFollowUp', 'followUpNotes',
   'crmNotes', 'referralCode', 'hasLeftGoogleReview', 'reviewMarkedAt',
   // Billing pause: a failed-autopay state and its reason. Same class as
@@ -1436,6 +1437,7 @@ function mapCustomerListRow(c) {
     hasActivePlan: hasMembership(c),
     memberSince: c.member_since, active: c.active,
     pipelineStage: c.pipeline_stage, leadScore: c.lead_score,
+    churnReasonCode: c.churn_reason_code,
     leadSource: c.lead_source, leadSourceDetail: c.lead_source_detail,
     landingPageUrl: c.landing_page_url, companyName: c.company_name,
     propertyType: c.property_type,
@@ -4050,6 +4052,7 @@ router.get('/:id', async (req, res, next) => {
         servicePauseReason: c.service_pause_reason || null,
         memberSince: c.member_since, active: c.active,
         pipelineStage: c.pipeline_stage, leadScore: c.lead_score,
+        churnReasonCode: c.churn_reason_code,
         leadSource: c.lead_source, leadSourceDetail: c.lead_source_detail,
         landingPageUrl: c.landing_page_url,
         assignedTo: c.assigned_to, lastContactDate,
@@ -4462,6 +4465,50 @@ router.post('/', requireAdmin, async (req, res, next) => {
   }
 });
 
+function parseChurnReasonCodeInput(raw) {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, code: undefined };
+  const code = normalizeChurnReasonCode(raw, { allowUnclassified: false });
+  return code ? { ok: true, code } : { ok: false, error: 'Invalid churnReasonCode' };
+}
+
+function assertFreshChurnTransitionReason(lockedStage, nextStage, churnReasonCode) {
+  if (nextStage === 'churned' && lockedStage !== 'churned' && !churnReasonCode) {
+    throw Object.assign(
+      new Error('A cancellation reason is required when marking a customer Churned.'),
+      { churnReasonRequired: true },
+    );
+  }
+}
+
+function sendChurnTxError(e, res) {
+  if (e && e.churnBlocked) { res.status(409).json(e.payload); return true; }
+  if (e && e.churnReasonRequired) { res.status(400).json({ error: e.message, code: 'churn_reason_required' }); return true; }
+  return false;
+}
+
+function applyStageChurnStamps(updates, before, body, churnReasonCode) {
+  const nextStage = updates.pipeline_stage !== undefined ? updates.pipeline_stage : before.pipeline_stage;
+  if (updates.pipeline_stage !== undefined && updates.pipeline_stage !== before.pipeline_stage) {
+    Object.assign(updates, stageLifecycleStamps(before.pipeline_stage, updates.pipeline_stage, before, {
+      today: etDateString(), churnReason: body.churnReason, churnReasonCode,
+    }));
+  } else if (nextStage === 'churned' && (body.churnReason || churnReasonCode)) {
+    Object.assign(updates, stageLifecycleStamps('churned', 'churned', before, {
+      today: etDateString(), churnReason: body.churnReason, churnReasonCode,
+    }));
+  }
+}
+
+function reconcileLockedStageChurnStamps(updates, before, lockedBefore, body, churnReasonCode) {
+  assertFreshChurnTransitionReason(lockedBefore.pipeline_stage, updates.pipeline_stage, churnReasonCode);
+  if (lockedBefore.pipeline_stage === before.pipeline_stage) return;
+  for (const k of ['pipeline_stage_changed_at', 'churned_at', 'churn_reason', 'churn_reason_code', 'churn_episode_id', 'member_since']) {
+    delete updates[k];
+  }
+  applyStageChurnStamps(updates, lockedBefore, body, churnReasonCode);
+  if (updates.pipeline_stage === 'churned') delete updates.active;
+}
+
 // PUT /api/admin/customers/:id
 // Named so the Intelligence Bar's set_customer_bill_to card (setCustomerBillToFromBar, below) runs this very handler.
 const customerUpdateHandler = async (req, res, next) => {
@@ -4472,6 +4519,8 @@ const customerUpdateHandler = async (req, res, next) => {
     if (req.body.pipelineStage !== undefined && !isValidStage(req.body.pipelineStage)) {
       return res.status(400).json({ error: 'Invalid pipeline stage' });
     }
+    const parsedChurnCode = parseChurnReasonCodeInput(req.body.churnReasonCode);
+    if (!parsedChurnCode.ok) return res.status(400).json({ error: parsedChurnCode.error });
     // contact_role: '' / null clears; anything else must be a known role.
     const contactRole = req.body.contactRole !== undefined ? normalizeContactRole(req.body.contactRole) : null;
     if (contactRole && !contactRole.ok) {
@@ -4626,12 +4675,10 @@ const customerUpdateHandler = async (req, res, next) => {
       delete updates.next_charge_date;
       suppressChurnMembershipEmail = true;
     }
-    if (updates.pipeline_stage !== undefined && updates.pipeline_stage !== before.pipeline_stage) {
-      // Same lifecycle stamps as PUT /:id/stage — Customers 360 saves stage
-      // edits through this endpoint, so member_since/churned_at must be kept here
-      // too. (member_since/churned_at aren't editable fields, so no clobber.)
-      Object.assign(updates, stageLifecycleStamps(before.pipeline_stage, updates.pipeline_stage, before, { today: etDateString(), churnReason: req.body.churnReason }));
-    }
+    // Same lifecycle stamps as PUT /:id/stage — Customers 360 saves stage
+    // edits through this endpoint, so member_since/churned_at/churn_reason_code
+    // stay consistent here too.
+    applyStageChurnStamps(updates, before, req.body, parsedChurnCode.code);
     // Snapshot raw contact slot fields before pre-lock compaction so the
     // locked transaction below can re-compact deterministically against
     // lockedBefore instead of a stale pre-lock read (P1-E3).
@@ -4795,6 +4842,7 @@ const customerUpdateHandler = async (req, res, next) => {
             });
           }
           contactAuditAt = new Date();
+          reconcileLockedStageChurnStamps(updates, before, lockedBefore, req.body, parsedChurnCode.code);
           // ADMIN-BUG-R10 (round 3): on EVERY write of pipeline_stage=
           // 'churned' — including a re-save on an already-churned row, so a
           // pre-fix residue row self-heals — refuse while a future visit, an
@@ -5041,7 +5089,7 @@ const customerUpdateHandler = async (req, res, next) => {
           if (applySessionRelease) await applySessionRelease();
         });
       } catch (e) {
-        if (e && e.churnBlocked) return res.status(409).json(e.payload);
+        if (sendChurnTxError(e, res)) return;
         if (e && e.customerNotFound) return res.status(404).json({ error: 'Customer not found' });
         if (e && e.billingRefusal) return res.status(400).json({ error: e.billingRefusal });
         if (e && e.code === '23505') {
@@ -5821,6 +5869,8 @@ router.put('/:id/stage', requireAdmin, async (req, res, next) => {
   try {
     const { stage, notes } = req.body;
     if (!isValidStage(stage)) return res.status(400).json({ error: 'Invalid pipeline stage' });
+    const parsedChurnCode = parseChurnReasonCodeInput(req.body.churnReasonCode);
+    if (!parsedChurnCode.ok) return res.status(400).json({ error: parsedChurnCode.error });
     const customer = await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
     // oldStage/stageUpdates are derived from the LOCKED row inside the
@@ -5852,9 +5902,12 @@ router.put('/:id/stage', requireAdmin, async (req, res, next) => {
         const locked = await trx('customers').where({ id: req.params.id }).whereNull('deleted_at').forUpdate().first();
         if (!locked) throw Object.assign(new Error('Customer not found'), { customerNotFound: true });
         oldStage = locked.pipeline_stage;
+        assertFreshChurnTransitionReason(oldStage, stage, parsedChurnCode.code);
         const stageUpdates = {
           pipeline_stage: stage,
-          ...stageLifecycleStamps(oldStage, stage, locked, { today: etDateString(), churnReason: req.body.churnReason }),
+          ...stageLifecycleStamps(oldStage, stage, locked, {
+            today: etDateString(), churnReason: req.body.churnReason, churnReasonCode: parsedChurnCode.code,
+          }),
         };
         if (stage === 'churned') {
           const decision = await LifecycleGuard.churnGuardOrRepair(trx, req.params.id, locked);
@@ -5878,7 +5931,7 @@ router.put('/:id/stage', requireAdmin, async (req, res, next) => {
         await trx('customers').where({ id: req.params.id }).update(stageUpdates);
       });
     } catch (e) {
-      if (e && e.churnBlocked) return res.status(409).json(e.payload);
+      if (sendChurnTxError(e, res)) return;
       if (e && e.customerNotFound) return res.status(404).json({ error: 'Customer not found' });
       throw e;
     }
