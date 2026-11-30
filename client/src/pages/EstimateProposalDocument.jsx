@@ -245,20 +245,24 @@ function buildOneTimeInclusionStacks(buildings, oneTimeItems, scope, isSynthesiz
   if (!isSynthesized || !Array.isArray(oneTimeItems) || !oneTimeItems.length) return [];
   const printedByDesc = indexPrintedOneTimeLines(buildings);
   if (!printedByDesc.size) return [];
-  const seenKeys = new Set();
+  const keyCounts = new Map();
   const stacks = [];
   for (const row of oneTimeItems) {
     if (!row?.copy?.includes?.length) continue;
     const label = String(row.label || row.name || '').trim();
     const matchedLine = matchPrintedOneTimeLine(label, printedByDesc);
-    const dedupeKey = row.copy.key || normalizeOneTimeDesc(label);
-    if (!matchedLine || seenKeys.has(dedupeKey)) continue;
-    seenKeys.add(dedupeKey);
+    if (!matchedLine) continue;
     const rowScope = serviceGuaranteeScope(scope, matchedLine.termsScope || row.termsScope);
     const filtered = filterOneTimeDocCopy(row.copy, row, rowScope);
     if (!filtered) continue;
+    // Server resolveOneTimeRowCopies already subsumes component rows and
+    // deliberately preserves separate purchased jobs sharing a copy pack
+    // (e.g., weed treatment + lawn pest treatment); keep each row distinct.
+    const baseKey = row.copy.key || normalizeOneTimeDesc(label) || 'service';
+    const seen = keyCounts.get(baseKey) || 0;
+    keyCounts.set(baseKey, seen + 1);
     stacks.push({
-      key: `one-time-${dedupeKey}`,
+      key: seen === 0 ? `one-time-${baseKey}` : `one-time-${baseKey}-${seen + 1}`,
       title: label ? `What ${label} includes` : 'What this service includes',
       outcome: filtered.outcome,
       items: filtered.items,

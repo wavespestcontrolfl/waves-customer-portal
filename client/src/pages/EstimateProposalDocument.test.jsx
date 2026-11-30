@@ -1362,5 +1362,83 @@ describe('EstimateProposalDocument — monthly average beside per-application pr
       expect(section.textContent).toContain('Includes a 1-year re-entry guarantee');
       expect(section.textContent).toContain('Renew the guarantee yearly for $249.');
     });
+
+    it('preserves separate purchased one-time jobs that share the same copy pack key', () => {
+      const multiLawnDoc = {
+        ...BASE_DATA,
+        estimate: { ...BASE_DATA.estimate, isOneTimeOnly: true, noEstimateWideGuarantee: true },
+        proposal: {
+          enabled: false,
+          synthesized: true,
+          noEstimateWideGuarantee: true,
+          title: 'Service Proposal',
+          buildings: [{
+            name: '123 Main St',
+            lineItems: [
+              {
+                description: 'Weed Treatment',
+                quantity: 1,
+                unitPrice: 145,
+                amount: 145,
+                frequency: 'one_time',
+                frequencyLabel: 'One-time',
+                taxable: false,
+                termsScope: 'satisfaction',
+              },
+              {
+                description: 'Lawn Pest Treatment',
+                quantity: 1,
+                unitPrice: 175,
+                amount: 175,
+                frequency: 'one_time',
+                frequencyLabel: 'One-time',
+                taxable: false,
+                termsScope: 'satisfaction',
+              },
+            ],
+          }],
+          totals: { annualRecurring: 0, monthlyEquivalent: 0, oneTime: 320, firstYearTotal: 320, totalTax: 0, hasTax: false },
+        },
+        pricing: {
+          oneTimeBreakdown: {
+            items: [
+              {
+                service: 'one_time_weed_treatment',
+                label: 'Weed Treatment',
+                amount: 145,
+                termsScope: 'satisfaction',
+                copy: {
+                  key: 'one_time_lawn',
+                  outcome: 'Targeted broadleaf and sedge weed treatment.',
+                  includes: ['Targeted post-emergent spot treatment for active weeds'],
+                  terms: 'Pay on service day. One-time service.',
+                },
+              },
+              {
+                service: 'one_time_lawn_pest',
+                label: 'Lawn Pest Treatment',
+                amount: 175,
+                termsScope: 'satisfaction',
+                copy: {
+                  key: 'one_time_lawn',
+                  outcome: 'Targeted turf insect treatment.',
+                  includes: ['Targeted turf application for active chinch bugs or armyworms'],
+                  terms: 'Pay on service day. One-time treatment.',
+                },
+              },
+            ],
+          },
+        },
+      };
+      const { container } = render(<EstimateProposalDocument data={multiLawnDoc} token="tok-multi-lawn" />);
+      const first = container.querySelector('[data-testid="doc-inclusions-one-time-one_time_lawn"]');
+      const second = container.querySelector('[data-testid="doc-inclusions-one-time-one_time_lawn-2"]');
+      expect(first).toBeTruthy();
+      expect(second).toBeTruthy();
+      expect(first.textContent).toContain('What Weed Treatment includes');
+      expect(first.textContent).toContain('Targeted post-emergent spot treatment for active weeds');
+      expect(second.textContent).toContain('What Lawn Pest Treatment includes');
+      expect(second.textContent).toContain('Targeted turf application for active chinch bugs or armyworms');
+    });
   });
 });
