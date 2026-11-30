@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, Camera, ChevronRight, ClipboardList, CloudRain, FileText, Leaf, MapPin, Navigation, RefreshCw, Truck, Wrench } from 'lucide-react';
+import { ArrowRight, BookMarked, BookOpen, Camera, ChevronRight, ClipboardList, CloudRain, FileText, Leaf, MapPin, Navigation, RefreshCw, Truck, Wrench } from 'lucide-react';
 import { onSiteStopsOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopPropertyAlerts, stopStatusLabel, stopSummaryLabel, stopWindow, stopHasCustomerSentPhotos } from './routeStops';
 import { directionsHref } from '../../lib/directionsHref';
 import { formatETTime } from '../../lib/timezone';
@@ -125,7 +125,7 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, ne
     <div className="tf-page">
       <div className="tf-page-heading"><div><h1>Tools</h1><p className="tf-muted">Field references and reporting</p></div><Wrench aria-hidden="true" /></div>
       <div className="tf-tool-grid">{tools.map(({ label, description, icon, onClick, disabled }) => {
-        const Icon = { protocol: BookOpen, lawn: Leaf, social: Camera, project: FileText, estimate: ClipboardList, truck: Truck }[icon];
+        const Icon = { protocol: BookOpen, reference: BookMarked, lawn: Leaf, social: Camera, project: FileText, estimate: ClipboardList, truck: Truck }[icon];
         return <button type="button" key={label} className="tf-card tf-tool" onClick={onClick} disabled={disabled}><Icon aria-hidden="true" /><span><strong>{label}</strong><small>{description}</small></span><ChevronRight aria-hidden="true" /></button>;
       })}</div>
     </div>

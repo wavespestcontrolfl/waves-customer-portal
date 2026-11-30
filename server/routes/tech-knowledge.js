@@ -1,11 +1,214 @@
 const express = require('express');
 const router = express.Router();
+const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const WikiQA = require('../services/knowledge/wiki-qa');
-const { knowledgeAudience } = require('../services/knowledge/technician-categories');
+const {
+  applyTechnicianKbScope,
+  knowledgeAudience,
+  technicianKnowledgeRow,
+  technicianText,
+} = require('../services/knowledge/technician-categories');
+const {
+  deepStripPriceTokens,
+  stripOwnerOnlyProtocolCostFields,
+} = require('../services/protocol-reader');
+const { baseQuantityUnit, normalizeInventoryUnit } = require('../services/inventory-units');
 
-// Tech field Q&A — Staff-authenticated, mobile-optimized responses.
+const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
+const isMlUnit = (unit) => normalizeInventoryUnit(baseQuantityUnit(unit)) === 'ml';
+const clean = (v) => String(v || '').trim();
+
+function withoutMlLabelRate(content) {
+  return String(content || '').split('\n').filter((line) => !(
+    line.startsWith('Default Rate: ') && line.slice('Default Rate: '.length).trim().split(/\s+/).some(isMlUnit)
+  )).join('\n');
+}
+
+function matchesQuery(fields, query) {
+  if (!query) return true;
+  return fields.some((field) => String(field || '').toLowerCase().includes(query));
+}
+
+async function loadReferenceArticles(query) {
+  const rows = await applyTechnicianKbScope(db('knowledge_base'))
+    .where((b) => b.whereNull('source').orWhereNotIn('source', RETIRED_MIRROR_SOURCES))
+    .orderBy('category')
+    .orderBy('title')
+    .select('id', 'path', 'title', 'category', 'summary', 'content', 'tags', 'visible_to_techs', 'status', 'active', 'updated_at');
+
+  return rows
+    .map(technicianKnowledgeRow)
+    .filter(Boolean)
+    .map((row) => ({
+      id: String(row.id),
+      title: row.title,
+      category: row.category || 'general',
+      summary: row.summary || null,
+      content: withoutMlLabelRate(row.content || ''),
+      tags: typeof row.tags === 'string' ? safeJsonArray(row.tags) : (Array.isArray(row.tags) ? row.tags : []),
+      updatedAt: row.updated_at || null,
+    }))
+    .filter((item) => matchesQuery([item.title, item.category, item.summary, item.content, item.tags.join(' ')], query));
+}
+
+function safeJsonArray(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function walkProtocolTree(node, keyPath, acc) {
+  for (const [key, value] of Object.entries(node || {})) {
+    if (!value || typeof value !== 'object') continue;
+    const fullKey = keyPath ? `${keyPath}.${key}` : key;
+    if (Array.isArray(value.visits)) {
+      const safe = deepStripPriceTokens(stripOwnerOnlyProtocolCostFields(value));
+      acc.push({
+        id: fullKey,
+        title: safe.name || fullKey,
+        category: keyPath ? keyPath.split('.')[0] : key,
+        notes: Array.isArray(safe.notes) ? safe.notes.map(clean).filter(Boolean) : (safe.notes ? [clean(safe.notes)] : []),
+        safetyRules: Array.isArray(safe.safety_rules) ? safe.safety_rules.map(clean).filter(Boolean) : [],
+        visits: safe.visits.map((v) => ({
+          visit: v.visit,
+          month: v.month || null,
+          primary: withoutMlLabelRate(v.primary || ''),
+          secondary: withoutMlLabelRate(v.secondary || ''),
+          notes: withoutMlLabelRate(v.notes || ''),
+        })),
+      });
+    } else {
+      walkProtocolTree(value, fullKey, acc);
+    }
+  }
+}
+
+function loadReferenceProtocols(query) {
+  const protocols = {
+    ...require('../config/protocols.json'),
+    lawn: require('../services/lawn-program').lawnProtocols(),
+  };
+  const items = [];
+  walkProtocolTree(protocols, '', items);
+  return items.filter((item) => matchesQuery([
+    item.title,
+    item.category,
+    item.notes.join(' '),
+    item.safetyRules.join(' '),
+    item.visits.map((v) => `${v.primary} ${v.secondary} ${v.notes}`).join(' '),
+  ], query));
+}
+
+function productRateFields(p) {
+  const rateAllowed = Boolean(p.label_verified_at) && !isMlUnit(p.default_unit) && p.default_rate != null && p.default_rate !== '';
+  return {
+    defaultRate: rateAllowed ? p.default_rate : null,
+    defaultUnit: rateAllowed ? p.default_unit : null,
+    rateNote: rateAllowed ? null : 'Check product label for current application rate.',
+  };
+}
+
+function formatReferenceProduct(p) {
+  return {
+    id: String(p.id),
+    name: technicianText(clean(p.name)),
+    category: p.category || null,
+    activeIngredient: p.active_ingredient || null,
+    moaGroup: p.moa_group || null,
+    formulation: p.formulation || null,
+    signalWord: p.signal_word || null,
+    ...productRateFields(p),
+    reiHours: p.rei_hours > 0 ? p.rei_hours : null,
+    reentry: p.reentry_text || p.reentry_summary || null,
+    rainFreeHours: p.rain_free_hours ?? null,
+    maxWindMph: p.max_wind_mph ?? null,
+    restrictedUse: Boolean(p.restricted_use),
+    pollinatorPrecautions: p.pollinator_precautions ? technicianText(p.pollinator_precautions) : null,
+    compatibilityNotes: p.compatibility_notes ? technicianText(p.compatibility_notes) : null,
+    labelUrl: p.label_url || null,
+    sdsUrl: p.sds_url || null,
+  };
+}
+
+async function loadReferenceProducts(query) {
+  const rows = await db('products_catalog')
+    .where({ active: true })
+    .orderBy('name', 'asc')
+    .select(
+      'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
+      'container_size', 'default_rate', 'default_unit', 'signal_word', 'rei_hours',
+      'reentry_text', 'reentry_summary', 'rain_free_hours', 'max_wind_mph',
+      'restricted_use', 'pollinator_precautions', 'compatibility_notes',
+      'label_verified_at', 'label_url', 'sds_url',
+    );
+
+  return rows
+    .filter((p) => p && clean(p.name))
+    .map(formatReferenceProduct)
+    .filter((item) => matchesQuery([
+      item.name, item.category, item.activeIngredient, item.moaGroup, item.signalWord,
+    ], query));
+}
+
+function loadReferenceSpecies(query) {
+  const catalog = require('../services/species-catalog');
+  const { isApproved } = require('../services/species-catalog-approval');
+  return catalog.listEntries()
+    .filter(isApproved)
+    .map((e) => ({
+      id: e.slug,
+      title: e.scientific_name ? `${e.common_name} (${e.scientific_name})` : e.common_name,
+      category: e.site_category || e.group || 'species',
+      verdict: e.verdict || null,
+      urgency: e.urgency || null,
+      safetyLine: e.safety_line || null,
+      whatItMeans: e.copy?.what_it_means || null,
+      traits: Array.isArray(e.traits) ? e.traits : [],
+      techNotes: e.tech_notes ? technicianText(e.tech_notes) : null,
+      aliases: [...new Set([...(e.aliases || []), ...(e.aka || [])].map(clean).filter(Boolean))],
+    }))
+    .filter((item) => matchesQuery([
+      item.title, item.category, item.verdict, item.whatItMeans, item.techNotes, item.aliases.join(' '),
+    ], query));
+}
+
+// Tech field Q&A & mobile Field Reference — Staff-authenticated, mobile-optimized responses.
 router.use(adminAuthenticate, requireTechOrAdmin);
+
+// GET /api/tech/knowledge/reference?q=&section=
+// Returns tech-safe approved SOPs, cost-stripped protocols, price-free/label-verified products,
+// and approved species ID entries for the mobile Field Reference screen.
+router.get('/reference', async (req, res, next) => {
+  try {
+    const query = clean(req.query.q).toLowerCase();
+    const section = clean(req.query.section).toLowerCase();
+    const want = (name) => !section || section === 'all' || section === name;
+
+    const [articles, products] = await Promise.all([
+      want('articles') ? loadReferenceArticles(query) : Promise.resolve([]),
+      want('products') ? loadReferenceProducts(query) : Promise.resolve([]),
+    ]);
+    const protocols = want('protocols') ? loadReferenceProtocols(query) : [];
+    const species = want('species') ? loadReferenceSpecies(query) : [];
+
+    res.json({
+      articles,
+      protocols,
+      products,
+      species,
+      counts: {
+        articles: articles.length,
+        protocols: protocols.length,
+        products: products.length,
+        species: species.length,
+      },
+    });
+  } catch (err) { next(err); }
+});
 
 // POST /api/tech/knowledge/query
 router.post('/query', async (req, res, next) => {

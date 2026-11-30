@@ -89,6 +89,7 @@ beforeEach(() => {
   ];
   state.property_preferences = [{ customer_id: 'cust-mine' }];
   state.service_records = [];
+  state.products_catalog = [];
   state.customer_health_scores = [{ customer_id: 'cust-mine', overall_score: 41, churn_risk: 'high' }];
   mockUnifiedSearch.mockResolvedValue({ claudeopedia: [], wiki: [] });
 });
@@ -199,15 +200,29 @@ describe('B3 search_knowledge_base', () => {
     expect((await executeTechTool('search_knowledge_base', { query: 'summaries' }, TECHNICIAN)).results).toEqual([]);
   });
 
-  test('a priced title loses its price for a technician, in both corpora; an admin keeps it', async () => {
+  test('a priced title loses its price for a technician across KB and live products, and unverified/mL rates stay withheld', async () => {
     mockUnifiedSearch.mockResolvedValue({
       claudeopedia: [{ id: 1, title: 'Sample Herbicide ($139.50)', category: 'chemicals' }],
-      wiki: [{ id: 7, title: 'Sample Fungicide ($48.00 per bag)', category: 'products' }],
+      wiki: [],
     });
-    state.knowledge_entries = [{ id: 7, summary: 'Rotate after two uses.' }];
+    state.products_catalog = [
+      {
+        id: 'p-live',
+        name: 'Sample Fungicide ($48.00 per bag)',
+        category: 'fungicide',
+        active_ingredient: 'Azoxystrobin',
+        default_rate: '5',
+        default_unit: 'ml/gal',
+        label_verified_at: '2026-10-01T00:00:00Z',
+        active: true,
+      },
+    ];
     const tech = await executeTechTool('search_knowledge_base', { query: 'sample' }, TECHNICIAN);
-    expect(tech.results.map((x) => x.title)).toHaveLength(2);
-    for (const { title } of tech.results) expect(title).not.toMatch(/\$|139|48\.00/);
+    expect(tech.results).toHaveLength(2);
+    for (const { title, snippet } of tech.results) {
+      expect(title).not.toMatch(/\$|139|48\.00/);
+      expect(snippet || '').not.toMatch(/\bml\/gal\b/i);
+    }
     const admin = await executeTechTool('search_knowledge_base', { query: 'sample' }, {});
     expect(admin.results.map((x) => x.title)).toEqual(expect.arrayContaining(['Sample Herbicide ($139.50)']));
   });
