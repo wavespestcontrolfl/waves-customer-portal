@@ -127,6 +127,7 @@ const PreloadableTypedFindingsCard = createPreloadablePanel(() => import('../com
 const PreloadableTypedVisitTimelineCard = createPreloadablePanel(() => import('../components/report/panels/TypedReportPanels'), (m) => m.TypedVisitTimelineCard);
 const PreloadableCompanionSectionHeader = createPreloadablePanel(() => import('../components/report/panels/TypedReportPanels'), (m) => m.CompanionSectionHeader);
 const PreloadableCrossSellCard = createPreloadablePanel(() => import('../components/report/panels/CrossSellCard'));
+const PreloadableCommercialPartnerSection = createPreloadablePanel(() => import('../components/report/commercialV2/CommercialPartnerSection'));
 const PreloadableSmsReportPreview = createPreloadablePanel(() => import('../components/report/panels/SmsReportPreview'));
 const PreloadablePreviewBanner = createPreloadablePanel(() => import('../components/report/panels/PreviewBanner'));
 
@@ -209,8 +210,46 @@ function CompanionSectionHeader(props) {
   return <PreloadableCompanionSectionHeader {...props} />;
 }
 
+function isCommercialPartnerData(data) {
+  return Boolean(data?.commercialPartner?.enabled);
+}
+
+function reentryKeepAwayLine(data) {
+  return isCommercialPartnerData(data)
+    ? 'Keep staff and guests away from treated zones until they are ready.'
+    : 'Keep pets and people away from treated zones until they are ready.';
+}
+
+function pendingTargetActionLabel(data, areaLabel) {
+  return isCommercialPartnerData(data)
+    ? `Follow your technician's timing and keep staff and guests off wet treated ${areaLabel} until dry.`
+    : `Follow your technician's timing and keep people and pets off wet treated ${areaLabel} until dry.`;
+}
+
+function safetySectionHeading(commercialMode) {
+  return commercialMode ? 'Safety & re-entry' : 'Pets & kids';
+}
+
+function shouldShowStandaloneStationMap(data, mode) {
+  return mode === 'live'
+    && !isCommercialPartnerData(data)
+    && !(data.termiteReportV2 && data.stationMap?.program === 'termite');
+}
+
+function CommercialPartnerLiveSlot({ data, token, mode }) {
+  if (mode !== 'live' || !isCommercialPartnerData(data)) return null;
+  return (
+    <PreloadableCommercialPartnerSection
+      commercialPartner={data.commercialPartner}
+      stationMap={data.stationMap}
+      token={token}
+      live
+    />
+  );
+}
+
 function CrossSellCard(props) {
-  if (props.mode !== 'live' || !props.data?.crossSell?.serviceKey) return null;
+  if (props.mode !== 'live' || isCommercialPartnerData(props.data) || !props.data?.crossSell?.serviceKey) return null;
   return <PreloadableCrossSellCard {...props} />;
 }
 
@@ -253,6 +292,7 @@ const LIVE_CHUNK_PRELOADERS = [
   [(d) => (Array.isArray(d.typedVisitTimeline?.visits) && d.typedVisitTimeline.visits.length >= 2) || (d.companionReports || []).some((c) => Array.isArray(c?.visitTimeline?.visits) && c.visitTimeline.visits.length >= 2), () => PreloadableTypedVisitTimelineCard.preload()],
   [(d) => Array.isArray(d.companionReports) && d.companionReports.length > 0, () => PreloadableCompanionSectionHeader.preload()],
   [(d, m) => m === 'live' && Boolean(d.crossSell?.serviceKey), () => PreloadableCrossSellCard.preload()],
+  [(d, m) => m === 'live' && Boolean(d.commercialPartner?.enabled), () => PreloadableCommercialPartnerSection.preload()],
 ];
 
 async function preloadReportChunks(payload, effectiveMode, { isPreview = false } = {}) {
@@ -308,6 +348,7 @@ if (import.meta.env.MODE === 'test' && typeof window !== 'undefined') {
     PreloadableTypedVisitTimelineCard.preload(),
     PreloadableCompanionSectionHeader.preload(),
     PreloadableCrossSellCard.preload(),
+    PreloadableCommercialPartnerSection.preload(),
     PreloadableSmsReportPreview.preload(),
     PreloadablePreviewBanner.preload(),
   ]));
@@ -990,8 +1031,12 @@ function conditionStatus(condition, completedItems, completedAreas, resultOverri
 }
 
 // The detail line of the "we found activity that needs attention" summary.
-function findingStatusDetail({ pendingText, conditionLine, reserviceNotPerformed, reservice, noTreatmentVisit }) {
-  if (pendingText) return 'Keep pets and people away from treated zones until they are ready. We also included the recommended next step below.';
+function findingStatusDetail({ pendingText, conditionLine, reserviceNotPerformed, reservice, noTreatmentVisit, commercialMode = false }) {
+  if (pendingText) {
+    return commercialMode
+      ? 'Keep staff and guests away from treated zones until they are ready. We also included the recommended next step below.'
+      : 'Keep pets and people away from treated zones until they are ready. We also included the recommended next step below.';
+  }
   if (conditionLine) return `${conditionLine} We also included the recommended next step below.`;
   if (reserviceNotPerformed) {
     // 'incomplete' can include a PARTIAL application — only the two
@@ -1006,8 +1051,12 @@ function findingStatusDetail({ pendingText, conditionLine, reserviceNotPerformed
 }
 
 // The detail line of the "one area needs attention / could not be serviced" summary.
-function actionNeededDetail({ pendingReadyText, conditionLine, inaccessible, item }) {
-  if (pendingReadyText) return 'Keep pets and people away from treated zones until they are ready. Review the recommended next step below.';
+function actionNeededDetail({ pendingReadyText, conditionLine, inaccessible, item, commercialMode = false }) {
+  if (pendingReadyText) {
+    return commercialMode
+      ? 'Keep staff and guests away from treated zones until they are ready. Review the recommended next step below.'
+      : 'Keep pets and people away from treated zones until they are ready. Review the recommended next step below.';
+  }
   if (conditionLine) return `${conditionLine} Review the recommended next step below.`;
   return inaccessible
     ? 'You can contact Waves if you want us to return for the inaccessible area.'
@@ -1077,6 +1126,8 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
     ].filter(Boolean).join(' '),
   });
 
+  const commercialMode = isCommercialPartnerData(data);
+  const keepAwayLine = reentryKeepAwayLine(data);
   if (primaryFinding) {
     // A NO-APPLICATION callback applied nothing, so the pending re-entry
     // arm ("still drying", "keep off treated zones") can never be true for
@@ -1096,7 +1147,7 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
         : (reserviceNotPerformed
           ? (reservice.completedFallback || 'No application was made today.')
           : (noTreatmentVisit ? 'No application was made today.' : 'Service areas completed today.')),
-      detail: findingStatusDetail({ pendingText, conditionLine, reserviceNotPerformed, reservice, noTreatmentVisit }),
+      detail: findingStatusDetail({ pendingText, conditionLine, reserviceNotPerformed, reservice, noTreatmentVisit, commercialMode }),
     };
   }
 
@@ -1121,7 +1172,7 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
         statusTone: 'pending',
         result: `${pendingTarget.label || 'Treated'} areas are still drying.`,
         completedLine: reservice.completedFallback || 'The visit was not completed.',
-        detail: ['Keep pets and people away from treated zones until they are ready.', reservice.expectation || null, reservice.billingLine || null].filter(Boolean).join(' '),
+        detail: [keepAwayLine, reservice.expectation || null, reservice.billingLine || null].filter(Boolean).join(' '),
       };
     }
     return reserviceStatus();
@@ -1139,7 +1190,7 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
         ? `${pendingTarget.label || 'Treated'} areas are still drying. ${area} was marked ${coverageStatusConfig(item.status).label.toLowerCase()}.`
         : `${area} was marked ${coverageStatusConfig(item.status).label.toLowerCase()}.`,
       completedLine: completedAreas ? `${completedItems.length} area${completedItems.length === 1 ? '' : 's'} completed · ${completedAreas}` : 'Accessible areas were serviced.',
-      detail: actionNeededDetail({ pendingReadyText, conditionLine, inaccessible, item }),
+      detail: actionNeededDetail({ pendingReadyText, conditionLine, inaccessible, item, commercialMode }),
     };
   }
 
@@ -1153,7 +1204,7 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
       statusTone: 'pending',
       result: `${pendingTarget.label || 'Treated'} areas are still drying.`,
       completedLine: completedAreas ? `${completedItems.length} area${completedItems.length === 1 ? '' : 's'} completed · ${completedAreas}` : 'Service completed today.',
-      detail: 'Keep pets and people away from treated zones until they are ready.',
+      detail: keepAwayLine,
     };
   }
 
@@ -3036,7 +3087,7 @@ export function reviewRequestCopy(placement = 'top', firstName = '', techName = 
 }
 
 function ReviewRequestCard({ data, token, mode, placement = 'top' }) {
-  if (mode !== 'live') return null;
+  if (mode !== 'live' || isCommercialPartnerData(data)) return null;
   if (data?.hasLeftGoogleReview || data?.reviewRequestEligible === false) return null;
   // Server-resolved canonical office first (payload.reviewLocation — the ONE
   // resolver in config/locations.js); the local substring table is only a
@@ -3116,7 +3167,7 @@ function UpcomingVisitsCard({ data, mode }) {
 // GATE_REPORT_CROSS_SELL payload — dark gate keeps reports byte-identical.
 function ReferralCard({ data, token, mode }) {
   const referral = data?.referral;
-  if (mode !== 'live' || !referral?.headline) return null;
+  if (mode !== 'live' || isCommercialPartnerData(data) || !referral?.headline) return null;
   const fetchLink = async () => {
     const response = await fetch(`${API_BASE}/reports/${token}/referral-link`, { method: 'POST' });
     if (!response.ok) throw new Error(`referral link ${response.status}`);
@@ -3180,7 +3231,7 @@ export function customerActionItems({ data = {}, coverage, primaryMove, aiSummar
   if (pendingTarget) {
     const areaLabel = String(pendingTarget.label || 'areas').toLowerCase();
     add(
-      `Follow your technician's timing and keep people and pets off wet treated ${areaLabel} until dry.`,
+      pendingTargetActionLabel(data, areaLabel),
       data.dynamicContext?.reentry?.petAdvisory,
     );
   }
@@ -3257,7 +3308,7 @@ function productWhyText(why, substitution) {
 // The lawn layout's presentation 'story' (lawn only): one product as the lawn story explains it, purpose
 // first, then the product, where it went, why it was used, how it works, and its label and safety notes. The card's
 // details accordion is shared with the record presentation.
-function TreatmentStoryFace({ facts }) {
+function TreatmentStoryFace({ facts, commercialMode = false }) {
   const { productName, purpose, why, usedIn, productSummary, precautionSummary, reentrySummary, manufacturer, reportCopy, substitution } = facts;
   // Approved report_copy already says why the product is used (owner 2026-10-05), so the generic why line (which
   // can carry the recorded targets) prints only where the record card prints it: no approved copy, or a substitution.
@@ -3305,7 +3356,7 @@ function TreatmentStoryFace({ facts }) {
           )}
           {safetyLines.length > 0 && (
             <div className="treatment-story-note">
-              <div className="sr-cell-label">{petsKids ? 'Pets & kids' : 'Safety & re-entry'}</div>
+              <div className="sr-cell-label">{petsKids && !commercialMode ? 'Pets & kids' : 'Safety & re-entry'}</div>
               {safetyLines.map((line) => <p key={line}>{line}</p>)}
             </div>
           )}
@@ -3340,6 +3391,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
     );
   }
   const isLawn = data.serviceLine === 'lawn';
+  const commercialMode = Boolean(data.commercialPartner?.enabled);
   const storyPresentation = presentation === 'story';
   const hideAreas = hidesTreatedAreas(data);
   const zoneById = new Map((data.zones || []).map((zone) => [String(zone.id), zone]));
@@ -3403,6 +3455,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
               >
                 {storyPresentation ? (
                   <TreatmentStoryFace
+                    commercialMode={commercialMode}
                     facts={{ productName, purpose, why, usedIn, productSummary, precautionSummary, reentrySummary, manufacturer, reportCopy, substitution }}
                   />
                 ) : (
@@ -3485,7 +3538,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
                             <p>{reportCopy.also_labeled_for}</p>
                           </>
                         )}
-                        <div className="sr-cell-label">Pets &amp; kids</div>
+                        <div className="sr-cell-label">{safetySectionHeading(commercialMode)}</div>
                         <p>{sanitizeReentryCopy(reportCopy.pets_kids)}</p>
                       </div>
                     )}
@@ -4646,6 +4699,8 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {/* The lawn layout prints Ask Waves in the page (its "ask" section) instead. */}
         {!lawnLayoutOn && <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />}
 
+        <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
+
         {/* GATE_LAWN_REPORT_LAYOUT: from the status card down to the review ask the page body is the
             standard one, unless the payload carries the lawn layout key on a live lawn report: then
             LawnLayoutBody prints the same sections in the phone order (LAYOUT_ORDER), built from the
@@ -4782,7 +4837,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             through the report, not stacked at the bottom): after the visit
             story (hero / re-entry / timeline), before the findings detail.
             Live-only; renders nothing unless the payload carries crossSell. */}
-        <CrossSellCard data={data} token={token} mode={mode} />
+        {<CrossSellCard data={data} token={token} mode={mode} />}
 
         {/* Pest Report V2 — protection-first dashboard, right under Re-entry so it
             leads the pest report. Surfaces the premium-experience intelligence
@@ -5186,7 +5241,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {/* Suppressed only when the termite dashboard actually OWNS the map
             (termite program) — a rodent primary with a termite companion
             keeps its rodent map here (codex P2 #3600 r27). */}
-        {mode === 'live' && !(data.termiteReportV2 && data.stationMap?.program === 'termite') && (
+        {shouldShowStandaloneStationMap(data, mode) && (
           <StationMapCard
             stationMap={data.stationMap}
             trapPins={Boolean(data.rodentReportRefresh)}
