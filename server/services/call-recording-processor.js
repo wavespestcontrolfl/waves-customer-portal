@@ -26114,7 +26114,7 @@ const CallRecordingProcessor = {
         logger.warn(`[call-proc] proposal staging failed for ${call.id}: ${err.code || err.name || 'error'}`);
       }
       if (customerId && transcription) {
-        await require('./visit-hold-suggestions').suggestVisitHoldFromCall({
+        void require('./visit-hold-suggestions').suggestVisitHoldFromCall({
           callId: call.id,
           customerId,
           transcript: transcription,

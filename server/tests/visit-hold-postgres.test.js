@@ -909,6 +909,18 @@ postgres('visit on hold on PostgreSQL', () => {
     });
 
     test('2 consecutive holds set cancelRisk on listHeldVisits and mark high churn risk', async () => {
+      const otherCust = randomUUID();
+      await trx('customers').insert({
+        id: otherCust, first_name: 'Other', last_name: 'Hold', email: `${otherCust}@example.invalid`,
+        phone: '+19415550114',
+      });
+      const otherVisit = randomUUID();
+      await trx('scheduled_services').insert({
+        id: otherVisit, customer_id: otherCust, scheduled_date: ymdOffset(4), service_type: 'Quarterly Pest Control',
+        status: 'confirmed', window_start: '10:00', window_end: '12:00',
+      });
+      await hold.putVisitOnHold({ visitId: otherVisit, conn: trx });
+
       const firstId = await visit({ scheduled_date: ymdOffset(-20), status: 'skipped', hold_released_at: new Date(Date.now() - 10 * 86400000) });
       const secondId = await visit({ scheduled_date: ymdOffset(3), status: 'confirmed' });
       await hold.putVisitOnHold({ visitId: secondId, conn: trx });
@@ -917,6 +929,7 @@ postgres('visit on hold on PostgreSQL', () => {
       const item = listed.find((r) => r.id === secondId);
       expect(item).toBeTruthy();
       expect(item.cancelRisk).toBe(true);
+      expect(listed.find((r) => r.id === otherVisit).cancelRisk).toBe(false);
 
       const health = require('../services/customer-health');
       const signals = await health.detectChurnSignals(customerId, { overall: 75, payment: 80, service: 70, engagement: 70, satisfaction: 80, loyalty: 70, growth: 70, scoreChange30d: 0 });

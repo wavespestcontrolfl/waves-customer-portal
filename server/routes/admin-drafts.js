@@ -749,17 +749,21 @@ async function guardVisitHoldCheckinSend(draft, res, releaseFields = {}) {
     return { blocked: true };
   }
   if (!visit || !visit.held_at || !visitHold.HOLDABLE_STATUSES.includes(String(visit.status || '').toLowerCase())) {
-    await db('message_drafts')
-      .where({ id: draft.id })
-      .whereIn('status', ['approved', 'revised'])
-      .whereNull('sent_at')
-      .update({
-        status: 'rejected',
-        approved_by: null,
-        approved_at: null,
-        ...releaseFields,
-      })
-      .catch(() => {});
+    try {
+      await db('message_drafts')
+        .where({ id: draft.id })
+        .whereIn('status', ['approved', 'revised'])
+        .whereNull('sent_at')
+        .update({
+          status: 'rejected',
+          approved_by: null,
+          approved_at: null,
+          ...releaseFields,
+        });
+    } catch (retireErr) {
+      logger.warn(`[admin-drafts] failed to retire ended-hold draft ${draft.id} (code=${retireErr?.code || 'none'})`);
+      await releaseUndecidedClaim(draft, releaseFields);
+    }
     res.status(409).json({
       error: 'This visit is no longer on hold — check-in draft was retired.',
       code: 'VISIT_HOLD_ENDED',

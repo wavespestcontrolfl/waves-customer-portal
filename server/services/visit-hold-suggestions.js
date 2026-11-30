@@ -116,7 +116,7 @@ function suggestionWhy(name, sourceType, serviceType) {
   return clipped.endsWith('.') ? clipped : `${clipped}.`;
 }
 
-async function raiseHoldSuggestionBell({ customerId, sourceType, sourceId = null, quote, now = new Date(), conn = db }) {
+async function raiseHoldSuggestionBell({ customerId, sourceType, sourceId = null, now = new Date(), conn = db }) {
   if (!customerId || !visitHoldLive()) return { raised: false, reason: 'disabled' };
   const visit = await findHoldSuggestionCandidate(customerId, { conn, now });
   if (!visit) return { raised: false, reason: 'no_upcoming_visit' };
@@ -142,7 +142,6 @@ async function raiseHoldSuggestionBell({ customerId, sourceType, sourceId = null
       visitId: String(visit.id),
       sourceType,
       ...(sourceId ? { sourceId: String(sourceId) } : {}),
-      ...(quote ? { quote } : {}),
     },
   });
 
@@ -161,7 +160,6 @@ async function suggestVisitHoldFromText({ customerId, smsLogId = null, body, now
     customerId,
     sourceType: 'sms',
     sourceId: smsLogId,
-    quote: verdict.quote,
     now,
     conn,
   });
@@ -177,7 +175,6 @@ async function suggestVisitHoldFromCall({ callId = null, customerId, transcript,
     customerId,
     sourceType: 'call',
     sourceId: callId,
-    quote: verdict.quote,
     now,
     conn,
   });

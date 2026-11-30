@@ -630,17 +630,39 @@ function countTrailingConsecutiveHolds(rows = []) {
 async function loadConsecutiveHoldRows(customerIds, conn) {
   const ids = [...new Set((customerIds || []).filter(Boolean).map(String))];
   if (!ids.length) return [];
-  return conn('scheduled_services')
-    .whereIn('customer_id', ids)
-    .whereNot('status', 'rescheduled')
-    .where(function relevant() {
-      this.where('status', 'completed')
-        .orWhereNotNull('held_at')
-        .orWhereNotNull('hold_released_at');
-    })
-    .orderByRaw('COALESCE(date_exception_cadence_date, scheduled_date) DESC NULLS LAST')
-    .orderBy('created_at', 'desc')
-    .select('id', 'customer_id', 'status', 'held_at', 'hold_released_at');
+  if (ids.length === 1) {
+    return conn('scheduled_services')
+      .where('customer_id', ids[0])
+      .whereNot('status', 'rescheduled')
+      .where(function relevant() {
+        this.where('status', 'completed')
+          .orWhereNotNull('held_at')
+          .orWhereNotNull('hold_released_at');
+      })
+      .orderByRaw('COALESCE(date_exception_cadence_date, scheduled_date) DESC NULLS LAST')
+      .orderBy('created_at', 'desc')
+      .limit(6)
+      .select('id', 'customer_id', 'status', 'held_at', 'hold_released_at');
+  }
+  const placeholders = ids.map(() => '?').join(', ');
+  const res = await conn.raw(
+    `SELECT id, customer_id, status, held_at, hold_released_at
+       FROM (
+         SELECT id, customer_id, status, held_at, hold_released_at,
+                ROW_NUMBER() OVER (
+                  PARTITION BY customer_id
+                  ORDER BY COALESCE(date_exception_cadence_date, scheduled_date) DESC NULLS LAST, created_at DESC
+                ) AS rn
+           FROM scheduled_services
+          WHERE customer_id IN (${placeholders})
+            AND status <> 'rescheduled'
+            AND (status = 'completed' OR held_at IS NOT NULL OR hold_released_at IS NOT NULL)
+       ) ranked
+      WHERE rn <= 6
+      ORDER BY rn ASC`,
+    ids,
+  );
+  return res?.rows || [];
 }
 
 async function hasConsecutiveHoldCancelRisk(customerId, { conn = db } = {}) {
