@@ -42,16 +42,39 @@ function tokenBinding(token) {
   return parts.length === 3 && parts[2] ? parts[2] : null;
 }
 
-function parseTokenExpMs(token) {
+function parseTokenPayload(token) {
   try {
     const parts = String(token || '').split('.');
     if (parts.length !== 3 || !parts[1]) return null;
     const segment = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const { exp } = JSON.parse(atob(segment.padEnd(Math.ceil(segment.length / 4) * 4, '=')));
-    return typeof exp === 'number' && Number.isFinite(exp) ? exp * 1000 : null;
+    const parsed = JSON.parse(atob(segment.padEnd(Math.ceil(segment.length / 4) * 4, '=')));
+    return parsed && typeof parsed === 'object' ? parsed : null;
   } catch {
     return null;
   }
+}
+
+function parseTokenExpMs(token) {
+  const payload = parseTokenPayload(token);
+  return typeof payload?.exp === 'number' && Number.isFinite(payload.exp) ? payload.exp * 1000 : null;
+}
+
+// True ONLY when both values are structured staff access JWTs for the exact
+// same technician, role, credential version, and MFA proof, and the replacement
+// is unexpired. Used by cross-tab storage listeners so a background silent
+// refresh in another tab does not unmount unsaved forms in this tab, while
+// sign-out, account switches, and credential rotations still tear down at once.
+export function isSameStaffSessionRenewal(oldToken, newToken, verifiedUser = null, now = Date.now()) {
+  const prev = parseTokenPayload(oldToken);
+  const next = parseTokenPayload(newToken);
+  if (!prev || !next) return false;
+  if (prev.type !== 'access' || next.type !== 'access') return false;
+  if (!prev.technicianId || String(prev.technicianId) !== String(next.technicianId)) return false;
+  if (verifiedUser?.id && String(verifiedUser.id) !== String(next.technicianId)) return false;
+  if (!prev.role || prev.role !== next.role) return false;
+  if (!Number.isInteger(prev.tokenVersion) || prev.tokenVersion !== next.tokenVersion) return false;
+  if (Boolean(prev.mfa) !== Boolean(next.mfa)) return false;
+  return typeof next.exp === 'number' && Number.isFinite(next.exp) && next.exp * 1000 > now;
 }
 
 function tokenUnexpired(token, now = Date.now()) {
@@ -159,6 +182,11 @@ function emitAdminTokenRefreshed(token) {
       : new Event(ADMIN_TOKEN_REFRESHED_EVENT);
     window.dispatchEvent(event);
   } catch { /* non-DOM env */ }
+}
+
+export function notifyAdminTokenRefreshed(token) {
+  lastFailedRefreshToken = null;
+  emitAdminTokenRefreshed(token);
 }
 
 export function subscribeAdminTokenRefresh(listener) {

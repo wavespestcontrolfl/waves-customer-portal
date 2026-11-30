@@ -36,24 +36,41 @@ function bodyProvenSmall(req) {
 // technician id, and a non-terminal scope. Signature-only would let customer
 // tokens, terminal-scoped tokens, or malformed tokens signed with the shared
 // secret unlock the 50 MB parser.
-function hasValidStaffToken(authorizationHeader) {
+function isStaffAccessPayload(decoded) {
+  return isStaffAccessToken(decoded) && Boolean(decoded.technicianId) && decoded.scope !== 'terminal';
+}
+
+function classifyStaffToken(authorizationHeader) {
   const header = authorizationHeader || '';
-  if (!header.startsWith('Bearer ')) return false;
+  if (!header.startsWith('Bearer ')) return 'invalid';
+  const raw = header.slice(7);
   try {
-    const decoded = jwt.verify(header.slice(7), config.jwt.secret);
-    return isStaffAccessToken(decoded)
-      && !!decoded.technicianId
-      && decoded.scope !== 'terminal';
-  } catch {
-    return false;
+    return isStaffAccessPayload(jwt.verify(raw, config.jwt.secret)) ? 'valid' : 'invalid';
+  } catch (err) {
+    if (err?.name !== 'TokenExpiredError') return 'invalid';
+    try {
+      const expired = jwt.verify(raw, config.jwt.secret, { algorithms: ['HS256'], ignoreExpiration: true });
+      return isStaffAccessPayload(expired) ? 'expired' : 'invalid';
+    } catch {
+      return 'invalid';
+    }
   }
+}
+
+function hasValidStaffToken(authorizationHeader) {
+  return classifyStaffToken(authorizationHeader) === 'valid';
 }
 
 // Guards the /api/admin and /api/tech 50 MB body parsers: an anonymous or
 // forged-token caller could otherwise force 50 MB of JSON parsing per request.
+// An authentically signed but expired staff access token returns TOKEN_EXPIRED
+// so the client's silent refresh can renew and retry the upload without
+// tearing down a renewable session.
 function requireStaffTokenForLargeBody(req, res, next) {
   if (bodyProvenSmall(req)) return next();
-  if (hasValidStaffToken(req.headers.authorization)) return next();
+  const verdict = classifyStaffToken(req.headers.authorization);
+  if (verdict === 'valid') return next();
+  if (verdict === 'expired') return res.status(401).json({ error: 'Token expired', code: 'TOKEN_EXPIRED' });
   return res.status(401).json({ error: 'Authentication required' });
 }
 

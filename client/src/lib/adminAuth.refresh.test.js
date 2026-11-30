@@ -4,6 +4,7 @@ import {
   _resetRefreshSessionState,
   bindStaffSocketTokenExpiry,
   handleExpiredStaffToken,
+  isSameStaffSessionRenewal,
   isTokenExpiredJwt,
   loadStaffOfflinePass,
   notifyServerLogout,
@@ -160,5 +161,31 @@ describe('adminAuth token expiry & silent refresh', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     unbind();
     expect(socket.off).toHaveBeenCalledTimes(2);
+  });
+
+  it('isSameStaffSessionRenewal recognizes same-session renewals and rejects switches, rotations, or expiry', () => {
+    const now = 1_700_000_000_000;
+    const nowSec = Math.floor(now / 1000);
+    const encode = (payload, sig) => {
+      const h = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).replace(/=/g, '');
+      const p = btoa(JSON.stringify(payload)).replace(/=/g, '');
+      return `${h}.${p}.${sig}`;
+    };
+    const base = { technicianId: 'tech-1', role: 'admin', type: 'access', tokenVersion: 3, mfa: true };
+    const oldTok = encode({ ...base, exp: nowSec + 60 }, 'old');
+    const renewed = encode({ ...base, exp: nowSec + 12 * 3600 }, 'new');
+    const otherUser = encode({ ...base, technicianId: 'tech-2', exp: nowSec + 12 * 3600 }, 'u2');
+    const bumpedVer = encode({ ...base, tokenVersion: 4, exp: nowSec + 12 * 3600 }, 'v4');
+    const changedRole = encode({ ...base, role: 'technician', exp: nowSec + 12 * 3600 }, 'r2');
+    const droppedMfa = encode({ ...base, mfa: false, exp: nowSec + 12 * 3600 }, 'm0');
+    const expiredNew = encode({ ...base, exp: nowSec - 10 }, 'exp');
+
+    expect(isSameStaffSessionRenewal(oldTok, renewed, { id: 'tech-1' }, now)).toBe(true);
+    expect(isSameStaffSessionRenewal(oldTok, otherUser, { id: 'tech-1' }, now)).toBe(false);
+    expect(isSameStaffSessionRenewal(oldTok, bumpedVer, { id: 'tech-1' }, now)).toBe(false);
+    expect(isSameStaffSessionRenewal(oldTok, changedRole, { id: 'tech-1' }, now)).toBe(false);
+    expect(isSameStaffSessionRenewal(oldTok, droppedMfa, { id: 'tech-1' }, now)).toBe(false);
+    expect(isSameStaffSessionRenewal(oldTok, expiredNew, { id: 'tech-1' }, now)).toBe(false);
+    expect(isSameStaffSessionRenewal('opaque-a', 'opaque-b', { id: 'tech-1' }, now)).toBe(false);
   });
 });

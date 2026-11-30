@@ -4,10 +4,13 @@ import {
   clearStaffDeviceData,
   getAdminAuthToken,
   handleExpiredStaffToken,
+  isSameStaffSessionRenewal,
   isTokenExpiredJwt,
   loadStaffOfflinePass,
+  notifyAdminTokenRefreshed,
   refreshAdminSession,
   saveStaffOfflinePass,
+  subscribeAdminTokenRefresh,
   tokenExpiresWithin,
 } from "../lib/adminAuth";
 import { isFieldPath } from "../lib/adminBookmarkMeta";
@@ -38,6 +41,9 @@ export default function useStaffSession() {
   const [verifyRun, setVerifyRun] = useState(0);
   const locationRef = useRef(location);
   locationRef.current = location;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const verifiedTokenRef = useRef(null);
   const onField = isFieldPath(location.pathname);
   const wasOnField = useRef(onField);
 
@@ -47,6 +53,7 @@ export default function useStaffSession() {
   // lands (sign-in, or the reset flow with its `state`). Release device data
   // (including iOS push unregistration) BEFORE deleting the token.
   const endSession = (to, state) => {
+    verifiedTokenRef.current = null;
     clearStaffDeviceData();
     SESSION_KEYS.forEach((key) => localStorage.removeItem(key));
     patch({ user: null, status: "checking" });
@@ -142,6 +149,7 @@ export default function useStaffSession() {
             navigate("/admin/two-step", { replace: true });
             return;
           }
+          verifiedTokenRef.current = token;
           patch({ user: profile, offline: false, status: "ready" });
           // A failed cache write must not leave a stale copy behind.
           try {
@@ -164,15 +172,38 @@ export default function useStaffSession() {
     };
   }, [navigate, verifyRun]);
 
+  // Keep verifiedTokenRef synced with same-tab silent refreshes so a later
+  // cross-tab renewal still recognizes the exact same active session.
+  useEffect(() => subscribeAdminTokenRefresh((nextToken) => {
+    if (verifiedTokenRef.current && nextToken) verifiedTokenRef.current = nextToken;
+  }), []);
+
   // The whole shell (it stays mounted across admin pages, so a switch made
   // while on another page must not reach Today later; pre-push P1): another
   // tab signing in or out changes the stored token under this shell. Drop the
   // identity verified for the old token at once (the outlet unmounts while
-  // "checking") and verify the new one.
+  // "checking") and verify the new one — EXCEPT when another tab silently
+  // renewed the exact same verified session (same staff id, role, credential
+  // version, and MFA level), in which case keep the mounted page intact and
+  // reauthenticate this tab's sockets with the fresh token.
   useEffect(() => {
     const onStorage = (event) => {
       if (event.key !== null && event.key !== "waves_admin_token") return;
-      restart({ user: null, status: getAdminAuthToken() ? "checking" : "error" });
+      const nextToken = getAdminAuthToken();
+      const currentSession = sessionRef.current;
+      if (
+        event.key === "waves_admin_token"
+        && currentSession.status === "ready"
+        && !currentSession.offline
+        && nextToken
+        && isSameStaffSessionRenewal(verifiedTokenRef.current || event.oldValue, nextToken, currentSession.user)
+      ) {
+        verifiedTokenRef.current = nextToken;
+        notifyAdminTokenRefreshed(nextToken);
+        return;
+      }
+      verifiedTokenRef.current = null;
+      restart({ user: null, status: nextToken ? "checking" : "error" });
       refetchFlags().catch(() => {});
     };
     window.addEventListener("storage", onStorage);
