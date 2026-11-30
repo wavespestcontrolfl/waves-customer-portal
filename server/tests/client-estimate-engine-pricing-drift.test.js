@@ -311,6 +311,7 @@ describe('deprecated client estimator pricing drift guards', () => {
       propertyType: 'single_family',
       svcRoach: true,
       roachType: 'GERMAN',
+      roachSeverity: 'light',
       urgency: 'NONE',
       isAfterHours: false,
     };
@@ -358,6 +359,26 @@ describe('deprecated client estimator pricing drift guards', () => {
       expect(cleanout.total).toBe(server.total);
       expect(estimate.oneTime.total).toBe(server.total);
     });
+
+    const missingEstimate = calculateEstimate({
+      homeSqFt: 2800,
+      stories: 1,
+      lotSqFt: 10000,
+      propertyType: 'single_family',
+      svcRoach: true,
+      roachType: 'GERMAN',
+      roachSeverity: '',
+      urgency: 'NONE',
+      isAfterHours: false,
+    });
+    const missingCleanout = missingEstimate.oneTime.specItems.find((line) => line.service === 'german_roach');
+    const missingServer = priceGermanRoach({ footprint: 2800 }, { severity: '' });
+    expect(missingCleanout.price).toBeNull();
+    expect(missingCleanout.price).toBe(missingServer.price);
+    expect(missingCleanout.quoteRequired).toBe(true);
+    expect(missingCleanout.quoteRequired).toBe(missingServer.quoteRequired);
+    expect(missingCleanout.customQuoteReason).toBe('german_roach_severity_required');
+    expect(missingEstimate.oneTime.total).toBe(0);
   });
 
   test('live admin termite footprint override stays service-scoped', () => {

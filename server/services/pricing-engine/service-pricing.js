@@ -8467,12 +8467,36 @@ function priceTickControl(property = {}, options = {}) {
 function priceGermanRoach(property, options = {}) {
   const cfg = SPECIALTY.germanRoach;
   const severityMeta = normalizeRoachSeverity(options.severity);
-  // 'severe' collapses into the top (heavy) tier; missing/invalid severity falls
-  // back to the default tier. Footprint is intentionally not consulted.
+  // 'severe' collapses into the top (heavy) tier. Missing/invalid severity
+  // must NOT silently underquote as 'light' (owner 2026-11-28 A4 ruling) —
+  // hold as an unpriced custom-quote line requiring manual review.
   const requestedTier = severityMeta.severity === 'severe' ? 'heavy' : severityMeta.severity;
-  const tierKey = cfg.tiers[requestedTier] ? requestedTier : cfg.defaultSeverity;
+  const tierKey = requestedTier && cfg.tiers[requestedTier] ? requestedTier : null;
+  if (!tierKey) {
+    return {
+      service: 'german_roach',
+      label: 'German Roach Cleanout Service — Severity Required',
+      price: null,
+      total: null,
+      visits: null,
+      setupCharge: 0,
+      source: options.source || 'german_roach_cleanout_selected',
+      pricingModel: 'german_roach_severity_tier_cleanout',
+      legacyPricingModel: 'german_roach_three_visit_cleanout',
+      severity: null,
+      severitySource: 'missing',
+      severityWasDefaulted: false,
+      noRecurringDiscount: true,
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: 'german_roach_severity_required',
+      requiresManualReview: true,
+      manualReviewReasons: ['german_roach_severity_required'],
+      reason: 'Select German roach infestation severity (light, moderate, or heavy) to price this cleanout.',
+      warnings: uniqueList([...severityMeta.warnings, 'German roach infestation severity is required before quoting a price.']),
+    };
+  }
   const tier = cfg.tiers[tierKey];
-  const severityWasDefaulted = !severityMeta.severity || !cfg.tiers[requestedTier];
   const price = tier.price;
   const visits = tier.visits;
 
@@ -8484,8 +8508,8 @@ function priceGermanRoach(property, options = {}) {
     pricingModel: 'german_roach_severity_tier_cleanout',
     legacyPricingModel: 'german_roach_three_visit_cleanout',
     severity: tierKey,
-    severitySource: options.severitySource || (severityMeta.severity ? 'admin' : 'default'),
-    severityWasDefaulted,
+    severitySource: options.severitySource || 'admin',
+    severityWasDefaulted: false,
     noRecurringDiscount: true,
     setupCharge: 0,
     total: price,
