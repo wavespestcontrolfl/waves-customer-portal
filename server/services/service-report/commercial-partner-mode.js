@@ -172,9 +172,9 @@ function normalizePersistedCapaRow(row) {
   };
 }
 
-const CAPA_FIELD_KEY_RE = /(sanitation|conducive|structural|damage|entry|drain|gap)/i;
+const CAPA_FIELD_KEY_RE = /(sanitation|conducive|structural|damage|entry|drain|gap|remaining_concerns)/i;
 const NON_CAPA_COMPLETED_FIELD_RE = /(?:_areas?|_work_completed|_completed|_serviced|_treated|_products?|areas_serviced|work_completed|areas_treated)$/i;
-const CAPA_CLEAR_VALUE_RE = /^(none|none observed|none noted|none found|no|no concerns|no issues|no limitations|clear|good|intact|n\/?a)$/i;
+const CAPA_CLEAR_VALUE_RE = /^(none|none observed|none noted|none found|no|no concerns|no issues|no limitations|no remaining concerns(?: observed)?|clear|good|intact|n\/?a)$/i;
 const CAPA_KEYWORD_RE = /(sanitation|structural|door|sweep|gap|drain|trash|dumpster|seal|clean|conducive|moisture|clutter)/i;
 
 function extractTypedFindingParts(finding) {

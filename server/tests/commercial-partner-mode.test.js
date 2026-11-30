@@ -571,6 +571,37 @@ describe('Phase 3 Commercial Partner Mode', () => {
     expect(disputedSetupOverview.setupCountVerified).toBe(false);
     expect(disputedSetupOverview.summaryLine).toBe('Traps placed this visit.');
     expect(disputedSetupOverview.summaryLine).not.toMatch(/^\d/);
+
+    // 6. remaining_concerns emits open CAPAs unless "No remaining concerns observed"
+    const remainingConcernsOpen = buildCommercialCapaItems({
+      data: {
+        typedReport: {
+          findings: [
+            {
+              fieldKey: 'remaining_concerns',
+              customerLabel: 'Remaining concerns',
+              customerValueParts: ['Structural repair needed by others', 'Moisture / sanitation concern'],
+            },
+          ],
+        },
+      },
+    });
+    expect(remainingConcernsOpen.summary).toMatchObject({ total: 2, cleared: 0, open: 2 });
+
+    const remainingConcernsClear = buildCommercialCapaItems({
+      data: {
+        typedReport: {
+          findings: [
+            {
+              fieldKey: 'remaining_concerns',
+              customerLabel: 'Remaining concerns',
+              customerValueParts: ['No remaining concerns observed'],
+            },
+          ],
+        },
+      },
+    });
+    expect(remainingConcernsClear.summary).toMatchObject({ total: 1, cleared: 1, open: 0, scorePct: 100 });
   });
 
   test('Codex round 2 guards: dark routes reject 404 before rate limiters, inspector-link is limited at 5/min, and inspector reads skip narrative generation', async () => {
