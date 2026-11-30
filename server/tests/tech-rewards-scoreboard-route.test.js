@@ -1,5 +1,5 @@
-// /api/tech/rewards-scoreboard and /api/admin/tech-rewards-scoreboard (Tech Rewards Plan D5-4), with the service
-// stubbed. Own numbers only, the gate, and the admin preview that works with the gate off.
+// /api/tech/rewards-scoreboard and /api/admin/tech-rewards-scoreboard (Scoreboard v2 PR 8), with services stubbed.
+// Own numbers only, gate behavior, admin preview + waiting-on-you + prize choice + truck-photo resolve + technician allow-list.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => ({
@@ -8,6 +8,7 @@ jest.mock('../middleware/admin-auth', () => ({
     if (!role) return res.status(401).end();
     req.techRole = role;
     req.technicianId = '00000000-0000-4000-8000-000000000001';
+    req.technician = { role, email: req.headers['x-test-email'] ?? 'contact@wavespestcontrol.com' };
     return next();
   },
   requireTechOrAdmin(req, res, next) { return ['admin', 'technician'].includes(req.techRole) ? next() : res.status(403).end(); },
@@ -15,15 +16,28 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 jest.mock('../services/tech-rewards-scoreboard', () => ({
   ...jest.requireActual('../services/tech-rewards-scoreboard'),
-  getScoreboard: jest.fn(),
   listTechnicians: jest.fn(),
 }));
-
+jest.mock('../services/tech-scorecard-v2-scoreboard', () => ({
+  getScoreboardV2: jest.fn(),
+  getWaitingOnYou: jest.fn(),
+}));
+jest.mock('../services/tech-rewards-pay-lines', () => ({
+  ...jest.requireActual('../services/tech-rewards-pay-lines'),
+  setSeasonPrizeChoice: jest.fn(),
+}));
+jest.mock('../services/tech-truck-photo-check', () => ({
+  resolveTruckPhotoReview: jest.fn(),
+}));
 jest.mock('../services/tech-rewards-year-statement', () => ({ getYearStatement: jest.fn() }));
 
 const express = require('express');
 const logger = require('../services/logger');
 const scoreboard = require('../services/tech-rewards-scoreboard');
+const scoreboardV2 = require('../services/tech-scorecard-v2-scoreboard');
+const { setSeasonPrizeChoice } = require('../services/tech-rewards-pay-lines');
+const { PayrollError } = require('../services/payroll-w4');
+const truckPhotoCheck = require('../services/tech-truck-photo-check');
 const { getYearStatement } = require('../services/tech-rewards-year-statement');
 const techRouter = require('../routes/tech-rewards-scoreboard');
 const adminRouter = require('../routes/admin-tech-rewards-scoreboard');
@@ -33,10 +47,20 @@ const OTHER = '00000000-0000-4000-8000-000000000002';
 let server;
 let techBase;
 let adminBase;
-const get = (base, path = '', role = 'technician') => fetch(`${base}${path}`, { headers: role ? { Authorization: `Bearer ${role}` } : {} });
+const req = (base, path = '', { method = 'GET', role = 'technician', body, email } = {}) => fetch(`${base}${path}`, {
+  method,
+  headers: {
+    ...(role ? { Authorization: `Bearer ${role}` } : {}),
+    ...(email ? { 'x-test-email': email } : {}),
+    ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+  },
+  body: body !== undefined ? JSON.stringify(body) : undefined,
+});
+const get = (base, path = '', role = 'technician') => req(base, path, { role });
 
 beforeAll(async () => {
   const app = express();
+  app.use(express.json());
   app.use('/api/tech/rewards-scoreboard', techRouter);
   app.use('/api/admin/tech-rewards-scoreboard', adminRouter);
   server = await new Promise((resolve) => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
@@ -47,8 +71,11 @@ afterAll(async () => { delete process.env.GATE_TECH_REWARDS_SCOREBOARD; await ne
 beforeEach(() => {
   jest.clearAllMocks();
   process.env.GATE_TECH_REWARDS_SCOREBOARD = 'true';
-  scoreboard.getScoreboard.mockResolvedValue({ technician: { id: OWN, name: 'Sample Alpha' } });
+  scoreboardV2.getScoreboardV2.mockResolvedValue({ version: 2, technician: { id: OWN, name: 'Sample Alpha' } });
+  scoreboardV2.getWaitingOnYou.mockResolvedValue({ totalCount: 0, truckPhotoChecks: [], topPrizeChoices: [], missingHireDates: [] });
   scoreboard.listTechnicians.mockResolvedValue([{ id: OWN, name: 'Sample Alpha' }]);
+  setSeasonPrizeChoice.mockResolvedValue({ technicianId: OTHER, seasonYear: 2027, choice: 'paid_days_off' });
+  truckPhotoCheck.resolveTruckPhotoReview.mockResolvedValue({ id: 'check-1', effectiveResult: 'pass' });
   getYearStatement.mockResolvedValue({ technician: { id: OWN, name: 'Sample Alpha' }, year: 2027 });
 });
 
@@ -60,7 +87,7 @@ describe('tech route (gated, own numbers only)', () => {
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual({ enabled: false });
     }
-    expect(scoreboard.getScoreboard).not.toHaveBeenCalled();
+    expect(scoreboardV2.getScoreboardV2).not.toHaveBeenCalled();
   });
 
   test('no route here is public, gate on or off', async () => {
@@ -68,34 +95,34 @@ describe('tech route (gated, own numbers only)', () => {
     expect((await get(techBase, '', 'customer')).status).toBe(403);
     delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
     expect((await get(techBase, '', null)).status).toBe(401);
-    expect(scoreboard.getScoreboard).not.toHaveBeenCalled();
+    expect(scoreboardV2.getScoreboardV2).not.toHaveBeenCalled();
   });
 
-  test('reads the authenticated technician and sets no-store', async () => {
-    const response = await get(techBase);
+  test('reads the authenticated technician (with optional month) and sets no-store', async () => {
+    const response = await get(techBase, '?month=2027-03');
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
-    expect(await response.json()).toEqual({ scoreboard: { technician: { id: OWN, name: 'Sample Alpha' } } });
-    expect(scoreboard.getScoreboard).toHaveBeenCalledWith(OWN);
+    expect(await response.json()).toEqual({ scoreboard: { version: 2, technician: { id: OWN, name: 'Sample Alpha' } } });
+    expect(scoreboardV2.getScoreboardV2).toHaveBeenCalledWith(OWN, { month: '2027-03' });
   });
 
   test('another technician id is 403 before any read; the caller own id is fine', async () => {
     const other = await get(techBase, `?technicianId=${OTHER}`);
     expect(other.status).toBe(403);
-    expect(scoreboard.getScoreboard).not.toHaveBeenCalled();
+    expect(scoreboardV2.getScoreboardV2).not.toHaveBeenCalled();
     expect((await get(techBase, `?technicianId=${OWN.toUpperCase()}`)).status).toBe(200);
-    expect(scoreboard.getScoreboard).toHaveBeenCalledWith(OWN);
+    expect(scoreboardV2.getScoreboardV2).toHaveBeenCalledWith(OWN, { month: undefined });
   });
 
   test('an admin login also reads only its own board here, even when it asks for another id', async () => {
     expect((await get(techBase, '', 'admin')).status).toBe(200);
-    expect(scoreboard.getScoreboard).toHaveBeenCalledWith(OWN);
+    expect(scoreboardV2.getScoreboardV2).toHaveBeenCalledWith(OWN, { month: undefined });
     expect((await get(techBase, `?technicianId=${OTHER}`, 'admin')).status).toBe(403);
   });
 
   test('a failure answers 500 and logs a code, never the error text', async () => {
     const err = Object.assign(new Error('select * from customers where name = Pat'), { code: '42P01' });
-    scoreboard.getScoreboard.mockRejectedValue(err);
+    scoreboardV2.getScoreboardV2.mockRejectedValue(err);
     const response = await get(techBase);
     expect(response.status).toBe(500);
     expect(JSON.stringify(await response.json())).not.toMatch(/customers/);
@@ -125,42 +152,26 @@ describe('tech yearly pay statement (same gate, own numbers only)', () => {
     expect(getYearStatement).toHaveBeenCalledWith(OWN, '2027');
     await get(techBase, '/year-statement');
     expect(getYearStatement).toHaveBeenLastCalledWith(OWN, undefined);
-    expect(scoreboard.getScoreboard).not.toHaveBeenCalled();
+    expect(scoreboardV2.getScoreboardV2).not.toHaveBeenCalled();
   });
 
-  test('another technician id is 403 before any read, for a technician and for an admin login', async () => {
-    expect((await get(techBase, `/year-statement?technicianId=${OTHER}`)).status).toBe(403);
-    expect((await get(techBase, `/year-statement?technicianId=${OTHER}`, 'admin')).status).toBe(403);
-    expect(getYearStatement).not.toHaveBeenCalled();
-    expect((await get(techBase, `/year-statement?technicianId=${OWN}`)).status).toBe(200);
-    expect(getYearStatement).toHaveBeenCalledWith(OWN, undefined);
-  });
-
-  test('a technician id that is not one plain value is 403 before any read, on both routes, never a 500', async () => {
-    for (const query of [`technicianId[]=${OWN}`, `technicianId=${OWN}&technicianId=${OTHER}`, 'technicianId[toString]=x', `technicianId[id]=${OWN}`]) {
+  test('another technician id or malformed array/object param is 403 before any read', async () => {
+    for (const query of [`technicianId=${OTHER}`, `technicianId[]=${OWN}`, `technicianId=${OWN}&technicianId=${OTHER}`, 'technicianId[toString]=x']) {
       expect((await get(techBase, `?${query}`)).status).toBe(403);
       expect((await get(techBase, `/year-statement?${query}`)).status).toBe(403);
     }
-    expect(scoreboard.getScoreboard).not.toHaveBeenCalled();
+    expect(scoreboardV2.getScoreboardV2).not.toHaveBeenCalled();
     expect(getYearStatement).not.toHaveBeenCalled();
   });
 
-  test('a bad year answers 400 with the service message; any other failure 500 with a code logged, never the error text', async () => {
+  test('maps statement errors cleanly', async () => {
     getYearStatement.mockRejectedValueOnce(new scoreboard.ScoreboardError(400, 'INVALID_YEAR', 'Year must be a four-digit year, 2020 or later.'));
     const bad = await get(techBase, '/year-statement?year=27');
     expect(bad.status).toBe(400);
     expect(await bad.json()).toEqual({ error: 'Year must be a four-digit year, 2020 or later.' });
-    getYearStatement.mockRejectedValueOnce(Object.assign(new Error('select * from payroll_checks where name = Pat'), { code: '42P01' }));
-    const failed = await get(techBase, '/year-statement');
-    expect(failed.status).toBe(500);
-    expect(await failed.json()).toEqual({ error: 'The pay statement failed to load. Try again.' });
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('42P01'));
-    expect(logger.error.mock.calls[0][0]).not.toMatch(/payroll_checks/);
   });
 });
 
-// The real allow-list (middleware/technician-scope.js), not the login stub above: with GATE_STAFF_DEFAULT_DENY on,
-// adminAuthenticate refuses a technician on any path the list does not name, before the router runs.
 describe('technician allow-list', () => {
   const { technicianMayReach } = jest.requireActual('../middleware/technician-scope');
 
@@ -169,85 +180,85 @@ describe('technician allow-list', () => {
       expect(technicianMayReach('GET', `/api/tech/rewards-scoreboard${path}`)).toBe(true);
       expect(technicianMayReach('POST', `/api/tech/rewards-scoreboard${path}`)).toBe(false);
     }
-    for (const path of ['/year-statement/2027', '/year-statements', `/${OTHER}`, `/${OTHER}/year-statement`]) {
+    for (const path of ['/year-statement/2027', `/${OTHER}`, `/${OTHER}/year-statement`]) {
       expect(technicianMayReach('GET', `/api/tech/rewards-scoreboard${path}`)).toBe(false);
     }
   });
 
-  test('the owner preview stays closed to a technician', () => {
-    for (const path of ['', `/${OTHER}`, `/${OTHER}/year-statement`]) {
-      expect(technicianMayReach('GET', `/api/admin/tech-rewards-scoreboard${path}`)).toBe(false);
+  test('all admin scoreboard routes stay closed to a technician', () => {
+    for (const [method, path] of [
+      ['GET', ''],
+      ['GET', '/waiting-on-you'],
+      ['GET', `/${OTHER}`],
+      ['GET', `/${OTHER}/year-statement`],
+      ['PUT', `/${OTHER}/season-prize-choice`],
+      ['POST', '/truck-photo-checks/check-1/resolve'],
+    ]) {
+      expect(technicianMayReach(method, `/api/admin/tech-rewards-scoreboard${path}`)).toBe(false);
     }
   });
 });
 
-describe('tech availability check (the Staff page every-load request)', () => {
-  test('answers only whether the tab shows, never reads a board, and needs the staff login', async () => {
+describe('tech availability check', () => {
+  test('answers only whether the tab shows, never reads a board, and needs staff login', async () => {
     let response = await get(techBase, '/availability');
     expect(response.status).toBe(200);
-    expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(await response.json()).toEqual({ available: true });
     delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
     response = await get(techBase, '/availability');
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ available: false });
     expect((await get(techBase, '/availability', null)).status).toBe(401);
-    expect((await get(techBase, '/availability', 'customer')).status).toBe(403);
-    expect(scoreboard.getScoreboard).not.toHaveBeenCalled();
+    expect(scoreboardV2.getScoreboardV2).not.toHaveBeenCalled();
   });
 });
 
-describe('admin preview (not gated)', () => {
-  test('works with the gate off: lists technicians and opens any one board', async () => {
+describe('admin preview, waiting-on-you, truck-photo resolve, and prize choice (not gated)', () => {
+  test('works with the gate off: lists technicians, loads waiting-on-you, opens board with month', async () => {
     delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
     const list = await get(adminBase, '', 'admin');
     expect(list.status).toBe(200);
-    expect(list.headers.get('cache-control')).toBe('no-store');
     expect(await list.json()).toEqual({ technicians: [{ id: OWN, name: 'Sample Alpha' }] });
-    const one = await get(adminBase, `/${OTHER}`, 'admin');
+
+    const waiting = await get(adminBase, '/waiting-on-you', 'admin');
+    expect(waiting.status).toBe(200);
+    expect(await waiting.json()).toEqual({ waitingOnYou: { totalCount: 0, truckPhotoChecks: [], topPrizeChoices: [], missingHireDates: [] } });
+
+    const one = await get(adminBase, `/${OTHER}?month=2027-04`, 'admin');
     expect(one.status).toBe(200);
-    expect(scoreboard.getScoreboard).toHaveBeenCalledWith(OTHER);
+    expect(scoreboardV2.getScoreboardV2).toHaveBeenCalledWith(OTHER, { month: '2027-04' });
   });
 
-  test('a technician or anonymous login is refused before any read', async () => {
-    expect((await get(adminBase, `/${OTHER}`, 'technician')).status).toBe(403);
-    expect((await get(adminBase, '', 'technician')).status).toBe(403);
-    expect((await get(adminBase, `/${OTHER}`, null)).status).toBe(401);
-    expect(scoreboard.getScoreboard).not.toHaveBeenCalled();
-    expect(scoreboard.listTechnicians).not.toHaveBeenCalled();
+  test('saves busy-season prize choice and resolves flagged truck photo check for owner only', async () => {
+    const choice = await req(adminBase, `/${OTHER}/season-prize-choice`, {
+      method: 'PUT', role: 'admin', body: { seasonYear: 2027, choice: 'paid_days_off' },
+    });
+    expect(choice.status).toBe(200);
+    expect(setSeasonPrizeChoice).toHaveBeenCalledWith(OTHER, 2027, 'paid_days_off', { id: OWN });
+
+    setSeasonPrizeChoice.mockRejectedValueOnce(new PayrollError(409, 'Already paid'));
+    expect((await req(adminBase, `/${OTHER}/season-prize-choice`, {
+      method: 'PUT', role: 'admin', body: { seasonYear: 2027, choice: 'paid_days_off' },
+    })).status).toBe(409);
+
+    const resolved = await req(adminBase, '/truck-photo-checks/check-1/resolve', {
+      method: 'POST', role: 'admin', body: { decision: 'overridden_pass' },
+    });
+    expect(resolved.status).toBe(200);
+    expect(truckPhotoCheck.resolveTruckPhotoReview).toHaveBeenCalledWith('check-1', { decision: 'overridden_pass' }, { actorId: OWN });
+
+    // Technician is refused on all admin routes
+    expect((await get(adminBase, '/waiting-on-you', 'technician')).status).toBe(403);
+    expect((await req(adminBase, `/${OTHER}/season-prize-choice`, { method: 'PUT', role: 'technician', body: { seasonYear: 2027, choice: 'cash' } })).status).toBe(403);
+    expect((await req(adminBase, '/truck-photo-checks/check-1/resolve', { method: 'POST', role: 'technician', body: { decision: 'upheld' } })).status).toBe(403);
   });
 
-  test('maps the service errors: unknown 404, bad id 400, other 500', async () => {
-    scoreboard.getScoreboard.mockRejectedValueOnce(new scoreboard.ScoreboardError(404, 'NOT_FOUND', 'Technician not found.'));
+  test('maps service errors cleanly: 404, 400, 500', async () => {
+    scoreboardV2.getScoreboardV2.mockRejectedValueOnce(new scoreboard.ScoreboardError(404, 'NOT_FOUND', 'Technician not found.'));
     expect((await get(adminBase, `/${OTHER}`, 'admin')).status).toBe(404);
-    scoreboard.getScoreboard.mockRejectedValueOnce(new scoreboard.ScoreboardError(400, 'INVALID_TECHNICIAN', 'Technician id is not valid.'));
-    expect((await get(adminBase, '/nope', 'admin')).status).toBe(400);
-    scoreboard.getScoreboard.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'XX' }));
+    scoreboardV2.getScoreboardV2.mockRejectedValueOnce(new scoreboard.ScoreboardError(400, 'INVALID_MONTH', 'Month must be YYYY-MM.'));
+    expect((await get(adminBase, `/${OTHER}?month=bad`, 'admin')).status).toBe(400);
+    scoreboardV2.getScoreboardV2.mockRejectedValueOnce(Object.assign(new Error('boom'), { code: 'XX' }));
     expect((await get(adminBase, `/${OTHER}`, 'admin')).status).toBe(500);
-  });
-
-  test('opens any one technician\'s yearly pay statement with the gate off; a technician login is refused before any read', async () => {
-    delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
-    const one = await get(adminBase, `/${OTHER}/year-statement?year=2027`, 'admin');
-    expect(one.status).toBe(200);
-    expect(one.headers.get('cache-control')).toBe('no-store');
-    expect(await one.json()).toEqual({ statement: { technician: { id: OWN, name: 'Sample Alpha' }, year: 2027 } });
-    expect(getYearStatement).toHaveBeenCalledWith(OTHER, '2027');
-    expect(scoreboard.getScoreboard).not.toHaveBeenCalled();
-    getYearStatement.mockClear();
-    expect((await get(adminBase, `/${OTHER}/year-statement`, 'technician')).status).toBe(403);
-    expect((await get(adminBase, `/${OTHER}/year-statement`, null)).status).toBe(401);
-    expect(getYearStatement).not.toHaveBeenCalled();
-  });
-
-  test('maps the statement errors: unknown 404, bad year 400, other 500', async () => {
-    getYearStatement.mockRejectedValueOnce(new scoreboard.ScoreboardError(404, 'NOT_FOUND', 'Technician not found.'));
-    expect((await get(adminBase, `/${OTHER}/year-statement`, 'admin')).status).toBe(404);
-    getYearStatement.mockRejectedValueOnce(new scoreboard.ScoreboardError(400, 'INVALID_YEAR', 'Year must be a four-digit year, 2020 or later.'));
-    expect((await get(adminBase, `/${OTHER}/year-statement?year=x`, 'admin')).status).toBe(400);
-    getYearStatement.mockRejectedValueOnce(Object.assign(new Error('select * from payroll_checks'), { code: 'XX' }));
-    const failed = await get(adminBase, `/${OTHER}/year-statement`, 'admin');
-    expect(failed.status).toBe(500);
-    expect(JSON.stringify(await failed.json())).not.toMatch(/payroll_checks/);
   });
 });

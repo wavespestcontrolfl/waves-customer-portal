@@ -367,10 +367,15 @@ async function loadPreviousImagesForSlots(previousCheck, slots) {
   return images;
 }
 
+function techFirstName(name) {
+  const clean = String(name || '').trim();
+  return clean ? clean.split(/\s+/)[0] : 'Technician';
+}
+
 async function resolveTechAndVehicle(technicianId, conn) {
   const tech = await conn('technicians')
     .where('id', technicianId)
-    .first('id', 'first_name', 'last_name', 'active');
+    .first('id', 'name', 'active');
   if (!tech) fail(404, 'TECHNICIAN_NOT_FOUND', 'Technician not found.');
   let vehicle;
   try {
@@ -404,7 +409,7 @@ async function loadOpenVehicleDefects(vehicleId, conn) {
 }
 
 function buildUserMessage({ tech, vehicle, paydayDate, openDefects, retakeSlots = null }) {
-  const firstName = String(tech.first_name || 'Technician').trim();
+  const firstName = techFirstName(tech.name);
   const vehicleLabel = [vehicle.name, vehicle.asset_tag].filter(Boolean).join(' ').trim() || 'Work Truck';
   const defectLine = openDefects.length ? openDefects.join('; ') : 'none';
   const lines = [
@@ -485,7 +490,7 @@ function humanSlotList(slots) {
 }
 
 async function notifyOwnerOfFlaggedCheck({ checkId, vehicleId, tech, reasonKind, slots }) {
-  const techName = tidyName([tech?.first_name, tech?.last_name].filter(Boolean).join(' ')) || 'A technician';
+  const techName = tidyName(tech?.name) || 'A technician';
   const isReuse = reasonKind === 'reused';
   const action = isReuse ? 'review a reused truck check photo' : 'review a truck photo check appeal';
   const rawWhy = isReuse
@@ -927,7 +932,7 @@ async function disagreeWithTruckPhotoCheck(rawTechnicianId, rawCheckId, body = {
     })
     .returning('*');
 
-  const tech = await conn('technicians').where('id', technicianId).first('first_name', 'last_name');
+  const tech = await conn('technicians').where('id', technicianId).first('name');
   await notifyOwnerOfFlaggedCheck({
     checkId: updated.id,
     vehicleId: updated.vehicle_id,
@@ -975,8 +980,7 @@ async function listTruckPhotoReviewQueue(conn = db) {
     .orderBy('c.created_at', 'asc')
     .select(
       'c.*',
-      't.first_name as tech_first_name',
-      't.last_name as tech_last_name',
+      't.name as tech_name',
       'e.name as vehicle_name',
       'e.asset_tag as vehicle_asset_tag',
     );
@@ -990,7 +994,7 @@ async function listTruckPhotoReviewQueue(conn = db) {
     items.push({
       id: row.id,
       technicianId: row.technician_id,
-      technicianName: [row.tech_first_name, row.tech_last_name].filter(Boolean).join(' ').trim(),
+      technicianName: String(row.tech_name || '').trim(),
       vehicleId: row.vehicle_id,
       vehicleLabel: [row.vehicle_name, row.vehicle_asset_tag].filter(Boolean).join(' ').trim(),
       paydayDate: dateOnlyString(row.payday_date),

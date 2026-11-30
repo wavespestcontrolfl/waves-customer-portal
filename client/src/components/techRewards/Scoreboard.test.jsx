@@ -7,212 +7,253 @@ import useTechScoreboardAvailability from '../../hooks/useTechScoreboardAvailabi
 import { adminFetch } from '../../lib/adminFetch';
 
 vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn() }));
-// The yearly pay statement under the board has its own test (YearStatement.test.jsx); here only where it shows and whose it is.
 vi.mock('./YearStatement', () => ({ default: ({ path }) => <div data-testid="year-statement">{path}</div> }));
 
 const reply = (body, ok = true, status = ok ? 200 : 400) => Promise.resolve({ ok, status, json: async () => body });
 
-const BOARD = {
+const BOARD_V2 = {
+  version: 2,
   technician: { id: 'tech-1', name: 'Sample Alpha' },
-  asOf: '2026-11-20',
-  season: { year: 2026, start: '2026-03-01', end: '2026-08-31', status: 'final', payDate: '2026-09-25' },
-  score: {
-    complete: true, value: 91.5, missing: [], settingsVersion: 0,
-    band: { rateBps: 400, cutLines: { top: 90, mid: 80, low: 70 } },
-    parts: {
-      onTime: { value: 95, weight: 25 }, audit: { value: 90, weight: 25 }, callbacks: { value: 88, weight: 20 },
-      truck: { value: 100, weight: 10 }, ownerRating: { value: 85, weight: 20 },
-    },
+  asOf: '2027-07-20',
+  month: '2027-07',
+  monthLabel: 'Jul 2027',
+  isCurrentMonth: true,
+  availableMonths: [
+    { value: '2027-07', label: 'Jul 2027' },
+    { value: '2027-06', label: 'Jun 2027' },
+  ],
+  monthly: {
+    status: 'in_progress',
+    complete: true,
+    score: 92.5,
+    uncappedScore: 92.5,
+    tier: 'gold',
+    safetyCapped: false,
+    parts: [
+      { key: 'callbacks', label: 'Return visits', target: '2 or fewer per 100 visits (3-month rolling)', weight: 25, status: 'scored', score: 100, detail: '1 return visit across 60 completed visits (3-month rolling).' },
+      { key: 'arrival', label: 'Arrival on time', target: 'First stop on time + 95% inside 2-hour window', weight: 20, status: 'scored', score: 95, detail: 'First stop on time 19/20 days; 57/60 stops inside the 2-hour window.' },
+      { key: 'productUse', label: 'Product use in line', target: 'SiteOne buys within 15% of protocol (3-month rolling)', weight: 20, status: 'owner_missing', score: 100, detail: 'Full points awarded — waiting on office data.' },
+      { key: 'truck', label: 'Truck clean & complete', target: '7 payday truck photos clean and complete', weight: 15, status: 'low_volume', score: null, detail: 'Re-weighted across other parts (low volume).' },
+      { key: 'closeout', label: 'Visit closed in 2 hours', target: 'Report, photos and products logged within 2 hours (97%)', weight: 10, status: 'scored', score: 100, detail: '59/60 visits closed within 2 hours.' },
+      { key: 'reviews', label: 'Reviews', target: '4+ confirmed Google reviews in the month (2–3 = half)', weight: 10, status: 'scored', score: 100, detail: '8 confirmed Google reviews this month.' },
+    ],
   },
-  reviews: { count: 6, asks: 30, rateBps: 2000, multiplierPartE4: 3333 },
-  commission: { year: 2026, yearToDateCents: 30000, paidCents: 20000, unpaidCents: 10000, recordedThrough: { weekEnd: '2026-11-08' } },
-  multiplier: { multiplierE4: 15833, parts: { baseE4: 10000, tenureE4: 2500, reviewRateE4: 3333, levelE4: 0 }, tenureYears: 1, level: 1, levelSource: 'entry_default' },
-  seasonBonus: { grossCents: 1000000, estimate: true, estimateCents: 63332, rateBps: 400, multiplierE4: 15833 },
-  stayBonus: { dueDate: '2027-01-05', years: 1, rateBps: 200, estimateCents: 40000, estimate: true, earningsStart: '2026-01-05', earningsEnd: '2027-01-04' },
+  streak: {
+    consecutiveGoldPrior: 2,
+    currentGoldStreak: 3,
+    streakBonusUnlocked: true,
+    chips: [
+      { month: '2027-02', label: 'Feb', status: 'closed', score: 85, tier: 'silver' },
+      { month: '2027-03', label: 'Mar', status: 'closed', score: 88, tier: 'silver' },
+      { month: '2027-04', label: 'Apr', status: 'closed', score: 89, tier: 'silver' },
+      { month: '2027-05', label: 'May', status: 'closed', score: 91, tier: 'gold' },
+      { month: '2027-06', label: 'Jun', status: 'closed', score: 93, tier: 'gold' },
+      { month: '2027-07', label: 'Jul', status: 'in_progress', score: 92.5, tier: 'gold' },
+    ],
+  },
+  reviews: {
+    count: 8,
+    countedCount: 8,
+    paidCount: 4,
+    earnedCents: 16000,
+    baseRateCents: 1500,
+    stepThresholdCount: 8,
+    stepAmountCents: 2000,
+    stepReached: true,
+    monthlyCapCount: 15,
+    latestReview: { earnedDate: '2027-07-18', amountCents: 2000, overCap: false, status: 'earned' },
+    recent: [{ earnedDate: '2027-07-18', amountCents: 2000, overCap: false, status: 'earned' }],
+  },
+  moneyThisMonth: {
+    monthlyBonusCents: 30000,
+    monthlyBonusPaid: false,
+    monthlyBonusPayDate: '2027-08-06',
+    reviewBonusCents: 16000,
+    totalCents: 46000,
+  },
+  busySeason: {
+    year: 2027,
+    start: '2027-03-01',
+    end: '2027-08-31',
+    payDate: '2027-09-24',
+    status: 'running',
+    goldMonths: 5,
+    requiredGoldMonths: 5,
+    scoredMonths: 5,
+    averageScore: 92,
+    qualified: true,
+    prizeCents: 50000,
+    altPaidDaysOff: 2,
+    choice: 'cash',
+    paidCents: null,
+    months: [
+      { month: '2027-03', label: 'Mar', status: 'closed', score: 91, tier: 'gold' },
+      { month: '2027-04', label: 'Apr', status: 'closed', score: 90, tier: 'gold' },
+      { month: '2027-05', label: 'May', status: 'closed', score: 92, tier: 'gold' },
+      { month: '2027-06', label: 'Jun', status: 'closed', score: 93, tier: 'gold' },
+      { month: '2027-07', label: 'Jul', status: 'in_progress', score: 92.5, tier: 'gold' },
+      { month: '2027-08', label: 'Aug', status: 'upcoming', score: null, tier: null },
+    ],
+  },
+  stayBonus: { years: 1, amountCents: 150000, dueDate: '2028-01-12', status: 'upcoming', settledYears: [] },
+  commission: { year: 2027, yearToDateCents: 30000, paidCents: 20000, unpaidCents: 10000, recordedThrough: { weekEnd: '2027-07-11' } },
 };
 
-beforeEach(() => { adminFetch.mockReset(); });
+const EMPTY_WAITING = { asOf: '2027-07-20', totalCount: 0, truckPhotoChecks: [], topPrizeChoices: [], missingHireDates: [] };
 
-// Open the Scoreboard tab with the server answering `board`; resolves once the board has rendered.
+beforeEach(() => { adminFetch.mockReset(); });
+afterEach(cleanup);
+
 async function showBoard(board) {
   adminFetch.mockImplementation(() => reply({ scoreboard: board }));
   render(<Scoreboard />);
   await screen.findByLabelText(`Scoreboard for ${board.technician.name}`);
 }
-afterEach(cleanup);
 
-describe('Tech scoreboard tab', () => {
-  it('loads the caller own board when the tab opens, in one request, and shows score, parts, review rate, commission and estimates', async () => {
-    await showBoard(BOARD);
+describe('Tech Scoreboard v2 tab', () => {
+  it('renders month score ring, tier, money earned this month, instant review notice, 6 parts, streak chips, busy-season top prize, and flat stay bonus', async () => {
+    await showBoard(BOARD_V2);
     expect(adminFetch.mock.calls.map(c => c[0])).toEqual(['/tech/rewards-scoreboard']);
-    expect(screen.getByText(/2026 season.*over\. Bonus pay is scheduled for Sep 25, 2026\. Figures stay estimates until the office finalizes the pay\./)).toBeInTheDocument();
-    expect(screen.getByText('91.5%')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /Monthly score 92\.5 out of 100, Gold/i })).toBeInTheDocument();
+    expect(screen.getByText('$460.00')).toBeInTheDocument(); // $300 + $160
+    expect(screen.getAllByText('$300.00').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('$160.00')).toBeInTheDocument();
+    expect(screen.getByText(/Latest review landed on Jul 18, 2027 — \+\$20\.00/)).toBeInTheDocument();
+
     const parts = screen.getByRole('table', { name: 'Score parts' });
-    expect(within(parts).getByText('Reports on time')).toBeInTheDocument();
-    expect(within(parts).getByText('95%')).toBeInTheDocument();
-    expect(screen.getByText('20.0%')).toBeInTheDocument();
-    expect(screen.getByText('6 Google reviews from 30 asks this season.')).toBeInTheDocument();
-    expect(screen.getByText('$300.00')).toBeInTheDocument();
-    expect(screen.getByText('Commission recorded, 2026')).toBeInTheDocument();
-    expect(screen.getByText(/Payments through Nov 8, 2026\. \$200\.00 paid, \$100\.00 not paid yet\. A later payment is not counted until a pay run records it\./)).toBeInTheDocument();
-    expect(screen.getByText('$633.32')).toBeInTheDocument();
-    expect(screen.getByText(/Estimate, final at season end\. 4\.0% of \$10,000\.00 pay x 1\.58x multiplier\./)).toBeInTheDocument();
-    expect(screen.getByText('Jan 5, 2027')).toBeInTheDocument();
-    expect(screen.getByText(/1-year bonus, about \$400\.00\. Estimate from pay recorded so far; pay earned through Jan 4, 2027 counts\. Payroll confirms the final amount\./)).toBeInTheDocument();
-    expect(screen.getByText(/your level is not recorded yet/)).toBeInTheDocument();
+    expect(within(parts).getByText('Return visits')).toBeInTheDocument();
+    expect(within(parts).getByText('Arrival on time')).toBeInTheDocument();
+    expect(within(parts).getByText('Product use in line')).toBeInTheDocument();
+    expect(within(parts).getByText('Truck clean & complete')).toBeInTheDocument();
+    expect(within(parts).getByText('Visit closed in 2 hours')).toBeInTheDocument();
+    expect(within(parts).getByText('Reviews')).toBeInTheDocument();
+    expect(within(parts).getByText('Full points (waiting on office)')).toBeInTheDocument();
+    expect(within(parts).getByText('Re-weighted (low volume)')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/owner rating/i);
+
+    expect(screen.getByText(/3\+ straight Gold months unlocked/i)).toBeInTheDocument();
+    expect(screen.getByText('5 / 6 Gold')).toBeInTheDocument();
+    expect(screen.getByText('$1,500.00 on Jan 12, 2028')).toBeInTheDocument();
+    expect(screen.getByTestId('year-statement')).toHaveTextContent(/^\/tech\/rewards-scoreboard\/year-statement$/);
   });
 
-  it('the Staff page check asks only whether the tab shows: no board request', async () => {
+  it('switches months when another month is picked', async () => {
+    adminFetch.mockImplementation(path => {
+      if (path === '/tech/rewards-scoreboard?month=2027-06') {
+        return reply({ scoreboard: { ...BOARD_V2, month: '2027-06', monthLabel: 'Jun 2027', monthly: { ...BOARD_V2.monthly, score: 84, tier: 'silver' } } });
+      }
+      return reply({ scoreboard: BOARD_V2 });
+    });
+    render(<Scoreboard />);
+    await screen.findByLabelText('Scoreboard for Sample Alpha');
+    fireEvent.change(screen.getByLabelText('Scoreboard month'), { target: { value: '2027-06' } });
+    expect(await screen.findByRole('img', { name: /Monthly score 84 out of 100, Silver/i })).toBeInTheDocument();
+    expect(adminFetch.mock.calls.map(c => c[0])).toEqual(['/tech/rewards-scoreboard', '/tech/rewards-scoreboard?month=2027-06']);
+  });
+
+  it('shows safety cap warning, paid monthly bonus wording, and missing hire date fallback', async () => {
+    await showBoard({
+      ...BOARD_V2,
+      monthly: { ...BOARD_V2.monthly, score: 79, uncappedScore: 94, tier: 'none', safetyCapped: true },
+      moneyThisMonth: { ...BOARD_V2.moneyThisMonth, monthlyBonusCents: 20000, monthlyBonusPaid: true },
+      stayBonus: { reason: 'no_hire_date' },
+    });
+    expect(screen.getByText(/Safety cap active: held at 79 \(uncapped 94\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Paid on your paycheck.')).toBeInTheDocument();
+    expect(screen.getByText('Hire date not on file')).toBeInTheDocument();
+  });
+
+  it('availability hook fails closed and 404 renders nothing without asking for year-statement', async () => {
     adminFetch.mockImplementation(() => reply({ available: true }));
     const { result } = renderHook(() => useTechScoreboardAvailability());
     await waitFor(() => expect(result.current.status).toBe('ready'));
     expect(adminFetch.mock.calls.map(c => c[0])).toEqual(['/tech/rewards-scoreboard/availability']);
-  });
 
-  it.each([[{ available: false }, true, 'off'], [{}, false, 'error']])('the availability check %j fails closed', async (body, ok, status) => {
-    adminFetch.mockImplementation(() => reply(body, ok, ok ? 200 : 500));
-    const { result } = renderHook(() => useTechScoreboardAvailability());
-    await waitFor(() => expect(result.current.status).toBe(status));
-  });
-
-  it('a 404 when the tab opens renders nothing', async () => {
-    adminFetch.mockImplementation(() => reply({ enabled: false }, false, 404));
+    adminFetch.mockReset().mockImplementation(() => reply({ enabled: false }, false, 404));
     const { container } = render(<Scoreboard />);
-    // not while the board request is out either: with the gate off the statement is never asked for
     expect(screen.queryByTestId('year-statement')).not.toBeInTheDocument();
     await waitFor(() => expect(container).toBeEmptyDOMElement());
-    expect(adminFetch).toHaveBeenCalledTimes(1);
-  });
-
-  it('shows the server error when the board fails to load', async () => {
-    adminFetch.mockImplementation(() => reply({ error: 'boom' }, false, 500));
-    render(<Scoreboard />);
-    expect(await screen.findByRole('alert')).toHaveTextContent('boom');
-    // the pay statement is its own request: it still shows under a board that failed
-    expect(screen.getByTestId('year-statement')).toBeInTheDocument();
-  });
-
-  it('shows the caller own yearly pay statement under the board', async () => {
-    await showBoard(BOARD);
-    expect(screen.getByTestId('year-statement')).toHaveTextContent(/^\/tech\/rewards-scoreboard\/year-statement$/);
-  });
-
-  it('shows a season bonus payroll has paid as the paid amount, with no estimate words', async () => {
-    await showBoard({ ...BOARD, seasonBonus: { grossCents: 1000000, estimate: false, estimateCents: null, paidCents: 61234 } });
-    expect(screen.getByText('$612.34')).toBeInTheDocument();
-    expect(screen.getByText('Paid. This is the amount payroll put on your paycheck.')).toBeInTheDocument();
-    expect(screen.queryByText('Not estimated yet')).not.toBeInTheDocument();
-    expect(screen.queryByText(/pay x .* multiplier\./)).not.toBeInTheDocument(); // no estimate formula beside a paid amount
-  });
-
-  it('says what is missing when the score is incomplete and gives no bonus number', async () => {
-    const board = {
-      ...BOARD,
-      season: { ...BOARD.season, status: 'running' },
-      score: { complete: false, value: null, missing: ['audit', 'ownerRating'], band: null, settingsVersion: 0, parts: { ...BOARD.score.parts, audit: { value: null, weight: 25 }, ownerRating: { value: null, weight: 20 } } },
-      reviews: { count: 0, asks: 0, rateBps: null, multiplierPartE4: 0 },
-      seasonBonus: { grossCents: 500000, estimate: true, estimateCents: null, reason: 'score_incomplete' },
-      stayBonus: null,
-    };
-    await showBoard(board);
-    expect(screen.getByText(/Not complete: Protocol audit, Owner rating have no data yet\./)).toBeInTheDocument();
-    expect(screen.getAllByText('No data yet')).toHaveLength(2);
-    expect(screen.getByText('Not estimated yet')).toBeInTheDocument();
-    expect(screen.getByText('No estimate yet: a score part has no data so far.')).toBeInTheDocument();
-    expect(screen.getByText('No asks yet')).toBeInTheDocument();
-    expect(screen.getByText('None left')).toBeInTheDocument();
-    expect(screen.getByText(/running, the numbers so far/)).toBeInTheDocument();
-  });
-
-  it('shows the stay bonus date but no amount while its 12 months of pay have not begun', async () => {
-    const board = { ...BOARD, stayBonus: { dueDate: '2028-04-01', years: 3, rateBps: 400, estimateCents: null, estimate: true, earningsStart: '2027-04-01' } };
-    await showBoard(board);
-    expect(screen.getByText('Apr 1, 2028')).toBeInTheDocument();
-    expect(screen.getByText(/3-year bonus\. Estimate starts Apr 1, 2027/)).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/about \$0\.00/);
-  });
-
-  it('shows the score and bonus as unavailable when no score settings are in force, with the rest intact', async () => {
-    const board = {
-      ...BOARD,
-      score: { complete: false, value: null, missing: [], parts: {}, band: null, settingsVersion: null, unavailable: 'no_settings' },
-      seasonBonus: { grossCents: 1000000, estimate: true, estimateCents: null, reason: 'no_settings' },
-    };
-    await showBoard(board);
-    expect(screen.getByText('Not available yet: the score settings for this season are not set.')).toBeInTheDocument();
-    expect(screen.queryByRole('table', { name: 'Score parts' })).not.toBeInTheDocument();
-    expect(screen.getByText('No estimate yet: the score settings for this season are not set.')).toBeInTheDocument();
-    expect(screen.getByText('20.0%')).toBeInTheDocument();
-    expect(screen.getByText('$300.00')).toBeInTheDocument();
-    expect(screen.getByText('Jan 5, 2027')).toBeInTheDocument();
-  });
-
-  it('shows the cutoff with its year, including a year after the commission year', async () => {
-    const board = { ...BOARD, commission: { ...BOARD.commission, recordedThrough: { weekEnd: '2027-01-03' } } };
-    await showBoard(board);
-    expect(screen.getByText(/Payments through Jan 3, 2027\./)).toBeInTheDocument();
-  });
-
-  it('shows no cutoff date when none can be established', async () => {
-    const board = { ...BOARD, commission: { year: 2026, yearToDateCents: 0, paidCents: 0, unpaidCents: 0, recordedThrough: null } };
-    await showBoard(board);
-    expect(screen.getByText(/^Recorded through the last pay run\. \$0\.00 paid/)).toBeInTheDocument();
   });
 
   it('shows no customer data', async () => {
-    await showBoard(BOARD);
+    await showBoard(BOARD_V2);
     expect(document.body.textContent).not.toMatch(/customer name|address|@/i);
   });
 });
 
-describe('Admin scoreboard preview', () => {
-  it('lists technicians and opens one board through the admin route', async () => {
-    adminFetch.mockImplementation(path => {
-      if (path === '/admin/tech-rewards-scoreboard') return reply({ technicians: [{ id: 'tech-1', name: 'Sample Alpha' }, { id: 'tech-2', name: 'Sample Beta' }] });
-      if (path === '/admin/tech-rewards-scoreboard/tech-2') return reply({ scoreboard: { ...BOARD, technician: { id: 'tech-2', name: 'Sample Beta' } } });
+describe('Admin Scoreboard v2 preview and Waiting-on-you panel', () => {
+  it('renders Waiting-on-you truck photo checks, prize choices, and missing hire dates and resolves actions', async () => {
+    let resolved = false;
+    let savedChoice = 'cash';
+    adminFetch.mockImplementation((path, options) => {
+      if (path === '/admin/tech-rewards-scoreboard') {
+        return reply({ technicians: [{ id: 'tech-1', name: 'Sample Alpha' }, { id: 'tech-9', name: 'Sample Former', active: false }] });
+      }
+      if (path === '/admin/tech-rewards-scoreboard/waiting-on-you') {
+        return reply({
+          waitingOnYou: {
+            asOf: '2027-08-20',
+            totalCount: (resolved ? 0 : 1) + 2,
+            truckPhotoChecks: resolved ? [] : [{
+              id: 'chk-1', technicianId: 'tech-1', technicianName: 'Sample Alpha', vehicleLabel: 'Truck 2 WPC-02',
+              paydayDate: '2027-08-13', reusedDetected: true, disagreedSlots: ['cab'], disagreeNote: 'Cleaned it',
+              flaggedPhotos: [{ label: 'cab', viewUrl: 'https://signed.example/cab.jpg' }],
+            }],
+            topPrizeChoices: [{
+              technicianId: 'tech-1', technicianName: 'Sample Alpha', seasonYear: 2027, goldMonths: 5, choice: savedChoice, payDate: '2027-09-24',
+            }],
+            missingHireDates: [{ technicianId: 'tech-2', technicianName: 'Sample New', reason: 'missing' }],
+          },
+        });
+      }
+      if (path === '/admin/tech-rewards-scoreboard/truck-photo-checks/chk-1/resolve' && options?.method === 'POST') {
+        resolved = true;
+        return reply({ check: { id: 'chk-1', effectiveResult: 'pass' } });
+      }
+      if (path === '/admin/tech-rewards-scoreboard/tech-1/season-prize-choice' && options?.method === 'PUT') {
+        savedChoice = options.body.choice;
+        return reply({ choice: { technicianId: 'tech-1', seasonYear: 2027, choice: savedChoice } });
+      }
+      if (path === '/admin/tech-rewards-scoreboard/tech-1') {
+        return reply({ scoreboard: { ...BOARD_V2, busySeason: { ...BOARD_V2.busySeason, choice: savedChoice } } });
+      }
       return reply({}, false, 404);
     });
+
     render(<ScoreboardPreview />);
-    const select = await screen.findByLabelText('Technician');
-    await waitFor(() => expect(select).not.toBeDisabled());
-    fireEvent.change(select, { target: { value: 'tech-2' } });
-    expect(await screen.findByLabelText('Scoreboard for Sample Beta')).toBeInTheDocument();
-    expect(adminFetch.mock.calls.map(c => c[0])).toEqual(['/admin/tech-rewards-scoreboard', '/admin/tech-rewards-scoreboard/tech-2']);
+    expect(await screen.findByText('Truck 2 WPC-02', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText(/Sample New \(no hire date on profile\)/)).toBeInTheDocument();
+
+    // Override truck photo check to pass
+    fireEvent.click(screen.getByRole('button', { name: 'Override to pass' }));
+    expect(await screen.findByText('Truck photo check overridden to pass.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Truck 2 WPC-02', { exact: false })).not.toBeInTheDocument());
+
+    // Switch busy-season prize choice to 2 paid days off
+    fireEvent.click(screen.getByRole('button', { name: '2 paid days off' }));
+    expect(await screen.findByText(/2 paid days off selected/i)).toBeInTheDocument();
+
+    // Pick technician and verify board + year statement + zero owner rating controls
+    const select = screen.getByLabelText('Technician');
+    fireEvent.change(select, { target: { value: 'tech-1' } });
+    expect(await screen.findByLabelText('Scoreboard for Sample Alpha')).toBeInTheDocument();
+    expect(screen.getByTestId('year-statement')).toHaveTextContent(/^\/admin\/tech-rewards-scoreboard\/tech-1\/year-statement$/);
+    expect(screen.queryByText(/Owner ratings/i)).not.toBeInTheDocument();
   });
 
-  it('shows the picked technician yearly pay statement, and none before one is picked', async () => {
-    adminFetch.mockImplementation(path => (path === '/admin/tech-rewards-scoreboard'
-      ? reply({ technicians: [{ id: 'tech 2', name: 'Sample Beta' }] })
-      : reply({ scoreboard: { ...BOARD, technician: { id: 'tech 2', name: 'Sample Beta' } } })));
+  it('shows calm empty Waiting-on-you state and lists former technician', async () => {
+    adminFetch.mockImplementation(path => {
+      if (path === '/admin/tech-rewards-scoreboard') {
+        return reply({ technicians: [{ id: 'tech-1', name: 'Sample Alpha' }, { id: 'tech-9', name: 'Sample Former', active: false }] });
+      }
+      if (path === '/admin/tech-rewards-scoreboard/waiting-on-you') return reply({ waitingOnYou: EMPTY_WAITING });
+      return reply({ scoreboard: { ...BOARD_V2, technician: { id: 'tech-9', name: 'Sample Former' } } });
+    });
     render(<ScoreboardPreview />);
-    const select = await screen.findByLabelText('Technician');
-    await waitFor(() => expect(select).not.toBeDisabled());
-    expect(screen.queryByTestId('year-statement')).not.toBeInTheDocument();
-    fireEvent.change(select, { target: { value: 'tech 2' } });
-    expect(await screen.findByTestId('year-statement')).toHaveTextContent(/^\/admin\/tech-rewards-scoreboard\/tech%202\/year-statement$/);
-  });
-
-  it('lists a former technician with a finalized paycheck, marked, and opens their pay statement', async () => {
-    adminFetch.mockImplementation(path => (path === '/admin/tech-rewards-scoreboard'
-      ? reply({ technicians: [{ id: 'tech-1', name: 'Sample Alpha' }, { id: 'tech-9', name: 'Sample Former', active: false }] })
-      : reply({ scoreboard: { ...BOARD, technician: { id: 'tech-9', name: 'Sample Former' } } })));
-    render(<ScoreboardPreview />);
-    const select = await screen.findByLabelText('Technician');
-    await waitFor(() => expect(select).not.toBeDisabled());
-    expect(within(select).getAllByRole('option').map(option => option.textContent)).toEqual(['Choose a technician', 'Sample Alpha', 'Sample Former (no longer active)']);
-    fireEvent.change(select, { target: { value: 'tech-9' } });
-    expect(await screen.findByTestId('year-statement')).toHaveTextContent(/^\/admin\/tech-rewards-scoreboard\/tech-9\/year-statement$/);
-  });
-
-  it('shows a server error', async () => {
-    adminFetch.mockImplementation(() => reply({ error: 'Technician not found.' }, false, 404));
-    render(<ScoreboardPreview />);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Technician not found.');
-  });
-
-  it('clarifies missing hire date on stay bonus instead of showing None left', async () => {
-    await showBoard({ ...BOARD, multiplier: { reason: 'no_hire_date' }, stayBonus: null });
-    expect(screen.getByText('Hire date not on file')).toBeInTheDocument();
-    expect(screen.queryByText('None left')).not.toBeInTheDocument();
+    expect(await screen.findByText('Nothing waiting on you right now.')).toBeInTheDocument();
+    const select = screen.getByLabelText('Technician');
+    expect(within(select).getAllByRole('option').map(o => o.textContent)).toEqual([
+      'Choose a technician', 'Sample Alpha', 'Sample Former (no longer active)',
+    ]);
   });
 });

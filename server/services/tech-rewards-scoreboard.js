@@ -739,5 +739,5 @@ async function listTechnicians(conn = db) {
 module.exports = {
   ScoreboardError, getScoreboard, listTechnicians, composeScoreboard, pickSeason, reviewRateBps, earnedGrossCents, checkComponents,
   ordinaryPremium, stayWindow, readBonusPay, closedSeason, seasonLastPayWeek, seasonBonusOf, readSeasonFigures, readSeasonScoreFigures,
-  readSeasonPay, LINE_DAY_SQL, lineEarnedOnBindings,
+  readSeasonPay, readCommission, readCommissionRecordedThrough, LINE_DAY_SQL, lineEarnedOnBindings,
 };
