@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { pestDefaultMixSelections } from './pest-default-mix';
 import {
+  UNKNOWN_SELECTED_WARNING,
   applyTaurusYearlyLimit,
   isHighTaurusRate,
   isHouseTaurusAmount,
   isTaurusProduct,
+  isTermiteTaurusExempt,
   taurusLeftOutLine,
   taurusOverLimitWarning,
   taurusYearlyNote,
@@ -105,20 +107,30 @@ describe('notes', () => {
     expect(taurusYearlyNote(FULL, [{ name: 'Taurus SC' }], { mixVisit: true })).toMatch(/^Over the label's yearly Taurus limit/);
   });
 
-  it('shows the left-out line only on a house-mix visit with Taurus off the list', () => {
+  it('shows the left-out line on a house-mix visit with Taurus off the list, and keeps an unknown-history warning when Taurus is added manually', () => {
     expect(taurusYearlyNote(FULL, [])).toBeNull();
     expect(taurusYearlyNote(null, [], { mixVisit: true })).toBe(UNKNOWN_LINE);
-    // Added by hand while the answer is unknown: no warning (nothing to compare), and no "left out" line either.
-    expect(taurusYearlyNote(null, [{ name: 'Taurus SC' }], { mixVisit: true })).toBeNull();
+    // Added by hand while the answer is unknown: keep a warn-only notice instead of silently clearing it.
+    expect(taurusYearlyNote(null, [{ name: 'Taurus SC' }], { mixVisit: true })).toBe(UNKNOWN_SELECTED_WARNING);
+    expect(taurusYearlyNote(null, [{ name: 'Taurus SC' }])).toBe(UNKNOWN_SELECTED_WARNING);
+    expect(taurusYearlyNote(null, [{ name: 'Taurus SC' }], { countChecked: false })).toBeNull();
+    expect(taurusYearlyNote(FULL, [{ name: 'Taurus SC' }], { service: { serviceKey: 'termite_liquid_perimeter', serviceType: 'Subterranean Termite Liquid Treatment' } })).toBeNull();
+    // Combined pest + termite bait monitoring visits still enforce the perimeter pest warning.
+    expect(taurusYearlyNote(FULL, [{ name: 'Taurus SC' }], { service: { serviceKey: 'pest_termite_bait_quarterly', serviceType: 'Pest Control + Termite Bait Monitoring (Quarterly)' } })).toMatch(/^Over the label's yearly Taurus limit/);
+    expect(isTermiteTaurusExempt({ serviceKey: 'termite_slab_pretreat', serviceType: 'Termite Pre-Slab Treatment' })).toBe(true);
+    expect(isTermiteTaurusExempt({ serviceKey: 'pest_termite_bait_quarterly', serviceType: 'Pest Control + Termite Bait Monitoring (Quarterly)' })).toBe(false);
+    expect(isTermiteTaurusExempt({ serviceKey: 'termite_bait', serviceType: 'Termite Bait Station Monitoring' })).toBe(false);
     expect(taurusYearlyNote(ROOM, [], { mixVisit: true })).toBeNull();
   });
 });
 
 describe('isTaurusProduct', () => {
-  it('matches the catalog name, not other products', () => {
+  it('matches EPA 53883-279 as well as the catalog name, and not other products', () => {
     expect(isTaurusProduct({ name: ' Taurus SC ' })).toBe(true);
     expect(isTaurusProduct({ productName: 'taurus sc' })).toBe(true);
-    expect(isTaurusProduct({ name: 'LESCO Crosscheck Plus' })).toBe(false);
+    expect(isTaurusProduct({ name: 'CSI Fipronil 9.1 SC', epa_reg_number: '53883-279' })).toBe(true);
+    expect(isTaurusProduct({ name: 'Renamed Fipronil', epaRegNumber: 'EPA 53883-279' })).toBe(true);
+    expect(isTaurusProduct({ name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120' })).toBe(false);
     expect(isTaurusProduct(null)).toBe(false);
   });
 });

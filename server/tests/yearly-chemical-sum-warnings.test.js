@@ -1,0 +1,329 @@
+'use strict';
+
+/**
+ * Warn-only yearly chemical sum checks (C7-C9, owner ruling 2026-11-26: safety
+ * alerts NEVER block or hide products):
+ *   1. Turf bifenthrin 7.9% (LESCO Crosscheck Plus 10404-120 + Atticus Talak 7.9 F 91234-145)
+ *      cap 1.0 fl oz / 1,000 sq ft / calendar year, excluding structural pest / non-turf sprays.
+ *   2. Combined sulfentrazone (Blindside + Dismiss + Dismiss NXT)
+ *      cap 0.375 lb ai/acre/yr shared across formulations in the calendar year.
+ *   3. Snapshot 2.5TG (EPA 62719-175)
+ *      cap 13.774 lb / 1,000 sq ft (600 lb/acre) over a rolling 365-day window across
+ *      scheduled T&S, manual T&S, and area_addon_bed_pre_emergent applications.
+ */
+
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const db = require('../models/db');
+const applicationLimits = require('../services/application-limits');
+const {
+  extractYearlySumAdvisoryLines,
+  matchChemicalSumFamily,
+  isNonTurfApplicationRow,
+  isNonTurfCheckContext,
+} = require('../services/yearly-chemical-sum-warnings');
+
+function chain({ rows = [], first: firstVal } = {}) {
+  const calls = [];
+  const q = { calls };
+  for (const m of [
+    'where', 'whereIn', 'whereRaw', 'whereNull', 'whereNotNull', 'whereNot',
+    'orWhereNull', 'orWhereNotIn', 'orWhereRaw', 'andWhere', 'orWhere',
+    'select', 'orderBy', 'limit', 'leftJoin', 'join', 'from', 'count', 'whereNotExists',
+  ]) {
+    q[m] = jest.fn((...args) => {
+      calls.push([m, ...args]);
+      if (typeof args[0] === 'function') args[0].call(q);
+      return q;
+    });
+  }
+  q.first = jest.fn(async () => firstVal);
+  q.then = (resolve, reject) => Promise.resolve(rows).then(resolve, reject);
+  return q;
+}
+
+function mockCheckDb({ product, ownHistory = [], familyHistory = [], limits = [] }) {
+  const queries = [];
+  db.mockImplementation((table) => {
+    queries.push(table);
+    if (table === 'products_catalog') return chain({ first: product });
+    if (table === 'customers') return chain({ first: { id: 'cust-1', city: 'Sarasota' } });
+    if (table === 'property_application_history') return chain({ rows: ownHistory });
+    if (table === 'property_application_history as pah') return chain({ rows: familyHistory });
+    if (table === 'product_limits') return chain({ rows: limits });
+    if (table === 'service_records') return chain({ rows: [] });
+    throw new Error(`unexpected table ${table}`);
+  });
+  return queries;
+}
+
+describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', () => {
+  beforeEach(() => {
+    db.mockReset();
+    db.raw = jest.fn((sql) => ({ sql }));
+  });
+
+  test('unrelated product triggers zero extra chemical-sum history queries', async () => {
+    const product = { id: 'p-dim', name: 'Dimension 2EW', epa_reg_number: '62719-542', category: 'herbicide', moa_group: null };
+    const queries = mockCheckDb({ product });
+    const res = await applicationLimits.checkLimits('cust-1', product.id, new Date('2026-08-15T16:00:00Z'), db);
+    expect(res).toEqual({ allowed: true, warnings: [], blocks: [] });
+    expect(queries).not.toContain('property_application_history as pah');
+  });
+
+  describe('turf bifenthrin 7.9% (1.0 fl oz / 1,000 sq ft / calendar year)', () => {
+    const crosscheck = { id: 'p-cc', name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120', category: 'insecticide', moa_group: null };
+
+    test('sums Crosscheck Plus + Talak 7.9 F turf apps and warns (never blocks) when at or over 1.0 fl oz/1,000', async () => {
+      mockCheckDb({
+        product: crosscheck,
+        familyHistory: [
+          {
+            id: 'h1', property_id: 'prop-1', application_date: '2026-06-10',
+            application_rate: '0.5', rate_unit: 'fl_oz/1000sf',
+            name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120',
+            application_method: 'broadcast_spray', ss_service_type: 'Every 6 Weeks Lawn Care Service',
+          },
+          {
+            id: 'h2', property_id: 'prop-1', application_date: '2026-07-20',
+            application_rate: '0.5', rate_unit: 'oz/1000sf',
+            name: 'Atticus Talak 7.9 F', epa_reg_number: '91234-145',
+            application_method: 'broadcast_spray', ss_service_type: 'Lawn Insect Control',
+          },
+        ],
+      });
+
+      const res = await applicationLimits.checkLimits('cust-1', crosscheck.id, new Date('2026-08-15T16:00:00Z'), db, { propertyId: 'prop-1' });
+      expect(res.allowed).toBe(true);
+      expect(res.blocks).toEqual([]);
+      expect(res.warnings).toHaveLength(1);
+      expect(res.warnings[0]).toMatchObject({
+        type: 'yearly_chemical_sum',
+        matchType: 'chemical_family',
+        matchValue: 'turf_bifenthrin',
+        severity: 'warning',
+        current: 100,
+        max: 100,
+      });
+      expect(res.warnings[0].message).toContain('LIMIT REACHED');
+      expect(res.warnings[0].message).toContain('warning only');
+    });
+
+    test('excludes structural pest perimeter sprays and mosquito sprays from turf bifenthrin sum', async () => {
+      mockCheckDb({
+        product: crosscheck,
+        familyHistory: [
+          {
+            id: 'p1', property_id: 'prop-1', application_date: '2026-03-01',
+            application_rate: '0.64', rate_unit: 'fl_oz/gal', quantity_applied: '2.5', quantity_unit: 'fl_oz', area_treated_sqft: 2000,
+            name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120',
+            application_method: 'perimeter_spray', ss_service_type: 'General Pest Control (Quarterly)', service_category_snapshot: 'pest_control',
+          },
+          {
+            id: 'p2', property_id: 'prop-1', application_date: '2026-05-01',
+            quantity_applied: '4.0', quantity_unit: 'fl_oz', area_treated_sqft: 3000,
+            name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120',
+            application_method: 'mist', ss_service_type: 'Mosquito Barrier Treatment', service_category_snapshot: 'mosquito',
+          },
+          {
+            id: 'l1', property_id: 'prop-1', application_date: '2026-06-15',
+            application_rate: '0.5', rate_unit: 'fl_oz/1000sf',
+            name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120',
+            application_method: 'broadcast_spray', ss_service_type: 'Every 6 Weeks Lawn Care Service',
+          },
+        ],
+      });
+
+      const res = await applicationLimits.checkLimits('cust-1', crosscheck.id, new Date('2026-08-15T16:00:00Z'), db, { propertyId: 'prop-1' });
+      expect(res.allowed).toBe(true);
+      expect(res.blocks).toEqual([]);
+      expect(res.warnings).toEqual([]); // Only 50% turf used; pest + mosquito excluded
+    });
+
+    test('skips turf bifenthrin check entirely when caller context is non-turf (e.g. quarterly pest closeout)', async () => {
+      const queries = mockCheckDb({ product: crosscheck });
+      const res = await applicationLimits.checkLimits('cust-1', crosscheck.id, new Date('2026-08-15T16:00:00Z'), db, {
+        propertyId: 'prop-1',
+        serviceType: 'General Pest Control (Quarterly)',
+        serviceCategory: 'pest_control',
+      });
+      expect(res).toEqual({ allowed: true, warnings: [], blocks: [] });
+      expect(queries).not.toContain('property_application_history as pah');
+      expect(isNonTurfCheckContext({ serviceType: 'Monthly Lawn Care' })).toBe(false);
+      expect(isNonTurfCheckContext({ serviceKey: 'lawn_care_6wk' })).toBe(false);
+      expect(isNonTurfCheckContext({ serviceType: 'General Pest Control (Quarterly)' })).toBe(true);
+      expect(isNonTurfCheckContext({ serviceKey: 'pest_general_quarterly' })).toBe(true);
+      expect(isNonTurfApplicationRow({ application_method: 'perimeter_spray', ss_service_type: 'Lawn & Pest Combo' })).toBe(true);
+      expect(isNonTurfApplicationRow({ sp_application_method: 'trench_rod', ss_service_type: 'Termite Liquid' })).toBe(true);
+      expect(isNonTurfApplicationRow({ application_method: 'broadcast_spray', service_key_snapshot: 'lawn_care_6wk' })).toBe(false);
+    });
+  });
+
+  describe('combined sulfentrazone (Blindside + Dismiss + Dismiss NXT = 0.375 lb ai/A/yr)', () => {
+    const dismissNxt = { id: 'p-dnxt', name: 'Dismiss NXT', epa_reg_number: '101563-315', category: 'herbicide', moa_group: null };
+
+    test('sums Blindside (oz/1,000) + Dismiss NXT (fl oz/1,000) + Dismiss (fl oz/1,000) as combined shares and warns without blocking', async () => {
+      // Blindside 0.115 oz/1,000 = 50% of 0.23
+      // Dismiss 0.13775 fl oz/1,000 = 50% of 0.2755
+      // Proposed Dismiss NXT 0.175 fl oz/1,000 = 50% of 0.35 -> total 150%
+      mockCheckDb({
+        product: dismissNxt,
+        familyHistory: [
+          {
+            id: 's1', property_id: 'prop-1', application_date: '2026-04-10',
+            application_rate: '0.115', rate_unit: 'oz/1000sf',
+            name: 'Blindside Herbicide', epa_reg_number: '101563-327',
+          },
+          {
+            id: 's2', property_id: 'prop-1', application_date: '2026-06-12',
+            application_rate: '0.13775', rate_unit: 'fl_oz/1000sf',
+            name: 'Dismiss 64 oz', epa_reg_number: '101563-284',
+          },
+        ],
+      });
+
+      const res = await applicationLimits.checkLimits('cust-1', dismissNxt.id, new Date('2026-08-15T16:00:00Z'), db, {
+        propertyId: 'prop-1',
+        proposed: { ratePer1000: 0.175, unit: 'fl_oz' },
+      });
+      expect(res.allowed).toBe(true);
+      expect(res.blocks).toEqual([]);
+      expect(res.warnings).toHaveLength(1);
+      expect(res.warnings[0]).toMatchObject({
+        type: 'yearly_chemical_sum',
+        matchType: 'chemical_family',
+        matchValue: 'sulfentrazone',
+        severity: 'warning',
+        current: 100,
+        max: 100,
+      });
+      expect(res.warnings[0].message).toContain('combined sulfentrazone');
+      expect(res.warnings[0].message).toContain('150%');
+      expect(res.warnings[0].message).toContain('warning only');
+    });
+
+    test('emits info approaching warning when projected sulfentrazone reaches >=75% without exceeding 100%', async () => {
+      mockCheckDb({
+        product: dismissNxt,
+        familyHistory: [
+          {
+            id: 's1', property_id: 'prop-1', application_date: '2026-04-10',
+            application_rate: '0.115', rate_unit: 'oz/1000sf',
+            name: 'Blindside Herbicide', epa_reg_number: '101563-327',
+          },
+        ],
+      });
+
+      // 50% recorded + 30% proposed (0.105 / 0.35) = 80% -> info warning
+      const res = await applicationLimits.checkLimits('cust-1', dismissNxt.id, new Date('2026-08-15T16:00:00Z'), db, {
+        propertyId: 'prop-1',
+        proposed: { ratePer1000: 0.105, unit: 'fl_oz' },
+      });
+      expect(res.allowed).toBe(true);
+      expect(res.blocks).toEqual([]);
+      expect(res.warnings).toHaveLength(1);
+      expect(res.warnings[0]).toMatchObject({
+        type: 'yearly_chemical_sum',
+        matchValue: 'sulfentrazone',
+        severity: 'info',
+        current: 50,
+      });
+      expect(res.warnings[0].message).toContain('80%');
+    });
+  });
+
+  describe('Snapshot 2.5TG rolling 365-day mass (13.774 lb / 1,000 sq ft)', () => {
+    const snapshot = { id: 'p-snap', name: 'Snapshot 2.5TG', epa_reg_number: '62719-175', category: 'herbicide', moa_group: null };
+
+    test('sums rolling 365-day mass across manual T&S and area_addon_bed_pre_emergent rows, warning without blocking', async () => {
+      const pahQuery = chain({
+        rows: [
+          {
+            id: 'sn1', property_id: 'prop-1', application_date: '2025-11-15',
+            application_rate: '4.6', rate_unit: 'lb/1000sf',
+            name: 'Snapshot 2.5TG', epa_reg_number: '62719-175',
+          },
+          {
+            id: 'sn2', property_id: 'prop-1', application_date: '2026-03-10',
+            // Quantity over area (manual Fast Complete / add-on path): 9.2 lb / 2,000 sq ft = 4.6 lb/1,000
+            quantity_applied: '9.2', quantity_unit: 'lb', area_treated_sqft: 2000,
+            name: 'Snapshot 2.5TG', epa_reg_number: '62719-175',
+          },
+          {
+            id: 'sn3', property_id: 'prop-1', application_date: '2026-07-05',
+            // Weight logged with no bed area -> conservative 4.6 lb/1,000 fallback (matches tree-shrub-completion-defaults)
+            quantity_applied: '10', quantity_unit: 'lb', area_treated_sqft: null,
+            name: 'Snapshot 2.5TG', epa_reg_number: '62719-175',
+          },
+        ],
+      });
+      db.mockImplementation((table) => {
+        if (table === 'products_catalog') return chain({ first: snapshot });
+        if (table === 'customers') return chain({ first: { id: 'cust-1', city: 'Sarasota' } });
+        if (table === 'property_application_history') return chain({ rows: [] });
+        if (table === 'property_application_history as pah') return pahQuery;
+        if (table === 'product_limits') return chain({ rows: [] });
+        if (table === 'service_records') return chain({ rows: [] });
+        throw new Error(`unexpected table ${table}`);
+      });
+
+      // 4.6 * 3 = 13.8 lb/1,000 > 13.774 lb/1,000 (100.2%)
+      const res = await applicationLimits.checkLimits('cust-1', snapshot.id, new Date('2026-09-01T16:00:00Z'), db, { propertyId: 'prop-1' });
+      expect(res.allowed).toBe(true);
+      expect(res.blocks).toEqual([]);
+      expect(res.warnings).toHaveLength(1);
+      expect(res.warnings[0]).toMatchObject({
+        type: 'yearly_chemical_sum',
+        matchType: 'chemical_family',
+        matchValue: 'snapshot_2_5tg',
+        severity: 'warning',
+      });
+      expect(res.warnings[0].current).toBeGreaterThan(100);
+      expect(res.warnings[0].message).toContain('in the last 365 days');
+      expect(res.warnings[0].message).toContain('warning only');
+      // Verify rolling 365-day start boundary (2026-09-01 minus 364 days = 2025-09-02)
+      expect(pahQuery.calls).toContainEqual(['where', 'pah.application_date', '>=', '2025-09-02']);
+      expect(pahQuery.calls).toContainEqual(['where', 'pah.application_date', '<=', '2026-09-01']);
+    });
+
+    test('warns when a proposed bed pre-emergent add-on dose would push Snapshot over 13.774 lb/1,000 in 365 days', async () => {
+      mockCheckDb({
+        product: snapshot,
+        familyHistory: [
+          { id: 'sn1', property_id: 'prop-1', application_date: '2026-01-15', application_rate: '4.6', rate_unit: 'lb', name: 'Snapshot 2.5TG', epa_reg_number: '62719-175' },
+          { id: 'sn2', property_id: 'prop-1', application_date: '2026-04-15', application_rate: '4.6', rate_unit: 'lb', name: 'Snapshot 2.5TG', epa_reg_number: '62719-175' },
+          { id: 'sn3', property_id: 'prop-1', application_date: '2026-07-15', application_rate: '3.45', rate_unit: 'lb', name: 'Snapshot 2.5TG', epa_reg_number: '62719-175' },
+        ],
+      });
+
+      // 12.65 lb recorded (91.8%) + 3.45 lb proposed = 16.1 lb (116.9%)
+      const res = await applicationLimits.checkLimits('cust-1', snapshot.id, new Date('2026-10-15T16:00:00Z'), db, {
+        propertyId: 'prop-1',
+        proposed: { ratePer1000: 3.45, unit: 'lb' },
+      });
+      expect(res.allowed).toBe(true);
+      expect(res.blocks).toEqual([]);
+      expect(res.warnings).toHaveLength(1);
+      expect(res.warnings[0]).toMatchObject({ severity: 'warning', matchValue: 'snapshot_2_5tg' });
+      expect(res.warnings[0].message).toContain('THIS APPLICATION WOULD EXCEED IT');
+    });
+  });
+
+  test('matches EPA numbers even if product display name changed, and dedupes completion advisories', () => {
+    expect(matchChemicalSumFamily({ name: 'Renamed Bifen', epa_reg_number: '10404-120' })?.family.key).toBe('turf_bifenthrin');
+    expect(matchChemicalSumFamily({ name: 'Renamed Sulf', epa_reg_number: '101563-315' })?.member.key).toBe('dismiss_nxt');
+    expect(matchChemicalSumFamily({ name: 'Renamed Pre-Em', epa_reg_number: '62719-175' })?.family.key).toBe('snapshot_2_5tg');
+
+    const seen = new Set();
+    const first = extractYearlySumAdvisoryLines([
+      { type: 'yearly_chemical_sum', severity: 'info', matchValue: 'sulfentrazone', message: 'approaching' },
+      { type: 'yearly_chemical_sum', severity: 'warning', matchValue: 'snapshot_2_5tg', message: 'over cap' },
+      { type: 'yearly_chemical_sum', severity: 'warning', matchValue: 'snapshot_2_5tg', message: 'duplicate' },
+    ], seen);
+    expect(first).toEqual([{ code: 'application_limit_yearly_chemical_sum', message: 'over cap' }]);
+    expect(extractYearlySumAdvisoryLines([
+      { type: 'yearly_chemical_sum', severity: 'warning', matchValue: 'snapshot_2_5tg', message: 'repeat' },
+    ], seen)).toEqual([]);
+  });
+});

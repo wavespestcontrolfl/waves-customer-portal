@@ -134,4 +134,10 @@ describe('ServiceRecapModal Taurus yearly limit', () => {
     expect(screen.getByText("Over the label's yearly Taurus limit at this home.")).toBeTruthy();
     expect(screen.queryByText(/Taurus left out/)).toBeNull();
   });
+
+  test('adding Taurus back by hand when the count is unknown keeps a warn-only unknown-history notice', async () => {
+    await open(null);
+    fireEvent.click(screen.getByRole('button', { name: 'Taurus SC', pressed: false }));
+    expect(screen.getByText("This year's Taurus count is unavailable. Confirm this home is still within the label's yearly limit before applying.")).toBeTruthy();
+  });
 });

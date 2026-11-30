@@ -6,6 +6,7 @@ const V13_VERSION = '2026.10-v13';
 const { worstPropertyCount, worstPropertyTotal } = require('../utils/property-counts');
 const { resolveAddressCounty, SHARED_SERVICE_AREA_ZIPS } = require('../config/address-county');
 const { SERVICE_AREA_COUNTY_ZIPS } = require('../config/county-zips');
+const { yearlyChemicalSumWarnings } = require('./yearly-chemical-sum-warnings');
 
 // annual_max_rate rows with match_type 'active_ingredient' are one yearly cap on an
 // active ingredient shared by every product that carries it (prodiamine: 65 WDG,
@@ -331,6 +332,12 @@ class ApplicationLimitChecker {
         results.warnings.push({ type: limit.limit_type, severity: 'info', message: check.message, current: check.current, max: check.max });
       }
     }
+
+    // Multi-product and rolling yearly chemical sums (turf bifenthrin, combined sulfentrazone,
+    // Snapshot 2.5TG rolling 365-day mass): strictly warn-only, never blocks (owner 2026-11-26).
+    results.warnings.push(...await yearlyChemicalSumWarnings({
+      product, customerId, proposedDate, database, opts, scopeHistoryToTreatment, sizingNote, shiftDay,
+    }));
 
     return results;
   }

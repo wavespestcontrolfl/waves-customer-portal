@@ -1,0 +1,419 @@
+'use strict';
+
+/**
+ * Warn-only yearly chemical sum checks (owner ruling 2026-11-26: safety alerts
+ * NEVER block or hide products).
+ *
+ * Covers three multi-product / rolling-window label caps not enforced as
+ * shared active-ingredient rows in product_limits:
+ *   1. Turf bifenthrin 7.9% (LESCO Crosscheck Plus EPA 10404-120 + Atticus
+ *      Talak 7.9 F EPA 91234-145): 0.23 lb ai/acre/yr = 1.0 fl oz / 1,000 sq ft
+ *      per calendar year, excluding structural pest / mosquito / non-turf sprays.
+ *   2. Combined sulfentrazone (Blindside 101563-327 / 279-3411 at 0.23 oz/1,000,
+ *      Dismiss 101563-284 / 279-3295 at 0.2755 fl oz/1,000, Dismiss NXT
+ *      101563-315 / 279-3459 at 0.35 fl oz/1,000): 0.375 lb ai/acre/yr shared
+ *      calendar-year turf cap across formulations.
+ *   3. Snapshot 2.5TG (EPA 62719-175): 600 lb/acre = 13.774 lb / 1,000 sq ft
+ *      over a rolling 365-day window across scheduled T&S, manual T&S, and
+ *      area_addon_bed_pre_emergent applications.
+ *
+ * Every finding returned by this module is a WARNING/INFO entry only; callers
+ * append exclusively to `results.warnings` and never to `results.blocks`.
+ */
+
+const { etCalendarDayOf } = require('../utils/datetime-et');
+const { convertInventoryQuantity } = require('./inventory-units');
+const { worstPropertyTotal } = require('../utils/property-counts');
+
+const APPROACHING_SHARE = 0.75;
+const ROLLING_365_DAYS = 365;
+const SNAPSHOT_CAP_LB_PER_1000 = 600 / 43.56;
+const SNAPSHOT_FALLBACK_LB_PER_1000 = 4.6;
+
+const epaTokenPattern = (regs) => new RegExp(`(?:^|[^0-9])(?:${regs.map((r) => r.replace('-', '\\-')).join('|')})(?:[^0-9]|$)`, 'i');
+
+const TURF_BIFENTHRIN_FAMILY = {
+  key: 'turf_bifenthrin',
+  label: 'turf bifenthrin 7.9%',
+  capSummary: '1.0 fl oz/1,000 sq ft (0.23 lb ai/A/yr)',
+  window: 'calendar',
+  turfOnly: true,
+  readsServiceProducts: true,
+  members: [
+    {
+      key: 'bifenthrin_79',
+      epaRegs: ['10404-120', '91234-145'],
+      epaRe: epaTokenPattern(['10404-120', '91234-145']),
+      nameRe: /\b(?:cross-?check\s*plus|talak\s*7\.9)\b/i,
+      sqlNamePattern: '\\y(?:cross-?check\\s*plus|talak\\s*7\\.9)\\y',
+      cap: 1.0,
+      unit: 'fl_oz',
+      useCatalogDefaultFallback: false,
+      fallbackRate: null,
+    },
+  ],
+};
+
+const SULFENTRAZONE_FAMILY = {
+  key: 'sulfentrazone',
+  label: 'combined sulfentrazone (Blindside + Dismiss / Dismiss NXT)',
+  capSummary: '0.375 lb ai/A/yr',
+  window: 'calendar',
+  turfOnly: false,
+  readsServiceProducts: false,
+  members: [
+    {
+      key: 'blindside',
+      epaRegs: ['101563-327', '279-3411'],
+      epaRe: epaTokenPattern(['101563-327', '279-3411']),
+      nameRe: /\bblindside\b/i,
+      sqlNamePattern: '\\yblindside\\y',
+      cap: 0.23,
+      unit: 'oz',
+      useCatalogDefaultFallback: true,
+      fallbackRate: null,
+    },
+    {
+      key: 'dismiss_nxt',
+      epaRegs: ['101563-315', '279-3459'],
+      epaRe: epaTokenPattern(['101563-315', '279-3459']),
+      nameRe: /\bdismiss\s*nxt\b/i,
+      sqlNamePattern: '\\ydismiss\\s*nxt\\y',
+      cap: 0.35,
+      unit: 'fl_oz',
+      useCatalogDefaultFallback: true,
+      fallbackRate: null,
+    },
+    {
+      key: 'dismiss',
+      epaRegs: ['101563-284', '279-3295'],
+      epaRe: epaTokenPattern(['101563-284', '279-3295']),
+      nameRe: /\bdismiss\b(?!\s*nxt\b)/i,
+      sqlNamePattern: '\\ydismiss\\y',
+      cap: 0.2755,
+      unit: 'fl_oz',
+      useCatalogDefaultFallback: true,
+      fallbackRate: null,
+    },
+  ],
+};
+
+const SNAPSHOT_ROLLING_FAMILY = {
+  key: 'snapshot_2_5tg',
+  label: 'Snapshot 2.5TG rolling 365-day mass',
+  capSummary: '13.77 lb/1,000 sq ft (600 lb/A in 365 days)',
+  window: 'rolling365',
+  turfOnly: false,
+  readsServiceProducts: true,
+  members: [
+    {
+      key: 'snapshot',
+      epaRegs: ['62719-175'],
+      epaRe: epaTokenPattern(['62719-175']),
+      nameRe: /\bsnapshot\b/i,
+      sqlNamePattern: '\\ysnapshot\\y',
+      cap: SNAPSHOT_CAP_LB_PER_1000,
+      unit: 'lb',
+      useCatalogDefaultFallback: false,
+      fallbackRate: SNAPSHOT_FALLBACK_LB_PER_1000,
+    },
+  ],
+};
+
+const FAMILIES = [TURF_BIFENTHRIN_FAMILY, SULFENTRAZONE_FAMILY, SNAPSHOT_ROLLING_FAMILY];
+
+const NON_TURF_METHOD_RE = /\b(?:perimeter|crack|crevice|interior|dust|bait|mist|fog|trench|sub[- ]?slab|pre[- ]?slab|inject|injection|void|mound)\b/i;
+const TURF_CONTEXT_RE = /\b(?:lawn|turf|grass|sod|chinch|armyworm|army\s+worm|lawn\s+insect|fire\s+ant\s+yard)\b/i;
+const NON_TURF_CONTEXT_RE = /\b(?:pest\s+control|pest|mosquito|termite|termiticide|wdo|rodent|wildlife|bee|wasp|flea|tick|bed\s*bug|cockroach|roach|tree\s*(?:&|\s)\s*shrub|palm|general\s+pest|quarterly|bi-?monthly|monthly)\b/i;
+const PER_GALLON_UNIT_RE = /\/\s*(?:100\s*)?gal(?:lon)?s?$/i;
+
+const pct = (share) => Math.round(share * 1000) / 10;
+const normalizeWords = (parts) => parts.map((v) => String(v || '').replace(/_/g, ' ').trim()).filter(Boolean).join(' ');
+
+function matchMember(family, candidate) {
+  if (!candidate) return null;
+  const epa = String(candidate.epa_reg_number || candidate.epa_registration_number || candidate.sp_epa_reg_number || '').trim();
+  if (epa) {
+    const byEpa = family.members.find((m) => m.epaRe.test(epa));
+    if (byEpa) return byEpa;
+  }
+  const name = String(candidate.name || candidate.product_name || candidate.sp_product_name || '').trim();
+  if (!name) return null;
+  return family.members.find((m) => m.nameRe.test(name)) || null;
+}
+
+function matchChemicalSumFamily(product) {
+  for (const family of FAMILIES) {
+    const member = matchMember(family, product);
+    if (member) return { family, member };
+  }
+  return null;
+}
+
+function isNonTurfCheckContext(opts = {}) {
+  if (!opts) return false;
+  if (opts.nonTurf === true) return true;
+  if (opts.proposed && PER_GALLON_UNIT_RE.test(String(opts.proposed.unit ?? opts.proposed.rateUnit ?? '').trim())) return true;
+  const combined = normalizeWords([opts.serviceLine, opts.serviceCategory, opts.serviceKey, opts.serviceType]);
+  if (!combined) return false;
+  if (TURF_CONTEXT_RE.test(combined)) return false;
+  return NON_TURF_CONTEXT_RE.test(combined);
+}
+
+function isNonTurfApplicationRow(row) {
+  const method = normalizeWords([row.application_method, row.sp_application_method]);
+  if (method && NON_TURF_METHOD_RE.test(method)) return true;
+  const svcText = normalizeWords([
+    row.service_category_snapshot,
+    row.service_line,
+    row.service_key_snapshot,
+    row.ss_service_type,
+    row.sr_service_type,
+  ]);
+  if (svcText && !TURF_CONTEXT_RE.test(svcText) && NON_TURF_CONTEXT_RE.test(svcText)) return true;
+  if (PER_GALLON_UNIT_RE.test(String(row.rate_unit || '').trim()) && areaSqftOf(row) == null) return true;
+  return false;
+}
+
+function per1000Rate(amount, unit, toUnit) {
+  const n = Number(amount);
+  const raw = String(unit || '').trim();
+  if (!(n > 0) || !raw || !toUnit) return null;
+  const stripped = raw.replace(/\s*\/\s*1,?000\s*(?:sf|sq\.?\s*ft|ft2)?$/i, '');
+  if (stripped.includes('/')) return null;
+  return convertInventoryQuantity(n, stripped, toUnit);
+}
+
+function areaSqftOf(row) {
+  const direct = Number(row.area_treated_sqft);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  const spArea = Number(row.sp_area_value);
+  const spUnit = String(row.sp_area_unit || '').toLowerCase().replace(/[\s.]/g, '');
+  if (Number.isFinite(spArea) && spArea > 0 && ['sqft', 'sf', 'ft2'].includes(spUnit)) return spArea;
+  return null;
+}
+
+function sizeRowForMember(row, member) {
+  let rate = per1000Rate(row.application_rate, row.rate_unit, member.unit);
+  const area = areaSqftOf(row);
+  if (rate == null && area > 0) {
+    rate = per1000Rate(Number(row.quantity_applied) / (area / 1000), row.quantity_unit, member.unit);
+  }
+  if (rate == null && area > 0) {
+    rate = per1000Rate(Number(row.sp_total_amount) / (area / 1000), row.sp_amount_unit, member.unit);
+  }
+  if (rate != null) return { share: rate / member.cap, estimated: false };
+
+  if (member.useCatalogDefaultFallback) {
+    const def = per1000Rate(row.default_rate_per_1000, row.catalog_rate_unit, member.unit);
+    if (def != null) return { share: def / member.cap, estimated: true };
+  }
+  if (member.fallbackRate != null) {
+    const hasMass = per1000Rate(row.quantity_applied, row.quantity_unit, member.unit) != null
+      || per1000Rate(row.sp_total_amount, row.sp_amount_unit, member.unit) != null;
+    if (hasMass) return { share: member.fallbackRate / member.cap, estimated: true };
+  }
+  return null;
+}
+
+function proposedShareFor(member, opts = {}) {
+  if (opts.proposedRow) {
+    const sized = sizeRowForMember(opts.proposedRow, member);
+    return sized ? sized.share : 0;
+  }
+  if (!opts.proposed) return 0;
+  const rate = per1000Rate(opts.proposed.ratePer1000, opts.proposed.unit ?? opts.proposed.rateUnit, member.unit);
+  return rate != null && rate > 0 ? rate / member.cap : 0;
+}
+
+async function hasServiceProductsTable(database) {
+  if (typeof database?.raw !== 'function') return false;
+  const res = await database.raw("SELECT to_regclass('service_products') IS NOT NULL AS ok");
+  if (!Array.isArray(res?.rows)) return true;
+  return res.rows[0]?.ok === true;
+}
+
+function sqlFamilyFilter(qb, family, includeServiceProducts) {
+  const epaList = family.members.flatMap((m) => m.epaRegs);
+  const epaRegex = `(^|[^0-9])(${epaList.map((r) => r.replace('-', '\\-')).join('|')})([^0-9]|$)`;
+  const nameRegex = family.members.map((m) => m.sqlNamePattern).join('|');
+  qb.where(function matchFamilyRows() {
+    this.whereRaw('pc.epa_reg_number ~* ?', [epaRegex])
+      .orWhereRaw('pah.epa_registration_number ~* ?', [epaRegex])
+      .orWhereRaw('pc.name ~* ?', [nameRegex]);
+    if (includeServiceProducts) {
+      this.orWhereRaw('sp.epa_reg_number ~* ?', [epaRegex])
+        .orWhereRaw('sp.product_name ~* ?', [nameRegex]);
+    }
+  });
+}
+
+async function loadFamilyHistory({ family, customerId, startDay, endDay, database, opts, scopeHistoryToTreatment }) {
+  const includeServiceProducts = family.readsServiceProducts && await hasServiceProductsTable(database);
+  const selectCols = [
+    'pah.id',
+    'pah.property_id',
+    'pah.service_record_id',
+    'pah.application_date',
+    'pah.application_rate',
+    'pah.rate_unit',
+    'pah.quantity_applied',
+    'pah.quantity_unit',
+    'pah.area_treated_sqft',
+    'pah.application_method',
+    'pah.epa_registration_number',
+    'pc.name',
+    'pc.epa_reg_number',
+    'pc.default_rate_per_1000',
+    'pc.rate_unit as catalog_rate_unit',
+    'sr.service_type as sr_service_type',
+    'sr.service_line',
+    'ss.property_id as visit_property_id',
+    'ss.service_type as ss_service_type',
+    'ss.service_key_snapshot',
+    'ss.service_category_snapshot',
+  ];
+  const query = database('property_application_history as pah')
+    .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
+    .leftJoin('service_records as sr', 'sr.id', 'pah.service_record_id')
+    .leftJoin('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
+    .where('pah.customer_id', customerId)
+    .where('pah.application_date', '>=', startDay)
+    .where('pah.application_date', '<=', endDay)
+    .whereNull('pah.retracted_at');
+  if (includeServiceProducts) {
+    query.leftJoin('service_products as sp', 'sp.id', 'pah.service_product_id');
+    selectCols.push(
+      'sp.product_name as sp_product_name',
+      'sp.epa_reg_number as sp_epa_reg_number',
+      'sp.application_method as sp_application_method',
+      'sp.total_amount as sp_total_amount',
+      'sp.amount_unit as sp_amount_unit',
+      'sp.area_value as sp_area_value',
+      'sp.area_unit as sp_area_unit',
+    );
+  }
+  query.select(selectCols);
+  sqlFamilyFilter(query, family, includeServiceProducts);
+  scopeHistoryToTreatment(query, database, {
+    propertyId: opts.propertyId,
+    excludeScheduledServiceId: opts.excludeScheduledServiceId,
+  }, 'pah');
+  return query;
+}
+
+function tallyShares(rows, family, propertyId) {
+  const entries = [];
+  let unsized = 0;
+  let estimated = 0;
+  for (const row of rows) {
+    if (family.turfOnly && isNonTurfApplicationRow(row)) continue;
+    const member = matchMember(family, row);
+    if (!member) continue;
+    const sized = sizeRowForMember(row, member);
+    if (!sized) {
+      unsized += 1;
+      continue;
+    }
+    if (sized.estimated) estimated += 1;
+    entries.push({
+      treated_property_id: row.property_id || row.visit_property_id || null,
+      share: sized.share,
+    });
+  }
+  const used = propertyId || entries.length < 2
+    ? entries.reduce((sum, entry) => sum + entry.share, 0)
+    : worstPropertyTotal(entries, (entry) => entry.share);
+  return { used, unsized, estimated };
+}
+
+function buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote }) {
+  const total = used + adds;
+  const over = used >= 1 - 1e-9 || total > 1 + 1e-9;
+  const approaching = total >= APPROACHING_SHARE || unsized > 0;
+  if (!over && !approaching) return null;
+
+  const when = family.window === 'rolling365' ? 'in the last 365 days' : 'this calendar year';
+  const detail = sizingNote(unsized, estimated);
+  const withThis = adds > 0 ? `; this application brings it to ${pct(total)}%` : '';
+  const base = `${product.name}: ${family.label} ${when} is ${pct(used)}% of the label cap (${family.capSummary})${withThis}`;
+  if (over) {
+    const status = used >= 1 - 1e-9 ? 'LIMIT REACHED' : 'THIS APPLICATION WOULD EXCEED IT';
+    return {
+      type: 'yearly_chemical_sum',
+      matchType: 'chemical_family',
+      matchValue: family.key,
+      severity: 'warning',
+      message: `${base} — ${status}${detail} (warning only).`,
+      description: `${family.label}: ${family.capSummary}`,
+      current: pct(used),
+      max: 100,
+    };
+  }
+  return {
+    type: 'yearly_chemical_sum',
+    matchType: 'chemical_family',
+    matchValue: family.key,
+    severity: 'info',
+    message: `${base}${detail}.`,
+    description: `${family.label}: ${family.capSummary}`,
+    current: pct(used),
+    max: 100,
+  };
+}
+
+/**
+ * Evaluate warn-only yearly chemical sum rules for `product`.
+ * Returns an array of warning/info entries (never blocks).
+ */
+async function yearlyChemicalSumWarnings({
+  product, customerId, proposedDate, database, opts = {},
+  scopeHistoryToTreatment, sizingNote, shiftDay,
+}) {
+  const matched = matchChemicalSumFamily(product);
+  if (!matched) return [];
+  const { family, member } = matched;
+  if (family.turfOnly && isNonTurfCheckContext(opts)) return [];
+
+  const endDay = etCalendarDayOf(proposedDate);
+  const startDay = family.window === 'rolling365'
+    ? shiftDay(endDay, 1 - ROLLING_365_DAYS)
+    : `${endDay.slice(0, 4)}-01-01`;
+
+  const rows = await loadFamilyHistory({
+    family, customerId, startDay, endDay, database, opts, scopeHistoryToTreatment,
+  });
+  const { used, unsized, estimated } = tallyShares(rows || [], family, opts.propertyId);
+  const adds = proposedShareFor(member, opts);
+  const warning = buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote });
+  return warning ? [warning] : [];
+}
+
+/**
+ * Extract warn-only advisory lines from checkLimits() warnings for completion
+ * responses (deduped per chemical family; never blocks).
+ */
+function extractYearlySumAdvisoryLines(warnings = [], reported = new Set()) {
+  const out = [];
+  for (const w of warnings || []) {
+    if (w.type !== 'yearly_chemical_sum' || w.severity !== 'warning') continue;
+    const key = w.matchValue || w.message;
+    if (reported.has(key)) continue;
+    reported.add(key);
+    out.push({ code: 'application_limit_yearly_chemical_sum', message: w.message });
+  }
+  return out;
+}
+
+module.exports = {
+  yearlyChemicalSumWarnings,
+  extractYearlySumAdvisoryLines,
+  matchChemicalSumFamily,
+  isNonTurfCheckContext,
+  isNonTurfApplicationRow,
+  TURF_BIFENTHRIN_FAMILY,
+  SULFENTRAZONE_FAMILY,
+  SNAPSHOT_ROLLING_FAMILY,
+  SNAPSHOT_CAP_LB_PER_1000,
+  SNAPSHOT_FALLBACK_LB_PER_1000,
+};

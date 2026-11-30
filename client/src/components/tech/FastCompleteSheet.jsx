@@ -71,7 +71,7 @@ import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
-import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
+import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import { withLabelUseRates } from '../../lib/protocol-completion-defaults';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
@@ -1524,8 +1524,14 @@ function writerSources({ productCount, photoCount, marked, rated }) {
 function taurusNoteFor(ctx, active, sprayMethod) {
   // A Taurus row mixed above the house mix (rate or amount, same rule as the ledger) is a 0.06% application:
   // judged on its own label scenario.
-  const rows = active.map((row) => ({ name: row.name, totalAmount: row.totalAmount, amountUnit: row.amountUnit, ...rowRate(row, sprayMethod) }));
-  return taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true });
+  const rows = active.map((row) => ({
+    name: row.name,
+    epaRegNumber: productEpaRegNumber(row),
+    totalAmount: row.totalAmount,
+    amountUnit: row.amountUnit,
+    ...rowRate(row, sprayMethod),
+  }));
+  return taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx) });
 }
 
 // The products as one line ("Taurus SC 4 fl oz · …"), opened to the full

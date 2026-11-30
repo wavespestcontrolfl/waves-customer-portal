@@ -10647,8 +10647,18 @@ async function completeScheduledService(completionInput, packetContext = null) {
         const bermudaRate = await require('./lawn-bermuda-removal').rateAdvisories(connection, svc.id, ledgered.map((row) => row.product_id));
         applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, bermudaRate.map((message) => ({ code: 'application_limit_bermuda_annual_rate', message })));
         const reported = new Set();
+        const reportedSums = new Set();
+        const { extractYearlySumAdvisoryLines } = require('./yearly-chemical-sum-warnings');
+        const checkOpts = {
+          propertyId: svc.property_id || null,
+          serviceType: svc.service_type || null,
+          serviceKey: svc.service_key_snapshot || null,
+          serviceCategory: svc.service_category_snapshot || null,
+        };
         for (const { product_id: productId } of ledgered) {
-          const { blocks } = await LimitChecker.checkLimits(svc.customer_id, productId, capDate, connection, { propertyId: svc.property_id || null });
+          const { blocks, warnings } = await LimitChecker.checkLimits(svc.customer_id, productId, capDate, connection, checkOpts);
+          const sumLines = extractYearlySumAdvisoryLines(warnings, reportedSums);
+          if (sumLines.length) applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, sumLines);
           for (const v of blocks.filter((b) => b.type === 'annual_max_rate' && b.matchType === 'active_ingredient')) {
             if (reported.has(v.matchValue)) continue;
             reported.add(v.matchValue);
