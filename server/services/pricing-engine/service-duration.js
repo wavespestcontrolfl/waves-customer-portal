@@ -150,12 +150,14 @@ function lawnComplexityMinutes(line = {}, property = {}) {
 }
 
 function lawnOnSiteMinutes(line = {}, property = {}) {
-  const turfSqFt = positiveNumber(line.lawnSqFt)
-    ?? positiveNumber(line.turfSf)
+  const rowSqFt = positiveNumber(line.lawnSqFt) ?? positiveNumber(line.turfSf);
+  const stamped = positiveNumber(line.estimatedOnSiteMinutes);
+  if (!rowSqFt && stamped) return Math.round(stamped);
+  const turfSqFt = rowSqFt
     ?? positiveNumber(property.turfSf)
     ?? positiveNumber(property.lawnSqFt)
     ?? positiveNumber(property.estimatedTurfSf);
-  if (!turfSqFt) return positiveNumber(line.estimatedOnSiteMinutes);
+  if (!turfSqFt) return stamped ? Math.round(stamped) : null;
   const underCap = Math.min(LAWN_TAPER_THRESHOLD_SQFT, turfSqFt);
   const overCap = Math.max(0, turfSqFt - LAWN_TAPER_THRESHOLD_SQFT);
   const minutes = LAWN_BASE_MINUTES
@@ -182,12 +184,15 @@ function pestOnSiteMinutes(line = {}, property = {}) {
 }
 
 function mosquitoOnSiteMinutes(line = {}, property = {}) {
-  const treatableSqFt = positiveNumber(line.mosquitoTreatableSqFt)
+  const rowSqFt = positiveNumber(line.mosquitoTreatableSqFt)
     ?? positiveNumber(line.treatableSqFt)
-    ?? positiveNumber(line.pricingSqFt)
+    ?? positiveNumber(line.pricingSqFt);
+  const stamped = positiveNumber(line.estimatedOnSiteMinutes);
+  if (!rowSqFt && stamped) return Math.round(stamped);
+  const treatableSqFt = rowSqFt
     ?? positiveNumber(property.mosquitoTreatableSqFt)
     ?? positiveNumber(property.lotSqFt);
-  if (!treatableSqFt) return positiveNumber(line.estimatedOnSiteMinutes);
+  if (!treatableSqFt) return stamped ? Math.round(stamped) : null;
   if (treatableSqFt <= MOSQUITO_LIFT_THRESHOLD_SQFT) return MOSQUITO_ROUTINE_MINUTES;
   return Math.round(25 + (treatableSqFt / 1000) * 1.5);
 }
@@ -304,6 +309,8 @@ function rodentExclusionOnSiteMinutes(line = {}, context = {}) {
 }
 
 function sanitationOnSiteMinutes(line = {}) {
+  const stamped = positiveNumber(line.estimatedOnSiteMinutes);
+  if (!line.tier && stamped) return Math.round(stamped);
   const rawTier = String(line.tier || 'standard').trim().toLowerCase();
   const tier = RODENT.sanitation?.legacyAliases?.[rawTier] || rawTier;
   const cfg = RODENT.sanitation?.[tier];
@@ -322,7 +329,10 @@ function sanitationOnSiteMinutes(line = {}) {
 }
 
 function bedBugOnSiteMinutes(line = {}) {
-  const rooms = positiveNumber(line.rooms) ?? positiveNumber(line.roomCount) ?? 1;
+  const explicitRooms = positiveNumber(line.rooms) ?? positiveNumber(line.roomCount);
+  const stamped = positiveNumber(line.estimatedOnSiteMinutes);
+  if (explicitRooms == null && stamped) return Math.round(stamped);
+  const rooms = explicitRooms ?? 1;
   const method = String(line.method || 'CHEMICAL').trim().toUpperCase();
   const chemMinutes = Math.round(60 + Math.max(0, rooms - 1) * 45);
   if (method === 'CHEMICAL' || !method) return chemMinutes;
@@ -506,36 +516,12 @@ function propertyFromEstimateData(estData = {}) {
   };
 }
 
-function engineLineItemsFromEstimateData(estData = {}) {
-  const candidates = [estData?.engineResult?.lineItems, estData?.result?.lineItems, estData?.lineItems];
-  return candidates.find((list) => Array.isArray(list) && list.length > 0) || [];
-}
-
 function collectRemovedServiceKeys(estData = {}) {
   const raw = estData?.customerOptOuts?.removedKeys
     || estData?.removedServiceKeys
     || estData?.serviceOptOut?.removedKeys
     || [];
   return new Set((Array.isArray(raw) ? raw : []).map((k) => String(k || '').trim().toLowerCase()).filter(Boolean));
-}
-
-function collectOneTimeFallbackRows(estData = {}) {
-  const lists = [
-    estData?.oneTimeBreakdown?.items,
-    estData?.oneTime?.items,
-    estData?.oneTime?.specItems,
-    estData?.oneTimeItems,
-    estData?.specItems,
-    estData?.result?.oneTime?.items,
-    estData?.result?.oneTime?.specItems,
-  ];
-  return lists.flatMap((list) => (Array.isArray(list) ? list.filter((item) => item && typeof item === 'object') : []));
-}
-
-function collectRecurringFallbackRows(estData = {}) {
-  if (Array.isArray(estData?.services) && estData.services.length > 0) return estData.services;
-  if (Array.isArray(estData?.recurringServices) && estData.recurringServices.length > 0) return estData.recurringServices;
-  return [];
 }
 
 function isSkippableExclusionRow(row) {
@@ -577,17 +563,6 @@ function summarizeDurationRows(rows, property, { isOneTime }) {
   return { totalMinutes, maxLineMinutes, lines };
 }
 
-function buildOneTimeDurationRows(estData, engineLines) {
-  const fromEngine = engineLines.filter((line) => isOneTimeEngineLine(line));
-  if (fromEngine.length > 0) {
-    const termiteInstallLines = engineLines
-      .filter((line) => inferCanonicalServiceKey(line) === 'termite_bait' && isTermiteInstallPresent(line, estData))
-      .map((line) => ({ ...line, service: 'termite_bait_install' }));
-    return [...fromEngine, ...termiteInstallLines];
-  }
-  return collectOneTimeFallbackRows(estData);
-}
-
 function isActiveRecurringRow(row, removed) {
   const key = inferCanonicalServiceKey(row);
   if (!key || removed.has(key)) return false;
@@ -596,45 +571,156 @@ function isActiveRecurringRow(row, removed) {
   return true;
 }
 
-function buildRecurringDurationRows(estData, engineLines) {
-  const removed = collectRemovedServiceKeys(estData);
-  const fromEngine = engineLines.filter((line) => isRecurringEngineLine(line) && isActiveRecurringRow(line, removed));
-  if (fromEngine.length > 0) {
-    return fromEngine.map((line) => (
-      inferCanonicalServiceKey(line) === 'termite_bait' && isTermiteInstallPresent(line, estData)
-        ? { ...line, _treatTermiteAsInstall: true }
-        : line
-    ));
+function isServerAuthority(estData = {}, pricingAuthority = null) {
+  return [pricingAuthority, estData?.pricingAuthorityAtLock]
+    .some((value) => String(value || '').toUpperCase() === 'SERVER');
+}
+
+function authoritativeContainerFor(estData = {}, pricingAuthority = null) {
+  const { storedEstimateContainer } = require('../estimate-result-container');
+  return storedEstimateContainer(estData, { pricingAuthority });
+}
+
+function objectItems(list) {
+  return Array.isArray(list) ? list.filter((item) => item && typeof item === 'object') : [];
+}
+
+function oneTimeSectionRows(section) {
+  if (!section || typeof section !== 'object') return [];
+  return [...objectItems(section.items), ...objectItems(section.specItems)];
+}
+
+function containerOneTimeRows(container = {}) {
+  if (!container || typeof container !== 'object') return [];
+  if (Array.isArray(container.lineItems) && container.lineItems.length > 0) {
+    const oneTime = container.lineItems.filter((line) => isOneTimeEngineLine(line));
+    const termiteInstall = container.lineItems
+      .filter((line) => inferCanonicalServiceKey(line) === 'termite_bait' && isTermiteInstallPresent(line, container))
+      .map((line) => ({ ...line, service: 'termite_bait_install' }));
+    return [...oneTime, ...termiteInstall];
   }
-  return collectRecurringFallbackRows(estData).filter((row) => isActiveRecurringRow(row, removed));
+  // Pick ONE non-overlapping one-time carrier (mapV1ToLegacyShape duplicates
+  // oneTime.specItems onto top-level specItems and results.oneTime).
+  const direct = oneTimeSectionRows(container.oneTime);
+  if (direct.length > 0) return direct;
+  const nested = oneTimeSectionRows(container.results?.oneTime);
+  if (nested.length > 0) return nested;
+  const fallbacks = [container.specItems, container.oneTimeBreakdown?.items, container.oneTimeItems];
+  return objectItems(fallbacks.find((list) => Array.isArray(list) && list.length > 0));
+}
+
+function tagTermiteInstallRow(row, estData) {
+  return inferCanonicalServiceKey(row) === 'termite_bait' && isTermiteInstallPresent(row, estData)
+    ? { ...row, _treatTermiteAsInstall: true }
+    : row;
+}
+
+function containerRecurringRows(container = {}, estData = {}, removed = new Set()) {
+  if (!container || typeof container !== 'object') return [];
+  if (Array.isArray(container.lineItems) && container.lineItems.length > 0) {
+    return container.lineItems
+      .filter((line) => isRecurringEngineLine(line) && isActiveRecurringRow(line, removed))
+      .map((line) => tagTermiteInstallRow(line, estData));
+  }
+  const lists = [
+    container.recurring?.services,
+    container.results?.recurring?.services,
+    container.services,
+    container.recurringServices,
+  ];
+  const found = lists.find((list) => Array.isArray(list) && list.length > 0) || [];
+  return found
+    .filter((row) => isActiveRecurringRow(row, removed))
+    .map((row) => tagTermiteInstallRow(row, estData));
+}
+
+const OWN_DURATION_SCOPE_KEYS = [
+  'estimatedOnSiteMinutes', 'jobEstimatedOnSiteMinutes', 'installEstimatedOnSiteMinutes',
+  'laborHrs', 'timeMin', 'onSiteMin', 'onSiteMinutes',
+  'rooms', 'roomCount', 'stations', 'stationCount',
+  'perimeterLF', 'dirtLF', 'concreteLF', 'holes', 'holeCount',
+  'atticSqFt', 'slabSqFt', 'affectedSqFt', 'sqFtOverage', 'debrisOverage',
+  'totalPlugs', 'sqFt', 'areaSqFt', 'homeSqFt', 'lawnSqFt', 'turfSf',
+];
+
+function hasOwnDurationScope(row = {}) {
+  if (row.tier && inferCanonicalServiceKey(row) === 'rodent_sanitation') return true;
+  return OWN_DURATION_SCOPE_KEYS.some((key) => positiveNumber(row[key]) != null);
+}
+
+function priceDimensionsCents(row = {}) {
+  const oneTime = positiveNumber(row.price) ?? positiveNumber(row.amount)
+    ?? positiveNumber(row.total) ?? positiveNumber(row.installation?.price);
+  const monthly = positiveNumber(row.monthly) ?? positiveNumber(row.mo) ?? positiveNumber(row.monitoring?.monthly);
+  const annual = positiveNumber(row.annual) ?? positiveNumber(row.monitoring?.annual);
+  return {
+    oneTime: oneTime != null ? Math.round(oneTime * 100) : null,
+    monthly: monthly != null ? Math.round(monthly * 100) : null,
+    annual: annual != null ? Math.round(annual * 100) : null,
+  };
+}
+
+function sameUnrevisedPrice(activeRow, engineRow) {
+  const a = priceDimensionsCents(activeRow);
+  const b = priceDimensionsCents(engineRow);
+  const dims = ['oneTime', 'monthly', 'annual'];
+  let matched = false;
+  for (const dim of dims) {
+    if (a[dim] == null || b[dim] == null) continue;
+    if (Math.abs(a[dim] - b[dim]) > 100) return false;
+    matched = true;
+  }
+  return matched;
+}
+
+function enrichActiveRowFromUnrevisedEngine(row, estData, { pricingAuthority }) {
+  if (isServerAuthority(estData, pricingAuthority) || hasOwnDurationScope(row)) return row;
+  const targetService = inferCanonicalServiceKey(row);
+  const engineLines = Array.isArray(estData?.engineResult?.lineItems) ? estData.engineResult.lineItems : [];
+  if (!targetService || !engineLines.length) return row;
+  const match = findMatchingEngineLine(engineLines, targetService);
+  if (!match || !sameUnrevisedPrice(row, match)) return row;
+  return { ...match, ...row };
+}
+
+function unpackEstimateInput(estimateOrData = {}, options = {}) {
+  const hasRowEnvelope = !!(estimateOrData && Object.prototype.hasOwnProperty.call(estimateOrData, 'estimate_data'));
+  const estData = parseEstimateDataSafe(hasRowEnvelope ? estimateOrData.estimate_data : estimateOrData);
+  const pricingAuthority = options.pricingAuthority
+    ?? (hasRowEnvelope ? (estimateOrData.pricing_authority ?? estimateOrData.pricingAuthority) : null)
+    ?? estData?.pricingAuthorityAtLock
+    ?? null;
+  return { estData, pricingAuthority };
+}
+
+function activeDurationRows(estData, { serviceMode, pricingAuthority }) {
+  const authoritative = authoritativeContainerFor(estData, pricingAuthority);
+  const sourceContainer = authoritative || estData;
+  const removed = collectRemovedServiceKeys(estData);
+  const rawRows = serviceMode === 'one_time'
+    ? containerOneTimeRows(sourceContainer)
+    : containerRecurringRows(sourceContainer, estData, removed);
+  if (!authoritative || authoritative === estData.engineResult) return rawRows;
+  return rawRows.map((row) => enrichActiveRowFromUnrevisedEngine(row, estData, { pricingAuthority }));
 }
 
 function estimateVisitDurationSummary(estimateOrData = {}, options = {}) {
-  const estData = estimateOrData && Object.prototype.hasOwnProperty.call(estimateOrData, 'estimate_data')
-    ? parseEstimateDataSafe(estimateOrData.estimate_data)
-    : parseEstimateDataSafe(estimateOrData);
+  const { estData, pricingAuthority } = unpackEstimateInput(estimateOrData, options);
   const serviceMode = options.serviceMode === 'one_time' ? 'one_time' : 'recurring';
   const property = propertyFromEstimateData(estData);
-  const engineLines = engineLineItemsFromEstimateData(estData);
-
-  const rows = serviceMode === 'one_time'
-    ? buildOneTimeDurationRows(estData, engineLines)
-    : buildRecurringDurationRows(estData, engineLines);
-
+  const rows = activeDurationRows(estData, { serviceMode, pricingAuthority });
   const { totalMinutes, maxLineMinutes, lines } = summarizeDurationRows(rows, property, {
     isOneTime: serviceMode === 'one_time',
   });
 
   const onSiteMinutes = totalMinutes > 0 ? Math.round(totalMinutes) : null;
   const hasBigLine = maxLineMinutes > ROUTINE_SLOT_THRESHOLD_MINUTES;
-  const exceedsSelfBookCutoff = serviceMode === 'one_time'
+  const isOneTime = serviceMode === 'one_time';
+  const exceedsSelfBookCutoff = isOneTime
     ? (onSiteMinutes || 0) > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES
-    : (maxLineMinutes > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES
-      || (hasBigLine && (onSiteMinutes || 0) > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES));
+    : (hasBigLine && (onSiteMinutes || 0) > MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES);
 
-  const effectiveVisitMinutes = serviceMode === 'one_time'
-    ? onSiteMinutes
-    : (hasBigLine ? Math.max(maxLineMinutes, onSiteMinutes || 0) : null);
+  const effectiveVisitMinutes = isOneTime ? onSiteMinutes : (hasBigLine ? onSiteMinutes : null);
   const slotMinutes = effectiveVisitMinutes && effectiveVisitMinutes > ROUTINE_SLOT_THRESHOLD_MINUTES
     ? roundUpToQuarterHour(effectiveVisitMinutes)
     : null;
@@ -657,29 +743,54 @@ function findMatchingEngineLine(engineLines, targetService) {
   }) || null;
 }
 
-function resolveDurationForMappedLine(mappedRow = {}, estData = {}, { isInstall = false } = {}) {
+function engineFallbackMinutesForMappedLine(mappedRow, data, { targetService, property, treatInstall, authoritative, pricingAuthority }) {
+  if (isServerAuthority(data, pricingAuthority) || hasOwnDurationScope(mappedRow)) return null;
+  const engineLines = Array.isArray(data?.engineResult?.lineItems) ? data.engineResult.lineItems : [];
+  const engineMatch = findMatchingEngineLine(engineLines, targetService);
+  if (!engineMatch) return null;
+  if (authoritative && authoritative !== data.engineResult && !sameUnrevisedPrice(mappedRow, engineMatch)) {
+    return null;
+  }
+  return estimateLineOnSiteMinutes(engineMatch, { property, isInstall: treatInstall });
+}
+
+function resolveDurationForMappedLine(mappedRow = {}, estData = {}, { isInstall = false, pricingAuthority = null } = {}) {
   const data = parseEstimateDataSafe(estData);
   const property = propertyFromEstimateData(data);
   const targetService = inferCanonicalServiceKey(mappedRow);
   const treatInstall = isInstall || TERMITE_INSTALL_KEYS.has(targetService);
-
-  const match = targetService ? findMatchingEngineLine(engineLineItemsFromEstimateData(data), targetService) : null;
-  const fromEngine = match ? estimateLineOnSiteMinutes(match, { property, isInstall: treatInstall }) : null;
   const direct = estimateLineOnSiteMinutes(mappedRow, { property, isInstall: treatInstall });
-  if (fromEngine && direct) return Math.max(fromEngine, direct);
-  return fromEngine || direct;
+  if (!targetService) return direct;
+
+  const authoritative = authoritativeContainerFor(data, pricingAuthority);
+  const authRows = authoritative
+    ? (treatInstall ? containerOneTimeRows(authoritative) : containerRecurringRows(authoritative, data))
+    : [];
+  const authMatch = findMatchingEngineLine(authRows, targetService);
+  const fromAuth = authMatch ? estimateLineOnSiteMinutes(authMatch, { property, isInstall: treatInstall }) : null;
+  const enriched = engineFallbackMinutesForMappedLine(mappedRow, data, {
+    targetService,
+    property,
+    treatInstall,
+    authoritative,
+    pricingAuthority,
+  });
+  const candidates = [direct, fromAuth, enriched].filter((v) => v && v > 0);
+  return candidates.length > 0 ? Math.max(...candidates) : null;
 }
 
 function evaluateMultiHourOfficeSchedule(estimate = {}, estDataOverride = null, options = {}) {
   const estData = estDataOverride ? parseEstimateDataSafe(estDataOverride) : parseEstimateDataSafe(estimate?.estimate_data);
+  const pricingAuthority = options.pricingAuthority ?? estimate?.pricing_authority ?? estimate?.pricingAuthority ?? null;
   const { estimateDataCarriesAreaAddOns } = require('./v1-legacy-mapper');
-  if (estimateDataCarriesAreaAddOns(estData, { pricingAuthority: estimate?.pricing_authority })) {
+  if (estimateDataCarriesAreaAddOns(estData, { pricingAuthority })) {
     return { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
   }
   const summary = estimateVisitDurationSummary(estData, {
     serviceMode: options.serviceMode === 'one_time' ? 'one_time' : 'recurring',
     selectedFrequency: options.selectedFrequency,
     serviceCadences: options.serviceCadences,
+    pricingAuthority,
   });
   return {
     multiHourOfficeSchedule: summary.exceedsSelfBookCutoff === true,
@@ -774,7 +885,11 @@ function mappedBigJobDurationFields(line = {}) {
 function resolveAdminScheduleLineDuration(line, matched, estimate, kind) {
   const { serviceDurationMinutes } = require('../service-library');
   const catalogDuration = matched ? serviceDurationMinutes(matched, matched.default_duration_minutes || null) : null;
-  const engineMinutes = resolveDurationForMappedLine(line, estimate?.estimate_data, { isInstall: kind !== 'recurring' });
+  const pricingAuthority = estimate?.pricing_authority ?? estimate?.pricingAuthority ?? null;
+  const engineMinutes = resolveDurationForMappedLine(line, estimate?.estimate_data, {
+    isInstall: kind !== 'recurring',
+    pricingAuthority,
+  });
   const isBig = !!(engineMinutes && engineMinutes > ROUTINE_SLOT_THRESHOLD_MINUTES);
   const engineSlot = isBig ? roundUpToQuarterHour(engineMinutes) : null;
   const duration = Math.max(Number(catalogDuration) || 0, Number(engineSlot) || 0) || null;
@@ -785,14 +900,15 @@ function resolveAdminScheduleLineDuration(line, matched, estimate, kind) {
   };
 }
 
-function hasTermiteInstallLine(row = {}, estData = {}) {
+function hasTermiteInstallLine(row = {}, estData = {}, pricingAuthority = null) {
   if (positiveNumber(row.stations)) return true;
-  if (positiveNumber(estData?.oneTime?.tmInstall) || positiveNumber(estData?.result?.oneTime?.tmInstall)) return true;
-  const engineLines = engineLineItemsFromEstimateData(estData);
-  return engineLines.some((li) => inferCanonicalServiceKey(li) === 'termite_bait' && isTermiteInstallPresent(li, estData));
+  const container = authoritativeContainerFor(estData, pricingAuthority) || estData;
+  if (positiveNumber(container?.oneTime?.tmInstall) || positiveNumber(container?.results?.oneTime?.tmInstall)) return true;
+  const lines = Array.isArray(container?.lineItems) ? container.lineItems : [];
+  return lines.some((li) => inferCanonicalServiceKey(li) === 'termite_bait' && isTermiteInstallPresent(li, estData));
 }
 
-function resolveRecurringSlotBigJobDuration(row = {}, estData = {}, serviceKey = '', { capacityLive = false } = {}) {
+function resolveRecurringSlotBigJobDuration(row = {}, estData = {}, serviceKey = '', { capacityLive = false, pricingAuthority = null } = {}) {
   const explicit = positiveNumber(row.estimatedDurationMinutes)
     ?? positiveNumber(row.estimated_duration_minutes)
     ?? positiveNumber(row.durationMinutes);
@@ -800,8 +916,8 @@ function resolveRecurringSlotBigJobDuration(row = {}, estData = {}, serviceKey =
   if (explicit && explicit > ROUTINE_SLOT_THRESHOLD_MINUTES) {
     return capacityLive ? Math.ceil(explicit) : roundUpToQuarterHour(explicit);
   }
-  const isInstall = serviceKey === 'termite_bait' && hasTermiteInstallLine(row, estData);
-  const calibrated = resolveDurationForMappedLine(row, estData, { isInstall });
+  const isInstall = serviceKey === 'termite_bait' && hasTermiteInstallLine(row, estData, pricingAuthority);
+  const calibrated = resolveDurationForMappedLine(row, estData, { isInstall, pricingAuthority });
   if (!calibrated || calibrated <= ROUTINE_SLOT_THRESHOLD_MINUTES) return null;
   return capacityLive ? Math.ceil(calibrated) : roundUpToQuarterHour(calibrated);
 }

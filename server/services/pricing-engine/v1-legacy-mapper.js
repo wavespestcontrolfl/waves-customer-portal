@@ -1650,6 +1650,7 @@ function mapV1ToLegacyShape(v1Result) {
           ...areaAddOnFields(s),
           ...measurementMetadataFields(s),
           ...termiticideMetadataFields(s),
+          ...require('./service-duration').mappedBigJobDurationFields(s),
         })),
       total: oneTimeTotal,
       tmInstall,

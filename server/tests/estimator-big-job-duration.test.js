@@ -33,7 +33,7 @@ const {
 } = require('../services/pricing-engine/service-duration');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { serviceDurationMinutes } = require('../services/service-library');
-const { resolveEstimateSlotProfile } = require('../services/estimate-slot-availability');
+const { resolveEstimateSlotProfile, resolveCatalogSlotProfile } = require('../services/estimate-slot-availability');
 const { durationMinutesForRecurringService } = require('../services/estimate-converter');
 const { _private: adminCustomersPrivate } = require('../routes/admin-customers');
 const estimatePublic = require('../routes/estimate-public');
@@ -481,5 +481,192 @@ describe('2-hour self-book hold acceptance contract, success payload, and office
     const lawnSvc = mappedServices.find((s) => s.service === 'lawn_care');
     expect(lawnSvc.estimatedOnSiteMinutes).toBe(91);
     expect(roundUpToQuarterHour(lawnSvc.estimatedOnSiteMinutes)).toBe(105);
+  });
+});
+
+describe('Codex Round 1 regressions (capacity=true catalog pass, authoritative container revisions, prepay alignment)', () => {
+  test('GATE_SCHEDULING_CAPACITY=true preserves calibrated >60m one-time specialty duration through resolveCatalogSlotProfile', async () => {
+    const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
+    process.env.GATE_SCHEDULING_CAPACITY = 'true';
+    const reservation = require('../services/slot-reservation');
+    const linkSpy = jest.spyOn(reservation, 'catalogLinkForProfile').mockResolvedValue({
+      service_key: 'bed_bug',
+      default_duration_minutes: 60,
+    });
+    try {
+      const bedBug2Est = {
+        estimate_data: {
+          oneTimeBreakdown: { items: [{ service: 'bed_bug', name: 'Bed Bug Treatment', price: 795 }] },
+          engineResult: { lineItems: [{ service: 'bed_bug', rooms: 2, method: 'CHEMICAL', estimatedOnSiteMinutes: 105, price: 795 }] },
+        },
+      };
+      const profile = await resolveCatalogSlotProfile(bedBug2Est, { serviceMode: 'one_time' });
+      expect(profile.durationMinutes).toBe(105);
+      expect(profile.services[0].durationMinutes).toBe(105);
+
+      const bedBug1Est = {
+        estimate_data: {
+          oneTimeBreakdown: { items: [{ service: 'bed_bug', name: 'Bed Bug Treatment', price: 450 }] },
+          engineResult: { lineItems: [{ service: 'bed_bug', rooms: 1, method: 'CHEMICAL', price: 450 }] },
+        },
+      };
+      const routineProfile = await resolveCatalogSlotProfile(bedBug1Est, { serviceMode: 'one_time' });
+      expect(routineProfile.durationMinutes).toBe(60);
+    } finally {
+      linkSpy.mockRestore();
+      if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+      else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
+    }
+  });
+
+  test('non-combined Pest + companion 1-acre Lawn bundle does not inflate the Pest-only Visit 1 slot', () => {
+    const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
+    const prevCombo = process.env.GATE_VISIT_COMBINED_CAPACITY;
+    process.env.GATE_SCHEDULING_CAPACITY = 'plan';
+    delete process.env.GATE_VISIT_COMBINED_CAPACITY;
+    try {
+      const bundleEst = {
+        estimate_data: {
+          services: [
+            { service: 'pest_control', name: 'Pest Control', monthly: 55, visitsPerYear: 4 },
+            { service: 'lawn_care', name: 'Lawn Care', monthly: 149, visitsPerYear: 9, estimatedOnSiteMinutes: 91 },
+          ],
+          engineResult: {
+            property: { homeSqFt: 2000, turfSf: 43560 },
+            lineItems: [
+              { service: 'pest_control', monthly: 55, estimatedOnSiteMinutes: 30 },
+              { service: 'lawn_care', lawnSqFt: 43560, monthly: 149, estimatedOnSiteMinutes: 91 },
+            ],
+          },
+        },
+      };
+      expect(resolveEstimateSlotProfile(bundleEst, { serviceMode: 'recurring' }).durationMinutes).toBe(60);
+    } finally {
+      if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+      else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
+      if (prevCombo === undefined) delete process.env.GATE_VISIT_COMBINED_CAPACITY;
+      else process.env.GATE_VISIT_COMBINED_CAPACITY = prevCombo;
+    }
+  });
+
+  test('authoritative result container wins over stale engineResult on revisions and SERVER reprices (no specItems double-count)', () => {
+    // 1. Mapped 2-room bed bug (populates BOTH result.oneTime.specItems AND result.specItems)
+    // must count ONCE (105m), never double-count to 210m.
+    const bedBug2Engine = generateEstimate({
+      homeSqFt: 2000,
+      footprint: 2000,
+      lotSqFt: 10000,
+      turfSf: 5000,
+      stories: 1,
+      serviceZone: 'A',
+      services: { bedBug: { rooms: 2, method: 'CHEMICAL', severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' } },
+    });
+    const bedBug2Mapped = mapV1ToLegacyShape(bedBug2Engine);
+    expect(bedBug2Mapped.oneTime.specItems[0].estimatedOnSiteMinutes).toBe(105);
+    const mappedVerdict = evaluateMultiHourOfficeSchedule(
+      { estimate_data: { result: bedBug2Mapped, engineResult: bedBug2Engine } },
+      null,
+      { serviceMode: 'one_time' },
+    );
+    expect(mappedVerdict.onSiteMinutes).toBe(105);
+    expect(mappedVerdict.multiHourOfficeSchedule).toBe(false);
+
+    // 2. Revised 1-room -> 3-room bed bug in result beside stale 1-room engineResult -> 150m (>2h hold).
+    const revisedUp = {
+      estimate_data: {
+        result: {
+          oneTime: {
+            items: [],
+            specItems: [{ service: 'bed_bug', name: 'Bed Bug Treatment', rooms: 3, estimatedOnSiteMinutes: 150, price: 1195 }],
+            total: 1195,
+          },
+          specItems: [{ service: 'bed_bug', name: 'Bed Bug Treatment', rooms: 3, estimatedOnSiteMinutes: 150, price: 1195 }],
+        },
+        engineResult: {
+          lineItems: [{ service: 'bed_bug', rooms: 1, method: 'CHEMICAL', estimatedOnSiteMinutes: 60, price: 450 }],
+        },
+      },
+    };
+    const upVerdict = evaluateMultiHourOfficeSchedule(revisedUp, null, { serviceMode: 'one_time' });
+    expect(upVerdict.onSiteMinutes).toBe(150);
+    expect(upVerdict.multiHourOfficeSchedule).toBe(true);
+
+    // 3. Revised 3-room -> 1-room bed bug in result beside stale 3-room engineResult -> 60m (no hold).
+    const revisedDown = {
+      estimate_data: {
+        result: {
+          oneTime: {
+            items: [],
+            specItems: [{ service: 'bed_bug', name: 'Bed Bug Treatment', rooms: 1, price: 450 }],
+            total: 450,
+          },
+        },
+        engineResult: {
+          lineItems: [{ service: 'bed_bug', rooms: 3, method: 'CHEMICAL', estimatedOnSiteMinutes: 150, price: 1195 }],
+        },
+      },
+    };
+    const downVerdict = evaluateMultiHourOfficeSchedule(revisedDown, null, { serviceMode: 'one_time' });
+    expect(downVerdict.onSiteMinutes).toBe(60);
+    expect(downVerdict.multiHourOfficeSchedule).toBe(false);
+
+    // 4. SERVER-authoritative reprice replacing Bora-Care beside stale 3.3h engineResult -> never reads stale engineResult.
+    const serverRepriced = {
+      pricing_authority: 'SERVER',
+      estimate_data: {
+        result: {
+          oneTime: {
+            items: [{ service: 'one_time_pest', name: 'One-Time Pest Control', price: 249 }],
+            specItems: [],
+            total: 249,
+          },
+        },
+        engineResult: {
+          lineItems: [{ service: 'bora_care', atticSqFt: 2400, laborHrs: 3.3, price: 2450 }],
+        },
+      },
+    };
+    const serverVerdict = evaluateMultiHourOfficeSchedule(serverRepriced, null, { serviceMode: 'one_time' });
+    expect(serverVerdict.multiHourOfficeSchedule).toBe(false);
+
+    // 5. Unrevised pre-PR Bora-Care quote (result has bare $2450 row, engineResult has $2450 + laborHrs: 3.3) -> enriches to 198m.
+    const unrevisedPrePr = {
+      estimate_data: {
+        result: {
+          oneTime: {
+            items: [],
+            specItems: [{ service: 'bora_care', name: 'Bora-Care Attic Treatment', price: 2450 }],
+            total: 2450,
+          },
+        },
+        engineResult: {
+          lineItems: [{ service: 'bora_care', atticSqFt: 2400, laborHrs: 3.3, price: 2450 }],
+        },
+      },
+    };
+    const unrevisedVerdict = evaluateMultiHourOfficeSchedule(unrevisedPrePr, null, { serviceMode: 'one_time' });
+    expect(unrevisedVerdict.onSiteMinutes).toBe(198);
+    expect(unrevisedVerdict.multiHourOfficeSchedule).toBe(true);
+  });
+
+  test('closeAnnualPrepayOnBundle closes annualPrepayEligible across root, frequencies, combos, and setup waivers', () => {
+    const bundle = {
+      annualPrepayEligible: true,
+      frequencies: [
+        { key: 'every_6_weeks', annualPrepayEligible: true, monthly: 349 },
+        { key: 'monthly', annualPrepayEligible: true, monthly: 399 },
+      ],
+      hiddenLawnFrequencies: [{ key: 'every_8_weeks', annualPrepayEligible: true }],
+      serviceCadenceCombos: [{ key: 'lawn:every_6_weeks', annualPrepayEligible: true }],
+      setupFee: { service: 'waveguard_setup', amount: 99, waivedWithPrepay: true },
+      firstVisitFees: [{ service: 'waveguard_setup', amount: 99, waivedWithPrepay: true }],
+    };
+    const closed = estimatePublic.closeAnnualPrepayOnBundle(bundle);
+    expect(closed.annualPrepayEligible).toBe(false);
+    expect(closed.frequencies.every((f) => f.annualPrepayEligible === false)).toBe(true);
+    expect(closed.hiddenLawnFrequencies.every((f) => f.annualPrepayEligible === false)).toBe(true);
+    expect(closed.serviceCadenceCombos.every((c) => c.annualPrepayEligible === false)).toBe(true);
+    expect(closed.setupFee.waivedWithPrepay).toBe(false);
+    expect(closed.firstVisitFees[0].waivedWithPrepay).toBe(false);
   });
 });

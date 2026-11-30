@@ -576,6 +576,21 @@ function deadAnimalProfileFields(service, item) {
   return minutes > 0 ? { durationMinutes: minutes } : {};
 }
 
+// Calibrated >60m duration on ordinary one-time specialty rows (e.g. 2-room bed
+// bug chemical = 105m, pre-slab = 78m) so resolveCatalogSlotProfile preserves
+// the calibrated duration under GATE_SCHEDULING_CAPACITY=true instead of
+// dropping back to the 60m catalog default.
+function calibratedOneTimeProfileFields(service, item, estData, rowAuthority) {
+  if (ON_SITE_MINUTE_ENGINE_KEYS.has(service)) return {};
+  const { resolveDurationForMappedLine, roundUpToQuarterHour, ROUTINE_SLOT_THRESHOLD_MINUTES } = require('./pricing-engine/service-duration');
+  const calibrated = resolveDurationForMappedLine(item, estData, {
+    isInstall: true,
+    pricingAuthority: rowAuthority?.pricingAuthority ?? null,
+  });
+  if (!calibrated || calibrated <= ROUTINE_SLOT_THRESHOLD_MINUTES) return {};
+  return { durationMinutes: capacityEnabled() ? Math.ceil(calibrated) : roundUpToQuarterHour(calibrated) };
+}
+
 // Billable one-time services for a one-time accept, so the reserved appointment's
 // service label + notes show the actual mix (e.g. a pest visit plus a separately
 // billed Bora-Care wood treatment) instead of a generic "One-time service" that
@@ -620,6 +635,9 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
       if (existingPrefix && incomingPrefix && existingPrefix === incomingPrefix) {
         existing.rawLabel = existing.rawLabel || existing.label;
         existing.label = existing.rawLabel.slice(0, existing.rawLabel.indexOf(' — ')).trim();
+        if (Number(extraFields.durationMinutes) > (Number(existing.durationMinutes) || 0)) {
+          existing.durationMinutes = Number(extraFields.durationMinutes);
+        }
         return;
       }
     }
@@ -723,7 +741,11 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
     // Third arg is the RAW engine key off the breakdown item — the catalog's
     // identity, distinct from the display category passed first.
     add(category || service || 'one_time_service', label, service || null, item.catalogServiceKey || null,
-      { ...areaAddOnProfileFields(service, item, amount), ...deadAnimalProfileFields(service, item) });
+      {
+        ...areaAddOnProfileFields(service, item, amount),
+        ...deadAnimalProfileFields(service, item),
+        ...calibratedOneTimeProfileFields(service, item, estData, rowAuthority),
+      });
   }
   return rows;
 }
@@ -858,7 +880,7 @@ function seasonalDateSegments(dateFrom, dateTo, seasonal) {
 // the cap lowered would not be a floor. With the capacity gate on the catalog pass
 // sums the same minutes per service (resolveCatalogSlotProfile).
 const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'area_addon_fire_ant_yard', 'rodent_dead_animal_removal']);
-function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null) {
+function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null, pricingAuthority = null) {
   if (serviceMode !== 'one_time') return base;
   let duration = base;
   const addOns = services.filter((row) => ON_SITE_MINUTE_ENGINE_KEYS.has(row.engineKey));
@@ -869,7 +891,7 @@ function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null
   }
   if (estData) {
     const { estimateVisitDurationSummary } = require('./pricing-engine/service-duration');
-    const summary = estimateVisitDurationSummary(estData, { serviceMode: 'one_time' });
+    const summary = estimateVisitDurationSummary(estData, { serviceMode: 'one_time', pricingAuthority });
     if (summary.onSiteMinutes && summary.onSiteMinutes > 60) {
       const calibrated = capacityEnabled()
         ? Math.ceil(summary.onSiteMinutes)
@@ -880,10 +902,11 @@ function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null
   return duration;
 }
 
-function calibratedBigJobDuration(row, estData, serviceKey, preserveCapacity) {
+function calibratedBigJobDuration(row, estData, serviceKey, preserveCapacity, pricingAuthority = null) {
   const { resolveRecurringSlotBigJobDuration } = require('./pricing-engine/service-duration');
   return resolveRecurringSlotBigJobDuration(row, estData, serviceKey, {
     capacityLive: Boolean(capacityEnabled() || preserveCapacity),
+    pricingAuthority,
   });
 }
 
@@ -930,7 +953,8 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
         // cadence catalog link can refuse residential rows (codex r12 P1).
         const rawIdentity = [row.service, row.serviceKey, row.service_key, row.key, row.name, row.label, row.displayName]
           .filter(Boolean).join(' ');
-        const resolvedDuration = calibratedBigJobDuration(row, estData, key, userOpts.preserveCapacity);
+        const pricingAuthority = estimate.pricing_authority ?? estimate.pricingAuthority ?? null;
+        const resolvedDuration = calibratedBigJobDuration(row, estData, key, userOpts.preserveCapacity, pricingAuthority);
         return {
           service: key,
           label,
@@ -967,13 +991,17 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
     }
   }
   const baseSlotDuration = clampDuration(userOpts.durationMinutes || DEFAULT_OPTS.durationMinutes);
-  const singleBigJobDuration = serviceMode !== 'one_time' && !reservationServiceMix
-    ? services.reduce((max, svc) => Math.max(max, Number(svc.durationMinutes) > 60 ? Number(svc.durationMinutes) : 0), 0)
+  const primaryBookedService = serviceMode !== 'one_time' && !reservationServiceMix
+    ? (services.find((svc) => svc.service === 'pest_control') || services[0] || null)
+    : null;
+  const singleBigJobDuration = primaryBookedService && Number(primaryBookedService.durationMinutes) > 60
+    ? Number(primaryBookedService.durationMinutes)
     : 0;
+  const pricingAuthority = estimate.pricing_authority ?? estimate.pricingAuthority ?? null;
   const durationMinutes = reservationServiceMix
     ? reservationServiceMix.durationMinutes
     : Math.max(
-      oneTimeVisitDurationMinutes(baseSlotDuration, services, serviceMode, estData),
+      oneTimeVisitDurationMinutes(baseSlotDuration, services, serviceMode, estData, pricingAuthority),
       singleBigJobDuration,
     );
   const serviceLabel = formatServiceProfileLabel(services)
@@ -1051,9 +1079,13 @@ async function resolveCatalogSlotProfile(estimate, userOpts = {}, conn = db) {
   }
   const capacity = profile.reservationServiceMix
     ? require('./combined-visit-capacity').capacityForServices(services, services.map(service => service.durationMinutes)) : null;
+  const calibratedProfileFloor = !capacity && Number(profile.durationMinutes) > 60
+    ? Number(profile.durationMinutes)
+    : 0;
   return { ...profile, services, serviceLabel: formatServiceProfileLabel(services) || profile.serviceLabel,
     durationMinutes: capacity?.durationMinutes
     || Math.max(services.reduce((total, service) => total + service.durationMinutes, 0) || DEFAULT_OPTS.durationMinutes,
+      calibratedProfileFloor,
       Number(userOpts.durationMinutes) > 0 ? clampDuration(userOpts.durationMinutes) : 0),
   ...(capacity ? { reservationServiceMix: capacity } : {}) };
 }

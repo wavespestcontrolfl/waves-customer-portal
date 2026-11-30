@@ -10790,7 +10790,13 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       return res.status(400).json({ error: 'annual prepay is not available for invoice-mode estimates' });
     }
     if (annualPrepaySelected && !slotId && !existingAppointmentId && !isCommercialAccept) {
-      return res.status(400).json({ error: 'annual prepay requires selecting a service appointment first' });
+      const allowSlotlessTermiteSignBeforePay = require('../services/estimate-converter')
+        .isTermiteAnnualSignBeforePayAccept(estimate, parseEstimateDataSafe(estimate), 'prepay_annual')
+        && require('../services/pricing-engine/service-duration')
+          .evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode: 'recurring' }).multiHourOfficeSchedule;
+      if (!allowSlotlessTermiteSignBeforePay) {
+        return res.status(400).json({ error: 'annual prepay requires selecting a service appointment first' });
+      }
     }
     // A plan-start quote (GATE_PORTAL_PLAN_START) is the portal card's booking path: its accept
     // must carry the visit it books, a held slot or the appointment the page shows, so it never
@@ -29573,6 +29579,21 @@ function withMultiServicePrepayClosed(payload, estData, estimate) {
   };
 }
 
+function closeAnnualPrepayOnBundle(payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const closed = (entry) => ({ ...entry, annualPrepayEligible: false });
+  const noWaiver = (fee) => (fee && fee.waivedWithPrepay === true ? { ...fee, waivedWithPrepay: false } : fee);
+  return {
+    ...payload,
+    annualPrepayEligible: false,
+    ...(Array.isArray(payload.frequencies) ? { frequencies: payload.frequencies.map(closed) } : {}),
+    ...(Array.isArray(payload.hiddenLawnFrequencies) ? { hiddenLawnFrequencies: payload.hiddenLawnFrequencies.map(closed) } : {}),
+    ...(Array.isArray(payload.firstVisitFees) ? { firstVisitFees: payload.firstVisitFees.map(noWaiver) } : {}),
+    ...(payload.setupFee ? { setupFee: noWaiver(payload.setupFee) } : {}),
+    ...(Array.isArray(payload.serviceCadenceCombos) ? { serviceCadenceCombos: payload.serviceCadenceCombos.map(closed) } : {}),
+  };
+}
+
 function finalizePricingBundle(payload = {}, estimate = {}, estData = {}, opts = {}) {
   // Engine-invocation path: the displayed frequencies were priced from a
   // freshly generated anchorEngineResult, NOT the stored estData (codex
@@ -32672,11 +32693,17 @@ async function composeEstimateDataPayload(estimate, {
     // cta.monthlyBilled below are read by the same page, so resolving twice
     // risks handing it two different answers (pre-push audit P1).
     const monthlyBilledEstimate = await estimateRendersMonthlyBilling(estimate);
-    const pricingBundle = await buildPricingBundle(estimate, { monthlyBilled: monthlyBilledEstimate });
+    const rawPricingBundle = await buildPricingBundle(estimate, { monthlyBilled: monthlyBilledEstimate });
     const {
       defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
       multiHourOfficeSchedule, acceptance,
-    } = await resolveEstimateAcceptance(estimate, estimateDataForIntelligence, pricingBundle);
+    } = await resolveEstimateAcceptance(estimate, estimateDataForIntelligence, rawPricingBundle);
+    // Non-sign-before-pay recurring >2h jobs hide self-booking and approve
+    // slotless; close annual prepay on /data so the UI matches /accept's
+    // slot-required prepay guard (Codex r1 P2).
+    const closePrepayForMultiHour = multiHourOfficeSchedule && defaultServiceMode !== 'one_time'
+      && !require('../services/estimate-converter').isTermiteAnnualSignBeforePayAccept(estimate, estimateDataForIntelligence, 'prepay_annual');
+    const pricingBundle = closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle;
     const trenchingReviewBeforeBooking = !quoteRequirement.quoteRequired
       && estimateTrenchingReviewRequired(estimateDataForIntelligence);
     const recurringServicesForIntelligence = recurringServicesWithSupplements(
@@ -34759,3 +34786,4 @@ async function projectPrepayAcceptCredits(estimate, customerId, projectedDue, co
 
 module.exports.oneTimeChoiceClassificationItems = oneTimeChoiceClassificationItems;
 module.exports.projectPrepayAcceptCredits = projectPrepayAcceptCredits;
+module.exports.closeAnnualPrepayOnBundle = closeAnnualPrepayOnBundle;

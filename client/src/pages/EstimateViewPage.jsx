@@ -9462,7 +9462,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // matched combo's server-stamped flag wins (codex r18 P1), a seasonal
     // axis without one disables, then the tier/estimate-level flags.
     let eligible;
-    if (selectedCombo && typeof selectedCombo.annualPrepayEligible === 'boolean') {
+    if (multiHourManualScheduleAccept && pricingState.annualPrepayEligible !== true) {
+      eligible = false;
+    } else if (selectedCombo && typeof selectedCombo.annualPrepayEligible === 'boolean') {
       eligible = selectedCombo.annualPrepayEligible;
     } else {
       eligible = !cadencesRequestSeasonal(serviceCadences)
@@ -9778,6 +9780,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // estimate, which the estimate-level flag alone cannot); a seasonal axis
   // without a stamped combo still disables prepay.
   const annualPrepayEligibleEffective = (() => {
+    if (multiHourManualScheduleAccept && pricing.annualPrepayEligible !== true) return false;
     if (selectedCombo && typeof selectedCombo.annualPrepayEligible === 'boolean') {
       return selectedCombo.annualPrepayEligible;
     }
@@ -11006,7 +11009,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             prefSwitch={seamlessAutoPay && !existingAppointment && serviceMode !== 'one_time'
               && !estimate.billByInvoice && !estimate.siteConfirmationHold
               // Tier-aware: the stored setupFee flag reflects the default
-              // tier; the effective flag already folds the selected one in.
+              // tier; the effective flag already folds the selected one in
+              // (and closes prepay for non-sign-before-pay >2h holds).
               && annualPrepayEligibleEffective
               ? (
                 <button
