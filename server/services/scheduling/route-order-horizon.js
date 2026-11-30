@@ -5,10 +5,10 @@
  * (route_order = NULL) so far-out days never accumulate stale or inverted
  * stop numbers before nightly routing reaches them.
  */
-const { etDateString, addETDays, dateOnlyString } = require('../../utils/datetime-et');
+const { etDateString, addETDays } = require('../../utils/datetime-et');
+const { dateOnlyString, validDateOnly } = require('../../utils/date-only');
 
 const ROUTE_ORDER_HORIZON_DAYS = 14;
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function routeOrderHorizonCutoff(now = new Date()) {
   return etDateString(addETDays(now, ROUTE_ORDER_HORIZON_DAYS));
@@ -16,7 +16,7 @@ function routeOrderHorizonCutoff(now = new Date()) {
 
 function isBeyondRouteOrderHorizon(dateLike, now = new Date()) {
   const dateStr = dateOnlyString(dateLike);
-  if (!dateStr || !ISO_DATE_RE.test(dateStr)) return false;
+  if (!validDateOnly(dateStr)) return false;
   return dateStr > routeOrderHorizonCutoff(now);
 }
 
