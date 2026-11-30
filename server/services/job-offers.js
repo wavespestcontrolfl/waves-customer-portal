@@ -32,13 +32,17 @@ const OUT_STATUSES = ['sent', 'date_requested']; // the offer the applicant can 
 const CLOSED_APPLICATION_STATUSES = ['hired', 'rejected', 'withdrawn'];
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 
+// Suggested day count used only when the owner explicitly supplies a stepRate without a stepEffectiveOn.
+// New offers default to no automatic pay step (Nov 27 Waterfall lock).
+const STEP_SUGGEST_AFTER_DAYS = 90;
+
 const DEFAULTS = Object.freeze({
   jobTitle: 'Pest Control Technician',
   hourlyRate: 23,
-  stepRate: 25,
+  stepRate: null,
   hoursLine: '40 paid hours each full week, four 10-hour days, Monday to Thursday',
   leadDays: 21,
-  stepAfterDays: 90,
+  stepAfterDays: null,
   expiresAfterDays: 7,
 });
 const LIMITS = Object.freeze({ minRate: 15, maxRate: 60, titleChars: 100, hoursChars: 300, nameChars: 120, noteChars: 500 });
@@ -67,7 +71,7 @@ const nextMondayOnOrAfter = (ymd) => addStaffWorkDays(ymd, (8 - dowOf(ymd)) % 7)
  * Monday on or after start + 90 days). Null when that falls past 9999-12-31, which no calendar date can hold.
  */
 function stepDateFor(startDate) {
-  const dayAfter90 = addStaffWorkDays(startDate, DEFAULTS.stepAfterDays);
+  const dayAfter90 = addStaffWorkDays(startDate, DEFAULTS.stepAfterDays ?? STEP_SUGGEST_AFTER_DAYS);
   if (!isYmd(dayAfter90)) return null;
   const monday = nextMondayOnOrAfter(dayAfter90);
   return isYmd(monday) ? monday : null;
@@ -193,7 +197,7 @@ function defaultsFor(now = new Date()) {
     startDate,
     hourlyRate: DEFAULTS.hourlyRate,
     stepRate: DEFAULTS.stepRate,
-    stepEffectiveOn: stepDateFor(startDate),
+    stepEffectiveOn: DEFAULTS.stepRate === null ? null : stepDateFor(startDate),
     hoursLine: DEFAULTS.hoursLine,
   };
 }

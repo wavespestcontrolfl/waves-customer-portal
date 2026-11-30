@@ -1009,6 +1009,7 @@ describe('NotificationBell admin "What to do" and the customer line (GATE_ALERT_
           : { ...list[0], body: 'The accepted lawn plan calls for…', version: 'c'.repeat(32) };
         return jsonResponse({ notifications: list });
       });
+      localStorage.setItem('waves_admin_token', `h.${btoa(JSON.stringify({ role: 'admin' })).replace(/=+$/, '')}.s`);
       render(<NotificationBell type="admin" />);
       open();
       fireEvent.click((await screen.findAllByRole('button', { name: 'What to do' }))[0]);
@@ -1035,6 +1036,7 @@ describe('NotificationBell admin "What to do" and the customer line (GATE_ALERT_
 });
 
 describe('NotificationBell admin "Done" (docs/admin-notifications.md section 4.3)', () => {
+  const staffToken = (role) => `h.${btoa(JSON.stringify({ role })).replace(/=+$/, '')}.s`;
   const rows = () => ([
     { id: 'd1', category: 'schedule', title: 'Schedule: price the series', body: 'Nothing priced.', link: '/admin/dispatch',
       created_at: new Date().toISOString(), read_at: null, version: '0123456789abcdef0123456789abcdef' },
@@ -1042,6 +1044,7 @@ describe('NotificationBell admin "Done" (docs/admin-notifications.md section 4.3
       created_at: new Date().toISOString(), read_at: null },
   ]);
   const setup = () => {
+    localStorage.setItem('waves_admin_token', staffToken('admin'));
     global.fetch = vi.fn(async (url, options = {}) => {
       if (String(url).includes('/unread-count')) return jsonResponse({ count: 2 });
       if (options.method === 'PUT') return jsonResponse({ success: true, updated: true });
@@ -1081,6 +1084,7 @@ describe('NotificationBell admin "Done" (docs/admin-notifications.md section 4.3
   });
 
   it('Load more continues from the server cursor, not an offset, so rows done meanwhile skip nothing', async () => {
+    localStorage.setItem('waves_admin_token', staffToken('admin'));
     const recent = Array.from({ length: 30 }, (_, i) => ({ ...NOTIFICATIONS[0], id: `recent-${i}`, title: `Recent alert ${i}`, read_at: new Date().toISOString() }));
     const cursor = '2026-09-30T11:31:00.000Z~00000000-0000-4000-8000-000000000029';
     global.fetch = vi.fn(async (url, options) => {
@@ -1113,6 +1117,7 @@ describe('NotificationBell admin "Done" (docs/admin-notifications.md section 4.3
   });
 
   it('keeps the row and re-fetches the list when the row changed since it was shown (409)', async () => {
+    localStorage.setItem('waves_admin_token', staffToken('admin'));
     let listCalls = 0;
     global.fetch = vi.fn(async (url, options = {}) => {
       if (options.method === 'PUT') return { ok: false, status: 409, json: async () => ({ error: 'changed' }) };
@@ -1132,6 +1137,15 @@ describe('NotificationBell admin "Done" (docs/admin-notifications.md section 4.3
     render(<NotificationBell type="customer" />);
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
     await screen.findAllByText('Visit completed');
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+  });
+
+  it('offers no Done to a technician role hint', async () => {
+    setup();
+    localStorage.setItem('waves_admin_token', staffToken('technician'));
+    render(<NotificationBell type="admin" />);
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+    await screen.findByText('Schedule: price the series');
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
   });
 });
@@ -2204,6 +2218,7 @@ describe('NotificationBell admin — ranked list with an Area chip', () => {
   });
 
   it('Done removes only that row and the rest keep the server order', async () => {
+    localStorage.setItem('waves_admin_token', `h.${btoa(JSON.stringify({ role: 'admin' })).replace(/=+$/, '')}.s`);
     serve();
     await open();
     const done = within(screen.getByText('Newer needs-you alert').closest('div[style*="min-height"]')).getByRole('button', { name: /done/i });

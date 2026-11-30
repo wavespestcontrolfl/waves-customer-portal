@@ -302,10 +302,14 @@ describe('PUT /:id/done and /:id/reopen', () => {
   const VERSION = 'a'.repeat(32);
   afterEach(() => jest.restoreAllMocks());
 
-  test('done: marks the persisted row by the caller, under their role, with an optional resolution', async () => {
+  test('done: is behind requireAdmin and marks the persisted row by the admin, with an optional resolution', async () => {
+    const { requireAdmin } = require('../middleware/admin-auth');
+    const layer = router.stack.find(l => l.route?.path === '/:id/done' && l.route.methods.put);
+    expect(layer.route.stack).toHaveLength(2); // requireAdmin, then the handler
+    expect(layer.route.stack[0].handle).toBe(requireAdmin);
     const done = jest.spyOn(NotificationService, 'markAdminDone').mockResolvedValue(1);
-    const res = await call(routeHandler('/:id/done', 'put'), { params: { id: 'n1' }, body: { resolution: 'Called back', version: VERSION }, techRole: 'technician', technicianId: 42 });
-    expect(done).toHaveBeenCalledWith(['n1'], { by: '42', resolution: 'Called back', role: 'technician', technicianId: 42, expectedVersion: VERSION });
+    const res = await call(routeHandler('/:id/done', 'put'), { params: { id: 'n1' }, body: { resolution: 'Called back', version: VERSION }, techRole: 'admin', technicianId: 42 });
+    expect(done).toHaveBeenCalledWith(['n1'], { by: '42', resolution: 'Called back', role: 'admin', technicianId: 42, expectedVersion: VERSION });
     expect(res.json).toHaveBeenCalledWith({ success: true, updated: true });
   });
 
