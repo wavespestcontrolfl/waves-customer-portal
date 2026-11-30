@@ -163,7 +163,7 @@ describe('Tech Scoreboard v2 tab', () => {
     expect(screen.getByText('Hire date not on file')).toBeInTheDocument();
   });
 
-  it('explains that monthly score bonuses begin Jan 2027 when viewing a 2026 month', async () => {
+  it('explains that monthly score bonuses and busy-season top prize begin in 2027 when viewing a 2026 month', async () => {
     await showBoard({
       ...BOARD_V2,
       month: '2026-11',
@@ -172,8 +172,13 @@ describe('Tech Scoreboard v2 tab', () => {
         monthlyBonusEligible: false, monthlyBonusCents: 0, monthlyBonusPaid: false, monthlyBonusPayDate: null,
         reviewBonusCents: 3000, totalCents: 3000,
       },
+      busySeason: {
+        ...BOARD_V2.busySeason,
+        year: 2026, eligible: false, qualified: false, prizeCents: 0, altPaidDaysOff: 0, payDate: null, choice: null,
+      },
     });
     expect(screen.getByText('Monthly score bonuses begin Jan 2027.')).toBeInTheDocument();
+    expect(screen.getByText(/Busy-season top prize starts Mar 2027/i)).toBeInTheDocument();
   });
 
   it('availability hook fails closed and 404 renders nothing without asking for year-statement', async () => {

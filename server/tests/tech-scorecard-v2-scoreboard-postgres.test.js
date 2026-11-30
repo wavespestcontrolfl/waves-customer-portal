@@ -175,7 +175,8 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     expect(board.monthly).toMatchObject({ complete: true, score: 92, tier: 'gold', safetyCapped: false });
     expect(board.monthly.parts).toHaveLength(6);
     expect(board.monthly.parts.map((p) => p.key)).not.toContain('ownerRating');
-    expect(board.streak).toMatchObject({ consecutiveGoldPrior: 5, currentGoldStreak: 6, streakBonusUnlocked: true });
+    expect(board.streak).toMatchObject({ consecutiveGoldPrior: 6, currentGoldStreak: 7, streakBonusUnlocked: true });
+    expect(board.streak.chips).toHaveLength(6);
     expect(board.reviews).toMatchObject({ count: 8, countedCount: 8, earnedCents: 16000, stepReached: true });
     expect(board.reviews.latestReview).toMatchObject({ earnedDate: '2027-07-09', amountCents: 2000 });
     // $300 3rd+ straight Gold + $160 reviews = $460
@@ -221,7 +222,8 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     expect(afterPaid.reviews).toMatchObject({ count: 8, paidCount: 8, earnedCents: 16000, stepReached: true });
     expect(afterPaid.moneyThisMonth).toMatchObject({ monthlyBonusCents: 30000, reviewBonusCents: 16000, totalCents: 46000 });
 
-    // Pre-2027 month (before FIRST_MONTHLY_BONUS_MONTH = '2027-01') never estimates a monthly bonus or payday
+    // Pre-2027 month (before FIRST_MONTHLY_BONUS_MONTH = '2027-01' and FIRST_SEASON_YEAR = 2027)
+    // never estimates a monthly bonus or 2026 busy-season top prize
     const pre2027 = await scoreboardV2.getScoreboardV2(techId, {
       month: '2026-11', now: new Date('2026-11-29T16:00:00Z'),
     });
@@ -229,6 +231,42 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     expect(pre2027.moneyThisMonth).toMatchObject({
       monthlyBonusEligible: false, monthlyBonusCents: 0, monthlyBonusPaid: false, monthlyBonusPayDate: null,
     });
+    expect(pre2027.busySeason).toMatchObject({
+      year: 2026, eligible: false, qualified: false, prizeCents: 0, altPaidDaysOff: 0, payDate: null, choice: null,
+    });
+
+    // Unpaid review whose Google review disappeared (missing_since) or dropped below minRating is excluded (7 valid -> $105, NOT 8 -> $160)
+    const tech2 = randomUUID();
+    await trx('technicians').insert({
+      id: tech2, name: 'Sample ReviewFilter', role: 'technician', employment_type: 'w2', employment_status: 'active',
+      active: true, field_dispatchable: true, hire_date: '2026-01-10',
+    });
+    const [missingReview] = await trx('google_reviews').insert({
+      location_id: 'loc-test', star_rating: 5, missing_since: new Date('2027-06-20T12:00:00Z'),
+    }).returning('id');
+    const [lowReview] = await trx('google_reviews').insert({
+      location_id: 'loc-test', star_rating: 3,
+    }).returning('id');
+    for (let i = 1; i <= 7; i += 1) {
+      await trx('review_incentive_payouts').insert({
+        technician_id: tech2, source: 'google_review', status: 'earned', amount_cents: 1500,
+        earned_at: `2027-06-0${i}T16:00:00Z`,
+      });
+    }
+    await trx('review_incentive_payouts').insert([
+      {
+        technician_id: tech2, source: 'google_review', status: 'earned', amount_cents: 1500,
+        earned_at: '2027-06-15T16:00:00Z', google_review_id: missingReview.id || missingReview,
+      },
+      {
+        technician_id: tech2, source: 'google_review', status: 'earned', amount_cents: 1500,
+        earned_at: '2027-06-16T16:00:00Z', google_review_id: lowReview.id || lowReview,
+      },
+    ]);
+    const filtered = await scoreboardV2.getScoreboardV2(tech2, {
+      month: '2027-06', now: new Date('2027-06-25T16:00:00Z'),
+    });
+    expect(filtered.reviews).toMatchObject({ count: 7, countedCount: 7, earnedCents: 10500, stepReached: false });
   });
 
   it('loads real Waiting-on-you queue (truck photo check joined to technicians.name, prize choices, missing hire date) and resolves actions via admin routes', async () => {

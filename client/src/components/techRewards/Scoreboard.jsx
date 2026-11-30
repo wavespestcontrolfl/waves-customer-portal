@@ -214,13 +214,15 @@ function StreakAndSeasonCard({ streak, busySeason, onSelectPrizeChoice, prizeBus
       ? `${streak.currentGoldStreak} straight Gold ${streak.currentGoldStreak === 1 ? 'month' : 'months'} — reach 3 in a row for $300/mo.`
       : 'Score 90+ for 3 straight months to unlock $300/mo.';
 
-  const prizeStatus = busySeason.paidCents != null
-    ? `Paid ${centsToDollars(busySeason.paidCents)} on paycheck.`
-    : busySeason.choice === 'paid_days_off'
-      ? 'Elected: 2 paid days off (cash payout skipped).'
-      : busySeason.qualified
-        ? `Qualified! $500 flat (or 2 paid days off) due ${dayLabel(busySeason.payDate)}.`
-        : `${busySeason.goldMonths} of ${busySeason.requiredGoldMonths} Gold months needed (Mar–Aug). Paid ${dayLabel(busySeason.payDate)}.`;
+  const prizeStatus = busySeason.eligible === false
+    ? 'Busy-season top prize starts Mar 2027 ($500 flat or 2 paid days off for Gold in 5 of 6 months).'
+    : busySeason.paidCents != null
+      ? `Paid ${centsToDollars(busySeason.paidCents)} on paycheck.`
+      : busySeason.choice === 'paid_days_off'
+        ? 'Elected: 2 paid days off (cash payout skipped).'
+        : busySeason.qualified && busySeason.payDate
+          ? `Qualified! $500 flat (or 2 paid days off) due ${dayLabel(busySeason.payDate)}.`
+          : `${busySeason.goldMonths} of ${busySeason.requiredGoldMonths} Gold months needed (Mar–Aug).${busySeason.payDate ? ` Paid ${dayLabel(busySeason.payDate)}.` : ''}`;
 
   return <div className="grid gap-4 lg:grid-cols-2">
     <Card className="grid gap-3 p-4" aria-label="Gold streak">
@@ -243,7 +245,7 @@ function StreakAndSeasonCard({ streak, busySeason, onSelectPrizeChoice, prizeBus
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
         {busySeason.months.map(chip => <MonthChip key={chip.month} chip={chip} />)}
       </div>
-      {onSelectPrizeChoice && busySeason.year >= 2027 && busySeason.paidCents == null && (
+      {onSelectPrizeChoice && busySeason.eligible !== false && busySeason.year >= 2027 && busySeason.paidCents == null && (
         <div className="flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-2">
           <span className="text-ui-caption text-ink-secondary">Top prize choice:</span>
           <Button

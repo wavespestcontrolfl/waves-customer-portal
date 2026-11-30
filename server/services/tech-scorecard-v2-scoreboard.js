@@ -235,25 +235,31 @@ async function readTechnician(conn, technicianId) {
   };
 }
 
-async function readMonthlyReviewPayouts(conn, technicianId, yearMonth) {
+async function readMonthlyReviewPayouts(conn, technicianId, yearMonth, policy) {
   const { from, to } = v2Calc.monthWindow(yearMonth);
-  const rows = await conn('review_incentive_payouts')
-    .where({ technician_id: technicianId })
-    .whereIn('source', reviewIncentives.PAYOUT_ELIGIBLE_SOURCES)
-    .whereRaw("COALESCE(status, '') NOT IN ('voided', 'cancelled', 'rejected', 'reversed')")
-    .whereRaw(`(COALESCE(earned_at, created_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date >= ?::date`, [from])
-    .whereRaw(`(COALESCE(earned_at, created_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date <= ?::date`, [to])
-    .orderBy('earned_at', 'asc')
-    .orderBy('id', 'asc')
+  const minRating = Math.max(1, Number.parseInt(policy?.minRating, 10) || 1);
+  return conn('review_incentive_payouts as p')
+    .leftJoin('google_reviews as gr', 'p.google_review_id', 'gr.id')
+    .where({ 'p.technician_id': technicianId })
+    .whereIn('p.source', reviewIncentives.PAYOUT_ELIGIBLE_SOURCES)
+    .whereIn('p.status', ['earned', 'paid'])
+    .where('p.amount_cents', '>', 0)
+    .whereRaw(
+      "(p.status = 'paid' OR p.google_review_id IS NULL OR (gr.id IS NOT NULL AND gr.missing_since IS NULL AND COALESCE(gr.star_rating, 0) >= ?))",
+      [minRating],
+    )
+    .whereRaw(`(COALESCE(p.earned_at, p.created_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date >= ?::date`, [from])
+    .whereRaw(`(COALESCE(p.earned_at, p.created_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date <= ?::date`, [to])
+    .orderBy('p.earned_at', 'asc')
+    .orderBy('p.id', 'asc')
     .select(
-      'id',
-      'source',
-      'status',
-      'amount_cents',
-      'earned_at',
-      conn.raw(`to_char((COALESCE(earned_at, created_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date, 'YYYY-MM-DD') AS earned_date`),
+      'p.id',
+      'p.source',
+      'p.status',
+      'p.amount_cents',
+      'p.earned_at',
+      conn.raw(`to_char((COALESCE(p.earned_at, p.created_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date, 'YYYY-MM-DD') AS earned_date`),
     );
-  return rows;
 }
 
 function monthEligibleForTech(ym, hireDate) {
@@ -295,7 +301,7 @@ function countConsecutiveGoldPrior(orderedPriorMonths) {
   return count;
 }
 
-async function readStreakBlock(getMonth, targetMonth) {
+async function readStreakBlock(getMonth, targetMonth, hireDate) {
   const months = [];
   let cursor = targetMonth;
   for (let i = 0; i < STREAK_CHIP_COUNT; i += 1) {
@@ -306,9 +312,16 @@ async function readStreakBlock(getMonth, targetMonth) {
   for (const ym of months) {
     results.push(await getMonth(ym));
   }
-  const prior = results.slice(0, -1);
   const current = results[results.length - 1];
-  const consecutiveGoldPrior = countConsecutiveGoldPrior(prior);
+  // Count consecutive Gold months independently of the 6-chip window back to FIRST_MONTHLY_BONUS_MONTH.
+  let consecutiveGoldPrior = 0;
+  let priorCursor = v2Calc.previousYearMonth(targetMonth);
+  while (priorCursor >= FIRST_MONTHLY_BONUS_MONTH && monthEligibleForTech(priorCursor, hireDate)) {
+    const priorMonth = await getMonth(priorCursor);
+    if (!priorMonth.complete || priorMonth.tier !== 'gold') break;
+    consecutiveGoldPrior += 1;
+    priorCursor = v2Calc.previousYearMonth(priorCursor);
+  }
   let currentStreak = 0;
   if (current.complete && current.tier === 'gold' && targetMonth >= FIRST_MONTHLY_BONUS_MONTH) {
     currentStreak = consecutiveGoldPrior + 1;
@@ -319,6 +332,7 @@ async function readStreakBlock(getMonth, targetMonth) {
     consecutiveGoldPrior,
     currentGoldStreak: currentStreak,
     streakBonusUnlocked: current.complete && current.tier === 'gold'
+      && targetMonth >= FIRST_MONTHLY_BONUS_MONTH
       && consecutiveGoldPrior >= v2Calc.GOLD_STREAK_PRIOR_REQUIRED,
     chips: results.map((m) => ({
       month: m.month,
@@ -332,7 +346,8 @@ async function readStreakBlock(getMonth, targetMonth) {
 
 async function readBusySeasonBlock(conn, technicianId, seasonYear, today, getMonth) {
   const win = v2Calc.seasonWindowV2(seasonYear);
-  const payDate = v2Calc.seasonTopPrizePayDate(seasonYear);
+  const eligible = seasonYear >= FIRST_SEASON_YEAR;
+  const payDate = eligible ? v2Calc.seasonTopPrizePayDate(seasonYear) : null;
   const status = today < win.start ? 'upcoming' : (today <= win.end ? 'running' : 'final');
   const monthResults = [];
   for (const mm of v2Monthly.SEASON_MONTHS) {
@@ -340,14 +355,15 @@ async function readBusySeasonBlock(conn, technicianId, seasonYear, today, getMon
   }
   const monthlyScores = monthResults.map((m) => (m.complete ? m.score : null));
   const evaluated = v2Calc.seasonTopPrize({ monthlyScores });
-  const choice = seasonYear >= FIRST_SEASON_YEAR
+  const choice = eligible
     ? await getSeasonPrizeChoice(conn, technicianId, seasonYear)
-    : 'cash';
-  const paidCents = seasonYear >= FIRST_SEASON_YEAR
+    : null;
+  const paidCents = eligible
     ? await seasonTopPrizePaidCents(conn, technicianId, seasonYear)
     : null;
   return {
     year: seasonYear,
+    eligible,
     start: win.start,
     end: win.end,
     payDate,
@@ -356,9 +372,9 @@ async function readBusySeasonBlock(conn, technicianId, seasonYear, today, getMon
     requiredGoldMonths: v2Calc.SEASON_TOP_PRIZE_MIN_GOLD_MONTHS,
     scoredMonths: evaluated.scoredMonths,
     averageScore: evaluated.averageScore,
-    qualified: evaluated.qualified,
-    prizeCents: v2Calc.SEASON_TOP_PRIZE_CENTS,
-    altPaidDaysOff: v2Calc.SEASON_TOP_PRIZE_PAID_DAYS_OFF,
+    qualified: eligible && evaluated.qualified,
+    prizeCents: eligible ? v2Calc.SEASON_TOP_PRIZE_CENTS : 0,
+    altPaidDaysOff: eligible ? v2Calc.SEASON_TOP_PRIZE_PAID_DAYS_OFF : 0,
     choice,
     paidCents,
     months: monthResults.map((m) => ({
@@ -403,7 +419,7 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today) 
   const technician = await readTechnician(conn, technicianId);
   const getMonth = await createMonthReader(conn, technicianId, technician.hireDate, currentMonth);
   const monthlyRaw = await getMonth(targetMonth);
-  const streak = await readStreakBlock(getMonth, targetMonth);
+  const streak = await readStreakBlock(getMonth, targetMonth, technician.hireDate);
   const monthlyBonusEligible = targetMonth >= FIRST_MONTHLY_BONUS_MONTH;
   const estimatedMonthlyBonusCents = monthlyBonusEligible && monthlyRaw.complete
     ? v2Calc.monthlyBonusCents({ score: monthlyRaw.score, consecutiveGoldPrior: streak.consecutiveGoldPrior })
@@ -412,7 +428,7 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today) 
     ? await monthlyBonusPaidCents(conn, technicianId, targetMonth)
     : null;
   const reviewPolicy = await reviewIncentives.getPolicy(conn);
-  const payoutRows = await readMonthlyReviewPayouts(conn, technicianId, targetMonth);
+  const payoutRows = await readMonthlyReviewPayouts(conn, technicianId, targetMonth, reviewPolicy);
   const paidLines = await readMonthlyPaidReviewLines(conn, technicianId, payoutRows);
   const reviews = summarizeMonthlyReviews(payoutRows, reviewPolicy, paidLines);
   const seasonYear = Number(targetMonth.slice(0, 4));
