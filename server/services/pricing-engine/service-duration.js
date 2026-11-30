@@ -1049,18 +1049,28 @@ function buildMultiHourAcceptNotification({ customerName = '', serviceLabel = 'O
   };
 }
 
+const ONE_TIME_SNAPSHOT_RE = /^one_time_|^area_addon_|install|exclusion|sanitation|trapping|trench|liquid|bora|pre_slab|bed_bug|flea|wasp|roach|dethatch|plugging|top_dress|foam_drill|dead_animal|stinging/;
+const RECURRING_CATALOG_PREFIXES = [
+  'pest_general_', 'pest_quarterly', 'pest_bimonthly', 'pest_monthly',
+  'lawn_care_', 'lawn_program', 'lawn_6week', 'lawn_monthly',
+  'tree_shrub_', 'mosquito_seasonal', 'mosquito_monthly', 'mosquito_misting_service',
+  'termite_bait', 'termite_active_', 'rodent_bait', 'palm_injection', 'foam_recurring',
+  'commercial_pest', 'commercial_lawn', 'commercial_tree', 'commercial_mosquito', 'commercial_termite', 'commercial_rodent',
+];
+
 function inferHeldReservationServiceMode(holdRow = null) {
   if (!holdRow || typeof holdRow !== 'object') return null;
   if (holdRow.reservation_service_mix) return 'recurring';
   const text = `${holdRow.service_type || ''} ${holdRow.notes || ''}`;
   if (/\bone[- ]?time\b/i.test(text)) return 'one_time';
   const snap = String(holdRow.service_key_snapshot || '').trim().toLowerCase();
-  if (snap) {
-    if (snap.startsWith('one_time_')) return 'one_time';
-    const canonical = inferCanonicalServiceKey({ service_key: snap });
-    if (canonical) return RECURRING_SERVICE_KEYS.has(canonical) ? 'recurring' : 'one_time';
+  if (!snap) return null;
+  if (TERMITE_INSTALL_KEYS.has(snap) || ONE_TIME_SNAPSHOT_RE.test(snap)) return 'one_time';
+  if (RECURRING_SERVICE_KEYS.has(snap) || RECURRING_CATALOG_PREFIXES.some((p) => snap.startsWith(p))) {
+    return 'recurring';
   }
-  return null;
+  const canonical = inferCanonicalServiceKey({ service_key: snap });
+  return canonical && RECURRING_SERVICE_KEYS.has(canonical) ? 'recurring' : 'one_time';
 }
 
 module.exports = {

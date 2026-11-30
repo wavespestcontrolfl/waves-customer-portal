@@ -1101,4 +1101,15 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
     expect(src).toContain('&& !multiHourForcesReactView');
     expect(src).toContain('planQuoteForcesReactView || multiHourForcesReactView)');
   });
+
+  test('inferHeldReservationServiceMode recognizes cadence-specific recurring catalog snapshots vs one-time snapshots', () => {
+    const { inferHeldReservationServiceMode } = require('../services/pricing-engine/service-duration');
+    expect(inferHeldReservationServiceMode({ service_key_snapshot: 'pest_general_quarterly', service_type: 'Pest Control' })).toBe('recurring');
+    expect(inferHeldReservationServiceMode({ service_key_snapshot: 'lawn_care_enhanced', service_type: 'Lawn Care' })).toBe('recurring');
+    expect(inferHeldReservationServiceMode({ service_key_snapshot: 'tree_shrub_6week', service_type: 'Tree & Shrub Care' })).toBe('recurring');
+    expect(inferHeldReservationServiceMode({ service_key_snapshot: 'mosquito_seasonal', service_type: 'Mosquito Control' })).toBe('recurring');
+    expect(inferHeldReservationServiceMode({ service_key_snapshot: 'one_time_pest', service_type: 'One-Time Pest Control' })).toBe('one_time');
+    expect(inferHeldReservationServiceMode({ service_key_snapshot: 'bed_bug', service_type: 'Bed Bug Treatment' })).toBe('one_time');
+    expect(inferHeldReservationServiceMode({ service_key_snapshot: 'termite_installation_setup', service_type: 'Trelona Installation' })).toBe('one_time');
+  });
 });
