@@ -21,12 +21,14 @@ const knowledgeAudience = (req) => (isTechnicianRequest(req)
 const isTechnicianAudience = (context) => context?.audience === TECHNICIAN_AUDIENCE;
 
 // Apply fail-closed technician visibility predicate to a knowledge_base query.
+// Uses an exact literal prefix check (not LIKE) so `_` is never treated as a
+// SQL single-character wildcard blocking `wiki/protocols/...` articles.
 function applyTechnicianKbScope(queryBuilder) {
   return queryBuilder
     .where('visible_to_techs', true)
     .whereRaw('active IS NOT FALSE')
     .whereRaw("(status = 'active' OR status IS NULL)")
-    .whereRaw("COALESCE(path, '') NOT LIKE 'wiki/_%'");
+    .whereRaw("LEFT(COALESCE(path, ''), 6) <> 'wiki/_'");
 }
 
 // "Best Price: $X (<vendor>)" lines written by the legacy sync before the

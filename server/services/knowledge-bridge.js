@@ -129,7 +129,7 @@ function applyKbAudienceGate(queryBuilder, audienceOpts) {
   if (audienceOpts.visibleToTechsOnly) {
     qb = qb
       .where('visible_to_techs', true)
-      .whereRaw("COALESCE(path, '') NOT LIKE 'wiki/_%'");
+      .whereRaw("LEFT(COALESCE(path, ''), 6) <> 'wiki/_'");
   }
   if (audienceOpts.kbCategories) qb = qb.whereIn('category', audienceOpts.kbCategories);
   return qb;
