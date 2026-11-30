@@ -363,4 +363,86 @@ describe('staff session hardening (12h access TTL, jti revocation, HttpOnly refr
 
     expect(await staffCanViewSuppressed({ headers: { authorization: `Bearer ${token}` } })).toBe(false);
   });
+
+  test('POST /logout accepts a validly signed expired access token and revokes + clears the 30-day refresh cookie', async () => {
+    const expiredAccess = jwt.sign({
+      technicianId: mockTechRow.id,
+      role: 'admin',
+      name: 'Field Admin',
+      type: 'access',
+      jti: 'expired-access-jti-123456',
+      tokenVersion: 2,
+      iat: Math.floor(Date.now() / 1000) - 15 * 3600,
+      exp: Math.floor(Date.now() / 1000) - 3 * 3600,
+    }, SECRET);
+    const liveRefresh = jwt.sign({
+      technicianId: mockTechRow.id,
+      type: 'refresh',
+      jti: 'live-refresh-jti-12345678',
+      tokenVersion: 2,
+    }, SECRET, { expiresIn: '30d' });
+
+    // Expired access token is STILL rejected on normal admin endpoints
+    const meRes = makeRes();
+    const meNext = jest.fn();
+    await adminAuthenticate({
+      method: 'GET',
+      headers: { authorization: `Bearer ${expiredAccess}` },
+      baseUrl: '/api/admin/auth',
+      path: '/me',
+    }, meRes, meNext);
+    expect(meNext).not.toHaveBeenCalled();
+    expect(meRes.statusCode).toBe(401);
+    expect(meRes.body.code).toBe('TOKEN_EXPIRED');
+
+    // Forged expired token is STILL rejected on POST /logout
+    const forgedAccess = jwt.sign({
+      technicianId: mockTechRow.id,
+      role: 'admin',
+      type: 'access',
+      jti: 'forged-access-jti-1234567',
+      tokenVersion: 2,
+    }, 'wrong-secret', { expiresIn: -60 });
+    const forgedRes = makeRes();
+    const forgedNext = jest.fn();
+    await adminAuthenticate({
+      method: 'POST',
+      headers: { authorization: `Bearer ${forgedAccess}` },
+      baseUrl: '/api/admin/auth',
+      path: '/logout',
+    }, forgedRes, forgedNext);
+    expect(forgedNext).not.toHaveBeenCalled();
+    expect(forgedRes.statusCode).toBe(401);
+
+    // Validly signed expired access token passes adminAuthenticate on POST /logout and revokes the refresh cookie
+    const logoutReq = {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${expiredAccess}`,
+        cookie: `${REFRESH_COOKIE}=${liveRefresh}`,
+      },
+      baseUrl: '/api/admin/auth',
+      path: '/logout',
+    };
+    const logoutRes = makeRes();
+    const logoutNext = jest.fn();
+    await adminAuthenticate(logoutReq, logoutRes, logoutNext);
+    expect(logoutNext).toHaveBeenCalled();
+
+    await logout(logoutReq, logoutRes, jest.fn((e) => { throw e; }));
+    expect(logoutRes.statusCode).toBe(200);
+    expect(revokedStore.has('live-refresh-jti-12345678')).toBe(true);
+    expect(logoutRes.cleared.some((c) => c.name === REFRESH_COOKIE)).toBe(true);
+
+    // Replaying that refresh cookie afterward is refused
+    const replayRes = makeRes();
+    await refreshSession({
+      headers: {
+        'x-waves-refresh': '1',
+        cookie: `${REFRESH_COOKIE}=${liveRefresh}`,
+      },
+    }, replayRes, jest.fn((e) => { throw e; }));
+    expect(replayRes.statusCode).toBe(401);
+    expect(replayRes.body.code).toBe('TOKEN_REVOKED');
+  });
 });

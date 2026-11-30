@@ -8055,8 +8055,10 @@ the cookie and answers 403 `PASSWORD_CHANGE_REQUIRED`) and `sessionMfaBlock`
 (else clears the cookie and answers 401 `MFA_REQUIRED` or 403
 `MFA_ENROLLMENT_REQUIRED`), preserves still-valid `mfa`, `mfaRecoveryUntil`, and
 `googleAuthAt` without extending their windows, refreshes `waves_admin`, and
-answers `{ token, user }`. An ordinary `POST /logout` revokes both the access
-token `jti` and the matching staff member's `waves_admin_refresh` cookie `jti` in
+answers `{ token, user }`. An ordinary `POST /logout` accepts a validly signed expired staff access JWT
+(HS256 signature, active staff row, matching `auth_token_version`) so signing
+out after the 12-hour access window still revokes both the access token `jti`
+and the matching staff member's `waves_admin_refresh` cookie `jti` in
 `staff_revoked_tokens`, clears `waves_admin_refresh`, `waves_staff_device`, and
 `waves_admin`, and disconnects only the live sockets opened with the departing
 token (matched by `jti`), while `/logout-all` and credential changes bump
