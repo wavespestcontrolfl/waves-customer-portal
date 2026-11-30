@@ -169,7 +169,8 @@ async function lockAndReverifyConfirmChain(trx, { verifyArgs, proof1, dateStr, t
 
 function confirmVerifyInput(trx, opts) {
   if (!opts) return null;
-  const dateStr = String(opts.date || '').slice(0, 10);
+  const { dateOnlyString } = require('../../utils/date-only');
+  const dateStr = dateOnlyString(opts.date);
   const startMin = minutesOf(String(opts.startTime || '').slice(0, 5));
   if (!opts.techId || !dateStr || !Number.isFinite(startMin)) return null;
   return {

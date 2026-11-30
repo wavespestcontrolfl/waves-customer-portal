@@ -897,8 +897,8 @@ async function saveVisitPin(svc, location, address) {
 }
 
 function rescheduleAvailabilityPayload(availability, range) {
-  const { stripMakeRoomFlag } = require('./booking')._internals;
-  const clean = stripMakeRoomFlag(availability);
+  const stripMakeRoomFlag = require('./booking')._internals?.stripMakeRoomFlag;
+  const clean = typeof stripMakeRoomFlag === 'function' ? stripMakeRoomFlag(availability) : availability;
   return {
     slots: clean.slots,
     days: clean.days,

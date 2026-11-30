@@ -2192,6 +2192,41 @@ async function maybeAddBookingMakeRoomSlot(opts) {
   }
 }
 
+function callbackExpectedIdentityOf(callbackVisit) {
+  return callbackVisit?.expectedIdentity || null;
+}
+
+function resolveMakeRoomCommitFlag(callbackVisit, signedMakeRoom) {
+  return callbackVisit ? Boolean(callbackVisit.allowMakeRoom) : Boolean(signedMakeRoom);
+}
+
+function confirmOfferGrace(callbackVisit, slotDateStr, slotSig) {
+  return callbackVisit
+    ? (bookArrivalGraceOffersLive() ? bookArrivalGraceMinutes({ date: slotDateStr }) : 0)
+    : slotOfferFieldGrace(slotSig);
+}
+
+function toDayBucketSlot(slot) {
+  return {
+    start_time: slot.start_time,
+    end_time: slot.end_time,
+    start_label: slot.start_label,
+    end_label: slot.end_label,
+    detour_minutes: slot.detour_minutes,
+    reason: proximityReason(slot.detour_minutes),
+    // Opaque identifiers the confirm step will replay
+    technician_id: slot.technician_id,
+    slot_sig: slot.slot_sig,
+    rank: slot.rank,
+    ...(slot.make_room ? { make_room: true } : {}),
+    // Legacy aliases (existing BookingPage reads these)
+    startTime24: slot.start_time,
+    endTime24: slot.end_time,
+    start: minToTime12(timeToMin(slot.start_time)),
+    end: minToTime12(timeToMin(slot.end_time)),
+  };
+}
+
 function verifyBookingOfferAuth({ callbackVisit, serviceKey, offerParams, slotSig }) {
   if (callbackVisit) {
     return { ok: true, signedMakeRoom: false, allowMakeRoomCommit: Boolean(callbackVisit.allowMakeRoom) };
@@ -2208,6 +2243,13 @@ function verifyBookingOfferAuth({ callbackVisit, serviceKey, offerParams, slotSi
   return { ok: false, signedMakeRoom: false, allowMakeRoomCommit: false };
 }
 
+function verifyMakeRoomOfferFallback({ serviceKey, offerParams, slotSig }) {
+  if (!serviceKey) return false;
+  const { bookingMakeRoomMode } = require('../services/scheduling/booking-make-room');
+  return bookingMakeRoomMode() === 'on' && !capacityEnabled()
+    && verifySlotOfferField({ ...offerParams, technicianId: offerParams.technicianId || null, policy: MAKE_ROOM_OFFER_POLICY }, slotSig);
+}
+
 async function maybeApplyBookingMakeRoom(trx, {
   allowMakeRoom, slotDateStr, slotStart, techId, duration, bookingLat, bookingLng,
   resolvedServiceType, serviceKey, config, expectedMinutes,
@@ -2222,8 +2264,9 @@ async function maybeApplyBookingMakeRoom(trx, {
     resolveZoneRouteDaySlug({ lat: bookingLat, lng: bookingLng, conn: trx }),
   ]);
   const serviceIdentity = resolvedServiceType ? { serviceType: resolvedServiceType } : null;
+  const enforceSelfServe = true;
   const { applyMakeRoomAtConfirm } = require('../services/scheduling/booking-make-room-accept');
-  const res = await applyMakeRoomAtConfirm(trx, {
+  const applied = await applyMakeRoomAtConfirm(trx, {
     date: slotDateStr,
     startTime: slotStart,
     techId,
@@ -2233,10 +2276,10 @@ async function maybeApplyBookingMakeRoom(trx, {
     prospectiveService: bookingProspectiveService({ serviceKey, serviceIdentity }),
     capabilityRows: bookingCapabilityRows({ serviceIdentity }),
     zoneSlug: routeDayZone,
-    admit: bookingMakeRoomAdmit({ today: new Date(), duration, config, shiftOf, selfServeNotice: true, technicianId: techId }),
+    admit: bookingMakeRoomAdmit({ today: new Date(), duration, config, shiftOf, selfServeNotice: enforceSelfServe, technicianId: techId }),
     placement: bookingMakeRoomPlacement({ lat: bookingLat, lng: bookingLng, duration, candidateExpectedMinutes: expectedMinutes, conn: trx }),
   });
-  if (!res?.applied) {
+  if (!applied?.applied) {
     throw Object.assign(new Error('That time slot was just taken. Please pick another.'), { statusCode: 409, isOperational: true, code: 'SLOT_TAKEN' });
   }
 }
@@ -2729,25 +2772,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   for (const slot of candidates) {
     const key = slot.date;
     if (!byDate.has(key)) byDate.set(key, []);
-    const bucket = byDate.get(key);
-    bucket.push({
-      start_time: slot.start_time,
-      end_time: slot.end_time,
-      start_label: slot.start_label,
-      end_label: slot.end_label,
-      detour_minutes: slot.detour_minutes,
-      reason: proximityReason(slot.detour_minutes),
-      // Opaque identifiers the confirm step will replay
-      technician_id: slot.technician_id,
-      slot_sig: slot.slot_sig,
-      rank: slot.rank,
-      ...(slot.make_room ? { make_room: true } : {}),
-      // Legacy aliases (existing BookingPage reads these)
-      startTime24: slot.start_time,
-      endTime24: slot.end_time,
-      start: minToTime12(timeToMin(slot.start_time)),
-      end: minToTime12(timeToMin(slot.end_time)),
-    });
+    byDate.get(key).push(toDayBucketSlot(slot));
   }
 
   // Sort each day's slots chronologically; mark best_fit on the single globally-top-ranked slot per day
@@ -3879,25 +3904,38 @@ async function createSelfBooking(payload = {}) {
     // direction (an insertion offer confirmed with the gate off, or an
     // append-only offer confirmed with it on) rather than silently
     // accepting a route-order promise this commit can't actually keep.
-    const offerAuth = verifyBookingOfferAuth({
-      callbackVisit,
+    let signedMakeRoom = false;
+    if (!callbackVisit && (!serviceKey || !verifySlotOfferField({
+      surface: 'booking',
+      scopeId: '',
       serviceKey,
-      slotSig: slot_sig,
-      offerParams: {
-        surface: 'booking',
-        scopeId: '',
+      locationKey: offerLocationKey,
+      date: slotDateStr,
+      startMinutes: timeToMin(slot_start),
+      technicianId: technician_id || null,
+      durationMinutes: duration,
+      policy: bookOfferPolicyLive(slot_sig),
+    }, slot_sig))) {
+      signedMakeRoom = verifyMakeRoomOfferFallback({
         serviceKey,
-        locationKey: offerLocationKey,
-        date: slotDateStr,
-        startMinutes: timeToMin(slot_start),
-        technicianId: technician_id || null,
-        durationMinutes: duration,
-      },
-    });
-    if (!offerAuth.ok) {
-      return { ok: false, status: 409, error: 'That time slot is no longer available — please pick your time again.' };
+        slotSig: slot_sig,
+        offerParams: {
+          surface: 'booking',
+          scopeId: '',
+          serviceKey,
+          locationKey: offerLocationKey,
+          date: slotDateStr,
+          startMinutes: timeToMin(slot_start),
+          technicianId: technician_id,
+          durationMinutes: duration,
+        },
+      });
+      if (!signedMakeRoom) {
+        return { ok: false, status: 409, error: 'That time slot is no longer available — please pick your time again.' };
+      }
     }
-    const callbackExpectedIdentity = callbackVisit?.expectedIdentity || null;
+    const allowMakeRoomCommit = resolveMakeRoomCommitFlag(callbackVisit, signedMakeRoom);
+    const callbackExpectedIdentity = callbackExpectedIdentityOf(callbackVisit);
     // Online-booking arrival grace (GATE_BOOK_ARRIVAL_GRACE, owner-approved
     // 2026-09-29): the EXACT grace that justified this offer. A signed offer
     // carries it as an HMAC-bound field (`<exp>.<grace>.<sig>`, verified just
@@ -3907,9 +3945,7 @@ async function createSelfBooking(payload = {}) {
     // rebuild in the SAME request — so it reads the live value for this date,
     // which that rebuild used a few lines earlier. 0 = strict: the commit is
     // byte-identical to before this lane (no waiver, no grace bound).
-    const offerGrace = callbackVisit
-      ? (bookArrivalGraceOffersLive() ? bookArrivalGraceMinutes({ date: slotDateStr }) : 0)
-      : slotOfferFieldGrace(slot_sig);
+    const offerGrace = confirmOfferGrace(callbackVisit, slotDateStr, slot_sig);
 
     // technician_id comes straight from the client (an opaque id echoed from
     // the availability response) — verify it names a real, active technician
@@ -5020,7 +5056,7 @@ async function createSelfBooking(payload = {}) {
 
       const expectedCommitMinutes = await bookingExpectedMinutes(trx, serviceKey, duration, callbackExpectedIdentity);
       await maybeApplyBookingMakeRoom(trx, {
-        allowMakeRoom: offerAuth.allowMakeRoomCommit,
+        allowMakeRoom: allowMakeRoomCommit,
         slotDateStr,
         slotStart: slot_start,
         techId: technician_id,

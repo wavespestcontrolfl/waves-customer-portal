@@ -1025,8 +1025,8 @@ async function buildAvailabilityForLead(coords, { rangeFrom, rangeTo, config, du
 }
 
 function shapeAvailability(availability, range) {
-  const { stripMakeRoomFlag } = require('./booking')._internals;
-  const clean = stripMakeRoomFlag(availability);
+  const stripMakeRoomFlag = require('./booking')._internals?.stripMakeRoomFlag;
+  const clean = typeof stripMakeRoomFlag === 'function' ? stripMakeRoomFlag(availability) : availability;
   return {
     slots: clean.slots,
     days: clean.days,

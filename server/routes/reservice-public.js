@@ -299,8 +299,8 @@ async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, conf
 // The one shape every availability response on this route sends — GET,
 // find-slots, and both SLOT_TAKEN refreshes.
 function reserviceAvailabilityPayload(availability, range) {
-  const { stripMakeRoomFlag } = require('./booking')._internals;
-  const clean = stripMakeRoomFlag(availability);
+  const stripMakeRoomFlag = require('./booking')._internals?.stripMakeRoomFlag;
+  const clean = typeof stripMakeRoomFlag === 'function' ? stripMakeRoomFlag(availability) : availability;
   return {
     slots: clean.slots,
     days: clean.days,
