@@ -29,12 +29,35 @@ const ADMIN_DIRECT_SOURCES = [
 
 const isMlUnit = (unit) => normalizeInventoryUnit(baseQuantityUnit(unit)) === 'ml';
 
-function stripTechMlAndPrices(text) {
+const DIRECT_STOPWORDS = new Set([
+  'about', 'also', 'and', 'are', 'been', 'being', 'can', 'could', 'did', 'does',
+  'each', 'every', 'for', 'from', 'have', 'here', 'how', 'into', 'just', 'many',
+  'more', 'most', 'much', 'not', 'only', 'onto', 'our', 'over', 'should', 'some',
+  'than', 'that', 'the', 'their', 'them', 'then', 'there', 'they', 'this', 'under',
+  'use', 'used', 'using', 'very', 'was', 'were', 'what', 'when', 'where', 'which',
+  'who', 'why', 'will', 'with', 'would', 'your',
+]);
+
+// Build an OR websearch query from the question's meaningful keywords so
+// conversational or multi-topic questions ("base pricing and Celsius WG rate")
+// still retrieve matching documents from separate corpora.
+function directOrQuery(question) {
+  const tokens = String(question || '').toLowerCase().match(/[a-z0-9][a-z0-9._-]*/g) || [];
+  const terms = [...new Set(tokens.filter((t) => t.length >= 2 && !DIRECT_STOPWORDS.has(t)))].slice(0, 8);
+  return terms.length > 1 ? terms.join(' OR ') : '';
+}
+
+function stripTechDirectContent(text, { withholdAllRates = false } = {}) {
   if (text == null) return text;
-  const noMl = String(text).split('\n').filter((line) => !(
-    line.startsWith('Default Rate: ') && line.slice('Default Rate: '.length).trim().split(/\s+/).some(isMlUnit)
-  )).join('\n');
-  return technicianText(noMl);
+  const filtered = String(text).split('\n').filter((line) => {
+    if (!line.startsWith('Default Rate: ')) return true;
+    if (withholdAllRates) return false;
+    return !line.slice('Default Rate: '.length).trim().split(/\s+/).some(isMlUnit);
+  }).join('\n');
+  const cleaned = technicianText(filtered);
+  return withholdAllRates && String(text).includes('Default Rate: ')
+    ? `${cleaned}\nDefault Rate: Check the printed product label (rate not label-verified).`
+    : cleaned;
 }
 
 function directSourcesFor(source, { customerOnly, technicianOnly }) {
@@ -50,6 +73,16 @@ function isAbortError(err, execution) {
     || err?.name === 'AbortError'
     || err?.code === 'ABORT_ERR',
   );
+}
+
+function collectUniqueDocs(byDoc, rows) {
+  for (const row of rows || []) {
+    if (!row?.source || !row?.source_id || !row?.content) continue;
+    const key = `${row.source}:${row.source_id}`;
+    if (!byDoc.has(key)) {
+      byDoc.set(key, { source: row.source, sourceId: row.source_id, title: row.title || row.source_id, content: row.content });
+    }
+  }
 }
 
 function assertActive(context, stage) {
@@ -357,9 +390,71 @@ ${liveIndex}`,
   }
 
   /**
+   * Hydrate all chunks of the selected direct documents in chunk_index order
+   * so multi-chunk protocols/pricing docs never lose safety or rate sections.
+   */
+  async hydrateDirectDocs(selected, execution = {}) {
+    if (!selected.length) return [];
+    try {
+      const chunkQuery = db('knowledge_embeddings')
+        .where(function () {
+          for (const doc of selected) {
+            this.orWhere({ source: doc.source, source_id: doc.sourceId });
+          }
+        })
+        .orderBy('source')
+        .orderBy('source_id')
+        .orderBy('chunk_index')
+        .select('source', 'source_id', 'title', 'content', 'chunk_index');
+      const rows = await runRead(execution, chunkQuery, 'knowledge direct chunks');
+      if (!Array.isArray(rows) || !rows.length) return selected;
+
+      const grouped = new Map();
+      for (const row of rows) {
+        const key = `${row.source}:${row.source_id}`;
+        if (!grouped.has(key)) grouped.set(key, []);
+        if (row.content) grouped.get(key).push(row.content);
+      }
+      return selected.map((doc) => {
+        const parts = grouped.get(`${doc.source}:${doc.sourceId}`);
+        return parts?.length ? { ...doc, content: parts.join('\n\n') } : doc;
+      });
+    } catch (err) {
+      if (isAbortError(err, execution)) throw err;
+      logger.warn(`[wiki-qa] direct doc chunk hydration fell back to matched chunks: ${err.message}`);
+      return selected;
+    }
+  }
+
+  /**
+   * Live-check products_catalog.label_verified_at for technician direct
+   * product docs. Fails closed (empty set = withhold all product rates) on
+   * any lookup failure so an unverified rate never reaches field Q&A.
+   */
+  async loadVerifiedProductIds(docs, execution = {}) {
+    const ids = [...new Set(docs.filter((d) => d.source === 'product_catalog').map((d) => d.sourceId))];
+    if (!ids.length) return new Set();
+    try {
+      const rows = await runRead(
+        execution,
+        db('products_catalog').whereIn('id', ids).select('id', 'label_verified_at'),
+        'knowledge product label verification',
+      );
+      return new Set((rows || []).filter((r) => Boolean(r.label_verified_at)).map((r) => String(r.id)));
+    } catch (err) {
+      if (isAbortError(err, execution)) throw err;
+      logger.warn(`[wiki-qa] product label verification failed (fail-closed): ${err.message}`);
+      return new Set();
+    }
+  }
+
+  /**
    * Audience-safe live direct corpora (products, protocols, pricing, COGS,
    * company facts) retrieved via Postgres full-text search on
-   * knowledge_embeddings (zero extra embedding spend).
+   * knowledge_embeddings (zero extra embedding spend). Uses AND-precision
+   * first, then OR-keyword fallback for conversational / multi-topic prompts,
+   * hydrates full multi-chunk documents, and live-verifies product labels
+   * before exposing any rate to technicians.
    */
   async liveOperationalContext(question, source, scope, execution = {}) {
     assertActive(execution, 'knowledge direct corpora');
@@ -370,23 +465,34 @@ ${liveIndex}`,
       const { chunkFtsRows } = require('../knowledge-index/hybrid-search');
       if (typeof chunkFtsRows !== 'function') return [];
       const { filterLiveCompanyFactDocs } = require('../knowledge-index/live-snapshots');
-      const raw = await runRead(execution, chunkFtsRows(q, allowedSources), 'knowledge direct corpora');
-      if (!Array.isArray(raw) || !raw.length) return [];
 
       const byDoc = new Map();
-      for (const row of raw) {
-        if (!row?.source || !row?.source_id || !row?.content) continue;
-        const key = `${row.source}:${row.source_id}`;
-        if (!byDoc.has(key)) {
-          byDoc.set(key, { source: row.source, sourceId: row.source_id, title: row.title || row.source_id, content: row.content });
+      collectUniqueDocs(byDoc, await runRead(execution, chunkFtsRows(q, allowedSources), 'knowledge direct corpora'));
+      if (byDoc.size < MAX_DIRECT_DOCS) {
+        const orQuery = directOrQuery(q);
+        if (orQuery) {
+          collectUniqueDocs(byDoc, await runRead(execution, chunkFtsRows(orQuery, allowedSources), 'knowledge direct corpora OR'));
         }
       }
+      if (!byDoc.size) return [];
+
       const live = await filterLiveCompanyFactDocs([...byDoc.values()], { dbi: db });
-      return live.slice(0, MAX_DIRECT_DOCS).map((doc) => ({
-        path: `direct:${doc.source}:${doc.sourceId}`,
-        title: scope.technicianOnly ? stripTechMlAndPrices(doc.title) : doc.title,
-        content: scope.technicianOnly ? stripTechMlAndPrices(doc.content) : doc.content,
-      }));
+      const hydrated = await this.hydrateDirectDocs(live.slice(0, MAX_DIRECT_DOCS), execution);
+      const verifiedProducts = scope.technicianOnly
+        ? await this.loadVerifiedProductIds(hydrated, execution)
+        : null;
+
+      return hydrated.map((doc) => {
+        if (!scope.technicianOnly) {
+          return { path: `direct:${doc.source}:${doc.sourceId}`, title: doc.title, content: doc.content };
+        }
+        const withholdAllRates = doc.source === 'product_catalog' && !verifiedProducts.has(String(doc.sourceId));
+        return {
+          path: `direct:${doc.source}:${doc.sourceId}`,
+          title: technicianText(doc.title),
+          content: stripTechDirectContent(doc.content, { withholdAllRates }),
+        };
+      });
     } catch (err) {
       if (isAbortError(err, execution)) throw err;
       logger.warn(`[wiki-qa] direct corpus context skipped: ${err.message}`);
@@ -573,3 +679,4 @@ ${liveIndex}`,
 module.exports = new WikiQA();
 module.exports.CATALOG_FILE_BACK_REASON = CATALOG_FILE_BACK_REASON;
 module.exports.splitCoverage = splitCoverage;
+module.exports.directOrQuery = directOrQuery;

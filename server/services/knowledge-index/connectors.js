@@ -430,7 +430,7 @@ async function loadProductCatalog() {
       'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
       'container_size', 'default_rate', 'default_unit', 'signal_word', 'rei_hours',
       'rain_free_hours', 'max_wind_mph', 'restricted_use', 'pollinator_precautions',
-      'compatibility_notes', 'updated_at',
+      'compatibility_notes', 'label_verified_at', 'updated_at',
     );
   return rows
     .filter((p) => p && p.id != null && clean(p.name))
@@ -444,6 +444,7 @@ async function loadProductCatalog() {
         moaGroup: p.moa_group || null,
         signalWord: p.signal_word || null,
         restrictedUse: Boolean(p.restricted_use),
+        labelVerified: Boolean(p.label_verified_at),
       },
       sourceUpdatedAt: p.updated_at || null,
     }));
