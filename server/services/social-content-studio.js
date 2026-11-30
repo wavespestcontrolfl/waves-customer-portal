@@ -1,5 +1,11 @@
 const db = require('../models/db');
-const { WAVES_LOCATIONS, CITY_TO_LOCATION, resolveLocation } = require('../config/locations');
+const {
+  WAVES_LOCATIONS,
+  CITY_TO_LOCATION,
+  GBP_HUB_ORIGIN,
+  GBP_SERVICE_PAGES_BY_LOCATION,
+  resolveLocation,
+} = require('../config/locations');
 const SocialMediaService = require('./social-media');
 const {
   SOCIAL_FLAGS,
@@ -1765,6 +1771,45 @@ async function recentShowdownKeys(limit = 22) {
   }
 }
 
+const SERVICE_TO_GBP_PAGE_KEY = {
+  'general pest': 'pest',
+  pest: 'pest',
+  termite: 'termite',
+  rodent: 'rodent',
+  mosquito: 'mosquito',
+  'lawn care': 'lawn_care',
+  lawn: 'lawn_care',
+  'tree & shrub': 'tree_shrub',
+  'tree and shrub': 'tree_shrub',
+};
+
+const LEGACY_GENERIC_BOOK_URL = /^https:\/\/(?:www\.)?wavespestcontrol\.com\/book\/?$/i;
+
+// Map a Pest Showdown entry + office/city to a verified 200-OK hub city+service
+// page (never a spoke-redirecting URL, never a 301-retired mosquito page).
+function versusServicePageUrl(locationOrCity, pair = {}) {
+  const loc = typeof locationOrCity === 'string'
+    ? (WAVES_LOCATIONS.find((l) => l.id === locationOrCity) || resolveLocation(locationOrCity))
+    : locationOrCity;
+  const catalog = GBP_SERVICE_PAGES_BY_LOCATION[loc?.id] || GBP_SERVICE_PAGES_BY_LOCATION.bradenton;
+  const canonicalPair = (pair?.key && SHOWDOWN_BANK.find((p) => p.key === pair.key)) || pair;
+  // No-see-um cards carry label: 'Pest ID' (separate scope from the mosquito
+  // program, Codex r6 on #3990), so route them to the general city pest page.
+  const serviceKey = canonicalPair?.label === 'Pest ID'
+    ? 'pest'
+    : (SERVICE_TO_GBP_PAGE_KEY[String(canonicalPair?.service || '').trim().toLowerCase()] || 'pest');
+  const targetPath = catalog[serviceKey] || catalog.pest;
+  return `${GBP_HUB_ORIGIN}${targetPath}`;
+}
+
+function resolveApprovalSuggestedLink(input, preview, gbpLocationId) {
+  const stored = preview?.suggestedLink;
+  if (input?.versusPair && LEGACY_GENERIC_BOOK_URL.test(String(stored || '').trim())) {
+    return versusServicePageUrl(gbpLocationId, input.versusPair);
+  }
+  return stored;
+}
+
 // The "pest showdown" lane: a deterministic X-vs-Y pest ID comparison every 4th
 // ET day (offset 2, so it never collides with the review lane's offset 0).
 // Pure — no DB — so a selection failure can never block the campaign fallback;
@@ -1814,7 +1859,8 @@ function selectAutonomousVersusPlan(now = new Date(), { recent = new Set() } = {
   // would recur early; the shift walks every pair×city combination (24 pairs
   // × 4 cities = 96 fires, about a year) before any repeat.
   const pairCycle = Math.floor(seq / SHOWDOWN_BANK.length);
-  const city = WAVES_LOCATIONS[(seq + pairCycle) % WAVES_LOCATIONS.length]?.name || 'Sarasota';
+  const loc = WAVES_LOCATIONS[(seq + pairCycle) % WAVES_LOCATIONS.length];
+  const city = loc?.name || 'Sarasota';
   const topic = showdownTopic(pair);
   const drafts = buildVersusDrafts(pair, city);
   const channels = AUTONOMOUS_FLAGS.channels;
@@ -1828,9 +1874,9 @@ function selectAutonomousVersusPlan(now = new Date(), { recent = new Set() } = {
     versusPair: pair,
     preview: {
       inputs: { topic, city, service: pair.service, angle: 'pest showdown', cta: 'book inspection', channels },
-      // CTA is "schedule an inspection" — the link (Facebook + GBP LEARN_MORE)
-      // must land on the booking flow, not the blog index.
-      suggestedLink: 'https://www.wavespestcontrol.com/book/',
+      // Point the CTA at this office's verified city+service hub page (which
+      // carries the 60-second instant quote flow) rather than generic /book/.
+      suggestedLink: versusServicePageUrl(loc || city, pair),
       drafts: Object.fromEntries(channels.map((channel) => [channel, drafts[channel]]).filter(([, text]) => text)),
       validation: validateDrafts(drafts),
       sources: [
@@ -3423,11 +3469,12 @@ async function approveAutonomousRun(runId, { variantIndex = 0 } = {}) {
     // in the queue for days while the hub retires that page. Re-probe right
     // before publishing and drop a dead link (and the page title that rode
     // with it) rather than recreate the 2026-08-29 404.
-    const approvedLink = preview.suggestedLink && (await linkIsLive(preview.suggestedLink))
-      ? preview.suggestedLink
+    const candidateLink = resolveApprovalSuggestedLink(input, preview, gbpLocationId);
+    const approvedLink = candidateLink && (await linkIsLive(candidateLink))
+      ? candidateLink
       : '';
-    if (preview.suggestedLink && !approvedLink) {
-      logger.warn(`[social-studio] approval link no longer live, publishing without it: ${preview.suggestedLink}`);
+    if (candidateLink && !approvedLink) {
+      logger.warn(`[social-studio] approval link no longer live, publishing without it: ${candidateLink}`);
     }
     // A season-gated versus draft (e.g. termite swarmers, Feb–Jun) must not
     // publish once its window has passed. Sits AFTER the link probe for the
@@ -4253,6 +4300,8 @@ module.exports = {
   buildVersusCardInput,
   buildVersusDrafts,
   selectAutonomousVersusPlan,
+  versusServicePageUrl,
+  resolveApprovalSuggestedLink,
   versusPublishBlocker,
   MILESTONE_WINDOW,
   buildMilestoneCardInput,

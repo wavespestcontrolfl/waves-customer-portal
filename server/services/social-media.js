@@ -22,7 +22,12 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const gbpService = require('./google-business');
-const { WAVES_LOCATIONS, REVIEW_CITY_TO_LOCATION } = require('../config/locations');
+const {
+  WAVES_LOCATIONS,
+  REVIEW_CITY_TO_LOCATION,
+  GBP_HUB_ORIGIN,
+  GBP_SERVICE_PAGES_BY_LOCATION,
+} = require('../config/locations');
 const config = require('../config');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
@@ -2074,53 +2079,9 @@ async function watermarkGbpImage(imageUrl) {
   }
 }
 
-const GBP_HUB_ORIGIN = 'https://www.wavespestcontrol.com';
 const GBP_HUB_HOSTS = new Set(['wavespestcontrol.com', 'www.wavespestcontrol.com']);
 
-// Verified canonical hub city + service pages per GBP office.
-// Every path corresponds to a live wavespestcontrol.com service page (never a spoke).
-const GBP_SERVICE_PAGES_BY_LOCATION = {
-  bradenton: {
-    pest: '/pest-control-bradenton-fl/',
-    rodent: '/rodent-control-lakewood-ranch-fl/',
-    termite: '/termite-control-lakewood-ranch-fl/',
-    chinch_bug: '/chinch-bug-control-bradenton-fl/',
-    mosquito: '/mosquito-control-bradenton-fl/',
-    lawn_care: '/lawn-care-lakewood-ranch-fl/',
-    lawn_fungus: '/lawn-fungus-control-bradenton-fl/',
-    tree_shrub: '/tree-and-shrub-care-lakewood-ranch-fl/',
-  },
-  parrish: {
-    pest: '/pest-control-parrish-fl/',
-    rodent: '/rodent-control-parrish-fl/',
-    termite: '/termite-control-parrish-fl/',
-    chinch_bug: '/chinch-bug-control-parrish-fl/',
-    mosquito: '/mosquito-control-parrish-fl/',
-    lawn_care: '/lawn-care-parrish-fl/',
-    lawn_fungus: '/lawn-fungus-control-parrish-fl/',
-    tree_shrub: '/tree-and-shrub-care-parrish-fl/',
-  },
-  sarasota: {
-    pest: '/pest-control-sarasota-fl/',
-    rodent: '/rodent-control-sarasota-fl/',
-    termite: '/termite-control-sarasota-fl/',
-    chinch_bug: '/chinch-bug-control-sarasota-fl/',
-    lawn_care: '/lawn-care-sarasota-fl/',
-    lawn_fungus: '/lawn-fungus-control-sarasota-fl/',
-    tree_shrub: '/tree-and-shrub-care-sarasota-fl/',
-  },
-  venice: {
-    pest: '/pest-control-venice-fl/',
-    rodent: '/rodent-control-venice-fl/',
-    termite: '/termite-control-venice-fl/',
-    chinch_bug: '/chinch-bug-control-venice-fl/',
-    lawn_care: '/lawn-care-venice-fl/',
-    lawn_fungus: '/lawn-fungus-control-venice-fl/',
-    tree_shrub: '/tree-and-shrub-care-venice-fl/',
-  },
-};
-
-const GBP_ROTATION_KEYS = ['pest', 'rodent', 'termite', 'chinch_bug', 'mosquito', 'lawn_care'];
+const GBP_ROTATION_KEYS = ['pest', 'rodent', 'termite', 'mosquito', 'lawn_care', 'tree_shrub'];
 
 const GBP_TOPIC_PATTERNS = [
   ['rodent', /\b(rodents?|rats?|mice|mouse|attic\s+scratching)\b/i, 'pest'],
