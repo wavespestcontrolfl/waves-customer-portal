@@ -632,9 +632,12 @@ function oneTimeProfileServices(estimate = {}, estData = {}) {
       const prefixOf = (text) => { const i = text.indexOf(' — '); return i > 0 ? text.slice(0, i).trim().toLowerCase() : null; };
       const existingPrefix = prefixOf(existing.rawLabel || existing.label);
       const incomingPrefix = prefixOf(clean);
-      if (existingPrefix && incomingPrefix && existingPrefix === incomingPrefix) {
+      const isExclusionComponent = engineKey === 'rodent_exclusion' || engineKey === 'exclusion';
+      if (isExclusionComponent || (existingPrefix && incomingPrefix && existingPrefix === incomingPrefix)) {
         existing.rawLabel = existing.rawLabel || existing.label;
-        existing.label = existing.rawLabel.slice(0, existing.rawLabel.indexOf(' — ')).trim();
+        const dashIdx = existing.rawLabel.indexOf(' — ');
+        if (dashIdx > 0) existing.label = existing.rawLabel.slice(0, dashIdx).trim();
+        else if (isExclusionComponent) existing.label = 'Rodent Exclusion';
         if (Number(extraFields.durationMinutes) > (Number(existing.durationMinutes) || 0)) {
           existing.durationMinutes = Number(extraFields.durationMinutes);
         }

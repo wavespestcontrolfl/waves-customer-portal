@@ -10804,7 +10804,11 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     // (standard_slot_pick); this refuses a slotless request and leaves the quote open. Both ids
     // are verified below as on every accept.
     if (estimate.source === 'plan_start' && !slotId && !existingAppointmentId) {
-      return res.status(400).json({ error: 'Pick a visit time to start your plan.', code: 'plan_start_slot_required' });
+      const planStartMultiHour = require('../services/pricing-engine/service-duration')
+        .evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode }).multiHourOfficeSchedule;
+      if (!planStartMultiHour) {
+        return res.status(400).json({ error: 'Pick a visit time to start your plan.', code: 'plan_start_slot_required' });
+      }
     }
     if (billByInvoice && !estimate.customer_id && !estimate.customer_phone) {
       return res.status(400).json({ error: 'invoice-mode estimates require a linked customer or customer phone before online acceptance' });

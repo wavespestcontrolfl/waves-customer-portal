@@ -775,11 +775,21 @@ function activeDurationRows(estData, { serviceMode, pricingAuthority, showOneTim
   return rows;
 }
 
+function selectRecurringVisitRows(rows, { combinedVisits } = {}) {
+  const combined = combinedVisits ?? (process.env.GATE_VISIT_COMBINED_CAPACITY === 'true');
+  if (combined || rows.length <= 1) return rows;
+  const primary = rows.find((row) => inferCanonicalServiceKey(row) === 'pest_control') || rows[0];
+  return primary ? [primary] : [];
+}
+
 function estimateVisitDurationSummary(estimateOrData = {}, options = {}) {
   const { estData, pricingAuthority, showOneTimeOption } = unpackEstimateInput(estimateOrData, options);
   const serviceMode = options.serviceMode === 'one_time' ? 'one_time' : 'recurring';
   const property = propertyFromEstimateData(estData);
-  const rows = activeDurationRows(estData, { serviceMode, pricingAuthority, showOneTimeOption });
+  const allRows = activeDurationRows(estData, { serviceMode, pricingAuthority, showOneTimeOption });
+  const rows = serviceMode === 'one_time'
+    ? allRows
+    : selectRecurringVisitRows(allRows, { combinedVisits: options.combinedVisits });
   const { totalMinutes, maxLineMinutes, lines } = summarizeDurationRows(rows, property, {
     isOneTime: serviceMode === 'one_time',
   });

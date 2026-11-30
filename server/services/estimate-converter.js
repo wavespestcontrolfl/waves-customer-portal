@@ -4076,7 +4076,20 @@ function visitsPerYearForRecurringService(svc = {}) {
   return firstPositiveNumber(...visitCountAliasValues(svc));
 }
 
+function isTermiteInstallParentForMonitoring(svc = {}, parentRow = {}) {
+  const serviceKey = RecurringAppointmentSeeder.serviceKeyFor(svc);
+  const parentKey = RecurringAppointmentSeeder.serviceKeyFor({ service_type: parentRow?.service_type });
+  const key = serviceKey && serviceKey !== 'service' ? serviceKey : parentKey;
+  if (key !== 'termite_bait') return false;
+  if (firstPositiveNumber(svc.estimatedDurationMinutes, svc.estimated_duration_minutes)) return false;
+  return Number(parentRow?.estimated_duration_minutes) > 60;
+}
+
 function durationMinutesForRecurringService(svc = {}, pattern = null, parentRow = {}) {
+  // Termite bait Visit 1 reserves the enlarged station-installation duration
+  // (>60m), while recurring follow-ups are routine quarterly monitoring checks.
+  // Never copy the one-time installation allowance onto monitoring follow-ups.
+  if (isTermiteInstallParentForMonitoring(svc, parentRow)) return 60;
   // A certified version-2 parent retains its accepted allowance even after
   // gate shutdown; companion parents carry their own allocated duration.
   if (parentRow.reservation_policy_version === 2) return firstPositiveNumber(parentRow.estimated_duration_minutes);
@@ -5092,7 +5105,26 @@ async function seedRecurringFollowUpsForParent(database, parentRow, svc = {}, op
   const pattern = converterFollowUpSeedingPattern(svc, parentRow, opts.fallbackFrequency, opts.acceptedPlanFrequency);
   if (!pattern) return { pattern: null, insertedCount: 0, insertedRows: [] };
   const visitsPerYear = annualPrepayCoverageVisits(svc, pattern, opts.acceptedPlanFrequency);
-  const serviceDurationMinutes = durationMinutesForRecurringService(svc, pattern, parentRow);
+  let serviceDurationMinutes = durationMinutesForRecurringService(svc, pattern, parentRow);
+  let childWindowEnd;
+  if (isTermiteInstallParentForMonitoring(svc, parentRow)) {
+    try {
+      const catalogRow = typeof database === 'function'
+        ? await database('services')
+          .where({ service_key: 'termite_bait' })
+          .first('service_key', 'default_duration_minutes', 'min_duration_minutes', 'scheduling_duration_policy')
+        : null;
+      if (catalogRow) {
+        const { serviceDurationMinutes: catalogDurationMinutes } = require('./service-library');
+        serviceDurationMinutes = catalogDurationMinutes(catalogRow, 60, {
+          preserveCapacity: parentRow?.reservation_policy_version === 2,
+        }) || 60;
+      }
+    } catch (_) { /* keep 60m fallback when services catalog is unavailable */ }
+    if (parentRow?.window_start && serviceDurationMinutes) {
+      childWindowEnd = windowEndFromStart(parentRow.window_start, serviceDurationMinutes) || undefined;
+    }
+  }
   const seedResult = await RecurringAppointmentSeeder.seedFollowUpsForParent(database, parentRow, {
     pattern,
     // Lawn 9x rounds: the seeder writes a residential
@@ -5103,6 +5135,7 @@ async function seedRecurringFollowUpsForParent(database, parentRow, svc = {}, op
     skipWeekends: true,
     weekendShift: 'forward',
     durationMinutes: serviceDurationMinutes || parentRow?.estimated_duration_minutes || undefined,
+    ...(childWindowEnd ? { windowEnd: childWindowEnd } : {}),
     // undefined = the seeder's parent-copy price (every caller but the
     // multi-program reserved accept).
     estimatedPrice: opts.estimatedPrice,

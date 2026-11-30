@@ -34,7 +34,7 @@ const {
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { serviceDurationMinutes } = require('../services/service-library');
 const { resolveEstimateSlotProfile, resolveCatalogSlotProfile } = require('../services/estimate-slot-availability');
-const { durationMinutesForRecurringService } = require('../services/estimate-converter');
+const { durationMinutesForRecurringService, seedRecurringFollowUpsForParent } = require('../services/estimate-converter');
 const { _private: adminCustomersPrivate } = require('../routes/admin-customers');
 const estimatePublic = require('../routes/estimate-public');
 
@@ -831,5 +831,121 @@ describe('Codex Round 3 regressions (synthetic primary one-time duration)', () =
     expect(resolveEstimateSlotProfile(est1Room, { serviceMode: 'one_time' }).durationMinutes).toBe(
       roundUpToQuarterHour(pestMin + 60),
     );
+  });
+});
+
+describe('Codex Round 4 regressions (non-combined recurring cutoff, exclusion barrel-tile collapse, termite follow-up monitoring duration, plan_start)', () => {
+  test('non-combined Pest + 50k sq ft Lawn evaluates only the booked primary visit; combined visits sums both', () => {
+    const prevCombo = process.env.GATE_VISIT_COMBINED_CAPACITY;
+    delete process.env.GATE_VISIT_COMBINED_CAPACITY;
+    try {
+      const bundleEst = {
+        estimate_data: {
+          engineResult: {
+            property: { homeSqFt: 2500, turfSf: 50000 },
+            lineItems: [
+              { service: 'pest_control', monthly: 55, diagnosticEstimatedMinutes: 28 },
+              { service: 'lawn_care', lawnSqFt: 50000, monthly: 179, estimatedOnSiteMinutes: 95 },
+            ],
+          },
+        },
+      };
+      // Combined visits OFF -> primary booked appointment is Pest (28m), NOT held!
+      const nonCombined = evaluateMultiHourOfficeSchedule(bundleEst, null, { serviceMode: 'recurring' });
+      expect(nonCombined.multiHourOfficeSchedule).toBe(false);
+      expect(nonCombined.onSiteMinutes).toBe(28);
+
+      // Combined visits ON -> combined booked visit is 28 + 100 = 128m (> 120m) -> held!
+      process.env.GATE_VISIT_COMBINED_CAPACITY = 'true';
+      const combined = evaluateMultiHourOfficeSchedule(bundleEst, null, { serviceMode: 'recurring' });
+      expect(combined.multiHourOfficeSchedule).toBe(true);
+      expect(combined.onSiteMinutes).toBe(128);
+    } finally {
+      if (prevCombo === undefined) delete process.env.GATE_VISIT_COMBINED_CAPACITY;
+      else process.env.GATE_VISIT_COMBINED_CAPACITY = prevCombo;
+    }
+  });
+
+  test('rodent exclusion wire-mesh + barrel-tile eave closure counts 85m job duration ONCE under GATE_SCHEDULING_CAPACITY=true', async () => {
+    const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
+    process.env.GATE_SCHEDULING_CAPACITY = 'true';
+    const reservation = require('../services/slot-reservation');
+    const linkSpy = jest.spyOn(reservation, 'catalogLinkForProfile').mockResolvedValue({
+      service_key: 'rodent_exclusion',
+      default_duration_minutes: 60,
+    });
+    try {
+      const excl = priceRodentExclusionV2({
+        standardWireMeshPoints: 4,
+        barrelEaveFt: 10,
+        roofStyle: 'barrel_tile',
+        stories: 1,
+      });
+      // 30 + 4*10 + 10*1.5 = 85m
+      expect(excl.estimatedOnSiteMinutes).toBe(85);
+      const exclEst = {
+        estimate_data: {
+          oneTimeBreakdown: {
+            items: [
+              { service: 'rodent_exclusion', name: 'Rodent Exclusion — Wire Mesh Points', price: 320, jobEstimatedOnSiteMinutes: 85 },
+              { service: 'rodent_exclusion', name: 'Barrel Tile Eave Closure', price: 250, jobEstimatedOnSiteMinutes: 85 },
+            ],
+          },
+          engineResult: { lineItems: excl.lineItems },
+        },
+      };
+      const profile = await resolveCatalogSlotProfile(exclEst, { serviceMode: 'one_time' });
+      expect(profile.services).toHaveLength(1);
+      expect(profile.durationMinutes).toBe(85);
+    } finally {
+      linkSpy.mockRestore();
+      if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+      else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
+    }
+  });
+
+  test('termite bait quarterly monitoring follow-ups never inherit Visit 1 installation duration or window', async () => {
+    const installParent = {
+      id: 'ss-install-1',
+      customer_id: 'cust-1',
+      service_type: 'Termite Bait Stations',
+      window_start: '09:00',
+      window_end: '10:40',
+      estimated_duration_minutes: 100,
+      reservation_policy_version: 2,
+    };
+    const svc = { service: 'termite_bait', name: 'Termite Bait Stations', frequency: 'quarterly', visitsPerYear: 4 };
+    expect(durationMinutesForRecurringService(svc, 'quarterly', installParent)).toBe(60);
+
+    const seeder = require('../services/recurring-appointment-seeder');
+    const seedSpy = jest.spyOn(seeder, 'seedFollowUpsForParent').mockResolvedValue({ insertedCount: 3, insertedRows: [] });
+    const mockDb = (table) => ({
+      where: () => ({
+        first: async () => (table === 'services'
+          ? { service_key: 'termite_bait', default_duration_minutes: 60, min_duration_minutes: 120 }
+          : null),
+      }),
+    });
+    try {
+      await seedRecurringFollowUpsForParent(mockDb, installParent, svc, { registerReminders: false });
+      expect(seedSpy).toHaveBeenCalledWith(
+        mockDb,
+        installParent,
+        expect.objectContaining({
+          pattern: 'quarterly',
+          durationMinutes: 60,
+          windowEnd: '10:00',
+        }),
+      );
+    } finally {
+      seedSpy.mockRestore();
+    }
+  });
+
+  test('plan_start >2h estimates are reconciled with slotless office scheduling in /accept', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'estimate-public.js'), 'utf8');
+    const idx = src.indexOf("if (estimate.source === 'plan_start' && !slotId && !existingAppointmentId)");
+    expect(idx).toBeGreaterThan(-1);
+    expect(src.slice(idx, idx + 380)).toContain('evaluateMultiHourOfficeSchedule');
   });
 });
