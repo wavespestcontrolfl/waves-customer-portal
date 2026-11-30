@@ -1172,7 +1172,7 @@ async function tenantPhoneKeys(customerId, { conn = db } = {}) {
         WHERE r.tenant_at IS NOT NULL OR lower(trim(coalesce(r.role, ''))) = 'tenant'`,
       [customerId],
     );
-    for (const row of fromList.rows || []) if (row.phone_key) keys.add(row.phone_key);
+    for (const row of fromList?.rows || []) if (row.phone_key) keys.add(row.phone_key);
     const fromVisits = await conn.raw(
       `SELECT DISTINCT r.phone_key
          FROM ${TABLE} r
@@ -1180,7 +1180,7 @@ async function tenantPhoneKeys(customerId, { conn = db } = {}) {
         WHERE lower(trim(coalesce(r.role, ''))) = 'tenant'`,
       [customerId],
     );
-    for (const row of fromVisits.rows || []) if (row.phone_key) keys.add(row.phone_key);
+    for (const row of fromVisits?.rows || []) if (row.phone_key) keys.add(row.phone_key);
     return keys;
   } catch (err) {
     throw codeOnly(err);
