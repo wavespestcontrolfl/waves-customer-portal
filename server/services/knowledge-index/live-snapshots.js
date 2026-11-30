@@ -208,6 +208,57 @@ function companyFactCodeTitle(line) {
   return 'Company Fact';
 }
 
+function currentCodeCompanyFactIds() {
+  const { COMPANY_FACTS } = require('../sms-company-facts');
+  return new Set(COMPANY_FACTS.map((line) => companyFactCodeSourceId(line)));
+}
+
+// Fail-closed live lookup of approved bank fact IDs. Returns an empty Set on
+// error so retired or unverified bank facts are never served after a DB blip.
+async function loadLiveBankFactIds({ dbi } = {}) {
+  const logger = require('../logger');
+  const { readVerifiedFacts } = require('../company-facts-bank');
+  try {
+    const { facts } = await readVerifiedFacts(dbi ? { dbi } : {});
+    return new Set(facts.map((f) => String(f.id)));
+  } catch (err) {
+    logger.warn(`[knowledge-index] company_facts bank revalidation failed (fail-closed): ${err.message}`);
+    return new Set();
+  }
+}
+
+async function isLiveCompanyFactId(sourceId, opts = {}) {
+  const id = String(sourceId || '');
+  if (id.startsWith('code-')) return currentCodeCompanyFactIds().has(id);
+  if (id.startsWith('bank-')) {
+    const bankId = id.slice('bank-'.length);
+    if (!bankId) return false;
+    const liveIds = await loadLiveBankFactIds(opts);
+    return liveIds.has(bankId);
+  }
+  return false;
+}
+
+// Drop retired or unverified company_facts hits before callers slice to limit.
+// Zero extra DB queries when no bank-* candidate is in the list.
+async function filterLiveCompanyFactDocs(docs, opts = {}) {
+  if (!Array.isArray(docs) || !docs.length) return [];
+  const hasCompanyFacts = docs.some((d) => d && d.source === 'company_facts');
+  if (!hasCompanyFacts) return docs;
+
+  const codeIds = currentCodeCompanyFactIds();
+  const hasBank = docs.some((d) => d && d.source === 'company_facts' && String(d.sourceId || '').startsWith('bank-'));
+  const liveBankIds = hasBank ? await loadLiveBankFactIds(opts) : null;
+
+  return docs.filter((d) => {
+    if (!d || d.source !== 'company_facts') return true;
+    const id = String(d.sourceId || '');
+    if (id.startsWith('code-')) return codeIds.has(id);
+    if (id.startsWith('bank-')) return Boolean(liveBankIds && liveBankIds.has(id.slice('bank-'.length)));
+    return false;
+  });
+}
+
 module.exports = {
   slugify,
   packCountForUsage,
@@ -219,4 +270,6 @@ module.exports = {
   formatPricingEngineContent,
   companyFactCodeSourceId,
   companyFactCodeTitle,
+  isLiveCompanyFactId,
+  filterLiveCompanyFactDocs,
 };

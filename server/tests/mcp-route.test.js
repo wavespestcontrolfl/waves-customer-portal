@@ -35,6 +35,11 @@ jest.mock('../services/llm/embed', () => ({
   OPENAI_EMBEDDINGS_API: 'stub',
 }));
 
+const mockReadVerifiedFacts = jest.fn();
+jest.mock('../services/company-facts-bank', () => ({
+  readVerifiedFacts: (...args) => mockReadVerifiedFacts(...args),
+}));
+
 // db stub: chainable builder; every builder resolves to mockRows (thenable)
 // or mockFirstRow (.first). A builder opened on a table listed in
 // mockTableRows resolves to that entry instead (an Error rejects). Builders
@@ -94,6 +99,7 @@ beforeEach(() => {
   mockRejectWith = null;
   builders.length = 0;
   mockEmbedQuery.mockReset().mockResolvedValue({ ok: false, reason: 'unconfigured' });
+  mockReadVerifiedFacts.mockReset().mockResolvedValue({ facts: [], consideredIds: [] });
   mockRecordToolEvent.mockReset();
 });
 
@@ -359,22 +365,51 @@ describe('tools', () => {
   });
 
   test('get_document and search_knowledge accept direct live sources (company_facts, product_catalog, pricing, cogs)', async () => {
+    const { COMPANY_FACTS } = require('../services/sms-company-facts');
+    const { companyFactCodeSourceId } = require('../services/knowledge-index/live-snapshots');
+    const liveCodeId = companyFactCodeSourceId(COMPANY_FACTS[0]);
     const directSources = ['company_facts', 'product_catalog', 'pricing', 'cogs'];
-    mockRows = [{ source: 'company_facts', source_id: 'code-1', title: 'Company Fact', content: 'No deposit.' }];
-    const searched = await callTool('search_knowledge', { query: 'deposit', sources: directSources });
+
+    mockRows = [{ source: 'company_facts', source_id: liveCodeId, title: 'Company Fact', content: COMPANY_FACTS[0] }];
+    const searched = await callTool('search_knowledge', { query: 'inside spray', sources: directSources });
     expect(searched.body.result.isError).toBe(false);
-    expect(toolResult(searched.body).results[0]).toMatchObject({ source: 'company_facts', sourceId: 'code-1' });
+    expect(toolResult(searched.body).results[0]).toMatchObject({ source: 'company_facts', sourceId: liveCodeId });
     const filtered = builders.filter((b) => b.whereIn.mock.calls.some(
       ([col, vals]) => col === 'source' && Array.isArray(vals) && vals.join(',') === directSources.join(','),
     ));
     expect(filtered.length).toBeGreaterThan(0);
 
-    for (const source of directSources) {
+    for (const [source, sourceId] of [['company_facts', liveCodeId], ['product_catalog', 'doc-1'], ['pricing', 'doc-1'], ['cogs', 'doc-1']]) {
       mockTableRows.knowledge_embeddings = [{ title: `${source} doc`, content: `${source} doc\n\nlive content` }];
-      const { body } = await callTool('get_document', { source, source_id: 'doc-1' });
+      const { body } = await callTool('get_document', { source, source_id: sourceId });
       expect(body.result.isError).toBe(false);
-      expect(toolResult(body)).toMatchObject({ source, sourceId: 'doc-1', text: 'live content' });
+      expect(toolResult(body)).toMatchObject({ source, sourceId, text: 'live content' });
     }
+  });
+
+  test('company_facts revalidates bank facts live and fails closed on retirement or bank read error', async () => {
+    mockReadVerifiedFacts.mockResolvedValue({ facts: [{ id: 'live-1', text: 'Approved policy.' }], consideredIds: ['live-1'] });
+    mockRows = [
+      { source: 'company_facts', source_id: 'bank-retired-9', title: 'Old Policy', content: 'Withdrawn policy.' },
+      { source: 'company_facts', source_id: 'bank-live-1', title: 'Live Policy', content: 'Approved policy.' },
+      { source: 'company_facts', source_id: 'code-000000000000', title: 'Stale Code Fact', content: 'Old code line.' },
+    ];
+    const searchLive = await callTool('search_knowledge', { query: 'policy', sources: ['company_facts'], limit: 1 });
+    expect(toolResult(searchLive.body).results.map((r) => r.sourceId)).toEqual(['bank-live-1']);
+
+    mockTableRows.knowledge_embeddings = [{ title: 'Live Policy', content: 'Live Policy\n\nApproved policy.' }];
+    expect((await callTool('get_document', { source: 'company_facts', source_id: 'bank-live-1' })).body.result.isError).toBe(false);
+    expect((await callTool('get_document', { source: 'company_facts', source_id: 'bank-retired-9' })).body.result.isError).toBe(true);
+    expect((await callTool('get_document', { source: 'company_facts', source_id: 'code-000000000000' })).body.result.isError).toBe(true);
+
+    // Fail closed if bank verification throws (DB outage).
+    mockReadVerifiedFacts.mockRejectedValueOnce(new Error('db unavailable'));
+    const searchOutage = await callTool('search_knowledge', { query: 'policy', sources: ['company_facts'] });
+    expect(toolResult(searchOutage.body).results).toEqual([]);
+
+    mockReadVerifiedFacts.mockRejectedValueOnce(new Error('db unavailable'));
+    const docOutage = await callTool('get_document', { source: 'company_facts', source_id: 'bank-live-1' });
+    expect(docOutage.body.result.isError).toBe(true);
   });
 
   test('search fuses vector + FTS when the embedder responds', async () => {
