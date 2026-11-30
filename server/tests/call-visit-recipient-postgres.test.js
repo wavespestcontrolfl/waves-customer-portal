@@ -1749,4 +1749,240 @@ const extraction = (...entries) => ({ secondary_contacts: entries });
       expect(await rows()).toHaveLength(1);
     });
   });
+
+  describe('durable tenant_at markers, lock-race safety, and Give app access', () => {
+    const loginGate = 'GATE_CONTACT_LOGIN';
+    const otherGate = 'GATE_CONTACT_LOGIN_HOLDER_ONLY';
+    let savedVisitGate;
+    let savedLoginGate;
+    let savedHolderGate;
+    let extraCustomerIds = [];
+
+    beforeEach(() => {
+      savedVisitGate = process.env[GATE];
+      savedLoginGate = process.env[loginGate];
+      savedHolderGate = process.env[otherGate];
+      process.env[GATE] = 'true';
+    });
+
+    afterEach(async () => {
+      if (savedVisitGate === undefined) delete process.env[GATE];
+      else process.env[GATE] = savedVisitGate;
+      if (savedLoginGate === undefined) delete process.env[loginGate];
+      else process.env[loginGate] = savedLoginGate;
+      if (savedHolderGate === undefined) delete process.env[otherGate];
+      else process.env[otherGate] = savedHolderGate;
+      if (extraCustomerIds.length) {
+        await db('customers').whereIn('id', extraCustomerIds.splice(0)).del();
+      }
+    });
+
+    test('migration 20261130020000 down() refuses under lock when tenant_at or listed_for_visits=false exist, succeeds when clean, and up() is idempotent', async () => {
+      const mig = require('../models/migrations/20261130020000_customer_reminder_contacts_tenant_at');
+      // Idempotent up()
+      await expect(mig.up(db)).resolves.toBeUndefined();
+
+      // Seed a tenant_at row -> down() must refuse (throwing inside rolled-back tx, keeping columns intact)
+      await db('customer_reminder_contacts').insert({
+        customer_id: customerId, phone_key: BOB.slice(-10), phone_e164: BOB,
+        first_name: 'Bob', role: 'tenant', source: 'call_caller_provided',
+        consent_version: 'owner-ruling-2026-11-26-every-visit', call_log_id: callLogId,
+        listed_for_visits: false, tenant_at: new Date(),
+      });
+      await expect(mig.down(db)).rejects.toThrow(/refusing a rollback/);
+      expect(await db.schema.hasColumn('customer_reminder_contacts', 'tenant_at')).toBe(true);
+      expect(await db.schema.hasColumn('customer_reminder_contacts', 'listed_for_visits')).toBe(true);
+
+      // Clear customer_reminder_contacts cleanly in scratch isolation -> down() succeeds, then re-run up()
+      const existing = await db('customer_reminder_contacts').select('*');
+      await db('customer_reminder_contacts').del();
+      try {
+        await mig.down(db);
+        expect(await db.schema.hasColumn('customer_reminder_contacts', 'tenant_at')).toBe(false);
+        expect(await db.schema.hasColumn('customer_reminder_contacts', 'listed_for_visits')).toBe(false);
+      } finally {
+        await mig.up(db);
+        if (existing.length) await db('customer_reminder_contacts').insert(existing);
+      }
+    });
+
+    test('this_visit, wants_appointment_texts=false, blocked calls, non-booking calls, deleted visits, and singleton vs array roles persist tenant_at without listing for visits', async () => {
+      // 1. this_visit + wants_appointment_texts=false -> non-list durable tenant_at, hidden from listReminderContacts & materializeForVisit
+      await VisitRecipient.recordForVisit({
+        scheduledServiceId: visitId,
+        callLogId,
+        v2Extraction: {
+          secondary_contact: { first_name: 'Tom', phone_e164: phone(3), role: 'tenant', wants_appointment_texts: false, appointment_texts_scope: 'this_visit' },
+          secondary_contacts: [{ first_name: 'Ana', phone_e164: phone(4), role: 'tenant', wants_appointment_texts: true, appointment_texts_scope: 'this_visit' }],
+        },
+        excludePhones: [],
+      });
+      // 2. Blocked call still records tenant_at
+      await VisitRecipient.recordForVisit({
+        scheduledServiceId: visitId,
+        callLogId,
+        blocked: true,
+        v2Extraction: extraction(entry({ first_name: 'Blk', phone_e164: phone(5), role: 'tenant' })),
+        excludePhones: [],
+      });
+      // 3. Non-booking call (no scheduledServiceId) records tenant_at
+      await VisitRecipient.recordTenantMarkersForCall({
+        customerId,
+        call: { id: callLogId, direction: 'inbound', to_phone: OUR_LINE, from_phone: ANI },
+        v2Extraction: {
+          secondary_contact: { first_name: 'Nobook', phone_e164: phone(6), role: 'spouse_partner' },
+          secondary_contacts: [{ first_name: 'Nobook', phone_e164: phone(6), role: 'tenant' }],
+        },
+      });
+      // 4. Delete visit: visit rows cascade, customer_reminder_contacts tenant_at markers endure!
+      await db('scheduled_services').where({ id: visitId }).del();
+      // 5. Subsequent non-tenant call never clears tenant_at
+      await record({ scheduledServiceId: otherVisitId }, entry({ first_name: 'Tom', phone_e164: phone(3), role: 'friend', wants_appointment_texts: true }));
+
+      const markers = await db('customer_reminder_contacts').where({ customer_id: customerId }).orderBy('phone_key', 'asc');
+      const byKey = new Map(markers.map((r) => [r.phone_key, r]));
+      expect(byKey.get(phone(3).slice(-10))).toMatchObject({ listed_for_visits: true, role: 'tenant' });
+      expect(byKey.get(phone(3).slice(-10)).tenant_at).not.toBeNull();
+      expect(byKey.get(phone(4).slice(-10))).toMatchObject({ listed_for_visits: false, role: 'tenant' });
+      expect(byKey.get(phone(5).slice(-10))).toMatchObject({ listed_for_visits: false, role: 'tenant' });
+      expect(byKey.get(phone(6).slice(-10))).toMatchObject({ listed_for_visits: false, role: 'tenant' });
+
+      // listed_for_visits=false rows are hidden from listReminderContacts, materializeForVisit, and setReminderContactStopped
+      process.env[loginGate] = 'true';
+      const listed = await VisitRecipient.listReminderContacts(customerId);
+      expect(listed.map((r) => r.phone)).toEqual([phone(3)]);
+      expect(listed[0].canGiveAppAccess).toBe(false);
+
+      const hiddenId = byKey.get(phone(4).slice(-10)).id;
+      expect(await VisitRecipient.setReminderContactStopped({ customerId, id: hiddenId, stopped: true, by: 'customer' })).toBeNull();
+
+      await VisitRecipient.materializeForVisit(otherVisitId);
+      const mat = await db('visit_text_recipients').where({ scheduled_service_id: otherVisitId });
+      expect(mat.map((r) => r.phone_key)).toEqual([phone(3).slice(-10)]);
+
+      const keys = await VisitRecipient.tenantPhoneKeys(customerId);
+      expect([...keys].sort()).toEqual([phone(3), phone(4), phone(5), phone(6)].map((p) => p.slice(-10)).sort());
+    });
+
+    test('race-safe under customers FOR UPDATE in BOTH orders: neither order leaves a roleless tenant slot (slotWithheldFromReports stays true)', async () => {
+      const { serviceContactSlotUpdates, applyTenantRoles } = require('../routes/notifications')._private;
+      const { getServiceContactSlots, slotWithheldFromReports } = require('../services/customer-contact');
+
+      // Order A: Holder save takes customers FOR UPDATE first (writes slot without role), concurrent tenant call blocks until commit, then marks slot
+      let releaseHolder;
+      const holderReady = new Promise((res) => { releaseHolder = res; });
+      let holderHasLock;
+      const lockTaken = new Promise((res) => { holderHasLock = res; });
+
+      const holderTx = db.transaction(async (trx) => {
+        const locked = await trx('customers').where({ id: customerId }).forUpdate().first();
+        holderHasLock();
+        await holderReady;
+        const slotUpdates = serviceContactSlotUpdates([{ name: 'Bob Tenant', phone: BOB, email: 'bob@example.com' }], locked);
+        await applyTenantRoles(trx, customerId, slotUpdates);
+        await trx('customers').where({ id: customerId }).update(slotUpdates);
+      });
+      await lockTaken;
+      const tenantCall = VisitRecipient.recordTenantMarkers({
+        customerId,
+        entries: [{ phoneKey: BOB.slice(-10), phoneE164: BOB, firstName: 'Bob', lastName: 'Tenant', role: 'tenant' }],
+        callLogId,
+      });
+      // Give PG lock queue a brief tick so tenantCall is actively waiting on FOR UPDATE before holderTx commits
+      await new Promise((r) => setTimeout(r, 40));
+      releaseHolder();
+      await Promise.all([holderTx, tenantCall]);
+
+      const afterOrderA = await db('customers').where({ id: customerId }).first();
+      expect(afterOrderA.service_contact_role).toBe('tenant');
+      expect(slotWithheldFromReports(afterOrderA, getServiceContactSlots(afterOrderA)[0])).toBe(true);
+
+      // Order B: Tenant call takes customers FOR UPDATE first on second customer + concurrent holder save blocks until tenant call commits, then applyTenantRoles marks slot
+      const [{ id: custB }] = await db('customers').insert({ first_name: 'Owner', last_name: 'B', phone: phone(8) }).returning('id');
+      extraCustomerIds.push(custB);
+      let releaseTenant;
+      const tenantReady = new Promise((res) => { releaseTenant = res; });
+      let tenantHasLock;
+      const tenantLocked = new Promise((res) => { tenantHasLock = res; });
+
+      const tenantTx = db.transaction(async (trx) => {
+        await VisitRecipient.recordTenantMarkers({
+          customerId: custB,
+          entries: [{ phoneKey: phone(7).slice(-10), phoneE164: phone(7), firstName: 'Tia', lastName: 'Tenant', role: 'tenant' }],
+          callLogId,
+          conn: trx,
+        });
+        tenantHasLock();
+        await tenantReady;
+      });
+      await tenantLocked;
+      const saveTx = db.transaction(async (trx) => {
+        const locked = await trx('customers').where({ id: custB }).forUpdate().first();
+        const slotUpdates = serviceContactSlotUpdates([{ name: 'Tia Tenant', phone: phone(7), email: 'tia@example.com' }], locked);
+        await applyTenantRoles(trx, custB, slotUpdates);
+        await trx('customers').where({ id: custB }).update(slotUpdates);
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      releaseTenant();
+      await Promise.all([tenantTx, saveTx]);
+
+      const afterOrderB = await db('customers').where({ id: custB }).first();
+      expect(afterOrderB.service_contact_role).toBe('tenant');
+      expect(slotWithheldFromReports(afterOrderB, getServiceContactSlots(afterOrderB)[0])).toBe(true);
+    });
+
+    test('listReminderContacts computes hasAppAccess and canGiveAppAccess across gates, tenants, held numbers, own Waves accounts, and active slots', async () => {
+      // Seed: p(2) eligible guest; p(3) tenant via tenant_at; p(4) held/unconsented slot; p(5) own Waves account; p(6) already has app access
+      const eligible = phone(2);
+      const tenantNum = phone(3);
+      const heldNum = phone(4);
+      const ownAccountNum = phone(5);
+      const accessNum = phone(6);
+
+      const [{ id: ownAcctId }] = await db('customers').insert({
+        first_name: 'Own', last_name: 'Holder', phone: ownAccountNum, active: true,
+      }).returning('id');
+      extraCustomerIds.push(ownAcctId);
+
+      await db('customers').where({ id: customerId }).update({
+        active: true,
+        service_contacts_consent_at: new Date(),
+        service_contact_name: 'Access Guest',
+        service_contact_phone: accessNum,
+        service_contact2_name: 'Held Guest',
+        service_contact2_phone: heldNum,
+        service_preferences: JSON.stringify({ unconsented_slot_phone_keys: [heldNum.slice(-10)] }),
+      });
+
+      const baseRow = (p, extra = {}) => ({
+        customer_id: customerId, phone_key: p.slice(-10), phone_e164: p,
+        first_name: 'N', source: 'call_caller_provided',
+        consent_version: 'owner-ruling-2026-11-26-every-visit', call_log_id: callLogId,
+        listed_for_visits: true, ...extra,
+      });
+      await db('customer_reminder_contacts').insert([
+        baseRow(eligible, { role: 'spouse_partner' }),
+        baseRow(tenantNum, { role: 'tenant', tenant_at: new Date() }),
+        baseRow(heldNum, { role: 'friend' }),
+        baseRow(ownAccountNum, { role: 'friend' }),
+        baseRow(accessNum, { role: 'spouse_partner' }),
+      ]);
+
+      // Gate off -> both false
+      delete process.env[loginGate];
+      const whenOff = await VisitRecipient.listReminderContacts(customerId);
+      expect(whenOff.every((r) => r.hasAppAccess === false && r.canGiveAppAccess === false)).toBe(true);
+
+      // Gate on (holder-only off so consent stamp alone gives slot login)
+      process.env[loginGate] = 'true';
+      delete process.env[otherGate];
+      const list = await VisitRecipient.listReminderContacts(customerId);
+      const byPhone = new Map(list.map((r) => [r.phone, r]));
+      expect(byPhone.get(eligible)).toMatchObject({ inContacts: false, hasAppAccess: false, canGiveAppAccess: true });
+      expect(byPhone.get(tenantNum)).toMatchObject({ inContacts: false, hasAppAccess: false, canGiveAppAccess: false });
+      expect(byPhone.get(heldNum)).toMatchObject({ inContacts: true, hasAppAccess: false, canGiveAppAccess: false });
+      expect(byPhone.get(ownAccountNum)).toMatchObject({ inContacts: false, hasAppAccess: false, canGiveAppAccess: false });
+      expect(byPhone.get(accessNum)).toMatchObject({ inContacts: true, hasAppAccess: true, canGiveAppAccess: false });
+    });
+  });
 });

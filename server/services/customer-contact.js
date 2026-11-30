@@ -564,6 +564,29 @@ function isServiceContactRole(role) {
   return String(role || '').startsWith('service_contact');
 }
 
+// Mark role='tenant' on every existing contact slot holding one of `phoneKeys`, under the caller's
+// `customers FOR UPDATE` row lock (never creates/clears/widens slots or consent stamps).
+async function markServiceContactSlotsAsTenant(trx, customerOrId, phoneKeys = []) {
+  const keys = new Set((Array.isArray(phoneKeys) ? phoneKeys : [phoneKeys]).map(phoneKeyOf).filter(Boolean));
+  if (!keys.size) return 0;
+  const cust = typeof customerOrId === 'object' && customerOrId !== null
+    ? customerOrId
+    : await trx('customers').where({ id: customerOrId }).forUpdate().first();
+  if (!cust) return 0;
+  const patch = {};
+  for (const slot of SERVICE_CONTACT_SLOTS) {
+    const key = phoneKeyOf(cust[slot.phone]);
+    if (key && keys.has(key) && String(cust[slot.roleCol] || '').trim().toLowerCase() !== 'tenant') {
+      patch[slot.roleCol] = 'tenant';
+    }
+  }
+  const changed = Object.keys(patch).length;
+  if (!changed) return 0;
+  patch.updated_at = trx.fn.now();
+  await trx('customers').where({ id: cust.id }).update(patch);
+  return changed;
+}
+
 module.exports = {
   PREFS_UNAVAILABLE,
   prefsUnavailable,
@@ -583,6 +606,7 @@ module.exports = {
   findServiceContactSlotByPhoneKey,
   phoneKeyOf,
   isServiceContactRole,
+  markServiceContactSlotsAsTenant,
   slotWithheldFromReports,
   serviceContactsConsented,
   withAccountPrimaryContactStrict,
