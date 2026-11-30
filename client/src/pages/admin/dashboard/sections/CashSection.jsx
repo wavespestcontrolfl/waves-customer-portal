@@ -7,9 +7,62 @@ import {
 import DashboardSection from "../DashboardSection";
 import MobileFold from "../MobileFold";
 import BillingHealthPanel from "../BillingHealthPanel";
+import CashRunwayCard from "../CashRunwayCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import Verdict from "../Verdict";
 import { agingVerdict } from "../scorecard-metrics";
+
+function formatSnapshotMonth(isoMonth) {
+  if (!isoMonth || !/^\d{4}-\d{2}-\d{2}/.test(String(isoMonth))) return null;
+  const d = new Date(`${String(isoMonth).slice(0, 10)}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return null;
+  const month = d.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+  const yr = String(d.getUTCFullYear()).slice(2);
+  return `${month} \u2019${yr}`;
+}
+
+function prepaidDraftsSub(prepaid, monthLabel, draftCount, draftTotal, hasDrafts) {
+  if (prepaid != null) {
+    const basis = monthLabel ? `${monthLabel} snapshot` : "monthly snapshot";
+    if (draftCount == null) return `${basis} · draft count unavailable`;
+    if (hasDrafts) {
+      return `${basis} · ${draftCount} live unsent draft${draftCount === 1 ? "" : "s"} (${fmtMoneyCompact(draftTotal)}) 3d+`;
+    }
+    return `${basis} · 0 live stale drafts`;
+  }
+  return draftCount != null
+    ? `${draftCount} unsent 3+ days · invisible to dunning`
+    : "unavailable";
+}
+
+function PrepaidAndDraftsTile({ staleDrafts, buyerView }) {
+  const prepaid = buyerView?.prepaidOwed?.value;
+  const monthLabel = formatSnapshotMonth(buyerView?.prepaidOwed?.month);
+  const draftCount = staleDrafts?.count ?? null;
+  const draftTotal = staleDrafts?.total ?? 0;
+  const hasDrafts = draftCount != null && draftCount > 0;
+  const value = prepaid != null
+    ? fmtMoneyCompact(prepaid)
+    : draftCount != null
+      ? fmtMoneyCompact(draftTotal)
+      : "—";
+  const label = prepaid != null ? "Prepaid Owed" : "Stale Draft Invoices";
+  const sub = prepaidDraftsSub(prepaid, monthLabel, draftCount, draftTotal, hasDrafts);
+  return <KpiTile label={label} value={value} sub={sub} alert={hasDrafts} />;
+}
+
+function CashRunwaySection({ cashForecast, forbidden, pending, onRetry }) {
+  if (forbidden) return null;
+  return (
+    <div className="mb-5">
+      <ChartCard title="Cash forecast & runway" sub="live bank pool & 13-week lowest projected balance">
+        <DashboardFeed value={cashForecast} pending={pending} label="cash forecast" onRetry={onRetry}>
+          <CashRunwayCard data={cashForecast} />
+        </DashboardFeed>
+      </ChartCard>
+    </div>
+  );
+}
 
 // CASH — are we collecting what we earned? Collections, AR aging, and the
 // autopay/billing machinery that turns MRR into money.
@@ -28,6 +81,9 @@ export default function CashSection({
   kpiHistory,
   aging,
   billing,
+  buyerView,
+  cashForecast,
+  cashForecastForbidden = false,
   isMobile,
   pending = {},
   onRetry,
@@ -86,27 +142,19 @@ export default function CashSection({
                 sub={autopaySub(kpis.billing)}
                 chart={{ kind: "gauge", value: kpis.billing?.autopayPct, max: 100 }}
               />
-              {/* Deposits live in their own ledger (estimate_deposits) and
-                  never appear as invoices/payments rows, so without this tile
-                  collected-at-accept money is invisible on every cash view.
-                  On hand = received, not yet credited to a first invoice. */}
-              <KpiTile
-                label="Deposits on Hand"
-                value={
-                  kpis.deposits
-                    ? fmtMoneyCompact(kpis.deposits.onHand)
-                    : "—"
-                }
-                sub={
-                  kpis.deposits
-                    ? `${kpis.deposits.onHandCount} awaiting first invoice · ${fmtMoneyCompact(kpis.deposits.collectedPeriod)} collected this period`
-                    : "unavailable"
-                }
-              />
+              <PrepaidAndDraftsTile staleDrafts={kpis.billing?.staleDrafts} buyerView={buyerView} />
             </>
           )}
         </KpiStrip>
       </div>
+
+      {/* 13-week Cash Forecast summary — owner-only (hidden on 403 for non-owner admins) */}
+      <CashRunwaySection
+        cashForecast={cashForecast}
+        forbidden={cashForecastForbidden}
+        pending={pending.cashForecast}
+        onRetry={onRetry}
+      />
 
       {/* AR aging — the 90+ buckets are the only place alert-fg */}
       <div className="mb-5">
