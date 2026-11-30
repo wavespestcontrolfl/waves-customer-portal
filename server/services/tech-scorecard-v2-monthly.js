@@ -18,6 +18,8 @@ const { readSiteOneProductUse } = require('./tech-scorecard-siteone-use');
 const { readArrivalOnTime } = require('./tech-scorecard-arrival');
 const { readCloseoutInTwoHours } = require('./tech-scorecard-closeout');
 const { readTruck } = require('./tech-rewards-scores');
+const { techTruckPhotoCheckLive } = require('../config/feature-gates');
+const { readTruckPhotoMonthlyScore } = require('./tech-truck-photo-check');
 const { PAYOUT_ELIGIBLE_SOURCES } = require('./review-incentives');
 const { callbackCreditByTechnician, PERFORMED_OUTCOME_SQL, VISIT_IS_CALLBACK_SQL } = require('./callback-credit');
 const { _private: { internalTestVisitSql } } = require('./completion-record-invariants');
@@ -116,6 +118,18 @@ function mapReaderStatus(res) {
   return { status: 'scored', score: res.score };
 }
 
+async function readTruckPart(technicianId, monthWin, conn) {
+  if (typeof techTruckPhotoCheckLive === 'function' && techTruckPhotoCheckLive()) {
+    const photoRes = await readTruckPhotoMonthlyScore(technicianId, monthWin, {}, conn);
+    return { part: mapReaderStatus(photoRes), detail: photoRes };
+  }
+  const truckScore = await readTruck(technicianId, monthWin, conn);
+  return {
+    part: truckScore == null ? { status: 'low_volume' } : { status: 'scored', score: truckScore },
+    detail: { score: truckScore, window: monthWin },
+  };
+}
+
 async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
   const monthWin = calc.monthWindow(yearMonth);
   const rollingWin = calc.rollingThreeMonthWindow(yearMonth);
@@ -124,7 +138,7 @@ async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
   const callbacksRes = await readRollingCallbacksPart(technicianId, rollingWin, conn);
   const arrivalRes = await readArrivalOnTime(technicianId, monthWin, opts.arrivalOpts || {}, conn);
   const productUseRes = await readSiteOneProductUse(technicianId, rollingWin, opts.productUseOpts || {}, conn);
-  const truckScore = await readTruck(technicianId, monthWin, conn);
+  const truckRes = await readTruckPart(technicianId, monthWin, conn);
   const closeoutRes = await readCloseoutInTwoHours(technicianId, monthWin, conn);
   const reviewsRes = await readMonthlyReviewsPart(technicianId, monthWin, conn);
 
@@ -132,7 +146,7 @@ async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
     callbacks: callbacksRes.part,
     arrival: mapReaderStatus(arrivalRes),
     productUse: mapReaderStatus(productUseRes),
-    truck: truckScore == null ? { status: 'low_volume' } : { status: 'scored', score: truckScore },
+    truck: truckRes.part,
     closeout: mapReaderStatus(closeoutRes),
     reviews: reviewsRes.part,
   };
@@ -158,7 +172,7 @@ async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
       callbacks: callbacksRes.detail,
       arrival: arrivalRes,
       productUse: productUseRes,
-      truck: { score: truckScore, window: monthWin },
+      truck: truckRes.detail,
       closeout: closeoutRes,
       reviews: reviewsRes.detail,
     },

@@ -6,6 +6,12 @@ const {
   SAFETY_CAP_SCORE,
   monthWindow,
   rollingThreeMonthWindow,
+  previousYearMonth,
+  firstFridayAfterMonth,
+  seasonWindowV2,
+  seasonTopPrizePayDate,
+  stayBonusFlatSchedule,
+  nextFlatStayBonus,
   monthlyTier,
   monthlyWeightedScore,
   monthlyBonusCents,
@@ -206,6 +212,44 @@ describe('tech-scorecard-v2-calc', () => {
       expect(partial.scoredMonths).toBe(2);
       expect(partial.averageScore).toBe(91);
       expect(partial.qualified).toBe(false);
+    });
+  });
+
+  describe('payday and flat anniversary stay bonus helpers', () => {
+    test('previousYearMonth steps back across year boundary', () => {
+      expect(previousYearMonth('2027-01')).toBe('2026-12');
+      expect(previousYearMonth('2027-05')).toBe('2027-04');
+    });
+
+    test('firstFridayAfterMonth returns first Friday strictly after month end', () => {
+      expect(firstFridayAfterMonth('2027-01')).toBe('2027-02-05'); // Jan 31 Sun -> Feb 5 Fri
+      expect(firstFridayAfterMonth('2027-03')).toBe('2027-04-02'); // Mar 31 Wed -> Apr 2 Fri
+      expect(firstFridayAfterMonth('2027-04')).toBe('2027-05-07'); // Apr 30 Fri -> strictly after -> May 7 Fri
+      expect(firstFridayAfterMonth('2027-07')).toBe('2027-08-06'); // Jul 31 Sat -> Aug 6 Fri
+      expect(firstFridayAfterMonth('2027-08')).toBe('2027-09-03'); // Aug 31 Tue -> Sep 3 Fri
+    });
+
+    test('seasonWindowV2 and seasonTopPrizePayDate match Mar-Aug and last Friday of Sept', () => {
+      expect(seasonWindowV2(2027)).toEqual({ start: '2027-03-01', end: '2027-08-31' });
+      expect(seasonTopPrizePayDate(2027)).toBe('2027-09-24');
+      expect(seasonTopPrizePayDate(2028)).toBe('2028-09-29');
+    });
+
+    test('stayBonusFlatSchedule and nextFlatStayBonus return flat $1,500 / $3,000 / $5,000 milestones', () => {
+      expect(stayBonusFlatSchedule('2027-01-12')).toEqual([
+        { years: 1, cents: 150000, dueDate: '2028-01-12' },
+        { years: 3, cents: 300000, dueDate: '2030-01-12' },
+        { years: 5, cents: 500000, dueDate: '2032-01-12' },
+      ]);
+      // Leap-day hire rolls to Mar 1 in non-leap milestone years (matching tech-rewards-calc.js)
+      expect(stayBonusFlatSchedule('2028-02-29')).toEqual([
+        { years: 1, cents: 150000, dueDate: '2029-03-01' },
+        { years: 3, cents: 300000, dueDate: '2031-03-01' },
+        { years: 5, cents: 500000, dueDate: '2033-03-01' },
+      ]);
+      expect(nextFlatStayBonus({ hireDate: '2027-01-12', asOf: '2027-06-01' })).toEqual({ years: 1, cents: 150000, dueDate: '2028-01-12' });
+      expect(nextFlatStayBonus({ hireDate: '2027-01-12', asOf: '2028-01-13' })).toEqual({ years: 3, cents: 300000, dueDate: '2030-01-12' });
+      expect(nextFlatStayBonus({ hireDate: '2027-01-12', asOf: '2033-01-01' })).toBeNull();
     });
   });
 });

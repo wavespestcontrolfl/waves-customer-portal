@@ -20,8 +20,14 @@ const KINDS = [
   { value: 'health_allowance', label: 'Health allowance' },
   { value: 'hsa_employer', label: 'HSA from Waves' },
 ];
-// The pay run works these three out itself (Tech Rewards Plan): they show in the list and cannot be added or removed here.
-const SYNCED_LABELS = { season_bonus: 'Season bonus', stay_bonus: 'Stay bonus', december_gift: 'December gift' };
+// The pay run works these out itself (Tech Rewards Plan): they show in the list and cannot be added or removed here.
+const SYNCED_LABELS = {
+  monthly_score_bonus: 'Monthly score bonus',
+  season_top_prize: 'Busy-season top prize',
+  stay_bonus: 'Stay bonus',
+  season_bonus: 'Season bonus',
+  december_gift: 'December gift',
+};
 const kindWord = kind => SYNCED_LABELS[kind] || (KINDS.find(k => k.value === kind) || { label: kind }).label;
 const WEEK_CHOICES = 12;
 

@@ -109,16 +109,20 @@ describe('Pay lines panel (GATE_PAYROLL_PAY_LINES on)', () => {
     expect(within(paid).queryByRole('button', { name: /Remove/ })).toBeNull();
   });
 
-  it('lists a season bonus, a stay bonus and a December gift in plain words', async () => {
+  it('lists monthly score bonus, busy-season top prize, stay bonus and legacy reward lines in plain words without Remove', async () => {
     open = [
+      line({ id: 'l-m', kind: 'monthly_score_bonus', amountCents: 20000 }),
+      line({ id: 'l-p', kind: 'season_top_prize', amountCents: 50000 }),
+      line({ id: 'l-y', kind: 'stay_bonus', amountCents: 150000 }),
       line({ id: 'l-s', kind: 'season_bonus', amountCents: 150000 }),
-      line({ id: 'l-y', kind: 'stay_bonus', amountCents: 102000 }),
       line({ id: 'l-d', kind: 'december_gift', amountCents: 30000 }),
     ];
     render(<PayrollSettings />);
     const view = within(await panel());
     const waiting = await view.findByRole('table', { name: 'Pay lines waiting' });
-    for (const word of ['Season bonus', 'Stay bonus', 'December gift']) expect(within(waiting).getByText(word)).toBeInTheDocument();
+    for (const word of ['Monthly score bonus', 'Busy-season top prize', 'Stay bonus', 'Season bonus', 'December gift']) {
+      expect(within(waiting).getByText(word)).toBeInTheDocument();
+    }
     // the pay run works these out itself: no Remove button for them (the commission line of the default fixture is not in this list)
     expect(within(waiting).queryByRole('button', { name: /Remove/ })).toBeNull();
   });

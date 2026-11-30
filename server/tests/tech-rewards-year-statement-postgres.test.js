@@ -159,7 +159,7 @@ postgres('yearly pay statement', () => {
     const simple = { simple_election_id: electionId, simple_deferral_cents: 3000, simple_employer_cents: 2000 };
     // a commission or review bonus line on a check is not a bonus row: its own stored column covers it
     await addCheck('2026-03-02', '2026-03-13', { regular: 100000, overtime: 7500, pto: 20000, holiday: 10000, commission: 6000, reviewBonus: 1500, healthAllowance: 30000, linePremium: 450, lines: [['commission', 6000], ['review_bonus', 1500], ['health_allowance', 30000]] }, { patch: { ...simple, hsa_employer_cents: 5000 } });
-    await addCheck('2026-09-14', '2026-09-25', { regular: 100000, techRewards: 150000, linePremium: 1200, lines: [['season_bonus', 120000], ['stay_bonus', 30000]] }, { patch: simple });
+    await addCheck('2026-09-14', '2026-09-25', { regular: 100000, techRewards: 220000, linePremium: 1200, lines: [['monthly_score_bonus', 20000], ['season_top_prize', 50000], ['season_bonus', 120000], ['stay_bonus', 30000]] }, { patch: simple });
     await addCheck('2026-12-07', '2026-12-18', { regular: 100000, techRewards: 30000, lines: [['december_gift', 30000]] });
     // a week the minimum paid week topped up
     await addCheck('2026-11-02', '2026-11-13', { regular: 95000, minimumWeek: 5000 });
@@ -173,12 +173,12 @@ postgres('yearly pay statement', () => {
     expect(statement.pay).toEqual({
       regularPayCents: 495000, overtimePayCents: 7500, ptoPayCents: 20000, holidayPayCents: 10000, minimumWeekPayCents: 5000, holidayWorkPremiumCents: 4400,
       commissionCents: 6000, reviewBonusCents: 1500, healthAllowanceCents: 30000,
-      seasonBonusCents: 120000, stayBonusCents: 30000, decemberGiftCents: 30000,
-      lineOvertimePremiumCents: 1650, otherCents: 0, grossCents: 761050,
+      monthlyScoreBonusCents: 20000, seasonTopPrizeCents: 50000, seasonBonusCents: 120000, stayBonusCents: 30000, decemberGiftCents: 30000,
+      lineOvertimePremiumCents: 1650, otherCents: 0, grossCents: 831050,
     });
-    expect(Object.entries(statement.pay).filter(([key]) => key !== 'grossCents').reduce((total, [, value]) => total + value, 0)).toBe(761050);
+    expect(Object.entries(statement.pay).filter(([key]) => key !== 'grossCents').reduce((total, [, value]) => total + value, 0)).toBe(831050);
     expect(statement.fromWaves).toEqual({ simpleEmployerCents: 4000, hsaEmployerCents: 5000 });
-    expect(statement.totalCents).toBe(761050 + 4000 + 5000);
+    expect(statement.totalCents).toBe(831050 + 4000 + 5000);
     expect(statement.simpleSavingsCents).toBe(6000);
     expect(statement.pay.grossCents - statement.withheld.totalCents - statement.simpleSavingsCents).toBe(statement.netCents);
     // every year with a paycheck, newest first (and the year the test runs in, whatever it is)
