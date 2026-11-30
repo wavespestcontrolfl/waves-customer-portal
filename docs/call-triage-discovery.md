@@ -147,7 +147,7 @@ api_unavailable                           -- AV unreachable, AV quota, or transi
 
 **Boot check (fail loudly, not at 6am):**
 
-At process start, fire a known-good Address Validation lookup against the Lakewood Ranch office (`9040 Town Center Pkwy, Lakewood Ranch, FL 34202`). On `PERMISSION_DENIED` / `REQUEST_DENIED` / 403, log clearly and exit non-zero. Geocoding-API-working does NOT prove Address-Validation-API-enabled — separate Cloud Console toggle, separate billing SKU, separate per-tier free quota.
+At process start, fire a known-good Address Validation lookup against the Bradenton / Lakewood Ranch HQ office (`13649 Luxe Ave #110, Bradenton, FL 34211`). On `PERMISSION_DENIED` / `REQUEST_DENIED` / 403, log clearly and exit non-zero. Geocoding-API-working does NOT prove Address-Validation-API-enabled — separate Cloud Console toggle, separate billing SKU, separate per-tier free quota.
 
 **Caching (compliance-aware):**
 

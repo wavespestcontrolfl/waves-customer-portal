@@ -1,5 +1,10 @@
 # Waves Termite Pricing Reference — v4.3 (minimal)
 
+> **Warning — Do Not Quote Static Rates (2026-11-29):** Dollar figures below are historical v4.3
+> snapshots only. Live customer prices come from production `pricing_config` (which overrides code
+> defaults in `server/services/pricing-engine/constants.js`). Always read live config before quoting
+> or reporting any price.
+
 > **Status (2026-09-26):** written 2026-04-17 against the v1 and v2 engines. The v2 engine has since
 > been deleted, pre-slab pricing moved to `pricePreSlabTermiticide`, and several open items below were
 > resolved. Inline updates mark each change; `constants.js` and `server/services/pricing-engine/README.md`

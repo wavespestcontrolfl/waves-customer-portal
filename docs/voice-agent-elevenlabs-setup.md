@@ -1,5 +1,9 @@
 # Bilingual AI Voice Agent — ElevenLabs setup
 
+> **Retired (2026-11-29):** Waves has no ElevenLabs API key; this setup guide is historical only.
+> Live missed-call voice handling ("Sandy") runs on Twilio ConversationRelay — see
+> [`docs/sandy-voice-agent.md`](sandy-voice-agent.md).
+
 Setup guide for the bilingual (EN/ES auto-detect) AI voice agent that backstops
 **unanswered** inbound calls (see PR #2073). The portal side ships behind
 `GATE_VOICE_AI_AGENT` (off in every env). This doc covers the vendor-side
