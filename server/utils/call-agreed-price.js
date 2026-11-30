@@ -138,6 +138,54 @@ function resolveStatedOneTimeCallPrice(v2Extraction = null) {
 }
 
 /**
+ * Narrow companion to resolveStatedOneTimeCallPrice for a confirmed slot
+ * booking where staff stated ONE exact price without saying "one-time" (unit
+ * 'unknown' or 'one_time') and the caller immediately booked the appointment
+ * without verbally echoing acceptance of the dollar figure (caller_response
+ * 'no_response' or 'accepted', e.g. agent: "It's 250." -> caller: "Tomorrow at
+ * 9 a.m. is fine.").
+ *
+ * Returns { amount, isFinal } or null. Only when isFinal is true may booking
+ * auto-stamp estimated_price; when isFinal is false (hedged or model unsure),
+ * callers use it purely for dispatcher internal_notes and the call-booking-check
+ * Schedule bell so an unpriced booked visit never slips through silently.
+ */
+function isConfirmedCallPriceContext(svc, sched) {
+  if (!svc || typeof svc !== 'object' || svc.quoted_price_usd != null) return false;
+  if (svc.price_discussed === false || svc.price_offered_by_staff !== true) return false;
+  return Boolean(
+    sched
+    && sched.status === 'confirmed'
+    && sched.caller_accepted_slot === true
+    && sched.agent_committed_booking === true,
+  );
+}
+
+function isConfirmedAgentStatedTerm(term) {
+  if (!term || term.stated_by !== 'agent') return false;
+  if (term.caller_response !== 'no_response' && term.caller_response !== 'accepted') return false;
+  if (term.tier_mentioned || term.prepay_term === 'annual') return false;
+  if (term.unit !== 'one_time' && term.unit !== 'unknown') return false;
+  return term.amount_max_usd == null && positiveAmount(term.amount_usd);
+}
+
+function resolveConfirmedCallStatedPrice(v2Extraction = null) {
+  const svc = v2Extraction?.service_request;
+  const sched = v2Extraction?.scheduling;
+  if (!isConfirmedCallPriceContext(svc, sched)) return null;
+  const terms = statedPriceTerms(svc);
+  const notCallers = terms.filter((entry) => entry.stated_by !== 'caller');
+  const acceptedCallers = terms.filter((entry) => entry.stated_by === 'caller' && entry.accepted === true);
+  if (notCallers.length !== 1 || acceptedCallers.length > 0) return null;
+  const term = notCallers[0];
+  if (!isConfirmedAgentStatedTerm(term)) return null;
+  return {
+    amount: term.amount_usd,
+    isFinal: svc.price_is_final !== false && svc.price_accepted_by_caller !== false,
+  };
+}
+
+/**
  * The ONE exact one-time price a call agreed, or null: the evidence that staff
  * priced a one-time job on the call (the call booker's agreed-one-time-job
  * hold, call-recording-processor.js callAgreedOneTimeJob). Null for anything
@@ -243,6 +291,7 @@ function shouldSuppressDraftForAgreedPrice({
 module.exports = {
   resolveCallAgreedPrice,
   resolveStatedOneTimeCallPrice,
+  resolveConfirmedCallStatedPrice,
   resolveAgreedOneTimeJobPrice,
   agreedOneTimeJobPriceStatedBy,
   formatAgreedPriceLabel,

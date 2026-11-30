@@ -151,6 +151,13 @@ async function recordCallPpcAttribution({
   leadSource = 'google_ads',
   leadSourceDetail = null,
   googleCampaignId = null,
+  // Local ad_campaigns.id UUID when the caller already owns the exact campaign
+  // row (e.g. Google Local Services' single account row, which is not keyed by
+  // a Google Search campaign id). Takes precedence over googleCampaignId.
+  campaignId: explicitCampaignId = null,
+  // Optional campaign_link_basis marker (e.g. 'lsa_account') written alongside
+  // campaign_id when setting a previously null campaign link.
+  campaignLinkBasis = null,
   leadDate,
   serviceInterest = null,
   isPaid = true,
@@ -184,7 +191,7 @@ async function recordCallPpcAttribution({
     ? etDateString(leadDate instanceof Date ? leadDate : new Date(leadDate))
     : etDateString();
   try {
-    const campaignId = await resolveCampaignId(googleCampaignId);
+    const campaignId = explicitCampaignId || (await resolveCampaignId(googleCampaignId));
 
     // Resolve the service text (explicit > the lead's stored value), then derive
     // line/specific/bucket with the shared inferers (always concrete — matches
@@ -286,6 +293,7 @@ async function recordCallPpcAttribution({
         // placeholder detail with the campaign name. (Don't overwrite an
         // already-set campaign: first-touch attribution wins.)
         patch.campaign_id = campaignId;
+        if (campaignLinkBasis) patch.campaign_link_basis = campaignLinkBasis;
         if (leadSourceDetail) patch.lead_source_detail = leadSourceDetail;
       } else if (leadSourceDetail && !existing.lead_source_detail) {
         patch.lead_source_detail = leadSourceDetail;
@@ -318,6 +326,7 @@ async function recordCallPpcAttribution({
     // row (the loser is a no-op; a later run backfills any missing campaign).
     await dbc('ad_service_attribution').insert({
       campaign_id: campaignId,
+      ...(campaignId && campaignLinkBasis ? { campaign_link_basis: campaignLinkBasis } : {}),
       customer_id: customerId,
       lead_id: leadId,
       service_line: serviceLine,

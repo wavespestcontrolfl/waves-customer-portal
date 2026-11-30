@@ -240,6 +240,15 @@ describe('what a visit and the reading of its call say about the price', () => {
     expect(problemOf(planVisit({ estimated_price: null, ai_extraction_enriched: pricedReading() }), BILLING))
       .toEqual({ kind: 'service', heard: 'One-Time Pest Control Service' });
     expect(problemOf(unpriced(), BILLING)).toEqual({ kind: 'price', amount: 250 });
+    expect(problemOf(pricedAs({
+      price_offered_by_staff: true,
+      price_is_final: false,
+      price_accepted_by_caller: false,
+      price: { amount_usd: 199, amount_max_usd: null, unit: 'unknown', stated_by: 'agent', caller_response: 'no_response', accepted: false },
+      prices: [{ amount_usd: 199, amount_max_usd: null, unit: 'unknown', stated_by: 'agent', caller_response: 'no_response', accepted: false }],
+    }, {
+      scheduling: { status: 'confirmed', caller_accepted_slot: true, agent_committed_booking: true },
+    }), BILLING)).toEqual({ kind: 'price', amount: 199, callerAccepted: false });
     expect(problemOf(unpriced({ estimated_price: 250 }), BILLING)).toBeNull();
     expect(problemOf(visit(), BILLING)).toBeNull();
   });
@@ -354,6 +363,8 @@ describe('the price bell copy passes the notification rule', () => {
       .toBe('Pat Synthetic: the visit booked from a phone call for 2026-11-21 is "One-Time Pest Control Service", a one-time visit with no price. When this bell rang, the reading of the call held $250 for that service: a price staff stated and the caller accepted, not confirmed as final (it can vary, or a charge was added). Check the call and the visit as it is now, then set the visit\'s price before it is billed. "Create invoice on completion" is off on this visit: check how the visit bills when you set the price. Nothing was changed and the customer was not contacted.');
     expect(priceDetailFor({ visit: unpriced(), amount: 149.5, name: '' }))
       .toBe('A customer: the visit booked from a phone call for 2026-11-21 is "One-Time Pest Control Service", a one-time visit with no price. When this bell rang, the reading of the call held $149.50 for that service: a price staff stated and the caller accepted, not confirmed as final (it can vary, or a charge was added). Check the call and the visit as it is now, then set the visit\'s price before it is billed. "Create invoice on completion" is off on this visit: check how the visit bills when you set the price. Nothing was changed and the customer was not contacted.');
+    expect(priceDetailFor({ visit: unpriced(), amount: 199, name: 'Pat Synthetic', callerAccepted: false }))
+      .toContain('a price staff stated during a confirmed booking (the caller did not verbally confirm the price, or it was not final).');
   });
 });
 

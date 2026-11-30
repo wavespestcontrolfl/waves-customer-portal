@@ -494,6 +494,14 @@ function implicitConfirmedAgentPrice(v2Extraction = null, catalogRow = null) {
   return amount === null ? null : { status: 'agreed', amount };
 }
 
+function hasUnconfirmedConfirmedBookingPrice(v2Extraction) {
+  if (!v2Extraction?.service_request || !require('./call-one-time-job').readsAsOneOneTimeJob(v2Extraction)) {
+    return false;
+  }
+  const confirmed = require('../utils/call-agreed-price').resolveConfirmedCallStatedPrice(v2Extraction);
+  return Boolean(confirmed && sanitizeQuotedCallPrice(confirmed.amount) !== null);
+}
+
 // Classify the booked service's quoted total under V2 evidence:
 //   - 'none': no quoted total on the call;
 //   - 'agreed': final, accepted per-visit price (usable for selection & billing);
@@ -506,7 +514,18 @@ function classifyOneTimeVisitPrice(extracted = {}, v2Extraction = null, catalogR
   const scalar = sanitizeQuotedCallPrice(sr?.quoted_price_usd)
     ?? sanitizeQuotedCallPrice(extracted?.quoted_price);
   if (scalar === null) {
-    return implicitConfirmedAgentPrice(v2Extraction, catalogRow) || { status: 'none', amount: null };
+    const implicit = implicitConfirmedAgentPrice(v2Extraction, catalogRow);
+    if (implicit) return implicit;
+    // When staff stated a single exact one-time price on a confirmed booking
+    // without a strict accepted total (e.g. caller booked the slot without
+    // verbally confirming the dollar figure and the quote was non-final), return
+    // 'disputed' rather than 'none' so a fixed-price catalog row never silently
+    // overwrites the spoken quote. Leave estimated_price null for office
+    // confirmation via the Schedule bell and dispatcher note.
+    if (hasUnconfirmedConfirmedBookingPrice(v2Extraction)) {
+      return { status: 'disputed', amount: null };
+    }
+    return { status: 'none', amount: null };
   }
   if (sr?.price_accepted_by_caller === false || sr?.price_is_final === false) {
     return { status: 'disputed', amount: null };

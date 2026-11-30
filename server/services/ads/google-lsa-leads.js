@@ -440,10 +440,50 @@ async function refillMatches() {
 const RELABEL_LOOKBACK_DAYS = 90;
 const RELABEL_BASIS = 'lsa_lead_match';
 const RELABEL_DETAIL = 'Local Services';
+const CAMPAIGN_LINK_BASIS = 'lsa_account';
 // recordCallPpcAttribution refusals that will not change on a retry: the lead's
 // row belongs to another source, another call, a web click, or has no call id.
 // Anything else (no_customer, no_lead, an insert error) can still come right.
 const UNPROVEN_REFUSALS = new Set(['other_source', 'other_call', 'unprovenanced_row', 'web_attributed']);
+
+// The single portal ad_campaigns row that google-lsa.js owns for this account,
+// looked up by the same account mark (metadata.lsa_customer_id). Linking
+// google_lsa funnel rows to this campaign_id keeps ad_results spend and leads
+// on ONE Local Service Ads row instead of splitting leads onto "(no campaign)".
+async function resolveLsaCampaignId(account) {
+  if (!account) return null;
+  const rows = await db('ad_campaigns')
+    .where({ platform: GoogleLsa.PLATFORM })
+    .whereRaw("metadata ->> 'lsa_customer_id' = ?", [String(account)])
+    .orderBy('created_at')
+    .select('id')
+    .limit(1);
+  return rows[0]?.id || null;
+}
+
+// Backfill campaign_id onto any existing google_lsa funnel rows still missing
+// one (e.g. leads relabeled before the account row existed or before this link
+// existed). Scoped strictly to leads owned by `account` on lsa_leads and only
+// fills NULL campaign_id so historical leads from another LSA account and
+// existing campaign links are never overwritten.
+async function linkUnlinkedLsaCampaignRows(account, preloadedCampaignId = undefined) {
+  if (!account) return 0;
+  const lsaCampaignId = preloadedCampaignId !== undefined ? preloadedCampaignId : await resolveLsaCampaignId(account);
+  if (!lsaCampaignId) return 0;
+  const updated = await db('ad_service_attribution')
+    .where({ lead_source: GoogleLsa.PLATFORM })
+    .whereNull('campaign_id')
+    .whereIn('lead_id', db('lsa_leads')
+      .where({ account_id: String(account) })
+      .whereNotNull('lead_id')
+      .select('lead_id'))
+    .update({
+      campaign_id: lsaCampaignId,
+      campaign_link_basis: CAMPAIGN_LINK_BASIS,
+      updated_at: new Date(),
+    });
+  return Number(updated) || 0;
+}
 
 // Pure. What to do with a lead's funnel row (null = the lead has none yet).
 //   create  - no row: file one as google_lsa (the writer may still refuse)
@@ -498,13 +538,64 @@ async function markLsaLead(trx, lsaLead, result, from) {
   return { result };
 }
 
+async function applyLsaRelabelUpdate(trx, row, action, lsaCampaignId) {
+  const campaignPatch = lsaCampaignId && !row.campaign_id
+    ? { campaign_id: lsaCampaignId, campaign_link_basis: CAMPAIGN_LINK_BASIS }
+    : null;
+  if (action.type === 'relabel') {
+    await trx('ad_service_attribution').where({ id: row.id }).update({
+      lead_source: 'google_lsa',
+      is_paid: true,
+      lead_source_detail: RELABEL_DETAIL,
+      attribution_basis: RELABEL_BASIS,
+      ...(campaignPatch || {}),
+      updated_at: new Date(),
+    });
+  } else if (action.type === 'keep' && action.result === 'already_lsa' && campaignPatch) {
+    await trx('ad_service_attribution').where({ id: row.id }).update({
+      ...campaignPatch,
+      updated_at: new Date(),
+    });
+  }
+}
+
+async function createLsaAttributionRow(trx, lsaLead, lead, startedAt, lsaCampaignId) {
+  const { recordCallPpcAttribution } = require('./call-attribution');
+  const recorded = await recordCallPpcAttribution({
+    customerId: lsaLead.customer_id,
+    leadId: lsaLead.lead_id,
+    leadSource: 'google_lsa',
+    isPaid: true,
+    leadSourceDetail: RELABEL_DETAIL,
+    ...(lsaCampaignId ? { campaignId: lsaCampaignId, campaignLinkBasis: CAMPAIGN_LINK_BASIS } : {}),
+    leadDate: startedAt || lsaLead.lead_created_at,
+    sourceCallId: lsaLead.call_log_id,
+    attributionBasis: RELABEL_BASIS,
+    dbc: trx,
+  });
+  if (!recorded.recorded) {
+    // The pipeline says the lead's row is not provably this call's: final.
+    if (!UNPROVEN_REFUSALS.has(recorded.reason)) return { retry: recorded.reason || 'not_recorded' };
+    return { result: 'unproven', from: String(recorded.reason).slice(0, 40) };
+  }
+  // The row starts at 'lead'; a conversion that happened before it existed
+  // advanced nothing, so replay the lead's current status (won, lost...).
+  if (lead.status) {
+    const { bridgeLeadFunnelStage } = require('../lead-funnel-bridge');
+    const replay = await bridgeLeadFunnelStage(lead.id, lead.status, trx);
+    // The bridge swallows its errors; a failed replay rolls the new row back.
+    if (replay?.reason === 'error') throw Object.assign(new Error('stage replay failed'), { code: 'stage_replay' });
+  }
+  return { result: 'created', from: null };
+}
+
 // One lead, one transaction. Lock order is the repo's: the lead, then its
 // funnel row. { retry: reason } = nothing written, try again next run.
-async function relabelInTransaction(trx, lsaLead, startedAt) {
+async function relabelInTransaction(trx, lsaLead, startedAt, lsaCampaignId = null, expectedAccountId = null) {
   // The match may have moved since the batch read (a refill, a re-match):
   // act only on the ids still on the row, under its lock.
   const current = await trx('lsa_leads').where({ id: lsaLead.id }).forUpdate()
-    .first('lead_id', 'customer_id', 'call_log_id', 'match_basis', 'relabeled_at');
+    .first('lead_id', 'customer_id', 'call_log_id', 'match_basis', 'relabeled_at', 'account_id');
   if (!current || current.relabeled_at || current.match_basis !== 'phone_time'
     || String(current.lead_id) !== String(lsaLead.lead_id)
     || String(current.customer_id) !== String(lsaLead.customer_id)
@@ -522,54 +613,37 @@ async function relabelInTransaction(trx, lsaLead, startedAt) {
   const row = await trx('ad_service_attribution')
     .where({ lead_id: lsaLead.lead_id })
     .forUpdate()
-    .first('id', 'lead_source', 'source_call_id');
+    .first('id', 'lead_source', 'source_call_id', 'campaign_id');
+  const effectiveCampaignId = expectedAccountId && current.account_id && String(current.account_id) !== String(expectedAccountId)
+    ? null
+    : lsaCampaignId;
   const action = relabelAction(row, lsaLead);
   let result = action.result;
   let from = action.from || null;
   if (action.type === 'create') {
-    const { recordCallPpcAttribution } = require('./call-attribution');
-    const recorded = await recordCallPpcAttribution({
-      customerId: lsaLead.customer_id,
-      leadId: lsaLead.lead_id,
-      leadSource: 'google_lsa',
-      isPaid: true,
-      leadSourceDetail: RELABEL_DETAIL,
-      leadDate: startedAt || lsaLead.lead_created_at,
-      sourceCallId: lsaLead.call_log_id,
-      attributionBasis: RELABEL_BASIS,
-      dbc: trx,
-    });
-    if (!recorded.recorded) {
-      // The pipeline says the lead's row is not provably this call's: final.
-      if (!UNPROVEN_REFUSALS.has(recorded.reason)) return { retry: recorded.reason || 'not_recorded' };
-      result = 'unproven';
-      from = String(recorded.reason).slice(0, 40);
-    } else {
-      result = 'created';
-      // The row starts at 'lead'; a conversion that happened before it existed
-      // advanced nothing, so replay the lead's current status (won, lost...).
-      const { bridgeLeadFunnelStage } = require('../lead-funnel-bridge');
-      if (lead.status) {
-        const replay = await bridgeLeadFunnelStage(lead.id, lead.status, trx);
-        // The bridge swallows its errors; a failed replay rolls the new row back.
-        if (replay?.reason === 'error') throw Object.assign(new Error('stage replay failed'), { code: 'stage_replay' });
-      }
-    }
-  } else if (action.type === 'relabel') {
-    await trx('ad_service_attribution').where({ id: row.id }).update({
-      lead_source: 'google_lsa',
-      is_paid: true,
-      lead_source_detail: RELABEL_DETAIL,
-      attribution_basis: RELABEL_BASIS,
-      updated_at: new Date(),
-    });
+    const created = await createLsaAttributionRow(trx, lsaLead, lead, startedAt, effectiveCampaignId);
+    if (created.retry) return created;
+    result = created.result;
+    from = created.from;
+  } else {
+    await applyLsaRelabelUpdate(trx, row, action, effectiveCampaignId);
   }
   return markLsaLead(trx, lsaLead, result, from);
 }
 
+async function resolveCampaignByAccount(rows, account, preloadedCampaignId) {
+  const byAccount = new Map();
+  if (account && preloadedCampaignId !== undefined) byAccount.set(String(account), preloadedCampaignId);
+  const accounts = [...new Set(rows.map((r) => r.account_id || account).filter(Boolean).map(String))];
+  for (const acct of accounts) {
+    if (!byAccount.has(acct)) byAccount.set(acct, await resolveLsaCampaignId(acct));
+  }
+  return byAccount;
+}
+
 // Phone-call leads matched to a call, the lead and the customer, not yet done,
 // created in the last 90 days. A refill (above) completes the ids first.
-async function relabelMatches() {
+async function relabelMatches(account = null, preloadedCampaignId = undefined) {
   const since = new Date(Date.now() - RELABEL_LOOKBACK_DAYS * 24 * 3600 * 1000);
   const rows = await db('lsa_leads')
     .where({ match_basis: 'phone_time' })
@@ -579,18 +653,21 @@ async function relabelMatches() {
     .whereNull('relabeled_at')
     .where('lead_created_at', '>=', since)
     .orderBy('lead_created_at')
-    .select('id', 'call_log_id', 'lead_id', 'customer_id', 'lead_created_at');
+    .select('id', 'call_log_id', 'lead_id', 'customer_id', 'lead_created_at', 'account_id');
   const counts = { relabeled: 0, created: 0, kept: 0, retry: 0, failed: 0 };
   if (!rows.length) return counts;
+  const campaignByAccount = await resolveCampaignByAccount(rows, account, preloadedCampaignId);
   const calls = await db('call_log').whereIn('id', rows.map((r) => r.call_log_id))
     .select('id', 'twilio_call_sid', 'created_at', 'metadata', 'duration_seconds', 'recording_duration_seconds');
   const byId = new Map(calls.map((c) => [c.id, c]));
   for (const lsaLead of rows) {
     const call = byId.get(lsaLead.call_log_id) || null;
     const startedAt = call ? callStartedAt(call) : null;
+    const rowAccount = lsaLead.account_id ? String(lsaLead.account_id) : (account ? String(account) : null);
+    const rowCampaignId = rowAccount ? (campaignByAccount.get(rowAccount) || null) : null;
     let out;
     try {
-      out = await db.transaction((trx) => relabelInTransaction(trx, lsaLead, startedAt));
+      out = await db.transaction((trx) => relabelInTransaction(trx, lsaLead, startedAt, rowCampaignId, rowAccount));
     } catch (err) {
       // Never the row's values: the step, code, constraint and table only.
       logger.error(`[google-lsa-leads] database ${dbErrorText('relabel', err)}`);
@@ -670,13 +747,15 @@ async function runLeadSync() {
   const stored = await dbStep('store', () => upsertLeads(leads));
   const counts = await dbStep('match', () => matchOpenLeads());
   const refilled = await dbStep('refill', () => refillMatches());
-  const relabel = await dbStep('relabel', () => relabelMatches());
+  const lsaCampaignId = await dbStep('campaign', () => resolveLsaCampaignId(account));
+  const relabel = await dbStep('relabel', () => relabelMatches(account, lsaCampaignId));
+  const linked = await dbStep('link_campaign', () => linkUnlinkedLsaCampaignRows(account, lsaCampaignId));
   const repoint = await dbStep('repoint', () => repointMatchedLeadSources());
-  logger.info(`[google-lsa-leads] Stored ${stored} leads (${since} to ${until}); matched ${counts.matched}, ambiguous ${counts.ambiguous}, unmatched ${counts.unmatched}, waiting ${counts.pending}, refilled ${refilled}; relabeled ${relabel.relabeled}, created ${relabel.created}, kept ${relabel.kept}, waiting ${relabel.retry}, failed ${relabel.failed}; repointed ${repoint.repointed}, skipped ${repoint.skipped}, repoint_failed ${repoint.failed}`);
+  logger.info(`[google-lsa-leads] Stored ${stored} leads (${since} to ${until}); matched ${counts.matched}, ambiguous ${counts.ambiguous}, unmatched ${counts.unmatched}, waiting ${counts.pending}, refilled ${refilled}; relabeled ${relabel.relabeled}, created ${relabel.created}, kept ${relabel.kept}, waiting ${relabel.retry}, failed ${relabel.failed}; campaign-linked ${linked}; repointed ${repoint.repointed}, skipped ${repoint.skipped}, repoint_failed ${repoint.failed}`);
   // A lead that failed is retried next run; the throw puts it in job_health.
   if (relabel.failed) throw new Error(`database step relabel, ${relabel.failed} lead(s) failed`);
   if (repoint.failed) throw new Error(`database step repoint, ${repoint.failed} lead(s) failed`);
-  return { configured: true, leads: stored, ...counts, refilled, relabel, repoint };
+  return { configured: true, leads: stored, ...counts, refilled, relabel, linked, repoint };
 }
 
 // ---------------------------------------------------------------------------
@@ -868,6 +947,8 @@ module.exports = {
     startedInWindow,
     refillFields,
     refillMatches,
+    resolveLsaCampaignId,
+    linkUnlinkedLsaCampaignRows,
     relabelAction,
     relabelInTransaction,
     relabelMatches,
@@ -878,6 +959,7 @@ module.exports = {
     repointLeadInTransaction,
     repointMatchedLeadSources,
     RELABEL_BASIS,
+    CAMPAIGN_LINK_BASIS,
     dbErrorText,
     callHeldByOther,
     findOnlyCustomer,
