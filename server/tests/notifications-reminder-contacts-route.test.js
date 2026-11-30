@@ -70,9 +70,14 @@ const call = (method, path) => fetch(`${baseUrl}/api/notifications${path}`, { me
   .then(async (res) => ({ status: res.status, body: await res.json() }));
 
 test('the holder reads the list of one of their own profiles', async () => {
+  VisitRecipient.listReminderContacts.mockResolvedValueOnce([
+    { id: REMINDER, firstName: 'Bob', stopped: false, inContacts: true, hasAppAccess: true, canGiveAppAccess: false },
+  ]);
   const res = await call('GET', `/reminder-contacts/${OWN}`);
   expect(res.status).toBe(200);
-  expect(res.body.reminderContacts).toEqual([expect.objectContaining({ firstName: 'Bob', hasAppAccess: false })]);
+  expect(res.body.reminderContacts).toEqual([
+    expect.objectContaining({ firstName: 'Bob', inContacts: true, hasAppAccess: true, canGiveAppAccess: false }),
+  ]);
   expect(VisitRecipient.listReminderContacts).toHaveBeenCalledWith(OWN, { conn: expect.any(Function) });
 });
 

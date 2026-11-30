@@ -151,8 +151,40 @@ describe('service contact consent artifact', () => {
     expect(serviceContactsRequireConsent([contact], 'yes')).toBe(true);
     // Phone present + explicit attestation → allowed.
     expect(serviceContactsRequireConsent([contact], true)).toBe(false);
-    // No texting target (email-only or empty list) → no attestation needed.
+    // Email-only or empty list -> no attestation needed.
     expect(serviceContactsRequireConsent([{ name: 'Pat', phone: '', email: 'p@e.com' }], undefined)).toBe(false);
     expect(serviceContactsRequireConsent([], undefined)).toBe(false);
+  });
+});
+
+describe('applyTenantRoles', () => {
+  const { applyTenantRoles } = require('../routes/notifications')._private;
+
+  test('skips tenant lookup when no phone slots are present (clear-all)', async () => {
+    const fakeTrx = { raw: jest.fn() };
+    const updates = {
+      service_contact_phone: null, service_contact_role: null,
+      service_contact2_phone: null, service_contact2_role: null,
+      service_contact3_phone: null, service_contact3_role: null,
+    };
+    const out = await applyTenantRoles(fakeTrx, 'cust-1', updates);
+    expect(out).toBe(updates);
+    expect(fakeTrx.raw).not.toHaveBeenCalled();
+  });
+
+  test('forces role=tenant for any slot whose phone is in tenantPhoneKeys and keeps other slots untouched', async () => {
+    const fakeTrx = {
+      raw: jest.fn()
+        .mockResolvedValueOnce({ rows: [{ phone_key: '9415550111' }] })
+        .mockResolvedValueOnce({ rows: [] }),
+    };
+    const updates = {
+      service_contact_phone: '+19415550111', service_contact_role: null,
+      service_contact2_phone: '+19415550222', service_contact2_role: 'home_buyer',
+      service_contact3_phone: null, service_contact3_role: null,
+    };
+    await applyTenantRoles(fakeTrx, 'cust-1', updates);
+    expect(updates.service_contact_role).toBe('tenant');
+    expect(updates.service_contact2_role).toBe('home_buyer');
   });
 });
