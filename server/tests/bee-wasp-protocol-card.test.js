@@ -83,6 +83,8 @@ describe('bee_wasp matcher routing', () => {
     ['Wasp Recheck', null],
     ['Honey Bee Comb Removal', 'bee_wasp_removal'],
     ['Honeycomb Removal', null],
+    ['Comb-Out', null],
+    ['Comb Out', null],
     ['Stinging Insect Recheck', null],
   ])('%s (key=%s) matches bee_wasp visit 2 (follow-up / comb removal)', (name, key) => {
     expect(match(name, key)).toEqual(['bee_wasp', 2, 'bee_wasp_followup', true]);

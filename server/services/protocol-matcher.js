@@ -446,7 +446,7 @@ const BEE_WASP_TOKENS = [
   'bee', 'bees', 'beehive', 'wasp', 'wasps', 'hornet', 'hornets',
   'yellowjacket', 'yellowjackets', 'honeybee', 'honeybees', 'honeycomb',
 ];
-const BEE_WASP_PHRASES = ['yellow jacket', 'stinging insect', 'comb removal'];
+const BEE_WASP_PHRASES = ['yellow jacket', 'stinging insect', 'comb removal', 'comb out'];
 
 function defaultPestProgram(normalized) {
   const isBeeWasp = BEE_WASP_TOKENS.some((token) => hasToken(normalized, token))
