@@ -23271,13 +23271,12 @@ function buildAcceptSuccessPayload({
   // Third-party Bill-To: a payer-billed invoice is the payer's to pay — the
   // homeowner has no pay-invoice step (the invoice went to the payer AP inbox).
   else if (!payerBilled && (invoiceMode || (!treatAsOneTime && invoiceId && invoicePayUrl))) nextStep = 'pay_invoice';
-  else if (multiHourOfficeSchedule && !reservationCommitted) nextStep = 'office_schedule';
-  else if (treatAsOneTime && !reservationCommitted) nextStep = 'book_one_time';
   // Sign-before-pay (termite annual-plan restructure, P2): a deferred
   // annual-plan accept has no invoice yet at all — money and the plan
-  // itself wait on the customer's signature. Checked BEFORE the generic
-  // 'prepay_invoice' branch below (billingTerm is still 'prepay_annual'
-  // here, so that branch would otherwise claim it first).
+  // itself wait on the customer's signature. Checked BEFORE multi-hour
+  // office_schedule and the generic 'prepay_invoice' branch below so a >2h
+  // termite annual plan never hides signing, activation_pending, or
+  // offer_closed outcomes.
   else if (invoiceKind === 'annual_prepay_deferred') nextStep = 'sign_agreement';
   // Signed, but the plan is still being set up (activation running, or
   // held for staff) — the signing link is burned, so never ask again.
@@ -23288,6 +23287,8 @@ function buildAcceptSuccessPayload({
   // 'prepay_invoice' branch below could otherwise claim it (billingTerm is
   // still 'prepay_annual' here). Never 'sign_agreement' — that link is dead.
   else if (invoiceKind === 'annual_prepay_signature_expired') nextStep = 'offer_closed';
+  else if (multiHourOfficeSchedule && !reservationCommitted) nextStep = 'office_schedule';
+  else if (treatAsOneTime && !reservationCommitted) nextStep = 'book_one_time';
   // A payer-billed annual-prepay accept also has no homeowner step — the prepay
   // invoice went to the payer AP inbox, so don't surface prepay follow-up copy.
   else if (!payerBilled && !treatAsOneTime && billingTerm === 'prepay_annual') nextStep = 'prepay_invoice';
@@ -29715,22 +29716,42 @@ function estimateAcceptanceHolds(estimate, estData, pricingBundle) {
   // payment-only (invoice) accept. An existing linked appointment keeps
   // precedence inside the contract — accepting against it works as-is.
   const guaranteeOnlyAccept = isRodentGuaranteeOnlyEstimate(estimate, estData);
-  const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
-  const multiHourCheck = !quoteRequirement.quoteRequired
+  const { evaluateMultiHourOfficeSchedule, multiHourMetadataFields } = require('../services/pricing-engine/service-duration');
+  const EMPTY_MULTI_HOUR = { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
+  const multiHourEligible = !quoteRequirement.quoteRequired
     && !guaranteeOnlyAccept
     && !siteConfirmationHold
     && !isCommercialAutoAcceptEstimate(estimate)
-    && !estimateTrenchingReviewRequired(estData)
-    ? evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: defaultServiceMode })
-    : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
+    && !estimateTrenchingReviewRequired(estData);
+  const recurringMultiHourCheck = multiHourEligible
+    ? evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: 'recurring' })
+    : EMPTY_MULTI_HOUR;
+  const oneTimeMultiHourCheck = multiHourEligible
+    ? evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: 'one_time' })
+    : EMPTY_MULTI_HOUR;
+  const multiHourCheck = defaultServiceMode === 'one_time' ? oneTimeMultiHourCheck : recurringMultiHourCheck;
+  const multiHourByMode = recurringMultiHourCheck.multiHourOfficeSchedule !== oneTimeMultiHourCheck.multiHourOfficeSchedule
+    ? {
+      recurring: {
+        multiHourOfficeSchedule: recurringMultiHourCheck.multiHourOfficeSchedule === true,
+        ...multiHourMetadataFields(recurringMultiHourCheck),
+      },
+      one_time: {
+        multiHourOfficeSchedule: oneTimeMultiHourCheck.multiHourOfficeSchedule === true,
+        ...multiHourMetadataFields(oneTimeMultiHourCheck),
+      },
+    }
+    : null;
   return {
     defaultServiceMode,
     quoteRequirement,
     siteConfirmationHold,
     guaranteeOnlyAccept,
     multiHourOfficeSchedule: multiHourCheck.multiHourOfficeSchedule === true,
+    recurringMultiHourOfficeSchedule: recurringMultiHourCheck.multiHourOfficeSchedule === true,
     multiHourMinutes: multiHourCheck.slotMinutes || multiHourCheck.onSiteMinutes || null,
     multiHourMultiDay: multiHourCheck.multiDay === true,
+    multiHourByMode,
   };
 }
 
@@ -29742,7 +29763,8 @@ function estimateAcceptanceHolds(estimate, estData, pricingBundle) {
 async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
   const {
     defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
-    multiHourOfficeSchedule, multiHourMinutes, multiHourMultiDay,
+    multiHourOfficeSchedule, recurringMultiHourOfficeSchedule,
+    multiHourMinutes, multiHourMultiDay, multiHourByMode,
   } = estimateAcceptanceHolds(estimate, estData, pricingBundle);
   const linkedAppointment = await withDayOnlyDisplay(await findLinkedUpcomingAppointment(estimate, estData, {
     serviceModes: adoptionServiceModesForContract(estimate, estData),
@@ -29762,18 +29784,20 @@ async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
     multiHourOfficeSchedule,
     multiHourMinutes,
     multiHourMultiDay,
+    multiHourByMode,
     preferredTime: await firstVisitRequestOffer(estimate, estData),
   });
   return {
     defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
     multiHourOfficeSchedule: multiHourOfficeSchedule && !linkedAppointment,
+    recurringMultiHourOfficeSchedule: recurringMultiHourOfficeSchedule && !linkedAppointment,
     multiHourMinutes,
     multiHourMultiDay,
     acceptance,
   };
 }
 
-function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppointment = null, invoiceOnly = false, invoiceOnlyContactRequired = false, commercialNoSlotAccept = false, multiHourOfficeSchedule = false, multiHourMinutes = null, multiHourMultiDay = false, preferredTime = null } = {}) {
+function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppointment = null, invoiceOnly = false, invoiceOnlyContactRequired = false, commercialNoSlotAccept = false, multiHourOfficeSchedule = false, multiHourMinutes = null, multiHourMultiDay = false, multiHourByMode = null, preferredTime = null } = {}) {
   if (quoteRequirement.quoteRequired) {
     return {
       mode: 'quote_required',
@@ -29833,6 +29857,7 @@ function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppoin
       ctaLabel: 'Approve estimate',
       reason: null,
       ...multiHourMetadataFields({ estimatedMinutes: multiHourMinutes, multiDay: multiHourMultiDay }),
+      ...(multiHourByMode ? { multiHourByMode } : {}),
     };
   }
   return {
@@ -29841,6 +29866,7 @@ function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppoin
     reason: null,
     // GATE_ESTIMATE_APPROVE_PREFERRED_TIME: the first-visit request under the picker (absent with the gate off).
     ...(preferredTime ? { preferredTime } : {}),
+    ...(multiHourByMode ? { multiHourByMode } : {}),
   };
 }
 
@@ -32696,12 +32722,12 @@ async function composeEstimateDataPayload(estimate, {
     const rawPricingBundle = await buildPricingBundle(estimate, { monthlyBilled: monthlyBilledEstimate });
     const {
       defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
-      multiHourOfficeSchedule, acceptance,
+      recurringMultiHourOfficeSchedule, acceptance,
     } = await resolveEstimateAcceptance(estimate, estimateDataForIntelligence, rawPricingBundle);
     // Non-sign-before-pay recurring >2h jobs hide self-booking and approve
     // slotless; close annual prepay on /data so the UI matches /accept's
     // slot-required prepay guard (Codex r1 P2).
-    const closePrepayForMultiHour = multiHourOfficeSchedule && defaultServiceMode !== 'one_time'
+    const closePrepayForMultiHour = recurringMultiHourOfficeSchedule
       && !require('../services/estimate-converter').isTermiteAnnualSignBeforePayAccept(estimate, estimateDataForIntelligence, 'prepay_annual');
     const pricingBundle = closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle;
     const trenchingReviewBeforeBooking = !quoteRequirement.quoteRequired
@@ -32879,7 +32905,7 @@ async function composeEstimateDataPayload(estimate, {
         billByInvoice: effectiveInvoiceMode,
       }),
     });
-    if (!depositStructuralOneTime && multiHourOfficeSchedule) {
+    if (!depositStructuralOneTime && recurringMultiHourOfficeSchedule) {
       RecurringCards.applyMultiHourOfficeScheduleExemption(recurringCardPolicyForData, { multiHourOfficeSchedule: true });
     }
     // Card lane supersedes the deposit (mirrors the accept gate) — the

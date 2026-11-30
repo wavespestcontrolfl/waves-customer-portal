@@ -609,10 +609,25 @@ function containerOneTimeRows(container = {}) {
   return objectItems(fallbacks.find((list) => Array.isArray(list) && list.length > 0));
 }
 
-function tagTermiteInstallRow(row, estData) {
-  return inferCanonicalServiceKey(row) === 'termite_bait' && isTermiteInstallPresent(row, estData)
-    ? { ...row, _treatTermiteAsInstall: true }
-    : row;
+function findMappedTermiteInstallRow(container = {}) {
+  return containerOneTimeRows(container)
+    .find((item) => TERMITE_INSTALL_KEYS.has(inferCanonicalServiceKey(item))) || null;
+}
+
+function tagTermiteInstallRow(row, estData, container = null) {
+  if (inferCanonicalServiceKey(row) !== 'termite_bait' || row.monitoringOnly === true) return row;
+  if (isTermiteInstallPresent(row, estData)) return { ...row, _treatTermiteAsInstall: true };
+  const mappedInstall = container ? findMappedTermiteInstallRow(container) : null;
+  if (!mappedInstall) return row;
+  const installStations = positiveNumber(mappedInstall.stations) ?? positiveNumber(mappedInstall.stationCount);
+  const installMin = positiveNumber(mappedInstall.installEstimatedOnSiteMinutes)
+    ?? positiveNumber(mappedInstall.estimatedOnSiteMinutes);
+  return {
+    ...row,
+    _treatTermiteAsInstall: true,
+    ...(installStations ? { stations: installStations } : {}),
+    ...(installMin ? { installEstimatedOnSiteMinutes: Math.round(installMin) } : {}),
+  };
 }
 
 function containerRecurringRows(container = {}, estData = {}, removed = new Set()) {
@@ -620,7 +635,7 @@ function containerRecurringRows(container = {}, estData = {}, removed = new Set(
   if (Array.isArray(container.lineItems) && container.lineItems.length > 0) {
     return container.lineItems
       .filter((line) => isRecurringEngineLine(line) && isActiveRecurringRow(line, removed))
-      .map((line) => tagTermiteInstallRow(line, estData));
+      .map((line) => tagTermiteInstallRow(line, estData, container));
   }
   const lists = [
     container.recurring?.services,
@@ -631,7 +646,7 @@ function containerRecurringRows(container = {}, estData = {}, removed = new Set(
   const found = lists.find((list) => Array.isArray(list) && list.length > 0) || [];
   return found
     .filter((row) => isActiveRecurringRow(row, removed))
-    .map((row) => tagTermiteInstallRow(row, estData));
+    .map((row) => tagTermiteInstallRow(row, estData, container));
 }
 
 const OWN_DURATION_SCOPE_KEYS = [
@@ -764,7 +779,9 @@ function resolveDurationForMappedLine(mappedRow = {}, estData = {}, { isInstall 
 
   const authoritative = authoritativeContainerFor(data, pricingAuthority);
   const authRows = authoritative
-    ? (treatInstall ? containerOneTimeRows(authoritative) : containerRecurringRows(authoritative, data))
+    ? (treatInstall
+      ? [...containerOneTimeRows(authoritative), ...containerRecurringRows(authoritative, data)]
+      : containerRecurringRows(authoritative, data))
     : [];
   const authMatch = findMatchingEngineLine(authRows, targetService);
   const fromAuth = authMatch ? estimateLineOnSiteMinutes(authMatch, { property, isInstall: treatInstall }) : null;
@@ -904,6 +921,7 @@ function hasTermiteInstallLine(row = {}, estData = {}, pricingAuthority = null) 
   if (positiveNumber(row.stations)) return true;
   const container = authoritativeContainerFor(estData, pricingAuthority) || estData;
   if (positiveNumber(container?.oneTime?.tmInstall) || positiveNumber(container?.results?.oneTime?.tmInstall)) return true;
+  if (findMappedTermiteInstallRow(container)) return true;
   const lines = Array.isArray(container?.lineItems) ? container.lineItems : [];
   return lines.some((li) => inferCanonicalServiceKey(li) === 'termite_bait' && isTermiteInstallPresent(li, estData));
 }

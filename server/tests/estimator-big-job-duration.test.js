@@ -670,3 +670,108 @@ describe('Codex Round 1 regressions (capacity=true catalog pass, authoritative c
     expect(closed.firstVisitFees[0].waivedWithPrepay).toBe(false);
   });
 });
+
+describe('Codex Round 2 regressions (mapped termite install in recurring checks, annual-agreement precedence, mode-aware multiHourByMode)', () => {
+  test('mapped recurring termite bait estimate pulls installation duration from result.oneTime.items even under SERVER authority', () => {
+    const bigTermiteEngine = generateEstimate({
+      homeSqFt: 4500,
+      footprint: 4500,
+      lotSqFt: 15000,
+      turfSf: 5000,
+      stories: 1,
+      serviceZone: 'A',
+      services: { termite: true },
+    });
+    const bigTermiteMapped = mapV1ToLegacyShape(bigTermiteEngine);
+    const engineSummary = estimateVisitDurationSummary({ estimate_data: { engineResult: bigTermiteEngine } }, { serviceMode: 'recurring' });
+    expect(engineSummary.onSiteMinutes).toBeGreaterThan(120);
+    expect(engineSummary.exceedsSelfBookCutoff).toBe(true);
+
+    const mappedVerdict = evaluateMultiHourOfficeSchedule(
+      { estimate_data: { result: bigTermiteMapped, engineResult: bigTermiteEngine } },
+      null,
+      { serviceMode: 'recurring' },
+    );
+    expect(mappedVerdict.onSiteMinutes).toBe(engineSummary.onSiteMinutes);
+    expect(mappedVerdict.multiHourOfficeSchedule).toBe(true);
+
+    const serverOnlyVerdict = evaluateMultiHourOfficeSchedule(
+      { pricing_authority: 'SERVER', estimate_data: { result: bigTermiteMapped } },
+      null,
+      { serviceMode: 'recurring' },
+    );
+    expect(serverOnlyVerdict.onSiteMinutes).toBe(engineSummary.onSiteMinutes);
+    expect(serverOnlyVerdict.multiHourOfficeSchedule).toBe(true);
+
+    // Mid-sized mapped termite install (<= 2h) sizes Visit 1 slot above 60m without holding from self-book.
+    const midTermiteEngine = generateEstimate({
+      homeSqFt: 2000,
+      footprint: 2000,
+      lotSqFt: 10000,
+      turfSf: 5000,
+      stories: 1,
+      serviceZone: 'A',
+      services: { termite: true },
+    });
+    const midTermiteMapped = mapV1ToLegacyShape(midTermiteEngine);
+    const midVerdict = evaluateMultiHourOfficeSchedule(
+      { pricing_authority: 'SERVER', estimate_data: { result: midTermiteMapped } },
+      null,
+      { serviceMode: 'recurring' },
+    );
+    expect(midVerdict.multiHourOfficeSchedule).toBe(false);
+    expect(midVerdict.onSiteMinutes).toBeGreaterThan(60);
+    expect(resolveEstimateSlotProfile(
+      { pricing_authority: 'SERVER', estimate_data: { result: midTermiteMapped } },
+      { serviceMode: 'recurring' },
+    ).durationMinutes).toBe(roundUpToQuarterHour(midVerdict.onSiteMinutes));
+  });
+
+  test('buildAcceptSuccessPayload gives termite annual-agreement outcomes precedence over multi-hour office_schedule', () => {
+    expect(estimatePublic.buildAcceptSuccessPayload({
+      treatAsOneTime: false,
+      reservationCommitted: false,
+      multiHourOfficeSchedule: true,
+      multiHourMinutes: 150,
+      billingTerm: 'prepay_annual',
+      invoiceKind: 'annual_prepay_deferred',
+    }).nextStep).toBe('sign_agreement');
+
+    expect(estimatePublic.buildAcceptSuccessPayload({
+      treatAsOneTime: false,
+      reservationCommitted: false,
+      multiHourOfficeSchedule: true,
+      multiHourMinutes: 150,
+      billingTerm: 'prepay_annual',
+      invoiceKind: 'annual_prepay_activation_pending',
+    }).nextStep).toBe('activation_pending');
+
+    expect(estimatePublic.buildAcceptSuccessPayload({
+      treatAsOneTime: false,
+      reservationCommitted: false,
+      multiHourOfficeSchedule: true,
+      multiHourMinutes: 150,
+      billingTerm: 'prepay_annual',
+      invoiceKind: 'annual_prepay_signature_expired',
+    }).nextStep).toBe('offer_closed');
+  });
+
+  test('buildEstimateAcceptanceContract attaches multiHourByMode when recurring and one-time modes differ', () => {
+    const byMode = {
+      recurring: { multiHourOfficeSchedule: false },
+      one_time: { multiHourOfficeSchedule: true, estimatedMinutes: 150 },
+    };
+    const contract = estimatePublic.buildEstimateAcceptanceContract({
+      multiHourOfficeSchedule: false,
+      multiHourByMode: byMode,
+    });
+    expect(contract.mode).toBe('standard_slot_pick');
+    expect(contract.multiHourByMode).toEqual(byMode);
+
+    // Higher-precedence modes omit multiHourByMode.
+    expect(estimatePublic.buildEstimateAcceptanceContract({
+      quoteRequirement: { quoteRequired: true, reason: 'custom' },
+      multiHourByMode: byMode,
+    }).multiHourByMode).toBeUndefined();
+  });
+});

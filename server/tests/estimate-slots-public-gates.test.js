@@ -2024,4 +2024,42 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
     expect(recurringCard.status).toBe(409);
     expect(await recurringCard.json()).toMatchObject({ exemptReason: 'multi_hour_office_schedule' });
   });
+
+  test('locked reserve revalidateEstimate awaits add-on limit check and refuses an estimate revised above 2h', async () => {
+    currentEstimate = {
+      id: 'est-routine-then-big',
+      token: TOKEN,
+      status: 'sent',
+      expires_at: null,
+      archived_at: null,
+      estimate_data: {
+        oneTimeBreakdown: { items: [{ service: 'one_time_pest', name: 'One-Time Pest Control', price: 249 }] },
+        engineResult: { lineItems: [{ service: 'one_time_pest', diagnosticEstimatedMinutes: 35, price: 249 }] },
+      },
+    };
+    isStructuralOneTimeOnlyEstimate.mockReturnValue(true);
+    const limits = require('../services/area-addon-limits');
+    const limitSpy = jest.spyOn(limits, 'areaAddOnLimitRefusal').mockResolvedValueOnce(null);
+    slotReservation.reserveSlot.mockImplementationOnce(async (args) => {
+      const refusal = await args.revalidateEstimate(BORA_ROW, undefined, { date: '2030-01-01' });
+      expect(refusal).toMatchObject({
+        status: 409,
+        body: { multiHourManualScheduling: true, estimatedMinutes: 210 },
+      });
+      const err = new Error('estimate cannot be self-booked');
+      err.code = 'ESTIMATE_NO_BOOKING';
+      err.response = refusal;
+      throw err;
+    });
+    try {
+      const res = await post('reserve', { slotId: '2030-01-01_09-00_unassigned', serviceMode: 'one_time' });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({
+        multiHourManualScheduling: true,
+        estimatedMinutes: 210,
+      });
+    } finally {
+      limitSpy.mockRestore();
+    }
+  });
 });

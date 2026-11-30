@@ -893,7 +893,7 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
           // add-on (or a gate turned off) after the pre-transaction read must not take a hold the accept would refuse.
           return (await lockedContactReviewRefusal(row, trx))
             || lockedAreaAddOnRuleRefusal(row, requestedServiceMode)
-            || lockedAreaAddOnLimitRefusal(row, trx, date)
+            || (await lockedAreaAddOnLimitRefusal(row, trx, date))
             || multiHourScheduleRefusal(row, {
               serviceMode: resolveSlotServiceMode(row, requestedServiceMode),
               selectedFrequency: slotOpts.selectedFrequency,

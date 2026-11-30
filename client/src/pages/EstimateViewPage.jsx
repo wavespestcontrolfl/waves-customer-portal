@@ -6820,7 +6820,28 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   }, []);
 
   const services = useMemo(() => pricingServices(data?.pricing), [data]);
-  const acceptance = data?.estimate?.acceptance || { mode: 'standard_slot_pick' };
+  const rawAcceptance = data?.estimate?.acceptance || { mode: 'standard_slot_pick' };
+  const modeMultiHourOverride = rawAcceptance.multiHourByMode?.[serviceMode] || null;
+  const acceptance = useMemo(() => {
+    if (!modeMultiHourOverride) return rawAcceptance;
+    if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
+      return {
+        ...rawAcceptance,
+        mode: 'multi_hour_office_schedule',
+        ctaLabel: 'Approve estimate',
+        ...(modeMultiHourOverride.estimatedMinutes ? { estimatedMinutes: modeMultiHourOverride.estimatedMinutes } : {}),
+        ...(modeMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
+      };
+    }
+    if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
+      return {
+        ...rawAcceptance,
+        mode: 'standard_slot_pick',
+        ctaLabel: 'Pick appointment',
+      };
+    }
+    return rawAcceptance;
+  }, [rawAcceptance, modeMultiHourOverride]);
   // C4 plan-restart quote: server-frozen offer (see /data planRestart) —
   // the repricing controls and the one-time mode toggle are omitted.
   // A plan offer's quote (/data planOffer: the quarterly plan with the setup fee waived) is frozen the same way.
