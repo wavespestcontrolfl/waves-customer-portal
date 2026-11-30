@@ -344,10 +344,10 @@ describe('tools', () => {
 
   test('get_document answers a long entry in parts that page by offset', async () => {
     mockTableRows.knowledge_embeddings = [{ title: '', content: `${'a'.repeat(20000)}${'b'.repeat(5000)}` }];
-    const first = toolResult((await callTool('get_document', { source: 'wiki', source_id: 'w' })).body);
+    const first = toolResult((await callTool('get_document', { source: 'kb', source_id: 'w' })).body);
     expect(first).toMatchObject({ totalChars: 25000, offset: 0, nextOffset: 20000 });
     expect(first.text).toBe('a'.repeat(20000));
-    const second = toolResult((await callTool('get_document', { source: 'wiki', source_id: 'w', offset: first.nextOffset })).body);
+    const second = toolResult((await callTool('get_document', { source: 'kb', source_id: 'w', offset: first.nextOffset })).body);
     expect(second).toMatchObject({ offset: 20000, nextOffset: null });
     expect(second.text).toBe('b'.repeat(5000));
   });

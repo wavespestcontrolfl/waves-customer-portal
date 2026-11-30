@@ -267,17 +267,18 @@ describe("Knowledge base interactions", () => {
       if (path === `/admin/wiki/review/${WIKI_PAGE.slug}`) return approval;
       return {};
     });
-    surface(<FieldIntelligenceTab showFeedback={vi.fn()} isMobile={false} canRegenerate />);
+    surface(<FieldIntelligenceTab showFeedback={vi.fn()} isMobile={false} />);
 
     fireEvent.click(await screen.findByRole("button", { name: /Product: Celsius WG/ }));
-    const regenerate = await screen.findByRole("button", { name: "Regenerate" });
+    expect(screen.queryByRole("button", { name: "Regenerate" })).not.toBeInTheDocument();
+    const pinTier = await screen.findByRole("combobox", { name: "Pin review tier" });
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Approve" }))
       .toHaveAttribute("aria-busy", "true"));
-    expect(regenerate).toBeDisabled();
-    expect(regenerate).not.toHaveAttribute("aria-busy", "true");
+    expect(pinTier).toBeDisabled();
     expect(screen.getByRole("button", { name: "Block" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Block" })).not.toHaveAttribute("aria-busy", "true");
 
     await act(async () => { finishApproval({}); });
   });

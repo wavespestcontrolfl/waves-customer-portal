@@ -1,8 +1,7 @@
 /**
- * POST /api/admin/wiki/update/:slug — Regenerate on a track page must pass the
- * stored grass_track id (from the title), not the slugified slug: outcomes are
- * keyed 'st_augustine', so 'st-augustine' matched nothing and the page could
- * never be regenerated (2026-09-28).
+ * POST /api/admin/wiki/update/:slug and POST /api/admin/wiki/generate —
+ * retired 2026-11-29 (owner unification): agronomic wiki AI page generation
+ * is permanently removed so no DEEP-model generation calls can fire.
  */
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -12,15 +11,12 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 jest.mock('../services/agronomic-wiki', () => ({
   getPage: jest.fn(),
-  updateTrackPage: jest.fn(),
   trackIdFromPage: jest.requireActual('../services/agronomic-wiki').trackIdFromPage,
 }));
 
 const express = require('express');
-const wiki = require('../services/agronomic-wiki');
 const router = require('../routes/admin-wiki');
 
-// Real listen + fetch round-trip (repo has no supertest).
 let server;
 let baseUrl;
 beforeAll((done) => {
@@ -34,16 +30,24 @@ beforeAll((done) => {
 });
 afterAll((done) => { server.close(done); });
 
-test('track page regenerates with the grass_track id from its title', async () => {
-  wiki.getPage.mockResolvedValue({ slug: 'track/st-augustine', category: 'track', title: 'Track st_augustine Performance' });
-  wiki.updateTrackPage.mockResolvedValue({ slug: 'track/st-augustine' });
-
+test('POST /api/admin/wiki/update/:slug returns 410 Gone (AI generation retired)', async () => {
   const res = await fetch(`${baseUrl}/api/admin/wiki/update/track/st-augustine`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: '{}',
   });
+  expect(res.status).toBe(410);
+  const body = await res.json();
+  expect(body.error).toMatch(/retired/i);
+});
 
-  expect(res.status).toBe(200);
-  expect(wiki.updateTrackPage).toHaveBeenCalledWith('st_augustine');
+test('POST /api/admin/wiki/generate returns 410 Gone (AI generation retired)', async () => {
+  const res = await fetch(`${baseUrl}/api/admin/wiki/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ category: 'product', subject: 'Talstar P' }),
+  });
+  expect(res.status).toBe(410);
+  const body = await res.json();
+  expect(body.error).toMatch(/retired/i);
 });

@@ -224,10 +224,7 @@ async function main() {
       await page.getByText('Tier pinned to yellow', { exact: true }).waitFor();
       assert.deepEqual(requests('PUT', '/api/admin/wiki/tier/protocol/fixture-page')[0].body, { tier: 'yellow' });
       await openField();
-      await page.getByRole('button', { name: 'Regenerate', exact: true }).evaluate((node) => { node.click(); node.click(); });
-      await page.getByText('Page regenerated', { exact: true }).waitFor();
-      assert.equal(requests('POST', '/api/admin/wiki/update/protocol/fixture-page').length, 1);
-      assert.deepEqual(requests('POST', '/api/admin/wiki/update/protocol/fixture-page')[0].body, {});
+      assert.equal(await page.getByRole('button', { name: 'Regenerate', exact: true }).count(), 0);
       await page.getByRole('button', { name: 'Approve', exact: true }).last().click();
       await page.getByText('Page approved — now agent-visible', { exact: true }).waitFor();
       assert.deepEqual(requests('POST', '/api/admin/wiki/review/protocol/fixture-page').at(-1).body, { action: 'approve' });

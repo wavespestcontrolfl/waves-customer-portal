@@ -1609,19 +1609,26 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // DAILY 2:40AM — Knowledge index refresh.
+  // Corpus text/FTS sync + retired-source purge ALWAYS run ($0 Postgres work)
+  // so direct corpora (products, protocols, pricing, COGS, company facts) stay
+  // fresh even when GATE_HYBRID_KNOWLEDGE is off; paid resolution distillation
+  // and OpenAI vector embeddings stay strictly behind GATE_HYBRID_KNOWLEDGE.
   cron.schedule('40 2 * * *', async () => {
-    if (!isEnabled('hybridKnowledge')) return;
+    const hybridOn = isEnabled('hybridKnowledge');
     try {
       await runExclusive('knowledge-index-sync', async () => {
-        // Map fresh call/visit resolutions first so the same night's corpus
-        // sync chunks + embeds them. Isolated: a resolution-sweep failure
-        // must not cost the curated corpora their nightly sync/embeds.
-        try {
-          await require('./knowledge-index/resolution-sync').syncResolutionArtifacts();
-        } catch (err) {
-          logger.error(`[knowledge-index] resolution sweep failed (corpus sync continues): ${err.message}`);
+        if (hybridOn) {
+          // Map fresh call/visit resolutions first so the same night's corpus
+          // sync chunks + embeds them. Isolated: a resolution-sweep failure
+          // must not cost the curated corpora their nightly sync/embeds.
+          try {
+            await require('./knowledge-index/resolution-sync').syncResolutionArtifacts();
+          } catch (err) {
+            logger.error(`[knowledge-index] resolution sweep failed (corpus sync continues): ${err.message}`);
+          }
         }
-        await require('./knowledge-index/ingest').syncKnowledgeIndex();
+        await require('./knowledge-index/ingest').syncKnowledgeIndex({ skipEmbeds: !hybridOn });
       });
     } catch (err) {
       logger.error(`[knowledge-index] nightly sync failed: ${err.message}`);
@@ -9724,27 +9731,14 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // =========================================================================
-  // DAILY 3:30AM — Auto-sync Knowledge Base from live data (products, protocols, pricing, COGS)
-  // Kept running until the mirror-reader retirement PR switches searchFieldIntelligence
-  // and loadKb off auto-sync rows cleanly (owner 2026-11-29 unification).
-  // =========================================================================
-  cron.schedule('30 3 * * *', async () => {
-    logger.info('Running: Knowledge Base auto-sync');
-    try {
-      const KBService = require('./knowledge-base');
-      const result = await KBService.autoSync();
-      logger.info(`KB auto-sync done: ${result.created} created, ${result.updated} updated, ${result.skipped} unchanged`);
-    } catch (err) {
-      logger.error(`KB auto-sync failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // Daily 3:30 AM Knowledge Base auto-sync mirror cron retired 2026-11-29
+  // (owner unification: zero live-data mirrors; search reads live inventory,
+  // protocols, pricing, COGS, and company facts via direct connectors).
 
   // =========================================================================
   // EVERY 15 MIN — GATE_LAWN_V13 knowledge reconcile: when the gate changes, the
-  // lawn protocol KB entries and their knowledge-index chunks follow within one
-  // tick instead of waiting for the 2:40 / 3:30 AM syncs. One indexed read when
-  // nothing changed.
+  // direct protocol knowledge-index corpus follows within one tick instead of
+  // waiting for the 2:40 AM sync. One indexed read when nothing changed.
   // =========================================================================
   cron.schedule('*/15 * * * *', async () => {
     try {
@@ -9941,91 +9935,10 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // DAILY 6:10AM — Agronomic Wiki refresh (stale pages + seasonal), weekly
-  // cadence enforced by weeklyRefreshIfDue's "ran in the last 6 days" guard,
-  // then the trusted wiki→KB sync chained after it (own weekly guard).
-  // The former single Sunday-6AM fire time missed whole weeks whenever the
-  // process wasn't up at that exact minute (update-log lint rows show 3 runs
-  // in 3 months); a daily check self-heals after any missed fire.
-  // =========================================================================
-  cron.schedule('10 6 * * *', async () => {
-    let refreshFailed = false;
-    try {
-      const wiki = require('./agronomic-wiki');
-      // runExclusive: the 6-day update-log guard inside weeklyRefreshIfDue is
-      // check-then-act, not atomic — during a rolling deploy two instances can
-      // both pass it and double-run the refresh. Same hazard the digest leg
-      // already locks against; a lease_held skip means another instance owns
-      // this tick's whole chain, so bail out of legs 2-3 too.
-      // weeklyRefreshIfDue swallows failures into { error } — rethrow inside
-      // the lock so job_health records the failure instead of a false success.
-      const result = await runExclusive('wiki-weekly-refresh', async () => {
-        const r = await wiki.weeklyRefreshIfDue();
-        if (r?.error) {
-          throw Object.assign(new Error(`wiki refresh failed: ${r.error}`), { result: r });
-        }
-        return r;
-      });
-      if (result?.reason === 'lease_held' || result?.reason === 'no_connection') return;
-      if (!result.skipped) {
-        logger.info(`Agronomic wiki refresh done: ${result.refreshed} pages refreshed`);
-      }
-    } catch (err) {
-      refreshFailed = true;
-      logger.error(`Agronomic wiki refresh failed: ${err.message}`);
-    }
-
-    // Trusted wiki→Knowledge Base sync, CHAINED strictly after the refresh
-    // (weekly cadence via syncToClaudeopediaIfDue's own guard; invoked daily
-    // so an error day self-heals tomorrow). A fixed-offset cron could fire
-    // mid-refresh and write its weekly marker before the freshly refreshed
-    // rows exist — missing them until the guard expires. A FAILED refresh
-    // skips the sync entirely: syncing now would stamp the weekly kb_sync
-    // marker, and tomorrow's successful refresh retry would find its fresh
-    // rows locked out of the KB by that marker. Refresh-skip days still
-    // sync (the refresh is done for the week; the sync self-heals its own
-    // misses). Only trusted pages (review_status auto/approved) cross —
-    // the exception-based review gate controls what feeds agents.
-    if (refreshFailed) {
-      logger.warn('Wiki→KB sync skipped: wiki refresh failed — both retry tomorrow');
-      return;
-    }
-    try {
-      const KnowledgeBridge = require('./knowledge-bridge');
-      // A sync that finished with per-entry errors must not record a healthy
-      // job_health row — rethrow inside the lock (partial progress is already
-      // persisted; the weekly marker semantics are unchanged by the throw).
-      const result = await runExclusive('wiki-kb-sync', async () => {
-        const r = await KnowledgeBridge.syncToClaudeopediaIfDue();
-        if (r?.errors > 0) {
-          throw Object.assign(new Error(`wiki→KB sync completed with ${r.errors} error(s): ${r.created} created, ${r.updated} updated`), { result: r });
-        }
-        return r;
-      });
-      if (!result.skipped) {
-        logger.info(`Wiki→KB trusted sync done: ${result.created} created, ${result.updated} updated, ${result.errors} errors`);
-      }
-    } catch (err) {
-      logger.error(`Wiki→KB sync failed: ${err.message}`);
-    }
-
-    // Yellow-digest email to the owner, CHAINED as leg 3 for the same reason
-    // the sync is leg 2: a fixed-offset cron could fire mid-refresh, digest
-    // the pre-refresh queue, and stamp its weekly marker — suppressing a
-    // corrected digest for six days. Weekly cadence + the dark-ship gate live
-    // inside sendYellowDigestIfDue; the failed-refresh early-return above
-    // already keeps it off stale-state days. Runs even if the KB sync leg
-    // errored — the digest reports review state, which the sync doesn't change.
-    try {
-      const YellowDigest = require('./wiki-yellow-digest');
-      const result = await YellowDigest.sendYellowDigestIfDue();
-      if (result.sent) {
-        logger.info(`Wiki yellow digest sent: ${result.pendingCount} blocked, ${result.yellowCount} yellow`);
-      }
-    } catch (err) {
-      logger.error(`Wiki yellow digest failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // Daily 6:10 AM Agronomic Wiki AI refresh, wiki->KB sync, and yellow digest
+  // chain retired 2026-11-29 (owner unification: useful lawn notes archived in
+  // knowledge_base; GATE_LAWN_WIKI_PAUSE and GATE_WIKI_YELLOW_DIGEST removed).
+  // Hourly :40 treatment-outcome weather enrichment below remains active.
 
   // =========================================================================
   // HOURLY :40 — Treatment-outcome weather enrichment retry sweep. The

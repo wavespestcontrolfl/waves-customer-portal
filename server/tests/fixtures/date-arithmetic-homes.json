@@ -170,7 +170,6 @@
     "services/admin-claude-ideas.js": 1,
     "services/ads/budget-manager.js": 1,
     "services/ads/data-manager.js": 1,
-    "services/agronomic-wiki.js": 1,
     "services/annual-prepay-renewals.js": 2,
     "services/annual-prepay-series-slot.js": 1,
     "services/appointment-reminders.js": 1,

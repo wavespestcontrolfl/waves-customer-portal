@@ -19,7 +19,7 @@ const crypto = require('crypto');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { chunkDocument } = require('./chunker');
-const { CONNECTORS, loadCorpus } = require('./connectors');
+const { CONNECTORS, RETIRED_SOURCES, loadCorpus } = require('./connectors');
 const { embedTexts } = require('../llm/embed');
 
 const EMBED_BATCH_SIZE = 64;
@@ -28,8 +28,8 @@ const DEFAULT_MAX_EMBEDS_PER_RUN = 2000;
 const hashChunk = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 const toVectorLiteral = (vector) => `[${vector.join(',')}]`;
 
-// The two corpora the lawn program feeds: each keeps a marker of the program its chunks hold.
-const LAWN_PROGRAM_CORPORA = new Set(['protocol', 'kb']);
+// The index corpus the lawn program feeds directly: keeps a marker of the program its chunks hold.
+const LAWN_PROGRAM_CORPORA = new Set(['protocol']);
 
 async function syncCorpus(connector) {
   // The lawn program this corpus is about to load, read before the load. The marker is
@@ -138,7 +138,7 @@ async function embedPending({ maxEmbeds = DEFAULT_MAX_EMBEDS_PER_RUN } = {}) {
   return result;
 }
 
-async function syncKnowledgeIndex({ maxEmbeds } = {}) {
+async function syncKnowledgeIndex({ maxEmbeds, skipEmbeds = false } = {}) {
   const perSource = [];
   for (const connector of CONNECTORS) {
     try {
@@ -149,8 +149,21 @@ async function syncKnowledgeIndex({ maxEmbeds } = {}) {
       perSource.push({ source: connector.source, skipped: true, error: err.message });
     }
   }
-  const embeds = await embedPending({ maxEmbeds });
-  const summary = { perSource, embeds };
+  let retiredPurged = 0;
+  if (RETIRED_SOURCES.length) {
+    try {
+      retiredPurged = await db('knowledge_embeddings').whereIn('source', RETIRED_SOURCES).del();
+      if (retiredPurged) {
+        logger.info(`[knowledge-index] purged ${retiredPurged} retired chunk(s) (${RETIRED_SOURCES.join(', ')})`);
+      }
+    } catch (err) {
+      logger.error(`[knowledge-index] purge of retired sources (${RETIRED_SOURCES.join(', ')}) failed: ${err.message}`);
+    }
+  }
+  const embeds = skipEmbeds
+    ? { embedded: 0, failed: 0, pending: 0, skipped: true, reason: 'skip_embeds' }
+    : await embedPending({ maxEmbeds });
+  const summary = { perSource, retiredPurged, embeds };
   logger.info(`[knowledge-index] sync complete: ${JSON.stringify(summary)}`);
   return summary;
 }
