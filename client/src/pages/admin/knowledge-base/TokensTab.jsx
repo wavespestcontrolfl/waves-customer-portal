@@ -25,11 +25,12 @@ function tokenTone(status) {
   return ["expired", "expiring-soon", "error"].includes(status) ? "alert" : "neutral";
 }
 
-export default function TokensTab({ showFeedback }) {
+export default function TokensTab({ showFeedback } = {}) {
   const [tokens, setTokens] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [checkError, setCheckError] = useState("");
+  const [checkNotice, setCheckNotice] = useState("");
   const [checking, setChecking] = useState(false);
   const checkingRef = useRef(false);
 
@@ -56,16 +57,17 @@ export default function TokensTab({ showFeedback }) {
     checkingRef.current = true;
     setChecking(true);
     setCheckError("");
+    setCheckNotice("");
     try {
       const result = await adminFetch("/admin/kb/tokens/check", { method: "POST" });
-      showFeedback(
-        `Checked ${result.checked} tokens: ${result.healthy} healthy, ${result.failures} failed`,
-      );
+      const msg = `Checked ${result.checked} tokens: ${result.healthy} healthy, ${result.failures} failed`;
+      setCheckNotice(msg);
+      showFeedback?.(msg);
       load();
     } catch (error) {
       const message = error.message || "The token check could not be completed.";
       setCheckError(message);
-      showFeedback(`Check failed: ${message}`, true);
+      showFeedback?.(`Check failed: ${message}`, true);
     } finally {
       checkingRef.current = false;
       setChecking(false);
@@ -86,6 +88,9 @@ export default function TokensTab({ showFeedback }) {
 
       {checking && (
         <ActionFeedback className="mb-3">Checking configured provider tokens…</ActionFeedback>
+      )}
+      {checkNotice && !showFeedback && (
+        <ActionFeedback className="mb-3">{checkNotice}</ActionFeedback>
       )}
       {checkError && <ActionFeedback error className="mb-3">{checkError}</ActionFeedback>}
       {loading && <ActionFeedback className="mb-3 min-h-11">Loading token status…</ActionFeedback>}

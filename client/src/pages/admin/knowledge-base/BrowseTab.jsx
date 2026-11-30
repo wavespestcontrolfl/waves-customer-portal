@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import {
   ActionFeedback,
   Badge,
@@ -21,12 +21,102 @@ import {
 import { adminFetch } from "../../../utils/admin-fetch";
 import { CATEGORIES, formatDate, parseArray } from "./config";
 
+const WRITTEN_EXCLUDE_SOURCES = "auto-sync,wiki-sync,wiki-import,email-division-fact-register,lawn-archive";
+
+const ARTICLE_VIEWS = [
+  { key: "written", label: "Written SOPs" },
+  { key: "lawn-archive", label: "Archived Lawn Notes" },
+  { key: "ops-rules", label: "Ops Rules (Read-Only)" },
+  { key: "research", label: "Cited Research (Read-Only)" },
+];
+
+const VIEW_PARAMS = {
+  "lawn-archive": ["source", "lawn-archive"],
+  research: ["source", "email-division-fact-register"],
+  written: ["excludeSources", WRITTEN_EXCLUDE_SOURCES],
+};
+
+function isReadOnlyView(view) {
+  return view === "ops-rules" || view === "research";
+}
+
+function readOnlyNotice(view) {
+  if (view === "ops-rules") return "Read-only · Tested in code (wiki/*.md)";
+  if (view === "research") return "Read-only · Pest Insider Fact Register";
+  return "";
+}
+
 function statusTone(status) {
   return status === "flagged" ? "alert" : status === "active" ? "strong" : "neutral";
 }
 
 function errorForEntry(error, id) {
   return error?.id === String(id) ? error.message : "";
+}
+
+function buildKbParams({ canEdit, view, filterCategory, filterStatus }) {
+  const params = new URLSearchParams({ limit: "50" });
+  if (filterCategory) params.set("category", filterCategory);
+  if (filterStatus) params.set("status", filterStatus);
+  if (canEdit) {
+    const [key, value] = VIEW_PARAMS[view] || VIEW_PARAMS.written;
+    params.set(key, value);
+  }
+  return params;
+}
+
+function filterLocalRules(rules, searchQuery, filterCategory) {
+  const q = searchQuery.trim().toLowerCase();
+  return rules.filter((rule) => {
+    if (filterCategory && rule.category !== filterCategory) return false;
+    if (!q) return true;
+    return [rule.title, rule.path, rule.content].some((text) => String(text || "").toLowerCase().includes(q));
+  });
+}
+
+function EntryDetailMeta({ selected, readOnlyLabel }) {
+  const showAudience = !selected.readOnly && !readOnlyLabel;
+  const sourceText = selected.readOnly ? selected.path : selected.source ? `src: ${selected.source}` : "";
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      {selected.category && <Badge>{selected.category}</Badge>}
+      {selected.confidence && <Badge>{selected.confidence}</Badge>}
+      {selected.status && <Badge tone={statusTone(selected.status)}>{selected.status}</Badge>}
+      {showAudience && (
+        <Badge tone={selected.visible_to_techs ? "strong" : "neutral"}>
+          {selected.visible_to_techs ? "Techs" : "Office only"}
+        </Badge>
+      )}
+      {readOnlyLabel && <Badge>{readOnlyLabel}</Badge>}
+      {sourceText && <span className="text-ui-caption text-ink-secondary">{sourceText}</span>}
+    </div>
+  );
+}
+
+function EntryBodySection({ editing, editable, selected, editContent, setEditContent, setEditing, onSave, busy, isMobile }) {
+  if (editing && editable) {
+    return (
+      <div className="space-y-3">
+        <Textarea
+          aria-label="Content"
+          value={editContent}
+          onChange={(event) => setEditContent(event.target.value)}
+          rows={isMobile ? 14 : 20}
+        />
+        <div className="ui-record-actions">
+          <Button loading={busy(`save:${selected.id}`)} onClick={onSave}>Save</Button>
+          <Button variant="ghost" disabled={busy(`save:${selected.id}`)} onClick={() => setEditing(false)}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="max-h-[400px] overflow-auto whitespace-pre-wrap rounded-md border-hairline border-zinc-200 bg-zinc-50 p-4 text-ui-body leading-relaxed">
+      {selected.content}
+    </div>
+  );
 }
 
 function KnowledgeEntryDetail({
@@ -38,28 +128,27 @@ function KnowledgeEntryDetail({
   setSelected,
   onVerify,
   onFlag,
+  onToggleTech,
   onDelete,
   onSave,
   isMobile,
   busy,
   actionError,
   canEdit = true,
+  readOnlyLabel = "",
 }) {
   const tags = parseArray(selected.tags);
+  const editable = canEdit && !readOnlyLabel && !selected.readOnly;
+  const verifiedText = selected.last_verified_at
+    ? `${formatDate(selected.last_verified_at)} by ${selected.verified_by}`
+    : "never";
 
   return (
     <Card>
       <CardHeader className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <CardTitle className="text-18 break-words">{selected.title}</CardTitle>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Badge>{selected.category}</Badge>
-            <Badge>{selected.confidence}</Badge>
-            <Badge tone={statusTone(selected.status)}>{selected.status}</Badge>
-            <span className="text-ui-caption text-ink-secondary">
-              src: {selected.source}
-            </span>
-          </div>
+          <EntryDetailMeta selected={selected} readOnlyLabel={readOnlyLabel} />
         </div>
         {!isMobile && (
           <Button
@@ -80,85 +169,52 @@ function KnowledgeEntryDetail({
           </div>
         )}
 
-        {editing ? (
-          <div className="space-y-3">
-            <Textarea
-              aria-label="Content"
-              value={editContent}
-              onChange={(event) => setEditContent(event.target.value)}
-              rows={isMobile ? 14 : 20}
-            />
-            <div className="ui-record-actions">
-              <Button loading={busy(`save:${selected.id}`)} onClick={onSave}>
-                Save
-              </Button>
-              <Button
-                variant="ghost"
-                disabled={busy(`save:${selected.id}`)}
-                onClick={() => setEditing(false)}
-              >
-                Cancel
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="max-h-[400px] overflow-auto whitespace-pre-wrap rounded-md border-hairline border-zinc-200 bg-zinc-50 p-4 text-ui-body leading-relaxed">
-            {selected.content}
-          </div>
-        )}
+        <EntryBodySection
+          editing={editing}
+          editable={editable}
+          selected={selected}
+          editContent={editContent}
+          setEditContent={setEditContent}
+          setEditing={setEditing}
+          onSave={onSave}
+          busy={busy}
+          isMobile={isMobile}
+        />
 
         <dl className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-ui-caption text-ink-secondary">
-          <div>
-            <dt className="inline font-medium text-zinc-700">Verified: </dt>
-            <dd className="inline">
-              {selected.last_verified_at
-                ? `${formatDate(selected.last_verified_at)} by ${selected.verified_by}`
-                : "never"}
-            </dd>
-          </div>
+          {!selected.readOnly && (
+            <div>
+              <dt className="inline font-medium text-zinc-700">Verified: </dt>
+              <dd className="inline">{verifiedText}</dd>
+            </div>
+          )}
           <div>
             <dt className="inline font-medium text-zinc-700">Updated: </dt>
-            <dd className="inline u-nums">{formatDate(selected.updated_at)}</dd>
+            <dd className="inline u-nums">{formatDate(selected.updated_at || selected.updatedAt)}</dd>
           </div>
         </dl>
 
-        {actionError && (
-          <ActionFeedback error className="mt-4">{actionError}</ActionFeedback>
-        )}
+        {actionError && <ActionFeedback error className="mt-4">{actionError}</ActionFeedback>}
       </CardBody>
 
-      {/* Always rendered, editing included: the pre-migration panel kept
-          Verify / Flag / Delete beside the editor. */}
-      {/* Read-only for a technician: edit, verify, flag and delete hit
-          admin-only routes (staff allow-list, 2026-10-02). */}
-      {canEdit && (
-        <CardFooter className="ui-record-actions">
-          <Button
-            onClick={() => {
-              setEditing(true);
-              setEditContent(selected.content);
-            }}
-          >
-            Edit
-          </Button>
+      {editable && (
+        <CardFooter className="ui-record-actions flex-wrap">
+          <Button onClick={() => { setEditing(true); setEditContent(selected.content); }}>Edit</Button>
           <Button
             variant="secondary"
-            loading={busy(`verify:${selected.id}`)}
-            onClick={() => onVerify(selected.id)}
+            aria-pressed={Boolean(selected.visible_to_techs)}
+            loading={busy(`tech:${selected.id}`)}
+            onClick={() => onToggleTech(selected)}
           >
+            {selected.visible_to_techs ? "Hide from techs" : "Visible to techs"}
+          </Button>
+          <Button variant="secondary" loading={busy(`verify:${selected.id}`)} onClick={() => onVerify(selected.id)}>
             Verify
           </Button>
-          <Button
-            variant="secondary"
-            loading={busy(`flag:${selected.id}`)}
-            onClick={() => onFlag(selected.id)}
-          >
+          <Button variant="secondary" loading={busy(`flag:${selected.id}`)} onClick={() => onFlag(selected.id)}>
             Flag
           </Button>
-          <Button
-            variant="danger"
-            onClick={(event) => onDelete(event, selected)}
-          >
+          <Button variant="danger" onClick={(event) => onDelete(event, selected)}>
             Delete
           </Button>
         </CardFooter>
@@ -167,7 +223,144 @@ function KnowledgeEntryDetail({
   );
 }
 
-export default function BrowseTab({ showFeedback, onRefresh, isMobile, canEdit = true }) {
+function ArticleRowCard({ entry, selectedId, canEdit, readOnly, onSelect }) {
+  const dateText = entry.readOnly
+    ? formatDate(entry.updatedAt)
+    : (entry.last_verified_at ? formatDate(entry.last_verified_at) : "never");
+
+  return (
+    <Card className={selectedId === entry.id ? "border-zinc-900" : undefined}>
+      <Button
+        variant="ghost"
+        className="h-auto min-h-11 w-full justify-start rounded-md px-4 py-3 text-left"
+        aria-pressed={selectedId === entry.id}
+        onClick={() => onSelect(entry)}
+      >
+        <span className="flex min-w-0 flex-1 items-start justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block break-words text-ui-body font-medium text-zinc-900">
+              {entry.title}
+            </span>
+            <span className="mt-2 flex flex-wrap gap-2">
+              {entry.confidence && <Badge>{entry.confidence}</Badge>}
+              {entry.category && <Badge>{entry.category}</Badge>}
+              {entry.status && <Badge tone={statusTone(entry.status)}>{entry.status}</Badge>}
+              {canEdit && !readOnly && (
+                <Badge tone={entry.visible_to_techs ? "strong" : "neutral"}>
+                  {entry.visible_to_techs ? "Techs" : "Office only"}
+                </Badge>
+              )}
+              {readOnly && <Badge>Read-only</Badge>}
+            </span>
+          </span>
+          <span className="shrink-0 text-ui-caption text-ink-secondary u-nums">{dateText}</span>
+        </span>
+      </Button>
+    </Card>
+  );
+}
+
+function BrowseToolbar({ view, onSwitchView, onOpenCreate }) {
+  return (
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Article collection">
+        {ARTICLE_VIEWS.map((item) => (
+          <Button
+            key={item.key}
+            variant={view === item.key ? "primary" : "secondary"}
+            aria-pressed={view === item.key}
+            onClick={() => onSwitchView(item.key)}
+          >
+            {item.label}
+          </Button>
+        ))}
+      </div>
+      {onOpenCreate && (
+        <Button onClick={onOpenCreate}>
+          <Plus size={16} aria-hidden className="mr-1.5" />
+          New article
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function BrowseFilters({ selected, view, searchQuery, setSearchQuery, filterCategory, setFilterCategory, filterStatus, setFilterStatus }) {
+  return (
+    <div
+      className={`mb-3 grid grid-cols-2 gap-3 ${
+        selected ? "" : "md:grid-cols-[minmax(0,1fr)_minmax(0,180px)_minmax(0,160px)]"
+      }`}
+    >
+      <Input
+        aria-label="Search knowledge base"
+        className={selected ? "col-span-2" : "col-span-2 md:col-span-1"}
+        value={searchQuery}
+        onChange={(event) => setSearchQuery(event.target.value)}
+        placeholder="Search knowledge base..."
+      />
+      <Select
+        aria-label="Category"
+        value={filterCategory}
+        onChange={(event) => setFilterCategory(event.target.value)}
+      >
+        <option value="">All Categories</option>
+        {CATEGORIES.map((category) => (
+          <option key={category} value={category}>{category}</option>
+        ))}
+      </Select>
+      {view !== "ops-rules" && (
+        <Select
+          aria-label="Status"
+          value={filterStatus}
+          onChange={(event) => setFilterStatus(event.target.value)}
+        >
+          <option value="">All Status</option>
+          <option value="active">Active</option>
+          <option value="flagged">Flagged</option>
+          <option value="archived">Archived</option>
+        </Select>
+      )}
+    </div>
+  );
+}
+
+function BrowseListBody({ loading, loadError, onRetry, entries, searchQuery, selectedId, canEdit, readOnly, onSelect }) {
+  if (!loading && !loadError && entries.length === 0) {
+    return (
+      <Card>
+        <CardBody className="py-10 text-center text-ink-secondary">
+          {searchQuery ? "No results found" : "No entries yet"}
+        </CardBody>
+      </Card>
+    );
+  }
+  return (
+    <div className="grid gap-2" aria-label="Knowledge base entries">
+      {entries.map((entry) => (
+        <ArticleRowCard
+          key={entry.id}
+          entry={entry}
+          selectedId={selectedId}
+          canEdit={canEdit}
+          readOnly={readOnly}
+          onSelect={onSelect}
+        />
+      ))}
+    </div>
+  );
+}
+
+export default function BrowseTab({
+  showFeedback,
+  onRefresh,
+  isMobile,
+  canEdit = true,
+  initialView = "written",
+  onOpenCreate,
+  refreshToken = 0,
+}) {
+  const [view, setView] = useState(canEdit ? initialView : "written");
   const [entries, setEntries] = useState([]);
   const [total, setTotal] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
@@ -183,6 +376,10 @@ export default function BrowseTab({ showFeedback, onRefresh, isMobile, canEdit =
   const writesRef = useRef(new Set());
   const [writeKeys, setWriteKeys] = useState(new Set());
   const requestSequence = useRef(0);
+
+  useEffect(() => {
+    if (!canEdit && view !== "written") setView("written");
+  }, [canEdit, view]);
 
   const beginWrite = (key) => {
     if (writesRef.current.has(key)) return false;
@@ -202,24 +399,27 @@ export default function BrowseTab({ showFeedback, onRefresh, isMobile, canEdit =
     const sequence = ++requestSequence.current;
     setLoading(true);
     setLoadError("");
-    const params = new URLSearchParams({ limit: "50" });
-    if (filterCategory) params.set("category", filterCategory);
-    if (filterStatus) params.set("status", filterStatus);
 
     try {
-      if (searchQuery.trim()) {
-        const data = await adminFetch(
-          `/admin/kb/search?q=${encodeURIComponent(searchQuery)}&${params}`,
-        );
+      if (canEdit && view === "ops-rules") {
+        const data = await adminFetch("/admin/knowledge/ops-rules");
         if (sequence !== requestSequence.current) return;
-        setEntries(data.results || []);
-        setTotal(data.results?.length || 0);
-      } else {
-        const data = await adminFetch(`/admin/kb?${params}`);
-        if (sequence !== requestSequence.current) return;
-        setEntries(data.entries || []);
-        setTotal(data.total || 0);
+        const filtered = filterLocalRules(data.rules || [], searchQuery, filterCategory);
+        setEntries(filtered);
+        setTotal(filtered.length);
+        return;
       }
+
+      const params = buildKbParams({ canEdit, view, filterCategory, filterStatus });
+      const data = searchQuery.trim()
+        ? await adminFetch(
+          `/admin/kb/search?q=${encodeURIComponent(searchQuery)}&${params}`,
+        )
+        : await adminFetch(`/admin/kb?${params}`);
+      if (sequence !== requestSequence.current) return;
+      const list = searchQuery.trim() ? (data.results || []) : (data.entries || []);
+      setEntries(list);
+      setTotal(searchQuery.trim() ? list.length : (data.total || 0));
     } catch {
       if (sequence !== requestSequence.current) return;
       setEntries([]);
@@ -228,25 +428,25 @@ export default function BrowseTab({ showFeedback, onRefresh, isMobile, canEdit =
     } finally {
       if (sequence === requestSequence.current) setLoading(false);
     }
-  }, [filterCategory, filterStatus, searchQuery]);
+  }, [canEdit, view, filterCategory, filterStatus, searchQuery]);
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, refreshToken]);
 
   const runEntryWrite = async (key, request, successMessage) => {
     if (!beginWrite(key)) return false;
     setActionError(null);
     try {
       await request();
-      showFeedback(successMessage);
+      showFeedback?.(successMessage);
       load();
-      onRefresh();
+      onRefresh?.();
       return true;
     } catch (error) {
       const message = error.message || "The entry could not be updated.";
       setActionError({ id: key.split(":").slice(1).join(":"), message });
-      showFeedback(message, true);
+      showFeedback?.(message, true);
       return false;
     } finally {
       finishWrite(key);
@@ -271,6 +471,23 @@ export default function BrowseTab({ showFeedback, onRefresh, isMobile, canEdit =
     "Entry flagged for review",
   );
 
+  const handleToggleTech = async (entry) => {
+    const nextValue = !entry.visible_to_techs;
+    const saved = await runEntryWrite(
+      `tech:${entry.id}`,
+      () => adminFetch(`/admin/kb/${entry.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ visible_to_techs: nextValue }),
+      }),
+      nextValue ? "Visible to technicians" : "Hidden from technicians (office only)",
+    );
+    if (saved) {
+      setSelected((current) => (current?.id === entry.id
+        ? { ...current, visible_to_techs: nextValue }
+        : current));
+    }
+  };
+
   const handleSaveEdit = async () => {
     if (!selected) return;
     const saved = await runEntryWrite(
@@ -283,9 +500,9 @@ export default function BrowseTab({ showFeedback, onRefresh, isMobile, canEdit =
     );
     if (saved) {
       setEditing(false);
-      setSelected((current) => current?.id === selected.id
+      setSelected((current) => (current?.id === selected.id
         ? { ...current, content: editContent }
-        : current);
+        : current));
     }
   };
 
@@ -303,6 +520,19 @@ export default function BrowseTab({ showFeedback, onRefresh, isMobile, canEdit =
     }
   };
 
+  const switchView = (nextView) => {
+    setView(nextView);
+    setSelected(null);
+    setEditing(false);
+    setActionError(null);
+  };
+
+  const selectEntry = (entry) => {
+    setSelected(entry);
+    setEditing(false);
+    setActionError(null);
+  };
+
   const detailProps = selected ? {
     selected,
     editing,
@@ -312,6 +542,7 @@ export default function BrowseTab({ showFeedback, onRefresh, isMobile, canEdit =
     setSelected,
     onVerify: handleVerify,
     onFlag: handleFlag,
+    onToggleTech: handleToggleTech,
     onDelete: (event, entry) => {
       event.currentTarget.focus({ preventScroll: true });
       setActionError(null);
@@ -322,6 +553,7 @@ export default function BrowseTab({ showFeedback, onRefresh, isMobile, canEdit =
     busy,
     actionError: errorForEntry(actionError, selected.id),
     canEdit,
+    readOnlyLabel: readOnlyNotice(view),
   } : null;
 
   if (isMobile && selected) {
@@ -342,102 +574,44 @@ export default function BrowseTab({ showFeedback, onRefresh, isMobile, canEdit =
     );
   }
 
+  const readOnly = isReadOnlyView(view);
+
   return (
     <>
+      {canEdit && (
+        <BrowseToolbar view={view} onSwitchView={switchView} onOpenCreate={onOpenCreate} />
+      )}
+
       <div className={`grid gap-4 ${selected ? "md:grid-cols-2" : "grid-cols-1"}`}>
         <div className="min-w-0">
-          <div
-            className={`mb-3 grid grid-cols-2 gap-3 ${
-              selected ? "" : "md:grid-cols-[minmax(0,1fr)_minmax(0,180px)_minmax(0,160px)]"
-            }`}
-          >
-            {/* Accessible names only: the pre-migration controls showed the
-                search placeholder and select values with no visible labels. */}
-            <Input
-              aria-label="Search knowledge base"
-              className={selected ? "col-span-2" : "col-span-2 md:col-span-1"}
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Search knowledge base..."
-            />
-            <Select
-              aria-label="Category"
-              value={filterCategory}
-              onChange={(event) => setFilterCategory(event.target.value)}
-            >
-              <option value="">All Categories</option>
-              {CATEGORIES.map((category) => (
-                <option key={category} value={category}>{category}</option>
-              ))}
-            </Select>
-            <Select
-              aria-label="Status"
-              value={filterStatus}
-              onChange={(event) => setFilterStatus(event.target.value)}
-            >
-              <option value="">All Status</option>
-              <option value="active">Active</option>
-              <option value="flagged">Flagged</option>
-              <option value="archived">Archived</option>
-            </Select>
-          </div>
+          <BrowseFilters
+            selected={selected}
+            view={view}
+            searchQuery={searchQuery}
+            setSearchQuery={setSearchQuery}
+            filterCategory={filterCategory}
+            setFilterCategory={setFilterCategory}
+            filterStatus={filterStatus}
+            setFilterStatus={setFilterStatus}
+          />
 
           <div className="mb-2 text-ui-caption text-ink-secondary u-nums">
             {total} entries
           </div>
-          {loading && (
-            <ActionFeedback className="mb-3 min-h-11">Loading entries…</ActionFeedback>
-          )}
-          {loadError && (
-            <ActionFeedback error onRetry={load} className="mb-3">
-              {loadError}
-            </ActionFeedback>
-          )}
+          {loading && <ActionFeedback className="mb-3 min-h-11">Loading entries…</ActionFeedback>}
+          {loadError && <ActionFeedback error onRetry={load} className="mb-3">{loadError}</ActionFeedback>}
 
-          {!loading && !loadError && entries.length === 0 ? (
-            <Card>
-              <CardBody className="py-10 text-center text-ink-secondary">
-                {searchQuery ? "No results found" : "No entries yet"}
-              </CardBody>
-            </Card>
-          ) : (
-            <div className="grid gap-2" aria-label="Knowledge base entries">
-              {entries.map((entry) => (
-                <Card
-                  key={entry.id}
-                  className={selected?.id === entry.id ? "border-zinc-900" : undefined}
-                >
-                  <Button
-                    variant="ghost"
-                    className="h-auto min-h-11 w-full justify-start rounded-md px-4 py-3 text-left"
-                    aria-pressed={selected?.id === entry.id}
-                    onClick={() => {
-                      setSelected(entry);
-                      setEditing(false);
-                      setActionError("");
-                    }}
-                  >
-                    <span className="flex min-w-0 flex-1 items-start justify-between gap-3">
-                      <span className="min-w-0">
-                        <span className="block break-words text-ui-body font-medium text-zinc-900">
-                          {entry.title}
-                        </span>
-                        <span className="mt-2 flex flex-wrap gap-2">
-                          <Badge>{entry.confidence}</Badge>
-                          <Badge>{entry.category}</Badge>
-                          {/* Every status is visible, as main's status-coloured row border was. */}
-                          <Badge tone={statusTone(entry.status)}>{entry.status}</Badge>
-                        </span>
-                      </span>
-                      <span className="shrink-0 text-ui-caption text-ink-secondary u-nums">
-                        {entry.last_verified_at ? formatDate(entry.last_verified_at) : "never"}
-                      </span>
-                    </span>
-                  </Button>
-                </Card>
-              ))}
-            </div>
-          )}
+          <BrowseListBody
+            loading={loading}
+            loadError={loadError}
+            onRetry={load}
+            entries={entries}
+            searchQuery={searchQuery}
+            selectedId={selected?.id}
+            canEdit={canEdit}
+            readOnly={readOnly}
+            onSelect={selectEntry}
+          />
         </div>
 
         {selected && (
@@ -462,7 +636,6 @@ function DeleteEntryDialog({ entry, busy, error, onClose, onConfirm }) {
   return (
     <Dialog open={Boolean(entry)} onClose={() => !busy && onClose()} size="sm">
       <DialogHeader>
-        {/* The pre-migration confirm() text, verbatim. */}
         <DialogTitle>Delete this knowledge base entry?</DialogTitle>
       </DialogHeader>
       {error && (

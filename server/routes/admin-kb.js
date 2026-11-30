@@ -11,6 +11,13 @@ const parseOptionalBool = (value) => (value === 'true' ? true : value === 'false
 const parseCsvList = (value) => (typeof value === 'string'
   ? value.split(',').map((item) => item.trim()).filter(Boolean)
   : undefined);
+const RETIRED_MIRRORS = KBService.RETIRED_MIRROR_SOURCES || ['auto-sync', 'wiki-sync', 'wiki-import'];
+
+function mergeExcludedSources(explicitSource, rawExclude) {
+  const list = parseCsvList(rawExclude) || [];
+  if (explicitSource && RETIRED_MIRRORS.includes(explicitSource)) return list.length ? list : undefined;
+  return [...new Set([...RETIRED_MIRRORS, ...list])];
+}
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 // A technician reads tech-visible active knowledge base entries only; every write,
@@ -32,13 +39,19 @@ router.get('/stats', async (req, res, next) => {
 // ═══════════════════════════════════════════
 router.get('/search', async (req, res, next) => {
   try {
-    const { q, category, limit } = req.query;
+    const { q, category, source, excludeSources, limit } = req.query;
     if (!q) return res.status(400).json({ error: 'q param required' });
     // A technician reads explicitly tech-visible active rows only, vendor prices removed.
     const technician = Boolean(knowledgeAudience(req));
     const results = await KBService.search(q, {
-      category, limit: parseInt(limit) || 20,
-      ...(technician ? { visibleToTechs: true } : {}),
+      category,
+      limit: parseInt(limit) || 20,
+      ...(technician
+        ? { visibleToTechs: true, excludeSources: RETIRED_MIRRORS }
+        : {
+          source: source || undefined,
+          excludeSources: mergeExcludedSources(source, excludeSources),
+        }),
     });
     res.json({ results: technician ? technicianKnowledgeRows(results) : results, query: q });
   } catch (err) { next(err); }
@@ -57,11 +70,11 @@ router.get('/', async (req, res, next) => {
       status: technician ? 'active' : status,
       confidence,
       ...(technician
-        ? { visibleToTechs: true, activeOnly: true }
+        ? { visibleToTechs: true, activeOnly: true, excludeSources: RETIRED_MIRRORS }
         : {
           visibleToTechs: parseOptionalBool(visible_to_techs),
           source: source || undefined,
-          excludeSources: parseCsvList(excludeSources),
+          excludeSources: mergeExcludedSources(source, excludeSources),
         }),
       limit: parseInt(limit), offset,
       sort: sort || 'updated_at', order: order || 'desc',
@@ -149,15 +162,12 @@ router.post('/:id/flag', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// ═══════════════════════════════════════════
-// AI AUDIT — run manually or from cron
-// ═══════════════════════════════════════════
-router.post('/audit/run', requireAdmin, async (req, res, next) => {
-  try {
-    const { maxEntries, forceAll, flaggedOnly } = req.body;
-    const result = await KBService.runAIAudit({ maxEntries: maxEntries || 10, forceAll: !!forceAll, flaggedOnly: !!flaggedOnly });
-    res.json(result);
-  } catch (err) { next(err); }
+// POST /audit/run — retired 2026-11-29 (owner unification: replaced paid Claude
+// audit cron/endpoint with $0 deterministic Health & Gaps + Mac stale-facts Check H).
+router.post('/audit/run', requireAdmin, (req, res) => {
+  res.status(410).json({
+    error: 'Paid AI knowledge base audit has been retired. Use Health & Gaps for free deterministic checks.',
+  });
 });
 
 // POST /auto-sync — retired 2026-11-29 (owner unification: zero live-data mirrors;

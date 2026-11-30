@@ -1348,7 +1348,7 @@ const TRIGGER_REGISTRY = {
       return {
         title: count === 1 ? 'KB audit flagged 1 entry' : `KB audit flagged ${count} entries`,
         body: visible.join('\n') || 'Review flagged knowledge base entries.',
-        link: '/admin/kb',
+        link: '/admin/knowledge?tab=health',
       };
     },
   },

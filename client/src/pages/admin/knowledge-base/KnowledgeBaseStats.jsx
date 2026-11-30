@@ -1,10 +1,10 @@
 import { ActionFeedback, Card, CardBody } from "../../../components/ui";
 
 const STAT_ITEMS = [
-  { key: "active", label: "Active" },
+  { key: "active", label: "Written" },
+  { key: "techVisible", label: "Tech-Visible" },
   { key: "flagged", label: "Flagged" },
-  { key: "stale", label: "Stale (30d+)" },
-  { key: "highConfidence", label: "High Conf" },
+  { key: "stale", label: "Stale (120d+)" },
   { key: "lowConfidence", label: "Needs Review" },
 ];
 

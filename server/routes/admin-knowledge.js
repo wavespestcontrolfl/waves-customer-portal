@@ -1,20 +1,85 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
-const WikiCompiler = require('../services/knowledge/wiki-compiler');
 const WikiQA = require('../services/knowledge/wiki-qa');
 const {
   applyTechnicianKbScope, knowledgeAudience, technicianKnowledgeRow, technicianKnowledgeRows,
 } = require('../services/knowledge/technician-categories');
 const { withoutSavedGaps } = require('../services/knowledge/knowledge-gaps-weekly');
 const WikiLinter = require('../services/knowledge/wiki-linter');
-const logger = require('../services/logger');
+
+const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
+const WIKI_DIR = path.resolve(__dirname, '../../wiki');
+const COMPILER_RETIRED_MSG = 'Legacy wiki source compiler has been retired. Edit SOPs directly in Knowledge -> Articles; repo ops rules live in wiki/*.md.';
+
+function extractMarkdownTitle(content, fallbackSlug) {
+  const match = String(content || '').match(/^#\s+(.+)$/m);
+  if (match && match[1]) return match[1].trim();
+  return fallbackSlug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function walkWikiMarkdown(rootDir, dir = rootDir, acc = []) {
+  if (!fs.existsSync(dir)) return acc;
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.name.startsWith('_') || entry.name.startsWith('.')) continue;
+    const full = path.join(dir, entry.name);
+    const resolved = fs.realpathSync(full);
+    if (resolved !== rootDir && !resolved.startsWith(`${rootDir}${path.sep}`)) continue;
+    if (entry.isDirectory()) {
+      walkWikiMarkdown(rootDir, resolved, acc);
+    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      acc.push(resolved);
+    }
+  }
+  return acc;
+}
+
+function loadOpsRulesFromDisk() {
+  if (!fs.existsSync(WIKI_DIR)) return [];
+  const rootReal = fs.realpathSync(WIKI_DIR);
+  const files = walkWikiMarkdown(rootReal).sort();
+  return files.map((filePath) => {
+    const rel = path.relative(rootReal, filePath).split(path.sep).join('/');
+    const parts = rel.split('/');
+    const category = parts.length > 1 ? parts[0] : 'operations';
+    const slug = rel.replace(/\.md$/i, '');
+    const content = fs.readFileSync(filePath, 'utf8');
+    const stat = fs.statSync(filePath);
+    return {
+      id: `ops-rule:${slug}`,
+      slug,
+      path: `wiki/${rel}`,
+      category,
+      title: extractMarkdownTitle(content, path.basename(slug)),
+      content,
+      wordCount: content.split(/\s+/).filter(Boolean).length,
+      updatedAt: stat.mtime.toISOString(),
+      source: 'ops-rule-file',
+      readOnly: true,
+    };
+  });
+}
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 // A technician reads the wiki and asks it questions (POST /query). Every
 // other write and paid job is owner-only here too, not only behind
 // GATE_STAFF_DEFAULT_DENY (operations audit OP-13).
+
+// =========================================================================
+// CODE-OWNED OPS RULES (live wiki/*.md, read-only, admin-only)
+// =========================================================================
+
+// GET /api/admin/knowledge/ops-rules — read-only code-tested ops rule docs
+router.get('/ops-rules', requireAdmin, (req, res, next) => {
+  try {
+    const rules = loadOpsRulesFromDisk();
+    res.json({ rules, total: rules.length });
+  } catch (err) { next(err); }
+});
 
 // =========================================================================
 // ARTICLES
@@ -27,7 +92,7 @@ router.get('/', async (req, res, next) => {
     // A technician lists explicitly tech-visible active articles only, vendor prices removed.
     const technician = Boolean(knowledgeAudience(req));
 
-    let query = db('knowledge_base');
+    let query = db('knowledge_base').where((b) => b.whereNull('source').orWhereNotIn('source', RETIRED_MIRROR_SOURCES));
     if (technician) {
       applyTechnicianKbScope(query);
     } else if (active === 'true') {
@@ -50,6 +115,7 @@ router.get('/', async (req, res, next) => {
 
     // Category counts
     const countQuery = db('knowledge_base')
+      .where((b) => b.whereNull('source').orWhereNotIn('source', RETIRED_MIRROR_SOURCES))
       .whereNot('path', 'like', 'wiki/_%');
     if (technician) applyTechnicianKbScope(countQuery);
     else countQuery.where('active', true);
@@ -164,90 +230,36 @@ router.get('/search', async (req, res, next) => {
 });
 
 // =========================================================================
-// SOURCES
+// RETIRED SOURCE COMPILER ENDPOINTS (2026-11-29 unification)
 // =========================================================================
+// Keep requireAdmin ahead of every 410 handler so technicians still get 403.
 
-// GET /api/admin/knowledge/sources
-router.get('/sources', async (req, res, next) => {
-  try {
-    const sources = await db('knowledge_sources').orderBy('created_at', 'desc');
-    res.json({ sources });
-  } catch (err) { next(err); }
+router.get('/sources', requireAdmin, (req, res) => {
+  res.json({ sources: [], retired: true });
 });
 
-// POST /api/admin/knowledge/sources — add a new source (admin only).
-// file_path is confined to the wiki/ folder (or KNOWLEDGE_SOURCES_DIR) and
-// file_type to the compiler's allowlist — the compiler reads this path from
-// disk and ships the bytes to the LLM, so an unconfined path is an
-// arbitrary-file-read. readSourceFile re-checks on read.
-router.post('/sources', requireAdmin, async (req, res, next) => {
-  try {
-    const { filename, file_path, file_type, description } = req.body || {};
-    let safePath;
-    let safeType;
-    try {
-      safePath = WikiCompiler.resolveKnowledgeSourcePath(file_path);
-      safeType = WikiCompiler.assertAllowedSourceFileType(file_type);
-    } catch (e) {
-      return res.status(400).json({ error: e.message });
-    }
-    const [source] = await db('knowledge_sources').insert({
-      filename: String(filename || '').trim() || require('path').basename(safePath),
-      file_path: safePath,
-      file_type: safeType,
-      description: description == null ? null : String(description),
-    }).returning('*');
-    res.json({ source });
-  } catch (err) { next(err); }
+router.post('/sources', requireAdmin, (req, res) => {
+  res.status(410).json({ error: COMPILER_RETIRED_MSG });
 });
 
-// =========================================================================
-// COMPILE
-// =========================================================================
-
-// POST /api/admin/knowledge/compile — compile a specific source
-router.post('/compile', requireAdmin, async (req, res, next) => {
-  try {
-    const { sourceId } = req.body;
-    const result = await WikiCompiler.compileSource(sourceId);
-    res.json(result);
-  } catch (err) { next(err); }
+router.post('/compile', requireAdmin, (req, res) => {
+  res.status(410).json({ error: COMPILER_RETIRED_MSG });
 });
 
-// POST /api/admin/knowledge/compile-all — compile all unprocessed sources
-router.post('/compile-all', requireAdmin, async (req, res, next) => {
-  try {
-    const results = await WikiCompiler.compileAllUnprocessed();
-    res.json({ results });
-  } catch (err) { next(err); }
+router.post('/compile-all', requireAdmin, (req, res) => {
+  res.status(410).json({ error: COMPILER_RETIRED_MSG });
 });
 
-// POST /api/admin/knowledge/rebuild-index
-router.post('/rebuild-index', requireAdmin, async (req, res, next) => {
-  try {
-    await WikiCompiler.rebuildIndex();
-    res.json({ success: true });
-  } catch (err) { next(err); }
+router.post('/rebuild-index', requireAdmin, (req, res) => {
+  res.status(410).json({ error: COMPILER_RETIRED_MSG });
 });
 
-// POST /api/admin/knowledge/seed-wiki-folder
-// Registers and compiles every .md file under /wiki at repo root.
-router.post('/seed-wiki-folder', requireAdmin, async (req, res, next) => {
-  try {
-    const result = await WikiCompiler.seedFromWikiFolder();
-    res.json(result);
-  } catch (err) { next(err); }
+router.post('/seed-wiki-folder', requireAdmin, (req, res) => {
+  res.status(410).json({ error: COMPILER_RETIRED_MSG });
 });
 
-// POST /api/admin/knowledge/import-blog-posts
-// Body: { tagFilter?: string, limit?: number }
-// Groups blog posts by tag and compiles each cluster into a set of KB articles.
-router.post('/import-blog-posts', requireAdmin, async (req, res, next) => {
-  try {
-    const { tagFilter, limit } = req.body || {};
-    const result = await WikiCompiler.importBlogPosts({ tagFilter, limit: limit ? parseInt(limit) : undefined });
-    res.json(result);
-  } catch (err) { next(err); }
+router.post('/import-blog-posts', requireAdmin, (req, res) => {
+  res.status(410).json({ error: COMPILER_RETIRED_MSG });
 });
 
 // =========================================================================

@@ -3289,7 +3289,7 @@
       "module": "knowledge-base",
       "ui": {
         "file": "client/src/pages/admin/knowledge-base/CreateTab.jsx",
-        "line": 39,
+        "line": 40,
         "handler": "handleSave"
       },
       "operation": {
@@ -3298,10 +3298,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "X0bkhvNPic85SeRRS6vrEkXbMX7LiiV0x-baB8QgvFk",
+      "reviewedFingerprint": "UCkPD5baU-RPgeNDHFiZOFYqQRd3aziOm_cFxZ4eLSQ",
       "exception": {
-        "review": "docs/design/admin-knowledge-base-ui-acceptance-2026-09-10.md#intelligence-bar-census",
-        "reason": "The existing POST /admin/kb request moved from inline KnowledgeBasePage into CreateTab.jsx; its request inputs and server effects are unchanged. Extraction adds only guarded loading, error, or retry behavior; Intelligence Bar parity remains unsupported and unverified."
+        "review": "Waves Knowledge Base unification (Phase 3 unified 3-tab UI): owner-approved 2026-11-29. CreateTab adds explicit fail-closed visible_to_techs boolean to POST /admin/kb. Covered by KnowledgeBaseInteractions.test.jsx and technician-knowledge-routes.test.js.",
+        "reason": "Admin knowledge article creation form with explicit tech-visibility opt-in; Intelligence Bar parity remains unsupported and unverified."
       }
     },
     {
@@ -6300,6 +6300,26 @@
       },
       "baselineFingerprint": "UU1wbuIXseNIYNV4G_LA-N94KNACXg_-wHfEkIcty8k",
       "status": "unmapped"
+    },
+    {
+      "id": "26ba0b63882eb31e5879b550",
+      "module": "KnowledgeHubPage.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/KnowledgeHubPage.jsx",
+        "line": 88,
+        "handler": "KnowledgeHubPage"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/knowledge",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "X_iB9OAqhl7vOrTJxNiCOmQZmtbRaf53XddJeh29j00",
+      "exception": {
+        "review": "Waves Knowledge Base unification (Phase 3 unified 3-tab UI): owner-approved 2026-11-29. KnowledgeHubPage emits useRenderedTabBeacon for the active unified tab (moved from retired KnowledgePage/KnowledgeBasePage). Covered by KnowledgeHubPage.test.jsx.",
+        "reason": "Rendered-tab usage analytics beacon; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
+      }
     },
     {
       "id": "26c71aa7fae78dd554c7e196",
@@ -15443,6 +15463,26 @@
       },
       "baselineFingerprint": "3wFWNM_SJTYLyVvGJSK7n4EEuV4yPZHGdIrGyshzDq0",
       "status": "unmapped"
+    },
+    {
+      "id": "5db0d23b139992bc17cd283f",
+      "module": "knowledge-base",
+      "ui": {
+        "file": "client/src/pages/admin/knowledge-base/BrowseTab.jsx",
+        "line": 273,
+        "handler": "BrowseTab"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/knowledge/ops-rules",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "sZ-w_OoOhC4jy_iwY5WoBepI9BR-2Sd6po-pMzyaeIQ",
+      "exception": {
+        "review": "Waves Knowledge Base unification (Phase 3 unified 3-tab UI): owner-approved 2026-11-29. BrowseTab loads read-only code-owned wiki/*.md ops rules via admin-only GET /admin/knowledge/ops-rules. Covered by admin-knowledge-sources-route.test.js and KnowledgeBaseInteractions.test.jsx.",
+        "reason": "Admin-only read of repo-owned wiki/*.md ops rules; Intelligence Bar parity remains unsupported and unverified."
+      }
     },
     {
       "id": "5e18b9d65c2de740630c9b99",
@@ -27481,6 +27521,26 @@
       "status": "unmapped"
     },
     {
+      "id": "a8815f6de3280047f0613641",
+      "module": "KnowledgeHubPage.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/KnowledgeHubPage.jsx",
+        "line": 115,
+        "handler": "KnowledgeHubPage"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/kb/stats",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "3wtwwIu47htrK1CVHpNQvW12swQZZaskhBd0wvtmejk",
+      "exception": {
+        "review": "Waves Knowledge Base unification (Phase 3 unified 3-tab UI): owner-approved 2026-11-29. KnowledgeHubPage loads GET /admin/kb/stats for the unified Articles stats strip (moved from retired KnowledgeBasePage). Covered by KnowledgeHubPage.test.jsx.",
+        "reason": "Read-only summary totals for the unified Knowledge screen; Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
       "id": "a89422af3fe87cdc0b389390",
       "module": "LeadsTabs.jsx",
       "ui": {
@@ -34583,6 +34643,26 @@
       },
       "baselineFingerprint": "CSoPw1-pPywWMopJvM1v1J5sTuefS8onT-HiPkLKVwc",
       "status": "unmapped"
+    },
+    {
+      "id": "d23bfc0bf36e3a068cde4154",
+      "module": "knowledge-base",
+      "ui": {
+        "file": "client/src/pages/admin/knowledge-base/BrowseTab.jsx",
+        "line": 358,
+        "handler": "handleToggleTech"
+      },
+      "operation": {
+        "method": "PUT",
+        "endpoint": "/admin/kb/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "F-Tq6qM3xugDsEm3pw9anDHRj8A3BYbaSGuGWqqWoZ8",
+      "exception": {
+        "review": "Waves Knowledge Base unification (Phase 3 unified 3-tab UI): owner-approved 2026-11-29. BrowseTab handleToggleTech toggles visible_to_techs via admin-only PUT /admin/kb/:id. Covered by KnowledgeBaseInteractions.test.jsx and technician-knowledge-routes.test.js.",
+        "reason": "Explicit owner toggle controlling technician visibility on a knowledge article; Intelligence Bar parity remains unsupported and unverified."
+      }
     },
     {
       "id": "d260ef14bd5fb4c571fbd768",

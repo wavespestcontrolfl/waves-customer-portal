@@ -237,6 +237,14 @@ async function staleCorpora(gateOn, reclaimedOn = false) {
   return stale.filter((_, i) => inUse[i]);
 }
 
+const RETIRED_MIRROR_SOURCES = Object.freeze(['auto-sync', 'wiki-sync', 'wiki-import']);
+const READONLY_REGISTER_SOURCE = 'email-division-fact-register';
+
+function applyExcludeSources(query, sources) {
+  if (!Array.isArray(sources) || !sources.length) return query;
+  return query.where((builder) => builder.whereNull('source').orWhereNotIn('source', sources));
+}
+
 function applyListFilters(query, { category, categories, status, confidence, visibleToTechs, activeOnly, source, excludeSources }) {
   let q = query;
   if (categories) q = q.whereIn('category', categories);
@@ -246,7 +254,7 @@ function applyListFilters(query, { category, categories, status, confidence, vis
   if (typeof visibleToTechs === 'boolean') q = q.where({ visible_to_techs: visibleToTechs });
   if (activeOnly) q = q.whereRaw('active IS NOT FALSE');
   if (source) q = q.where({ source });
-  if (Array.isArray(excludeSources) && excludeSources.length) q = q.whereNotIn('source', excludeSources);
+  q = applyExcludeSources(q, excludeSources);
   return q;
 }
 
@@ -343,7 +351,7 @@ const KnowledgeBaseService = {
   },
 
   // ── Full-Text Search ──
-  async search(query, { category, categories, visibleToTechs, limit = 20 } = {}) {
+  async search(query, { category, categories, visibleToTechs, source, excludeSources, limit = 20 } = {}) {
     let q = db('knowledge_base')
       .select('*', db.raw("ts_rank(search_vector, websearch_to_tsquery('english', ?)) as rank", [query]))
       .whereRaw("search_vector @@ websearch_to_tsquery('english', ?)", [query])
@@ -354,42 +362,57 @@ const KnowledgeBaseService = {
     if (categories) q = q.whereIn('category', categories);
     if (category) q = q.where({ category });
     if (typeof visibleToTechs === 'boolean') q = q.where({ visible_to_techs: visibleToTechs });
+    if (source) q = q.where({ source });
+    q = applyExcludeSources(q, excludeSources);
     q = q.orderBy('rank', 'desc').limit(limit);
     return q;
   },
 
   // ── Stats ──
   async getStats() {
-    const [totals] = await db('knowledge_base').select(
+    const writtenBase = applyExcludeSources(
+      db('knowledge_base'),
+      [...RETIRED_MIRROR_SOURCES, READONLY_REGISTER_SOURCE],
+    );
+    const [totals] = await writtenBase.clone().select(
       db.raw("COUNT(*) as total"),
-      db.raw("COUNT(*) FILTER (WHERE status = 'active') as active"),
+      db.raw("COUNT(*) FILTER (WHERE status = 'active' AND active IS NOT FALSE) as active"),
       db.raw("COUNT(*) FILTER (WHERE status = 'flagged') as flagged"),
       db.raw("COUNT(*) FILTER (WHERE status = 'archived') as archived"),
       db.raw("COUNT(*) FILTER (WHERE visible_to_techs = true AND status = 'active' AND active IS NOT FALSE) as tech_visible"),
-      db.raw("COUNT(*) FILTER (WHERE confidence = 'high') as high_confidence"),
-      db.raw("COUNT(*) FILTER (WHERE confidence = 'medium') as medium_confidence"),
-      db.raw("COUNT(*) FILTER (WHERE confidence = 'low' OR confidence = 'unverified') as low_confidence"),
-      db.raw("COUNT(*) FILTER (WHERE last_verified_at < NOW() - INTERVAL '30 days' OR last_verified_at IS NULL) as stale"),
+      db.raw("COUNT(*) FILTER (WHERE source = 'lawn-archive' AND status = 'active' AND active IS NOT FALSE) as lawn_archive"),
+      db.raw("COUNT(*) FILTER (WHERE status = 'active' AND active IS NOT FALSE AND confidence = 'high') as high_confidence"),
+      db.raw("COUNT(*) FILTER (WHERE status = 'active' AND active IS NOT FALSE AND confidence = 'medium') as medium_confidence"),
+      db.raw("COUNT(*) FILTER (WHERE status = 'active' AND active IS NOT FALSE AND (confidence = 'low' OR confidence = 'unverified')) as low_confidence"),
+      db.raw("COUNT(*) FILTER (WHERE status = 'active' AND active IS NOT FALSE AND (COALESCE(last_verified_at, updated_at, created_at) < NOW() - INTERVAL '120 days')) as stale"),
     );
-    const categories = await db('knowledge_base')
+    const [citedRow] = await db('knowledge_base')
+      .where({ source: READONLY_REGISTER_SOURCE, status: 'active' })
+      .whereRaw('active IS NOT FALSE')
+      .count('* as count');
+    const categories = await writtenBase.clone()
       .where({ status: 'active' })
+      .whereRaw('active IS NOT FALSE')
       .select('category')
       .count('* as count')
       .groupBy('category')
       .orderBy('count', 'desc');
     return {
-      total: parseInt(totals.total),
-      active: parseInt(totals.active),
-      flagged: parseInt(totals.flagged),
-      archived: parseInt(totals.archived),
-      techVisible: parseInt(totals.tech_visible || 0),
-      highConfidence: parseInt(totals.high_confidence),
-      mediumConfidence: parseInt(totals.medium_confidence),
-      lowConfidence: parseInt(totals.low_confidence),
-      stale: parseInt(totals.stale),
+      total: parseInt(totals.total || 0, 10),
+      active: parseInt(totals.active || 0, 10),
+      flagged: parseInt(totals.flagged || 0, 10),
+      archived: parseInt(totals.archived || 0, 10),
+      techVisible: parseInt(totals.tech_visible || 0, 10),
+      lawnArchive: parseInt(totals.lawn_archive || 0, 10),
+      citedResearch: parseInt(citedRow?.count || 0, 10),
+      highConfidence: parseInt(totals.high_confidence || 0, 10),
+      mediumConfidence: parseInt(totals.medium_confidence || 0, 10),
+      lowConfidence: parseInt(totals.low_confidence || 0, 10),
+      stale: parseInt(totals.stale || 0, 10),
       categories,
     };
   },
+  RETIRED_MIRROR_SOURCES,
 
   // ── Verify (mark as reviewed) ──
   async verify(id, verifiedBy = 'waves') {
