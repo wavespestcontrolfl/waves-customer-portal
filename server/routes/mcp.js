@@ -30,6 +30,7 @@ const { RETIRED_SALE_SERVICE_KEYS } = require('../services/pricing-engine/retire
 const { embedQuery } = require('../services/llm/embed');
 const { rrfFuse, applyRecencyDecay, vectorRows, chunkFtsRows } = require('../services/knowledge-index/hybrid-search');
 const { toVectorLiteral } = require('../services/knowledge-index/ingest');
+const { filterLiveCompanyFactDocs, isLiveCompanyFactId } = require('../services/knowledge-index/live-snapshots');
 const { recordToolEvent } = require('../services/intelligence-bar/tool-events');
 
 const router = express.Router();
@@ -44,7 +45,11 @@ const MAX_BATCH_TOOL_CALLS = 5;
 // timeout, so a slow embeddings API degrades to FTS-only instead of the
 // bridge aborting the whole search.
 const EMBED_TIMEOUT_MS = 8000;
-const KNOWN_SOURCES = ['wiki', 'kb', 'service', 'protocol', 'lawn_module', 'jurisdiction', 'product_label', 'prep_guide', 'ops_rule', 'resolution', 'species', 'species_tech'];
+const KNOWN_SOURCES = [
+  'wiki', 'kb', 'company_facts', 'service', 'protocol', 'lawn_module',
+  'jurisdiction', 'product_catalog', 'product_label', 'prep_guide',
+  'ops_rule', 'pricing', 'cogs', 'resolution', 'species', 'species_tech',
+];
 // A search snippet is one matching chunk cut to this length, so it is the
 // whole entry only for a one-chunk entry this short: `partial` says which,
 // and get_document reads the rest (a snippet once hid two products of a
@@ -88,11 +93,13 @@ async function searchIndex(query, { sources = null, limit = 10 } = {}) {
   }
 
   // Decay observational hits, then re-rank — mirrors hybridKnowledgeSearch:
-  // a stale resolution must drop below fresher docs it out-fused.
+  // a stale resolution must drop below fresher docs it out-fused. Revalidate
+  // company_facts hits before capping so retired bank/code lines never serve.
   const fused = rrfFuse([vectorList, ftsList])
     .map((d) => ({ ...d, score: applyRecencyDecay(d) }))
     .sort((a, b) => b.score - a.score);
-  const top = fused.slice(0, cap);
+  const live = await filterLiveCompanyFactDocs(fused, { dbi: db });
+  const top = live.slice(0, cap);
   const chunkCounts = await countChunks(top);
   return {
     usedVector,
@@ -134,6 +141,9 @@ async function countChunks(docs) {
 async function getDocument(source, sourceId, offset) {
   if (!KNOWN_SOURCES.includes(source)) return { error: 'unknown source', knownSources: KNOWN_SOURCES };
   const id = String(sourceId || '');
+  if (source === 'company_facts' && !(await isLiveCompanyFactId(id, { dbi: db }))) {
+    return { error: 'document not found' };
+  }
   const rows = await db('knowledge_embeddings')
     .where({ source, source_id: id })
     .orderBy('chunk_index')
@@ -186,7 +196,7 @@ async function listSources() {
 const MCP_TOOLS = [
   {
     name: 'search_knowledge',
-    description: 'Hybrid (semantic + full-text) search over the Waves knowledge index: agronomic wiki, curated KB, services, protocols, product-label compliance summaries, county fertilizer rules, prep guides, ops rules, and past-resolution memory. Returns raw evidence rows. Each snippet is one matching passage of at most 500 characters. When partial is true the entry holds more text: read the whole entry with get_document before you state what Waves uses (products, rotations, timing, rates, rules).',
+    description: 'Hybrid (semantic + full-text) search over the Waves knowledge index: company facts, curated KB, agronomic wiki, services, protocols, product catalog specs, product-label compliance summaries, county fertilizer rules, prep guides, ops rules, live pricing, cost of goods, species catalog, and past-resolution memory. Returns raw evidence rows. Each snippet is one matching passage of at most 500 characters. When partial is true the entry holds more text: read the whole entry with get_document before you state what Waves uses (products, rotations, timing, rates, rules).',
     inputSchema: {
       type: 'object',
       properties: {

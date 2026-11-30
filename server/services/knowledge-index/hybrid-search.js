@@ -39,6 +39,7 @@ const logger = require('../logger');
 const { embedQuery } = require('../llm/embed');
 const KnowledgeBridge = require('../knowledge-bridge');
 const { toVectorLiteral } = require('./ingest');
+const { filterLiveCompanyFactDocs } = require('./live-snapshots');
 
 const RRF_K = 60;
 const LIST_LIMIT = 20;
@@ -220,13 +221,14 @@ async function hybridKnowledgeSearch(query, { limit = 15, sources = null } = {})
     if (!fused.length && !pinned.length) return { results: [], usedVector: vector.usedVector };
 
     // Decay observational hits, then re-rank — a decayed resolution can drop
-    // below a curated doc it out-fused.
-    const decayed = pinFirst(
+    // below a curated doc it out-fused. Revalidate company_facts hits so
+    // retired bank/code facts never surface between sync runs.
+    const decayed = await filterLiveCompanyFactDocs(pinFirst(
       [...fused, ...pinned]
         .map((doc) => ({ ...doc, score: applyRecencyDecay(doc) }))
         .sort((a, b) => b.score - a.score),
       pinKeys,
-    );
+    ), { dbi: db });
 
     const perSource = new Map();
     const results = [];

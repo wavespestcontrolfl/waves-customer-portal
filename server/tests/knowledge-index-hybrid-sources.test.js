@@ -50,6 +50,10 @@ jest.mock('../services/llm/embed', () => ({ embedQuery: jest.fn(async () => ({ o
 jest.mock('../services/knowledge-bridge', () => ({
   unifiedSearch: jest.fn(async () => ({ claudeopedia: [{ slug: 'kb-1', title: 'KB' }], wiki: [{ slug: 'w-1', title: 'Wiki' }] })),
 }));
+const mockReadVerifiedFacts = jest.fn(async () => ({ facts: [], consideredIds: [] }));
+jest.mock('../services/company-facts-bank', () => ({
+  readVerifiedFacts: (...args) => mockReadVerifiedFacts(...args),
+}));
 
 const KnowledgeBridge = require('../services/knowledge-bridge');
 const { hybridKnowledgeSearch } = require('../services/knowledge-index/hybrid-search');
@@ -100,4 +104,24 @@ test('a named entry no list surfaced is fetched by key and leads', async () => {
 test('the pin fetch honours the allowlist', async () => {
   const { results } = await hybridKnowledgeSearch('large patch in October', { sources: ['species'] });
   expect(results.map((r) => `${r.source}:${r.sourceId}`)).toEqual(['species:large-patch', 'species:ghost-ant']);
+});
+
+test('hybrid search drops retired bank/code company_facts and fails closed on bank read error', async () => {
+  const { COMPANY_FACTS } = require('../services/sms-company-facts');
+  const { companyFactCodeSourceId } = require('../services/knowledge-index/live-snapshots');
+  const liveCodeId = companyFactCodeSourceId(COMPANY_FACTS[0]);
+
+  mockReadVerifiedFacts.mockResolvedValueOnce({ facts: [{ id: 'keep-1', text: 'Approved.' }], consideredIds: ['keep-1'] });
+  mockChunkRows = [
+    row('company_facts', 'bank-retired-1'),
+    row('company_facts', 'bank-keep-1'),
+    row('company_facts', 'code-deadbeef0000'),
+    row('company_facts', liveCodeId),
+  ];
+  const { results } = await hybridKnowledgeSearch('policy check', { sources: ['company_facts'] });
+  expect(results.map((r) => r.sourceId)).toEqual(['bank-keep-1', liveCodeId]);
+
+  mockReadVerifiedFacts.mockRejectedValueOnce(new Error('bank unavailable'));
+  const outage = await hybridKnowledgeSearch('policy check', { sources: ['company_facts'] });
+  expect(outage.results.map((r) => r.sourceId)).toEqual([liveCodeId]);
 });
