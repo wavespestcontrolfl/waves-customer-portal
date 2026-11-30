@@ -366,4 +366,27 @@ describe("PendingDraftsTab", () => {
     await act(async () => refresh.callback());
     expect(adminFetch.mock.calls.filter(([url]) => url === "/admin/drafts?status=pending")).toHaveLength(2);
   });
+
+  it("labels visit_hold_checkin drafts as Hold check-in", async () => {
+    adminFetch.mockResolvedValueOnce({
+      drafts: [{
+        id: "h1",
+        customerName: "Tony Hold",
+        customerPhone: "+19415550199",
+        recipientPhone: "+19415550199",
+        inboundMessage: null,
+        draftResponse: "Hi Tony, this is Waves checking in on your quarterly pest control visit that's on hold.",
+        intent: "visit_hold_checkin",
+        campaignType: null,
+        contextSummary: "Visit on hold since Nov 20 (7 days). Review and send to check in — never auto-sent.",
+        flags: { origin: "visit_hold_checkin", visit_id: "v-1" },
+        createdAt: new Date().toISOString(),
+      }],
+      pendingCount: 1,
+    });
+    render(<PendingDraftsTab embedded />);
+    await screen.findByText("Tony Hold");
+    expect(screen.getAllByText(/Hold check-in/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Approve & send")).toBeInTheDocument();
+  });
 });

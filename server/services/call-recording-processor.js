@@ -26113,6 +26113,13 @@ const CallRecordingProcessor = {
       } catch (err) {
         logger.warn(`[call-proc] proposal staging failed for ${call.id}: ${err.code || err.name || 'error'}`);
       }
+      if (customerId && call?.transcript) {
+        await require('./visit-hold-suggestions').suggestVisitHoldFromCall({
+          callId: call.id,
+          customerId,
+          transcript: call.transcript,
+        }).catch((err) => logger.warn(`[visit-hold-suggest] call suggestion failed for ${call.id}: ${err.code || err.name || 'error'}`));
+      }
 
       // Suggest a last name to the office (GATE_CALL_LAST_NAME_LOOKUP): fire-and-forget, never awaited.
       if (customerId) require('./call-last-name-lookup').enqueueCallLastNameLookup({ callLogId: call.id, customerId });

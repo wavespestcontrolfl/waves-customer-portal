@@ -608,6 +608,21 @@ async function detectChurnSignals(customerId, scores) {
     if (belowThreshold >= 3) {
       signals.push({ signal: 'multi_factor_risk', severity: 'critical', message: `${belowThreshold} sub-scores below 30` });
     }
+
+    // 12. 2+ consecutive visits placed on hold (owner 2026-11-27: likely-to-cancel mark)
+    try {
+      const { visitHoldLive, hasConsecutiveHoldCancelRisk } = require('./visit-hold');
+      if (visitHoldLive()) {
+        const holdRisk = await hasConsecutiveHoldCancelRisk(customerId);
+        if (holdRisk?.likelyToCancel) {
+          signals.push({
+            signal: 'consecutive_visit_holds',
+            severity: 'high',
+            message: `${holdRisk.consecutiveHolds} consecutive visits placed on hold (likely to cancel)`,
+          });
+        }
+      }
+    } catch { /* ignore */ }
   } catch (err) {
     logger.debug(`[health] churn signal error for ${customerId}: ${err.message}`);
   }
@@ -620,10 +635,11 @@ async function detectChurnSignals(customerId, scores) {
 // ---------------------------------------------------------------------------
 function determineChurnRisk(signals, overallScore) {
   const hasCritical = signals.some(s => s.severity === 'critical');
+  const hasConsecutiveHoldRisk = signals.some(s => s.signal === 'consecutive_visit_holds');
   const highCount = signals.filter(s => s.severity === 'high').length;
 
   if (hasCritical || overallScore < 25) return 'critical';
-  if (highCount >= 2 || overallScore < 40) return 'high';
+  if (hasConsecutiveHoldRisk || highCount >= 2 || overallScore < 40) return 'high';
   if (signals.length >= 2 || overallScore < 55) return 'moderate';
   return 'low';
 }
