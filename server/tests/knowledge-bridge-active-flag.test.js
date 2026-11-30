@@ -53,4 +53,11 @@ describe('knowledge_base reads skip admin-deactivated rows', () => {
     kbIlikeQuery('%large patch%', true, 5);
     expect(categoryCalls()).toEqual([]);
   });
+
+  test('visibleToTechsOnly filters visible_to_techs=true on both FTS and ILIKE paths', () => {
+    kbFtsQuery('rodent', true, 5, { visibleToTechsOnly: true });
+    kbIlikeQuery('%rodent%', true, 5, { visibleToTechsOnly: true });
+    const techCalls = mockCalls.filter(([m, col, val]) => m === 'where' && col === 'visible_to_techs' && val === true);
+    expect(techCalls).toHaveLength(2);
+  });
 });

@@ -5,7 +5,7 @@ const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../midd
 const WikiCompiler = require('../services/knowledge/wiki-compiler');
 const WikiQA = require('../services/knowledge/wiki-qa');
 const {
-  TECHNICIAN_KNOWLEDGE_CATEGORIES, knowledgeAudience, technicianKnowledgeRow, technicianKnowledgeRows,
+  applyTechnicianKbScope, knowledgeAudience, technicianKnowledgeRow, technicianKnowledgeRows,
 } = require('../services/knowledge/technician-categories');
 const { withoutSavedGaps } = require('../services/knowledge/knowledge-gaps-weekly');
 const WikiLinter = require('../services/knowledge/wiki-linter');
@@ -24,12 +24,15 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 router.get('/', async (req, res, next) => {
   try {
     const { category, search, active = 'true' } = req.query;
-    // A technician lists field categories only, vendor prices removed.
+    // A technician lists explicitly tech-visible active articles only, vendor prices removed.
     const technician = Boolean(knowledgeAudience(req));
 
     let query = db('knowledge_base');
-    if (technician) query = query.whereIn('category', TECHNICIAN_KNOWLEDGE_CATEGORIES);
-    if (active === 'true') query = query.where('active', true);
+    if (technician) {
+      applyTechnicianKbScope(query);
+    } else if (active === 'true') {
+      query = query.where('active', true);
+    }
     if (category) query = query.where('category', category);
     if (search) {
       query = query.where(function () {
@@ -43,13 +46,13 @@ router.get('/', async (req, res, next) => {
       .whereNot('path', 'like', 'wiki/_%')
       .orderBy('category')
       .orderBy('title')
-      .select('id', 'path', 'title', 'category', 'summary', 'tags', 'word_count', 'last_compiled', 'last_verified', 'version');
+      .select('id', 'path', 'title', 'category', 'summary', 'tags', 'word_count', 'last_compiled', 'last_verified', 'version', 'visible_to_techs', 'status', 'active');
 
     // Category counts
     const countQuery = db('knowledge_base')
-      .where('active', true)
       .whereNot('path', 'like', 'wiki/_%');
-    if (technician) countQuery.whereIn('category', TECHNICIAN_KNOWLEDGE_CATEGORIES);
+    if (technician) applyTechnicianKbScope(countQuery);
+    else countQuery.where('active', true);
     const counts = await countQuery
       .select('category')
       .count('* as count')
@@ -68,7 +71,7 @@ router.get('/article/:id', async (req, res, next) => {
   try {
     const article = await db('knowledge_base').where('id', req.params.id).first();
     if (!article) return res.status(404).json({ error: 'Article not found' });
-    // wiki/_summaries.md and every non-field category stay out of a technician's reach.
+    // wiki/_summaries.md and every article without visible_to_techs=true stay out of a technician's reach.
     if (knowledgeAudience(req) && !technicianKnowledgeRow(article)) return res.status(404).json({ error: 'Article not found' });
 
     // Parse JSON fields
@@ -83,6 +86,9 @@ router.get('/article/:id', async (req, res, next) => {
 // PUT /api/admin/knowledge/article/:id — update article
 router.put('/article/:id', requireAdmin, async (req, res, next) => {
   try {
+    if (req.body && req.body.visible_to_techs !== undefined && typeof req.body.visible_to_techs !== 'boolean') {
+      return res.status(400).json({ error: 'visible_to_techs must be a boolean' });
+    }
     const updates = { ...req.body, updated_at: new Date() };
     if (updates.content) {
       updates.word_count = updates.content.split(/\s+/).filter(Boolean).length;

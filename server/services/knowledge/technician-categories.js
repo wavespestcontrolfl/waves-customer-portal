@@ -1,35 +1,14 @@
-// knowledge_base.category values a TECHNICIAN may read, and the one projection
-// every technician knowledge read goes through (owner ruling 2026-11-04: no
-// vendor prices, no business or coworker data on a technician's screen).
-//
-// A closed allowlist, never a denylist: knowledge_base has no audience column
-// and 'category' is admin free text, so a category the list does not name is
-// out of reach for a technician. Names come from the code that writes rows:
-// the daily sync (services/knowledge-base.js) writes 'chemicals' (one product
-// page per active product), 'protocols' (the program pages) and 'pricing'; the
-// wiki compiler's category list (services/knowledge/wiki-compiler.js) is
-// services, products, protocols, compliance, equipment, pricing, customers,
-// pests, turf, operations, competitive, business-strategy. The 2026-10-02
-// production read in customer-safe-categories.js adds product, seasonal,
-// agronomics, facts, credentials and integrations. Left OUT on purpose:
-// pricing (COGS, price floors, tier discounts), business-strategy, operations,
-// competitive, customers, services (dispatch rules with prices), credentials,
-// integrations, techs (wiki/techs/technician-profiles.md holds coworkers'
-// performance numbers), and product/seasonal/agronomics/facts (outcome
-// analytics and internal system notes mixed with field notes).
-//
-// Rows in an allowed category still pass through stripPriceTokensFromText: a
-// product page written before the sync dropped its "Best Price" line keeps it
-// until the next 3:30 AM sync rewrites the row, and a free-text article can
-// quote a dollar figure.
+// Technician knowledge visibility guard and projection (owner rulings
+// 2026-11-04 & 2026-11-29: explicit fail-closed `visible_to_techs = true`
+// opt-in, plus vendor-price line and dollar-token stripping as defense in depth).
 const { stripPriceTokensFromText } = require('../protocol-reader');
 const { isTechnicianRequest } = require('../technician-visit-scope');
 
+// Legacy field-category list kept for reference and UI suggestions; runtime
+// access control is strictly governed by `visible_to_techs === true`.
 const TECHNICIAN_KNOWLEDGE_CATEGORIES = Object.freeze([
   'protocols', 'chemicals', 'products', 'compliance', 'equipment', 'pests', 'turf',
 ]);
-
-const ALLOWED = new Set(TECHNICIAN_KNOWLEDGE_CATEGORIES);
 
 // The audience marker a route puts on the context it hands to WikiQA. The
 // source keeps a technician on the staff side of the customer-audience gate.
@@ -41,8 +20,16 @@ const knowledgeAudience = (req) => (isTechnicianRequest(req)
   : null);
 const isTechnicianAudience = (context) => context?.audience === TECHNICIAN_AUDIENCE;
 
-// "Best Price: $X (<vendor>)" lines written by the sync before the owner's
-// 2026-11-04 ruling; the price-token strip alone would leave the vendor name.
+// Apply fail-closed technician visibility predicate to a knowledge_base query.
+function applyTechnicianKbScope(queryBuilder) {
+  return queryBuilder
+    .where('visible_to_techs', true)
+    .whereRaw('active IS NOT FALSE')
+    .whereRaw("(status = 'active' OR status IS NULL)");
+}
+
+// "Best Price: $X (<vendor>)" lines written by the legacy sync before the
+// owner's 2026-11-04 ruling; the price-token strip alone would leave the vendor name.
 const VENDOR_PRICE_LINE = /^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?best price(?:\*\*)?[ \t]*:.*(?:\r?\n|$)/gim;
 
 function technicianText(value) {
@@ -56,12 +43,14 @@ const TEXT_FIELDS = ['title', 'summary', 'content', 'snippet'];
 // the price numbers and vendor names the text strip removes.
 const WITHHELD_FIELDS = ['search_vector'];
 
-// One row for a technician: null when its category is not a field category,
-// else the row with vendor price lines and dollar tokens removed from its text
-// fields and its search vector left out. A row with no category field is
-// withheld (fail closed).
+// One row for a technician: null unless explicitly marked visible_to_techs === true,
+// active, and not an internal wiki/_* summary. Vendor price lines and dollar tokens
+// are always stripped and search_vector withheld as defense in depth.
 function technicianKnowledgeRow(row) {
-  if (!row || !ALLOWED.has(row.category)) return null;
+  if (!row || row.visible_to_techs !== true) return null;
+  if (row.active === false) return null;
+  if (row.status != null && row.status !== 'active') return null;
+  if (String(row.path || '').startsWith('wiki/_')) return null;
   const out = { ...row };
   for (const field of WITHHELD_FIELDS) delete out[field];
   for (const field of TEXT_FIELDS) {
@@ -77,6 +66,7 @@ module.exports = {
   TECHNICIAN_AUDIENCE,
   knowledgeAudience,
   isTechnicianAudience,
+  applyTechnicianKbScope,
   technicianText,
   technicianKnowledgeRow,
   technicianKnowledgeRows,

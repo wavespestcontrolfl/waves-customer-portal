@@ -179,18 +179,22 @@ describe('B3 search_knowledge_base', () => {
 
   beforeEach(() => {
     mockUnifiedSearch.mockResolvedValue({ claudeopedia: kbHit, wiki: [] });
-    state.knowledge_base = [{ id: 1, content: '**Sample Herbicide**\nBest Price: $139.50 (Test Vendor)\nSignal Word: Caution\nCost note ($4.20 per gal)' }];
+    state.knowledge_base = [{ id: 1, visible_to_techs: true, content: '**Sample Herbicide**\nBest Price: $139.50 (Test Vendor)\nSignal Word: Caution\nCost note ($4.20 per gal)' }];
   });
 
-  test('a technician search is limited to field categories and returns no vendor price', async () => {
+  test('a technician search is limited to visible_to_techs=true rows and returns no vendor price', async () => {
     const r = await executeTechTool('search_knowledge_base', { query: 'herbicide' }, TECHNICIAN);
     const options = mockUnifiedSearch.mock.calls[0][1];
-    expect(options.kbCategories).toEqual(expect.arrayContaining(['protocols', 'chemicals']));
-    expect(options.kbCategories).not.toEqual(expect.arrayContaining(['pricing']));
-    expect(options.kbCategories).not.toContain('techs');
+    expect(options.visibleToTechsOnly).toBe(true);
     const snippet = r.results[0].snippet;
     expect(snippet).toContain('Signal Word: Caution');
     expect(snippet).not.toMatch(/Best Price|Test Vendor|\$/);
+  });
+
+  test('a technician search drops any row whose visible_to_techs flag is false even if returned by search', async () => {
+    state.knowledge_base = [{ id: 1, visible_to_techs: false, content: 'Internal margin SOP' }];
+    const r = await executeTechTool('search_knowledge_base', { query: 'margin' }, TECHNICIAN);
+    expect(r.results).toEqual([]);
   });
 
   test('a priced title loses its price for a technician, in both corpora; an admin keeps it', async () => {
@@ -206,9 +210,9 @@ describe('B3 search_knowledge_base', () => {
     expect(admin.results.map((x) => x.title)).toEqual(expect.arrayContaining(['Sample Herbicide ($139.50)']));
   });
 
-  test('an admin workflow search passes no category limit and keeps the page as stored', async () => {
+  test('an admin workflow search passes no visibleToTechsOnly limit and keeps the page as stored', async () => {
     const r = await executeTechTool('search_knowledge_base', { query: 'herbicide' }, {});
-    expect(mockUnifiedSearch.mock.calls[0][1]).not.toHaveProperty('kbCategories');
+    expect(mockUnifiedSearch.mock.calls[0][1]).not.toHaveProperty('visibleToTechsOnly');
     expect(r.results[0].snippet).toContain('Best Price: $139.50');
   });
 });
