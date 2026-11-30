@@ -5,6 +5,7 @@ import { CustomerColumn, PublicStateCard } from '../components/brand';
 import PublicLoadError from '../components/PublicLoadError';
 import CommercialPartnerSection from '../components/report/commercialV2/CommercialPartnerSection';
 import { API_BASE } from '../components/report/panels/reportPanelUtils';
+import { useGlassSurface } from '../glass/glass-engine';
 import { COLORS, FONTS } from '../theme-brand';
 
 function useInspectorRobotsMeta() {
@@ -35,6 +36,7 @@ export default function InspectorReportPage() {
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
+  useGlassSurface();
   useInspectorRobotsMeta();
 
   useEffect(() => {
