@@ -38,12 +38,14 @@ const TURF_BIFENTHRIN_FAMILY = {
   capSummary: '1.0 fl oz/1,000 sq ft (0.23 lb ai/A/yr)',
   window: 'calendar',
   turfOnly: true,
+  readsServiceProducts: true,
   members: [
     {
       key: 'bifenthrin_79',
       epaRegs: ['10404-120', '91234-145'],
       epaRe: epaTokenPattern(['10404-120', '91234-145']),
       nameRe: /\b(?:cross-?check\s*plus|talak\s*7\.9)\b/i,
+      sqlNamePattern: '\\y(?:cross-?check\\s*plus|talak\\s*7\\.9)\\y',
       cap: 1.0,
       unit: 'fl_oz',
       useCatalogDefaultFallback: false,
@@ -58,12 +60,14 @@ const SULFENTRAZONE_FAMILY = {
   capSummary: '0.375 lb ai/A/yr',
   window: 'calendar',
   turfOnly: false,
+  readsServiceProducts: false,
   members: [
     {
       key: 'blindside',
       epaRegs: ['101563-327', '279-3411'],
       epaRe: epaTokenPattern(['101563-327', '279-3411']),
       nameRe: /\bblindside\b/i,
+      sqlNamePattern: '\\yblindside\\y',
       cap: 0.23,
       unit: 'oz',
       useCatalogDefaultFallback: true,
@@ -74,6 +78,7 @@ const SULFENTRAZONE_FAMILY = {
       epaRegs: ['101563-315', '279-3459'],
       epaRe: epaTokenPattern(['101563-315', '279-3459']),
       nameRe: /\bdismiss\s*nxt\b/i,
+      sqlNamePattern: '\\ydismiss\\s*nxt\\y',
       cap: 0.35,
       unit: 'fl_oz',
       useCatalogDefaultFallback: true,
@@ -84,6 +89,7 @@ const SULFENTRAZONE_FAMILY = {
       epaRegs: ['101563-284', '279-3295'],
       epaRe: epaTokenPattern(['101563-284', '279-3295']),
       nameRe: /\bdismiss\b(?!\s*nxt\b)/i,
+      sqlNamePattern: '\\ydismiss\\y',
       cap: 0.2755,
       unit: 'fl_oz',
       useCatalogDefaultFallback: true,
@@ -98,12 +104,14 @@ const SNAPSHOT_ROLLING_FAMILY = {
   capSummary: '13.77 lb/1,000 sq ft (600 lb/A in 365 days)',
   window: 'rolling365',
   turfOnly: false,
+  readsServiceProducts: true,
   members: [
     {
       key: 'snapshot',
       epaRegs: ['62719-175'],
       epaRe: epaTokenPattern(['62719-175']),
       nameRe: /\bsnapshot\b/i,
+      sqlNamePattern: '\\ysnapshot\\y',
       cap: SNAPSHOT_CAP_LB_PER_1000,
       unit: 'lb',
       useCatalogDefaultFallback: false,
@@ -157,13 +165,10 @@ function isNonTurfApplicationRow(row) {
   if (method && NON_TURF_METHOD_RE.test(method)) return true;
   const svcText = normalizeWords([
     row.service_category_snapshot,
-    row.service_category,
     row.service_line,
     row.service_key_snapshot,
-    row.service_key,
     row.ss_service_type,
     row.sr_service_type,
-    row.service_name,
   ]);
   if (svcText && !TURF_CONTEXT_RE.test(svcText) && NON_TURF_CONTEXT_RE.test(svcText)) return true;
   if (PER_GALLON_UNIT_RE.test(String(row.rate_unit || '').trim()) && areaSqftOf(row) == null) return true;
@@ -221,48 +226,64 @@ function proposedShareFor(member, opts = {}) {
   return rate != null && rate > 0 ? rate / member.cap : 0;
 }
 
-function sqlFamilyFilter(qb, family) {
+async function hasServiceProductsTable(database) {
+  if (typeof database?.raw !== 'function') return false;
+  const res = await database.raw("SELECT to_regclass('service_products') IS NOT NULL AS ok");
+  if (!Array.isArray(res?.rows)) return true;
+  return res.rows[0]?.ok === true;
+}
+
+function sqlFamilyFilter(qb, family, includeServiceProducts) {
   const epaList = family.members.flatMap((m) => m.epaRegs);
   const epaRegex = `(^|[^0-9])(${epaList.map((r) => r.replace('-', '\\-')).join('|')})([^0-9]|$)`;
-  const nameRegex = family.members.map((m) => m.nameRe.source).join('|');
+  const nameRegex = family.members.map((m) => m.sqlNamePattern).join('|');
   qb.where(function matchFamilyRows() {
     this.whereRaw('pc.epa_reg_number ~* ?', [epaRegex])
       .orWhereRaw('pah.epa_registration_number ~* ?', [epaRegex])
-      .orWhereRaw('sp.epa_reg_number ~* ?', [epaRegex])
-      .orWhereRaw('pc.name ~* ?', [nameRegex])
-      .orWhereRaw('sp.product_name ~* ?', [nameRegex]);
+      .orWhereRaw('pc.name ~* ?', [nameRegex]);
+    if (includeServiceProducts) {
+      this.orWhereRaw('sp.epa_reg_number ~* ?', [epaRegex])
+        .orWhereRaw('sp.product_name ~* ?', [nameRegex]);
+    }
   });
 }
 
 async function loadFamilyHistory({ family, customerId, startDay, endDay, database, opts, scopeHistoryToTreatment }) {
+  const includeServiceProducts = family.readsServiceProducts && await hasServiceProductsTable(database);
+  const selectCols = [
+    'pah.id',
+    'pah.property_id',
+    'pah.service_record_id',
+    'pah.application_date',
+    'pah.application_rate',
+    'pah.rate_unit',
+    'pah.quantity_applied',
+    'pah.quantity_unit',
+    'pah.area_treated_sqft',
+    'pah.application_method',
+    'pah.epa_registration_number',
+    'pc.name',
+    'pc.epa_reg_number',
+    'pc.default_rate_per_1000',
+    'pc.rate_unit as catalog_rate_unit',
+    'sr.service_type as sr_service_type',
+    'sr.service_line',
+    'ss.property_id as visit_property_id',
+    'ss.service_type as ss_service_type',
+    'ss.service_key_snapshot',
+    'ss.service_category_snapshot',
+  ];
   const query = database('property_application_history as pah')
     .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
-    .leftJoin('service_products as sp', 'sp.id', 'pah.service_product_id')
     .leftJoin('service_records as sr', 'sr.id', 'pah.service_record_id')
     .leftJoin('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
-    .leftJoin('services as s', function joinService() {
-      this.on('s.id', '=', database.raw('COALESCE(ss.service_id, sr.service_id)'));
-    })
     .where('pah.customer_id', customerId)
     .where('pah.application_date', '>=', startDay)
     .where('pah.application_date', '<=', endDay)
-    .whereNull('pah.retracted_at')
-    .select(
-      'pah.id',
-      'pah.property_id',
-      'pah.service_record_id',
-      'pah.application_date',
-      'pah.application_rate',
-      'pah.rate_unit',
-      'pah.quantity_applied',
-      'pah.quantity_unit',
-      'pah.area_treated_sqft',
-      'pah.application_method',
-      'pah.epa_registration_number',
-      'pc.name',
-      'pc.epa_reg_number',
-      'pc.default_rate_per_1000',
-      'pc.rate_unit as catalog_rate_unit',
+    .whereNull('pah.retracted_at');
+  if (includeServiceProducts) {
+    query.leftJoin('service_products as sp', 'sp.id', 'pah.service_product_id');
+    selectCols.push(
       'sp.product_name as sp_product_name',
       'sp.epa_reg_number as sp_epa_reg_number',
       'sp.application_method as sp_application_method',
@@ -270,17 +291,10 @@ async function loadFamilyHistory({ family, customerId, startDay, endDay, databas
       'sp.amount_unit as sp_amount_unit',
       'sp.area_value as sp_area_value',
       'sp.area_unit as sp_area_unit',
-      'sr.service_type as sr_service_type',
-      'sr.service_line',
-      'ss.property_id as visit_property_id',
-      'ss.service_type as ss_service_type',
-      'ss.service_key_snapshot',
-      'ss.service_category_snapshot',
-      's.service_key',
-      's.category as service_category',
-      's.name as service_name',
     );
-  sqlFamilyFilter(query, family);
+  }
+  query.select(selectCols);
+  sqlFamilyFilter(query, family, includeServiceProducts);
   scopeHistoryToTreatment(query, database, {
     propertyId: opts.propertyId,
     excludeScheduledServiceId: opts.excludeScheduledServiceId,
