@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { WAVES_FL_LICENSE_LINE, WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../constants/business';
 import { fmtMoney, fmtMoneySigned } from '../lib/money';
-import { RATE_REVIEW_TERMS_LINE, copyAllowedInScope, guaranteeScope, serviceGuaranteeScope } from '@estimate-copy-claims';
+import { RATE_REVIEW_TERMS_LINE, copyAllowedInScope, guaranteeScope, serviceGuaranteeScope, withoutClaimsOutsideScope } from '@estimate-copy-claims';
+import { hasPurchasedTrenchingWarranty, hasIncludedReentryGuarantee, includedReentryTerms, INCLUDED_REENTRY_GUARANTEE_BULLET, PURCHASED_TRENCHING_WARRANTY_BULLET } from '@estimate-purchased-warranty';
 import { CONTEXT_LINE as MONTHLY_AVERAGE_CONTEXT, monthlyText, buildMonthlyAverage, applicationMonthsBreakdown, planLabel as monthlyAveragePlanLabel } from '@estimate-monthly-average';
 import {
   glassCtaMicroForKeys,
@@ -194,6 +195,83 @@ function proposalInclusions(items, scope = 'all') {
   return visible.length ? visible : null;
 }
 
+function filterOneTimeDocCopy(copy, item, rowScope) {
+  if (!copy || !Array.isArray(copy.includes) || !copy.includes.length) return null;
+  if (rowScope === 'all') {
+    return { outcome: copy.outcome || null, items: copy.includes, terms: copy.terms || null };
+  }
+  const retainPurchasedWarranty = hasPurchasedTrenchingWarranty(item);
+  const retainReentry = hasIncludedReentryGuarantee(item);
+  const reentryTerms = includedReentryTerms(item);
+  const items = copy.includes.filter((line) => (
+    (retainPurchasedWarranty && line === PURCHASED_TRENCHING_WARRANTY_BULLET)
+    || (retainReentry && line === INCLUDED_REENTRY_GUARANTEE_BULLET)
+    || copyAllowedInScope(line, rowScope)
+  ));
+  if (!items.length) return null;
+  const outcome = copy.outcome && copyAllowedInScope(copy.outcome, rowScope) ? copy.outcome : null;
+  const terms = copy.terms && (copyAllowedInScope(copy.terms, rowScope) || (reentryTerms && copy.terms === reentryTerms))
+    ? copy.terms
+    : (copy.terms ? withoutClaimsOutsideScope(copy.terms, rowScope) : null);
+  return { outcome, items, terms };
+}
+
+function normalizeOneTimeDesc(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function indexPrintedOneTimeLines(buildings) {
+  const printedByDesc = new Map();
+  for (const building of buildings) {
+    for (const li of (building.lineItems || [])) {
+      if (li && li.frequency === 'one_time') {
+        const key = normalizeOneTimeDesc(li.description);
+        if (key) printedByDesc.set(key, li);
+      }
+    }
+  }
+  return printedByDesc;
+}
+
+function matchPrintedOneTimeLine(label, printedByDesc) {
+  const normalized = normalizeOneTimeDesc(label);
+  return printedByDesc.get(normalized)
+    || printedByDesc.get(`${normalized} (included)`)
+    || printedByDesc.get('one-time service')
+    || null;
+}
+
+function buildOneTimeInclusionStacks(buildings, oneTimeItems, scope, isSynthesized) {
+  if (!isSynthesized || !Array.isArray(oneTimeItems) || !oneTimeItems.length) return [];
+  const printedByDesc = indexPrintedOneTimeLines(buildings);
+  if (!printedByDesc.size) return [];
+  const keyCounts = new Map();
+  const stacks = [];
+  for (const row of oneTimeItems) {
+    if (!row?.copy?.includes?.length) continue;
+    const label = String(row.label || row.name || '').trim();
+    const matchedLine = matchPrintedOneTimeLine(label, printedByDesc);
+    if (!matchedLine) continue;
+    const rowScope = serviceGuaranteeScope(scope, matchedLine.termsScope || row.termsScope);
+    const filtered = filterOneTimeDocCopy(row.copy, row, rowScope);
+    if (!filtered) continue;
+    // Server resolveOneTimeRowCopies already subsumes component rows and
+    // deliberately preserves separate purchased jobs sharing a copy pack
+    // (e.g., weed treatment + lawn pest treatment); keep each row distinct.
+    const baseKey = row.copy.key || normalizeOneTimeDesc(label) || 'service';
+    const seen = keyCounts.get(baseKey) || 0;
+    keyCounts.set(baseKey, seen + 1);
+    stacks.push({
+      key: seen === 0 ? `one-time-${baseKey}` : `one-time-${baseKey}-${seen + 1}`,
+      title: label ? `What ${label} includes` : 'What this service includes',
+      outcome: filtered.outcome,
+      items: filtered.items,
+      terms: filtered.terms,
+    });
+  }
+  return stacks;
+}
+
 export function proposalMakesNoGuaranteeClaim(data = {}) {
   return typeof data?.proposal?.noGuaranteeClaims === 'boolean'
     ? data.proposal.noGuaranteeClaims
@@ -293,15 +371,19 @@ export default function EstimateProposalDocument({ data, token }) {
   // current service mix than a retained proposal itemization. Older payloads
   // keep the estimate-level flag as their compatibility fallback.
   const scope = proposalGuaranteeScope(data);
+  const oneTimeBreakdownItems = data?.pricing?.oneTimeBreakdown?.items;
+  const isSynthesized = proposal?.synthesized === true && !authoredProposal;
   const inclusionStacks = useMemo(() => {
     if (authoredTermsPresent || programList.length) return [];
+    const oneTimeStacks = buildOneTimeInclusionStacks(buildings, oneTimeBreakdownItems, scope, isSynthesized);
     // Each stack states its own service's terms: commercial work carries
     // only its satisfaction clause, and a residential line the server's
     // termsScope (an unstamped line follows the document).
     if (isCommercial) {
       const stack = pestRecurringOnly ? glassRowInclusions('commercial_pest') : null;
       const items = proposalInclusions(stack, serviceGuaranteeScope(scope, 'satisfaction'));
-      return items ? [{ key: 'commercial_pest', title: 'What your commercial pest service includes', items }] : [];
+      const commercialStacks = items ? [{ key: 'commercial_pest', title: 'What your commercial pest service includes', items }] : [];
+      return [...commercialStacks, ...oneTimeStacks];
     }
     const recurringLines = buildings
       .flatMap((building) => (building.lineItems || []))
@@ -322,8 +404,8 @@ export default function EstimateProposalDocument({ data, token }) {
       const items = proposalInclusions(glassRowInclusions(slug, visits, false), slugScopes.get(slug));
       if (items) seen.set(slug, { key: slug, title: 'What this service includes', items });
     }
-    return [...seen.values()];
-  }, [isCommercial, pestRecurringOnly, authoredTermsPresent, buildings, programList, scope]);
+    return [...seen.values(), ...oneTimeStacks];
+  }, [isCommercial, pestRecurringOnly, authoredTermsPresent, buildings, programList, scope, oneTimeBreakdownItems, isSynthesized]);
 
   // Terms line — only claims the estimate page itself already makes for the
   // same services. Authored terms govern (neutral line beside them, never a
@@ -791,9 +873,15 @@ export default function EstimateProposalDocument({ data, token }) {
 
         {/* What's included */}
         {inclusionStacks.map((stack) => (
-          <div className="doc-keep" key={stack.key}>
+          <div className="doc-keep" key={stack.key} data-testid={`doc-inclusions-${stack.key}`}>
             <SectionHeader>{stack.title}</SectionHeader>
+            {stack.outcome ? (
+              <p style={{ margin: '3px 0 4px', fontSize: 11.5, lineHeight: 1.5, color: INK }}>{stack.outcome}</p>
+            ) : null}
             {stack.items.map((line) => <Bullet key={line}>{line}</Bullet>)}
+            {stack.terms ? (
+              <p style={{ margin: '4px 0 0', fontSize: 10.5, lineHeight: 1.45, color: MUTED }}>{stack.terms}</p>
+            ) : null}
           </div>
         ))}
 

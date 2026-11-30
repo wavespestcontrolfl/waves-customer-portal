@@ -1002,4 +1002,37 @@ describe('agreementAdminStatus: the builder Readiness card names every reason on
       state: 'none', signingBlocked: 'no_account', note: 'Online signing needs a linked customer account. Until then the page asks the customer to call.',
     });
   });
+
+  test('non-pest recurring commercial proposals cannot issue the Commercial Pest Service Agreement', async () => {
+    const cases = [
+      ['commercial lawn line', { buildings: [{ name: 'Grounds', lineItems: [{ description: 'Commercial lawn fertilization', quantity: 1, unitPrice: 400, frequency: 'monthly', taxable: false }] }] }],
+      ['commercial termite program', { buildings: [], programs: [{ service: 'termite', label: 'Commercial Termite Monitoring', frequencyPerYear: 4, pricePerApplication: 250 }] }],
+      ['mixed pest + lawn proposal', {
+        buildings: [{
+          name: 'Campus',
+          lineItems: [
+            { description: 'Quarterly pest service', quantity: 1, unitPrice: 300, frequency: 'quarterly', taxable: true },
+            { description: 'Monthly lawn care', quantity: 1, unitPrice: 450, frequency: 'monthly', taxable: false },
+          ],
+        }],
+      }],
+    ];
+    for (const [, proposalOverrides] of cases) {
+      const estimate = estimateRow({}, proposalOverrides);
+      const { database, state } = makeDb({ estimate });
+      expect(signEligibility(estimate)).toMatchObject({
+        ok: false,
+        reason: 'terms_conflict',
+        field: 'serviceScope',
+      });
+      expect(await agreementCtaFor(estimate, database)).toEqual({
+        canSign: false,
+        state: 'none',
+        reason: 'terms_conflict',
+        field: 'serviceScope',
+      });
+      expect(await ensureAgreement({ estimate, req, database })).toMatchObject({ ok: false, status: 404, code: 'not_signable' });
+      expect(state.contracts).toHaveLength(0);
+    }
+  });
 });

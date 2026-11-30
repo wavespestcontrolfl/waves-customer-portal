@@ -28,6 +28,12 @@ const TITLE = 'Before you book';
 
 // Sections in print order. Each line: { rank, text }. `when(s)` decides
 // whether the line applies to this estimate. Rank 1 = keep longest.
+// When `s.families` is a Set (every printed residential service row classified
+// cleanly), each service section prints ONLY when its family is present. When
+// `s.families` is omitted/null (direct calls or any unclassifiable row — Codex
+// #6504 fail-open safety), every residential service section prints with its
+// "If your estimate includes ..." heading.
+const residentialFamilyApplies = (family) => (s) => !(s.families instanceof Set) || s.families.has(family);
 const SECTIONS = [
   {
     key: 'scheduling',
@@ -48,37 +54,37 @@ const SECTIONS = [
     key: 'pest',
     heading: 'If your estimate includes pest control',
     lines: [
-      { rank: 1, text: 'You do not need to be home for the outside treatment. For the inside, someone needs to be home or leave us access.' },
-      { rank: 1, text: 'It is normal to see some activity for up to two weeks after a treatment, as pests are flushed out. It fades as the products keep working. If it has not slowed after two weeks, tell us.' },
-      { rank: 2, when: (s) => s.planTerms, text: 'On a residential plan with inside service, your first visit includes an inside spray. After that, the inside is up to you: we treat it whenever you ask.' },
-      { rank: 2, text: 'Regular pest visits include the lanai and the pool cage, and small paper wasp and mud dauber nests on the house. Larger or hard-to-reach nests are quoted separately.' },
-      { rank: 2, text: 'Please keep people and pets off treated areas until they are dry.' },
-      { rank: 3, text: 'A treatment needs to dry and bond to surfaces. After that, it holds up to weather.' },
+      { rank: 1, when: residentialFamilyApplies('pest'), text: 'You do not need to be home for the outside treatment. For the inside, someone needs to be home or leave us access.' },
+      { rank: 1, when: residentialFamilyApplies('pest'), text: 'It is normal to see some activity for up to two weeks after a treatment, as pests are flushed out. It fades as the products keep working. If it has not slowed after two weeks, tell us.' },
+      { rank: 2, when: (s) => s.planTerms && residentialFamilyApplies('pest')(s), text: 'On a residential plan with inside service, your first visit includes an inside spray. After that, the inside is up to you: we treat it whenever you ask.' },
+      { rank: 2, when: residentialFamilyApplies('pest'), text: 'Regular pest visits include the lanai and the pool cage, and small paper wasp and mud dauber nests on the house. Larger or hard-to-reach nests are quoted separately.' },
+      { rank: 2, when: residentialFamilyApplies('pest'), text: 'Please keep people and pets off treated areas until they are dry.' },
+      { rank: 3, when: residentialFamilyApplies('pest'), text: 'A treatment needs to dry and bond to surfaces. After that, it holds up to weather.' },
     ],
   },
   {
     key: 'lawn',
     heading: 'If your estimate includes a lawn plan',
     lines: [
-      { rank: 1, text: 'Your lawn plan covers fertilizer, weed control and insect control, on a seasonal rotation. It does not include mowing.' },
-      { rank: 2, text: 'Weed control takes about 10 to 14 days to show, and some weeds need a second round.' },
-      { rank: 2, text: "Please water on your county's watering days, early in the morning, deeply and less often." },
-      { rank: 3, text: 'Lawn insects such as chinch bugs are part of the plan. Your technician checks at the next visit and treats where we confirm them and the label allows.' },
+      { rank: 1, when: residentialFamilyApplies('lawn'), text: 'Your lawn plan covers fertilizer, weed control and insect control, on a seasonal rotation. It does not include mowing.' },
+      { rank: 2, when: residentialFamilyApplies('lawn'), text: 'Weed control takes about 10 to 14 days to show, and some weeds need a second round.' },
+      { rank: 2, when: residentialFamilyApplies('lawn'), text: "Please water on your county's watering days, early in the morning, deeply and less often." },
+      { rank: 3, when: residentialFamilyApplies('lawn'), text: 'Lawn insects such as chinch bugs are part of the plan. Your technician checks at the next visit and treats where we confirm them and the label allows.' },
     ],
   },
   {
     key: 'termite',
     heading: 'If your estimate includes termite work',
     lines: [
-      { rank: 1, text: 'We do not tent. For drywood termites in wood we can reach, we treat the infested wood directly. If the activity is widespread or the wood is out of reach, we refer you to a fumigation company.' },
-      { rank: 2, text: 'A WDO (termite) inspection report is emailed after the licensed inspector signs it, normally the same business day.' },
+      { rank: 1, when: residentialFamilyApplies('termite'), text: 'We do not tent. For drywood termites in wood we can reach, we treat the infested wood directly. If the activity is widespread or the wood is out of reach, we refer you to a fumigation company.' },
+      { rank: 2, when: residentialFamilyApplies('termite'), text: 'A WDO (termite) inspection report is emailed after the licensed inspector signs it, normally the same business day.' },
     ],
   },
   {
     key: 'rodent',
     heading: 'If your estimate includes rodent trapping',
     lines: [
-      { rank: 1, text: 'Rodent trapping includes the setup visit and the trap checks listed on your estimate. Extra trap checks beyond those are quoted separately.' },
+      { rank: 1, when: residentialFamilyApplies('rodent'), text: 'Rodent trapping includes the setup visit and the trap checks listed on your estimate. Extra trap checks beyond those are quoted separately.' },
     ],
   },
   // The misting system (owner 2026-10-30, item F). Unlike the sections above, it prints ONLY when the estimate includes the
@@ -174,13 +180,96 @@ function isKnownCommercial(proposal) {
 // rodent sections; the pest section is the commercial default and prints when pest work is named or no family
 // is detected at all (mosquito and tree & shrub count as detected, so those proposals do not get it).
 const FAMILY_PATTERNS = [
-  ['pest', /\b(pests?|roach\w*|cockroach\w*|ants?|spiders?|silverfish|earwigs?|fleas?|wasps?|bed\s?bugs?|bedbugs?)\b/],
-  ['mosquito', /\b(mosquito\w*)\b/],
-  ['tree_shrub', /\b(trees?|shrubs?|ornamentals?)\b/],
-  ['lawn', /\b(lawn|turf|fertili[sz]\w*|weed control|top\s?dress\w*|dethatch\w*|overseed\w*)\b/],
-  ['termite', /\b(termites?|wdo|bora\s?care|termidor|trelona|trench\w*)\b/],
-  ['rodent', /\b(rodents?|rats?|mouse|mice)\b/],
+  ['pest', /\b(pests?|roach\w*|cockroach\w*|ants?|spiders?|silverfish|earwigs?|fleas?|wasps?|hornets?|yellow\s?jackets?|stinging|bees?|mud\s?daubers?|bed\s?bugs?|bedbugs?|ticks?|web\s?sweep)\b/],
+  ['mosquito', /\b(mosquito\w*|misting)\b/],
+  ['tree_shrub', /\b(trees?|shrubs?|ornamentals?|landscape\s+beds?|bed\s+pre[- ]?emergent)\b/],
+  ['palm', /\b(palms?|lethal\s+bronzing)\b/],
+  ['lawn', /\b(lawn|turf|fertili[sz]\w*|weed\s+control|weeds?|top\s?dress\w*|dethatch\w*|overseed\w*|bermuda|chinch|hardscape\s+weed)\b/],
+  ['termite', /\b(termites?|wdo|bora\s?care|boracare|borate|termidor|taurus|trelona|trench\w*|pre[- ]?slab|preslab|slab\s+pre[- ]?treat|foam\s+drill)\b/],
+  ['rodent', /\b(rodents?|rats?|mouse|mice|exclusion|trapping|trap\s+only|bait\s+stations?|dead\s+animal|dead\s+rodent|attic\s+sanitation|wire\s+mesh|bird\s+box)\b/],
 ];
+
+const RESIDENTIAL_NON_SERVICE_ROW_RE = /\b(waveguard\s+setup|setup\s+fee|initial\s+setup|membership\s+fee|discount|credit|surcharge|sales\s+tax|processing\s+fee)\b/;
+const RESIDENTIAL_SERVICE_KEY_FAMILY = new Map([
+  ['pest_control', 'pest'],
+  ['one_time_pest', 'pest'],
+  ['german_roach', 'pest'],
+  ['pest_initial_roach', 'pest'],
+  ['flea_package', 'pest'],
+  ['bed_bug', 'pest'],
+  ['bed_bug_chemical', 'pest'],
+  ['bed_bug_heat', 'pest'],
+  ['wasp', 'pest'],
+  ['stinging_insect', 'pest'],
+  ['stinging_insect_v2', 'pest'],
+  ['tick_control', 'pest'],
+  ['lawn_care', 'lawn'],
+  ['one_time_lawn', 'lawn'],
+  ['plugging', 'lawn'],
+  ['dethatching', 'lawn'],
+  ['top_dressing', 'lawn'],
+  ['area_addon_fire_ant_yard', 'pest'],
+  ['area_addon_lawn_insect_spot', 'lawn'],
+  ['area_addon_lawn_insect_preventive', 'lawn'],
+  ['area_addon_hardscape_weed', 'lawn'],
+  ['area_addon_bed_pre_emergent', 'tree_shrub'],
+  ['area_addon_web_sweep', 'pest'],
+  ['tree_shrub', 'tree_shrub'],
+  ['palm_injection', 'palm'],
+  ['mosquito', 'mosquito'],
+  ['one_time_mosquito', 'mosquito'],
+  ['mosquito_misting', 'mosquito'],
+  ['mosquito_misting_installation', 'mosquito'],
+  ['termite_bait', 'termite'],
+  ['termite_bait_installation', 'termite'],
+  ['termite_trenching', 'termite'],
+  ['trenching', 'termite'],
+  ['termite_foam', 'termite'],
+  ['foam_drill', 'termite'],
+  ['foam_recurring', 'termite'],
+  ['bora_care', 'termite'],
+  ['boracare', 'termite'],
+  ['pre_slab_termiticide', 'termite'],
+  ['termite_slab_pretreat', 'termite'],
+  ['wdo_inspection', 'termite'],
+  ['wdo', 'termite'],
+  ['rodent', 'rodent'],
+  ['rodent_bait', 'rodent'],
+  ['rodent_bait_setup', 'rodent'],
+  ['rodent_trapping', 'rodent'],
+  ['rodent_trapping_followup', 'rodent'],
+  ['rodent_exclusion', 'rodent'],
+  ['exclusion', 'rodent'],
+  ['exclusion_v2', 'rodent'],
+  ['rodent_plugging', 'rodent'],
+  ['rodent_wire_mesh', 'rodent'],
+  ['rodent_bird_box', 'rodent'],
+  ['rodent_inspection', 'rodent'],
+  ['rodent_sanitation', 'rodent'],
+  ['rodent_dead_animal_removal', 'rodent'],
+  ['trap_only_retainer', 'rodent'],
+  ['rodent_guarantee', 'rodent'],
+]);
+
+function rowTextForFamily(row) {
+  return [row?.service, row?.serviceKey, row?.description, row?.label, row?.name]
+    .filter((part) => typeof part === 'string').join(' ').toLowerCase().replace(/[_-]+/g, ' ');
+}
+
+function familiesForRow(row) {
+  const matched = new Set();
+  const rawService = String(row?.service || row?.serviceKey || '').toLowerCase().trim();
+  if (rawService && RESIDENTIAL_SERVICE_KEY_FAMILY.has(rawService)) {
+    matched.add(RESIDENTIAL_SERVICE_KEY_FAMILY.get(rawService));
+  }
+  const text = rowTextForFamily(row);
+  if (/\blawn\s+plugging\b|\bsod\s+plugs?\b/.test(text)) matched.add('lawn');
+  for (const [family, pattern] of FAMILY_PATTERNS) {
+    if (pattern.test(text)) matched.add(family);
+  }
+  if (FAMILY_PATTERNS.some(([family]) => family === rawService)) matched.add(rawService);
+  return matched;
+}
 
 function proposalServiceFamilies(proposal) {
   const list = (value) => (Array.isArray(value) ? value : []);
@@ -191,12 +280,39 @@ function proposalServiceFamilies(proposal) {
   ];
   const families = new Set();
   for (const row of rows) {
-    const text = [row?.service, row?.serviceKey, row?.label, row?.name, row?.description]
-      .filter((part) => typeof part === 'string').join(' ').toLowerCase().replace(/[_-]+/g, ' ');
-    for (const [family, pattern] of FAMILY_PATTERNS) if (pattern.test(text)) families.add(family);
-    if (FAMILY_PATTERNS.some(([family]) => family === row?.service)) families.add(row.service);
+    for (const family of familiesForRow(row)) families.add(family);
   }
   return families;
+}
+
+// Residential family filter (Codex #6504 fail-open rule): classify ONLY the
+// normalized rows printed on this estimate. If there are no service rows or ANY
+// printed service row cannot be classified into a known family (e.g. a generic
+// "One-time service" fallback or unknown custom row), return null so
+// buildBeforeYouBook fails open and keeps all 4 "If your estimate includes ..."
+// sections rather than dropping rules for a quoted service.
+function residentialProposalFamilies(proposal) {
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const rows = [
+    ...list(proposal?.buildings).flatMap((building) => list(building?.lineItems)),
+    ...list(proposal?.programs),
+    ...list(proposal?.correctiveWork),
+  ];
+  const families = new Set();
+  let serviceRows = 0;
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const rawService = String(row.service || row.serviceKey || '').toLowerCase().trim();
+    if (rawService === 'waveguard_setup' || rawService === 'manual_discount' || rawService === 'rodent_bundle_discount') continue;
+    if (Number(row.amount ?? row.unitPrice) < 0) continue;
+    const text = rowTextForFamily(row);
+    if (!text || RESIDENTIAL_NON_SERVICE_ROW_RE.test(text)) continue;
+    serviceRows += 1;
+    const matched = familiesForRow(row);
+    if (matched.size === 0) return null;
+    for (const family of matched) families.add(family);
+  }
+  return serviceRows > 0 ? families : null;
 }
 
 // The page is for an estimate still being decided: not accepted, declined or expired (a "Before you
@@ -250,8 +366,13 @@ function estimateSignals(estimate, proposal) {
       termsMatchAgreement: termsMatchAgreement(proposal), recurring: proposalIsRecurring(proposal),
     };
   }
+  const residentialFamilies = residentialProposalFamilies(proposal);
   // `misting` is set only when the estimate carries the misting system, so the signals of every other estimate are unchanged.
-  return { planTerms: planTermsApply(estimate, proposal), ...(estimateIncludesMisting(estimate) ? { misting: true } : {}) };
+  return {
+    planTerms: planTermsApply(estimate, proposal),
+    ...(residentialFamilies ? { families: residentialFamilies } : {}),
+    ...(estimateIncludesMisting(estimate) ? { misting: true } : {}),
+  };
 }
 
 // Does the estimate include the mosquito misting system (the plan or its install)? The mapper's own stored-shape reader, so the
@@ -331,4 +452,4 @@ function beforeYouBookBlock(estimate, { open = estimateIsOpen(estimate) } = {}) 
   }
 }
 
-module.exports = { TITLE, COMMERCIAL_TITLE, SECTIONS, COMMERCIAL_SECTIONS, isKnownCommercial, proposalServiceFamilies, estimateIsOpen, isKnownResidential, buildBeforeYouBook, beforeYouBookForEstimate, trimByRank, beforeYouBookBlock };
+module.exports = { TITLE, COMMERCIAL_TITLE, SECTIONS, COMMERCIAL_SECTIONS, isKnownCommercial, proposalServiceFamilies, residentialProposalFamilies, estimateIsOpen, isKnownResidential, buildBeforeYouBook, beforeYouBookForEstimate, trimByRank, beforeYouBookBlock };

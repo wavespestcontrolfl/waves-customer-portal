@@ -281,12 +281,16 @@ describe('Before you book trim and payload block', () => {
     expect(tighter.sections.map((s) => s.lines.map((l) => l.text))).toEqual([['a1']]);
   });
 
-  test('the payload block is empty on a decided estimate and fits an open one', () => {
+  test('the payload block is empty on a decided estimate and filters known residential families on an open one', () => {
     const est = fixture('byb-block', [pest, lawn]);
     expect(beforeYouBookBlock({ ...est, status: 'accepted' })).toEqual({});
     const block = beforeYouBookBlock(est).beforeYouBook;
-    expect(block.sections.map((s) => s.key)).toEqual(['scheduling', 'pest', 'lawn', 'termite', 'rodent']);
+    expect(block.sections.map((s) => s.key)).toEqual(['scheduling', 'pest', 'lawn']);
     expect(block.sections.every((s) => s.lines.every((l) => typeof l === 'string'))).toBe(true);
+    // Unrecognized service description fails open to all 4 "If your estimate includes ..." sections (Codex #6504 safety).
+    const unknown = fixture('byb-unknown', [], [{ name: 'Custom property service' }]);
+    const fallbackBlock = beforeYouBookBlock(unknown).beforeYouBook;
+    expect(fallbackBlock.sections.map((s) => s.key)).toEqual(['scheduling', 'pest', 'lawn', 'termite', 'rodent']);
   });
 });
 
@@ -352,16 +356,19 @@ describe('Before you book: commercial page', () => {
     expect(linesOf(authored(['Monthly pest service'], { commercialTerms: { initialTermMonths: 24 } }))).not.toContain(AGREEMENT_LINE);
   });
 
-  test('residential output is byte-identical to the page before this change (hash of the original build)', () => {
-    // sha256 of JSON.stringify(buildBeforeYouBook(signals, { phone: '(941) 555-0100' })) on origin/main before the commercial page.
+  test('direct buildBeforeYouBook keeps its original hash without families, and residential end-to-end filters to quoted families', () => {
+    // sha256 of JSON.stringify(buildBeforeYouBook(signals, { phone: '(941) 555-0100' })) with no families filter (fail-open path).
     const phone = { phone: '(941) 555-0100' };
     expect(sha(buildBeforeYouBook({ planTerms: true }, phone))).toBe('54326bc1f28b7e713fb8b3cbe284b85daddf91b14b87d662057c5b3b56951461');
     expect(sha(buildBeforeYouBook({ planTerms: false }, phone))).toBe('f6514f9f8c27b27b3895e2ae6e050d786772a1911a9e7e88424ebd094d0dee70');
-    // A known residential estimate still reads the residential page end to end.
+    // A known residential estimate prints only the families it quotes (plus scheduling).
     const residential = pageOf(fixture('byb-res-same', [pest, lawn]));
     expect(residential.title).toBe('Before you book');
-    expect(residential.sections.map((s) => s.key)).toEqual(['scheduling', 'pest', 'lawn', 'termite', 'rodent']);
+    expect(residential.sections.map((s) => s.key)).toEqual(['scheduling', 'pest', 'lawn']);
     expect(residential.closing.text).toMatch(/^Questions before you book\?/);
+    // Termite-only (Bora-Care) prints scheduling + termite only (no lawn, pest, or rodent).
+    const boraCare = pageOf(fixture('byb-res-boracare', [], [{ service: 'bora_care', name: 'Bora-Care Wood Treatment' }]));
+    expect(boraCare.sections.map((s) => s.key)).toEqual(['scheduling', 'termite']);
   });
 
   test('the misting section prints only for an estimate that carries the misting system (owner wording 2026-10-30)', () => {
@@ -380,13 +387,13 @@ describe('Before you book: commercial page', () => {
 
     // End to end on stored estimates: the misting plan row (or the stored misting input) turns it on; nothing else does.
     const misting = { service: 'mosquito_misting', name: 'Mosquito Misting Service Plan', visitsPerYear: 12 };
-    expect(pageOf(fixture('byb-misting', [misting])).sections.map((s) => s.key)).toContain('misting');
-    expect(pageOf(fixture('byb-pest-misting', [pest, misting])).sections.map((s) => s.key)).toContain('misting');
+    expect(pageOf(fixture('byb-misting', [misting])).sections.map((s) => s.key)).toEqual(['scheduling', 'misting']);
+    expect(pageOf(fixture('byb-pest-misting', [pest, misting])).sections.map((s) => s.key)).toEqual(['scheduling', 'pest', 'misting']);
     const inputOnly = { ...fixture('byb-misting-input', [pest]), estimate_data: { engineInputs: { services: { pest: true, mosquitoMisting: true } } } };
     expect(pageOf(inputOnly).sections.map((s) => s.key)).toContain('misting');
-    for (const services of [[pest], [pest, lawn], [{ service: 'mosquito', name: 'Mosquito', visitsPerYear: 12 }]]) {
-      expect(pageOf(fixture('byb-no-misting', services)).sections.map((s) => s.key)).toEqual(['scheduling', 'pest', 'lawn', 'termite', 'rodent']);
-    }
+    expect(pageOf(fixture('byb-no-misting-p', [pest])).sections.map((s) => s.key)).toEqual(['scheduling', 'pest']);
+    expect(pageOf(fixture('byb-no-misting-pl', [pest, lawn])).sections.map((s) => s.key)).toEqual(['scheduling', 'pest', 'lawn']);
+    expect(pageOf(fixture('byb-no-misting-m', [{ service: 'mosquito', name: 'Mosquito', visitsPerYear: 12 }])).sections.map((s) => s.key)).toEqual(['scheduling']);
   });
 
   test('a commercial pest-only proposal prints exactly the approved strings', () => {
@@ -399,17 +406,17 @@ describe('Before you book: commercial page', () => {
     ]);
   });
 
-  test('only an enabled authored proposal reads the commercial page; auto-priced commercial and unknown categories keep the current page byte-identical', () => {
-    const current = sha(buildBeforeYouBook({ planTerms: false }, { phone: '(941) 297-5749' }));
+  test('only an enabled authored proposal reads the commercial page; auto-priced commercial and unknown categories stay on Before you book', () => {
+    const currentPest = sha(buildBeforeYouBook({ planTerms: false, families: new Set(['pest']) }, { phone: '(941) 297-5749' }));
     for (const category of ['COMMERCIAL', undefined, null, '', 'LAWN']) {
       const estimate = { ...fixture('byb-unk', [pest]), category };
       const page = pageOf(estimate);
       expect(page.title).toBe('Before you book');
-      expect(sha(page)).toBe(current);
+      expect(sha(page)).toBe(currentPest);
     }
     // The commercial category with a proposal that is not enabled (the synthesized, auto-priced shape) is the same page.
     const autoPriced = { ...authored(['Commercial pest control']), estimate_data: { proposal: { enabled: false, buildings: [{ name: 'Site', lineItems: [{ description: 'Commercial pest control', unitPrice: 100, frequency: 'monthly' }] }] } } };
-    expect(sha(pageOf(autoPriced))).toBe(current);
+    expect(sha(pageOf(autoPriced))).toBe(currentPest);
     // An enabled authored proposal reads the commercial page whatever the row's category label says.
     for (const category of ['COMMERCIAL', 'RESIDENTIAL', undefined]) {
       expect(pageOf({ ...authored(['Commercial pest control']), category }).title).toBe('Before you start service');

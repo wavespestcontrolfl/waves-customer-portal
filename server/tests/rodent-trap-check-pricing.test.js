@@ -34,10 +34,10 @@ describe('rodent trap check pricing + copy', () => {
     expect(copy.oneTimeOnlyIntelligenceCopy([legacy]).aiBody).not.toMatch(/one trap check/);
     expect(copy.oneTimeOnlyIntelligenceCopy([legacy]).hero.sub).toMatch(/until the activity stops/);
 
-    expect(copy.resolveOneTimeServiceCopy(current).includes).toContain('Setup visit plus 1 trap-check visit — additional checks are billed separately if the job needs them');
+    expect(copy.resolveOneTimeServiceCopy(current).includes).toContain('Setup visit plus 1 trap-check visit when you report a catch, sound, or odor — additional checks are billed separately if the job needs them');
     expect(copy.oneTimeOnlyIntelligenceCopy([current]).aiBody).toMatch(/the setup visit and one trap check for/);
 
-    expect(copy.resolveOneTimeServiceCopy(twoChecks).includes).toContain('Setup visit plus 2 trap-check visits — additional checks are billed separately if the job needs them');
+    expect(copy.resolveOneTimeServiceCopy(twoChecks).includes).toContain('Setup visit plus 2 trap-check visits when you report a catch, sound, or odor — additional checks are billed separately if the job needs them');
     expect(copy.oneTimeOnlyIntelligenceCopy([twoChecks]).aiBody).toMatch(/the setup visit and two trap checks for/);
   });
 
@@ -65,7 +65,7 @@ describe('a new trapping quote renders the 1-check copy on the public page path'
     expect(rows[0]).toMatchObject({ includedFollowUps: 1, unlimitedCallbacks: false });
 
     const [rowCopy] = copy.resolveOneTimeRowCopies(rows);
-    expect(rowCopy.includes).toContain('Setup visit plus 1 trap-check visit — additional checks are billed separately if the job needs them');
+    expect(rowCopy.includes).toContain('Setup visit plus 1 trap-check visit when you report a catch, sound, or odor — additional checks are billed separately if the job needs them');
     const page = copy.oneTimeOnlyIntelligenceCopy(rows);
     expect(page.aiBody).toMatch(/the setup visit and one trap check for/);
     expect(page.hero.sub).not.toMatch(/until the activity stops/);

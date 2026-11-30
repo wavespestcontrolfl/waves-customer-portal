@@ -258,4 +258,26 @@ describe('GET /:token/data — noGuaranteeClaims', () => {
     }));
     expect(body.estimate.noGuaranteeClaims).toBe(true);
   });
+
+  test.each([
+    ['recurring palm injection', [{ service: 'palm_injection', name: 'Palm Injection', mo: 65 }], [], 0],
+    ['one-time lawn treatment', [], [{ service: 'one_time_lawn', name: 'One-Time Lawn Treatment', price: 175 }], 175],
+    ['one-time lawn plugging', [], [{ service: 'plugging', name: 'Lawn Plugging', price: 480 }], 480],
+    ['one-time palm injection', [], [{ service: 'palm_injection', name: 'Palm Injection', price: 240 }], 240],
+  ])('%s suppresses the estimate-wide Waves Guarantee footer', async (_label, services, oneTimeItems, oneTimeTotal) => {
+    const base = estimateRow();
+    const body = await dataFor(estimateRow({
+      id: `est-noguar-${_label.replace(/\W+/g, '')}`,
+      token: `noguar${_label.replace(/\W+/g, '')}token`,
+      monthly_total: services.length ? 65 : 0,
+      annual_total: services.length ? 780 : 0,
+      onetime_total: oneTimeTotal,
+      estimate_data: {
+        ...base.estimate_data,
+        sendSnapshot: { pricingBundle: { ...base.estimate_data.sendSnapshot.pricingBundle, anchorOneTimePrice: oneTimeTotal } },
+        result: { recurring: { discount: 0, services }, oneTime: { items: oneTimeItems, membershipFee: 0 } },
+      },
+    }));
+    expect(body.estimate.noEstimateWideGuarantee).toBe(true);
+  });
 });

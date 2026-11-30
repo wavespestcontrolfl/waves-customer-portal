@@ -1256,4 +1256,189 @@ describe('EstimateProposalDocument — monthly average beside per-application pr
       expect(window.__WAVES_PDF_IMAGE_FAILURES).toBe(1);
     });
   });
+
+  describe('one-time service inclusions parity on synthesized PDFs (2026-11-29 audit)', () => {
+    it('renders resolved one-time protocol bullets, outcome, and terms on synthesized PDFs', () => {
+      const roachDoc = {
+        ...BASE_DATA,
+        estimate: { ...BASE_DATA.estimate, isOneTimeOnly: true },
+        proposal: {
+          enabled: false,
+          synthesized: true,
+          title: 'Service Proposal',
+          buildings: [{
+            name: '123 Main St',
+            lineItems: [{
+              description: 'German Roach Cleanout Service — 2 Visit Program',
+              quantity: 1,
+              unitPrice: 350,
+              amount: 350,
+              frequency: 'one_time',
+              frequencyLabel: 'One-time',
+              taxable: false,
+              termsScope: 'all',
+            }],
+          }],
+          totals: { annualRecurring: 0, monthlyEquivalent: 0, oneTime: 350, firstYearTotal: 350, totalTax: 0, hasTax: false },
+        },
+        pricing: {
+          oneTimeBreakdown: {
+            items: [{
+              service: 'german_roach',
+              label: 'German Roach Cleanout Service — 2 Visit Program',
+              amount: 350,
+              termsScope: 'all',
+              copy: {
+                key: 'german_roach',
+                outcome: 'Two targeted visits that clear the roaches.',
+                includes: [
+                  'Gel bait placed where German roaches live',
+                  'Non-repellent crack-and-crevice spray plus a one-time IGR',
+                ],
+                terms: 'Pay on service day. No recurring schedule, no contract.',
+              },
+            }],
+          },
+        },
+      };
+      const { container } = render(<EstimateProposalDocument data={roachDoc} token="tok-roach" />);
+      const section = container.querySelector('[data-testid="doc-inclusions-one-time-german_roach"]');
+      expect(section).toBeTruthy();
+      expect(section.textContent).toContain('What German Roach Cleanout Service — 2 Visit Program includes');
+      expect(section.textContent).toContain('Two targeted visits that clear the roaches.');
+      expect(section.textContent).toContain('Non-repellent crack-and-crevice spray plus a one-time IGR');
+      expect(section.textContent).toContain('Pay on service day.');
+    });
+
+    it('keeps whole-home rodent exclusion 1-year re-entry guarantee while stripping guarantee claims on no-guarantee Bora-Care PDFs', () => {
+      const exclusionDoc = {
+        ...BASE_DATA,
+        estimate: { ...BASE_DATA.estimate, isOneTimeOnly: true, noEstimateWideGuarantee: true },
+        proposal: {
+          enabled: false,
+          synthesized: true,
+          noEstimateWideGuarantee: true,
+          title: 'Service Proposal',
+          buildings: [{
+            name: '123 Main St',
+            lineItems: [{
+              description: 'Whole-Home Rodent Exclusion',
+              quantity: 1,
+              unitPrice: 895,
+              amount: 895,
+              frequency: 'one_time',
+              frequencyLabel: 'One-time',
+              taxable: false,
+              termsScope: 'satisfaction',
+            }],
+          }],
+          totals: { annualRecurring: 0, monthlyEquivalent: 0, oneTime: 895, firstYearTotal: 895, totalTax: 0, hasTax: false },
+        },
+        pricing: {
+          oneTimeBreakdown: {
+            items: [{
+              service: 'rodent_exclusion',
+              label: 'Whole-Home Rodent Exclusion',
+              amount: 895,
+              includesReentryGuarantee: true,
+              guaranteeRenewalPrice: 249,
+              termsScope: 'satisfaction',
+              copy: {
+                key: 'rodent_exclusion',
+                outcome: 'Every entry point sealed.',
+                includes: [
+                  'Full home inspection',
+                  'Includes a 1-year re-entry guarantee: if a rodent gets back in through the work we sealed, Waves reseals and traps at no extra charge.',
+                ],
+                terms: 'Pay on service day. Renew the guarantee yearly for $249.',
+              },
+            }],
+          },
+        },
+      };
+      const { container } = render(<EstimateProposalDocument data={exclusionDoc} token="tok-excl" />);
+      const section = container.querySelector('[data-testid="doc-inclusions-one-time-rodent_exclusion"]');
+      expect(section).toBeTruthy();
+      expect(section.textContent).toContain('Includes a 1-year re-entry guarantee');
+      expect(section.textContent).toContain('Renew the guarantee yearly for $249.');
+    });
+
+    it('preserves separate purchased one-time jobs that share the same copy pack key', () => {
+      const multiLawnDoc = {
+        ...BASE_DATA,
+        estimate: { ...BASE_DATA.estimate, isOneTimeOnly: true, noEstimateWideGuarantee: true },
+        proposal: {
+          enabled: false,
+          synthesized: true,
+          noEstimateWideGuarantee: true,
+          title: 'Service Proposal',
+          buildings: [{
+            name: '123 Main St',
+            lineItems: [
+              {
+                description: 'Weed Treatment',
+                quantity: 1,
+                unitPrice: 145,
+                amount: 145,
+                frequency: 'one_time',
+                frequencyLabel: 'One-time',
+                taxable: false,
+                termsScope: 'satisfaction',
+              },
+              {
+                description: 'Lawn Pest Treatment',
+                quantity: 1,
+                unitPrice: 175,
+                amount: 175,
+                frequency: 'one_time',
+                frequencyLabel: 'One-time',
+                taxable: false,
+                termsScope: 'satisfaction',
+              },
+            ],
+          }],
+          totals: { annualRecurring: 0, monthlyEquivalent: 0, oneTime: 320, firstYearTotal: 320, totalTax: 0, hasTax: false },
+        },
+        pricing: {
+          oneTimeBreakdown: {
+            items: [
+              {
+                service: 'one_time_weed_treatment',
+                label: 'Weed Treatment',
+                amount: 145,
+                termsScope: 'satisfaction',
+                copy: {
+                  key: 'one_time_lawn',
+                  outcome: 'Targeted broadleaf and sedge weed treatment.',
+                  includes: ['Targeted post-emergent spot treatment for active weeds'],
+                  terms: 'Pay on service day. One-time service.',
+                },
+              },
+              {
+                service: 'one_time_lawn_pest',
+                label: 'Lawn Pest Treatment',
+                amount: 175,
+                termsScope: 'satisfaction',
+                copy: {
+                  key: 'one_time_lawn',
+                  outcome: 'Targeted turf insect treatment.',
+                  includes: ['Targeted turf application for active chinch bugs or armyworms'],
+                  terms: 'Pay on service day. One-time treatment.',
+                },
+              },
+            ],
+          },
+        },
+      };
+      const { container } = render(<EstimateProposalDocument data={multiLawnDoc} token="tok-multi-lawn" />);
+      const first = container.querySelector('[data-testid="doc-inclusions-one-time-one_time_lawn"]');
+      const second = container.querySelector('[data-testid="doc-inclusions-one-time-one_time_lawn-2"]');
+      expect(first).toBeTruthy();
+      expect(second).toBeTruthy();
+      expect(first.textContent).toContain('What Weed Treatment includes');
+      expect(first.textContent).toContain('Targeted post-emergent spot treatment for active weeds');
+      expect(second.textContent).toContain('What Lawn Pest Treatment includes');
+      expect(second.textContent).toContain('Targeted turf application for active chinch bugs or armyworms');
+    });
+  });
 });

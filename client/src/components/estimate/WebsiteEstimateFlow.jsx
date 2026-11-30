@@ -193,7 +193,7 @@ export default function WebsiteEstimateFlow({
             ))}
             {fees.map(fee => (
               <div className="website-fee-note" key={fee.service || fee.label}>
-                <strong>{money(fee.amount)} {fee.service === 'waveguard_setup' ? 'one-time WaveGuard membership fee' : fee.label}</strong>
+                <strong>{money(fee.amount)} {fee.service === 'waveguard_setup' ? 'one-time initial setup fee' : fee.label}</strong>
                 <span>Added to your first application.</span>
                 {fee.waivedWithPrepay ? <span>Waived when you prepay for the year.</span> : null}
               </div>
