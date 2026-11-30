@@ -743,6 +743,86 @@ function stampLineItemDurations(lineItems = [], property = {}) {
   return lineItems;
 }
 
+function multiHourMetadataFields(check = {}) {
+  const minutes = positiveNumber(check.slotMinutes) ?? positiveNumber(check.onSiteMinutes) ?? positiveNumber(check.estimatedMinutes);
+  const fields = {};
+  if (minutes) fields.estimatedMinutes = Math.round(minutes);
+  if (check.multiDay === true) fields.multiDay = true;
+  return fields;
+}
+
+function durationMetadataFields(minutes, { multiDayFlag = true } = {}) {
+  const n = positiveNumber(minutes);
+  if (!n) return {};
+  const rounded = Math.round(n);
+  return {
+    estimatedOnSiteMinutes: rounded,
+    ...(multiDayFlag && rounded > MULTI_DAY_THRESHOLD_MINUTES ? { multiDay: true } : {}),
+  };
+}
+
+function mappedBigJobDurationFields(line = {}) {
+  const fields = {};
+  const est = positiveNumber(line.estimatedOnSiteMinutes);
+  if (est && est > ROUTINE_SLOT_THRESHOLD_MINUTES) fields.estimatedOnSiteMinutes = Math.round(est);
+  const job = positiveNumber(line.jobEstimatedOnSiteMinutes);
+  if (job && job > ROUTINE_SLOT_THRESHOLD_MINUTES) fields.jobEstimatedOnSiteMinutes = Math.round(job);
+  if (line.multiDay === true) fields.multiDay = true;
+  return fields;
+}
+
+function resolveAdminScheduleLineDuration(line, matched, estimate, kind) {
+  const { serviceDurationMinutes } = require('../service-library');
+  const catalogDuration = matched ? serviceDurationMinutes(matched, matched.default_duration_minutes || null) : null;
+  const engineMinutes = resolveDurationForMappedLine(line, estimate?.estimate_data, { isInstall: kind !== 'recurring' });
+  const isBig = !!(engineMinutes && engineMinutes > ROUTINE_SLOT_THRESHOLD_MINUTES);
+  const engineSlot = isBig ? roundUpToQuarterHour(engineMinutes) : null;
+  const duration = Math.max(Number(catalogDuration) || 0, Number(engineSlot) || 0) || null;
+  return {
+    duration,
+    ...(isBig ? { estimatedOnSiteMinutes: engineMinutes } : {}),
+    ...(engineMinutes && engineMinutes > MULTI_DAY_THRESHOLD_MINUTES ? { multiDay: true } : {}),
+  };
+}
+
+function hasTermiteInstallLine(row = {}, estData = {}) {
+  if (positiveNumber(row.stations)) return true;
+  if (positiveNumber(estData?.oneTime?.tmInstall) || positiveNumber(estData?.result?.oneTime?.tmInstall)) return true;
+  const engineLines = engineLineItemsFromEstimateData(estData);
+  return engineLines.some((li) => inferCanonicalServiceKey(li) === 'termite_bait' && isTermiteInstallPresent(li, estData));
+}
+
+function resolveRecurringSlotBigJobDuration(row = {}, estData = {}, serviceKey = '', { capacityLive = false } = {}) {
+  const explicit = positiveNumber(row.estimatedDurationMinutes)
+    ?? positiveNumber(row.estimated_duration_minutes)
+    ?? positiveNumber(row.durationMinutes);
+  if (capacityLive && explicit) return explicit;
+  if (explicit && explicit > ROUTINE_SLOT_THRESHOLD_MINUTES) {
+    return capacityLive ? Math.ceil(explicit) : roundUpToQuarterHour(explicit);
+  }
+  const isInstall = serviceKey === 'termite_bait' && hasTermiteInstallLine(row, estData);
+  const calibrated = resolveDurationForMappedLine(row, estData, { isInstall });
+  if (!calibrated || calibrated <= ROUTINE_SLOT_THRESHOLD_MINUTES) return null;
+  return capacityLive ? Math.ceil(calibrated) : roundUpToQuarterHour(calibrated);
+}
+
+function buildMultiHourAcceptNotification({ customerName = '', serviceLabel = 'One-time service', waveguardTier = 'Bronze', monthlyText = '', proposedNote = '', treatAsOneTime = false, multiHourMinutes = null, multiHourMultiDay = false } = {}) {
+  const planLabel = treatAsOneTime ? serviceLabel : `${waveguardTier} WaveGuard ${monthlyText}${proposedNote}`;
+  const customerPlanLabel = treatAsOneTime ? serviceLabel : `${waveguardTier} WaveGuard plan`;
+  const hours = multiHourMinutes ? Math.round((Number(multiHourMinutes) / 60) * 10) / 10 : null;
+  const hoursLabel = hours ? `${hours} hr${hours === 1 ? '' : 's'}` : 'multi-hour';
+  const multiDayTag = multiHourMultiDay ? ', multi-day' : '';
+  return {
+    adminTitle: `${treatAsOneTime ? 'One-time estimate' : 'Estimate'} accepted (schedule block): ${customerName}`,
+    adminBody: `${planLabel} approved (est. ${hoursLabel}${multiDayTag}). Held from self-booking (>2h) — call to schedule a dedicated block.`,
+    adminNext: `Next: call to schedule this ${hoursLabel} job`,
+    adminDoneWhen: 'visit_booked',
+    customerTitle: treatAsOneTime ? 'One-time service approved' : 'Estimate approved',
+    customerBody: `Your ${customerPlanLabel} estimate is approved. A Waves team member will call to schedule a dedicated time block for your service.`,
+    customerLink: '/?tab=schedule',
+  };
+}
+
 module.exports = {
   MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES,
   MULTI_DAY_THRESHOLD_MINUTES,
@@ -754,6 +834,12 @@ module.exports = {
   resolveDurationForMappedLine,
   evaluateMultiHourOfficeSchedule,
   stampLineItemDurations,
+  multiHourMetadataFields,
+  durationMetadataFields,
+  mappedBigJobDurationFields,
+  resolveAdminScheduleLineDuration,
+  resolveRecurringSlotBigJobDuration,
+  buildMultiHourAcceptNotification,
   _internals: {
     lawnOnSiteMinutes,
     pestOnSiteMinutes,

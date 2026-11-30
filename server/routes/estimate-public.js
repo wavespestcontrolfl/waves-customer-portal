@@ -24098,20 +24098,9 @@ function buildAcceptNotificationCopy({
   }
 
   if (multiHourOfficeSchedule && !reservationCommitted && !billByInvoice && billingTerm !== 'prepay_annual') {
-    const planLabel = treatAsOneTime ? serviceLabel : `${waveguardTier} WaveGuard ${monthlyText}${proposedNote}`;
-    const customerPlanLabel = treatAsOneTime ? serviceLabel : `${waveguardTier} WaveGuard plan`;
-    const hoursLabel = multiHourMinutes
-      ? `${Math.round((Number(multiHourMinutes) / 60) * 10) / 10} hr${Number(multiHourMinutes) === 60 ? '' : 's'}`
-      : 'multi-hour';
-    return {
-      adminTitle: `${treatAsOneTime ? 'One-time estimate' : 'Estimate'} accepted (schedule block): ${customerName}`,
-      adminBody: `${planLabel} approved (est. ${hoursLabel}${multiHourMultiDay ? ', multi-day' : ''}). Held from self-booking (>2h) — call to schedule a dedicated block.`,
-      adminNext: `Next: call to schedule this ${hoursLabel} job`,
-      adminDoneWhen: 'visit_booked',
-      customerTitle: treatAsOneTime ? 'One-time service approved' : 'Estimate approved',
-      customerBody: `Your ${customerPlanLabel} estimate is approved. A Waves team member will call to schedule a dedicated time block for your service.`,
-      customerLink: '/?tab=schedule',
-    };
+    return require('../services/pricing-engine/service-duration').buildMultiHourAcceptNotification({
+      customerName, serviceLabel, waveguardTier, monthlyText, proposedNote, treatAsOneTime, multiHourMinutes, multiHourMultiDay,
+    });
   }
 
   if (treatAsOneTime) {
@@ -29817,12 +29806,12 @@ function buildEstimateAcceptanceContract({ quoteRequirement = {}, existingAppoin
   // Multi-hour jobs (>2 hours): customer approves online without picking a
   // 1-hour arrival window, then the office calls to schedule a dedicated block.
   if (multiHourOfficeSchedule) {
+    const { multiHourMetadataFields } = require('../services/pricing-engine/service-duration');
     return {
       mode: 'multi_hour_office_schedule',
       ctaLabel: 'Approve estimate',
       reason: null,
-      ...(multiHourMinutes ? { estimatedMinutes: multiHourMinutes } : {}),
-      ...(multiHourMultiDay ? { multiDay: true } : {}),
+      ...multiHourMetadataFields({ estimatedMinutes: multiHourMinutes, multiDay: multiHourMultiDay }),
     };
   }
   return {

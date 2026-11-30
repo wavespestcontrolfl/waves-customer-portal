@@ -859,14 +859,8 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
   };
   const rawServiceKey = String(line?.service || matched?.service_key || '').trim();
   const resolvedServiceKey = CATALOG_TO_ENGINE_KEY[rawServiceKey] || rawServiceKey;
-  const { serviceDurationMinutes } = require('../services/service-library');
-  const { resolveDurationForMappedLine, roundUpToQuarterHour, MULTI_DAY_THRESHOLD_MINUTES, ROUTINE_SLOT_THRESHOLD_MINUTES } = require('../services/pricing-engine/service-duration');
-  const catalogDuration = matched ? serviceDurationMinutes(matched, matched.default_duration_minutes || null) : null;
-  const engineOnSiteMinutes = resolveDurationForMappedLine(line, estimate?.estimate_data, { isInstall: kind !== 'recurring' });
-  const engineSlotDuration = engineOnSiteMinutes && engineOnSiteMinutes > ROUTINE_SLOT_THRESHOLD_MINUTES
-    ? roundUpToQuarterHour(engineOnSiteMinutes)
-    : null;
-  const resolvedDuration = Math.max(Number(catalogDuration) || 0, Number(engineSlotDuration) || 0) || null;
+  const durationFields = require('../services/pricing-engine/service-duration')
+    .resolveAdminScheduleLineDuration(line, matched, estimate, kind);
   return {
     serviceId: matched?.id || null,
     serviceKey: matched?.service_key || line?.service || null,
@@ -876,11 +870,7 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
     billingType: matched?.billing_type || (kind === 'recurring' ? 'recurring' : 'one_time'),
     frequency: matched?.frequency || line?.frequency || null,
     visitsPerYear: matched?.visits_per_year || line?.visitsPerYear || null,
-    duration: resolvedDuration,
-    ...(engineOnSiteMinutes && engineOnSiteMinutes > ROUTINE_SLOT_THRESHOLD_MINUTES
-      ? { estimatedOnSiteMinutes: engineOnSiteMinutes } : {}),
-    ...(engineOnSiteMinutes && engineOnSiteMinutes > MULTI_DAY_THRESHOLD_MINUTES
-      ? { multiDay: true } : {}),
+    ...durationFields,
     price,
     cadence: schedulerCadence,
     intervalDays: cadence === 'every_6_weeks' ? 42 : null,

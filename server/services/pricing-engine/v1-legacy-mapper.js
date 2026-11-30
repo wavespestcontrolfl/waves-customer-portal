@@ -1249,8 +1249,7 @@ function mapV1ToLegacyShape(v1Result) {
       // The perk rate itself, so a stored row is self-describing even where a
       // reader only has the net price (codex #3521 r8 P0).
       if (perkRateOf(li) > 0) item.recurringCustomerDiscountRate = perkRateOf(li);
-      if (Number(li.estimatedOnSiteMinutes) > 60) item.estimatedOnSiteMinutes = Math.round(Number(li.estimatedOnSiteMinutes));
-      if (li.multiDay === true) item.multiDay = true;
+      Object.assign(item, require('./service-duration').mappedBigJobDurationFields(li));
       v1OtItems.push(item);
       if (li.service === 'trenching' && !quoteRequired) R.trench = true;
     } else {
@@ -1260,10 +1259,8 @@ function mapV1ToLegacyShape(v1Result) {
         ...(li.catalogServiceKey ? { catalogServiceKey: li.catalogServiceKey } : {}),
         ...(li.addOnKey ? { addOnKey: li.addOnKey } : {}),
         ...(Number(li.areaSqFt) > 0 ? { areaSqFt: Number(li.areaSqFt) } : {}),
-        ...(Number(li.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(li.onSiteMinutes)) } : {}),
-        ...(Number(li.estimatedOnSiteMinutes) > 60 ? { estimatedOnSiteMinutes: Math.round(Number(li.estimatedOnSiteMinutes)) } : {}),
-        ...(Number(li.jobEstimatedOnSiteMinutes) > 60 ? { jobEstimatedOnSiteMinutes: Math.round(Number(li.jobEstimatedOnSiteMinutes)) } : {}),
-        ...(li.multiDay === true ? { multiDay: true } : {}),
+      ...(Number(li.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(li.onSiteMinutes)) } : {}),
+      ...require('./service-duration').mappedBigJobDurationFields(li),
         // Accepted NET after a manual discount hit this specialty line —
         // `price` stays GROSS, same contract as the ONE_TIME_SERVICES
         // branch. Zero is a real accepted value.

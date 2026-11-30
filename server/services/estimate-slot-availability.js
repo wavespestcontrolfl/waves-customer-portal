@@ -881,26 +881,10 @@ function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null
 }
 
 function calibratedBigJobDuration(row, estData, serviceKey, preserveCapacity) {
-  const { resolveDurationForMappedLine, roundUpToQuarterHour, ROUTINE_SLOT_THRESHOLD_MINUTES } = require('./pricing-engine/service-duration');
-  const explicit = Number(row.estimatedDurationMinutes || row.estimated_duration_minutes || row.durationMinutes);
-  if ((capacityEnabled() || preserveCapacity) && Number.isFinite(explicit) && explicit > 0) {
-    return explicit;
-  }
-  // Recurring big jobs (>60m, e.g. estate lawn, large T&S, 14+ station termite
-  // bait install, recurring foam >1h) block their calibrated quarter-hour slot
-  // regardless of GATE_SCHEDULING_CAPACITY=plan. Routine <=60m stays untouched.
-  if (Number.isFinite(explicit) && explicit > ROUTINE_SLOT_THRESHOLD_MINUTES) {
-    return (capacityEnabled() || preserveCapacity) ? Math.ceil(explicit) : roundUpToQuarterHour(explicit);
-  }
-  const isTermiteInstall = serviceKey === 'termite_bait'
-    && (Number(row.stations) > 0 || Number(estData?.oneTime?.tmInstall) > 0 || Number(estData?.result?.oneTime?.tmInstall) > 0
-      || (Array.isArray(estData?.engineResult?.lineItems)
-        && estData.engineResult.lineItems.some((li) => li?.service === 'termite_bait' && Number(li.stations) > 0 && li.monitoringOnly !== true)));
-  const calibrated = resolveDurationForMappedLine(row, estData, { isInstall: isTermiteInstall });
-  if (calibrated && calibrated > ROUTINE_SLOT_THRESHOLD_MINUTES) {
-    return (capacityEnabled() || preserveCapacity) ? Math.ceil(calibrated) : roundUpToQuarterHour(calibrated);
-  }
-  return null;
+  const { resolveRecurringSlotBigJobDuration } = require('./pricing-engine/service-duration');
+  return resolveRecurringSlotBigJobDuration(row, estData, serviceKey, {
+    capacityLive: Boolean(capacityEnabled() || preserveCapacity),
+  });
 }
 
 function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {

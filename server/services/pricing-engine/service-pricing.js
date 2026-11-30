@@ -6412,11 +6412,8 @@ function priceSanitation(options = {}) {
   const customQuoteRecommended = aliasedTier === 'heavy' && insulationRemovalCuFt > 25 + 25;
 
   // Read-only calibrated duration (never mutates price or margin).
-  const durationAccessMult = accessMult > 1
-    ? accessMult
-    : (accessType === 'crawlspace' ? 1.15 : (accessType === 'tight' ? 1.25 : 1.0));
-  const estimatedOnSiteMinutes = Math.round(
-    ((Number(cfg.durationMin) || 240) + (sqFtOverage / 100) * 6 + debrisOverage * 5) * durationAccessMult,
+  const durationFields = require('./service-duration').durationMetadataFields(
+    require('./service-duration')._internals.sanitationOnSiteMinutes({ tier: aliasedTier, sqFtOverage, debrisOverage, accessType, accessMult }),
   );
 
   return {
@@ -6431,8 +6428,7 @@ function priceSanitation(options = {}) {
     debrisCharge: Math.round(debrisCharge),
     accessType,
     accessMult,
-    estimatedOnSiteMinutes,
-    ...(estimatedOnSiteMinutes > 480 ? { multiDay: true } : {}),
+    ...durationFields,
     customQuoteRecommended,
     requiresManualReview: customQuoteRecommended,
     manualReviewReasons: customQuoteRecommended ? ['sanitation_debris_custom_quote_recommended'] : [],
@@ -7682,12 +7678,13 @@ function priceTrenching(property = {}, options = {}, replay) {
     ? uniqueList([...manualReviewReasons, 'product_manual_override_used'])
     : uniqueList(manualReviewReasons);
 
-  const trenchingEstimatedOnSiteMinutes = Math.round(45 + measurements.dirtLF * 0.7 + measurements.concreteLF * 1.8);
+  const trenchingDurationFields = require('./service-duration').durationMetadataFields(
+    Math.round(45 + measurements.dirtLF * 0.7 + measurements.concreteLF * 1.8),
+  );
 
   return {
     ...baseResult,
-    estimatedOnSiteMinutes: trenchingEstimatedOnSiteMinutes,
-    ...(trenchingEstimatedOnSiteMinutes > 480 ? { multiDay: true } : {}),
+    ...trenchingDurationFields,
     dirtFinishedGallons: roundMoney(dirtFinishedGallons),
     concreteFinishedGallons: roundMoney(concreteFinishedGallons),
     concreteVolumePadGallons: roundMoney(concreteVolumePadGallons),
@@ -11168,21 +11165,25 @@ function priceRodentExclusionV2(options = {}) {
   const floorDelta = minimumApplied ? Math.max(0, reconcileDelta) : 0;
   const roundingDelta = minimumApplied ? 0 : reconcileDelta;
   const urgencyDelta = Math.max(0, cents(installWithUrgency - installPrice));
-  const barrelEaveFt = roof ? roof.eaveFt : 0;
-  const birdBoxCount = stdBoxes + tileBoxes + custBoxes;
-  const hasCountedWork = stdPts > 0 || advPts > 0 || birdBoxCount > 0 || softLF > 0 || hardLF > 0 || barrelEaveFt > 0;
-  const highAccessDurationMult = (twoStoryFactor > 1 || (roof && roof.tile)) ? 1.25 : 1.0;
-  const jobEstimatedOnSiteMinutes = hasCountedWork
-    ? Math.round(
-      30
-      + stdPts * 10
-      + advPts * 18 * highAccessDurationMult
-      + birdBoxCount * 25
-      + softLF * 2
-      + hardLF * 3
-      + barrelEaveFt * 1.5,
-    )
-    : (wholeHome ? Math.max(90, Math.round(wholeHome.homeSqFt / 20)) : null);
+  const { _internals: durationInternals, durationMetadataFields } = require('./service-duration');
+  const jobEstimatedOnSiteMinutes = durationInternals.rodentExclusionOnSiteMinutes({
+    quantities: {
+      standardWireMeshPoints: stdPts,
+      advancedWireMeshPoints: advPts,
+      standardBirdBoxes: stdBoxes,
+      tileHighBirdBoxes: tileBoxes,
+      customBirdBoxes: custBoxes,
+      meshSoftLF: softLF,
+      meshConcreteLF: hardLF,
+    },
+    barrelEaveFt: roof ? roof.eaveFt : 0,
+    roofStyle: roof ? roof.style : null,
+    sealScope: wholeHome ? 'whole_home' : null,
+    homeSqFt: wholeHome ? wholeHome.homeSqFt : null,
+  }, { stories: twoStoryFactor > 1 ? 2 : 1 });
+  const exclusionDurationFields = jobEstimatedOnSiteMinutes
+    ? { ...durationMetadataFields(jobEstimatedOnSiteMinutes), jobEstimatedOnSiteMinutes }
+    : {};
 
   const componentLineItems = [];
   const pushComponent = (component, label, price, componentDetail) => {
@@ -11298,11 +11299,7 @@ function priceRodentExclusionV2(options = {}) {
     total,
 
     equivalentExclusionPoints,
-    ...(jobEstimatedOnSiteMinutes ? {
-      estimatedOnSiteMinutes: jobEstimatedOnSiteMinutes,
-      jobEstimatedOnSiteMinutes,
-      ...(jobEstimatedOnSiteMinutes > 480 ? { multiDay: true } : {}),
-    } : {}),
+    ...exclusionDurationFields,
     warrantyEligible: true,
     exclusionCompleted: total > 0,
     ...guaranteeFields,
