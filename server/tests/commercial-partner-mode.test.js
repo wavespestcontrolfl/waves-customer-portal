@@ -558,6 +558,19 @@ describe('Phase 3 Commercial Partner Mode', () => {
     expect(setupOverview.initialSetup).toBe(true);
     expect(setupOverview.summaryLine).toBe('2 traps placed this visit');
     expect(setupOverview.stations.map((s) => s.statusLabel)).toEqual(['Set This Visit', 'Set This Visit']);
+
+    const disputedSetupOverview = buildFacilityStationOverview({
+      program: 'trapping',
+      initialSetup: true,
+      setupCountVerified: false,
+      stations: [
+        { id: 't1', number: 1, label: 'Prep Corner', status: 'ok' },
+        { id: 't2', number: 2, label: 'Dry Storage', status: 'ok' },
+      ],
+    });
+    expect(disputedSetupOverview.setupCountVerified).toBe(false);
+    expect(disputedSetupOverview.summaryLine).toBe('Traps placed this visit.');
+    expect(disputedSetupOverview.summaryLine).not.toMatch(/^\d/);
   });
 
   test('Codex round 2 guards: dark routes reject 404 before rate limiters, inspector-link is limited at 5/min, and inspector reads skip narrative generation', async () => {

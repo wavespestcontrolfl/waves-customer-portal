@@ -316,7 +316,7 @@ function normalizeStationStatus(rawStatus, isInitialSetup = false) {
   return 'not_checked';
 }
 
-function stationSummaryCopy(total, exceptionCount, notCheckedCount, setupCount = 0) {
+function stationSummaryCopy(total, exceptionCount, notCheckedCount, setupCount = 0, setupCountVerified = true) {
   const plural = total === 1 ? '' : 's';
   if (exceptionCount > 0) {
     return `${exceptionCount} facility station${exceptionCount === 1 ? '' : 's'} flagged first out of ${total} on site`;
@@ -325,7 +325,7 @@ function stationSummaryCopy(total, exceptionCount, notCheckedCount, setupCount =
     return `${total} facility station${plural} on file (${notCheckedCount} without a check recorded this visit)`;
   }
   if (setupCount > 0) {
-    return `${total} trap${plural} placed this visit`;
+    return setupCountVerified ? `${total} trap${plural} placed this visit` : 'Traps placed this visit.';
   }
   return `${total} facility station${plural} monitored — all clear`;
 }
@@ -336,6 +336,7 @@ function stationSummaryCopy(total, exceptionCount, notCheckedCount, setupCount =
 function buildFacilityStationOverview(stationMap) {
   if (!stationMap || !Array.isArray(stationMap.stations) || !stationMap.stations.length) return null;
   const isInitialSetup = stationMap.initialSetup === true && stationMap.program === 'trapping';
+  const setupCountVerified = stationMap.setupCountVerified !== false;
   const stations = stationMap.stations
     .map((s) => {
       const status = normalizeStationStatus(s.status, isInitialSetup);
@@ -359,11 +360,12 @@ function buildFacilityStationOverview(stationMap) {
   return {
     program: stationMap.program || 'rodent',
     initialSetup: isInitialSetup,
+    setupCountVerified,
     total: stations.length,
     exceptionCount,
     notCheckedCount,
     setupCount,
-    summaryLine: stationSummaryCopy(stations.length, exceptionCount, notCheckedCount, setupCount),
+    summaryLine: stationSummaryCopy(stations.length, exceptionCount, notCheckedCount, setupCount, setupCountVerified),
     stations,
   };
 }
