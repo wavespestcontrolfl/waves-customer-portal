@@ -602,6 +602,35 @@ describe('Phase 3 Commercial Partner Mode', () => {
       },
     });
     expect(remainingConcernsClear.summary).toMatchObject({ total: 1, cleared: 1, open: 0, scorePct: 100 });
+
+    // 7. entry_points_addressed is completed exclusion work, not an open CAPA
+    const addressedExclusion = buildCommercialCapaItems({
+      data: {
+        typedReport: {
+          findings: [
+            { fieldKey: 'entry_points_addressed', customerLabel: 'Entry points addressed', customerValueParts: ['Garage door gaps'] },
+            { fieldKey: 'remaining_concerns', customerLabel: 'Remaining concerns', customerValueParts: ['No remaining concerns observed'] },
+          ],
+        },
+      },
+    });
+    expect(addressedExclusion.items.map((i) => i.title)).toEqual(['Remaining concerns']);
+    expect(addressedExclusion.summary).toMatchObject({ total: 1, cleared: 1, open: 0, scorePct: 100 });
+
+    // 8. Partial station coverage preserves full summary.total denominator and avoids all clear
+    const partialOverview = buildFacilityStationOverview({
+      program: 'rodent',
+      summary: { total: 14, checked: 12, activity: 0 },
+      stations: Array.from({ length: 12 }, (_, idx) => ({
+        id: `s-${idx + 1}`,
+        number: idx + 1,
+        label: `Perimeter ${idx + 1}`,
+        status: 'ok',
+      })),
+    });
+    expect(partialOverview).toMatchObject({ total: 14, checkedCount: 12, notCheckedCount: 2 });
+    expect(partialOverview.summaryLine).toContain('12 of 14 facility stations checked');
+    expect(partialOverview.summaryLine).not.toMatch(/all clear/i);
   });
 
   test('Codex round 2 guards: dark routes reject 404 before rate limiters, inspector-link is limited at 5/min, and inspector reads skip narrative generation', async () => {

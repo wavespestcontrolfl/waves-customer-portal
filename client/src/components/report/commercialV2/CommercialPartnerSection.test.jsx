@@ -184,6 +184,7 @@ describe('Phase 3 Commercial Partner Mode UI', () => {
     );
 
     await waitFor(() => expect(screen.getByText('Read-Only Health Inspector View')).toBeInTheDocument());
+    expect(document.querySelector('meta[name="robots"]')?.getAttribute('content')).toBe('noindex, nofollow');
     expect(screen.getByText('Service Date')).toBeInTheDocument();
     expect(screen.getByText('Nov 29, 2026')).toBeInTheDocument();
     expect(screen.getByText('EPA Labels & Safety Data Sheets (SDS)')).toBeInTheDocument();

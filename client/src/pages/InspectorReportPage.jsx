@@ -7,12 +7,35 @@ import CommercialPartnerSection from '../components/report/commercialV2/Commerci
 import { API_BASE } from '../components/report/panels/reportPanelUtils';
 import { COLORS, FONTS } from '../theme-brand';
 
+function useInspectorRobotsMeta() {
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.head) return undefined;
+    let meta = document.querySelector('meta[name="robots"]');
+    let created = false;
+    const prevContent = meta ? meta.getAttribute('content') : null;
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.setAttribute('name', 'robots');
+      document.head.appendChild(meta);
+      created = true;
+    }
+    meta.setAttribute('content', 'noindex, nofollow');
+    return () => {
+      if (created) meta.remove();
+      else if (prevContent === null) meta.removeAttribute('content');
+      else meta.setAttribute('content', prevContent);
+    };
+  }, []);
+}
+
 export default function InspectorReportPage() {
   const { token } = useParams();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+
+  useInspectorRobotsMeta();
 
   useEffect(() => {
     let active = true;

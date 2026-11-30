@@ -173,7 +173,7 @@ function normalizePersistedCapaRow(row) {
 }
 
 const CAPA_FIELD_KEY_RE = /(sanitation|conducive|structural|damage|entry|drain|gap|remaining_concerns)/i;
-const NON_CAPA_COMPLETED_FIELD_RE = /(?:_areas?|_work_completed|_completed|_serviced|_treated|_products?|areas_serviced|work_completed|areas_treated)$/i;
+const NON_CAPA_COMPLETED_FIELD_RE = /(?:_areas?|_work_completed|_completed|_serviced|_treated|_addressed|_sealed|_resolved|_cleaned|_closed|_fixed|_products?|areas_serviced|work_completed|areas_treated|entry_points_addressed)$/i;
 const CAPA_CLEAR_VALUE_RE = /^(none|none observed|none noted|none found|no|no concerns|no issues|no limitations|no remaining concerns(?: observed)?|clear|good|intact|n\/?a)$/i;
 const CAPA_KEYWORD_RE = /(sanitation|structural|door|sweep|gap|drain|trash|dumpster|seal|clean|conducive|moisture|clutter)/i;
 
@@ -316,18 +316,28 @@ function normalizeStationStatus(rawStatus, isInitialSetup = false) {
   return 'not_checked';
 }
 
-function stationSummaryCopy(total, exceptionCount, notCheckedCount, setupCount = 0, setupCountVerified = true) {
-  const plural = total === 1 ? '' : 's';
+function stationSummaryCopy({
+  networkTotal,
+  checkedCount,
+  exceptionCount,
+  uncheckedCount,
+  setupCount,
+  setupCountVerified,
+  stationCount,
+}) {
+  const plural = networkTotal === 1 ? '' : 's';
   if (exceptionCount > 0) {
-    return `${exceptionCount} facility station${exceptionCount === 1 ? '' : 's'} flagged first out of ${total} on site`;
-  }
-  if (notCheckedCount > 0) {
-    return `${total} facility station${plural} on file (${notCheckedCount} without a check recorded this visit)`;
+    return `${exceptionCount} facility station${exceptionCount === 1 ? '' : 's'} flagged first out of ${networkTotal} on site`;
   }
   if (setupCount > 0) {
-    return setupCountVerified ? `${total} trap${plural} placed this visit` : 'Traps placed this visit.';
+    return setupCountVerified ? `${stationCount} trap${stationCount === 1 ? '' : 's'} placed this visit` : 'Traps placed this visit.';
   }
-  return `${total} facility station${plural} monitored — all clear`;
+  if (uncheckedCount > 0) {
+    return checkedCount > 0
+      ? `${checkedCount} of ${networkTotal} facility station${plural} checked (${uncheckedCount} without a check recorded this visit)`
+      : `${networkTotal} facility station${plural} on file (no checks recorded this visit)`;
+  }
+  return `${networkTotal} facility station${plural} monitored — all clear`;
 }
 
 /**
@@ -354,18 +364,33 @@ function buildFacilityStationOverview(stationMap) {
     })
     .sort((a, b) => (STATION_PRIORITY[a.status] ?? 9) - (STATION_PRIORITY[b.status] ?? 9));
 
+  const networkTotal = Math.max(stations.length, Number(stationMap.summary?.total) || 0);
   const exceptionCount = stations.filter((s) => s.status === 'activity' || s.status === 'inaccessible').length;
   const notCheckedCount = stations.filter((s) => s.status === 'not_checked').length;
   const setupCount = stations.filter((s) => s.status === 'setup').length;
+  const uncheckedCount = setupCount > 0
+    ? notCheckedCount
+    : notCheckedCount + Math.max(0, networkTotal - stations.length);
+  const checkedCount = Math.max(0, networkTotal - uncheckedCount);
+
   return {
     program: stationMap.program || 'rodent',
     initialSetup: isInitialSetup,
     setupCountVerified,
-    total: stations.length,
+    total: networkTotal,
+    checkedCount,
     exceptionCount,
-    notCheckedCount,
+    notCheckedCount: uncheckedCount,
     setupCount,
-    summaryLine: stationSummaryCopy(stations.length, exceptionCount, notCheckedCount, setupCount, setupCountVerified),
+    summaryLine: stationSummaryCopy({
+      networkTotal,
+      checkedCount,
+      exceptionCount,
+      uncheckedCount,
+      setupCount,
+      setupCountVerified,
+      stationCount: stations.length,
+    }),
     stations,
   };
 }
