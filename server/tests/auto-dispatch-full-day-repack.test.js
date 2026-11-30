@@ -1,0 +1,675 @@
+'use strict';
+
+/**
+ * Tests for Part 2: 4:10 AM full-day cascading repack post-pass
+ * (GATE_AUTO_DISPATCH_FULL_DAY_REPACK = off | shadow | true, owner 2026-11-29 /grill-me).
+ */
+const featureGates = require('../config/feature-gates');
+const fullDayRepack = require('../services/auto-dispatch/full-day-repack');
+const fullDayRepackApply = require('../services/auto-dispatch/full-day-repack-apply');
+const { etDateString, addETDays } = require('../utils/datetime-et');
+
+const {
+  repackMode,
+  isEnabled,
+  isEligibleEntry,
+  runFullDayRepackPass,
+  _internals: R,
+} = fullDayRepack;
+
+const {
+  REPACK_INITIATOR,
+  REPACK_REASON_CODE,
+  applyAutoDispatchFullDayRepack,
+  _internals: A,
+} = fullDayRepackApply;
+
+describe('GATE_AUTO_DISPATCH_FULL_DAY_REPACK gate & eligibility', () => {
+  const savedGate = process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
+  const savedShared = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+
+  afterEach(() => {
+    if (savedGate === undefined) delete process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
+    else process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = savedGate;
+    if (savedShared === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+    else process.env.GATE_SHARED_ARRIVAL_WINDOWS = savedShared;
+  });
+
+  test('gate defaults dark (off) and parses shadow / true case-insensitively at call time', () => {
+    delete process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
+    expect(featureGates.autoDispatchFullDayRepackMode()).toBe('off');
+    expect(featureGates.autoDispatchFullDayRepackLive()).toBe(false);
+    expect(repackMode()).toBe('off');
+    expect(isEnabled({ guardMode: 'flex' })).toBe(false);
+
+    process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = '  SHADOW ';
+    expect(featureGates.autoDispatchFullDayRepackMode()).toBe('shadow');
+    expect(featureGates.autoDispatchFullDayRepackLive()).toBe(false);
+    expect(isEnabled({ guardMode: 'flex' })).toBe(true);
+    expect(isEnabled({ guardMode: 'tiers' })).toBe(false);
+
+    process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = 'true';
+    expect(featureGates.autoDispatchFullDayRepackMode()).toBe('true');
+    expect(featureGates.autoDispatchFullDayRepackLive()).toBe(true);
+    expect(isEnabled({ guardMode: 'flex' })).toBe(true);
+
+    process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = 'invalid';
+    expect(featureGates.autoDispatchFullDayRepackMode()).toBe('off');
+  });
+
+  test('shared arrival window maxPerHour and hired-tech home-6 cutoff gate strictly on sharedWindowsMode === true', () => {
+    const hiredEnvOff = {
+      openMin: 8 * 60,
+      closeMin: 17 * 60,
+      sharedWindowsMode: 'off',
+      techRoles: new Map([['t1', 'technician']]),
+      shiftOf: () => null,
+    };
+    const pOff = R.resolveTechDayPolicy(hiredEnvOff, 't1', '2026-12-08');
+    expect(pOff.liveMaxPerHour).toBe(1);
+    expect(pOff.returnByMin).toBeNull();
+
+    const pShadow = R.resolveTechDayPolicy({ ...hiredEnvOff, sharedWindowsMode: 'shadow' }, 't1', '2026-12-08');
+    expect(pShadow.liveMaxPerHour).toBe(1);
+    expect(pShadow.returnByMin).toBeNull();
+
+    const pLiveHired = R.resolveTechDayPolicy({ ...hiredEnvOff, sharedWindowsMode: 'true' }, 't1', '2026-12-08');
+    expect(pLiveHired.liveMaxPerHour).toBe(2);
+    expect(pLiveHired.returnByMin).toBe(18 * 60);
+
+    const pLiveAdmin = R.resolveTechDayPolicy(
+      { ...hiredEnvOff, sharedWindowsMode: 'true', techRoles: new Map([['t1', 'admin']]) },
+      't1',
+      '2026-12-08',
+    );
+    expect(pLiveAdmin.liveMaxPerHour).toBe(2);
+    expect(pLiveAdmin.returnByMin).toBeNull();
+  });
+
+  test('isEligibleEntry admits only standalone placed flex no_change visits with coords', () => {
+    const baseService = {
+      id: 's1',
+      visit_id: null,
+      technician_id: 't1',
+      scheduled_date: '2026-12-10',
+      window_start: '09:00:00',
+      lat: 27.33,
+      lng: -82.53,
+    };
+    const evalOk = { kind: 'no_change', conflict: null };
+    const ctxOk = { tierWindow: { dateFrom: '2026-12-05', dateTo: '2026-12-15' }, tierMeta: { mode: 'flex' } };
+
+    expect(isEligibleEntry(baseService, evalOk, ctxOk)).toBe(true);
+    expect(isEligibleEntry({ ...baseService, visit_id: 'vg1' }, evalOk, ctxOk)).toBe(false);
+    expect(isEligibleEntry({ ...baseService, lat: null, lng: null }, evalOk, ctxOk)).toBe(false);
+    expect(isEligibleEntry(baseService, { kind: 'move' }, ctxOk)).toBe(false);
+    expect(isEligibleEntry(baseService, { kind: 'no_change', conflict: { kind: 'overlap' } }, ctxOk)).toBe(false);
+    expect(isEligibleEntry(baseService, evalOk, { tierWindow: {}, tierMeta: { mode: 'tiers' } })).toBe(false);
+  });
+
+  test('runFullDayRepackPass returns immediately (0 queries, 0 writes) when gate is off', async () => {
+    delete process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
+    const res = await runFullDayRepackPass(
+      { runId: 'r1', config: { guardMode: 'flex', mode: 'apply' }, repackEligible: new Map([['s1', {}]]) },
+      {},
+    );
+    expect(res).toEqual({ mode: 'off', candidates: 0, moved: 0, savedMinutes: 0, shadowMoves: [] });
+  });
+});
+
+describe('full-day repack planner helpers, dry_time relaxation, ranking, and single-visit road check', () => {
+  test('makeCandidatePlannerStop uses late synthetic baseline so afternoon slots remain legal', () => {
+    const stop = R.makeCandidatePlannerStop(
+      { id: 'v1', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 45, service_type: 'General Pest' },
+      { lat: 27.33, lng: -82.53 },
+      null,
+    );
+    expect(stop.slotStartMin).toBe(19 * 60);
+    expect(stop.movable).toBe(true);
+    expect(stop.slotWidthMin).toBe(60);
+  });
+
+  test('runPlanDayWithDryTimeFallback relaxes ONLY soft dry_time while keeping explicit customer prefs hard', () => {
+    const home = { lat: 27.35, lng: -82.50 };
+    const mkEntry = (id, hour, pref, prefSource, lat) => ({
+      row: {
+        id,
+        window_start: `${String(hour).padStart(2, '0')}:00:00`,
+        window_end: `${String(hour + 1).padStart(2, '0')}:00:00`,
+        estimated_duration_minutes: 45,
+        service_type: 'Lawn Spray',
+        lat,
+        lng: -82.50,
+      },
+      why: null,
+      pref,
+      prefSource,
+    });
+    const softMorning = { startMin: 8 * 60, endMin: 12 * 60 };
+    const explicitMorning = { startMin: 8 * 60, endMin: 10 * 60 };
+    const entries = [
+      mkEntry('a', 8, explicitMorning, 'customer', 27.36),
+      mkEntry('b', 9, softMorning, 'dry_time', 27.37),
+      mkEntry('c', 10, softMorning, 'dry_time', 27.38),
+      mkEntry('d', 11, softMorning, 'dry_time', 27.39),
+    ];
+    const dayCtx = { toldStart: new Map(), toldCap: new Map() };
+    const dayReplan = require('../services/day-replan/index');
+    const { coVisitGroups } = require('../services/day-replan/app-sim');
+    const stops = dayReplan._internals.buildPlannerStops(coVisitGroups(entries));
+    const candStop = R.makeCandidatePlannerStop(
+      { id: 'v_new', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 45, service_type: 'Lawn Spray' },
+      { lat: 27.40, lng: -82.50 },
+      softMorning,
+    );
+    // 5 stops in 4 morning hours (maxPerHour=1): infeasible with soft dry_time, feasible after relaxing ONLY soft dry_time!
+    const solved = R.runPlanDayWithDryTimeFallback({
+      entries,
+      dayCtx,
+      stops,
+      addCandidate: { stop: candStop, prefSource: 'dry_time' },
+      options: { firstHour: 8, closeMin: 17 * 60, minSavingMin: 0, marginMin: 15, promiseMin: 120, blocks: [], blockedHours: [], maxPerHour: 1 },
+      home,
+      departureMin: 8 * 60,
+    });
+    expect(solved.res.best).toBeTruthy();
+    // Explicit customer pref on stop 'a' (8-10 AM) MUST remain strictly honored!
+    expect(solved.res.best.slots.a).toBeGreaterThanOrEqual(8 * 60);
+    expect(solved.res.best.slots.a).toBeLessThan(10 * 60);
+  });
+
+  test('rankRepackCandidates puts non-Sunday first, then highest netSaving, then fewest shifted neighbors', () => {
+    const ranked = R.rankRepackCandidates([
+      { isSun: true, netSaving: 40, neighborMoves: [], destDate: '2026-12-06' },
+      { isSun: false, netSaving: 22, neighborMoves: [1, 2], destDate: '2026-12-08' },
+      { isSun: false, netSaving: 22, neighborMoves: [1], destDate: '2026-12-09' },
+      { isSun: false, netSaving: 30, neighborMoves: [1, 2, 3], destDate: '2026-12-10' },
+    ]);
+    expect(ranked.map((c) => `${c.destDate}:${c.netSaving}:${c.neighborMoves.length}`)).toEqual([
+      '2026-12-10:30:3',
+      '2026-12-09:22:1',
+      '2026-12-08:22:2',
+      '2026-12-06:40:0',
+    ]);
+  });
+
+  test('confirmRepackOnRoads checks ONLY the moved visit 3+3 legs and rejects when real-road saving drops below minBar', async () => {
+    const preloaded = [];
+    const lookupMap = new Map([
+      ['27.1,-82.1>27.2,-82.2', 20],
+      ['27.2,-82.2>27.3,-82.3', 18],
+      ['27.1,-82.1>27.3,-82.3', 10], // orig detour = 20 + 18 - 10 = 28 min
+      ['27.4,-82.4>27.2,-82.2', 16],
+      ['27.2,-82.2>27.5,-82.5', 16],
+      ['27.4,-82.4>27.5,-82.5', 10], // dest detour = 16 + 16 - 10 = 22 min -> saving = 6 min (< 10 minBar!)
+    ]);
+    const travel = {
+      preload: jest.fn(async (legs) => { preloaded.push(...legs); }),
+      lookup: (leg) => {
+        const key = `${leg.from.lat},${leg.from.lng}>${leg.to.lat},${leg.to.lng}`;
+        return { source: 'google_traffic', minutes: lookupMap.get(key) };
+      },
+    };
+    const cand = {
+      netSaving: 18,
+      minBar: 10,
+      roadLegs: {
+        orig: [
+          { date: '2026-12-08', from: { lat: 27.1, lng: -82.1 }, to: { lat: 27.2, lng: -82.2 }, departureMin: 540 },
+          { date: '2026-12-08', from: { lat: 27.2, lng: -82.2 }, to: { lat: 27.3, lng: -82.3 }, departureMin: 540 },
+          { date: '2026-12-08', from: { lat: 27.1, lng: -82.1 }, to: { lat: 27.3, lng: -82.3 }, departureMin: 540 },
+        ],
+        dest: [
+          { date: '2026-12-09', from: { lat: 27.4, lng: -82.4 }, to: { lat: 27.2, lng: -82.2 }, departureMin: 600 },
+          { date: '2026-12-09', from: { lat: 27.2, lng: -82.2 }, to: { lat: 27.5, lng: -82.5 }, departureMin: 600 },
+          { date: '2026-12-09', from: { lat: 27.4, lng: -82.4 }, to: { lat: 27.5, lng: -82.5 }, departureMin: 600 },
+        ],
+      },
+    };
+
+    const failRes = await R.confirmRepackOnRoads(cand, { travel, config: { roadCheckEnabled: true } });
+    expect(preloaded).toHaveLength(6);
+    expect(failRes.ok).toBe(false);
+    expect(failRes.source).toBe('google');
+    expect(failRes.savingMinutes).toBe(6);
+
+    // Lower minBar to 5 -> passes
+    const passRes = await R.confirmRepackOnRoads({ ...cand, minBar: 5 }, { travel, config: { roadCheckEnabled: true } });
+    expect(passRes.ok).toBe(true);
+    expect(passRes.savingMinutes).toBe(6);
+
+    // Zero-distance base leg (home -> home on 1-stop day) does not waste a Google preload element
+    preloaded.length = 0;
+    const loneCand = {
+      ...cand,
+      minBar: 5,
+      roadLegs: {
+        orig: [
+          { date: '2026-12-08', from: { lat: 27.1, lng: -82.1 }, to: { lat: 27.2, lng: -82.2 }, departureMin: 540 },
+          { date: '2026-12-08', from: { lat: 27.2, lng: -82.2 }, to: { lat: 27.1, lng: -82.1 }, departureMin: 540 },
+          { date: '2026-12-08', from: { lat: 27.1, lng: -82.1 }, to: { lat: 27.1, lng: -82.1 }, departureMin: 540 },
+        ],
+        dest: cand.roadLegs.dest,
+      },
+    };
+    const travel2 = {
+      preload: jest.fn(async (legs) => { preloaded.push(...legs); }),
+      lookup: (leg) => {
+        if (leg.from.lat === 27.2 && leg.to.lat === 27.1) return { source: 'google_traffic', minutes: 20 };
+        const key = `${leg.from.lat},${leg.from.lng}>${leg.to.lat},${leg.to.lng}`;
+        return { source: 'google_traffic', minutes: lookupMap.get(key) };
+      },
+    };
+    const loneRes = await R.confirmRepackOnRoads(loneCand, { travel: travel2, config: { roadCheckEnabled: true } });
+    expect(preloaded).toHaveLength(5); // skipped home->home!
+    expect(loneRes.ok).toBe(true);
+    expect(loneRes.origDetour).toBe(40);
+  });
+
+  test('hasSameTechCoVisitOnOrig protects same-tech co-visit pairs from being split', () => {
+    const svc = { id: 'v1', customer_id: 'c1', technician_id: 't1' };
+    expect(R.hasSameTechCoVisitOnOrig(svc, [svc, { id: 'v2', customer_id: 'c1', technician_id: 't1' }])).toBe(true);
+    expect(R.hasSameTechCoVisitOnOrig(svc, [svc, { id: 'v2', customer_id: 'c1', technician_id: 't2' }])).toBe(false);
+    expect(R.hasSameTechCoVisitOnOrig(svc, [svc, { id: 'v2', customer_id: 'c2', technician_id: 't1' }])).toBe(false);
+  });
+
+  test('buildNeighborMoves expands co-visit groups and skips unchanged stops', () => {
+    const groups = [
+      [{ row: { id: 'n1', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60 }, pref: null }],
+      [
+        { row: { id: 'n2a', window_start: '10:00:00', window_end: '11:00:00', estimated_duration_minutes: 45 }, pref: null },
+        { row: { id: 'n2b', window_start: '10:00:00', window_end: null, estimated_duration_minutes: 30 }, pref: null },
+      ],
+    ];
+    const moves = R.buildNeighborMoves(groups, { n1: 9 * 60, n2a: 11 * 60 });
+    expect(moves).toHaveLength(2);
+    expect(moves.map((m) => [m.id, m.fromStart, m.toStart, m.openEnd, m.coVisitIds])).toEqual([
+      ['n2a', 600, 660, false, ['n2a', 'n2b']],
+      ['n2b', 600, 660, true, ['n2a', 'n2b']],
+    ]);
+  });
+
+  test('executeLiveRepackCandidate proofreads ONLY the day-moved visit and skips commit on proofreader block', async () => {
+    const checkProofreader = jest.fn(async () => ({ ok: false, checked: { allowed: false } }));
+    const commitFullDayRepack = jest.fn();
+    const res = await R.executeLiveRepackCandidate(
+      {
+        entry: { service: { id: 'v1', technician_id: 't1', scheduled_date: '2026-12-08', window_start: '09:00:00' }, prefs: {}, ctx: {} },
+        origDate: '2026-12-08',
+        destDate: '2026-12-09',
+        originSaving: 25,
+        destAdded: 5,
+        netSaving: 20,
+        minBar: 10,
+        targetSlot: { date: '2026-12-09', start_time: '10:00', end_time: '11:00', technician_id: 't1' },
+        neighborMoves: [{ id: 'n1', fromStart: 600, toStart: 660 }, { id: 'n2', fromStart: 660, toStart: 720 }],
+        roadLegs: { orig: null, dest: null },
+        plan: {},
+      },
+      {},
+      { config: { roadCheckEnabled: false, minScoreImprovement: 0, removeStabilityFloor: 0 }, lockBoundary: '2026-12-01' },
+      {
+        buildPlacementAudit: () => ({ improvement: 20, newPlacement: {}, scores: {}, routeMetrics: {}, constraints: {} }),
+        recheckPairEntry: jest.fn(async () => true),
+        checkProofreader,
+        preferencesChanged: jest.fn(async () => false),
+        commitFullDayRepack,
+      },
+    );
+    expect(res).toEqual({ moved: false, savedMinutes: 0 });
+    expect(checkProofreader).toHaveBeenCalledTimes(1);
+    expect(commitFullDayRepack).not.toHaveBeenCalled();
+  });
+});
+
+describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('lockRepackDays acquires occupancy, tech-day, and row locks in sorted canonical date order', async () => {
+    const calls = [];
+    const deps = {
+      acquireOccupancyLock: jest.fn(async (_trx, date) => calls.push(`occ:${date}`)),
+      lockTechDays: jest.fn(async (_trx, pairs) => calls.push(`td:${pairs.map((p) => `${p.techId || 'null'}@${p.date}`).join(',')}`)),
+      lockDayRows: jest.fn(async (_trx, date) => calls.push(`rows:${date}`)),
+    };
+    await A.lockRepackDays({}, deps, { techId: 't1', origDate: '2026-12-10', destDate: '2026-12-08' });
+    expect(calls).toEqual([
+      'occ:2026-12-08',
+      'occ:2026-12-10',
+      'td:t1@2026-12-08,null@2026-12-08,t1@2026-12-10,null@2026-12-10',
+      'rows:2026-12-08',
+      'rows:2026-12-10',
+    ]);
+  });
+
+  test('applyAutoDispatchFullDayRepack commits neighbor shifts under day_replan/auto_dispatch_repack without bumping neighbor day-move counts', async () => {
+    const autoDispatchApply = require('../services/auto-dispatch/apply');
+    const SmartRebooker = require('../services/rebooker');
+    const dayReplanApply = require('../services/day-replan/apply');
+
+    const now = new Date('2026-12-01T09:10:00Z');
+    const origDate = etDateString(addETDays(now, 6));
+    const destDate = etDateString(addETDays(now, 7));
+
+    const movingSvc = {
+      id: 'v_move',
+      customer_id: 'c_move',
+      technician_id: 't1',
+      scheduled_date: origDate,
+      window_start: '09:00:00',
+      window_end: '10:00:00',
+      status: 'confirmed',
+      estimated_duration_minutes: 60,
+    };
+    const neighborRow = {
+      id: 'n1',
+      customer_id: 'c_n1',
+      technician_id: 't1',
+      scheduled_date: destDate,
+      window_start: '10:00:00',
+      window_end: '11:00:00',
+      status: 'confirmed',
+      estimated_duration_minutes: 60,
+      auto_dispatch_locked: false,
+      auto_dispatch_excluded: false,
+      updated_at: '2026-11-30T00:00:00Z',
+    };
+
+    jest.spyOn(autoDispatchApply, 'revalidatePlacement').mockResolvedValue({ ok: true, fresh: movingSvc });
+    jest.spyOn(autoDispatchApply, 'buildSingleMoveSpec').mockReturnValue({
+      newWindow: { start: '10:00', end: '11:00' },
+      options: { expect: {} },
+      techChanged: false,
+    });
+    const finalizeSpy = jest.spyOn(autoDispatchApply, 'finalizeCommittedSingleMove').mockResolvedValue({
+      ok: true, pre_status: 'confirmed', post_status: 'confirmed', movedCount: 1,
+    });
+    const rescheduleSpy = jest.spyOn(SmartRebooker, 'reschedule').mockResolvedValue({
+      landedStatus: 'confirmed',
+      postCommit: jest.fn(async () => {}),
+    });
+    const recheckSpy = jest.spyOn(dayReplanApply._internals, 'recheckVisit').mockResolvedValue();
+    const writeMovesSpy = jest.spyOn(dayReplanApply._internals, 'writeMoves').mockResolvedValue([
+      { id: 'n1', customer_id: 'c_n1', visit_id: null, start: '11:00', end: '12:00' },
+    ]);
+    const assertNoClashSpy = jest.spyOn(dayReplanApply._internals, 'assertNoClash').mockResolvedValue();
+    const writeRouteOrderSpy = jest.spyOn(dayReplanApply._internals, 'writeRouteOrder').mockResolvedValue();
+    const afterCommitSpy = jest.spyOn(dayReplanApply._internals, 'afterCommit').mockResolvedValue();
+
+    // Minimal fake trx for tidyOriginRouteOrder (0 stops left on origDate)
+    const makeTrx = () => {
+      const q = {
+        where: () => q,
+        whereNotIn: () => q,
+        whereRaw: () => q,
+        whereNull: () => q,
+        whereIn: () => q,
+        whereNotNull: () => q,
+        select: async () => [],
+        update: async () => 0,
+      };
+      return () => q;
+    };
+    const fakeConn = {
+      transaction: async (fn) => fn(makeTrx()),
+    };
+
+    const deps = {
+      acquireOccupancyLock: jest.fn(async () => {}),
+      lockTechDays: jest.fn(async () => {}),
+      lockDayRows: jest.fn(async () => {}),
+      loadDayRows: jest.fn(async (_trx, d) => (d === origDate ? [movingSvc] : [neighborRow])),
+      versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
+      loadBlocks: jest.fn(async () => []),
+      locationFields: [],
+      excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
+    };
+
+    const out = await applyAutoDispatchFullDayRepack({
+      entry: { service: movingSvc, prefs: {}, ctx: {} },
+      best: { date: destDate, start_time: '10:00', end_time: '11:00', technician_id: 't1' },
+      plan: {
+        origHash: 'hash:v_move',
+        destHash: 'hash:n1',
+        destBeforeRows: [neighborRow],
+        destBeforeGroups: [[neighborRow]],
+        destBlocks: [],
+        neighborMoves: [{ id: 'n1', fromStart: 600, toStart: 660, widthMin: 60, openEnd: false, workMin: 60, pref: null }],
+        destRoute: { order: ['v_move', 'n1'], finalStarts: new Map([['v_move', 600], ['n1', 660]]) },
+        destFreshMeta: { origin: { lat: 27.35, lng: -82.5 }, blocks: [], returnByMin: null },
+      },
+      config: {},
+      runId: 'run-1',
+      runNow: now,
+      env: { departureMin: 8 * 60 },
+      deps,
+      conn: fakeConn,
+    });
+
+    expect(out.ok).toBe(true);
+    expect(out.shiftedNeighborsCount).toBe(1);
+    expect(recheckSpy).toHaveBeenCalledWith(expect.anything(), deps, {
+      id: 'n1', dateStr: destDate, toStart: 660, allowSameTechSameCustomer: true,
+    });
+    // Neighbor shift uses day_replan / auto_dispatch_repack (never bumps auto_dispatch_change_count!)
+    expect(writeMovesSpy).toHaveBeenCalledWith(expect.anything(), deps, expect.objectContaining({
+      dateStr: destDate,
+      initiator: REPACK_INITIATOR,
+      reasonCode: REPACK_REASON_CODE,
+    }));
+    expect(rescheduleSpy).toHaveBeenCalledWith(
+      'v_move', destDate, { start: '10:00', end: '11:00' }, 'auto_dispatch', 'auto_dispatch',
+      expect.objectContaining({ placeInRoute: false }),
+    );
+    expect(assertNoClashSpy).toHaveBeenCalledTimes(1);
+    expect(writeRouteOrderSpy).toHaveBeenCalledTimes(1);
+    expect(finalizeSpy).toHaveBeenCalledTimes(1);
+    expect(afterCommitSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('applyAutoDispatchFullDayRepack aborts cleanly before any writes if neighbor recheckVisit fails', async () => {
+    const autoDispatchApply = require('../services/auto-dispatch/apply');
+    const SmartRebooker = require('../services/rebooker');
+    const dayReplanApply = require('../services/day-replan/apply');
+
+    const movingSvc = {
+      id: 'v_move', customer_id: 'c_move', technician_id: 't1', scheduled_date: '2026-12-08',
+      window_start: '09:00:00', window_end: '10:00:00', status: 'confirmed', estimated_duration_minutes: 60,
+    };
+    const neighborRow = {
+      id: 'n1', customer_id: 'c_n1', technician_id: 't1', scheduled_date: '2026-12-09',
+      window_start: '10:00:00', window_end: '11:00:00', status: 'confirmed', estimated_duration_minutes: 60,
+      auto_dispatch_locked: false, auto_dispatch_excluded: false, updated_at: '2026-11-30T00:00:00Z',
+    };
+
+    jest.spyOn(autoDispatchApply, 'revalidatePlacement').mockResolvedValue({ ok: true, fresh: movingSvc });
+    jest.spyOn(autoDispatchApply, 'buildSingleMoveSpec').mockReturnValue({
+      newWindow: { start: '10:00', end: '11:00' }, options: { expect: {} }, techChanged: false,
+    });
+    const writeMovesSpy = jest.spyOn(dayReplanApply._internals, 'writeMoves').mockResolvedValue([]);
+    const rescheduleSpy = jest.spyOn(SmartRebooker, 'reschedule').mockResolvedValue({});
+    jest.spyOn(dayReplanApply._internals, 'recheckVisit').mockRejectedValue(
+      Object.assign(new Error('visit locked by staff'), { code: 'NOT_MOVABLE', why: 'staff_lock' }),
+    );
+
+    const deps = {
+      acquireOccupancyLock: jest.fn(async () => {}),
+      lockTechDays: jest.fn(async () => {}),
+      lockDayRows: jest.fn(async () => {}),
+      loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
+      versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
+      loadBlocks: jest.fn(async () => []),
+      locationFields: [],
+      excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
+    };
+
+    await expect(applyAutoDispatchFullDayRepack({
+      entry: { service: movingSvc, prefs: {}, ctx: {} },
+      best: { date: '2026-12-09', start_time: '10:00', end_time: '11:00', technician_id: 't1' },
+      plan: {
+        origHash: 'hash:v_move',
+        destHash: 'hash:n1',
+        destBeforeRows: [neighborRow],
+        destBeforeGroups: [[neighborRow]],
+        destBlocks: [],
+        neighborMoves: [{ id: 'n1', fromStart: 600, toStart: 660, widthMin: 60, openEnd: false, workMin: 60, pref: null }],
+        destRoute: { order: ['v_move', 'n1'], finalStarts: new Map([['v_move', 600], ['n1', 660]]) },
+        destFreshMeta: { origin: { lat: 27.35, lng: -82.5 }, blocks: [], returnByMin: null },
+      },
+      config: {},
+      runId: 'run-2',
+      runNow: new Date('2026-12-01T09:10:00Z'),
+      env: { departureMin: 8 * 60 },
+      deps,
+      conn: { transaction: async (fn) => fn({}) },
+    })).rejects.toMatchObject({ code: 'NOT_MOVABLE' });
+
+    expect(writeMovesSpy).not.toHaveBeenCalled();
+    expect(rescheduleSpy).not.toHaveBeenCalled();
+  });
+
+  test('persistDestRouteOrder clears route_order to NULL beyond 14 days ET', async () => {
+    const dayReplanApply = require('../services/day-replan/apply');
+    const writeRouteOrderSpy = jest.spyOn(dayReplanApply._internals, 'writeRouteOrder').mockResolvedValue();
+    const updates = [];
+    const trx = () => ({
+      whereIn: () => ({
+        whereNotNull: () => ({
+          update: async (patch) => { updates.push(patch); return 2; },
+        }),
+      }),
+    });
+    const now = new Date('2026-12-01T09:10:00Z');
+    const day16 = etDateString(addETDays(now, 16));
+    await A.persistDestRouteOrder(trx, {}, {
+      destDate: day16,
+      techId: 't1',
+      destRoute: { order: ['a', 'b'], finalStarts: new Map([['a', 540], ['b', 600]]) },
+      runNow: now,
+    });
+    expect(updates).toEqual([{ route_order: null }]);
+    expect(writeRouteOrderSpy).not.toHaveBeenCalled();
+  });
+
+  test('shadow mode runs $0 watch-only discovery with zero DB writes, zero Google road calls, zero AI calls, and leaves claimedPairIds untouched', async () => {
+    const saved = process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
+    process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = 'shadow';
+    try {
+      const roadTravel = { preload: jest.fn(), lookup: jest.fn() };
+      const helpers = {
+        checkProofreader: jest.fn(),
+        commitFullDayRepack: jest.fn(),
+        logDryRunRepack: jest.fn(),
+        recheckPairEntry: jest.fn(),
+        preferencesChanged: jest.fn(),
+        buildPlacementAudit: jest.fn(),
+      };
+      // Mock day-replan + tech helpers so shadow pass discovers a real multi-stop repack cleanly in memory
+      const techStart = require('../services/scheduling/tech-start-point');
+      const depTime = require('../services/scheduling/departure-time');
+      const techElig = require('../services/technician-eligibility');
+      const blackouts = require('../services/scheduling/blackout-dates');
+      const southKept = require('../services/auto-dispatch/south-day-kept');
+      const dayReplan = require('../services/day-replan/index');
+      const candidateSlots = require('../services/auto-dispatch/candidate-slots');
+
+      const home = { lat: 27.33, lng: -82.53 };
+      jest.spyOn(techStart, 'loadTechStartPoints').mockResolvedValue(new Map([['t1', home]]));
+      jest.spyOn(depTime, 'dayDepartureMinutes').mockResolvedValue(8 * 60);
+      jest.spyOn(techElig, 'loadTechShifts').mockResolvedValue(() => null);
+      jest.spyOn(techElig, 'absentTechDays').mockResolvedValue(new Set());
+      jest.spyOn(blackouts, 'isBlackoutDate').mockResolvedValue(false);
+      jest.spyOn(southKept, 'ruleFor').mockResolvedValue(null);
+      jest.spyOn(candidateSlots._internals, 'loadStartPoints').mockResolvedValue();
+
+      // Orig day 2026-12-08 has South cluster (27.10) + Far North outlier v_move (27.60)
+      // Dest day 2026-12-09 has Far North stops (27.61, 27.62) at 08:00 and 09:00
+      const mkRow = (id, date, h, lat, lng, custId) => ({
+        id,
+        customer_id: custId,
+        technician_id: 't1',
+        scheduled_date: date,
+        window_start: `${String(h).padStart(2, '0')}:00:00`,
+        window_end: `${String(h + 1).padStart(2, '0')}:00:00`,
+        status: 'confirmed',
+        estimated_duration_minutes: 45,
+        service_type: 'General Pest',
+        lat,
+        lng,
+        auto_dispatch_locked: false,
+        auto_dispatch_excluded: false,
+        updated_at: '2026-11-30T00:00:00Z',
+      });
+      const vMove = mkRow('v_move', '2026-12-08', 9, 27.60, -82.53, 'c_move');
+      const origSouth = mkRow('o1', '2026-12-08', 8, 27.10, -82.53, 'c_o1');
+      const destN1 = mkRow('d1', '2026-12-09', 8, 27.61, -82.53, 'c_d1');
+      const destN2 = mkRow('d2', '2026-12-09', 9, 27.62, -82.53, 'c_d2');
+
+      const mkCtx = (dateStr, rows) => ({
+        dateStr,
+        now: new Date('2026-12-01T09:10:00Z'),
+        allRows: rows,
+        visitCounts: new Map(),
+        customerCounts: new Map(rows.map((r) => [r.customer_id, 1])),
+        sent24: new Set(),
+        reminder24hOff: new Set(),
+        told: new Set(),
+        dayTold: new Set(),
+        toldStart: new Map(),
+        toldCap: new Map(),
+        personPlaced: new Set(),
+        toldLock: true,
+        unifiedNightLocks: true,
+      });
+      jest.spyOn(dayReplan._internals, 'loadDayContext').mockImplementation(async (_conn, dateStr) => {
+        if (dateStr === '2026-12-08') return mkCtx(dateStr, [origSouth, vMove]);
+        if (dateStr === '2026-12-09') return mkCtx(dateStr, [destN1, destN2]);
+        return null;
+      });
+      jest.spyOn(dayReplan._internals, 'loadBlocks').mockResolvedValue([]);
+      jest.spyOn(dayReplan._internals, 'loadPrefWithSource').mockResolvedValue({ pref: null, source: null });
+
+      const run = {
+        runId: 'run-shadow-1',
+        nowDate: new Date('2026-12-01T09:10:00Z'),
+        today: '2026-12-01',
+        lookaheadEnd: '2026-12-15',
+        lockBoundary: '2026-12-04',
+        config: { guardMode: 'flex', mode: 'apply', roadCheckEnabled: true, maxChangesPerRun: 10, dayRules: false },
+        totals: { changed: 0, failed: 0 },
+        roadTravel,
+        claimedPairIds: new Set(),
+        quarantinedIds: new Set(),
+        repackEligible: new Map([['v_move', {
+          service: vMove,
+          prefs: {},
+          ctx: {
+            nowDate: new Date('2026-12-01T09:10:00Z'),
+            tierWindow: { dateFrom: '2026-12-08', dateTo: '2026-12-09', floor: '2026-12-06' },
+            tierMeta: { mode: 'flex' },
+            recentLeftDates: new Set(),
+          },
+          evalResult: { kind: 'no_change', audit: {} },
+          noChange: { reason_code: 'NO_IMPROVEMENT', reason_description: 'none' },
+        }]]),
+      };
+
+      const res = await runFullDayRepackPass(run, helpers);
+      expect(res.mode).toBe('shadow');
+      expect(res.moved).toBe(0);
+      expect(res.shadowMoves).toHaveLength(1);
+      expect(res.shadowMoves[0]).toMatchObject({ visit_id: 'v_move', from_date: '2026-12-08', to_date: '2026-12-09' });
+      expect(res.shadowMoves[0].net_saving_min).toBeGreaterThanOrEqual(10);
+      // Strictly $0 and read-only in shadow mode:
+      expect(roadTravel.preload).not.toHaveBeenCalled();
+      expect(helpers.checkProofreader).not.toHaveBeenCalled();
+      expect(helpers.commitFullDayRepack).not.toHaveBeenCalled();
+      expect(run.claimedPairIds.size).toBe(0);
+    } finally {
+      if (saved === undefined) delete process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
+      else process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = saved;
+    }
+  });
+});

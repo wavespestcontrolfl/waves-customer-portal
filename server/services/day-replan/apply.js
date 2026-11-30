@@ -562,5 +562,5 @@ async function reconcileApplied(conn, depsOrGetter, { today }) {
 
 module.exports = {
   applyAcceptedDay, reconcileApplied, INITIATOR, REASON_CODE,
-  _internals: { changesKey, recheckVisit, movesFrom, finalRoute, fingerprintOf, stopSignature, reconcileReminders, writeMoves, writeRouteOrder, assertNoClash },
+  _internals: { changesKey, recheckVisit, movesFrom, finalRoute, fingerprintOf, stopSignature, reconcileReminders, writeMoves, writeRouteOrder, assertNoClash, afterCommit },
 };

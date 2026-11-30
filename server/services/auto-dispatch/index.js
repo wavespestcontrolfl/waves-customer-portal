@@ -52,6 +52,8 @@ const checkDown = require('./check-down-notice');
 const rainTerm = require('./rain-term');
 const twoStopClear = require('./two-stop-clear');
 const twoWaySwap = require('./two-way-swap');
+const fullDayRepack = require('./full-day-repack');
+const { applyAutoDispatchFullDayRepack } = require('./full-day-repack-apply');
 
 // Self-heal MISSING_GEO: geocode the customer (fills customers.latitude/longitude
 // from their address) and re-check eligibility, so a not-yet-geocoded recurring
@@ -1367,10 +1369,12 @@ function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   const pairOk = twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
   const rainOk = run.config.mode === 'apply' && rainTerm.hasLiveCandidate(run.rainTerm, service);
   const swapOk = twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
+  const repackOk = fullDayRepack.isEnabled(run.config) && fullDayRepack.isEligibleEntry(service, evalResult, ctx);
   if (pairOk) run.pairEligible.set(id, { service, prefs, ctx, evalResult, noChange });
   if (rainOk) run.rainTermDeferred.set(id, { service, prefs, ctx, evalResult, noChange });
   if (swapOk) run.swapEligible.set(id, { service, prefs, ctx, evalResult, noChange });
-  if (pairOk || rainOk || swapOk) return undefined;
+  if (repackOk) run.repackEligible.set(id, { service, prefs, ctx, evalResult, noChange });
+  if (pairOk || rainOk || swapOk || repackOk) return undefined;
   return audit.logDecision(run.runId, {
     action: 'no_change', service, reason_code: noChange.reason_code, reason_description: noChange.reason_description, ...evalResult.audit,
   });
@@ -1835,7 +1839,7 @@ async function runPassTwo(run) {
 }
 
 async function flushDeferredNoChanges(run) {
-  const sources = [run.pairEligible, run.rainTermDeferred, run.swapEligible].filter((m) => m && m.size);
+  const sources = [run.pairEligible, run.rainTermDeferred, run.swapEligible, run.repackEligible].filter((m) => m && m.size);
   for (const map of sources) {
     for (const [id, entry] of [...map.entries()]) {
       map.delete(id);
@@ -2222,6 +2226,117 @@ function twoWaySwapHelpers() {
   };
 }
 
+function repackMoveRefusal(attempt, err) {
+  const base = pairMoveRefusal(attempt, err);
+  if (base) return base;
+  if (err && ['CHANGED_SINCE_PLAN', 'NOT_MOVABLE', 'ROUTE_CHANGED', 'ROUTE_ORDER_MISMATCH', 'RECURRING_DUE_DATE_LIMIT'].includes(err.code)) {
+    return { reason_code: err.code, reason_description: err.message || 'Full-day repack target changed before commit' };
+  }
+  return null;
+}
+
+async function logCommittedRepackMove(entry, evalResult, checked, result, run) {
+  const { runId, lockBoundary } = run;
+  const appliedAudit = buildAppliedPlacementAudit(evalResult, entry.service, entry.prefs, entry.ctx, lockBoundary, result);
+  const repackMeta = evalResult.audit.constraints && evalResult.audit.constraints.full_day_repack;
+  const note = repackMeta
+    ? `Full-day repack ${repackMeta.from_date} -> ${repackMeta.to_date} (-${repackMeta.road_saving_minutes ?? repackMeta.net_saving_minutes} min drive, ${repackMeta.shifted_neighbors_count} shifted)`
+    : movedDescription(appliedAudit);
+  await audit.logDecision(runId, {
+    action: 'changed',
+    service: entry.service,
+    reason_code: 'FULL_DAY_REPACK_APPLIED',
+    reason_description: note,
+    oldPlacement: {
+      date: toDateStr(entry.service.scheduled_date),
+      window_start: entry.service.window_start,
+      window_end: entry.service.window_end,
+      technician_id: entry.service.technician_id,
+      status: result.pre_status,
+    },
+    newPlacement: { ...appliedAudit.newPlacement, status: result.post_status },
+    scores: appliedAudit.scores,
+    prefsSnapshot: evalResult.audit.prefsSnapshot,
+    routeMetrics: { ...appliedAudit.routeMetrics, attempts: appliedAudit.attempts },
+    constraints: {
+      ...appliedAudit.constraints,
+      ...(repackMeta ? { full_day_repack: repackMeta } : {}),
+      ...(checked ? { proofreader: checked.audit } : {}),
+    },
+    appliedBy: 'auto_dispatch',
+  });
+}
+
+async function recordRepackError(entry, err, run) {
+  run.guardReadDegraded = true;
+  run.totals.failed += 1;
+  const id = String(entry.service.id);
+  if (run.claimedPairIds.has(id)) return;
+  run.claimedPairIds.add(id);
+  noteUnmoved(run, entry.service, 'ERROR');
+  try {
+    await audit.logDecision(run.runId, {
+      action: 'failed',
+      service: entry.service,
+      reason_code: 'ERROR',
+      reason_description: `Full-day repack evaluation failed: ${err.message}`,
+      ...entry.evalResult.audit,
+      error: err.message,
+    });
+  } catch { /* swallow */ }
+}
+
+async function commitFullDayRepack({ entry, evalResult, checked, candidate, env, run }) {
+  const { runId, totals } = run;
+  let applied;
+  try {
+    applied = await applyAutoDispatchFullDayRepack({
+      entry,
+      best: evalResult.best,
+      plan: candidate.plan,
+      config: { ...pairMoveConfig(entry, evalResult, checked, run), rejectGrouped: true },
+      runId,
+      runNow: run.nowDate,
+      env,
+    });
+  } catch (applyErr) {
+    const attempt = { fresh: evalResult, checked };
+    const refusal = repackMoveRefusal(attempt, applyErr);
+    run.claimedPairIds.add(String(entry.service.id));
+    if (refusal) await logOrdinaryRefusal(entry, attempt, run, refusal);
+    else await recordApplyFailure(entry, evalResult, applyErr, run);
+    return false;
+  }
+  const { result } = applied;
+  totals.changed += result.movedCount || 1;
+  run.southDays.invalidate();
+  run.sundays.note(entry.service, evalResult.best);
+  run.claimedPairIds.add(String(entry.service.id));
+  if (result.postCommitError) run.guardReadDegraded = true;
+  try {
+    await logCommittedRepackMove(entry, evalResult, checked, result, run);
+  } catch (auditErr) {
+    run.guardReadDegraded = true;
+    logger.error(`[auto-dispatch] full-day repack post-commit audit failed for ${entry.service.id}: ${auditErr.message}`);
+  }
+  return true;
+}
+
+function fullDayRepackHelpers() {
+  return {
+    recheckPairEntry,
+    checkProofreader: checkPairProofreader,
+    preferencesChanged,
+    logPairSuperseded,
+    recordRepackError,
+    buildPlacementAudit,
+    commitFullDayRepack,
+    logDryRunRepack: (service, evalResult, cand, run) => logDryRunRecommendation(
+      run, service, evalResult, ` (full-day repack ${cand.origDate} -> ${cand.destDate}, -${cand.netSaving} min drive, ${cand.neighborMoves.length} shifted)`,
+    ),
+  };
+}
+
 async function runPostPasses(run) {
   try {
     if (run.config.mode === 'dry_run') await recommendOverlapFixes(run);
@@ -2229,6 +2344,7 @@ async function runPostPasses(run) {
     await twoStopClear.runTwoStopClearPass(run, pairClearHelpers());
     await rainTerm.applyLiveMoves(run, rainTermLiveHelpers());
     await twoWaySwap.runTwoWaySwapPass(run, twoWaySwapHelpers());
+    await fullDayRepack.runFullDayRepackPass(run, fullDayRepackHelpers());
   } finally {
     await flushDeferredNoChanges(run);
   }
@@ -2289,6 +2405,7 @@ async function runAutoDispatch(opts = {}) {
     pairEligible: new Map(),
     rainTermDeferred: new Map(),
     swapEligible: new Map(),
+    repackEligible: new Map(),
     claimedPairIds: new Set(),
     quarantinedIds: new Set(),
     // Visits auto-dispatch cannot fix alone; raised once at run end (needs-person-notice.js).
