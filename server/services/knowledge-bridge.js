@@ -116,32 +116,41 @@ function applyWikiTrustGate(queryBuilder, trustedOnly) {
   return queryBuilder.whereIn('review_status', TRUSTED_STATUSES);
 }
 
-const KB_SEARCH_COLUMNS = ['id', 'slug', 'title', 'category', 'confidence', 'updated_at', 'wiki_entry_id'];
+const KB_SEARCH_COLUMNS = ['id', 'slug', 'path', 'title', 'category', 'confidence', 'updated_at', 'wiki_entry_id', 'visible_to_techs'];
 const WIKI_SEARCH_COLUMNS = ['id', 'slug', 'title', 'category', 'confidence', 'data_point_count', 'updated_at', 'kb_entry_id', 'review_tier', 'review_status'];
 
-// A caller that passes kbCategories (a technician: field categories only) sees
-// knowledge_base rows in those categories and no others. The trust gate filters
-// review state, never category.
-function applyKbCategoryGate(queryBuilder, kbCategories) {
-  return kbCategories ? queryBuilder.whereIn('category', kbCategories) : queryBuilder;
+// Audience filter on knowledge_base reads: technician searches require explicit
+// visible_to_techs=true and always exclude internal wiki/_* aggregate pages
+// (owner ruling 2026-11-29); legacy kbCategories stays supported when passed.
+function applyKbAudienceGate(queryBuilder, audienceOpts) {
+  if (!audienceOpts) return queryBuilder;
+  if (Array.isArray(audienceOpts)) return queryBuilder.whereIn('category', audienceOpts);
+  let qb = queryBuilder;
+  if (audienceOpts.visibleToTechsOnly) {
+    qb = qb
+      .where('visible_to_techs', true)
+      .whereRaw("LEFT(COALESCE(path, ''), 6) <> 'wiki/_'");
+  }
+  if (audienceOpts.kbCategories) qb = qb.whereIn('category', audienceOpts.kbCategories);
+  return qb;
 }
 
-function kbFtsQuery(q, trustedOnly, limit, kbCategories) {
-  return applyKbCategoryGate(applyKbTrustGate(
+function kbFtsQuery(q, trustedOnly, limit, audienceOpts) {
+  return applyKbAudienceGate(applyKbTrustGate(
     db('knowledge_base')
       .whereRaw("search_vector @@ websearch_to_tsquery('english', ?)", [q])
       .where({ status: 'active' })
       .whereRaw('active IS NOT FALSE'), // an admin's active=false hides the row (NULL counts as on)
     trustedOnly,
-  ), kbCategories)
+  ), audienceOpts)
     .select(...KB_SEARCH_COLUMNS, db.raw("ts_rank(search_vector, websearch_to_tsquery('english', ?)) as rank", [q]))
     .orderBy('rank', 'desc')
     .orderBy('updated_at', 'desc')
     .limit(limit);
 }
 
-function kbIlikeQuery(term, trustedOnly, limit, kbCategories) {
-  return applyKbCategoryGate(applyKbTrustGate(
+function kbIlikeQuery(term, trustedOnly, limit, audienceOpts) {
+  return applyKbAudienceGate(applyKbTrustGate(
     db('knowledge_base')
       .where(function () {
         this.where('title', 'ilike', term)
@@ -150,7 +159,7 @@ function kbIlikeQuery(term, trustedOnly, limit, kbCategories) {
       .where({ status: 'active' })
       .whereRaw('active IS NOT FALSE'),
     trustedOnly,
-  ), kbCategories)
+  ), audienceOpts)
     .orderBy('updated_at', 'desc')
     .limit(limit)
     .select(...KB_SEARCH_COLUMNS);
@@ -1005,14 +1014,15 @@ const KnowledgeBridge = {
     let kbMethod = 'fts';
     let wikiMethod = 'fts';
 
+    const audienceOpts = { kbCategories: options.kbCategories, visibleToTechsOnly: options.visibleToTechsOnly === true };
     try {
-      claudeopedia = await kbFtsQuery(q, options.trustedOnly, limit, options.kbCategories);
+      claudeopedia = await kbFtsQuery(q, options.trustedOnly, limit, audienceOpts);
     } catch (err) {
       logger.warn(`[knowledge-bridge] KB FTS search failed, falling back to ILIKE: ${err.message}`);
     }
     if (!claudeopedia.length) {
       kbMethod = 'ilike';
-      claudeopedia = await kbIlikeQuery(term, options.trustedOnly, limit, options.kbCategories);
+      claudeopedia = await kbIlikeQuery(term, options.trustedOnly, limit, audienceOpts);
     }
 
     try {

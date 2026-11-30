@@ -4,13 +4,18 @@ const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../midd
 const KBService = require('../services/knowledge-base');
 const logger = require('../services/logger');
 const {
-  TECHNICIAN_KNOWLEDGE_CATEGORIES, knowledgeAudience, technicianKnowledgeRow, technicianKnowledgeRows,
+  knowledgeAudience, technicianKnowledgeRow, technicianKnowledgeRows,
 } = require('../services/knowledge/technician-categories');
 
+const parseOptionalBool = (value) => (value === 'true' ? true : value === 'false' ? false : undefined);
+const parseCsvList = (value) => (typeof value === 'string'
+  ? value.split(',').map((item) => item.trim()).filter(Boolean)
+  : undefined);
+
 router.use(adminAuthenticate, requireTechOrAdmin);
-// A technician reads the knowledge base; every write, verify, flag and paid
-// job below is owner-only here too, not only behind GATE_STAFF_DEFAULT_DENY
-// (KnowledgeBasePage hides them from technicians; operations audit OP-13).
+// A technician reads tech-visible active knowledge base entries only; every write,
+// verify, flag and paid job below is owner-only here too, not only behind
+// GATE_STAFF_DEFAULT_DENY (operations audit OP-13).
 
 // ═══════════════════════════════════════════
 // STATS
@@ -29,11 +34,11 @@ router.get('/search', async (req, res, next) => {
   try {
     const { q, category, limit } = req.query;
     if (!q) return res.status(400).json({ error: 'q param required' });
-    // A technician reads field categories only, vendor prices removed.
+    // A technician reads explicitly tech-visible active rows only, vendor prices removed.
     const technician = Boolean(knowledgeAudience(req));
     const results = await KBService.search(q, {
       category, limit: parseInt(limit) || 20,
-      ...(technician ? { categories: TECHNICIAN_KNOWLEDGE_CATEGORIES } : {}),
+      ...(technician ? { visibleToTechs: true } : {}),
     });
     res.json({ results: technician ? technicianKnowledgeRows(results) : results, query: q });
   } catch (err) { next(err); }
@@ -44,14 +49,22 @@ router.get('/search', async (req, res, next) => {
 // ═══════════════════════════════════════════
 router.get('/', async (req, res, next) => {
   try {
-    const { category, status, confidence, limit = 50, page = 1, sort, order } = req.query;
+    const { category, status, confidence, source, excludeSources, visible_to_techs, limit = 50, page = 1, sort, order } = req.query;
     const offset = (parseInt(page) - 1) * parseInt(limit);
     const technician = Boolean(knowledgeAudience(req));
     const { entries, total } = await KBService.list({
-      category, status, confidence,
+      category,
+      status: technician ? 'active' : status,
+      confidence,
+      ...(technician
+        ? { visibleToTechs: true, activeOnly: true }
+        : {
+          visibleToTechs: parseOptionalBool(visible_to_techs),
+          source: source || undefined,
+          excludeSources: parseCsvList(excludeSources),
+        }),
       limit: parseInt(limit), offset,
       sort: sort || 'updated_at', order: order || 'desc',
-      ...(technician ? { categories: TECHNICIAN_KNOWLEDGE_CATEGORIES } : {}),
     });
     res.json({ entries: technician ? technicianKnowledgeRows(entries) : entries, total, page: parseInt(page) });
   } catch (err) { next(err); }
@@ -65,7 +78,7 @@ router.get('/:id', async (req, res, next) => {
     const entry = await KBService.getById(req.params.id);
     if (!entry) return res.status(404).json({ error: 'Not found' });
     if (knowledgeAudience(req)) {
-      // Audit findings quote the article, so a technician gets the field article alone.
+      // Audit findings quote the article, so a technician gets the tech-visible article alone.
       const fieldEntry = technicianKnowledgeRow(entry);
       if (!fieldEntry) return res.status(404).json({ error: 'Not found' });
       return res.json({ entry: fieldEntry, audits: [] });
@@ -80,9 +93,12 @@ router.get('/:id', async (req, res, next) => {
 // ═══════════════════════════════════════════
 router.post('/', requireAdmin, async (req, res, next) => {
   try {
-    const { title, content, category, tags, source, confidence, metadata } = req.body;
+    const { title, content, category, tags, source, confidence, metadata, visible_to_techs } = req.body;
     if (!title) return res.status(400).json({ error: 'title required' });
-    const entry = await KBService.create({ title, content, category, tags, source, confidence, metadata });
+    if (visible_to_techs !== undefined && typeof visible_to_techs !== 'boolean') {
+      return res.status(400).json({ error: 'visible_to_techs must be a boolean' });
+    }
+    const entry = await KBService.create({ title, content, category, tags, source, confidence, metadata, visible_to_techs });
     logger.info(`[kb] Created: ${entry.title} (${entry.slug})`);
     res.status(201).json(entry);
   } catch (err) { next(err); }
@@ -93,6 +109,9 @@ router.post('/', requireAdmin, async (req, res, next) => {
 // ═══════════════════════════════════════════
 router.put('/:id', requireAdmin, async (req, res, next) => {
   try {
+    if (req.body && req.body.visible_to_techs !== undefined && typeof req.body.visible_to_techs !== 'boolean') {
+      return res.status(400).json({ error: 'visible_to_techs must be a boolean' });
+    }
     const entry = await KBService.update(req.params.id, req.body);
     if (!entry) return res.status(404).json({ error: 'Not found' });
     logger.info(`[kb] Updated: ${entry.title}`);

@@ -6,7 +6,7 @@ const { dispatchWithFallback } = require('../llm/call');
 const { isEnabled, kbSpeciesQaLive, kbCustomerAudienceLive } = require('../../config/feature-gates');
 const { KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES } = require('./customer-safe-categories');
 const {
-  TECHNICIAN_KNOWLEDGE_CATEGORIES, isTechnicianAudience, technicianKnowledgeRow, technicianKnowledgeRows,
+  applyTechnicianKbScope, isTechnicianAudience, technicianKnowledgeRow, technicianKnowledgeRows,
 } = require('./technician-categories');
 
 // Callers whose answer goes to staff, never to a customer. Every other
@@ -85,14 +85,16 @@ function qaLaneFor(source) {
 // minutes-long DEEP turn is unacceptable. The DEEP tier writes/audits the
 // wiki content offline; this path just reads it back fast.
 
-// Limits a knowledge_base read to the categories the caller may see: the
-// customer-safe list for a customer-facing caller (GATE_KB_CUSTOMER_AUDIENCE),
-// the field-category list for a technician. Staff admin reads are unchanged.
+// Limits a knowledge_base read to the audience the caller may see: the
+// customer-safe allowlist for a customer-facing caller (GATE_KB_CUSTOMER_AUDIENCE),
+// or explicit visible_to_techs=true active rows for a technician. Staff admin reads are unchanged.
 function limitToAudience(builder, { customerOnly, technicianOnly }) {
   if (customerOnly) builder.whereIn('category', KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES);
-  if (technicianOnly) builder.whereIn('category', TECHNICIAN_KNOWLEDGE_CATEGORIES);
+  if (technicianOnly) applyTechnicianKbScope(builder);
   return builder;
 }
+
+const allowsEmptyIndex = ({ customerOnly, technicianOnly }) => customerOnly || technicianOnly;
 
 // Every read here uses `active IS NOT FALSE`: an admin's active=false hides
 // the article, and a legacy row with no flag (NULL) counts as on.
@@ -131,12 +133,12 @@ class WikiQA {
       .whereNot('path', 'like', 'wiki/_%');
     limitToAudience(indexQuery, scope);
     const indexRows = await runRead(execution, indexQuery
-      .select('path', 'title', 'summary', 'category')
+      .select('path', 'title', 'summary', 'category', 'visible_to_techs', 'status', 'active')
       .orderBy('category'), 'knowledge index');
 
-    // An empty index is "the wiki is empty" for staff. A customer caller with
-    // an empty allowlist falls through so the species catalog can still answer.
-    if (indexRows.length === 0 && !customerOnly) {
+    // An empty index is "the wiki is empty" for an admin. A customer or technician
+    // caller with 0 visible articles falls through so the species catalog can still answer.
+    if (indexRows.length === 0 && !allowsEmptyIndex(scope)) {
       const answer = 'The knowledge base is empty. Add articles via the compiler before asking questions.';
       await this.logQuery(question, answer, [], context.source, 'none', execution);
       return { answer, articlesUsed: [] };
@@ -223,9 +225,9 @@ ${liveIndex}`,
       const articleQuery = db('knowledge_base')
         .whereIn('path', paths)
         .whereRaw('active IS NOT FALSE'); // an admin's active=false hides the row (NULL counts as on), as in every other reader
-      // A routed path outside the allowlist can never load for a customer caller.
+      // A routed path outside the allowlist can never load for a customer or technician caller.
       limitToAudience(articleQuery, scope);
-      kbArticles = await runRead(execution, articleQuery.select('path', 'title', 'content', 'category'), 'knowledge articles');
+      kbArticles = await runRead(execution, articleQuery.select('path', 'title', 'content', 'category', 'visible_to_techs', 'status', 'active'), 'knowledge articles');
       if (technicianOnly) {
         // Vendor prices come out of the text; the refs list only articles that loaded.
         kbArticles = technicianKnowledgeRows(kbArticles);
@@ -319,7 +321,8 @@ ${articles.map(a => `\n--- ${a.title} (${a.path}) ---\n${a.content}`).join('\n\n
           .orWhereRaw("tags::text ILIKE ?", [`%${topic.toLowerCase()}%`]);
       });
     if (isTechnicianAudience(context)) {
-      const article = await query.whereIn('category', TECHNICIAN_KNOWLEDGE_CATEGORIES).first();
+      applyTechnicianKbScope(query);
+      const article = await query.first();
       return technicianKnowledgeRow(article)?.content || null;
     }
     const article = await query.first();
@@ -352,9 +355,9 @@ ${articles.map(a => `\n--- ${a.title} (${a.path}) ---\n${a.content}`).join('\n\n
       searchQuery.whereIn('category', KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES);
     }
     const technicianOnly = isTechnicianAudience(context);
-    if (technicianOnly) searchQuery.whereIn('category', TECHNICIAN_KNOWLEDGE_CATEGORIES);
+    if (technicianOnly) applyTechnicianKbScope(searchQuery);
     const results = await runRead(execution, searchQuery
-      .select('id', 'path', 'title', 'summary', 'category', 'tags', 'word_count', 'last_compiled')
+      .select('id', 'path', 'title', 'summary', 'category', 'tags', 'word_count', 'last_compiled', 'visible_to_techs', 'status', 'active')
       .limit(limit), 'knowledge search');
 
     return technicianOnly ? technicianKnowledgeRows(results) : results;
@@ -377,8 +380,8 @@ ${articles.map(a => `\n--- ${a.title} (${a.path}) ---\n${a.content}`).join('\n\n
       articleQuery.whereIn('category', KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES);
     }
     const technicianOnly = isTechnicianAudience(context);
-    if (technicianOnly) articleQuery.whereIn('category', TECHNICIAN_KNOWLEDGE_CATEGORIES);
-    let articles = await runRead(execution, articleQuery.select('path', 'title', 'content', 'category'), 'knowledge articles');
+    if (technicianOnly) applyTechnicianKbScope(articleQuery);
+    let articles = await runRead(execution, articleQuery.select('path', 'title', 'content', 'category', 'visible_to_techs', 'status', 'active'), 'knowledge articles');
     if (technicianOnly) articles = technicianKnowledgeRows(articles);
 
     const answer = `Found ${results.length} relevant article(s):\n\n` +
@@ -447,8 +450,9 @@ ${articles.map(a => `\n--- ${a.title} (${a.path}) ---\n${a.content}`).join('\n\n
    * Get all articles in a specific category.
    */
   async getCategory(category, context = null) {
-    const rows = await db('knowledge_base').where({ category }).whereRaw('active IS NOT FALSE').select('path', 'title', 'summary', 'content', 'tags');
-    // Every row here has the requested category; the technician projection keys on it.
+    const query = db('knowledge_base').where({ category }).whereRaw('active IS NOT FALSE');
+    if (isTechnicianAudience(context)) applyTechnicianKbScope(query);
+    const rows = await query.select('path', 'title', 'summary', 'content', 'tags', 'visible_to_techs', 'status', 'active');
     return isTechnicianAudience(context) ? technicianKnowledgeRows(rows.map((r) => ({ ...r, category }))) : rows;
   }
 
@@ -457,9 +461,12 @@ ${articles.map(a => `\n--- ${a.title} (${a.path}) ---\n${a.content}`).join('\n\n
    */
   async listAll(context = null) {
     const query = db('knowledge_base').whereRaw('active IS NOT FALSE')
-      .select('path', 'title', 'category', 'summary', 'tags', 'word_count', 'last_compiled')
+      .select('path', 'title', 'category', 'summary', 'tags', 'word_count', 'last_compiled', 'visible_to_techs', 'status', 'active')
       .orderBy('category');
-    if (isTechnicianAudience(context)) return technicianKnowledgeRows(await query.whereIn('category', TECHNICIAN_KNOWLEDGE_CATEGORIES));
+    if (isTechnicianAudience(context)) {
+      applyTechnicianKbScope(query);
+      return technicianKnowledgeRows(await query);
+    }
     return query;
   }
 }

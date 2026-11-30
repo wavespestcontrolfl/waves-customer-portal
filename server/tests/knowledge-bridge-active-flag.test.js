@@ -53,4 +53,13 @@ describe('knowledge_base reads skip admin-deactivated rows', () => {
     kbIlikeQuery('%large patch%', true, 5);
     expect(categoryCalls()).toEqual([]);
   });
+
+  test('visibleToTechsOnly filters visible_to_techs=true and excludes literal wiki/_ prefix on both FTS and ILIKE paths', () => {
+    kbFtsQuery('rodent', true, 5, { visibleToTechsOnly: true });
+    kbIlikeQuery('%rodent%', true, 5, { visibleToTechsOnly: true });
+    const techCalls = mockCalls.filter(([m, col, val]) => m === 'where' && col === 'visible_to_techs' && val === true);
+    const metaExcludes = mockCalls.filter(([m, sql]) => m === 'whereRaw' && sql === "LEFT(COALESCE(path, ''), 6) <> 'wiki/_'");
+    expect(techCalls).toHaveLength(2);
+    expect(metaExcludes).toHaveLength(2);
+  });
 });

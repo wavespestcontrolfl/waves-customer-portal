@@ -15,7 +15,7 @@ const { formatAddress } = require('../../utils/address-normalizer');
 const { fetchPropertyForecast, toCoordinate, SERVICE_AREA_DEFAULT_LOCATION } = require('../service-report/application-conditions');
 const { getProtocol: readProtocol, deepStripPriceTokens, stripOwnerOnlyProtocolCostFields } = require('../protocol-reader');
 const { technicianCurrentVisitFilter } = require('../technician-visit-scope');
-const { TECHNICIAN_KNOWLEDGE_CATEGORIES, technicianText } = require('../knowledge/technician-categories');
+const { technicianText, technicianKnowledgeRow } = require('../knowledge/technician-categories');
 const { openInvoiceFacts } = require('../visit-context/balance');
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../inventory-units');
 const { loadActiveAliasRows, activeProductsForAlias } = require('../purchase-receipts/product-matcher');
@@ -644,10 +644,10 @@ async function searchKnowledgeBase(query, { forTech = false, technician = false 
   // uses, so red wiki pages awaiting review never reach a tech answer.
   try {
     const KnowledgeBridge = require('../knowledge-bridge');
-    // A technician's search reads field categories only (owner ruling 2026-11-04).
+    // A technician's search reads explicitly tech-visible articles only (owner ruling 2026-11-29).
     const { claudeopedia, wiki } = await KnowledgeBridge.unifiedSearch(query, {
       limit: 5, trustedOnly: true,
-      ...(technician ? { kbCategories: TECHNICIAN_KNOWLEDGE_CATEGORIES } : {}),
+      ...(technician ? { visibleToTechsOnly: true } : {}),
     });
     // Vendor price lines and dollar tokens never reach a technician's title or snippet.
     const clean = (text) => (technician ? technicianText(text) : text);
@@ -660,8 +660,11 @@ async function searchKnowledgeBase(query, { forTech = false, technician = false 
     const kbIds = (claudeopedia || []).map((r) => r.id).filter(Boolean);
     const kbCategoryById = Object.fromEntries((claudeopedia || []).map((r) => [r.id, r.category]));
     const kbRows = kbIds.length
-      ? await db('knowledge_base').whereIn('id', kbIds).select('id', 'content')
+      ? await db('knowledge_base').whereIn('id', kbIds).select('id', 'path', 'content', 'visible_to_techs', 'status', 'active')
       : [];
+    const allowedKbIds = technician
+      ? new Set(kbRows.filter((r) => Boolean(technicianKnowledgeRow(r))).map((r) => r.id))
+      : null;
     const kbSnippetById = Object.fromEntries(kbRows.map((r) => [
       r.id,
       r.content == null ? null : Array.from(clean(forTech ? withoutMlLabelRate(r.content) : r.content))
@@ -679,7 +682,9 @@ async function searchKnowledgeBase(query, { forTech = false, technician = false 
     // wiki hit past the cap, and vice versa.
     // Titles too: a field article may carry a price in its title.
     const wikiResults = (wiki || []).map((r) => ({ title: clean(r.title), category: r.category, snippet: clean(wikiById[r.id]?.summary || wikiById[r.id]?.snippet || null) }));
-    const kbResults = (claudeopedia || []).map((r) => ({ title: clean(r.title), category: r.category, snippet: kbSnippetById[r.id] || null }));
+    const kbResults = (claudeopedia || [])
+      .filter((r) => !allowedKbIds || allowedKbIds.has(r.id))
+      .map((r) => ({ title: clean(r.title), category: r.category, snippet: kbSnippetById[r.id] || null }));
     const results = [];
     for (let i = 0; results.length < 5 && (i < wikiResults.length || i < kbResults.length); i++) {
       if (i < wikiResults.length) results.push(wikiResults[i]);

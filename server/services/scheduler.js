@@ -9726,6 +9726,8 @@ function initScheduledJobs() {
 
   // =========================================================================
   // DAILY 3:30AM — Auto-sync Knowledge Base from live data (products, protocols, pricing, COGS)
+  // Kept running until the mirror-reader retirement PR switches searchFieldIntelligence
+  // and loadKb off auto-sync rows cleanly (owner 2026-11-29 unification).
   // =========================================================================
   cron.schedule('30 3 * * *', async () => {
     logger.info('Running: Knowledge Base auto-sync');
@@ -9753,37 +9755,8 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // =========================================================================
-  // WEEKLY FRIDAY 7 AM — AI Knowledge Base Audit ("Question Your Assumptions")
-  // Reviews stale and low-confidence entries via Claude, flags anything outdated.
-  // =========================================================================
-  cron.schedule('0 7 * * 5', async () => {
-    logger.info('Running: Knowledge Base AI audit');
-    try {
-      const KBService = require('./knowledge-base');
-      const result = await KBService.runAIAudit({ maxEntries: 15 });
-      logger.info(`KB AI audit done: ${result.audited} reviewed, ${result.flagged} flagged`);
-
-      // Admin notification summary if anything was flagged.
-      if (result.flagged > 0) {
-        try {
-          const flaggedEntries = result.results
-            .filter(r => r.status === 'flag' || r.status === 'update-needed')
-            .map(r => ({ id: r.id, title: r.title, summary: r.summary, status: r.status, fixLabel: r.fixLabel, fixLink: r.fixLink }));
-          const { triggerNotification } = require('./notification-triggers');
-          await triggerNotification('kb_audit_flagged', {
-            count: result.flagged,
-            audited: result.audited,
-            entries: flaggedEntries,
-          });
-        } catch (err) {
-          logger.error(`KB AI audit notification failed: ${err.message}`);
-        }
-      }
-    } catch (err) {
-      logger.error(`KB AI audit failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // Weekly Friday 7 AM paid Railway AI knowledge audit cron retired 2026-11-29
+  // (owner "ok go"): replaced by $0/mo Monday Mac stale-facts-weekly Check H.
 
   // =========================================================================
   // EVERY 5 MIN — Process any pending call recordings
