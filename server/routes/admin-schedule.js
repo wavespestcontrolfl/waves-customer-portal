@@ -17147,13 +17147,9 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
           // consumers append NULLs last.
           updates.route_order = null;
         }
-        if (updates.route_order != null) {
-          const { isBeyondRouteOrderHorizon } = require('../services/scheduling/route-order-horizon');
-          const routeOrderDate = updates.scheduled_date
-            || preTupleRow?.scheduled_date
-            || (await trx('scheduled_services').where({ id: req.params.id }).first('scheduled_date'))?.scheduled_date;
-          if (isBeyondRouteOrderHorizon(routeOrderDate)) updates.route_order = null;
-        }
+        await require('../services/scheduling/route-order-horizon').clearFarRouteOrderInUpdates(trx, {
+          serviceId: req.params.id, updates, existingRow: preTupleRow,
+        });
         // Assigning a payer must first release any UNCONFIRMED combined
         // pay-page session riding this visit's invoices (codex #3427 r8
         // P1): the browser confirms a combined ACH PI directly after the

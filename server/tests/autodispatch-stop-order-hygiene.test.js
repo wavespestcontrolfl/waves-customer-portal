@@ -195,5 +195,21 @@ describe('day-replan Part 1: unified locks, soft dry_time fallback, and stale-or
     });
     expect(skippedFar).toBe(false);
     expect(updates).toEqual([]);
+
+    // Custom env.runNow (e.g. simulated 2097-06-09 clock): 2097-06-10 is +1 day (inside horizon).
+    const futureEnv = {
+      runNow: new Date('2097-06-09T12:00:00Z'),
+      deps: {
+        now: () => NOW,
+        lockTechDays: jest.fn(async () => true),
+        loadDayRows: jest.fn(async () => rowsWithCoords.map((r) => ({ ...r, scheduled_date: '2097-06-10' }))),
+      },
+    };
+    const futureHash = _internals.versionHash(rowsWithCoords.map((r) => ({ ...r, scheduled_date: '2097-06-10' })));
+    const repairedFuture = await _internals.repairStaleDayOrder(conn, futureEnv, {
+      dateStr: '2097-06-10', techId: 't1', staleReasons: ['inversion'], hash: futureHash,
+    });
+    expect(repairedFuture).toBe(true);
+    expect(updates.map((u) => [u.where.id, u.patch.route_order])).toEqual([['s1', 1], ['s3', 2], ['s2', 3]]);
   });
 });

@@ -1093,7 +1093,7 @@ async function applyPlan(conn, env, { dateStr, techId, plan, planId, summary }) 
 async function repairStaleDayOrder(conn, env, { dateStr, techId, staleReasons, hash }) {
   const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
   if (!staleReasons || !staleReasons.length || !env.deps || typeof conn.transaction !== 'function') return false;
-  if (isBeyondRouteOrderHorizon(dateStr, env.deps.now())) return false;
+  if (isBeyondRouteOrderHorizon(dateStr, env.runNow || env.deps.now())) return false;
   try {
     return await conn.transaction(async (trx) => {
       if (!await env.deps.lockTechDays(trx, [{ techId, date: dateStr }])) return false;
@@ -1240,6 +1240,7 @@ async function buildEnv(conn, { apply, runId, deps, now }) {
   const sharedWindowsMode = sharedArrivalWindowsMode();
   return {
     runId,
+    runNow: now,
     mode: apply ? 'apply' : 'shadow',
     techHomes: await loadTechStartPoints(conn),
     departureMin: await dayDepartureMinutes(conn),

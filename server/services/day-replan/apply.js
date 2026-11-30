@@ -383,7 +383,7 @@ async function assertNoClash(trx, deps, { dateStr, techId, written, route = null
 }
 
 /** Writes route_order = position for the technician's live stops (or NULL beyond the 14-day horizon), and reads back. */
-async function writeRouteOrder(trx, deps, { dateStr, techId, order, finalStarts }) {
+async function writeRouteOrder(trx, deps, { dateStr, techId, order, finalStarts, now = null }) {
   const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
   const rows = await require('../visit-hold').excludeHeld(trx('scheduled_services')
     .where({ scheduled_date: dateStr, technician_id: techId })
@@ -395,7 +395,7 @@ async function writeRouteOrder(trx, deps, { dateStr, techId, order, finalStarts 
   for (const r of rows) {
     if (norm5(r.window_start) !== minToHhmm(finalStarts.get(String(r.id)))) throw coded('ROUTE_CHANGED', 'a stop is not on its planned hour');
   }
-  if (isBeyondRouteOrderHorizon(dateStr, deps.now())) {
+  if (isBeyondRouteOrderHorizon(dateStr, now || deps.now())) {
     if (order.length) {
       await trx('scheduled_services').whereIn('id', order).whereNotNull('route_order').update({ route_order: null });
     }
@@ -419,7 +419,9 @@ async function writeDay(trx, deps, { dateStr, techId, fresh, moves, route, env =
   for (const move of moves) await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart, allowSameTechSameCustomer: true });
   const written = await writeMoves(trx, deps, { dateStr, moves });
   await assertNoClash(trx, deps, { dateStr, techId, written, route, fresh, env });
-  await writeRouteOrder(trx, deps, { dateStr, techId, order: route.order, finalStarts: route.finalStarts });
+  await writeRouteOrder(trx, deps, {
+    dateStr, techId, order: route.order, finalStarts: route.finalStarts, now: (env && env.runNow) || deps.now(),
+  });
   // The applied marker commits WITH the hours, before any post-commit effect: a crash right after the commit still
   // leaves an applied plan that reconcileApplied repairs (self-booking snapshot, visit record, reminders).
   if (planId) {

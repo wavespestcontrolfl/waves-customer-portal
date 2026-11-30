@@ -29,10 +29,19 @@ function routeOrderValueForDate(dateLike, order, now = new Date()) {
   return isBeyondRouteOrderHorizon(dateLike, now) ? null : order;
 }
 
+async function clearFarRouteOrderInUpdates(trx, { serviceId, updates, existingRow = null, now = new Date() }) {
+  if (!updates || updates.route_order == null) return;
+  const routeOrderDate = updates.scheduled_date
+    || existingRow?.scheduled_date
+    || (await trx('scheduled_services').where({ id: serviceId }).first('scheduled_date'))?.scheduled_date;
+  if (isBeyondRouteOrderHorizon(routeOrderDate, now)) updates.route_order = null;
+}
+
 module.exports = {
   ROUTE_ORDER_HORIZON_DAYS,
   routeOrderHorizonCutoff,
   isBeyondRouteOrderHorizon,
   isWithinRouteOrderHorizon,
   routeOrderValueForDate,
+  clearFarRouteOrderInUpdates,
 };
