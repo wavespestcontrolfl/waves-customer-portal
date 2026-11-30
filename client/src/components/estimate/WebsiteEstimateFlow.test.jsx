@@ -180,3 +180,21 @@ it('tells the host page which stage the frame is at — booked on the success ca
   render(<WebsiteEstimateFrame stage="booked"><div>booked</div></WebsiteEstimateFrame>);
   expect(postMessage).toHaveBeenCalledWith({ type: 'waves:estimate-step', stage: 'booked' }, 'https://www.wavespestcontrol.com');
 });
+
+it('exposes slotless approval in website mode when multi-hour office scheduling applies', () => {
+  render(
+    <WebsiteEstimateFlow
+      {...base}
+      canBook
+      bookLabel="Approve Estimate →"
+      bookingTitle="Approve Your Estimate"
+      oneTimeBreakdown={{ items: [{ service: 'bora_care', label: 'Bora-Care Treatment', amount: 2450 }] }}
+      bookingContent={<div>Approve now and our office will call to schedule</div>}
+    />,
+  );
+  const approveButton = screen.getByRole('button', { name: 'Approve Estimate →' });
+  expect(approveButton).toBeEnabled();
+  fireEvent.click(approveButton);
+  expect(screen.getByRole('heading', { name: 'Approve Your Estimate' })).toBeInTheDocument();
+  expect(screen.getByText('Approve now and our office will call to schedule')).toBeInTheDocument();
+});

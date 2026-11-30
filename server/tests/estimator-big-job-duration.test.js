@@ -28,6 +28,7 @@ const {
   MULTI_DAY_THRESHOLD_MINUTES,
   roundUpToQuarterHour,
   estimateLineOnSiteMinutes,
+  stampLineItemDurations,
   estimateVisitDurationSummary,
   evaluateMultiHourOfficeSchedule,
 } = require('../services/pricing-engine/service-duration');
@@ -210,6 +211,25 @@ describe('calibrated estimator job durations (service-duration.js & pricers)', (
     expect(verdict.onSiteMinutes).toBe(198);
     expect(verdict.slotMinutes).toBe(210);
     expect(verdict.multiDay).toBe(false);
+  });
+
+  test('Bora-Care preserves exact estimatedOnSiteMinutes (122m) over rounded laborHrs (2.0h) so >2h hold still trips', () => {
+    const bora = priceBoraCare({ atticSqFt: 540 }, { atticV2: false });
+    expect(bora.laborHrs).toBe(2);
+    expect(bora.estimatedOnSiteMinutes).toBe(122);
+    expect(estimateLineOnSiteMinutes(bora)).toBe(122);
+
+    const [stamped] = stampLineItemDurations([bora]);
+    expect(stamped.estimatedOnSiteMinutes).toBe(122);
+
+    const verdict = evaluateMultiHourOfficeSchedule(
+      { estimate_data: { engineResult: { lineItems: [stamped] } } },
+      null,
+      { serviceMode: 'one_time' },
+    );
+    expect(verdict.multiHourOfficeSchedule).toBe(true);
+    expect(verdict.onSiteMinutes).toBe(122);
+    expect(verdict.slotMinutes).toBe(135);
   });
 
   test('routine 4-service residential Platinum bundle stays self-bookable (never falsely held)', () => {

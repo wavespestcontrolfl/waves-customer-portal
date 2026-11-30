@@ -371,17 +371,21 @@ function foamOnSiteMinutes(line = {}) {
 }
 
 function preSlabOnSiteMinutes(line = {}) {
+  const direct = positiveNumber(line.estimatedOnSiteMinutes);
+  if (direct) return Math.round(direct);
   const hours = positiveNumber(line.laborHrs) ?? positiveNumber(line.laborHours);
   if (hours) return Math.round(hours * 60);
   const slabSqFt = positiveNumber(line.slabSqFt) ?? positiveNumber(line.measurements?.slabSqFt?.value);
-  if (!slabSqFt) return positiveNumber(line.estimatedOnSiteMinutes);
+  if (!slabSqFt) return null;
   const hrs = Math.min(5, Math.max(1, 0.5 + slabSqFt / 1500));
   return Math.round(hrs * 60);
 }
 
 function boraCareOnSiteMinutes(line = {}) {
+  const direct = positiveNumber(line.estimatedOnSiteMinutes);
+  if (direct) return Math.round(direct);
   const hours = positiveNumber(line.laborHrs) ?? positiveNumber(line.laborHours);
-  return hours ? Math.round(hours * 60) : positiveNumber(line.estimatedOnSiteMinutes);
+  return hours ? Math.round(hours * 60) : null;
 }
 
 function dethatchingOnSiteMinutes(line = {}) {

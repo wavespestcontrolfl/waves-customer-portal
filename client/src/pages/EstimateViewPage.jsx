@@ -11244,7 +11244,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         ) : null}
         phone={WAVES_PHONE_DISPLAY} phoneHref={`tel:${WAVES_PHONE_TEL}`}
         callbackContent={<WebsiteCallbackButton token={token} />}
-        canBook={canShowSlotPicker && cta.canAccept} error={<EstimateErrorBanner error={error} />}
+        canBook={(canShowSlotPicker || (multiHourManualScheduleAccept && !staleQuoteNote)) && cta.canAccept}
+        bookLabel={multiHourManualScheduleAccept ? 'Approve Estimate →' : undefined}
+        bookingTitle={multiHourManualScheduleAccept ? 'Approve Your Estimate' : undefined}
+        reviewTitle={multiHourManualScheduleAccept ? 'Confirm Your Approval' : undefined}
+        error={<EstimateErrorBanner error={error} />}
       />
     );
   }

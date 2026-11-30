@@ -90,11 +90,12 @@ export default function WebsiteEstimateFlow({
   services, selected, onFrequencyChange, lockedSection, oneTime,
   oneTimeBreakdown, combinedFrequency, serviceCadenceCombos = [], fees, bookingContent, reviewContent,
   reviewing, busy, timer, phone, phoneHref, canBook, error, callbackContent, quoteNotice,
+  bookLabel = 'Book My Service →', bookingTitle = 'Schedule Your Service', reviewTitle = 'Confirm Your Booking',
 }) {
   const [booking, setBooking] = useState(false);
   const rootRef = useRef(null);
-  const title = reviewing ? 'Confirm Your Booking'
-    : booking ? 'Schedule Your Service' : 'Your Quote';
+  const title = reviewing ? reviewTitle
+    : booking ? bookingTitle : 'Your Quote';
 
   useEffect(() => {
     rootRef.current?.querySelector('h2')?.focus({ preventScroll: true });
@@ -199,7 +200,7 @@ export default function WebsiteEstimateFlow({
               </div>
             ))}
             {/* A notice the page owns (a refused plan quote's banner) takes the place of booking and of the contact line. */}
-            {quoteNotice || (canBook && fullyPriced ? <button type="button" className="website-primary" onClick={() => setBooking(true)}>Book My Service →</button>
+            {quoteNotice || (canBook && fullyPriced ? <button type="button" className="website-primary" onClick={() => setBooking(true)}>{bookLabel}</button>
               : <p>Our team will contact you to arrange your service.</p>)}
             <div className="website-contact-actions">
               {callbackContent}
