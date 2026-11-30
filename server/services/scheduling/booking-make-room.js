@@ -288,10 +288,14 @@ function chainCandidate({ day, startMin, env, request, slot, shiftMin, emptyHour
   const { prev } = neighbours(day.own, startMin, day.home);
   candidate.detourMin = addedDrive(env.legMin, prev, request.point, pointOf(chain.moves[0].row));
   candidate.savingMin = request.bestFree ? request.bestFree.detourMin - candidate.detourMin : null;
-  // The sooner pass (request.soonerCap) swaps the saving bar for the self-serve drive cap; the saving is still logged.
-  if (request.soonerCap) {
-    if (candidate.detourMin > request.soonerCap(day.dateStr, day.techId)) return { reason: 'over_drive_cap' };
-  } else if (candidate.savingMin != null && candidate.savingMin < MIN_SAVING_MIN) return { reason: 'saving_below_bar' };
+  // The sooner pass (request.soonerCap) swaps the saving bar for the self-serve drive cap; the saving-pass offer
+  // enforces both so any offered swap also passes verifyMakeRoomHour's soonerCap proof.
+  if (request.soonerCap && candidate.detourMin > request.soonerCap(day.dateStr, day.techId)) {
+    return { reason: 'over_drive_cap' };
+  }
+  if ((!request.soonerCap || request.enforceSavingBar) && candidate.savingMin != null && candidate.savingMin < MIN_SAVING_MIN) {
+    return { reason: 'saving_below_bar' };
+  }
   return { candidate };
 }
 
@@ -910,11 +914,12 @@ async function loadCheckFacts(conn, deps, { dates, estimateId, excludeServiceIds
   return { env, dayRows, open, caps };
 }
 
-async function runSavingOfferPass(report, { dayRows, open, request, conn, env, budget, caches }) {
+async function runSavingOfferPass(report, { dayRows, open, soonerCap = null, request, conn, env, budget, caches }) {
   if (!request.includeSavingPass || report.sooner.passed.length || report.timedOut || budget.spent() || !request.bestFree) return;
-  const candidates = collectCandidates(dayRows, { open, env, request, report });
+  const savingRequest = soonerCap ? { ...request, soonerCap, enforceSavingBar: true } : request;
+  const candidates = collectCandidates(dayRows, { open, env, request: savingRequest, report });
   report.candidates = candidates.length;
-  await checkCandidates(candidates, { conn, env, request, budget, report, caches, stopAfterPass: true });
+  await checkCandidates(candidates, { conn, env, request: savingRequest, budget, report, caches, stopAfterPass: true });
 }
 
 function buildMakeRoomRequest({ point, durationMin, admit, placement, now, bestFree = null, estimateId = null, excludeServiceIds = [], detourCap, soonerCap, candidateExpectedMinutes, prospectiveService = null, offerOnly = false, includeSavingPass = false }) {
@@ -955,10 +960,10 @@ async function findMakeRoom(report, { conn, pool, point, durationMin, candidateE
   const caches = { blocks: new Map(), routes: new Map(), days: new Map(), moved: new Map() };
   if (offerOnly) {
     // Mode on: offer the earliest passing sooner slot; when no sooner slot passes and a free baseline exists,
-    // fall back to a route-tightening swap (MIN_SAVING_MIN+ drive minutes saved) so existing open days can tighten too.
+    // fall back to a route-tightening swap (MIN_SAVING_MIN+ drive minutes saved) bounded by soonerCap so verifyMakeRoomHour agrees.
     report.offerOnly = true;
     await runSoonerPass(report, { dayRows, pool, open, soonerCap: caps.soonerCap, request, conn, env, budget, caches, offerOnly });
-    await runSavingOfferPass(report, { dayRows, open, request, conn, env, budget, caches });
+    await runSavingOfferPass(report, { dayRows, open, soonerCap: caps.soonerCap, request, conn, env, budget, caches });
     report.passed = report.sooner.passed.length ? report.sooner.passed : report.passed;
     return;
   }

@@ -182,6 +182,14 @@ describe('findMakeRoomOffers: saving-pass opt-in and excludeServiceIds', () => {
     expect(withSaving.hours[0].moves).toEqual([
       expect.objectContaining({ id: 'visit-a', from: '09:00', to: '10:00' }),
     ]);
+
+    // Codex P2: saving-pass must honor confirmation soonerCap so offered slots can actually book.
+    const cappedOut = await findMakeRoomOffers({
+      ...baseArgs,
+      includeSavingPass: true,
+      deps: { ...makeOfferDeps({ rows }), customerMaxDetourMinutes: () => 2 },
+    });
+    expect(cappedOut.hours).toEqual([]);
   });
 
   test('excludeServiceIds removes the caller stop so reschedule targets are not blocked by their own stop', async () => {
@@ -364,6 +372,11 @@ describe('applyMakeRoomAtConfirm: re-verify, locks, chain checks, and fail-close
       expect(okCtx.verifyMakeRoomHour.mock.calls[0][0].excludeServiceIds).toEqual(['svc-self']);
       expect(okCtx.writeMoves).toHaveBeenCalledTimes(1);
       expect(okCtx.assertNoClash).toHaveBeenCalledTimes(1);
+      expect(okCtx.assertNoClash).toHaveBeenCalledWith(
+        okCtx.trx,
+        { writerDeps: true },
+        expect.objectContaining({ excludeServiceIds: ['svc-self'] })
+      );
     });
   });
 });
@@ -506,6 +519,31 @@ describe('booking.js stripMakeRoomFlag & MAKE_ROOM_OFFER_POLICY confirm gate', (
       })).rejects.toMatchObject({ statusCode: 409, code: 'SLOT_TAKEN' });
     });
   });
+
+  test('bookingMakeRoomAdmit preserves south-zone clustered and seeded funnel boundaries', async () => {
+    const mod = require('../routes/booking');
+    const { bookingMakeRoomAdmit } = mod._internals;
+    const offerFunnel = {
+      days: new Set([DAY2]),
+      techDays: new Map([[DAY2, new Set([TECH])]]),
+    };
+    const common = {
+      today: new Date(`${DAY1}T08:00:00Z`),
+      duration: 60,
+      config: { day_start: '08:00', day_end: '18:00', advance_days_min: 0 },
+      shiftOf: () => null,
+      selfServeNotice: false,
+    };
+
+    const clusteredAdmit = bookingMakeRoomAdmit({ ...common, offerFunnel, funnelSeedDate: null });
+    expect(clusteredAdmit({ date: DAY1, windowStart: '09:00', techId: TECH })).toBe(false);
+    expect(clusteredAdmit({ date: DAY2, windowStart: '09:00', techId: TECH })).toBe(true);
+    expect(clusteredAdmit({ date: DAY2, windowStart: '09:00', techId: 'other-tech' })).toBe(false);
+
+    const seededAdmit = bookingMakeRoomAdmit({ ...common, offerFunnel, funnelSeedDate: DAY1 });
+    expect(seededAdmit({ date: DAY1, windowStart: '09:00', techId: TECH })).toBe(true);
+    expect(seededAdmit({ date: '2027-06-17', windowStart: '09:00', techId: TECH })).toBe(false);
+  });
 });
 
 describe('rebooker rescheduleOnce: allowMakeRoom wiring with excludeServiceIds', () => {
@@ -613,13 +651,13 @@ describe('rebooker rescheduleOnce: allowMakeRoom wiring with excludeServiceIds',
         assertAssignableTechnician: jest.fn(async () => undefined),
         shiftLostByDayChange: jest.fn(async () => false),
         shiftExcluding: jest.fn(async () => false),
+        loadTechShifts: jest.fn(async () => new Map()),
       }));
       jest.doMock('../routes/booking', () => ({
         _internals: {
           bookInsertionOffersLive: jest.fn(() => false),
           loadBookingConfig: jest.fn(async () => ({ max_booking_days: 60 })),
           bookingExpectedMinutes: jest.fn(async () => 60),
-          loadTechShifts: jest.fn(async () => new Map()),
           bookingMakeRoomAdmit: jest.fn(() => () => true),
           bookingMakeRoomPlacement: jest.fn(() => async () => true),
           bookingProspectiveService: jest.fn(() => null),

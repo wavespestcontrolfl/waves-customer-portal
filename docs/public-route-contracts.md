@@ -2129,16 +2129,19 @@ unchanged; only which slots the lists hold can differ. With the gate off
 (the default, exactly `true` turns it on, read at call time) the payload is
 byte-identical to today's.
 **Estimate picker, one make-room hour (`GATE_BOOKING_MAKE_ROOM=true`, owner
-2026-11-09 "YES"; the offer and the hold are hour mode only; `shadow` and off
-leave every route byte-identical, and so does capacity mode while no make-room
+2026-11-09 "YES"; expanded to all customer pickers below per owner 2026-11-29;
+the offer, hold and confirm moves are hour mode only; `shadow` and off leave
+every route byte-identical, and so does capacity mode while no make-room
 hold made in hour mode is still live).** `GET /api/public/estimates/:token/available-slots`
-and `/find-slots` may carry ONE extra slot, first in the list: the earliest
-hour on a day before the list's first free day that a regular stop holds and
-can give up by moving later the same day (the sooner rule, at most the
-self-serve drive cap in added drive). It has the same payload shape as every
-other slot (`slotId`, `date`, `windowStart`, `windowEnd`, `durationMinutes`,
-`techId`, `techFirstName`, `routeOptimal`, `nearbyJob`); the `slotId` format is
-unchanged and the make-room marker never reaches the client. It is signed
+and `/find-slots` may carry ONE extra slot: first in the list when on a day
+before the list's first free day (sooner rule), or via the opt-in
+route-tightening saving-pass fallback (`includeSavingPass: true`, bounded by
+BOTH `MIN_SAVING_MIN = 10` minutes saved over `bestFree` AND the self-serve
+drive cap `soonerCap` so every offered slot stays provable at `/reserve` and
+commit) when no sooner-day slot passes on open days. It has the same payload
+shape as every other slot (`slotId`, `date`, `windowStart`, `windowEnd`,
+`durationMinutes`, `techId`, `techFirstName`, `routeOptimal`, `nearbyJob`); the
+`slotId` format is unchanged and the make-room marker never reaches the client. It is signed
 under its own policy (`MAKE_ROOM_OFFER_POLICY`), so a normal or hand-made
 `slotId` can never reach the make-room path. The page waits at most 2.5
 seconds for it and serves the plain free list on a time-out or any error; the
@@ -2206,6 +2209,37 @@ With the gate turned off after a hold was made, the proof finds no chain for
 the empty hour: `/extend` supersedes the hold and the accept answers the
 existing taken-slot message, with nothing moved. No text, email or call goes
 out.
+**All customer picker lanes, make-room offers and transactional commit moves
+(`GATE_BOOKING_MAKE_ROOM=true`, owner 2026-11-29; hour mode only; `shadow`,
+off, or `GATE_SCHEDULING_CAPACITY` live leaves these pickers unchanged).**
+`buildBookingAvailability` (when enabled for `/book` via `/api/booking/availability`
+and `/find-slots`, `/api/public/reservice/:token`, `/api/public/inspection/:token`,
+`/api/public/estimate-assessment/:token`, `/api/public/reschedule/:token` single-visit
+non-reanchor flows, and commercial first-visit) calls `findMakeRoomOffers` with
+`includeSavingPass: true` (bounded by the shared `soonerCap` confirmation drive
+cap, `MAX_WAIT_MS = 2.5s`, south-zone day funnel `offerFunnel` + `funnelSeedDate`,
+and `excludeServiceIds` on reschedules) when eligible and strips any internal
+`make_room` boolean (`stripMakeRoomFlag`) before returning JSON. Public `/book`
+slots minted by Make Room are HMAC-signed under `MAKE_ROOM_OFFER_POLICY`, so
+`/api/booking/confirm` (`verifyBookingOfferAuth` -> `maybeApplyBookingMakeRoom`)
+re-reads `GATE_BOOKING_MAKE_ROOM` live and fails closed (`409`) if the gate is
+off, capacity mode is on, or the token is tampered. Callback pickers
+(`/reservice`, `/inspection`, `/estimate-assessment`, `commercial-first-visit`)
+re-build single-day availability in the confirm handler and pass
+`allowMakeRoom: slot.make_room === true` into `createSelfBooking`, while
+`/reschedule` (`SmartRebooker.reschedule` -> `rescheduleOnce`) passes
+`allowMakeRoom: slot.make_room === true` and `excludeServiceIds: [serviceId]`.
+Before occupancy conflict probes run inside the booking or reschedule
+transaction, `applyMakeRoomAtConfirm` re-verifies the slot (`verifyMakeRoomHour`),
+takes canonical tech-day advisory locks (`lockTechDays`) and `FOR UPDATE` stop
+locks (`lockMakeRoomStops`), re-verifies that the move chain is unchanged and
+free of competing live Make Room holds (`makeRoomChainClash`), and writes the
+moved windows and `booking_make_room` `reschedule_log` rows via
+`writeMakeRoomMoves` (propagating `excludeServiceIds` into `assertNoClash` so a
+rescheduled customer's own pre-move slot never causes a false collision while the
+caller's transaction validates the final state); any gate-off, chain change,
+clash, or operational move refusal fails closed (`409 SLOT_TAKEN` /
+`SLOT_UNAVAILABLE`) with transaction rollback and zero customer messages.
 **Estimate picker, the make-room hour may be on a later day
 (`GATE_MAKE_ROOM_LATER_DAYS=true`, owner 2026-11-12; needs
 `GATE_BOOKING_MAKE_ROOM=true`; off, the default, leaves every route

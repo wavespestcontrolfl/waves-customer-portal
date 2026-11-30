@@ -49,7 +49,7 @@ async function lockMakeRoomStops(trx, payload) {
  * (isRefusalCode); the caller turns them into the ordinary slot-taken answer, and its rollback undoes every write.
  * Returns the written visits for the after-commit steps.
  */
-async function writeMakeRoomMoves(trx, { dateStr, techId, payload, deps = null }) {
+async function writeMakeRoomMoves(trx, { dateStr, techId, payload, deps = null, excludeServiceIds = [] }) {
   const apply = require('../day-replan/apply');
   const writerDeps = deps || loadDeps();
   const moves = payload.moves.map((move) => ({ id: move.id, toStart: minutesOf(move.to), widthMin: Number(move.widthMin) }));
@@ -62,7 +62,8 @@ async function writeMakeRoomMoves(trx, { dateStr, techId, payload, deps = null }
     initiator: MOVED_BY,
     reasonCode: MOVED_BY,
   });
-  await apply._internals.assertNoClash(trx, writerDeps, { dateStr, techId, written });
+  const extraExclude = Array.isArray(excludeServiceIds) && excludeServiceIds.length ? { excludeServiceIds } : {};
+  await apply._internals.assertNoClash(trx, writerDeps, { dateStr, techId, written, ...extraExclude });
   return written;
 }
 
@@ -215,7 +216,13 @@ async function applyMakeRoomAtConfirm(trx, opts) {
   if (!verified.payload) return { applied: false, reason: verified.reason };
 
   try {
-    const written = await writeMakeRoomMoves(trx, { dateStr: input.dateStr, techId: opts.techId, payload: verified.payload });
+    const excludeServiceIds = input.verifyArgs.excludeServiceIds;
+    const written = await writeMakeRoomMoves(trx, {
+      dateStr: input.dateStr,
+      techId: opts.techId,
+      payload: verified.payload,
+      ...(Array.isArray(excludeServiceIds) && excludeServiceIds.length ? { excludeServiceIds } : {}),
+    });
     scheduleMakeRoomAfterCommit(trx, { dateStr: input.dateStr, written });
     return { applied: true, written };
   } catch (err) {

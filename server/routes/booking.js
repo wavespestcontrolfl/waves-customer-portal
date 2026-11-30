@@ -1949,7 +1949,19 @@ function shiftPackingAnchors(anchors, shiftedServiceMinutes) {
   });
 }
 
-function bookingMakeRoomAdmit({ today, duration, config, shiftOf, selfServeNotice, timeOfDay = 'any', technicianId = null, offerFunnel = null }) {
+function makeRoomFunnelAllows(slot, offerFunnel, funnelSeedDate) {
+  if (!offerFunnel?.days) return true;
+  const { onZoneDay } = require('../services/scheduling/zone-day-funnel');
+  return onZoneDay(slot.date, slot.techId, offerFunnel.days, offerFunnel.techDays)
+    || (Boolean(funnelSeedDate) && slot.date === funnelSeedDate && !offerFunnel.days.has(slot.date));
+}
+
+function resolveMakeRoomFunnelSeedDate(offerFunnel, funneledCandidates) {
+  if (!offerFunnel?.days || !Array.isArray(funneledCandidates) || !funneledCandidates.length) return null;
+  return funneledCandidates.some((c) => offerFunnel.days.has(c.date)) ? null : funneledCandidates[0].date;
+}
+
+function bookingMakeRoomAdmit({ today, duration, config, shiftOf, selfServeNotice, timeOfDay = 'any', technicianId = null, offerFunnel = null, funnelSeedDate = null }) {
   const { dayStartMin, dayEndMin } = bookingSlotWindow(config || {});
   const fmtMin = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
   return (slot) => {
@@ -1963,7 +1975,7 @@ function bookingMakeRoomAdmit({ today, duration, config, shiftOf, selfServeNotic
     if (selfServeNotice && !customerWindowAdmits({ startMin, endMin })) return false;
     if (selfServeNotice && violatesSelfServeNotice({ date: slot.date, startTime: fmtMin(startMin) }, today)) return false;
     if (!inTimeOfDay(fmtMin(startMin), timeOfDay)) return false;
-    if (offerFunnel && !dropOtherTruckDays([slot], offerFunnel, (s) => s.techId).length) return false;
+    if (!makeRoomFunnelAllows(slot, offerFunnel, funnelSeedDate)) return false;
     return true;
   };
 }
@@ -2044,7 +2056,7 @@ function buildMakeRoomCandidate({ hour, duration, serviceKey, offerLocationKey }
 
 async function maybeAddBookingMakeRoomSlot({
   allowMakeRoom = null, surface, noCustomerReads, verifiedOnly, lat, lng, duration,
-  rangeFrom, rangeTo, excludeServiceIds = [], candidateMap, offerFunnel, zoneSlug,
+  rangeFrom, rangeTo, excludeServiceIds = [], candidateMap, offerFunnel, funnelSeedDate = null, zoneSlug,
   serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes,
   config, today, shiftOf, selfServeNotice, timeOfDay, technicianId, offerLocationKey, lineRanking,
 }) {
@@ -2070,7 +2082,7 @@ async function maybeAddBookingMakeRoomSlot({
         zoneSlug,
         dateFrom: rangeFrom,
         dateTo: rangeTo,
-        admit: bookingMakeRoomAdmit({ today, duration, config, shiftOf, selfServeNotice, timeOfDay, technicianId, offerFunnel }),
+        admit: bookingMakeRoomAdmit({ today, duration, config, shiftOf, selfServeNotice, timeOfDay, technicianId, offerFunnel, funnelSeedDate }),
         placement: bookingMakeRoomPlacement({ lat, lng, duration, candidateExpectedMinutes, excludeServiceIds, lineRanking }),
       }),
       new Promise((resolve) => { timer = setTimeout(() => resolve(null), MAKE_ROOM_WAIT_MS); }),
@@ -2608,9 +2620,10 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   const funneledCandidates = await funnelOfferPool(stampedCandidates, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
   const routeCandidates = await applyRouteCheck(routeCheck, funneledCandidates);
   const mrMap = new Map(routeCandidates.map((c) => [`${c.date}|${c.start_time}`, c]));
+  const funnelSeedDate = resolveMakeRoomFunnelSeedDate(offerFunnel, funneledCandidates);
   await maybeAddBookingMakeRoomSlot({
     allowMakeRoom, surface, noCustomerReads, verifiedOnly, lat, lng, duration, rangeFrom, rangeTo, excludeServiceIds,
-    candidateMap: mrMap, offerFunnel, zoneSlug, serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes,
+    candidateMap: mrMap, offerFunnel, funnelSeedDate, zoneSlug, serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes,
     config, today, shiftOf, selfServeNotice, timeOfDay, technicianId, offerLocationKey, lineRanking,
   });
   const candidates = [...mrMap.values()];

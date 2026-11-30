@@ -394,9 +394,10 @@ async function maybeApplyRescheduleMakeRoom(trx, {
   }
   const booking = require('../routes/booking');
   const {
-    loadBookingConfig, bookingExpectedMinutes, loadTechShifts,
+    loadBookingConfig, bookingExpectedMinutes,
     bookingMakeRoomAdmit, bookingMakeRoomPlacement, bookingProspectiveService, bookingCapabilityRows,
   } = booking._internals;
+  const { loadTechShifts } = require('./technician-eligibility');
   const { parseHHMM } = require('./scheduling/window-rules');
   const duration = Number(service.estimated_duration_minutes) > 0
     ? Number(service.estimated_duration_minutes)
