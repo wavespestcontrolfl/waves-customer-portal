@@ -809,12 +809,6 @@ const AgronomicWiki = {
       .limit(Math.min(limit, 200));
   },
 
-  // Retired 2026-11-29 (lawn wiki AI rewrites removed); kept as a no-op
-  // for callers like vision-delta.js.
-  async markOutcomePagesStale() {
-    return 0;
-  },
-
   // ────────────────────────────────────────────────────────────
   // getReviewQueue — the exception surface: what actually needs judgment.
   // ────────────────────────────────────────────────────────────

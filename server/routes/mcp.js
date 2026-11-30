@@ -31,6 +31,7 @@ const { embedQuery } = require('../services/llm/embed');
 const { rrfFuse, applyRecencyDecay, vectorRows, chunkFtsRows } = require('../services/knowledge-index/hybrid-search');
 const { toVectorLiteral } = require('../services/knowledge-index/ingest');
 const { filterLiveCompanyFactDocs, isLiveCompanyFactId } = require('../services/knowledge-index/live-snapshots');
+const { RETIRED_SOURCES } = require('../services/knowledge-index/connectors');
 const { recordToolEvent } = require('../services/intelligence-bar/tool-events');
 
 const router = express.Router();
@@ -77,6 +78,7 @@ async function searchIndex(query, { sources = null, limit = 10 } = {}) {
   const sourceFilter = Array.isArray(sources) && sources.length
     ? sources.filter((s) => KNOWN_SOURCES.includes(s))
     : null;
+  if (sourceFilter && !sourceFilter.length) return { usedVector: false, results: [] };
 
   const key = (r) => `${r.source}:${r.source_id}`;
   const toItem = (r) => ({ key: key(r), source: r.source, sourceId: r.source_id, title: r.title, snippet: r.content, metadata: r.metadata });
@@ -182,12 +184,14 @@ function getProtocol(protocolKey) {
 }
 
 async function listSources() {
-  const rows = await db('knowledge_embeddings')
+  const query = db('knowledge_embeddings')
     .select('source')
     .count('id as chunks')
     .max('updated_at as last_updated')
     .groupBy('source')
     .orderBy('source');
+  if (RETIRED_SOURCES.length) query.whereNotIn('source', RETIRED_SOURCES);
+  const rows = await query;
   return { sources: rows.map((r) => ({ source: r.source, chunks: parseInt(r.chunks, 10), lastUpdated: r.last_updated })) };
 }
 

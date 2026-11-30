@@ -63,7 +63,13 @@ describe('Phase 2A+2B: visible_to_techs migration, retired crons, and gate clean
     expect(gatesSrc).not.toContain('lawnWikiPauseLive');
     expect(fs.existsSync(path.join(__dirname, '../services/wiki-yellow-digest.js'))).toBe(false);
 
-    const { CONNECTORS } = require('../services/knowledge-index/connectors');
+    const { CONNECTORS, RETIRED_SOURCES } = require('../services/knowledge-index/connectors');
     expect(CONNECTORS.map((c) => c.source)).not.toContain('wiki');
+    expect(RETIRED_SOURCES).toContain('wiki');
+  });
+
+  test('syncKnowledgeIndex purges retired wiki chunks from knowledge_embeddings', async () => {
+    const ingestSrc = fs.readFileSync(path.join(__dirname, '../services/knowledge-index/ingest.js'), 'utf8');
+    expect(ingestSrc).toMatch(/whereIn\('source', RETIRED_SOURCES\)\.del\(\)/);
   });
 });

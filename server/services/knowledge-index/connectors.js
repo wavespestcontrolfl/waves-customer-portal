@@ -535,4 +535,8 @@ async function loadCorpus(connector) {
   }
 }
 
-module.exports = { CONNECTORS, loadCorpus, speciesTitle, renderSpeciesCustomer, renderSpeciesTech };
+// Corpora retired from active indexing: excluded from retrieval immediately
+// and purged from knowledge_embeddings on each syncKnowledgeIndex() run.
+const RETIRED_SOURCES = ['wiki'];
+
+module.exports = { CONNECTORS, RETIRED_SOURCES, loadCorpus, speciesTitle, renderSpeciesCustomer, renderSpeciesTech };

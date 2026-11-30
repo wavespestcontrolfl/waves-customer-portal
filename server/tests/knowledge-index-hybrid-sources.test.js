@@ -11,9 +11,11 @@ jest.mock('../models/db', () => {
   const chain = () => {
     const qb = {
       filter: null,
+      exclude: null,
       pinLookups: [],
       inner: null,
       whereIn(col, vals) { mockCalls.push(['whereIn', col, vals]); qb.filter = vals; return qb; },
+      whereNotIn(col, vals) { mockCalls.push(['whereNotIn', col, vals]); qb.exclude = vals; return qb; },
       where(arg, ...rest) {
         if (typeof arg === 'function') {
           const sub = { orWhere(o) { qb.pinLookups.push(o); return sub; } };
@@ -34,7 +36,8 @@ jest.mock('../models/db', () => {
           rows = mockPinnedRows.filter((r) => qb.pinLookups.some((o) => o.source === r.source && o.source_id === r.source_id));
         } else {
           const filter = qb.inner ? qb.inner.filter : qb.filter;
-          rows = filter ? mockChunkRows.filter((r) => filter.includes(r.source)) : mockChunkRows;
+          const exclude = qb.inner ? qb.inner.exclude : qb.exclude;
+          rows = mockChunkRows.filter((r) => (!filter || filter.includes(r.source)) && (!exclude || !exclude.includes(r.source)));
         }
         return Promise.resolve(rows).then(resolve, reject);
       },
@@ -68,10 +71,16 @@ beforeEach(() => {
   mockPinnedRows = [row('species', 'large-patch'), row('species_tech', 'large-patch')];
 });
 
-test('no allowlist searches every source', async () => {
+test('no allowlist searches every active source and excludes retired wiki chunks', async () => {
+  mockChunkRows = [row('ops_rule', 'r1'), row('species', 'ghost-ant'), row('wiki', 'product/retired-page')];
   const { results } = await hybridKnowledgeSearch('ghost ants in kitchen');
-  expect(results.map((r) => r.source).sort()).toEqual(['kb', 'ops_rule', 'species', 'wiki']);
-  expect(mockCalls).toEqual([]);
+  expect(results.map((r) => r.source).sort()).toEqual(['kb', 'ops_rule', 'species']);
+  expect(mockCalls).toContainEqual(['whereNotIn', 'source', ['wiki']]);
+});
+
+test('requesting only a retired source returns empty', async () => {
+  expect(await hybridKnowledgeSearch('ghost ants', { sources: ['wiki'] })).toEqual({ results: [], usedVector: false });
+  expect(KnowledgeBridge.unifiedSearch).not.toHaveBeenCalled();
 });
 
 test('allowlist filters chunk lists and drops unlisted kb/wiki', async () => {

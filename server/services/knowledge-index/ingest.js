@@ -19,7 +19,7 @@ const crypto = require('crypto');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { chunkDocument } = require('./chunker');
-const { CONNECTORS, loadCorpus } = require('./connectors');
+const { CONNECTORS, RETIRED_SOURCES, loadCorpus } = require('./connectors');
 const { embedTexts } = require('../llm/embed');
 
 const EMBED_BATCH_SIZE = 64;
@@ -149,8 +149,19 @@ async function syncKnowledgeIndex({ maxEmbeds } = {}) {
       perSource.push({ source: connector.source, skipped: true, error: err.message });
     }
   }
+  let retiredPurged = 0;
+  if (RETIRED_SOURCES.length) {
+    try {
+      retiredPurged = await db('knowledge_embeddings').whereIn('source', RETIRED_SOURCES).del();
+      if (retiredPurged) {
+        logger.info(`[knowledge-index] purged ${retiredPurged} retired chunk(s) (${RETIRED_SOURCES.join(', ')})`);
+      }
+    } catch (err) {
+      logger.error(`[knowledge-index] purge of retired sources (${RETIRED_SOURCES.join(', ')}) failed: ${err.message}`);
+    }
+  }
   const embeds = await embedPending({ maxEmbeds });
-  const summary = { perSource, embeds };
+  const summary = { perSource, retiredPurged, embeds };
   logger.info(`[knowledge-index] sync complete: ${JSON.stringify(summary)}`);
   return summary;
 }
