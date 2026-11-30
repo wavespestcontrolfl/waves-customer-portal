@@ -6,14 +6,32 @@ import {
   RodentSuiteVisual,
   WavesMisterVisual,
 } from './SpecialtyVisualsPrimitives';
+import {
+  HabitatShieldVisual,
+  LawnAddonVisual,
+  PalmInjectionVisual,
+  StingingInsectsVisual,
+  TermiteBarrierVisual,
+} from './SpecialtyRemainingPrimitives';
+
+const BODY_RENDERERS = {
+  rodent_suite: (v) => <RodentSuiteVisual visual={v} />,
+  waves_mister: (v) => <WavesMisterVisual visual={v} />,
+  bed_bug: (v) => <LifecycleCurveVisual visual={v} />,
+  flea: (v) => <LifecycleCurveVisual visual={v} />,
+  palm_injection: (v) => <PalmInjectionVisual visual={v} />,
+  termite_liquid_foam: (v) => <TermiteBarrierVisual visual={v} />,
+  stinging_insects: (v) => <StingingInsectsVisual visual={v} />,
+  lawn_specialty_addons: (v) => <LawnAddonVisual visual={v} />,
+  tick_control: (v) => <HabitatShieldVisual visual={v} />,
+  fire_ants: (v) => <HabitatShieldVisual visual={v} />,
+  non_wdo_inspection: (v) => <HabitatShieldVisual visual={v} />,
+  one_time_and_event: (v) => <HabitatShieldVisual visual={v} />,
+};
 
 function renderFamilyBody(visual) {
-  if (visual.family === 'rodent_suite') return <RodentSuiteVisual visual={visual} />;
-  if (visual.family === 'waves_mister') return <WavesMisterVisual visual={visual} />;
-  if (visual.family === 'bed_bug' || visual.family === 'flea') {
-    return <LifecycleCurveVisual visual={visual} />;
-  }
-  return null;
+  const renderFn = BODY_RENDERERS[visual.family];
+  return renderFn ? renderFn(visual) : null;
 }
 
 export default function SpecialtyReportSection({ visual, live = true }) {

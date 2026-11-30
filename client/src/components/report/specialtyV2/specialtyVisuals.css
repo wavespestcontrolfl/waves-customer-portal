@@ -159,6 +159,25 @@
   animation: svNozzleMist 2.6s ease-out infinite;
 }
 
+.sv-flow-up {
+  animation: svFlowUp 2s ease-in-out infinite;
+}
+
+@keyframes svFlowUp {
+  0% {
+    transform: translateY(8px);
+    opacity: 0.35;
+  }
+  60% {
+    transform: translateY(-6px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-10px);
+    opacity: 0.25;
+  }
+}
+
 @keyframes svSealPulse {
   0%, 100% {
     transform: scale(1);
@@ -205,7 +224,8 @@
 @media (prefers-reduced-motion: reduce) {
   .sv-seal-pulse,
   .sv-wave-shift,
-  .sv-nozzle-ring {
+  .sv-nozzle-ring,
+  .sv-flow-up {
     animation: none !important;
   }
 }
@@ -218,7 +238,8 @@
   }
   .sv-seal-pulse,
   .sv-wave-shift,
-  .sv-nozzle-ring {
+  .sv-nozzle-ring,
+  .sv-flow-up {
     animation: none !important;
   }
 }

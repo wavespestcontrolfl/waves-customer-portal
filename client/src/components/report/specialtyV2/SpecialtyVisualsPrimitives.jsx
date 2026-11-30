@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CheckCircle2, Droplets, Lock, ShieldCheck } from 'lucide-react';
 import { COLORS, FONTS } from '../../../theme-brand';
 
-function ChipGroup({ label, items, sealStyle = false }) {
+export function ChipGroup({ label, items, sealStyle = false }) {
   if (!Array.isArray(items) || !items.length) return null;
   return (
     <div style={{ marginTop: 12 }}>
