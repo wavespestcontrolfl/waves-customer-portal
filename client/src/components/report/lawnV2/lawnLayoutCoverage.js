@@ -33,6 +33,7 @@ export const STANDARD_BODY_COVERAGE = Object.freeze({
   MosquitoReportV2Section: { how: 'declines', key: 'mosquitoReportV2' },
   TermiteReportV2Section: { how: 'declines', key: 'termiteReportV2' },
   CockroachReportV2Section: { how: 'declines', key: 'cockroachReportV2' },
+  SpecialtyReportLiveSlot: { how: 'declines', key: 'specialtyVisualV2' },
   $recordedFindingsList: { how: 'slot', key: 'recordedFindings', note: 'printed inside the Visit Summary card, as the standard page nests it' },
   'host:div#service-timeline': { how: 'hidden', note: 'Visit Timeline, on the brief\'s cut list' },
   LawnVisitTimeline: { how: 'hidden', note: 'Visit Timeline, on the brief\'s cut list' },

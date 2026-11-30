@@ -128,6 +128,7 @@ const PreloadableTypedVisitTimelineCard = createPreloadablePanel(() => import('.
 const PreloadableCompanionSectionHeader = createPreloadablePanel(() => import('../components/report/panels/TypedReportPanels'), (m) => m.CompanionSectionHeader);
 const PreloadableCrossSellCard = createPreloadablePanel(() => import('../components/report/panels/CrossSellCard'));
 const PreloadableCommercialPartnerSection = createPreloadablePanel(() => import('../components/report/commercialV2/CommercialPartnerSection'));
+const PreloadableSpecialtyReportSection = createPreloadablePanel(() => import('../components/report/specialtyV2/SpecialtyReportSection'));
 const PreloadableSmsReportPreview = createPreloadablePanel(() => import('../components/report/panels/SmsReportPreview'));
 const PreloadablePreviewBanner = createPreloadablePanel(() => import('../components/report/panels/PreviewBanner'));
 
@@ -248,6 +249,11 @@ function CommercialPartnerLiveSlot({ data, token, mode }) {
   );
 }
 
+function SpecialtyReportLiveSlot({ data, mode }) {
+  if (mode !== 'live' || !data?.specialtyVisualV2?.family) return null;
+  return <PreloadableSpecialtyReportSection visual={data.specialtyVisualV2} live />;
+}
+
 function CrossSellCard(props) {
   if (props.mode !== 'live' || isCommercialPartnerData(props.data) || !props.data?.crossSell?.serviceKey) return null;
   return <PreloadableCrossSellCard {...props} />;
@@ -293,6 +299,7 @@ const LIVE_CHUNK_PRELOADERS = [
   [(d) => Array.isArray(d.companionReports) && d.companionReports.length > 0, () => PreloadableCompanionSectionHeader.preload()],
   [(d, m) => m === 'live' && Boolean(d.crossSell?.serviceKey), () => PreloadableCrossSellCard.preload()],
   [(d, m) => m === 'live' && Boolean(d.commercialPartner?.enabled), () => PreloadableCommercialPartnerSection.preload()],
+  [(d, m) => m === 'live' && Boolean(d.specialtyVisualV2?.family), () => PreloadableSpecialtyReportSection.preload()],
 ];
 
 async function preloadReportChunks(payload, effectiveMode, { isPreview = false } = {}) {
@@ -349,6 +356,7 @@ if (import.meta.env.MODE === 'test' && typeof window !== 'undefined') {
     PreloadableCompanionSectionHeader.preload(),
     PreloadableCrossSellCard.preload(),
     PreloadableCommercialPartnerSection.preload(),
+    PreloadableSpecialtyReportSection.preload(),
     PreloadableSmsReportPreview.preload(),
     PreloadablePreviewBanner.preload(),
   ]));
@@ -4793,6 +4801,8 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             nextVisitLabel={nextSameServiceLabel}
           />
         )}
+
+        <SpecialtyReportLiveSlot data={data} mode={mode} />
 
         {/* Standalone concern acknowledgment for pest reports WITHOUT the V2
             dashboard (cockroach-family typed reports skip it by design) — the

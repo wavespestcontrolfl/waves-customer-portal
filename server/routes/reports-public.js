@@ -213,6 +213,10 @@ const {
   resolveInspectorLink,
   buildInspectorReadOnlyPayload,
 } = require('../services/service-report/commercial-partner-mode');
+const {
+  buildSpecialtyVisualV2,
+  resolveMistingCalibrationForReport,
+} = require('../services/service-report/specialty-visuals-v2');
 
 function commercialReportModeGateOn() {
   try {
@@ -580,12 +584,19 @@ function sanitizeCommercialPayloadStrings(data, dynamicContext) {
   data.applications = sanitizeApplicationsForCommercial(data.applications);
 }
 
-function attachLiveCommercialAndOffers(basePayload, { commercialPartner, crossSell, referral, staffViewer }) {
+function attachLiveCommercialAndOffers(basePayload, {
+  commercialPartner,
+  specialtyVisualV2,
+  crossSell,
+  referral,
+  staffViewer,
+}) {
   return {
     ...basePayload,
     ...(!commercialPartner && crossSell ? { crossSell } : {}),
     ...(!commercialPartner && referral ? { referral } : {}),
     ...(commercialPartner ? { commercialPartner } : {}),
+    ...(specialtyVisualV2 ? { specialtyVisualV2 } : {}),
     ...(staffViewer ? { staffViewer: true } : {}),
   };
 }
@@ -1040,17 +1051,28 @@ async function buildServiceReportV1ResponseData(service, token, {
     ? { crossSell: null, referral: null }
     : await offersPromise;
 
-  const commercialPartner = await resolveCommercialPartnerForLiveReport({
-    service,
+  const [commercialPartner, mistingCalibration] = await Promise.all([
+    resolveCommercialPartnerForLiveReport({
+      service,
+      data,
+      dynamicContext,
+      mode,
+      preview,
+    }),
+    resolveMistingCalibrationForReport(db, { data, service, mode, preview }),
+  ]);
+  const specialtyVisualV2 = buildSpecialtyVisualV2({
     data,
-    dynamicContext,
+    service,
     mode,
     preview,
+    commercialPartner,
+    mistingCalibration,
   });
 
   return attachLiveCommercialAndOffers(
     { ...data, dynamicContext },
-    { commercialPartner, crossSell, referral, staffViewer },
+    { commercialPartner, specialtyVisualV2, crossSell, referral, staffViewer },
   );
 }
 
