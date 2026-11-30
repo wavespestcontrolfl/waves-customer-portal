@@ -443,10 +443,10 @@ describe('extendReservation enforces the injected no-booking verdict under the l
 
   test('the hook runs on the LOCKED estimate row and throws ESTIMATE_NO_BOOKING', () => {
     expect(fn).toContain('revalidateEstimate = null');
-    expect(fn).toContain('const refusal = await revalidateEstimate(estimate, trx);');
+    expect(fn).toContain('const refusal = await revalidateEstimate(estimate, trx, { holdRow: preRow });');
     expect(fn).toContain("err.code = 'ESTIMATE_NO_BOOKING';");
     // After the FOR UPDATE read of the estimate, not before it.
-    expect(fn.indexOf("const estimate = await trx('estimates')")).toBeLessThan(fn.indexOf('const refusal = await revalidateEstimate(estimate, trx);'));
+    expect(fn.indexOf("const estimate = await trx('estimates')")).toBeLessThan(fn.indexOf('const refusal = await revalidateEstimate(estimate, trx, { holdRow: preRow });'));
   });
 
   test('no route policy leaks into the service', () => {
