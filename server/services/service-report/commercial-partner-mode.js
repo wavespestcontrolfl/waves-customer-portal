@@ -26,7 +26,8 @@ const STATION_PRIORITY = {
   inaccessible: 1,
   not_checked: 2,
   serviced: 3,
-  ok: 4,
+  setup: 4,
+  ok: 5,
 };
 
 /**
@@ -303,17 +304,19 @@ const STATION_STATUS_LABELS = {
   inaccessible: 'Not Accessible',
   not_checked: 'Not Checked This Visit',
   serviced: 'Serviced',
+  setup: 'Set This Visit',
   ok: 'Clear',
 };
 
-function normalizeStationStatus(rawStatus) {
+function normalizeStationStatus(rawStatus, isInitialSetup = false) {
   const value = String(rawStatus == null ? '' : rawStatus).trim().toLowerCase();
   if (!value || value === 'unknown' || value === 'unchecked' || value === 'not_checked') return 'not_checked';
+  if (isInitialSetup && value === 'ok') return 'setup';
   if (Object.prototype.hasOwnProperty.call(STATION_STATUS_LABELS, value)) return value;
   return 'not_checked';
 }
 
-function stationSummaryCopy(total, exceptionCount, notCheckedCount) {
+function stationSummaryCopy(total, exceptionCount, notCheckedCount, setupCount = 0) {
   const plural = total === 1 ? '' : 's';
   if (exceptionCount > 0) {
     return `${exceptionCount} facility station${exceptionCount === 1 ? '' : 's'} flagged first out of ${total} on site`;
@@ -321,17 +324,21 @@ function stationSummaryCopy(total, exceptionCount, notCheckedCount) {
   if (notCheckedCount > 0) {
     return `${total} facility station${plural} on file (${notCheckedCount} without a check recorded this visit)`;
   }
+  if (setupCount > 0) {
+    return `${total} trap${plural} placed this visit`;
+  }
   return `${total} facility station${plural} monitored — all clear`;
 }
 
 /**
- * Sort facility bait stations exceptions-first (activity -> inaccessible -> not_checked -> serviced -> ok).
+ * Sort facility bait stations exceptions-first (activity -> inaccessible -> not_checked -> serviced -> setup -> ok).
  */
 function buildFacilityStationOverview(stationMap) {
   if (!stationMap || !Array.isArray(stationMap.stations) || !stationMap.stations.length) return null;
+  const isInitialSetup = stationMap.initialSetup === true && stationMap.program === 'trapping';
   const stations = stationMap.stations
     .map((s) => {
-      const status = normalizeStationStatus(s.status);
+      const status = normalizeStationStatus(s.status, isInitialSetup);
       const label = s.label || `Station #${s.number || s.id || '?'}`;
       const numberLabel = s.number != null ? `S-${String(s.number).padStart(2, '0')}` : label;
       const cleanNotes = s.notes ? sanitizeBusinessCopy(s.notes, { fallback: '' }) : '';
@@ -348,12 +355,15 @@ function buildFacilityStationOverview(stationMap) {
 
   const exceptionCount = stations.filter((s) => s.status === 'activity' || s.status === 'inaccessible').length;
   const notCheckedCount = stations.filter((s) => s.status === 'not_checked').length;
+  const setupCount = stations.filter((s) => s.status === 'setup').length;
   return {
     program: stationMap.program || 'rodent',
+    initialSetup: isInitialSetup,
     total: stations.length,
     exceptionCount,
     notCheckedCount,
-    summaryLine: stationSummaryCopy(stations.length, exceptionCount, notCheckedCount),
+    setupCount,
+    summaryLine: stationSummaryCopy(stations.length, exceptionCount, notCheckedCount, setupCount),
     stations,
   };
 }
@@ -485,6 +495,8 @@ function buildInspectorReadOnlyPayload({ data = {}, commercialPartner = null } =
       available: true,
       program: data.stationMap.program,
       summary: data.stationMap.summary,
+      ...(data.stationMap.initialSetup === true ? { initialSetup: true } : {}),
+      ...(data.stationMap.setupCountVerified === false ? { setupCountVerified: false } : {}),
       stations: Array.isArray(data.stationMap.stations)
         ? data.stationMap.stations.map((s) => ({
           ...s,

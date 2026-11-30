@@ -7,6 +7,7 @@ const STATION_DEFAULT_NOTES = {
   inaccessible: 'Station was obstructed or inaccessible during this visit.',
   not_checked: 'No station check was recorded on this visit.',
   serviced: 'Station inspected and serviced during this visit.',
+  setup: 'Trap placed during this visit; scheduled for inspection on follow-up.',
   ok: 'Intact and clear with no activity observed on this visit.',
 };
 
@@ -76,7 +77,12 @@ export default function CommercialFacilityStations({ facilityStations, stationMa
 
       {showMap && (
         <div style={{ marginTop: 14 }}>
-          <StationMapCard stationMap={stationMap} variant="plan" hideTitle />
+          <StationMapCard
+            stationMap={stationMap}
+            variant="report"
+            trapPins={stationMap?.program === 'trapping'}
+            hideTitle
+          />
         </div>
       )}
     </section>

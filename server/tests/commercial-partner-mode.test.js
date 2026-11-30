@@ -545,5 +545,79 @@ describe('Phase 3 Commercial Partner Mode', () => {
     expect(uncheckedOverview.summaryLine).not.toMatch(/all clear/i);
     expect(uncheckedOverview.stations.map((s) => s.status)).toEqual(['not_checked', 'ok']);
     expect(uncheckedOverview.stations[0].statusLabel).toBe('Not Checked This Visit');
+
+    // 5. Trapping initialSetup preserves Set This Visit instead of Clear / all clear
+    const setupOverview = buildFacilityStationOverview({
+      program: 'trapping',
+      initialSetup: true,
+      stations: [
+        { id: 't1', number: 1, label: 'Prep Corner', status: 'ok' },
+        { id: 't2', number: 2, label: 'Dry Storage', status: 'ok' },
+      ],
+    });
+    expect(setupOverview.initialSetup).toBe(true);
+    expect(setupOverview.summaryLine).toBe('2 traps placed this visit');
+    expect(setupOverview.stations.map((s) => s.statusLabel)).toEqual(['Set This Visit', 'Set This Visit']);
+  });
+
+  test('Codex round 2 guards: dark routes reject 404 before rate limiters, inspector-link is limited at 5/min, and inspector reads skip narrative generation', async () => {
+    delete process.env.GATE_COMMERCIAL_REPORT_MODE;
+    const darkToken = 'd'.repeat(32);
+    const darkInspector = 'e'.repeat(64);
+    await withServer(async (baseUrl) => {
+      for (let i = 0; i < 22; i += 1) {
+        const res = await fetch(`${baseUrl}/reports/inspector/${darkInspector}/data`);
+        expect(res.status).toBe(404);
+      }
+      const darkMint = await fetch(`${baseUrl}/reports/${darkToken}/inspector-link`, { method: 'POST' });
+      expect(darkMint.status).toBe(404);
+    });
+
+    process.env.GATE_COMMERCIAL_REPORT_MODE = 'true';
+    const rateLimitedToken = 'b'.repeat(32);
+    buildReportV1Data.mockResolvedValue({
+      reportVersion: 'service_report_v1',
+      customerName: 'Bayside Bistro LLC',
+      serviceAddress: '1840 Main St',
+      applications: [],
+    });
+    db.mockImplementation((table) => {
+      if (table === 'service_records') {
+        return makeChain({
+          first: jest.fn().mockResolvedValue({
+            id: 'sr-comm-rl',
+            customer_id: 'cust-comm-rl',
+            service_type: 'Commercial Pest Control',
+            report_template_version: 'service_report_v1',
+            customer_property_type: 'commercial',
+            customer_company_name: 'Bayside Bistro LLC',
+          }),
+        });
+      }
+      if (table === 'service_report_inspector_links') {
+        return makeChain({
+          first: jest.fn().mockResolvedValue({ id: 'link-rl', service_record_id: 'sr-comm-rl' }),
+        });
+      }
+      return makeChain();
+    });
+
+    await withServer(async (baseUrl) => {
+      const inspRes = await fetch(`${baseUrl}/reports/inspector/${VALID_INSPECTOR_TOKEN}/data`);
+      expect(inspRes.status).toBe(200);
+      expect(buildReportV1Data).toHaveBeenCalledWith(
+        expect.any(Object),
+        '',
+        expect.any(Function),
+        expect.objectContaining({ skipNarrativeGeneration: true, preview: true }),
+      );
+
+      for (let i = 0; i < 5; i += 1) {
+        const res = await fetch(`${baseUrl}/reports/${rateLimitedToken}/inspector-link`, { method: 'POST' });
+        expect(res.status).toBe(200);
+      }
+      const sixth = await fetch(`${baseUrl}/reports/${rateLimitedToken}/inspector-link`, { method: 'POST' });
+      expect(sixth.status).toBe(429);
+    });
   });
 });

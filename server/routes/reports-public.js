@@ -315,6 +315,18 @@ async function reportAskBudgetFor(service, req, deps = {}) {
 // 404 would then go out without these headers.
 const REPORT_ASK_PATH_RE = /^\/(?:project\/)?[^/]+\/ask\/?$/i;
 const INSPECTOR_PATH_RE = /^\/inspector(?:\/|$)/i;
+function handleDarkInspectorRequest(req, res) {
+  const path = String(req.path || '');
+  const isInspectorData = req.method === 'GET' && INSPECTOR_PATH_RE.test(path);
+  const isInspectorMint = req.method === 'POST' && /^\/[^/]+\/inspector-link\/?$/i.test(path);
+  if ((isInspectorData || isInspectorMint) && !commercialReportModeGateOn()) {
+    if (isInspectorMint) res.setHeader('Cache-Control', 'no-store');
+    res.status(404).json({ error: 'Report not found' });
+    return true;
+  }
+  return false;
+}
+
 function reportsAskPrivacyHeaders(req, res, next) {
   if (REPORT_ASK_PATH_RE.test(req.path || '')) {
     res.setHeader('Cache-Control', 'no-store');
@@ -325,8 +337,10 @@ function reportsAskPrivacyHeaders(req, res, next) {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.setHeader('Referrer-Policy', 'no-referrer');
   }
+  if (handleDarkInspectorRequest(req, res)) return;
   next();
 }
+
 // Also mounted app-level ahead of the global /api limiter and JSON parser
 // (server/index.js); kept here so the router is self-contained.
 router.use(reportsAskPrivacyHeaders);
@@ -366,13 +380,16 @@ const normalizedEventName = (req) => String(req?.body?.eventName || '').trim();
 // eventName-only predicate silently exempted it and left promoter
 // enrollment behind the 120/min IP-keyed limiter alone.
 const isReferralLinkRequest = (req) => /\/referral-link\/?$/.test(String(req?.path || ''));
+const isInspectorLinkRequest = (req) => /\/inspector-link\/?$/.test(String(req?.path || ''));
 const crossSellActionLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 5,
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => `xsell:${req.params.token || 'anon'}`,
-  skip: (req) => normalizedEventName(req) !== 'cross_sell_requested' && !isReferralLinkRequest(req),
+  skip: (req) => normalizedEventName(req) !== 'cross_sell_requested'
+    && !isReferralLinkRequest(req)
+    && !isInspectorLinkRequest(req),
   message: { error: 'Too many requests. Please try again in a minute.' },
 });
 
@@ -682,6 +699,7 @@ async function buildServiceReportV1ResponseData(service, token, {
   // skipped, and the record-keyed dynamic context (AI summary cache insert,
   // pressure/neighborhood reads) is not built: it has no record to key on.
   preview = false,
+  skipNarrativeGeneration = false,
   // Optional pre-resolved suppression/hold verdict from the route handler to
   // avoid running the hold check a second time on the same request.
   suppressedOrHeld: precomputedSuppressedOrHeld,
@@ -725,6 +743,7 @@ async function buildServiceReportV1ResponseData(service, token, {
     lawnRainfastWatch,
     lawnWaterInRain,
     preview,
+    skipNarrativeGeneration,
   });
   if (!isV1Template) return data;
 
@@ -2735,6 +2754,7 @@ router.get('/inspector/:inspectorToken/data', async (req, res, next) => {
       lawnWateringCloseOut: false,
       lawnRainfastWatch: false,
       lawnWaterInRain: false,
+      skipNarrativeGeneration: true,
       suppressedOrHeld: false,
     });
     if (!v1Data?.commercialPartner) {

@@ -208,4 +208,42 @@ describe('Phase 3 Commercial Partner Mode UI', () => {
 
     await waitFor(() => expect(screen.getByText('Inspector link not available')).toBeInTheDocument());
   });
+
+  it('preserves visit-scoped trap setup semantics in facility station map', () => {
+    const trappingSetupCommercial = {
+      ...SAMPLE_COMMERCIAL,
+      facilityStations: {
+        program: 'trapping',
+        initialSetup: true,
+        total: 1,
+        exceptionCount: 0,
+        summaryLine: '1 trap placed this visit',
+        stations: [
+          { id: 't1', code: 'S-01', label: 'Prep Corner', status: 'setup', statusLabel: 'Set This Visit', notes: null },
+        ],
+      },
+    };
+    const trapStationMap = {
+      available: true,
+      program: 'trapping',
+      initialSetup: true,
+      summary: { total: 1, checked: 1, activity: 0 },
+      stations: [
+        { id: 't1', number: 1, label: 'Prep Corner', status: 'ok', cx: 0.4, cy: 0.5 },
+      ],
+      image: { url: '/api/reports/test/map.svg', width: 640, height: 340 },
+    };
+
+    render(
+      <CommercialPartnerSection
+        commercialPartner={trappingSetupCommercial}
+        stationMap={trapStationMap}
+        live
+      />,
+    );
+
+    expect(screen.getByText('1 trap placed this visit')).toBeInTheDocument();
+    expect(screen.getByText(/Numbered pins show where the traps went out on this visit/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Set this visit/i).length).toBeGreaterThanOrEqual(1);
+  });
 });
