@@ -225,5 +225,15 @@ describe('adminAuth token expiry & silent refresh', () => {
 
     expect(await pendingC).toBeNull();
     expect(localStorage.getItem('waves_admin_token')).toBe(otherUserTok);
+
+    // Case 3: Entry-path check when localStorage already changed BEFORE refresh starts
+    _resetRefreshSessionState();
+    const entryFetch = vi.fn();
+    vi.stubGlobal('fetch', entryFetch);
+    localStorage.setItem('waves_admin_token', tabATok);
+    expect(await refreshAdminSession(oldTok)).toEqual({ token: tabATok, user: { id: 'tech-1', role: 'admin' } });
+    localStorage.setItem('waves_admin_token', otherUserTok);
+    expect(await refreshAdminSession(oldTok)).toBeNull();
+    expect(entryFetch).not.toHaveBeenCalled();
   });
 });

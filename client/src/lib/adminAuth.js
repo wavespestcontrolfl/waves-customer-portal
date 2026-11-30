@@ -224,7 +224,9 @@ export async function refreshAdminSession(expectedToken = null, { signal } = {})
   const current = getAdminAuthToken();
   if (!current) return null;
   if (expectedToken && current !== expectedToken) {
-    return { token: current, user: getAdminUser() };
+    return isSameStaffSessionRenewal(expectedToken, current)
+      ? { token: current, user: getAdminUser() }
+      : null;
   }
   const targetToken = expectedToken || current;
   if (lastFailedRefreshToken && lastFailedRefreshToken === targetToken) return null;
