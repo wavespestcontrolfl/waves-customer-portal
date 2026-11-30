@@ -49,6 +49,9 @@ jest.mock('../services/google-business', () => ({
   getStatus: jest.fn(),
 }));
 
+const adminEmailRouter = require('../routes/admin-email');
+const adminSettingsRouter = require('../routes/admin-settings');
+
 async function withServer(app, fn) {
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -57,6 +60,7 @@ async function withServer(app, fn) {
   try {
     return await fn(baseUrl);
   } finally {
+    server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
   }
 }
@@ -67,7 +71,6 @@ describe('Security hardening: OAuth callbacks and portal CSP', () => {
   });
 
   test('Gmail /oauth/callback redirects safely on error, missing params, and thrown XSS errors', async () => {
-    const adminEmailRouter = require('../routes/admin-email');
     const app = express();
     app.use('/api/admin/email', adminEmailRouter);
 
@@ -90,7 +93,6 @@ describe('Security hardening: OAuth callbacks and portal CSP', () => {
   });
 
   test('GBP /google/auth returns scrubbed JSON errors instead of raw text/html', async () => {
-    const adminSettingsRouter = require('../routes/admin-settings');
     const app = express();
     app.use('/api/admin/settings', adminSettingsRouter);
 

@@ -87,8 +87,11 @@ router.get('/oauth/start', async (req, res) => {
 // (reflected-XSS vector where admin tokens live in localStorage). Log detail
 // server-side and always bounce back to the SPA with a generic outcome flag.
 router.get('/oauth/callback', async (req, res) => {
-  const emailUrl = (outcome) =>
-    `${publicPortalUrl()}/admin/email${outcome ? `?gmailOAuth=${outcome}` : ''}`;
+  const emailUrl = (outcome) => (
+    outcome
+      ? `${publicPortalUrl()}/admin/email?gmailOAuth=${outcome}`
+      : `${publicPortalUrl()}/admin/email`
+  );
   try {
     const { code, state, error, error_description } = req.query;
     if (error) {
