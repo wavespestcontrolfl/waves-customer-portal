@@ -116,17 +116,21 @@ function applyWikiTrustGate(queryBuilder, trustedOnly) {
   return queryBuilder.whereIn('review_status', TRUSTED_STATUSES);
 }
 
-const KB_SEARCH_COLUMNS = ['id', 'slug', 'title', 'category', 'confidence', 'updated_at', 'wiki_entry_id', 'visible_to_techs'];
+const KB_SEARCH_COLUMNS = ['id', 'slug', 'path', 'title', 'category', 'confidence', 'updated_at', 'wiki_entry_id', 'visible_to_techs'];
 const WIKI_SEARCH_COLUMNS = ['id', 'slug', 'title', 'category', 'confidence', 'data_point_count', 'updated_at', 'kb_entry_id', 'review_tier', 'review_status'];
 
 // Audience filter on knowledge_base reads: technician searches require explicit
-// visible_to_techs=true (owner ruling 2026-11-29); legacy kbCategories array or
-// option stays supported when explicitly passed.
+// visible_to_techs=true and always exclude internal wiki/_* aggregate pages
+// (owner ruling 2026-11-29); legacy kbCategories stays supported when passed.
 function applyKbAudienceGate(queryBuilder, audienceOpts) {
   if (!audienceOpts) return queryBuilder;
   if (Array.isArray(audienceOpts)) return queryBuilder.whereIn('category', audienceOpts);
   let qb = queryBuilder;
-  if (audienceOpts.visibleToTechsOnly) qb = qb.where('visible_to_techs', true);
+  if (audienceOpts.visibleToTechsOnly) {
+    qb = qb
+      .where('visible_to_techs', true)
+      .whereRaw("COALESCE(path, '') NOT LIKE 'wiki/_%'");
+  }
   if (audienceOpts.kbCategories) qb = qb.whereIn('category', audienceOpts.kbCategories);
   return qb;
 }

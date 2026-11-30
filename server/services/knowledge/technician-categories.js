@@ -25,7 +25,8 @@ function applyTechnicianKbScope(queryBuilder) {
   return queryBuilder
     .where('visible_to_techs', true)
     .whereRaw('active IS NOT FALSE')
-    .whereRaw("(status = 'active' OR status IS NULL)");
+    .whereRaw("(status = 'active' OR status IS NULL)")
+    .whereRaw("COALESCE(path, '') NOT LIKE 'wiki/_%'");
 }
 
 // "Best Price: $X (<vendor>)" lines written by the legacy sync before the

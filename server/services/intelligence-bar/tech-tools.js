@@ -15,7 +15,7 @@ const { formatAddress } = require('../../utils/address-normalizer');
 const { fetchPropertyForecast, toCoordinate, SERVICE_AREA_DEFAULT_LOCATION } = require('../service-report/application-conditions');
 const { getProtocol: readProtocol, deepStripPriceTokens, stripOwnerOnlyProtocolCostFields } = require('../protocol-reader');
 const { technicianCurrentVisitFilter } = require('../technician-visit-scope');
-const { technicianText } = require('../knowledge/technician-categories');
+const { technicianText, technicianKnowledgeRow } = require('../knowledge/technician-categories');
 const { openInvoiceFacts } = require('../visit-context/balance');
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../inventory-units');
 const { loadActiveAliasRows, activeProductsForAlias } = require('../purchase-receipts/product-matcher');
@@ -660,10 +660,10 @@ async function searchKnowledgeBase(query, { forTech = false, technician = false 
     const kbIds = (claudeopedia || []).map((r) => r.id).filter(Boolean);
     const kbCategoryById = Object.fromEntries((claudeopedia || []).map((r) => [r.id, r.category]));
     const kbRows = kbIds.length
-      ? await db('knowledge_base').whereIn('id', kbIds).select('id', 'content', 'visible_to_techs')
+      ? await db('knowledge_base').whereIn('id', kbIds).select('id', 'path', 'content', 'visible_to_techs', 'status', 'active')
       : [];
     const allowedKbIds = technician
-      ? new Set(kbRows.filter((r) => r.visible_to_techs === true).map((r) => r.id))
+      ? new Set(kbRows.filter((r) => Boolean(technicianKnowledgeRow(r))).map((r) => r.id))
       : null;
     const kbSnippetById = Object.fromEntries(kbRows.map((r) => [
       r.id,

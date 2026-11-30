@@ -43,9 +43,8 @@ describe('Phase 2A: visible_to_techs migration & retired KB crons', () => {
     expect(ops).toContainEqual({ table: 'knowledge_base', dropCol: 'visible_to_techs' });
   });
 
-  test('scheduler.js no longer runs nightly autoSync mirror copies or paid weekly runAIAudit', () => {
+  test('scheduler.js no longer runs the paid weekly Railway KBService.runAIAudit cron', () => {
     const src = fs.readFileSync(path.join(__dirname, '../services/scheduler.js'), 'utf8');
-    expect(src).not.toMatch(/KBService\.autoSync\s*\(/);
     expect(src).not.toMatch(/KBService\.runAIAudit\s*\(/);
   });
 });

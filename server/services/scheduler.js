@@ -9710,15 +9710,26 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // Nightly KB autoSync (3:30 AM) and weekly paid Railway AI audit (Fri 7 AM)
-  // retired 2026-11-29 (owner "ok go"): direct knowledge-index connectors now
-  // read live products, protocols, pricing, COGS and company facts with zero
-  // mirror rows, and written-article staleness checks run at $0/mo on the Mac.
+  // =========================================================================
+  // DAILY 3:30AM — Auto-sync Knowledge Base from live data (products, protocols, pricing, COGS)
+  // Kept running until the mirror-reader retirement PR switches searchFieldIntelligence
+  // and loadKb off auto-sync rows cleanly (owner 2026-11-29 unification).
+  // =========================================================================
+  cron.schedule('30 3 * * *', async () => {
+    logger.info('Running: Knowledge Base auto-sync');
+    try {
+      const KBService = require('./knowledge-base');
+      const result = await KBService.autoSync();
+      logger.info(`KB auto-sync done: ${result.created} created, ${result.updated} updated, ${result.skipped} unchanged`);
+    } catch (err) {
+      logger.error(`KB auto-sync failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
 
   // =========================================================================
   // EVERY 15 MIN — GATE_LAWN_V13 knowledge reconcile: when the gate changes, the
   // lawn protocol KB entries and their knowledge-index chunks follow within one
-  // tick instead of waiting for the 2:40 AM sync. One indexed read when
+  // tick instead of waiting for the 2:40 / 3:30 AM syncs. One indexed read when
   // nothing changed.
   // =========================================================================
   cron.schedule('*/15 * * * *', async () => {
@@ -9729,6 +9740,9 @@ function initScheduledJobs() {
       logger.error(`[kb-sync] lawn knowledge reconcile failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
+
+  // Weekly Friday 7 AM paid Railway AI knowledge audit cron retired 2026-11-29
+  // (owner "ok go"): replaced by $0/mo Monday Mac stale-facts-weekly Check H.
 
   // =========================================================================
   // EVERY 5 MIN — Process any pending call recordings

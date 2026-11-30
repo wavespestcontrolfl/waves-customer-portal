@@ -191,10 +191,12 @@ describe('B3 search_knowledge_base', () => {
     expect(snippet).not.toMatch(/Best Price|Test Vendor|\$/);
   });
 
-  test('a technician search drops any row whose visible_to_techs flag is false even if returned by search', async () => {
+  test('a technician search drops non-visible rows and internal wiki/_* aggregates even if returned by search', async () => {
     state.knowledge_base = [{ id: 1, visible_to_techs: false, content: 'Internal margin SOP' }];
-    const r = await executeTechTool('search_knowledge_base', { query: 'margin' }, TECHNICIAN);
-    expect(r.results).toEqual([]);
+    expect((await executeTechTool('search_knowledge_base', { query: 'margin' }, TECHNICIAN)).results).toEqual([]);
+
+    state.knowledge_base = [{ id: 1, path: 'wiki/_summaries.md', visible_to_techs: true, content: 'All internal summaries' }];
+    expect((await executeTechTool('search_knowledge_base', { query: 'summaries' }, TECHNICIAN)).results).toEqual([]);
   });
 
   test('a priced title loses its price for a technician, in both corpora; an admin keeps it', async () => {
