@@ -482,4 +482,68 @@ describe('Phase 3 Commercial Partner Mode', () => {
       expect(payload.commercialPartner).toBeUndefined();
     });
   });
+
+  test('Codex regression guards: catalogId EPA lookup, full customerCopyViolations guard, completed-work CAPA exclusion, and null station status', async () => {
+    // 1. catalogId lookup in buildEpaSdsPacket
+    const catalogMap = new Map([
+      ['cat-42', {
+        id: 'cat-42',
+        name: 'Advion Cockroach Gel',
+        active_ingredient: 'Indoxacarb',
+        epa_reg_number: '100-1484',
+        label_url: 'https://labels.example.com/advion.pdf',
+        sds_url: 'https://sds.example.com/advion.pdf',
+        signal_word: 'Caution',
+      }],
+    ]);
+    const epaRows = buildEpaSdsPacket({
+      applications: [{ product: { catalogId: 'cat-42', name: 'Advion Cockroach Gel' }, applicationArea: 'Prep line' }],
+      catalogById: catalogMap,
+    });
+    expect(epaRows[0]).toMatchObject({
+      epaReg: '100-1484',
+      labelUrl: 'https://labels.example.com/advion.pdf',
+      sdsUrl: 'https://sds.example.com/advion.pdf',
+    });
+
+    // 2. Full customerCopyViolations guard strips access codes and unconditional safety claims from commercial CAPA
+    const leakedCapa = buildCommercialCapaItems({
+      persistedRows: [
+        { id: 'bad-1', title: 'Gate code is 1234. This pesticide is safe.', detail: 'Call guard', status: 'open' },
+        { id: 'good-1', title: 'Replace loading dock door sweep', detail: '1/4 inch daylight gap at south bay', status: 'open' },
+      ],
+    });
+    expect(leakedCapa.items.map((i) => i.id)).toEqual(['good-1']);
+    expect(JSON.stringify(leakedCapa)).not.toContain('1234');
+    expect(JSON.stringify(leakedCapa)).not.toMatch(/\bsafe\b/i);
+
+    // 3. Completed-work fields (sanitation_areas / sanitation_work_completed) never emit open CAPA items
+    const derivedCompleted = buildCommercialCapaItems({
+      data: {
+        typedReport: {
+          findings: [
+            { fieldKey: 'sanitation_areas', customerLabel: 'Areas serviced', customerValueParts: ['Attic', 'Kitchen'] },
+            { fieldKey: 'sanitation_work_completed', customerLabel: 'Work completed', customerValueParts: ['Removed droppings'] },
+            { fieldKey: 'sanitation_limitations', customerLabel: 'Limitations', customerValueParts: ['No limitations'] },
+            { fieldKey: 'structural_entry_points', customerLabel: 'Entry points', customerValueParts: ['Utility pipe sleeve gap'] },
+          ],
+        },
+      },
+    });
+    expect(derivedCompleted.items.map((i) => i.title)).toEqual(['Limitations', 'Utility pipe sleeve gap']);
+    expect(derivedCompleted.summary).toMatchObject({ total: 2, cleared: 1, open: 1 });
+
+    // 4. Unknown / null station check preserves not_checked instead of declaring Clear / all clear
+    const uncheckedOverview = buildFacilityStationOverview({
+      program: 'rodent',
+      stations: [
+        { id: '1', number: 1, label: 'Dock A', status: null },
+        { id: '2', number: 2, label: 'Dock B', status: 'ok' },
+      ],
+    });
+    expect(uncheckedOverview.notCheckedCount).toBe(1);
+    expect(uncheckedOverview.summaryLine).not.toMatch(/all clear/i);
+    expect(uncheckedOverview.stations.map((s) => s.status)).toEqual(['not_checked', 'ok']);
+    expect(uncheckedOverview.stations[0].statusLabel).toBe('Not Checked This Visit');
+  });
 });

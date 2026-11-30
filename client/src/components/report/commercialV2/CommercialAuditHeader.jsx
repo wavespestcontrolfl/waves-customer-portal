@@ -62,14 +62,37 @@ const LINK_BUTTON_LABELS = {
   error: 'Copy Read-Only Inspector Link',
 };
 
+function formatAuditServiceDate(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const parsed = new Date(`${value}T12:00:00Z`);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    }
+  }
+  const parsed = new Date(value);
+  if (!Number.isNaN(parsed.getTime()) && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+    return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+  return value;
+}
+
 function AuditHeaderMetaStrip({ auditHeader }) {
   const license = auditHeader.fdacsLicense || 'JB351547';
+  const serviceDateLabel = formatAuditServiceDate(auditHeader.serviceDate);
   const applicatorLine = auditHeader.applicatorFdacsId
     ? `${auditHeader.applicatorName} · ID #${auditHeader.applicatorFdacsId}`
     : auditHeader.applicatorName;
 
   return (
     <div className="cp-meta-strip">
+      {serviceDateLabel && (
+        <div className="cp-meta-box">
+          <div className="cp-meta-label">Service Date</div>
+          <div>{serviceDateLabel}</div>
+        </div>
+      )}
       {auditHeader.serviceTypeLabel && (
         <div className="cp-meta-box">
           <div className="cp-meta-label">Service Program</div>

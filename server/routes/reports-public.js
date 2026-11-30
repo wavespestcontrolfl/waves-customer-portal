@@ -555,7 +555,11 @@ function sanitizeCommercialPayloadStrings(data, dynamicContext) {
   if (dynamicContext?.reentry?.customerSummary) {
     dynamicContext.reentry.customerSummary = sanitizeBusinessCopy(dynamicContext.reentry.customerSummary);
   }
-  if (data.summary) data.summary = sanitizeBusinessCopy(data.summary);
+  if (data.summary) {
+    data.summary = sanitizeBusinessCopy(data.summary, {
+      fallback: 'Commercial service completed and documented for audit readiness.',
+    });
+  }
   data.applications = sanitizeApplicationsForCommercial(data.applications);
 }
 
@@ -582,7 +586,7 @@ async function resolveCommercialPartnerForLiveReport({ service, data, dynamicCon
     }
     const productIds = [...new Set(
       (data.applications || [])
-        .map((app) => app?.product?.id || app?.product_id)
+        .map((app) => app?.product?.catalogId ?? app?.product?.id ?? app?.product_id)
         .filter(Boolean),
     )];
     const [catalogRows, persistedCapaRows] = await Promise.all([

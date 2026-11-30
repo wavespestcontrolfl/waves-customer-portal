@@ -184,6 +184,8 @@ describe('Phase 3 Commercial Partner Mode UI', () => {
     );
 
     await waitFor(() => expect(screen.getByText('Read-Only Health Inspector View')).toBeInTheDocument());
+    expect(screen.getByText('Service Date')).toBeInTheDocument();
+    expect(screen.getByText('Nov 29, 2026')).toBeInTheDocument();
     expect(screen.getByText('EPA Labels & Safety Data Sheets (SDS)')).toBeInTheDocument();
     expect(screen.getByText('Serviced perimeter and verified kitchen bait stations.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Copy Read-Only Inspector Link/i })).not.toBeInTheDocument();

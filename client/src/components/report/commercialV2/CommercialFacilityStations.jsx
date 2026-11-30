@@ -5,6 +5,7 @@ import { StationMapCard } from '../../StationMapCard';
 const STATION_DEFAULT_NOTES = {
   activity: 'Activity logged at this station during service; bait checked and refreshed.',
   inaccessible: 'Station was obstructed or inaccessible during this visit.',
+  not_checked: 'No station check was recorded on this visit.',
   serviced: 'Station inspected and serviced during this visit.',
   ok: 'Intact and clear with no activity observed on this visit.',
 };
@@ -27,7 +28,7 @@ export default function CommercialFacilityStations({ facilityStations, stationMa
 
   const activeStation = stations.find((s) => s.id === selectedId) || stations[0] || null;
   const activeDetail = activeStation
-    ? (activeStation.notes || STATION_DEFAULT_NOTES[activeStation.status] || STATION_DEFAULT_NOTES.ok)
+    ? (activeStation.notes || STATION_DEFAULT_NOTES[activeStation.status] || STATION_DEFAULT_NOTES.not_checked)
     : null;
 
   return (

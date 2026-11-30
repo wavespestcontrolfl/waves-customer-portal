@@ -14,16 +14,19 @@
 const crypto = require('crypto');
 const { isCommercialProperty } = require('../pricing-engine/commercial-helpers');
 const { validateCustomerCopy } = require('./customer-copy-forbidden');
+const { customerCopyViolations } = require('./technician-report-copy');
 
 const INSPECTOR_TOKEN_RE = /^[a-f0-9]{64}$/i;
 const MAX_ACTIVE_INSPECTOR_LINKS_PER_RECORD = 5;
 const FDACS_COMMERCIAL_LICENSE = 'JB351547';
+const DEFAULT_BUSINESS_SAFE_FALLBACK = 'Follow label directions and keep staff and guests clear of treated areas until dry.';
 
 const STATION_PRIORITY = {
   activity: 0,
   inaccessible: 1,
-  serviced: 2,
-  ok: 3,
+  not_checked: 2,
+  serviced: 3,
+  ok: 4,
 };
 
 /**
@@ -46,7 +49,7 @@ function isCommercialServiceReport({ service = null, customer = null, property =
  * Strip residential/pet/homeowner phrasing from commercial report copy while
  * keeping meaning accurate and passing validateCustomerCopy().
  */
-function sanitizeBusinessCopy(text) {
+function sanitizeBusinessCopy(text, { fallback = DEFAULT_BUSINESS_SAFE_FALLBACK } = {}) {
   const raw = String(text || '').replace(/\s+/g, ' ').trim();
   if (!raw) return '';
   let out = raw
@@ -64,8 +67,8 @@ function sanitizeBusinessCopy(text) {
     .replace(/\bwhole[-\s]+home\b/gi, 'full-facility');
 
   out = out.replace(/\s+/g, ' ').trim();
-  if (!validateCustomerCopy(out)) {
-    return 'Follow label directions and keep staff and guests clear of treated areas until dry.';
+  if (customerCopyViolations(out).length > 0 || !validateCustomerCopy(out)) {
+    return fallback;
   }
   return out;
 }
@@ -100,22 +103,21 @@ function firstNonEmpty(...values) {
 }
 
 function buildEpaSdsRow(app, catalogById) {
-  const product = app?.product || {};
-  const productId = product.id ?? app?.product_id ?? null;
-  const catalog = productId != null ? (catalogById.get(String(productId)) || null) : null;
-  const name = firstNonEmpty(product.name, catalog?.name);
+  const product = (app && app.product) || {};
+  const productId = firstNonEmpty(product.catalogId, product.id, app && app.product_id);
+  const catalog = (productId && catalogById.get(String(productId))) || {};
+  const name = firstNonEmpty(product.name, catalog.name);
   if (!name) return null;
 
-  const dedupeKey = productId != null ? `id:${productId}` : `name:${name.toLowerCase()}`;
   return {
-    key: dedupeKey,
+    key: productId ? `id:${productId}` : `name:${name.toLowerCase()}`,
     name,
-    activeIngredient: firstNonEmpty(product.active_ingredient, product.activeIngredient, catalog?.active_ingredient),
-    epaReg: formatEpaRegDisplay(firstNonEmpty(product.epa_reg, product.epa_reg_number, catalog?.epa_reg_number)),
-    signalWord: firstNonEmpty(product.signal_word, catalog?.signal_word),
-    labelUrl: safeHttpsUrl(product.label_url || catalog?.label_url),
-    sdsUrl: safeHttpsUrl(product.sds_url || catalog?.sds_url),
-    applicationArea: app?.applicationArea || null,
+    activeIngredient: firstNonEmpty(product.active_ingredient, product.activeIngredient, catalog.active_ingredient),
+    epaReg: formatEpaRegDisplay(firstNonEmpty(product.epa_reg, product.epa_reg_number, catalog.epa_reg_number)),
+    signalWord: firstNonEmpty(product.signal_word, catalog.signal_word),
+    labelUrl: safeHttpsUrl(firstNonEmpty(product.label_url, catalog.label_url)),
+    sdsUrl: safeHttpsUrl(firstNonEmpty(product.sds_url, catalog.sds_url)),
+    applicationArea: (app && app.applicationArea) || null,
   };
 }
 
@@ -150,8 +152,9 @@ function classifyCapaCategory(text) {
 
 function normalizePersistedCapaRow(row) {
   if (!row || !row.title) return null;
-  const title = sanitizeBusinessCopy(row.title);
-  const detail = row.detail ? sanitizeBusinessCopy(row.detail) : null;
+  const title = sanitizeBusinessCopy(row.title, { fallback: '' });
+  const rawDetail = row.detail ? sanitizeBusinessCopy(row.detail, { fallback: '' }) : '';
+  const detail = rawDetail || null;
   if (!title) return null;
   const status = row.status === 'verified_cleared' ? 'verified_cleared' : 'open';
   return {
@@ -169,7 +172,8 @@ function normalizePersistedCapaRow(row) {
 }
 
 const CAPA_FIELD_KEY_RE = /(sanitation|conducive|structural|damage|entry|drain|gap)/i;
-const CAPA_CLEAR_VALUE_RE = /^(none|none observed|no|no concerns|clear|good|intact)$/i;
+const NON_CAPA_COMPLETED_FIELD_RE = /(?:_areas?|_work_completed|_completed|_serviced|_treated|_products?|areas_serviced|work_completed|areas_treated)$/i;
+const CAPA_CLEAR_VALUE_RE = /^(none|none observed|none noted|none found|no|no concerns|no issues|no limitations|clear|good|intact|n\/?a)$/i;
 const CAPA_KEYWORD_RE = /(sanitation|structural|door|sweep|gap|drain|trash|dumpster|seal|clean|conducive|moisture|clutter)/i;
 
 function extractTypedFindingParts(finding) {
@@ -184,7 +188,7 @@ function extractTypedFindingParts(finding) {
 function collectTypedCapaItems(typedFindings, pushItem) {
   for (const f of Array.isArray(typedFindings) ? typedFindings : []) {
     const fKey = String(f?.fieldKey || '');
-    if (!CAPA_FIELD_KEY_RE.test(fKey)) continue;
+    if (!CAPA_FIELD_KEY_RE.test(fKey) || NON_CAPA_COMPLETED_FIELD_RE.test(fKey)) continue;
     const parts = extractTypedFindingParts(f);
     if (!parts.length) continue;
     if (parts.length === 1 && CAPA_CLEAR_VALUE_RE.test(parts[0])) {
@@ -197,6 +201,7 @@ function collectTypedCapaItems(typedFindings, pushItem) {
       continue;
     }
     parts.forEach((part, idx) => {
+      if (CAPA_CLEAR_VALUE_RE.test(part)) return;
       pushItem({
         key: `typed:${fKey}:${idx}`,
         title: part,
@@ -241,12 +246,12 @@ function deriveCapaFromVisit({ data = {} } = {}) {
   const seen = new Set();
 
   const pushItem = ({ key, title, detail = null, status = 'open', category = null }) => {
-    const cleanTitle = sanitizeBusinessCopy(title);
+    const cleanTitle = sanitizeBusinessCopy(title, { fallback: '' });
     if (!cleanTitle) return;
     const normKey = cleanTitle.toLowerCase();
     if (seen.has(normKey)) return;
     seen.add(normKey);
-    const cleanDetail = detail ? sanitizeBusinessCopy(detail) : null;
+    const cleanDetail = detail ? sanitizeBusinessCopy(detail, { fallback: '' }) || null : null;
     items.push({
       id: key,
       category: category || classifyCapaCategory(`${cleanTitle} ${cleanDetail || ''}`),
@@ -293,39 +298,62 @@ function buildCommercialCapaItems({ persistedRows = [], data = {} } = {}) {
   };
 }
 
+const STATION_STATUS_LABELS = {
+  activity: 'Activity Logged',
+  inaccessible: 'Not Accessible',
+  not_checked: 'Not Checked This Visit',
+  serviced: 'Serviced',
+  ok: 'Clear',
+};
+
+function normalizeStationStatus(rawStatus) {
+  const value = String(rawStatus == null ? '' : rawStatus).trim().toLowerCase();
+  if (!value || value === 'unknown' || value === 'unchecked' || value === 'not_checked') return 'not_checked';
+  if (Object.prototype.hasOwnProperty.call(STATION_STATUS_LABELS, value)) return value;
+  return 'not_checked';
+}
+
+function stationSummaryCopy(total, exceptionCount, notCheckedCount) {
+  const plural = total === 1 ? '' : 's';
+  if (exceptionCount > 0) {
+    return `${exceptionCount} facility station${exceptionCount === 1 ? '' : 's'} flagged first out of ${total} on site`;
+  }
+  if (notCheckedCount > 0) {
+    return `${total} facility station${plural} on file (${notCheckedCount} without a check recorded this visit)`;
+  }
+  return `${total} facility station${plural} monitored — all clear`;
+}
+
 /**
- * Sort facility bait stations exceptions-first (activity -> inaccessible -> serviced -> ok).
+ * Sort facility bait stations exceptions-first (activity -> inaccessible -> not_checked -> serviced -> ok).
  */
 function buildFacilityStationOverview(stationMap) {
   if (!stationMap || !Array.isArray(stationMap.stations) || !stationMap.stations.length) return null;
   const stations = stationMap.stations
     .map((s) => {
-      const status = String(s.status || 'ok');
+      const status = normalizeStationStatus(s.status);
       const label = s.label || `Station #${s.number || s.id || '?'}`;
       const numberLabel = s.number != null ? `S-${String(s.number).padStart(2, '0')}` : label;
-      let statusLabel = 'Clear';
-      if (status === 'activity') statusLabel = 'Activity Logged';
-      else if (status === 'inaccessible') statusLabel = 'Not Accessible';
-      else if (status === 'serviced') statusLabel = 'Serviced';
+      const cleanNotes = s.notes ? sanitizeBusinessCopy(s.notes, { fallback: '' }) : '';
       return {
         id: String(s.id ?? s.number ?? label),
         code: numberLabel,
         label,
         status,
-        statusLabel,
-        notes: s.notes ? sanitizeBusinessCopy(s.notes) : null,
+        statusLabel: STATION_STATUS_LABELS[status] || STATION_STATUS_LABELS.not_checked,
+        notes: cleanNotes || null,
       };
     })
     .sort((a, b) => (STATION_PRIORITY[a.status] ?? 9) - (STATION_PRIORITY[b.status] ?? 9));
 
   const exceptionCount = stations.filter((s) => s.status === 'activity' || s.status === 'inaccessible').length;
+  const notCheckedCount = stations.filter((s) => s.status === 'not_checked').length;
   return {
     program: stationMap.program || 'rodent',
     total: stations.length,
     exceptionCount,
-    summaryLine: exceptionCount > 0
-      ? `${exceptionCount} facility station${exceptionCount === 1 ? '' : 's'} flagged first out of ${stations.length} monitored`
-      : `${stations.length} facility station${stations.length === 1 ? '' : 's'} monitored — all clear`,
+    notCheckedCount,
+    summaryLine: stationSummaryCopy(stations.length, exceptionCount, notCheckedCount),
     stations,
   };
 }
@@ -457,10 +485,17 @@ function buildInspectorReadOnlyPayload({ data = {}, commercialPartner = null } =
       available: true,
       program: data.stationMap.program,
       summary: data.stationMap.summary,
-      stations: data.stationMap.stations,
+      stations: Array.isArray(data.stationMap.stations)
+        ? data.stationMap.stations.map((s) => ({
+          ...s,
+          notes: s.notes ? sanitizeBusinessCopy(s.notes, { fallback: '' }) || null : null,
+        }))
+        : [],
       image: data.stationMap.image,
     } : null,
-    visitSummary: data.summary ? sanitizeBusinessCopy(data.summary) : null,
+    visitSummary: data.summary
+      ? sanitizeBusinessCopy(data.summary, { fallback: 'Commercial service completed and documented for audit readiness.' })
+      : null,
     serviceDate: data.serviceDate || null,
     serviceType: data.serviceType || null,
     applications,
