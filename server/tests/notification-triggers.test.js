@@ -294,7 +294,7 @@ describe('notification trigger push tags', () => {
     expect(built.title).toBe('KB audit flagged 2 entries');
     expect(built.body).toContain('Rodent Service Phases: Correct the RUP claim.');
     expect(built.body).toContain('SEO Strategy: Address the doorway-page risk.');
-    expect(built.link).toBe('/admin/kb');
+    expect(built.link).toBe('/admin/knowledge?tab=health');
   });
 
   test('KB audit trigger names where a generated entry is fixed', () => {
