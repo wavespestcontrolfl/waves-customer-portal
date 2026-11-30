@@ -106,7 +106,8 @@ describe('GET /api/tech/knowledge/reference', () => {
         signal_word: 'Caution',
         rei_hours: 0,
         reentry_text: 'Until sprays have dried',
-        rain_free_hours: 2,
+        rainfast_minutes: 60,
+        rain_free_hours: 4,
         max_wind_mph: 10,
         restricted_use: false,
         label_verified_at: '2026-10-01T00:00:00Z',
@@ -121,6 +122,8 @@ describe('GET /api/tech/knowledge/reference', () => {
         active_ingredient: 'Sample AI',
         default_rate: '1.5',
         default_unit: 'oz/acre',
+        rainfast_minutes: 180,
+        rain_free_hours: null,
         label_verified_at: null,
         active: true,
       },
@@ -158,6 +161,8 @@ describe('GET /api/tech/knowledge/reference', () => {
         rateNote: null,
         reiHours: null,
         reentry: 'Until sprays have dried',
+        rainfastMinutes: 60,
+        rainFreeHours: 1,
       });
       expect(verified).not.toHaveProperty('best_price');
       expect(verified).not.toHaveProperty('best_vendor');
@@ -165,14 +170,26 @@ describe('GET /api/tech/knowledge/reference', () => {
       const unverified = body.products.find((p) => p.id === 'prod-unverified');
       expect(unverified.defaultRate).toBeNull();
       expect(unverified.rateNote).toMatch(/label/i);
+      expect(unverified.rainFreeHours).toBe(3);
 
       const metric = body.products.find((p) => p.id === 'prod-ml');
       expect(metric.defaultRate).toBeNull();
       expect(metric.defaultUnit).toBeNull();
 
-      // Protocols: non-empty and completely free of $ tokens or owner cost keys
+      // Protocols: non-empty, free of $ tokens or owner cost keys, and preserves Area Add-On visitType/productHints/labelFacts
       expect(body.protocols.length).toBeGreaterThan(0);
       expect(JSON.stringify(body.protocols)).not.toMatch(/material_cost|labor_cost|costing_assumptions|\$\d/);
+      const areaAddon = body.protocols.find((p) => p.id === 'area_addon');
+      expect(areaAddon).toBeDefined();
+      const fireAntVisit = areaAddon.visits.find((v) => v.visit === 3);
+      expect(fireAntVisit.visitType).toMatch(/fire ant/i);
+      expect(fireAntVisit.productHints).toContain('Topchoice Granular Insecticide');
+      expect(fireAntVisit.labelFacts).toMatchObject({
+        limit: expect.stringMatching(/12 months/i),
+        safety: expect.stringMatching(/certified applicator/i),
+      });
+      const spotVisit = areaAddon.visits.find((v) => v.visit === 2);
+      expect(spotVisit.labelFacts.safety).toMatch(/FIFRA 2\(ee\)/i);
 
       // Species: approved entries present
       expect(Array.isArray(body.species)).toBe(true);

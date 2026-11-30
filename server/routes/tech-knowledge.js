@@ -61,6 +61,47 @@ function safeJsonArray(raw) {
   }
 }
 
+function extractProductHints(visit) {
+  const meta = visit?.lineMeta;
+  if (!meta || typeof meta !== 'object') return [];
+  const hints = [];
+  for (const entry of Object.values(meta)) {
+    if (Array.isArray(entry?.catalogProductHints)) {
+      for (const hint of entry.catalogProductHints) {
+        const text = clean(hint);
+        if (text) hints.push(text);
+      }
+    }
+  }
+  return [...new Set(hints)];
+}
+
+function formatVisitLabelFacts(facts) {
+  if (!facts || typeof facts !== 'object') return null;
+  const out = {
+    rate: facts.rate ? withoutMlLabelRate(clean(facts.rate)) : null,
+    area: clean(facts.area) || null,
+    limit: clean(facts.limit) || null,
+    safety: clean(facts.safety) || null,
+    requiresGrass: clean(facts.requiresGrass) || null,
+  };
+  return Object.values(out).some(Boolean) ? out : null;
+}
+
+function formatProtocolVisit(v) {
+  return {
+    visit: v.visit,
+    month: v.month || null,
+    visitType: clean(v.visit_type) || null,
+    mainGoal: clean(v.main_goal) || null,
+    productHints: extractProductHints(v),
+    primary: withoutMlLabelRate(v.primary || ''),
+    secondary: withoutMlLabelRate(v.secondary || ''),
+    notes: withoutMlLabelRate(v.notes || ''),
+    labelFacts: formatVisitLabelFacts(v.labelFacts),
+  };
+}
+
 function walkProtocolTree(node, keyPath, acc) {
   for (const [key, value] of Object.entries(node || {})) {
     if (!value || typeof value !== 'object') continue;
@@ -73,18 +114,21 @@ function walkProtocolTree(node, keyPath, acc) {
         category: keyPath ? keyPath.split('.')[0] : key,
         notes: Array.isArray(safe.notes) ? safe.notes.map(clean).filter(Boolean) : (safe.notes ? [clean(safe.notes)] : []),
         safetyRules: Array.isArray(safe.safety_rules) ? safe.safety_rules.map(clean).filter(Boolean) : [],
-        visits: safe.visits.map((v) => ({
-          visit: v.visit,
-          month: v.month || null,
-          primary: withoutMlLabelRate(v.primary || ''),
-          secondary: withoutMlLabelRate(v.secondary || ''),
-          notes: withoutMlLabelRate(v.notes || ''),
-        })),
+        visits: safe.visits.map(formatProtocolVisit),
       });
     } else {
       walkProtocolTree(value, fullKey, acc);
     }
   }
+}
+
+function visitSearchBlob(v) {
+  const lf = v.labelFacts || {};
+  return [
+    v.visitType, v.mainGoal, (v.productHints || []).join(' '),
+    v.primary, v.secondary, v.notes,
+    lf.rate, lf.area, lf.limit, lf.safety,
+  ].filter(Boolean).join(' ');
 }
 
 function loadReferenceProtocols(query) {
@@ -99,8 +143,15 @@ function loadReferenceProtocols(query) {
     item.category,
     item.notes.join(' '),
     item.safetyRules.join(' '),
-    item.visits.map((v) => `${v.primary} ${v.secondary} ${v.notes}`).join(' '),
+    item.visits.map(visitSearchBlob).join(' '),
   ], query));
+}
+
+function canonicalRainFreeHours(p) {
+  const rainfastMins = p.rainfast_minutes != null && p.rainfast_minutes !== '' ? Number(p.rainfast_minutes) : null;
+  if (Number.isFinite(rainfastMins) && rainfastMins > 0) return Number((rainfastMins / 60).toFixed(2));
+  const legacyHours = p.rain_free_hours != null && p.rain_free_hours !== '' ? Number(p.rain_free_hours) : null;
+  return Number.isFinite(legacyHours) && legacyHours > 0 ? legacyHours : null;
 }
 
 function productRateFields(p) {
@@ -113,6 +164,7 @@ function productRateFields(p) {
 }
 
 function formatReferenceProduct(p) {
+  const rainfastMins = p.rainfast_minutes != null && p.rainfast_minutes !== '' ? Number(p.rainfast_minutes) : null;
   return {
     id: String(p.id),
     name: technicianText(clean(p.name)),
@@ -124,7 +176,8 @@ function formatReferenceProduct(p) {
     ...productRateFields(p),
     reiHours: p.rei_hours > 0 ? p.rei_hours : null,
     reentry: p.reentry_text || p.reentry_summary || null,
-    rainFreeHours: p.rain_free_hours ?? null,
+    rainfastMinutes: Number.isFinite(rainfastMins) && rainfastMins > 0 ? rainfastMins : null,
+    rainFreeHours: canonicalRainFreeHours(p),
     maxWindMph: p.max_wind_mph ?? null,
     restrictedUse: Boolean(p.restricted_use),
     pollinatorPrecautions: p.pollinator_precautions ? technicianText(p.pollinator_precautions) : null,
@@ -141,7 +194,7 @@ async function loadReferenceProducts(query) {
     .select(
       'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
       'container_size', 'default_rate', 'default_unit', 'signal_word', 'rei_hours',
-      'reentry_text', 'reentry_summary', 'rain_free_hours', 'max_wind_mph',
+      'reentry_text', 'reentry_summary', 'rainfast_minutes', 'rain_free_hours', 'max_wind_mph',
       'restricted_use', 'pollinator_precautions', 'compatibility_notes',
       'label_verified_at', 'label_url', 'sds_url',
     );

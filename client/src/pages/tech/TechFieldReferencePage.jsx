@@ -35,7 +35,17 @@ function flattenReference(data) {
       item.category,
       ...(item.notes || []),
       ...(item.safetyRules || []),
-      ...(item.visits || []).map((v) => `${v.primary || ''} ${v.secondary || ''} ${v.notes || ''}`),
+      ...(item.visits || []).map((v) => [
+        v.visitType,
+        v.mainGoal,
+        ...(v.productHints || []),
+        v.primary,
+        v.secondary,
+        v.notes,
+        v.labelFacts?.rate,
+        v.labelFacts?.limit,
+        v.labelFacts?.safety,
+      ].filter(Boolean).join(' ')),
     ].join(' ').toLowerCase(),
     data: item,
   }));
@@ -102,6 +112,33 @@ function ProductBody({ product }) {
   );
 }
 
+function ProtocolVisitBlock({ visit }) {
+  const facts = visit.labelFacts;
+  return (
+    <div style={{ borderTop: '1px solid var(--tfx-border, #e7e5e4)', paddingTop: 8, display: 'grid', gap: 4 }}>
+      <strong>
+        Visit {visit.visit}
+        {visit.month ? ` (${visit.month})` : ''}
+        {visit.visitType ? ` — ${visit.visitType}` : ''}
+      </strong>
+      {visit.productHints?.length > 0 && (
+        <div><strong>Product:</strong> {visit.productHints.join(', ')}</div>
+      )}
+      {visit.mainGoal && <div className="tf-muted">{visit.mainGoal}</div>}
+      {visit.primary && <div style={{ whiteSpace: 'pre-wrap' }}>{visit.primary}</div>}
+      {visit.secondary && <div className="tf-muted" style={{ whiteSpace: 'pre-wrap' }}>{visit.secondary}</div>}
+      {facts?.rate && <div><strong>Label rate:</strong> {facts.rate}</div>}
+      {facts?.limit && <div><strong>Limit:</strong> {facts.limit}</div>}
+      {facts?.safety && (
+        <div className="tf-alert" style={{ padding: '6px 8px' }}>
+          <strong>Safety:</strong> {facts.safety}
+        </div>
+      )}
+      {visit.notes && <div className="tf-muted">{visit.notes}</div>}
+    </div>
+  );
+}
+
 function ProtocolBody({ protocol }) {
   return (
     <div style={{ display: 'grid', gap: 10, marginTop: 10, fontSize: 14, lineHeight: 1.5 }}>
@@ -116,12 +153,7 @@ function ProtocolBody({ protocol }) {
         </ul>
       )}
       {(protocol.visits || []).map((visit, idx) => (
-        <div key={idx} style={{ borderTop: '1px solid var(--tfx-border, #e7e5e4)', paddingTop: 8 }}>
-          <strong>Visit {visit.visit}{visit.month ? ` (${visit.month})` : ''}</strong>
-          {visit.primary && <div style={{ whiteSpace: 'pre-wrap' }}>{visit.primary}</div>}
-          {visit.secondary && <div className="tf-muted" style={{ whiteSpace: 'pre-wrap' }}>{visit.secondary}</div>}
-          {visit.notes && <div className="tf-muted">{visit.notes}</div>}
-        </div>
+        <ProtocolVisitBlock key={idx} visit={visit} />
       ))}
     </div>
   );
@@ -307,7 +339,7 @@ export default function TechFieldReferencePage() {
                 padding: '6px 12px',
                 fontWeight: active ? 600 : 400,
                 background: active ? 'var(--tfx-accent, #1c1917)' : undefined,
-                color: active ? '#ffffff' : undefined,
+                color: active ? 'var(--tfx-on-accent, #ffffff)' : undefined,
               }}
             >
               {tab.label} ({count})

@@ -35,12 +35,23 @@ const SAMPLE_PAYLOAD = {
   ],
   protocols: [
     {
-      id: 'pest',
-      title: 'Quarterly Pest Protocol',
-      category: 'pest',
-      notes: ['Perimeter barrier plus de-webbing'],
+      id: 'area_addon',
+      title: 'Area Add-On Treatments',
+      category: 'area_addon',
+      notes: ['Apply over the sold area only'],
       safetyRules: ['Keep away from blooms'],
-      visits: [{ visit: 1, month: 'Q1', primary: 'Perimeter spray' }],
+      visits: [{
+        visit: 3,
+        month: 'Any',
+        visitType: 'Fire ant yard (one-time add-on)',
+        productHints: ['Topchoice Granular Insecticide'],
+        primary: 'Broadcast the granules over the lawn.',
+        labelFacts: {
+          rate: '2 lb per 1,000 sq ft',
+          limit: 'Once per 12 months.',
+          safety: 'Restricted-use product: only a certified applicator applies it.',
+        },
+      }],
     },
   ],
   products: [
@@ -99,9 +110,20 @@ describe('TechFieldReferencePage', () => {
     renderPage();
 
     expect(await screen.findByText('Rodent Callback SOP')).toBeInTheDocument();
-    expect(screen.getByText('Quarterly Pest Protocol')).toBeInTheDocument();
+    expect(screen.getByText('Area Add-On Treatments')).toBeInTheDocument();
     expect(screen.getByText('Demand CS')).toBeInTheDocument();
     expect(screen.getByText(/German Cockroach/)).toBeInTheDocument();
+
+    // Selected section chip uses the theme's contrasting foreground token for dark-mode readability
+    const allChip = screen.getByRole('button', { name: 'All (5)' });
+    expect(allChip.style.color).toBe('var(--tfx-on-accent, #ffffff)');
+
+    // Expanding a protocol shows visitType, productHints, and labelFacts
+    fireEvent.click(screen.getByRole('button', { name: /Area Add-On Treatments/ }));
+    expect(screen.getByText(/Fire ant yard/i)).toBeInTheDocument();
+    expect(screen.getByText(/Topchoice Granular Insecticide/)).toBeInTheDocument();
+    expect(screen.getByText(/Once per 12 months/i)).toBeInTheDocument();
+    expect(screen.getByText(/only a certified applicator applies it/i)).toBeInTheDocument();
 
     // Filter to Products and check verified vs withheld label rate
     fireEvent.click(screen.getByRole('button', { name: 'Products (2)' }));
