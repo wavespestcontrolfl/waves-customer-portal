@@ -7,6 +7,7 @@
  * same words; the engine line carries the catalog key so nothing guesses.
  */
 const migration = require('../models/migrations/20261008200000_area_addon_catalog_rows');
+const migration20k = require('../models/migrations/20261130031500_fire_ant_catalog_20k_sync');
 const { AREA_ADDONS } = require('../services/pricing-engine/constants');
 const { classifyCatalogRow } = require('../config/completion-lane-registry');
 const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
@@ -147,6 +148,7 @@ describe('20261008200000 area add-on catalog rows', () => {
   test('price fields are engine outputs: base is the smallest own-visit tier, range spans same-visit low to own-visit high', async () => {
     const db = emptyDb();
     await migration.up(fakeKnex(db));
+    await migration20k.up(fakeKnex(db));
     {
       for (const [key, cfg] of ADDONS) {
         const tiers = cfg.tiers || [undefined];
@@ -162,6 +164,7 @@ describe('20261008200000 area add-on catalog rows', () => {
   test('durations cover the engine on-site minutes at the largest tier, with a 30-minute floor', async () => {
     const db = emptyDb();
     await migration.up(fakeKnex(db));
+    await migration20k.up(fakeKnex(db));
     for (const [, cfg] of ADDONS) {
       const topK = (cfg.tiers ? cfg.tiers[cfg.tiers.length - 1] : 0) / 1000;
       const onSite = cfg.setupMin + cfg.minPer1000 * topK;
