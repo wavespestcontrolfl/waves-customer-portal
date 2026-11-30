@@ -188,4 +188,42 @@ describe('adminAuth token expiry & silent refresh', () => {
     expect(isSameStaffSessionRenewal(oldTok, expiredNew, { id: 'tech-1' }, now)).toBe(false);
     expect(isSameStaffSessionRenewal('opaque-a', 'opaque-b', { id: 'tech-1' }, now)).toBe(false);
   });
+
+  it('reuses a concurrent cross-tab same-session renewal without overwriting it, while still refusing another account login', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const encode = (payload, sig) => {
+      const h = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).replace(/=/g, '');
+      const p = btoa(JSON.stringify(payload)).replace(/=/g, '');
+      return `${h}.${p}.${sig}`;
+    };
+    const base = { technicianId: 'tech-1', role: 'admin', type: 'access', tokenVersion: 2, mfa: true };
+    const oldTok = encode({ ...base, exp: nowSec - 10 }, 'old');
+    const tabATok = encode({ ...base, exp: nowSec + 12 * 3600 }, 'tab-a');
+    const tabBTok = encode({ ...base, exp: nowSec + 12 * 3600 }, 'tab-b');
+    const otherUserTok = encode({ ...base, technicianId: 'tech-2', exp: nowSec + 12 * 3600 }, 'u2');
+
+    // Case 1: Tab A completed renewal while Tab B's refresh was in flight
+    localStorage.setItem('waves_admin_token', oldTok);
+    let resolveB;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((r) => { resolveB = r; })));
+    const pendingB = refreshAdminSession(oldTok);
+    localStorage.setItem('waves_admin_token', tabATok);
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'tech-1', role: 'admin' }));
+    resolveB({ ok: true, status: 200, json: async () => ({ token: tabBTok, user: { id: 'tech-1', role: 'admin' } }) });
+
+    expect(await pendingB).toEqual({ token: tabATok, user: { id: 'tech-1', role: 'admin' } });
+    expect(localStorage.getItem('waves_admin_token')).toBe(tabATok);
+
+    // Case 2: Another staff account signed in while refresh was in flight -> still returns null
+    _resetRefreshSessionState();
+    localStorage.setItem('waves_admin_token', oldTok);
+    let resolveC;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((r) => { resolveC = r; })));
+    const pendingC = refreshAdminSession(oldTok);
+    localStorage.setItem('waves_admin_token', otherUserTok);
+    resolveC({ ok: true, status: 200, json: async () => ({ token: tabBTok, user: { id: 'tech-1', role: 'admin' } }) });
+
+    expect(await pendingC).toBeNull();
+    expect(localStorage.getItem('waves_admin_token')).toBe(otherUserTok);
+  });
 });

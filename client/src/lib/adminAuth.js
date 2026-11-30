@@ -249,7 +249,14 @@ export async function refreshAdminSession(expectedToken = null, { signal } = {})
       throw makeTransientRefreshError(response?.status);
     }
     const latest = getAdminAuthToken();
-    if (!latest || latest !== targetToken) return null;
+    if (!latest) return null;
+    if (latest !== targetToken) {
+      if (isSameStaffSessionRenewal(targetToken, latest)) {
+        lastFailedRefreshToken = null;
+        return { token: latest, user: getAdminUser() || data.user };
+      }
+      return null;
+    }
     lastFailedRefreshToken = null;
     try {
       localStorage.setItem('waves_admin_token', data.token);
