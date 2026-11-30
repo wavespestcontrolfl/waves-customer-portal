@@ -8356,32 +8356,23 @@ function replayLegacyStandaloneFireAntRow(area, legacyPriceReplay, addonCfg, cat
       warnings: [limitVerdict.detail],
     };
   }
-  const onSiteMinutes = Math.ceil(Number(addonCfg.setupMin ?? 6) + 15 + (area / 1000) * Number(addonCfg.minPer1000 ?? 2.5));
-  return {
-    service: 'area_addon_fire_ant_yard',
-    addOnKey: 'fire_ant_yard',
-    catalogServiceKey,
-    name: addonCfg.name || 'Fire Ant Yard Treatment',
-    label: 'Fire Ant Yard Treatment (Annual Broadcast)',
-    areaSqFt: area,
-    onSiteMinutes,
-    price: legacyPriceReplay,
-    discountable: false,
-    quoteRequired: false,
-    detail: `~${area.toLocaleString()} sf yard | Annual TopChoice broadcast (1x/yr label max)`,
-    warnings: [],
-  };
+    const onSiteMinutes = Math.ceil(Number(addonCfg.setupMin ?? 6) + 15 + (area / 1000) * Number(addonCfg.minPer1000 ?? 2.5));
+    return {
+      service: 'area_addon_fire_ant_yard',
+      addOnKey: 'fire_ant_yard',
+      catalogServiceKey,
+      name: addonCfg.name || 'Fire Ant Yard Treatment',
+      label: 'Fire Ant Yard Treatment (Annual Broadcast)',
+      areaSqFt: area,
+      onSiteMinutes,
+      price: legacyPriceReplay,
+      quoteRequired: false,
+      detail: `~${area.toLocaleString()} sf yard | Annual TopChoice broadcast (1x/yr label max)`,
+      warnings: [],
+    };
 }
 
-function priceFireAntYardStandalone(property = {}, options = {}) {
-  const addonCfg = AREA_ADDONS.items?.fire_ant_yard || {
-    name: 'Fire Ant Yard Treatment',
-    serviceKey: 'area_addon_fire_ant_yard',
-    setupMin: 6,
-    minPer1000: 2.5,
-  };
-  const catalogServiceKey = addonCfg.serviceKey || 'area_addon_fire_ant_yard';
-  const area = Math.max(0, Math.round(Number(options.areaSqFt ?? property.lawnSqFt) || 0));
+function buildStandaloneFireAntLine(area, options, catalogServiceKey, addonCfg) {
   if (area <= 0) {
     return {
       service: 'area_addon_fire_ant_yard',
@@ -8410,7 +8401,7 @@ function priceFireAntYardStandalone(property = {}, options = {}) {
   });
   if (line.requiresCustomQuote) {
     const overMaxTier = line.customQuoteReason === 'area_addon_area_above_largest_tier';
-    const tiers = line.tierSqFt || areaAddOnKnobsFor('fire_ant_yard', options.pricingKnobs).tiers;
+    const tiers = areaAddOnKnobsFor('fire_ant_yard', options.pricingKnobs).tiers;
     const maxTier = Array.isArray(tiers) && tiers.length ? tiers[tiers.length - 1] : 20000;
     return {
       ...line,
@@ -8433,6 +8424,18 @@ function priceFireAntYardStandalone(property = {}, options = {}) {
     detail: `~${area.toLocaleString()} sf yard (up to ${line.tierSqFt.toLocaleString()} sf tier) | Annual TopChoice broadcast (1x/yr label max)`,
     warnings: [],
   };
+}
+
+function priceFireAntYardStandalone(property = {}, options = {}) {
+  const addonCfg = AREA_ADDONS.items?.fire_ant_yard || {
+    name: 'Fire Ant Yard Treatment',
+    serviceKey: 'area_addon_fire_ant_yard',
+    setupMin: 6,
+    minPer1000: 2.5,
+  };
+  const catalogServiceKey = addonCfg.serviceKey || 'area_addon_fire_ant_yard';
+  const area = Math.max(0, Math.round(Number(options.areaSqFt ?? property.lawnSqFt) || 0));
+  return buildStandaloneFireAntLine(area, options, catalogServiceKey, addonCfg);
 }
 
 function priceTickControl(property = {}, options = {}) {

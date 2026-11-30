@@ -239,7 +239,7 @@ function standaloneFireAntSpecFields(li = {}) {
   const fields = {};
   if (Number(li.tierSqFt) > 0) fields.tierSqFt = Number(li.tierSqFt);
   if (li.service === 'area_addon_fire_ant_yard') {
-    fields.discountable = false;
+    if (li.discountable === false) fields.discountable = false;
     if (li.pricingKnobs && typeof li.pricingKnobs === 'object') fields.pricingKnobs = li.pricingKnobs;
   }
   return fields;

@@ -242,12 +242,37 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
         expect(row15).toMatchObject({ price: 285, quoteRequired: false });
         expect(row15.requiresCustomQuote).toBeUndefined();
         expect(row15.pricingKnobs).toBeUndefined();
-      }
 
+        // Pre-unification Fire Ant quote with a 10% manual discount keeps its $179.10 net amount on replay.
+        const discountedLegacy = generateEstimate({
+          lawnSqFt: 5000,
+          services: { fireAnt: { areaSqFt: 5000 } },
+          savedEstimateReplay: true,
+          manualDiscount: { type: 'PERCENT', value: 10, label: 'Legacy 10%' },
+          ...areaAddOnReplayOverrides(preUnification5k),
+          ...savedNewServicesV1ReplayOverrides(preUnification5k),
+        });
+        const discountedRow = discountedLegacy.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
+        expect(discountedRow).toMatchObject({ price: 199, manualFinalOneTime: 179.1 });
+        expect(discountedLegacy.summary.oneTimeTotal).toBe(179.1);
+      }
     } finally {
       GLOBAL.LABOR_RATE = savedLabor;
       AREA_ADDONS.items.fire_ant_yard.tiers = savedTiers;
     }
+
+    // New unified Fire Ant quotes are non-discountable under manual discounts too.
+    process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = 'true';
+    const unifiedManualDiscount = generateEstimate({
+      lawnSqFt: 5000,
+      services: { fireAnt: { areaSqFt: 5000 } },
+      manualDiscount: { type: 'PERCENT', value: 10, label: 'Should not apply' },
+    });
+    expect(unifiedManualDiscount.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard')).toMatchObject({
+      price: 129,
+      discountable: false,
+    });
+    expect(unifiedManualDiscount.summary.oneTimeTotal).toBe(129);
 
     // Forged client savedStandaloneFireAntPrice is stripped and cannot override live $129 pricing.
     process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = 'true';
