@@ -2276,7 +2276,6 @@ export default function EstimateToolViewV2({
     fireAntAreaSqFt: "",
     svcTickControl: false,
     tickAreaSqFt: "",
-    tickVisits: "1",
     fleaOfferKey: "flea_elimination_two_visit",
     fleaComplexity: "light",
     fleaExteriorSourceSuspected: false,
@@ -5092,7 +5091,7 @@ export default function EstimateToolViewV2({
           boracareAtticDifficulty: form.boracareAtticDifficulty || "standard",
         } : {}),
         ...(form.svcFireAnt ? { fireAntAreaSqFt: parsePositiveNumber(form.fireAntAreaSqFt) || undefined } : {}),
-        ...(form.svcTickControl ? { tickAreaSqFt: parsePositiveNumber(form.tickAreaSqFt) || undefined, tickVisits: parseInt(form.tickVisits, 10) || 1 } : {}),
+        ...(form.svcTickControl ? { tickAreaSqFt: parsePositiveNumber(form.tickAreaSqFt) || undefined } : {}),
         preslabSqft,
         preslabProductKey: form.preslabProductKey || "termidor_sc",
         preslabLabelConfirmed: !!form.preslabLabelConfirmed,
@@ -9021,6 +9020,27 @@ export default function EstimateToolViewV2({
                   </div>
                 </div>
               )}
+              {/* New quotes only: hidden while the gate is off, unless this estimate already carries it
+                  (a reopened draft keeps the box so the rep sees it and the server's refusal, never a silent drop). */}
+              {(deadAnimalAvailable || form.svcRodentDeadAnimal) && (
+                <>
+                  <CheckboxV2 k="svcRodentDeadAnimal" label="Dead Rodent Removal & Odor Treatment" />
+                  {form.svcRodentDeadAnimal && (
+                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+                      <Field label="Access (required)" id="estimate-deadAnimalAccess" className="mb-4">
+                        <SelectV2 k="deadAnimalAccess" options={DEAD_ANIMAL_ACCESS_OPTIONS} />
+                      </Field>
+                      <div className="text-14 text-zinc-600" data-testid="dead-animal-note">
+                        {form.deadAnimalAccess === "in_wall"
+                          ? "Custom quote: the price is set after we look at the opening."
+                          : form.deadAnimalAccess
+                            ? "Fixed price. It drops when this estimate has other rodent work."
+                            : "Pick the access. With no access chosen this line is a custom quote."}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
               {/* Legacy Wire Mesh / Bird Box checkboxes removed — folded into Rodent Exclusion V2 above */}
               </div>
               <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
@@ -9068,27 +9088,6 @@ export default function EstimateToolViewV2({
               </div>
               <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
                 <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Exclusion & Guarantee</div>
-              {/* New quotes only: hidden while the gate is off, unless this estimate already carries it
-                  (a reopened draft keeps the box so the rep sees it and the server's refusal, never a silent drop). */}
-              {(deadAnimalAvailable || form.svcRodentDeadAnimal) && (
-                <>
-                  <CheckboxV2 k="svcRodentDeadAnimal" label="Dead Rodent Removal & Odor Treatment" />
-                  {form.svcRodentDeadAnimal && (
-                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-                      <Field label="Access (required)" id="estimate-deadAnimalAccess" className="mb-4">
-                        <SelectV2 k="deadAnimalAccess" options={DEAD_ANIMAL_ACCESS_OPTIONS} />
-                      </Field>
-                      <div className="text-14 text-zinc-600" data-testid="dead-animal-note">
-                        {form.deadAnimalAccess === "in_wall"
-                          ? "Custom quote: the price is set after we look at the opening."
-                          : form.deadAnimalAccess
-                            ? "Fixed price. It drops when this estimate has other rodent work."
-                            : "Pick the access. With no access chosen this line is a custom quote."}
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
               <CheckboxV2 k="svcExclusion" label="Rodent Exclusion Service" />
               {form.svcExclusion && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200 space-y-3">

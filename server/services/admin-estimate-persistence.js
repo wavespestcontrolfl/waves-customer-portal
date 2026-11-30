@@ -1268,10 +1268,11 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // legitimately earns the perk while a one-time-only lead cannot forge it.
   v1Input = sanitizeClientIdentityFields({ ...v1Input });
   applyStoredYear1PrepaySignal(v1Input, deps.storedEstimateData, deps.replaySavedPricingKnobs, deps.storedEstimateRow);
-  // The replay exemption of the lawn pricer's v13 bahia review is server-declared (the replay branch
-  // below): a browser-posted copy of either field is never honored.
+  // The replay exemption of the lawn pricer's v13 bahia review and saved new-services V1 keys is
+  // server-declared (the replay branch below): a browser-posted copy is never honored.
   delete v1Input.savedEstimateReplay;
   delete v1Input.addedServiceKeys;
+  delete v1Input.savedNewServicesV1Keys;
   delete v1Input.verifiedActiveMonthlyCommercialPestPlan;
   if (deps.verifiedActiveMonthlyCommercialPestPlan === true) {
     v1Input.verifiedActiveMonthlyCommercialPestPlan = true;
@@ -1358,8 +1359,9 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     const tsKnobs = require('./estimate-tree-shrub-knob-replay')
       .treeShrubKnobSignalForReplay(estimateData);
     if (tsKnobs) v1Input.treeShrubPricingKnobs = tsKnobs;
-    // Area add-on price knobs: the same stored-row reader the public replay uses.
+    // Area add-on price knobs and saved Estimator New Services V1 keys: shared stored-row readers.
     Object.assign(v1Input, require('./estimate-area-addon-knob-replay').areaAddOnReplayOverrides(estimateData));
+    Object.assign(v1Input, require('./estimate-new-services-v1-replay').savedNewServicesV1ReplayOverrides(estimateData));
     // Flea interior size basis: a flea package quoted on the ground-floor footprint keeps that basis (owner ruling 2026-11-26).
     Object.assign(v1Input, require('./estimate-flea-size-replay').fleaSizeReplayOverrides(estimateData));
     // Termite station-cost snapshot (plan 2026-09-03 §A1) — same reader the

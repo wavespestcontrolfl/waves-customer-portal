@@ -75,6 +75,23 @@ function storedAreaAddOnRows(estimateData, options = {}) {
   return areaAddOnRowsIn(storedEstimateContainer(data, options) || data);
 }
 
+const isStandaloneFireAntRow = (row) => isRecord(row) && row.service === 'area_addon_fire_ant_yard';
+function standaloneFireAntRowsIn(container) {
+  const nested = container.results && container.results.oneTime;
+  return [
+    container.oneTime && container.oneTime.items, container.oneTime && container.oneTime.specItems,
+    nested && nested.items, nested && nested.specItems,
+    container.specItems, container.quoteRequiredItems, container.lineItems,
+  ].filter(Array.isArray).flat().filter(isStandaloneFireAntRow);
+}
+function storedStandaloneFireAntRows(estimateData, options = {}) {
+  const data = parseStoredData(estimateData);
+  if (!data) return [];
+  const containers = [data.result, data.engineResult].filter(isRecord);
+  if (containers.length && !containers.some((container) => standaloneFireAntRowsIn(container).length)) return [];
+  return standaloneFireAntRowsIn(storedEstimateContainer(data, options) || data);
+}
+
 // The stored rows of the mosquito misting system (GATE_MOSQUITO_MISTING): the mapped recurring plan row, its one-time
 // install item, the quote-required copy and the raw engine line, from the same authoritative container.
 // A commercial misting request is a manual-quote row of the commercial family that keeps the misting identity only in
@@ -258,5 +275,5 @@ function resolveEstimateLines(data, { pricingAuthority = null, collectors, setup
 const proposalIsAuthoritative = (data) => data?.proposal?.enabled === true;
 
 module.exports = {
-  proposalIsAuthoritative, authoritativeEstimateResult, resolveEstimateLines, containerPricesAnything, storedEstimateContainer, storedAreaAddOnRows, storedPreSlabTermiticideRows, storedTrenchingRows, storedBoraCareRows, storedMistingRows, storedRodentExclusionRows, exclusionRowsIn,
+  proposalIsAuthoritative, authoritativeEstimateResult, resolveEstimateLines, containerPricesAnything, storedEstimateContainer, storedAreaAddOnRows, storedStandaloneFireAntRows, storedPreSlabTermiticideRows, storedTrenchingRows, storedBoraCareRows, storedMistingRows, storedRodentExclusionRows, exclusionRowsIn,
 };

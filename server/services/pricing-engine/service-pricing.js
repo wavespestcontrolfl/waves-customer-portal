@@ -8334,8 +8334,11 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
   };
 }
 
-function priceStandaloneFireAnt(property = {}, options = {}) {
-  const addonCfg = AREA_ADDONS.items?.fire_ant_yard || { serviceKey: 'area_addon_fire_ant_yard', materialPer1000: 3.66, setupMin: 6, minPer1000: 2.5, maxPerYear: 1 };
+function priceFireAntYardStandalone(property = {}, options = {}) {
+  const addonCfg = AREA_ADDONS.items?.fire_ant_yard || {
+    name: 'Fire Ant Yard Treatment',
+    serviceKey: 'area_addon_fire_ant_yard',
+  };
   const catalogServiceKey = addonCfg.serviceKey || 'area_addon_fire_ant_yard';
   const area = Math.max(0, Math.round(Number(options.areaSqFt ?? property.lawnSqFt) || 0));
   if (area <= 0) {
@@ -8343,65 +8346,46 @@ function priceStandaloneFireAnt(property = {}, options = {}) {
       service: 'area_addon_fire_ant_yard',
       addOnKey: 'fire_ant_yard',
       catalogServiceKey,
+      name: addonCfg.name || 'Fire Ant Yard Treatment',
       label: 'Fire Ant Yard Treatment (Annual Broadcast)',
       areaSqFt: 0,
       price: null,
+      discountable: false,
       quoteRequired: true,
       requiresMeasurement: true,
       warnings: ['Treatable yard sq ft is required for Fire Ant Yard Treatment.'],
     };
   }
-  if (area > 20000) {
+  const line = priceAreaAddOn('fire_ant_yard', {
+    areaSqFt: area,
+    visitContext: 'standalone',
+    history: options.history,
+    pricingKnobs: options.pricingKnobs,
+    [BYPASS_AREA_ADDON_GATE]: true,
+  });
+  if (line.requiresCustomQuote) {
+    const overMaxTier = line.customQuoteReason === 'area_addon_area_above_largest_tier';
+    const tiers = line.tierSqFt || areaAddOnKnobsFor('fire_ant_yard', options.pricingKnobs).tiers;
+    const maxTier = Array.isArray(tiers) && tiers.length ? tiers[tiers.length - 1] : 20000;
     return {
+      ...line,
       service: 'area_addon_fire_ant_yard',
-      addOnKey: 'fire_ant_yard',
       catalogServiceKey,
-      label: 'Fire Ant Yard Treatment — Custom Quote',
-      areaSqFt: area,
-      price: null,
-      quoteRequired: true,
-      requiresCustomQuote: true,
-      customQuoteReason: 'Fire ant yard treatment over 20,000 sq ft requires a custom quote',
-      warnings: ['Properties above 20,000 sq ft require a custom quote.'],
+      label: overMaxTier ? 'Fire Ant Yard Treatment — Custom Quote' : 'Fire Ant Yard Treatment — Staff Review Required',
+      warnings: overMaxTier
+        ? [`Properties above ${Number(maxTier).toLocaleString()} sq ft require a custom quote.`]
+        : (line.detail ? [line.detail] : []),
     };
   }
-  const limitVerdict = areaAddOnLimitVerdict('fire_ant_yard', options.history);
-  if (limitVerdict) {
-    return {
-      service: 'area_addon_fire_ant_yard',
-      addOnKey: 'fire_ant_yard',
-      catalogServiceKey,
-      label: 'Fire Ant Yard Treatment — Staff Review Required',
-      areaSqFt: area,
-      price: null,
-      detail: limitVerdict.detail,
-      requiresManualReview: true,
-      manualReviewReasons: [limitVerdict.reason],
-      quoteRequired: true,
-      requiresCustomQuote: true,
-      customQuoteReason: limitVerdict.reason,
-      ...(limitVerdict.nextAllowedOn ? { limit: { count: limitVerdict.count, max: limitVerdict.max, lastAppliedOn: limitVerdict.lastAppliedOn, nextAllowedOn: limitVerdict.nextAllowedOn } } : {}),
-      warnings: [limitVerdict.detail],
-    };
-  }
-  const k = area / 1000;
-  const materialCost = k * Number(addonCfg.materialPer1000 ?? 3.66);
-  const driveMin = Number(GLOBAL.DRIVE_TIME ?? 25);
-  const onSiteMinutes = Math.ceil(Number(addonCfg.setupMin ?? 6) + 15 + k * Number(addonCfg.minPer1000 ?? 2.5));
-  const laborMin = onSiteMinutes + driveMin;
-  const laborCostVal = (laborMin / 60) * GLOBAL.LABOR_RATE;
-  const rawPrice = Math.round((materialCost + laborCostVal + 12) / 0.45);
-  const price = Math.max(199, rawPrice);
+  const onSiteMinutes = line.costs?.onSiteMin != null ? Math.ceil(line.costs.onSiteMin) : undefined;
   return {
+    ...line,
     service: 'area_addon_fire_ant_yard',
-    addOnKey: 'fire_ant_yard',
     catalogServiceKey,
     label: 'Fire Ant Yard Treatment (Annual Broadcast)',
-    areaSqFt: area,
-    onSiteMinutes,
-    price,
-    detail: `~${area.toLocaleString()} sf yard | Annual TopChoice broadcast (1x/yr label max)`,
     quoteRequired: false,
+    ...(onSiteMinutes !== undefined ? { onSiteMinutes } : {}),
+    detail: `~${area.toLocaleString()} sf yard (up to ${line.tierSqFt.toLocaleString()} sf tier) | Annual TopChoice broadcast (1x/yr label max)`,
     warnings: [],
   };
 }
@@ -9827,8 +9811,8 @@ function priceFlea(property = {}) {
   };
 }
 
-function priceTopDressing(lawnSqFt, depth = 'eighth', hasRecurringLawn = false) {
-  const lawnEst = hasRecurringLawn ? lawnSqFt : lawnSqFt * 0.65;
+function priceTopDressing(lawnSqFt, depth = 'eighth', _hasRecurringLawn = false) {
+  const lawnEst = Number(lawnSqFt) || 0;
   const k = lawnEst / 1000;
   const cfg = SPECIALTY.topDressing[depth];
 
@@ -10100,6 +10084,9 @@ function priceDethatching(lawnSqFt, options = {}) {
 // AREA ADD-ON TREATMENTS (cost-plus, tiered by treated area)
 // ============================================================
 const AREA_ADDON_VISIT_CONTEXTS = ['standalone', 'sameTripAddOn'];
+// Module-private bypass symbol for standalone Fire Ant (GATE_ESTIMATOR_NEW_SERVICES_V1), so external callers and JSON
+// inputs can never pass a truthy flag to circumvent GATE_AREA_ADDONS on priceAreaAddOn.
+const BYPASS_AREA_ADDON_GATE = Symbol('bypassAreaAddonGate');
 
 // What a line says about its visit. One own visit carries ONE drive allowance
 // for every add-on on it (priceAreaAddOnList): the line that carries it says
@@ -10194,7 +10181,7 @@ function normalizeAreaAddOnInput(addOnKey, options = {}) {
 // another add-on on the same visit (the visit is chosen once for the whole
 // group, see priceAreaAddOnList).
 function priceAreaAddOn(addOnKey, options = {}) {
-  assertAreaAddOnsEnabled();
+  if (!options || !options[BYPASS_AREA_ADDON_GATE]) assertAreaAddOnsEnabled();
   const {
     cfg, visitContext, areaSqFt, tierSqFt, grassTrack,
   } = normalizeAreaAddOnInput(addOnKey, options);
@@ -11615,7 +11602,7 @@ module.exports = {
   pricePestControlUnitBand, priceOneTimePestUnitBand, unitBandQuoteRequiredLine,
   priceTrenching, priceBoraCare, pricePreSlabTermiticide, pricePreSlabTermidor,
   priceGermanRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
-  priceStandaloneFireAnt, priceTickControl, priceBedBug, priceBedBugTreatment, priceWDO, priceFlea, priceFleaExterior,
+  priceFireAntYardStandalone, priceTickControl, priceBedBug, priceBedBugTreatment, priceWDO, priceFlea, priceFleaExterior,
   priceTopDressing, priceDethatching,
   priceAreaAddOn,
   priceAreaAddOnList,

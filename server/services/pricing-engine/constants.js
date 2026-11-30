@@ -1769,7 +1769,7 @@ const AREA_ADDONS = {
       materialPer1000: 3.66,
       setupMin: 6,
       minPer1000: 2.5,
-      tiers: [3000, 5000, 8000],
+      tiers: [3000, 5000, 8000, 12000, 16000, 20000],
       maxPerYear: 1,
       limitProduct: 'Topchoice Granular Insecticide',
     },

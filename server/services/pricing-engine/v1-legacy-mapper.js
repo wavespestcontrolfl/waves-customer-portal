@@ -1256,7 +1256,11 @@ function mapV1ToLegacyShape(v1Result) {
         ...(li.catalogServiceKey ? { catalogServiceKey: li.catalogServiceKey } : {}),
         ...(li.addOnKey ? { addOnKey: li.addOnKey } : {}),
         ...(Number(li.areaSqFt) > 0 ? { areaSqFt: Number(li.areaSqFt) } : {}),
+        ...(Number(li.tierSqFt) > 0 ? { tierSqFt: Number(li.tierSqFt) } : {}),
         ...(Number(li.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(li.onSiteMinutes)) } : {}),
+        ...(li.service === 'area_addon_fire_ant_yard' && li.pricingKnobs && typeof li.pricingKnobs === 'object'
+          ? { pricingKnobs: li.pricingKnobs } : {}),
+        ...(li.service === 'area_addon_fire_ant_yard' ? { discountable: false } : {}),
         // Accepted NET after a manual discount hit this specialty line —
         // `price` stays GROSS, same contract as the ONE_TIME_SERVICES
         // branch. Zero is a real accepted value.
