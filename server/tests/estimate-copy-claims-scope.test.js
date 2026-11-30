@@ -63,7 +63,7 @@ describe('estimate guarantee scope', () => {
     ['a commercial pest section', { key: 'commercial_pest', memberKeys: ['commercial_pest'] }, 'satisfaction'],
     ['a pest + lawn bundle section', { key: 'bundle', memberKeys: ['pest_control', 'lawn_care'] }, 'all'],
     ['a pest + rodent bundle section', { key: 'bundle', memberKeys: ['pest_control', 'rodent_bait'] }, 'satisfaction'],
-    ['a palm section', { key: 'palm_injection', memberKeys: ['palm_injection'] }, 'all'],
+    ['a palm section', { key: 'palm_injection', memberKeys: ['palm_injection'] }, 'satisfaction'],
   ])('%s carries its own terms on a satisfaction-scope estimate', (_label, section, expected) => {
     expect(serviceRowTermsScope('satisfaction', section, { recurring: true })).toBe(expected);
   });

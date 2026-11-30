@@ -45,7 +45,7 @@ it('shows the big monthly price, the street, the plan line and the setup fee', a
   expect(screen.getByText('One-time setup: $99')).toBeInTheDocument();
   // Plan lines are the estimate's own quarterly pest lines.
   expect(screen.getByText(/Protected 4× a year/)).toBeInTheDocument();
-  expect(screen.getByText(/Interior treatment included/)).toBeInTheDocument();
+  expect(screen.getByText(/Interior treatment on your first visit, then whenever you ask/)).toBeInTheDocument();
   expect(screen.getByText(/unlimited free callbacks/)).toBeInTheDocument();
   // Never the token or the word shadow.
   expect(document.body.textContent).not.toContain(TOKEN);

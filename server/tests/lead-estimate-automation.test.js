@@ -795,7 +795,7 @@ describe('keyed leads (C2): the draft prices the canonical product, never a labe
       // renderer. It must describe the finite allowance, not the legacy
       // open-ended "until activity stops" scope.
       expect(oneTimeCopy.resolveOneTimeServiceCopy(trapping).includes)
-        .toContain('Setup visit plus 1 trap-check visit — additional checks are billed separately if the job needs them');
+        .toContain('Setup visit plus 1 trap-check visit when you report a catch, sound, or odor — additional checks are billed separately if the job needs them');
       const pageCopy = oneTimeCopy.oneTimeOnlyIntelligenceCopy([trapping]);
       expect(pageCopy.aiBody).toMatch(/the setup visit and one trap check for/);
       expect(pageCopy.hero.sub).not.toMatch(/until the activity stops/);
