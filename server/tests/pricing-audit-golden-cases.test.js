@@ -318,10 +318,13 @@ describe('pricing audit — specialty flat / cost-plus services', () => {
     expect(li.price).toBe(exp.price);
     expect(li.visits).toBe(exp.visits);
   });
-  test('audit finding P2: a missing German roach severity defaults to the cheapest tier with only a flag', () => {
+  test('a missing German roach severity is held as a custom quote instead of defaulting to the cheapest tier', () => {
     const li = line(generateEstimate({ ...BASE, services: { germanRoach: {} } }), 'german_roach');
-    expect(li.severityWasDefaulted).toBe(true);
-    expect(li.price).toBe(constants.SPECIALTY.germanRoach.tiers.light.price);
+    expect(li.severityWasDefaulted).toBe(false);
+    expect(li.quoteRequired).toBe(true);
+    expect(li.requiresCustomQuote).toBe(true);
+    expect(li.customQuoteReason).toBe('german_roach_severity_required');
+    expect(li.price).toBeNull();
   });
   test.each([1, 5, 6, 10, 11, 15, 16, 20])('foam drill %s points: cost ÷ 0.45 (55%% target margin), no floor', (points) => {
     const exp = audit.expectFoamDrill(points);
