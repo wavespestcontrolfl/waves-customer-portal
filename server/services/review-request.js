@@ -35,6 +35,23 @@ function isFixedDay0CadenceStep(techVoice, sequenceStep) {
 function heldTouchSkipReason(heldTouch) {
   return heldTouch?.kind === "friction" ? "ask_held_friction" : "ask_held_repeat";
 }
+
+async function precheckCommsFriction({ recipientIsAccountHolder, techVoice, fixedDay0, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate }) {
+  if (!recipientIsAccountHolder || !techVoice || fixedDay0) return false;
+  const Drafter = require("./review-ask-drafter");
+  if (typeof Drafter.holdIfRecentFriction !== "function") return false;
+  return Drafter.holdIfRecentFriction({
+    customer,
+    sequenceId,
+    sequenceStep,
+    serviceRecordId: voiceVisit?.serviceRecordId || null,
+    scheduledServiceId,
+    serviceType: voiceVisit?.serviceType || serviceType,
+    serviceDate: voiceVisit?.serviceDate || serviceDate,
+    techName: voiceVisit ? voiceTechName : techName,
+    channel: "sms",
+  });
+}
 const TWILIO_NUMBERS = require("../config/twilio-numbers");
 const {
   reserveForRequest,
@@ -5222,7 +5239,10 @@ const ReviewService = {
       // customBody — reuse the draft already persisted for this exact step so
       // one touch can never send two different drafts (Codex P2, r1).
       // Step 0 is the fixed line (never reused) unless GATE_REVIEW_ASK_DAY0_COMMS is on.
+      // Check recent friction BEFORE reusing any saved draft so a complaint or
+      // billing dispute arriving after the initial draft holds the retry.
       const fixedDay0 = isFixedDay0CadenceStep(techVoice, sequenceStep);
+      const frictionChecked = await precheckCommsFriction({ recipientIsAccountHolder, techVoice, fixedDay0, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
       if (recipientIsAccountHolder && !fixedDay0) {
         try {
           const prior = await db("review_requests")
@@ -5277,7 +5297,7 @@ const ReviewService = {
           serviceDate,
         };
         const drafted = techVoice
-          ? await (voiceVisit ? Drafter.draftTechVoice({ ...draftInput, recipientName: contact.name, techName: voiceTechName, serviceRecordId: voiceVisit.serviceRecordId, scheduledServiceId, serviceDate: await draftServiceDate({ recordDate: voiceVisit.serviceDate, serviceRecordId: voiceVisit.serviceRecordId, scheduledServiceId }), serviceType: voiceVisit.serviceType, sequenceId, channel: "sms" }) : null)
+          ? await (voiceVisit ? Drafter.draftTechVoice({ ...draftInput, recipientName: contact.name, techName: voiceTechName, serviceRecordId: voiceVisit.serviceRecordId, scheduledServiceId, serviceDate: await draftServiceDate({ recordDate: voiceVisit.serviceDate, serviceRecordId: voiceVisit.serviceRecordId, scheduledServiceId }), serviceType: voiceVisit.serviceType, sequenceId, channel: "sms", frictionChecked }) : null)
           : await Drafter.draftAskBody({ ...draftInput, serviceDate: await draftServiceDate({ recordDate: serviceDate, serviceRecordId, scheduledServiceId }) });
         // A draft that repeats an earlier touch throws HeldTouch: nothing is
         // sent for this step (the sequence runner records the hold).

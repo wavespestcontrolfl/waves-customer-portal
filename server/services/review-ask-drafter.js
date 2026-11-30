@@ -816,7 +816,7 @@ async function gatherCommsContext({ customer, sequenceId, sequenceStep, serviceD
   const since = window ? new Date(before.getTime() - (COMMS_LOOKBACK_DAYS + 1) * 86400000) : new Date(0);
   const [sms, calls, emails, portalMessages, serviceRequests, portalChat, visitRequest, priorTouches] = await Promise.all([
     customer.phone ? recentSmsThread(customer.id, TECH_VOICE_SMS_HISTORY, before, customer.phone, { maxChars: COMMS_SMS_CHARS, sinceDays: COMMS_LOOKBACK_DAYS }) : [],
-    customer.phone ? ContextAggregator.getRecentCalls(customer.id, { before, phone: customer.phone }).catch(() => []) : [],
+    customer.phone ? ContextAggregator.getRecentCalls(customer.id, { before, phone: customer.phone, transcriptLimit: 4 }).catch(() => []) : [],
     customerOwnEmails(customer.id, before, customer.email, { maxEmails: COMMS_MAX_EMAILS, maxChars: COMMS_EMAIL_CHARS, sinceDays: COMMS_LOOKBACK_DAYS }),
     window ? customerPortalMessages(customer.id, { before, since }) : [],
     window ? customerServiceRequests(customer.id, { before, since }) : [],
@@ -1725,7 +1725,7 @@ async function checkRecentFriction(customer, { now = new Date() } = {}) {
     customerOwnEmails(customer.id, null, customer.email, { maxEmails: COMMS_MAX_EMAILS, maxChars: COMMS_EMAIL_CHARS, sinceDays: 4 }),
     customerPortalMessages(customer.id, { before: null, since: cutoff }),
     customerPortalChat(customer.id, { before: null, since: cutoff }),
-    customer.phone ? ContextAggregator.getRecentCalls(customer.id, { phone: customer.phone }).catch(() => []) : [],
+    customer.phone ? ContextAggregator.getRecentCalls(customer.id, { phone: customer.phone, transcriptLimit: 4, inboundOnly: true }).catch(() => []) : [],
   ]);
   if (esc) return esc;
   const reqCatHit = reqs.find((r) => ["complaint", "billing", "cancellation"].includes(String(r.category || "").toLowerCase()));
@@ -1982,8 +1982,8 @@ async function runAttemptLoop(prompt, { customerId, sequenceStep, stepKind }) {
   return { outcome: "fallback", reason: "no_draft" };
 }
 
-async function commsOutcome({ customer, firstName, serviceType, techName, sequenceStep, serviceDate, scheduledServiceId, sequenceId, smsStepKind, serviceDaysAgo }) {
-  const friction = await checkRecentFriction(customer);
+async function commsOutcome({ customer, firstName, serviceType, techName, sequenceStep, serviceDate, scheduledServiceId, sequenceId, smsStepKind, serviceDaysAgo, frictionChecked = false }) {
+  const friction = frictionChecked ? null : await checkRecentFriction(customer);
   if (friction) {
     logger.info(`[review-drafter] comms review held on recent friction (customerId=${customer.id} step=${sequenceStep ?? 0} source=${friction.source} signal=${friction.signal})`);
     return { outcome: "held", reason: "recent_friction", body: null, sentences: [], friction };
@@ -2029,16 +2029,35 @@ function fallbackOnTechVoiceError({ channel, customer, recipientFirstName, recip
   return { outcome: "fallback", reason: "draft_error", fallbackBody: fixedDay0Line({ firstName, techName, stepKind: smsStep }) };
 }
 
+async function holdIfRecentFriction(args) {
+  if (!isEnabled("reviewAskTechVoice") || !featureGates.reviewAskDay0CommsLive?.()) return false;
+  if (args?.channel === "email" || !args?.customer?.id) return false;
+  let friction = null;
+  try {
+    friction = await checkRecentFriction(args.customer);
+  } catch (err) {
+    logger.warn(`[review-drafter] comms friction precheck failed (customerId=${args.customer.id}): ${err.message}`);
+    return false;
+  }
+  if (friction) {
+    const step = args.sequenceStep ?? 0;
+    logger.info(`[review-drafter] comms review held on recent friction (customerId=${args.customer.id} step=${step} source=${friction.source} signal=${friction.signal})`);
+    await require("./review-ask-drafts").recordDraft(args, { outcome: "held", reason: "recent_friction", body: null, sentences: [], friction });
+    throw new HeldTouch({ step, kind: "friction", reason: "recent_friction", ...friction });
+  }
+  return true;
+}
+
 // What the writer made of one touch: { outcome: 'drafted', body, sentences }
 // | { outcome: 'held', body, repeat, sentences } | { outcome: 'held', reason: 'recent_friction', friction }
 // | { outcome: 'fallback', reason, fallbackBody? }.
-async function techVoiceOutcome({ customer, recipientFirstName, recipientName, serviceType, techName, sequenceStep, serviceDate, serviceRecordId, scheduledServiceId, sequenceId, channel }) {
+async function techVoiceOutcome({ customer, recipientFirstName, recipientName, serviceType, techName, sequenceStep, serviceDate, serviceRecordId, scheduledServiceId, sequenceId, channel, frictionChecked = false }) {
   try {
     const firstName = resolveTechVoiceFirstName({ customer, recipientFirstName, recipientName });
     const serviceDaysAgo = serviceDate ? etCalendarDaysBetween(serviceDate, new Date()) : null;
     const smsStepKind = resolveStepKind(sequenceStep, serviceDaysAgo);
     if (channel !== "email" && featureGates.reviewAskDay0CommsLive?.()) {
-      return await commsOutcome({ customer, firstName, serviceType, techName, sequenceStep, serviceDate, scheduledServiceId, sequenceId, smsStepKind, serviceDaysAgo });
+      return await commsOutcome({ customer, firstName, serviceType, techName, sequenceStep, serviceDate, scheduledServiceId, sequenceId, smsStepKind, serviceDaysAgo, frictionChecked });
     }
     if (channel !== "email" && smsStepKind !== "followup") {
       return { outcome: "drafted", body: fixedDay0Line({ firstName, techName, stepKind: smsStepKind }), sentences: [], reason: "fixed_day0" };
@@ -2093,6 +2112,7 @@ const ReviewAskDrafter = {
    * repeats an earlier touch of this cadence: send nothing for this step.
    */
   draftTechVoice,
+  holdIfRecentFriction,
   HeldTouch,
 
   /**

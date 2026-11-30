@@ -1933,7 +1933,7 @@ class ContextAggregator {
   // must not hash "no calls" over a cached brief during an outage).
   // asOf: a call counts only if it started AND was last written (summary, transcript, extraction)
   // at or before that instant, so a summary that landed after a late draft's text never grounds it.
-  async getRecentCalls(customerId, { sentinelOnError = false, before = null, phone = null, asOf = null } = {}) {
+  async getRecentCalls(customerId, { sentinelOnError = false, before = null, phone = null, asOf = null, transcriptLimit = 1, inboundOnly = false } = {}) {
     try {
       const rows = await db('call_log')
         .where({ customer_id: customerId })
@@ -1947,6 +1947,7 @@ class ContextAggregator {
         // applied before the limit below, so later calls can't crowd it out.
         .modify((qb) => { if (before) qb.where('created_at', '<', before); })
         .modify((qb) => { if (asOf) qb.where('created_at', '<=', asOf).where('updated_at', '<=', asOf); })
+        .modify((qb) => { if (inboundOnly) qb.whereRaw("direction ILIKE 'inbound%'"); })
         // Optional caller identity (the review-ask writer: the recipient's own
         // number only), applied before the limit and the transcript pick, so
         // another household contact's calls can't crowd theirs out.
@@ -1997,11 +1998,13 @@ class ContextAggregator {
           return nature ? nature.slice(0, 60) : null;
         } catch { return null; }
       };
+      const parsedTranscriptLimit = transcriptLimit == null ? 1 : Number(transcriptLimit);
+      const maxTranscripts = Math.max(0, Math.min(4, Number.isFinite(parsedTranscriptLimit) ? parsedTranscriptLimit : 1));
       return eligible.map((r, i) => ({
         ...r,
         enriched_nature: enrichedNature(r),
         call_summary: redactAccessCodes(r.call_summary),
-        transcript: i === 0 && typeof r.transcription === 'string' && r.transcription.trim()
+        transcript: i < maxTranscripts && typeof r.transcription === 'string' && r.transcription.trim()
           ? redactAccessCodes(r.transcription.slice(0, 4000))
           : null,
       }));

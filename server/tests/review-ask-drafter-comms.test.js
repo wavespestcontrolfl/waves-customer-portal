@@ -367,4 +367,23 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
     expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today. A Google review would really help: {review_url}");
     expect(mockRecordDraft).toHaveBeenCalledWith(BASE_INPUT, expect.objectContaining({ outcome: 'fallback', reason: 'ungrounded_detail' }));
   });
+
+  test('loads up to 4 inbound transcripts for friction checks and comms grounding (older complaint behind newer outbound call)', async () => {
+    mockGetRecentCalls.mockResolvedValue([
+      { direction: 'outbound', to_phone: '+19415550100', created_at: new Date(), call_summary: 'Reminder call', transcript: 'Agent: Reminder call' },
+      { direction: 'inbound', from_phone: '+19415550100', created_at: new Date(Date.now() - 3600000), call_summary: 'Billing issue', transcript: 'Caller: This charge is wrong on my bill' },
+    ]);
+    const held = await Drafter.holdIfRecentFriction(BASE_INPUT).catch((e) => e);
+    expect(held).toBeInstanceOf(Drafter.HeldTouch);
+    expect(held.heldTouch).toMatchObject({ step: 0, kind: 'friction', reason: 'recent_friction', source: 'call', signal: 'billing_dispute' });
+    expect(mockGetRecentCalls).toHaveBeenCalledWith('cust-1', expect.objectContaining({ phone: '+19415550100', transcriptLimit: 4, inboundOnly: true }));
+    expect(mockRecordDraft).toHaveBeenCalledWith(BASE_INPUT, expect.objectContaining({ outcome: 'held', reason: 'recent_friction' }));
+
+    mockGetRecentCalls.mockClear();
+    mockGetRecentCalls.mockResolvedValue([]);
+    await Drafter.draftTechVoice({ ...BASE_INPUT, frictionChecked: true });
+    // Only gatherCommsContext calls getRecentCalls when frictionChecked is true, and asks for transcriptLimit: 4.
+    expect(mockGetRecentCalls).toHaveBeenCalledTimes(1);
+    expect(mockGetRecentCalls).toHaveBeenCalledWith('cust-1', expect.objectContaining({ phone: '+19415550100', transcriptLimit: 4 }));
+  });
 });
