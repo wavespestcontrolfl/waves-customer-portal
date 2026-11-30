@@ -32,6 +32,7 @@ export const LAYOUT_DECLINES = Object.freeze({
   pressureTrend: (data) => Boolean(data.dynamicContext?.pressureTrend),
   companionReports: (data) => Array.isArray(data.companionReports) && data.companionReports.length > 0,
   stationMap: (data) => Array.isArray(data.stationMap?.stations) && data.stationMap.stations.length > 0,
+  specialtyVisualV2: (data) => Boolean(data.specialtyVisualV2?.family),
 });
 
 /** The names in LAYOUT_DECLINES that this payload carries. */
