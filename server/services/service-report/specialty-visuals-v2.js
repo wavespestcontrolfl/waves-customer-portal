@@ -19,6 +19,7 @@
 const { validateCustomerCopy } = require('./customer-copy-forbidden');
 const { customerCopyViolations } = require('./technician-report-copy');
 const { sanitizeBusinessCopy } = require('./commercial-partner-mode');
+const { detectPhase4BFamily, buildPhase4BVisual } = require('./specialty-visuals-phase4b');
 
 const WDO_OR_PRESLAB_RE = /\b(wdo|wood[\s-]?destroying|pre[\s-]?slab|pre[\s-]?treatment[\s_-]*(?:termite|certificate)|certificate of compliance)\b/i;
 const MISTING_RIDER_RE = /\b(?:mosquito_misting_refill|misting[\s_-]*(?:refill|design)|mister[\s_-]*(?:refill|design)|system[\s_-]*design[\s_-]*visit|solution[\s_-]*refill)\b/i;
@@ -580,6 +581,9 @@ function detectPhase4AFamily(data, service, reports) {
   if (MISTING_SERVICE_RE.test(sig)) return 'waves_mister';
   if (reports.some((r) => r.type === 'bed_bug') || /\bbed[\s_-]*bug\b/i.test(sig)) return 'bed_bug';
   if (reports.some((r) => r.type === 'flea') || /\bflea\b/i.test(sig)) return 'flea';
+  if (reports.some((r) => r.type === 'rodent_inspection') || /\brodent[\s_-]*inspection\b/i.test(sig)) {
+    return null;
+  }
   if (
     reports.some((r) => /^rodent_(?:exclusion|trapping|bait_station|sanitation)$/.test(String(r.type || '')))
     || data?.serviceLine === 'rodent'
@@ -616,7 +620,7 @@ async function resolveMistingCalibrationForReport(knex, { data, service, mode = 
 }
 
 /**
- * Build Phase 4A structured living visual payload (`data.specialtyVisualV2`),
+ * Build Phase 4A/4B structured living visual payload (`data.specialtyVisualV2`),
  * returning `null` for non-live, preview, WDO/Pre-Slab, Mister Refill/Design,
  * and Core 6 V2 dashboard reports.
  */
@@ -630,18 +634,25 @@ function buildSpecialtyVisualV2({
 } = {}) {
   if (!isSpecialtyEligible({ data, service, mode, preview })) return null;
   const reports = collectTypedReports(data);
-  const family = detectPhase4AFamily(data, service, reports);
-  if (!family) return null;
-
   const commercialMode = Boolean(commercialPartner?.enabled);
-  const builders = {
-    rodent_suite: () => buildRodentSuiteVisual({ data, service, reports, commercialMode }),
-    waves_mister: () => buildWavesMisterVisual({ data, service, mistingCalibration, commercialMode }),
-    bed_bug: () => buildBedBugVisual({ data, service, reports, commercialMode }),
-    flea: () => buildFleaVisual({ data, reports, commercialMode }),
-  };
+  const phase4AFamily = detectPhase4AFamily(data, service, reports);
+  if (phase4AFamily) {
+    const builders = {
+      rodent_suite: () => buildRodentSuiteVisual({ data, service, reports, commercialMode }),
+      waves_mister: () => buildWavesMisterVisual({ data, service, mistingCalibration, commercialMode }),
+      bed_bug: () => buildBedBugVisual({ data, service, reports, commercialMode }),
+      flea: () => buildFleaVisual({ data, reports, commercialMode }),
+    };
+    return builders[phase4AFamily] ? builders[phase4AFamily]() : null;
+  }
 
-  return builders[family] ? builders[family]() : null;
+  const phase4BFamily = detectPhase4BFamily(data, service, reports, combinedServiceSignature);
+  if (!phase4BFamily) return null;
+  return buildPhase4BVisual(
+    phase4BFamily,
+    { data, service, reports, commercialMode },
+    { combinedServiceSignature, findFieldValues, sanitizeSpecialtyText, sanitizeStringList },
+  );
 }
 
 module.exports = {

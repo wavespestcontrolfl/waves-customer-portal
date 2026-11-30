@@ -163,4 +163,105 @@ describe('Phase 4A Specialty Living Visuals UI', () => {
     rerender(<SpecialtyReportSection visual={bedBugVisual} live={false} />);
     expect(container.firstChild).toBeNull();
   });
+
+  it('renders all 8 Phase 4B specialty visuals with >=14px SVG text and FL Rule 5E-14.151 honey bee guidance', () => {
+    const samples = [
+      {
+        family: 'palm_injection',
+        inspectionOnly: false,
+        eyebrow: 'Trunk Vascular Delivery',
+        title: 'Systemic Palm Uptake & Canopy Care',
+        subtitle: 'Targeted trunk delivery supports frond vigor.',
+        palmsServiced: 4,
+        speciesLabel: 'Sabal palm',
+        palmCondition: 'Good',
+        observations: ['Firm spear leaf'],
+        treatedAreas: ['Entry palms'],
+        workCompleted: ['Palm injection completed'],
+        checklist: ['Avoid over-pruning'],
+      },
+      {
+        family: 'termite_liquid_foam',
+        subtype: 'foam_borate',
+        inspectionOnly: false,
+        eyebrow: 'Structural Barrier Protection',
+        title: 'Perimeter Soil & Wood Framing Shield',
+        subtitle: 'Wood treatment reinforces documented framing.',
+        targetTermite: 'Drywood termites',
+        methodLabel: 'Wood treatment',
+        treatedAreas: ['Attic framing'],
+        scopeNote: 'Report observations cover accessible treated zones only.',
+      },
+      {
+        family: 'stinging_insects',
+        subtype: 'honey_bee_referral',
+        inspectionOnly: true,
+        eyebrow: 'FL Rule 5E-14.151 Triage',
+        title: 'Honey Bee Live-Removal & Eligibility Review',
+        subtitle: 'Honey bees are eligible for live removal via fdacs.gov.',
+        followupWindow: 'FDACS-registered beekeeper directory: fdacs.gov',
+        treatedAreas: ['North eave'],
+        checklist: ['Consult an FDACS-registered beekeeper at fdacs.gov.'],
+      },
+      {
+        family: 'lawn_specialty_addons',
+        subtype: 'aeration_topdress',
+        inspectionOnly: false,
+        eyebrow: 'Soil & Root Exchange',
+        title: 'Core Aeration & Turf Recovery Profile',
+        subtitle: 'Relieves soil compaction for deeper root growth.',
+        treatedAreas: ['Front lawn'],
+        checklist: ['Maintain normal watering cycles.'],
+      },
+      {
+        family: 'tick_control',
+        inspectionOnly: false,
+        eyebrow: 'Tick Barrier Defense',
+        title: 'Perimeter & Shaded Edge Tick Shield',
+        subtitle: 'Targeted tick control applied across shaded turf edges.',
+        treatedAreas: ['Fence edge'],
+        defaultGuidance: ['Trim tall brush along borders.'],
+      },
+      {
+        family: 'fire_ants',
+        inspectionOnly: false,
+        eyebrow: 'Colony Bait & Mound Control',
+        title: 'Broadcast & Active Mound Protection',
+        subtitle: 'Granular bait transfer from outside inward.',
+        treatedAreas: ['Back lawn'],
+        checklist: ['Leave treated mounds undisturbed.'],
+      },
+      {
+        family: 'non_wdo_inspection',
+        inspectionOnly: true,
+        eyebrow: 'Diagnostic Walkthrough',
+        title: 'Accessible Zone Inspection Summary',
+        subtitle: 'Visual inspection across accessible zones.',
+        treatedAreas: ['Garage', 'Attic entry'],
+        observations: ['Past evidence only'],
+        limitations: ['Locked shed'],
+        checklist: ['Seal entry gaps'],
+      },
+      {
+        family: 'one_time_and_event',
+        subtype: 'mosquito_event',
+        inspectionOnly: false,
+        eyebrow: 'Event Comfort Preparation',
+        title: 'Outdoor Gathering Zone Shield',
+        subtitle: 'Resting foliage addressed prior to your outdoor gathering.',
+        treatedAreas: ['Lanai exterior'],
+        observations: ['Calm conditions'],
+        checklist: ['Empty standing water weekly'],
+      },
+    ];
+
+    for (const sample of samples) {
+      const { container, unmount } = render(<SpecialtyReportSection visual={sample} live />);
+      expect(screen.getByText(sample.title)).toBeInTheDocument();
+      for (const textNode of container.querySelectorAll('svg text')) {
+        expect(Number(textNode.getAttribute('font-size'))).toBeGreaterThanOrEqual(14);
+      }
+      unmount();
+    }
+  });
 });

@@ -40,6 +40,7 @@ jest.mock('../services/referral-share', () => ({
 const express = require('express');
 const db = require('../models/db');
 const { buildReportV1Data } = require('../services/service-report/report-data');
+const { customerCopyViolations } = require('../services/service-report/technician-report-copy');
 const { buildSpecialtyVisualV2, sanitizeSpecialtyText } = require('../services/service-report/specialty-visuals-v2');
 const reportsRouter = require('../routes/reports-public');
 
@@ -521,5 +522,238 @@ describe('Phase 4A Specialty Living Visuals', () => {
         scheduleLabels: ['6:30 AM', '8:00 PM'],
       });
     });
+  });
+
+  test('Phase 4B covers remaining specialty services + lawn add-ons, honors FL Rule 5E-14.151 honey bee referral, and preserves V2/WDO exclusions', () => {
+    // 1. tick_control (commercial-safe + inspection-only gate)
+    const tickCommercial = buildSpecialtyVisualV2({
+      mode: 'live',
+      commercialPartner: { enabled: true },
+      service: { service_key: 'tick_control', service_type: 'Commercial Tick Control' },
+      data: {
+        serviceLine: 'pest',
+        typedReport: {
+          type: 'tick_control',
+          findings: [
+            { fieldKey: 'areas_treated', customerValueParts: ['Shaded perimeter mulch', 'Fence edge'] },
+            { fieldKey: 'customer_prep', customerValueParts: ['Keep pets away until dry'] },
+          ],
+        },
+      },
+    });
+    expect(tickCommercial.family).toBe('tick_control');
+    expect(JSON.stringify(tickCommercial)).not.toMatch(/\bpets?\b|\bhome\b/i);
+
+    const tickInspectionOnly = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_key: 'tick_control', service_type: 'Tick Control' },
+      data: {
+        serviceLine: 'pest',
+        applications: [],
+        typedReport: {
+          type: 'tick_control',
+          findings: [{ fieldKey: 'treatment_completed', customerValueParts: ['Inspection only'] }],
+        },
+      },
+    });
+    expect(tickInspectionOnly.inspectionOnly).toBe(true);
+
+    // 2. stinging_insects — FL Rule 5E-14.151 honey bee referral vs comb-out vs wasp/yellowjacket
+    const honeyBeeReferral = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_key: 'bee_wasp_removal', service_type: 'Honey Bee Swarm / Hive Evaluation' },
+      data: { serviceLine: 'pest', applications: [] },
+    });
+    expect(honeyBeeReferral).toMatchObject({
+      family: 'stinging_insects',
+      subtype: 'honey_bee_referral',
+      inspectionOnly: true,
+    });
+    expect(honeyBeeReferral.subtitle).toMatch(/fdacs\.gov/i);
+    expect(customerCopyViolations(honeyBeeReferral.subtitle)).toEqual([]);
+
+    const honeyBeeEligibleV1 = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_key: 'bee_wasp_removal', service_type: 'Honey Bee Eave Colony Control' },
+      data: { serviceLine: 'pest', applications: [{ id: 'app-hb', product: { name: 'Delta Dust' } }] },
+    });
+    expect(honeyBeeEligibleV1).toMatchObject({
+      family: 'stinging_insects',
+      subtype: 'honey_bee_treatment',
+      inspectionOnly: false,
+    });
+    expect(honeyBeeEligibleV1.followupWindow).toMatch(/48 h\+.*comb removal/i);
+
+    const tickUntypedInsp = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Tick Yard Inspection' },
+      data: { serviceLine: 'pest', applications: [] },
+    });
+    expect(tickUntypedInsp).toMatchObject({ family: 'tick_control', inspectionOnly: true });
+
+    const baitSetupExcluded = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Termite Treatment' },
+      data: {
+        serviceLine: 'termite',
+        typedReport: {
+          type: 'termite_treatment',
+          findings: [{ fieldKey: 'treatment_method', customerValueParts: ['Bait station setup'] }],
+        },
+      },
+    });
+    expect(baitSetupExcluded).toBeNull();
+
+    const waspControl = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_key: 'bee_wasp_removal', service_type: 'Yellowjacket Void Removal' },
+      data: { serviceLine: 'pest', applications: [{ id: 'app-1', product: { name: 'Delta Dust' } }] },
+    });
+    expect(waspControl).toMatchObject({
+      family: 'stinging_insects',
+      subtype: 'wasp_hornet_yellowjacket',
+      inspectionOnly: false,
+    });
+
+    // 3. fire_ants
+    const fireAnts = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_key: 'area_addon_fire_ant_yard', service_type: 'Fire Ant Yard Broadcast' },
+      data: { serviceLine: 'pest' },
+    });
+    expect(fireAnts.family).toBe('fire_ants');
+    expect(fireAnts.checklist.length).toBeGreaterThan(0);
+
+    // 4. palm_injection (real counts vs inspection-only evaluation)
+    const palmActive = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Palm Injection - Lethal Bronzing Prevention' },
+      data: {
+        serviceLine: 'palm',
+        typedReport: {
+          type: 'palm_injection',
+          findings: [
+            { fieldKey: 'palm_species', customerValueParts: ['Sabal palm'] },
+            { fieldKey: 'palms_serviced', customerValueParts: ['6'] },
+            { fieldKey: 'palm_condition', customerValueParts: ['Good'] },
+            { fieldKey: 'work_completed', customerValueParts: ['Palm injection completed'] },
+          ],
+        },
+      },
+    });
+    expect(palmActive).toMatchObject({
+      family: 'palm_injection',
+      inspectionOnly: false,
+      palmsServiced: 6,
+      speciesLabel: 'Sabal palm',
+      palmCondition: 'Good',
+    });
+
+    const palmInspection = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Palm Injection Assessment' },
+      data: {
+        serviceLine: 'palm',
+        applications: [],
+        typedReport: {
+          type: 'palm_injection',
+          findings: [{ fieldKey: 'work_completed', customerValueParts: ['Canopy / crown inspection'] }],
+        },
+      },
+    });
+    expect(palmInspection.inspectionOnly).toBe(true);
+
+    // 5. termite_liquid_foam (emits on standalone Bora-Care / liquid / foam, blocked when termiteReportV2 primary exists)
+    const boraCare = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Bora-Care Wood Treatment' },
+      data: {
+        serviceLine: 'termite',
+        typedReport: {
+          type: 'termite_treatment',
+          findings: [
+            { fieldKey: 'target_termite', customerValueParts: ['Subterranean termites'] },
+            { fieldKey: 'treatment_method', customerValueParts: ['Wood treatment'] },
+            { fieldKey: 'areas_treated', customerValueParts: ['Exposed wood framing'] },
+          ],
+        },
+      },
+    });
+    expect(boraCare).toMatchObject({ family: 'termite_liquid_foam', subtype: 'foam_borate', inspectionOnly: false });
+
+    const termiteBlockedByV2 = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Termite Treatment' },
+      data: {
+        serviceLine: 'termite',
+        termiteReportV2: { enabled: true },
+        typedReport: { type: 'termite_treatment', findings: [] },
+      },
+    });
+    expect(termiteBlockedByV2).toBeNull();
+
+    // 6. non_wdo_inspection (pest_inspection & rodent_inspection allowed; WDO & Pre-Slab blocked)
+    const rodentInsp = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Rodent Inspection' },
+      data: {
+        serviceLine: 'rodent',
+        typedReport: {
+          type: 'rodent_inspection',
+          findings: [{ fieldKey: 'areas_inspected', customerValueParts: ['Attic interior', 'Garage'] }],
+        },
+      },
+    });
+    expect(rodentInsp).toMatchObject({ family: 'non_wdo_inspection', inspectionOnly: true });
+
+    const wdoBlocked = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'WDO Inspection' },
+      data: { serviceLine: 'termite', typedReport: { type: 'wdo_inspection', findings: [] } },
+    });
+    expect(wdoBlocked).toBeNull();
+
+    // 7. one_time_and_event (mosquito_event allowed, blocked when mosquitoReportV2 primary exists)
+    const mosqEvent = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Mosquito Event Spray' },
+      data: {
+        serviceLine: 'mosquito',
+        typedReport: {
+          type: 'mosquito_event',
+          findings: [
+            { fieldKey: 'treatment_zones', customerValueParts: ['Lanai exterior', 'Pool cage perimeter'] },
+            { fieldKey: 'sensitive_areas_avoided', customerValueParts: ['Avoided'] },
+          ],
+        },
+      },
+    });
+    expect(mosqEvent).toMatchObject({ family: 'one_time_and_event', subtype: 'mosquito_event', inspectionOnly: false });
+
+    // 8. lawn_specialty_addons (aeration allowed standalone, blocked when reportV2 exists)
+    const aerationAddon = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Core Aeration & Topdressing' },
+      data: { serviceLine: 'lawn' },
+    });
+    expect(aerationAddon).toMatchObject({ family: 'lawn_specialty_addons', subtype: 'aeration_topdress' });
+
+    const blockedByLawnV2 = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Core Aeration & Topdressing' },
+      data: { serviceLine: 'lawn', reportV2: { enabled: true } },
+    });
+    expect(blockedByLawnV2).toBeNull();
+
+    // Verify all Phase 4B outputs pass customerCopyViolations cleanly
+    for (const sample of [tickCommercial, honeyBeeReferral, waspControl, fireAnts, palmActive, boraCare, rodentInsp, mosqEvent, aerationAddon]) {
+      const texts = [
+        sample.eyebrow, sample.title, sample.subtitle, sample.scopeNote, sample.followupWindow,
+        ...(sample.checklist || []), ...(sample.defaultGuidance || []),
+      ].filter(Boolean);
+      for (const line of texts) {
+        expect(customerCopyViolations(line)).toEqual([]);
+      }
+    }
   });
 });
