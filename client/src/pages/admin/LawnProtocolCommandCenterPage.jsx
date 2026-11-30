@@ -747,7 +747,7 @@ export default function LawnProtocolCommandCenterPage({ embedded = false, onSeco
                     {data.wikiPages.map((page) => (
                       <Link
                         key={page.id}
-                        to="/admin/kb"
+                        to="/admin/knowledge"
                         className="rounded-sm border border-zinc-200 p-3 transition-colors hover:bg-zinc-50"
                       >
                         <div className="flex items-center justify-between gap-3">

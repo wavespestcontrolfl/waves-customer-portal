@@ -894,12 +894,10 @@ export default function App() {
               element={(
                 <AdminTabRedirect
                   to="/admin/knowledge"
-                  queryKey="area"
-                  tab="base"
                   remapQuery={{
                     from: "tab",
                     to: "kbTab",
-                    preserveValues: ["browse", "create", "field", "audit", "tokens"],
+                    preserveValues: ["browse", "create", "field", "audit", "tokens", "company-facts"],
                   }}
                 />
               )}

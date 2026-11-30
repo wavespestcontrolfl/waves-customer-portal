@@ -1,108 +1,192 @@
+'use strict';
+
 const db = require('../../models/db');
 const logger = require('../logger');
+const { questionKey } = require('./knowledge-gaps-weekly');
 
-let Anthropic;
-try { Anthropic = require('@anthropic-ai/sdk'); } catch { Anthropic = null; }
+const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
+const READONLY_REGISTER_SOURCE = 'email-division-fact-register';
+const STALE_DAYS = 120;
+const THIN_WORD_LIMIT = 50;
+const GAPS_WINDOW_DAYS = 30;
+const MAX_GAPS = 15;
+
+function wordCountOf(article) {
+  if (typeof article.word_count === 'number' && article.word_count > 0) return article.word_count;
+  return String(article.content || '').trim().split(/\s+/).filter(Boolean).length;
+}
+
+function freshestTimestamp(article) {
+  return article.last_verified_at || article.last_verified || article.updated_at || article.created_at || null;
+}
+
+function collectArticleIssues(written, nowMs) {
+  const issues = [];
+  const staleCutoffMs = nowMs - STALE_DAYS * 86400000;
+
+  for (const article of written) {
+    if (article.status === 'flagged') {
+      issues.push({
+        type: 'flagged',
+        article: article.path || article.slug || article.id,
+        title: article.title,
+        detail: 'Flagged for owner review',
+        severity: 'high',
+      });
+    }
+
+    const freshTs = freshestTimestamp(article);
+    const freshMs = freshTs ? new Date(freshTs).getTime() : NaN;
+    if (!Number.isFinite(freshMs) || freshMs < staleCutoffMs) {
+      const days = Number.isFinite(freshMs) ? Math.round((nowMs - freshMs) / 86400000) : null;
+      issues.push({
+        type: 'stale',
+        article: article.path || article.slug || article.id,
+        title: article.title,
+        detail: days != null ? `Last verified ${days} days ago (>${STALE_DAYS}d)` : 'Never verified',
+        severity: 'medium',
+      });
+    }
+
+    const words = wordCountOf(article);
+    if (words < THIN_WORD_LIMIT) {
+      issues.push({
+        type: 'thin',
+        article: article.path || article.slug || article.id,
+        title: article.title,
+        detail: words === 0 ? 'Article body is empty' : `Only ${words} words`,
+        severity: 'low',
+      });
+    }
+  }
+
+  return issues;
+}
+
+function groupKnowledgeGaps(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = questionKey(row.query);
+    if (!key) continue;
+    const entry = groups.get(key) || {
+      question: String(row.query || '').trim(),
+      count: 0,
+      noneCount: 0,
+      sources: new Set(),
+      lastAskedAt: null,
+    };
+    entry.count += 1;
+    if (row.coverage === 'none') entry.noneCount += 1;
+    if (row.asked_by) entry.sources.add(row.asked_by);
+    const ts = row.created_at ? new Date(row.created_at).toISOString() : null;
+    if (ts && (!entry.lastAskedAt || ts > entry.lastAskedAt)) entry.lastAskedAt = ts;
+    groups.set(key, entry);
+  }
+  return [...groups.values()]
+    .sort((a, b) => b.count - a.count || b.noneCount - a.noneCount || String(b.lastAskedAt || '').localeCompare(String(a.lastAskedAt || '')))
+    .slice(0, MAX_GAPS)
+    .map((g) => ({
+      question: g.question,
+      count: g.count,
+      coverage: g.noneCount === g.count ? 'none' : 'partial',
+      sources: [...g.sources],
+      lastAskedAt: g.lastAskedAt,
+    }));
+}
+
+async function loadRecentGaps(nowMs) {
+  try {
+    const since = new Date(nowMs - GAPS_WINDOW_DAYS * 86400000);
+    const rows = await db('knowledge_queries')
+      .where('created_at', '>=', since)
+      .whereIn('coverage', ['none', 'partial'])
+      .select('query', 'asked_by', 'coverage', 'created_at')
+      .orderBy('created_at', 'desc')
+      .limit(250);
+    return groupKnowledgeGaps(rows);
+  } catch (err) {
+    logger.warn(`[wiki-linter] recent gaps lookup skipped: ${err.message}`);
+    return [];
+  }
+}
+
+async function loadIndexCorpora() {
+  try {
+    const rows = await db('knowledge_embeddings')
+      .select('source')
+      .count('id as chunks')
+      .countDistinct('source_id as docs')
+      .max('updated_at as last_synced_at')
+      .groupBy('source')
+      .orderBy('source');
+    return rows.map((row) => ({
+      source: row.source,
+      chunks: parseInt(row.chunks || 0, 10),
+      docs: parseInt(row.docs || 0, 10),
+      lastSyncedAt: row.last_synced_at || null,
+    }));
+  } catch (err) {
+    logger.warn(`[wiki-linter] index corpus lookup skipped: ${err.message}`);
+    return [];
+  }
+}
 
 class WikiLinter {
+  async runHealthCheck(now = new Date()) {
+    const nowMs = now.getTime();
+    logger.info('Running deterministic knowledge health check...');
 
-  async runHealthCheck() {
-    logger.info('Running wiki health check...');
-    const articles = await db('knowledge_base').where('active', true);
+    const rows = await db('knowledge_base')
+      .where((b) => b.whereNull('source').orWhereNotIn('source', RETIRED_MIRROR_SOURCES))
+      .whereRaw('active IS NOT FALSE')
+      .where((b) => b.whereNull('status').orWhereIn('status', ['active', 'flagged']))
+      .whereRaw("LEFT(COALESCE(path, ''), 6) <> 'wiki/_'")
+      .select(
+        'id', 'path', 'slug', 'title', 'category', 'source', 'status',
+        'word_count', 'content', 'visible_to_techs',
+        'last_verified', 'last_verified_at', 'updated_at', 'created_at',
+      );
 
-    if (articles.length === 0) {
-      return { totalArticles: 0, issues: [], healthScore: 100, note: 'Knowledge base is empty — add sources and compile.' };
-    }
+    const written = rows.filter((row) => row.source !== READONLY_REGISTER_SOURCE);
+    const citedResearchCount = rows.length - written.length;
+    const lawnArchiveCount = written.filter((row) => row.source === 'lawn-archive').length;
+    const techVisibleCount = written.filter((row) => row.visible_to_techs === true && row.status !== 'flagged').length;
 
-    const issues = [];
+    const issues = collectArticleIssues(written, nowMs);
+    const [gaps, corpora] = await Promise.all([loadRecentGaps(nowMs), loadIndexCorpora()]);
 
-    // Check 1: Broken backlinks
-    const allPaths = new Set(articles.map(a => a.path));
-    for (const article of articles) {
-      const links = typeof article.backlinks === 'string' ? JSON.parse(article.backlinks) : (article.backlinks || []);
-      for (const link of links) {
-        if (!allPaths.has(link)) {
-          issues.push({ type: 'broken_link', article: article.path, title: article.title, detail: `Links to "${link}" which doesn't exist`, severity: 'medium' });
-        }
-      }
-    }
-
-    // Check 2: Orphaned articles (nothing links to them)
-    const linkedTo = new Set();
-    for (const a of articles) {
-      const links = typeof a.backlinks === 'string' ? JSON.parse(a.backlinks) : (a.backlinks || []);
-      links.forEach(l => linkedTo.add(l));
-    }
-    for (const a of articles) {
-      if (!linkedTo.has(a.path) && !a.path.startsWith('wiki/_')) {
-        issues.push({ type: 'orphaned', article: a.path, title: a.title, detail: 'No other articles link to this one', severity: 'low' });
-      }
-    }
-
-    // Check 3: Stale articles (>90 days since compilation)
-    const staleDate = new Date(Date.now() - 90 * 86400000);
-    for (const a of articles) {
-      if (a.last_compiled && new Date(a.last_compiled) < staleDate && !a.path.startsWith('wiki/_')) {
-        const daysSince = Math.round((Date.now() - new Date(a.last_compiled).getTime()) / 86400000);
-        issues.push({ type: 'stale', article: a.path, title: a.title, detail: `Last compiled ${daysSince} days ago`, severity: 'medium' });
-      }
-    }
-
-    // Check 4: Thin articles (<100 words)
-    for (const a of articles) {
-      if (a.word_count && a.word_count < 100 && !a.path.startsWith('wiki/_')) {
-        issues.push({ type: 'thin', article: a.path, title: a.title, detail: `Only ${a.word_count} words`, severity: 'low' });
-      }
-    }
-
-    // Check 5: Missing summaries
-    for (const a of articles) {
-      if (!a.summary && !a.path.startsWith('wiki/_')) {
-        issues.push({ type: 'no_summary', article: a.path, title: a.title, detail: 'Missing summary', severity: 'low' });
-      }
-    }
-
-    // Check 6: Empty tags
-    for (const a of articles) {
-      const tags = typeof a.tags === 'string' ? JSON.parse(a.tags) : (a.tags || []);
-      if (tags.length === 0 && !a.path.startsWith('wiki/_')) {
-        issues.push({ type: 'no_tags', article: a.path, title: a.title, detail: 'No tags assigned', severity: 'low' });
-      }
-    }
-
-    // Check 7: Category coverage gaps
     const categories = {};
-    for (const a of articles) {
-      if (a.category && a.category !== 'index') {
-        categories[a.category] = (categories[a.category] || 0) + 1;
-      }
-    }
-    const expectedCategories = ['services', 'products', 'protocols', 'compliance', 'equipment', 'pricing', 'customers', 'pests', 'turf', 'operations'];
-    for (const cat of expectedCategories) {
-      if (!categories[cat]) {
-        issues.push({ type: 'missing_category', article: cat, title: cat, detail: `No articles in "${cat}" category`, severity: 'medium' });
-      }
+    for (const article of written) {
+      if (article.category) categories[article.category] = (categories[article.category] || 0) + 1;
     }
 
-    const healthScore = Math.max(0, Math.min(100, 100 - issues.filter(i => i.severity === 'high').length * 10 - issues.filter(i => i.severity === 'medium').length * 5 - issues.filter(i => i.severity === 'low').length * 2));
-
-    const result = {
-      totalArticles: articles.length,
-      categoryCounts: categories,
-      issues,
-      issueCounts: {
-        broken_link: issues.filter(i => i.type === 'broken_link').length,
-        orphaned: issues.filter(i => i.type === 'orphaned').length,
-        stale: issues.filter(i => i.type === 'stale').length,
-        thin: issues.filter(i => i.type === 'thin').length,
-        missing_category: issues.filter(i => i.type === 'missing_category').length,
-      },
-      healthScore,
+    const issueCounts = {
+      flagged: issues.filter((i) => i.type === 'flagged').length,
+      stale: issues.filter((i) => i.type === 'stale').length,
+      thin: issues.filter((i) => i.type === 'thin').length,
     };
 
-    logger.info(`Wiki health check: ${articles.length} articles, score ${healthScore}/100, ${issues.length} issues`);
-    return result;
+    const penalty = issueCounts.flagged * 10 + issueCounts.stale * 5 + issueCounts.thin * 2;
+    const healthScore = Math.max(0, Math.min(100, 100 - penalty));
+
+    logger.info(`Knowledge health check: ${written.length} written articles, score ${healthScore}/100, ${issues.length} issues, ${gaps.length} gap groups`);
+    return {
+      totalArticles: written.length,
+      writtenArticles: written.length,
+      techVisibleCount,
+      flaggedCount: issueCounts.flagged,
+      staleCount: issueCounts.stale,
+      citedResearchCount,
+      lawnArchiveCount,
+      categoryCounts: categories,
+      issues,
+      issueCounts,
+      gaps,
+      corpora,
+      healthScore,
+    };
   }
 }
 
 module.exports = new WikiLinter();
+module.exports._internals = { collectArticleIssues, groupKnowledgeGaps, STALE_DAYS, THIN_WORD_LIMIT };

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../components/admin/AdminCommandHeader", () => ({
-  default: ({ sections, activeKey, onSectionChange, ariaLabel }) => (
+  default: ({ sections = [], activeKey, onSectionChange, ariaLabel, action }) => (
     <nav aria-label={ariaLabel}>
       {sections.map(({ key, label }) => (
         <button
@@ -18,104 +18,159 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
           {label}
         </button>
       ))}
+      {action && (
+        <button type="button" onClick={action.onClick}>
+          {action.label}
+        </button>
+      )}
     </nav>
   ),
 }));
 
-vi.mock("./KnowledgePage", () => ({
-  default: ({ embedded }) => (
-    <div>{embedded ? "Embedded Wiki workspace" : "Wiki page"}</div>
-  ),
+vi.mock("./knowledge-base/company-facts/CompanyFactsTab", () => ({
+  default: () => <div>Company Facts Workspace</div>,
 }));
 
-vi.mock("./KnowledgeBasePage", () => ({
-  default: ({ embedded }) => (
-    <div>{embedded ? "Embedded Knowledge Base workspace" : "Knowledge Base page"}</div>
-  ),
+vi.mock("./knowledge/KnowledgeReader", () => ({
+  HealthCheck: () => <div>Health and Gaps Workspace</div>,
 }));
 
 import KnowledgeHubPage from "./KnowledgeHubPage";
 
-afterEach(cleanup);
-
 function LocationProbe() {
   const location = useLocation();
-  return <output data-testid="location-search">{location.search}</output>;
+  return (
+    <output data-testid="location">
+      {location.pathname}
+      {location.search}
+    </output>
+  );
 }
 
-function renderHub(entry = "/admin/knowledge") {
+function AdminShellStub({ role = "admin" }) {
+  return <Outlet context={{ user: { role } }} />;
+}
+
+function renderHub(entry = "/admin/knowledge", role = "admin") {
   render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
-        <Route
-          path="/admin/knowledge"
-          element={(
-            <>
-              <KnowledgeHubPage />
-              <LocationProbe />
-            </>
-          )}
-        />
+        <Route element={<AdminShellStub role={role} />}>
+          <Route
+            path="/admin/knowledge"
+            element={(
+              <>
+                <KnowledgeHubPage />
+                <LocationProbe />
+              </>
+            )}
+          />
+          <Route path="/admin/settings" element={<LocationProbe />} />
+        </Route>
       </Routes>
     </MemoryRouter>,
   );
 }
 
-describe("KnowledgeHubPage", () => {
-  it("defaults to the embedded Wiki workspace", async () => {
-    renderHub();
-
-    expect(await screen.findByText("Embedded Wiki workspace"))
-      .toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Wiki" }))
-      .toHaveAttribute("aria-current", "page");
+describe("KnowledgeHubPage unified 3-tab workspace", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal("fetch", vi.fn(async (url) => ({
+      ok: true,
+      json: async () => {
+        const u = String(url);
+        if (u.includes("/admin/kb/stats")) {
+          return { active: 18, techVisible: 0, flagged: 2, stale: 1, lowConfidence: 1 };
+        }
+        if (u.includes("/admin/kb?")) {
+          return {
+            entries: [{
+              id: "kb-1",
+              title: "Rodent Guarantee SOP",
+              category: "operations",
+              confidence: "high",
+              status: "active",
+              source: "manual",
+              visible_to_techs: false,
+              content: "SOP body",
+              tags: [],
+              updated_at: "2026-11-29T12:00:00Z",
+            }],
+            total: 1,
+          };
+        }
+        return {};
+      },
+    })));
+    vi.stubGlobal("matchMedia", vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })));
   });
 
-  it("scopes the comfortable density to the whole workspace, not the header alone", async () => {
-    renderHub();
-
-    // A wrapper around the header alone would become the sticky header's
-    // containing block and pin it out of view as the workspace scrolls.
-    const surface = document.querySelector('[data-ui-density="comfortable"]');
-    expect(surface).toBeInTheDocument();
-    expect(within(surface).getByRole("navigation", { name: "Knowledge area" }))
-      .toBeInTheDocument();
-    expect(await within(surface).findByText("Embedded Wiki workspace"))
-      .toBeInTheDocument();
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
   });
 
-  it("keeps the legacy children out of the comfortable density scope", async () => {
-    renderHub();
+  it("renders exactly 3 tabs for admin and defaults to Articles", async () => {
+    renderHub("/admin/knowledge", "admin");
 
-    // The children render their own AdminCommandHeader, which reads density
-    // from context, so an unscoped provider would silently re-present them.
-    const child = await screen.findByText("Embedded Wiki workspace");
-    expect(child.closest('[data-ui-density]')).toHaveAttribute(
-      "data-ui-density",
-      "legacy",
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Library" }));
-    const base = await screen.findByText("Embedded Knowledge Base workspace");
-    expect(base.closest('[data-ui-density]')).toHaveAttribute(
-      "data-ui-density",
-      "legacy",
-    );
+    expect(screen.getByRole("button", { name: "Articles" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Company facts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Health & Gaps" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Tokens" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sources" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Queries" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Rodent Guarantee SOP")).toBeInTheDocument();
   });
 
-  it("deep-links and switches areas without dropping query context", async () => {
-    renderHub("/admin/knowledge?source=alert&area=base&kbTab=audit");
+  it("shows only Articles to technicians and blocks owner-only deep links", async () => {
+    renderHub("/admin/knowledge?tab=company-facts", "technician");
 
-    expect(await screen.findByText("Embedded Knowledge Base workspace"))
-      .toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Wiki" }));
+    expect(screen.getByRole("button", { name: "Articles" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button", { name: "Company facts" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Health & Gaps" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New article" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Rodent Guarantee SOP")).toBeInTheDocument();
+  });
 
-    expect(await screen.findByText("Embedded Wiki workspace"))
-      .toBeInTheDocument();
+  it("redirects legacy tokens deep links to Settings -> Integrations for admin only", async () => {
+    renderHub("/admin/knowledge?area=base&kbTab=tokens", "admin");
+    expect(screen.getByTestId("location")).toHaveTextContent("/admin/settings?tab=integrations");
+    cleanup();
+
+    renderHub("/admin/knowledge?area=base&kbTab=tokens", "technician");
+    expect(screen.getByTestId("location")).toHaveTextContent("/admin/knowledge?area=base&kbTab=tokens");
+    expect(await screen.findByText("Rodent Guarantee SOP")).toBeInTheDocument();
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("/tokens/"))).toBe(false);
+  });
+
+  it("maps legacy audit/health/company-facts deep links and cleans query params when switching tabs", async () => {
+    renderHub("/admin/knowledge?source=alert&area=base&kbTab=audit", "admin");
+    expect(screen.getByText("Health and Gaps Workspace")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Health & Gaps" })).toHaveAttribute("aria-current", "page");
+
+    fireEvent.click(screen.getByRole("button", { name: "Company facts" }));
+    expect(screen.getByText("Company Facts Workspace")).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByTestId("location-search")).toHaveTextContent(
-        "?source=alert",
-      );
+      expect(screen.getByTestId("location")).toHaveTextContent("/admin/knowledge?source=alert&tab=company-facts");
     });
+
+    fireEvent.click(screen.getByRole("button", { name: "Articles" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("location")).toHaveTextContent("/admin/knowledge?source=alert");
+    });
+  });
+
+  it("opens the Create dialog on legacy ?kbTab=create for admin only", async () => {
+    renderHub("/admin/knowledge?area=base&kbTab=create", "admin");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("New knowledge article")).toBeInTheDocument();
+    cleanup();
+
+    renderHub("/admin/knowledge?area=base&kbTab=create", "technician");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });

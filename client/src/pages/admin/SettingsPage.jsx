@@ -25,6 +25,7 @@ import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import IntegrationHealthSection from "../../components/admin/IntegrationHealthSection";
 import PortalUsageTab from "../../components/admin/PortalUsageTab";
 import CostCardsSection from "./CostCardsSection";
+import TokensTab from "./knowledge-base/TokensTab";
 import { trackAdminPageView } from "../../lib/adminUsage";
 import { handleAdminUnauthorized } from "../../lib/adminAuth";
 import { confirmLeaveIfGuarded, registerLeaveGuard } from "../../lib/navigation-guard";
@@ -2556,6 +2557,7 @@ function IntegrationsTab() {
       <GbpConnectSection />
       <LinkedInConnectSection />
       <IntegrationHealthSection />
+      <TokensTab />
     </div>
   );
 }

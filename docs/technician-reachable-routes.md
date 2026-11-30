@@ -173,7 +173,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/knowledge/article/:id` | admin-knowledge |
 | POST | `/api/admin/knowledge/query` | admin-knowledge |
 | GET | `/api/admin/knowledge/search` | admin-knowledge |
-| GET | `/api/admin/knowledge/sources` | admin-knowledge |
 | POST | `/api/admin/lawn-assessment/assess` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/baseline/:customerId` | admin-lawn-assessment |
 | POST | `/api/admin/lawn-assessment/confirm` | admin-lawn-assessment |
