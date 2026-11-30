@@ -1594,3 +1594,6 @@ module.exports.syncMovedReminders = syncMovedReminders;
 module.exports.LOCATION_FIELDS = LOCATION_FIELDS;
 module.exports.assertCoVisitPartnerActive = assertCoVisitPartnerActive;
 module.exports.assertDoesNotBreakSourceCoVisit = assertDoesNotBreakSourceCoVisit;
+// Own lines: full-day repack atomic writer reuses the single-move spec and post-commit finalizer.
+module.exports.buildSingleMoveSpec = buildSingleMoveSpec;
+module.exports.finalizeCommittedSingleMove = finalizeCommittedSingleMove;
