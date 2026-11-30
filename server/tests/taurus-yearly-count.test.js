@@ -9,7 +9,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const {
   taurusYearlyCount, taurusEligible, applicationConcentration, etYearBounds,
   TAURUS_LOW_RATE_SINCE, TAURUS_NAME_PATTERN, TAURUS_EPA_PATTERN,
-  TERMITE_METHOD_PATTERN, TERMITE_SERVICE_PATTERN,
+  TERMITE_METHOD_PATTERN, TERMITE_KEY_PATTERN, TERMITE_SERVICE_PATTERN, NON_LIQUID_TERMITE_PATTERN,
 } = require('../services/taurus-yearly-count');
 
 const VISIT = { id: 'visit-1', customer_id: 'cust-1', property_id: 'prop-1' };
@@ -171,7 +171,8 @@ describe('taurusYearlyCount', () => {
       customerId: 'cust-1', propertyId: 'prop-1', visitId: 'visit-1',
       yearStart: '2026-01-01', nextYearStart: '2027-01-01',
       namePattern: TAURUS_NAME_PATTERN, epaPattern: TAURUS_EPA_PATTERN,
-      termiteMethodPattern: TERMITE_METHOD_PATTERN, termiteServicePattern: TERMITE_SERVICE_PATTERN,
+      termiteMethodPattern: TERMITE_METHOD_PATTERN, termiteKeyPattern: TERMITE_KEY_PATTERN,
+      termiteServicePattern: TERMITE_SERVICE_PATTERN, nonLiquidTermitePattern: NON_LIQUID_TERMITE_PATTERN,
     });
     // The ledger, not retracted rows, EPA 53883-279 + termite exclusion, no row lock, no write.
     expect(sql).toMatch(/FROM property_application_history/);

@@ -30,6 +30,7 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
   let epaOnlyTaurusId;
   let otherId;
   let termiteServiceId;
+  let combinedPestTermiteBaitId;
   let pestServiceId;
   const propA = randomUUID();
   const propB = randomUUID();
@@ -106,6 +107,7 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
     [otherId] = (await db('products_catalog').insert([{ name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120' }]).returning('id')).map((r) => r.id);
     await db('products_catalog').insert({ name: 'Taurus SCX' });
     [termiteServiceId] = (await db('services').insert({ service_key: 'termite_liquid_perimeter', name: 'Subterranean Termite Liquid Treatment', category: 'termite' }).returning('id')).map((r) => r.id);
+    [combinedPestTermiteBaitId] = (await db('services').insert({ service_key: 'pest_termite_bait_quarterly', name: 'Pest Control + Termite Bait Monitoring (Quarterly)', category: 'termite' }).returning('id')).map((r) => r.id);
     [pestServiceId] = (await db('services').insert({ service_key: 'pest_general_quarterly', name: 'General Pest Control (Quarterly)', category: 'pest_control' }).returning('id')).map((r) => r.id);
   });
 
@@ -222,19 +224,26 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
     expect((await count(cust, propA)).count).toBe(3);
   });
 
-  it('excludes subterranean termite trenching and pre-slab applications from the exterior perimeter pest count', async () => {
+  it('excludes subterranean termite trenching and pre-slab applications while preserving combined pest + termite bait perimeter sprays', async () => {
     const cust = randomUUID();
-    // Subterranean termite trenching via service catalog category/key
+    // Subterranean termite trenching via service catalog key/name -> excluded
     await application({ cust, property: propA, serviceId: termiteServiceId, rate: 0.8, unit: 'fl_oz/gal' });
-    // Pre-slab treatment via service_type + snapshot key
+    // Pre-slab treatment via service_type + snapshot key -> excluded
     await application({ cust, property: propA, serviceType: 'Termite Pre-Slab Treatment', serviceKeySnapshot: 'termite_slab_pretreat', rate: 0.8, unit: 'fl_oz/gal' });
-    // Standalone ledger row marked trench_rod / sub_slab_injection
+    // Standalone ledger rows marked trench_rod / sub_slab_injection -> excluded
     await application({ cust, property: propA, withVisit: false, applicationMethod: 'trench_rod', rate: 0.8, unit: 'fl_oz/gal' });
     await application({ cust, property: propA, withVisit: false, applicationMethod: 'sub_slab_injection', rate: 0.8, unit: 'fl_oz/gal' });
-    // Real quarterly exterior perimeter spray DOES count
+    // Combined quarterly pest + termite bait monitoring (legacy pest_termite_bait_quarterly) DOES count!
+    await application({
+      cust, property: propA, serviceId: combinedPestTermiteBaitId,
+      serviceType: 'Pest Control + Termite Bait Monitoring (Quarterly)',
+      serviceKeySnapshot: 'pest_termite_bait_quarterly',
+      serviceCategorySnapshot: 'termite',
+    });
+    // Real quarterly exterior perimeter spray DOES count!
     await application({ cust, property: propA, serviceId: pestServiceId, serviceType: 'General Pest Control (Quarterly)', applicationMethod: 'perimeter_spray' });
-    expect(await count(cust, propA)).toMatchObject({ high: 0, low: 1, count: 1, eligible: true, eligibleHigh: true });
-    // Batched projection agrees: termite treatments never block upcoming perimeter pest visits.
+    expect(await count(cust, propA)).toMatchObject({ high: 0, low: 2, count: 2, eligible: true, eligibleHigh: true });
+    // Batched projection agrees: 2 perimeter apps leave room for 2 more; termite treatments never consume slots.
     const visit = { id: randomUUID(), customer_id: cust, property_id: propA, scheduled_date: '2026-12-11' };
     const { fits, failed } = await projectTaurusEligibility([visit], { knex: db, now: NOW });
     expect(failed).toBe(false);

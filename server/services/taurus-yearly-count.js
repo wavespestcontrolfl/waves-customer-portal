@@ -51,8 +51,12 @@ const TAURUS_EPA_REG = '53883-279';
 const TAURUS_EPA_PATTERN = '(^|[^0-9])53883-279([^0-9]|$)';
 // Subterranean termite trenching / rodding / pre-slab treatments fall under the separate termite section of
 // EPA 53883-279 and must NOT consume the home's exterior perimeter pest allowance.
-const TERMITE_METHOD_PATTERN = '(trench|sub[_ -]?slab|pre[_ -]?slab|termite)';
-const TERMITE_SERVICE_PATTERN = '\\m(termite|termiticide|pre[- ]?slab|sub[- ]?slab)\\M';
+// Combined pest + termite bait monitoring visits (e.g. legacy pest_termite_bait_quarterly) and bait/inspection
+// visits still apply perimeter-pest Taurus sprays and MUST remain counted.
+const TERMITE_METHOD_PATTERN = '(trench|sub[_ -]?slab|pre[_ -]?slab|soil[_ -]?barrier|termite[_ -]?(liquid|trench))';
+const TERMITE_KEY_PATTERN = '^termite_(liquid|trench|pre|slab|sub_?slab|soil|barrier)';
+const TERMITE_SERVICE_PATTERN = '\\y(subterranean\\s+termite|termite\\s+(liquid|trench|trenching|pre[- ]?treat|pretreat|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|sub[- ]?slab)\\y';
+const NON_LIQUID_TERMITE_PATTERN = '\\y(pest|bait|monitor|monitoring|inspection|wdo|renewal|bond)\\y';
 
 // The rows that count at all (not retracted, this year, a Taurus SC product by EPA 53883-279 or name,
 // excluding subterranean termite trenching / pre-slab applications): shared by the one-visit and the
@@ -72,9 +76,15 @@ const COUNTED_ROWS_SQL = `
     )
     AND NOT (
       CONCAT_WS(' ', pah.application_method, sp.application_method) ~* :termiteMethodPattern
-      OR LOWER(COALESCE(NULLIF(ss.service_category_snapshot, ''), NULLIF(s.category, ''), NULLIF(sr.service_line, ''), '')) = 'termite'
-      OR LOWER(COALESCE(NULLIF(ss.service_key_snapshot, ''), NULLIF(s.service_key, ''), '')) LIKE 'termite%'
-      OR CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :termiteServicePattern
+      OR (
+        NOT (CONCAT_WS(' ', pah.application_method, sp.application_method) ~* 'perimeter')
+        AND NOT (LOWER(COALESCE(NULLIF(ss.service_key_snapshot, ''), NULLIF(s.service_key, ''), '')) ~* '(^pest_|bait|monitor|inspection|renewal|bond)')
+        AND NOT (CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :nonLiquidTermitePattern)
+        AND (
+          LOWER(COALESCE(NULLIF(ss.service_key_snapshot, ''), NULLIF(s.service_key, ''), '')) ~* :termiteKeyPattern
+          OR CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :termiteServicePattern
+        )
+      )
     )`;
 
 const LEDGER_SQL = `
@@ -180,7 +190,9 @@ async function yearAnswer(knex, visit, bounds) {
     namePattern: TAURUS_NAME_PATTERN,
     epaPattern: TAURUS_EPA_PATTERN,
     termiteMethodPattern: TERMITE_METHOD_PATTERN,
+    termiteKeyPattern: TERMITE_KEY_PATTERN,
     termiteServicePattern: TERMITE_SERVICE_PATTERN,
+    nonLiquidTermitePattern: NON_LIQUID_TERMITE_PATTERN,
   });
   const rows = result?.rows;
   if (!Array.isArray(rows)) throw new Error('no rows');
@@ -286,7 +298,9 @@ async function projectTaurusEligibility(visits, { knex = db, now = new Date() } 
           namePattern: TAURUS_NAME_PATTERN,
           epaPattern: TAURUS_EPA_PATTERN,
           termiteMethodPattern: TERMITE_METHOD_PATTERN,
+          termiteKeyPattern: TERMITE_KEY_PATTERN,
           termiteServicePattern: TERMITE_SERVICE_PATTERN,
+          nonLiquidTermitePattern: NON_LIQUID_TERMITE_PATTERN,
         });
         const byHome = new Map();
         for (const row of result.rows) {
@@ -318,5 +332,5 @@ async function projectTaurusEligibility(visits, { knex = db, now = new Date() } 
 module.exports = {
   taurusYearlyCount, projectTaurusEligibility, taurusEligible, applicationConcentration, etYearBounds,
   TAURUS_LOW_RATE_SINCE, TAURUS_NAME_PATTERN, TAURUS_EPA_REG, TAURUS_EPA_PATTERN,
-  TERMITE_METHOD_PATTERN, TERMITE_SERVICE_PATTERN,
+  TERMITE_METHOD_PATTERN, TERMITE_KEY_PATTERN, TERMITE_SERVICE_PATTERN, NON_LIQUID_TERMITE_PATTERN,
 };

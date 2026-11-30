@@ -23,7 +23,9 @@ import {
 const TAURUS_RE = /^taurus\s*sc\b/i;
 export const TAURUS_EPA_REG = '53883-279';
 const TAURUS_EPA_RE = /(?:^|[^0-9])53883-279(?:[^0-9]|$)/;
-const TERMITE_VISIT_RE = /\b(termite|termiticide|pre-?slab|sub-?slab)\b/i;
+const TERMITE_LIQUID_KEY_RE = /^termite_(?:liquid|trench|pre|slab|sub_?slab|soil|barrier)/;
+const TERMITE_LIQUID_VISIT_RE = /\b(?:subterranean\s+termite|termite\s+(?:liquid|trench|trenching|pre[- ]?treat|pretreat|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|sub[- ]?slab)\b/i;
+const NON_LIQUID_TERMITE_VISIT_RE = /\b(?:pest|bait|monitor|monitoring|inspection|wdo|renewal|bond)\b/i;
 
 export function productEpaRegNumber(product, catalog = null) {
   const direct = product?.epa_reg_number ?? product?.epaRegNumber ?? product?.epa_registration_number ?? product?.product?.epa_reg_number ?? null;
@@ -32,13 +34,17 @@ export function productEpaRegNumber(product, catalog = null) {
   return catalog.find((p) => String(p.id) === String(product.id))?.epa_reg_number ?? null;
 }
 
-// Subterranean termite visits are governed by the separate termite label section of EPA 53883-279,
-// not the exterior perimeter pest yearly cap.
+// Subterranean liquid / trenching / pre-slab termite treatments are governed by the separate termite label
+// section of EPA 53883-279, not the exterior perimeter pest yearly cap. Combined pest + termite bait monitoring
+// visits (e.g. pest_termite_bait_quarterly) and bait/inspection visits still follow the perimeter pest cap.
 export function isTermiteTaurusExempt(service) {
   if (!service || typeof service !== 'object') return false;
   const key = String(service.completionProfile?.serviceKey || service.serviceKey || service.service_key_snapshot || '').toLowerCase();
-  if (key.startsWith('termite')) return true;
-  return TERMITE_VISIT_RE.test(String(service.serviceType || service.service_type || ''));
+  const label = String(service.serviceType || service.service_type || '');
+  if (key && /(^pest_|bait|monitor|inspection|renewal|bond)/.test(key)) return false;
+  if (NON_LIQUID_TERMITE_VISIT_RE.test(label)) return false;
+  if (TERMITE_LIQUID_KEY_RE.test(key)) return true;
+  return TERMITE_LIQUID_VISIT_RE.test(label);
 }
 
 export const isTaurusProduct = (product) => {

@@ -6,6 +6,7 @@ import {
   isHighTaurusRate,
   isHouseTaurusAmount,
   isTaurusProduct,
+  isTermiteTaurusExempt,
   taurusLeftOutLine,
   taurusOverLimitWarning,
   taurusYearlyNote,
@@ -113,6 +114,12 @@ describe('notes', () => {
     expect(taurusYearlyNote(null, [{ name: 'Taurus SC' }], { mixVisit: true })).toBe(UNKNOWN_SELECTED_WARNING);
     expect(taurusYearlyNote(null, [{ name: 'Taurus SC' }])).toBe(UNKNOWN_SELECTED_WARNING);
     expect(taurusYearlyNote(null, [{ name: 'Taurus SC' }], { countChecked: false })).toBeNull();
+    expect(taurusYearlyNote(FULL, [{ name: 'Taurus SC' }], { service: { serviceKey: 'termite_liquid_perimeter', serviceType: 'Subterranean Termite Liquid Treatment' } })).toBeNull();
+    // Combined pest + termite bait monitoring visits still enforce the perimeter pest warning.
+    expect(taurusYearlyNote(FULL, [{ name: 'Taurus SC' }], { service: { serviceKey: 'pest_termite_bait_quarterly', serviceType: 'Pest Control + Termite Bait Monitoring (Quarterly)' } })).toMatch(/^Over the label's yearly Taurus limit/);
+    expect(isTermiteTaurusExempt({ serviceKey: 'termite_slab_pretreat', serviceType: 'Termite Pre-Slab Treatment' })).toBe(true);
+    expect(isTermiteTaurusExempt({ serviceKey: 'pest_termite_bait_quarterly', serviceType: 'Pest Control + Termite Bait Monitoring (Quarterly)' })).toBe(false);
+    expect(isTermiteTaurusExempt({ serviceKey: 'termite_bait', serviceType: 'Termite Bait Station Monitoring' })).toBe(false);
     expect(taurusYearlyNote(ROOM, [], { mixVisit: true })).toBeNull();
   });
 });
