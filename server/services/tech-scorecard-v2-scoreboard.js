@@ -161,12 +161,16 @@ function summarizeMonthlyReviews(payoutRows, policy, { paidLineAmountByPayoutId 
   });
   let earnedCents = 0;
   let paidCount = 0;
+  const cappedIds = new Set(plan.cappedPayouts.map((p) => p.id));
   const amountByPayoutId = new Map();
-  for (const p of plan.cappedPayouts) {
+  // Always preserve already-paid review payouts even if monthlyCapCount was later lowered; cap applies to unpaid reviews only.
+  for (const p of payoutRows) {
+    const isPaid = p.status === 'paid';
+    if (!isPaid && !cappedIds.has(p.id)) continue;
     const total = totalReviewPayoutCents(p, plan, paidLineAmountByPayoutId, paidCatchupByPayoutId);
     amountByPayoutId.set(p.id, total);
     earnedCents += total;
-    if (p.status === 'paid') paidCount += 1;
+    if (isPaid) paidCount += 1;
   }
   const recent = [...payoutRows]
     .sort((a, b) => {
@@ -177,15 +181,18 @@ function summarizeMonthlyReviews(payoutRows, policy, { paidLineAmountByPayoutId 
       return String(b.id).localeCompare(String(a.id));
     })
     .slice(0, 3)
-    .map((p) => ({
-      earnedDate: p.earned_date,
-      amountCents: plan.overCapPayoutIds.has(p.id) ? 0 : (amountByPayoutId.get(p.id) ?? (Number(p.amount_cents) || 0)),
-      overCap: plan.overCapPayoutIds.has(p.id),
-      status: p.status || 'earned',
-    }));
+    .map((p) => {
+      const overCap = p.status !== 'paid' && plan.overCapPayoutIds.has(p.id);
+      return {
+        earnedDate: p.earned_date,
+        amountCents: overCap ? 0 : (amountByPayoutId.get(p.id) ?? 0),
+        overCap,
+        status: p.status || 'earned',
+      };
+    });
   return {
     count: payoutRows.length,
-    countedCount: plan.countedCount,
+    countedCount: Math.max(plan.countedCount, paidCount),
     paidCount,
     earnedCents,
     baseRateCents: Number(policy?.amountCents) || reviewIncentives.DEFAULT_POLICY.amountCents,

@@ -71,7 +71,7 @@ function ScoreRing({ monthly }) {
       <text x="54" y="52" textAnchor="middle" className="fill-zinc-900 text-xl font-semibold">
         {monthly.complete ? fmtScore(monthly.score) : '—'}
       </text>
-      <text x="54" y="70" textAnchor="middle" className="fill-zinc-500 text-xs">
+      <text x="54" y="70" textAnchor="middle" className="fill-zinc-500 text-sm">
         {monthly.complete ? '/ 100' : 'No data'}
       </text>
     </svg>

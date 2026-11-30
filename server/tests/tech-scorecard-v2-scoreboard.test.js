@@ -119,6 +119,17 @@ describe('summarizeMonthlyReviews', () => {
       paidLineAmountByPayoutId: paidLineMap, paidCatchupByPayoutId: paidCatchupMap,
     });
     expect(afterCatchup).toMatchObject({ count: 8, paidCount: 4, earnedCents: 16000, stepReached: true });
+
+    // Lowering monthlyCapCount after 10 reviews are already paid preserves all 10 paid amounts ($150) while capping an 11th unpaid review
+    const loweredPolicy = { amountCents: 1500, monthlyCapCount: 8, stepThresholdCount: null, stepAmountCents: null };
+    const tenPaidPlusOneEarned = Array.from({ length: 11 }, (_, i) => ({
+      ...makePayout(i + 1, `2027-03-${String(i + 1).padStart(2, '0')}`),
+      status: i < 10 ? 'paid' : 'earned',
+    }));
+    const lowered = summarizeMonthlyReviews(tenPaidPlusOneEarned, loweredPolicy);
+    expect(lowered).toMatchObject({ count: 11, paidCount: 10, countedCount: 10, earnedCents: 15000 });
+    expect(lowered.latestReview).toMatchObject({ earnedDate: '2027-03-11', amountCents: 0, overCap: true });
+    expect(lowered.recent[1]).toMatchObject({ earnedDate: '2027-03-10', amountCents: 1500, overCap: false });
   });
 });
 
