@@ -309,6 +309,12 @@ function sendPolicyForDraft(draft, recipient) {
       },
     };
   }
+  if (draft.intent === 'visit_hold_checkin') {
+    return {
+      audience: recipient.customerId ? 'customer' : 'lead',
+      purpose: draft.purpose || 'appointment',
+    };
+  }
   return draftSendPolicyFields(draft, recipient);
 }
 

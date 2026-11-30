@@ -23,7 +23,7 @@ const SUGGEST_KEY_PREFIX = 'visit-hold-suggest:';
 const SUGGEST_DONE_WHEN = 'hold_suggestion_decided';
 const SNIPPET_MAX_CHARS = 140;
 
-const NEGATED_HOLD_RE = /\b(?:don'?t|do not|never|stop)\s+(?:put|place|keep)\s+(?:it|this|the\s+visit|my\s+visit|our\s+visit|the\s+service)?\s*on\s+hold\b/i;
+const NEGATED_HOLD_RE = /\b(?:don'?t|do\s+not|never|stop)\s+(?:(?:put|place|keep)\s+(?:(?:it|this|that|(?:the|my|our)\s+(?:visit|service|appointment))\s+)?on\s+hold|hold\s+off)\b/i;
 
 const HOLD_DEFERRAL_PATTERNS = [
   /\b(?:i(?:'|’)?ll|i\s+will|we(?:'|’)?ll|we\s+will|going\s+to|gonna)\s+(?:get\s+back\s+to\s+(?:you|y'?all)|call\s+(?:you|y'?all)?\s*(?:back\s+)?when|reach\s+(?:back\s+)?out\s+when|let\s+(?:you|y'?all)\s+know\s+when)\b[^.!?\n]{0,80}/i,

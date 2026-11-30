@@ -770,6 +770,7 @@ postgres('visit on hold on PostgreSQL', () => {
       const drafts = await trx('message_drafts').where({ intent: hold.DRAFT_INTENT, customer_id: customerId });
       expect(drafts).toHaveLength(1);
       expect(drafts[0].status).toBe('pending');
+      expect(drafts[0].purpose).toBe('appointment');
       expect(drafts[0].sms_log_id).toBeNull();
       expect(drafts[0].source_ref).toBe(`${hold.DRAFT_REF_PREFIX}${day7}`);
       expect(drafts[0].draft_response).toContain('Waves');

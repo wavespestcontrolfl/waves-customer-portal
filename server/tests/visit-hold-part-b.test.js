@@ -72,6 +72,9 @@ describe('Visit Hold Part B unit guards', () => {
     expect(detectHoldDeferralPhrase("I'm not ready yet, I'll call you back next week")).toMatchObject({ matched: true });
 
     expect(detectHoldDeferralPhrase("Don't put it on hold, keep Friday")).toMatchObject({ matched: false });
+    expect(detectHoldDeferralPhrase("Don't put my appointment on hold, keep Friday")).toMatchObject({ matched: false });
+    expect(detectHoldDeferralPhrase('Do not put the appointment on hold')).toMatchObject({ matched: false });
+    expect(detectHoldDeferralPhrase("Don't hold off on the visit")).toMatchObject({ matched: false });
     expect(detectHoldDeferralPhrase("I'll get back to you on the quote after I talk to my spouse")).toMatchObject({ matched: false });
     expect(detectHoldDeferralPhrase('See you Tuesday morning!')).toMatchObject({ matched: false });
   });

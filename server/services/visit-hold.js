@@ -545,6 +545,7 @@ async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
         sms_log_id: null,
         draft_response: body,
         intent: DRAFT_INTENT,
+        purpose: 'appointment',
         status: 'pending',
         source_ref: sourceRef,
         context_summary: `Visit on hold since ${shortDate(row.held_at)} (${days} days). Review and send to check in — never auto-sent.`,
