@@ -1,8 +1,7 @@
 /**
  * The customer's re-service pest chips — one-tap buttons above the /reservice
- * picker's optional details box (owner-approved, GATE_RESERVICE_PEST_CHIPS),
- * plus the normalizer that turns a posted chip selection into the
- * scheduled_services.customer_request_pests column
+ * picker's details box, plus the normalizer that turns a posted chip selection
+ * into the scheduled_services.customer_request_pests column
  * (server/models/migrations/20260927100000_scheduled_services_customer_request.js).
  *
  * Kept intentionally small: this module owns the choice lists and the two

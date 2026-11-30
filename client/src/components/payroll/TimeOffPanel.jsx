@@ -19,7 +19,11 @@ import { dayLabel } from './payrollFormat';
 // week on screen then pays every hour the bank holds.
 // With the gate off the server answers 404 and this panel renders nothing.
 
-const KINDS = [{ value: 'pto', label: 'Paid time off' }, { value: 'holiday', label: 'Holiday' }];
+const KINDS = [
+  { value: 'pto', label: 'Paid time off' },
+  { value: 'holiday', label: 'Holiday' },
+  { value: 'unpaid', label: 'Unpaid time off' },
+];
 const kindWord = kind => (KINDS.find(k => k.value === kind) || { label: kind }).label;
 const MAX_RANGE_DAYS = 400;
 const UPCOMING_DAYS = 120;
@@ -164,7 +168,14 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
   const latestLoad = useRef(load);
   useEffect(() => { latestLoad.current = load; }, [load]);
 
-  if (enabled !== true) return null;
+  if (enabled === false) return null;
+  if (enabled !== true) {
+    if (!error) return null;
+    return <div role="alert" className="flex flex-wrap items-center gap-2 text-ui-caption text-alert-fg">
+      <span>Could not load time off: {error}</span>
+      <Button type="button" variant="secondary" size="sm" onClick={load}>Retry</Button>
+    </div>;
+  }
 
   const set = key => event => setForm(prev => ({ ...prev, [key]: event.target.value }));
   const reset = () => { setForm(blankForm()); setEditing(null); };
@@ -236,6 +247,7 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
       <h3 className="m-0 text-ui-body font-medium">Time off</h3>
       <p className="m-0 mt-1 text-ui-caption text-ink-secondary">
         Paid time off and holidays are hours not worked. The pay run for that week pays them at the regular rate. They never count toward overtime.
+        Unpaid time off is unpaid, never drains the time-off bank, and lowers a technician&apos;s minimum paid week.
         Once a week's pay run is final, void it before you change a day.
         For an employee with a time-off bank, the pay run pays paid time off only from the bank. Hours past the bank are unpaid.
         When an employee leaves and Waves owes the unused hours, press &quot;Pay out the bank&quot;: the pay run for that week pays every hour the bank holds.

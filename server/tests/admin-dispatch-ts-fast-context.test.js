@@ -1,12 +1,10 @@
 /**
- * GET /admin/dispatch/:serviceId/tree-shrub/fast-context (T&S Fast Complete,
- * dark behind GATE_TS_FAST_COMPLETE) and the additive `suggestedCondition` on
- * POST .../tree-shrub/assess-preview.
+ * GET /admin/dispatch/:serviceId/tree-shrub/fast-context (T&S Fast Complete)
+ * and the additive `suggestedCondition` on POST .../tree-shrub/assess-preview.
  *
- *  - Gate off answers 404 {enabled:false} without touching the database.
- *  - No per-tech flag (owner 2026-10-01): the gate alone opens it.
+ *  - No per-tech flag (owner 2026-10-01).
  *  - A technician only reads their own visit; admins read any.
- *  - Gate on returns the context builder's body under {enabled:true}; a missing
+ *  - Returns the context builder's body under {enabled:true}; a missing
  *    visit is 404 and an ineligible visit is a 200 with its reason.
  *  - The route is registered behind the router-level tech-or-admin auth.
  */
@@ -75,9 +73,7 @@ const dbWithOwner = (technician_id, calls = []) => (table) => {
 };
 
 describe('GET tree-shrub/fast-context', () => {
-  const savedGate = process.env.GATE_TS_FAST_COMPLETE;
   afterEach(() => {
-    if (savedGate === undefined) delete process.env.GATE_TS_FAST_COMPLETE; else process.env.GATE_TS_FAST_COMPLETE = savedGate;
     mockDbCurrent = null;
     buildTreeShrubFastContext.mockReset();
   });
@@ -90,19 +86,7 @@ describe('GET tree-shrub/fast-context', () => {
     expect(router.stack.indexOf(layer)).toBeGreaterThan(authIdx);
   });
 
-  test.each([undefined, '', 'false', '1', 'TRUE', 'on'])('gate %p answers 404 {enabled:false} and reads nothing', async (value) => {
-    if (value === undefined) delete process.env.GATE_TS_FAST_COMPLETE; else process.env.GATE_TS_FAST_COMPLETE = value;
-    const calls = [];
-    mockDbCurrent = dbWithOwner('tech-1', calls);
-    const res = await invoke('get', FAST, { params });
-    expect(res.statusCode).toBe(404);
-    expect(res.body).toEqual({ enabled: false });
-    expect(calls).toEqual([]);
-    expect(buildTreeShrubFastContext).not.toHaveBeenCalled();
-  });
-
-  test('gate on: the owning technician gets the context under {enabled:true}', async () => {
-    process.env.GATE_TS_FAST_COMPLETE = 'true';
+  test('the owning technician gets the context under {enabled:true}', async () => {
     mockDbCurrent = dbWithOwner('tech-1');
     buildTreeShrubFastContext.mockResolvedValue({ ok: true, eligible: true, reason: null, service: { id: 'visit-1' }, products: [], monthProducts: [], lastVisit: null, warnings: [] });
     const res = await invoke('get', FAST, { params, actor: { techRole: 'technician', technicianId: 'tech-1' } });
@@ -111,16 +95,14 @@ describe('GET tree-shrub/fast-context', () => {
     expect(buildTreeShrubFastContext).toHaveBeenCalledWith('visit-1');
   });
 
-  test("gate on: a technician cannot read another technician's visit", async () => {
-    process.env.GATE_TS_FAST_COMPLETE = 'true';
+  test("a technician cannot read another technician's visit", async () => {
     mockDbCurrent = dbWithOwner('tech-2');
     const res = await invoke('get', FAST, { params, actor: { techRole: 'technician', technicianId: 'tech-1' } });
     expect(res.statusCode).toBe(403);
     expect(buildTreeShrubFastContext).not.toHaveBeenCalled();
   });
 
-  test('gate on: an admin reads any visit', async () => {
-    process.env.GATE_TS_FAST_COMPLETE = 'true';
+  test('an admin reads any visit', async () => {
     mockDbCurrent = dbWithOwner('tech-2');
     buildTreeShrubFastContext.mockResolvedValue({ ok: true, eligible: false, reason: 'grouped_visit', service: { id: 'visit-1' } });
     const res = await invoke('get', FAST, { params });
@@ -128,8 +110,7 @@ describe('GET tree-shrub/fast-context', () => {
     expect(res.body).toEqual({ enabled: true, eligible: false, reason: 'grouped_visit', service: { id: 'visit-1' }, stockAdvisory: true });
   });
 
-  test('gate on: a visit that disappears is 404', async () => {
-    process.env.GATE_TS_FAST_COMPLETE = 'true';
+  test('a visit that disappears is 404', async () => {
     mockDbCurrent = dbWithOwner('tech-1');
     buildTreeShrubFastContext.mockResolvedValue({ ok: false, reason: 'not_found' });
     const res = await invoke('get', FAST, { params });
@@ -178,15 +159,12 @@ describe('POST tree-shrub/assess-preview suggestedCondition', () => {
 });
 
 describe('GET tree-shrub/fast-context carries the stock advisory', () => {
-  const savedFast = process.env.GATE_TS_FAST_COMPLETE;
   const CONTEXT = { ok: true, eligible: true, reason: null, service: { id: 'visit-1', serviceType: 'Tree & Shrub Care' }, products: [] };
   beforeEach(() => {
-    process.env.GATE_TS_FAST_COMPLETE = 'true';
     mockDbCurrent = dbWithOwner('tech-1');
     buildTreeShrubFastContext.mockReset().mockResolvedValue(CONTEXT);
   });
   afterEach(() => {
-    if (savedFast === undefined) delete process.env.GATE_TS_FAST_COMPLETE; else process.env.GATE_TS_FAST_COMPLETE = savedFast;
     mockDbCurrent = null;
   });
 

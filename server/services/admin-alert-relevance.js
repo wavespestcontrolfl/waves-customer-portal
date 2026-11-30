@@ -319,7 +319,7 @@ function askedAtOf(row, meta = parseMeta(row.metadata)) {
 
 const TEXT_NOTE_CLASS = 'text_note_checked';
 const BELL_EVENT_CLASSES = new Set(['lead_contacted', 'portal_chat_add_service', 'portal_chat_answered', 'portal_request_answered', 'customer_quote_form']);
-// (portal_add_service_request has no contact witness; its estimate boundary is askedAtOf, in loadQuoteHandoffs.)
+// (portal_add_service_request has no contact witness; its estimate boundary is bellEventAt, in loadQuoteHandoffs.)
 
 // The classes that judge a text from a sender with no customer on file, and what each names (needs the text's sid).
 // The tracking-line row (new_lead) names the text it shows. Any other class gets nothing, so such a text is not judged.
@@ -416,11 +416,10 @@ async function loadNoteVisits(rows, data, conn) {
 async function loadQuoteHandoffs(rows, data, conn) {
   for (const row of rows) {
     const meta = parseMeta(row.metadata);
-    const customerId = isAddServiceChat(meta) || isBundleRequestBell(meta)
+    const customerId = isAddServiceChat(meta) || isBundleRequestBell(meta) || isWdoPositiveFindingBell(meta)
       ? uuidOrNull(meta.customerId) : uuidOrNull(repeatFormCustomerId(meta));
-    const asked = askedAtOf(row, meta);
-    const bellAt = asked ? new Date(asked) : null;
-    if (!customerId || !bellAt || Number.isNaN(bellAt.getTime())) continue;
+    const bellAt = bellEventAt(row);
+    if (!customerId || !bellAt) continue;
     if (await quoteAnswered(conn, { meta, customerId, bellAt })) data.quoteHandedOff.add(String(row.id));
   }
 }
@@ -504,6 +503,11 @@ function estimatePricesRequest(estimate, serviceKey) {
 async function quoteAnswered(conn, { meta, customerId, bellAt }) {
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
   const handedOff = () => whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), bellAt), customerId);
+  if (isWdoPositiveFindingBell(meta)) {
+    const { deliveredTermiteTreatmentEstimate } = require('./wdo-positive-finding-alert');
+    const estimates = await handedOff().select('estimates.id', 'estimates.estimate_data', 'estimates.pricing_authority');
+    return estimates.some((estimate) => deliveredTermiteTreatmentEstimate(estimate, bellAt));
+  }
   if (!isBundleRequestBell(meta)) return Boolean(await handedOff().first('estimates.id'));
   const request = await conn('service_requests').where({ id: meta.requestId, customer_id: customerId })
     .first('requested_service', conn.raw("pricing_revision->'mintedEstimate'->>'id' as minted_estimate_id"));
@@ -937,6 +941,18 @@ function isBundleRequestBell(meta) {
 function addServiceQuoted(s) {
   return (isAddServiceChat(s.meta) || isBundleRequestBell(s.meta)) && s.quoteHandedOff ? 'Estimate was sent' : null;
 }
+// Positive-WDO termite treatment follow-up bell (wdo-positive-finding-alert.js):
+// settled once a termite treatment estimate (not a WDO-only quote) is handed off
+// to that customer after the bell.
+const WDO_POSITIVE_FINDING_PREFIX = 'wdo-positive-finding:';
+function isWdoPositiveFindingBell(meta) {
+  return String(meta.dedupeKey || '').startsWith(WDO_POSITIVE_FINDING_PREFIX)
+    && meta.doneWhen === 'termite_estimate_sent'
+    && !!uuidOrNull(meta.customerId);
+}
+function wdoPositiveFindingQuoted(s) {
+  return isWdoPositiveFindingBell(s.meta) && s.quoteHandedOff ? 'Termite estimate was sent' : null;
+}
 // A portal request bell (POST /api/requests: category `service`, `doneWhen: 'request_answered'`, its request
 // and customer ids). A cancellation bell has another promise (`cancellation_reviewed`) and never matches.
 function isPortalRequestBell(meta) {
@@ -1153,6 +1169,12 @@ function resolveRequestOf(bell, note) {
   return require('./portal-inbox').resolveRequestQuietly(uuidOrNull(meta.requestId), uuidOrNull(meta.customerId), note, { notAfter: askedAtOf(bell, meta) });
 }
 
+function resolveChatOf(bell, note) {
+  const meta = parseMeta(bell.metadata);
+  if (['complaint', 'cancellation'].includes(String(meta.topic || '').toLowerCase())) return Promise.resolve(0);
+  return require('./portal-inbox').resolveChatQuietly(uuidOrNull(meta.escalationId), uuidOrNull(meta.customerId), note, { notAfter: bellEventAt(bell) });
+}
+
 // A lead_contacted Leads bell: the emitters promise "done when
 // the lead is contacted" and nothing closed it. Judged only by what came AFTER the bell
 // (its latest event, bellEventAt: created_at or the last ringing refresh's rungAt): a person's text or call back reached the lead (the
@@ -1241,10 +1263,12 @@ const CLASSES = [
     key: 'portal_chat_add_service', categories: ['alert'], prefix: PORTAL_CHAT_PREFIX, match: isAddServiceChat, rule: addServiceQuoted,
     // Also closed by a person's contact after the bell.
     contact: 'customer', contactRule: portalItemAnswered,
+    onRetired: (bell, reason) => resolveChatOf(bell, reason),
   },
   { // the same hand-off for every other topic: closed only by a person's contact (add_service matched above)
     key: 'portal_chat_answered', categories: ['alert'], prefix: PORTAL_CHAT_PREFIX, match: isAnswerableChat,
     contact: 'customer', contactRule: portalItemAnswered,
+    onRetired: (bell, reason) => resolveChatOf(bell, reason),
   },
   { // requests.js POST /api/requests — a customer's request from the app. Closed by a
     // person's contact with that customer after the bell, like a chat hand-off; its request row is resolved quietly.
@@ -1257,6 +1281,11 @@ const CLASSES = [
     key: 'portal_add_service_request', categories: ['estimate'], triggerKey: BUNDLE_QUOTE_TRIGGER, match: isBundleRequestBell,
     rule: addServiceQuoted,
     onRetired: (bell) => resolveRequestOf(bell, 'Estimate sent'),
+  },
+  { // wdo-positive-finding-alert.js — one bell per closed WDO with visible WDO evidence and no recent termite quote.
+    // Dedupes permanently on its project key, so retirement is final once a termite estimate is handed off.
+    key: 'wdo_positive_finding', categories: ['estimate'], prefix: WDO_POSITIVE_FINDING_PREFIX, doneWhen: 'termite_estimate_sent',
+    match: isWdoPositiveFindingBell, rule: wdoPositiveFindingQuoted, rearm: false,
   },
   { // portal-unfinished-bookings.js — a customer opened the card step of an estimate our office sent and left.
     // Closed by a person's contact with that customer after the drop-off (an estimate with no customer on file by the
@@ -1707,8 +1736,52 @@ async function newLeadRealertPass(now, clock) {
   }
 }
 
+async function scopedNewLeadCandidateQuery(leadId) {
+  const id = uuidOrNull(leadId);
+  if (!id) return [];
+  return db('notifications')
+    .where({ recipient_type: 'admin', category: 'new_lead' })
+    .whereNull('done_at')
+    .whereRaw("metadata->'retired' IS NULL")
+    .whereRaw("metadata->>'triggerKey' = 'new_lead'")
+    .where((q) => {
+      q.whereRaw("metadata->'payload'->>'leadId' = ?", [id])
+        .orWhereRaw("metadata->>'leadId' = ?", [id])
+        .orWhere('link', 'like', `%lead=${id}%`);
+    })
+    .orderBy('id', 'asc')
+    .limit(20)
+    .select('id', 'category', 'link', 'metadata', 'created_at', 'done_at', 'done_by');
+}
+
+// Scoped immediate relevance pass for one lead's open `new_lead` admin alerts
+// (e.g., right after a follow-up call books a visit within a 48h episode).
+// Uses the exact same live judgement, fresh recheck, metadata.retired stamp,
+// post-write check, kill switch, and automatic re-arming as the 10-minute sweep.
+async function reconcileLeadAlertsNow({ leadId, now = new Date() } = {}) {
+  if (!adminAlertRelevanceLive()) return { skipped: true, reason: 'switch_off', retired: 0 };
+  const rows = await scopedNewLeadCandidateQuery(leadId);
+  if (!rows.length) return { skipped: false, scanned: 0, retired: 0, byClass: {} };
+  const todayET = etDateString(now);
+  const byClass = {};
+  const data = await loadSubjects(rows);
+  for (const row of rows) {
+    try {
+      const cls = classify(row);
+      if (cls?.key === 'new_lead') {
+        await sweepRow(row, cls, subjectFor(row, data, todayET), { now, todayET, byClass });
+      }
+    } catch (err) {
+      logger.warn(`[alert-relevance] scoped lead alert ${row.id} skipped: ${errSummary(err)}`);
+    }
+  }
+  const retired = Object.values(byClass).reduce((a, b) => a + b, 0);
+  return { skipped: false, scanned: rows.length, retired, byClass };
+}
+
 module.exports = {
   runAdminAlertRelevanceSweep,
+  reconcileLeadAlertsNow,
   quoteAnswered,
   classify,
   loadSubjects,

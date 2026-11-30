@@ -1101,7 +1101,7 @@ describe('ReportViewPage — legacy lawn fallback (historical tokens, reportV2 n
     await screen.findByText('Visit Summary');
 
     expect(screen.getByRole('link', { name: /portal login/i })).toHaveAttribute('href', '/login');
-    const footer = container.querySelector('footer.sr-footer');
+    const footer = container.querySelector('.sr-footer');
     const safetyLink = within(footer).getByRole('link', { name: /see every product we use and our safety protocol/i });
     expect(safetyLink).toHaveAttribute('href', 'https://www.wavespestcontrol.com/products-and-safety/#safety-protocol');
     expect(safetyLink).toHaveAttribute('target', '_blank');
@@ -1947,7 +1947,7 @@ describe('ReportViewPage — phone first screen (pick B)', () => {
   });
 
   it('the phone report tools keep the 44px touch floor', () => {
-    const page = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/ReportViewPage.jsx'), 'utf8');
+    const page = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/ReportViewPage.css'), 'utf8');
     const block = page.match(/\.report-action-bar \.report-action-buttons > button \{([^}]*)\}/);
     expect(block).not.toBeNull();
     const [, px] = block[1].match(/min-height:\s*(\d+)px/);
@@ -2084,8 +2084,8 @@ describe('ReportViewPage — four-section report in the termite dashboard', () =
 });
 
 describe('print (Codex r2 on #6088)', () => {
-  it('the per-visit Reschedule control is hidden when the live view is printed', async () => {
-    const { default: src } = await import('./ReportViewPage.jsx?raw');
+  it('the per-visit Reschedule control is hidden when the live view is printed', () => {
+    const src = fs.readFileSync(path.resolve(process.cwd(), 'src/pages/ReportViewPage.css'), 'utf8');
     const printBlocks = src.split('@media print').slice(1).map((b) => b.slice(0, 2500));
     expect(printBlocks.some((b) => /\.plan-visit-reschedule\s*\{\s*display:\s*none;/.test(b))).toBe(true);
   });

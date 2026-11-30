@@ -15,6 +15,7 @@
  */
 const db = require('../models/db');
 const { etDateString } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 const { MEMBERSHIP_TIER_SQL, resolveBillingLane } = require('./billing-lane');
 const { CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('./customer-stages');
 const { excludeInternalTestCustomers } = require('./mrr-breakdown');
@@ -40,13 +41,6 @@ function monthLabelOf(monthKey) {
   return `${MONTH_ABBR[mIdx]} ’${String(monthKey).slice(2, 4)}`;
 }
 
-function dateOnly(val) {
-  if (!val) return null;
-  if (val instanceof Date) return val.toISOString().slice(0, 10);
-  const s = String(val).slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
-}
-
 function isLivePlanMember(row) {
   return row.active === true
     && row.deleted_at == null
@@ -55,9 +49,9 @@ function isLivePlanMember(row) {
 
 function exitMonthOf(row) {
   if (isLivePlanMember(row)) return null;
-  const rawDate = dateOnly(row.churned_at)
-    || (['churned', 'dormant'].includes(row.pipeline_stage) ? dateOnly(row.stage_changed_et) : null)
-    || dateOnly(row.deleted_et);
+  const rawDate = dateOnlyString(row.churned_at)
+    || (['churned', 'dormant'].includes(row.pipeline_stage) ? dateOnlyString(row.stage_changed_et) : null)
+    || dateOnlyString(row.deleted_et);
   return rawDate ? rawDate.slice(0, 7) : null;
 }
 
@@ -68,7 +62,7 @@ function buildRecurringPlansSeries(rows, { months = 12, today = etDateString() }
 
   const normalized = rows.map((r) => {
     const rate = Math.max(0, parseFloat(r.monthly_rate) || 0);
-    const convDate = dateOnly(r.conversion_date);
+    const convDate = dateOnlyString(r.conversion_date);
     const convYm = convDate ? convDate.slice(0, 7) : null;
     const live = isLivePlanMember(r);
     const exitYm = exitMonthOf(r);

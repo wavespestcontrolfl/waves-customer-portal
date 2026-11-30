@@ -1,4 +1,4 @@
-// Property-role classification → fill-or-park (GATE_CALL_PROPERTY_ROLE).
+// Property-role classification → fill-or-park.
 // Origin: a 2026-08-13 multi-property call — the pipeline recorded the
 // caller's new primary residence as a secondary property and left the serviced
 // rental flagged primary; the correction was a careful by-hand runbook.

@@ -18,8 +18,9 @@ const { runExclusive, wasLockSkipped } = require('../utils/cron-lock');
 const { lockCustomerComms, tryLockCustomerComms } = require('../utils/customer-comms-lock');
 const sendgrid = require('./sendgrid-mail');
 const logger = require('./logger');
+const { parseFragment } = require('parse5');
 const { wrapServiceEmail, ensureLegalTextFooter, blockPalette } = require('./email-template');
-const { newLeadDripStop, isNewLeadDripStep, NEW_LEAD_DRIP_STEP_IDS } = require('./new-lead-drip-stops');
+const { newLeadDripStop, isNewLeadDripStep, NEW_LEAD_DRIP_STEP_IDS, NEW_LEAD_EXTENDED_STEP_IDS } = require('./new-lead-drip-stops');
 
 const ASM_UNSUBSCRIBE_URL = '<%asm_group_unsubscribe_raw_url%>';
 const GLOBAL_SUPPRESSION_TYPES = new Set(['bounce', 'spam_complaint', 'do_not_email']);
@@ -516,7 +517,15 @@ async function repointPaymentFailedEnrollment({ enrollment, sendId, current, ema
 // Defaulted to '' so every existing caller (testSequence, and any step
 // whose body never carries the placeholder) renders byte-identical to
 // before these params existed.
-function renderAutomationStepContent({ template, htmlBody, textBody, customer, asmGroupId, consultationHtml = '', consultationText = '' }) {
+function isWholeBodyDarkAware(html) {
+  const nodes = (parseFragment(String(html || '')).childNodes || []).filter((n) => (
+    n.nodeName !== '#comment' && (n.nodeName !== '#text' || String(n.value || '').trim() !== '')
+  ));
+  if (nodes.length !== 1) return false;
+  return (nodes[0].attrs || []).some((a) => a.name === 'data-dark-aware' && String(a.value).trim() === 'true');
+}
+
+function renderAutomationStepContent({ template, htmlBody, textBody, previewText = '', customer, asmGroupId, consultationHtml = '', consultationText = '' }) {
   const rawHtml = substitute(htmlBody || '', customer, { html: true }).replace(CONSULTATION_HTML_RE, withSeparator(consultationHtml));
   const rawText = substitute(textBody || '', customer).replace(CONSULTATION_TEXT_RE, withSeparator(consultationText));
   const unsubscribeUrl = asmGroupId ? ASM_UNSUBSCRIBE_URL : null;
@@ -529,8 +538,10 @@ function renderAutomationStepContent({ template, htmlBody, textBody, customer, a
   const unsubFooter = isNewsletterAutomation(template) && unsubscribeUrl
     ? `<a href="${unsubscribeUrl}" style="color:${blockPalette().footerLink};text-decoration:underline;">Unsubscribe</a> from these emails.`
     : null;
+  const preheader = previewText ? escapeHtml(substitute(previewText, customer)) : undefined;
+  const darkAwareBody = isWholeBodyDarkAware(htmlBody);
   const html = rawHtml
-    ? wrapServiceEmail({ body: rawHtml, footerNote: unsubFooter })
+    ? wrapServiceEmail({ body: rawHtml, preheader, footerNote: unsubFooter, darkAwareBody })
     : '';
   const text = isNewsletterAutomation(template)
     ? ensureLegalTextFooter(rawText, { unsubscribeUrl })
@@ -848,12 +859,28 @@ function enabledSequenceSteps(templateKey, client = db) {
   let query;
   if (templateKey !== 'new_lead') {
     query = client('automation_steps').where({ template_key: templateKey, enabled: true });
-  } else if (require('../config/feature-gates').newLeadDripStepsLive?.() === true) {
-    query = client('automation_steps').where({ template_key: templateKey })
-      .where((own) => own.where('enabled', true).orWhereIn('id', NEW_LEAD_DRIP_STEP_IDS));
   } else {
-    query = client('automation_steps').where({ template_key: templateKey, enabled: true })
-      .where((rest) => rest.whereNotIn('id', NEW_LEAD_DRIP_STEP_IDS));
+    const featureGates = require('../config/feature-gates');
+    const stepsOn = featureGates.newLeadDripStepsLive?.() === true;
+    // Steps 3 (Day 10, +120h) and 4 (Day 21, +264h) use relative delays after Step 2, so they
+    // require BOTH GATE_NEW_LEAD_DRIP_STEPS and GATE_NEW_LEAD_DRIP_EXTENDED to stay on schedule.
+    const extendedOn = stepsOn && featureGates.newLeadDripExtendedLive?.() === true;
+    if (stepsOn) {
+      query = client('automation_steps').where({ template_key: templateKey })
+        .where((own) => {
+          own.where('enabled', true).orWhereIn('id', NEW_LEAD_DRIP_STEP_IDS);
+          if (extendedOn) own.orWhereIn('id', NEW_LEAD_EXTENDED_STEP_IDS);
+        });
+      if (!extendedOn) {
+        query = query.where((excl) => { excl.whereNotIn('id', NEW_LEAD_EXTENDED_STEP_IDS); });
+      }
+    } else {
+      query = client('automation_steps').where({ template_key: templateKey, enabled: true })
+        .where((rest) => {
+          rest.whereNotIn('id', NEW_LEAD_DRIP_STEP_IDS);
+          rest.whereNotIn('id', NEW_LEAD_EXTENDED_STEP_IDS);
+        });
+    }
   }
   return query.orderBy('step_order', 'asc').orderBy('id', 'asc');
 }
@@ -1277,6 +1304,7 @@ async function sendStepLocked(enrollment, { testRecipient } = {}) {
     template,
     htmlBody: nudgeBody(step.html_body, nudge.decision, true),
     textBody: nudgeBody(step.text_body, nudge.decision, false),
+    previewText: nudgePreviewLine(step.preview_text, nudge.decision),
     customer: personal,
     asmGroupId,
     consultationHtml: consultationBlock.html,
@@ -1463,6 +1491,7 @@ async function testSequence({ templateKey, toEmail }) {
         template,
         htmlBody: nudgeBody(step.html_body, nudgeDecision, true),
         textBody: nudgeBody(step.text_body, nudgeDecision, false),
+        previewText: nudgePreviewLine(step.preview_text, nudgeDecision),
         customer: fake,
         asmGroupId,
       });

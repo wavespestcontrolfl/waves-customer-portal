@@ -306,7 +306,7 @@ async function bookingContext(estimate, { conn = db } = {}) {
 function bookingRange(config, now = new Date()) {
   const { etDateString, addETDays } = require('../utils/datetime-et');
   return {
-    rangeFrom: etDateString(addETDays(now, config.advance_days_min ?? 1)),
+    rangeFrom: etDateString(addETDays(now, config.advance_days_min ?? 0)),
     rangeTo: etDateString(addETDays(now, config.advance_days_max ?? 14)),
   };
 }
@@ -329,6 +329,7 @@ function availabilityFor(context, { rangeFrom, rangeTo, config, offer = false })
     // bookInsertionOffersLive() is live (the inspection page's contract, see inspection-public.js).
     capacityPlacement: booking.bookInsertionOffersLive(),
     bookArrivalGrace: true,
+    mintSignedOffers: false,
   });
 }
 

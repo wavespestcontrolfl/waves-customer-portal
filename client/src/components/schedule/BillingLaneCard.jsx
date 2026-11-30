@@ -40,13 +40,28 @@ function predictionLine(prediction, siblingCoverage) {
     case 'covered_annual':
       return { color: GREEN, text: 'On completion: no invoice — covered by the annual prepay plan.' };
     case 'prepaid':
-      return { color: GREEN, text: `On completion: no new charge — ${money(prediction.amount)} already paid for this visit.` };
+      return {
+        color: GREEN,
+        text: prediction.amount == null
+          ? 'On completion: no new charge — prepaid for this visit.'
+          : `On completion: no new charge — ${money(prediction.amount)} already paid for this visit.`,
+      };
     case 'payer':
       return { color: MUTED, text: 'On completion: invoices the third-party billing party — do not collect from the customer.' };
     case 'auto_charge':
-      return { color: NEUTRAL.ink, text: `On completion: auto-charges the saved payment method ${money(prediction.amount)}.` };
+      return {
+        color: NEUTRAL.ink,
+        text: prediction.amount == null
+          ? 'On completion: auto-charges the saved payment method.'
+          : `On completion: auto-charges the saved payment method ${money(prediction.amount)}.`,
+      };
     case 'invoice':
-      return { color: NEUTRAL.ink, text: `On completion: sends the customer a ${money(prediction.amount)} invoice.` };
+      return {
+        color: NEUTRAL.ink,
+        text: prediction.amount == null
+          ? 'On completion: sends the customer an invoice.'
+          : `On completion: sends the customer a ${money(prediction.amount)} invoice.`,
+      };
     case 'covered_sibling_invoice': {
       const sibling = prediction.siblingServiceType ? ` on the ${prediction.siblingServiceType} visit` : '';
       const invoiceRef = prediction.invoiceNumber ? ` invoice ${prediction.invoiceNumber}` : ' an invoice';
@@ -91,27 +106,37 @@ function breakdownLines(prediction) {
     .map((item) => `${item.serviceType} ${money(item.amount)}`);
 }
 
-export default function BillingLaneCard({ billingLane, style, onSendCardLink, sendingCardLink }) {
+function adminMoneyState(billingLane, adminActions) {
+  if (!adminActions) return { showRate: false, duesLine: null, showBalance: false };
+  const isMember = billingLane.mode === 'monthly_membership';
+  const rate = Number(billingLane.monthlyRate);
+  const balance = Number(billingLane.openBalance);
+  const invoiceCount = Number(billingLane.openInvoiceCount);
+  let duesLine = null;
+  if (isMember && billingLane.duesPaidThisMonth === true) {
+    duesLine = { color: GREEN, text: "This month's dues: collected." };
+  } else if (isMember && billingLane.duesPaidThisMonth === false) {
+    duesLine = { color: MUTED, text: "This month's dues: not collected yet." };
+  }
+  return {
+    showRate: isMember && Number.isFinite(rate) && rate > 0,
+    duesLine,
+    showBalance: Number.isFinite(balance) && balance > 0 && invoiceCount > 0,
+  };
+}
+
+export default function BillingLaneCard({ billingLane, style, onSendCardLink, sendingCardLink, adminActions = true }) {
   if (!billingLane || !billingLane.mode) return null;
   const laneLabel = LANE_LABEL[billingLane.mode] || billingLane.mode;
   const rate = Number(billingLane.monthlyRate);
   const isMember = billingLane.mode === 'monthly_membership';
-  const showRate = isMember && Number.isFinite(rate) && rate > 0;
+  const { showRate, duesLine, showBalance } = adminMoneyState(billingLane, adminActions);
   const line = predictionLine(billingLane.prediction, billingLane.siblingCoverage);
   const conflict = !!billingLane.prediction?.conflictStampedPrice;
   const breakdown = breakdownLines(billingLane.prediction);
-  // Present-tense money state: dues status for members, open balance for
-  // everyone. duesPaidThisMonth null = unknown (older payloads) — show
-  // nothing rather than guessing.
-  const duesLine = isMember && billingLane.duesPaidThisMonth === true
-    ? { color: GREEN, text: "This month's dues: collected." }
-    : isMember && billingLane.duesPaidThisMonth === false
-      ? { color: MUTED, text: "This month's dues: not collected yet." }
-      : null;
   const autopayOff = isMember && billingLane.autopayActive === false;
   const balance = Number(billingLane.openBalance);
   const invoiceCount = Number(billingLane.openInvoiceCount);
-  const showBalance = Number.isFinite(balance) && balance > 0 && invoiceCount > 0;
 
   const onHold = !!billingLane.servicePausedAt;
   // Money gap — this visit bills nothing and nothing about it says it

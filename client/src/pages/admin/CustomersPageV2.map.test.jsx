@@ -9,7 +9,7 @@ import CustomersPageV2 from './CustomersPageV2';
 
 // The Map view hands its rows to the V1 CustomerMap; this stand-in shows what
 // it was given so the loader's paging can be checked without Google Maps.
-vi.mock('./CustomersPage', () => ({
+vi.mock('../../components/admin/CustomerMap', () => ({
   CustomerMap: ({ customers, total, loading }) => (
     <div data-testid="map-input">
       rows:{customers.length} unique:{new Set(customers.map((c) => c.id)).size} total:{total} loading:{String(loading)}

@@ -1,7 +1,7 @@
 {
   "name": "waves-customer-portal",
   "version": "1.0.0",
-  "description": "Customer portal for Waves Pest Control \u2014 Twilio SMS + Stripe Payments",
+  "description": "Customer portal for Waves Pest Control — Twilio SMS + Stripe Payments",
   "private": true,
   "workspaces": [
     "server",
@@ -61,6 +61,7 @@
     "rotate:legacy-staff-passwords": "node server/scripts/rotate-legacy-staff-passwords.js",
     "audit:waveguard-materials": "node server/scripts/audit-waveguard-protocol-material-costs.js",
     "audit:estimate-previews": "node scripts/audit-estimate-previews.js",
+    "audit:dead-code": "node scripts/audit-dead-code.mjs",
     "prepare": "git config core.hooksPath scripts/hooks 2>/dev/null || true",
     "hooks:install": "git config core.hooksPath scripts/hooks",
     "lint:staged": "lint-staged",
@@ -93,13 +94,14 @@
     "joi": "17.13.9"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@babel/parser": "^7.29.8",
     "acorn": "^8.18.0",
     "acorn-walk": "^8.3.5",
     "concurrently": "^8.2.2",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
-    "globals": "^17.7.0",
+    "globals": "^17.14.0",
     "lint-staged": "^15.5.2",
     "pngjs": "^5.0.0",
     "postcss": "^8.5.19"

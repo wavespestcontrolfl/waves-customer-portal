@@ -372,3 +372,32 @@ it('a single card keeps the plain title and no description link', () => {
   expect(screen.getByRole('button', { name: 'Confirm' })).not.toHaveAttribute('aria-describedby');
   expect(screen.getByText('Awaiting your confirmation: Update customer A')).toBeInTheDocument();
 });
+
+it.each([
+  [409, 'Confirm rejected: contract changed'],
+  [429, 'Too many confirm requests'],
+  [403, 'Owner login required to confirm this action'],
+  [400, 'Missing contract_hash'],
+])('preserves and renders pre-claim HTTP %i error while keeping the card actionable when status is still awaiting_approval', async (status, message) => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce({ ok: false, status, json: async () => ({ error: message }) })
+    .mockResolvedValueOnce(response({ outcome: 'awaiting_approval', result: null }))
+    .mockResolvedValueOnce(response({ success: true, outcome: 'completed', result: {} }));
+  vi.stubGlobal('fetch', fetch);
+  const onResolved = vi.fn();
+  render(<PendingActionsCard actions={[action]} variant="light" onResolved={onResolved} />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  const errEl = await screen.findByText(message);
+  expect(errEl).toBeInTheDocument();
+  expect(errEl.className).toContain('text-alert-fg');
+  expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  expect(onResolved).not.toHaveBeenCalled();
+
+  // Retrying Confirm afterward succeeds and clears the error.
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  expect(await screen.findByText('✓ Done')).toBeInTheDocument();
+  expect(screen.queryByText(message)).not.toBeInTheDocument();
+  expect(onResolved).toHaveBeenCalledTimes(1);
+});

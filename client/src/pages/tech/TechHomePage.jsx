@@ -146,6 +146,56 @@ const API = import.meta.env.VITE_API_URL || '';
 // What the lawn sheet says in place of its form when the catalog read fails.
 const LAWN_CATALOG_ERROR = 'Could not load the product list. Close this, check your signal, then tap Report again.';
 
+const EN_ROUTE_GEO_TIMEOUT_MS = 1200;
+const EN_ROUTE_GEO_DEADLINE_MS = 1500;
+const EN_ROUTE_GEO_MAX_AGE_MS = 120000;
+const EN_ROUTE_GEO_MAX_ACCURACY_M = 1000;
+
+export function formatEnRouteGeoPosition(pos) {
+  const lat = Number(pos?.coords?.latitude);
+  const lng = Number(pos?.coords?.longitude);
+  const accuracy = Number(pos?.coords?.accuracy);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null;
+  if (Number.isFinite(accuracy) && accuracy > EN_ROUTE_GEO_MAX_ACCURACY_M) return null;
+  const capturedAt = Number.isFinite(pos?.timestamp) && pos.timestamp > 0
+    ? new Date(pos.timestamp).toISOString()
+    : new Date().toISOString();
+  return {
+    lat,
+    lng,
+    ...(Number.isFinite(accuracy) && accuracy >= 0 ? { accuracyMeters: Math.round(accuracy) } : {}),
+    capturedAt,
+  };
+}
+
+// Best-effort phone GPS for the en-route SMS ETA when the truck's Bouncie
+// tracker is offline or buffered. Bounded by a hard deadline so an undecided
+// permission prompt or cold GPS lock never blocks the On the Way tap.
+export function captureEnRoutePhoneLocation() {
+  if (typeof navigator === 'undefined' || !navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      resolve(value);
+    };
+    const deadline = setTimeout(() => done(null), EN_ROUTE_GEO_DEADLINE_MS);
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => done(formatEnRouteGeoPosition(pos)),
+        () => done(null),
+        { enableHighAccuracy: false, timeout: EN_ROUTE_GEO_TIMEOUT_MS, maximumAge: EN_ROUTE_GEO_MAX_AGE_MS },
+      );
+    } catch {
+      done(null);
+    }
+  });
+}
+
 // Fast Complete (PR C, GATE_RESERVICE_FAST_COMPLETE): a pest re-service
 // (free between-visit callback, completionProfile.serviceKey ===
 // 'pest_re_service') opens the one-screen FastCompleteSheet instead of the
@@ -443,6 +493,7 @@ export default function TechHomePage({ section = 'today' }) {
   const [photoTarget, setPhotoTarget] = useState(null); // { id, customerName }
   const [zoneTarget, setZoneTarget] = useState(null); // schedule row → treatment-zone mapper open
   const [leadTarget, setLeadTarget] = useState(null);
+  const [leadServiceType, setLeadServiceType] = useState('');
   // The estimate tool: its setup is read once for the workspace (null = off, nothing of it shows). The sheet's
   // `service` is the visit it opened from; `leadProspect` fills the flag form when the office must price it.
   const estimateSetup = useTechEstimateSetup();
@@ -657,10 +708,15 @@ export default function TechHomePage({ section = 'today' }) {
     if (!serviceId || enRouteState.pendingId) return;
     setEnRouteState({ pendingId: serviceId, message: '', isError: false });
     try {
+      const phoneLocation = await captureEnRoutePhoneLocation();
       const token = getAdminAuthToken();
       const res = await fetch(`${API}/api/tech/services/${serviceId}/en-route`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(phoneLocation ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(phoneLocation ? { body: JSON.stringify({ phoneLocation }) } : {}),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -1083,7 +1139,8 @@ export default function TechHomePage({ section = 'today' }) {
                 stop={selectedVisit} detail={stopDetail[selectedVisit.primary.id]}
                 onRetry={() => loadStopDetail(selectedVisit)}
                 onPhotos={(service) => setPhotoTarget({ id: service.id, customerName: service.customerName || service.customer_name || 'Customer' })}
-                onProject={openServiceReport} onZone={setZoneTarget} onLead={setLeadTarget}
+                onProject={openServiceReport} onZone={setZoneTarget}
+                onLead={(service, initialType = '') => { setLeadServiceType(typeof initialType === 'string' ? initialType : ''); setLeadTarget(service); }}
                 onEstimate={estimateSetup ? (service) => setEstimateTarget({ service }) : null}
                 onOutcome={setOutcomeTarget}
                 techLine={techLine} request={techRequest}
@@ -1505,7 +1562,8 @@ export default function TechHomePage({ section = 'today' }) {
         <FieldLeadModal
           service={leadTarget}
           initialProspect={leadProspect}
-          onClose={() => { setLeadTarget(null); setLeadProspect(null); }}
+          initialServiceType={leadServiceType}
+          onClose={() => { setLeadTarget(null); setLeadProspect(null); setLeadServiceType(''); }}
         />
       )}
 

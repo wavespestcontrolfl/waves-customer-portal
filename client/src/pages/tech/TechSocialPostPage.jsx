@@ -188,6 +188,7 @@ export default function TechSocialPostPage() {
   };
 
   const publish = async () => {
+    if (busy) return;
     const platforms = PLATFORMS.filter((p) => selected.has(p.key)).map((p) => p.key);
     if (!platforms.length) { setError('Pick at least one platform.'); return; }
     setBusy('publish'); setError(''); setNotice('');
@@ -218,6 +219,8 @@ export default function TechSocialPostPage() {
   };
 
   const copyCaption = async (key) => {
+    if (busy) return;
+    setBusy(`copy-${key}`);
     setError(''); setNotice('');
     try {
       // Validate before copying — for TikTok the copy IS the delivery path, so the
@@ -231,6 +234,8 @@ export default function TechSocialPostPage() {
       setNotice(`${key} caption copied.`);
     } catch (err) {
       setError(err.message);
+    } finally {
+      setBusy('');
     }
   };
 
@@ -275,7 +280,9 @@ export default function TechSocialPostPage() {
               <div style={{ position: 'relative', marginBottom: 12 }}>
                 <img src={photo.dataUrl} alt="field" style={{ width: '100%', maxHeight: 280, objectFit: 'cover', borderRadius: 4, border: `1px solid ${D.border}` }} />
                 <button onClick={() => setPhoto(null)} aria-label="Remove photo"
-                  style={{ position: 'absolute', top: 8, right: 8, width: 28, height: 28, borderRadius: 999, border: 'none', background: 'rgba(0,0,0,0.65)', color: '#fff', cursor: 'pointer', fontSize: 16, lineHeight: '28px', padding: 0 }}>×</button>
+                  style={{ position: 'absolute', top: 0, right: 0, width: 44, height: 44, display: 'inline-flex', alignItems: 'flex-start', justifyContent: 'flex-end', padding: 8, border: 'none', background: 'transparent', cursor: 'pointer' }}>
+                  <span style={{ width: 28, height: 28, borderRadius: 999, background: 'rgba(0,0,0,0.65)', color: '#fff', fontSize: 16, lineHeight: '28px', textAlign: 'center' }}>×</span>
+                </button>
               </div>
             ) : null}
             <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={(e) => addPhoto(e.target.files)} style={{ display: 'none' }} />
@@ -313,7 +320,7 @@ export default function TechSocialPostPage() {
               {photo ? <img src={photo.dataUrl} alt="field" style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 4, border: `1px solid ${D.border}` }} /> : null}
               <div style={{ fontSize: 13, color: D.muted }}>
                 Google Business posts to <span style={{ color: D.text, fontWeight: 500 }}>{resolvedLocation?.name || '—'}</span>.
-                <button onClick={reset} style={{ ...btn('transparent', D.teal), padding: 0, minHeight: 0, fontSize: 13, marginLeft: 6 }}>Change</button>
+                <button onClick={reset} disabled={!!busy} style={{ ...btn('transparent', D.teal, !!busy), padding: 0, minHeight: 0, fontSize: 13, marginLeft: 6 }}>Change</button>
               </div>
             </div>
           </Card>
@@ -342,7 +349,9 @@ export default function TechSocialPostPage() {
                 />
                 {issues.length ? <div style={{ color: D.amber, fontSize: 12, marginTop: 6 }}>⚠ {issues.join('; ')}</div> : null}
                 <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                  <button onClick={() => copyCaption(p.key)} style={{ ...btn(D.sunk, D.teal), minHeight: 38, fontSize: 13 }}>Copy</button>
+                  <button onClick={() => copyCaption(p.key)} disabled={!!busy} style={{ ...btn(D.sunk, D.teal, !!busy), minHeight: 44, fontSize: 14 }}>
+                    {busy === `copy-${p.key}` ? 'Copying…' : 'Copy'}
+                  </button>
                   {posted.has(p.key) ? (
                     <span style={{ alignSelf: 'center', fontSize: 13, color: D.green }}>✓ posted</span>
                   ) : res ? (
@@ -356,7 +365,7 @@ export default function TechSocialPostPage() {
           })}
 
           <div style={{ display: 'grid', gap: 8 }}>
-            <button onClick={publish} disabled={busy === 'publish' || nativeRemaining === 0} style={btn(D.teal, D.white, busy === 'publish' || nativeRemaining === 0)}>
+            <button onClick={publish} disabled={!!busy || nativeRemaining === 0} style={btn(D.teal, D.white, !!busy || nativeRemaining === 0)}>
               {busy === 'publish' ? 'Publishing…' : posted.size > 0 ? 'Publish remaining' : 'Publish selected'}
             </button>
             <button onClick={reset} disabled={!!busy} style={btn('transparent', D.muted, !!busy)}>Start over</button>

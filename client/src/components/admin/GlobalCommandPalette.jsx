@@ -372,6 +372,9 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   // question can never be answered by a tap.
   const [choices, setChoices] = useState(null);
   const [activeTask, setActiveTask] = useState(null);
+  const activeTaskRef = useRef(null);
+  activeTaskRef.current = activeTask;
+  const taskSyncRef = useRef({ inFlight: false, pending: null });
   const [savedTasks, setSavedTasks] = useState([]);
   const [tasksAvailable, setTasksAvailable] = useState(false);
   const tasksAvailableRef = useRef(false);
@@ -407,6 +410,8 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   // Server-persisted thread id (GATE_IB_THREADS). Null = ephemeral/new chat;
   // the id is set from query responses and from resume-on-open.
   const [threadId, setThreadId] = useState(null);
+  const threadIdRef = useRef(null);
+  threadIdRef.current = threadId;
   // The bar's mics remount whenever the operator replaces the conversation (New chat, a thread
   // picked from History: at the pick, before it loads; a context change that clears it): a
   // recording or resend question from the old conversation never puts its words into the new
@@ -789,7 +794,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
 
   // The query request for the thread this palette holds. thread_reopened marks a
   // History open or a restored saved task, so the server's idle rule keeps it.
-  const queryPayloadFor = useCallback((q, selectedTarget) => ({
+  const queryPayloadFor = useCallback((q, selectedTarget, fromComposer = true) => ({
     prompt: q,
     conversationHistory,
     context,
@@ -803,8 +808,8 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
     ...(attachments.length
       ? { images: attachments.map(({ mediaType, data: d }) => ({ mediaType, data: d })) }
       : {}),
-    ...(dictationUsedRef.current ? { dictation_used: true } : {}),
-    ...(pastedRef.current ? { pasted_text: true } : {}),
+    ...(fromComposer && dictationUsedRef.current ? { dictation_used: true } : {}),
+    ...(fromComposer && pastedRef.current ? { pasted_text: true } : {}),
   }), [conversationHistory, context, threadId, ibPageData, location.pathname, location.search, attachments]);
 
   // Applies a server reply to the conversation: the answer, its cards (added to
@@ -838,7 +843,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
       // Always the thread this palette holds: the server alone decides whether
       // an idle thread starts a new conversation (threadRolledOver on the reply),
       // so a retry goes out byte for byte as first sent.
-      const request = queryPayloadFor(q, selectedTarget);
+      const request = queryPayloadFor(q, selectedTarget, !text);
       // The owner's own typed (or dictated) words, page route and record ids for this exchange, read before the composer
       // clears. Only the composer's text counts: a tapped choice, quick action or recent is not what he wrote for this
       // answer, and photos can't go. Pasted text gets no answer button: it may be a customer's words, and those never
@@ -911,30 +916,61 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
     [prompt, loading, attachments, queryPayloadFor, applyServerReply, showQueryError, holdThread, resetAttachments, userId, location.pathname, ibPageData],
   );
 
-  const refreshTask = async (id = activeTask?.taskId, operation = null, candidate = null) => {
+  const refreshTask = async (id = activeTask?.taskId, operation, candidate, options) => {
+    const silent = Boolean(options?.silent);
     if (!id || submittingRef.current) return;
-    const epoch = ++threadEpochRef.current;
-    submittingRef.current = true;
-    setLoading(true);
-    const held = { threadId, activeTask, reopened: threadReopenedRef.current };
-    // Cleared when the refresh starts, like submit: a failed refresh must not
-    // bring the old buttons back under its error.
-    setChoices(null);
+    const epoch = silent ? options.epoch : ++threadEpochRef.current;
+    if (epoch !== threadEpochRef.current) return;
+    const isStale = () => threadEpochRef.current !== epoch
+      || (silent && (submittingRef.current || Boolean(taskSyncRef.current.pending)));
+    if (!silent) {
+      submittingRef.current = true;
+      setLoading(true);
+      // Cleared when the refresh starts, like submit: a failed refresh must not
+      // bring the old buttons back under its error.
+      setChoices(null);
+    }
+    const held = { threadId: threadIdRef.current, activeTask: activeTaskRef.current, reopened: threadReopenedRef.current };
     try {
       const data = await adminFetch(operation ? `/admin/intelligence-bar/tasks/${encodeURIComponent(id)}/${operation}`
         : `/admin/intelligence-bar/tasks/${encodeURIComponent(id)}?session_id=${encodeURIComponent(sessionIdRef.current)}`,
       operation ? { method: 'POST', body: JSON.stringify({ session_id: sessionIdRef.current,
         ...(candidate ? { customer_id: candidate.customer_id } : {}) }) } : {});
-      if (threadEpochRef.current !== epoch) return;
+      if (isStale()) return;
+      if (silent) setChoices(null);
       // A loaded task replaces what is on screen, so its cards replace too.
       setPendingActions([]);
       applyServerReply(data, { fallbackTaskId: id, reload: true });
       holdThread(data.threadId || null, data.threadSeq, taskLoadReopens(data, held, operation));
-      setShowThreads(false);
+      if (!silent) setShowThreads(false);
     } catch (err) {
-      if (threadEpochRef.current === epoch) setResponse(`Status unavailable: ${err.message}`);
+      if (!isStale()) setResponse(`Status unavailable: ${err.message}`);
     } finally {
-      if (threadEpochRef.current === epoch) { submittingRef.current = false; setLoading(false); }
+      if (!silent && threadEpochRef.current === epoch) { submittingRef.current = false; setLoading(false); }
+    }
+  };
+
+  // Silent post-resolution task sync: keeps PendingActionsCard mounted (no
+  // loading=true) and leaves threadEpochRef intact so sibling cards in flight
+  // preserve their state, receipts and follow-ups. Overlapping calls coalesce.
+  const reconcileTask = async (id, epoch) => {
+    if (!id || epoch !== threadEpochRef.current) return;
+    if (taskSyncRef.current.inFlight) {
+      taskSyncRef.current.pending = { id, epoch };
+      return;
+    }
+    taskSyncRef.current.inFlight = true;
+    let current = { id, epoch };
+    try {
+      while (current) {
+        taskSyncRef.current.pending = null;
+        if (current.epoch !== threadEpochRef.current || submittingRef.current) break;
+        await refreshTask(current.id, null, null, { silent: true, epoch: current.epoch });
+        current = taskSyncRef.current.pending;
+      }
+    } finally {
+      taskSyncRef.current.inFlight = false;
+      taskSyncRef.current.pending = null;
     }
   };
 
@@ -944,7 +980,9 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   });
 
   const actionEpoch = threadEpochRef.current;
-  const onActionResolved =(action, decision, body) => {
+  const activeTaskId = activeTask?.taskId;
+  const onActionResolved = (action, decision, body) => {
+    if (body?.outcome === 'awaiting_approval') return;
     if (body?.success && body?.result?.verification?.persisted) {
       notifyMutation?.({ id: action.id, customer_id: body.result.customer_id,
         product_id: body.result.verification.product_id, estimate_id: body.result.estimate_id,
@@ -953,16 +991,18 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
     // A retained legacy card still needs its receipt after navigation. Mapping
     // by ID cannot restore a card removed by Clear or task-context isolation.
     setPendingActions(previous => previous.map(item => item.id === action.id
-      ? { ...item, receipt: body, resolvedStatus: decision === 'cancel' && body.cancelled ? 'cancelled' : undefined } : item));
+      ? { ...item, receipt: body, resolvedStatus: decision === 'cancel' && (body.cancelled || body.outcome === 'canceled') ? 'cancelled' : undefined } : item));
     if (threadEpochRef.current !== actionEpoch) return;
     setActiveTask(task => retainTaskReceipt(task, action, decision, body));
-    if (activeTask) void refreshTask();
+    if (activeTaskId) void reconcileTask(activeTaskId, actionEpoch);
   };
   // A tap is the operator's next message: the same submit a typed prompt
   // takes (same thread, task and request key). The text also goes into the
   // composer, so a failed request keeps it for a retry like typed text.
   const chooseAnswer = (label) => { setPrompt(label); submit(label); };
   const choicesDisabled = loading || attachmentsLoading || dictationPending;
+  const followUpDisabled = !prompt.trim() || choicesDisabled;
+  const showResponsePane = Boolean(response || pendingActions.length > 0) && !loading && !showThreads;
   // Never beside a confirmation card or a receipt, whichever request made it:
   // a legacy card retained across requests (pendingActions) or the open
   // task's cards and receipts. The server only knows this turn's cards.
@@ -1051,6 +1091,16 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
     resetAttachments();
   };
 
+  // Clearing the composer removes any dictated or pasted content so the next
+  // freshly typed message does not carry stale provenance flags.
+  const onPromptChange = useCallback((value) => {
+    if (!value.trim()) {
+      dictationUsedRef.current = false;
+      pastedRef.current = false;
+    }
+    setPrompt(value);
+  }, []);
+
   // Merge each dictation transcript chunk into the input, space-separated.
   // The server reads the whole question for dictated amounts when
   // any dictation went into it; the flag is all it needs.
@@ -1104,6 +1154,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
         inputRef={inputRef}
         prompt={prompt}
         setPrompt={setPrompt}
+        onPromptChange={onPromptChange}
         submit={submit}
         handleKeyDown={handleKeyDown}
         notePastedText={notePastedText}
@@ -1168,6 +1219,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
+        className="admin-palette-dialog"
         style={{
           position: "fixed",
           top: "10%",
@@ -1206,7 +1258,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
               rows={1}
               aria-label="Ask Waves AI"
               value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => onPromptChange(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={notePastedText}
               onDrop={notePastedText}
@@ -1278,7 +1330,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
               ) : prompt.trim() ? (
                 <button
                   onClick={() => submit()}
-                  disabled={attachmentsLoading}
+                  disabled={choicesDisabled}
                   style={{
                     padding: "5px 12px",
                     borderRadius: 6,
@@ -1287,8 +1339,8 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
                     border: "none",
                     fontSize: 14,
                     fontWeight: 700,
-                    cursor: attachmentsLoading ? "not-allowed" : "pointer",
-                    opacity: attachmentsLoading ? 0.45 : 1,
+                    cursor: choicesDisabled ? "not-allowed" : "pointer",
+                    opacity: choicesDisabled ? 0.45 : 1,
                   }}
                 >
                   Go
@@ -1438,7 +1490,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
             ))}
           </div>
         )}
-        {(response || pendingActions.length > 0) && !loading && !showThreads && (
+        {showResponsePane && (
           <div style={{ flex: 1, overflow: "auto", padding: "14px 18px" }} aria-live="polite">
             {taskCard}
             {" "}
@@ -1451,7 +1503,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
             )}
           </div>
         )}
-        {(response || pendingActions.length > 0) && !loading && !showThreads && (
+        {showResponsePane && (
           <div
             style={{
               padding: "10px 18px",
@@ -1466,7 +1518,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
               ref={followUpRef}
               rows={1}
               value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => onPromptChange(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={notePastedText}
               onDrop={notePastedText}
@@ -1487,7 +1539,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
             />{" "}
             <button
               onClick={() => submit()}
-              disabled={!prompt.trim()}
+              disabled={followUpDisabled}
               style={{
                 padding: "8px 14px",
                 background: accentColor,
@@ -1496,8 +1548,8 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
                 borderRadius: 8,
                 fontSize: 14,
                 fontWeight: 700,
-                cursor: "pointer",
-                opacity: prompt.trim() ? 1 : 0.4,
+                cursor: followUpDisabled ? "not-allowed" : "pointer",
+                opacity: followUpDisabled ? 0.4 : 1,
               }}
             >
               Send
@@ -1584,6 +1636,7 @@ function MobileSheet({
   inputRef,
   prompt,
   setPrompt,
+  onPromptChange,
   submit,
   handleKeyDown,
   notePastedText,
@@ -1648,6 +1701,7 @@ function MobileSheet({
         role="dialog"
         aria-modal="true"
         aria-label="Command palette"
+        className="admin-palette-dialog"
         style={{
           position: "fixed",
           left: 0,
@@ -1757,7 +1811,7 @@ function MobileSheet({
               rows={1}
               aria-label="Ask Waves AI"
               value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
+              onChange={(e) => onPromptChange(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={notePastedText}
               onDrop={notePastedText}
@@ -2120,6 +2174,7 @@ function AttachmentStrip({ attachments, onRemove, border, padded = true }) {
           />
           <button
             type="button"
+            className="admin-palette-attachment-remove"
             onClick={() => onRemove(i)}
             title="Remove"
             aria-label={`Remove ${a.name}`}

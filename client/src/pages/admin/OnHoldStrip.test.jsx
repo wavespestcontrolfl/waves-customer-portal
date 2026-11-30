@@ -30,6 +30,12 @@ describe('OnHoldStrip', () => {
     expect(onReschedule).toHaveBeenCalledWith(expect.objectContaining({ id: 'v-1' }));
   });
 
+  it('shows a likely-to-cancel badge when cancelRisk is true', async () => {
+    adminFetch.mockResolvedValueOnce({ enabled: true, visits: [{ ...ROW, cancelRisk: true }] });
+    render(<OnHoldStrip enabled />);
+    expect(await screen.findByText('Likely to cancel (2+ holds in a row)')).toBeInTheDocument();
+  });
+
   it('lists held visits with the note and how long, and Release hold removes the row', async () => {
     adminFetch.mockResolvedValueOnce({ enabled: true, visits: [ROW] });
     adminFetch.mockResolvedValueOnce({ success: true });

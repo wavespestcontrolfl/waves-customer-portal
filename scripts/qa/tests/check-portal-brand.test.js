@@ -308,3 +308,33 @@ test('cooked template escapes cannot hide live CSS behind a raw comment', () => 
   ].join('\n'));
   assert.ok(hits.includes('banned-font-size:3'), `expected the live 12px rule, got ${JSON.stringify(hits)}`);
 });
+
+test('stacked, state, important, and arbitrary Tailwind variants under 14px are caught', () => {
+  const hits = scan('Sample.jsx', [
+    'export default function S() {',
+    '  return (',
+    '    <div>',
+    '      <span className="2xl:text-xs" />',
+    '      <span className="hover:text-xs" />',
+    '      <span className="md:hover:text-xs" />',
+    '      <span className="dark:sm:text-[11px]" />',
+    '      <span className="[&>span]:text-xs" />',
+    '      <span className="[&[data-active]]:text-xs" />',
+    '      <span className="data-[state=open]:!text-[12.5px]/4" />',
+    '      <span className="group-hover/card:text-xs/tight" />',
+    '      <span className="md:hover:text-sm dark:text-[14px]" />',
+    '    </div>',
+    '  );',
+    '}',
+  ].join('\n'));
+  assert.deepEqual(hits, [
+    'banned-font-size:4',
+    'banned-font-size:5',
+    'banned-font-size:6',
+    'banned-font-size:7',
+    'banned-font-size:8',
+    'banned-font-size:9',
+    'banned-font-size:10',
+    'banned-font-size:11',
+  ]);
+});

@@ -359,7 +359,8 @@ async function oldestUnpaidWeek(trx, technicianId, { coversFrom, coversTo, skipC
   const worked = (await payrollRuns().workedWeeks(trx, technicianId, from, to)).filter((week) => !approved.has(week));
   const off = timeOffOn()
     ? await trx('payroll_time_off')
-      .where({ technician_id: technicianId }).where('work_date', '>=', from).where('work_date', '<=', to).where('minutes', '>', 0)
+      .where({ technician_id: technicianId }).whereIn('kind', ['pto', 'holiday'])
+      .where('work_date', '>=', from).where('work_date', '<=', to).where('minutes', '>', 0)
       .distinct(trx.raw(`to_char(${payrollRuns().weekStartSql('work_date')}, 'YYYY-MM-DD') AS week_start`))
     : [];
   const weeks = [...new Set([...withMinutes, ...worked, ...off.map((row) => row.week_start)])].filter((week) => !onlyWeeks || onlyWeeks.has(week));

@@ -16,6 +16,12 @@
 import { useState, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getAdminAuthToken } from '../../lib/adminAuth';
+import {
+  SERVICE_PHOTO_PRESET,
+  encodeJpegDataUrl,
+  isAnimatedImage,
+  isCompressibleImage,
+} from '../../utils/imageCompression';
 import { useTechBasePath } from '../../components/tech/techBasePath';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -60,26 +66,18 @@ function fileToDataUrl(file) {
   });
 }
 
-// Downscale phone photos before upload (mirrors the admin lawn assessment flow).
-// Raw camera shots are several MB each; five originals can blow the server's JSON
-// limit or stall on field LTE before /analyze. Falls through with the original on
-// decode error so capture never hard-fails.
-function resizeImage(dataUrl, maxEdge = 1600, quality = 0.85) {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const longEdge = Math.max(img.width, img.height);
-      if (longEdge <= maxEdge) { resolve(dataUrl); return; }
-      const scale = maxEdge / longEdge;
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL('image/jpeg', quality));
-    };
-    img.onerror = () => resolve(dataUrl);
-    img.src = dataUrl;
-  });
+// Downscale phone photos sequentially via Waves' shared EXIF-aware canvas
+// pipeline (imageCompression.js) so multi-photo camera captures stay light on
+// mobile RAM and LTE uploads. Falls back to the raw data URL on decode error.
+async function encodeDiagnosticPhotoDataUrl(file) {
+  if (isCompressibleImage(file) && !(await isAnimatedImage(file))) {
+    const encoded = await encodeJpegDataUrl(file, {
+      maxEdge: SERVICE_PHOTO_PRESET.maxEdge,
+      quality: SERVICE_PHOTO_PRESET.quality,
+    });
+    if (encoded) return encoded;
+  }
+  return fileToDataUrl(file);
 }
 
 function mimeFromDataUrl(dataUrl, fallback = 'image/jpeg') {
@@ -95,9 +93,9 @@ function btn(bg, fg = D.white, disabled = false) {
   };
 }
 const inputStyle = {
-  width: '100%', boxSizing: 'border-box', minHeight: 44, padding: '0 12px',
+  width: '100%', minWidth: 0, boxSizing: 'border-box', minHeight: 44, padding: '0 12px',
   background: D.sunk, border: `1px solid ${D.border}`, borderRadius: 4,
-  color: D.text, fontSize: 15, fontFamily: BODY, outline: 'none',
+  color: D.text, fontSize: 16, fontFamily: BODY, outline: 'none',
 };
 
 function Card({ children, style }) {
@@ -133,11 +131,18 @@ export default function TechLawnDiagnosticPage() {
     setError('');
     const files = Array.from(fileList || []).slice(0, MAX_PHOTOS - photos.length);
     try {
-      const added = await Promise.all(files.map(async (file, i) => {
-        const original = await fileToDataUrl(file);
-        const dataUrl = await resizeImage(original, 1600, 0.85);
-        return { id: `${Date.now()}-${i}`, dataUrl, base64: dataUrl.split(',')[1] || '', mimeType: mimeFromDataUrl(dataUrl, file.type || 'image/jpeg') };
-      }));
+      // Sequential decode/encode so 5 full-size phone photos never spike mobile RAM concurrently.
+      const added = [];
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        const dataUrl = await encodeDiagnosticPhotoDataUrl(file);
+        added.push({
+          id: `${Date.now()}-${i}`,
+          dataUrl,
+          base64: dataUrl.split(',')[1] || '',
+          mimeType: mimeFromDataUrl(dataUrl, file.type || 'image/jpeg'),
+        });
+      }
       setPhotos((p) => [...p, ...added].slice(0, MAX_PHOTOS));
     } catch (err) {
       setError(err.message);
@@ -257,12 +262,12 @@ export default function TechLawnDiagnosticPage() {
     <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
       <input style={inputStyle} placeholder="Name" value={contact.name} onChange={(e) => setContact({ ...contact, name: e.target.value })} />
       <input style={inputStyle} placeholder="Email" type="email" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} />
-      <input style={inputStyle} placeholder="Phone" type="tel" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} />
+      <input style={inputStyle} placeholder="Phone" type="tel" inputMode="tel" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} />
       <input style={inputStyle} placeholder="Street address" value={address.line1} onChange={(e) => setAddress({ ...address, line1: e.target.value })} />
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 8 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 72px 104px', gap: 8 }}>
         <input style={inputStyle} placeholder="City" value={address.city} onChange={(e) => setAddress({ ...address, city: e.target.value })} />
         <input style={inputStyle} placeholder="State" value={address.state} onChange={(e) => setAddress({ ...address, state: e.target.value })} />
-        <input style={inputStyle} placeholder="ZIP" value={address.zip} onChange={(e) => setAddress({ ...address, zip: e.target.value })} />
+        <input style={inputStyle} placeholder="ZIP" inputMode="numeric" maxLength={10} value={address.zip} onChange={(e) => setAddress({ ...address, zip: e.target.value })} />
       </div>
     </div>
   );
@@ -289,7 +294,9 @@ export default function TechLawnDiagnosticPage() {
                   <div key={p.id} style={{ position: 'relative' }}>
                     <img src={p.dataUrl} alt="lawn" style={{ width: '100%', height: 90, objectFit: 'cover', borderRadius: 4, border: `1px solid ${D.border}` }} />
                     <button onClick={() => setPhotos((arr) => arr.filter((x) => x.id !== p.id))} aria-label="Remove photo"
-                      style={{ position: 'absolute', top: 4, right: 4, width: 24, height: 24, borderRadius: 999, border: 'none', background: 'rgba(0,0,0,0.6)', color: '#fff', cursor: 'pointer', fontSize: 14, lineHeight: '24px', padding: 0 }}>×</button>
+                      style={{ position: 'absolute', top: 0, right: 0, width: 44, height: 44, display: 'inline-flex', alignItems: 'flex-start', justifyContent: 'flex-end', padding: 4, border: 'none', background: 'transparent', cursor: 'pointer' }}>
+                      <span style={{ width: 24, height: 24, borderRadius: 999, background: 'rgba(0,0,0,0.65)', color: '#fff', fontSize: 14, lineHeight: '24px', textAlign: 'center' }}>×</span>
+                    </button>
                   </div>
                 ))}
               </div>

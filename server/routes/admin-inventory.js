@@ -2798,6 +2798,56 @@ router.post('/:productId/adjust', async (req, res, next) => {
 });
 
 // =========================================================================
+// PATCH /movements/:movementId/technician — admin-only restock movement tech attribution
+// =========================================================================
+router.patch('/movements/:movementId/technician', requireAdmin, async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const result = await inventoryOperations.attributeMovementTechnician(
+      req.params.movementId,
+      body.technicianId,
+      {
+        actorId: req.technicianId || null,
+        ipAddress: req.ip || null,
+        userAgent: typeof req.get === 'function' ? (req.get('user-agent') || null) : null,
+      },
+    );
+    res.json(result);
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    next(err);
+  }
+});
+
+// =========================================================================
+// POST /:productId/tech-transfer — admin-only net-zero-stock garage transfer
+// =========================================================================
+router.post('/:productId/tech-transfer', requireAdmin, async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const result = await inventoryOperations.recordGarageTechTransfer(
+      req.params.productId,
+      {
+        toTechnicianId: body.toTechnicianId,
+        fromTechnicianId: body.fromTechnicianId,
+        quantity: body.quantity,
+        unit: body.unit,
+        note: body.note,
+      },
+      {
+        actorId: req.technicianId || null,
+        ipAddress: req.ip || null,
+        userAgent: typeof req.get === 'function' ? (req.get('user-agent') || null) : null,
+      },
+    );
+    res.json({ success: true, product: mapProduct(result.product), movement: result.movement });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    next(err);
+  }
+});
+
+// =========================================================================
 // GET /service-usage — COGS mappings by service type
 // =========================================================================
 router.get('/service-usage', async (req, res, next) => {
@@ -3230,6 +3280,116 @@ router.post('/restock-requests/:id/vendor-cancellation', async (req, res, next) 
     res.json({ success: true, ...result });
   } catch (err) {
     if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, code: err.code || null });
+    next(err);
+  }
+});
+
+const SOLE_BUYER_RULE = 'While auto-reorder is on for an approved Sticker Mule item, the robot is the only buyer. Do not order approved items by hand on stickermule.com unless an alert explicitly confirms no vendor order is open and asks you to buy by hand, or you turn auto-reorder off first and confirm no in-flight or open Sticker Mule order exists on the Restock tab.';
+
+const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
+
+// GET /auto-order-policy — read the DB-backed switch, approved items, and
+// spend caps for history-total auto-reorder (Sticker Mule). Admin-only:
+// explicit requireAdmin keeps the static route census strict alongside
+// STAFF_INVENTORY_REQUEST. Catalog lookup failure degrades gracefully so the
+// owner can still see the live switch and turn auto-reorder OFF.
+router.get('/auto-order-policy', requireAdmin, async (req, res, next) => {
+  try {
+    const policySvc = require('../services/procurement/history-order-policy');
+    const [policy, activeOrders] = await Promise.all([
+      policySvc.readHistoryOrderPolicy(db),
+      policySvc.listActiveHistoryOrders(db),
+    ]);
+    const { inFlightOrders = [], outstandingOrders = [] } = activeOrders || {};
+    let items = [];
+    let itemsLoadError = false;
+    try {
+      items = await policySvc.listEligibleHistoryItems(db);
+    } catch (itemsErr) {
+      itemsLoadError = true;
+      logger.warn('history-total auto-order policy GET catalog lookup failed', {
+        technicianId: req.technicianId || null,
+        error: itemsErr.message,
+      });
+    }
+    res.json({
+      policy,
+      items,
+      ...(itemsLoadError ? { itemsLoadError: true } : {}),
+      inFlightOrders,
+      outstandingOrders,
+      canEdit: ibFullAccess(req),
+      soleBuyerRule: SOLE_BUYER_RULE,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /auto-order-policy — atomically save the DB-backed Sticker Mule
+// auto-reorder switch, approved items, and per-order/monthly spend limits.
+// Owner-only (requireFullAccess): non-owner admins cannot enable purchases or
+// raise spending caps. Serialized under CAPS_LOCK_KEY with expectedRevision.
+router.put('/auto-order-policy', requireAdmin, requireFullAccess, async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const policySvc = require('../services/procurement/history-order-policy');
+    const saved = await policySvc.saveHistoryOrderPolicy(
+      db,
+      {
+        enabled: body.enabled,
+        approvedItems: body.approvedItems,
+        maxPerOrderCents: body.maxPerOrderCents,
+        maxMonthlyCents: body.maxMonthlyCents,
+      },
+      {
+        actorId: req.technicianId || null,
+        expectedRevision: body.expectedRevision,
+        ipAddress: req.ip || null,
+        userAgent: typeof req.get === 'function' ? (req.get('user-agent') || null) : null,
+      }
+    );
+    const { policy, inFlightOrders = [], outstandingOrders = [] } = saved;
+    let items = null;
+    let itemsRefreshError = false;
+    try {
+      items = await policySvc.listEligibleHistoryItems(db);
+    } catch (itemsErr) {
+      itemsRefreshError = true;
+      logger.warn('history-total auto-order policy saved but item catalog refresh failed', {
+        technicianId: req.technicianId || null,
+        revision: policy.revision,
+        error: itemsErr.message,
+      });
+    }
+    logger.info('history-total auto-order policy updated', {
+      technicianId: req.technicianId || null,
+      enabled: policy.enabled,
+      revision: policy.revision,
+      approvedCount: policy.approvedItems.length,
+      inFlightCount: inFlightOrders.length,
+      outstandingCount: outstandingOrders.length,
+      itemsRefreshError,
+    });
+    res.json({
+      policy,
+      ...(items != null ? { items } : {}),
+      ...(itemsRefreshError ? { itemsRefreshError: true } : {}),
+      inFlightOrders,
+      outstandingOrders,
+      canEdit: true,
+      soleBuyerRule: SOLE_BUYER_RULE,
+    });
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({
+        error: err.message,
+        code: err.code || null,
+        ...(err.currentRevision != null ? { currentRevision: err.currentRevision } : {}),
+        ...(Array.isArray(err.ineligibleItems) ? { ineligibleItems: err.ineligibleItems } : {}),
+        ...(Array.isArray(err.duplicateItems) ? { duplicateItems: err.duplicateItems } : {}),
+      });
+    }
     next(err);
   }
 });

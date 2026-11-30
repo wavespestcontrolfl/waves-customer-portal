@@ -822,5 +822,85 @@ postgres('production share credit', () => {
       expect((await put({ technicianId: 'nope' })).status).toBe(400);
       expect(await trx('production_share_settings').count({ n: '*' }).first()).toMatchObject({ n: '0' });
     });
+
+    it('saves and validates waterfall tiers and single-stop ticket cap settings', async () => {
+      const a = await tech('Waterfall Tech');
+      const thisWeek = staffWeekStartForWorkDate(etDateString());
+      const wf = {
+        technicianId: a,
+        rateBps: 2200,
+        barType: 'per_shift',
+        barCents: 104545,
+        callbackStopValueCents: 11500,
+        tier1CapCents: 125000,
+        tier2RateBps: 1500,
+        tier2CapCents: 162500,
+        tier3RateBps: 1000,
+        singleStopCapCents: 45000,
+        singleStopExcessRateBps: 1000,
+      };
+      const put = (patch) => api('PUT', '/production-share/settings', { body: { ...wf, ...patch } });
+      expect((await put({ tier2RateBps: null })).status).toBe(400);
+      expect((await put({ tier1CapCents: 90000 })).status).toBe(400);
+      expect((await put({ tier2CapCents: 120000 })).status).toBe(400);
+      expect((await put({ tier3RateBps: null })).status).toBe(400);
+      expect((await put({ singleStopExcessRateBps: null })).status).toBe(400);
+
+      const saved = await put({});
+      expect(saved.status).toBe(200);
+      expect(saved.body.settings).toMatchObject({
+        technicianId: a,
+        fromWeek: thisWeek,
+        rateBps: 2200,
+        barCents: 104545,
+        tier1CapCents: 125000,
+        tier2RateBps: 1500,
+        tier2CapCents: 162500,
+        tier3RateBps: 1000,
+        singleStopCapCents: 45000,
+        singleStopExcessRateBps: 1000,
+      });
+      const loaded = await productionShare.settingsFor(trx, a, thisWeek);
+      expect(loaded).toMatchObject({
+        tier1CapCents: 125000,
+        tier2RateBps: 1500,
+        tier2CapCents: 162500,
+        tier3RateBps: 1000,
+        singleStopCapCents: 45000,
+        singleStopExcessRateBps: 1000,
+      });
+
+      // Omitting waterfall fields (e.g. editing only callbackStopValueCents) preserves active tiers.
+      const legacyEdit = await api('PUT', '/production-share/settings', {
+        body: { technicianId: a, rateBps: 2200, barType: 'per_shift', barCents: 104545, callbackStopValueCents: 12000 },
+      });
+      expect(legacyEdit.status).toBe(200);
+      expect(legacyEdit.body.settings).toMatchObject({
+        callbackStopValueCents: 12000,
+        tier1CapCents: 125000,
+        tier2RateBps: 1500,
+        tier2CapCents: 162500,
+        tier3RateBps: 1000,
+        singleStopCapCents: 45000,
+        singleStopExcessRateBps: 1000,
+      });
+
+      // Switching barType (per_shift -> weekly) while omitting active tier caps is refused (400).
+      const barTypeSwitchOmitted = await api('PUT', '/production-share/settings', {
+        body: { technicianId: a, rateBps: 2200, barType: 'weekly', barCents: 418180, callbackStopValueCents: 12000 },
+      });
+      expect(barTypeSwitchOmitted.status).toBe(400);
+
+      // Passing explicit null clears waterfall tiers back to flat mode.
+      const cleared = await put({
+        tier1CapCents: null, tier2RateBps: null, tier2CapCents: null, tier3RateBps: null,
+        singleStopCapCents: null, singleStopExcessRateBps: null,
+      });
+      expect(cleared.status).toBe(200);
+      expect(cleared.body.settings).toMatchObject({
+        tier1CapCents: null, tier2RateBps: null, tier2CapCents: null, tier3RateBps: null,
+        singleStopCapCents: null, singleStopExcessRateBps: null,
+      });
+    });
   });
 });

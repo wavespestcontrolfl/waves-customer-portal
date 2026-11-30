@@ -46,6 +46,10 @@ describe('recordDraft', () => {
     expect(JSON.parse(inserts[0].evidence).repeat).toEqual(repeat);
     await Drafts.recordDraft(ARGS, { outcome: 'fallback', reason: 'fact_check_unavailable' }, database);
     expect(inserts[1]).toMatchObject({ outcome: 'fallback', reason: 'fact_check_unavailable', body: null, evidence: null });
+    const friction = { source: 'sms', signal: 'billing_dispute', at: '2026-10-02T14:00:00.000Z' };
+    await Drafts.recordDraft(ARGS, { outcome: 'held', reason: Drafts.FRICTION_HOLD_REASON, body: null, sentences: [], friction }, database);
+    expect(inserts[2]).toMatchObject({ outcome: 'held', reason: 'recent_friction', body: null });
+    expect(JSON.parse(inserts[2].evidence).friction).toEqual(friction);
   });
 
   test('a failed write is logged without the error message (it can carry the insert\'s values), never thrown', async () => {

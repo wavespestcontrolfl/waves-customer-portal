@@ -36,6 +36,7 @@ describe("Tech-voice review texts panel", () => {
           createdAt: "2026-10-02T16:00:00Z", sentAt: null,
         },
         { id: 4, customerName: "Drop D", step: 2, channel: "email", outcome: "held", reason: "payment_hold_dropped", body: null, sentences: [], repeat: null, hold: { hold: "overdue_invoice", heldSince: "2026-10-01T14:00:00Z" }, createdAt: "2026-10-04T14:00:00Z", sentAt: null },
+        { id: 5, customerName: "Luis M", step: 0, channel: "sms", outcome: "held", reason: "recent_friction", body: null, sentences: [], repeat: null, createdAt: "2026-10-02T16:30:00Z", sentAt: null },
         { id: 3, customerName: "Ana P", step: 1, channel: "sms", outcome: "fallback", reason: "fact_check_unavailable", body: null, sentences: [], repeat: null, createdAt: "2026-10-02T17:00:00Z" },
       ],
       paymentHolds: [
@@ -61,8 +62,10 @@ describe("Tech-voice review texts panel", () => {
     // a dropped payment hold stays listed with what it saw
     expect(screen.getByText("Dropped: payment hold")).toBeInTheDocument();
     expect(screen.getByText(/the payment hold \(overdue bill\) outlasted its 3-day window/)).toBeInTheDocument();
+    expect(screen.getByText("Held: recent complaint/billing")).toBeInTheDocument();
+    expect(screen.getByText(/recent billing dispute or complaint in the last 72 hours/)).toBeInTheDocument();
     // more texts than are listed is said so
-    expect(screen.getByText(/Showing the newest 4 in this window/)).toBeInTheDocument();
+    expect(screen.getByText(/Showing the newest 5 in this window/)).toBeInTheDocument();
     expect(screen.getByText(/Showing the newest 2 held for payment\. More are held and not listed/)).toBeInTheDocument();
     // a fallback has no draft: its time is when the fixed text was chosen, never "Drafted"
     expect(screen.getByText(/Fixed text chosen .* · not sent yet/)).toBeInTheDocument();

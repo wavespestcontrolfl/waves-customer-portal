@@ -29,6 +29,7 @@ const SIGNAL_TYPES = {
   CALLBACK_SINGLE: { weight: -5, severity: 'info' },
   CALLBACK_MULTIPLE: { weight: -15, severity: 'warning' },
   CALLBACK_PATTERN: { weight: -25, severity: 'critical' },
+  CONSECUTIVE_VISIT_HOLDS: { weight: -25, severity: 'critical' },
 };
 
 class SignalDetector {
@@ -214,6 +215,25 @@ class SignalDetector {
         newSignals.push({ signal_type: 'CALLBACK_SINGLE', signal_value: '1 callback in 6 months', severity: 'info' });
       }
     } catch { /* service_records may not have is_callback column */ }
+
+    // ── Consecutive Visit Holds (2+ holds in a row = likely to cancel) ──
+    try {
+      const { visitHoldLive, hasConsecutiveHoldCancelRisk } = require('../visit-hold');
+      if (visitHoldLive()) {
+        const holdRisk = await hasConsecutiveHoldCancelRisk(customerId);
+        if (holdRisk?.likelyToCancel && !existing.has('CONSECUTIVE_VISIT_HOLDS')) {
+          newSignals.push({
+            signal_type: 'CONSECUTIVE_VISIT_HOLDS',
+            signal_value: `${holdRisk.consecutiveHolds} consecutive visits placed on hold (likely to cancel)`,
+            severity: 'critical',
+          });
+        } else if (!holdRisk?.likelyToCancel && existing.has('CONSECUTIVE_VISIT_HOLDS')) {
+          await db('customer_signals')
+            .where({ customer_id: customerId, signal_type: 'CONSECUTIVE_VISIT_HOLDS', resolved: false })
+            .update({ resolved: true, resolved_at: now });
+        }
+      }
+    } catch { /* */ }
 
     // ── Positive: Recent completed service ───────────────────────
     try {

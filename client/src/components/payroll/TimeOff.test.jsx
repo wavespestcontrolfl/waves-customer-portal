@@ -164,6 +164,9 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
     // A holiday has no illness mark: the checkbox goes, and a mark set before is not sent.
     fireEvent.change(within(form).getByLabelText(/Kind/), { target: { value: 'holiday' } });
     expect(within(form).queryByLabelText('Illness')).toBeNull();
+    // Unpaid time off has no illness mark either.
+    fireEvent.change(within(form).getByLabelText(/Kind/), { target: { value: 'unpaid' } });
+    expect(within(form).queryByLabelText('Illness')).toBeNull();
     fireEvent.change(within(form).getByLabelText(/Kind/), { target: { value: 'pto' } });
     expect(within(form).getByLabelText('Illness')).toBeChecked();
     fireEvent.click(within(form).getByRole('button', { name: 'Add time off' }));
@@ -187,6 +190,25 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]).toMatchObject({ path: '/admin/payroll/time-off/off-1', method: 'PUT', body: { kind: 'pto', hours: '4', note: 'Vacation' } });
     expect(await screen.findByText('Time off changed.')).toBeInTheDocument();
+  });
+
+  it('records and displays unpaid time off without an illness flag', async () => {
+    entries = [entry({ id: 'off-u', kind: 'unpaid', hours: '10.00', note: 'Agreed day off', illness: false })];
+    render(<PayrollSettings />);
+    const view = within(await panel());
+    expect(within(view.getByRole('table', { name: 'Time off this week' })).getByText('Unpaid time off')).toBeInTheDocument();
+    const form = view.getByRole('form', { name: 'Add time off' });
+    fireEvent.change(within(form).getByLabelText(/Employee/), { target: { value: 'tech-a' } });
+    fireEvent.change(within(form).getByLabelText(/Date/), { target: { value: '2026-10-15' } });
+    fireEvent.change(within(form).getByLabelText(/Kind/), { target: { value: 'unpaid' } });
+    fireEvent.change(within(form).getByLabelText(/Hours/), { target: { value: '8' } });
+    fireEvent.change(within(form).getByLabelText('Note'), { target: { value: 'Personal day' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add time off' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toMatchObject({
+      path: '/admin/payroll/time-off', method: 'POST',
+      body: { technicianId: 'tech-a', workDate: '2026-10-15', kind: 'unpaid', hours: '8', note: 'Personal day', illness: false },
+    });
   });
 
   it('removes a day', async () => {

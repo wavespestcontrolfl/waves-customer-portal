@@ -45,9 +45,30 @@ const { HOLIDAY_CLOSURES_KEY, holidaysBetween, isClosedHoliday, parseHolidayClos
 
 const WEEKLY_DAYS_OFF_KEY = 'schedule_weekly_days_off';
 
+function localDateStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function isNonLocalUtcMidnight(d) {
+  return d.getUTCHours() === 0
+    && d.getUTCMinutes() === 0
+    && d.getUTCSeconds() === 0
+    && d.getUTCMilliseconds() === 0
+    && (d.getHours() !== 0 || d.getMinutes() !== 0 || d.getSeconds() !== 0 || d.getMilliseconds() !== 0);
+}
+
+// Format a DATE value (pg local-midnight Date, local-noon Date, or ISO/YYYY-MM-DD
+// string) as YYYY-MM-DD using local calendar parts so UTC+ runners never shift a
+// local-midnight Date backward via toISOString(). Explicit UTC-midnight Dates
+// passed from UTC- runners keep their UTC calendar day.
 function toDateStr(d) {
   if (!d) return null;
-  return d instanceof Date ? d.toISOString().slice(0, 10) : String(d).split('T')[0];
+  if (d instanceof Date) {
+    if (Number.isNaN(d.getTime())) return null;
+    if (isNonLocalUtcMidnight(d)) return d.toISOString().slice(0, 10);
+    return localDateStr(d);
+  }
+  return String(d).split('T')[0];
 }
 
 // Day-of-week (0=Sun…6=Sat) of a YYYY-MM-DD string. The noon anchor keeps
@@ -84,9 +105,31 @@ const readOptional = (conn, fn) => (conn && conn.isTransaction && typeof conn.tr
   ? conn.transaction((sp) => fn(sp))
   : fn(conn));
 
+function isValidWeekdayEntry(entry) {
+  if (typeof entry === 'number') return Number.isInteger(entry) && entry >= 0 && entry <= 6;
+  if (typeof entry === 'string') return /^[0-6]$/.test(entry.trim());
+  return false;
+}
+
+function assertWeeklyDaysOffWellFormed(value) {
+  if (value == null || value === '') return;
+  let parsed = value;
+  if (typeof value === 'string') {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      throw Object.assign(new Error('schedule_weekly_days_off is not valid JSON'), { code: 'MALFORMED_SETTING' });
+    }
+  }
+  if (!Array.isArray(parsed) || parsed.some((entry) => !isValidWeekdayEntry(entry))) {
+    throw Object.assign(new Error('schedule_weekly_days_off must be a JSON array of weekday integers 0-6'), { code: 'MALFORMED_SETTING' });
+  }
+}
+
 async function getWeeklyDaysOff(conn = db, { strict = false } = {}) {
   try {
     const row = await readOptional(conn, (dbh) => dbh('system_settings').where('key', WEEKLY_DAYS_OFF_KEY).first('value'));
+    if (strict) assertWeeklyDaysOffWellFormed(row && row.value);
     return parseWeeklyDaysOff(row && row.value);
   } catch (err) {
     if (strict) throw err;
@@ -100,10 +143,13 @@ async function getWeeklyDaysOff(conn = db, { strict = false } = {}) {
 function expandWeeklyDaysOff(fromStr, toStr, dowSet) {
   const dates = [];
   if (!dowSet || !dowSet.size) return dates;
-  const start = new Date(fromStr + 'T12:00:00');
-  const end = new Date(toStr + 'T12:00:00');
+  const from = toDateStr(fromStr);
+  const to = toDateStr(toStr);
+  if (!from || !to) return dates;
+  const start = new Date(from + 'T12:00:00');
+  const end = new Date(to + 'T12:00:00');
   for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-    if (dowSet.has(d.getDay())) dates.push(toDateStr(d));
+    if (dowSet.has(d.getDay())) dates.push(localDateStr(d));
   }
   return dates;
 }
@@ -178,11 +224,13 @@ async function getBlackoutDates(fromStr, toStr, conn = db, { strict = false } = 
 // unlike the fail-open helpers above this THROWS on a lookup failure, so a
 // failed read rolls the savepoint back instead of leaving the caller's
 // transaction aborted; callers treat the rejection as their fail-open.
-async function getBlackoutLayers(fromStr, toStr, conn = db) {
+async function getBlackoutLayers(fromStr, toStr, conn = db, { strict = false } = {}) {
   return conn.transaction(async (sp) => {
     const weeklyRow = await sp('system_settings').where('key', WEEKLY_DAYS_OFF_KEY).first('value');
+    if (strict) assertWeeklyDaysOffWellFormed(weeklyRow && weeklyRow.value);
     const weeklyDaysOff = parseWeeklyDaysOff(weeklyRow && weeklyRow.value);
     const holidayRow = await sp('system_settings').where('key', HOLIDAY_CLOSURES_KEY).first('value');
+    if (strict) assertHolidayClosuresWellFormed(holidayRow && holidayRow.value);
     const closedHolidays = parseHolidayClosures(holidayRow && holidayRow.value);
     const rows = await sp('schedule_blackout_dates')
       .whereBetween('date', [fromStr, toStr])
@@ -275,6 +323,7 @@ module.exports = {
   getClosedHolidays,
   expandHolidayClosures,
   lockClosureState,
+  toDateStr,
   WEEKLY_DAYS_OFF_KEY,
   HOLIDAY_CLOSURES_KEY,
 };

@@ -510,3 +510,121 @@ describe('writeMoves: the initiator and reason code (booking make-room moves reu
     expect(w.rowWrites().find((u) => 'window_start' in u.patch).patch).toMatchObject({ window_start: '12:00', window_end: null });
   });
 });
+
+describe('moving a co-visit pair together', () => {
+  function coVisitWorld({ extraX2 = {}, otherVisit = null, moveTo = 9 } = {}) {
+    const shared = { customer_id: 'cust-pair', service_address_line1: '9 Pair Ln', customer_address_line1: '9 Pair Ln' };
+    const rows = [
+      row('a', 0.01, 8, { route_order: 1 }),
+      row('x1', 0.02, 13, { ...shared, route_order: 2 }),
+      row('x2', 0.02, 13, { ...shared, route_order: 3, ...extraX2 }),
+      ...(otherVisit ? [otherVisit] : []),
+    ];
+    const { conn, db } = makeDb({ rows, reminders: [] });
+    db.plans.push({ id: 'plan-co', apply_status: null });
+    const { deps, mocks } = makeApplyDeps(db, { now: NOW });
+    const planChanges = [
+      { id: 'x1', fromMin: H(13), toMin: H(moveTo) },
+      { id: 'x2', fromMin: H(13), toMin: H(moveTo) },
+    ];
+    const rowGroups = [
+      [{ ...rows[0] }],
+      [{ ...rows[1] }, { ...rows[2] }],
+      ...(otherVisit ? [[{ ...rows[3] }]] : []),
+    ];
+    const order = otherVisit && toMin(otherVisit.window_start) < H(moveTo)
+      ? ['a', otherVisit.id, 'x1']
+      : (otherVisit ? ['a', 'x1', otherVisit.id] : ['a', 'x1']);
+    const finalGroups = rowGroups.map((g) => (g[0].id === 'x1' ? g.map((r) => withHour(r, H(moveTo))) : g));
+    const origin = { lat: HQ.lat, lng: HQ.lng };
+    const planned = appSimCheck({ groups: finalGroups, baselineOrder: order, best: null, origin, departureMin: env.departureMin, marginMin: 15 }).current;
+    const hash = _internals.versionHash(rows);
+    const fresh = {
+      verdict: { accepted: true },
+      hash,
+      origin,
+      check: { planned },
+      result: { changes: planChanges, best: { order } },
+      stops: [
+        { id: 'a', slotWidthMin: 60, openEnd: false, workMin: 30, pref: null },
+        { id: 'x1', slotWidthMin: 60, openEnd: false, workMin: 60, pref: null },
+        ...(otherVisit ? [{ id: otherVisit.id, slotWidthMin: 60, openEnd: false, workMin: 30, pref: null }] : []),
+      ],
+      rowGroups,
+      dayContext: { allRows: rows.map((r) => ({ ...r })) },
+      blocks: [],
+    };
+    const plan = { hash, result: { changes: planChanges } };
+    const run = (overrides = {}) => applyAcceptedDay({ conn, env, dateStr: DATE, techId: TECH, plan, deps, replan: async () => fresh, ...overrides });
+    const windows = () => Object.fromEntries(db.rows.filter((r) => r.technician_id === TECH).map((r) => [r.id, String(r.window_start).slice(0, 5)]));
+    const logRows = () => db.inserts.filter((i) => i.table === 'reschedule_log').map((i) => i.row);
+    return { db, conn, deps, ...mocks, fresh, plan, run, windows, logRows };
+  }
+
+  test('shifts both co-visit rows together in one transaction, excludes only the sibling in clash check, and syncs both reminders', async () => {
+    const w = coVisitWorld();
+    const out = await w.run();
+    expect(out).toEqual({ status: 'applied', reason: 'applied', moved: 2 });
+    expect(w.windows()).toEqual({ a: '08:00', x1: '09:00', x2: '09:00' });
+    expect(w.logRows().map((l) => l.scheduled_service_id).sort()).toEqual(['x1', 'x2']);
+    expect(w.findConflicts).toHaveBeenCalledTimes(2);
+    for (const [arg] of w.findConflicts.mock.calls) {
+      expect(arg.excludeServiceIds).toEqual(['x1', 'x2']);
+    }
+    expect(w.syncMovedReminders.mock.calls.map(([s]) => s.id).sort()).toEqual(['x1', 'x2']);
+  });
+
+  test('rolls back both rows if another visit clashes at the new hour', async () => {
+    const w = coVisitWorld({ otherVisit: row('c', 0.03, 9, { route_order: 4 }) });
+    const out = await w.run();
+    expect(out).toEqual({ status: 'skipped', reason: 'slot_taken', moved: 0 });
+    expect(w.windows()).toEqual({ a: '08:00', x1: '13:00', x2: '13:00', c: '09:00' });
+    expect(w.syncMovedReminders).not.toHaveBeenCalled();
+  });
+
+  test('rolls back both rows if either sibling becomes non-movable under the lock', async () => {
+    const w = coVisitWorld();
+    w.lockDayRows.mockImplementationOnce(async () => { w.db.reminders.push({ scheduled_service_id: 'x2', reminder_24h_sent: true }); });
+    const out = await w.run();
+    expect(out).toEqual({ status: 'skipped', reason: 'visit_not_movable:reminder_24h_sent', moved: 0 });
+    expect(w.windows()).toEqual({ a: '08:00', x1: '13:00', x2: '13:00' });
+  });
+
+  test('independent same-customer stops at different hours still cannot overlap each other', async () => {
+    const w = world({
+      visits: [['a', 8], ['b', 13], ['c', 15]],
+      changes: [['b', 13, 9], ['c', 15, 9]],
+      rowExtra: {
+        a: { route_order: 1 },
+        b: { route_order: 2, customer_id: 'cust-same' },
+        c: { route_order: 3, customer_id: 'cust-same' },
+      },
+    });
+    expect(await w.run()).toMatchObject({ status: 'skipped', reason: 'slot_taken', moved: 0 });
+    expect(w.windows()).toEqual({ a: '08:00', b: '13:00', c: '15:00' });
+  });
+
+  test('refuses the write if a profile address change splits co-visit membership under the lock', async () => {
+    const w = coVisitWorld();
+    w.lockDayRows.mockImplementationOnce(async () => {
+      // Customer profile address edit changes the joined premise alias without modifying scheduled_services columns.
+      w.db.rows.find((r) => r.id === 'x2').service_address_line1 = null;
+      w.db.rows.find((r) => r.id === 'x2').customer_address_line1 = '99 Other St';
+    });
+    const out = await w.run();
+    expect(out).toEqual({ status: 'skipped', reason: 'changed_since_plan', moved: 0 });
+    expect(w.windows()).toEqual({ a: '08:00', x1: '13:00', x2: '13:00' });
+  });
+
+  test('refuses the write if the same customer has a stop on another technician route', async () => {
+    const w = plan4();
+    const other = row('other-tech-same-cust', 0.05, 14, { technician_id: 'tech-2', customer_id: 'cust-a' });
+    w.db.rows.push(other);
+    w.fresh.dayContext.allRows.push({ ...other });
+    w.fresh.hash = _internals.versionHash(w.db.rows);
+    w.plan.hash = w.fresh.hash;
+    const out = await w.run();
+    expect(out).toEqual({ status: 'skipped', reason: 'visit_not_movable:same_customer', moved: 0 });
+    expect(w.rowWrites()).toEqual([]);
+  });
+});

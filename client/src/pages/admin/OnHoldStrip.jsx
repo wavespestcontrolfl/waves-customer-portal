@@ -51,8 +51,13 @@ export default function OnHoldStrip({ enabled = false, refreshKey = 0, onChanged
       <ul className="mt-3 flex flex-col gap-3 list-none p-0 m-0">
         {visits.map((row) => (
           <li key={row.id} className="flex flex-col gap-1 border-t border-hairline border-zinc-200 pt-3">
-            <div className="text-zinc-900 font-medium" style={{ fontSize: 16 }}>
-              {row.customerName || 'Customer'} · {row.serviceType || 'Visit'}
+            <div className="text-zinc-900 font-medium flex flex-wrap items-center gap-2" style={{ fontSize: 16 }}>
+              <span>{row.customerName || 'Customer'} · {row.serviceType || 'Visit'}</span>
+              {row.cancelRisk && (
+                <span className="rounded-full bg-amber-100 text-amber-900 px-2.5 py-0.5 text-xs font-semibold">
+                  Likely to cancel (2+ holds in a row)
+                </span>
+              )}
             </div>
             <div className="text-ink-secondary" style={{ fontSize: 14 }}>
               Was {row.scheduledDate ? formatETDateOnly(String(row.scheduledDate).slice(0, 10)) : 'unscheduled'} · on hold {row.daysOnHold} {row.daysOnHold === 1 ? 'day' : 'days'}

@@ -239,6 +239,7 @@ function resultMessage(data, own) {
 
 // signed / declined / date_requested: the answer given (see resultMessage).
 function ResultState({ data, own }) {
+  const showSignedCopy = data.state === 'signed' && hasOfferFacts(data);
   return (
     <Column>
       <div style={EYEBROW}>Waves</div>
@@ -250,6 +251,23 @@ function ResultState({ data, own }) {
           </p>
         )}
         <p style={BODY_STYLE} role="status">{resultMessage(data, own)}</p>
+        {showSignedCopy && (
+          <>
+            <style>{`
+              @media print {
+                .careers-offer-no-print { display: none !important; }
+                .careers-offer-terms-body { display: block !important; }
+              }
+            `}</style>
+            <OfferSummary data={data} />
+            <TermsSection terms={data.terms} />
+            <div className="careers-offer-no-print" style={{ marginTop: 16 }}>
+              <BrandButton variant="secondary" onClick={() => window.print()}>
+                Print / save copy
+              </BrandButton>
+            </div>
+          </>
+        )}
       </BrandCard>
     </Column>
   );
@@ -289,6 +307,7 @@ function TermsSection({ terms }) {
     <div style={{ borderTop: '1px solid var(--border, #E2E8F0)', padding: '4px 0' }}>
       <button
         type="button"
+        className="careers-offer-no-print"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         style={{
@@ -311,12 +330,14 @@ function TermsSection({ terms }) {
         <span>{open ? 'Hide the Technician Terms' : 'Read the Technician Terms'}</span>
         <span aria-hidden="true">{open ? '↑' : '→'}</span>
       </button>
-      {open && (
-        <div data-testid="offer-terms" style={{ padding: '4px 0 12px' }}>
-          {terms.title && <div style={{ ...LABEL_STYLE, marginTop: 8 }}>{terms.title}</div>}
-          <SafeMarkdown markdown={terms.markdown} />
-        </div>
-      )}
+      <div
+        data-testid={open ? 'offer-terms' : 'offer-terms-collapsed'}
+        className="careers-offer-terms-body"
+        style={{ display: open ? 'block' : 'none', padding: '4px 0 12px' }}
+      >
+        {terms.title && <div style={{ ...LABEL_STYLE, marginTop: 8 }}>{terms.title}</div>}
+        <SafeMarkdown markdown={terms.markdown} />
+      </div>
     </div>
   );
 }
@@ -696,6 +717,9 @@ function SignBlock({ name, onName, onAccept, busy, saving, frozen }) {
         onChange={(e) => onName(e.target.value)}
         style={FIELD_STYLE}
       />
+      <p style={{ ...BODY_STYLE, fontSize: 14, color: MUTED, marginTop: 8 }}>
+        By typing your full name and selecting Accept and sign, you agree to sign this offer electronically with the same legal effect as a handwritten signature. You can print or save a copy after signing, or call us at {WAVES_SUPPORT_PHONE_DISPLAY} for a paper copy.
+      </p>
       <BrandButton fullWidth disabled={!valid || busy} onClick={onAccept} style={{ marginTop: 12 }}>
         {saving ? 'Saving…' : 'Accept and sign'}
       </BrandButton>

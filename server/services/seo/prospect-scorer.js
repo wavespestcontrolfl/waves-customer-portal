@@ -58,7 +58,7 @@ const TRADE_TERMS = ['pest', 'exterminat', 'termite', 'mosquito', 'rodent', 'wil
 const TIER_POINTS = { 1: 100, 2: 80, 3: 55, 4: 30, 5: 15 };
 const WEIGHTS = { relevance: 0.40, leadValue: 0.30, contact: 0.20, dr: 0.10 };
 
-const WAVES_CONTEXT = `Waves Pest Control & Lawn Care — family-owned, serving SW Florida (Manatee, Sarasota, Charlotte counties: Bradenton, Sarasota, Venice, Parrish, Palmetto, North Port, Lakewood Ranch). Services: pest control, lawn care, termite, WDO (wood-destroying organism) inspections for real-estate closings, mosquito, rodent/wildlife. The highest-value backlink partners are LOCAL businesses that also refer revenue: real-estate agents/brokerages (WDO wedge), property & HOA management, home inspectors, and complementary non-competing home services. Money-page topics: general (homepage), pest, lawn, termite, wdo, mosquito, rodent.`;
+const WAVES_CONTEXT = `Waves Pest Control — family-owned, serving SW Florida (Manatee, Sarasota, Charlotte counties: Bradenton, Sarasota, Venice, Parrish, Palmetto, North Port, Lakewood Ranch). Services: pest control, lawn care, termite, WDO (wood-destroying organism) inspections for real-estate closings, mosquito, rodent/wildlife. The highest-value backlink partners are LOCAL businesses that also refer revenue: real-estate agents/brokerages (WDO wedge), property & HOA management, home inspectors, and complementary non-competing home services. Money-page topics: general (homepage), pest, lawn, termite, wdo, mosquito, rodent.`;
 
 // ── Link-type heuristic (standalone; mirrors backlink-monitor.classifyLinkType) ─
 

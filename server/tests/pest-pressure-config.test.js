@@ -118,6 +118,23 @@ describe('validateConfig', () => {
     expect(result.valid).toBe(false);
     expect(result.errors.some((e) => e.field === 'requireRecurringFrequency')).toBe(true);
   });
+
+  test('overlapping stableBand vs increasingFrom or improvingAtOrBelow fails', () => {
+    const overlapHigh = cloneDefault();
+    overlapHigh.trendThresholds.stableBand = 0.5;
+    overlapHigh.trendThresholds.increasingFrom = 0.5;
+    const resHigh = validateConfig(overlapHigh);
+    expect(resHigh.valid).toBe(false);
+    expect(resHigh.errors.some((e) => e.field === 'trendThresholds.stableBand')).toBe(true);
+
+    const overlapLow = cloneDefault();
+    overlapLow.trendThresholds.stableBand = 0.6;
+    overlapLow.trendThresholds.improvingAtOrBelow = -0.5;
+    overlapLow.trendThresholds.increasingFrom = 0.8;
+    const resLow = validateConfig(overlapLow);
+    expect(resLow.valid).toBe(false);
+    expect(resLow.errors.some((e) => e.field === 'trendThresholds.stableBand')).toBe(true);
+  });
 });
 
 describe('snapshotConfig', () => {

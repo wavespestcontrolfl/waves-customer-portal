@@ -88,17 +88,19 @@ function planSequence(groups, order, slots = {}) {
 
 /**
  * @param {{ groups: object[][], baselineOrder: string[], best: {order: string[], slots: object}|null,
- *           origin: {lat: number, lng: number}, departureMin: number, marginMin: number }} input
+ *           origin: {lat: number, lng: number}, departureMin: number, marginMin: number,
+ *           returnByMin?: number|null }} input
  *   groups: the co-visit groups (arrays of rows); orders and slots are keyed by each group's first row id.
  * @returns {{ current: {driveMin, endMin}|null, planned: {driveMin, endMin, kept: boolean}|null }}
  */
-function appSimCheck({ groups, baselineOrder, best, origin, departureMin, marginMin }) {
+function appSimCheck({ groups, baselineOrder, best, origin, departureMin, marginMin, returnByMin = null }) {
   const currentSim = simulate(planSequence(groups, baselineOrder), { origin, departureMin });
   let planned = null;
   if (best) {
     const seq = planSequence(groups, best.order, best.slots);
     const sim = simulate(seq, { origin, departureMin });
-    planned = sim ? { ...figures(sim), kept: promisesKept(sim, seq, marginMin) } : null;
+    const returnOk = returnByMin == null || (sim && sim.returnAtMin <= returnByMin);
+    planned = sim ? { ...figures(sim), kept: promisesKept(sim, seq, marginMin) && returnOk } : null;
   }
   return { current: currentSim ? figures(currentSim) : null, planned };
 }

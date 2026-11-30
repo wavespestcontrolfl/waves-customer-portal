@@ -16,33 +16,6 @@ const configs = [
   { config_key: 'waveguard_tiers', name: 'WaveGuard tiers', category: 'waveguard', data: { gold: { threshold: 3, discount: 0.15 } } },
 ];
 
-// Mirrors PricingIntelligence.calculateValueScore (pricing-intelligence.js:75-104)
-// exactly — the clamp, the rounding and the four positioning bands — so a slider
-// change produces the response production would produce.
-function calculateValue(body) {
-  const clamp = (value) => Math.max(1, Math.min(10, Number(value) || 5));
-  const dO = clamp(body?.dreamOutcome);
-  const pL = clamp(body?.perceivedLikelihood);
-  const tD = clamp(body?.timeDelay);
-  const eS = clamp(body?.effortSacrifice);
-  const valueScore = Math.round(((dO * pL) / (tD * eS)) * 100) / 100;
-  let positioning, priceRecommendation;
-  if (valueScore >= 5) {
-    positioning = 'Premium — high perceived value, charge accordingly';
-    priceRecommendation = 'Price at top of market. Customers see massive value.';
-  } else if (valueScore >= 2) {
-    positioning = 'Competitive — good value but room to improve';
-    priceRecommendation = 'Price at market rate. Improve likelihood or reduce time/effort to go premium.';
-  } else if (valueScore >= 1) {
-    positioning = 'Commodity — need to differentiate';
-    priceRecommendation = 'Add guarantees, reduce onboarding friction, show faster results.';
-  } else {
-    positioning = "Red zone — customers don't see enough value";
-    priceRecommendation = 'Rethink the offer. Stack bonuses, add unconditional guarantee, speed up results.';
-  }
-  return { valueScore, inputs: { dreamOutcome: dO, perceivedLikelihood: pL, timeDelay: tD, effortSacrifice: eS }, priceRecommendation, positioning };
-}
-
 function fixture(api, method, body) {
   if (api === '/health') return { status: 'ok', gates: {} };
   if (api === '/admin/auth/me') return { id: 'fixture-admin', name: 'Fixture operator', role: 'admin' };
@@ -72,27 +45,6 @@ function fixture(api, method, body) {
   if (/^\/admin\/pricing-config\/lawn-brackets\//.test(api) && method === 'PUT') return { success: true };
   if (/^\/admin\/pricing-config\/discount-rules\//.test(api) && method === 'PUT') return { success: true };
   if (/^\/admin\/pricing-proposals\/\d+\/(approve|reject)$/.test(api) && method === 'POST') return { success: true, changelog_id: 22 };
-  if (api === '/admin/pricing/dashboard') return { overview: { totalCustomers: 8, avgLTV: 900, avgCAC: 90, ltvToCacRatio: 10, monthlyRecurringRevenue: 1200, annualizedRecurring: 14400 }, stages: { attraction: { totalLeads: 10, totalEstimates: 8, acceptedEstimates: 6, conversionRate: 75 }, core: { recurringCustomers: 5, monthlyRecurring: 1200, tierBreakdown: {} }, upsell: { avgServicesPerCustomer: 2, totalCompletedServices: 14 }, continuity: { retentionBuckets: { '0-3mo': 1, '3-6mo': 0, '6-12mo': 1, '12-24mo': 2, '24mo+': 1 }, totalRetained: 5 } }, funnel: { leads: 10, estimates: 8, accepted: 6, active: 5 } };
-  if (api === '/admin/pricing/calculate-value') return calculateValue(body);
-  if (api === '/admin/pricing/offers') return { offers: [{ id: 'offer-1', name: 'Synthetic package', description: 'Synthetic custom offer', conversion_rate: 25 }] };
-  if (api === '/admin/pricing/upsell-rules') return { rules: [{ id: 'rule-1', name: 'Synthetic upsell rule', trigger_event: 'renewal', offer_service: 'mosquito', enabled: true, times_triggered: 2, times_converted: 1 }] };
-  // Shapes below mirror server/routes/admin-pricing-strategy.js exactly: the
-  // upsell list is { customer, upsell } pairs and the LTV read returns summary /
-  // channelPerformance / retentionCurve. Flattened fixtures made this proof pass
-  // against a contract the server never sends.
-  if (api === '/admin/pricing/upsell-opportunities') return { total: 1, opportunities: [{ customer: { id: 'customer-1', name: 'Synthetic customer', tier: 'Silver', monthlyRate: 100, phone: '9415550100' }, upsell: { type: 'add_service', service: 'Mosquito', pitch: 'Synthetic pitch', estimatedMonthlyAdd: 25 } }] };
-  // { success, upsell, messageSent } — the route has no `message` field, so the
-  // page falls back to its generic success copy.
-  if (api === '/admin/pricing/trigger-upsell/customer-1') return { success: true, upsell: { type: 'add_service', service: 'Mosquito', estimatedMonthlyAdd: 25 }, messageSent: 'Synthetic outbound SMS body' };
-  if (api === '/admin/pricing/ltv-analysis') return {
-    totalTracked: 5,
-    distribution: { '<500': 1, '500-1000': 2, '1000-2000': 1, '2000-5000': 1, '5000+': 0 },
-    channelPerformance: [{ source: 'Referral', avgCAC: 50, avgLTV: 1000, avgRevenue: 800, customerCount: 5, roi: 16 }],
-    churnBreakdown: { low: 3, medium: 1, high: 1 },
-    retentionCurve: { '3mo': { retained: 5, pct: 100 }, '6mo': { retained: 4, pct: 80 }, '12mo': { retained: 3, pct: 75 }, '24mo': { retained: 2, pct: 40 } },
-    summary: { avgLTV: 900, avgCAC: 90, avgMonthlyRecurring: 120 },
-  };
-  if (api === '/admin/pricing/recalculate-ltv') return { success: true };
   return null;
 }
 
@@ -224,38 +176,6 @@ async function main() {
       await shot(desktop, 'pricing-logic-desktop-1440');
     });
 
-    await scenario('strategy calculation, offers, upsell and LTV actions', async () => {
-      await desktop.goto(`${server.baseUrl}/admin/pricing-logic?area=strategy`);
-      await desktop.getByText('Total customers', { exact: true }).waitFor();
-      await desktop.getByRole('button', { name: 'Value', exact: true }).click();
-      await desktop.getByText('Premium — high perceived value, charge accordingly', { exact: true }).waitFor();
-      const dreamOutcome = desktop.getByLabel('Dream outcome');
-      await dreamOutcome.focus();
-      await desktop.keyboard.press('ArrowRight');
-      await Promise.all([
-        desktop.waitForRequest((request) => request.url().endsWith('/api/admin/pricing/calculate-value') && request.postDataJSON().dreamOutcome === 9),
-        desktop.keyboard.press('ArrowRight'),
-      ]);
-      // The request alone proves nothing — a frozen result panel would still
-      // satisfy it. Wait for the recalculated score the fixture returns for
-      // dreamOutcome 9 before leaving the tab.
-      await desktop.getByText('7', { exact: true }).waitFor();
-      await desktop.getByRole('button', { name: 'Offers', exact: true }).click();
-      await desktop.getByText('Synthetic package', { exact: true }).waitFor();
-      await desktop.getByRole('button', { name: 'Upsells', exact: true }).click();
-      await desktop.getByText('Synthetic customer', { exact: true }).waitFor();
-      await desktop.getByRole('button', { name: 'Send offer', exact: true }).click();
-      await desktop.getByText('Upsell SMS sent!', { exact: true }).waitFor();
-      await desktop.getByRole('button', { name: 'LTV', exact: true }).click();
-      await desktop.getByText('Referral', { exact: true }).first().waitFor();
-      await Promise.all([
-        desktop.waitForRequest((request) => request.url().endsWith('/api/admin/pricing/recalculate-ltv') && request.method() === 'POST'),
-        desktop.getByRole('button', { name: 'Recalculate all', exact: true }).click(),
-      ]);
-      await assertFoundation(desktop);
-      await shot(desktop, 'pricing-strategy-desktop-1440');
-    });
-
     const mobile = await openPage(390);
     await scenario('mobile pricing audit distinguishes writes within one minute', async () => {
       await mobile.goto(`${server.baseUrl}/admin/pricing-logic?section=logic`);
@@ -271,16 +191,6 @@ async function main() {
       await assertFoundation(mobile);
       assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await shot(mobile, 'pricing-logic-mobile-390');
-    });
-
-    await scenario('mobile pricing strategy remains readable without page overflow', async () => {
-      await mobile.goto(`${server.baseUrl}/admin/pricing-logic?area=strategy`);
-      await mobile.getByText('Total customers', { exact: true }).waitFor();
-      await mobile.getByRole('button', { name: 'Upsells', exact: true }).click();
-      await mobile.getByText('Synthetic customer', { exact: true }).waitFor();
-      await assertFoundation(mobile);
-      assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-      await shot(mobile, 'pricing-strategy-mobile-390');
     });
 
     assert.deepEqual(report.unmatched, []);

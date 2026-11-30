@@ -17,6 +17,7 @@ const {
   isBlackoutDate,
   getWeeklyDaysOff,
   expandWeeklyDaysOff,
+  toDateStr,
 } = require('../services/scheduling/blackout-dates');
 const { clearOfBlackout, isBlackedOut } = require('../services/scheduling/blackout-nudge');
 
@@ -55,6 +56,16 @@ describe('expandWeeklyDaysOff (pure)', () => {
 
   test('empty set → no dates', () => {
     expect(expandWeeklyDaysOff('2026-07-24', '2026-07-27', new Set())).toEqual([]);
+  });
+
+  test('toDateStr and expandWeeklyDaysOff preserve local calendar day without UTC day-shift', () => {
+    // Local-time Date at 00:00 (what Postgres DATE or new Date(y, m, d) produces).
+    const localDate = new Date(2026, 6, 25); // 2026-07-25 Saturday local
+    expect(toDateStr(localDate)).toBe('2026-07-25');
+    expect(expandWeeklyDaysOff(new Date(2026, 6, 24), new Date(2026, 6, 27), new Set([0, 6])))
+      .toEqual(['2026-07-25', '2026-07-26']);
+    // Explicit UTC midnight Date still maps to its exact calendar day.
+    expect(toDateStr(new Date('2026-07-25T00:00:00.000Z'))).toBe('2026-07-25');
   });
 });
 

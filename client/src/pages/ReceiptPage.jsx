@@ -35,6 +35,9 @@
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import { DOC, DOC_FONT, DOC_EYEBROW, FS, FW, LH, SP, RADIUS, docButton } from '../theme-doc';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
+import { formatInvoiceDate } from '../lib/invoiceDates';
+import { formatETDate } from '../lib/timezone';
 import DocumentActionBar from '../components/DocumentActionBar';
 import PropertyLineGroups from '../components/billing/PropertyLineGroups';
 import { groupInvoiceLinesByProperty, invoiceDiscountRows } from '@waves/invoice-property-groups';
@@ -52,6 +55,7 @@ import {
 } from '../components/brand';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const receiptUrl = (tok, suffix = '') => `${API_BASE}/receipt/${encodeURIComponent(tok || '')}${suffix}`;
 
 function fmtCurrency(n) {
   const v = Number(n || 0);
@@ -78,11 +82,12 @@ function depositCreditTotalFromLineItems(lineItems) {
 
 function fmtDate(d) {
   if (!d) return '';
-  const dt = typeof d === 'string'
-    ? new Date(d.length === 10 ? d + 'T12:00:00' : d)
-    : new Date(d);
+  if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+    return formatInvoiceDate(d);
+  }
+  const dt = new Date(d);
   if (Number.isNaN(dt.getTime())) return '';
-  return dt.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' });
+  return formatETDate(dt, { month: 'long', day: 'numeric', year: 'numeric' });
 }
 
 const subtlePanel = {
@@ -166,11 +171,14 @@ const receiptCardStyles = {
 };
 
 export default function ReceiptPage() {
-  // Full liquid-glass scene (owner 2026-07-09 — the quiet 'pro' wash is
-  // retired; the pay lane renders the same scene as every glass surface).
-  // Native data-glass markup — no classify() walker on this page.
   useGlassSurface(true);
+  useNoIndexMeta();
+  usePageTitle('Payment Receipt | Waves Pest Control');
   const { token } = useParams();
+  return <ReceiptPageInner key={token} token={token} />;
+}
+
+function ReceiptPageInner({ token }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -207,7 +215,7 @@ export default function ReceiptPage() {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    fetch(`${API_BASE}/receipt/${token}`, { signal: controller.signal })
+    fetch(receiptUrl(token), { signal: controller.signal })
       .then((r) => {
         if (!r.ok) {
           const loadError = new Error(r.status === 404 ? 'Receipt not found' : 'Failed to load');
@@ -290,7 +298,9 @@ export default function ReceiptPage() {
   // so the download link must show for both — else a refund hides the PDF button.
   const hasReceiptPdf = paid || invoice.status === 'refunded';
   const processing = invoice.status === 'processing' || payment?.state === 'processing';
-  const paidAt = invoice.paidAt || payment?.paymentDate;
+  const paidDateLabel = invoice.paidAt
+    ? fmtDate(invoice.paidAt)
+    : formatInvoiceDate(payment?.paymentDate);
   const invoiceMethod = String(invoice.paymentMethod || '').toLowerCase();
   const methodDisplay = payment?.cardBrand && payment?.cardLastFour
     ? `${payment.cardBrand.toUpperCase()} ···· ${payment.cardLastFour}`
@@ -300,7 +310,7 @@ export default function ReceiptPage() {
         ? `${invoice.cardBrand.toUpperCase()} ···· ${invoice.cardLastFour}`
         : null));
   const serviceLabel = invoice.title || service.type || 'Service';
-  const serviceDateLabel = service.date ? fmtDate(service.date) : null;
+  const serviceDateLabel = formatInvoiceDate(service.date);
   const locationLine = cityStateZip(customer);
   // Unpaid = the invoice reverted after a failed payment (e.g. an ACH debit
   // bounced post-redirect) — the old neutral state still said "Receipt /
@@ -334,6 +344,9 @@ export default function ReceiptPage() {
           100% { opacity: 1; transform: scale(1); }
         }
         .waves-fresh-badge { animation: waves-badge-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+        @media (prefers-reduced-motion: reduce) {
+          .waves-fresh-badge { animation: none !important; }
+        }
         @media print {
           @page { margin: 0.5in; }
           body { background: #FFFFFF !important; }
@@ -380,6 +393,26 @@ export default function ReceiptPage() {
                 ? `Thanks, ${customer.firstName || 'there'} - your bank payment is processing.`
                 : `Thanks, ${customer.firstName || 'there'} - a receipt is on its way to you.`}
             </div>
+          </div>
+        )}
+
+        {processing && invoice.heldReport && (
+          <div
+            role="note"
+            data-testid="receipt-held-wdo-report-notice"
+            className="waves-no-print"
+            style={{
+              marginBottom: SP.md,
+              padding: '12px 14px',
+              borderRadius: RADIUS.input,
+              background: '#F4F4F5',
+              border: `1px solid ${DOC.border}`,
+              color: DOC.ink,
+              fontSize: FS.body,
+              lineHeight: LH.body,
+            }}
+          >
+            Your WDO inspection report will email automatically as soon as your bank transfer clears (typically 3–5 business days).
           </div>
         )}
 
@@ -457,7 +490,7 @@ export default function ReceiptPage() {
         )}
 
         <DocumentActionBar
-          pdfUrl={hasReceiptPdf ? `${API_BASE}/receipt/${token}/pdf` : null}
+          pdfUrl={hasReceiptPdf ? receiptUrl(token, '/pdf') : null}
           pdfFileName="Waves_Receipt.pdf"
           shareTitle="Waves receipt"
         />
@@ -546,10 +579,10 @@ export default function ReceiptPage() {
             )}
 
             <DetailBlock label="Payment details">
-              {paidAt && (
+              {paidDateLabel && (
                 <div>
                   <span style={{ color: DOC.muted }}>{processing ? 'Submitted: ' : 'Paid: '}</span>
-                  {fmtDate(paidAt)}
+                  {paidDateLabel}
                 </div>
               )}
               {methodDisplay && (

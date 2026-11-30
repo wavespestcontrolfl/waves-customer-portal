@@ -7,6 +7,7 @@ import { io } from 'socket.io-client';
 import { GoogleMap, useJsApiLoader, Marker } from '@react-google-maps/api';
 import { WavesShell, CustomerColumn, PublicStateCard } from '../components/brand';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import AppLinkCards from '../components/crossSell/AppLinkCards';
 
 // A visit text recipient's own tracker token (`vr_` + 48 hex; the holder's is 64 hex): not a socket credential. Mirrors
@@ -60,20 +61,47 @@ const TRACK_PRIMARY_CTA = {
   textDecoration: 'none',
 };
 
+const ET_TIMEZONE = 'America/New_York';
+
+function formatClock12(totalMins) {
+  const mins = ((totalMins % 1440) + 1440) % 1440;
+  const hr24 = Math.floor(mins / 60);
+  const min = mins % 60;
+  const period = hr24 >= 12 ? 'PM' : 'AM';
+  const hr12 = hr24 % 12 || 12;
+  return `${hr12}:${String(min).padStart(2, '0')} ${period}`;
+}
+
+function formatWallClockWindow(dateStr, timeStr) {
+  const [hRaw, mRaw] = String(timeStr || '').split(':');
+  const h = Number(hRaw);
+  const m = Number(mRaw || 0);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !Number.isFinite(h) || !Number.isFinite(m)) return '';
+  const datePart = new Date(`${dateStr}T12:00:00Z`).toLocaleDateString('en-US', {
+    weekday: 'short', month: 'short', day: 'numeric', timeZone: ET_TIMEZONE,
+  });
+  const startMins = h * 60 + m;
+  return `${datePart}, ${formatClock12(startMins)}–${formatClock12(startMins + 120)}`;
+}
+
 // The arrival window quoted to customers is ALWAYS start + 2 hours (owner
 // directive — see server/utils/sms-time-format.js). The API's window.end is
 // the internal job-duration block and never renders on customer surfaces.
+// Always display in America/New_York regardless of the viewer's device TZ.
 function formatWindow(startIso) {
   if (!startIso) return '';
   try {
-    const s = new Date(startIso);
-    const e = Number.isNaN(s.getTime()) ? null : new Date(s.getTime() + 120 * 60000);
-    const dateFmt = { weekday: 'short', month: 'short', day: 'numeric' };
-    const timeFmt = { hour: 'numeric', minute: '2-digit' };
-    const datePart = s.toLocaleDateString(undefined, dateFmt);
-    const startT = s.toLocaleTimeString(undefined, timeFmt);
-    if (!e) return `${datePart} at ${startT}`;
-    const endT = e.toLocaleTimeString(undefined, timeFmt);
+    const raw = String(startIso).trim();
+    const wall = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::\d{2})?$/.exec(raw);
+    if (wall) return formatWallClockWindow(wall[1], wall[2]);
+    const s = new Date(raw);
+    if (Number.isNaN(s.getTime())) return '';
+    const e = new Date(s.getTime() + 120 * 60000);
+    const dateFmt = { weekday: 'short', month: 'short', day: 'numeric', timeZone: ET_TIMEZONE };
+    const timeFmt = { hour: 'numeric', minute: '2-digit', timeZone: ET_TIMEZONE };
+    const datePart = s.toLocaleDateString('en-US', dateFmt);
+    const startT = s.toLocaleTimeString('en-US', timeFmt);
+    const endT = e.toLocaleTimeString('en-US', timeFmt);
     return `${datePart}, ${startT}–${endT}`;
   } catch {
     return '';
@@ -83,10 +111,13 @@ function formatWindow(startIso) {
 function formatCompleteDate(iso) {
   if (!iso) return '';
   try {
+    const raw = String(iso).trim();
+    const wall = /^(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2})?)?$/.exec(raw);
+    if (wall) return formatVisitDate(wall[1]);
     // completed_at is a real UTC instant; render its ET calendar day so the
     // date matches the visit regardless of the viewer's device timezone.
-    return new Date(iso).toLocaleDateString(undefined, {
-      weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/New_York',
+    return new Date(raw).toLocaleDateString(undefined, {
+      weekday: 'long', month: 'long', day: 'numeric', timeZone: ET_TIMEZONE,
     });
   } catch {
     return '';
@@ -198,24 +229,26 @@ function EtaHero({ minutes, techFirst, source }) {
   const showUnit = !isNow && minutes != null;
   return (
     <div style={{ marginTop: 16 }}>
-      <div style={{ fontSize: 16, color: TRACK_SURFACE.body, marginBottom: 4 }}>
-        {techFirst} arrives in
-      </div>
-      <div style={{
-        fontFamily: FONTS.serif,
-        fontSize: 64,
-        fontWeight: 600, color: TRACK_SURFACE.text,
-        lineHeight: 1, letterSpacing: 0,
-        display: 'flex', alignItems: 'baseline', gap: 12,
-      }}>
-        <span>{display}</span>
-        {showUnit ? (
-          <span style={{
-            fontSize: 22, color: TRACK_SURFACE.muted,
-            fontFamily: FONTS.body, fontWeight: 600, letterSpacing: 0,
-          }}>min</span>
-        ) : null}
-      </div>
+      <h1 style={{ margin: 0, fontWeight: 400 }}>
+        <span style={{ display: 'block', fontSize: 16, color: TRACK_SURFACE.body, marginBottom: 4 }}>
+          {techFirst} arrives in
+        </span>
+        <span style={{
+          fontFamily: FONTS.serif,
+          fontSize: 64,
+          fontWeight: 600, color: TRACK_SURFACE.text,
+          lineHeight: 1, letterSpacing: 0,
+          display: 'flex', alignItems: 'baseline', gap: 12,
+        }}>
+          <span>{display}</span>
+          {showUnit ? (
+            <span style={{
+              fontSize: 22, color: TRACK_SURFACE.muted,
+              fontFamily: FONTS.body, fontWeight: 600, letterSpacing: 0,
+            }}>min</span>
+          ) : null}
+        </span>
+      </h1>
       {source === 'haversine' ? (
         <div style={{ fontSize: 14, color: TRACK_SURFACE.muted, marginTop: 6 }}>
           Estimated based on distance
@@ -489,7 +522,7 @@ function StopsAheadHero({ stopsAhead, routeProgress, techFirst, vehicleApprox, p
 
       {stripConsistent && (
         <div style={{ marginTop: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflowX: 'auto', maxWidth: '100%', paddingBottom: 2 }}>
             {started && (
               <>
                 {dot(COLORS.wavesBlue, COLORS.white, 'check', 22, 'Completed stops')}
@@ -514,7 +547,7 @@ function StopsAheadHero({ stopsAhead, routeProgress, techFirst, vehicleApprox, p
             {dot(COLORS.yellow, COLORS.glassNavy, 'home', 28, `Your stop: ${yourStop}`)}
           </div>
           <div style={{
-            display: 'flex', justifyContent: 'space-between', marginTop: 8,
+            display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 8,
             fontSize: 14, color: TRACK_SURFACE.muted,
           }}>
             {/* Three truthful labels: "Now at" only while physically AT a
@@ -805,8 +838,13 @@ function CompleteCard({ data }) {
             // socketOrigin() honors), a root-relative /api href would 404 on
             // the SPA origin instead of recording the click (#3286 fold).
             href={summary.reviewUrl.startsWith('/api/') ? summary.reviewUrl.replace(/^\/api/, API_BASE) : summary.reviewUrl}
-            data-glass-accent=""
-            style={{
+            data-glass-accent={summary.serviceReportToken ? undefined : ''}
+            data-glass={summary.serviceReportToken ? 'chip' : undefined}
+            style={summary.serviceReportToken ? {
+              display: 'block', padding: '14px 20px', background: TRACK_SURFACE.surface, color: TRACK_SURFACE.text,
+              textAlign: 'center', borderRadius: 8, fontWeight: 600, fontSize: 16,
+              textDecoration: 'none', border: `1px solid ${TRACK_SURFACE.border}`,
+            } : {
               display: 'block', padding: '16px 20px', background: COLORS.glassNavy, color: COLORS.white,
               textAlign: 'center', borderRadius: 8, fontWeight: 600, fontSize: 16,
               textDecoration: 'none',
@@ -858,16 +896,16 @@ function TrackOfferCards({ data }) {
 }
 
 function CancelledCard({ data }) {
-  const when = data.window?.start ? formatCompleteDate(data.window.start) : null;
+  const when = formatVisitDate(data.window?.date) || (data.window?.start ? formatCompleteDate(data.window.start) : null);
   const reason = data.cancellation?.reason || null;
   return (
     <Card accent={COLORS.red}>
       <div style={{ fontSize: 14, color: COLORS.red, marginBottom: 12, textTransform: 'uppercase', letterSpacing: 0, fontWeight: 600 }}>
         Cancelled
       </div>
-      <div style={{ fontSize: 20, fontWeight: 600, lineHeight: 1.3 }}>
+      <h1 style={{ fontSize: 22, fontWeight: 600, lineHeight: 1.3, margin: 0 }}>
         Your {data.service?.type?.toLowerCase() || 'service'}{when ? ` on ${when}` : ''} was cancelled.
-      </div>
+      </h1>
       {reason ? (
         <div style={{ fontSize: 14, color: TRACK_SURFACE.body, marginTop: 12 }}>
           <span style={{ color: TRACK_SURFACE.muted }}>Reason: </span>{reason}
@@ -882,7 +920,7 @@ function CancelledCard({ data }) {
 }
 
 function NoShowCard({ data }) {
-  const when = data.window?.start ? formatCompleteDate(data.window.start) : null;
+  const when = formatVisitDate(data.window?.date) || (data.window?.start ? formatCompleteDate(data.window.start) : null);
   return (
     <Card accent={COLORS.orange}>
       <div style={{ fontSize: 14, color: COLORS.orange, marginBottom: 12, textTransform: 'uppercase', letterSpacing: 0, fontWeight: 600 }}>
@@ -957,6 +995,8 @@ function TransientErrorCard({ onRetry }) {
 // ── Main ─────────────────────────────────────────────────────────
 export default function TrackPage() {
   useGlassSurface(true);
+  useNoIndexMeta();
+  usePageTitle('Track Your Visit | Waves Pest Control');
 
   const { token } = useParams();
   const [data, setData] = useState(null);
@@ -987,8 +1027,9 @@ export default function TrackPage() {
   const fetchTrack = useCallback(async () => {
     const seq = ++fetchSeqRef.current;
     const stale = () => tokenRef.current !== token || fetchSeqRef.current !== seq;
+    const encodedToken = encodeURIComponent(token || '');
     try {
-      const r = await fetch(`${API_BASE}/public/track/${token}`);
+      const r = await fetch(`${API_BASE}/public/track/${encodedToken}`);
       if (stale()) return; // superseded by a newer request or a token change
       if (r.status === 404) {
         setNotFound(true);
@@ -1006,7 +1047,7 @@ export default function TrackPage() {
           viewSentRef.current = token;
           // Fire-and-forget: a failed view report must never touch the page.
           try {
-            fetch(`${API_BASE}/public/track/${token}/view`, { method: 'POST', keepalive: true }).catch(() => {});
+            fetch(`${API_BASE}/public/track/${encodedToken}/view`, { method: 'POST', keepalive: true }).catch(() => {});
           } catch { /* ignore */ }
         }
         // The GET is read-only by contract: stopsAheadPending means the
@@ -1016,7 +1057,7 @@ export default function TrackPage() {
         // next poll, once the floor is durable.)
         if (body.stopsAheadPending) {
           try {
-            const ackRes = await fetch(`${API_BASE}/public/track/${token}/stops-ahead`, { method: 'POST' });
+            const ackRes = await fetch(`${API_BASE}/public/track/${encodedToken}/stops-ahead`, { method: 'POST' });
             if (stale() || !ackRes.ok) return;
             const ack = await ackRes.json();
             if (stale()) return;

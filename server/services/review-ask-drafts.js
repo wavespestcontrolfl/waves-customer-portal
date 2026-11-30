@@ -33,6 +33,7 @@ const MAX_DAYS = 60;
 const MAX_ROWS = 200;
 const PAYMENT_DROP_REASON = 'payment_hold_dropped';
 const LONG_LINK_REASON = 'long_link';
+const FRICTION_HOLD_REASON = 'recent_friction';
 
 function dateOnly(value) {
   if (!value) return null;
@@ -64,7 +65,7 @@ async function recordDraft({ customer, sequenceId = null, sequenceStep = null, c
       body: result.body || null,
       evidence: result.outcome === 'fallback'
         ? (result.requestId ? JSON.stringify({ requestId: result.requestId }) : null)
-        : JSON.stringify({ sentences: result.sentences || [], ...(result.repeat ? { repeat: result.repeat } : {}) }),
+        : JSON.stringify({ sentences: result.sentences || [], ...(result.repeat ? { repeat: result.repeat } : {}), ...(result.friction ? { friction: result.friction } : {}) }),
       technician_name: techName ? String(techName).slice(0, 80) : null,
       service_type: serviceType ? String(serviceType).slice(0, 120) : null,
       service_date: dateOnly(serviceDate),
@@ -208,6 +209,7 @@ async function listRecent({ days = 14, database = db } = {}) {
       sentences: Array.isArray(evidence.sentences) ? evidence.sentences : [],
       repeat: evidence.repeat || null,
       hold: evidence.hold || null,
+      friction: evidence.friction || null,
       technicianName: r.technician_name,
       serviceType: r.service_type,
       serviceDate: r.service_date ? dateOnly(r.service_date) : null,
@@ -240,4 +242,4 @@ async function listRecent({ days = 14, database = db } = {}) {
   };
 }
 
-module.exports = { recordDraft, recordPaymentDrop, listRecent, warnWrite, MAX_DAYS, MAX_ROWS, PAYMENT_DROP_REASON, LONG_LINK_REASON };
+module.exports = { recordDraft, recordPaymentDrop, listRecent, warnWrite, MAX_DAYS, MAX_ROWS, PAYMENT_DROP_REASON, LONG_LINK_REASON, FRICTION_HOLD_REASON };

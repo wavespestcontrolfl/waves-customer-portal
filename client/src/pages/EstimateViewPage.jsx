@@ -5298,6 +5298,7 @@ function ServiceDetailsRequestRow({ token, serviceKey, customerEmail, customerPh
               carry the action name. */}
           <a
             className="gc-section-cta"
+            data-glass-pill=""
             href={preview ? undefined : `${API_BASE}/estimates/${token}/service-details/${serviceKey}/pdf${scope === 'one_time' ? '?scope=one_time' : ''}`}
             target={preview ? undefined : '_blank'}
             rel={preview ? undefined : 'noopener noreferrer'}
@@ -5312,6 +5313,7 @@ function ServiceDetailsRequestRow({ token, serviceKey, customerEmail, customerPh
             <button
               type="button"
               className="gc-section-cta"
+              data-glass-pill=""
               disabled={!preview && (disabled || state.status === 'sending')}
               onClick={preview ? undefined : () => send('email')}
               aria-label="Email me the PDF"
@@ -5325,6 +5327,7 @@ function ServiceDetailsRequestRow({ token, serviceKey, customerEmail, customerPh
             <button
               type="button"
               className="gc-section-cta"
+              data-glass-pill=""
               disabled={!preview && (disabled || state.status === 'sending')}
               onClick={preview ? undefined : () => send('sms')}
               aria-label="Text me the link"
@@ -5554,7 +5557,27 @@ export function EstimateReferralCard({ referral, token, staffView = false }) {
 // route refuses it too.
 // `onApplied` tells the page a code went on in this session: the section keeps its own
 // state, so without it the page would still read the served `promoCode` until a reload.
-export function EstimatePromoCode({ promoCode, token, staffView = false, onApplied = null }) {
+// Next-step target for an applied promo or referral code card on an open
+// configure-phase estimate (owner 2026-11-29: one-tap button, no forced scroll).
+export function promoCodeNextStep({
+  readOnlyPreview = false,
+  submitting = false,
+  ctaPhase = null,
+  consumerNoticeBlocked = false,
+  canShowSlotPicker = false,
+  selectedSlotId = null,
+  hasPaymentSection = false,
+  onBooking = scrollToBookingSection,
+  onPayment = scrollToPaymentSection,
+} = {}) {
+  if (readOnlyPreview || submitting || ctaPhase === 'submitting') return null;
+  if (consumerNoticeBlocked) return { label: 'Sign notice to continue', onClick: onBooking };
+  if (canShowSlotPicker && !selectedSlotId) return { label: 'Pick your first visit', onClick: onBooking };
+  if (hasPaymentSection) return { label: 'Continue to approve', onClick: onPayment };
+  return null;
+}
+
+export function EstimatePromoCode({ promoCode, token, staffView = false, onApplied = null, nextStep = null }) {
   if (!promoCode) return null;
   const submitCode = async (code) => {
     const url = `${API_BASE}/estimates/${token}/promo-code${staffView ? '?adminPreview=1' : ''}`;
@@ -5570,7 +5593,7 @@ export function EstimatePromoCode({ promoCode, token, staffView = false, onAppli
   // Keyed on the served state so a /data reload that changes it (the accept,
   // a code entered in another tab) replaces the section's own state.
   const stateKey = `${promoCode.applied?.code || ''}:${promoCode.applied?.credited === true}:${promoCode.canEnter === true}`;
-  return <PromoCodeSection key={stateKey} promoCode={promoCode} submitCode={submitCode} staffView={staffView} />;
+  return <PromoCodeSection key={stateKey} promoCode={promoCode} submitCode={submitCode} staffView={staffView} nextStep={nextStep} />;
 }
 
 // Lawn program seasons (GATE_ESTIMATE_LAWN_CALENDAR): what each of the four
@@ -6240,6 +6263,20 @@ export function estimateHasRegulatedCertificateSurface(serviceCategory, services
     || oneTimeItems.some((item) => regulatedCategories.has(glassServiceSlug(item?.service || item?.label || item?.name)));
 }
 
+function isRegulatedSurfaceForData(data) {
+  if (!data?.estimate) return false;
+  const servicesNow = pricingServices(data.pricing);
+  const serviceCategory = data.estimate.serviceCategory
+    || (servicesNow.length > 1 ? 'bundle' : servicesNow[0]?.key)
+    || 'pest_control';
+  return estimateHasRegulatedCertificateSurface(
+    serviceCategory,
+    servicesNow,
+    data.pricing?.oneTimeBreakdown?.items || [],
+    data.estimate.regulatedCertificateSurface === true,
+  );
+}
+
 // Slice 3b: a termite annual offer that closed unsigned — shown both after
 // an accept retry (nextStep 'offer_closed') and on a normal reload
 // (/data estimate.annualPlanOfferClosed).
@@ -6676,6 +6713,35 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       // The scroll intent is decoration — never let it break the page.
     }
   }, [data]);
+
+  // Email-drip soft-exit intent (?action=not-ready): the Day-3 quiet and
+  // Expiring emails link here so a customer who wants a change or is still
+  // deciding lands directly on the "Not ready yet?" sheet. Zero state
+  // mutation on GET — safe against corporate email link scanners. One-shot
+  // via ref so closing the sheet never re-opens it, and scrubs `action`
+  // from the URL cleanly via replaceState.
+  const notReadyIntentFiredRef = useRef(false);
+  useEffect(() => {
+    if (!data || notReadyIntentFiredRef.current) return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('action') !== 'not-ready') return;
+      notReadyIntentFiredRef.current = true;
+      const canOpen = data.softExit === true
+        && !readOnlyPreview
+        && !isRegulatedSurfaceForData(data)
+        && !websiteMode
+        && !pdfDocumentMode
+        && !data.cta?.terminalState
+        && ctaPhaseRef.current !== 'submitting';
+      if (canOpen) setSoftExitOpen(true);
+      params.delete('action');
+      const qs = params.toString();
+      window.history.replaceState({}, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+    } catch {
+      // Deep-link sheet opening is decoration — never let it break the page.
+    }
+  }, [data, readOnlyPreview, websiteMode, pdfDocumentMode]);
 
   // 3DS redirect return: Stripe sends the customer back with
   // ?payment_intent=...&redirect_status=succeeded after a challenge.
@@ -9850,6 +9916,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     || !!data?.promoCode?.applied
     || codeAppliedHere
     || serviceTurnedOff
+    || !!(pricing?.firstVisitDiscount && Number(pricing.firstVisitDiscount.amount) > 0)
     || selectedPlanCreditDeclared({ services, selected, selectedCombo, combinedFrequency, pricing });
   const firstVisitLine = invoiceOnlyAccept ? null : firstVisitTotalPreview({
     serviceMode,
@@ -10644,6 +10711,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 prepayCardCapture={!!data?.recurringCardPolicy?.required}
                 paymentTiming={paymentTiming}
                 setupFeeAfterFirstVisit={setupFeePromiseEnabled}
+                firstVisitDiscount={pricing?.firstVisitDiscount || null}
               />
             </>
           ) : null}
@@ -11063,6 +11131,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 prepayCardCapture={!!data?.recurringCardPolicy?.required}
                 paymentTiming={paymentTiming}
                 setupFeeAfterFirstVisit={setupFeePromiseEnabled}
+                firstVisitDiscount={pricing?.firstVisitDiscount || null}
               />
             </div>
           ) : null
@@ -11105,6 +11174,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         // A fixed quote (a restart, a plan offer) has no cadence step: the accept refuses any other cadence.
         lockedSection={(section) => restartQuote || isLockedMirrorSection(section)} oneTime={serviceMode === 'one_time'}
         oneTimeBreakdown={pricing.oneTimeBreakdown} combinedFrequency={combinedFrequency}
+        serviceCadenceCombos={serviceCadenceCombos}
         fees={(pricing.firstVisitFees?.length ? pricing.firstVisitFees : (setupFeeEffective ? [setupFeeEffective] : [])).map(tierAwareFee).filter(fee => Number(fee.amount) > 0)}
         bookingContent={<>{slotIssueBanner}{bookingContent}{paymentContent}</>} reviewContent={reviewContent}
         // A refused plan quote turns booking off, so the booking step (and its banner) is never offered: the quote
@@ -11247,7 +11317,20 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
 
           {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
           {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
-          <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} onApplied={() => setCodeAppliedHere(true)} />
+          <EstimatePromoCode
+            promoCode={data.promoCode}
+            token={token}
+            staffView={readOnlyPreview}
+            onApplied={() => setCodeAppliedHere(true)}
+            nextStep={promoCodeNextStep({
+              readOnlyPreview,
+              ctaPhase,
+              consumerNoticeBlocked,
+              canShowSlotPicker,
+              selectedSlotId,
+              hasPaymentSection: Boolean(paymentContent),
+            })}
+          />
 
           {slotIssueInBooking ? (
             <div id={SLOT_ISSUE_SECTION_ID} style={{ scrollMarginTop: 76 }}>{slotIssueBanner}</div>

@@ -22,11 +22,17 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const gbpService = require('./google-business');
-const { WAVES_LOCATIONS } = require('../config/locations');
+const {
+  WAVES_LOCATIONS,
+  REVIEW_CITY_TO_LOCATION,
+  GBP_HUB_ORIGIN,
+  GBP_SERVICE_PAGES_BY_LOCATION,
+} = require('../config/locations');
 const config = require('../config');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
 const { etParts } = require('../utils/datetime-et');
+const { isTrustedWavesUrl, resolveTrustedWavesUrl } = require('../utils/trusted-waves-url');
 const { linkedinArticleCard } = require('./linkedin-article');
 
 const FACEBOOK_PAGE_ID = process.env.FACEBOOK_PAGE_ID;
@@ -1510,38 +1516,39 @@ async function blogHeroSocialImageUrl(link) {
   try {
     // SSRF guard (same discipline as the GBP watermark fetch and the LinkedIn
     // thumbnail upload): both server-side hops — the page and the og:image it
-    // names — must be on our own hosts (isTrustedImageHost: hub + social CDN),
+    // names — must be on our own hosts (resolveTrustedWavesUrl: hub + social CDN),
     // and redirects are refused outright so a trusted host can never 302 the
     // server to a private/metadata address. A page whose og:image points
     // anywhere else simply gets no hero (card fallback), never a fetch.
-    let pageUrl = new URL(String(link || ''));
-    if (!isTrustedImageHost(pageUrl.href)) return null;
+    const safeInitialUrl = resolveTrustedWavesUrl(link);
+    if (!safeInitialUrl) return null;
+    let pageUrl = new URL(safeInitialUrl);
     // Blog-share lanes pass normalizeUrl'd links (trailing slash stripped) and
     // the hub 301s those to its canonical slash form — allow exactly ONE
     // redirect hop, and only to a trusted host, validated before it is
     // fetched; a second hop or an off-host Location is a miss (no hero).
-    let pageRes = await fetch(pageUrl.href, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+    let pageRes = await fetch(safeInitialUrl, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
     if ([301, 302, 307, 308].includes(pageRes.status)) {
       // Release the redirect body before anything else — an unconsumed manual
       // redirect pins its undici connection (same discipline as linkIsLive).
       if (pageRes.body && typeof pageRes.body.cancel === 'function') await pageRes.body.cancel().catch(() => {});
       const location = pageRes.headers?.get?.('location');
-      const hop = location ? new URL(location, pageUrl) : null;
-      if (!hop || !isTrustedImageHost(hop.href)) return null;
-      pageUrl = hop;
-      pageRes = await fetch(pageUrl.href, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+      const safeHopUrl = location ? resolveTrustedWavesUrl(new URL(location, pageUrl).href) : null;
+      if (!safeHopUrl) return null;
+      pageUrl = new URL(safeHopUrl);
+      pageRes = await fetch(safeHopUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
     }
     if (pageRes.status !== 200) return null;
     const html = await pageRes.text();
     const match = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)
       || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
     if (!match) return null;
-    const imageUrl = new URL(match[1], pageUrl).href;
-    if (!isTrustedImageHost(imageUrl)) {
+    const safeImageUrl = resolveTrustedWavesUrl(new URL(match[1], pageUrl).href);
+    if (!safeImageUrl) {
       logger.warn(`[social] blog hero og:image is off-host for ${link} — no hero`);
       return null;
     }
-    const imgRes = await fetch(imageUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+    const imgRes = await fetch(safeImageUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
     if (imgRes.status !== 200) return null;
     const buffer = Buffer.from(await imgRes.arrayBuffer());
     if (!buffer.length) return null;
@@ -2014,17 +2021,7 @@ async function postToTwitter(text, link, imageUrl) {
 // not us), so loopback/private/metadata endpoints are unreachable and
 // redirects are refused outright (our hosts don't redirect).
 function isTrustedImageHost(value) {
-  try {
-    const url = new URL(String(value));
-    if (url.protocol !== 'https:') return false;
-    const host = url.hostname.toLowerCase();
-    const cdn = String(process.env.SOCIAL_MEDIA_CDN_DOMAIN || '')
-      .toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-    if (cdn && host === cdn) return true;
-    return host === 'wavespestcontrol.com' || host.endsWith('.wavespestcontrol.com');
-  } catch {
-    return false;
-  }
+  return isTrustedWavesUrl(value);
 }
 
 // Cache is TTL'd, not process-lifetime: a 4-location fan-out (seconds apart)
@@ -2035,13 +2032,14 @@ const _gbpWatermarkCache = new Map();
 const GBP_WATERMARK_CACHE_TTL_MS = 10 * 60 * 1000;
 async function watermarkGbpImage(imageUrl) {
   try {
-    if (!isTrustedImageHost(imageUrl)) return imageUrl;
-    const cached = _gbpWatermarkCache.get(imageUrl);
+    const safeImageUrl = resolveTrustedWavesUrl(imageUrl);
+    if (!safeImageUrl) return imageUrl;
+    const cached = _gbpWatermarkCache.get(safeImageUrl);
     if (cached && (Date.now() - cached.at) < GBP_WATERMARK_CACHE_TTL_MS) return cached.out;
     const SocialCardRenderer = require('./social-card-renderer');
     const logo = await SocialCardRenderer.getLogoPngBuffer();
     if (!logo) return imageUrl;
-    const res = await fetch(imageUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
+    const res = await fetch(safeImageUrl, { redirect: 'error', signal: AbortSignal.timeout(10000) });
     if (!res.ok) return imageUrl;
     const src = Buffer.from(await res.arrayBuffer());
     if (!src.length) return imageUrl;
@@ -2073,12 +2071,130 @@ async function watermarkGbpImage(imageUrl) {
     const hash = require('crypto').createHash('sha1').update(src).update(logo).digest('hex').slice(0, 12);
     const url = await uploadImageToS3(composited.toString('base64'), `gbp-wm-${hash}.jpg`);
     const out = url || imageUrl;
-    _gbpWatermarkCache.set(imageUrl, { out, at: Date.now() });
+    _gbpWatermarkCache.set(safeImageUrl, { out, at: Date.now() });
     return out;
   } catch (err) {
     logger.warn(`[social] GBP watermark failed (posting original image): ${err.message}`);
     return imageUrl;
   }
+}
+
+const GBP_HUB_HOSTS = new Set(['wavespestcontrol.com', 'www.wavespestcontrol.com']);
+
+const GBP_ROTATION_KEYS = ['pest', 'rodent', 'termite', 'mosquito', 'lawn_care', 'tree_shrub'];
+
+const GBP_TOPIC_PATTERNS = [
+  ['rodent', /\b(rodents?|rats?|mice|mouse|attic\s+scratching)\b/i, 'pest'],
+  ['termite', /\b(termites?|swarmers?|wdo|mud\s+tubes?)\b/i, 'pest'],
+  ['chinch_bug', /\bchinch\s*bugs?\b/i, 'lawn_care'],
+  ['mosquito', /\bmosquito(?:es)?\b/i, 'pest'],
+  ['tree_shrub', /\b(tree|shrub|crape\s+myrtle|ficus|whitefly|scale\s+insect|palm\s+fronds?)\b/i, 'lawn_care'],
+  ['lawn_fungus', /\b(fungus|mildew|rust\s+fungus|brown\s+patch|large\s+patch|dollar\s+spot|gray\s+leaf\s+spot)\b/i, 'lawn_care'],
+  ['pest', /\b(ants?|roach(?:es)?|cockroach(?:es)?|bed\s*bugs?|fleas?|ticks?|wasps?|hornets?|spiders?|silverfish|millipedes?|centipedes?|springtails?|earwigs?|bees?|exterminat\w*|pests?)\b/i, 'pest'],
+  ['lawn_care', /\b(lawn|turf|st\.?\s*augustine|grass|weeds?|dollarweed|fertiliz\w*|mow(?:ing)?|irrigat\w*|sprinkler|topsoil|ryegrass)\b/i, 'lawn_care'],
+];
+
+// Derive city-slug URL patterns from the canonical REVIEW_CITY_TO_LOCATION table
+// (CITY_TO_LOCATION + neighborhood extras in config/locations.js), longest slug
+// first so multi-word names match before shorter prefixes. Requires explicit
+// geographic forms (-<city>-fl or city-first service slugs like /venice-pest-control/)
+// so pest names like /pests/palmetto-bugs are never misclassified as a city page.
+const GBP_CITY_FIRST_SERVICES = '(?:fl-)?(?:pest|lawn|termite|rodent|mosquito|chinch|tree|commercial|exterminator)';
+const GBP_URL_CITY_LOCATION_RULES = Object.entries(REVIEW_CITY_TO_LOCATION)
+  .map(([city, locId]) => [city.trim().toLowerCase().replace(/\s+/g, '-'), locId])
+  .filter(([slug]) => slug.length >= 4)
+  .sort((a, b) => b[0].length - a[0].length)
+  .map(([slug, locId]) => {
+    const escaped = slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return [
+      locId,
+      new RegExp(`(?:(?:^|[-/])${escaped}(?:-fl)?/?$|(?:^|[-/])${escaped}-fl(?:/|$)|^/${escaped}-${GBP_CITY_FIRST_SERVICES})`, 'i'),
+    ];
+  });
+
+function gbpLocationIdFromUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' || !GBP_HUB_HOSTS.has(parsed.hostname.toLowerCase())) {
+    return null;
+  }
+  const pathname = parsed.pathname || '/';
+  for (const [locId, pattern] of GBP_URL_CITY_LOCATION_RULES) {
+    if (pattern.test(pathname)) return locId;
+  }
+  return null;
+}
+
+function selectAutoShareGbpLocation(candidates, link, now = new Date()) {
+  const urlLocId = gbpLocationIdFromUrl(link);
+  const cityMatch = urlLocId ? candidates.find((loc) => loc.id === urlLocId) : null;
+  return cityMatch ? [cityMatch] : rotateGbpLocation(candidates, now);
+}
+
+function pickGbpServicePath(locationId, summary, now = new Date()) {
+  const catalog = GBP_SERVICE_PAGES_BY_LOCATION[locationId];
+  const loc = WAVES_LOCATIONS.find((l) => l.id === locationId);
+  if (!catalog) return loc?.gbpWebsitePath || '/pest-control-bradenton-fl/';
+
+  const text = String(summary || '').replace(/\bwaves\s+pest\s+control\b/gi, ' ');
+  for (const [topicKey, pattern, fallbackKey] of GBP_TOPIC_PATTERNS) {
+    if (pattern.test(text)) {
+      return catalog[topicKey] || catalog[fallbackKey] || catalog.pest;
+    }
+  }
+
+  const rotation = GBP_ROTATION_KEYS.map((key) => catalog[key]).filter(Boolean);
+  const { year, month, day } = etParts(now);
+  const etDayIndex = Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+  // Divide by office count so a 4-office daily rotation still visits every
+  // service slot (e.g. stepping by 4 across 6 services would otherwise hit only 3).
+  const officeTurn = Math.floor(etDayIndex / Math.max(WAVES_LOCATIONS.length, 1));
+  return rotation[officeTurn % rotation.length] || catalog.pest;
+}
+
+function appendGbpPostUtm(rawUrl, locationId) {
+  const loc = WAVES_LOCATIONS.find((l) => l.id === locationId);
+  const parsed = new URL(rawUrl);
+  parsed.searchParams.set('utm_source', 'gbp');
+  parsed.searchParams.set('utm_medium', 'post');
+  parsed.searchParams.set('utm_campaign', locationId || 'gbp');
+  if (loc?.gbpUtmContent) {
+    parsed.searchParams.set('utm_content', loc.gbpUtmContent);
+  }
+  return parsed.toString();
+}
+
+// Resolve a GBP post's "Learn more" CTA URL:
+// 1. Never fall back to the bare homepage (/) or link to non-hub domains.
+// 2. Never link a profile to another city's URL (e.g. Venice post on Lakewood Ranch).
+// 3. When replacing missing/homepage/cross-city links, route to a topic-matched or
+//    rotating city + service page for this office.
+// 4. Always attach GBP post UTM parameters for clean attribution.
+function resolveGbpCtaUrl(locationId, link, summary, now = new Date()) {
+  let candidate = null;
+  if (typeof link === 'string' && link.trim()) {
+    try {
+      const parsed = new URL(link.trim());
+      const host = parsed.hostname.toLowerCase();
+      const isHub = parsed.protocol === 'https:' && GBP_HUB_HOSTS.has(host);
+      const isHomepage = !parsed.pathname || parsed.pathname === '/';
+      const urlLocationId = gbpLocationIdFromUrl(parsed.toString());
+      const isCrossCity = Boolean(urlLocationId && locationId && urlLocationId !== locationId);
+      if (isHub && !isHomepage && !isCrossCity) {
+        parsed.hostname = 'www.wavespestcontrol.com';
+        candidate = parsed.toString();
+      }
+    } catch {
+      candidate = null;
+    }
+  }
+  const target = candidate || `${GBP_HUB_ORIGIN}${pickGbpServicePath(locationId, summary, now)}`;
+  return appendGbpPostUtm(target, locationId);
 }
 
 async function postToGBP(locationId, summary, link, imageUrl, opts = {}) {
@@ -2088,9 +2204,9 @@ async function postToGBP(locationId, summary, link, imageUrl, opts = {}) {
   try {
     // GBP posts link out via a CTA button (URLs in the body aren't clickable),
     // and the copy is generated WITHOUT a URL on purpose — so always attach a
-    // "Learn more" button. Prefer the post's own link (blog URL / suggested
-    // page); fall back to the site so a GBP post is never published linkless.
-    const ctaUrl = (typeof link === 'string' && link.trim()) ? link.trim() : 'https://www.wavespestcontrol.com';
+    // "Learn more" button pointing to a city-matched page (never bare homepage
+    // or another office's city URL) with GBP post UTM tags.
+    const ctaUrl = resolveGbpCtaUrl(locationId, link, summary, opts.now);
     let mediaUrl = imageUrl || undefined;
     if (mediaUrl && !opts.alreadyBranded) {
       mediaUrl = await watermarkGbpImage(mediaUrl);
@@ -3012,8 +3128,8 @@ const SocialMediaService = {
         // not stop the GBP post; postToGBP still reports a real failure.
         logger.warn(`[social] GBP configured-location lookup failed, rotating over all: ${err.message}`);
       }
-      gbpLocations = rotateGbpLocation(candidates);
-      logger.info(`[social] auto-share GBP narrowed to ${gbpLocations[0].name} (rotation)`);
+      gbpLocations = selectAutoShareGbpLocation(candidates, link);
+      logger.info(`[social] auto-share GBP selected ${gbpLocations[0].name}`);
     }
     for (const loc of gbpLocations) {
       if (!(await markSitePosting(progress, platformResults, { platform: 'gbp', location: loc.id }))) continue;
@@ -3333,3 +3449,8 @@ module.exports.AUTOSHARE_SOURCES = AUTOSHARE_SOURCES;
 module.exports.autoshareDailyCap = autoshareDailyCap;
 module.exports.autoshareGbpSingleLocation = autoshareGbpSingleLocation;
 module.exports.rotateGbpLocation = rotateGbpLocation;
+module.exports.gbpLocationIdFromUrl = gbpLocationIdFromUrl;
+module.exports.pickGbpServicePath = pickGbpServicePath;
+module.exports.resolveGbpCtaUrl = resolveGbpCtaUrl;
+module.exports.GBP_SERVICE_PAGES_BY_LOCATION = GBP_SERVICE_PAGES_BY_LOCATION;
+module.exports.isTrustedImageHost = isTrustedImageHost;

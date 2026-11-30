@@ -30,6 +30,45 @@ function firstDefined(...values) {
   return null;
 }
 
+function selectRecentReviewsToStore(reviews, reviewResourceName) {
+  const trimmed = String(reviewResourceName || '').trim();
+  if (!trimmed) return reviews;
+  const targetId = trimmed.split('/').pop();
+  const matched = reviews.find((r) => r?.name === trimmed || (targetId && r?.reviewId === targetId));
+  if (!matched) return [];
+  return [matched.name ? matched : { ...matched, name: trimmed }];
+}
+
+function normalizePlacesNewReviews(rawReviews) {
+  return (rawReviews || []).map((raw) => {
+    const publishMs = raw?.publishTime ? Date.parse(raw.publishTime) : NaN;
+    const time = Number.isFinite(publishMs) ? Math.floor(publishMs / 1000) : null;
+    return {
+      author_name: raw?.authorAttribution?.displayName || null,
+      rating: raw?.rating ?? null,
+      text: (typeof raw?.text === 'string' ? raw.text : raw?.text?.text) || null,
+      time,
+      profile_photo_url: raw?.authorAttribution?.photoUri || null,
+      owner_response: raw?.owner_response || null,
+    };
+  }).filter((r) => r.time != null);
+}
+
+async function fetchPlacesNew(placeId, googleKey, fieldMask) {
+  const url = `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`;
+  const res = await fetch(url, {
+    headers: {
+      'X-Goog-Api-Key': googleKey,
+      'X-Goog-FieldMask': fieldMask,
+    },
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(`Places API: ${data?.error?.status || data?.error?.message || res.status}`);
+  }
+  return data;
+}
+
 // CONNECTION-class row failures in one run that abort a location's GBP
 // loop as systemic (see _storeGbpFeed).
 const GBP_ROW_FAILURE_BREAKER = 3;
@@ -63,6 +102,65 @@ function sameReviewerAndTime(row, reviewerName, createdAt, maxDriftMs = 24 * 60 
   if (!Number.isFinite(rowTime) || !Number.isFinite(reviewTime)) return false;
   return row.reviewer_name.toLowerCase() === reviewerName.toLowerCase() &&
     Math.abs(rowTime - reviewTime) <= maxDriftMs;
+}
+
+function normalizeReviewMatchText(text) {
+  return String(text || '').trim().replace(/\s+/g, ' ');
+}
+
+function gbpReviewStarRating(gbpRev) {
+  return starRatingToNumber(gbpRev?.starRating) || Number(gbpRev?.starRating) || 0;
+}
+
+function sameReviewTimestampSecond(a, b) {
+  const msA = Date.parse(a);
+  const msB = Date.parse(b);
+  return Number.isFinite(msA) && Number.isFinite(msB) && Math.floor(msA / 1000) === Math.floor(msB / 1000);
+}
+
+function isGbpResourceMatchCandidate(localRow, gbpRev, claimedNames) {
+  if (!gbpRev || !gbpRev.name || claimedNames.has(gbpRev.name)) return false;
+  const localName = String(localRow.reviewer_name || '').trim().toLowerCase();
+  const gbpName = String(gbpRev.reviewer ? gbpRev.reviewer.displayName || '' : '').trim().toLowerCase();
+  if (!localName || localName !== gbpName) return false;
+  const localRating = Number(localRow.star_rating) || 0;
+  if (localRating <= 0 || gbpReviewStarRating(gbpRev) !== localRating) return false;
+  const localTime = Date.parse(localRow.review_created_at);
+  const gbpTime = Date.parse(gbpRev.createTime);
+  if (Number.isNaN(localTime) || Number.isNaN(gbpTime)) return false;
+  if (Math.abs(localTime - gbpTime) > 86400000) return false;
+  return normalizeReviewMatchText(localRow.review_text) === normalizeReviewMatchText(gbpRev.comment);
+}
+
+function resolveUniqueGbpResourcePairs(localReviews, gbpReviews, claimedNames) {
+  const gbpByLocal = new Map();
+  const localByGbp = new Map();
+  for (const localRow of localReviews) {
+    for (const gbpRev of gbpReviews) {
+      if (!isGbpResourceMatchCandidate(localRow, gbpRev, claimedNames)) continue;
+      if (!gbpByLocal.has(localRow.id)) gbpByLocal.set(localRow.id, []);
+      gbpByLocal.get(localRow.id).push(gbpRev);
+      if (!localByGbp.has(gbpRev.name)) localByGbp.set(gbpRev.name, []);
+      localByGbp.get(gbpRev.name).push(localRow);
+    }
+  }
+  const pairs = [];
+  for (const localRow of localReviews) {
+    let gbpMatches = gbpByLocal.get(localRow.id) || [];
+    const textless = normalizeReviewMatchText(localRow.review_text) === '';
+    if (gbpMatches.length > 1 && textless) {
+      gbpMatches = gbpMatches.filter((g) => sameReviewTimestampSecond(localRow.review_created_at, g.createTime));
+    }
+    if (gbpMatches.length !== 1) continue;
+    const gbpRev = gbpMatches[0];
+    let localMatches = localByGbp.get(gbpRev.name) || [];
+    if (localMatches.length > 1 && textless) {
+      localMatches = localMatches.filter((r) => sameReviewTimestampSecond(r.review_created_at, gbpRev.createTime));
+    }
+    if (localMatches.length !== 1 || localMatches[0].id !== localRow.id) continue;
+    pairs.push({ localRow, gbpRev });
+  }
+  return pairs;
 }
 
 /**
@@ -487,6 +585,70 @@ class GoogleBusinessService {
     const headers = await this._getHeaders(locationId);
     const res = await fetch(`https://mybusiness.googleapis.com/v4/${reviewResourceName}`, { headers, ...(signal ? { signal } : {}) });
     return readJsonOrThrow(res, 'GBP getReview');
+  }
+
+  async _runTargetedLocationReviewSync(loc, fetchReviewsFn) {
+    await require('./review-low-rating-alert').recordActivation();
+    const pendingUnlinked = [];
+    const cycle = await runExclusive(`gbp-review-sync:${loc.id}`, async () => {
+      const locSyncStart = new Date();
+      const reviews = await fetchReviewsFn();
+      if (!Array.isArray(reviews) || reviews.length === 0) {
+        return { synced: 0, new: 0, errors: [] };
+      }
+      const locRestored = [];
+      const feed = await this._storeGbpFeed(loc, reviews, locSyncStart, pendingUnlinked, locRestored);
+      await this._notifyRestoredReviews(locRestored);
+      return { synced: feed.stored, new: feed.inserted, errors: feed.errors };
+    }, { recordHealth: false });
+    if (cycle && cycle.skipped) {
+      return { synced: 0, new: 0, skipped: cycle.reason || 'lease_held' };
+    }
+    for (const row of pendingUnlinked) {
+      const autoLinked = await this._attemptClickAutoLink(row);
+      if (!autoLinked) await this._notifyUnlinkedReview(row);
+    }
+    if (cycle && cycle.synced > 0) {
+      await require('./review-low-rating-alert').syncLowRatingReviewAlerts();
+    }
+    return cycle;
+  }
+
+  // Targeted single-review sync for Pub/Sub review pushes: fetches and stores
+  // only the affected review via GBP v4 GET without calling billable Places APIs
+  // or scanning unrelated locations. Hourly syncAllReviews retains full removal
+  // reconciliation.
+  async syncSingleReview(reviewResourceName) {
+    const match = String(reviewResourceName || '').trim().match(/^accounts\/(\d+)\/locations\/(\d+)\/reviews\/([A-Za-z0-9_-]+)$/);
+    if (!match) {
+      return { synced: 0, new: 0, skipped: 'invalid_review_resource' };
+    }
+    const locationResource = `accounts/${match[1]}/locations/${match[2]}`;
+    const loc = WAVES_LOCATIONS.find((l) => l.googleLocationResourceName === locationResource);
+    if (!loc) {
+      return { synced: 0, new: 0, skipped: 'unknown_location' };
+    }
+    return this._runTargetedLocationReviewSync(loc, async () => {
+      const review = await this.getReview(reviewResourceName, loc.id);
+      return review ? [review] : [];
+    });
+  }
+
+  // Bounded single-location recent-review list sync for Pub/Sub 404 fallbacks:
+  // brand-new reviews can 404 on single-review GET while reviews.list already
+  // returns them. Fetches page 1 only (no billable Places calls, no removal
+  // reconciliation across other pages, no scanning unrelated offices).
+  async syncLocationRecentReviews(locationIdOrResource, { pageSize = 50, reviewResourceName = null, signal } = {}) {
+    const key = String(locationIdOrResource || '').trim();
+    const loc = WAVES_LOCATIONS.find((l) => l.id === key || l.googleLocationResourceName === key);
+    if (!loc || !loc.googleLocationResourceName) {
+      return { synced: 0, new: 0, skipped: 'unknown_location' };
+    }
+    return this._runTargetedLocationReviewSync(loc, async () => {
+      const page = await this.getReviews(loc.googleLocationResourceName, loc.id, pageSize, null, { signal });
+      const reviews = Array.isArray(page?.reviews) ? page.reviews : [];
+      return selectRecentReviewsToStore(reviews, reviewResourceName);
+    });
   }
 
   async deleteReply(reviewResourceName, locationId, { signal } = {}) {
@@ -1283,12 +1445,9 @@ class GoogleBusinessService {
 
   async _syncPlacesStatsForLocation(loc, googleKey) {
     if (!loc.googlePlaceId || !googleKey) return null;
-    const url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${loc.googlePlaceId}&fields=rating,user_ratings_total,name&key=${googleKey}`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (data.status !== 'OK') throw new Error(`Places API: ${data.status}`);
-    const googleRating = data.result?.rating || null;
-    const googleTotalReviews = data.result?.user_ratings_total || null;
+    const data = await fetchPlacesNew(loc.googlePlaceId, googleKey, 'displayName,rating,userRatingCount');
+    const googleRating = data.rating || null;
+    const googleTotalReviews = data.userRatingCount || null;
     // Returns the listing's public review count. Google answered and the
     // listing has no reviews: nothing to store, but the 0 lets the health
     // check tell a profile that has never had a review from a feed that went
@@ -1316,16 +1475,16 @@ class GoogleBusinessService {
   // same location already counted as synced — the sample commonly carries
   // those same recent reviews, so its updates to them still land but are
   // reported in `alreadyCounted`, not counted twice (codex r6 P2).
+  // Places API (New) returns up to 5 relevance-ranked reviews (no newest-first
+  // sort parameter); full newest-first coverage and catch-up run automatically
+  // via the authoritative paginated GBP Reviews pull as soon as GBP recovers.
   async _syncPlacesReviewSampleForLocation(loc, googleKey, pendingUnlinkedNotifications = null, pendingRestoredNotifications = null, countedRowIds = null) {
     if (!loc.googlePlaceId || !googleKey) return { synced: 0, new: 0, alreadyCounted: 0 };
     // Ordering token for the reinstatement clear below — a removal stamp
     // written after this fetch began is newer information than this sample.
     const sampleSyncStart = new Date();
-    const url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${loc.googlePlaceId}&fields=reviews,rating,user_ratings_total,name&reviews_sort=newest&key=${googleKey}`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (data.status !== 'OK') throw new Error(`Places API: ${data.status}`);
-    const reviews = data.result?.reviews || [];
+    const data = await fetchPlacesNew(loc.googlePlaceId, googleKey, 'displayName,rating,userRatingCount,reviews');
+    const reviews = normalizePlacesNewReviews(data.reviews);
     let synced = 0, newCount = 0, alreadyCounted = 0;
     for (const review of reviews) {
       const googleId = `places_${loc.googlePlaceId}_${review.time}`;
@@ -2578,6 +2737,40 @@ class GoogleBusinessService {
     }
   }
 
+  async _resolveLocationGbpResourceNames(loc, reviews) {
+    // GBP v4 reviews.list caps pageSize at 50; helper paginates all pages.
+    const gbpReviews = await this.getAllLocationReviews(loc.googleLocationResourceName, loc.id, 50);
+    const candidateNames = [...new Set(gbpReviews.map(g => g?.name).filter(Boolean))];
+    const existingNamed = candidateNames.length
+      ? await db('google_reviews').whereIn('gbp_review_name', candidateNames).select('gbp_review_name')
+      : [];
+    const claimedNames = new Set(existingNamed.map(r => r.gbp_review_name));
+    const pairs = resolveUniqueGbpResourcePairs(reviews, gbpReviews, claimedNames);
+
+    for (const { localRow: match, gbpRev } of pairs) {
+      if (claimedNames.has(gbpRev.name)) continue;
+      const alreadyOwned = await db('google_reviews').where({ gbp_review_name: gbpRev.name }).first('id');
+      if (alreadyOwned) {
+        claimedNames.add(gbpRev.name);
+        continue;
+      }
+      // Compare-and-set on the empty slot, as the publisher's match
+      // save is (review-reply/publisher.js resolveGbpReviewName): the
+      // rows were read before Google's list, so a name the publisher
+      // saved meanwhile (and may be posting to) is never replaced.
+      // Retract finds the reply by the name on the row.
+      const saved = await db('google_reviews')
+        .where({ id: match.id })
+        .whereNull('gbp_review_name')
+        .whereNull('missing_since')
+        .update({ gbp_review_name: gbpRev.name });
+      if (saved) {
+        claimedNames.add(gbpRev.name);
+        logger.info(`[gbp] Resolved GBP resource name for review ${match.id}: ${gbpRev.name}`);
+      }
+    }
+  }
+
   /**
    * Fetch reviews from GBP API and match to stored reviews to populate gbp_review_name.
    * This enables reply posting. Only processes reviews without a gbp_review_name already set.
@@ -2586,11 +2779,11 @@ class GoogleBusinessService {
     try {
       const unresolved = await db('google_reviews')
         .whereNull('gbp_review_name')
+        .whereNull('missing_since')
         .where('reviewer_name', '!=', '_stats')
-        .select('id', 'reviewer_name', 'review_created_at', 'location_id');
+        .select('id', 'reviewer_name', 'review_created_at', 'location_id', 'star_rating', 'review_text');
       if (unresolved.length === 0) return;
 
-      // Group by location
       const byLocation = {};
       for (const r of unresolved) {
         if (!byLocation[r.location_id]) byLocation[r.location_id] = [];
@@ -2601,32 +2794,8 @@ class GoogleBusinessService {
         const loc = WAVES_LOCATIONS.find(l => l.id === locId);
         if (!loc?.googleLocationResourceName) continue;
         if (!(await this._getClient(locId))) continue;
-
         try {
-          const gbpReviews = await this.getAllLocationReviews(loc.googleLocationResourceName, locId, 100);
-          for (const gbpRev of gbpReviews) {
-            // Match by reviewer display name + approximate timestamp
-            const gbpName = gbpRev.reviewer?.displayName || '';
-            const gbpTime = gbpRev.createTime ? new Date(gbpRev.createTime).getTime() : 0;
-
-            const match = reviews.find(r => {
-              if (!r.reviewer_name || !r.review_created_at) return false;
-              const localTime = new Date(r.review_created_at).getTime();
-              const nameMatch = r.reviewer_name.toLowerCase() === gbpName.toLowerCase();
-              const timeClose = Math.abs(localTime - gbpTime) < 86400000; // within 24h
-              return nameMatch && timeClose;
-            });
-
-            if (match && gbpRev.name) {
-              // Compare-and-set on the empty slot, as the publisher's match
-              // save is (review-reply/publisher.js resolveGbpReviewName): the
-              // rows were read before Google's list, so a name the publisher
-              // saved meanwhile (and may be posting to) is never replaced.
-              // Retract finds the reply by the name on the row.
-              const saved = await db('google_reviews').where({ id: match.id }).whereNull('gbp_review_name').update({ gbp_review_name: gbpRev.name });
-              if (saved) logger.info(`[gbp] Resolved GBP resource name for review ${match.id}: ${gbpRev.name}`);
-            }
-          }
+          await this._resolveLocationGbpResourceNames(loc, reviews);
         } catch (err) {
           logger.warn(`[gbp] GBP resource name resolution failed for ${loc.name}: ${err.message}`);
         }

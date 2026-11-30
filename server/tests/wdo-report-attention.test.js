@@ -73,13 +73,15 @@ describe('itemIds / summarize', () => {
 });
 
 describe('findAttentionItems — reports marked sent another way', () => {
-  test('the signed-unsent query excludes a report marked sent outside the portal', async () => {
+  test('the signed-unsent query excludes a report marked sent outside the portal and uses a 6-hour grace window', async () => {
     const projects = chain({ select: jest.fn().mockResolvedValue([]) });
     db.mockImplementation((table) => (table === 'projects' ? projects : chain()));
     await _private.findAttentionItems(new Date('2026-11-02T12:00:00Z'));
     expect(projects.whereNull).toHaveBeenCalledWith('sent_at');
     expect(projects.whereNull).toHaveBeenCalledWith('sent_outside_portal_at');
     expect(projects.whereNotNull).toHaveBeenCalledWith('wdo_signature');
+    const cutoffCall = projects.whereRaw.mock.calls.find(([sql]) => String(sql).includes("wdo_signature->>'signed_at'"));
+    expect(cutoffCall[1]).toEqual([new Date('2026-11-02T06:00:00.000Z')]);
   });
 });
 
@@ -109,7 +111,7 @@ describe('findAttentionItems — held reports that nobody is releasing', () => {
     // failing over and over, invoice gone, or one that can no longer settle
     expect(has('where', 'p.report_hold_attempts', '>=', 5)).toBe(true);
     expect(has('orWhereNull', 'i.id')).toBe(true);
-    expect(has('orWhereIn', 'i.status', ['void', 'refunded', 'canceled', 'cancelled', 'uncollectible'])).toBe(true);
+    expect(has('orWhereIn', 'i.status', ['void', 'refunded', 'canceled', 'cancelled', 'uncollectible', 'disputed'])).toBe(true);
     // an invoice still in draft a day later (the customer has nothing to pay)
     expect(has('where', 'i.status', 'draft')).toBe(true);
     expect(log.find((l) => l[0] === 'where' && l[1] === 'i.updated_at')[3]).toEqual(new Date('2026-11-01T12:00:00Z'));
@@ -532,6 +534,29 @@ describe('runWdoReportAttentionSweep — rings', () => {
         db, [KEY(...itemsOf(NEW))], 'wdo_reports_clear', expect.objectContaining({ now: NOW }),
       );
       expect(episodes.closeAdminAlertIds).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('unsignedDrafts (>24h unsigned drafts)', () => {
+    test('includes unsigned_draft ids and summary while deduping projects whose visit is already in stuckAppts', async () => {
+      const stuckAppt = { id: 'a1' };
+      const projects = chain({ select: jest.fn().mockResolvedValue([]) });
+      const draftProjects = chain({
+        select: jest.fn().mockResolvedValue([
+          { id: 'draft-keep', scheduled_service_id: 'a-other' },
+          { id: 'draft-dup', scheduled_service_id: 'a1' },
+        ]),
+      });
+      db.mockImplementation((table) => {
+        if (table === 'projects as dp') return draftProjects;
+        if (table === 'projects' || table === 'projects as p') return projects;
+        if (table.startsWith('scheduled_services')) return chain({ select: jest.fn().mockResolvedValue([stuckAppt]) });
+        return chain();
+      });
+      const items = await _private.findAttentionItems(new Date('2026-11-29T12:00:00Z'));
+      expect(items.unsignedDrafts).toEqual([{ id: 'draft-keep', scheduled_service_id: 'a-other' }]);
+      expect(_private.itemIds(items)).toEqual(['stuck_appt:a1', 'unsigned_draft:draft-keep']);
+      expect(_private.summarize(items)).toContain('1 WDO report draft open over 24h without a licensee signature');
     });
   });
 });

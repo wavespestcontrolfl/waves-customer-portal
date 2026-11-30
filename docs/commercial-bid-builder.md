@@ -2,7 +2,7 @@
 
 The commercial proposal editor supports reviewed decimal quantities, unit pricing, private project costing, and fixed validity dates. The branded proposal remains the scope-and-price document.
 
-New unit, costing and validity controls are behind `GATE_COMMERCIAL_BID_BUILDER`, off by default. Unsetting it hides unused controls and leaves saved units, costs and dates visible without editing. The server refuses changes to those fields from a stale editor while the gate is off. Older editors that omit the date preserve the stored hold. Saved quantities and price holds continue to govern documents, invoices and expiry.
+Older editors that omit the validity date preserve the stored hold. Saved quantities and price holds govern documents, invoices and expiry.
 
 ## Author a bid
 

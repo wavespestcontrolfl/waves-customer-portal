@@ -52,12 +52,14 @@ class AvailabilityEngine {
 
     // 2. Get config
     const config = await db('booking_config').first() || {
-      advance_days_min: 1, advance_days_max: 14,
+      advance_days_min: 0, advance_days_max: 14,
       day_start: '08:00', day_end: '18:00',
       lunch_start: '12:00', lunch_end: '13:00',
       slot_duration_minutes: 60, buffer_minutes: 15,
       max_self_books_per_day: 3,
     };
+    const advanceDaysMin = config.advance_days_min ?? 0;
+    const advanceDaysMax = config.advance_days_max ?? 14;
 
     const slotDuration = config.slot_duration_minutes || 60;
     const buffer = config.buffer_minutes || 15;
@@ -72,8 +74,8 @@ class AvailabilityEngine {
     // lead-response availability tool, which quotes days to customers.
     const { getBlackoutDates } = require('./scheduling/blackout-dates');
     const blackout = await getBlackoutDates(
-      etDateString(addETDays(today, config.advance_days_min)),
-      etDateString(addETDays(today, config.advance_days_max)),
+      etDateString(addETDays(today, advanceDaysMin)),
+      etDateString(addETDays(today, advanceDaysMax)),
     );
 
     // Global packing anchors (Codex r5 P1): every committed stop across the
@@ -88,8 +90,8 @@ class AvailabilityEngine {
     let anchorsByDate = new Map();
     try {
       const anchors = await loadPackingAnchors({
-        dateFrom: etDateString(addETDays(today, config.advance_days_min)),
-        dateTo: etDateString(addETDays(today, config.advance_days_max)),
+        dateFrom: etDateString(addETDays(today, advanceDaysMin)),
+        dateTo: etDateString(addETDays(today, advanceDaysMax)),
       });
       for (const anchor of anchors) {
         if (!anchorsByDate.has(anchor.date)) anchorsByDate.set(anchor.date, []);
@@ -162,10 +164,10 @@ class AvailabilityEngine {
     // GATE_TECH_SHIFT_HOURS (D4): this engine books a visit with no technician on it, so an hour is offered only
     // when some technician's shift holds it (technician-eligibility.js loadAnyShiftHolds). Gate off: every hour, no read.
     const shiftHolds = await require('./technician-eligibility').loadAnyShiftHolds(db, {
-      dateFrom: etDateString(addETDays(today, config.advance_days_min)),
-      dateTo: etDateString(addETDays(today, config.advance_days_max)),
+      dateFrom: etDateString(addETDays(today, advanceDaysMin)),
+      dateTo: etDateString(addETDays(today, advanceDaysMax)),
     });
-    for (let i = config.advance_days_min; i <= config.advance_days_max; i++) {
+    for (let i = advanceDaysMin; i <= advanceDaysMax; i++) {
       // ET calendar math — toISOString() reads the UTC date (already tomorrow
       // between 8 PM and midnight ET) and getDay() reads the UTC weekday, so
       // the offered day and the ET labels below would diverge in that window.

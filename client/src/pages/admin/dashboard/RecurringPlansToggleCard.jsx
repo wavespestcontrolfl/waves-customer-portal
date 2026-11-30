@@ -148,6 +148,33 @@ function AllPlansBridgeBody({ bridge }) {
   );
 }
 
+function trendMeta(scope, recurringPlansBridge, mrrTrend) {
+  if (scope === "all") {
+    const s = recurringPlansBridge?.summary;
+    return {
+      trendTitle: "Recurring plans trend",
+      bridgeTitle: "Recurring plans movement",
+      trendSub: s
+        ? `${fmtInt(s.customers)} active plans · ${fmtMoney(s.monthly)}/mo avg · all billing types`
+        : "all billing types · last 12 months",
+      mobileBridgeSub: "reconstructed · all billing types",
+      desktopBridgeSub: "reconstructed from plan start/exit dates",
+      caption: "Showing all WaveGuard recurring plans (per-application, annual prepay, monthly dues).",
+    };
+  }
+  const g = mrrTrend?.avg_growth_pct;
+  return {
+    trendTitle: "MRR trend",
+    bridgeTitle: "MRR bridge",
+    trendSub: g != null
+      ? `${g >= 0 ? "↑" : "↓"} ${Math.abs(g)}% avg monthly growth · monthly dues only`
+      : "monthly dues only · last 12 months",
+    mobileBridgeSub: "why monthly-dues MRR moved",
+    desktopBridgeSub: "why monthly-dues MRR moved · month by month",
+    caption: "Showing monthly-dues lane only (snapshot-exact MRR).",
+  };
+}
+
 export default function RecurringPlansToggleCard({
   recurringPlansBridge,
   mrrTrend,
@@ -158,16 +185,7 @@ export default function RecurringPlansToggleCard({
   isMobile = false,
 }) {
   const [scope, setScope] = useState("all");
-  const summary = recurringPlansBridge?.summary;
-  const allSub = summary
-    ? `${fmtInt(summary.customers)} active plans · ${fmtMoney(summary.monthly)}/mo avg · all billing types`
-    : "all billing types · last 12 months";
-  const mrrTrendSub = mrrTrend?.avg_growth_pct != null
-    ? `${mrrTrend.avg_growth_pct >= 0 ? "↑" : "↓"} ${Math.abs(mrrTrend.avg_growth_pct)}% avg monthly growth · monthly dues only`
-    : "monthly dues only · last 12 months";
-
-  const trendTitle = scope === "all" ? "Recurring plans trend" : "MRR trend";
-  const bridgeTitle = scope === "all" ? "Recurring plans movement" : "MRR bridge";
+  const meta = trendMeta(scope, recurringPlansBridge, mrrTrend);
 
   const trendContent = scope === "all" ? (
     <DashboardFeed value={recurringPlansBridge} pending={pending.recurringPlansBridge} label="recurring plans trend" onRetry={onRetry}>
@@ -195,28 +213,24 @@ export default function RecurringPlansToggleCard({
   return (
     <div className="mb-5">
       <div className="mb-2.5 flex items-center justify-between flex-wrap gap-2">
-        <span className="text-ui-caption text-ink-secondary">
-          {scope === "all"
-            ? "Showing all WaveGuard recurring plans (per-application, annual prepay, monthly dues)."
-            : "Showing monthly-dues lane only (snapshot-exact MRR)."}
-        </span>
+        <span className="text-ui-caption text-ink-secondary">{meta.caption}</span>
         <ScopeToggle scope={scope} onChange={setScope} />
       </div>
       {isMobile ? (
         <>
-          <MobileFold title={trendTitle} sub={scope === "all" ? allSub : mrrTrendSub}>
+          <MobileFold title={meta.trendTitle} sub={meta.trendSub}>
             <div className="px-1 pt-1">{trendContent}</div>
           </MobileFold>
-          <MobileFold title={bridgeTitle} sub={scope === "all" ? "reconstructed · all billing types" : "why monthly-dues MRR moved"}>
+          <MobileFold title={meta.bridgeTitle} sub={meta.mobileBridgeSub}>
             <div className="px-1 pt-1">{bridgeContent}</div>
           </MobileFold>
         </>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <ChartCard title={trendTitle} sub={scope === "all" ? allSub : mrrTrendSub}>
+          <ChartCard title={meta.trendTitle} sub={meta.trendSub}>
             {trendContent}
           </ChartCard>
-          <ChartCard title={bridgeTitle} sub={scope === "all" ? "reconstructed from plan start/exit dates" : "why monthly-dues MRR moved · month by month"}>
+          <ChartCard title={meta.bridgeTitle} sub={meta.desktopBridgeSub}>
             {bridgeContent}
           </ChartCard>
         </div>

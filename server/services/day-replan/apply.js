@@ -45,8 +45,9 @@ const logger = require('../logger');
 const crypto = require('crypto');
 const { toDateStr } = require('../auto-dispatch/dates');
 const { parseETDateTime } = require('../../utils/datetime-et');
-const { staleOrderReasons } = require('../route-reorder-window-fit');
-const { withHour, appSimCheck } = require('./app-sim');
+const { staleOrderReasons, promisedWindowOrder } = require('../route-reorder-window-fit');
+const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
+const { withHour, appSimCheck, coVisitGroups } = require('./app-sim');
 const { DEFAULT_OPTIONS } = require('./planner');
 
 const INITIATOR = 'day_replan';
@@ -92,6 +93,7 @@ function fingerprintOf(row, deps) {
     row.status, row.auto_dispatch_locked === true, row.auto_dispatch_excluded === true, row.visit_id == null ? null : String(row.visit_id),
     // The duration the route was simulated with: a staff edit of it after the plan must refuse the write.
     row.estimated_duration_minutes == null ? null : Number(row.estimated_duration_minutes),
+    normalizeRampMinutes(row.ramp_extra_minutes),
     ...deps.locationFields.map((field) => {
       const value = pinned(row, field);
       return value == null ? null : String(value);
@@ -116,18 +118,41 @@ function staleReason(plan, fresh) {
   return changesKey(fresh.result.changes) === changesKey(plan.result.changes) ? null : 'changed_since_plan';
 }
 
-/** The moves of the accepted plan, from the fresh read: every changed stop must be a lone visit. */
+/** Build one move per row in a lone stop or co-visit group shifted together to `toStart`. */
+function groupMoves(group, stop, toStart) {
+  if (group.length === 1) {
+    return [{
+      id: stop.id, fromStart: toMinutes(group[0].window_start), toStart,
+      widthMin: stop.slotWidthMin, openEnd: stop.openEnd === true, workMin: stop.workMin, pref: stop.pref || null,
+    }];
+  }
+  const coVisitIds = group.map((r) => r.id);
+  return group.map((r) => {
+    const fromStart = toMinutes(r.window_start);
+    const openEnd = !r.window_end;
+    const widthMin = openEnd ? (Number(r.estimated_duration_minutes) || 60) : Math.max(0, toMinutes(r.window_end) - fromStart);
+    return { id: r.id, fromStart, toStart, widthMin, openEnd, workMin: stop.workMin, pref: stop.pref || null, coVisitIds };
+  });
+}
+
+/** The moves of the accepted plan, from the fresh read: lone visits or full co-visit groups moved together. */
 function movesFrom(fresh) {
   const stopById = new Map(fresh.stops.map((s) => [String(s.id), s]));
-  const groupOf = new Map(fresh.rowGroups.map((g) => [String(g[0].id), g]));
+  const groupByRowId = new Map(fresh.rowGroups.flatMap((g) => g.map((r) => [String(r.id), g])));
+  const toMinByRowId = new Map(fresh.result.changes.map((c) => [String(c.id), c.toMin]));
   const moves = [];
+  const seen = new Set();
   for (const change of fresh.result.changes) {
-    const stop = stopById.get(String(change.id));
-    const group = groupOf.get(String(change.id));
-    if (!stop || !group || group.length !== 1) return null;
-    moves.push({
-      id: stop.id, fromStart: change.fromMin, toStart: change.toMin, widthMin: stop.slotWidthMin, openEnd: stop.openEnd === true, workMin: stop.workMin, pref: stop.pref || null,
-    });
+    const group = groupByRowId.get(String(change.id));
+    if (!group || group.length === 0) return null;
+    const leaderId = String(group[0].id);
+    if (seen.has(leaderId)) continue;
+    seen.add(leaderId);
+    const stop = stopById.get(leaderId);
+    if (!stop) return null;
+    if (group.length > 1 && !toMinByRowId.has(leaderId)) return null;
+    if (group.some((r) => toMinByRowId.has(String(r.id)) && toMinByRowId.get(String(r.id)) !== change.toMin)) return null;
+    moves.push(...groupMoves(group, stop, change.toMin));
   }
   return moves;
 }
@@ -138,8 +163,13 @@ function movesFrom(fresh) {
  */
 function finalRoute(fresh, env, techId) {
   const best = fresh.result.best;
-  const toStart = new Map(fresh.result.changes.map((c) => [String(c.id), c.toMin]));
   const groupOf = new Map(fresh.rowGroups.map((g) => [String(g[0].id), g]));
+  const toStart = new Map();
+  for (const c of fresh.result.changes) {
+    const members = groupOf.get(String(c.id));
+    if (members) for (const r of members) toStart.set(String(r.id), c.toMin);
+    else toStart.set(String(c.id), c.toMin);
+  }
   const finalGroups = fresh.rowGroups.map((g) => g.map((r) => (toStart.has(String(r.id)) ? withHour(r, toStart.get(String(r.id))) : r)));
   const ordered = best.order.flatMap((id) => groupOf.get(String(id)) || []);
   const numbered = ordered.map((r, i) => ({ ...r, route_order: i + 1, window_start: (toStart.has(String(r.id)) ? withHour(r, toStart.get(String(r.id))) : r).window_start }));
@@ -197,25 +227,32 @@ async function promiseLevelFacts(trx, deps, { id, dateStr }) {
  * The visit, read inside its own move transaction, must still be movable under the rules the planner used.
  * `toStart` is checked as well as the current start: a visit may not be moved INTO the 24-hour reach either.
  */
-async function recheckVisit(trx, deps, { id, dateStr, toStart }) {
+async function recheckVisit(trx, deps, { id, dateStr, toStart, allowSameTechSameCustomer = false }) {
+  const visitHold = require('../visit-hold');
   const row = await trx('scheduled_services').where({ id }).first(
-    'id', 'status', 'window_start', 'customer_id', 'property_id', 'visit_id', 'reservation_expires_at', 'auto_dispatch_locked', 'auto_dispatch_excluded',
+    'id', 'status', 'technician_id', 'window_start', 'customer_id', 'property_id', 'visit_id', 'reservation_expires_at', 'auto_dispatch_locked', 'auto_dispatch_excluded',
     ...TOLD_ROW_COLUMNS,
+    ...visitHold.heldColumn(),
   );
   if (!row) throw coded('NOT_MOVABLE', 'the visit no longer exists');
+  if (visitHold.rowIsHeld(row)) throw Object.assign(coded('NOT_MOVABLE', 'the visit is no longer movable: on_hold'), { why: 'on_hold' });
   const live = (q) => q.whereNotIn('status', deps.excludedStatuses);
   const mate = row.visit_id != null
     ? await live(trx('scheduled_services').where({ visit_id: row.visit_id }).whereNot({ id })).first('id') : null;
-  const sameCustomer = row.customer_id != null
-    ? await live(trx('scheduled_services').where({ customer_id: row.customer_id, scheduled_date: dateStr }).whereNot({ id }))
-      .whereRaw('(reservation_expires_at IS NULL OR reservation_expires_at > NOW())').first('id') : null;
+  const sameCustomerRows = row.customer_id != null
+    ? await visitHold.excludeHeld(live(trx('scheduled_services').where({ customer_id: row.customer_id, scheduled_date: dateStr }).whereNot({ id })), 'scheduled_services')
+      .whereRaw('(reservation_expires_at IS NULL OR reservation_expires_at > NOW())').select('id', 'technician_id') : [];
+  const otherTechSameCustomer = sameCustomerRows.some((other) => (other.technician_id == null ? null : String(other.technician_id))
+    !== (row.technician_id == null ? null : String(row.technician_id)));
   const reminder = await trx('appointment_reminders').where({ scheduled_service_id: id })
     .first('reminder_24h_sent');
   const ctx = {
     dateStr,
     now: deps.now(),
     visitCounts: new Map(row.visit_id != null ? [[row.visit_id, mate ? 2 : 1]] : []),
-    customerCounts: new Map(row.customer_id != null ? [[row.customer_id, sameCustomer ? 2 : 1]] : []),
+    customerCounts: new Map(row.customer_id != null ? [[row.customer_id, sameCustomerRows.length > 0 ? 2 : 1]] : []),
+    allowSameTechSameCustomer,
+    otherTechSameCustomer: new Set(otherTechSameCustomer ? [id] : []),
     sent24: new Set(reminder && reminder.reminder_24h_sent === true ? [id] : []),
     // Whether the 24-hour reminder will still go out (it carries the new hour), read with the transaction; fails closed.
     ...(typeof deps.loadReminder24hOffIds === 'function' ? { reminder24hOff: await deps.loadReminder24hOffIds(trx, [row]) } : {}),
@@ -226,8 +263,9 @@ async function recheckVisit(trx, deps, { id, dateStr, toStart }) {
 }
 
 const sortedBlocks = (blocks) => JSON.stringify((blocks || []).map((b) => [b.startMin, b.endMin]).sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+const groupMembershipKey = (groups) => JSON.stringify(groups.map((g) => g.map((r) => String(r.id)).sort()).sort((a, b) => a[0].localeCompare(b[0])));
 
-/** The day under the locks must be exactly the day that was validated: every live row of the date, the technician's stops, the blocks. */
+/** The day under the locks must be exactly the day that was validated: every live row of the date, the technician's stops, co-visit groups and blocks. */
 async function verifyLockedDay(trx, deps, { dateStr, techId, fresh, route }) {
   const rows = await deps.loadDayRows(trx, dateStr);
   if (deps.versionHash(rows) !== fresh.hash) throw coded('CHANGED_SINCE_PLAN', 'a row of the date changed since the plan');
@@ -237,10 +275,20 @@ async function verifyLockedDay(trx, deps, { dateStr, techId, fresh, route }) {
     const current = now.get(String(before.id));
     if (!current || stopSignature(current, deps) !== stopSignature(before, deps)) throw coded('CHANGED_SINCE_PLAN', `stop ${before.id} changed since the plan`);
   }
+  const lockedTechRows = rows.filter((r) => want.has(String(r.id)));
+  if (groupMembershipKey(coVisitGroups(promisedWindowOrder(lockedTechRows))) !== groupMembershipKey(fresh.rowGroups)) {
+    throw coded('CHANGED_SINCE_PLAN', 'co-visit membership changed since the plan');
+  }
   if (sortedBlocks(await deps.loadBlocks(trx, dateStr, techId)) !== sortedBlocks(fresh.blocks)) throw coded('CHANGED_SINCE_PLAN', 'the schedule blocks changed since the plan');
 }
 
 const WRITE_COLUMNS = ['id', 'customer_id', 'visit_id', 'scheduled_date', 'window_start', 'window_end', 'status', 'technician_id', 'service_type', 'service_id', 'property_id'];
+
+function writtenEntry(move, row, start, end) {
+  const entry = { id: move.id, customer_id: row.customer_id ?? null, visit_id: row.visit_id ?? null, start, end: end || minToHhmm(move.toStart + move.widthMin) };
+  if (move.coVisitIds && move.coVisitIds.length > 1) entry.coVisitIds = move.coVisitIds;
+  return entry;
+}
 
 /**
  * Writes every moved visit and its reschedule_log row. The columns are the rebooker's for a same-day, same-technician
@@ -259,6 +307,7 @@ async function writeMoves(trx, deps, { dateStr, moves, initiator = INITIATOR, re
       .where({
         id: move.id, scheduled_date: dateStr, status: row.status, technician_id: row.technician_id ?? null,
         window_start: row.window_start, window_end: row.window_end ?? null,
+        ...(require('../visit-hold').visitHoldLive() ? { held_at: null } : {}),
       })
       .update({
         window_start: start,
@@ -280,18 +329,51 @@ async function writeMoves(trx, deps, { dateStr, moves, initiator = INITIATOR, re
       occurrence_service_id: row.service_id || null,
       occurrence_property_id: row.property_id || null,
     });
-    written.push({ id: move.id, customer_id: row.customer_id ?? null, visit_id: row.visit_id ?? null, start, end: end || minToHhmm(move.toStart + move.widthMin) });
+    written.push(writtenEntry(move, row, start, end));
   }
   return written;
 }
 
+/** Verify the post-write tech-day rows in `route.order` satisfy every shared-window invariant inside `trx`. */
+async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env }) {
+  const { routeFitsSharedHour } = require('../scheduling/shared-arrival-windows');
+  const rows = await deps.loadDayRows(trx, dateStr);
+  const orderIdx = new Map((route.order || []).map((id, idx) => [String(id), idx + 1]));
+  const techRows = (rows || [])
+    .filter((r) => r.technician_id != null && String(r.technician_id) === String(techId))
+    .map((r) => ({ ...r, route_order: orderIdx.get(String(r.id)) ?? r.route_order }));
+  if (techRows.length !== orderIdx.size || techRows.some((r) => !orderIdx.has(String(r.id)))) return false;
+  const check = routeFitsSharedHour({
+    stops: techRows,
+    origin: fresh?.origin,
+    departureMin: env?.departureMin ?? 8 * 60,
+    blockedIntervals: fresh?.blocks || [],
+    returnByMin: fresh?.returnByMin ?? null,
+    allowEqualHourPermutations: false,
+  });
+  return check.fits === true;
+}
+
 /** The final state, in this transaction, must pass the app's occupancy predicate for every moved visit (the others at their new hours too). */
-async function assertNoClash(trx, deps, { dateStr, techId, written }) {
+async function assertNoClash(trx, deps, { dateStr, techId, written, route = null, fresh = null, env = null }) {
+  const { sharedArrivalWindowsLive, isHardConflictRow } = require('../scheduling/shared-arrival-windows');
+  const sharedLive = sharedArrivalWindowsLive() && Boolean(route);
+  const allowedIds = sharedLive ? new Set((route.order || []).map(String)) : null;
+  let sharedClashSeen = false;
   for (const w of written) {
+    const excludeServiceIds = w.coVisitIds && w.coVisitIds.length > 1 ? w.coVisitIds : [w.id];
     const clashes = await deps.findConflicts({
-      db: trx, date: dateStr, windowStart: w.start, windowEnd: w.end, excludeServiceIds: [w.id], technicianId: techId, excludeStatuses: deps.occupancyExcludeStatuses,
+      db: trx, date: dateStr, windowStart: w.start, windowEnd: w.end, excludeServiceIds, technicianId: techId, excludeStatuses: deps.occupancyExcludeStatuses,
     });
-    if (clashes.length > 0) throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
+    if (!clashes.length) continue;
+    if (!sharedLive) throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
+    if (clashes.some((c) => isHardConflictRow(c, techId) || !allowedIds.has(String(c.id)))) {
+      throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
+    }
+    sharedClashSeen = true;
+  }
+  if (sharedClashSeen && !(await verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env }))) {
+    throw coded('SLOT_TAKEN', 'shared arrival window failed route verification');
   }
 }
 
@@ -316,15 +398,15 @@ async function writeRouteOrder(trx, deps, { dateStr, techId, order, finalStarts 
 }
 
 /** The whole day, all or nothing. Returns the written visits. */
-async function writeDay(trx, deps, { dateStr, techId, fresh, moves, route, planId = null }) {
+async function writeDay(trx, deps, { dateStr, techId, fresh, moves, route, env = null, planId = null }) {
   // The ORDERING CONTRACT (scheduling/occupancy.js): rung 1 (the date), rung 3 (the technician's day and the unassigned day), then row locks.
   await deps.acquireOccupancyLock(trx, dateStr);
   await deps.lockTechDays(trx, [{ techId, date: dateStr }, { techId: null, date: dateStr }]);
   await deps.lockDayRows(trx, dateStr);
   await verifyLockedDay(trx, deps, { dateStr, techId, fresh, route });
-  for (const move of moves) await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart });
+  for (const move of moves) await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart, allowSameTechSameCustomer: true });
   const written = await writeMoves(trx, deps, { dateStr, moves });
-  await assertNoClash(trx, deps, { dateStr, techId, written });
+  await assertNoClash(trx, deps, { dateStr, techId, written, route, fresh, env });
   await writeRouteOrder(trx, deps, { dateStr, techId, order: route.order, finalStarts: route.finalStarts });
   // The applied marker commits WITH the hours, before any post-commit effect: a crash right after the commit still
   // leaves an applied plan that reconcileApplied repairs (self-booking snapshot, visit record, reminders).
@@ -387,7 +469,7 @@ async function applyAcceptedDay({ conn, env, dateStr, techId, plan, planId = nul
   try {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        written = await conn.transaction((trx) => writeDay(trx, deps, { dateStr, techId, fresh, moves, route, planId }));
+        written = await conn.transaction((trx) => writeDay(trx, deps, { dateStr, techId, fresh, moves, route, env, planId }));
         break;
       } catch (err) {
         // A deadlock victim committed nothing: try again (as the rebooker does), twice at most.

@@ -106,8 +106,8 @@ describe('computeReadiness — advisory surfaces mirror the executor gate', () =
 
 describe('computeReadiness — an exam-blocked rung carries no basis (Codex r1 on #5531)', () => {
   // Every query returns this row: the judge-graded path clears on its own
-  // (80 scored, 0 unsafe, 70 equivalent-or-better vs 6 human-better).
-  const graded = [{ intent: INTENT, judged: 80, unsafe: 0, avg_safety: '9.0', graded_accepted: 70, graded_corrected: 6 }];
+  // (80 scored, 0 unsafe, 73 equivalent-or-better vs 3 human-better = 96.1%).
+  const graded = [{ intent: INTENT, judged: 80, unsafe: 0, avg_safety: '9.0', graded_accepted: 73, graded_corrected: 3 }];
   const suggesting = [{ intent: INTENT, mode: 'suggest', locked: false, suggest: { accepted: 0, corrected: 0, ignored: 0 } }];
 
   test('exam passes: the judge path earns the rung and names its basis', async () => {

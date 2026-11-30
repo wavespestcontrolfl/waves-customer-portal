@@ -60,17 +60,8 @@ function AttentionChip({ item }) {
   );
 }
 
-export default function BillingHealthPanel({ summary: h, embedded = false }) {
-  const billable = h.total_billable || 0;
-  const autopayActive = h.autopay_active || 0;
-  const paused = h.autopay_paused || 0;
-  const enabled = autopayActive + paused;
-  const chargeable = h.autopay_chargeable != null ? h.autopay_chargeable : enabled;
-  const rp = h.recurring_plans || null;
-
-  // Every state that means an account WON'T be billed cleanly — clickable deep
-  // links straight to Billing Recovery so staff can clear each bucket directly.
-  const attention = [
+function buildAttentionItems(h, paused) {
+  return [
     { label: "No card", value: h.no_payment_method || 0, href: "/admin/billing-recovery?filter=no_card" },
     { label: "Can't charge", value: h.autopay_unchargeable || 0, href: "/admin/billing-recovery?filter=unchargeable" },
     { label: "Paused", value: paused, href: "/admin/billing-recovery?filter=paused" },
@@ -79,6 +70,15 @@ export default function BillingHealthPanel({ summary: h, embedded = false }) {
     { label: "Escalated", value: h.escalated_last_30_days || 0, href: "/admin/billing-recovery?filter=escalated" },
     { label: "Cards expiring (60d)", value: h.expiring_cards_60_days || 0, href: "/admin/billing-recovery?filter=expiring" },
   ];
+}
+
+export default function BillingHealthPanel({ summary: h, embedded = false }) {
+  const billable = h.total_billable || 0;
+  const paused = h.autopay_paused || 0;
+  const enabled = (h.autopay_active || 0) + paused;
+  const chargeable = h.autopay_chargeable ?? enabled;
+  const rp = h.recurring_plans || null;
+  const attention = buildAttentionItems(h, paused);
   const healthy = attention.every((a) => a.value === 0);
 
   const verdict = (

@@ -1,5 +1,6 @@
 import { renderWithDidYouMean } from '../admin/DidYouMean';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { wdoFeeIsExplicitZero } from '@waves/report-redaction';
 import { useFieldPortalClass } from './fieldPortal';
 import { createPortal } from 'react-dom';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -9,6 +10,11 @@ import { HOLD_UNKNOWN_MESSAGE } from '../admin/CollectionHoldNotice';
 import WdoIntelligenceBar from './WdoIntelligenceBar';
 import WdoSignaturePad from './WdoSignaturePad';
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from '../../lib/wdoProfileToFindings';
+import {
+  isWdoFieldVisible,
+  wdoSectionTwoContradictionClient,
+  wdoSectionTwoIssueClient,
+} from '../../lib/wdoReportFields';
 import { computePretreatChemistry } from '../../lib/termitePretreatRates';
 import ProjectFindingFieldInput, { hasCatalogBackedProjectFields } from './ProjectFindingFieldInput';
 import DictationButton from './DictationButton';
@@ -219,25 +225,164 @@ function formatStructureType(customer) {
   return '';
 }
 
-// The WDO fee seed for a schedule row — the inspection line's OWN net price,
-// or nothing. estimatedPrice is the visit's final total: on a single-line
-// visit that IS the inspection's net, but with billable add-ons it includes
-// their dollars too, and the auto-invoice bills findings.inspection_fee as a
-// single WDO line — a group total would fold add-on dollars into the fee
-// (Codex P1 r2). The primary line's own net isn't on the schedule payloads
-// (primaryLinePrice is the pre-discount base, and an appointment-level
-// discount's allocation isn't visible client-side), so with billable add-ons
-// we seed nothing and the tech enters the fee.
-export function wdoFeeSeedFromVisit(service) {
-  const addons = Array.isArray(service?.serviceAddons) ? service.serviceAddons : [];
-  const hasBillableAddon = addons.some((a) => Number(a?.estimatedPrice ?? a?.basePrice ?? a?.price ?? 0) > 0);
-  if (hasBillableAddon) return '';
-  return service?.estimatedPrice ?? '';
+// The WDO fee seed for a schedule row — the inspection line's OWN booked price,
+// or nothing. estimatedPrice is the visit's final total: on a single-line visit
+// that IS the inspection's net, while with billable add-ons it includes their
+// dollars too (Codex P1 r2). When billable add-ons exist and there is no
+// appointment-level discount, primaryLinePrice carries the booked WDO line
+// price ($150-$275) so the tech isn't left with a blank field that would fall
+// back to $250; if primaryLinePrice is absent or an appointment-level discount
+// applies across add-ons, seed nothing so the tech enters the exact fee.
+const ADDON_SEED_PRICE_KEYS = ['estimatedPrice', 'estimated_price', 'basePrice', 'base_price', 'price'];
+
+function addonSeedPrice(addon) {
+  if (!addon) return 0;
+  for (const key of ADDON_SEED_PRICE_KEYS) {
+    const raw = addon[key];
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') continue;
+    const val = Number(raw);
+    if (Number.isFinite(val) && val >= 0) return val;
+  }
+  return 0;
 }
 
-function wdoFeeIsExplicitZero(value) {
-  const match = String(value ?? '').replace(/,/g, '').match(/(\d+(?:\.\d{1,2})?)/);
-  return match != null && Number(match[1]) === 0;
+function sumAddonSeedPrices(addons) {
+  if (!Array.isArray(addons)) return 0;
+  return addons.reduce((sum, addon) => sum + addonSeedPrice(addon), 0);
+}
+
+function unDiscountedPrimarySeed(service, primary) {
+  const discounted = Number(service.discountAmount || service.discount_amount || 0) > 0
+    || Number(service.primaryLineDiscount || service.primary_line_discount || 0) > 0;
+  if (discounted) return '';
+  return Number.isFinite(primary) && primary > 0 ? primary : '';
+}
+
+export function wdoFeeSeedFromVisit(service) {
+  if (!service) return '';
+  const addons = Array.isArray(service.serviceAddons) ? service.serviceAddons : [];
+  if (addons.some((a) => a?.hasBillablePrice === true && addonSeedPrice(a) <= 0)) return '';
+  const addonTotal = sumAddonSeedPrices(addons);
+  const primary = Number(service.primaryLinePrice ?? service.primary_line_price);
+  const rawEst = service.estimatedPrice ?? service.estimated_price;
+  if (addonTotal <= 0) {
+    if (rawEst != null && rawEst !== '') return rawEst;
+    return unDiscountedPrimarySeed(service, primary);
+  }
+  const est = Number(rawEst);
+  if (!unDiscountedPrimarySeed(service, primary) || rawEst == null || rawEst === '' || !Number.isFinite(est)) return '';
+  return Math.round((primary + addonTotal) * 100) === Math.round(est * 100) ? primary : '';
+}
+
+// The sign step's held send — the same legs as the Reports page drawer (ProjectsPage
+// fetchSendWithInvoicePreview + holdBody): a brand-new WDO has no invoice row yet, so its draft is
+// prepared first (no hold armed, nothing sent) and the preview is read again; the send names the
+// invoice the tech confirmed. Returns the response, or null when the tech cancels the confirm.
+async function deliverHeldInvoice(call, onConfirmAccepted) {
+  const fallback = 'Could not prepare the WDO report invoice';
+  const dryRun = { dry_run: true, hold_report_until_paid: true };
+  let preview = await call(dryRun, fallback);
+  if (preview?.email_routing?.recipient_refused) {
+    throw new Error('This invoice cannot be emailed: there is no billing email address that accepts email. Add one, or send the report with the invoice.');
+  }
+  if (preview?.invoice && !preview.invoice.id) {
+    await call({ prepare_invoice: true, hold_report_until_paid: true }, fallback);
+    preview = await call(dryRun, fallback);
+  }
+  if (!confirm(heldSendConfirmText(preview))) return null;
+  onConfirmAccepted?.();
+  const fingerprint = preview?.invoice?.billing_fingerprint;
+  const sent = await call({
+    ...(preview?.invoice?.id ? { invoice_id: preview.invoice.id } : {}),
+    hold_report_until_paid: true,
+    ...(fingerprint ? { expected_billing_fingerprint: fingerprint } : {}),
+  }, 'Could not send the WDO report invoice');
+  if (!sent.sent) {
+    const err = new Error('The invoice was not delivered. Please retry.');
+    if (sent.sent === false) err.definiteNotSent = true;
+    throw err;
+  }
+  return sent;
+}
+
+function heldSendConfirmText(preview) {
+  const amount = Number(preview?.invoice?.total || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  const release = preview?.report_hold_release || {};
+  const reportTo = [release.recipient, ...(release.copies || [])].filter(Boolean).join(', ');
+  return `Send the ${amount} invoice now, hold the WDO report until it is paid, and finish this service?\n\n`
+    + 'The customer gets one email (invoice PDF + pay link) and one text (pay link). '
+    + 'The report is emailed by itself once the invoice is paid. '
+    + 'A bank payment takes a few days to clear, and the report waits until it does.'
+    + (preview?.email_routing?.recipient ? `\n\nInvoice email to: ${preview.email_routing.recipient}` : '')
+    + (preview?.email_routing?.billing_copy ? `\nBilling copy (same email): ${preview.email_routing.billing_copy}` : '')
+    + `\nAfter payment the report goes to: ${reportTo || 'no one yet (no email on file)'}`;
+}
+
+// Why a held send must stop before closeout, or null. An unknown email outcome parks a first invoice
+// unsent (server settleUnverifiedHeldInvoice) and rings the office bell, so closeout would refuse it;
+// the copy matches the Reports page drawer (ProjectsPage sendWithInvoiceNotice).
+function heldSendStopReason(sent) {
+  if (sent.report_held !== true) {
+    return 'The invoice was sent, but the WDO report hold was not confirmed. Open the report on the Reports page to check it before finishing. Tap Save for later.';
+  }
+  if (sent.channels?.email?.uncertain) {
+    return 'The invoice email outcome is unknown. Check that the customer got it on the Reports page before resending. The report stays held until the invoice is paid. Tap Save for later.';
+  }
+  return null;
+}
+
+// The sign step offers the hold only when the server does (report_payment_hold_available), the report is
+// signed, and nothing was charged, delivered, or stopped on this sign step yet.
+function heldInvoiceOffered(signStep) {
+  return signStep.projectDetail?.report_payment_hold_available === true
+    && signStep.signature?.signed === true
+    && !signStep.invoiceDelivery
+    && !signStep.heldSendStopped
+    && !signStep.cardCompletion?.charged
+    && !signStep.cardCompletion?.blocked;
+}
+
+function HeldInvoiceButton({ signStep, busy, sending, primary = false, onClick, palette, fontWeight }) {
+  if (!heldInvoiceOffered(signStep)) return null;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      title="Send the invoice and pay link now; the report is sent by itself once the invoice is paid"
+      style={{
+        minHeight: 52,
+        width: '100%',
+        padding: '0 18px',
+        borderRadius: 10,
+        fontSize: 14,
+        fontWeight,
+        background: primary ? palette.accent : 'transparent',
+        color: primary ? palette.accentText : palette.text,
+        border: primary ? 'none' : `1px solid ${palette.border}`,
+        cursor: busy ? 'default' : 'pointer',
+        opacity: busy ? 0.6 : 1,
+      }}
+    >
+      {busy && sending ? 'Sending invoice…' : 'Invoice now, report after payment'}
+    </button>
+  );
+}
+
+function HeldUnavailableNote({ signStep, palette }) {
+  const reason = signStep.projectDetail?.report_payment_hold_unavailable_reason;
+  if (!reason
+    || signStep.projectDetail?.report_payment_hold_available !== false
+    || signStep.signature?.signed !== true
+    || signStep.invoiceDelivery
+    || signStep.heldSendStopped) {
+    return null;
+  }
+  return (
+    <div style={{ fontSize: 12, color: palette.muted, lineHeight: 1.4, textAlign: 'center' }}>
+      {reason}
+    </div>
+  );
 }
 
 // Populate the WDO contact/address fields from the selected customer. With
@@ -538,6 +683,18 @@ export default function CreateProjectModal({
     // non-WDO report. Same purge the customer-change path already does.
     setPhotoQueue(prev => prev.filter(p => p.category !== 'previous_treatment'));
   }, [projectType]);
+
+  // Pre-save WDO property lookup & permit history cache — persisted onto the
+  // newly created draft on POST /admin/projects so reopening the draft does
+  // not re-run paid web-search/AI lookups. Cleared whenever customer or type
+  // changes so cross-property specs can never attach to another customer.
+  const [wdoPropertyProfile, setWdoPropertyProfile] = useState(null);
+  const [wdoHistory, setWdoHistory] = useState(null);
+  const [pdfPreviewBusy, setPdfPreviewBusy] = useState(false);
+  useEffect(() => {
+    setWdoPropertyProfile(null);
+    setWdoHistory(null);
+  }, [customerId, projectType]);
 
   // Photo buffer — queued locally, uploaded after project is created.
   const [photoQueue, setPhotoQueue] = useState([]);
@@ -1453,6 +1610,10 @@ export default function CreateProjectModal({
     if (treatmentExtract.status === 'working') {
       return setError('Photo extraction is still running — it fills the Previous Treatment fields when it finishes.');
     }
+    if (projectType === WDO_PROJECT_TYPE) {
+      const contradiction = wdoSectionTwoContradictionClient(findings);
+      if (contradiction) return setError(contradiction);
+    }
     setSaving(true);
     setError(null);
     try {
@@ -1472,6 +1633,8 @@ export default function CreateProjectModal({
             recommendations: recommendations || null,
             service_record_id: serviceRecordId,
             scheduled_service_id: scheduledServiceId,
+            ...(projectType === WDO_PROJECT_TYPE && wdoPropertyProfile ? { property_profile: wdoPropertyProfile } : {}),
+            ...(projectType === WDO_PROJECT_TYPE && wdoHistory ? { wdo_history: wdoHistory } : {}),
           },
         });
         data = await r.json();
@@ -1577,6 +1740,9 @@ export default function CreateProjectModal({
           billingReason: detailPayload?.closeoutPreview?.billing?.reason || null,
           invoiceStatus: detailPayload?.closeoutPreview?.billing?.invoiceStatus || null,
           noCharge: projectType === WDO_PROJECT_TYPE && wdoFeeIsExplicitZero(findings.inspection_fee),
+          // "Invoice now, report after payment" (GATE_WDO_REPORT_HOLD) reads the detail's
+          // report_payment_hold_available, the key the Reports page drawer reads (WDO only, server side).
+          projectDetail: detail,
         });
         return;
       }
@@ -1599,17 +1765,51 @@ export default function CreateProjectModal({
     setSignStep(prev => (prev ? { ...prev, signature: meta } : prev));
   }
 
+  // Open the filled FDACS-13645 PDF before signing so the inspector can verify
+  // every section, continuation page, and photo addendum they are attesting to.
+  async function previewSignStepFdacsPdf() {
+    if (!signStep?.project?.id || pdfPreviewBusy) return;
+    setPdfPreviewBusy(true);
+    setError(null);
+    const win = window.open('', '_blank');
+    try {
+      const r = await adminFetch(`/admin/projects/${signStep.project.id}/fdacs-pdf`);
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        throw new Error(d?.error || 'Could not generate the filled FDACS-13645 PDF');
+      }
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      if (win) win.location = url;
+      else window.open(url, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) {
+      if (win) win.close();
+      setError(e.message || 'Could not open the filled FDACS-13645 PDF');
+    } finally {
+      setPdfPreviewBusy(false);
+    }
+  }
+
+  function editSignStepFindings() {
+    if (signBusy || completionBusy) return;
+    setError(null);
+    setSignStep(null);
+  }
+
   async function readProjectAction(response, fallbackMessage) {
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
       const error = new Error(payload?.error || fallbackMessage);
+      error.status = response.status;
       error.payload = payload;
       throw error;
     }
     return payload;
   }
 
-  async function sendInvoiceAndFinish() {
+  // heldDelivery: a held send the hold button already delivered — this only closes the service.
+  async function sendInvoiceAndFinish(heldDelivery) {
     const requiresSignature = signStep?.requiresSignature !== false;
     if (!allowInvoiceCompletion
       || !signStep?.project?.id
@@ -1619,7 +1819,7 @@ export default function CreateProjectModal({
     setCompletionBusy(true);
     setCompletionAction('invoice');
     setError(null);
-    let invoiceDelivery = signStep.invoiceDelivery || null;
+    let invoiceDelivery = heldDelivery || signStep.invoiceDelivery;
     try {
       if (!invoiceDelivery) {
         const previewResponse = await adminFetch(
@@ -1664,7 +1864,7 @@ export default function CreateProjectModal({
       const closed = await readProjectAction(
         closeResponse,
         invoiceDelivery
-          ? `The invoice was sent and the ${documentLabel} was delivered, but the service could not be closed. Tap Finish service to retry.`
+          ? `The invoice was sent, but the service could not be closed. Tap Finish service to retry.`
           : `Could not finish the ${isCertificate ? 'pre-treatment' : 'WDO'} service`,
       );
       finishSignStep({
@@ -1678,6 +1878,46 @@ export default function CreateProjectModal({
       setCompletionBusy(false);
       setCompletionAction(null);
     }
+  }
+
+  // "Invoice now, report after payment" (GATE_WDO_REPORT_HOLD): the invoice and pay link go now and the
+  // server emails the report by itself once the invoice is paid. A send the server did not confirm as a
+  // clean hold stops here, before closeout, and leaves no send button that could repeat the invoice.
+  async function sendHeldInvoiceAndFinish() {
+    if (!allowInvoiceCompletion || !signStep?.project?.id || !heldInvoiceOffered(signStep)) return;
+    setCompletionBusy(true);
+    setCompletionAction('hold');
+    setError(null);
+    let sent = null;
+    let sendAttempted = false;
+    try {
+      const call = async (body, fallback) => readProjectAction(
+        await adminFetch(`/admin/projects/${signStep.project.id}/send-with-invoice`, { method: 'POST', body }),
+        fallback,
+      );
+      sent = await deliverHeldInvoice(call, () => { sendAttempted = true; });
+    } catch (e) {
+      const definiteNonDelivery = e?.definiteNotSent === true
+        || (Number.isInteger(e?.status) && e.status >= 400 && e.status < 500);
+      if (sendAttempted && !definiteNonDelivery) {
+        setSignStep(prev => (prev ? { ...prev, heldSendStopped: true } : prev));
+        setError('Connection dropped while sending. Open the report on the Reports page to verify status before retrying. Tap Save for later.');
+      } else {
+        setError(e.message || 'Could not send the WDO invoice');
+      }
+    } finally {
+      setCompletionBusy(false);
+      setCompletionAction(null);
+    }
+    if (!sent) return;
+    const stopReason = heldSendStopReason(sent);
+    if (stopReason) {
+      setSignStep(prev => (prev ? { ...prev, heldSendStopped: true } : prev));
+      setError(stopReason);
+      return;
+    }
+    setSignStep(prev => (prev ? { ...prev, invoiceDelivery: sent } : prev));
+    await sendInvoiceAndFinish(sent);
   }
 
   async function sendReportAndFinish() {
@@ -2047,14 +2287,88 @@ export default function CreateProjectModal({
               </div>
             )}
             {signStep.requiresSignature !== false && !signStep.invoiceDelivery && !signStep.reportOnlyDelivery && !signStep.cardCompletion?.charged && (
-              <WdoSignaturePad
-                projectId={signStep.project.id}
-                signature={signStep.signature}
-                defaultSignerName={signStep.applicator?.name || ''}
-                defaultSignerIdCard={signStep.applicator?.idCardNo || ''}
-                onChanged={applySignatureOutcome}
-                onBusyChange={setSignBusy}
-              />
+              <>
+                {(() => {
+                  const sectionTwoIssue = !signStep.signature?.signed ? wdoSectionTwoIssueClient(findings) : null;
+                  const expiredExpiry = !signStep.signature?.signed && signStep.applicator?.licenseExpired
+                    ? signStep.applicator.licenseExpiry
+                    : null;
+                  return (
+                    <>
+                      {sectionTwoIssue && (
+                        <div style={{
+                          padding: '9px 12px',
+                          background: '#FEF3C7',
+                          border: '1px solid #F59E0B',
+                          borderRadius: 8,
+                          color: '#92400E',
+                          fontSize: 13,
+                          lineHeight: 1.4,
+                        }}>
+                          {sectionTwoIssue} Tap <strong>Edit findings</strong> below to finish Section 2 before signing.
+                        </div>
+                      )}
+                      {expiredExpiry && (
+                        <div style={{
+                          padding: '9px 12px',
+                          background: `${P.red}12`,
+                          border: `1px solid ${P.red}`,
+                          borderRadius: 8,
+                          color: P.red,
+                          fontSize: 13,
+                          lineHeight: 1.4,
+                        }}>
+                          Inspector’s FDACS license expired on {expiredExpiry} — renew and update the license expiration date in Staff settings before signing.
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={previewSignStepFdacsPdf}
+                    disabled={pdfPreviewBusy || signBusy || completionBusy}
+                    style={{
+                      minHeight: 40,
+                      padding: '0 14px',
+                      borderRadius: 8,
+                      fontSize: 13,
+                      fontWeight: wMed,
+                      background: P.card,
+                      color: P.text,
+                      border: `1px solid ${P.border}`,
+                      cursor: pdfPreviewBusy || signBusy || completionBusy ? 'default' : 'pointer',
+                      opacity: pdfPreviewBusy || signBusy || completionBusy ? 0.6 : 1,
+                    }}
+                  >{pdfPreviewBusy ? 'Opening PDF…' : 'Preview filled PDF'}</button>
+                  <button
+                    type="button"
+                    onClick={editSignStepFindings}
+                    disabled={signBusy || completionBusy}
+                    style={{
+                      minHeight: 40,
+                      padding: '0 14px',
+                      borderRadius: 8,
+                      fontSize: 13,
+                      fontWeight: wMed,
+                      background: 'transparent',
+                      color: P.text,
+                      border: `1px solid ${P.border}`,
+                      cursor: signBusy || completionBusy ? 'default' : 'pointer',
+                      opacity: signBusy || completionBusy ? 0.6 : 1,
+                    }}
+                  >Edit findings</button>
+                </div>
+                <WdoSignaturePad
+                  projectId={signStep.project.id}
+                  signature={signStep.signature}
+                  defaultSignerName={signStep.applicator?.name || ''}
+                  defaultSignerIdCard={signStep.applicator?.idCardNo || ''}
+                  onChanged={applySignatureOutcome}
+                  onBusyChange={setSignBusy}
+                />
+              </>
             )}
           </div>
           <div style={{
@@ -2099,6 +2413,7 @@ export default function CreateProjectModal({
               && !reportOnlyCompletion
               && (savedCard || signStep.cardCompletion)
               && !signStep.invoiceDelivery
+              && !signStep.heldSendStopped
               && (signStep.requiresSignature === false || signStep.signature?.signed || signStep.cardCompletion) && (
               <button
                 type="button"
@@ -2129,10 +2444,22 @@ export default function CreateProjectModal({
                         : `Charge ${savedCardLabel} & finish service`}
               </button>
             )}
+            {allowInvoiceCompletion && !reportOnlyCompletion && !savedCard && (
+              <HeldInvoiceButton
+                signStep={signStep}
+                busy={signBusy || completionBusy}
+                sending={completionAction === 'hold'}
+                primary
+                onClick={sendHeldInvoiceAndFinish}
+                palette={P}
+                fontWeight={wStrong}
+              />
+            )}
             {allowInvoiceCompletion
               && !reportOnlyCompletion
               && !signStep.cardCompletion?.charged
               && !signStep.cardCompletion?.blocked
+              && !signStep.heldSendStopped
               && (signStep.requiresSignature === false || signStep.signature?.signed || signStep.invoiceDelivery) && (
               <button
                 type="button"
@@ -2145,9 +2472,9 @@ export default function CreateProjectModal({
                   borderRadius: 10,
                   fontSize: 14,
                   fontWeight: wStrong,
-                  background: savedCard && !signStep.invoiceDelivery ? 'transparent' : P.accent,
-                  color: savedCard && !signStep.invoiceDelivery ? P.text : P.accentText,
-                  border: savedCard && !signStep.invoiceDelivery ? `1px solid ${P.border}` : 'none',
+                  background: (savedCard || heldInvoiceOffered(signStep)) && !signStep.invoiceDelivery ? 'transparent' : P.accent,
+                  color: (savedCard || heldInvoiceOffered(signStep)) && !signStep.invoiceDelivery ? P.text : P.accentText,
+                  border: (savedCard || heldInvoiceOffered(signStep)) && !signStep.invoiceDelivery ? `1px solid ${P.border}` : 'none',
                   cursor: signBusy || completionBusy ? 'default' : 'pointer',
                   opacity: signBusy || completionBusy ? 0.6 : 1,
                 }}
@@ -2158,6 +2485,19 @@ export default function CreateProjectModal({
                     ? 'Finish service'
                     : `Send invoice & ${signStep.requiresSignature === false ? 'certificate' : 'report'}`}
               </button>
+            )}
+            {allowInvoiceCompletion && !reportOnlyCompletion && savedCard && (
+              <HeldInvoiceButton
+                signStep={signStep}
+                busy={signBusy || completionBusy}
+                sending={completionAction === 'hold'}
+                onClick={sendHeldInvoiceAndFinish}
+                palette={P}
+                fontWeight={wStrong}
+              />
+            )}
+            {allowInvoiceCompletion && !reportOnlyCompletion && (
+              <HeldUnavailableNote signStep={signStep} palette={P} />
             )}
             <button
               type="button"
@@ -2450,11 +2790,16 @@ export default function CreateProjectModal({
                    never be applied to the new one (legal FDACS filing). */
                 <WdoIntelligenceBar
                   key={customerId || 'none'}
+                  projectId={createdProject?.id || null}
                   customerId={customerId}
                   serviceRecordId={defaultServiceRecordId}
                   scheduledServiceId={defaultScheduledServiceId}
                   propertyAddress={findings.property_address || formatCustomerAddress(selectedCustomer)}
                   findings={findings}
+                  initialProfile={wdoPropertyProfile}
+                  initialHistory={wdoHistory}
+                  onProfileLoaded={setWdoPropertyProfile}
+                  onHistoryLoaded={setWdoHistory}
                   onApplySuggestions={applyWdoSuggestions}
                   onApplyProfile={applyWdoProfile}
                   onApplyHistory={applyWdoHistory}
@@ -2464,7 +2809,9 @@ export default function CreateProjectModal({
                 />
               )}
 
-              {typeCfg.findingsFields.map((field, fieldIndex) => {
+              {typeCfg.findingsFields
+                .filter((field) => isWdoFieldVisible(projectType, field.key, findings))
+                .map((field, fieldIndex, visibleFields) => {
                 // The applicator must be one of our licensed techs — swap the
                 // free-text field for a dropdown of active technicians once
                 // the list loads (free text remains the offline fallback).
@@ -2474,7 +2821,7 @@ export default function CreateProjectModal({
                   : field;
                 return (
                 <div key={field.key}>
-                  {field.section && field.section !== typeCfg.findingsFields[fieldIndex - 1]?.section && (
+                  {field.section && field.section !== visibleFields[fieldIndex - 1]?.section && (
                     <div style={sectionHeaderStyle}>{field.section}</div>
                   )}
                   <div style={{

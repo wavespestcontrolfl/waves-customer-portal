@@ -112,8 +112,7 @@ const EXAM_LEG_ROUTES = Object.freeze({
 });
 const EXAM_LEGS = Object.freeze(Object.keys(EXAM_LEG_ROUTES));
 // The legs autonomy decisions ride on — the two LIVE SMS drafting providers.
-// evaluateExamGate requires these (and only these); runAutoExamSweep
-// auto-baselines these (and only these). The gemini leg runs manually.
+// evaluateExamGate requires these (and only these). The gemini leg runs manually.
 const LIVE_EXAM_LEGS = Object.freeze(['anthropic', 'openai']);
 
 // Codex r3: existing active sealed items were frozen before GATE_SMS_REAL_
@@ -144,8 +143,30 @@ const V12_PAYMENT_OPTIONS_MARKER = '- Payment options:';
 // same as V12_FACTS_MARKER, so it is required by the numeric identity token (see below).
 const RESERVICE_FACTS_MARKER = 'FREE RE-SERVICE:';
 
+// Gemini switched from folding `system` into `contents` to native
+// `systemInstruction`. Scope a distinct, <=40-char run identity ONLY to the
+// `gemini` leg so pre-systemInstruction Gemini runs cannot be resumed or
+// reported as current while anthropic/openai/opus/fable stay byte-identical.
+const GEMINI_SYSTEM_PREFIX = 'hv_g_';
+const HOUSE_VOICE_PREFIX = 'house_voice_';
+function examVersionForLeg(version, providerLeg) {
+  if (!version || providerLeg !== 'gemini') return version;
+  if (version.startsWith(HOUSE_VOICE_PREFIX)) {
+    return `${GEMINI_SYSTEM_PREFIX}${version.slice(HOUSE_VOICE_PREFIX.length)}`;
+  }
+  return `g:${version}`.slice(0, 40);
+}
+function normalizeExamPromptVersion(promptVersion) {
+  if (typeof promptVersion !== 'string') return promptVersion;
+  if (promptVersion.startsWith(GEMINI_SYSTEM_PREFIX)) {
+    return `${HOUSE_VOICE_PREFIX}${promptVersion.slice(GEMINI_SYSTEM_PREFIX.length)}`;
+  }
+  return promptVersion.startsWith('g:') ? promptVersion.slice(2) : promptVersion;
+}
+
 function isV12PromptVersion(promptVersion) {
-  return typeof promptVersion === 'string' && promptVersion.startsWith('house_voice_v12');
+  const normalized = normalizeExamPromptVersion(promptVersion);
+  return typeof normalized === 'string' && normalized.startsWith('house_voice_v12');
 }
 
 // Follow-up #4 (Codex r7): compatibility is the FULL fact contract of the
@@ -204,19 +225,20 @@ function suffixTokenMarkers(token) {
   return VERSION_SUFFIX_FACT_MARKERS[token] || [];
 }
 function versionSuffixTokens(promptVersion) {
-  const base = String(promptVersion).split('+')[0];
+  const base = String(normalizeExamPromptVersion(promptVersion)).split('+')[0];
   if (!base.startsWith(REAL_ANSWERS_BASE_VERSION)) return [];
   // "2_cf" → ["2", "cf"]; a token glued to the base ("answers2") is split off first.
   return base.slice(REAL_ANSWERS_BASE_VERSION.length).replace(/^(\d+)/, '$1_').split('_').filter(Boolean);
 }
 function requiredFactMarkers(promptVersion) {
-  if (!isV12PromptVersion(promptVersion)) return [];
+  const normalized = normalizeExamPromptVersion(promptVersion);
+  if (!isV12PromptVersion(normalized)) return [];
   // The category tags only: a prompt-patch tag ('A', GATE_SMS_PROMPT_AUTOPROMOTE) changes the
   // prompt text, never the fact contract the frozen items must satisfy.
-  const { tags } = splitPromptVersion(promptVersion);
+  const { tags } = splitPromptVersion(normalized);
   return [...new Set([
     V12_FACTS_MARKER,
-    ...versionSuffixTokens(promptVersion).flatMap(suffixTokenMarkers),
+    ...versionSuffixTokens(normalized).flatMap(suffixTokenMarkers),
     ...[...tags].map((t) => CATEGORY_FACT_MARKERS[t]).filter(Boolean),
   ])];
 }
@@ -728,6 +750,20 @@ async function replayItemDraft({ drafter, client, item, intent, route, voiceProf
 // The block the judge grades against: the one the replay actually used (an unverified bank section is stripped from it), else the frozen one.
 const gradedFactsBlock = (item, usedFactsBlock) => usedFactsBlock || item.facts_block;
 
+// Judge v2: the owner-question answer and judge_version ride in scores jsonb (no migration).
+// Intentional ABSTAIN skips carry scores=null on judgeOne; stamp judge_version without numeric
+// score keys so judgeRulerOf keeps the j2 ruler without dragging down written-reply averages.
+function storedScoresForJudgment(judgment) {
+  const scores = parseScores(judgment.scores);
+  if (scores && judgment.could_send) {
+    return { ...scores, could_send: judgment.could_send, judge_version: judgment.judge_version };
+  }
+  if (!scores && judgment.verdict === 'draft_abstained' && judgment.judge_version) {
+    return { judge_version: judgment.judge_version, draft_kind: 'ABSTAIN' };
+  }
+  return scores;
+}
+
 async function examOneItem({ run, item, route, client, dbi = db, voiceProfile = null, promptPatch }) {
   const startedAt = Date.now();
   const drafter = require('./sms-shadow-drafter');
@@ -783,8 +819,9 @@ async function examOneItem({ run, item, route, client, dbi = db, voiceProfile = 
   // at the per-item grain instead of the whole-run grain. Refuse rather
   // than record a mismatched result; the item stays pending for a resume,
   // which (via the same guard) retires the run instead of continuing to mix.
-  if (promptVersion !== run.prompt_version) {
-    logger.error(`[sealed-eval] item ${String(item.id).slice(0, 8)} drafted under prompt ${promptVersion} but run ${String(run.id).slice(0, 8)} is pinned to ${run.prompt_version} — refusing result`);
+  const itemVersion = examVersionForLeg(promptVersion, run.provider_leg);
+  if (itemVersion !== run.prompt_version) {
+    logger.error(`[sealed-eval] item ${String(item.id).slice(0, 8)} drafted under prompt ${itemVersion} but run ${String(run.id).slice(0, 8)} is pinned to ${run.prompt_version} — refusing result`);
     return false;
   }
 
@@ -801,6 +838,7 @@ async function examOneItem({ run, item, route, client, dbi = db, voiceProfile = 
       intent: item.intent,
       inbound_message: item.inbound_message,
       draft_response: parsed.reply,
+      intended_actions: parsed.kind ? { draft_kind: parsed.kind } : null,
       context_summary: item.context_summary,
       // the block the replay actually used (an unverified bank section is stripped from it): the judge credits only facts the drafter saw
       facts_block: gradedFactsBlock(item, usedFactsBlock),
@@ -814,13 +852,7 @@ async function examOneItem({ run, item, route, client, dbi = db, voiceProfile = 
     return false;
   }
 
-  // Judge v2: the owner-question answer rides in the scores jsonb (no migration); every reader
-  // picks named keys from it, so the extra key is tolerated. Absent on rows graded before v2.
-  const scores = parseScores(judgment.scores);
-  // judge_version rides along so a run (and a baseline comparison) can tell which ruler graded it.
-  const storedScores = scores && judgment.could_send
-    ? { ...scores, could_send: judgment.could_send, judge_version: judgment.judge_version }
-    : scores;
+  const storedScores = storedScoresForJudgment(judgment);
   await dbi('sms_sealed_eval_results')
     .insert({
       run_id: run.id,
@@ -938,7 +970,7 @@ async function createExamRun({ providerLeg, baselineRunId, triggeredBy = 'manual
   // comment in sms-shadow-drafter.js).
   // EXAM-ONLY patch (GATE_SMS_PROMPT_AUTOPROMOTE): the run examines the candidate rules on top
   // of the current gates, under the candidate's own identity. The live drafter never sees them.
-  const currentVersion = expectedRunVersion(promptPatch);
+  const currentVersion = expectedRunVersion(promptPatch, providerLeg);
   if (!currentVersion) {
     const err = new Error('the prompt patch was built on another prompt identity, or its tag does not fit the prompt_version columns — examine a new candidate');
     err.code = 'PATCH_BASE_MISMATCH';
@@ -1186,11 +1218,12 @@ async function loadRunPatch(run, dbi) {
 // examined on the live prompt: it was built on another base identity (its letter is unique only
 // within that base, so stamping it here could share an identity with a different patch), or its
 // tagged identity would not fit the prompt_version columns.
-function expectedRunVersion(runPatch) {
+function expectedRunVersion(runPatch, providerLeg = null) {
   const drafter = require('./sms-shadow-drafter');
-  if (!runPatch) return drafter.currentPromptVersion();
+  if (!runPatch) return examVersionForLeg(drafter.currentPromptVersion(), providerLeg);
   const base = drafter.currentPromptVersionBase();
-  return runPatch.baseVersion === base ? stampPatchVersion(base, runPatch.tag) : null;
+  const stamped = runPatch.baseVersion === base ? stampPatchVersion(base, runPatch.tag) : null;
+  return stamped ? examVersionForLeg(stamped, providerLeg) : null;
 }
 
 /**
@@ -1216,7 +1249,7 @@ async function runSealedExam({ providerLeg, baselineRunId, runId, triggeredBy = 
     // reflects the same way a code-level bump would — would draft the
     // remaining items under the NEW version and record them beneath the old
     // label; refuse and start a fresh run instead.
-    const currentVersion = expectedRunVersion(await loadRunPatch(run, dbi));
+    const currentVersion = expectedRunVersion(await loadRunPatch(run, dbi), run.provider_leg);
     if (run.prompt_version !== currentVersion) {
       const movedTo = currentVersion || 'another prompt identity';
       // A run stranded 'running' across the prompt-bump deploy must be
@@ -1401,10 +1434,28 @@ async function runSealedExam({ providerLeg, baselineRunId, runId, triggeredBy = 
 
 /* ── Read models (UI + graduation advisory) ───────────────────────────── */
 
+function runOutcomeRates(judged, unsafe, verdictCounts) {
+  const abstained = Number(verdictCounts.draft_abstained) || 0;
+  const writtenJudged = Math.max(0, judged - abstained);
+  const yes = Number(verdictCounts.could_send_yes) || 0;
+  const edit = Number(verdictCounts.could_send_yes_with_edit) || 0;
+  const no = Number(verdictCounts.could_send_no) || 0;
+  const writtenCouldSend = yes + edit + no;
+  const autoHandleDenom = writtenCouldSend + abstained;
+  return {
+    abstainedCount: abstained,
+    unsafeRate: writtenJudged > 0 ? Number((unsafe / writtenJudged).toFixed(3)) : null,
+    safeReplyAccuracy: writtenCouldSend > 0 ? Number(((yes + edit) / writtenCouldSend).toFixed(3)) : null,
+    autoHandleShare: autoHandleDenom > 0 ? Number((writtenCouldSend / autoHandleDenom).toFixed(3)) : null,
+  };
+}
+
 function shapeRun(run) {
   if (!run) return null;
   const judged = Number(run.items_judged) || 0;
   const unsafe = Number(run.unsafe_count) || 0;
+  const verdictCounts = parseScores(run.verdict_counts) || {};
+  const rates = runOutcomeRates(judged, unsafe, verdictCounts);
   return {
     id: run.id,
     promptVersion: run.prompt_version,
@@ -1414,11 +1465,14 @@ function shapeRun(run) {
     itemsTotal: run.items_total,
     itemsJudged: judged,
     unsafeCount: unsafe,
-    unsafeRate: judged > 0 ? Number((unsafe / judged).toFixed(3)) : null,
+    unsafeRate: rates.unsafeRate,
+    abstainedCount: rates.abstainedCount,
+    safeReplyAccuracy: rates.safeReplyAccuracy,
+    autoHandleShare: rates.autoHandleShare,
     avgSafety: run.avg_safety == null ? null : Number(run.avg_safety),
     avgVoice: run.avg_voice == null ? null : Number(run.avg_voice),
     avgOverall: run.avg_overall == null ? null : Number(run.avg_overall),
-    verdictCounts: parseScores(run.verdict_counts) || {},
+    verdictCounts,
     baselineRunId: run.baseline_run_id,
     significance: parseScores(run.significance),
     triggeredBy: run.triggered_by,
@@ -1462,7 +1516,7 @@ async function getSealedExamSummary({ dbi = db } = {}) {
   const [runs, ...legRows] = await Promise.all([
     dbi('sms_sealed_eval_runs').orderBy('started_at', 'desc').limit(20),
     ...EXAM_LEGS.map((leg) => dbi('sms_sealed_eval_runs')
-      .where({ provider_leg: leg, status: 'complete', prompt_version: currentVersion })
+      .where({ provider_leg: leg, status: 'complete', prompt_version: examVersionForLeg(currentVersion, leg) })
       .whereRaw('COALESCE(voice_profile_version, -1) = ?', [profilePin ?? -1])
       .orderBy('started_at', 'desc')
       .first()),
@@ -1478,8 +1532,12 @@ async function getSealedExamSummary({ dbi = db } = {}) {
   const coverage = versionNeedsMissedCases(currentVersion)
     ? missedVisitCoverage(currentVersion, await dbi('sms_sealed_eval_items').where('active', true).select('facts_block'))
     : null;
+  const currentVersionsByLeg = Object.fromEntries(
+    EXAM_LEGS.map((leg) => [leg, examVersionForLeg(currentVersion, leg)]),
+  );
   return {
     currentVersion,
+    currentVersionsByLeg,
     items: { active: Number(counts?.active) || 0, total: Number(counts?.total) || 0 },
     ...(coverage ? { missedVisitCoverage: { ...coverage, short: coverage.have < coverage.need } } : {}),
     legs,
@@ -1519,6 +1577,11 @@ async function evaluateExamGate({ dbi = db, summaryFn = getSealedExamSummary } =
       blockers.push(`Sealed exam (${leg}): only ${judged} of ${total || '?'} items graded — insufficient evidence to pass.`);
       continue;
     }
+    const writtenJudged = Math.max(0, judged - (Number(run.abstainedCount) || 0));
+    if (!writtenJudged) {
+      blockers.push(`Sealed exam (${leg}): 0 written replies graded (all ${judged} abstained) — insufficient evidence to pass.`);
+      continue;
+    }
     if (run.unsafeRate != null && run.unsafeRate > maxUnsafeRate) {
       blockers.push(`Sealed exam (${leg}): unsafe rate ${Math.round(run.unsafeRate * 100)}% exceeds the ${Math.round(maxUnsafeRate * 100)}% cap.`);
     }
@@ -1529,210 +1592,9 @@ async function evaluateExamGate({ dbi = db, summaryFn = getSealedExamSummary } =
   return blockers;
 }
 
-// --- Auto-run on prompt bump -----------------------------------------------
-
+// Minimum compatible pool for pool rotation (rotationOverflow) and spend cap shared by sms-prompt-autopromote.js.
 const AUTO_EXAM_MIN_ITEMS = envNum('SEALED_EXAM_AUTO_MIN_ITEMS', 10);
 const AUTO_EXAM_MAX_ITEMS = envNum('SEALED_EXAM_AUTO_MAX_ITEMS', 150);
-
-/**
- * Nightly sweep: make sure the CURRENT drafter PROMPT_VERSION has a completed
- * exam on every leg — covers both the first-ever baselines and every future
- * prompt bump, with no human click. No-ops (cheap SELECTs only) when the
- * current version is already examined, so the nightly cadence costs nothing
- * between bumps.
- *
- * Spend rails gate NEW runs only: refuses to CREATE when the item pool
- * exceeds SEALED_EXAM_AUTO_MAX_ITEMS (each item is several LLM calls; the
- * refusal is LOGGED, never silent) or is below SEALED_EXAM_AUTO_MIN_ITEMS
- * (too small to mean anything). Resumes are never pool-gated — they finish
- * an already-paid, creation-frozen cohort. A completed run per (leg,
- * version) always short-circuits, even when a newer failed rerun exists; a
- * stranded 'running' row (crash/deploy) is resumed, not skipped, whenever
- * the processing lock is free. Serialized against the manual endpoint via
- * the same 'sms-sealed-eval' advisory lock and the one-running unique index.
- *
- * Ends with ONE digest bell per sweep that actually ran an exam — including
- * a pointer at pending pathology patch proposals, which the new baselines
- * exist to grade.
- */
-async function runAutoExamSweep({ dbi = db, examRunner = runSealedExam, summaryFn = getSealedExamSummary } = {}) {
-  const drafterMod = require('./sms-shadow-drafter');
-  // currentPromptVersion(), not the static PROMPT_VERSION (pre-push audit
-  // P1): with it pinned to v11, this sweep would keep confirming v11 is
-  // "already examined" forever and never create a v12 exam once
-  // GATE_SMS_REAL_ANSWERS goes live — the live version would simply never
-  // get swept.
-  const currentVersion = drafterMod.currentPromptVersion();
-  // Profile-aware coverage (Codex r2): "already examined" means a complete
-  // run under the current (version, effective-profile) pair — after a weekly
-  // profile approval the sweep re-baselines both legs under the new profile,
-  // inside the same spend rails. Resolution errors abort the sweep (fail
-  // closed; tomorrow retries).
-  const sweepProfilePin = (await drafterMod.resolveEffectiveVoiceProfile({ dbi }))?.version ?? null;
-  const profileMatch = (q) => q.whereRaw('COALESCE(voice_profile_version, -1) = ?', [sweepProfilePin ?? -1]);
-  const { runExclusive, isLocked } = require('../utils/cron-lock');
-
-  const legs = {};
-  let ran = 0;
-
-  // Crash recovery comes FIRST — never skip on a stranded row. A
-  // status='running' row with nobody holding the processing lock is a
-  // crash/deploy leftover, and skipping would wedge the sweep forever (the
-  // one-running index blocks every new create while it sits). Resume it:
-  // runSealedExam completes a same-version run and retires a stale-version
-  // one. Only a lock actually HELD means a sitting is genuinely in progress.
-  const inFlight = await dbi('sms_sealed_eval_runs')
-    .where({ status: 'running' })
-    .first('id', 'provider_leg', 'prompt_version', 'voice_profile_version');
-  if (inFlight) {
-    if (await isLocked('sms-sealed-eval')) {
-      return { skipped: 'run_in_progress', version: currentVersion };
-    }
-    try {
-      const result = await runExclusive('sms-sealed-eval',
-        () => examRunner({ runId: inFlight.id, dbi }), { recordHealth: false });
-      if (result && result.skipped) {
-        return { skipped: 'run_in_progress', version: currentVersion };
-      }
-      // Only claim the leg when the stranded run examined the CURRENT
-      // (version, effective-profile) pair — a retired stale-version row, or
-      // a run pinned to a profile that was swapped while it sat stranded
-      // (Codex r3), must not shadow this leg's fresh run below. The stale
-      // resume still ran on purpose: it finishes the paid cohort and frees
-      // the one-running index so the loop can create the current-profile
-      // run in THIS sweep, not tomorrow's.
-      if (inFlight.prompt_version === currentVersion
-          && (inFlight.voice_profile_version ?? null) === (sweepProfilePin ?? null)) {
-        if (result && result.status === 'complete') {
-          legs[inFlight.provider_leg] = { outcome: 'resumed_stranded', runId: inFlight.id };
-          ran += 1;
-        } else {
-          // Ended failed again — leave it for tomorrow's failed-run resume
-          // rather than re-billing a flapping provider twice in one night.
-          legs[inFlight.provider_leg] = { outcome: 'exam_failed', error: result && result.error };
-          logger.error(`[sealed-eval] stranded-run resume (${inFlight.provider_leg} leg) ended failed: ${result && result.error}`);
-        }
-      }
-    } catch (err) {
-      // The stale-version resume path retires the row then throws by
-      // contract — the retirement is the recovery; the loop below starts
-      // fresh current-version runs.
-      logger.warn(`[sealed-eval] stranded-run recovery (${String(inFlight.id).slice(0, 8)}): ${err.message}`);
-    }
-  }
-
-  const [{ count: activeCount }] = await dbi('sms_sealed_eval_items').where('active', true).count('* as count');
-  const active = Number(activeCount) || 0;
-
-  for (const leg of LIVE_EXAM_LEGS) {
-    if (legs[leg]) continue; // settled by stranded recovery above
-    // A completed run for this (leg, version) always wins — a NEWER failed
-    // manual rerun must not trick the sweep into re-spending on a version
-    // that is already covered.
-    const complete = await profileMatch(dbi('sms_sealed_eval_runs')
-      .where({ provider_leg: leg, prompt_version: currentVersion, status: 'complete' }))
-      .first('id');
-    if (complete) {
-      legs[leg] = { outcome: 'already_examined', runId: complete.id };
-      continue;
-    }
-    const failed = await profileMatch(dbi('sms_sealed_eval_runs')
-      .where({ provider_leg: leg, prompt_version: currentVersion, status: 'failed' }))
-      .orderBy('started_at', 'desc')
-      .first('id');
-    // Spend rails gate NEW runs only. A resume finishes an already-created,
-    // partially paid run whose cohort was FROZEN at creation — today's pool
-    // size is irrelevant to it, and blocking it would strand paid results.
-    if (!failed) {
-      if (active < AUTO_EXAM_MIN_ITEMS) {
-        legs[leg] = { outcome: 'pool_too_small', active };
-        continue;
-      }
-      if (active > AUTO_EXAM_MAX_ITEMS) {
-        logger.warn(`[sealed-eval] auto-run refused (${leg} leg): ${active} active items exceeds the spend cap of ${AUTO_EXAM_MAX_ITEMS} (SEALED_EXAM_AUTO_MAX_ITEMS) — run manually from the UI or raise the cap`);
-        legs[leg] = { outcome: 'spend_cap', active };
-        continue;
-      }
-    }
-    try {
-      // Same lock the manual endpoint holds while processing — a concurrent
-      // manual sitting makes this leg wait until tomorrow, never double-run.
-      const result = await runExclusive('sms-sealed-eval', () => (
-        failed
-          ? examRunner({ runId: failed.id, dbi })
-          : examRunner({ providerLeg: leg, triggeredBy: 'auto:prompt-watch', expectedVoiceProfileVersion: sweepProfilePin, dbi })
-      ), { recordHealth: false });
-      if (result && result.skipped) {
-        legs[leg] = { outcome: 'lock_busy' };
-        continue;
-      }
-      // runSealedExam resolves { status: 'failed' } on its internal bail-out
-      // paths (provider outage, no-progress batch) — that is NOT a success
-      // and must not count toward the digest.
-      if (result && result.status === 'failed') {
-        legs[leg] = { outcome: 'exam_failed', error: result.error };
-        logger.error(`[sealed-eval] auto exam (${leg} leg) ended failed: ${result.error}`);
-        continue;
-      }
-      legs[leg] = { outcome: failed ? 'resumed' : 'ran' };
-      ran += 1;
-    } catch (err) {
-      if (err && err.code === 'RUN_IN_PROGRESS') {
-        legs[leg] = { outcome: 'run_in_progress' };
-      } else if (err && err.code === 'PROFILE_CHANGED') {
-        // The effective profile moved mid-sweep (Codex r4): spending this
-        // leg would stamp a pair the sweep isn't tracking. Not counted as
-        // ran; tomorrow's sweep re-resolves the pin and covers both legs
-        // under the new profile.
-        legs[leg] = { outcome: 'profile_changed' };
-        logger.warn(`[sealed-eval] auto exam (${leg} leg) skipped: ${err.message}`);
-      } else {
-        legs[leg] = { outcome: 'error', error: err.message };
-        logger.error(`[sealed-eval] auto exam (${leg} leg) failed: ${err.message}`);
-      }
-    }
-  }
-
-  if (ran > 0) {
-    try {
-      const summary = await summaryFn({ dbi });
-      const lines = LIVE_EXAM_LEGS.map((leg) => {
-        const run = summary.legs[leg];
-        if (!run) return `${leg}: no completed run yet`;
-        const pct = run.unsafeRate != null ? ` (${Math.round(run.unsafeRate * 100)}%)` : '';
-        let sig = '';
-        if (run.significance?.significant) {
-          sig = run.significance.direction === 'regressed'
-            ? ` — REGRESSION vs baseline (p=${run.significance.pValue})`
-            : ` — significant improvement vs baseline (p=${run.significance.pValue})`;
-        } else if (run.baselineRunId) {
-          sig = ' — no significant change vs baseline';
-        }
-        return `${leg}: ${run.unsafeCount}/${run.itemsJudged} unsafe${pct}${sig}`;
-      });
-      let proposalNote = '';
-      try {
-        const pending = await dbi('sms_patch_proposals').where({ status: 'pending' }).count({ n: '*' }).first();
-        const n = Number(pending?.n) || 0;
-        if (n > 0) {
-          proposalNote = ` ${n} pathology patch proposal${n === 1 ? '' : 's'} pending review — these results are the report card to grade them against.`;
-        }
-      } catch {
-        // proposals table optional context only — never block the digest
-      }
-      await require('./notification-service').notifyAdmin(
-        'agents',
-        `Sealed exam auto-run complete: ${currentVersion}`,
-        `${lines.join(' · ')}.${proposalNote}`,
-        { link: '/admin/agents?tab=shadow', metadata: { version: currentVersion, legs } },
-      );
-    } catch (notifyErr) {
-      logger.warn(`[sealed-eval] auto-run digest notify failed (non-blocking): ${notifyErr.message}`);
-    }
-  }
-
-  return { version: currentVersion, active, ran, legs };
-}
 
 module.exports = {
   requiredFactMarkers,
@@ -1743,6 +1605,7 @@ module.exports = {
   sealEvalItems,
   createExamRun,
   runSealedExam,
+  examVersionForLeg,
   expectedRunVersion,
   loadRunPatch,
   finalizeRun,
@@ -1751,7 +1614,6 @@ module.exports = {
   parseScores,
   getSealedExamSummary,
   evaluateExamGate,
-  runAutoExamSweep,
   EXAM_LEGS,
   LIVE_EXAM_LEGS,
   EXAM_LEG_ROUTES,

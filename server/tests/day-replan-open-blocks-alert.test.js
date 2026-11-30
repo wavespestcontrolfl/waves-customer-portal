@@ -10,7 +10,9 @@ jest.mock('../services/admin-alert-compose', () => {
   return { ...actual, raiseAdminAlert: jest.fn(async () => ({ id: 'n1', deduped: false })) };
 });
 jest.mock('../services/technician-eligibility', () => ({
-  applyAssignable: jest.fn((q) => q), absentTechDays: jest.fn(async () => new Set()),
+  applyAssignable: jest.fn((q) => q),
+  absentTechDays: jest.fn(async () => new Set()),
+  loadTechShifts: jest.fn(async () => () => null),
 }));
 jest.mock('../services/scheduling/blackout-dates', () => ({ getBlackoutDates: jest.fn(async () => new Set()) }));
 jest.mock('../services/scheduling/occupancy', () => ({ techScopedConfirmActive: jest.fn(() => false) }));
@@ -34,7 +36,7 @@ jest.mock('../services/day-replan/rain-note', () => ({
 const { composeAdminAlert, raiseAdminAlert } = require('../services/admin-alert-compose');
 const { rainNote } = require('../services/day-replan/rain-note');
 const { openAdminAlertKeys, closeAdminAlertKeys } = require('../services/admin-alert-episodes');
-const { absentTechDays } = require('../services/technician-eligibility');
+const { absentTechDays, loadTechShifts } = require('../services/technician-eligibility');
 const { getBlackoutDates } = require('../services/scheduling/blackout-dates');
 const { fillList } = require('../services/day-replan/fill-list');
 const { runOpenBlocksAlert, _internals } = require('../services/day-replan/open-blocks-alert');
@@ -44,8 +46,8 @@ const TECH = '00000000-0000-4000-8000-000000000001';
 
 const rec = (blocks, extra = {}) => ({
   v: 2,
-  now: { driveMin: 90, endMin: 900, waitMin: 60, biggestMin: Math.max(0, ...blocks.map((b) => b.min)), sellableMin: blocks.filter((b) => b.min >= 60).reduce((n, b) => n + b.min, 0), lunch: true, blocks },
-  packed: null, p1: { plan: 'pack', packed: null, wouldAccept: false, reason: 'small_gain', gainMin: 0, lunchLost: false, changes: [] }, s1: [], gaps: [],
+  now: { driveMin: 90, endMin: 900, waitMin: 60, biggestMin: Math.max(0, ...blocks.map((b) => b.min)), sellableMin: blocks.filter((b) => b.min >= 60).reduce((n, b) => n + b.min, 0), blocks },
+  packed: null, p1: { plan: 'pack', packed: null, wouldAccept: false, reason: 'small_gain', gainMin: 0, endSavedMin: 0, changes: [] }, s1: [], gaps: [],
   ...extra,
 });
 const tail = (start, min) => ({ kind: 'tail', start, min, before: null });
@@ -111,7 +113,7 @@ describe('the copy', () => {
     const driveBest = { ...rec([tail(660, 360)]).now };
     const withGain = _internals.summarize([{
       technician_id: TECH, day: '2026-11-21',
-      close_gaps: rec([tail(695, 325)], { packed: driveBest, p1: { plan: 'pack', packed: packPlan, wouldAccept: true, reason: 'bigger_block', gainMin: 95, lunchLost: false, changes: [] } }),
+      close_gaps: rec([tail(695, 325)], { packed: driveBest, p1: { plan: 'pack', packed: packPlan, wouldAccept: true, reason: 'bigger_block', gainMin: 95, endSavedMin: 95, changes: [] } }),
     }], new Map());
     expect(withGain.freedMin).toBe(95);
     expect(composeAdminAlert(_internals.alertSpec(withGain)).why).toBe('Biggest block: Sat Nov 21, 11:35 AM to 5:00 PM; re-timing booked jobs could free 1 h 35 min more.');
@@ -121,7 +123,7 @@ describe('the copy', () => {
     const packed = { ...rec([tail(600, 420)]).now };
     const v1 = _internals.summarize([{
       technician_id: TECH, day: '2026-11-21',
-      close_gaps: { ...rec([tail(695, 325)], { packed, p1: { wouldAccept: true, reason: 'bigger_block', gainMin: 95, lunchLost: false, changes: [] } }), v: 1, p2: null },
+      close_gaps: { ...rec([tail(695, 325)], { packed, p1: { wouldAccept: true, reason: 'bigger_block', gainMin: 95, endSavedMin: 95, changes: [] } }), v: 1, p2: null },
     }], new Map());
     expect(v1.freedMin).toBe(95);
   });
@@ -130,7 +132,7 @@ describe('the copy', () => {
     const packed = { ...rec([tail(600, 420)]).now };
     const applied = _internals.summarize([{
       technician_id: TECH, day: '2026-11-21', apply_status: 'applied',
-      close_gaps: rec([tail(695, 325)], { packed, p1: { wouldAccept: false, reason: 'drive_rule_accepts', gainMin: 95, lunchLost: false, changes: [] } }),
+      close_gaps: rec([tail(695, 325)], { packed, p1: { wouldAccept: false, reason: 'drive_rule_accepts', gainMin: 95, endSavedMin: 95, changes: [] } }),
     }], new Map());
     expect(applied.blocks.map((b) => [b.start, b.min])).toEqual([[600, 420]]);
     expect(applied.freedMin).toBe(0);
@@ -138,7 +140,7 @@ describe('the copy', () => {
 
   test('a day the 04:40 run packed and wrote reads the same way: the pack plan\'s blocks, and its accepted gain is not counted again (owner 2026-11-22)', () => {
     const packPlan = { ...rec([tail(600, 420)]).now };
-    const p1 = { plan: 'pack', packed: packPlan, wouldAccept: true, reason: 'bigger_block', gainMin: 95, lunchLost: false, changes: [{ id: 'v1', from: '11:00', to: '09:00' }] };
+    const p1 = { plan: 'pack', packed: packPlan, wouldAccept: true, reason: 'bigger_block', gainMin: 95, endSavedMin: 95, changes: [{ id: 'v1', from: '11:00', to: '09:00' }] };
     const row = { technician_id: TECH, day: '2026-11-21', close_gaps: rec([tail(695, 325)], { packed: packPlan, p1 }) };
     const written = _internals.summarize([{ ...row, apply_status: 'applied' }], new Map());
     expect(written.blocks.map((b) => [b.start, b.min])).toEqual([[600, 420]]);
@@ -551,5 +553,39 @@ describe('days the re-plan does not plan (no stop, or one): open hours by the bo
     getBlackoutDates.mockRejectedValueOnce(new Error('settings down'));
     await expect(runOpenBlocksAlert({ conn, now: NOW })).rejects.toThrow('day rules unread');
     expect(closeAdminAlertKeys).not.toHaveBeenCalled();
+  });
+
+  test('live snapshot recomputes 2+ stop planned days from current scheduled_services and keeps worked Sundays', async () => {
+    const { buildOpenBlocksSnapshot } = require('../services/day-replan/open-blocks-alert');
+    const { conn } = fakeConn({
+      rows: [{ technician_id: TECH, day: '2026-11-19', close_gaps: rec([tail(900, 120)]) }],
+      assignable: [{ id: TECH }],
+      services: [
+        svc('s1', TECH, '2026-11-19', 8),
+        svc('s2', TECH, '2026-11-19', 9),
+        svc('s3', TECH, '2026-11-22', 8), // worked Sunday
+      ],
+    });
+    const out = await buildOpenBlocksSnapshot({ conn, now: NOW, live: true });
+    expect(out.fresh).toBeNull();
+    const thu = out.sum.blocks.filter((b) => b.day === '2026-11-19' && b.techId === TECH);
+    expect(thu).toEqual([expect.objectContaining({ day: '2026-11-19', start: 600, min: 420 })]);
+    const sun = out.sum.blocks.filter((b) => b.day === '2026-11-22' && b.techId === TECH);
+    expect(sun).toEqual([expect.objectContaining({ day: '2026-11-22', start: 540, min: 480 })]);
+  });
+
+  test('live snapshot clips each technician-day opening block to shift bounds from loadTechShifts', async () => {
+    const { buildOpenBlocksSnapshot } = require('../services/day-replan/open-blocks-alert');
+    loadTechShifts.mockResolvedValueOnce(() => ({ startMin: 480, endMin: 720 }));
+    const { conn } = fakeConn({
+      assignable: [{ id: TECH }],
+      services: [svc('s1', TECH, '2026-11-19', 9)],
+    });
+    const out = await buildOpenBlocksSnapshot({ conn, now: NOW, live: true });
+    const thu = out.sum.blocks.filter((b) => b.day === '2026-11-19' && b.techId === TECH);
+    expect(thu).toEqual([
+      { day: '2026-11-19', tech: 'Pat', techId: TECH, grid: true, stops: 1, kind: 'hours', start: 480, min: 60, before: null },
+      { day: '2026-11-19', tech: 'Pat', techId: TECH, grid: true, stops: 1, kind: 'hours', start: 600, min: 120, before: null },
+    ]);
   });
 });

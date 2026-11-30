@@ -74,6 +74,7 @@ describe('readSourceFile', () => {
 
   test('rejects unknown file types (no catch-all read)', () => {
     expect(() => compiler.assertAllowedSourceFileType('pem')).toThrow(/file_type/);
+    expect(() => compiler.assertAllowedSourceFileType('xlsx')).toThrow(/file_type/);
     expect(compiler.assertAllowedSourceFileType('MD')).toBe('md');
   });
 });

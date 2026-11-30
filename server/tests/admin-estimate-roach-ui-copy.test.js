@@ -27,8 +27,11 @@ describe('admin estimate roach UI copy', () => {
     expect(source).toContain('Service Type');
     expect(source).toContain('German Roach Cleanout is a separate specialty program');
 
-    // Severity tier selector drives the 2/3/4-visit flat program price.
-    expect(source).toContain('germanRoachSeverity');
+    // Severity tier selector requires an explicit choice (no silent light default).
+    expect(source).toContain('germanRoachSeverity: ""');
+    expect(source).toContain('germanRoachSeverity: form.germanRoachSeverity || ""');
+    expect(source).not.toContain('germanRoachSeverity: form.germanRoachSeverity || "light"');
+    expect(source).toContain('Select severity (required)');
     expect(source).toContain('Infestation Severity');
     expect(source).toContain('Light \u2014 2 Visits ($350)');
     expect(source).toContain('Medium \u2014 3 Visits ($450)');

@@ -24,8 +24,8 @@ const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { gsmSafeName, normalizeGsmPunctuation } = require('./messaging/gsm-normalize');
 const { countSegments } = require('./messaging/segment-counter');
 const { isEnabled } = require('../config/feature-gates');
-const { establishedContactLinkedDraft } = require('./booking-contact-linked-handoff');
 const { etDateString } = require('../utils/datetime-et');
+const { validDateOnly, dateOnlyString } = require('../utils/date-only');
 const Experiments = require('./experimentation/growthbook');
 
 // Touch windows (hours from captured_at). The cron runs every 30 min, so the
@@ -112,17 +112,54 @@ async function hasActiveBooking(intent) {
 // marked suppressed (best effort) and skipped; a LOOKUP ERROR fails closed
 // (skip this tick, retry next). Gate off → the flow still books, so nothing
 // here applies.
+async function suppressRecoveryIntent(intent, reason) {
+  logger.info(`[booking-recovery] skip ${intent.id}: ${reason}`);
+  await db('booking_intents').where({ id: intent.id }).update({ suppressed: true, updated_at: db.fn.now() }).catch(() => {});
+  return true;
+}
+
+function handoffRecipientMismatch(intent, draft, linkedRoot) {
+  const hasPhoneMeta = draft.customer_phone !== undefined || linkedRoot?.phone !== undefined;
+  const draftPhone10 = last10(draft.customer_phone || linkedRoot?.phone);
+  const intentPhone10 = last10(intent.phone);
+  if (draftPhone10 !== intentPhone10 && (hasPhoneMeta || (draftPhone10 && intentPhone10))) return true;
+  if (hasPhoneMeta && !draftPhone10) return true;
+  const intentEmail = String(intent.email || '').trim().toLowerCase();
+  const draftEmail = String(draft.customer_email || linkedRoot?.email || '').trim().toLowerCase();
+  return Boolean(intentEmail && draftEmail !== intentEmail && (hasPhoneMeta || draftEmail));
+}
+
 async function blockedByContactLinkedHandoff(intent) {
   if (!intent.pricing_estimate_id || !isEnabled('bookingCustomersOnly')) return false;
   try {
-    if (!(await establishedContactLinkedDraft(db, intent.pricing_estimate_id))) return false;
+    const draft = await db('estimates')
+      .where({ id: intent.pricing_estimate_id })
+      .first('customer_id', 'customer_phone', 'customer_email', 'source', 'status', 'archived_at', 'expires_at', 'estimate_data');
+    if (!draft) return suppressRecoveryIntent(intent, 'handoff draft missing');
+    const hasDraftMeta = draft.source !== undefined || draft.status !== undefined
+      || draft.archived_at !== undefined || draft.expires_at !== undefined;
+    const expired = Boolean(draft.expires_at && new Date(draft.expires_at) <= new Date());
+    const { wizardDraftSelfServeBookable } = require('./booking-pay-at-visit');
+    if (hasDraftMeta && (expired || !wizardDraftSelfServeBookable(draft))) {
+      return suppressRecoveryIntent(intent, 'handoff draft expired or ineligible');
+    }
+    let linkedRoot = null;
+    if (draft.customer_id) {
+      const { loadContactLinkedAccountRows, isBlockingLinkedRow } = require('./booking-contact-linked-handoff');
+      const { root, rows } = await loadContactLinkedAccountRows(db, draft.customer_id);
+      if (!root || rows.some(isBlockingLinkedRow)) {
+        return suppressRecoveryIntent(intent, 'handoff draft is contact-linked to an established customer');
+      }
+      linkedRoot = root;
+    }
+    if (handoffRecipientMismatch(intent, draft, linkedRoot)) {
+      return suppressRecoveryIntent(intent, 'handoff draft contact changed');
+    }
+    return false;
   } catch (e) {
     logger.warn(`[booking-recovery] contact-link check failed for intent ${intent.id} — skipping (fail closed): ${e.message}`);
     return true;
   }
-  logger.info(`[booking-recovery] skip ${intent.id}: handoff draft is contact-linked to an established customer`);
-  await db('booking_intents').where({ id: intent.id }).update({ suppressed: true, updated_at: db.fn.now() }).catch(() => {});
-  return true;
 }
 
 // A visitor who filed a /book "Can't find a time?" request asked the office to
@@ -346,7 +383,16 @@ function smsServiceLabelOf(intent) {
   return SMS_SERVICE_LABELS[key] || SERVICE_LABELS[key] || 'service';
 }
 
-async function bookingUrlFor(intent) {
+function recoverySlotParam(intent, now = new Date()) {
+  const dateStr = dateOnlyString(intent?.slot_date);
+  const startRaw = String(intent?.slot_start || '').trim();
+  const timeMatch = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/.exec(startRaw);
+  if (!validDateOnly(dateStr) || !timeMatch) return null;
+  if (dateStr < etDateString(now)) return null;
+  return `${dateStr}|${timeMatch[1]}:${timeMatch[2]}`;
+}
+
+async function bookingUrlFor(intent, now = new Date()) {
   // Carry the abandoned service so the recovery link preselects it — without
   // ?service=, /book defaults to pest_control, which would mis-route a lawn /
   // mosquito / tree-shrub abandoner into the wrong service flow + recurrence.
@@ -355,6 +401,8 @@ async function bookingUrlFor(intent) {
   // '+' admits composite multi-service ids (a+b+c) so a bundle abandoner
   // recovers into the same bundle, not the default pest flow (#2957).
   if (/^[a-z_+]{1,60}$/.test(sid)) url += `&service=${encodeURIComponent(sid)}`;
+  const slot = recoverySlotParam(intent, now);
+  if (slot) url += `&slot=${encodeURIComponent(slot)}`;
   // Quote→book handoff: re-carry the pricing estimate reference captured with
   // the intent (HMAC-verified at capture), so a booking made from the recovery
   // link still prices from that exact quote (pay-at-visit) instead of landing
@@ -386,11 +434,11 @@ async function bookingUrlFor(intent) {
 // normalizes typographic punctuation first), so a curly quote in an /admin
 // edit does not make every candidate look like three UCS-2 segments.
 const segmentsOf = (body) => countSegments(normalizeGsmPunctuation(body)).segmentCount;
-async function renderOneSegmentSms(intent) {
+async function renderOneSegmentSms(intent, now = new Date()) {
   const vars = {
     first_name: gsmSafeName(firstNameOf(intent)),
     service_type: smsServiceLabelOf(intent),
-    booking_url: await bookingUrlFor(intent),
+    booking_url: await bookingUrlFor(intent, now),
   };
   let body = await renderSms(vars);
   if (!body) return body;
@@ -443,7 +491,7 @@ async function runSmsStage(now, sentPhones) {
       }
       if (await blockedByContactLinkedHandoff(intent)) continue;
       if (await blockedByPreferredTimeRequest(intent)) continue;
-      const body = await renderOneSegmentSms(intent);
+      const body = await renderOneSegmentSms(intent, now);
       if (!body) continue; // missing template — don't claim, retry next tick
 
       if (!(await claimStage(intent.id, 'followup_sms_sent', new Date(nowMs - SMS_MIN_AGE_H * 3600000)))) continue;
@@ -574,7 +622,7 @@ async function runEmailStage(now, sentPhones) {
         logger.info(`[booking-recovery] email skip ${intent.id}: booked after select (pre-send recheck)`);
         continue;
       }
-      const bookingUrl = await bookingUrlFor(intent);
+      const bookingUrl = await bookingUrlFor(intent, now);
       // B11 last look, AFTER the claim and right before dispatch (see the SMS
       // stage): blocked or lookup error → no send, claim released.
       if (await blockedByContactLinkedHandoff(intent)) continue;
@@ -629,5 +677,5 @@ async function checkAbandoned(now = new Date()) {
 
 module.exports = {
   checkAbandoned,
-  _internals: { blockedByContactLinkedHandoff, blockedByPreferredTimeRequest, withLockedRecoveryIntent, hasRepliedRecently, claimStage, runSmsStage, runEmailStage, last10, bookingUrlFor, SERVICE_LABELS, SMS_SERVICE_LABELS, renderOneSegmentSms },
+  _internals: { blockedByContactLinkedHandoff, blockedByPreferredTimeRequest, withLockedRecoveryIntent, hasRepliedRecently, claimStage, runSmsStage, runEmailStage, last10, bookingUrlFor, recoverySlotParam, SERVICE_LABELS, SMS_SERVICE_LABELS, renderOneSegmentSms },
 };

@@ -1,9 +1,8 @@
 /**
- * Rain ranking on the customer booking surfaces (owner 2026-10-08,
- * GATE_CUSTOMER_RAIN_RANK, dark): the same rule the New Appointment picker
- * runs (rain-fit.js), applied to the offers
- * buildBookingAvailability curates for /book, the inspection link and the
- * public reschedule page, and to the estimate page's slot list
+ * Rain ranking on the customer booking surfaces (owner 2026-10-08):
+ * the same rule the New Appointment picker runs (rain-fit.js), applied to the
+ * offers buildBookingAvailability curates for /book, the inspection link and
+ * the public reschedule page, and to the estimate page's slot list
  * (estimate-slot-availability.js).
  *
  * It only changes ORDER: which hours are offered, the full day list, the
@@ -12,14 +11,12 @@
  * first (it re-sorts the recommendations itself by nearby, then rank). An outdoor booking's
  * wet hours (60%+ NWS chance from the start through 2 h after the end, next
  * 3 dates) rank after its dry ones; a rain-OK booking's wet hours rank
- * first. Fail open: no forecast, a neutral booking or the gate off leaves
- * every candidate at tier 0, the order it has today.
+ * first. Fail open: no forecast or a neutral booking leaves every candidate
+ * at tier 0, the order it has today.
  */
 const logger = require('../logger');
 const { rainFitFor, rainTierOf, withCatalogKeys, boundedHourlyRain, inRainHorizon } = require('./rain-fit');
 const { etDateString } = require('../../utils/datetime-et');
-
-const GATE = 'GATE_CUSTOMER_RAIN_RANK';
 
 // What is being booked: an existing visit's own catalog identity when the
 // caller has one (inspection link, reschedule), else the funnel's labels.
@@ -39,9 +36,8 @@ async function customerRainTierOf({
   serviceIdentity = null, serviceLabels = [], lat, lng, today, skip = false, db, deps = {},
 } = {}) {
   try {
-    const { gateEnvValue } = require('../../config/feature-gates');
-    if (skip || !gateEnvValue(GATE)) return null;
-    const services = await withCatalogKeys(servicesToClassify({ serviceIdentity, serviceLabels }), db, { gate: GATE });
+    if (skip) return null;
+    const services = await withCatalogKeys(servicesToClassify({ serviceIdentity, serviceLabels }), db);
     const fit = rainFitFor(services);
     if (fit === 'neutral') return null;
     // Checked last, just before the read: only a build that would really
@@ -106,8 +102,6 @@ async function slotRainTierOf(slots, { services = [], profile = null, point = nu
   const todayYmd = etDateString(today || new Date());
   const list = Array.isArray(slots) ? slots : [];
   if (!list.some((slot) => inRainHorizon(slot?.date, todayYmd))) return null;
-  const { gateEnvValue } = require('../../config/feature-gates');
-  if (!gateEnvValue(GATE)) return null;
   // `services` = the rows this appointment performs (the caller narrows a
   // recurring estimate to its primary service); the whole profile otherwise.
   const rows = Array.isArray(services) && services.length ? services : (profile && profile.services) || [];
@@ -190,6 +184,6 @@ function stampRainTiers(candidates, tierOf) {
 // Tier difference for a comparator's first key; 0 for unstamped rows.
 const rainTierDiff = (a, b) => (a.rain_tier ?? 0) - (b.rain_tier ?? 0);
 
-module.exports = { slotRainTierOf, demoteByRainTier, _test: { _forecastStarts, FORECAST_BUDGET }, startCustomerRainRank, customerRainTierOf, stampRainTiers, withDisplayTier, rainTierDiff, GATE,
+module.exports = { slotRainTierOf, demoteByRainTier, _test: { _forecastStarts, FORECAST_BUDGET }, startCustomerRainRank, customerRainTierOf, stampRainTiers, withDisplayTier, rainTierDiff,
   // The fill list's rain rule names an estimate's services as this page does (day-replan/fill-list.js).
   estimateServiceIdentities };

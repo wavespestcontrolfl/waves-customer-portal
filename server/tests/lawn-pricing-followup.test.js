@@ -810,17 +810,18 @@ describe('lawn pricing production follow-up', () => {
     });
     expect(lawn.frequency).toBe(9);
     // Owner 2026-07-17 ("forget all pricing floors") + 2026-08-04 re-grid:
-    // 2,870 sqft prices off the sub-3,000 taper at $516/yr ($57.33/app), and
-    // Silver 10% applies IN FULL. Since 2026-11-06 the $55 minimum after
-    // discounts raises the list to $550 ($61.11/app) so Silver lands on
-    // $495/yr = $41.25/mo. The post-discount program-minimum guard is inert
-    // (never set), no cap.
-    expect(lawn.perApp).toBe(61.11);
-    expect(lawn.annual).toBe(550);
+    // 2,870 sqft prices off the sub-3,000 taper at $516/yr ($57.33/app). Silver
+    // 10% would collect $51.60/app, so the $55/application minimum after
+    // discounts clamps the DISCOUNTED price at $495/yr = $41.25/mo. Since
+    // 2026-11-28 (honest display) the crossed-out list stays the real $516
+    // ($57.33/app); it is no longer inflated to $550 ($61.11/app).
+    expect(lawn.perApp).toBe(57.33);
+    expect(lawn.annual).toBe(516);
     expect(lawn.annualAfterDiscount).toBe(495);
     expect(lawn.monthlyAfterDiscount).toBe(41.25);
-    expect(lawn.programMinimumGuardApplied).toBeUndefined();
-    expect(lawn.discountCapped).toBeUndefined();
+    expect(lawn.minimumAfterDiscountApplied).toBe(true);
+    expect(lawn.minimumAfterDiscountPerVisit).toBe(55);
+    expect(lawn.discountCapped).toBe(true);
     expect(lawn.pricingSource).toBe('MARKET_TABLE');
     expect(lawn.programMinimumApplied).toBe(false);
     expect(lawn.costFloorApplied).toBe(false);
@@ -829,63 +830,49 @@ describe('lawn pricing production follow-up', () => {
   test('cost floor (re-armed) uses annual material budgets by grass type (not $8/K fallback)', () => {
     // Owner 2026-07-17 ("forget all pricing floors"): useLawnCostFloor now
     // defaults FALSE, so floor selection never happens on a real quote. This
-    // test re-arms it explicitly because it pins the floor-derivation math
-    // itself — material budgets must differ by grass type, not the $8/K
-    // fallback — which still feeds minimumCollectedAnnualPrice reporting.
-    const property = calculatePropertyProfile(baseInput({ measuredTurfSf: 4492 }));
+    // test re-arms it explicitly on a complex/heavy-shrub/fenced lawn so the
+    // V13 cost floor sits above the market table and pins distinct per-grass
+    // floor dollars.
+    const property = calculatePropertyProfile(baseInput({
+      measuredTurfSf: 4492,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
+    }));
 
     const stAug = priceLawnCare(property, { track: 'st_augustine', lawnFreq: 9, useLawnCostFloor: true });
     const bermuda = priceLawnCare(property, { track: 'bermuda', lawnFreq: 9, useLawnCostFloor: true });
     const zoysia = priceLawnCare(property, { track: 'zoysia', lawnFreq: 9, useLawnCostFloor: true });
 
-    // St. Augustine enhanced at 4,492 sqft: 35% collected-margin floor with
-    // spot reserves folded in (#2812) lands at $621/yr = $69/app. The old
-    // ride-up to the $600 program minimum is gone (minimum is now $0).
-    expect(stAug.selected.perApp).toBe(69);
+    expect(stAug.selected.perApp).toBe(70);
     expect(stAug.selected.costFloorApplied).toBe(true);
-
-    // A quote saved before the one lawn price lane: bermuda enhanced stays market-table priced ($68, its own rows), because
-    // that market is above the floor.
-    const bermudaLegacy = priceLawnCare(property, { track: 'bermuda', lawnFreq: 9, useLawnCostFloor: true, legacyLawnOneLane: true });
-    expect(bermudaLegacy.selected.perApp).toBe(68);
-    expect(bermudaLegacy.selected.costFloorApplied).toBe(false);
-    // A new bermuda quote reads the St. Augustine market rows (2026-11-26) while its floor keeps the bermuda budget, so with the
-    // floor re-armed it lifts to that floor ($598.31 a year, $67 an application). Floors stay disarmed on real quotes.
-    expect(bermuda.selected.perApp).toBe(67);
+    expect(bermuda.selected.perApp).toBe(70);
     expect(bermuda.selected.costFloorApplied).toBe(true);
-
-    // Zoysia enhanced carries the largest reserve budget (#2812 fold), which
-    // pushes its floor above the market table — floor-priced when re-armed.
-    expect(zoysia.selected.perApp).toBe(73);
+    expect(zoysia.selected.perApp).toBe(75);
     expect(zoysia.selected.costFloorApplied).toBe(true);
 
-    // Per-grass-type budgets, not a flat $/K: three distinct floor dollars.
-    // (Recomputed on the folded budgets — see PLACEHOLDER pins below.)
-    expect(stAug.selected.costFloorAnnual).toBeCloseTo(613.67, 2);
-    expect(bermuda.selected.costFloorAnnual).toBeCloseTo(598.31, 2);
-    expect(zoysia.selected.costFloorAnnual).toBeCloseTo(648.99, 2);
+    // Per-grass-type V13 budgets, not a flat $/K: three distinct floor dollars.
+    expect(stAug.selected.costFloorAnnual).toBeCloseTo(621.18, 2);
+    expect(bermuda.selected.costFloorAnnual).toBeCloseTo(628.86, 2);
+    expect(zoysia.selected.costFloorAnnual).toBeCloseTo(674.93, 2);
   });
 
-  test('dense route St. Augustine enhanced sells the market price below the folded reporting floor', () => {
+  test('dense route St. Augustine enhanced sells the market price with V13 reporting floor', () => {
     const property = calculatePropertyProfile(baseInput({ measuredTurfSf: 4250 }));
     const lawn = priceLawnCare(property, { track: 'st_augustine', lawnFreq: 9 });
 
     // Owner 2026-07-17 ("forget all pricing floors"): the $576/yr market
-    // cell IS the customer price ($64/app, $48/mo). The cost-floor MATH
-    // still reports — with spot reserves folded in (#2812) the reporting
-    // floor (~$593.72 minimum-collected, costs ~$385.92) sits ABOVE the
-    // market price, so the reported margin (0.33) is below the 35% target.
-    // Nothing lifts the price: this is exactly the surfaced-not-enforced
-    // case the owner reviews in the estimator.
+    // cell IS the customer price ($64/app, $48/mo). Under Lawn V13
+    // ($22.87/1k/yr whole-lawn + $0.75/1k/visit spot reserve = $31.87/1k/yr),
+    // the reporting floor (~$486.20 minimum-collected, costs ~$316.03) sits
+    // cleanly below the $576 market price (45% margin).
     expect(lawn.selected.perApp).toBe(64);
     expect(lawn.annual).toBe(576);
     expect(lawn.monthly).toBe(48);
     expect(lawn.selected.costFloorApplied).toBe(false);
-    expect(lawn.costs.total).toBeGreaterThanOrEqual(385);
-    expect(lawn.costs.total).toBeLessThan(386);
-    expect(lawn.minimumCollectedAnnualPrice).toBeGreaterThanOrEqual(593);
-    expect(lawn.minimumCollectedAnnualPrice).toBeLessThan(594);
-    expect(lawn.margin).toBeCloseTo(0.33, 2);
+    expect(lawn.costs.total).toBeGreaterThanOrEqual(316);
+    expect(lawn.costs.total).toBeLessThan(317);
+    expect(lawn.minimumCollectedAnnualPrice).toBeGreaterThanOrEqual(486);
+    expect(lawn.minimumCollectedAnnualPrice).toBeLessThan(487);
+    expect(lawn.margin).toBeCloseTo(0.451, 2);
     expect(lawn.pricingBasis).toBe('TABLE_INTERPOLATION');
     expect(lawn.pricingSource).toBe('MARKET_TABLE');
     expect(lawn.selected.marketAnnual).toBe(576);
@@ -927,6 +914,7 @@ describe('lawn pricing production follow-up', () => {
   test('re-armed: WaveGuard cannot discount lawn below its 35% collected-margin floor', () => {
     const estimate = generateEstimate(baseInput({
       measuredTurfSf: 5012,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
       useLawnCostFloor: true,
       services: {
         pest: { frequency: 'quarterly' },
@@ -949,13 +937,14 @@ describe('lawn pricing production follow-up', () => {
   });
 
   test('a WaveGuard-discounted lawn line below 35% surfaces the report-only signal while disarmed', () => {
-    // Same bundle, floors disarmed: Silver discounts the 5,012 sqft lawn
+    // Same complex bundle, floors disarmed: Silver discounts the 5,012 sqft lawn
     // line below its collected-margin floor. Nothing caps it — but the
     // estimator gets the same belowMarginFloor / finalMargin signals pest
     // and tree/shrub emit, plus a Pricing Review Note via marginWarnings
     // (codex P2, round 7 on #2827).
     const estimate = generateEstimate(baseInput({
       measuredTurfSf: 5012,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
       services: {
         pest: { frequency: 'quarterly' },
         lawn: { track: 'st_augustine', lawnFreq: 9 },
@@ -1010,6 +999,7 @@ describe('lawn pricing production follow-up', () => {
   test('re-armed: manual lawn discounts are capped at the collected-margin floor before persistence', () => {
     const estimate = generateEstimate(baseInput({
       measuredTurfSf: 5012,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
       useLawnCostFloor: true,
       services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
       manualDiscount: { type: 'PERCENT', value: 50 },
@@ -1029,13 +1019,14 @@ describe('lawn pricing production follow-up', () => {
   });
 
   test('re-armed: manual discount audit allocates non-lawn-first — floored lawn keeps its price, pest absorbs the cut', () => {
-    // 5,012 sqft: lawn is WaveGuard-capped at its $630.82 margin floor (zero
-    // headroom); pest holds $421.20 after Silver. A 30% manual discount
-    // ($315.61) fits entirely inside the non-lawn headroom, so the aggregate
-    // guard lets it through uncapped — the per-line audit must attribute ALL
-    // of it to pest, not proportionally smear it across the protected lawn.
+    // Complex 5,012 sqft: lawn is WaveGuard-capped at its margin floor (zero
+    // headroom); pest holds its Silver-discounted annual. A 30% manual discount
+    // fits entirely inside the non-lawn headroom, so the aggregate guard lets
+    // it through uncapped — the per-line audit must attribute ALL of it to
+    // pest, not proportionally smear it across the protected lawn.
     const estimate = generateEstimate(baseInput({
       measuredTurfSf: 5012,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
       services: {
         pest: { frequency: 'quarterly' },
         lawn: { track: 'st_augustine', lawnFreq: 9 },
@@ -1091,13 +1082,14 @@ describe('lawn pricing production follow-up', () => {
   });
 
   test('re-armed: monthly CEILs when the WaveGuard lawn margin floor binds (never rebuilds a cent under the floor)', () => {
-    // 4,632 sqft: margin floor $601.45/yr. 601.45/12 = 50.1208… — nearest-cent
-    // rounding gives $50.12/mo which rebuilds $601.44/yr, a cent UNDER the
-    // protected floor. The public ladder ceils this case
-    // (clampLawnLadderEntry), so the engine must emit $50.13 to stay
+    // Complex 4,500 sqft: margin floor $621.63/yr. 621.63/12 = 51.8025 —
+    // nearest-cent rounding gives $51.80/mo which rebuilds $621.60/yr, under
+    // the protected floor. The public ladder ceils this case
+    // (clampLawnLadderEntry), so the engine must emit $51.81 to stay
     // cent-identical with what the customer sees and accepts.
     const estimate = generateEstimate(baseInput({
-      measuredTurfSf: 4632,
+      measuredTurfSf: 4500,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
       useLawnCostFloor: true,
       services: {
         pest: { frequency: 'quarterly' },
@@ -1246,13 +1238,16 @@ describe('lawn pricing production follow-up', () => {
     // snapshots) pass no option — the destructuring default reads the live
     // lawn_pricing_v2.useLawnCostFloor switch so a no-deploy re-arm reaches
     // them exactly like generateEstimate (codex P2 on the #2827 main-merge).
-    const property = calculatePropertyProfile(baseInput({ measuredTurfSf: 4500 }));
+    const property = calculatePropertyProfile(baseInput({
+      measuredTurfSf: 4500,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
+    }));
     const prior = LAWN_PRICING_V2.useLawnCostFloor;
     LAWN_PRICING_V2.useLawnCostFloor = true;
     try {
       const lawn = priceLawnCare(property, { track: 'st_augustine', lawnFreq: 9 });
-      // Same fixture as the disarmed default pin below: floor $591.25 sits
-      // above the $588 market cell, so armed selection must take the floor.
+      // Complex 4,500 sqft V13 floor ($621.63) sits above the $576 market cell,
+      // so armed selection must take the floor.
       expect(lawn.selected.costFloorApplied).toBe(true);
       expect(lawn.selected.pricingSource).toBe('COST_FLOOR');
       expect(lawn.selected.annual).toBeGreaterThan(588);
@@ -1391,14 +1386,17 @@ describe('lawn pricing production follow-up', () => {
   });
 
   test('useLawnCostFloor defaults to false — cost-floor math is reporting-only (owner 2026-07-17)', () => {
-    const property = calculatePropertyProfile(baseInput({ measuredTurfSf: 4500 }));
+    const property = calculatePropertyProfile(baseInput({
+      measuredTurfSf: 4500,
+      features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
+    }));
     const lawn = priceLawnCare(property, { track: 'st_augustine', lawnFreq: 9 });
 
     // The floor math still runs and is emitted for margin reporting…
     expect(lawn.selected.costFloorAnnual).toBeGreaterThan(0);
-    // …and here it sits ABOVE the market cell ($591.25 vs $576; the 4,500
-    // cell floors the old half-round interpolation, 2026-08-04 re-grid) —
-    // yet the quote stays market-priced, proving the default is disarmed.
+    // …and here on a complex/fenced 4,500 sqft lawn it sits ABOVE the $576
+    // market cell ($621.63 vs $576) — yet the quote stays market-priced,
+    // proving the default is disarmed.
     expect(lawn.selected.costFloorAnnual).toBeGreaterThan(lawn.selected.marketAnnual);
     expect(lawn.selected.costFloorApplied).toBe(false);
     expect(lawn.selected.pricingSource).toBe('MARKET_TABLE');
@@ -1421,14 +1419,38 @@ describe('lawn $55 minimum per visit after discounts (owner 2026-11-06)', () => 
     ...extra,
   }));
 
-  test('Silver: list raised to $550 ($61.11/app) so 10% off lands on $55/app, on every cadence', () => {
+  test('Silver: real list stays $516 ($57.33/app) and the discounted price clamps at $55/app', () => {
     const estimate = silverQuote();
     const lawn = lawnOf(estimate);
     expect(lawn.discount.effectiveDiscount).toBe(0.1);
+    expect([lawn.annual, lawn.perApp, lawn.annualAfterDiscount, lawn.monthlyAfterDiscount]).toEqual([516, 57.33, 495, 41.25]);
+    expect(lawn.minimumAfterDiscountApplied).toBe(true);
+    expect(lawn.minimumAfterDiscountPerVisit).toBe(55);
+    expect(lawn.tiers.map((t) => [t.visits, t.annual])).toEqual([[9, 516], [12, 660]]);
+    expect(estimate.pricingMetadata.lawnMinimumPerVisitAfterDiscount).toBe(55);
+    expect(estimate.pricingMetadata.legacyLawnMinRaiseList).toBe(false);
+    expect(lawn.legacyLawnMinRaiseList).toBe(false);
+  });
+
+  test('a quote saved Nov 6-28 (legacyLawnMinRaiseList) replays the raised list: $550 ($61.11/app) so 10% off lands on $55/app', () => {
+    const estimate = silverQuote({ legacyLawnMinRaiseList: true });
+    const lawn = lawnOf(estimate);
     expect([lawn.annual, lawn.perApp, lawn.annualAfterDiscount, lawn.monthlyAfterDiscount]).toEqual([550, 61.11, 495, 41.25]);
     expect(lawn.minimumAfterDiscountApplied).toBe(true);
     expect(lawn.tiers.map((t) => [t.visits, t.annual])).toEqual([[9, 550], [12, 733.33]]);
-    expect(estimate.pricingMetadata.lawnMinimumPerVisitAfterDiscount).toBe(55);
+    expect(estimate.pricingMetadata.legacyLawnMinRaiseList).toBe(true);
+    expect(lawn.legacyLawnMinRaiseList).toBe(true);
+  });
+
+  test('a real list under $55/app is lifted to $55/app (never inflated further), with or without Silver', () => {
+    const bronze = generateEstimate(baseInput({
+      measuredTurfSf: 1450,
+      services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
+    }));
+    const lawn = lawnOf(bronze);
+    expect([lawn.annual, lawn.perApp, lawn.annualAfterDiscount]).toEqual([495, 55, 495]);
+    const silver = lawnOf(silverQuote({ measuredTurfSf: 1450 }));
+    expect([silver.annual, silver.perApp, silver.annualAfterDiscount]).toEqual([495, 55, 495]);
   });
 
   test('a quote saved before the rule (stamped 0) replays at its old price', () => {
@@ -1446,8 +1468,18 @@ describe('lawn $55 minimum per visit after discounts (owner 2026-11-06)', () => 
     expect(lawn.annualAfterDiscount / 9).toBeGreaterThan(55);
   });
 
-  test('typed percent on top of Silver: list covers both, lawn pays $55/app', () => {
+  test('typed percent on top of Silver: lawn stays on the real list and pays $55/app (no list inflation)', () => {
     const estimate = silverQuote({ manualDiscount: { type: 'PERCENT', value: 10 } });
+    const lawn = lawnOf(estimate);
+    expect(lawn.annual).toBe(516);
+    expect(lawn.annualAfterDiscount).toBe(495);
+    // The typed 10% is absorbed by the non-lawn line; the lawn is never taken under its $55/app net.
+    expect(estimate.summary.manualDiscount.capped).toBe(false);
+    expect(estimate.summary.manualDiscount.amount).toBe(89.46);
+  });
+
+  test('legacy replay: typed percent on top of Silver, list covers both, lawn pays $55/app', () => {
+    const estimate = silverQuote({ legacyLawnMinRaiseList: true, manualDiscount: { type: 'PERCENT', value: 10 } });
     const lawn = lawnOf(estimate);
     expect(lawn.annual).toBe(611.11);
     expect(lawn.annualAfterDiscount).toBe(550);
@@ -1457,9 +1489,21 @@ describe('lawn $55 minimum per visit after discounts (owner 2026-11-06)', () => 
     expect(Math.round((lawn.annualAfterDiscount * (1 - md.value / 100)) * 100) / 100).toBe(495);
   });
 
-  test('typed dollar discount: list covers the lawn share, lawn pays $55/app', () => {
+  test('typed dollar discount (new quote): lawn keeps the real list and never pays under $55/app', () => {
+    const solo = generateEstimate(baseInput({
+      measuredTurfSf: 1450,
+      services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
+      manualDiscount: { type: 'FIXED', value: 50 },
+    }));
+    expect(lawnOf(solo).tiers.map((t) => [t.visits, t.annual])).toEqual([[9, 495], [12, 660]]);
+    expect(lawnOf(solo).annualAfterDiscount).toBe(495);
+    expect(solo.summary.recurringAnnualAfterDiscount).toBe(495);
+  });
+
+  test('legacy replay: typed dollar discount, list covers the lawn share, lawn pays $55/app', () => {
     // Lawn only: the whole $50 comes off the lawn, on whichever cadence.
     const solo = generateEstimate(baseInput({
+      legacyLawnMinRaiseList: true,
       measuredTurfSf: 1450,
       services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
       manualDiscount: { type: 'FIXED', value: 50 },
@@ -1472,6 +1516,7 @@ describe('lawn $55 minimum per visit after discounts (owner 2026-11-06)', () => 
     // 2,870 sq ft, $10 off. Every 6 weeks stays $516 ($56.22 after); monthly
     // ($660 list) would be $650 after the $10, so it lists at $670 (codex #7709 P1).
     const mixed = generateEstimate(baseInput({
+      legacyLawnMinRaiseList: true,
       measuredTurfSf: 2870,
       services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
       manualDiscount: { type: 'FIXED', value: 10 },
@@ -1480,7 +1525,7 @@ describe('lawn $55 minimum per visit after discounts (owner 2026-11-06)', () => 
     expect(mixed.summary.recurringAnnualAfterDiscount).toBe(506);
 
     // Bundle: the $50 is spread by price, and the lawn's share still leaves $495.
-    const bundle = silverQuote({ measuredTurfSf: 1450, manualDiscount: { type: 'FIXED', value: 50 } });
+    const bundle = silverQuote({ legacyLawnMinRaiseList: true, measuredTurfSf: 1450, manualDiscount: { type: 'FIXED', value: 50 } });
     const lawn = lawnOf(bundle);
     const md = bundle.summary.manualDiscount;
     const lawnPays = lawn.annualAfterDiscount - md.amount * (lawn.annualAfterDiscount / md.discountableBase);
@@ -1499,6 +1544,136 @@ describe('lawn $55 minimum per visit after discounts (owner 2026-11-06)', () => 
       expect(lawnRow().low).toBeLessThan(55);
     } finally {
       constants.LAWN_PRICING_V2.minimumPerVisitAfterDiscount = prior;
+    }
+  });
+});
+
+describe('lawn $55/application minimum, honest display on the public ladder (owner 2026-11-28)', () => {
+  const { clampLawnLadderEntry } = require('../routes/estimate-public');
+  const row = { monthlyBase: 43, monthly: 38.7, annual: 464.4, perTreatment: 51.6, visits: 9, manualDiscount: null, marginFloorArmed: false, programMinMonthly: 0 };
+
+  test('a new quote clamps the discounted cadence at $55/application and says so', () => {
+    const clamped = clampLawnLadderEntry({ ...row, netMinPerVisit: 55 });
+    expect([clamped.monthly, clamped.annual, clamped.perTreatment]).toEqual([41.25, 495, 55]);
+    expect(clamped.netMinimumApplied).toBe(true);
+    expect(clamped.flooredAtMinimum).toBe(false);
+  });
+
+  test('a cadence already above the minimum is untouched, and a legacy replay (no net minimum) keeps its stored numbers', () => {
+    const above = clampLawnLadderEntry({ ...row, monthly: 45, annual: 540, perTreatment: 60, netMinPerVisit: 55 });
+    expect([above.monthly, above.annual, above.perTreatment]).toEqual([45, 540, 60]);
+    expect(above.netMinimumApplied).toBeFalsy();
+    const legacy = clampLawnLadderEntry({ ...row, netMinPerVisit: 0 });
+    expect([legacy.monthly, legacy.annual, legacy.perTreatment]).toEqual([38.7, 464.4, 51.6]);
+  });
+
+  test('every cadence nets $55/application: 6, 9 and 12 applications', () => {
+    for (const visits of [6, 9, 12]) {
+      const c = clampLawnLadderEntry({ ...row, visits, monthly: 20, annual: 240, perTreatment: 240 / visits, netMinPerVisit: 55 });
+      expect(c.perTreatment).toBeGreaterThanOrEqual(55);
+      expect(c.perTreatment).toBeLessThan(55.01);
+    }
+  });
+});
+
+describe('lawn $55/application minimum on inputs-only ladders and split cards (owner 2026-11-28)', () => {
+  const { lawnFrequenciesFromEngineResult, frequencyFromTreatmentRow } = require('../routes/estimate-public');
+  const silverEngine = (extra = {}) => generateEstimate(baseInput({
+    homeSqFt: 2720,
+    lotSqFt: 7200,
+    measuredTurfSf: 1450,
+    features: { complexity: 'simple' },
+    services: { pest: { frequency: 'quarterly' }, lawn: { track: 'st_augustine', lawnFreq: 9 } },
+    ...extra,
+  }));
+
+  test('an inputs-only estimate (no stored lawn rows) re-clamps every cadence at $55/application', () => {
+    const result = silverEngine();
+    const pestFree = generateEstimate(baseInput({ measuredTurfSf: 1450, existingWaveGuardTier: 'silver', services: { lawn: { track: 'st_augustine', lawnFreq: 9 } } }));
+    for (const engineResult of [pestFree]) {
+      const ladder = lawnFrequenciesFromEngineResult(engineResult, { engineInputs: { services: { lawn: { track: 'st_augustine' } } } });
+      expect(ladder.length).toBeGreaterThan(0);
+      for (const entry of ladder) expect(entry.perTreatment).toBeGreaterThanOrEqual(55);
+    }
+    expect(result.pricingMetadata.legacyLawnMinRaiseList).toBe(false);
+  });
+
+  test('an inputs-only estimate generated under a legacy stamp keeps the old (unclamped) ladder', () => {
+    const legacy = generateEstimate(baseInput({ legacyLawnMinRaiseList: true, measuredTurfSf: 1450, existingWaveGuardTier: 'silver', services: { lawn: { track: 'st_augustine', lawnFreq: 9 } } }));
+    const ladder = lawnFrequenciesFromEngineResult(legacy, { engineInputs: { services: { lawn: { track: 'st_augustine' } } } });
+    for (const entry of ladder) expect(entry.minimumAfterDiscountApplied).toBeUndefined();
+  });
+
+  test('a split lawn card keeps the minimum markers from its treatment row', () => {
+    const row = { service: 'lawn_care', label: 'Lawn Care', perTreatment: 57.33, displayPrice: 55, visitsPerYear: 9, minimumAfterDiscountApplied: true, minimumAfterDiscountPerVisit: 55 };
+    const freq = frequencyFromTreatmentRow({ key: 'quarterly', label: 'Quarterly' }, 'lawn_care', row, { service: 'lawn_care' });
+    expect(freq.minimumAfterDiscountApplied).toBe(true);
+    expect(freq.minimumAfterDiscountPerVisit).toBe(55);
+    const plain = frequencyFromTreatmentRow({ key: 'quarterly', label: 'Quarterly' }, 'lawn_care', { ...row, minimumAfterDiscountApplied: undefined }, { service: 'lawn_care' });
+    expect(plain.minimumAfterDiscountApplied).toBeUndefined();
+  });
+});
+
+describe('lawn minimum markers on tiers the engine already lifted (owner 2026-11-28)', () => {
+  const { lawnFrequenciesFromEngineResult, lawnFrequenciesFromResultStats } = require('../routes/estimate-public');
+  const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+  const small = () => generateEstimate(baseInput({ measuredTurfSf: 1450, services: { lawn: { track: 'st_augustine', lawnFreq: 9 } } }));
+
+  test('engine-result ladder: a small lawn with no discount still says the minimum applies', () => {
+    const ladder = lawnFrequenciesFromEngineResult(small(), { engineInputs: { services: { lawn: { track: 'st_augustine' } } } });
+    expect(ladder.length).toBeGreaterThan(0);
+    for (const entry of ladder) {
+      expect(entry.perTreatment).toBeGreaterThanOrEqual(55);
+      expect(entry.minimumAfterDiscountApplied).toBe(true);
+      expect(entry.minimumAfterDiscountPerVisit).toBe(55);
+    }
+  });
+
+  test('stored-row ladder (mapped result): the tier provenance carries the marker', () => {
+    const estimate = small();
+    const stored = { engineResult: estimate, result: mapV1ToLegacyShape(estimate) };
+    const ladder = lawnFrequenciesFromResultStats(stored);
+    expect(ladder.length).toBeGreaterThan(0);
+    for (const entry of ladder) expect(entry.minimumAfterDiscountPerVisit).toBe(55);
+  });
+});
+
+describe('a discount blocked on the selected cadence still prices alternates (owner 2026-11-28)', () => {
+  const { lawnFrequenciesFromEngineResult, lawnFrequenciesFromResultStats } = require('../routes/estimate-public');
+  const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+  const quote = (lawnFreq) => generateEstimate(baseInput({
+    measuredTurfSf: 2870,
+    manualDiscount: { type: 'FIXED', value: 50 },
+    services: { lawn: { track: 'st_augustine', lawnFreq } },
+  }));
+  const inputs = { engineInputs: { services: { lawn: { track: 'st_augustine' } } } };
+
+  test('both ladders match the engine on the 9-application cadence', () => {
+    const selected12 = quote(12);
+    const engine9 = quote(9);
+    const engine9Annual = engine9.summary.recurringAnnualAfterDiscount;
+    expect(engine9Annual).toBeCloseTo(495, 2);
+    const stored = { engineResult: selected12, result: mapV1ToLegacyShape(selected12) };
+    for (const ladder of [lawnFrequenciesFromEngineResult(selected12, inputs), lawnFrequenciesFromResultStats(stored)]) {
+      const enhanced = ladder.find((e) => e.key === 'enhanced');
+      expect(enhanced).toBeDefined();
+      expect(enhanced.annual).toBeCloseTo(engine9Annual, 2);
+      for (const entry of ladder) expect(entry.perTreatment).toBeGreaterThanOrEqual(55);
+    }
+  });
+
+  test('an operator-authorized below-minimum cadence drops the minimum marker; alternates keep it', () => {
+    const breached = generateEstimate(baseInput({
+      measuredTurfSf: 1450,
+      manualDiscount: { type: 'FIXED', value: 50, floorBreachAcknowledged: true },
+      services: { lawn: { track: 'st_augustine', lawnFreq: 9 } },
+    }));
+    const stored = { engineResult: breached, result: mapV1ToLegacyShape(breached) };
+    for (const ladder of [lawnFrequenciesFromEngineResult(breached, { ...inputs, engineResult: breached }), lawnFrequenciesFromResultStats(stored)]) {
+      const authorized = ladder.find((e) => e.key === 'enhanced');
+      expect(authorized.perTreatment).toBeLessThan(55);
+      expect(authorized.minimumAfterDiscountApplied).toBeUndefined();
+      expect(ladder.some((e) => e.key !== 'enhanced' && e.minimumAfterDiscountApplied === true)).toBe(true);
     }
   });
 });

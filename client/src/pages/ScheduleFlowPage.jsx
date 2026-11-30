@@ -38,6 +38,7 @@ import { estimateCard } from '../components/estimate/cardStyles';
 import { WavesShell, CustomerColumn, PublicStateCard, BackToAccountButton } from '../components/brand';
 import Icon from '../components/Icon';
 import { useGlassSurface } from '../glass/glass-engine';
+import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import SchedulePicker, { sameSlot, rankBestTimes, SchedulePickerStyles } from '../components/booking/SchedulePicker';
 import { etParts } from '../lib/timezone';
 import VisitPrepPhotoForm from '../components/visit-prep/VisitPrepPhotoForm';
@@ -153,7 +154,7 @@ function ContactRow() {
   return (
     <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
       <a href={WAVES_SUPPORT_SMS_TEL} data-glass-accent="" style={{ ...PRIMARY_CTA, flex: 1 }}>Text Waves</a>
-      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass-accent="" style={{ ...PRIMARY_CTA, flex: 1 }}>Call Waves</a>
+      <a href={WAVES_SUPPORT_PHONE_TEL} data-glass="chip" style={{ ...PRIMARY_CTA, background: COLORS.white, color: COLORS.glassNavy, border: '1px solid #E7E2D7', flex: 1 }}>Call Waves</a>
     </div>
   );
 }
@@ -267,17 +268,52 @@ function HelpCard({ children }) {
   );
 }
 
-function EmptyTimesCard({ aiFiltered, serviceAreaUnavailable, locationReviewRequired, onRetry }) {
+async function retryFlowAvailability({
+  flow, resolvedAddress, load, listRequest, refreshInspectionAvailability, onRecovered,
+}) {
+  if (flow !== 'inspection' || !resolvedAddress) {
+    await load();
+    onRecovered();
+    return;
+  }
+  await listRequest(true, async (signal) => {
+    try {
+      const answer = await refreshInspectionAvailability({ signal });
+      if (signal?.aborted || !answer) return;
+      if (answer.availability || answer.state === 'out_of_area' || (answer.state && answer.state !== 'ok')) {
+        onRecovered();
+      }
+    } catch { /* keep the recoverable retry card visible on transient failure */ }
+  })();
+}
+
+function EmptyTimesCard({ aiFiltered, data, inspectionLike, isReservice, resolvedAddress, onRetry }) {
   // Inspection GET can answer state:'ok' with availability:null and
   // service_area_unavailable:true (the county lookup itself failed, not a
   // verdict either way — Codex pre-push P1, 2026-09-24). Same recoverable
   // wording InspectionAddressGate already uses for the POST version of this
   // failure, plus a retry action since there's no form to resubmit here.
-  if (serviceAreaUnavailable) {
+  const locationReviewRequired = isReservice && !!data?.location_review_required;
+  const serviceAreaUnavailable = inspectionLike && !!data?.service_area_unavailable;
+  const hasHeldAddress = inspectionLike && Boolean(resolvedAddress);
+  const availabilityFailed = !aiFiltered && (!inspectionLike || hasHeldAddress) && data?.availability === null && !data?.needs_address && !data?.booking_unavailable;
+  if (locationReviewRequired) {
+    return (
+      <Card>
+        <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>
+          We need to confirm your service address before we can schedule this re-service online. Text or call us and we&apos;ll take care of it.
+        </div>
+        <ContactRow />
+      </Card>
+    );
+  }
+  if (serviceAreaUnavailable || availabilityFailed) {
     return (
       <Card>
         <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55, marginBottom: 12 }}>
-          We couldn&apos;t confirm your service area just now. Please try again in a moment, or text or call us.
+          {serviceAreaUnavailable
+            ? "We couldn't confirm your service area just now. Please try again in a moment, or text or call us."
+            : "We couldn't load open times just now. Please try again in a moment, or text or call us."}
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button
@@ -289,16 +325,6 @@ function EmptyTimesCard({ aiFiltered, serviceAreaUnavailable, locationReviewRequ
           >
             Try again
           </button>
-        </div>
-        <ContactRow />
-      </Card>
-    );
-  }
-  if (locationReviewRequired) {
-    return (
-      <Card>
-        <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>
-          We need to confirm your service address before we can schedule this re-service online. Text or call us and we&apos;ll take care of it.
         </div>
         <ContactRow />
       </Card>
@@ -1026,11 +1052,11 @@ function rescheduleHeroStory(data) {
 }
 
 // "Our best times for you": hidden while an AI search narrows the calendar
-// (except under the re-service rank profile; see the comment at the prop) and
-// on a page waiting for the customer's pick, whose times card already lists
-// the ranked times.
-function pickerRankedSlots(availability, aiFiltered, pickView) {
-  if (pickView || (aiFiltered && availability?.rank_profile !== 'reservice')) return null;
+// (except on the re-service flow, whose search response carries the ranked
+// strip over the searched window) and on a page waiting for the customer's
+// pick, whose times card already lists the ranked times.
+function pickerRankedSlots(availability, aiFiltered, pickView, flow) {
+  if (pickView || (aiFiltered && flow !== 'reservice')) return null;
   return availability?.slots;
 }
 
@@ -1185,8 +1211,8 @@ function AlreadyBookedCard({ lane }) {
 }
 
 // Posts VisitPrepPhotoForm's FormData to the re-service photo route for the
-// visit just booked (GATE_RESERVICE_PHOTOS). Same error shape as
-// AppointmentPage's submitVisitPrepPhotos so the form maps it the same way.
+// visit just booked. Same error shape as AppointmentPage's
+// submitVisitPrepPhotos so the form maps it the same way.
 async function submitReservicePhotos(token, visitId, formData) {
   const res = await fetch(`${API_BASE}/public/reservice/${token}/visits/${visitId}/photos`, {
     method: 'POST',
@@ -1242,8 +1268,8 @@ function ReserviceSuccessCard({ result }) {
           </a>
         ) : null}
       </Card>
-      {/* GATE_RESERVICE_PHOTOS: key absent (gate off) renders nothing — the
-          success card is unchanged. Photos are optional. */}
+      {/* Key absent (GATE_VISIT_PREP_PHOTOS off or visit ineligible) renders
+          nothing — the success card is unchanged. Photos are optional. */}
       {prepPhotos?.visitId ? (
         <Card data-testid="reservice-photos-card">
           <VisitPrepPhotoForm
@@ -1275,12 +1301,10 @@ function ReserviceCoveredView({ data }) {
 
 // Hero (eyebrow → title → intro) plus the "what needs another look"
 // card: the lane choice when more than one plan family is bookable, the
-// optional one-tap pest chips (GATE_RESERVICE_PEST_CHIPS — data.pestChoices
-// absent entirely while the gate is dark, so this renders nothing extra),
-// and the details line the tech preps from.
+// one-tap pest chips, and the required details line the tech preps from.
 function ReserviceHero({
   data, bookableLanes, selectedLane, onSelectLane, details, onDetails,
-  selectedPests, onTogglePest,
+  selectedPests, onTogglePest, submitting = false,
 }) {
   const pestChoices = data?.pestChoices?.[selectedLane] || null;
   return (
@@ -1311,6 +1335,7 @@ function ReserviceHero({
                   <button
                     key={lane.key}
                     type="button"
+                    disabled={submitting}
                     {...(active ? { 'data-glass-accent': '' } : { 'data-glass': 'chip' })}
                     onClick={() => onSelectLane(lane.key)}
                     style={{
@@ -1319,7 +1344,8 @@ function ReserviceHero({
                       border: `2px solid ${active ? COLORS.glassNavy : '#E7E2D7'}`,
                       borderRadius: 999,
                       padding: '9px 16px',
-                      cursor: 'pointer',
+                      cursor: submitting ? 'not-allowed' : 'pointer',
+                      opacity: submitting ? 0.65 : 1,
                       fontFamily: FONT_BODY,
                       fontSize: 14,
                       fontWeight: 700,
@@ -1366,15 +1392,8 @@ function ReserviceHero({
           </div>
         ) : null}
         <label htmlFor="reservice-details" style={{ display: 'block', fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-          {data?.detailsRequired ? (
-            // GATE_RESERVICE_DETAILS_REQUIRED (owner 2026-10-02): any text
-            // counts; a pest chip alone does not replace the box.
-            <>{pestChoices ? 'Tell us a little more' : 'What are you seeing?'} <span style={{ fontWeight: 500, color: S.body }}>(helps your tech come prepared)</span></>
-          ) : pestChoices ? (
-            <>Anything else? <span style={{ fontWeight: 500, color: S.body }}>(optional)</span></>
-          ) : (
-            <>What are you seeing? <span style={{ fontWeight: 500, color: S.body }}>(optional — helps your tech prep)</span></>
-          )}
+          {pestChoices ? 'Tell us a little more' : 'What are you seeing?'}{' '}
+          <span style={{ fontWeight: 500, color: S.body }}>(helps your tech come prepared)</span>
         </label>
         <textarea
           id="reservice-details"
@@ -1383,8 +1402,8 @@ function ReserviceHero({
           onChange={(e) => onDetails(e.target.value)}
           maxLength={400}
           rows={2}
-          required={!!data?.detailsRequired}
-          aria-required={data?.detailsRequired ? 'true' : undefined}
+          required
+          aria-required="true"
           placeholder="Ants are back along the kitchen window"
           style={{
             width: '100%', boxSizing: 'border-box', resize: 'vertical',
@@ -1837,11 +1856,11 @@ const FLOWS = {
     },
     Hero: ReserviceHero,
     Success: ({ result }) => <ReserviceSuccessCard result={result} />,
-    canConfirm: ({ lane, data, details }) => !!lane && (!data?.detailsRequired || !!details?.trim()),
-    actionLabel: ({ submitting, lane, data, details }) => {
+    canConfirm: ({ lane, details }) => !!lane && !!details?.trim(),
+    actionLabel: ({ submitting, lane, details }) => {
       if (submitting) return 'Booking…';
       if (!lane) return 'Pick what needs another look above';
-      if (data?.detailsRequired && !details?.trim()) return 'Tell us what you’re seeing above';
+      if (!details?.trim()) return 'Tell us what you’re seeing above';
       return `Book ${'→'} free`;
     },
     payload: ({ slot, lane, details, pests }) => ({
@@ -1849,12 +1868,10 @@ const FLOWS = {
       date: slot.date,
       start_time: slot.start_time,
       details: details.trim() || undefined,
-      // Only sent when at least one chip is selected (GATE_RESERVICE_PEST_CHIPS
-      // absent/off customers never see chips, so this is always undefined then).
+      // Only sent when at least one chip is selected.
       ...(pests && pests.length ? { pests } : {}),
     }),
     // ALREADY_BOOKED / NOT_ELIGIBLE: office booked one, plan lapsed.
-    // DETAILS_REQUIRED: GATE_RESERVICE_DETAILS_REQUIRED flipped on after load.
     stateChangedCodes: ['ALREADY_BOOKED', 'NOT_ELIGIBLE', 'DETAILS_REQUIRED'],
     stateChangedMessage: 'Your re-service options just updated — here is the latest.',
     pickedNote: () => null,
@@ -1944,6 +1961,8 @@ FLOWS.assessment = {
 // search, a result or an out-of-area stop (pre-push P1 on 5ea559c939).
 export default function ScheduleFlowRoute(props) {
   const { token } = useParams();
+  useNoIndexMeta();
+  usePageTitle('Schedule Your Service | Waves Pest Control');
   return <ScheduleFlowPage key={token} {...props} />;
 }
 
@@ -1982,9 +2001,9 @@ function ScheduleFlowPage({ flow }) {
   // the filter — a stale "Two openings Tuesday afternoon" line must not sit
   // above the unfiltered calendar.
   const [aiSession, setAiSession] = useState(0);
-  // Re-service only: which plan family, the optional details line, and any
-  // one-tap pest chips selected (GATE_RESERVICE_PEST_CHIPS). Chips are kept
-  // per lane, so a lawn selection can never ride into a pest booking.
+  // Re-service only: which plan family, the required details line, and any
+  // one-tap pest chips selected. Chips are kept per lane, so a lawn selection
+  // can never ride into a pest booking.
   const [selectedLane, setSelectedLane] = useState(null);
   const [details, setDetails] = useState('');
   const [pestsByLane, setPestsByLane] = useState({});
@@ -2222,11 +2241,19 @@ function ScheduleFlowPage({ flow }) {
         setOutOfArea({ county: body.county || null, ticket: body.waitlist_ticket || null });
         return { ...body, state: 'out_of_area' };
       }
+      if (res.status === 503 && body.error === 'service_area_unavailable') {
+        mergeData({ availability: null, needs_address: false, service_area_unavailable: true });
+        return { ...body, state: 'ok', availability: null, service_area_unavailable: true };
+      }
       if (!res.ok) throw new Error(body.error || 'availability refresh failed');
       // A terminal state (already_booked / converted / gone) replaces the
       // page, as the gate and the slot search do (Codex #4737 r11 pre-push P1).
       if (body.state && body.state !== 'ok') setData(body);
-      else mergeData({ availability: body.availability, needs_address: false });
+      else mergeData({
+        availability: body.availability,
+        needs_address: false,
+        service_area_unavailable: Boolean(body.service_area_unavailable),
+      });
       return body;
     }
     const res = await fetch(availabilityUrl, { signal });
@@ -2293,7 +2320,7 @@ function ScheduleFlowPage({ flow }) {
     if (body.availability) {
       // The pick survives when the results still offer it (see the
       // availability effect above); otherwise that effect clears it.
-      setData((prev) => (prev ? { ...prev, availability: body.availability, ...withNextVisit(body, prev) } : prev));
+      setData((prev) => (prev ? { ...prev, availability: body.availability, service_area_unavailable: false, ...withNextVisit(body, prev) } : prev));
       setSubmitError(null);
       setAiFiltered(true);
     }
@@ -2315,13 +2342,31 @@ function ScheduleFlowPage({ flow }) {
     } catch { /* keep the filtered calendar + reset link */ }
   });
 
+  const retryAvailability = () => retryFlowAvailability({
+    flow,
+    resolvedAddress,
+    load,
+    listRequest,
+    refreshInspectionAvailability,
+    onRecovered: () => {
+      setSearchClosed(false);
+      setSubmitError(null);
+      setAiFiltered(false);
+      setAiSession((n) => n + 1);
+    },
+  });
+
   // The slot is explicit: the inline Book passes the selection, EmailPickCard
   // its own emailed time — still bookable after the customer browsed another
   // day (which clears the selection). fromTop routes errors to that card.
   // resultMarks rides into the success result ({ wePicked: true } from the
   // customer-pick card's "you pick for me").
+  // Synchronous lock preventing rapid double-taps from firing two concurrent
+  // booking POSTs before React re-renders `submitting: true`.
+  const submittingRef = useRef(false);
   const confirm = async (slotToBook, fromTop, resultMarks) => {
-    if (!slotToBook || submitting || listing.controller || !cfg.canConfirm({ lane: selectedLane, data, details })) return;
+    if (submittingRef.current || !slotToBook || listing.controller || !cfg.canConfirm({ lane: selectedLane, data, details })) return;
+    submittingRef.current = true;
     setBookedFromTop(fromTop);
     setSubmitting(true);
     setSubmitError(null);
@@ -2401,7 +2446,7 @@ function ScheduleFlowPage({ flow }) {
           setData((prev) => (prev ? { ...prev, lead: body.lead || { ...prev.lead, address_display: null } } : prev));
         }
         if (body.availability) {
-          setData((prev) => (prev ? { ...prev, availability: body.availability, ...withNextVisit(body, prev) } : prev));
+          setData((prev) => (prev ? { ...prev, availability: body.availability, service_area_unavailable: false, ...withNextVisit(body, prev) } : prev));
         } else if (inspectionLike) {
           // The server's own refresh attempt came back empty — fall back
           // to a client-side refresh through the SAME address-aware helper
@@ -2476,6 +2521,7 @@ function ScheduleFlowPage({ flow }) {
       if (pageRequests.signal.aborted) return;
       setSubmitError('Something went wrong. Please try again, or text us and we\'ll help.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -2509,8 +2555,9 @@ function ScheduleFlowPage({ flow }) {
         selectedSlot={selectedSlot}
         bookableLanes={bookableLanes}
         selectedLane={selectedLane}
+        submitting={submitting}
         onSelectLane={(lane) => {
-          if (lane === selectedLane) return;
+          if (submittingRef.current || lane === selectedLane) return;
           loadAbortRef.current?.abort();
           setSelectedSlot(null);
           setSubmitError(null);
@@ -2588,22 +2635,13 @@ function ScheduleFlowPage({ flow }) {
         <SchedulePicker
           availability={data?.availability}
           // Every other flow hides "Our best times for you" once an AI
-          // search narrows the calendar. Re-service (GATE_RESERVICE_RANK_AFTER_NEW,
-          // Codex r2 P2 on #4926) keeps its ranked strip visible for search
-          // results too — find-slots' response carries the SAME rankProfile-
-          // ranked `availability.slots` GET does, over the searched window,
-          // so hiding it here was throwing away the whole point of the
-          // profile for the one search a customer is most likely to run.
-          // Keyed on `availability.rank_profile` (stamped by
-          // reservice-public.js's reserviceAvailabilityPayload ONLY while
-          // the gate is actually live — never on flow==='reservice' alone),
-          // so the kill switch genuinely restores the old post-search UI
-          // instead of leaving this exception permanently on for the route
-          // (pre-push audit r3 P1 on #4926).
-          // A visit waiting for the customer's pick lists its ranked times in
-          // the card above, so the strip would only repeat them
+          // search narrows the calendar. Re-service keeps its ranked strip
+          // visible for search results too — find-slots' response carries the
+          // same rankProfile-ranked `availability.slots` GET does, over the
+          // searched window. A visit waiting for the customer's pick lists its
+          // ranked times in the card above, so the strip would only repeat them
           // (pickerRankedSlots).
-          rankedSlots={pickerRankedSlots(data?.availability, aiFiltered, pickView)}
+          rankedSlots={pickerRankedSlots(data?.availability, aiFiltered, pickView, flow)}
           selectedDate={selectedDay?.date || null}
           onSelectDay={(date) => {
             setSelectedDate(date);
@@ -2641,9 +2679,11 @@ function ScheduleFlowPage({ flow }) {
           empty={(
             <EmptyTimesCard
               aiFiltered={aiFiltered}
-              serviceAreaUnavailable={inspectionLike && !!data?.service_area_unavailable}
-              locationReviewRequired={flow === 'reservice' && !!data?.location_review_required}
-              onRetry={load}
+              data={data}
+              inspectionLike={inspectionLike}
+              isReservice={flow === 'reservice'}
+              resolvedAddress={resolvedAddress}
+              onRetry={retryAvailability}
             />
           )}
         />

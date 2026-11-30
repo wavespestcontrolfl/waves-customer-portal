@@ -740,6 +740,38 @@ function isLiveObligationRow(row, today) {
   return !isCallbackRow(row) && !isOneTimeBookingSource(row.source);
 }
 
+// monthly_nth_weekday (e.g. 2nd Tuesday) advances one month per visit in
+// recurring-appointment-seeder nextRecurringDate(), so it is a monthly plan too.
+const MONTHLY_PLAN_PATTERNS = new Set(['monthly', 'every_month', '12', 'monthly_nth_weekday']);
+async function hasActiveMonthlyCommercialPestPlan(database, customerId) {
+  if (!database || !customerId) return false;
+  try {
+    const cols = await database('scheduled_services').columnInfo();
+    const freqCol = cols.recurring_pattern
+      ? 'recurring_pattern'
+      : (cols.recurrence_pattern ? 'recurrence_pattern' : (cols.frequency ? 'frequency' : null));
+    if (!freqCol) return false;
+    const selectCols = ['service_type', 'status', 'scheduled_date', freqCol];
+    if (cols.source) selectCols.push('source');
+    if (cols.followup_included) selectCols.push('followup_included');
+    if (cols.is_callback) selectCols.push('is_callback');
+    let q = database('scheduled_services')
+      .where({ customer_id: customerId })
+      .whereNotIn('status', TERMINAL_STATUSES);
+    if (cols.is_recurring) q = q.where({ is_recurring: true });
+    const rows = await q.select(selectCols);
+    const today = require('../utils/datetime-et').etDateString();
+    return rows.some((r) => {
+      if (!isLiveObligationRow(r, today)) return false;
+      const svc = String(r.service_type || '').toLowerCase();
+      const freq = String(r[freqCol] || '').toLowerCase();
+      return svc.includes('commercial') && svc.includes('pest') && MONTHLY_PLAN_PATTERNS.has(freq);
+    });
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   TERMINAL_STATUSES,
   loadLiveRecurringObligationRows,
@@ -758,6 +790,7 @@ module.exports = {
   ownershipKeysForRow,
   isMembershipCustomerRow,
   isActivePlanCustomer,
+  hasActiveMonthlyCommercialPestPlan,
   NON_MEMBERSHIP_TIER_KEYS,
   notMembershipCustomerSql,
 };

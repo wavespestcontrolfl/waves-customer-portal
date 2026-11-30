@@ -40,8 +40,8 @@ const persistedSchema = require('./call-extraction.persisted.schema.json');
 // (same enum as additional_properties[].occupancy),
 // property.service_address_is_primary_residence, and
 // additional_properties[].is_primary_residence. All optional/nullable: older
-// payloads still validate. Consumed by property-role-proposals (gated,
-// GATE_CALL_PROPERTY_ROLE) — fill-or-park, never a silent primary flip.
+// payloads still validate. Consumed by property-role-proposals — fill-or-park,
+// never a silent primary flip.
 // 1.12.0: additive — service_request.price object (call-agent audit
 // 2026-09-23: quoted_price_usd's accepted-total-only rule left every
 // unaccepted, ranged, unit-bearing, or prepay/tier price null). Captures

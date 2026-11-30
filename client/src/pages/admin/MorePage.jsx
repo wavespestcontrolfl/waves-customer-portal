@@ -1,5 +1,5 @@
-import { useState, useSyncExternalStore } from "react";
-import { clearStaffDeviceData } from "../../lib/adminAuth";
+import { useId, useState, useSyncExternalStore } from "react";
+import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../../lib/adminAuth";
 import { fieldViewReadiness, subscribeFieldViewReadiness, warmFieldViewLanding } from "../../lib/fieldView";
 import { Link, Navigate, useNavigate, useOutletContext } from "react-router-dom";
 import {
@@ -21,7 +21,6 @@ import { clearScheduleSaveNotices } from "../../components/schedule/ScheduleSave
 import { Switch, UiSurface } from "../../components/ui";
 import { PinnedWorkspaceLinks, WorkspaceGroup, WorkspaceLink } from "../../components/admin/AdminWorkspaceNavigation";
 import useAdminNavigation from "../../hooks/useAdminNavigation";
-import { releaseInAppPush } from "../../native/wavesAdminPush";
 
 // The Settings leaves this page lists inline: every entry of the former
 // mobile Settings index whose destination is NOT already a nav row or tab
@@ -70,6 +69,33 @@ function FieldViewRow({ navigation }) {
   );
 }
 
+// Per-device Dark mode switch for all staff roles. Applies immediately in the
+// current session even when storage is blocked, and notes when not saved.
+function DarkModeRow({ navigation }) {
+  const labelId = useId();
+  const hintId = useId();
+  const darkMode = navigation.darkMode === true;
+  const [notSaved, setNotSaved] = useState(false);
+  const change = (on) => {
+    const saved = navigation.setDarkMode(on);
+    setNotSaved(saved === false);
+  };
+  return (
+    <section className="mt-2">
+      <ul className="list-none pl-0 my-0 bg-white border-y border-hairline border-zinc-200 divide-y divide-zinc-200/70">
+        <li className="flex items-center gap-3 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <div id={labelId} className="text-14 text-zinc-900">Dark mode</div>
+            <div id={hintId} className="text-14 text-zinc-500">Dark colors across Waves Admin on this device.</div>
+            {notSaved && <div role="status" className="text-14 text-zinc-700">Applied for now, but this device&apos;s storage is full or blocked.</div>}
+          </div>
+          <Switch checked={darkMode} onChange={change} aria-labelledby={labelId} aria-describedby={hintId} />
+        </li>
+      </ul>
+    </section>
+  );
+}
+
 export default function MorePage() {
   const navigate = useNavigate();
   // The "More" menu is a mobile-only nav surface (its root is `md:hidden`, so
@@ -86,14 +112,17 @@ export default function MorePage() {
   if (!isMobile) return <Navigate to="/admin" replace />;
 
   const handleLogout = () => {
-    // Waves Admin: this iPhone stops getting staff alerts (needs the token).
-    void releaseInAppPush();
+    // Server logout, browser Web Push release, and iOS push release all need
+    // the bearer token BEFORE localStorage is cleared.
+    const token = getAdminAuthToken();
+    void notifyServerLogout(token);
+    void releaseWebPushOnSignOut(token);
+    clearStaffDeviceData();
     clearEmailDrafts();
     clearScheduleSaveNotices();
     localStorage.removeItem("waves_admin_token");
     localStorage.removeItem("waves_admin_user");
-    clearStaffDeviceData();
-    refetchFlags();
+    Promise.resolve(refetchFlags()).catch(() => {});
     navigate("/admin/login", { replace: true });
   };
 
@@ -132,6 +161,7 @@ export default function MorePage() {
         }) : <WorkspaceGroup key={group.id} group={group} source="more" />))}
       </UiSurface>}
       {navigation && currentRole === "admin" && <FieldViewRow navigation={navigation} />}
+      {navigation && <DarkModeRow navigation={navigation} />}
       {visibleSettingsLeaves.length > 0 && (
         <section className="mt-2">
           {" "}

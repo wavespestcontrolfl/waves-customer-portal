@@ -40,10 +40,11 @@ export default function useStaffSession() {
   const patch = (next) => setSession((current) => ({ ...current, ...next }));
   const restart = (next) => { patch(next); setVerifyRun((n) => n + 1); };
   // Token, stored profile, saved route and pass go; `to` is where the person
-  // lands (sign-in, or the reset flow with its `state`).
+  // lands (sign-in, or the reset flow with its `state`). Release device data
+  // (including iOS push unregistration) BEFORE deleting the token.
   const endSession = (to, state) => {
-    SESSION_KEYS.forEach((key) => localStorage.removeItem(key));
     clearStaffDeviceData();
+    SESSION_KEYS.forEach((key) => localStorage.removeItem(key));
     patch({ user: null, status: "checking" });
     refetchFlags().catch(() => {});
     navigate(to, { replace: true, state });

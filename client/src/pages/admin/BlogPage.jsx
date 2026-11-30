@@ -5,22 +5,20 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import {
   Bot,
   CalendarDays,
-  Database,
   FileCheck2,
   FileText,
   Newspaper,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 
-// Content Engine + Registry are folded into this page as tabs (Autopilot /
-// Registry) rather than living as their own Marketing nav items; both are
-// rendered `embedded` so their own AdminCommandHeader is suppressed and this
-// page's header is the single header. Lazy-loaded to match the ContentCalendar
-// tab — heavy optional surfaces stay out of the base blog chunk.
+// Content Engine is folded into this page as the Autopilot tab rather than
+// living as its own Marketing nav item; rendered `embedded` so its own
+// AdminCommandHeader is suppressed and this page's header stays singular.
+// Lazy-loaded to match ContentCalendar so heavy optional surfaces stay out
+// of the base blog chunk.
 const AutonomousContentReviewPage = lazyPanel(
   () => import("./AutonomousContentReviewPage"),
 );
-const ContentRegistryPage = lazyPanel(() => import("./ContentRegistryPage"));
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // Tier 2 token pass: preserve the existing inline-style architecture while
@@ -165,8 +163,8 @@ const SAVE_STOPS_AT_PORTAL = {
   pr_open:
     "Saved edits do not update this preview. Approving it publishes the preview as it is.",
   merged:
-    "Saved edits do not update the live page. To change it, unpublish, edit, then publish again.",
-  live: "Saved edits do not update the live page. To change it, unpublish, edit, then publish again.",
+    "Saved edits stay in the portal until you click Publish Update (preview). No need to unpublish the live page.",
+  live: "Saved edits stay in the portal until you click Publish Update (preview). No need to unpublish the live page.",
   unpublish_pending:
     "Saved edits do not reach the site. This post is being removed.",
 };
@@ -499,17 +497,14 @@ function PostList({ status, onSelectPost }) {
 // =========================================================================
 function PostEditor({ post, onBack, onUpdate }) {
   const [editing, setEditing] = useState(post);
-  const [optimizing, setOptimizing] = useState(false);
   const [astroPublishing, setAstroPublishing] = useState(false);
   const [astroMerging, setAstroMerging] = useState(false);
   const [astroRefreshing, setAstroRefreshing] = useState(false);
   const [astroUnpublishing, setAstroUnpublishing] = useState(false);
   const [refreshError, setRefreshError] = useState(null);
-  const [regeneratingImage, setRegeneratingImage] = useState(false);
-  const [imageError, setImageError] = useState(null);
   const [authors, setAuthors] = useState([]);
   const [serviceAreas, setServiceAreas] = useState([]);
-  const [optimization, setOptimization] = useState(
+  const [optimization] = useState(
     post.optimization_suggestions
       ? typeof post.optimization_suggestions === "string"
         ? JSON.parse(post.optimization_suggestions)
@@ -553,47 +548,6 @@ function PostEditor({ post, onBack, onUpdate }) {
       ? serviceAreaTags.filter((c) => c !== city)
       : [...serviceAreaTags, city];
     setEditing((prev) => ({ ...prev, service_areas_tag: next }));
-  };
-
-  const handleRegenerateImage = async () => {
-    if (regeneratingImage) return;
-    setRegeneratingImage(true);
-    setImageError(null);
-    try {
-      const r = await fetch(
-        `${API_BASE}/admin/content/blog/${post.id}/regenerate-image`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-            "Content-Type": "application/json",
-          },
-          // The server plans from the saved post type and refuses an unsaved
-          // type change that would change the picture rules.
-          body: JSON.stringify({ post_type: editing.post_type || null }),
-        },
-      );
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
-      if (d.post) setEditing((prev) => ({ ...prev, ...serverOwnedFields(d.post) }));
-    } catch (err) {
-      setImageError(err.message || "Image generation failed");
-    }
-    setRegeneratingImage(false);
-  };
-
-  const handleOptimize = async () => {
-    setOptimizing(true);
-    try {
-      const result = await adminPost(
-        `/admin/content/blog/${post.id}/optimize`,
-        {},
-      );
-      setOptimization(result.optimization);
-    } catch (err) {
-      alert(`Optimize failed: ${err.message}`);
-    }
-    setOptimizing(false);
   };
 
   const handleSave = async ({ notify = true } = {}) => {
@@ -647,13 +601,13 @@ function PostEditor({ post, onBack, onUpdate }) {
   };
 
   const handlePublishAstro = async () => {
-    try {
-      await handleSave({ notify: false });
-    } catch {
-      return;
-    }
     setAstroPublishing(true);
     try {
+      try {
+        await handleSave({ notify: false });
+      } catch {
+        return;
+      }
       const result = await adminPost(
         `/admin/content/blog/${post.id}/publish-astro`,
         {},
@@ -668,8 +622,9 @@ function PostEditor({ post, onBack, onUpdate }) {
       }));
     } catch (err) {
       alert("Astro publish failed: " + err.message);
+    } finally {
+      setAstroPublishing(false);
     }
-    setAstroPublishing(false);
   };
 
   const handleMergeAstro = async () => {
@@ -1419,29 +1374,6 @@ function PostEditor({ post, onBack, onUpdate }) {
           <div style={{ fontSize: 15, fontWeight: 500, color: D.heading }}>
             Content
           </div>{" "}
-          <div style={{ display: "flex", gap: 8 }}>
-            {editing.content && (
-              <>
-                {" "}
-                <button
-                  onClick={handleOptimize}
-                  disabled={optimizing}
-                  style={{
-                    padding: "6px 14px",
-                    borderRadius: 6,
-                    border: `1px solid ${D.amber}`,
-                    background: "transparent",
-                    color: D.amber,
-                    fontSize: 14,
-                    cursor: "pointer",
-                    opacity: optimizing ? 0.5 : 1,
-                  }}
-                >
-                  {optimizing ? "Optimizing..." : "Optimize"}
-                </button>{" "}
-              </>
-            )}
-          </div>{" "}
         </div>
         {/* Featured Image */}
         <div style={{ marginBottom: 12 }}>
@@ -1456,30 +1388,8 @@ function PostEditor({ post, onBack, onUpdate }) {
           >
             {" "}
             <label style={{ fontSize: 14, color: D.muted }}>
-              Featured Image (AI-generated)
+              Featured Image
             </label>{" "}
-            <button
-              type="button"
-              onClick={handleRegenerateImage}
-              disabled={regeneratingImage}
-              style={{
-                padding: "4px 10px",
-                borderRadius: 6,
-                fontSize: 14,
-                fontWeight: 500,
-                border: `1px solid ${D.teal}`,
-                background: "transparent",
-                color: D.teal,
-                cursor: "pointer",
-                opacity: regeneratingImage ? 0.5 : 1,
-              }}
-            >
-              {regeneratingImage
-                ? "Generating…"
-                : editing.featured_image_url
-                  ? "Regenerate image"
-                  : "Generate image"}
-            </button>{" "}
           </div>
           {editing.featured_image_url ? (
             <img
@@ -1505,20 +1415,7 @@ function PostEditor({ post, onBack, onUpdate }) {
                 lineHeight: 1.5,
               }}
             >
-              No hero image yet. Generate one before publishing to Astro.
-            </div>
-          )}
-          {imageError && (
-            <div
-              role="alert"
-              style={{
-                marginTop: 6,
-                color: D.red,
-                fontFamily: MONO,
-                fontSize: 14,
-              }}
-            >
-              Image not changed. Last attempt: {imageError}
+              No hero image on file. Attach a real field photo or licensed pest photo in a site PR.
             </div>
           )}
         </div>
@@ -2002,8 +1899,25 @@ function AstroPublishPanel({
               Refresh
             </button>{" "}
             <button
+              onClick={onPublish}
+              disabled={publishing || unpublishing}
+              style={{
+                padding: "10px 18px",
+                borderRadius: 8,
+                border: "none",
+                background: D.green,
+                color: D.white,
+                fontSize: 14,
+                fontWeight: 500,
+                cursor: "pointer",
+                opacity: publishing || unpublishing ? 0.5 : 1,
+              }}
+            >
+              {publishing ? "Opening Update PR…" : "Publish Update (preview)"}
+            </button>{" "}
+            <button
               onClick={onUnpublish}
-              disabled={unpublishing}
+              disabled={publishing || unpublishing}
               style={{
                 padding: "8px 14px",
                 borderRadius: 8,
@@ -2013,7 +1927,7 @@ function AstroPublishPanel({
                 fontSize: 14,
                 fontWeight: 500,
                 cursor: "pointer",
-                opacity: unpublishing ? 0.5 : 1,
+                opacity: publishing || unpublishing ? 0.5 : 1,
               }}
             >
               {unpublishing ? "Opening revert PR…" : "Unpublish"}
@@ -2041,8 +1955,25 @@ function AstroPublishPanel({
               </a>
             )}
             <button
+              onClick={onPublish}
+              disabled={publishing || unpublishing}
+              style={{
+                padding: "10px 18px",
+                borderRadius: 8,
+                border: "none",
+                background: D.green,
+                color: D.white,
+                fontSize: 14,
+                fontWeight: 500,
+                cursor: "pointer",
+                opacity: publishing || unpublishing ? 0.5 : 1,
+              }}
+            >
+              {publishing ? "Opening Update PR…" : "Publish Update (preview)"}
+            </button>{" "}
+            <button
               onClick={onUnpublish}
-              disabled={unpublishing}
+              disabled={publishing || unpublishing}
               style={{
                 padding: "8px 14px",
                 borderRadius: 8,
@@ -2052,7 +1983,7 @@ function AstroPublishPanel({
                 fontSize: 14,
                 fontWeight: 500,
                 cursor: "pointer",
-                opacity: unpublishing ? 0.5 : 1,
+                opacity: publishing || unpublishing ? 0.5 : 1,
               }}
             >
               {unpublishing ? "Opening revert PR…" : "Unpublish"}
@@ -2118,7 +2049,7 @@ function AstroPublishPanel({
         )}
       </div>
       {post.astro_publish_error &&
-        (status === "publish_failed" || status === "build_failed") && (
+        (status === "publish_failed" || status === "build_failed" || status === "live" || status === "merged") && (
           <div
             style={{
               marginTop: 10,
@@ -2561,7 +2492,6 @@ const TABS = [
   { key: "calendar", label: "Calendar", Icon: CalendarDays },
   { key: "audit", label: "Audit", Icon: FileCheck2 },
   { key: "autopilot", label: "Autopilot", Icon: Bot },
-  { key: "registry", label: "Registry", Icon: Database },
 ];
 
 // Post lifecycle statuses are a sub-filter inside the Posts tab (was four
@@ -2765,7 +2695,7 @@ export default function BlogPage() {
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Blog section"
-        navGridClassName="grid-cols-2 md:grid-cols-3 xl:grid-cols-5"
+        navGridClassName="grid-cols-2 md:grid-cols-4"
       />
       {tab === "audit" ? (
         <AuditTab />
@@ -2788,16 +2718,6 @@ export default function BlogPage() {
           }
         >
           <AutonomousContentReviewPage embedded />
-        </Suspense>
-      ) : tab === "registry" ? (
-        <Suspense
-          fallback={
-            <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-              Loading registry...
-            </div>
-          }
-        >
-          <ContentRegistryPage embedded />
         </Suspense>
       ) : (
         <>

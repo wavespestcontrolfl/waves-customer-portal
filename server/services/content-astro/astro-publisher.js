@@ -246,6 +246,8 @@ async function buildFrontmatter(post) {
   // a genuinely PAST publish_date (backdated original publish) is preserved.
   const todayEt = etDateString();
   const today = clampDateToToday(calendarDateOnly(post.publish_date), todayEt) || todayEt;
+  const isLiveUpdate = post.astro_status === 'live' || post.astro_status === 'merged';
+  const updatedDate = isLiveUpdate ? todayEt : today;
   const hub = (process.env.ASTRO_HUB_ORIGIN || 'https://www.wavespestcontrol.com').replace(/\/$/, '');
   const canonical = `${hub}/${slug}/`;
 
@@ -325,7 +327,7 @@ async function buildFrontmatter(post) {
       bio_url: reviewer.bio_url,
     } : undefined,
     published: today,
-    updated: today,
+    updated: updatedDate,
     technically_reviewed: reviewer && technicallyReviewedDate ? technicallyReviewedDate : undefined,
     fact_checked: factCheckedDate || undefined,
     review_cadence: 'quarterly',
@@ -1299,10 +1301,12 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
     // (build_failed / publish_failed with markers) records the close it now
     // owes for that PR in the same write — cleanupStaleAstroPr below is
     // never reached, and an open rejected PR must not stay human-mergeable.
+    const preserveLive = post.astro_status === 'live' || post.astro_status === 'merged';
+    const isRetryRow = post.astro_status === 'build_failed' || post.astro_status === 'publish_failed';
     const stampTopicFailure = (message, { retire = false } = {}) => db('blog_posts').where({ id: postId, astro_status: post.astro_status ?? null }).update({
-      astro_status: 'publish_failed',
+      ...(preserveLive ? {} : { astro_status: 'publish_failed' }),
       astro_publish_error: String(message).slice(0, 1000),
-      ...(retire && post.astro_pr_number ? { astro_retire_pr_number: post.astro_pr_number } : {}),
+      ...(retire && isRetryRow && post.astro_pr_number ? { astro_retire_pr_number: post.astro_pr_number } : {}),
     });
     let topic;
     try {
@@ -1315,10 +1319,11 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
       const tErr = new Error(`topic-targeting gate blocked publish: ${topic.findings.map((f) => `${f.severity} ${f.code} — ${f.message}`).join('; ')}`);
       tErr.code = 'BLOG_TOPIC_TARGETING_BLOCKED';
       tErr.details = topic.findings;
-      const stamped = await stampTopicFailure(tErr.message, { retire: true });
+      const stamped = await stampTopicFailure(tErr.message, { retire: isRetryRow });
       // Debt durable → retire the rejected PR now (verified close + branch
-      // delete); a lost close is retried by every pages-poll tick.
-      if (stamped && post.astro_pr_number) await retireTopicBlockedPostPr({ ...post, astro_retire_pr_number: post.astro_pr_number });
+      // delete); a lost close is retried by every pages-poll tick. Only retry
+      // rows owe a close — a live/merged row's astro_pr_number is its historical merge.
+      if (stamped && isRetryRow && post.astro_pr_number) await retireTopicBlockedPostPr({ ...post, astro_retire_pr_number: post.astro_pr_number });
       throw tErr;
     }
   }
@@ -1350,6 +1355,25 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
   let prCreateAttempted = false;
 
   try {
+    // 0. Guard interactive MDX posts BEFORE any paid image/LLM work: this flat
+    // `.md` publisher must never create a sibling `.md` beside a live `.mdx`
+    // post (would duplicate the route or strip MDX components). Check both the
+    // exact slug path and the category-prefixed path for leaf-only slugs.
+    const cleanSlug = String(slug).replace(/^\/+|\/+$/g, '');
+    const resolvedCategory = normalizeCategory(post.category, post.tag);
+    const mdxCandidates = [`${ASTRO_BLOG_DIR}/${cleanSlug}.mdx`];
+    if (!cleanSlug.includes('/') && resolvedCategory) {
+      mdxCandidates.push(`${ASTRO_BLOG_DIR}/${resolvedCategory}/${cleanSlug}.mdx`);
+    }
+    for (const mdxPath of mdxCandidates) {
+      const liveMdxFile = await gh.getFile(mdxPath);
+      if (liveMdxFile) {
+        const mdxErr = new Error(`Live post ${slug} uses interactive MDX (${mdxPath}) — update it in a site PR instead of the plain-text portal editor.`);
+        mdxErr.code = 'BLOG_MDX_UNSUPPORTED';
+        throw mdxErr;
+      }
+    }
+
     // 1. Hero image (required by the Astro schema). Fetch before branch
     // creation so validation/fetch failures do not leave orphan branches.
     //
@@ -1583,28 +1607,14 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
     // and contract as the autonomous lanes. This calendar/scheduler lane
     // auto-merges unattended once the build is green and Codex is clean, so
     // it must not ship a hero-only post either. Their alts get the same
-    // narrow compliance pass as the hero alt.
     const filePath = `${ASTRO_BLOG_DIR}/${slug}.md`;
-    // A republish of a merged post finds its pictures only in the LIVE
-    // Markdown (blog_posts.content never receives the inserted references),
-    // so the live file is what lets the resolver REUSE body-N instead of
-    // generating (and paying for) higher-numbered replacements.
     const liveFile = await gh.getFile(filePath);
     const bodyImages = await resolveBodyImages({
       frontmatter: data,
       slug,
       body,
-      existingFile: liveFile ? { path: filePath, file: liveFile } : null,
-      brief: {},
       mdx: false, // this lane writes a flat `.md`
-      // Fresh hero bytes, or the committed hero's repo path when reused —
-      // derived from the frontmatter's RELATIVE src (buildFrontmatter turns
-      // the stored absolute hub URL of a merged post back into it).
-      siblings: [{ label: 'hero', buffer: heroImage?.buffer || null, repoPath: heroImage?.buffer ? null : (String(data?.hero_image?.src || '').startsWith('/') ? `public${data.hero_image.src}` : null) }],
     });
-    if (bodyImages.newAlts.length) {
-      await assertComplianceClear({ title: post.title, body: '', meta: bodyImages.newAlts, city: post.city, keyword: post.keyword, tag: post.tag }, `${slug} (generated body image alts)`);
-    }
     const finalBody = bodyImages.body;
     // Cost-guide price card (owner D1) — the shared rule (price-range.js),
     // applied once the live post is known so a republish keeps its list.
@@ -1741,20 +1751,22 @@ async function publishAstro(postId, { humanApproved = false } = {}) {
         survivingBranch = branch;
       }
     }
+    const preserveLiveStatus = (post.astro_status === 'live' || post.astro_status === 'merged')
+      && !openedPr && !survivingBranch;
     await db('blog_posts').where({ id: postId }).update({
-      astro_status: 'publish_failed',
       astro_publish_error: err.message.slice(0, 1000),
-      // Markers record THIS attempt's true external state. A known or
-      // recovered PR persists number+branch (the scheduler treats the row
-      // as PR-backed; the stale-PR path cleans it up on republish). A
-      // surviving branch persists alone — same parking, same reclaim. A
-      // provably-clean failure NULLs both: a retried publish_failed row
-      // must not keep the PREVIOUS attempt's marker after
-      // cleanupStaleAstroPr closed that PR, or the fixed post stays
-      // parked as PR-backed forever.
-      ...(openedPr
-        ? { astro_pr_number: openedPr.number, astro_branch_name: branch }
-        : { astro_pr_number: null, astro_branch_name: survivingBranch }),
+      // Markers record THIS attempt's true external state. When a pre-PR
+      // validation fails on an already-live/merged post, omit astro_status and
+      // PR markers completely so a concurrent merged->live flip is never
+      // regressed while still surfacing the error message.
+      ...(preserveLiveStatus
+        ? {}
+        : {
+            astro_status: 'publish_failed',
+            ...(openedPr
+              ? { astro_pr_number: openedPr.number, astro_branch_name: branch }
+              : { astro_pr_number: null, astro_branch_name: survivingBranch }),
+          }),
       updated_at: new Date(),
     });
     throw err;
@@ -2130,29 +2142,14 @@ async function resolveAutonomousHero({ frontmatter, slug, existingFile, imageAvo
   return generated;
 }
 
-// ── Body images (publish-time) ──────────────────────────────────────
+// ── Body images (licensed identification photo verification) ────────
 //
-// Owner rule 2026-08-27: every autopublished post ships ≥3 images — the hero
-// plus at least BODY_IMAGE_MIN in-article illustrations. The writer emits
-// prose only; the publisher adds the illustrations deterministically so the
-// rule never depends on prompt compliance:
-//   - each image is generated from one H2 section (heading = subject, first
-//     prose paragraph = context) and inserted at the END of that section's
-//     prose — the shape the former reference post quarterly-pest-control.mdx
-//     used (merged into what-to-expect-pest-control-visit.mdx 2026-10-22);
-//   - files commit beside the hero as /images/blog/<slug>/body-N.webp in the
-//     same atomic commit; an update run reuses a body-N.webp already on main
-//     (with the alt the live body carries) instead of regenerating;
-//   - failure is fail-closed (BLOG_BODY_IMAGES_FAILED, deterministic → parks
-//     the run for review), mirroring the hero.
-// Dark-shipped behind GATE_BLOG_BODY_IMAGES (feature-gates.blogBodyImages).
-const BODY_IMAGE_MIN = 2;
-const BODY_IMAGE_WIDTH = 1200;
-// Framing rotates per slot (the hero is the wide shot) so the three pictures
-// differ in kind, not just subject.
-const BODY_IMAGE_SHOTS = ['close-up', 'action', 'environment'];
+// In-article AI body-image generation is permanently off; identification posts
+// embed licensed-library photos already committed in the Astro repo, validated
+// at publish time and merge time (with BLOG_BODY_IMAGES_FAILED on a contract
+// miss so the run parks for review).
 // dHash distance (of 64 bits) at or below which two images are the same
-// picture for a reader — regenerate once with the next framing, then park.
+// picture for a reader.
 const NEAR_DUPLICATE_MAX_DISTANCE = 12;
 
 // 64-bit difference hash: grayscale 9×8, each bit = left pixel darker than
@@ -2241,15 +2238,13 @@ async function assertDistinctPictures({ srcs, heroSrc = '', getFile }) {
   return { ok: true, reason: null };
 }
 
-// Merge-time contract for the autonomous PR poller: with the gate ON, the
-// post file at the PR HEAD must satisfy the whole body-image contract (refs
-// valid, ≥ minimum distinct, distinct pictures) — a PR opened while the gate
-// was OFF must not auto-merge hero-only the moment the gate flips.
-// Returns { ok, reason }; anything unreadable fails closed.
-// Result contract: `{ ok: true }` (or `gate_off`), `{ ok: false, reason }`
-// for a completed contract miss (deterministic — callers withhold/park), or
-// `{ ok: false, transient: true, reason }` when the check could not complete
-// (GitHub read failure) — callers defer and retry, never park.
+// Merge-time contract for the autonomous PR poller: identification posts are
+// checked at merge time so their licensed-library photos remain committed and
+// distinct as the merge carries them. Non-identification posts return
+// `{ ok: true, reason: 'not_identification_post' }`.
+// Returns `{ ok: true }`, `{ ok: false, reason }` for a completed contract
+// miss (deterministic — callers withhold/park), or `{ ok: false, transient:
+// true, reason }` when the check could not complete (GitHub read failure).
 async function assertBodyImagesAtHead(args) {
   try {
     return await assertBodyImagesAtHeadInner(args);
@@ -2257,12 +2252,12 @@ async function assertBodyImagesAtHead(args) {
     return { ok: false, reason: err.message, transient: err?.code !== 'BLOG_BODY_IMAGES_FAILED' };
   }
 }
-// With GATE_BLOG_BODY_IMAGES off only identification posts are checked at
-// merge time (their licensed-library photos must still be committed as the
-// merge carries them — Codex r9 on #5216). A new post is known from its own
-// frontmatter; a refresh ships the LIVE frontmatter, so its file on the
-// branch is read. A read error counts as identification (the full check
-// then decides); a target that cannot be found keeps the gate-off pass.
+// Only identification posts are checked at merge time (their licensed-library
+// photos must still be committed as the merge carries them — Codex r9 on
+// #5216). A new post is known from its own frontmatter; a refresh ships the
+// LIVE frontmatter, so its file on the branch is read. A read error counts as
+// identification (the full check then decides); a target that cannot be found
+// keeps the non-identification pass.
 async function identificationPostAtHead({ frontmatter, branch, actionType, targetUrl, filePath }) {
   if (isIdentificationPost(frontmatter)) return true;
   if (actionType !== 'refresh_existing_page' && !filePath) return false;
@@ -2284,8 +2279,8 @@ async function identificationPostAtHead({ frontmatter, branch, actionType, targe
 }
 
 async function assertBodyImagesAtHeadInner({ frontmatter, brief = {}, branch, actionType = 'new_supporting_blog', targetUrl = null, filePath = null }) {
-  if (!bodyImagesEnabled() && !(await identificationPostAtHead({ frontmatter, branch, actionType, targetUrl, filePath }))) {
-    return { ok: true, reason: 'gate_off' };
+  if (!(await identificationPostAtHead({ frontmatter, branch, actionType, targetUrl, filePath }))) {
+    return { ok: true, reason: 'not_identification_post' };
   }
   if (!branch) return { ok: false, reason: 'PR head branch unknown' };
   // Assets are validated as the MERGE will carry them: a path the PR did
@@ -2387,46 +2382,16 @@ async function assertBodyImagesAtHeadInner({ frontmatter, brief = {}, branch, ac
   } catch (_) { /* no safe frontmatter slug — file key only */ }
   const valid = await validateBodyImageRefs({ body, heroSrc, getFile, legacyHeroSrcs, mdx: !/\.md$/i.test(String(found.path)), slug: ownSlugs });
   if (!valid.ok) return { ok: false, reason: valid.reason };
-  // Identification posts never get generated images, so a slot with no
-  // licensed photo legitimately leaves them under the minimum — the SAME
-  // exemption resolveBodyImages applies, from the same shared predicate,
-  // judged on the frontmatter the merge ships (Codex r2 on #5216).
-  if (!isIdentificationPost(parsed?.data) && valid.distinct < BODY_IMAGE_MIN) return { ok: false, reason: `${valid.distinct} distinct in-article image(s) on ${branch}, minimum ${BODY_IMAGE_MIN}` };
+  if (!isIdentificationPost(parsed?.data)) return { ok: true, reason: 'not_identification_post' };
   const pictures = await assertDistinctPictures({ srcs: [...new Set(valid.refs.map((r) => r.src))], heroSrc, getFile });
   if (!pictures.ok) return { ok: false, reason: pictures.reason };
   return { ok: true, reason: null, baseSha };
-}
-
-// An image-generation error is transient when any provider attempt was
-// retryable (5xx / rate limit / timeout) or the failure is a network-shaped
-// error around the download — nothing about the content caused it.
-const TRANSIENT_HTTP_STATUS_RE = /^(?:408|425|429|5\d\d)$/;
-function attemptIsTransient(a) {
-  const r = a?.result || a || {};
-  if (r.retryable === true) return true;
-  // Some providers (Gemini) record a 429 / 5xx as `fatal` — the STATUS says
-  // it was a temporary response, so it is classified by status here.
-  return TRANSIENT_HTTP_STATUS_RE.test(String(r.status ?? ''));
-}
-function isTransientImageError(err) {
-  const attempts = Array.isArray(err?.attempts) ? err.attempts : [];
-  if (attempts.length) return attempts.some(attemptIsTransient);
-  return /\b(?:5\d\d|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|network|timeout|timed out|rate limit)\b/i.test(String(err?.message || '')) || /^E(?:CONN|TIMEDOUT|NOTFOUND|AI_AGAIN)/.test(String(err?.code || ''));
 }
 
 async function nearDuplicateOf(buffer, siblings) {
   const hash = await imageDHash(buffer);
   for (const sib of siblings) if (hammingDistance(hash, sib.hash) <= NEAR_DUPLICATE_MAX_DISTANCE) return { label: sib.label, hash };
   return { label: null, hash };
-}
-const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\([^)]*\)/g;
-// Upper bound on body-N names scanned per post before parking (a directory
-// full of files this run can neither reuse nor overwrite is a human problem).
-const BODY_IMAGE_NAME_SCAN_MAX = 50;
-const BODY_IMAGE_SKIP_HEADING_RE = /\b(?:faq|faqs|frequently asked|questions|sources|references|summary|bottom line|key takeaways|next steps)\b/i;
-
-function bodyImagesEnabled() {
-  try { return require('../../config/feature-gates').isEnabled('blogBodyImages') === true; } catch (_) { return false; }
 }
 
 // Rendered image references in the body — fenced code is skipped (an
@@ -2681,213 +2646,9 @@ function renderedBodyView(body, { mdx = true } = {}) {
   );
   return { text: rendered, lines: rendered.split('\n'), depths, inList: inList || [], defs };
 }
-function renderedBodyLines(body, opts = {}) {
-  return renderedBodyView(body, opts).lines;
-}
-
 function bodyImageRefs(body, opts = {}) {
   const { text, defs } = renderedBodyView(body, opts);
   return imageRefsInText(text, defs);
-}
-
-function countBodyImages(body, opts = {}) {
-  return bodyImageRefs(body, opts).length;
-}
-
-function headingKey(text) {
-  return String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-}
-
-// Plain-text lead of a paragraph for the generation prompt: links → label,
-// decoration stripped, clamped.
-function proseLead(text) {
-  return String(text || '')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/[*_`~]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 240);
-}
-
-// Lines that open something other than a prose paragraph: lists, quotes,
-// tables, MDX/HTML blocks, images, definition-ish labels, fences.
-const NON_PROSE_LINE_RE = /^\s*(?:[-*+]\s|\d+[.)]\s|>|\||<|!\[|`{3,}|~{3,}|:::|\{)/;
-
-// Scan the body into H2 sections and return up to `wanted` insertion slots,
-// spread across the article. A slot is the line index AFTER the last prose
-// paragraph of an eligible section (no image yet, not a FAQ/summary-style
-// section). Fenced code is never split. The intro (text before the first
-// heading) is the fallback slot when too few sections qualify.
-function scanBodySections(body, { title = '', mdx = true } = {}) {
-  const lines = String(body || '').split('\n');
-  // ALL structure (headings, blank lines, paragraph openers, images) is read
-  // off the rendered view — fenced/indented code, code spans, comments and
-  // <pre> are blank there, so a "## heading" inside a comment or a fence is
-  // never a section and a code sample is never prose. Only TOP-LEVEL blocks
-  // are placement candidates: a heading or paragraph counts only at quote
-  // depth 0 and outside list content (both read off the shared scanner's
-  // per-line depth / list tracking — an H2 inside a blockquote or a list
-  // item is neither a section nor a slot: an image inserted there would
-  // land outside the quote or break the list). A top-level block with 1–3
-  // leading spaces is still top-level (CommonMark). Raw lines feed the
-  // lead text.
-  const { text: renderedText, lines: rendered, depths, inList, defs } = renderedBodyView(body, { mdx });
-  const topLevel = (i) => (depths[i] || 0) === 0 && !inList[i];
-  const refsByLine = new Map();
-  for (const ref of imageRefsInText(renderedText, defs)) {
-    if (!refsByLine.has(ref.line)) refsByLine.set(ref.line, []);
-    refsByLine.get(ref.line).push(ref);
-  }
-  const sections = [];
-  let cur = { heading: String(title || '').trim(), start: 0, intro: true, images: [] };
-  let paraStart = -1;
-  const closePara = (end) => {
-    if (paraStart < 0) return;
-    if (topLevel(paraStart) && !NON_PROSE_LINE_RE.test(rendered[paraStart])) {
-      cur.lastProse = end; // insert BEFORE this index
-      if (!cur.lead) cur.lead = proseLead(lines.slice(paraStart, end).join(' '));
-    }
-    paraStart = -1;
-  };
-  const recordImages = (i) => { for (const ref of refsByLine.get(i) || []) { cur.hasImage = true; cur.images.push(ref.src); } };
-  for (let i = 0; i < rendered.length; i++) {
-    const line = rendered[i];
-    // A container change (quote depth, list membership) without a blank
-    // line ends the paragraph: nested lines are not part of the top-level
-    // prose (its lead) and the slot stays above the nested block.
-    if (paraStart >= 0 && ((depths[i] || 0) !== (depths[paraStart] || 0) || !!inList[i] !== !!inList[paraStart])) closePara(i);
-    const heading = topLevel(i) ? line.match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/) : null;
-    if (heading) {
-      closePara(i);
-      // Only an H2 opens a new section: H3+ sub-headings stay INSIDE the
-      // current H2 range, so their prose, images and lead roll up to it (an
-      // H2 whose prose lives entirely under H3s is still eligible, and an
-      // image under an H3 marks the H2 illustrated). An H1 closes the range.
-      if (heading[1].length <= 2) {
-        sections.push(cur);
-        const text = heading[2].replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])?/g, ' ').replace(/\s+/g, ' ').trim();
-        cur = heading[1].length === 2 ? { heading: text, start: i, images: [] } : { heading: cur.heading, start: i, sub: true, images: [] };
-      }
-      // An image embedded in the heading itself illustrates the section it
-      // opens (or the one it sits in).
-      recordImages(i);
-      continue;
-    }
-    recordImages(i);
-    if (line.trim() === '') { closePara(i); continue; }
-    // A dashes-only or equals-only underline DIRECTLY under a top-level
-    // paragraph is a SETEXT heading (CommonMark): the paragraph is heading
-    // text, not prose, and — like its ATX twin — `---` opens an H2 section
-    // while `===` (H1) closes the current range. The underline must sit in
-    // the same (top-level) container as the paragraph: `> ---` or `- ---`
-    // under a paragraph is a nested break, not its underline.
-    const setext = paraStart >= 0 && topLevel(paraStart) && topLevel(i) ? line.match(/^ {0,3}(-+|=+)[ \t]*$/) : null;
-    if (setext) {
-      const text = rendered.slice(paraStart, i).join(' ').replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])?/g, ' ').replace(/\s+/g, ' ').trim();
-      // Images in the heading text were recorded on the section being
-      // closed while its lines were read as prose — they belong to the
-      // section the heading opens (same as an ATX heading's images).
-      const moved = [];
-      for (let k = paraStart; k < i; k += 1) for (const ref of refsByLine.get(k) || []) moved.push(ref.src);
-      if (moved.length) {
-        for (const src of moved) { const at = cur.images.indexOf(src); if (at >= 0) cur.images.splice(at, 1); }
-        cur.hasImage = cur.images.length > 0;
-      }
-      paraStart = -1;
-      sections.push(cur);
-      cur = setext[1][0] === '-' ? { heading: text, start: i, images: [...moved], hasImage: moved.length > 0 } : { heading: cur.heading, start: i, sub: true, images: [...moved], hasImage: moved.length > 0 };
-      continue;
-    }
-    // A standalone thematic break (`---`, `***`, `- - -`) is a divider, never
-    // prose: it closes the paragraph before it (the slot stays ABOVE the
-    // divider, inside the section it illustrates) and opens none — a section
-    // holding only a divider has no prose to generate from.
-    if (contentGuardrails.isThematicBreak(line)) { closePara(i); continue; }
-    if (paraStart < 0) paraStart = i;
-  }
-  closePara(rendered.length);
-  sections.push(cur);
-  return { lines, sections };
-}
-
-// The H2 heading a committed image sits under in the LIVE body (null when
-// the body no longer references it).
-function liveSectionForImage(content, src, { title = '', mdx = true } = {}) {
-  const { sections } = scanBodySections(content, { title, mdx });
-  return sections.find((sec) => sec.images.includes(src)) || null;
-}
-// A section's CONTEXT for reuse decisions: heading + the opening prose the
-// image was generated from (headings like "What to expect" carry no subject
-// on their own).
-function sectionContextKey(heading, lead) {
-  return `${headingKey(heading)}|${headingKey(lead).slice(0, 120)}`;
-}
-
-function bodyImageSlots(body, wanted, { title = '', mdx = true } = {}) {
-  const { sections } = scanBodySections(body, { title, mdx });
-  const eligible = sections.filter((sec) => !sec.intro && !sec.sub && !sec.hasImage
-    && sec.lastProse != null && !BODY_IMAGE_SKIP_HEADING_RE.test(sec.heading));
-  const picked = [];
-  const n = eligible.length;
-  // Centered spread: 2 images over 3 sections → 1st and 3rd; over 4 → 2nd and 4th.
-  for (let k = 0; k < wanted && k < n; k++) picked.push(eligible[Math.round(((k + 0.5) * n) / wanted - 0.5)]);
-  if (picked.length < wanted) {
-    const intro = sections.find((sec) => sec.intro && sec.lastProse != null && !sec.hasImage);
-    if (intro && !picked.includes(intro)) picked.unshift(intro);
-  }
-  return picked.slice(0, wanted).map((sec) => ({
-    insertAt: sec.lastProse,
-    heading: sec.heading,
-    lead: sec.lead || '',
-  }));
-}
-
-// Insert `![alt](src)` lines at the given slots (descending so indices stay
-// valid), each on its own paragraph.
-function insertBodyImages(body, placements) {
-  const lines = String(body || '').split('\n');
-  const ordered = [...placements].sort((a, b) => b.insertAt - a.insertAt);
-  for (const { insertAt, src, alt } of ordered) {
-    const label = String(alt || '').replace(/[\[\]]/g, '').replace(/\s+/g, ' ').trim();
-    // Blank lines only where the neighbours don't already provide them —
-    // never a global whitespace rewrite (fenced code keeps its blank lines).
-    const before = insertAt > 0 && lines[insertAt - 1].trim() !== '' ? [''] : [];
-    const after = insertAt < lines.length && lines[insertAt].trim() !== '' ? [''] : [];
-    lines.splice(insertAt, 0, ...before, `![${label}](${src})`, ...after);
-  }
-  return lines.join('\n').trim();
-}
-
-// A committed body image is reusable for a NEW slot only when the live body
-// still references it (its alt is the only truthful description of the
-// picture) AND it sat under the same H2 heading — a rewritten or reordered
-// article must not inherit an accurate-but-unrelated picture. Returns the
-// live alt, or null (regenerate).
-function reusableLiveBodyImage(existingFile, src, slotHeading, { title = '', lead = '', mdx = true } = {}) {
-  const content = existingFile?.file?.content;
-  if (!content) return null;
-  let liveBody;
-  let liveTitle = '';
-  try {
-    const parsed = fm.parse(content);
-    liveBody = parsed?.content ?? String(content);
-    liveTitle = String(parsed?.data?.title || '').trim();
-  } catch { liveBody = String(content); }
-  const ref = bodyImageRefs(liveBody, { mdx }).find((r) => r.src === src);
-  if (!ref?.alt) return null;
-  // The intro pseudo-section is named by the TITLE; the live side must use
-  // the live file's title, not the new draft's, or a retitled article
-  // would always match its old intro illustration.
-  // Rescanned in the live file's own flavour — a raw HTML block before a
-  // section's prose must not change the derived lead in `.md` (GH r27).
-  const liveSection = liveSectionForImage(liveBody, src, { title: liveTitle || title, mdx });
-  if (!liveSection) return null;
-  // Same heading AND same opening prose — a rewritten section under a kept
-  // heading gets a new picture.
-  if (sectionContextKey(liveSection.heading, liveSection.lead) !== sectionContextKey(slotHeading, lead)) return null;
-  return ref.alt;
 }
 
 // Shared validity contract for the body's image references (publisher at
@@ -2975,356 +2736,29 @@ function legacyHeroRefs(body, heroSrc, { mdx = true } = {}) {
   return out;
 }
 
-// A managed body picture plans under one of two logical slots (the slot picks
-// the style and the cast, see image-generator slotFor), and the slot is read
-// from the file NAME: odd names are slot 1, even names slot 2. A kept
-// picture's slot is then known on every later refresh with no stored record.
-// A new picture takes a free name whose slot no kept or new picture of the
-// post holds, so two body pictures never share a style or a cast and neither
-// takes the hero's style (three styles: hero 0, body 1 and 2). Counting the
-// loop position instead planned a picture added beside a kept body-1 as slot
-// 1 again; planning by the raw name number gave body-3 the hero's style.
-function bodySlotOfName(n) {
-  const k = Math.max(1, Math.trunc(Number(n)) || 1); // names start at body-1
-  return ((k - 1) % 2) + 1;
-}
-// The body slots held by the given picture paths (managed names only).
-function heldBodySlots(managedPrefix, srcs) {
-  const held = new Set();
-  for (const src of srcs) {
-    const name = String(src).startsWith(managedPrefix) ? String(src).slice(managedPrefix.length).match(/^(\d+)\.webp$/) : null;
-    if (name) held.add(bodySlotOfName(name[1]));
-  }
-  return held;
-}
-
-// `siblings` = already-resolved images with bytes (the freshly generated
-// hero) that every body image must differ from.
 // `mdx`: the TARGET file's flavour (false for the scheduler's flat `.md`
 // and a legacy `.md` refresh written back in place) — decides whether raw
 // HTML blocks hide the Markdown inside them (renderedBodyView).
-async function resolveBodyImages({ frontmatter, slug, body, existingFile, brief = {}, siblings = [], legacyHeroSrcs = [], mdx = true }) {
+async function resolveBodyImages({ frontmatter, slug, body, legacyHeroSrcs = [], mdx = true }) {
   const none = { body, files: [], images: [], newAlts: [], deletes: [], pinned: [] };
-  if (!bodyImagesEnabled()) {
-    // Codex r6 on #5216: generation stays gated, but an identification
-    // post's licensed-library photos are still checked to be committed
-    // image files and pinned to the blobs judged here (re-checked on the
-    // fresh branch before the commit), so a catalog entry that lands before
-    // its asset, or an asset renamed since, parks instead of publishing a
-    // broken image.
-    if (!isIdentificationPost(frontmatter)) return none;
-    const checked = await validateBodyImageRefs({ body, heroSrc: frontmatter?.hero_image?.src, getFile: (path) => gh.getFile(path), legacyHeroSrcs, mdx, slug });
-    if (!checked.ok) {
-      const err = new Error(`autonomous blog body images: draft for ${slug} ${checked.reason}`);
-      err.code = 'BLOG_BODY_IMAGES_FAILED';
-      throw err;
-    }
-    const pinned = [];
-    for (const src of new Set(checked.refs.map((r) => r.src))) {
-      const repoPath = `public${src}`;
-      const file = await gh.getFile(repoPath);
-      pinned.push({ repoPath, sha: file?.sha || null });
-    }
-    return { ...none, pinned };
-  }
-  // ONE predicate with the merge-time check and the quality gate. An
-  // identification post's photos are licensed-library files already
-  // committed in the Astro repo and embedded by local path (the quality gate
-  // enforces that); nothing is fetched or generated for it here.
-  const isDiagnostic = isIdentificationPost(frontmatter);
-  // A refresh draft may RETAIN a publisher-managed reference while
-  // rewriting its section: the picture then ships under prose it may no
-  // longer describe, bypassing the reuse context check (GH r28). Managed
-  // names are the publisher's to move: a retained own-namespace ref whose
-  // draft section no longer matches the LIVE section context is stripped
-  // here, and the normal allocation below regenerates for that section
-  // (the stripped file is reused elsewhere or swept as superseded).
-  if (existingFile?.file?.content) {
-    const liveFlavour = existingFile?.path ? !/\.md$/i.test(String(existingFile.path)) : mdx;
-    const ownPrefix = `${ASTRO_HERO_PUBLIC_BASE}/${slug}/body-`;
-    const stale = new Set();
-    const { sections } = scanBodySections(body, { title: frontmatter?.title, mdx });
-    for (const sec of sections) {
-      for (const src of sec.images || []) {
-        if (!String(src || '').startsWith(ownPrefix) || !/body-\d+\.webp$/i.test(String(src))) continue;
-        // A licensed-library photo is never the publisher's to strip (Codex
-        // r3 on #5216) — same lookup the quality gate approves it by.
-        if (isLibraryPhotoSrc(src)) continue;
-        if (!reusableLiveBodyImage(existingFile, src, sec.heading, { title: frontmatter?.title, lead: sec.lead, mdx: liveFlavour })) stale.add(src);
-      }
-    }
-    if (stale.size) body = stripManagedBodyImages(body, slug, { only: stale });
-  }
-  const valid = await validateBodyImageRefs({ body, heroSrc: frontmatter?.hero_image?.src, getFile: (path) => gh.getFile(path), legacyHeroSrcs, mdx, slug });
-  if (!valid.ok) {
-    const err = new Error(`autonomous blog body images: draft for ${slug} ${valid.reason}`);
+  // Identification posts' licensed-library photos are checked to be committed
+  // image files and pinned to the blobs judged here (re-checked on the fresh
+  // branch before the commit), so a catalog entry that lands before its asset,
+  // or an asset renamed since, parks instead of publishing a broken image.
+  if (!isIdentificationPost(frontmatter)) return none;
+  const checked = await validateBodyImageRefs({ body, heroSrc: frontmatter?.hero_image?.src, getFile: (path) => gh.getFile(path), legacyHeroSrcs, mdx, slug });
+  if (!checked.ok) {
+    const err = new Error(`autonomous blog body images: draft for ${slug} ${checked.reason}`);
     err.code = 'BLOG_BODY_IMAGES_FAILED';
     throw err;
   }
-  // Distinct pictures, not references — two links to one file is one image.
-  const draftSrcs = new Set(valid.refs.map((r) => r.src));
-
-  // Every picture the body images must differ from — the hero (fresh bytes,
-  // or a REUSED hero fetched from the repo) and the draft's own committed
-  // images — enters the hash set BEFORE the minimum is judged: two draft
-  // paths holding the same picture, or a draft image that repeats the hero,
-  // are not distinct illustrations and park the run (the draft body is not
-  // ours to rewrite).
-  // Fail closed: a picture whose bytes cannot be read cannot be proven
-  // distinct, so it parks rather than slipping past the check.
-  const seen = [];
-  // Every committed picture this run's verdicts depend on is pinned to the
-  // blob it was judged on (re-checked on the fresh branch before the commit):
-  // a REUSED hero sibling here, the draft-authored pictures below.
   const pinned = [];
-  for (const sib of siblings) {
-    let buf = Buffer.isBuffer(sib?.buffer) && sib.buffer.length ? sib.buffer : null;
-    if (!buf && sib?.repoPath) {
-      const file = await gh.getFile(sib.repoPath);
-      buf = await committedImageBuffer(sib.repoPath, async () => file);
-      pinned.push({ repoPath: sib.repoPath, sha: file?.sha || null });
-    }
-    if (!buf && (sib?.repoPath || sib?.buffer)) {
-      const err = new Error(`autonomous blog body images: ${sib.label || 'hero'} bytes unavailable for ${slug} (${sib.repoPath || 'buffer'}) — cannot verify body images differ from it`);
-      err.code = 'BLOG_BODY_IMAGES_FAILED';
-      throw err;
-    }
-    if (buf) seen.push({ label: sib.label || 'hero', hash: await imageDHash(buf) });
-  }
-  // Every draft-authored picture is pinned too (its alt is the draft's, so
-  // the bytes must be the ones the alt describes).
-  for (const src of draftSrcs) {
+  for (const src of new Set(checked.refs.map((r) => r.src))) {
     const repoPath = `public${src}`;
     const file = await gh.getFile(repoPath);
-    const buf = await committedImageBuffer(repoPath, async () => file);
     pinned.push({ repoPath, sha: file?.sha || null });
-    if (!buf) {
-      const err = new Error(`autonomous blog body images: draft for ${slug} references ${src} whose bytes cannot be read — cannot verify it is a distinct picture`);
-      err.code = 'BLOG_BODY_IMAGES_FAILED';
-      throw err;
-    }
-    const dup = await nearDuplicateOf(buf, seen);
-    if (dup.label) {
-      const err = new Error(`autonomous blog body images: draft for ${slug} references ${src}, a near-duplicate of ${dup.label} — body images must be distinct pictures`);
-      err.code = 'BLOG_BODY_IMAGES_FAILED';
-      throw err;
-    }
-    seen.push({ label: src, hash: dup.hash });
   }
-
-  const have = valid.distinct;
-  // Diagnostic drafts NEVER get an AI/generated body image — a shortfall
-  // below BODY_IMAGE_MIN is expected and correct when a slot has no
-  // licensed photo (owner rule): publish with no image there, never a
-  // generated one. Forcing need to 0 also means a diagnostic draft always
-  // takes THIS early-return path, never the generation loop below.
-  const need = isDiagnostic ? 0 : (BODY_IMAGE_MIN - have);
-  // Nothing to generate — but the draft may have DROPPED references to
-  // publisher-managed pictures (a refresh that replaces body-1/body-2 with
-  // two authored images): those files are still publicly addressable and
-  // hold managed names, so the sweep runs here too (GH r24).
-  if (need <= 0) return { ...none, body, pinned, ...(await supersededBodyImages({ slug, kept: draftSrcs, superseded: [] })) };
-
-  const slots = bodyImageSlots(body, need, { title: frontmatter?.title, mdx });
-  if (slots.length < need) {
-    const err = new Error(`autonomous blog body images: only ${slots.length} of ${need} insertion slot(s) found for ${slug} — the body needs at least ${need} prose section(s) without an image`);
-    err.code = 'BLOG_BODY_IMAGES_FAILED';
-    throw err;
-  }
-
-  const files = [];
-  const images = [];
-  const newAlts = [];
-  const placements = [];
-  const city = brief.city || (Array.isArray(frontmatter?.service_areas_tag) ? frontmatter.service_areas_tag[0] : '');
-  const heroSubject = String(frontmatter?.primary_keyword || frontmatter?.title || '').trim();
-  // body-N names: a name the draft already references is skipped (a draft
-  // carrying body-2.webp must not have it overwritten by a new generation
-  // that would then be linked twice); a name already COMMITTED in the repo
-  // is either REUSED (the live body still describes that picture and it is
-  // not a near-duplicate) or skipped — a committed path is never overwritten
-  // by a generation, so the atomic commit only ever ADDS asset paths (its
-  // lock can then require each one to still be absent on the fresh branch).
-  // Pass 1 — REUSE: every publisher-managed picture the LIVE body carries
-  // under this slug is matched to the slot whose section still describes it
-  // (same heading + opening prose, alt vetted, not a near-duplicate); the
-  // match is by SECTION, not by name order, so a rewritten first section
-  // never causes the second section's still-valid picture to be dropped.
-  const managedPrefix = `${ASTRO_HERO_PUBLIC_BASE}/${slug}/body-`;
-  // The LIVE file keeps its own flavour (a legacy .md migrating to .mdx).
-  const liveMdx = existingFile?.path ? !/\.md$/i.test(String(existingFile.path)) : mdx;
-  const reusedBySlot = new Map(); // slot index → { src, repoPath, alt, hash, sha }
-  const taken = new Set();
-  if (existingFile?.file?.content) {
-    let liveBody = '';
-    try { liveBody = String(fm.parse(existingFile.file.content)?.content ?? existingFile.file.content); } catch { liveBody = String(existingFile.file.content); }
-    const liveManaged = [...new Set(bodyImageRefs(liveBody, { mdx: liveMdx }).map((r) => String(r.src || '')).filter((src) => src.startsWith(managedPrefix) && !draftSrcs.has(src)))];
-    for (let k = 0; k < slots.length; k++) {
-      const slot = slots[k];
-      for (const src of liveManaged) {
-        if (taken.has(src)) continue;
-        const liveAlt = reusableLiveBodyImage(existingFile, src, slot.heading, { title: frontmatter?.title, lead: slot.lead, mdx: liveMdx });
-        // A reused alt is customer-facing copy too: it must clear the same
-        // guardrails as a generated alt (no fallback → regenerate) and it
-        // joins the compliance second pass below.
-        const vettedAlt = liveAlt ? vetGeneratedAlt(liveAlt, null, Array.isArray(frontmatter?.domains) ? frontmatter.domains : null) : null;
-        if (!vettedAlt) continue;
-        const repoPath = `public${src}`;
-        const onMain = await gh.getFile(repoPath);
-        const committed = await committedImageBuffer(repoPath, async () => onMain);
-        if (!committed) continue;
-        // A reused picture obeys the same rule as a generated one: if it
-        // duplicates the (possibly new) hero or a sibling, a NEW picture is
-        // generated instead.
-        const dup = await nearDuplicateOf(committed, seen);
-        if (dup.label) { logger.warn(`[astro-publisher] committed body image ${repoPath} is a near-duplicate of ${dup.label} — generating a new picture instead of reusing`); continue; }
-        reusedBySlot.set(k, { src, repoPath, alt: vettedAlt, hash: dup.hash, sha: onMain?.sha || null });
-        taken.add(src);
-        seen.push({ label: src, hash: dup.hash });
-        break;
-      }
-    }
-  }
-  // Pass 2 — names: each remaining slot takes the next name that is FREE in
-  // the repo (a draft-referenced or reused name is skipped; an occupied name
-  // this run neither reuses nor references is SUPERSEDED — a publisher-
-  // managed picture of this post, deleted in the same commit, pinned to the
-  // blob seen here — so section rewrites never pile up public orphans until
-  // the name cap parks the post).
-  let n = 0;
-  const superseded = [];
-  const heldSlots = heldBodySlots(managedPrefix, [...draftSrcs, ...taken]);
-  for (let k = 0; k < slots.length; k++) {
-    const slot = slots[k];
-    const reuse = reusedBySlot.get(k) || null;
-    if (reuse) {
-      images.push({ src: reuse.src, alt: reuse.alt, reused: true, repoPath: reuse.repoPath, sha: reuse.sha });
-      newAlts.push(reuse.alt);
-      placements.push({ insertAt: slot.insertAt, src: reuse.src, alt: reuse.alt });
-      continue;
-    }
-    let src;
-    let repoPath;
-    for (;;) {
-      n += 1;
-      if (n > BODY_IMAGE_NAME_SCAN_MAX) {
-        const err = new Error(`autonomous blog body images: no free body-N name under ${slug} within ${BODY_IMAGE_NAME_SCAN_MAX} — the post's image directory is full of files this run cannot reuse`);
-        err.code = 'BLOG_BODY_IMAGES_FAILED';
-        throw err;
-      }
-      src = `${ASTRO_HERO_PUBLIC_BASE}/${slug}/body-${n}.webp`;
-      repoPath = `${ASTRO_HERO_DIR}/${slug}/body-${n}.webp`;
-      if (draftSrcs.has(src) || taken.has(src)) continue;
-      const onMain = await gh.getFile(repoPath);
-      if (onMain) { superseded.push({ repoPath, sha: onMain.sha || null }); continue; }
-      // A free name — passed over while its slot is held and the other one is open.
-      if (heldSlots.size < 2 && heldSlots.has(bodySlotOfName(n))) continue;
-      break; // generate here
-    }
-    heldSlots.add(bodySlotOfName(n));
-
-    let gen;
-    let buffer;
-    let hash;
-    // Framing rotates with the slot; a near-duplicate of the hero or a
-    // sibling regenerates ONCE with the next framing, then parks — three of
-    // the same picture never ship. Both framings share ONE slot deadline
-    // (Codex r8 P2).
-    const slotDeadline = Date.now() + require('../content/image-generator').IMAGE_CHAIN_BUDGET_MS;
-    for (let attempt = 0; ; attempt++) {
-      const shot = BODY_IMAGE_SHOTS[(k + attempt) % BODY_IMAGE_SHOTS.length];
-      try {
-        gen = await generatePlannedImage({
-          title: frontmatter.title,
-          topic: slot.lead || frontmatter.meta_description,
-          keyword: slot.heading || frontmatter.primary_keyword,
-          city,
-          mode: 'blog-body',
-          shot,
-          avoid: heroSubject,
-          slug,
-          index: bodySlotOfName(n) + attempt * 100,
-          avoidDepicting: imageExclusionsFor(brief),
-          deadlineAt: slotDeadline,
-        });
-        buffer = await compressToWebp(gen.buffer, { width: BODY_IMAGE_WIDTH });
-      } catch (err) {
-        if (!err.attempts && Array.isArray(gen?.attempts)) err.attempts = gen.attempts;
-        const bodyErr = new Error(`autonomous blog body image ${n} generation failed for ${slug} ("${slot.heading}"): ${describeHeroFailure(err)}`);
-        bodyErr.cause = err;
-        // Deterministic ONLY when nothing about a retry could change the
-        // outcome (every provider attempt non-retryable, or a decode/
-        // compression failure on the bytes). A provider 5xx / network blip
-        // stays untagged so the scheduler and the autonomous runner retry it
-        // — the same posture as the hero's generation failures.
-        if (!isTransientImageError(err)) bodyErr.code = 'BLOG_BODY_IMAGES_FAILED';
-        throw bodyErr;
-      }
-      const dup = await nearDuplicateOf(buffer, seen);
-      hash = dup.hash;
-      if (!dup.label) break;
-      if (attempt >= 1) {
-        const err = new Error(`autonomous blog body image ${n} for ${slug} ("${slot.heading}") is a near-duplicate of ${dup.label} even after regenerating with a different framing — parked so the post never ships repeated pictures`);
-        err.code = 'BLOG_BODY_IMAGES_FAILED';
-        throw err;
-      }
-      logger.warn(`[astro-publisher] body image ${n} for ${slug} is a near-duplicate of ${dup.label} (${shot}) — regenerating with the next framing`);
-    }
-    seen.push({ label: `body-${n}`, hash });
-    // Vision-described alt (fail-open) over the prompt-derived one, vetted by
-    // the same guardrails as the hero alt; the prompt-derived alt is the
-    // fallback — it describes what was asked for, never the writer's text.
-    // Bounded by what is left of the slot deadline (Codex r9 P2 on #3964).
-    const described = await describeHeroForAlt({ buffer, title: frontmatter.title, keyword: slot.heading, timeoutMs: slotDeadline - Date.now() });
-    const alt = vetGeneratedAlt(described, gen.alt || `Illustration for ${slot.heading}`, Array.isArray(frontmatter.domains) ? frontmatter.domains : null);
-    logger.info(`[astro-publisher] generated body image ${n} for ${slug} via ${gen.model} (${gen.plan?.style || 'unplanned'}, "${slot.heading}")`);
-    files.push({ path: repoPath, buffer });
-    images.push({ src, alt, reused: false, model: gen.model || null, plan: gen.plan || null, screen: gen.screen || null, logoReference: gen.logoReference === true, vanWrapReference: gen.vanWrapReference === true });
-    newAlts.push(alt);
-    placements.push({ insertAt: slot.insertAt, src, alt });
-  }
-
-  const nextBody = insertBodyImages(body, placements);
-  if (countBodyImages(nextBody, { mdx }) < BODY_IMAGE_MIN) {
-    const err = new Error(`autonomous blog body images: ${slug} still has fewer than ${BODY_IMAGE_MIN} body images after insertion`);
-    err.code = 'BLOG_BODY_IMAGES_FAILED';
-    throw err;
-  }
-  // Deletions carry their own pins (checked by bodyImageCommitConflicts: a
-  // path already gone on the branch is simply dropped from the deletion
-  // list; a path whose blob changed is a conflict).
-  return { body: nextBody, files, images, newAlts, pinned, ...(await supersededBodyImages({ slug, kept: new Set([...draftSrcs, ...images.map((img) => img.src)]), superseded, files })) };
-}
-
-// Superseded = every publisher-managed asset of this post — the whole
-// directory listing, not just occupied names met below the first free one
-// — that the run neither reused nor referenced (`kept` = public srcs the
-// next body carries; `superseded` = occupied names met during allocation,
-// pinned to the blob seen; `files` = paths being generated this run).
-// Returns { deletes, deletePins } for the commit.
-async function supersededBodyImages({ slug, kept, superseded = [], files = [] }) {
-  const keptPaths = new Set([...kept].map((src) => `public${src}`));
-  const managed = new Map(superseded.map((d) => [d.repoPath, d]));
-  if (typeof gh.listDir === 'function') {
-    // A listing failure PROPAGATES (transient — no BLOG_BODY_IMAGES_FAILED
-    // code, so the run retries): a sweep built on a partial listing would
-    // leave orphaned body-N.webp public and their managed names occupied
-    // (GH r25). A directory that does not exist yet is an empty listing
-    // (github-client returns [] on 404), not an error.
-    let entries;
-    try { entries = (await gh.listDir(`${ASTRO_HERO_DIR}/${slug}`)) || []; } catch (listErr) {
-      const err = new Error(`autonomous blog body images: could not list managed images for ${slug}: ${listErr.message}`);
-      err.cause = listErr;
-      throw err;
-    }
-    for (const e of Array.isArray(entries) ? entries : []) {
-      if (!e || e.type !== 'file' || !/^body-\d+\.webp$/i.test(String(e.name || ''))) continue;
-      const repoPath = e.path || `${ASTRO_HERO_DIR}/${slug}/${e.name}`;
-      if (!managed.has(repoPath)) managed.set(repoPath, { repoPath, sha: e.sha || null });
-    }
-  }
-  const deletes = [...managed.values()].filter((d) => !keptPaths.has(d.repoPath) && !files.some((f) => f.path === d.repoPath));
-  return { deletes: deletes.map((d) => d.repoPath), deletePins: Object.fromEntries(deletes.map((d) => [d.repoPath, d.sha])) };
+  return { ...none, pinned };
 }
 
 // Paths a body-image commit depends on, re-checked on the FRESH branch just
@@ -3542,27 +2976,12 @@ async function publishOrUpdatePage(draft, brief = {}, { humanApproved = false } 
     }, `${slug} (generated hero alt)`);
   }
 
-  // Body images (owner rule: ≥3 images per post) — resolved after the hero so
-  // a hero failure never burns two more generations, and before the branch is
-  // cut so a failure can't orphan a PR. Their alts (generated OR reused from
-  // the live post) are text the semantic gate never saw on this draft: the
-  // same narrow second pass as the hero alt.
+  // Licensed-photo verification for identification posts — resolved before the
+  // branch is cut so a broken reference parks without orphaning a PR.
   const bodyImages = await resolveBodyImages({
-    frontmatter, slug, body, existingFile, brief,
+    frontmatter, slug, body,
     mdx: true, // filePath is always `.mdx` here (a legacy `.md` migrates)
-    // Fresh hero bytes, or the committed hero's repo path when it was reused.
-    siblings: [{ label: 'hero', buffer: hero.buffer, repoPath: hero.buffer ? null : (String(hero.src || '').startsWith('/') ? `public${hero.src}` : null) }],
   });
-  if (bodyImages.newAlts.length) {
-    await assertComplianceClear({
-      title: frontmatter.title,
-      body: '',
-      meta: bodyImages.newAlts,
-      city: brief.city || (Array.isArray(frontmatter.service_areas_tag) ? frontmatter.service_areas_tag[0] : ''),
-      keyword: frontmatter.primary_keyword,
-      tag: frontmatter.category,
-    }, `${slug} (generated body image alts)`);
-  }
   const finalBody = bodyImages.body;
 
   // Binding validation — runs on the FINAL frontmatter, after hero stamping,
@@ -3952,11 +3371,6 @@ async function publishRefresh(draft, brief = {}, { humanApproved = false, commit
   const bodyChanged = newBody !== oldBody;
   const metaChanged = REFRESH_EDITABLE_META_FIELDS.some((f) => nextFrontmatter[f] !== currentFrontmatter[f]);
 
-  // Under the body-image gate the refresh lane is what brings an image-poor
-  // legacy post up to the contract, so an otherwise unchanged draft is NOT
-  // a no-op while the live body is short of the minimum (hero references
-  // do not count).
-  let liveShortOfImages = false;
   // The refresh writes the resolved file back IN PLACE — a legacy `.md`
   // stays `.md`, so its raw HTML blocks hide the Markdown inside them.
   const refreshMdx = !/\.md$/i.test(String(filePath || ''));
@@ -3993,24 +3407,9 @@ async function publishRefresh(draft, brief = {}, { humanApproved = false, commit
   let refreshAssetSlug;
   try { refreshAssetSlug = slugPathFromFrontmatter(nextFrontmatter); }
   catch (_) { refreshAssetSlug = filePath.replace(/^src\/content\/blog\//, '').replace(/\.mdx?$/, ''); }
-  if (refreshBlogTarget && bodyImagesEnabled()) {
-    // The SAME contract resolveBodyImages enforces — every reference
-    // committed, ≥ minimum distinct sources, distinct PICTURES (dHash) —
-    // judged on the live body; anything short of it means the refresh must
-    // run (and, for a broken live post, park for a human rather than
-    // silently completing as no_changes). A read error propagates.
-    const hero = String(nextFrontmatter?.hero_image?.src || '');
-    const getLive = (path) => gh.getFile(path);
-    const valid = await validateBodyImageRefs({ body: oldBody, heroSrc: hero, getFile: getLive, legacyHeroSrcs: legacyHeroRefs(oldBody, hero, { mdx: refreshMdx }), mdx: refreshMdx, slug: [refreshAssetSlug, filePath.replace(/^src\/content\/blog\//, '').replace(/\.mdx?$/, '')] });
-    if (!valid.ok || valid.distinct < BODY_IMAGE_MIN) liveShortOfImages = true;
-    else {
-      const pictures = await assertDistinctPictures({ srcs: [...new Set(valid.refs.map((r) => r.src))], heroSrc: hero, getFile: getLive });
-      liveShortOfImages = !pictures.ok;
-    }
-  }
   // Semantic no-op check (a parse→stringify round-trip rarely reproduces the
   // source byte-for-byte, so compare meaning, not text).
-  if (!bodyChanged && !metaChanged && !liveShortOfImages) {
+  if (!bodyChanged && !metaChanged) {
     return {
       url: canonicalForExistingPage(targetUrl, currentFrontmatter, filePath),
       status: 'no_changes', live: false, pr_number: null, pr_url: null, branch: null, preview_url: null, commit_sha: null,
@@ -4074,13 +3473,9 @@ async function publishRefresh(draft, brief = {}, { humanApproved = false, commit
     tag: nextFrontmatter.category,
   }, filePath);
 
-  // Body images on refresh (owner rule: ≥3 images per post — a refresh is
-  // how the image-poor legacy posts gain theirs). Same resolver as the new-
-  // post lane: images the live body already carries are reused when their
-  // section context is unchanged, the rest are generated and committed
-  // beside the post; a live post that repeats its hero in the body (legacy
-  // convention) keeps THAT exact reference rather than parking — any other
-  // hero ref the draft introduces still parks. Blog targets only.
+  // Licensed-photo verification on refresh for identification posts; a live
+  // post that repeats its hero in the body (legacy convention) keeps THAT
+  // exact reference rather than parking. Blog targets only.
   let refreshImages = { body: newBody, files: [], newAlts: [] };
   if (refreshBlogTarget) {
     const heroSrc = String(nextFrontmatter?.hero_image?.src || '');
@@ -4088,22 +3483,9 @@ async function publishRefresh(draft, brief = {}, { humanApproved = false, commit
       frontmatter: nextFrontmatter,
       slug: refreshAssetSlug,
       body: newBody,
-      existingFile: { path: filePath, file: existing },
-      brief,
-      siblings: heroSrc.startsWith('/') ? [{ label: 'hero', repoPath: `public${heroSrc}` }] : [],
       legacyHeroSrcs: legacyHeroRefs(oldBody, heroSrc, { mdx: refreshMdx }),
       mdx: refreshMdx,
     });
-    if (refreshImages.newAlts.length) {
-      await assertComplianceClear({
-        title: nextFrontmatter.title,
-        body: '',
-        meta: refreshImages.newAlts,
-        city: brief.city || (Array.isArray(nextFrontmatter.service_areas_tag) ? nextFrontmatter.service_areas_tag[0] : ''),
-        keyword: nextFrontmatter.primary_keyword,
-        tag: nextFrontmatter.category,
-      }, `${filePath} (generated body image alts)`);
-    }
   }
   const finalBody = refreshImages.body;
   const markdown = competitorFreeMarkdown(nextFrontmatter, `${finalBody}\n`);
@@ -5595,15 +4977,10 @@ module.exports = {
     compressToWebp,
     resolveAutonomousHero,
     resolveBodyImages,
-    bodyImageSlots,
-    insertBodyImages,
-    countBodyImages,
     bodyImageRefs,
     validateBodyImageRefs,
-    scanBodySections,
     renderedBodyView,
     imageRefsInText,
-    isTransientImageError,
     assertBodyImagesAtHead,
     legacyHeroRefs,
     imageDHash,
@@ -5612,13 +4989,8 @@ module.exports = {
     vetGeneratedAlt,
     committedImageBuffer,
     assertDistinctPictures,
-    BODY_IMAGE_SHOTS,
-    bodySlotOfName,
     NEAR_DUPLICATE_MAX_DISTANCE,
-    reusableLiveBodyImage,
-    BODY_IMAGE_MIN,
     blankMarkdownHtmlBlocks,
-    supersededBodyImages,
     fetchImageBuffer,
     parseImageDataUrl,
     stampLogoReference,

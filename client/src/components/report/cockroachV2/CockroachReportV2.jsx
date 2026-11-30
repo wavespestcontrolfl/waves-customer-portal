@@ -8,21 +8,15 @@ import { COLORS } from '../../../theme-brand';
 import { CUSTOMER_SURFACE } from '../../../theme-customer';
 import Icon from '../../Icon';
 import ReportText from '../ReportSections';
+import {
+  TechCareStrip,
+  VisitProgressRing,
+} from '../livingVisuals/LivingVisuals';
 
 const TEXT = 'var(--text)';
 const MUTED = 'var(--muted)';
 const BORDER = CUSTOMER_SURFACE.border;
 const CARD = COLORS.white;
-
-export const COCKROACH_V2_DASHBOARD_FIELD_KEYS = new Set([
-  'species',
-  'activity_level',
-  'activity_locations',
-  'evidence_observed',
-  'conducive_conditions',
-  'work_completed',
-  'customer_prep',
-]);
 
 const TONE = {
   good: { color: COLORS.glassNavy, wash: 'rgba(4, 57, 94, 0.08)', border: 'rgba(4, 57, 94, 0.35)' },
@@ -64,23 +58,36 @@ export function activityTrendLine(activity) {
 }
 
 // ── 1. Today's result ─────────────────────────────────────────────────────────
-export function CockroachStatusHero({ status, statusSummary, metrics, narrative = null, activityTrend = null, program = null, reportSections = null, reportNextVisitLabel = null }) {
+export function CockroachStatusHero({ status, statusSummary, metrics, narrative = null, activityTrend = null, program = null, reportSections = null, reportNextVisitLabel = null, mode, techCareCard }) {
   if (!status) return null;
   const t = tone(status.tone);
   // The headline already carries the comparison on a trend visit
   // (improving / worsening / stable) — the sentence stays for the baseline
   // and the plain-level cases only (codex P2 #3613 r4).
   const trendLine = ['improving', 'worsening', 'stable'].includes(status.key) ? null : activityTrendLine(activityTrend);
-  const position = program?.treatmentNumber
-    ? ` · Treatment ${program.treatmentNumber}${program.treatmentsTotal ? ` of ${program.treatmentsTotal}` : ''}`
+  const { treatmentNumber, treatmentsTotal } = program || {};
+  const position = treatmentNumber
+    ? ` · Treatment ${treatmentNumber}${treatmentsTotal ? ` of ${treatmentsTotal}` : ''}`
     : '';
   return (
     <section data-glass="card" style={{ ...card, borderColor: t.border, background: `linear-gradient(180deg, ${t.wash}, ${CARD} 60%)` }}>
-      <div style={eyebrow}>Today&apos;s result{position}</div>
-      <h2 style={{ margin: 0, fontSize: 22, lineHeight: 1.25, color: TEXT }}>{status.label}</h2>
-      {statusSummary ? (
-        <p className="sr-v2-body" style={{ margin: '10px 0 0', fontSize: 16, lineHeight: 1.5, color: TEXT }}>{statusSummary}</p>
-      ) : null}
+      <div className="wv-hero-head">
+        <div className="wv-hero-head-copy">
+          <div style={eyebrow}>Today&apos;s result{position}</div>
+          <h2 style={{ margin: 0, fontSize: 22, lineHeight: 1.25, color: TEXT }}>{status.label}</h2>
+          {statusSummary ? (
+            <p className="sr-v2-body" style={{ margin: '10px 0 0', fontSize: 16, lineHeight: 1.5, color: TEXT }}>{statusSummary}</p>
+          ) : null}
+        </div>
+        <VisitProgressRing
+          current={treatmentNumber}
+          total={treatmentsTotal}
+          label="Knockdown treatment progress"
+          tone={status.tone}
+          live={mode !== 'pdf' && mode !== 'static'}
+        />
+      </div>
+      <TechCareStrip techCare={techCareCard} />
       {narrative && narrative !== statusSummary ? (
         <ReportText
           text={narrative}

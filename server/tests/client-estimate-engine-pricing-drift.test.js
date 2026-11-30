@@ -311,6 +311,7 @@ describe('deprecated client estimator pricing drift guards', () => {
       propertyType: 'single_family',
       svcRoach: true,
       roachType: 'GERMAN',
+      roachSeverity: 'light',
       urgency: 'NONE',
       isAfterHours: false,
     };
@@ -358,6 +359,26 @@ describe('deprecated client estimator pricing drift guards', () => {
       expect(cleanout.total).toBe(server.total);
       expect(estimate.oneTime.total).toBe(server.total);
     });
+
+    const missingEstimate = calculateEstimate({
+      homeSqFt: 2800,
+      stories: 1,
+      lotSqFt: 10000,
+      propertyType: 'single_family',
+      svcRoach: true,
+      roachType: 'GERMAN',
+      roachSeverity: '',
+      urgency: 'NONE',
+      isAfterHours: false,
+    });
+    const missingCleanout = missingEstimate.oneTime.specItems.find((line) => line.service === 'german_roach');
+    const missingServer = priceGermanRoach({ footprint: 2800 }, { severity: '' });
+    expect(missingCleanout.price).toBeNull();
+    expect(missingCleanout.price).toBe(missingServer.price);
+    expect(missingCleanout.quoteRequired).toBe(true);
+    expect(missingCleanout.quoteRequired).toBe(missingServer.quoteRequired);
+    expect(missingCleanout.customQuoteReason).toBe('german_roach_severity_required');
+    expect(missingEstimate.oneTime.total).toBe(0);
   });
 
   test('live admin termite footprint override stays service-scoped', () => {
@@ -621,7 +642,7 @@ describe('deprecated client estimator pricing drift guards', () => {
     expect(generate).toContain('bedbugPrepStatus: form.bedbugPrepStatus');
     expect(generate).toContain('bedbugOccupancyType: form.bedbugOccupancyType');
     expect(generate).toContain('fetch("/api/admin/estimator/calculate-estimate"');
-    expect(generate).toContain('body: JSON.stringify({ profile, selectedServices, options, lead })');
+    expect(generate).toMatch(/body:\s*JSON\.stringify\(\{\s*profile,\s*selectedServices,\s*options,\s*lead\b/);
 
     // A positive server-request check alone would still pass if a rejected
     // request fell back to the deprecated client calculator. Keep the live
@@ -795,6 +816,6 @@ describe('deprecated client estimator pricing drift guards', () => {
     const generate = adminToolViewSource.slice(generateAt, saveAt);
     expect(generate).toContain('existingCustomerId: existingCustomerMatch?.id || form.customerId || null');
     expect(generate).toContain('fetch("/api/admin/estimator/calculate-estimate"');
-    expect(generate).toContain('body: JSON.stringify({ profile, selectedServices, options, lead })');
+    expect(generate).toMatch(/body:\s*JSON\.stringify\(\{\s*profile,\s*selectedServices,\s*options,\s*lead\b/);
   });
 });

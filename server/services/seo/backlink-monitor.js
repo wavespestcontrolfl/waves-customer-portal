@@ -696,11 +696,15 @@ class BacklinkMonitor {
    */
   async takeSnapshot() {
     const today = etDateString();
+    const { isOwnedUrl } = require('./aeo-measurement');
     const all = await db('seo_backlinks').where('status', 'active');
     const domains = new Set(all.map(b => b.source_domain));
+    // Exclude owned hub/spoke domains from anchor-ratio percentages so cached
+    // fleet links do not skew external branded vs. keyword anchor reporting.
+    const external = all.filter(b => !isOwnedUrl(`https://${String(b.source_domain || '').replace(/^https?:\/\//i, '')}`));
     const anchors = { branded: 0, keyword_rich: 0, naked_url: 0, generic: 0, other: 0 };
-    all.forEach(l => { const t = this.classifyAnchor(l.anchor_text); anchors[t] = (anchors[t] || 0) + 1; });
-    const total = all.length || 1;
+    external.forEach(l => { const t = this.classifyAnchor(l.anchor_text); anchors[t] = (anchors[t] || 0) + 1; });
+    const total = external.length || 1;
 
     // "Since last" means since the previous DAY's snapshot — a same-day re-take
     // (cron, then a GSC import or manual Scan) must not treat the row it is about

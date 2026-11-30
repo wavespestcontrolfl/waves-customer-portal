@@ -388,6 +388,21 @@ function firstLabelWarnings(memberBits) {
   return memberBits.map((m) => m.facts?.labelAnimalWarnings).find((w) => Array.isArray(w) && w.length) || null;
 }
 
+function firstGrassWarnings(memberBits) {
+  return memberBits.map((m) => m.facts?.labelGrassWarnings).find((w) => w && typeof w.heading === 'string' && Array.isArray(w.lines) && w.lines.length) || null;
+}
+
+function GrassWarningsSection({ warning }) {
+  if (!warning || typeof warning.heading !== 'string' || !Array.isArray(warning.lines) || !warning.lines.length) return null;
+  return (
+    <div data-testid="visit-brief-grass-warnings">
+      <SectionLabel>Grass &amp; product warnings</SectionLabel>
+      <p style={{ ...factRowStyle, fontWeight: 500 }}>{warning.heading}</p>
+      {warning.lines.map((line) => <p key={line} style={factRowStyle}>{line}</p>)}
+    </div>
+  );
+}
+
 function LabelWarningsSection({ warnings }) {
   const rows = (Array.isArray(warnings) ? warnings : []).filter((w) => w && typeof w.label === 'string' && Array.isArray(w.lines) && w.lines.length);
   if (!rows.length) return null;
@@ -754,6 +769,35 @@ function QuotedSection({ estimate }) {
 // One member service's Paid · prepaid / Amount due today rows. Grouped
 // stops render one block per member (siblings keep separate invoices and
 // billing lanes — a prepaid primary must not hide a sibling's amount due).
+function MemberPrepayRows({ payment }) {
+  if (!payment) return null;
+  if (payment.annualPrepayCovered === true && !payment.annualPrepay) {
+    return <p style={factRowStyle}>Annual prepay plan — do not collect at the visit</p>;
+  }
+  const prepayLive = payment.billingTerm === 'prepay_annual' && payment.annualPrepay;
+  const prepayDead = !!payment.annualPrepay && payment.billingTerm !== 'prepay_annual';
+  return (
+    <>
+      {prepayLive && (
+        <p style={factRowStyle}>
+          Annual prepay plan
+          {payment.annualPrepay.coversThisVisit === false ? (
+            <span style={{ color: DARK.amber, fontWeight: 500 }}> — does not cover this visit</span>
+          ) : null}
+        </p>
+      )}
+      {prepayDead && (
+        <p style={{ ...factRowStyle, color: DARK.amber }}>
+          Annual prepay {payment.annualPrepay.refunded ? 'refunded' : 'not active'} — bill normally
+        </p>
+      )}
+      {payment.billingTerm && payment.billingTerm !== 'prepay_annual' && (
+        <p style={factMutedStyle}>Billing: {String(payment.billingTerm).replace(/_/g, ' ')}</p>
+      )}
+    </>
+  );
+}
+
 function MemberMoney({ service, estimate, showType }) {
   const summary = visitMoneySummary(service);
   const prepaid = prepaidLine(service);
@@ -764,13 +808,6 @@ function MemberMoney({ service, estimate, showType }) {
   // single credit look available multiple times.
   const deposit = estimate?.linked ? estimate.deposit : null;
   const payment = estimate?.linked ? estimate.payment : null;
-  // billingTerm is the authority on whether an annual-prepay term is
-  // LIVE — buildEstimatePaymentContext keeps the annualPrepay object as
-  // historical context (refunded/dead terms) while setting billingTerm
-  // 'standard'. A dead term must read as standard billing, never as an
-  // active plan next to a Collect headline.
-  const prepayLive = payment?.billingTerm === 'prepay_annual' && payment?.annualPrepay;
-  const prepayDead = !!payment?.annualPrepay && payment.billingTerm !== 'prepay_annual';
   const rows = [];
   if (prepaid || summary.invoice?.settled) {
     rows.push(['Paid · prepaid', prepaid || summary.note, null]);
@@ -778,8 +815,8 @@ function MemberMoney({ service, estimate, showType }) {
   if (summary.headline) {
     rows.push(['Amount due today', summary.headline, summary.collectNeeded ? DARK.amber : null]);
   }
-  const hasDepositInfo = deposit?.payerBilled || deposit?.required
-    || payment?.annualPrepay || payment?.billingTerm;
+  const hasDepositInfo = Boolean(deposit?.payerBilled || deposit?.required
+    || payment?.annualPrepay || payment?.annualPrepayCovered || payment?.billingTerm);
   if (!rows.length && !hasDepositInfo) return null;
   return (
     <>
@@ -799,22 +836,7 @@ function MemberMoney({ service, estimate, showType }) {
           Deposit required{Number(deposit.policyAmount) > 0 ? ` (${fmtMoney(deposit.policyAmount)})` : ''}
         </p>
       )}
-      {prepayLive && (
-        <p style={factRowStyle}>
-          Annual prepay plan
-          {payment.annualPrepay.coversThisVisit === false ? (
-            <span style={{ color: DARK.amber, fontWeight: 500 }}> — does not cover this visit</span>
-          ) : null}
-        </p>
-      )}
-      {prepayDead && (
-        <p style={{ ...factRowStyle, color: DARK.amber }}>
-          Annual prepay {payment.annualPrepay.refunded ? 'refunded' : 'not active'} — bill normally
-        </p>
-      )}
-      {payment?.billingTerm && payment.billingTerm !== 'prepay_annual' && (
-        <p style={factMutedStyle}>Billing: {String(payment.billingTerm).replace(/_/g, ' ')}</p>
-      )}
+      <MemberPrepayRows payment={payment} />
       {summary.invoice && !summary.invoice.settled && summary.note && (
         <p style={factMutedStyle}>{summary.note}</p>
       )}
@@ -1257,6 +1279,42 @@ function SetTextsSection({ line, service, visitIds, request, onBusyChange }) {
 // second tap cannot originate a second bridge (codex #4072 r6 P2).
 const CALL_LOCK_MS = 45000;
 
+function firstAddonPromptMember(memberBits) {
+  const match = memberBits.find((m) => m.facts?.addon_prompt) || null;
+  return match ? { prompt: match.facts.addon_prompt, service: match.service } : null;
+}
+
+function AddonPromptBanner({ detail, memberBits, fallbackService, onLead }) {
+  if (detail?.status !== 'ready') return null;
+  const match = firstAddonPromptMember(memberBits);
+  if (!match) return null;
+  const { prompt, service } = match;
+  return (
+    <div
+      data-testid="visit-brief-addon-prompt"
+      style={{
+        marginTop: 12, padding: 12, borderRadius: 6,
+        border: `1px solid ${DARK.border}`, background: DARK.bg,
+      }}
+    >
+      <div style={{ fontSize: 14, fontWeight: 600, color: DARK.text }}>
+        Add-on opportunity · {prompt.headline}
+      </div>
+      <p style={{ ...factMutedStyle, margin: '4px 0 8px' }}>{prompt.detail}</p>
+      {onLead && (
+        <button
+          type="button"
+          className="tf-button"
+          onClick={() => onLead(service || fallbackService, prompt.fieldLeadServiceType)}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+        >
+          <Flag aria-hidden="true" size={14} /> Flag {prompt.targetLabel} Lead
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onProject, onZone, onLead, onOutcome = null, onEstimate = null, techLine = null, request = null, onBusyChange = null, onGateChanged = null }) {
   const service = stop.primary;
   const estimateService = stop.services.find((member) => !DEAD_ASSIGNMENT_STATUSES.has(member.status));
@@ -1361,6 +1419,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   const access = memberBits.map((m) => m.facts?.access || m.visitBrief?.access).find(Boolean) || null;
   // Label warnings ride the lawn member's own facts (a grouped stop's other members carry none): the first that has them.
   const labelWarnings = firstLabelWarnings(memberBits);
+  const grassWarnings = firstGrassWarnings(memberBits);
   // Customer-sent photos before the visit — same "first member that
   // answered carries it" dedup as access (deterministicVisitFacts resolves
   // ONE stop-level list, identical on every member's own facts). Keep the
@@ -1421,6 +1480,8 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
       />
 
       <LabelWarningsSection warnings={labelWarnings} />
+
+      <GrassWarningsSection warning={grassWarnings} />
 
       {awayWatchLines && (
         <div data-testid="visit-brief-away-watch">
@@ -1503,6 +1564,8 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
           </button>
         </div>
       )}
+
+      <AddonPromptBanner detail={detail} memberBits={memberBits} fallbackService={service} onLead={onLead} />
 
       <SectionLabel>Actions</SectionLabel>
       {stop.services.map((s) => (

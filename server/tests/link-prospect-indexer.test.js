@@ -1,10 +1,10 @@
 jest.mock('../models/db');
 jest.mock('../services/seo/dataforseo');
-jest.mock('../services/seo/search-console');
+jest.mock('../services/seo/search-console-v2');
 
 const db = require('../models/db');
 const dataforseo = require('../services/seo/dataforseo');
-const SearchConsole = require('../services/seo/search-console');
+const SearchConsole = require('../services/seo/search-console-v2');
 const { runOne } = require('../services/seo/link-prospect-indexer');
 
 let updatePatch;

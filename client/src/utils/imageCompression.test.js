@@ -7,6 +7,8 @@ import {
   totalBytes,
   MMS_TOTAL_BUDGET_BYTES,
   TWILIO_MMS_TOTAL_BYTES,
+  SERVICE_PHOTO_PRESET,
+  shrinkServicePhotoFile,
 } from "./imageCompression";
 
 // Build a fake File whose header bytes are sniffable, for animation detection.
@@ -526,5 +528,69 @@ describe("helpers", () => {
     expect(formatBytes(900)).toBe("900 B");
     expect(formatBytes(2048)).toBe("2 KB");
     expect(formatBytes(4.5 * MB)).toBe("4.5 MB");
+  });
+});
+
+describe("shrinkServicePhotoFile", () => {
+  it("shrinks large JPEG and PNG photos with the 1600px / 0.82 preset", async () => {
+    const bigJpeg = fakeFile("camera.jpg", 4 * MB, "image/jpeg");
+    const shrunk = fakeFile("camera.jpg", 240 * 1024, "image/jpeg");
+    const encodeImage = vi.fn(async () => shrunk);
+
+    const out = await shrinkServicePhotoFile(bigJpeg, {
+      encodeImage,
+      detectAnimated: async () => false,
+    });
+
+    expect(out).toBe(shrunk);
+    expect(encodeImage).toHaveBeenCalledWith(bigJpeg, {
+      maxEdge: SERVICE_PHOTO_PRESET.maxEdge,
+      quality: SERVICE_PHOTO_PRESET.quality,
+    });
+  });
+
+  it("passes small files (<350 KB) through untouched without re-encoding", async () => {
+    const small = fakeFile("small.jpg", 180 * 1024, "image/jpeg");
+    const encodeImage = vi.fn();
+
+    const out = await shrinkServicePhotoFile(small, { encodeImage });
+
+    expect(out).toBe(small);
+    expect(encodeImage).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original when re-encoding fails, inflates, or sees unsupported/animated formats", async () => {
+    const bigPng = fakeFile("shot.png", 2 * MB, "image/png");
+    const bigHeic = fakeFile("shot.heic", 3 * MB, "image/heic");
+    const inflated = fakeFile("shot.jpg", 2.5 * MB, "image/jpeg");
+
+    expect(
+      await shrinkServicePhotoFile(bigPng, {
+        encodeImage: async () => inflated,
+        detectAnimated: async () => false,
+      }),
+    ).toBe(bigPng);
+
+    expect(
+      await shrinkServicePhotoFile(bigPng, {
+        encodeImage: async () => null,
+        detectAnimated: async () => false,
+      }),
+    ).toBe(bigPng);
+
+    const animatedEncode = vi.fn();
+    expect(
+      await shrinkServicePhotoFile(bigPng, {
+        encodeImage: animatedEncode,
+        detectAnimated: async () => true,
+      }),
+    ).toBe(bigPng);
+    expect(animatedEncode).not.toHaveBeenCalled();
+
+    const heicEncode = vi.fn();
+    expect(
+      await shrinkServicePhotoFile(bigHeic, { encodeImage: heicEncode }),
+    ).toBe(bigHeic);
+    expect(heicEncode).not.toHaveBeenCalled();
   });
 });

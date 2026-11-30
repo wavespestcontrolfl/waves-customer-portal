@@ -15,6 +15,7 @@ import useDictationPending from "../../hooks/dictationPending";
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from "../../lib/wdoProfileToFindings";
 import {
   INTERNAL_FINDING_KEYS,
+  isWdoFieldVisible,
   redactInspectionFeeCues,
   redactSpecificAmounts,
   resolveFeeValuesForScrub,
@@ -89,7 +90,7 @@ function useConfirmDialog() {
   const element = pending ? (
     <Dialog open size="sm" onClose={handleCancel} aria-label="Confirmation">
       <DialogBody>
-        <div style={{ fontSize: 14, color: "#27272A", whiteSpace: "pre-line", lineHeight: 1.5 }}>
+        <div style={{ fontSize: 14, color: ESTIMATE_TEXT, whiteSpace: "pre-line", lineHeight: 1.5 }}>
           {pending.message}
         </div>
         {pending.input && (
@@ -122,12 +123,12 @@ function useConfirmDialog() {
 // ramp (whites/greys/black — owner direction). Names kept so the ~200
 // consumer sites need no churn; the embedded CustomerProjectReportPreview
 // deliberately does NOT read these — it mimics the customer-facing report.
-const ESTIMATE_BG = "#FFFFFF";
-const ESTIMATE_BORDER = "#E4E4E7";
-const ESTIMATE_INPUT_BORDER = "#D4D4D8";
-const ESTIMATE_INPUT_BG = "#FFFFFF";
-const ESTIMATE_TEXT = "#18181B";
-const ESTIMATE_MUTED = "#71717A";
+const ESTIMATE_BG = "var(--surface-primary, #FFFFFF)";
+const ESTIMATE_BORDER = "var(--border-default, #E4E4E7)";
+const ESTIMATE_INPUT_BORDER = "var(--border-strong, #D4D4D8)";
+const ESTIMATE_INPUT_BG = "var(--surface-page, #FFFFFF)";
+const ESTIMATE_TEXT = "var(--text-primary, #18181B)";
+const ESTIMATE_MUTED = "var(--text-secondary, #71717A)";
 
 // Status pills ride the shared Badge on the zinc ramp — sent is the "done"
 // state (strong), draft/closed stay neutral; alert-fg is reserved for
@@ -798,7 +799,7 @@ function ProjectPreviewBookingCta({ upcomingAppointment, text }) {
   );
 }
 
-function ProjectPreviewRecommendationsBlock({ text, upcomingAppointment }) {
+function ProjectPreviewRecommendationsBlock({ text, upcomingAppointment, allowBookingCta = true }) {
   const sections = parseProjectRecommendationSections(text);
   const wrapStyle = {
     marginTop: 12,
@@ -819,7 +820,8 @@ function ProjectPreviewRecommendationsBlock({ text, upcomingAppointment }) {
             <div style={{ fontSize: 13, color: "#465569", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
               {section.body}
             </div>
-            {section.heading === "WHAT WE RECOMMEND" &&
+            {allowBookingCta &&
+              section.heading === "WHAT WE RECOMMEND" &&
               shouldShowProjectBookingCta(section.body) && (
                 <ProjectPreviewBookingCta upcomingAppointment={upcomingAppointment} text={section.body} />
               )}
@@ -837,7 +839,7 @@ function ProjectPreviewRecommendationsBlock({ text, upcomingAppointment }) {
       <div style={{ fontSize: 13, color: "#465569", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
         {text}
       </div>
-      {shouldShowProjectBookingCta(text) && (
+      {allowBookingCta && shouldShowProjectBookingCta(text) && (
         <ProjectPreviewBookingCta upcomingAppointment={upcomingAppointment} text={text} />
       )}
     </div>
@@ -862,7 +864,8 @@ function ProjectPreviewPhotoTile({ photo, projectId }) {
     };
   }, [photo.id, projectId]);
 
-  const label = photo.caption || (photo.category || "Service photo").replace(/_/g, " ");
+  const fallbackCategory = (photo.category || "Service photo").replace(/_/g, " ").replace(/\bwdo\b/gi, "WDO");
+  const label = photo.caption || (fallbackCategory.charAt(0).toUpperCase() + fallbackCategory.slice(1));
   return (
     <div
       style={{
@@ -900,7 +903,6 @@ function ProjectPreviewPhotoTile({ photo, projectId }) {
           fontSize: 12,
           fontWeight: 700,
           color: "#1B2C5B",
-          textTransform: "capitalize",
         }}
       >
         {label}
@@ -1014,12 +1016,13 @@ function CustomerProjectReportPreview({
     ? parseSections(String(customerRecommendations))
     : null;
   const suppressFindingsForNarrative = Boolean(aiNarrativeSections)
-    && (project.project_type !== WDO_TYPE || Boolean(project.fdacs_pdf_available));
+    && project.project_type !== WDO_TYPE;
+  const isOfficialPaperDoc = project.project_type === WDO_TYPE || project.project_type === CERTIFICATE_TYPE;
   // The certificate previews as the same notice + details block the public
   // page renders (so staff approve what the customer gets); the raw list hides.
   const stickerCertificate = project.project_type === CERTIFICATE_TYPE;
   const findingsEntries = (suppressFindingsForNarrative || stickerCertificate) ? [] : Object.entries(findings || {}).filter(
-    ([k, v]) => !INTERNAL_FINDING_KEYS.has(k) && hasMeaningfulValue(formatProjectPreviewValue(v)),
+    ([k, v]) => !INTERNAL_FINDING_KEYS.has(k) && isWdoFieldVisible(project.project_type, k, findings) && hasMeaningfulValue(formatProjectPreviewValue(v)),
   );
   // Same compliance-block rule as the public page (preview == final,
   // Codex P2 r4): when the narrative suppresses the raw findings, the
@@ -1206,6 +1209,7 @@ function CustomerProjectReportPreview({
             <ProjectPreviewRecommendationsBlock
               text={customerRecommendations}
               upcomingAppointment={upcomingAppointment}
+              allowBookingCta={!isOfficialPaperDoc}
             />
           ) : null}
 
@@ -2201,8 +2205,14 @@ export function ProjectDetail({
       ]
         .filter(Boolean)
         .join("\n");
+      const willAutoClose = Boolean(
+        holdReport
+          && project?.status !== "closed"
+          && closeoutPreview?.serviceCompletion?.willCompleteService
+          && !closeoutPreview?.followup?.unsupported,
+      );
       const confirmMessage = sendWithInvoiceConfirmMessage({
-        holdReport, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release: pv.report_hold_release,
+        holdReport, willAutoClose, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release: pv.report_hold_release,
       });
       if (!(await confirmAsk(confirmMessage, { confirmLabel: verb }))) {
         setSaving(false);
@@ -2221,13 +2231,22 @@ export function ProjectDetail({
       const d = await readJsonResponse(r, "Could not send report + invoice");
       if (d.report_url) setSentLink(`${window.location.origin}${d.report_url}`);
       setDelivery(d.channels || null);
+      let visitCompleted = false;
       if (d.sent === false) {
         setError(`Delivery failed; project remains in review. ${deliverySummary(d.channels)}`.trim());
+      } else if (shouldAutoCloseHeldProject({ holdReport, d, project, closeoutPreview })) {
+        const closed = await closeHeldProjectAfterSend(projectId, d);
+        if (closed.ok) {
+          visitCompleted = closed.visitCompleted;
+          setNotice(closed.notice);
+        } else {
+          setError(closed.error);
+        }
       } else {
         setNotice(sendWithInvoiceNotice(d));
       }
+      onChanged?.(visitCompleted ? { visitCompleted: true } : undefined);
       await load({ background: true, hydrateRevision: savedRevision });
-      onChanged?.();
     } catch (e) {
       setError(e.message || "Could not send report + invoice");
     } finally {
@@ -2580,11 +2599,11 @@ export function ProjectDetail({
     return (
       <div
         style={{
-          background: "#FFFFFF",
-          border: `1px solid #E4E4E7`,
+          background: ESTIMATE_BG,
+          border: `1px solid ${ESTIMATE_BORDER}`,
           borderRadius: 6,
           padding: 24,
-          color: "#71717A",
+          color: ESTIMATE_MUTED,
           display: "flex",
           alignItems: "flex-start",
           justifyContent: "space-between",
@@ -2638,7 +2657,7 @@ export function ProjectDetail({
           justifyContent: "space-between",
           padding: "20px 24px",
           borderBottom: `1px solid ${ESTIMATE_BORDER}`,
-          background: "#FFFFFF",
+          background: ESTIMATE_BG,
         }}
       >
         {" "}
@@ -2792,28 +2811,26 @@ export function ProjectDetail({
                 Open blank template
               </a>
             </div>{" "}
-            {/* The filled-form endpoint is admin-only (requireAdmin); only show
-                the action to operators who can actually call it, so techs (who
-                see this card too) aren't handed a button that always 403s. */}
-            {canAdminActions && (
-              <button
-                type="button"
-                onClick={viewFilledFdacsPdf}
-                style={{
-                  flexShrink: 0,
-                  padding: "7px 10px",
-                  borderRadius: 6,
-                  fontSize: 11,
-                  fontWeight: 500,
-                  color: "#09090B",
-                  cursor: "pointer",
-                  background: "#FFFFFF",
-                  border: `1px solid #D4D4D8`,
-                }}
-              >
-                View filled form
-              </button>
-            )}{" "}
+            {/* GET /:id/fdacs-pdf is tech-or-admin scoped via requireProjectAccess,
+                so field inspectors and office admins can both preview the exact
+                filled FDACS-13645 PDF before signing or sending. */}
+            <button
+              type="button"
+              onClick={viewFilledFdacsPdf}
+              style={{
+                flexShrink: 0,
+                padding: "7px 10px",
+                borderRadius: 6,
+                fontSize: 11,
+                fontWeight: 500,
+                color: "#09090B",
+                cursor: "pointer",
+                background: "#FFFFFF",
+                border: `1px solid #D4D4D8`,
+              }}
+            >
+              View filled form
+            </button>{" "}
           </div>
         )}
         <ReadinessPanel readiness={readiness} />
@@ -2892,23 +2909,25 @@ export function ProjectDetail({
           />
         )}
         {/* Type-specific findings */}
-        {typeCfg?.findingsFields?.map((field, fieldIndex) => (
+        {(typeCfg?.findingsFields || [])
+          .filter((field) => isWdoFieldVisible(project.project_type, field.key, editFindings))
+          .map((field, fieldIndex, visibleFields) => (
           <div key={field.key}>
             {/* Sectioned schemas (WDO, pre-treat cert): header above the
                 first field of each section — same scan-in-groups pattern as
                 the typed CompletionPanel and CreateProjectModal. */}
             {field.section &&
-              field.section !== typeCfg.findingsFields[fieldIndex - 1]?.section && (
+              field.section !== visibleFields[fieldIndex - 1]?.section && (
                 <div
                   style={{
                     fontSize: 12,
                     fontWeight: 500,
                     letterSpacing: "0.06em",
                     textTransform: "uppercase",
-                    color: "#27272A",
+                    color: ESTIMATE_TEXT,
                     margin: "20px 0 10px",
                     paddingBottom: 6,
-                    borderBottom: "1px solid #E4E4E7",
+                    borderBottom: `1px solid ${ESTIMATE_BORDER}`,
                   }}
                 >
                   {field.section}
@@ -2941,7 +2960,7 @@ export function ProjectDetail({
                     style={{
                       background: "transparent",
                       border: "none",
-                      color: "#18181B",
+                      color: ESTIMATE_TEXT,
                       fontSize: 11,
                       fontWeight: 500,
                       cursor: "pointer",
@@ -3379,7 +3398,7 @@ export function ProjectDetail({
               type="button"
               onClick={handleSend}
               disabled={actionsBlocked || wdoSendBlocked}
-              style={{ ...btnPrimary, opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
+              style={{ ...(project.report_payment_hold_available ? btnSecondary : btnPrimary), opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
               title={wdoSendBlocked ? wdoSendBlockedTitle : undefined}
             >
               Send report
@@ -3397,7 +3416,7 @@ export function ProjectDetail({
               type="button"
               onClick={() => handleSendWithInvoice()}
               disabled={actionsBlocked || wdoSendBlocked}
-              style={{ ...btnPrimary, opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
+              style={{ ...(project.report_payment_hold_available ? btnSecondary : btnPrimary), opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
               title={
                 wdoSendBlocked
                   ? wdoSendBlockedTitle
@@ -3415,6 +3434,7 @@ export function ProjectDetail({
           blockedTitle={wdoSendBlockedTitle}
           onClick={() => handleSendWithInvoice({ holdReport: true })}
         />
+        <HoldUnavailableNote canAdminActions={canAdminActions} project={project} />
         {canAdminActions && project.project_type === WDO_TYPE && (
           <SentAnotherWayAction
             key={project.id}
@@ -3479,7 +3499,7 @@ function ProjectHistoryPanel({ activity }) {
         style={{
           fontSize: 14,
           fontWeight: 500,
-          color: "#09090B",
+          color: ESTIMATE_TEXT,
           marginBottom: 8,
         }}
       >
@@ -3488,7 +3508,7 @@ function ProjectHistoryPanel({ activity }) {
       {activity.length > 0 ? (
         <div
           style={{
-            border: `1px solid #E4E4E7`,
+            border: `1px solid ${ESTIMATE_BORDER}`,
             borderRadius: 8,
             overflow: "hidden",
           }}
@@ -3498,8 +3518,8 @@ function ProjectHistoryPanel({ activity }) {
               key={item.id || `${item.action}-${item.created_at}-${idx}`}
               style={{
                 padding: "10px 12px",
-                borderTop: idx === 0 ? "none" : `1px solid #E4E4E7`,
-                background: "#FFFFFF",
+                borderTop: idx === 0 ? "none" : `1px solid ${ESTIMATE_BORDER}`,
+                background: ESTIMATE_BG,
               }}
             >
               {" "}
@@ -3515,15 +3535,15 @@ function ProjectHistoryPanel({ activity }) {
                 <div style={{ minWidth: 0 }}>
                   {" "}
                   <div
-                    style={{ fontSize: 14, fontWeight: 500, color: "#09090B" }}
+                    style={{ fontSize: 14, fontWeight: 500, color: ESTIMATE_TEXT }}
                   >
                     {PROJECT_ACTIVITY_LABELS[item.action] || item.action}
                   </div>{" "}
-                  <div style={{ fontSize: 14, color: "#71717A", marginTop: 2 }}>
+                  <div style={{ fontSize: 14, color: ESTIMATE_MUTED, marginTop: 2 }}>
                     {item.description || "Project activity recorded."}
                   </div>
                   {item.actor_name && (
-                    <div style={{ fontSize: 14, color: "#71717A", marginTop: 4 }}>
+                    <div style={{ fontSize: 14, color: ESTIMATE_MUTED, marginTop: 4 }}>
                       By {item.actor_name}
                     </div>
                   )}
@@ -3532,7 +3552,7 @@ function ProjectHistoryPanel({ activity }) {
                   style={{
                     flexShrink: 0,
                     fontSize: 14,
-                    color: "#71717A",
+                    color: ESTIMATE_MUTED,
                     textAlign: "right",
                   }}
                 >
@@ -3899,6 +3919,8 @@ function HeldReleaseButton({ canAdminActions, project, actionsBlocked, wdoSendBl
 }
 
 // "Invoice now, report after payment": shown only while the server offers the hold.
+// Styled as the primary action on an unclosed eligible WDO so rushed clicks do not
+// send the report unpaid.
 function HoldInvoiceButton({ canAdminActions, project, actionsBlocked, wdoSendBlocked, blockedTitle, onClick }) {
   const blocked = actionsBlocked || wdoSendBlocked;
   if (!canAdminActions || project.status === "closed" || !project.report_payment_hold_available) return null;
@@ -3907,12 +3929,59 @@ function HoldInvoiceButton({ canAdminActions, project, actionsBlocked, wdoSendBl
       type="button"
       onClick={onClick}
       disabled={blocked}
-      style={{ ...btnSecondary, opacity: blocked ? 0.5 : 1 }}
+      style={{ ...btnPrimary, opacity: blocked ? 0.5 : 1 }}
       title={blocked ? blockedTitle : "Send the invoice and pay link now; the report is sent by itself once the invoice is paid"}
     >
       Invoice now, report after payment
     </button>
   );
+}
+
+function HoldUnavailableNote({ canAdminActions, project }) {
+  const reason = project?.report_payment_hold_unavailable_reason;
+  if (!canAdminActions
+    || !reason
+    || project.status === "closed"
+    || project.report_payment_hold_available !== false
+    || ["held", "releasing"].includes(project.report_hold_status)) {
+    return null;
+  }
+  return (
+    <span style={{ fontSize: 12, color: "#71717A", lineHeight: 1.4, alignSelf: "center" }}>
+      {reason}
+    </span>
+  );
+}
+
+function shouldAutoCloseHeldProject({ holdReport, d, project, closeoutPreview }) {
+  return Boolean(
+    holdReport
+      && d?.report_held === true
+      && !d?.channels?.email?.uncertain
+      && project?.status !== "closed"
+      && closeoutPreview?.serviceCompletion?.willCompleteService
+      && !closeoutPreview?.followup?.unsupported,
+  );
+}
+
+async function closeHeldProjectAfterSend(projectId, d) {
+  const number = d.invoice?.invoice_number || "";
+  const summary = deliverySummary(d.channels);
+  try {
+    const cr = await adminFetch(`/admin/projects/${projectId}/close`, { method: "POST" });
+    const closed = await readJsonResponse(cr, "Could not close project");
+    const serviceText = closed.serviceCompleted ? " and service closed" : "";
+    return {
+      ok: true,
+      visitCompleted: !!closed.serviceCompleted,
+      notice: `Invoice ${number} sent${serviceText}. The report is held and goes out by itself once the invoice is paid. ${summary}`.trim(),
+    };
+  } catch {
+    return {
+      ok: false,
+      error: `Invoice ${number} was sent and the report is held, but the service could not be closed. Tap Close project to retry.`,
+    };
+  }
 }
 
 function holdBody(holdReport, billingFingerprint) {
@@ -3926,10 +3995,13 @@ function heldSendNote(preview) {
     : "";
 }
 
-function sendWithInvoiceConfirmMessage({ holdReport, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release }) {
+function sendWithInvoiceConfirmMessage({ holdReport, willAutoClose = false, verb, invoiceLabel, amount, reportNoun, emailContents, routing, routingLines, release }) {
   if (holdReport) {
+    const headline = willAutoClose
+      ? `${verb} invoice${invoiceLabel} for ${amount} now, hold the ${reportNoun} until it is paid, and finish this service?`
+      : `${verb} invoice${invoiceLabel} for ${amount} now and hold the ${reportNoun} until it is paid?`;
     return (
-      `${verb} invoice${invoiceLabel} for ${amount} now and hold the ${reportNoun} until it is paid?\n\n` +
+      `${headline}\n\n` +
       "The customer gets one email (invoice PDF + pay link) and one text (pay link). " +
       "A bank payment takes a few days to clear, and the report waits until it does. " +
       "The report is emailed by itself once the invoice is paid. Send report sends it early." +
@@ -4095,8 +4167,8 @@ const btnPrimary = {
   borderRadius: 4,
   fontSize: 14,
   fontWeight: 500,
-  background: "#18181B",
-  color: "#fff",
+  background: "var(--text-primary, #18181B)",
+  color: "var(--surface-page, #fff)",
   border: "none",
   cursor: "pointer",
 };
@@ -4106,7 +4178,7 @@ const btnSecondary = {
   borderRadius: 4,
   fontSize: 14,
   fontWeight: 500,
-  background: "#FFFFFF",
+  background: ESTIMATE_BG,
   color: ESTIMATE_TEXT,
   border: `1px solid ${ESTIMATE_INPUT_BORDER}`,
   cursor: "pointer",

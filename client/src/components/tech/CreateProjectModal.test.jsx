@@ -15,7 +15,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 
-vi.mock('./WdoIntelligenceBar', () => ({ default: () => null }));
+vi.mock('./WdoIntelligenceBar', () => ({
+  default: (props) => (
+    <div data-testid="wdo-intel-mock" data-project-id={props.projectId || ''}>
+      <button type="button" onClick={() => props.onProfileLoaded?.({ foundationType: 'Slab', yearBuilt: 2015 })}>mock-load-profile</button>
+      <button type="button" onClick={() => props.onHistoryLoaded?.({ previousTreatment: 'no', permits: [] })}>mock-load-history</button>
+    </div>
+  ),
+}));
 // A non-interactive stub: data-disabled mirrors the prop, and a click on it
 // stands in for a transcript chunk arriving from the browser.
 vi.mock('./DictationButton', () => ({
@@ -293,6 +300,35 @@ describe('wdoFeeSeedFromVisit', () => {
     // single WDO line, so the $255 total must never seed the fee (Codex P1).
     expect(wdoFeeSeedFromVisit({
       estimatedPrice: 255,
+      serviceAddons: [{ serviceName: 'Rodent exclusion check', estimatedPrice: 80 }],
+    })).toBe('');
+    expect(wdoFeeSeedFromVisit({
+      estimatedPrice: 255,
+      serviceAddons: [{ serviceName: 'Rodent exclusion check', hasBillablePrice: true }],
+    })).toBe('');
+  });
+
+  it('seeds primaryLinePrice when the visit has a billable add-on and no appointment-level discount (B-25)', () => {
+    expect(wdoFeeSeedFromVisit({
+      primaryLinePrice: 175,
+      estimatedPrice: 255,
+      serviceAddons: [{ serviceName: 'Rodent exclusion check', estimatedPrice: 80 }],
+    })).toBe(175);
+  });
+
+  it('seeds nothing when a billable-addon visit also carries an appointment-level discount (B-25)', () => {
+    expect(wdoFeeSeedFromVisit({
+      primaryLinePrice: 175,
+      estimatedPrice: 230,
+      discountAmount: 25,
+      serviceAddons: [{ serviceName: 'Rodent exclusion check', estimatedPrice: 80 }],
+    })).toBe('');
+  });
+
+  it('seeds nothing when a billable-addon visit omits discountAmount and estimatedPrice is below gross sum (P0 #2)', () => {
+    expect(wdoFeeSeedFromVisit({
+      primaryLinePrice: 175,
+      estimatedPrice: 230,
       serviceAddons: [{ serviceName: 'Rodent exclusion check', estimatedPrice: 80 }],
     })).toBe('');
   });
@@ -636,6 +672,223 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     expect(invoiceCalls).toHaveLength(2); // one preview + one real send, no retry send
   });
 
+  // GATE_WDO_REPORT_HOLD (owner 2026-11-28): the sign step offers the same "Invoice now, report
+  // after payment" choice as the Reports page drawer, only when the server offers the hold.
+  function stubHoldSend({ reportHeld = true, emailUncertain = false } = {}) {
+    const baseFetch = fetch;
+    let prepared = false;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      if (String(url).includes('/admin/projects/p-1/send-with-invoice')) {
+        const body = JSON.parse(opts.body || '{}');
+        if (body.prepare_invoice) {
+          prepared = true;
+          return jsonResponse({ invoice: { id: 'inv-1' } });
+        }
+        if (body.dry_run) {
+          return jsonResponse({
+            invoice: prepared ? { id: 'inv-1', total: 175, billing_fingerprint: 'fp-1' } : { id: null, total: 175, created: true },
+            email_routing: { recipient: 'jess@example.com' },
+            report_hold_release: { recipient: 'jess@example.com', copies: [] },
+          });
+        }
+        return jsonResponse({
+          sent: true,
+          report_held: reportHeld,
+          channels: { email: emailUncertain ? { ok: false, uncertain: true } : { ok: true } },
+          invoice: { id: 'inv-1', invoice_number: 'INV-2001' },
+        });
+      }
+      return baseFetch(url, opts);
+    }));
+  }
+
+  it('hides the hold choice when the server does not offer it', async () => {
+    await saveIntoSignStep({ onCreated: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    await screen.findByRole('button', { name: 'Send invoice & report' });
+    expect(screen.queryByRole('button', { name: 'Invoice now, report after payment' })).toBeNull();
+  });
+
+  it('sends the invoice with the report held until paid, then closes the service', async () => {
+    detailPayload.report_payment_hold_available = true;
+    stubHoldSend();
+    const onCreated = vi.fn();
+    await saveIntoSignStep({ onCreated, onClose: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
+
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'closed' }),
+      expect.objectContaining({ completed: true, invoice: expect.objectContaining({ id: 'inv-1' }) }),
+    ));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('hold the WDO report until it is paid'));
+    const bodies = fetch.mock.calls
+      .filter(([url]) => String(url).includes('/send-with-invoice'))
+      .map(([, opts]) => JSON.parse(opts.body || '{}'));
+    // Every leg carries the hold intent; the draft is prepared before the confirmed preview.
+    expect(bodies.every((b) => b.hold_report_until_paid === true)).toBe(true);
+    expect(bodies.some((b) => b.prepare_invoice)).toBe(true);
+    const realSend = bodies.find((b) => !b.dry_run && !b.prepare_invoice);
+    expect(realSend).toEqual({ invoice_id: 'inv-1', hold_report_until_paid: true, expected_billing_fingerprint: 'fp-1' });
+  });
+
+  it('stops before closeout when the server does not confirm the hold', async () => {
+    detailPayload.report_payment_hold_available = true;
+    stubHoldSend({ reportHeld: false });
+    const onCreated = vi.fn();
+    await saveIntoSignStep({ onCreated, onClose: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
+
+    await screen.findByText(/hold was not confirmed/);
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/admin/projects/p-1/close'))).toBe(false);
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it('stops before closeout on an unknown invoice email outcome and offers no second send', async () => {
+    detailPayload.report_payment_hold_available = true;
+    stubHoldSend({ emailUncertain: true });
+    const onCreated = vi.fn();
+    await saveIntoSignStep({ onCreated, onClose: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
+
+    await screen.findByText(/invoice email outcome is unknown/);
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/admin/projects/p-1/close'))).toBe(false);
+    expect(onCreated).not.toHaveBeenCalled();
+    // No button left that would email the invoice again, send the held report early, or retry a refused closeout.
+    expect(screen.queryByRole('button', { name: 'Invoice now, report after payment' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send invoice & report' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Finish service' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save for later' })).toBeTruthy();
+  });
+
+  it('places Invoice now, report after payment before Send invoice & report when no saved card exists, and names billing copy + SMS in confirm', async () => {
+    detailPayload.report_payment_hold_available = true;
+    const baseFetch = fetch;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      if (String(url).includes('/admin/projects/p-1/send-with-invoice')) {
+        const body = JSON.parse(opts.body || '{}');
+        if (body.dry_run) {
+          return jsonResponse({
+            invoice: { id: 'inv-1', total: 175, billing_fingerprint: 'fp-1' },
+            email_routing: { recipient: 'buyer@example.com', billing_copy: 'ap@example.com' },
+            report_hold_release: { recipient: 'buyer@example.com', copies: ['agent@example.com'] },
+          });
+        }
+        return jsonResponse({ sent: true, report_held: true, channels: { email: { ok: true } }, invoice: { id: 'inv-1' } });
+      }
+      return baseFetch(url, opts);
+    }));
+    await saveIntoSignStep({ onCreated: vi.fn(), onClose: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    const holdBtn = await screen.findByRole('button', { name: 'Invoice now, report after payment' });
+    const sendBtn = screen.getByRole('button', { name: 'Send invoice & report' });
+    expect(holdBtn.compareDocumentPosition(sendBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(holdBtn);
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    const prompt = confirm.mock.calls[0][0];
+    expect(prompt).toMatch(/one email .* and one text/i);
+    expect(prompt).toContain('Billing copy (same email): ap@example.com');
+    expect(prompt).toContain('After payment the report goes to: buyer@example.com, agent@example.com');
+  });
+
+  it('shows why hold is unavailable when the server returns report_payment_hold_unavailable_reason', async () => {
+    detailPayload.report_payment_hold_available = false;
+    detailPayload.report_payment_hold_unavailable_reason = 'Billed to a third-party payer — report cannot be held.';
+    await saveIntoSignStep({ onCreated: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    expect(await screen.findByText('Billed to a third-party payer — report cannot be held.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Invoice now, report after payment' })).toBeNull();
+  });
+
+  it('stops retries on a mid-send transport drop (never risks double-sending while original request may still be in flight)', async () => {
+    detailPayload.report_payment_hold_available = true;
+    const baseFetch = fetch;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/admin/projects/p-1/send-with-invoice')) {
+        const body = JSON.parse(opts.body || '{}');
+        if (body.dry_run) {
+          return jsonResponse({
+            invoice: { id: 'inv-1', total: 175, billing_fingerprint: 'fp-1' },
+            email_routing: { recipient: 'buyer@example.com' },
+            report_hold_release: { recipient: 'buyer@example.com', copies: [] },
+          });
+        }
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      return baseFetch(url, opts);
+    }));
+    const onCreated = vi.fn();
+    await saveIntoSignStep({ onCreated, onClose: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
+
+    expect(await screen.findByText(/Connection dropped while sending\. Open the report on the Reports page to verify status before retrying\. Tap Save for later\./i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Invoice now, report after payment' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send invoice & report' })).toBeNull();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it('keeps send buttons retryable when the server returns a definite 4xx refusal before sending', async () => {
+    detailPayload.report_payment_hold_available = true;
+    const baseFetch = fetch;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/admin/projects/p-1/send-with-invoice')) {
+        const body = JSON.parse(opts.body || '{}');
+        if (body.dry_run) {
+          return jsonResponse({
+            invoice: { id: 'inv-1', total: 175, billing_fingerprint: 'fp-1' },
+            email_routing: { recipient: 'buyer@example.com' },
+            report_hold_release: { recipient: 'buyer@example.com', copies: [] },
+          });
+        }
+        return Promise.resolve({
+          ok: false,
+          status: 409,
+          json: () => Promise.resolve({ error: 'The invoice changed after preview — review again.' }),
+        });
+      }
+      return baseFetch(url, opts);
+    }));
+    await saveIntoSignStep({ onCreated: vi.fn(), onClose: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
+
+    expect(await screen.findByText(/The invoice changed after preview/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Invoice now, report after payment' })).toBeTruthy();
+  });
+
+  it('keeps send buttons retryable when the server returns HTTP 200 with sent: false (definite non-delivery)', async () => {
+    detailPayload.report_payment_hold_available = true;
+    const baseFetch = fetch;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/admin/projects/p-1/send-with-invoice')) {
+        const body = JSON.parse(opts.body || '{}');
+        if (body.dry_run) {
+          return jsonResponse({
+            invoice: { id: 'inv-1', total: 175, billing_fingerprint: 'fp-1' },
+            email_routing: { recipient: 'buyer@example.com' },
+            report_hold_release: { recipient: 'buyer@example.com', copies: [] },
+          });
+        }
+        return jsonResponse({ sent: false, channels: { email: { ok: false, error: 'bounced' } } });
+      }
+      return baseFetch(url, opts);
+    }));
+    await saveIntoSignStep({ onCreated: vi.fn(), onClose: vi.fn() });
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
+
+    expect(await screen.findByText(/The invoice was not delivered\. Please retry\./i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Invoice now, report after payment' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send invoice & report' })).toBeTruthy();
+  });
+
   it('accepts immediate report delivery when account credit fully covers the invoice', async () => {
     const baseFetch = fetch;
     vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
@@ -672,6 +925,19 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     ));
     expect(fetch.mock.calls.filter(([url]) => String(url).includes('/send-with-invoice'))).toHaveLength(0);
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/admin/projects/p-1/send'))).toHaveLength(1);
+  });
+
+  it('does NOT treat "0% discount $175" as a no-charge WDO report (B-25)', async () => {
+    renderWdoSheet({ defaultInspectionFee: '' });
+    await waitFor(() => expect(field('inspection_fee')).toBeTruthy());
+    fireEvent.change(field('inspection_fee'), { target: { value: '0% discount $175' } });
+    expect(field('inspection_fee').value).toBe('0% discount $175');
+    fireEvent.click(screen.getByRole('button', { name: 'Save Report' }));
+    await screen.findByText('✓ Report draft saved');
+    fireEvent.click(screen.getByText('mock-sign-saved'));
+    // Billable path offers "Send invoice & report", NOT the no-charge "Send report & finish service".
+    expect(await screen.findByRole('button', { name: 'Send invoice & report' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send report & finish service' })).toBeNull();
   });
 
   it('closing from the sign step still reports the created project', async () => {
@@ -1126,5 +1392,92 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/charge-card'))).toHaveLength(1);
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/admin/projects/cert-1/send'))).toHaveLength(1);
     expect(fetch.mock.calls.filter(([url]) => String(url).includes('/admin/projects/cert-1/close'))).toHaveLength(2);
+  });
+
+  it('respects explicit $0 add-on estimatedPrice when seeding WDO fee from visit', () => {
+    expect(wdoFeeSeedFromVisit({
+      primaryLinePrice: 175,
+      estimatedPrice: 175,
+      serviceAddons: [{ estimatedPrice: 0, basePrice: 80 }],
+    })).toBe(175);
+  });
+
+  it('hides Section 4 treatment fields unless treated_at_inspection is Yes and reveals spot location only for Spot treatment', async () => {
+    renderWdoSheet();
+    await waitFor(() => expect(field('treated_at_inspection')).toBeTruthy());
+    expect(field('pesticide_used')).toBeNull();
+    expect(field('treatment_method')).toBeNull();
+    expect(field('spot_treatment_location')).toBeNull();
+
+    fireEvent.change(field('treated_at_inspection'), { target: { value: 'Yes' } });
+    expect(field('pesticide_used')).toBeTruthy();
+    expect(field('treatment_method')).toBeTruthy();
+    expect(field('spot_treatment_location')).toBeNull();
+
+    fireEvent.change(field('treatment_method'), { target: { value: 'Spot treatment' } });
+    expect(field('spot_treatment_location')).toBeTruthy();
+  });
+
+  it('blocks saving a contradictory Section 2 finding before POSTing', async () => {
+    renderWdoSheet();
+    await waitFor(() => expect(field('wdo_finding')).toBeTruthy());
+    fireEvent.change(field('wdo_finding'), { target: { value: 'No visible signs of WDO observed' } });
+    fireEvent.change(field('live_wdo'), { target: { value: 'Live swarmers in garage' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Report' }));
+    expect(await screen.findByText(/Section 2 contradiction/i)).toBeTruthy();
+    expect(fetch.mock.calls.filter(([url, opts]) => /\/admin\/projects$/.test(String(url)) && opts?.method === 'POST')).toHaveLength(0);
+  });
+
+  it('persists pre-save property_profile and wdo_history on POST and offers Preview filled PDF + Edit findings on signStep', async () => {
+    let postedBody = null;
+    const openSpy = vi.fn(() => ({ location: '', close: vi.fn() }));
+    const createUrlSpy = vi.fn(() => 'blob:fdacs-preview');
+    const revokeSpy = vi.fn();
+    vi.stubGlobal('open', openSpy);
+    vi.stubGlobal('URL', { ...URL, createObjectURL: createUrlSpy, revokeObjectURL: revokeSpy });
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/admin/projects/types')) return jsonResponse({ types: PROJECT_TYPES });
+      if (u.includes('/estimates-summary')) return jsonResponse({ customer: customerPayload, estimates: [] });
+      if (/\/admin\/projects$/.test(u) && opts.method === 'POST') {
+        postedBody = JSON.parse(opts.body || '{}');
+        return jsonResponse({ project: { id: 'p-1', project_type: 'wdo_inspection' } });
+      }
+      if (/\/admin\/projects\/p-1$/.test(u) && (!opts.method || opts.method === 'GET')) {
+        return jsonResponse({
+          project: {
+            id: 'p-1',
+            project_type: 'wdo_inspection',
+            wdo_applicator: { name: 'Sam Rivera', idCardNo: '', licenseExpired: true, licenseExpiry: '2021-06-30' },
+          },
+        });
+      }
+      if (u.includes('/admin/projects/p-1/fdacs-pdf')) {
+        return Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(['%PDF-1.4'], { type: 'application/pdf' })) });
+      }
+      if (/\/admin\/projects\/p-1$/.test(u) && opts.method === 'PUT') {
+        return jsonResponse({ project: { id: 'p-1', project_type: 'wdo_inspection' } });
+      }
+      return jsonResponse({});
+    }));
+
+    renderWdoSheet();
+    await waitFor(() => expect(screen.getByText('mock-load-profile')).toBeTruthy());
+    fireEvent.click(screen.getByText('mock-load-profile'));
+    fireEvent.click(screen.getByText('mock-load-history'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Report' }));
+
+    expect(await screen.findByRole('button', { name: 'Preview filled PDF' })).toBeTruthy();
+    expect(postedBody.property_profile).toEqual({ foundationType: 'Slab', yearBuilt: 2015 });
+    expect(postedBody.wdo_history).toEqual({ previousTreatment: 'no', permits: [] });
+    expect(screen.getByText(/FDACS license expired on 2021-06-30/i)).toBeTruthy();
+    expect(screen.getByText(/Select an FDACS Section 2 finding before signing/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview filled PDF' }));
+    await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes('/admin/projects/p-1/fdacs-pdf'))).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit findings' }));
+    await waitFor(() => expect(field('wdo_finding')).toBeTruthy());
+    expect(screen.getByTestId('wdo-intel-mock').getAttribute('data-project-id')).toBe('p-1');
   });
 });

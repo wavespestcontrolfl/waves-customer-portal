@@ -20,6 +20,7 @@ jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => {
     req.technicianId = req.headers['x-test-admin'] || null;
     req.techRole = req.headers['x-test-role'] || 'admin';
+    req.technician = { role: req.techRole, email: req.headers['x-test-email'] ?? 'contact@wavespestcontrol.com' };
     next();
   },
   requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
@@ -37,6 +38,8 @@ const {
   markPaid, savePolicy, getDashboard, overCapPayoutIds, getPolicyStrict, lockPayoutRows,
 } = require('../services/review-incentives');
 const { markPayoutsPaid } = require('../services/payroll-review-bonuses');
+const { LINE_DAY_SQL, lineEarnedOnBindings } = require('../services/tech-rewards-scoreboard');
+const { etDateString } = require('../utils/datetime-et');
 
 jest.setTimeout(60000);
 
@@ -755,6 +758,61 @@ postgres('payroll review bonus import', () => {
       expect(await importedLines()).toHaveLength(0);
       expect((await payoutRow(legacy)).status).toBe('earned');
     });
+
+    it('drops open lines and excludes unpaid payouts when a Google review is removed or drops below policy minRating, while paid rows stay immutable', async () => {
+      const id = await readyTech('Sample Alpha');
+      await approvedWeek(id, W1);
+      await savePolicy({ minRating: 4, monthlyCapCount: 1 }, trx);
+      const makeReview = async (starRating, extra = {}) => {
+        const [row] = await trx('google_reviews').insert({
+          google_review_id: `rev-${randomUUID()}`,
+          location_id: 'bradenton',
+          reviewer_name: 'Sample Reviewer',
+          star_rating: starRating,
+          review_created_at: '2026-09-16T15:00:00Z',
+          ...extra,
+        }).returning('id');
+        return row && row.id ? row.id : row;
+      };
+      const revRemoved = await makeReview(5);
+      const revDropped = await makeReview(5);
+      const revLive = await makeReview(5);
+      const revPaidGone = await makeReview(5);
+
+      const pPaid = await payout(id, '2026-09-14T15:00:00Z', { status: 'paid', paid_at: new Date(), google_review_id: revPaidGone });
+      // Raise cap to 2 so pPaid + one earned payout fit under cap.
+      await savePolicy({ minRating: 4, monthlyCapCount: 2 }, trx);
+      const pRemoved = await payout(id, '2026-09-15T15:00:00Z', { google_review_id: revRemoved });
+      const pDropped = await payout(id, '2026-09-16T15:00:00Z', { google_review_id: revDropped });
+      const pLive = await payout(id, '2026-09-17T15:00:00Z', { google_review_id: revLive });
+
+      const created = await draft(W1);
+      expect(created.status).toBe(201);
+      // Initially pPaid (rank 1) + pRemoved (rank 2) fit under cap=2; pDropped and pLive are over cap.
+      expect((await importedLines()).map((l) => l.source_id)).toEqual([pRemoved]);
+
+      // Google removes revRemoved and revPaidGone, and revDropped drops to 2 stars (< minRating 4).
+      await trx('google_reviews').where({ id: revRemoved }).update({ missing_since: new Date('2026-09-18T12:00:00Z') });
+      await trx('google_reviews').where({ id: revPaidGone }).update({ missing_since: new Date('2026-09-18T12:00:00Z') });
+      await trx('google_reviews').where({ id: revDropped }).update({ star_rating: 2 });
+
+      // Recompute drops pRemoved's open line, skips pDropped, and promotes pLive into cap rank 2!
+      const recomputed = await recompute(created.body.run.id);
+      expect(recomputed.status).toBe(200);
+      expect((await importedLines()).map((l) => l.source_id)).toEqual([pLive]);
+      expect(byName(recomputed.body.run, 'Sample Alpha').reviewBonusCents).toBe(500);
+
+      // Manual markPaid skips removed/downgraded unpaid payouts.
+      expect(await markPaid([pRemoved, pDropped], { conn: trx, paidBy: ADMIN_ID })).toEqual({ updated: 0, skippedOverCap: 0 });
+      // Already-paid payout stays immutable despite missing_since.
+      expect((await payoutRow(pPaid)).status).toBe('paid');
+
+      // Finalize succeeds for pLive.
+      expect((await finalize(created.body.run.id)).status).toBe(200);
+      expect((await payoutRow(pLive)).status).toBe('paid');
+      expect((await payoutRow(pRemoved)).status).toBe('earned');
+      expect((await payoutRow(pDropped)).status).toBe('earned');
+    });
   });
 
   describe('with the import gate off', () => {
@@ -830,6 +888,309 @@ postgres('payroll review bonus import', () => {
       expect((await recompute(created.body.run.id)).status).toBe(200);
       expect(await importedLines()).toHaveLength(1);
       expect(await syncEvents()).toHaveLength(1);
+    });
+  });
+
+  describe('monthly $20 review step at 8+ reviews with weekly catch-up (PR 7)', () => {
+    const W0 = '2026-09-07'; // Mon Sep 7 - Sun Sep 13
+    const catchupLines = () => trx('payroll_pay_lines')
+      .where({ source_type: 'review_incentive_step_catchup' })
+      .orderBy('created_at')
+      .orderBy('id');
+
+    it('pays $15 in weeks 1-2, steps to $20 + $35 catch-up in week 3, pays $20 with $0 duplicate catch-up in week 4, and voids cleanly', async () => {
+      await savePolicy({
+        amountCents: 1500,
+        monthlyCapCount: 15,
+        stepThresholdCount: 8,
+        stepAmountCents: 2000,
+      }, trx);
+      const id = await readyTech('Sample Alpha');
+      await approvedWeek(id, W0);
+      await approvedWeek(id, W1);
+      await approvedWeek(id, W2);
+      await approvedWeek(id, W3);
+
+      // Week 1 (4 reviews @ $15 = $60)
+      for (const day of ['08', '09', '10', '11']) {
+        await payout(id, `2026-09-${day}T15:00:00Z`, { amount_cents: 1500 });
+      }
+      const r1 = await draft(W0);
+      expect(r1.status).toBe(201);
+      expect(byName(r1.body.run, 'Sample Alpha').reviewBonusCents).toBe(6000);
+      expect(await catchupLines()).toHaveLength(0);
+      expect((await finalize(r1.body.run.id)).status).toBe(200);
+
+      // Week 2 (3 more reviews @ $15 = $45; month total 7 -> still under 8)
+      for (const day of ['15', '16', '17']) {
+        await payout(id, `2026-09-${day}T15:00:00Z`, { amount_cents: 1500 });
+      }
+      const r2 = await draft(W1);
+      expect(r2.status).toBe(201);
+      expect(byName(r2.body.run, 'Sample Alpha').reviewBonusCents).toBe(4500);
+      expect(await catchupLines()).toHaveLength(0);
+      expect((await finalize(r2.body.run.id)).status).toBe(200);
+
+      // Week 3 (review #8 lands -> #8 pays $20 + 7 per-payout $5 catch-up lines allocated to W0 and W1)
+      const p8 = await payout(id, '2026-09-22T15:00:00Z', { amount_cents: 1500 });
+      const r3 = await draft(W2);
+      expect(r3.status).toBe(201);
+      expect(byName(r3.body.run, 'Sample Alpha').reviewBonusCents).toBe(5500);
+
+      const cuOpen = await catchupLines();
+      expect(cuOpen).toHaveLength(7);
+      expect(cuOpen.every((l) => l.status === 'open' && l.amount_cents === 500 && l.covers_from === null && l.covers_to === null)).toBe(true);
+      const cuWeeks = await trx.raw(
+        "select to_char(earned_week_start, 'YYYY-MM-DD') as w, count(*)::int as n from payroll_pay_lines where source_type = 'review_incentive_step_catchup' group by 1 order by 1",
+      );
+      expect(cuWeeks.rows).toEqual([
+        { w: W0, n: 4 },
+        { w: W1, n: 3 },
+      ]);
+
+      expect((await finalize(r3.body.run.id)).status).toBe(200);
+      expect((await payoutRow(p8)).status).toBe('paid');
+
+      // Each catch-up line is dated by its own review's day (season / stay bases), not spread over its week.
+      const dated = await trx('payroll_pay_lines as l')
+        .where('l.source_type', 'review_incentive_step_catchup')
+        .select('l.source_id', trx.raw(`to_char(${LINE_DAY_SQL}, 'YYYY-MM-DD') AS earned_on`, lineEarnedOnBindings()));
+      expect(dated).toHaveLength(7);
+      for (const row of dated) {
+        const review = await payoutRow(row.source_id.split(':')[0]);
+        expect(row.earned_on).toBe(etDateString(review.earned_at));
+      }
+
+      // Week 4 (review #9 manually marked paid at $15 in W3 -> ONLY #9 gets a $5 catch-up allocated to W3; #1..#8 never duplicated)
+      const p9 = await payout(id, '2026-09-29T15:00:00Z', { amount_cents: 1500, status: 'paid', paid_at: new Date() });
+      const p10 = await payout(id, '2026-09-30T15:00:00Z', { amount_cents: 1500 });
+      const r4 = await draft(W3);
+      expect(r4.status).toBe(201);
+      // $20 for earned #10 + $5 catch-up for manually paid #9 = $25 (2500 cents)
+      expect(byName(r4.body.run, 'Sample Alpha').reviewBonusCents).toBe(2500);
+      const cuW4Open = await trx('payroll_pay_lines')
+        .where({ source_type: 'review_incentive_step_catchup', status: 'open' })
+        .select('source_id', 'amount_cents', trx.raw("to_char(earned_week_start, 'YYYY-MM-DD') as w"));
+      expect(cuW4Open).toEqual([{ source_id: `${p9}:0:2000`, amount_cents: 500, w: W3 }]);
+
+      expect((await finalize(r4.body.run.id)).status).toBe(200);
+      expect((await payoutRow(p10)).status).toBe('paid');
+      expect((await voidRun(r4.body.run.id)).status).toBe(200);
+      expect((await payoutRow(p10)).status).toBe('earned');
+    });
+
+    it('issues incremental catch-ups after a step-rate increase ($20 -> $25) without colliding with paid catch-up lines', async () => {
+      await savePolicy({
+        amountCents: 1500,
+        monthlyCapCount: 15,
+        stepThresholdCount: 8,
+        stepAmountCents: 2000,
+      }, trx);
+      const id = await readyTech('Sample Alpha');
+      await approvedWeek(id, W0);
+      await approvedWeek(id, W1);
+      await approvedWeek(id, W2);
+
+      // Week 1: 7 reviews paid at $15
+      const w0Ids = [];
+      for (const day of ['07', '08', '09', '10', '11', '12', '13']) {
+        w0Ids.push(await payout(id, `2026-09-${day}T15:00:00Z`, { amount_cents: 1500 }));
+      }
+      const r1 = await draft(W0);
+      expect((await finalize(r1.body.run.id)).status).toBe(200);
+
+      // Week 2: 8th review triggers $20 step ($20 for #8 + 7 x $5 catch-up = $55)
+      await payout(id, '2026-09-15T15:00:00Z', { amount_cents: 1500 });
+      const r2 = await draft(W1);
+      expect(byName(r2.body.run, 'Sample Alpha').reviewBonusCents).toBe(5500);
+      expect((await finalize(r2.body.run.id)).status).toBe(200);
+
+      // Owner raises step rate from $20 to $25 before Week 3 -> all 8 paid reviews owe an extra $5 ($40)
+      await savePolicy({
+        amountCents: 1500,
+        monthlyCapCount: 15,
+        stepThresholdCount: 8,
+        stepAmountCents: 2500,
+      }, trx);
+      const r3 = await draft(W2);
+      expect(r3.status).toBe(201);
+      expect(byName(r3.body.run, 'Sample Alpha').reviewBonusCents).toBe(4000);
+      expect((await finalize(r3.body.run.id)).status).toBe(200);
+
+      // First 7 reviews now have TWO finalized catch-up lines (:0:2000 and :500:2500)
+      const firstLines = await trx('payroll_pay_lines')
+        .where({ source_type: 'review_incentive_step_catchup', status: 'paid' })
+        .whereRaw("split_part(source_id, ':', 1) = ?", [w0Ids[0]])
+        .orderBy('source_id');
+      expect(firstLines.map((l) => ({ source_id: l.source_id, amount_cents: l.amount_cents }))).toEqual([
+        { source_id: `${w0Ids[0]}:0:2000`, amount_cents: 500 },
+        { source_id: `${w0Ids[0]}:500:2500`, amount_cents: 500 },
+      ]);
+
+      // Partial void of the $20 installment (a run voided across tax years puts its lines back to open): the
+      // surviving paid credit is $5 again, so $5 is owed again at '<id>:500:2500', which a paid line already
+      // holds. The new installment takes a free key instead of being dropped by the unique index.
+      await trx('payroll_pay_lines')
+        .where({ source_type: 'review_incentive_step_catchup', status: 'paid' })
+        .whereRaw("source_id like '%:0:2000'")
+        .update({ status: 'open', check_id: null });
+      await approvedWeek(id, W3);
+      const r4 = await draft(W3);
+      expect(r4.status).toBe(201);
+      expect(byName(r4.body.run, 'Sample Alpha').reviewBonusCents).toBe(3500); // 7 x $5 owed again
+      const reissued = await trx('payroll_pay_lines')
+        .where({ source_type: 'review_incentive_step_catchup', status: 'open' })
+        .whereRaw("split_part(source_id, ':', 1) = ?", [w0Ids[0]])
+        .select('source_id', 'amount_cents');
+      expect(reissued).toEqual([{ source_id: `${w0Ids[0]}:500:2500:1`, amount_cents: 500 }]);
+      expect((await finalize(r4.body.run.id)).status).toBe(200);
+    });
+
+    it('preserves surviving finalized catch-up credit when an earlier year base run is voided (no $25 overpayment)', async () => {
+      await savePolicy({
+        amountCents: 1500,
+        monthlyCapCount: 15,
+        stepThresholdCount: 8,
+        stepAmountCents: 2000,
+      }, trx);
+      const id = await readyTech('Sample Alpha');
+      // Weeks must already be finished: fake only Date (timers stay real for pg) at Jan 20, 2027.
+      jest.useFakeTimers({
+        now: new Date('2027-01-20T17:00:00Z'),
+        doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+      });
+      try {
+      await trx('payroll_w4_elections').insert({
+        technician_id: id, form_year: 2027, filing_status: 'single', signed_on: '2027-01-02', effective_on: '2027-01-02',
+      });
+      const W_DEC = '2026-12-14'; // Mon Dec 14 - Sun Dec 20, 2026
+      const W_JAN = '2027-01-04'; // Mon Jan 4 - Sun Jan 10, 2027
+      const W_JAN2 = '2027-01-11';
+      await approvedWeek(id, W_DEC);
+      await approvedWeek(id, W_JAN);
+      await approvedWeek(id, W_JAN2);
+
+      // 7 reviews in Dec 2026 paid at $15 on the Dec run
+      for (const day of ['14', '15', '16', '17', '18', '19', '20']) {
+        await payout(id, `2026-12-${day}T15:00:00Z`, { amount_cents: 1500 });
+      }
+      const rDec = await draft(W_DEC);
+      expect(rDec.status).toBe(201);
+      expect(byName(rDec.body.run, 'Sample Alpha').reviewBonusCents).toBe(10500);
+      expect((await finalize(rDec.body.run.id)).status).toBe(200);
+
+      // 8th Dec review lands late and pays on Jan 2027 run ($20 for #8 + 7 x $5 catch-up = $55)
+      await payout(id, '2026-12-28T15:00:00Z', { amount_cents: 1500 });
+      const rJan = await draft(W_JAN);
+      expect(rJan.status).toBe(201);
+      expect(byName(rJan.body.run, 'Sample Alpha').reviewBonusCents).toBe(5500);
+      expect((await finalize(rJan.body.run.id)).status).toBe(200);
+
+      // Void Dec 2026 base run (allowed across tax years because Jan catch-up is in 2027)
+      expect((await voidRun(rDec.body.run.id)).status).toBe(200);
+
+      // Next Jan run re-issues the 7 reopened Dec payouts at $15 each ($20 target - $5 surviving catch-up), NOT $20
+      const rJan2 = await draft(W_JAN2);
+      expect(rJan2.status).toBe(201);
+      expect(byName(rJan2.body.run, 'Sample Alpha').reviewBonusCents).toBe(10500);
+      expect((await finalize(rJan2.body.run.id)).status).toBe(200);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('never takes the old technician\'s surviving catch-up off a reopened payout moved to another technician', async () => {
+      await savePolicy({
+        amountCents: 1500,
+        monthlyCapCount: 15,
+        stepThresholdCount: 8,
+        stepAmountCents: 2000,
+      }, trx);
+      const alpha = await readyTech('Sample Alpha');
+      const bravo = await readyTech('Sample Bravo');
+      jest.useFakeTimers({
+        now: new Date('2027-01-20T17:00:00Z'),
+        doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+      });
+      try {
+        for (const tech of [alpha, bravo]) {
+          await trx('payroll_w4_elections').insert({
+            technician_id: tech, form_year: 2027, filing_status: 'single', signed_on: '2027-01-02', effective_on: '2027-01-02',
+          });
+        }
+        const W_DEC = '2026-12-14';
+        const W_JAN = '2027-01-04';
+        const W_JAN2 = '2027-01-11';
+        await approvedWeek(alpha, W_DEC);
+        await approvedWeek(alpha, W_JAN);
+        await approvedWeek(alpha, W_JAN2);
+        await approvedWeek(bravo, W_JAN2);
+
+        const alphaDec = [];
+        for (const day of ['14', '15', '16', '17', '18', '19', '20']) {
+          alphaDec.push(await payout(alpha, `2026-12-${day}T15:00:00Z`, { amount_cents: 1500 }));
+        }
+        const rDec = await draft(W_DEC);
+        expect((await finalize(rDec.body.run.id)).status).toBe(200);
+        await payout(alpha, '2026-12-28T15:00:00Z', { amount_cents: 1500 });
+        const rJan = await draft(W_JAN);
+        expect(byName(rJan.body.run, 'Sample Alpha').reviewBonusCents).toBe(5500); // $20 + 7 x $5 catch-up
+        expect((await finalize(rJan.body.run.id)).status).toBe(200);
+        expect((await voidRun(rDec.body.run.id)).status).toBe(200);
+
+        // A reopened Dec payout (Alpha already holds its $5 catch-up) moves to Bravo, who has 7 more Dec reviews: 8 -> $20 each.
+        await trx('review_incentive_payouts').where({ id: alphaDec[0] }).update({ technician_id: bravo });
+        for (const day of ['21', '22', '23', '24', '26', '27', '29']) {
+          await payout(bravo, `2026-12-${day}T15:00:00Z`, { amount_cents: 1500 });
+        }
+        const rJan2 = await draft(W_JAN2);
+        expect(rJan2.status).toBe(201);
+        // Bravo was paid none of Alpha's catch-up: all 8 at the full $20 ($160), not $155.
+        expect(byName(rJan2.body.run, 'Sample Bravo').reviewBonusCents).toBe(16000);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('drops open catch-up and reverts open payout lines to $15 if review #8 disappears before finalize, and drops catch-up when gate turns off', async () => {
+      await savePolicy({
+        amountCents: 1500,
+        monthlyCapCount: 15,
+        stepThresholdCount: 8,
+        stepAmountCents: 2000,
+      }, trx);
+      const id = await readyTech('Sample Alpha');
+      await approvedWeek(id, W0);
+      await approvedWeek(id, W1);
+      await approvedWeek(id, W2);
+
+      for (const day of ['08', '09', '10', '11', '15', '16']) {
+        await payout(id, `2026-09-${day}T15:00:00Z`, { amount_cents: 1500, status: 'paid', paid_at: new Date() });
+      }
+      await payout(id, '2026-09-22T15:00:00Z', { amount_cents: 1500 });
+      const p8 = await payout(id, '2026-09-23T15:00:00Z', { amount_cents: 1500 });
+
+      const r3 = await draft(W2);
+      expect(r3.status).toBe(201);
+      // 6 paid @ $15 -> 6 x $5 catch-up ($30) + 2 earned @ $20 ($40) = $70 (7000 cents)
+      expect(byName(r3.body.run, 'Sample Alpha').reviewBonusCents).toBe(7000);
+      expect(await catchupLines()).toHaveLength(6);
+
+      // Remove review #8 -> month drops to 7 reviews -> recompute reverts to 1 earned @ $15 and $0 catch-up
+      await trx('review_incentive_payouts').where({ id: p8 }).del();
+      const rec = await recompute(r3.body.run.id);
+      expect(rec.status).toBe(200);
+      expect(byName(rec.body.run, 'Sample Alpha').reviewBonusCents).toBe(1500);
+      expect(await catchupLines()).toHaveLength(0);
+
+      // Re-add #8, draft again, then turn import gate OFF -> open catch-up lines drop cleanly
+      await payout(id, '2026-09-24T15:00:00Z', { amount_cents: 1500 });
+      expect((await recompute(r3.body.run.id)).status).toBe(200);
+      expect(await catchupLines()).toHaveLength(6);
+
+      delete process.env.GATE_PAYROLL_REVIEW_BONUS_IMPORT;
+      expect((await recompute(r3.body.run.id)).status).toBe(200);
+      expect(await catchupLines()).toHaveLength(0);
     });
   });
 });

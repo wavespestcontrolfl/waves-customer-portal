@@ -112,9 +112,11 @@ it('counts tasks past the 80-row feed in totals and keeps their agent non-idle',
   expect(summary.openTasks).toBeGreaterThan(body.tasks.length);
 });
 
-it('reports truncated false when the feed holds every task', async () => {
-  tables = { leads: staleLeads(2) };
-  const { summary } = await overview();
-  expect(summary).toMatchObject({ truncated: false });
-  expect(summary.shownTasks).toBe(summary.totalTasks);
+it('reports truncated false when the feed holds every task and omits the retired agent_decisions review source', async () => {
+  tables = { leads: staleLeads(2), agent_decisions: [{ id: 'd1', status: 'pending_review', workflow: 'contact_correction' }] };
+  const body = await overview();
+  expect(body.summary).toMatchObject({ truncated: false });
+  expect(body.summary.shownTasks).toBe(body.summary.totalTasks);
+  expect(body.sources.find((s) => s.id === 'agent_decisions')).toBeUndefined();
+  expect(body.tasks.some((t) => t.actionUrl === '/admin/agents?tab=decisions')).toBe(false);
 });

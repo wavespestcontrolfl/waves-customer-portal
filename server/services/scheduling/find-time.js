@@ -17,7 +17,9 @@ const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const db = require('../../models/db');
 const { HQ, driveMin } = require('../auto-dispatch/geo');
 const { techColumns, techStartPoint } = require('./tech-start-point');
+const { normalizeRampMinutes, capExpectedMinutesWithRamp, withRampField } = require('./tech-ramp');
 const { etParts, etDateString } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
 const { stampedDivergesSql } = require('../stamped-address');
 const { applyAssignable, absentTechDays, loadTechShifts, shiftBounds } = require('../technician-eligibility');
 const { arrivalWindowRoutingEnabled, loadArrivalRouteContext, enumerateArrivalPlacements, evaluateArrivalPlacement, hasInsertionIncompatibleRow } = require('./arrival-route');
@@ -25,13 +27,16 @@ const { SHIFT, capacityEnabled, placementFitsShift, customerMaxDetourMinutes, se
 const { zoneRouteDaysLive, schedulingPlanMinutesOnly } = require('../../config/feature-gates');
 const { readZoneRouteDays } = require('./zone-route-days');
 const { serviceFamilyPreference } = require('../auto-dispatch/service-category');
-const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop } = require('./travel-gap');
+const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop, travelGapArrivalGraceMinutes } = require('./travel-gap');
 const { bookGapAdmits, delayWithinGrace } = require('./book-arrival-grace');
 const { ensureCatalogLoaded, expectedMinutesSync } = require('./expected-service-minutes');
 const { occupiedRows } = require('./visit-capacity');
 const { stopCreditResolver } = require('./occupancy');
 const { packedBounds } = require('./packing-geometry');
 const { customerWindowAdmits } = require('./customer-windows');
+const {
+  BLOCK_METRICS, DAY_STOP_CONTEXT, SIM_META, blockMetricsFromArrivals, blockMetricsFromStops, rankSlotsWithBlockSteering,
+} = require('./block-rank');
 
 // customerWindowAdmits (scheduling/customer-windows.js) is the ONE grid /
 // day-end admission rule for customer-facing callers — the
@@ -165,8 +170,9 @@ async function preloadBandLegs(travel, routes) {
 // A fit whose every leg came back from Google (with or without traffic).
 const GOOGLE_SOURCES = new Set(['google_traffic', 'google_road']);
 
-function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit }) {
+function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin }) {
   const daysOut = Math.max(0, (new Date(`${date}T12:00:00Z`) - new Date(`${dateFrom}T12:00:00Z`)) / 86400000);
+  const stopsThatDay = fit.arrivals.length - 1;
   return {
     date, technician: { id: tech.id, name: tech.name },
     start_time: windowStart, end_time: windowEnd,
@@ -174,11 +180,14 @@ function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit }) {
     score: fit.detourMinutes + daysOut * 0.5,
     waiting_minutes: fit.waitingMinutes, arrival_delay_minutes: fit.arrivalDelayMinutes,
     estimated_arrival: fit.estimatedArrival, route_arrivals: fit.arrivals,
-    route_mode: 'arrival_windows', stops_that_day: fit.arrivals.length - 1,
+    ...(Number.isFinite(fit.arrivalMarginMinutes) ? { arrival_margin_minutes: fit.arrivalMarginMinutes } : {}),
+    route_mode: 'arrival_windows', stops_that_day: stopsThatDay,
     latest_start_min: timeToMinutes(windowStart),
     ...(fit.travelSource ? { drive_source: GOOGLE_SOURCES.has(fit.travelSource) ? 'google' : 'estimate' } : {}),
     // This day's existing stops already arrive late; the hour adds no new late stop.
     ...(fit.dayAlreadyLate ? { day_already_late: true } : {}),
+    ...withRampField(context.rampExtraMinutes),
+    ...arrivalBlockFields(fit, day, context, floorMin),
   };
 }
 
@@ -205,11 +214,60 @@ function arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit }) {
 // other cases). No shift: the option is not passed.
 const shiftEndOf = (shift) => (shift ? { shiftEndMin: shift.endMin } : {});
 
+function recordDateRejection(rejectionsByDate, date, reason) {
+  if (!rejectionsByDate[date]) rejectionsByDate[date] = {};
+  rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + 1;
+}
+
+async function resolveCapacityRequestedServices(opts) {
+  let requested = (opts.serviceTypes || [opts.serviceType || opts.serviceKey || ''])
+    .filter(Boolean)
+    .map((service_type) => ({ service_type, ...(!opts.serviceTypes && opts.serviceKey ? { service_key: opts.serviceKey } : {}) }));
+  if (opts.excludeServiceIds?.length && !requested.length) {
+    requested = await db('scheduled_services').whereIn('id', opts.excludeServiceIds).select('service_type', 'service_id', 'service_key_snapshot');
+  }
+  if (Array.isArray(opts.serviceAddons) && opts.serviceAddons.length) {
+    requested.push(...opts.serviceAddons.filter(Boolean));
+  } else if (opts.excludeServiceIds?.length && !Array.isArray(opts.serviceAddons)) {
+    const addonRows = await db('scheduled_service_addons')
+      .whereIn('scheduled_service_id', opts.excludeServiceIds)
+      .select('service_name as service_type', 'service_id');
+    if (addonRows.length) requested.push(...addonRows);
+  }
+  return requested;
+}
+
+async function arrivalTargetServicesForCapabilityCheck(baseServices, opts, target) {
+  const services = [...baseServices];
+  if (Array.isArray(opts.serviceAddons) && opts.serviceAddons.length) {
+    services.push(...opts.serviceAddons.filter(Boolean));
+    return services;
+  }
+  if (Array.isArray(opts.serviceAddons)) return services;
+  if (!require('../../config/feature-gates').techJobTypeChecksLive?.()) return services;
+  const wholeStopIds = opts.arrivalWindow?.alone === true ? [] : (Array.isArray(target?.memberIds) ? target.memberIds : []);
+  const serviceIds = [
+    ...new Set([
+      opts.arrivalWindow?.serviceId,
+      ...wholeStopIds,
+      ...services.map((s) => s?.id || s?.scheduled_service_id),
+    ].filter(Boolean)),
+  ];
+  if (!serviceIds.length) return services;
+  try {
+    const addonRows = await db('scheduled_service_addons')
+      .whereIn('scheduled_service_id', serviceIds)
+      .select('service_name as service_type', 'service_id');
+    if (Array.isArray(addonRows) && addonRows.length) services.push(...addonRows);
+  } catch { /* mock DBs or schemas without addons table fall back to primary service */ }
+  return services;
+}
+
 async function findArrivalWindowSlots(opts) {
   const { dateFrom, dateTo, durationMinutes = 60, technicianId, topN = 10 } = opts;
   let query = applyAssignable(db('technicians'));
   if (technicianId) query = query.where('technicians.id', technicianId);
-  const techs = await query.select('id', 'name');
+  const techs = await query.select('id', 'name', 'ramp_extra_minutes');
   const now = new Date();
   // Loaded once per request, right where the techs are (technician-
   // eligibility.js) — an absent tech-day is never offered here, matching
@@ -239,7 +297,10 @@ async function findArrivalWindowSlots(opts) {
   for (const date of enumerateDates(dateFrom, dateTo, { includeWeekends: opts.includeWeekends })) {
     if (date < today) continue;
     for (const tech of techs) {
-      if (absentDays.has(`${tech.id}:${date}`)) continue;
+      if (absentDays.has(`${tech.id}:${date}`)) {
+        recordDateRejection(rejectionsByDate, date, 'tech_absent');
+        continue;
+      }
       // `changes` is the caller's pending edit (duration, a re-picked
       // service address) — the same shape the save probe hands the
       // checker, so the ranking simulates the visit being saved, not the
@@ -250,8 +311,8 @@ async function findArrivalWindowSlots(opts) {
         ...(opts.arrivalWindow.prospective ? { prospective: opts.arrivalWindow.prospective } : {
           serviceId: opts.arrivalWindow.serviceId, changes: opts.arrivalWindow.changes,
           // The staff availability box asks for the whole stop, or for this
-          // service alone when the operator chose to separate it
-          // (GATE_COMBO_ROUTE_CHECK; ignored when off or when the visit is alone).
+          // service alone when the operator chose to separate it (ignored
+          // when the visit is alone).
           unit: opts.arrivalWindow.unit === true, alone: opts.arrivalWindow.alone === true,
         }),
         date, technicianId: tech.id, excludeServiceIds: opts.excludeServiceIds, now,
@@ -261,16 +322,17 @@ async function findArrivalWindowSlots(opts) {
         // the tech's current stop. `fromActiveStop` asks for that alone, on
         // the model (the tech Quick Move).
         fromActiveStop: roadCheck || opts.fromActiveStop === true,
+        rampExtraMinutes: normalizeRampMinutes(tech.ramp_extra_minutes),
       });
       if (!context) continue;
       // A whole visit: the technician must be able to do every service on it
       // (the capacity path below applies the same filter).
       if (context.target.memberServices && (await require('../technician-capabilities')
-        .inactiveCapabilitiesForServices(db, [tech.id], context.target.memberServices)).length) continue;
+        .inactiveCapabilitiesForServices(db, [tech.id], await arrivalTargetServicesForCapabilityCheck(context.target.memberServices, opts, context.target))).length) continue;
       const shift = shiftOf(tech.id, date);
       const day = shiftBounds(shift, DAY_START_HOUR * 60, ADMIN_DAY_END_MINUTES);
       const floor = Math.max(day.openMin, date === today ? parts.hour * 60 + parts.minute + 30 : 0);
-      routes.push({ date, tech, context,
+      routes.push({ date, tech, context, day,
         limits: { durationMinutes, earliestStartMin: floor, latestServiceEndMin: day.closeMin, lateDays: true, ...shiftEndOf(shift) } });
     }
   }
@@ -280,20 +342,24 @@ async function findArrivalWindowSlots(opts) {
   onRoads.forEach((route) => { route.context.travel = roadTravel; });
   if (onRoads.length) await preloadBandLegs(roadTravel, onRoads);
   for (const route of routes) {
-    const { date, tech, context, limits } = route;
+    const { date, tech, context, limits, day } = route;
     const candidates = enumerateArrivalPlacements(context, limits);
     evaluated += candidates.evaluated;
     for (const [reason, count] of Object.entries(candidates.rejections)) {
       if (!rejectionsByDate[date]) rejectionsByDate[date] = {};
       rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + count;
     }
-    route.slots = candidates.placements.map(({ windowStart, windowEnd, fit }) => arrivalSlot({ date, tech, dateFrom, windowStart, windowEnd, fit }));
+    route.slots = candidates.placements.map(({ windowStart, windowEnd, fit }) => arrivalSlot({
+      date, tech, dateFrom, windowStart, windowEnd, fit, day, context, floorMin: limits.earliestStartMin,
+    }));
     slots.push(...route.slots);
   }
-  slots.sort((a, b) => a.score - b.score || a.waiting_minutes - b.waiting_minutes
-    || a.arrival_delay_minutes - b.arrival_delay_minutes || a.start_time.localeCompare(b.start_time));
+  const ranked = rankSlotsWithBlockSteering(slots, {
+    tieBreak: (a, b) => a.waiting_minutes - b.waiting_minutes
+      || a.arrival_delay_minutes - b.arrival_delay_minutes || a.start_time.localeCompare(b.start_time),
+  });
   return {
-    slots: slots.slice(0, topN).map((slot, i) => ({ rank: i + 1, ...slot })), evaluated, total_feasible: slots.length,
+    slots: ranked.slice(0, topN).map((slot, i) => ({ rank: i + 1, ...slot })), evaluated, total_feasible: ranked.length,
     rejections_by_date: rejectionsByDate,
   };
 }
@@ -310,7 +376,7 @@ function travelAllowance(opts) {
 function insertionOptionsFor(opts, context) {
   if (opts.capacityPlacement === true) return { allowInsertion: true };
   if (opts.arrivalSearch === true && opts.arrivalInsert === true && !hasInsertionIncompatibleRow(context)) {
-    return { allowInsertion: true, insertionMargin: true, preserveExistingOrder: true };
+    return { allowInsertion: true, insertionMargin: true, preserveExistingOrder: true, preserveClockOrder: true };
   }
   return { allowInsertion: false };
 }
@@ -327,6 +393,43 @@ async function preloadCandidateTravel(candidates, travel, opts) {
   }
 }
 
+function arrivalBlockFields(fit, day, context, floorMin) {
+  const arrivals = fit?.arrivals;
+  if (!day || !Array.isArray(arrivals) || arrivals.length <= 1) return {};
+  const simMeta = fit?.[SIM_META];
+  const simStartMin = Number.isFinite(simMeta?.startMin)
+    ? simMeta.startMin
+    : (Number.isFinite(fit.finishMinute) && Number.isFinite(fit.occupiedMinutes)
+      ? Math.round(fit.finishMinute - fit.occupiedMinutes)
+      : day.openMin);
+  const openMin = Math.max(day.openMin, Number.isFinite(floorMin) ? floorMin : 0);
+  const driveBlocks = context?.blocks || [];
+  const fixedIntervals = Array.isArray(simMeta?.fixedIntervals) ? simMeta.fixedIntervals : [];
+  const unavailable = [...driveBlocks, ...fixedIntervals];
+  const metrics = blockMetricsFromArrivals(arrivals, {
+    openMin, closeMin: day.closeMin, departureMin: simStartMin, unavailable, driveBlocks,
+  });
+  return metrics ? { [BLOCK_METRICS]: metrics } : {};
+}
+
+function legacyBlockFields(dayStops, startMin, endMin, openMin, closeMin, newStop) {
+  if (!Array.isArray(dayStops) || !dayStops.length) return {};
+  const stopCoords = hasCoords(newStop) ? { lat: Number(newStop.lat), lng: Number(newStop.lng) } : null;
+  const metrics = blockMetricsFromStops(dayStops, { startMin, endMin, openMin, closeMin, newStop: stopCoords });
+  if (!metrics) return {};
+  return {
+    [BLOCK_METRICS]: metrics,
+    [DAY_STOP_CONTEXT]: {
+      stops: dayStops.map((s) => ({
+        startMin: s.startMin, endMin: s.endMin, lat: s.lat ?? null, lng: s.lng ?? null,
+      })),
+      newStop: stopCoords,
+      openMin,
+      closeMin,
+    },
+  };
+}
+
 function candidateRouteOrderIds(opts, fit, targetId, options, context) {
   if (!(opts.arrivalSearch === true && opts.arrivalInsert === true && options && options.allowInsertion === true) || !Array.isArray(fit.routeOrder)) return {};
   const completed = new Set((context && context.rows || []).filter((r) => r && r.status === 'completed').map((r) => String(r.id)));
@@ -338,24 +441,20 @@ async function findCapacitySlots(opts) {
   const { dateFrom, dateTo, durationMinutes = 30, technicianId, topN = 10 } = opts;
   let query = applyAssignable(db('technicians'));
   if (technicianId) query = query.where('technicians.id', technicianId);
-  const techs = await query.select('id', 'name');
+  const techs = await query.select('id', 'name', 'ramp_extra_minutes');
   const now = new Date();
   // Loaded once per request, right where the techs are — see
   // findArrivalWindowSlots above.
   const absentDays = await absentTechDays(db, { dateFrom, dateTo, technicianIds: techs.map((tech) => tech.id) });
   const shiftOf = await loadTechShifts(db, { technicianIds: techs.map((tech) => tech.id), now });
-  const { getBlackoutLayers } = require('./blackout-dates');
-  // `service_key`: the new job's catalog identity, when it is the one service asked about
-  // (GATE_TECH_JOB_TYPE_CHECKS reads it; the name-only path ignores it).
-  let requestedServices = (opts.serviceTypes || [opts.serviceType || opts.serviceKey || ''])
-    .filter(Boolean).map(service_type => ({ service_type, ...(!opts.serviceTypes && opts.serviceKey ? { service_key: opts.serviceKey } : {}) }));
-  if (!requestedServices.length && opts.excludeServiceIds?.length) {
-    requestedServices = await db('scheduled_services').whereIn('id', opts.excludeServiceIds).select('service_type', 'service_id', 'service_key_snapshot');
-  }
+  const { getBlackoutDates } = require('./blackout-dates');
+  const requestedServices = await resolveCapacityRequestedServices(opts);
   const inactive = opts.arrivalWindow?.serviceId ? []
     : await require('../technician-capabilities').inactiveCapabilitiesForServices(db, techs.map(tech => tech.id), requestedServices);
   const inactiveTechs = new Set(inactive.map(row => row.technician_id));
-  const blackout = opts.includeBlackoutDates ? new Set() : (await getBlackoutLayers(dateFrom, dateTo)).dates;
+  const blackout = opts.includeBlackoutDates
+    ? new Set()
+    : await getBlackoutDates(dateFrom, dateTo, undefined, { strict: opts.strictBlackout === true });
   const today = etDateString(now);
   const parts = etParts(now);
   const travel = require('../route-optimizer').createSchedulingTravel(travelAllowance(opts));
@@ -367,12 +466,20 @@ async function findCapacitySlots(opts) {
   // cache there would silently degrade every neighbour to window-length
   // (no credit) for the whole loop, not just the first candidate.
   if (opts.packEnds === true) await ensureCatalogLoaded(db);
+  const rejections = {};
+  const rejectionsByDate = {};
+  const reject = (reason, date) => {
+    rejections[reason] = (rejections[reason] || 0) + 1;
+    if (!date) return;
+    if (!rejectionsByDate[date]) rejectionsByDate[date] = {};
+    rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + 1;
+  };
   const candidates = [];
   for (const date of enumerateDates(dateFrom, dateTo, { includeWeekends: opts.includeWeekends })) {
     if (date < today || blackout.has(date)) continue;
     for (const tech of techs) {
-      if (inactiveTechs.has(tech.id)) continue;
-      if (absentDays.has(`${tech.id}:${date}`)) continue;
+      if (inactiveTechs.has(tech.id)) { reject('tech_capability', date); continue; }
+      if (absentDays.has(`${tech.id}:${date}`)) { reject('tech_absent', date); continue; }
       const context = await loadArrivalRouteContext({ date, technicianId: tech.id, now, travel,
         excludeServiceIds: opts.excludeServiceIds,
         // The requesting estimate's OWN uncommitted hold must not occupy the
@@ -402,6 +509,7 @@ async function findCapacitySlots(opts) {
         // The tech Quick Move: today's route
         // continues from the current stop, as on the non-capacity path above.
         fromActiveStop: opts.fromActiveStop === true,
+        rampExtraMinutes: normalizeRampMinutes(tech.ramp_extra_minutes),
         ...(opts.arrivalWindow?.serviceId ? {
           serviceId: opts.arrivalWindow.serviceId, changes: opts.arrivalWindow.changes,
           // Same as the non-capacity path above.
@@ -415,9 +523,9 @@ async function findCapacitySlots(opts) {
       });
       if (!context) continue;
       if (opts.arrivalWindow?.serviceId && (await require('../technician-capabilities')
-        // A whole visit carries every member's service: the technician must
-        // be able to do all of them.
-        .inactiveCapabilitiesForServices(db, [tech.id], context.target.memberServices || [context.target])).length) continue;
+        // A whole visit carries every member's service plus add-ons: the technician
+        // must be able to do all of them.
+        .inactiveCapabilitiesForServices(db, [tech.id], await arrivalTargetServicesForCapabilityCheck(context.target.memberServices || [context.target], opts, context.target))).length) continue;
       // This technician's own hours inside the shared shift (shiftBounds): no
       // set hours = the shared shift, and the loop below admits what it did.
       const shift = shiftOf(tech.id, date);
@@ -446,7 +554,7 @@ async function findCapacitySlots(opts) {
         // the shared shift whatever the job's length is: a stored length that is not positive
         // is refused hour by hour by placementFitsShift, as before.
         if (start + durationMinutes > day.closeMin || !placementFitsShift(start, start + durationMinutes)) continue;
-        candidates.push({ context, date, tech, start, options: {
+        candidates.push({ context, date, tech, start, day, floor, options: {
           windowStart: minutesToTime(start), windowEnd: minutesToTime(start + durationMinutes),
           // Owner policy: ordinary setup/closeout is already in the on-site allowance.
           // Standalone auto-dispatch arrival searches (opts.arrivalInsert) insert the
@@ -465,18 +573,6 @@ async function findCapacitySlots(opts) {
   // one bounded, request-local budget across the complete calendar horizon.
   await preloadCandidateTravel(candidates, travel, opts);
   const slots = [];
-  // Why each refused candidate was refused (arrival_window, day_overcommitted,
-  // return_time, detour_cap, ...), so a thin week explains itself.
-  const rejections = {};
-  // The same counts per date, so a picker can tell a day the route could not
-  // be verified on (in progress, coordless stop) from a day that is full.
-  const rejectionsByDate = {};
-  const reject = (reason, date) => {
-    rejections[reason] = (rejections[reason] || 0) + 1;
-    if (!date) return;
-    if (!rejectionsByDate[date]) rejectionsByDate[date] = {};
-    rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + 1;
-  };
   // Zone route days (GATE_ZONE_ROUTE_DAYS): a customer-facing caller that
   // resolved the request's zone (opts.zoneSlug — /book and the estimate
   // picker) gets a per-candidate cap, lifted on that zone's route weekday
@@ -489,7 +585,7 @@ async function findCapacitySlots(opts) {
     ? customerMaxDetourMinutes(zoneRouteDays ? { date, technicianId, zoneSlug: opts.zoneSlug, zoneRouteDays } : undefined)
     : Infinity);
   for (const candidate of candidates) {
-    const { context, date, tech, start, options } = candidate;
+    const { context, date, tech, start, day, floor, options } = candidate;
     const fit = evaluateArrivalPlacement(context, options);
     if (!fit.feasible) { reject(fit.reason, date); continue; }
     // Existing save probes have no traffic preload; their fallback must fit too.
@@ -512,6 +608,7 @@ async function findCapacitySlots(opts) {
       score: fit.detourMinutes + daysOut * 0.5 - familyScore, service_family_score: familyScore,
       occupied_minutes: fit.occupiedMinutes, waiting_minutes: fit.waitingMinutes,
       estimated_arrival: fit.estimatedArrival, route_arrivals: fit.arrivals,
+      ...(Number.isFinite(fit.arrivalMarginMinutes) ? { arrival_margin_minutes: fit.arrivalMarginMinutes } : {}),
       ...candidateRouteOrderIds(opts, fit, context.target.id, options, context),
       // The simulation's own arrival delay past THIS slot's start (same field
       // findArrivalWindowSlots already exposes) — packCapacityEnds' self-serve
@@ -521,6 +618,8 @@ async function findCapacitySlots(opts) {
       return_time: minutesToTime(Math.ceil(fit.finishMinute)),
       route_mode: 'arrival_windows', travel_source: fit.travelSource, travel_reasons: fit.travelReasons,
       stops_that_day: fit.arrivals.length - 1, latest_start_min: start,
+      ...withRampField(context.rampExtraMinutes),
+      ...arrivalBlockFields(fit, day, context, floor),
       // Route neighbours of this placement (packed-ends filter below) — BY
       // TIME, including unassigned fixed blockers (Codex r3 P1; see
       // capacityGapNeighbours).
@@ -541,13 +640,15 @@ async function findCapacitySlots(opts) {
     bookArrivalGrace: opts.bookArrivalGrace === true,
   }) : slots;
   for (const slot of packed) delete slot._gap;
-  packed.sort((a, b) => a.score - b.score || a.waiting_minutes - b.waiting_minutes || a.start_time.localeCompare(b.start_time));
+  const ranked = rankSlotsWithBlockSteering(packed, {
+    tieBreak: (a, b) => a.waiting_minutes - b.waiting_minutes || a.start_time.localeCompare(b.start_time),
+  });
   // The days actually searched (open, someone working) — the loop's own skips — as findAvailableSlots reports them.
   const searchedDates = enumerateDates(dateFrom, dateTo, { includeWeekends: opts.includeWeekends })
     .filter((date) => date >= today && !blackout.has(date)
       && techs.some((tech) => !inactiveTechs.has(tech.id) && !absentDays.has(`${tech.id}:${date}`)));
-  return { slots: packed.slice(0, topN).map((slot, i) => ({ rank: i + 1, ...slot })),
-    evaluated: candidates.length, total_feasible: packed.length, rejections, rejections_by_date: rejectionsByDate,
+  return { slots: ranked.slice(0, topN).map((slot, i) => ({ rank: i + 1, ...slot })),
+    evaluated: candidates.length, total_feasible: ranked.length, rejections, rejections_by_date: rejectionsByDate,
     searched_dates: searchedDates, travel: travel.diagnostics() };
 }
 
@@ -585,15 +686,21 @@ async function findCapacitySlots(opts) {
 // hold check — can build the exact same neighbour shape instead of
 // hand-rolling the expansion. Requires the sync expected-minutes catalog to
 // already be warm (ensureCatalogLoaded) exactly like every other caller.
-function expandRowsWithCredit(rows) {
+function expandRowsWithCredit(rows, rampOpts = null) {
   const creditResolver = stopCreditResolver(rows);
-  return occupiedRows(rows).map((row) => ({
-    ...row, expectedMinutes: creditResolver(row, row.endMin - row.startMin),
-  }));
+  const techId = rampOpts && rampOpts.technicianId;
+  const ramp = normalizeRampMinutes(rampOpts && rampOpts.rampExtraMinutes);
+  return occupiedRows(rows).map((row) => {
+    const sameTech = ramp > 0 && row.technician_id != null && techId != null && String(row.technician_id) === String(techId);
+    return { ...row, expectedMinutes: creditResolver(row, row.endMin - row.startMin) + (sameTech ? ramp : 0) };
+  });
 }
 
 function capacityGapNeighbours(context, fit, startMin) {
-  const expanded = expandRowsWithCredit(context.rows);
+  const expanded = expandRowsWithCredit(context.rows, {
+    technicianId: context.target.technician_id,
+    rampExtraMinutes: context.rampExtraMinutes,
+  });
   const expandedById = new Map(expanded.map((row) => [row.id, row]));
   const anchors = [
     ...fit.routeOrder
@@ -742,7 +849,7 @@ function capacityCandidateEntity(slot, caller) {
   const ownWindow = Number.isFinite(caller.durationMinutes) ? caller.durationMinutes : (endMin - startMin);
   return {
     startMin, endMin, lat: caller.lat ?? null, lng: caller.lng ?? null, windowMinutes: ownWindow,
-    expectedMinutes: Number.isFinite(caller.expectedMinutes) ? Math.min(caller.expectedMinutes, ownWindow) : ownWindow,
+    expectedMinutes: capExpectedMinutesWithRamp(caller.expectedMinutes, slot?.ramp_extra_minutes, ownWindow),
   };
 }
 
@@ -936,14 +1043,17 @@ function buildDayStops(services, {
   // are computed from each member's own raw span, same as the resolver's
   // own commit-side callers.
   const creditResolver = wantsExpectedMinutesCredit ? stopCreditResolver(filtered) : null;
+  const techRamp = normalizeRampMinutes(tech.ramp_extra_minutes);
   return occupiedRows(filtered)
     .map((s) => {
       // s.startMin/s.endMin are occupiedRows' own (allocation-expanded for
       // a version-2 combined member, else identical to the plain
       // window_start/window_end-or-duration fallback this file always used).
       const { startMin, endMin } = s;
+      const rowRamp = s.technician_id === tech.id ? techRamp : 0;
       return {
         id: s.id,
+        technician_id: s.technician_id ?? null,
         lat: s.svc_lat || s.cust_lat,
         lng: s.svc_lng || s.cust_lng,
         startMin,
@@ -951,12 +1061,13 @@ function buildDayStops(services, {
         customer: `${s.first_name || ''} ${s.last_name || ''}`.trim() || 'Unknown',
         city: s.city,
         service_type: s.service_type,
+        ...(isHoldStop(s) ? { hold: true } : {}),
         // Expected-minutes padding credit (owner ruling 2026-09-23) — only
         // resolved for a customer-facing caller; a plain endMin-startMin
         // window with no catalog match degrades to the legacy endMin/zero
         // padding (see packedBounds).
         ...(creditResolver ? {
-          expectedMinutes: creditResolver(s, endMin - startMin),
+          expectedMinutes: creditResolver(s, endMin - startMin) + rowRamp,
         } : {}),
       };
     })
@@ -973,7 +1084,13 @@ function buildDayStops(services, {
 function toPackingBoundAnchor(stop) {
   const windowMinutes = stop.endMin - stop.startMin;
   const expected = Number.isFinite(stop.expectedMinutes) ? Math.min(stop.expectedMinutes, windowMinutes) : windowMinutes;
-  return { rawStartMin: stop.startMin, rawEndMin: stop.endMin, expectedEndMin: stop.startMin + expected };
+  return {
+    rawStartMin: stop.startMin,
+    rawEndMin: stop.endMin,
+    expectedEndMin: stop.startMin + expected,
+    ...(stop.hold ? { hold: true } : {}),
+    ...(stop.hold || stop.technician_id == null ? { strict: true } : {}),
+  };
 }
 
 // A capacity placement's drive in, as its own route simulation drove it
@@ -1005,7 +1122,12 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
   const {
     newStop, dateFrom, stopBuffer, candidateExpectedMinutes,
     durationMinutes, dayOpen, earliestStartMin, startFloorByDate, todayEt, todayFloorMin,
+    arrivalGraceMinutes = 0,
   } = geo;
+  const techRamp = normalizeRampMinutes(tech?.ramp_extra_minutes);
+  const techCandidateExpectedMinutes = techRamp > 0 && Number.isFinite(candidateExpectedMinutes)
+    ? Math.min(durationMinutes, candidateExpectedMinutes + techRamp)
+    : candidateExpectedMinutes;
   const baselineDrive = driveMin(prev, next);
   const driveIn = driveMin(prev, newStop);
   const driveOut = driveMin(newStop, next);
@@ -1025,8 +1147,8 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
   const { earliestStart: earliestFromPrevStop, latestStart: latestFromNextStop } = packedBounds({
     prev: prevIsStop ? toPackingBoundAnchor(prev) : null,
     next: nextIsStop ? toPackingBoundAnchor(next) : null,
-    durationMinutes, expectedMinutes: candidateExpectedMinutes,
-    driveIn, driveOut, buffer: stopBuffer,
+    durationMinutes, expectedMinutes: techCandidateExpectedMinutes,
+    driveIn, driveOut, buffer: stopBuffer, arrivalGraceMinutes,
   });
 
   // Earliest the new job could start: after the previous anchor's
@@ -1069,6 +1191,12 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
   // Day delay penalty — prefer sooner days (0.5 min/day)
   const daysOut = Math.max(0, (new Date(date + 'T12:00:00') - new Date(dateFrom + 'T12:00:00')) / (1000 * 60 * 60 * 24));
   const score = extraDrive + daysOut * 0.5;
+
+  const effectiveOpenMin = Math.max(
+    dayOpen,
+    startFloorFor(date, earliestStartMin, startFloorByDate),
+    date === todayEt ? todayFloorMin : 0,
+  );
 
   const makeCandidate = (candidateStartMin) => {
     const candidateEndMin = candidateStartMin + durationMinutes;
@@ -1113,6 +1241,8 @@ function evaluateGap(prev, next, { date, tech, dayStops, geo, dayClose }) {
         before_stop_id: next.id === 'HQ_START' || next.id === 'HQ_END' ? null : next.id,
       },
       stops_that_day: dayStops.length,
+      ...withRampField(tech.ramp_extra_minutes),
+      ...legacyBlockFields(dayStops, candidateStartMin, candidateEndMin, effectiveOpenMin, dayClose, newStop),
       [GAP_LEGS]: {
         prev: hasCoords(prev) ? { lat: Number(prev.lat), lng: Number(prev.lng) } : null,
         next: hasCoords(next) ? { lat: Number(next.lat), lng: Number(next.lng) } : null,
@@ -1174,18 +1304,66 @@ function withShift(dayParams, shift) {
 // `params`: { services, geo, excludeSet, wantsPackedEnds,
 //   wantsExpectedMinutesCredit, slotStepMinutes, durationMinutes, dayOpen, dayClose,
 //   everyStepStart, lastEndMin }.
+function parseBlockMinute(value) {
+  const m = String(value || '').match(/^(\d{1,2}):(\d{2})/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+async function loadPracticeScheduleBlocks({ dateFrom, dateTo, noCustomerReads = false }) {
+  if (!noCustomerReads || !capacityEnabled()) return [];
+  const rows = await db('tech_schedule_blocks')
+    .whereBetween('date', [dateFrom, dateTo])
+    .whereNot('block_type', 'available')
+    .select('id', 'date', 'technician_id', 'start_time', 'end_time');
+  return Array.isArray(rows) ? rows : [];
+}
+
+function coalesceOccupiedStops(stops) {
+  const sorted = [...stops].sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin);
+  const merged = [];
+  for (const stop of sorted) {
+    const prev = merged[merged.length - 1];
+    if (!prev || stop.startMin > prev.endMin) {
+      merged.push({ ...stop });
+    } else if (stop.endMin > prev.endMin) {
+      merged[merged.length - 1] = { ...prev, endMin: stop.endMin, lat: stop.lat, lng: stop.lng };
+    }
+  }
+  return merged;
+}
+
+function mergeScheduleBlockStops(dayStops, scheduleBlocks, date, techId) {
+  if (!Array.isArray(scheduleBlocks) || !scheduleBlocks.length) return dayStops;
+  const matching = scheduleBlocks
+    .filter((b) => dateOnlyString(b.date) === date && (b.technician_id == null || String(b.technician_id) === String(techId)))
+    .map((b) => ({ startMin: parseBlockMinute(b.start_time), endMin: parseBlockMinute(b.end_time), id: b.id }))
+    .filter((b) => Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.endMin > b.startMin)
+    .map((b, idx) => ({
+      id: `schedule_block:${b.id || idx}`,
+      lat: null,
+      lng: null,
+      startMin: b.startMin,
+      endMin: b.endMin,
+      customer: 'Schedule block',
+      service_type: 'schedule_block',
+    }));
+  if (!matching.length) return dayStops;
+  return coalesceOccupiedStops([...dayStops, ...matching]);
+}
+
 function candidatesForDay(date, tech, params) {
   const {
     services, geo, excludeSet, wantsPackedEnds, wantsExpectedMinutesCredit,
-    durationMinutes, dayOpen, dayClose,
+    durationMinutes, dayOpen, dayClose, scheduleBlocks,
   } = params;
   // The last minute a job may end: the day's close, or this technician's
   // shift end when that is earlier (withShift). The home-base anchors below
   // stay at the day's own open and close.
   const lastEndMin = params.lastEndMin ?? dayClose;
-  const dayStops = buildDayStops(services, {
+  const rawDayStops = buildDayStops(services, {
     tech, date, excludeSet, wantsPackedEnds, wantsExpectedMinutesCredit,
   });
+  const dayStops = mergeScheduleBlockStops(rawDayStops, scheduleBlocks, date, tech.id);
   // Build virtual stop list: HQ ... stops ... HQ
   // "Stops" include timing. For gaps we evaluate between consecutive anchors.
   // HQ is this tech's start point for an opted-in staff caller: home under
@@ -1361,14 +1539,64 @@ function startFloorFor(date, earliestStartMin, startFloorByDate) {
 // empty techs array short-circuits (no services/dates query) — the caller
 // still owns the "no assignable technicians" early return, since that
 // shape is a findAvailableSlots response contract, not a loading concern.
-async function loadFindTimeContext({ dateFrom, dateTo, technicianId, includeWeekends, includeBlackoutDates, strictBlackout, techStartPoints = false }) {
+const FIND_TIME_SERVICE_COLUMNS = [
+  'scheduled_services.id',
+  'scheduled_services.scheduled_date',
+  'scheduled_services.technician_id',
+  'scheduled_services.customer_id',
+  'scheduled_services.reservation_expires_at',
+  'scheduled_services.window_start',
+  'scheduled_services.window_end',
+  'scheduled_services.service_type',
+  'scheduled_services.service_key_snapshot',
+  'scheduled_services.estimated_duration_minutes',
+  'scheduled_services.is_recurring',
+  'scheduled_services.is_callback',
+  'scheduled_services.reservation_service_mix',
+  'scheduled_services.lat as svc_lat',
+  'scheduled_services.lng as svc_lng',
+];
+
+async function queryFindTimeServices({ dateFrom, dateTo, noCustomerReads = false }) {
+  const base = require('../visit-hold').excludeHeld(db('scheduled_services')
+    .whereBetween('scheduled_date', [dateFrom, dateTo])
+    .whereNotIn('scheduled_services.status', NOT_A_ROUTE_STOP_STATUSES), 'scheduled_services')
+    .whereNotNull('scheduled_services.window_start')
+    .where((q) => {
+      q.whereNull('scheduled_services.reservation_expires_at')
+        .orWhereRaw('scheduled_services.reservation_expires_at > NOW()');
+    });
+  if (noCustomerReads) {
+    return base.select(...FIND_TIME_SERVICE_COLUMNS);
+  }
+  return base
+    .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
+    .select(
+      ...FIND_TIME_SERVICE_COLUMNS,
+      'customers.first_name',
+      'customers.last_name',
+      'customers.city',
+      db.raw(`CASE WHEN NOT ${stampedDivergesSql('scheduled_services', 'customers')} THEN customers.latitude END as cust_lat`),
+      db.raw(`CASE WHEN NOT ${stampedDivergesSql('scheduled_services', 'customers')} THEN customers.longitude END as cust_lng`),
+    );
+}
+
+function shouldUseCapacitySlots(opts) {
+  return opts.noCustomerReads !== true && (capacityEnabled() || opts.arrivalSearch === true);
+}
+
+function shouldUseArrivalWindowSlots(opts) {
+  return opts.noCustomerReads !== true && Boolean((opts.arrivalWindow?.serviceId || opts.arrivalWindow?.prospective) && arrivalWindowRoutingEnabled());
+}
+
+async function loadFindTimeContext({ dateFrom, dateTo, technicianId, includeWeekends, includeBlackoutDates, strictBlackout, techStartPoints = false, noCustomerReads = false }) {
   // Only assignable techs (active employment AND field-dispatchable). Every
   // slot consumer (booking, estimate availability, reschedule, re-service,
   // voice relay, auto-dispatch) inherits this filter, so a prospective
   // placeholder or an office-only account never contributes a day.
   let techQuery = applyAssignable(db('technicians'));
   if (technicianId) techQuery = techQuery.where('technicians.id', technicianId);
-  const techs = await techQuery.select(techColumns(['id', 'name'], techStartPoints));
+  const techs = await techQuery.select(techColumns(['id', 'name', 'ramp_extra_minutes'], techStartPoints));
   if (!techs.length) return { techs, services: [], dates: [], absentDays: new Set(), shiftOf: () => null };
 
   // Loaded once per request, right where the techs are — see
@@ -1380,51 +1608,9 @@ async function loadFindTimeContext({ dateFrom, dateTo, technicianId, includeWeek
   const shiftOf = await loadTechShifts(db, { technicianIds: techs.map((tech) => tech.id) });
 
   // Load all scheduled services in date range, per tech, with coords
-  const services = await require('../visit-hold').excludeHeld(db('scheduled_services')
-    .whereBetween('scheduled_date', [dateFrom, dateTo])
-    .whereNotIn('scheduled_services.status', NOT_A_ROUTE_STOP_STATUSES), 'scheduled_services')
-    .whereNotNull('scheduled_services.window_start')
-    .where((q) => {
-      q.whereNull('scheduled_services.reservation_expires_at')
-        .orWhereRaw('scheduled_services.reservation_expires_at > NOW()');
-    })
-    .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
-    .select(
-      'scheduled_services.id',
-      'scheduled_services.scheduled_date',
-      'scheduled_services.technician_id',
-      'scheduled_services.window_start',
-      'scheduled_services.window_end',
-      'scheduled_services.service_type',
-      'scheduled_services.service_key_snapshot',
-      'scheduled_services.estimated_duration_minutes',
-      // Planning-minute inputs: stopCreditResolver credits a stop the owner
-      // table names at the router's minutes, as the booking check does.
-      'scheduled_services.is_recurring',
-      'scheduled_services.is_callback',
-      // Version-2 combined allocations (visit-capacity.js's occupiedRows,
-      // the same expansion occupancy.js's shared anchor loader runs) need
-      // this to know a row is one member of a summed allocation — without
-      // it, buildDayStops treated raw members as independent stops and
-      // never expanded through their real combined span (Codex r5 P1).
-      'scheduled_services.reservation_service_mix',
-      'scheduled_services.lat as svc_lat',
-      'scheduled_services.lng as svc_lng',
-      'customers.first_name',
-      'customers.last_name',
-      'customers.city',
-      // Canonical columns on customers are latitude/longitude (added
-      // by 20260414000029_geofence_timers.js). customers.lat / customers.lng
-      // don't exist on prod — reading them throws and kills the whole
-      // /available-slots query. Aliased back to cust_lat/cust_lng for
-      // the downstream code that consumes those names. Primary coords only
-      // stand in when the visit's stamped address doesn't DIVERGE from the
-      // primary — modeling a stamped rental stop at the primary home offers
-      // slots that don't fit the real route (codex round-8 P1); a divergent
-      // coordless stop degrades to no-drive-time instead.
-      db.raw(`CASE WHEN NOT ${stampedDivergesSql('scheduled_services', 'customers')} THEN customers.latitude END as cust_lat`),
-      db.raw(`CASE WHEN NOT ${stampedDivergesSql('scheduled_services', 'customers')} THEN customers.longitude END as cust_lng`),
-    );
+  // (omitting the customers join entirely when noCustomerReads is set).
+  const services = await queryFindTimeServices({ dateFrom, dateTo, noCustomerReads });
+  const scheduleBlocks = await loadPracticeScheduleBlocks({ dateFrom, dateTo, noCustomerReads });
 
   // Owner blackout days (admin Settings → Scheduling → Blackout days) are
   // removed from the offer enumeration here — /book, the reschedule page,
@@ -1442,7 +1628,7 @@ async function loadFindTimeContext({ dateFrom, dateTo, technicianId, includeWeek
     const blackout = await getBlackoutDates(dates[0], dates[dates.length - 1], undefined, { strict: strictBlackout === true });
     if (blackout.size) dates = dates.filter((d) => !blackout.has(d));
   }
-  return { techs, services, dates, absentDays, shiftOf };
+  return { techs, services, dates, absentDays, shiftOf, scheduleBlocks };
 }
 
 /**
@@ -1454,7 +1640,9 @@ async function findAvailableSlots(opts) {
   // opts.arrivalSearch: the nightly auto-dispatch search alone
   // (GATE_AUTO_DISPATCH_ARRIVAL_SEARCH, candidate-slots.js) — the arrival
   // engine for that call while every booking surface keeps this path.
-  if (capacityEnabled() || opts.arrivalSearch === true) return findCapacitySlots(opts);
+  // opts.noCustomerReads: practice line boundary — stays on scheduled_services-only
+  // gap evaluation without touching customers.
+  if (shouldUseCapacitySlots(opts)) return findCapacitySlots(opts);
   const {
     lat, lng, durationMinutes, dateFrom, dateTo, technicianId, topN,
     dayStartHour, dayEndHour, includeWeekends, slotStepMinutes,
@@ -1485,7 +1673,7 @@ async function findAvailableSlots(opts) {
     return { error: 'dateFrom and dateTo required', slots: [] };
   }
 
-  if ((opts.arrivalWindow?.serviceId || opts.arrivalWindow?.prospective) && arrivalWindowRoutingEnabled()) {
+  if (shouldUseArrivalWindowSlots(opts)) {
     return findArrivalWindowSlots(opts);
   }
 
@@ -1493,9 +1681,10 @@ async function findAvailableSlots(opts) {
   const dayOpen = dayStartHour * 60;
   const dayClose = dayEndHour * 60;
 
-  const { techs, services, dates, absentDays, shiftOf } = await loadFindTimeContext({
+  const { techs, services, dates, absentDays, shiftOf, scheduleBlocks } = await loadFindTimeContext({
     dateFrom, dateTo, technicianId, includeWeekends, includeBlackoutDates: opts.includeBlackoutDates, strictBlackout: opts.strictBlackout,
     techStartPoints: opts.techStartPoints === true,
+    noCustomerReads: opts.noCustomerReads === true,
   });
   if (!techs.length) return { slots: [], evaluated: 0, note: 'No assignable technicians found' };
 
@@ -1522,10 +1711,11 @@ async function findAvailableSlots(opts) {
   const geo = {
     newStop, dateFrom, stopBuffer, candidateExpectedMinutes,
     durationMinutes, dayOpen, earliestStartMin, startFloorByDate, todayEt, todayFloorMin,
+    arrivalGraceMinutes: wantsExpectedMinutesCredit ? travelGapArrivalGraceMinutes() : 0,
   };
 
   const dayParams = {
-    services, geo, excludeSet, wantsPackedEnds, wantsExpectedMinutesCredit,
+    services, scheduleBlocks, geo, excludeSet, wantsPackedEnds, wantsExpectedMinutesCredit,
     slotStepMinutes, durationMinutes, dayOpen, dayClose, everyStepStart,
     techStartPoints: opts.techStartPoints === true,
   };
@@ -1533,10 +1723,14 @@ async function findAvailableSlots(opts) {
   // technician working. Auto-dispatch's audit lists these, so a closed day or
   // a day nobody works never reads as "searched, nothing open".
   const searchedDates = [];
+  const rejectionsByDate = {};
   for (const date of dates) {
     let searched = false;
     for (const tech of techs) {
-      if (absentDays.has(`${tech.id}:${date}`)) continue;
+      if (absentDays.has(`${tech.id}:${date}`)) {
+        recordDateRejection(rejectionsByDate, date, 'tech_absent');
+        continue;
+      }
       searched = true;
       const { candidates: dayCandidates, evaluatedGaps } = candidatesForDay(date, tech, withShift(dayParams, shiftOf(tech.id, date)));
       evaluated += evaluatedGaps;
@@ -1545,14 +1739,15 @@ async function findAvailableSlots(opts) {
     if (searched) searchedDates.push(date);
   }
 
-  // Sort by score ascending (lower = better)
-  candidates.sort((a, b) => a.score - b.score);
+  // Sort by score ascending with S1 block-aware steering within 5 min on days with stops
+  const ranked = rankSlotsWithBlockSteering(candidates, { tieBreak: () => 0 });
 
   return {
-    slots: candidates.slice(0, topN).map((c, i) => ({ rank: i + 1, ...c })),
+    slots: ranked.slice(0, topN).map((c, i) => ({ rank: i + 1, ...c })),
     evaluated,
-    total_feasible: candidates.length,
+    total_feasible: ranked.length,
     searched_dates: searchedDates,
+    rejections_by_date: rejectionsByDate,
   };
 }
 
@@ -1579,5 +1774,6 @@ module.exports = {
     capacityNeighbourEntity,
     // The road days' Google purchase, near each route's best.
     preloadBandLegs,
+    arrivalTargetServicesForCapabilityCheck,
   },
 };

@@ -15,8 +15,8 @@ import { showCustomerAlert } from './brand/CustomerDialogHost';
 // render as width-100% grid items — content-box would add padding/border on
 // top of the cell width and overflow the row) now live in theme-doc's
 // docButton so every doc page shares one definition.
-function buttonStyle() {
-  return docButton('primary');
+function buttonStyle(kind = 'primary') {
+  return docButton(kind);
 }
 
 /**
@@ -158,24 +158,24 @@ export default function DocumentActionBar({
             <Download size={16} /> Download PDF
           </button>
         ) : null)}
-        <button data-glass-accent="" data-glass-size="primary" type="button" onClick={share} style={buttonStyle()}>
+        <button data-glass="chip" type="button" onClick={share} style={buttonStyle('chip')}>
           <Share2 size={16} /> {copied ? 'Link copied' : 'Share'}
         </button>
         {/* window.print() is a no-op in the Capacitor webview — hide the
             button there; the Download PDF share sheet carries Print on iOS. */}
         {isNativeApp() ? null : (
-          <button data-glass-accent="" data-glass-size="primary" type="button" onClick={() => window.print()} style={buttonStyle()}>
+          <button data-glass="chip" type="button" onClick={() => window.print()} style={buttonStyle('chip')}>
             <Printer size={16} /> Print
           </button>
         )}
         {/* A signed-in customer already has an account: "Portal Login" would
             only bounce them through /login, so send them straight home. */}
         {signedInSafe() ? (
-          <AccountHomeLink data-glass-accent="" data-glass-size="primary" style={buttonStyle()}>
+          <AccountHomeLink data-glass="chip" style={buttonStyle('chip')}>
             <Home size={16} /> My account
           </AccountHomeLink>
         ) : (
-          <a data-glass-accent="" data-glass-size="primary" href="/login" style={buttonStyle()}>
+          <a data-glass="chip" href="/login" style={buttonStyle('chip')}>
             <Lock size={16} /> Portal Login
           </a>
         )}
