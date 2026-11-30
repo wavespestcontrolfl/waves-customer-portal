@@ -1158,6 +1158,34 @@ function legacyPestAboveTable(input) {
   return input?.legacyPestAboveTable === true;
 }
 
+function resolveNewServicesV1ReplayState(input, newServicesV1Live) {
+  const isAdded = (key) => Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes(key);
+  const replayAllows = (key, requireExplicitKey = false) => {
+    if (input?.savedEstimateReplay !== true) return false;
+    if (Array.isArray(input.savedNewServicesV1Keys)) {
+      return input.savedNewServicesV1Keys.includes(key);
+    }
+    return !requireExplicitKey;
+  };
+  const fireAntAllowed = newServicesV1Live
+    || (!isAdded('area_addon_fire_ant_yard') && replayAllows('area_addon_fire_ant_yard'));
+  const legacyPrice = Number(input?.savedStandaloneFireAntPrice);
+  const legacyFireAntPriceReplay = input?.savedEstimateReplay === true
+    && !isAdded('area_addon_fire_ant_yard')
+    && Number.isFinite(legacyPrice)
+    && legacyPrice > 0
+    ? legacyPrice
+    : undefined;
+  return {
+    commercialGermanRoachAllowed: newServicesV1Live
+      || (!isAdded('german_roach') && replayAllows('commercial_german_roach', true)),
+    fireAntAllowed,
+    tickControlAllowed: newServicesV1Live
+      || (!isAdded('tick_control') && replayAllows('tick_control')),
+    legacyFireAntPriceReplay,
+  };
+}
+
 // Whole-home sizing (owner 2026-11-26 "whole home"): the bed bug treatment and the yearly rodent guarantee price on the home's
 // TOTAL living area, as flea does, new quotes only. The cockroach treatment went back to the ground-floor footprint (owner
 // 2026-11-27 "skip the cockroach"; no quote was ever priced on its whole-home basis), so it reads no stamp. Its own stamp
@@ -2460,21 +2488,8 @@ function generateEstimate(input) {
     lineItems.push(result);
   }
   const newServicesV1Live = require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true;
-  const isAddedNewService = (key) => Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes(key);
-  const savedNewServicesReplayAllows = (key, requireExplicitKey = false) => {
-    if (input.savedEstimateReplay !== true) return false;
-    if (Array.isArray(input.savedNewServicesV1Keys)) {
-      return input.savedNewServicesV1Keys.includes(key);
-    }
-    return !requireExplicitKey;
-  };
-  const commercialGermanRoachAllowed = newServicesV1Live
-    || (!isAddedNewService('german_roach') && savedNewServicesReplayAllows('commercial_german_roach', true));
-  const fireAntAllowed = newServicesV1Live
-    || (!isAddedNewService('area_addon_fire_ant_yard') && savedNewServicesReplayAllows('area_addon_fire_ant_yard'));
-  const tickControlAllowed = newServicesV1Live
-    || (!isAddedNewService('tick_control') && savedNewServicesReplayAllows('tick_control'));
-  if (services.germanRoach && property.isCommercial && commercialGermanRoachAllowed) {
+  const newServicesV1Replay = resolveNewServicesV1ReplayState(input, newServicesV1Live);
+  if (services.germanRoach && property.isCommercial && newServicesV1Replay.commercialGermanRoachAllowed) {
     const grOpts = serviceOptions(services.germanRoach);
     const hasBundledMonthlyCommercialPest = lineItems.some((line) => line
       && (line.service === 'pest_control' || line.service === 'commercial_pest')
@@ -2552,7 +2567,7 @@ function generateEstimate(input) {
     });
     lineItems.push(result);
   }
-  if ((services.fireAnt && !fireAntAllowed) || (services.tickControl && !tickControlAllowed)) {
+  if ((services.fireAnt && !newServicesV1Replay.fireAntAllowed) || (services.tickControl && !newServicesV1Replay.tickControlAllowed)) {
     throw buildPricingError(
       'Standalone Fire Ant and Tick Control pricing is currently disabled on the server.',
       400,
@@ -2573,6 +2588,7 @@ function generateEstimate(input) {
       ...faOpts,
       history: services.areaAddOnHistory,
       pricingKnobs: input.areaAddOnPricingKnobs,
+      legacyPriceReplay: newServicesV1Replay.legacyFireAntPriceReplay,
     });
     if (explicitArea <= 0 && (property.turfConfidence === 'LOW' || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT')))) {
       result.price = null;

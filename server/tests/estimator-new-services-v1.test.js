@@ -203,10 +203,62 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
         addedServiceKeys: ['area_addon_fire_ant_yard'],
         ...savedNewServicesV1ReplayOverrides(savedFaData),
       })).toThrow(/disabled/i);
+
+      // Codex P1 fix: pre-unification unstamped Fire Ant rows ($199 @ 5k, $285 @ 15k, no pricingKnobs)
+      // never enter the UNSTAMPED area-add-on fallback and preserve their stored price across replays
+      // whether GATE_ESTIMATOR_NEW_SERVICES_V1 is off OR back on (and stay unstamped across replays).
+      const preUnification5k = {
+        result: { oneTime: { specItems: [{ service: 'area_addon_fire_ant_yard', name: 'Fire Ant Yard Treatment', areaSqFt: 5000, price: 199 }] } },
+      };
+      const preUnification15k = {
+        result: { oneTime: { specItems: [{ service: 'area_addon_fire_ant_yard', name: 'Fire Ant Yard Treatment', areaSqFt: 15000, price: 285 }] } },
+      };
+      expect(areaAddOnReplayOverrides(preUnification5k)).toEqual({});
+      expect(areaAddOnReplayOverrides(preUnification15k)).toEqual({});
+
+      for (const gateVal of [undefined, 'true']) {
+        if (gateVal === undefined) delete process.env.GATE_ESTIMATOR_NEW_SERVICES_V1;
+        else process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = gateVal;
+
+        const r5 = generateEstimate({
+          lawnSqFt: 5000,
+          services: { fireAnt: { areaSqFt: 5000 } },
+          savedEstimateReplay: true,
+          ...areaAddOnReplayOverrides(preUnification5k),
+          ...savedNewServicesV1ReplayOverrides(preUnification5k),
+        });
+        const row5 = r5.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
+        expect(row5).toMatchObject({ price: 199, quoteRequired: false });
+        expect(row5.pricingKnobs).toBeUndefined();
+
+        const r15 = generateEstimate({
+          lawnSqFt: 15000,
+          services: { fireAnt: { areaSqFt: 15000 } },
+          savedEstimateReplay: true,
+          ...areaAddOnReplayOverrides(preUnification15k),
+          ...savedNewServicesV1ReplayOverrides(preUnification15k),
+        });
+        const row15 = r15.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
+        expect(row15).toMatchObject({ price: 285, quoteRequired: false });
+        expect(row15.requiresCustomQuote).toBeUndefined();
+        expect(row15.pricingKnobs).toBeUndefined();
+      }
+
     } finally {
       GLOBAL.LABOR_RATE = savedLabor;
       AREA_ADDONS.items.fire_ant_yard.tiers = savedTiers;
     }
+
+    // Forged client savedStandaloneFireAntPrice is stripped and cannot override live $129 pricing.
+    process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = 'true';
+    expect(CLIENT_IDENTITY_FIELDS).toContain('savedStandaloneFireAntPrice');
+    const strippedLegacy = sanitizeClientIdentityFields({
+      lawnSqFt: 5000,
+      services: { fireAnt: { areaSqFt: 5000 } },
+      savedStandaloneFireAntPrice: 199,
+    });
+    const freshLive = generateEstimate(strippedLegacy);
+    expect(freshLive.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard')?.price).toBe(129);
   });
 
   test('fire-ant annual limit recheck stays active when GATE_AREA_ADDONS is off and reads proposal collections', async () => {

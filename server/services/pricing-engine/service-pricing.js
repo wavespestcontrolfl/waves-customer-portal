@@ -8334,10 +8334,51 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
   };
 }
 
+function replayLegacyStandaloneFireAntRow(area, legacyPriceReplay, addonCfg, catalogServiceKey, history) {
+  const limitVerdict = areaAddOnLimitVerdict('fire_ant_yard', history);
+  if (limitVerdict) {
+    return {
+      service: 'area_addon_fire_ant_yard',
+      addOnKey: 'fire_ant_yard',
+      catalogServiceKey,
+      name: addonCfg.name || 'Fire Ant Yard Treatment',
+      label: 'Fire Ant Yard Treatment — Staff Review Required',
+      areaSqFt: area,
+      price: null,
+      discountable: false,
+      detail: limitVerdict.detail,
+      requiresManualReview: true,
+      manualReviewReasons: [limitVerdict.reason],
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: limitVerdict.reason,
+      ...(limitVerdict.nextAllowedOn ? { limit: { count: limitVerdict.count, max: limitVerdict.max, lastAppliedOn: limitVerdict.lastAppliedOn, nextAllowedOn: limitVerdict.nextAllowedOn } } : {}),
+      warnings: [limitVerdict.detail],
+    };
+  }
+  const onSiteMinutes = Math.ceil(Number(addonCfg.setupMin ?? 6) + 15 + (area / 1000) * Number(addonCfg.minPer1000 ?? 2.5));
+  return {
+    service: 'area_addon_fire_ant_yard',
+    addOnKey: 'fire_ant_yard',
+    catalogServiceKey,
+    name: addonCfg.name || 'Fire Ant Yard Treatment',
+    label: 'Fire Ant Yard Treatment (Annual Broadcast)',
+    areaSqFt: area,
+    onSiteMinutes,
+    price: legacyPriceReplay,
+    discountable: false,
+    quoteRequired: false,
+    detail: `~${area.toLocaleString()} sf yard | Annual TopChoice broadcast (1x/yr label max)`,
+    warnings: [],
+  };
+}
+
 function priceFireAntYardStandalone(property = {}, options = {}) {
   const addonCfg = AREA_ADDONS.items?.fire_ant_yard || {
     name: 'Fire Ant Yard Treatment',
     serviceKey: 'area_addon_fire_ant_yard',
+    setupMin: 6,
+    minPer1000: 2.5,
   };
   const catalogServiceKey = addonCfg.serviceKey || 'area_addon_fire_ant_yard';
   const area = Math.max(0, Math.round(Number(options.areaSqFt ?? property.lawnSqFt) || 0));
@@ -8355,6 +8396,10 @@ function priceFireAntYardStandalone(property = {}, options = {}) {
       requiresMeasurement: true,
       warnings: ['Treatable yard sq ft is required for Fire Ant Yard Treatment.'],
     };
+  }
+  const legacyPriceReplay = Number(options.legacyPriceReplay);
+  if (Number.isFinite(legacyPriceReplay) && legacyPriceReplay > 0 && area <= 20000) {
+    return replayLegacyStandaloneFireAntRow(area, legacyPriceReplay, addonCfg, catalogServiceKey, options.history);
   }
   const line = priceAreaAddOn('fire_ant_yard', {
     areaSqFt: area,

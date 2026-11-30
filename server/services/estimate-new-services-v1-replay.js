@@ -29,11 +29,22 @@ function parseEstData(raw) {
   return typeof raw === 'object' ? raw : null;
 }
 
+function positiveAmountOf(row) {
+  for (const field of ['price', 'amount', 'total', 'priceAfterDiscount']) {
+    const num = Number(row[field]);
+    if (row[field] !== null && row[field] !== undefined && row[field] !== '' && Number.isFinite(num) && num > 0) {
+      return num;
+    }
+  }
+  return undefined;
+}
+
 /**
- * Server-derived list of GATE_ESTIMATOR_NEW_SERVICES_V1 service keys already present on a stored
- * estimate. Injected only by the authoritative replay paths so saved Fire Ant, Tick Control, and
- * auto-priced Commercial German Roach quotes keep replaying their stored prices instead of failing
- * with HTTP 400 if the feature gate is later toggled off.
+ * Server-derived state for GATE_ESTIMATOR_NEW_SERVICES_V1 rows on a stored estimate:
+ *  - savedNewServicesV1Keys: which gated new services were already saved on the row
+ *    (allows replay without HTTP 400 if the gate toggles off later);
+ *  - savedStandaloneFireAntPrice: stored price of an unstamped pre-unification Fire Ant row
+ *    (preserves $199+ legacy quotes instead of repricing them onto the area add-on tiers).
  */
 function savedNewServicesV1KeysForReplay(estDataRaw, options = {}) {
   const data = parseEstData(estDataRaw);
@@ -51,8 +62,30 @@ function savedNewServicesV1KeysForReplay(estDataRaw, options = {}) {
   return [...keys];
 }
 
-function savedNewServicesV1ReplayOverrides(estData, options = {}) {
-  return { savedNewServicesV1Keys: savedNewServicesV1KeysForReplay(estData, options) };
+function savedStandaloneFireAntPriceForReplay(estDataRaw, options = {}) {
+  const data = parseEstData(estDataRaw);
+  if (!data) return undefined;
+  const container = storedEstimateContainer(data, options) || data;
+  const rows = collectRows(container);
+  for (const row of rows) {
+    if (row.service !== 'area_addon_fire_ant_yard') continue;
+    if (row.quoteRequired === true || row.requiresCustomQuote === true) continue;
+    if (row.pricingKnobs && typeof row.pricingKnobs === 'object') continue;
+    const price = positiveAmountOf(row);
+    if (price !== undefined) return price;
+  }
+  return undefined;
 }
 
-module.exports = { savedNewServicesV1KeysForReplay, savedNewServicesV1ReplayOverrides };
+function savedNewServicesV1ReplayOverrides(estData, options = {}) {
+  const out = { savedNewServicesV1Keys: savedNewServicesV1KeysForReplay(estData, options) };
+  const legacyPrice = savedStandaloneFireAntPriceForReplay(estData, options);
+  if (legacyPrice !== undefined) out.savedStandaloneFireAntPrice = legacyPrice;
+  return out;
+}
+
+module.exports = {
+  savedNewServicesV1KeysForReplay,
+  savedStandaloneFireAntPriceForReplay,
+  savedNewServicesV1ReplayOverrides,
+};

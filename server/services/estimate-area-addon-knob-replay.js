@@ -32,11 +32,14 @@ const rowAddOnKey = (row) => (typeof row?.addOnKey === 'string' && row.addOnKey)
 
 function pricedAddOnRows(estData) {
   // Priced by ANY amount field the booking reads (area-addon-limits isSoldAddOnRow): a row sold through `amount`, `total` or a
-  // discounted field freezes its knobs too. Standalone Fire Ant (`area_addon_fire_ant_yard`) rides the same table and freeze contract.
+  // discounted field freezes its knobs too. Stamped standalone Fire Ant rows (`area_addon_fire_ant_yard`) ride the same freeze;
+  // unstamped pre-unification standalone rows used the legacy $199 pricer (never the area-add-on table), so they stay out here.
   const { isSoldAddOnRow } = require('./area-addon-limits');
   const rows = [
     ...storedAreaAddOnRows(estData),
-    ...storedStandaloneFireAntRows(estData).map((row) => ({ ...row, addOnKey: rowAddOnKey(row) })),
+    ...storedStandaloneFireAntRows(estData)
+      .filter((row) => row.pricingKnobs && typeof row.pricingKnobs === 'object')
+      .map((row) => ({ ...row, addOnKey: rowAddOnKey(row) })),
   ];
   return rows.filter((row) => isSoldAddOnRow(row) && Object.prototype.hasOwnProperty.call(DEFAULTS.items, row.addOnKey));
 }

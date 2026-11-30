@@ -1273,6 +1273,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   delete v1Input.savedEstimateReplay;
   delete v1Input.addedServiceKeys;
   delete v1Input.savedNewServicesV1Keys;
+  delete v1Input.savedStandaloneFireAntPrice;
   delete v1Input.verifiedActiveMonthlyCommercialPestPlan;
   if (deps.verifiedActiveMonthlyCommercialPestPlan === true) {
     v1Input.verifiedActiveMonthlyCommercialPestPlan = true;

@@ -44,6 +44,7 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'savedEstimateReplay',
   'addedServiceKeys',
   'savedNewServicesV1Keys',
+  'savedStandaloneFireAntPrice',
   // Lawn cost-plus list replay state and its knob snapshot: written by the
   // engine's pricingMetadata stamp and injected by the saved-estimate replay.
   // A posted copy (here or as services.lawn.costPlusList) must never arm it.
