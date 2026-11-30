@@ -73,8 +73,8 @@ describe('input checks stop before the connection is used', () => {
     ['no technician', { technicianId: undefined }, /Pick a technician/],
     ['a technician id that is not a UUID', { technicianId: 'nope' }, /Technician not found/],
     ['no date', { workDate: undefined }, /Pick a date/],
-    ['a bad kind', { kind: 'sick' }, /Pick paid time off or holiday/],
-    ['no kind', { kind: undefined }, /Pick paid time off or holiday/],
+    ['a bad kind', { kind: 'sick' }, /Pick paid time off, holiday, or unpaid time off/],
+    ['no kind', { kind: undefined }, /Pick paid time off, holiday, or unpaid time off/],
     ['no hours', { hours: undefined }, /Enter the hours/],
     ['zero hours', { hours: 0 }, /more than 0/],
     ['25 hours', { hours: 25 }, /24 or fewer/],
@@ -86,11 +86,13 @@ describe('input checks stop before the connection is used', () => {
     await expect(createTimeOff(good(patch), TECH_ID, untouched)).rejects.toMatchObject({ message: expect.stringMatching(message) });
   });
 
-  it('refuses an illness mark that is not yes or no, and one on a holiday, on create and on change', async () => {
+  it('refuses an illness mark that is not yes or no, and one on a holiday or unpaid leave, on create and on change', async () => {
     await expect(createTimeOff(good({ illness: 'maybe' }), TECH_ID, untouched)).rejects.toMatchObject({ status: 400, message: 'Illness must be yes or no' });
     const onHoliday = { status: 400, message: 'Only a paid time off day can be marked as illness' };
     await expect(createTimeOff(good({ kind: 'holiday', illness: true }), TECH_ID, untouched)).rejects.toMatchObject(onHoliday);
     await expect(updateTimeOff(ENTRY_ID, { kind: 'holiday', hours: 8, illness: true }, TECH_ID, untouched)).rejects.toMatchObject(onHoliday);
+    await expect(createTimeOff(good({ kind: 'unpaid', illness: true }), TECH_ID, untouched)).rejects.toMatchObject(onHoliday);
+    await expect(updateTimeOff(ENTRY_ID, { kind: 'unpaid', hours: 8, illness: true }, TECH_ID, untouched)).rejects.toMatchObject(onHoliday);
   });
 
   it('create refuses an unknown field', async () => {

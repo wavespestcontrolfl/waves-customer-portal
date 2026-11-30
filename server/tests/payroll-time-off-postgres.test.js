@@ -167,6 +167,11 @@ postgres('payroll time off', () => {
       expect(row.id).toMatch(/^[0-9a-f-]{36}$/);
       expect(row.created_at).toBeTruthy();
       expect(row.updated_at).toBeNull();
+      // Explicit unpaid time off is allowed by the kind constraint, still refuses illness=true, and guards rollback.
+      await trx('payroll_time_off').insert({ technician_id: id, work_date: '2026-09-17', kind: 'unpaid', minutes: 480 });
+      expect((await refused(() => trx('payroll_time_off').insert({ technician_id: id, work_date: '2026-09-18', kind: 'unpaid', minutes: 480, illness: true }))).message).toMatch(/payroll_time_off_illness_check/);
+      const unpaidMig = require('../models/migrations/20261130001000_payroll_time_off_unpaid_kind');
+      expect((await refused(() => unpaidMig.down(trx))).message).toMatch(/unpaid time-off entries/);
     });
 
     it('bounds the allowance at 0 to 400 hours or null', async () => {
@@ -456,7 +461,7 @@ postgres('payroll time off', () => {
       expect((await post({ hours: 0 })).body.error).toMatch(/more than 0/);
       expect((await post({ hours: 24.5 })).body.error).toMatch(/24 or fewer/);
       expect((await post({ hours: '2.555' })).body.error).toMatch(/2 decimal/);
-      expect((await post({ kind: 'sick' })).body.error).toMatch(/paid time off or holiday/);
+      expect((await post({ kind: 'sick' })).body.error).toMatch(/paid time off, holiday, or unpaid time off/);
       expect((await post({ workDate: '2026-02-30' })).body.error).toMatch(/real date/);
       expect((await post({ workDate: day(401) })).body.error).toMatch(/within 400 days/);
       expect((await post({ workDate: day(-401) })).body.error).toMatch(/within 400 days/);
