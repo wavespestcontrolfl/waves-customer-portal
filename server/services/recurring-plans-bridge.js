@@ -61,14 +61,18 @@ function buildRecurringPlansSeries(rows, { months = 12, today = etDateString() }
   const currentYm = String(today).slice(0, 7);
 
   const normalized = rows.map((r) => {
-    const rate = Math.max(0, parseFloat(r.monthly_rate) || 0);
+    const live = isLivePlanMember(r);
+    // GATE_CANCEL_FLOW_V2 clears monthly_rate + waveguard_tier on cancel after
+    // snapshotting the plan rate into churn_mrr; read churn_mrr for inactive rows.
+    const rate = live
+      ? Math.max(0, parseFloat(r.monthly_rate) || 0)
+      : Math.max(0, parseFloat(r.monthly_rate) || parseFloat(r.churn_mrr) || 0);
     const convDate = dateOnlyString(r.conversion_date);
     const convYm = convDate ? convDate.slice(0, 7) : null;
-    const live = isLivePlanMember(r);
     const exitYm = exitMonthOf(r);
     const lane = resolveBillingLane(r).mode || 'other';
     return { rate, convYm, exitYm, live, lane };
-  });
+  }).filter((r) => r.rate > 0);
 
   const series = keys.map((key) => {
     const ym = key.slice(0, 7);
@@ -136,14 +140,24 @@ function buildRecurringPlansSeries(rows, { months = 12, today = etDateString() }
 
 async function computeRecurringPlansBridge(months = 12, conn = db) {
   const rows = await conn('customers as c')
-    .where('c.monthly_rate', '>', 0)
-    .whereRaw(MEMBERSHIP_TIER_SQL)
+    .where((qb) => {
+      qb.where((live) => live.where('c.monthly_rate', '>', 0).whereRaw(MEMBERSHIP_TIER_SQL))
+        .orWhere((woundDown) => woundDown
+          .where('c.churn_mrr', '>', 0)
+          .where((tier) => tier.whereNull('c.waveguard_tier').orWhereRaw(MEMBERSHIP_TIER_SQL))
+          .where((inactive) => inactive
+            .where('c.active', false)
+            .orWhereNotNull('c.deleted_at')
+            .orWhereNotIn('c.pipeline_stage', CUSTOMER_STAGES))
+          .where((exit) => exit.whereNotNull('c.churned_at').orWhereIn('c.pipeline_stage', ['churned', 'dormant'])));
+    })
     .modify(excludeInternalTestCustomers(conn))
     .select(
       'c.id',
       'c.active',
       'c.pipeline_stage',
       'c.monthly_rate',
+      'c.churn_mrr',
       'c.billing_mode',
       'c.waveguard_tier',
       'c.churned_at',

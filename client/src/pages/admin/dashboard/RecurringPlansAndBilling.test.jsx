@@ -65,7 +65,7 @@ describe("RecurringPlansToggleCard", () => {
 });
 
 describe("BillingHealthPanel", () => {
-  it("renders both All recurring plans and Monthly dues coverage bars plus clickable attention chips", () => {
+  it("renders both All recurring plans and Monthly dues coverage bars plus attention badges and billing recovery link", () => {
     render(
       <MemoryRouter>
         <BillingHealthPanel
@@ -91,10 +91,8 @@ describe("BillingHealthPanel", () => {
     expect(screen.getByText("Monthly dues autopay (MRR lane)")).toBeInTheDocument();
     expect(screen.getByText("249 recurring plans")).toBeInTheDocument();
     expect(screen.getByText("14 billable")).toBeInTheDocument();
-
-    const noCardLink = screen.getByRole("link", { name: /No card: 3/ });
-    expect(noCardLink).toHaveAttribute("href", "/admin/billing-recovery?filter=no_card");
-    const expiringLink = screen.getByRole("link", { name: /Cards expiring \(60d\): 4/ });
-    expect(expiringLink).toHaveAttribute("href", "/admin/billing-recovery?filter=expiring");
+    expect(screen.getByText("No card")).toBeInTheDocument();
+    expect(screen.getByText("Cards expiring (60d)")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open billing recovery/ })).toHaveAttribute("href", "/admin/billing-recovery");
   });
 });

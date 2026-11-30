@@ -46,29 +46,23 @@ function CoverageBar({ title, chargeable, total }) {
 function AttentionChip({ item }) {
   const bad = item.value > 0;
   return (
-    <Link
-      to={item.href}
-      aria-label={`${item.label}: ${item.value} — open billing recovery`}
-      className="inline-flex rounded-sm u-focus-ring hover:opacity-85 transition-opacity"
-    >
-      <Badge tone={bad ? "alert" : "neutral"}>
-        {!bad && <CheckCircle2 size={14} aria-hidden />}
-        <span>{item.label}</span>
-        <span className="u-nums font-medium">{item.value}</span>
-      </Badge>
-    </Link>
+    <Badge tone={bad ? "alert" : "neutral"}>
+      {!bad && <CheckCircle2 size={14} aria-hidden />}
+      <span>{item.label}</span>
+      <span className="u-nums font-medium">{item.value}</span>
+    </Badge>
   );
 }
 
 function buildAttentionItems(h, paused) {
   return [
-    { label: "No card", value: h.no_payment_method || 0, href: "/admin/billing-recovery?filter=no_card" },
-    { label: "Can't charge", value: h.autopay_unchargeable || 0, href: "/admin/billing-recovery?filter=unchargeable" },
-    { label: "Paused", value: paused, href: "/admin/billing-recovery?filter=paused" },
-    { label: "Failed", value: h.failed_last_30_days || 0, href: "/admin/billing-recovery?filter=failed" },
-    { label: "In retry", value: h.in_retry_queue || 0, href: "/admin/billing-recovery?filter=in_retry" },
-    { label: "Escalated", value: h.escalated_last_30_days || 0, href: "/admin/billing-recovery?filter=escalated" },
-    { label: "Cards expiring (60d)", value: h.expiring_cards_60_days || 0, href: "/admin/billing-recovery?filter=expiring" },
+    { label: "No card", value: h.no_payment_method || 0 },
+    { label: "Can't charge", value: h.autopay_unchargeable || 0 },
+    { label: "Paused", value: paused },
+    { label: "Failed", value: h.failed_last_30_days || 0 },
+    { label: "In retry", value: h.in_retry_queue || 0 },
+    { label: "Escalated", value: h.escalated_last_30_days || 0 },
+    { label: "Cards expiring (60d)", value: h.expiring_cards_60_days || 0 },
   ];
 }
 
@@ -105,12 +99,15 @@ export default function BillingHealthPanel({ summary: h, embedded = false }) {
         />
       </div>
 
-      {/* Won't-bill / needs-attention — clickable deep links to Billing Recovery */}
+      {/* Won't-bill / needs-attention — chips + direct link to Billing Recovery */}
       <div className="mt-4 pt-3 border-t border-hairline border-zinc-100">
         <div className="flex items-center justify-between gap-2 mb-2">
           <span className="ui-label text-ink-secondary">Won&apos;t bill / needs attention</span>
-          <span className="u-nums whitespace-nowrap text-ui-caption text-ink-secondary">
-            {h.charged_this_month || 0} charged this month
+          <span className="flex items-center gap-3 text-ui-caption text-ink-secondary">
+            <span className="u-nums whitespace-nowrap">{h.charged_this_month || 0} charged this month</span>
+            <Link to="/admin/billing-recovery" className="font-medium hover:text-ink-primary underline-offset-2 hover:underline whitespace-nowrap">
+              Open billing recovery →
+            </Link>
           </span>
         </div>
         <div className="flex flex-wrap gap-2">

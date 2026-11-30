@@ -28,10 +28,11 @@ describe('recurring-plans-bridge pure reconstruction', () => {
         billing_mode: 'annual_prepay', waveguard_tier: 'Silver',
         conversion_date: '2026-10-04', churned_at: null, deleted_at: null,
       },
-      // Monthly-dues member active in Sep & Oct, churned in Nov 2026
+      // Monthly-dues member active in Sep & Oct, churned in Nov 2026 via
+      // GATE_CANCEL_FLOW_V2 (clears monthly_rate + waveguard_tier, preserves churn_mrr)
       {
-        id: 'c3', active: false, pipeline_stage: 'churned', monthly_rate: '75.00',
-        billing_mode: 'monthly_membership', waveguard_tier: 'Gold',
+        id: 'c3', active: false, pipeline_stage: 'churned', monthly_rate: null, churn_mrr: '75.00',
+        billing_mode: 'monthly_membership', waveguard_tier: null,
         conversion_date: '2026-07-01', churned_at: '2026-11-10', deleted_at: null,
       },
     ];
