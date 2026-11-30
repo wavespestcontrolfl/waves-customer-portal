@@ -10,14 +10,9 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString, addETDays } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 
 const WINDOW_DAYS = 30;
-
-function dateOnly(val) {
-  if (!val) return null;
-  if (val instanceof Date) return val.toISOString().slice(0, 10);
-  return String(val).slice(0, 10);
-}
 
 function pctDelta(current, prior) {
   if (prior == null || current == null || prior <= 0) return null;
@@ -88,7 +83,7 @@ async function computeGscSummary(conn, today) {
     .where('date', '<=', today)
     .max('date as latest')
     .first();
-  const latestDate = dateOnly(latestRow?.latest);
+  const latestDate = dateOnlyString(latestRow?.latest);
   if (!latestDate) return { empty: true, latestDate: null, days: WINDOW_DAYS };
 
   const b = equalWindowBounds(latestDate);
@@ -121,7 +116,7 @@ async function computeGa4Summary(conn, today) {
     .where('date', '<=', today)
     .max('date as latest')
     .first();
-  const latestDate = dateOnly(latestRow?.latest);
+  const latestDate = dateOnlyString(latestRow?.latest);
   if (!latestDate) return { empty: true, latestDate: null, days: WINDOW_DAYS };
 
   const b = equalWindowBounds(latestDate);
