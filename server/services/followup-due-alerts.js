@@ -29,11 +29,13 @@
 //   - the card is resolved;
 //   - the customer is inactive (active false, pipeline_stage churned, deleted)
 //     or is an internal test customer;
-//   - a live (not cancelled / skipped / no-show) scheduled visit for the
-//     customer was created after the card;
-//   - a live visit for the customer is dated after the card's Eastern date and
-//     on or before due + 7 days;
-//   - a live visit carries followup_source_service_id = the card's visit.
+//   - a live (not cancelled / skipped / no-show) visit carries
+//     followup_source_service_id = the card's visit;
+//   - a live scheduled visit for the customer IN THE SAME PROGRAM (primary
+//     service or booked add-on; Audit #14 — e.g. a quarterly pest visit never
+//     clears an open rodent trapping or cockroach follow-up card) was created
+//     after the card, OR is dated after the card's Eastern date and on or
+//     before due + 7 days.
 //
 // Read-only on dispatch_alerts, scheduled_services and customers; writes only
 // admin notifications. Sends nothing to a customer, books nothing, calls no
@@ -46,6 +48,8 @@ const { addStaffWorkDays } = require('../utils/staff-time-work-date');
 const { INTERNAL_TEST_CUSTOMERS, isInternalTestCustomerId } = require('./internal-test-customers');
 const { FOLLOWUP_CHILD_INACTIVE_STATUSES } = require('./typed-followup-obligation');
 const { MAX_HEADLINE_CHARS, MAX_WHY_CHARS, breaksAlertRules, composeAdminAlert } = require('./admin-alert-compose');
+const protocols = require('../config/protocols.json');
+const { matchServiceProtocol } = require('./protocol-matcher');
 
 const CATEGORY = 'schedule';
 const AREA = 'Schedule';
@@ -116,10 +120,64 @@ function customerInactive(card) {
   return card.active === false || card.pipeline_stage === 'churned' || Boolean(card.deleted_at) || !card.customer_id;
 }
 
+// Canonical program identity for same-program follow-up matching (Audit #14).
+// Splits distinct scopes that share a top-level program (area add-ons by key,
+// tick vs general pest, outdoor rodent bait stations vs attic rodent trapping)
+// and falls back to catalog key / normalized name for services with no card.
+function programIdentityOf(serviceType, serviceKey = null) {
+  const name = String(serviceType || '').trim();
+  const key = serviceKey ? String(serviceKey).trim().toLowerCase() : null;
+  if (!name && !key) return null;
+  const match = matchServiceProtocol(protocols, name, { serviceKey: key });
+  if (match?.programKey === 'area_addon') return `area_addon:${match.reason}`;
+  if (match?.programKey === 'pest' && match.reason === 'tick_service') return 'tick';
+  if (match?.programKey === 'rodent' && match.reason === 'rodent_bait_station') return 'rodent_bait';
+  if (match?.programKey) return match.programKey;
+  if (key) return `key:${key}`;
+  return `name:${name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`;
+}
+
+function cardProgram(card) {
+  const payload = payloadOf(card);
+  const serviceType = card.source_service_type || payload.serviceType || '';
+  const serviceKey = card.source_service_key
+    || card.source_service_key_snapshot
+    || card.source_catalog_service_key
+    || payload.serviceKey
+    || null;
+  return programIdentityOf(serviceType, serviceKey);
+}
+
+function visitPrograms(visit) {
+  const set = new Set();
+  const primary = programIdentityOf(
+    visit.service_type,
+    visit.service_key || visit.service_key_snapshot || visit.catalog_service_key || null,
+  );
+  if (primary) set.add(primary);
+  for (const addon of visit.addons || []) {
+    const addonProg = programIdentityOf(
+      addon.service_name || addon.service_type,
+      addon.service_key || addon.service_key_snapshot || addon.catalog_service_key || null,
+    );
+    if (addonProg) set.add(addonProg);
+  }
+  return set;
+}
+
+function sameProgramCovers(card, visit) {
+  const needed = cardProgram(card);
+  if (!needed) return true;
+  return visitPrograms(visit).has(needed);
+}
+
 // Does one live visit cover the card? (The loader has already dropped cancelled rows.)
+// An explicit followup_source_service_id link always covers; otherwise the visit (or
+// one of its booked add-ons) must belong to the same program as the card.
 function visitCovers(card, visit, due) {
   if (visit.followup_source_service_id && String(visit.followup_source_service_id) === String(card.job_id)) return true;
   if (String(visit.customer_id) !== String(card.customer_id) || String(visit.id) === String(card.job_id)) return false;
+  if (!sameProgramCovers(card, visit)) return false;
   if (new Date(visit.created_at).getTime() > new Date(card.created_at).getTime()) return true;
   return Boolean(visit.day) && visit.day > cardDay(card) && visit.day <= addDays(due, BOOKED_GRACE_DAYS);
 }
@@ -254,6 +312,7 @@ function ringOnNewCard(itemKeys) {
 async function loadCards(database, alsoIds = []) {
   const query = database('dispatch_alerts as a')
     .leftJoin('scheduled_services as s', 's.id', 'a.job_id')
+    .leftJoin('services as sv', 'sv.id', 's.service_id')
     .leftJoin('customers as c', 'c.id', 's.customer_id')
     .where('a.type', 'follow_up_needed')
     .where(function openOrWatched() {
@@ -262,7 +321,10 @@ async function loadCards(database, alsoIds = []) {
     })
     .select(
       'a.id', 'a.job_id', 'a.created_at', 'a.resolved_at', 'a.payload',
-      's.customer_id', 'c.first_name', 'c.last_name', 'c.active', 'c.pipeline_stage', 'c.deleted_at',
+      's.customer_id', 's.service_type AS source_service_type',
+      's.service_key_snapshot AS source_service_key_snapshot',
+      'sv.service_key AS source_catalog_service_key',
+      'c.first_name', 'c.last_name', 'c.active', 'c.pipeline_stage', 'c.deleted_at',
       database.raw(`to_char(a.created_at AT TIME ZONE '${ET}', 'YYYY-MM-DD') AS card_day`),
     );
   return query;
@@ -270,7 +332,7 @@ async function loadCards(database, alsoIds = []) {
 
 // Every live visit that could cover one of the cards: the customers' visits
 // created or dated since the oldest card, and any visit that names a card's
-// visit as its source.
+// visit as its source, along with their booked add-ons for same-program matching.
 async function loadVisits(database, cards) {
   const open = cards.filter((card) => !card.resolved_at && card.customer_id);
   if (!open.length) return [];
@@ -278,7 +340,8 @@ async function loadVisits(database, cards) {
   const jobIds = [...new Set(open.map((card) => card.job_id))];
   const oldestCreated = open.map((card) => new Date(card.created_at)).sort((a, b) => a - b)[0];
   const oldestDay = open.map(cardDay).sort()[0];
-  return database('scheduled_services as v')
+  const rows = await database('scheduled_services as v')
+    .leftJoin('services as sv', 'sv.id', 'v.service_id')
     .whereNotIn('v.status', FOLLOWUP_CHILD_INACTIVE_STATUSES)
     .where(function coversACard() {
       this.whereIn('v.followup_source_service_id', jobIds).orWhere(function sinceTheCards() {
@@ -289,8 +352,26 @@ async function loadVisits(database, cards) {
     })
     .select(
       'v.id', 'v.customer_id', 'v.followup_source_service_id', 'v.created_at',
+      'v.service_type', 'v.service_key_snapshot', 'sv.service_key AS catalog_service_key',
       database.raw("to_char(v.scheduled_date, 'YYYY-MM-DD') AS day"),
     );
+  const visitIds = rows.map((row) => row.id).filter(Boolean);
+  if (!visitIds.length) return rows;
+  const addonRows = await database('scheduled_service_addons as ssa')
+    .leftJoin('services as ssv', 'ssv.id', 'ssa.service_id')
+    .whereIn('ssa.scheduled_service_id', visitIds)
+    .select(
+      'ssa.scheduled_service_id',
+      'ssa.service_name',
+      'ssa.service_key_snapshot',
+      'ssv.service_key AS catalog_service_key',
+    );
+  const addonsByVisit = new Map();
+  for (const addon of addonRows || []) {
+    const key = String(addon.scheduled_service_id);
+    addonsByVisit.set(key, [...(addonsByVisit.get(key) || []), addon]);
+  }
+  return rows.map((row) => ({ ...row, addons: addonsByVisit.get(String(row.id)) || [] }));
 }
 
 // The newest alert row of each key in `keys` that ever got one (open, read or closed): dedupe key ->
@@ -443,6 +524,7 @@ module.exports = {
   OWN_PREFIX,
   _private: {
     dueDay, coverageOf, classify, actionFor, whyFor, ownSpec, composeCatchUp, ringOnNewCard, shortName, shortDay, addDays, daysBetween, splitOlder,
+    programIdentityOf, cardProgram, visitPrograms, sameProgramCovers,
     loadCards, loadVisits, OWN_ALERT_WINDOW_DAYS, BOOKED_GRACE_DAYS, DEFAULT_DUE_DAYS,
   },
 };

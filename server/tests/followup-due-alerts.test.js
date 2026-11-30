@@ -23,6 +23,7 @@ const FollowupDue = require('../services/followup-due-alerts');
 const { runFollowupDueAlerts } = FollowupDue;
 const {
   dueDay, coverageOf, classify, actionFor, whyFor, ownSpec, composeCatchUp, ringOnNewCard, shortName, addDays, daysBetween,
+  programIdentityOf,
 } = FollowupDue._private;
 
 // 8:20 AM Eastern on Monday 2026-11-02 (Eastern time is UTC-5 after the clock change).
@@ -42,19 +43,36 @@ function card(over = {}) {
   };
 }
 const dueOn = (day, over = {}) => card({ payload: { serviceType: 'Quarterly Pest Control Service', suggestedFollowupDate: day }, ...over });
-const visitFor = (c, over = {}) => ({
-  id: `visit-${c.id}`, customer_id: c.customer_id, followup_source_service_id: null, created_at: '2026-10-01T00:00:00Z', day: '2026-10-01', ...over,
-});
+const visitFor = (c, over = {}) => {
+  const payload = typeof c.payload === 'string' ? JSON.parse(c.payload) : (c.payload || {});
+  return {
+    id: `visit-${c.id}`,
+    customer_id: c.customer_id,
+    followup_source_service_id: null,
+    created_at: '2026-10-01T00:00:00Z',
+    day: '2026-10-01',
+    service_type: c.source_service_type || payload.serviceType || 'Quarterly Pest Control Service',
+    service_key_snapshot: c.source_service_key_snapshot || null,
+    catalog_service_key: c.source_catalog_service_key || null,
+    addons: [],
+    ...over,
+  };
+};
 
 // A fake database keyed on the table each read starts from.
-function fakeDb({ cards = [], visits = [], raised = [] } = {}) {
+function fakeDb({ cards = [], visits = [], addons = [], raised = [] } = {}) {
   const calls = [];
   const database = jest.fn((table) => {
     calls.push(table);
     const notifications = raised.map((r) => (typeof r === 'string'
       ? { dedupe_key: r, auto_cleared: null, done_by: null }
       : { dedupe_key: r.key, auto_cleared: r.autoCleared ? 'true' : null, done_by: r.doneBy || null }));
-    const rows = { 'dispatch_alerts as a': cards, 'scheduled_services as v': visits, notifications }[table];
+    const rows = {
+      'dispatch_alerts as a': cards,
+      'scheduled_services as v': visits,
+      'scheduled_service_addons as ssa': addons,
+      notifications,
+    }[table];
     const chain = new Proxy({}, {
       get: (_t, prop) => (prop === 'then' ? (resolve) => resolve(rows) : () => chain),
     });
@@ -141,9 +159,140 @@ describe('covered cards', () => {
     expect(coverageOf(c, [visitFor(c, { ...early, day: '2026-11-07' })])).toBeNull();
   });
 
-  test('a visit booked from the card\'s visit covers it, even for another customer id', () => {
-    const child = { id: 'child', customer_id: 'moved', followup_source_service_id: c.job_id, created_at: '2026-10-01T00:00:00Z', day: null };
+  test('a visit booked from the card\'s visit covers it, even for another customer id or renamed service', () => {
+    const child = {
+      id: 'child', customer_id: 'moved', followup_source_service_id: c.job_id,
+      created_at: '2026-10-01T00:00:00Z', day: null, service_type: 'Rodent Trapping Follow-Up',
+    };
     expect(coverageOf(c, [child])).toBe('booked');
+  });
+});
+
+describe('same-program coverage (Audit #14)', () => {
+  const rodentCard = dueOn('2026-10-30', {
+    source_service_type: 'Rodent Trapping Service',
+    source_service_key_snapshot: 'rodent_trapping',
+    payload: { serviceType: 'Rodent Trapping Service', suggestedFollowupDate: '2026-10-30' },
+  });
+  const roachCard = dueOn('2026-10-30', {
+    source_service_type: 'Cockroach Treatment Service',
+    source_service_key_snapshot: 'cockroach_control',
+    payload: { serviceType: 'Cockroach Treatment Service', suggestedFollowupDate: '2026-10-30' },
+  });
+  const bedBugCard = dueOn('2026-10-30', {
+    source_service_type: 'Bed Bug Treatment Service',
+    source_service_key_snapshot: 'bed_bug_treatment',
+    payload: { serviceType: 'Bed Bug Treatment Service', suggestedFollowupDate: '2026-10-30' },
+  });
+  const beeCard = dueOn('2026-10-30', {
+    source_service_type: 'Bee / Wasp Nest Removal Service',
+    source_service_key_snapshot: 'bee_wasp_removal',
+    payload: { serviceType: 'Bee / Wasp Nest Removal Service', suggestedFollowupDate: '2026-10-30' },
+  });
+  const oneTimePestCard = dueOn('2026-10-30', {
+    source_service_type: 'One-Time Pest Control Service',
+    source_service_key_snapshot: 'one_time_pest_control',
+    payload: { serviceType: 'One-Time Pest Control Service', suggestedFollowupDate: '2026-10-30' },
+  });
+
+  test('a visit of a different program does NOT falsely clear a rodent, cockroach, bed bug, or bee/wasp follow-up card', () => {
+    const later = { created_at: '2026-10-25T12:00:00Z', day: '2026-10-28' };
+    // Live production bug #1: quarterly pest visit must not clear rodent trapping follow-up.
+    expect(coverageOf(rodentCard, [visitFor(rodentCard, {
+      ...later, service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly',
+    })])).toBeNull();
+    // Combined quarterly pest+rodent exterior check or outdoor bait stations must not clear attic trapping.
+    expect(coverageOf(rodentCard, [visitFor(rodentCard, {
+      ...later, service_type: 'Pest & Rodent Control', service_key_snapshot: 'pest_rodent_quarterly',
+    })])).toBeNull();
+    expect(coverageOf(rodentCard, [visitFor(rodentCard, {
+      ...later, service_type: 'Quarterly Rodent Bait Station Service', service_key_snapshot: 'rodent_bait_quarterly',
+    })])).toBeNull();
+    // Live production bug #2: pest re-service / bare Re-Service must not clear cockroach follow-up.
+    expect(coverageOf(roachCard, [visitFor(roachCard, {
+      ...later, service_type: 'Pest Control Re-Service', service_key_snapshot: 'pest_re_service',
+    })])).toBeNull();
+    expect(coverageOf(roachCard, [visitFor(roachCard, {
+      ...later, service_type: 'Re-Service', service_key_snapshot: null,
+    })])).toBeNull();
+    // Quarterly pest / lawn must not clear bed bug or bee/wasp cards; lawn must not clear pest.
+    expect(coverageOf(bedBugCard, [visitFor(bedBugCard, {
+      ...later, service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly',
+    })])).toBeNull();
+    expect(coverageOf(beeCard, [visitFor(beeCard, {
+      ...later, service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly',
+    })])).toBeNull();
+    expect(coverageOf(oneTimePestCard, [visitFor(oneTimePestCard, {
+      ...later, service_type: 'Monthly Lawn Care Service', service_key_snapshot: 'lawn_care_recurring',
+    })])).toBeNull();
+    // An untyped blank visit never clears a typed card.
+    expect(coverageOf(rodentCard, [visitFor(rodentCard, {
+      ...later, service_type: '', service_key_snapshot: null, catalog_service_key: null,
+    })])).toBeNull();
+  });
+
+  test('a visit or booked add-on in the same program DOES cover the card', () => {
+    const later = { created_at: '2026-10-25T12:00:00Z', day: '2026-10-28' };
+    expect(coverageOf(rodentCard, [visitFor(rodentCard, {
+      ...later, service_type: 'Rodent Trapping Follow-Up Visit Service', service_key_snapshot: 'rodent_trapping_followup',
+    })])).toBe('booked');
+    expect(coverageOf(rodentCard, [visitFor(rodentCard, {
+      ...later, service_type: 'Rodent Exclusion & Trapping Service', service_key_snapshot: 'rodent_exclusion',
+    })])).toBe('booked');
+    expect(coverageOf(roachCard, [visitFor(roachCard, {
+      ...later, service_type: 'German Roach Treatment 2', service_key_snapshot: 'german_roach',
+    })])).toBe('booked');
+    expect(coverageOf(beeCard, [visitFor(beeCard, {
+      ...later, service_type: 'Honey Bee Comb Removal', service_key_snapshot: 'bee_wasp_removal',
+    })])).toBe('booked');
+    // One-time pest converting to quarterly pest is the same pest program.
+    expect(coverageOf(oneTimePestCard, [visitFor(oneTimePestCard, {
+      ...later, service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly',
+    })])).toBe('booked');
+    // A quarterly pest visit carrying a Rodent Trapping Follow-Up add-on covers the rodent card.
+    expect(coverageOf(rodentCard, [visitFor(rodentCard, {
+      ...later,
+      service_type: 'Quarterly Pest Control Service',
+      service_key_snapshot: 'pest_general_quarterly',
+      addons: [{ service_name: 'Rodent Trapping Follow-Up', service_key_snapshot: 'rodent_trapping_followup' }],
+    })])).toBe('booked');
+  });
+
+  test('distinct area add-ons and tick vs general pest keep separate identities', () => {
+    expect(programIdentityOf('Fire Ant Yard Treatment', 'area_addon_fire_ant_yard'))
+      .not.toBe(programIdentityOf('Hardscape Weed Treatment', 'area_addon_hardscape_weed'));
+    expect(programIdentityOf('Tick Control Service', 'tick_control'))
+      .not.toBe(programIdentityOf('Quarterly Pest Control Service', 'pest_general_quarterly'));
+    expect(programIdentityOf('Wildlife Trapping Service', 'wildlife_trapping'))
+      .toBe('key:wildlife_trapping');
+  });
+
+  test('runFollowupDueAlerts raises alert for rodent card when customer only has a newer quarterly pest visit, and clears it when a rodent add-on is attached', async () => {
+    const dueRodent = dueOn('2026-11-02', {
+      source_service_type: 'Rodent Trapping Service',
+      source_service_key_snapshot: 'rodent_trapping',
+      payload: { serviceType: 'Rodent Trapping Service', suggestedFollowupDate: '2026-11-02' },
+    });
+    const quarterlyVisit = visitFor(dueRodent, {
+      id: 'v-quarterly',
+      created_at: '2026-10-25T12:00:00Z',
+      day: '2026-11-05',
+      service_type: 'Quarterly Pest Control Service',
+      service_key_snapshot: 'pest_general_quarterly',
+    });
+    await expect(run({ cards: [dueRodent], visits: [quarterlyVisit], addons: [] })).resolves.toMatchObject({ raised: 1 });
+    expect(ownCalls()).toHaveLength(1);
+
+    jest.clearAllMocks();
+    episodes.openAdminAlertKeys.mockResolvedValue([`followup-due:${dueRodent.id}`]);
+    episodes.closeAdminAlertKeys.mockResolvedValue(1);
+    const coveredByAddon = await run({
+      cards: [dueRodent],
+      visits: [quarterlyVisit],
+      addons: [{ scheduled_service_id: 'v-quarterly', service_name: 'Rodent Trapping Follow-Up', service_key_snapshot: 'rodent_trapping_followup' }],
+    });
+    expect(coveredByAddon.raised).toBe(0);
+    expect(coveredByAddon.closed).toBe(1);
   });
 });
 
