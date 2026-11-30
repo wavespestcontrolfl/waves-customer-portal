@@ -411,6 +411,7 @@ router.post('/routes/reoptimize', requireAdmin, async (req, res) => {
     try {
       await getDb().transaction(async (trx) => {
         await lockTechDays(trx, routes.flatMap((r) => r.jobs.map((j) => ({ techId: j.assigned_tech_id, date }))));
+        const { routeOrderValueForDate } = require('../services/scheduling/route-order-horizon');
         for (const route of routes) {
           for (let i = 0; i < route.jobs.length; i += 1) {
             const job = route.jobs[i];
@@ -418,7 +419,7 @@ router.post('/routes/reoptimize', requireAdmin, async (req, res) => {
               .where('id', job.id)
               .where('scheduled_date', date)
               .modify((q) => (job.assigned_tech_id ? q.where('technician_id', job.assigned_tech_id) : q.whereNull('technician_id')))
-              .update({ route_order: i + 1, updated_at: new Date() });
+              .update({ route_order: routeOrderValueForDate(date, i + 1), updated_at: new Date() });
             if (updated !== 1) throw Object.assign(new Error('schedule changed while reoptimizing'), { code: 'STALE_OPTIMIZE' });
           }
         }

@@ -308,33 +308,34 @@ describe('recheckVisit inside the move transaction (apply mode)', () => {
     expect(over.loadPromiseFacts).toHaveBeenCalled();
   });
 
-  test('a person-placed visit told only the day is written', async () => {
+  // Owner 2026-11-29 unified nightly locks: person_placed (customer_asked_time, Waves Assessment,
+  // staff lock, or degraded read) ALWAYS stays fixed even when a day-only notice went out.
+  test('a person-placed visit stays fixed (visit_not_movable:person_placed) even if told only the day', async () => {
     const over = deps({ levels: { a: 'day', b: 'day' }, placed: true });
+    const w = world({ rowExtra: recurring, over });
+    expect(await w.run()).toEqual({ status: 'skipped', reason: 'visit_not_movable:person_placed', moved: 0 });
+    expect(w.rowWrites()).toEqual([]);
+  });
+
+  // Owner 2026-11-29 unified nightly locks: leftover set_time (online booking / reschedule without
+  // customer_asked_time or an hour promise) no longer blocks 4:40 AM apply; degraded person_placed still fails closed.
+  test('un-told visits flagged only by legacy set_time are written under unified nightly locks', async () => {
+    const over = deps({ levels: { a: 'day', b: 'day' }, setTime: ['b'] });
     const w = world({ rowExtra: recurring, over });
     expect(await w.run()).toEqual({ status: 'applied', reason: 'applied', moved: 2 });
   });
 
-  test('a visit whose time became a set time meanwhile stops the write (visit_not_movable:set_time), also one told only the day', async () => {
-    const over = deps({ levels: { a: 'day', b: 'day' }, setTime: ['b'] });
-    const w = world({ rowExtra: recurring, over });
-    expect(await w.run()).toEqual({ status: 'skipped', reason: 'visit_not_movable:set_time', moved: 0 });
-    expect(w.rowWrites()).toEqual([]);
-    // Read with the transaction handle, for the one visit.
-    expect(over.loadSetTime.mock.calls[0][1]).toEqual([{ id: expect.any(String) }]);
-  });
-
-  test('the real set-time read that fails stops the write as set_time_unread', async () => {
-    dayOnlyEligibility.mockRejectedValue(new Error('verdict read down'));
+  test('a degraded person-placed read fails closed (visit_not_movable:person_placed), nothing written', async () => {
     const over = deps({ levels: { a: 'day', b: 'day' } });
-    over.loadSetTime = _internals.loadSetTime;
+    over.isPersonPlacedVisit = jest.fn(async () => ({ placed: true, degraded: true }));
     const w = world({ rowExtra: recurring, over });
-    expect(await w.run()).toEqual({ status: 'skipped', reason: 'visit_not_movable:set_time_unread', moved: 0 });
+    expect(await w.run()).toEqual({ status: 'skipped', reason: 'visit_not_movable:person_placed', moved: 0 });
     expect(w.rowWrites()).toEqual([]);
   });
 
-  test('a set-time read that throws stops the write (fail closed)', async () => {
+  test('a person-placed read that throws fails closed (write_failed:error), nothing written', async () => {
     const over = deps({ levels: { a: 'day', b: 'day' } });
-    over.loadSetTime = jest.fn(async () => { throw new Error('verdict read down'); });
+    over.isPersonPlacedVisit = jest.fn(async () => { throw new Error('history read down'); });
     const w = world({ rowExtra: recurring, over });
     expect(await w.run()).toEqual({ status: 'failed', reason: 'write_failed:error', moved: 0 });
     expect(w.rowWrites()).toEqual([]);
@@ -366,10 +367,11 @@ describe('recheckVisit inside the move transaction (apply mode)', () => {
     expect(w.rowWrites()).toEqual([]);
   });
 
-  test('a one-time visit with no promise at all keeps today\'s rule (first_or_one_time)', async () => {
+  // Owner 2026-11-29 unified nightly locks: an un-told one-time visit is movable (matches 4:10 AM).
+  test('a one-time visit with no promise at all is written under unified nightly locks', async () => {
     const over = deps({ levels: {} });
     const w = world({ rowExtra: oneTime, over });
-    expect(await w.run()).toEqual({ status: 'skipped', reason: 'visit_not_movable:first_or_one_time', moved: 0 });
+    expect(await w.run()).toEqual({ status: 'applied', reason: 'applied', moved: 2 });
   });
 
   test('applyDeps carries loadPromiseFacts, toldFactsOf and loadSetTime', () => {

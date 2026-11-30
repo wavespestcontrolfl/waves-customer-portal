@@ -24,6 +24,7 @@ const { allocationKey, occupiedRows } = require('./visit-capacity');
 const { SIM_META } = require('./block-rank');
 const warningDetail = require('./route-warning-detail');
 const { timeFallbackOrder } = require('./route-order-time-fallback');
+const { isBeyondRouteOrderHorizon } = require('./route-order-horizon');
 
 /** The customer's primary premise, aliased the way effectivePremise (and
  *  stampedAddressDiverges) expect. Every query that feeds the co-visit merge
@@ -1403,15 +1404,25 @@ async function assertCapacityEligibility(conn, context, serviceTypes) {
 }
 
 // One number per stop in the certified order; a stop already holding its
-// number is not rewritten. Returns the order written.
-async function writeRouteOrder(conn, fit, targetId) {
+// number is not rewritten. Days beyond the 14-day route-order horizon stay
+// unnumbered (route_order = NULL). Returns the order written.
+async function writeRouteOrder(conn, fit, targetId, { now = new Date() } = {}) {
   const order = fit.routeOrder.map(id => id === '__candidate__' ? targetId : id);
-  return writeOrderNumbers(conn, order, fit.target.scheduled_date, fit.target.technician_id);
+  return writeOrderNumbers(conn, order, fit.target.scheduled_date, fit.target.technician_id, { now });
 }
 
 // The fenced writer both placements share: where id, date and technician; only
-// a row whose number changes is written.
-async function writeOrderNumbers(conn, order, scheduledDate, technicianId) {
+// a row whose number changes is written. Beyond 14 ET days out, stop numbers
+// stay NULL so far-out days never accumulate stale route_order values.
+async function writeOrderNumbers(conn, order, scheduledDate, technicianId, { now = new Date() } = {}) {
+  if (isBeyondRouteOrderHorizon(scheduledDate, now)) {
+    if (order.length) {
+      await conn('scheduled_services').whereIn('id', order)
+        .where({ scheduled_date: scheduledDate, technician_id: technicianId })
+        .whereNotNull('route_order').update({ route_order: null });
+    }
+    return order;
+  }
   for (let i = 0; i < order.length; i++) {
     await conn('scheduled_services').where({ id: order[i] })
       .where({ scheduled_date: scheduledDate, technician_id: technicianId })

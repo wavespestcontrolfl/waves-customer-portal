@@ -261,8 +261,9 @@ describe('shadow run: the fixed list records each reason', () => {
     const rows = withParent({ a: { customer_confirmed: true }, b: { recurring_parent_id: null } });
     const { conn, inserts } = fakeConn({ stopsByDate: { [TOMORROW]: rows } });
     await runDayReplanIfEnabled({ now: NOW, conn });
-    // a (confirmed) is not fixed: a confirmation alone no longer fixes a stop (owner 2026-11-22).
-    expect(fixedOf(inserts)).toEqual([['b', 'first_or_one_time'], ['c', 'person_placed'], ['d', 'time_told']]);
+    // a (confirmed, owner 2026-11-22) and b (un-told first/one-time, owner 2026-11-29 unified nightly locks)
+    // are both movable; only person_placed (asked time / Waves Assessment) and time_told stay fixed.
+    expect(fixedOf(inserts)).toEqual([['c', 'person_placed'], ['d', 'time_told']]);
   });
 
   test('a person-placed history that cannot be read keeps every stop fixed', async () => {

@@ -201,12 +201,17 @@ const TOLD_ROW_COLUMNS = [
  */
 async function toldLockFacts(trx, deps, { row, id, dateStr }) {
   const levels = await promiseLevelFacts(trx, deps, { id, dateStr });
-  // askRecorded: the app records whether the customer asked for the time (owner 2026-11-22): a set time (the visit may not
-  // be promised as a day only) stops the write as set_time, and an answer that cannot be read (a thrown read included) as
-  // set_time_unread.
-  const ask = { askRecorded: true, setTime: await deps.loadSetTime(trx, [{ id }], deps.now()) };
+  // Unified aggressive nightly locks (owner 2026-11-29): matches 4:10 AM auto-dispatch.
+  // Explicit customer_asked_time / Waves Assessment / staff_lock (via isPersonPlacedVisit)
+  // and told-hour promises (with +0..+2 hr slide) stay fixed; leftover set_time and
+  // first_or_one_time freezes on un-told stops no longer block 4:40 AM.
   const verdict = await deps.isPersonPlacedVisit({ ...row, scheduled_date: dateStr }, trx);
-  return { toldLock: true, ...levels, ...ask, personPlaced: new Set(!verdict || verdict.placed !== false ? [id] : []) };
+  return {
+    toldLock: true,
+    unifiedNightLocks: true,
+    ...levels,
+    personPlaced: new Set(!verdict || verdict.placed !== false ? [id] : []),
+  };
 }
 
 
@@ -377,8 +382,9 @@ async function assertNoClash(trx, deps, { dateStr, techId, written, route = null
   }
 }
 
-/** Writes route_order = position for the technician's live stops, in the accepted order, and reads the numbers back. */
+/** Writes route_order = position for the technician's live stops (or NULL beyond the 14-day horizon), and reads back. */
 async function writeRouteOrder(trx, deps, { dateStr, techId, order, finalStarts }) {
+  const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
   const rows = await require('../visit-hold').excludeHeld(trx('scheduled_services')
     .where({ scheduled_date: dateStr, technician_id: techId })
     .whereNotIn('status', deps.excludedStatuses), 'scheduled_services')
@@ -388,6 +394,12 @@ async function writeRouteOrder(trx, deps, { dateStr, techId, order, finalStarts 
   if (rows.length !== want.size || rows.some((r) => !want.has(String(r.id)))) throw coded('ROUTE_CHANGED', 'the technician\'s stops are not the planned ones');
   for (const r of rows) {
     if (norm5(r.window_start) !== minToHhmm(finalStarts.get(String(r.id)))) throw coded('ROUTE_CHANGED', 'a stop is not on its planned hour');
+  }
+  if (isBeyondRouteOrderHorizon(dateStr, deps.now())) {
+    if (order.length) {
+      await trx('scheduled_services').whereIn('id', order).whereNotNull('route_order').update({ route_order: null });
+    }
+    return;
   }
   for (const [i, id] of order.entries()) {
     await trx('scheduled_services').where({ id }).whereRaw('route_order IS DISTINCT FROM ?', [i + 1]).update({ route_order: i + 1 });
