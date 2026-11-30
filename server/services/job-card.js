@@ -472,7 +472,7 @@ const ADDON_PROGRAMS = Object.freeze({
   // work. The web sweep applies no product (nonChemical); the five chemical
   // add-ons route to the `area_addon` protocol program by key, whatever
   // their category (lawn_care `keys` below; protocols.json area_addon).
-  pest_control: { any: ['pest', 'cockroach', 'flea', 'bed_bug', 'termite'], fallback: 'pest', nonChemical: ['area_addon_web_sweep'] },
+  pest_control: { any: ['pest', 'cockroach', 'flea', 'bed_bug', 'bee_wasp', 'termite'], fallback: 'pest', nonChemical: ['area_addon_web_sweep'] },
   lawn_care: {
     any: ['lawn'],
     fallback: 'lawn',
@@ -509,7 +509,8 @@ const ADDON_PROGRAMS = Object.freeze({
   },
   tree_shrub: { any: ['tree_shrub', 'palm_injection'], fallback: 'tree_shrub' },
   // flea_tick is the flea service ("Flea Control Service"): its own program since 2026-11-25. Ticks stay on the pest tick card.
-  specialty: { any: ['bed_bug', 'flea'], fallback: null, keys: { fire_ant: 'pest', flea_tick: 'flea', tick_control: 'pest', bed_bug_treatment: 'bed_bug' } },
+  // bee_wasp_removal routes to bee_wasp (owner pick D14, 2026-11-25).
+  specialty: { any: ['bed_bug', 'flea', 'bee_wasp'], fallback: null, keys: { fire_ant: 'pest', flea_tick: 'flea', tick_control: 'pest', bed_bug_treatment: 'bed_bug', bee_wasp_removal: 'bee_wasp' } },
 });
 // Rodent trap, check and exclusion work is nonChemical above (no product lines, no tank dosing), but the tech still needs its card's
 // steps: trap count and placement, report-only checks, the final trap check at exclusion (owner 2026-11-23/25, D9 + D15a). These keys
@@ -1520,7 +1521,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
 // program (they keep their procedure). Flea and bed bug are indoor sprays: people and pets out until dry, fish tanks covered, nothing
 // fogged. Mosquito: the wind limit, the strips from water and storm drains, and no fogger (owner 2026-11-25, D7). Rodent: gloves, the
 // bleach spray before bagging, the P100 fit test, no glue boards, bats before sealing (D9). Palm injection: PPE, no food palms, disinfect the bit between palms (D8).
-const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'rodent', 'palm_injection', 'cockroach'];
+const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach'];
 function mistingSafetyField(program, effectiveProgramKey) {
   if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !program?.safety_rules?.length) return {};
   return { safety: program.safety_rules.map((rule) => String(rule)) };

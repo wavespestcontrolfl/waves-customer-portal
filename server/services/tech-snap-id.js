@@ -32,6 +32,7 @@ const PROTOCOL_KEYS = Object.freeze([
   'mosquito',
   'flea',
   'bed_bug',
+  'bee_wasp',
   'lawn',
   'tree_shrub',
   'palm_injection',

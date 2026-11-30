@@ -30,6 +30,7 @@ const FALLBACK_SERVICE_PROGRAMS = [
   { key: "cockroach", name: "Cockroach Control Protocol", visits: 5 },
   { key: "flea", name: "Flea Control Protocol", visits: 2 },
   { key: "bed_bug", name: "Bed Bug Control Protocol", visits: 3 },
+  { key: "bee_wasp", name: "Bee & Wasp Control Protocol", visits: 2 },
   { key: "termite", name: "Termite Control Protocol", visits: 6 },
   { key: "mosquito_misting", name: "Mosquito Misting System Protocol", visits: 3 },
 ];
