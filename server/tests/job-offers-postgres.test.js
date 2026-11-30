@@ -185,15 +185,20 @@ jest.setTimeout(120000);
   describe('the flow, with the Terms issued', () => {
     beforeAll(async () => { await seedTerms(root); });
 
-    test('a draft prefills the owner defaults and updates in place; one draft per application', async () => {
+    test('a draft prefills the owner defaults (with no default pay step) and updates in place; one draft per application', async () => {
       const app = await newApplication();
       const first = await JobOffers.saveDraft(app.id, {}, actor());
-      expect(first).toMatchObject({ status: 'draft', jobTitle: 'Pest Control Technician', hourlyRate: 23, stepRate: 25, reportTo: 'Test Owner, owner' });
+      expect(first).toMatchObject({ status: 'draft', jobTitle: 'Pest Control Technician', hourlyRate: 23, stepRate: null, stepEffectiveOn: null, reportTo: 'Test Owner, owner' });
       expect(first.startDate).toBe(JobOffers.suggestStartDate());
-      expect(first.stepEffectiveOn).toBe(JobOffers.stepDateFor(first.startDate));
       const updated = await JobOffers.saveDraft(app.id, { hourlyRate: 24, draftId: first.id, draftHash: first.draftHash }, actor());
       expect(updated.id).toBe(first.id);
       expect(updated.hourlyRate).toBe(24);
+      expect(updated.stepRate).toBeNull();
+      expect(updated.stepEffectiveOn).toBeNull();
+      // An explicit stepRate still computes the suggested Monday step date when stepEffectiveOn is omitted.
+      const withStep = await JobOffers.saveDraft(app.id, { stepRate: 26, draftId: updated.id, draftHash: updated.draftHash }, actor());
+      expect(withStep.stepRate).toBe(26);
+      expect(withStep.stepEffectiveOn).toBe(JobOffers.stepDateFor(withStep.startDate));
       expect(await root('job_offers').where({ application_id: app.id }).count('* as n').first()).toEqual({ n: '1' });
     });
 
@@ -428,7 +433,8 @@ jest.setTimeout(120000);
       expect(result.body).toEqual({ state: 'date_requested' });
       const revised = await JobOffers.reviseOffer(app.id, sent.offer.id, { expectedStatus: 'date_requested' }, actor());
       expect(revised.startDate).toBe(wanted);
-      expect(revised.stepEffectiveOn).toBe(JobOffers.stepDateFor(wanted));
+      expect(revised.stepRate).toBeNull();
+      expect(revised.stepEffectiveOn).toBeNull();
       const resent = await sendAsPage(app.id, revised.id, revised.draftHash);
       expect(resent.offer.status).toBe('sent');
       expect((await root('job_offers').where({ id: sent.offer.id }).first()).status).toBe('superseded');
@@ -486,7 +492,7 @@ jest.setTimeout(120000);
       test('the view serves the frozen personal terms and the Terms, and stamps opened / last viewed', async () => {
         const view = await JobOffers.publicView(token);
         expect(view).toMatchObject({
-          state: 'open', firstName: 'Jordan', jobTitle: 'Pest Control Technician', hourlyRate: 23, stepRate: 25,
+          state: 'open', firstName: 'Jordan', jobTitle: 'Pest Control Technician', hourlyRate: 23, stepRate: null, stepEffectiveOn: null,
           hoursLine: '40 paid hours each full week, four 10-hour days, Monday to Thursday', reportTo: 'Test Owner, owner',
           owner: { name: 'Test Owner', title: 'owner' }, textConsent: false, signedName: null,
           terms: { title: 'Technician Terms' },
@@ -633,7 +639,7 @@ jest.setTimeout(120000);
         ['no hourly rate', { hourlyRate: null }],
         ['an hourly rate that shows as $0.00', { hourlyRate: 0.001 }],
         ['an hourly rate sent as text', { hourlyRate: '23.00' }],
-        ['a step rate with no step date', { stepEffectiveOn: null }],
+        ['a step rate with no step date', { stepRate: 25, stepEffectiveOn: null }],
         ['no pay step fields', { stepRate: undefined, stepEffectiveOn: undefined }],
         ['no job', { jobTitle: ' ' }],
         ['no start date', { startDate: null }],
@@ -848,7 +854,7 @@ jest.setTimeout(120000);
       const app = await newApplication();
       const start = JobOffers.suggestStartDate();
       const raise = addStaffWorkDays(JobOffers.stepDateFor(start), 7);
-      const draft = await JobOffers.saveDraft(app.id, { startDate: start, stepEffectiveOn: raise }, actor());
+      const draft = await JobOffers.saveDraft(app.id, { startDate: start, stepRate: 25, stepEffectiveOn: raise }, actor());
       const edited = await JobOffers.saveDraft(app.id, { startDate: start, hoursLine: 'Four 10-hour days', draftId: draft.id, draftHash: draft.draftHash }, actor());
       expect(edited.stepEffectiveOn).toBe(raise);
     });
@@ -869,7 +875,7 @@ jest.setTimeout(120000);
 
     test('Revise keeps a negotiated raise date unless the start date changes, and a second Revise returns the draft untouched', async () => {
       const app = await newApplication();
-      const first = await JobOffers.saveDraft(app.id, { stepEffectiveOn: addStaffWorkDays(JobOffers.stepDateFor(JobOffers.suggestStartDate()), 7) }, actor());
+      const first = await JobOffers.saveDraft(app.id, { stepRate: 25, stepEffectiveOn: addStaffWorkDays(JobOffers.stepDateFor(JobOffers.suggestStartDate()), 7) }, actor());
       const sent = (await sendAsPage(app.id, first.id, first.draftHash)).offer;
       const token = (await root('job_offers').where({ id: sent.id }).first()).token;
       expect((await JobOffers.requestDate(token, { requestedStartDate: sent.startDate, version: await shownVersion(token) })).body)
@@ -1560,7 +1566,7 @@ jest.setTimeout(120000);
       await refuse({ expectedStatus: 'date_requested' }, 'OFFER_CHANGED', 409);
       expect(await root('job_offers').where({ application_id: app.id }).count('* as n').first()).toEqual({ n: '1' });
       // The copied start date has passed: no refusal, the suggested start and a recomputed raise date.
-      await root('job_offers').where({ id: sent.id }).update({ start_date: '2020-01-06', step_effective_on: '2020-04-13' });
+      await root('job_offers').where({ id: sent.id }).update({ start_date: '2020-01-06', step_rate: 25, step_effective_on: '2020-04-13' });
       const revised = await JobOffers.reviseOffer(app.id, sent.id, { expectedStatus: 'sent' }, actor());
       expect(revised).toMatchObject({ status: 'draft', startDate: JobOffers.suggestStartDate(), stepEffectiveOn: JobOffers.stepDateFor(JobOffers.suggestStartDate()) });
       expect(revised.draftHash).toMatch(/^[0-9a-f]{64}$/);
@@ -1622,9 +1628,9 @@ jest.setTimeout(120000);
       const PAYROLL_LOCK = 'payroll.mutation';
       beforeEach(() => { mockWageFloor.mockClear(); mockRaise.mockClear(); });
 
-      test('signing makes a prospective staff row with the offer\'s first day, pay, title and W-2, and the pay step', async () => {
+      test('signing makes a prospective staff row with the offer\'s first day, pay, title and W-2, and the pay step when set', async () => {
         const email = applicantEmail();
-        const { app, offer, token } = await openOffer({ contact_snapshot: contactOf(`  ${email.toUpperCase()} `) });
+        const { app, offer, token } = await openOffer({ contact_snapshot: contactOf(`  ${email.toUpperCase()} `) }, { stepRate: 25 });
         expect((await sign(token)).body).toMatchObject({ state: 'signed' });
 
         const row = await offerRow(offer.id);
@@ -1665,8 +1671,10 @@ jest.setTimeout(120000);
         expect(await stepsOf(staff.id)).toHaveLength(1);
       });
 
-      test('an offer with no step makes the row and no step, and takes no payroll lock', async () => {
-        const { offer, token } = await openOffer({}, { stepRate: null, stepEffectiveOn: null });
+      test('an offer with no step (the default) makes the row and no step, and takes no payroll lock', async () => {
+        const { offer, token } = await openOffer();
+        expect(offer.stepRate).toBeNull();
+        expect(offer.stepEffectiveOn).toBeNull();
         const statements = await statementsOf(() => sign(token));
         expect(statements.some((sql) => sql.includes('LOCK TABLE technicians IN SHARE ROW EXCLUSIVE MODE'))).toBe(true);
         expect(statements.some((sql) => sql.includes(PAYROLL_LOCK))).toBe(false);
@@ -1735,7 +1743,7 @@ jest.setTimeout(120000);
       });
 
       test('a pay step the payroll rules refuse leaves the row made, with one bell', async () => {
-        const { offer, token } = await openOffer();
+        const { offer, token } = await openOffer({}, { stepRate: 25 });
         mockWageFloor.mockImplementation(() => { throw new Error('No Florida minimum wage on file for that day yet'); });
         try { await sign(token); } finally { mockWageFloor.mockImplementation(() => 1500n); }
 
@@ -1768,7 +1776,7 @@ jest.setTimeout(120000);
       });
 
       test('an error at signing leaves the signature and no mark; the pass makes the record later', async () => {
-        const { offer, token } = await openOffer();
+        const { offer, token } = await openOffer({}, { stepRate: 25 });
         const logger = require('../services/logger');
         logger.error.mockClear();
         // The staff record's transaction fails once: the signature's own transaction is the first one, this the second.
@@ -1804,7 +1812,7 @@ jest.setTimeout(120000);
           expect(row.technician_id).toBeNull();
           expect(row.checklist).toEqual({});
         };
-        const due = await signedWithoutRecord();
+        const due = await signedWithoutRecord({}, { stepRate: 25 });
         // Its email is a staff login's, and its bell cannot be written: the whole step fails, mark included.
         const takenEmail = applicantEmail();
         await root('technicians').insert({ name: 'Former Tech', email: takenEmail, employment_status: 'inactive', active: false });
@@ -1841,7 +1849,7 @@ jest.setTimeout(120000);
         // second offer at another rate. The pass reads the older one first.
         const first = await signedWithoutRecord();
         await root('job_applications').where({ id: first.app.id }).update({ status: 'reviewed' });
-        const saved = await JobOffers.saveDraft(first.app.id, { hourlyRate: 24 }, actor());
+        const saved = await JobOffers.saveDraft(first.app.id, { hourlyRate: 24, stepRate: 25 }, actor());
         const { offer: second } = await sendAsPage(first.app.id, saved.id, saved.draftHash);
         await root('job_offers').where({ id: first.offer.id }).update({ signed_at: new Date(Date.now() - 86400000) });
         await root('job_offers').where({ id: second.id }).update({ status: 'accepted', signed_at: new Date(), signed_name: 'Jordan Rivera' });
@@ -1864,7 +1872,7 @@ jest.setTimeout(120000);
       });
 
       test('a second signature after the staff record exists changes nothing on the row and rings one bell', async () => {
-        const { app, offer: first, token } = await openOffer();
+        const { app, offer: first, token } = await openOffer({}, { stepRate: 25 });
         await sign(token);
         const staffId = (await offerRow(first.id)).technician_id;
         expect(staffId).toBeTruthy();
@@ -1901,7 +1909,7 @@ jest.setTimeout(120000);
       });
 
       test('the step waits at most 3 seconds for a lock, and takes the payroll lock before the staff table lock', async () => {
-        const { token } = await openOffer();
+        const { token } = await openOffer({}, { stepRate: 25 });
         const statements = await statementsOf(() => sign(token));
         const at = (text) => statements.findIndex((sql) => sql.includes(text));
         expect(at('lock_timeout')).toBeGreaterThan(-1);
