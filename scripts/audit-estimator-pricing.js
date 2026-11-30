@@ -607,9 +607,9 @@ function expectFoamDrill(points = 5, urgency = 'ROUTINE', afterHours = false) {
   price = Math.round(price * mult);
   return { cost: round2(cost), price, tier: tier.label, cans: tier.cans, laborHrs: tier.laborHrs, targetMargin: 1 - cfg.marginDivisor, realizedMargin: round2((price - cost) / price) };
 }
-function expectTopDressing(lawnSqFt, depth = 'eighth', hasRecurringLawn = false) {
+function expectTopDressing(lawnSqFt, depth = 'eighth', _hasRecurringLawn = false) {
   const cfg = constants.SPECIALTY.topDressing[depth];
-  const lawnEst = hasRecurringLawn ? lawnSqFt : lawnSqFt * 0.65;
+  const lawnEst = Number(lawnSqFt) || 0;
   const k = lawnEst / 1000;
   const material = depth === 'eighth' ? k * 1.04 * cfg.sandRate + k * cfg.deliveryRate : k * 2.08 * cfg.sandRate + k * cfg.deliveryRate;
   const laborMin = depth === 'eighth' ? lawnEst / 130 + 30 : (lawnEst / 130) * 1.5 + 45;
@@ -1317,20 +1317,18 @@ function runSpecialtyMatrix() {
     }
   }
   // Top dressing (codex r19 P2): the engine's only explicit area input is
-  // services.topDressing.lawnSqFt — priced in full, exactly as entered;
-  // otherwise the property lawn area prices in full when a recurring lawn line
-  // is in the same estimate and at the 65% treatable assumption when it is
-  // not. `area` is not an engine input (one case proves it is inert). The
-  // priced area is asserted as well as the price: the floor hides a
-  // 0.65-vs-full difference on small lawns.
+  // services.topDressing.lawnSqFt — priced in full, and since 2026-11-29
+  // standalone/blank-area property lawn also prices in full (1.0x) without the
+  // prior 0.65x assumption. `area` is not an engine input (one case proves it
+  // is inert).
   const LAWN_LINE = { track: 'st_augustine', tier: 'enhanced' };
   const topDressingCases = [
-    ...[1000, 2000, 4500, 8000, 12000].flatMap((sqft) => ['eighth', 'quarter'].map((depth) => ({ name: `top dressing ${sqft}sf ${depth} (no recurring lawn → 65% treatable assumption)`, sqft, depth, area: sqft, full: false, input: { ...BASE, lawnSqFt: sqft, services: { topDressing: { depth } } } }))),
+    ...[1000, 2000, 4500, 8000, 12000].flatMap((sqft) => ['eighth', 'quarter'].map((depth) => ({ name: `top dressing ${sqft}sf ${depth} (no recurring lawn → full property area)`, sqft, depth, area: sqft, full: true, input: { ...BASE, lawnSqFt: sqft, services: { topDressing: { depth } } } }))),
     ...[1000, 4500, 8000].flatMap((sqft) => ['eighth', 'quarter'].map((depth) => ({ name: `top dressing ${sqft}sf ${depth} bundled with recurring lawn (full property area)`, sqft, depth, area: sqft, full: true, input: { ...BASE, lawnSqFt: sqft, services: { lawn: LAWN_LINE, topDressing: { depth } } } }))),
     ...[[1500, 4500], [3000, 4500], [6000, 4500]].flatMap(([explicit, prop]) => ['eighth', 'quarter'].map((depth) => ({ name: `top dressing explicit ${explicit}sf ${depth} on a ${prop}sf lawn (full explicit area)`, sqft: explicit, depth, area: explicit, full: true, input: { ...BASE, lawnSqFt: prop, services: { topDressing: { depth, lawnSqFt: explicit } } } }))),
     { name: 'top dressing explicit 2000sf eighth + recurring lawn (explicit area wins, full)', sqft: 2000, depth: 'eighth', area: 2000, full: true, input: { ...BASE, lawnSqFt: 4500, services: { lawn: LAWN_LINE, topDressing: { depth: 'eighth', lawnSqFt: 2000 } } } },
-    { name: 'top dressing explicit 0 sf eighth falls back to the property lawn at 65%', sqft: 4500, depth: 'eighth', area: 4500, full: false, input: { ...BASE, lawnSqFt: 4500, services: { topDressing: { depth: 'eighth', lawnSqFt: 0 } } } },
-    { name: 'top dressing legacy area key is not an engine input (property lawn at 65%)', sqft: 4500, depth: 'quarter', area: 4500, full: false, input: { ...BASE, lawnSqFt: 4500, services: { topDressing: { depth: 'quarter', area: 1000 } } } },
+    { name: 'top dressing explicit 0 sf eighth falls back to the property lawn at full area', sqft: 4500, depth: 'eighth', area: 4500, full: true, input: { ...BASE, lawnSqFt: 4500, services: { topDressing: { depth: 'eighth', lawnSqFt: 0 } } } },
+    { name: 'top dressing legacy area key is not an engine input (property lawn at full area)', sqft: 4500, depth: 'quarter', area: 4500, full: true, input: { ...BASE, lawnSqFt: 4500, services: { topDressing: { depth: 'quarter', area: 1000 } } } },
   ];
   for (const tc of topDressingCases) {
     const exp = expectTopDressing(tc.area, tc.depth, tc.full);

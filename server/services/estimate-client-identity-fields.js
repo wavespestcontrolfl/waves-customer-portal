@@ -37,11 +37,14 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'roofStyleReplay',
   'oneTimePestNoHomeAgeReplay',
   'catalogPricing',
-  // The GATE_LAWN_V13 bahia review exemption: a stored estimate replayed as sold
-  // (savedEstimateReplay), minus the service lines that same replay ADDS
-  // (addedServiceKeys). Only the server replay branches set them.
+  // The GATE_LAWN_V13 bahia review exemption and GATE_ESTIMATOR_NEW_SERVICES_V1 saved-quote replay:
+  // a stored estimate replayed as sold (savedEstimateReplay), minus the service lines that same replay ADDS
+  // (addedServiceKeys), scoped to the new-service keys already saved on the row (savedNewServicesV1Keys).
+  // Only the server replay branches set them.
   'savedEstimateReplay',
   'addedServiceKeys',
+  'savedNewServicesV1Keys',
+  'savedStandaloneFireAntPrice',
   // Lawn cost-plus list replay state and its knob snapshot: written by the
   // engine's pricingMetadata stamp and injected by the saved-estimate replay.
   // A posted copy (here or as services.lawn.costPlusList) must never arm it.

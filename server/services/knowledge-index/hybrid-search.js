@@ -39,6 +39,7 @@ const logger = require('../logger');
 const { embedQuery } = require('../llm/embed');
 const KnowledgeBridge = require('../knowledge-bridge');
 const { toVectorLiteral } = require('./ingest');
+const { RETIRED_SOURCES } = require('./connectors');
 const { filterLiveCompanyFactDocs } = require('./live-snapshots');
 
 const RRF_K = 60;
@@ -122,7 +123,11 @@ function pinFirst(docs, pinKeys) {
   return [...docs.filter((d) => pins.has(d.key)), ...docs.filter((d) => !pins.has(d.key))];
 }
 
-const applySources = (qb, sources) => (sources ? qb.whereIn('source', sources) : qb);
+const applySources = (qb, sources) => {
+  let query = qb;
+  if (RETIRED_SOURCES.length) query = query.whereNotIn('source', RETIRED_SOURCES);
+  return sources ? query.whereIn('source', sources) : query;
+};
 const toListItem = (r) => ({ key: docKey(r.source, r.source_id), source: r.source, sourceId: r.source_id, title: r.title, snippet: r.content, metadata: r.metadata });
 
 // Candidate chunks, best first, at most PER_SOURCE_FETCH_LIMIT per source
@@ -186,6 +191,13 @@ async function missingPinnedDocs(pinKeys, fused, allowed) {
   return rows.map((r) => ({ ...toListItem(r), score: 0, hits: 0 }));
 }
 
+const RETIRED_SOURCE_SET = new Set(RETIRED_SOURCES);
+
+function normalizeAllowedSources(sources) {
+  if (!Array.isArray(sources)) return null;
+  return [...new Set(sources.map((s) => String(s || '').trim()).filter((s) => s && !RETIRED_SOURCE_SET.has(s)))];
+}
+
 /**
  * hybridKnowledgeSearch(query, { limit, sources }) →
  *   { results: [{ source, sourceId, title, snippet, score, lists }], usedVector }
@@ -194,26 +206,25 @@ async function missingPinnedDocs(pinKeys, fused, allowed) {
 async function hybridKnowledgeSearch(query, { limit = 15, sources = null } = {}) {
   const q = String(query || '').trim();
   if (!q) return null;
-  // null = every source. An empty or all-blank list is a caller bug — treat it
-  // as "nothing allowed" rather than silently widening to everything.
-  const allow = Array.isArray(sources) ? [...new Set(sources.map((s) => String(s || '').trim()).filter(Boolean))] : null;
+  // null = every active source. An empty/all-retired list is a caller bug or retired
+  // corpus request — return nothing rather than silently widening to everything.
+  const allow = normalizeAllowedSources(sources);
   if (allow && !allow.length) return { results: [], usedVector: false };
-  const wants = (source) => !allow || allow.includes(source);
+  const wants = (source) => !RETIRED_SOURCE_SET.has(source) && (!allow || allow.includes(source));
 
   try {
     const [vector, chunkFts, unified] = await Promise.all([
       vectorList(q, allow).catch((err) => { logger.warn(`[knowledge-index] vector list failed: ${err.message}`); return { list: [], usedVector: false }; }),
       chunkFtsList(q, allow).catch((err) => { logger.warn(`[knowledge-index] chunk FTS list failed: ${err.message}`); return []; }),
-      (wants('kb') || wants('wiki')
+      (wants('kb')
         ? KnowledgeBridge.unifiedSearch(q, { limit: LIST_LIMIT, trustedOnly: true })
         : Promise.resolve({ claudeopedia: [], wiki: [] }))
         .catch((err) => { logger.warn(`[knowledge-index] unified list failed: ${err.message}`); return { claudeopedia: [], wiki: [] }; }),
     ]);
 
     const kbList = (wants('kb') ? unified.claudeopedia || [] : []).map((r) => ({ key: docKey('kb', r.slug), source: 'kb', sourceId: r.slug, title: r.title, snippet: null, metadata: { category: r.category, confidence: r.confidence } }));
-    const wikiList = (wants('wiki') ? unified.wiki || [] : []).map((r) => ({ key: docKey('wiki', r.slug), source: 'wiki', sourceId: r.slug, title: r.title, snippet: null, metadata: { category: r.category, confidence: r.confidence } }));
 
-    const fused = rrfFuse([vector.list, chunkFts, kbList, wikiList]);
+    const fused = rrfFuse([vector.list, chunkFts, kbList]);
     const pinKeys = catalogPinKeys(q);
     const pinned = pinKeys.length
       ? await missingPinnedDocs(pinKeys, fused, wants).catch((err) => { logger.warn(`[knowledge-index] pinned catalog read failed: ${err.message}`); return []; })

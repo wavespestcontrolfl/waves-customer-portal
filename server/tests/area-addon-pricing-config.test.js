@@ -19,6 +19,7 @@ const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-map
 const { areaAddOnKnobSignalForReplay } = require('../services/estimate-area-addon-knob-replay');
 const migration = require('../models/migrations/20261010110000_area_addon_pricing_config');
 const arenaMove = require('../models/migrations/20261120201500_arena_spot_material_per_1000');
+const fireAntTiers = require('../models/migrations/20261130030000_fire_ant_area_addon_tiers_20k');
 
 const HOME = { homeSqFt: 2000, lotSqFt: 7500 };
 const LABEL_BOUND = ['maxPerYear', 'minDaysApart', 'requiresGrassTrack', 'limitProduct', 'serviceKey', 'name', 'category', 'areaLabel'];
@@ -48,9 +49,17 @@ afterEach(() => { config.rebaseAreaAddOns(); });
 
 describe('the seed row is the code table, and the code table is the default', () => {
   test('the migration seeds exactly the in-code values (rate, setup, minutes, tiers, margin, admin) and no label-bound field', () => {
-    // The seed is frozen; 20261120201500 later moved one value (Arena at the 2026-11-20 SiteOne price). Seed + that move = the code table.
+    // The seed is frozen; 20261120201500 moved Arena material and 20261130030000 extended Fire Ant tiers to 20k. Seed + both moves = the code table.
     expect(migration.SEED.items.lawn_insect_spot.materialPer1000).toBe(arenaMove.OLD_MATERIAL);
-    expect({ ...migration.SEED, items: { ...migration.SEED.items, lawn_insect_spot: { ...migration.SEED.items.lawn_insect_spot, materialPer1000: arenaMove.NEW_MATERIAL } } }).toEqual(seed());
+    expect(migration.SEED.items.fire_ant_yard.tiers).toEqual(fireAntTiers.OLD_TIERS);
+    expect({
+      ...migration.SEED,
+      items: {
+        ...migration.SEED.items,
+        lawn_insect_spot: { ...migration.SEED.items.lawn_insect_spot, materialPer1000: arenaMove.NEW_MATERIAL },
+        fire_ant_yard: { ...migration.SEED.items.fire_ant_yard, tiers: fireAntTiers.NEW_TIERS },
+      },
+    }).toEqual(seed());
     for (const item of Object.values(migration.SEED.items)) for (const field of LABEL_BOUND) expect(item).not.toHaveProperty(field);
     expect(migration.SEED.items.web_sweep).not.toHaveProperty('tiers');
     expect(config.normalizeAreaAddOnPricingConfig(migration.SEED)).toMatchObject({ ok: true });

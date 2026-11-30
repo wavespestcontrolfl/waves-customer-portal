@@ -138,7 +138,7 @@ function makeFakeDb({ checks = [], defects = [] } = {}) {
   const state = {
     checks: checks.map((c) => ({ ...c })),
     defects: defects.map((d) => ({ ...d })),
-    technicians: [{ id: TECH_ID, first_name: 'Jordan', last_name: 'Vega', active: true }],
+    technicians: [{ id: TECH_ID, name: 'Jordan Vega', active: true }],
     vehicles: [{ id: VEHICLE_ID, name: 'Ford Transit', asset_tag: 'T-02' }],
     claims: [],
   };
@@ -178,8 +178,7 @@ function makeFakeDb({ checks = [], defects = [] } = {}) {
           const veh = state.vehicles.find((v) => v.id === c.vehicle_id) || {};
           return {
             ...c,
-            tech_first_name: tech.first_name,
-            tech_last_name: tech.last_name,
+            tech_name: tech.name,
             vehicle_name: veh.name,
             vehicle_asset_tag: veh.asset_tag,
           };

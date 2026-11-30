@@ -1057,4 +1057,48 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
       else process.env.GATE_SEPARATE_COMBO_VISITS = prevSep;
     }
   });
+
+  test('SERVER-authoritative mapped mixed routine + big-job bundle retains routine pest duration for combined >2h cutoff', () => {
+    const prevCombo = process.env.GATE_VISIT_COMBINED_CAPACITY;
+    process.env.GATE_VISIT_COMBINED_CAPACITY = 'true';
+    try {
+      const mixedEngine = generateEstimate({
+        homeSqFt: 2500,
+        footprint: 2500,
+        lotSqFt: 65000,
+        measuredTurfSf: 50000,
+        stories: 1,
+        serviceZone: 'A',
+        services: { pest: true, lawn: true },
+      });
+      const mixedMapped = mapV1ToLegacyShape(mixedEngine);
+      const rawVerdict = evaluateMultiHourOfficeSchedule(
+        { estimate_data: { engineResult: mixedEngine } },
+        null,
+        { serviceMode: 'recurring' },
+      );
+      expect(rawVerdict.onSiteMinutes).toBeGreaterThan(120);
+      expect(rawVerdict.multiHourOfficeSchedule).toBe(true);
+
+      // Mapped result ALONE under SERVER authority (no engineResult) must agree!
+      const serverMappedVerdict = evaluateMultiHourOfficeSchedule(
+        { pricing_authority: 'SERVER', estimate_data: { result: mixedMapped } },
+        null,
+        { serviceMode: 'recurring' },
+      );
+      expect(serverMappedVerdict.onSiteMinutes).toBe(rawVerdict.onSiteMinutes);
+      expect(serverMappedVerdict.multiHourOfficeSchedule).toBe(true);
+    } finally {
+      if (prevCombo === undefined) delete process.env.GATE_VISIT_COMBINED_CAPACITY;
+      else process.env.GATE_VISIT_COMBINED_CAPACITY = prevCombo;
+    }
+  });
+
+  test('multi-hour estimates force React view and redirect /api/estimates/:token away from legacy slot-only renderer', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'estimate-public.js'), 'utf8');
+    expect(src).toContain('const multiHourForcesReactView = isEstimateAcceptActive(estimate)');
+    expect(src).toContain('|| multiHourForcesReactView;');
+    expect(src).toContain('&& !multiHourForcesReactView');
+    expect(src).toContain('planQuoteForcesReactView || multiHourForcesReactView)');
+  });
 });

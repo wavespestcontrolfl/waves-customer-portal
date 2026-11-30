@@ -1371,7 +1371,7 @@ router.post('/:token/reserve/:scheduledServiceId/extend', reserveLimiter, async 
     // the service under the estimate's row lock (codex r6 P1) — the route's
     // read can go stale while the txn waits, and these shapes live in
     // estimate_data, which the locked viewability check does not re-derive.
-    const noBookingRefusal = async (row, trx) => {
+    const noBookingRefusal = async (row, trx, { holdRow = null } = {}) => {
       // The shared blocking-state check FIRST (see slotBrowseRefusal), on the locked row inside the service as well:
       // the locked read of the phone candidate is FOR SHARE NOWAIT in a savepoint, and a briefly held customer row
       // skips it (`skipOnBusy`) rather than failing the extension.
@@ -1403,7 +1403,27 @@ router.post('/:token/reserve/:scheduledServiceId/extend', reserveLimiter, async 
           },
         };
       }
-      const extendMode = resolveSlotServiceMode(row, '');
+      const { inferHeldReservationServiceMode } = require('../services/pricing-engine/service-duration');
+      let resolvedHold = holdRow;
+      let extendMode = inferHeldReservationServiceMode(resolvedHold);
+      if (!extendMode) {
+        const defaultMode = resolveSlotServiceMode(row, req.body?.serviceMode || '');
+        const defaultRefusal = multiHourScheduleRefusal(row, { serviceMode: defaultMode, browse: false });
+        if (!defaultRefusal) return null;
+        if (row.show_one_time_option && !resolvedHold) {
+          const altMode = defaultMode === 'one_time' ? 'recurring' : 'one_time';
+          const altRefusal = multiHourScheduleRefusal(row, { serviceMode: altMode, browse: false });
+          if (!altRefusal) {
+            resolvedHold = await (trx || db)('scheduled_services')
+              .where({ id: scheduledServiceId, source_estimate_id: row.id })
+              .whereNull('customer_id')
+              .whereNotNull('reservation_expires_at')
+              .first('id', 'service_type', 'service_key_snapshot', 'notes', 'reservation_service_mix');
+            extendMode = inferHeldReservationServiceMode(resolvedHold);
+          }
+        }
+        if (!extendMode) return defaultRefusal;
+      }
       const multiHourExtend = multiHourScheduleRefusal(row, { serviceMode: extendMode, browse: false });
       if (multiHourExtend) return multiHourExtend;
       return null;

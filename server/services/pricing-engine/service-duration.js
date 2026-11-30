@@ -647,6 +647,13 @@ function tagTermiteInstallRow(row, estData, container = null) {
   };
 }
 
+function attachMappedPestDiagnostics(row, container) {
+  if (inferCanonicalServiceKey(row) !== 'pest_control') return row;
+  if (positiveNumber(row.diagnosticEstimatedMinutes) || positiveNumber(row.estimatedOnSiteMinutes)) return row;
+  const diag = positiveNumber(container?.productionDiagnostics?.estimatedMinutes);
+  return diag ? { ...row, diagnosticEstimatedMinutes: Math.round(diag) } : row;
+}
+
 function containerRecurringRows(container = {}, estData = {}, removed = new Set()) {
   if (!container || typeof container !== 'object') return [];
   if (Array.isArray(container.lineItems) && container.lineItems.length > 0) {
@@ -663,7 +670,7 @@ function containerRecurringRows(container = {}, estData = {}, removed = new Set(
   const found = lists.find((list) => Array.isArray(list) && list.length > 0) || [];
   return found
     .filter((row) => isActiveRecurringRow(row, removed))
-    .map((row) => tagTermiteInstallRow(row, estData, container));
+    .map((row) => attachMappedPestDiagnostics(tagTermiteInstallRow(row, estData, container), container));
 }
 
 const OWN_DURATION_SCOPE_KEYS = [
@@ -1042,6 +1049,20 @@ function buildMultiHourAcceptNotification({ customerName = '', serviceLabel = 'O
   };
 }
 
+function inferHeldReservationServiceMode(holdRow = null) {
+  if (!holdRow || typeof holdRow !== 'object') return null;
+  if (holdRow.reservation_service_mix) return 'recurring';
+  const text = `${holdRow.service_type || ''} ${holdRow.notes || ''}`;
+  if (/\bone[- ]?time\b/i.test(text)) return 'one_time';
+  const snap = String(holdRow.service_key_snapshot || '').trim().toLowerCase();
+  if (snap) {
+    if (snap.startsWith('one_time_')) return 'one_time';
+    const canonical = inferCanonicalServiceKey({ service_key: snap });
+    if (canonical) return RECURRING_SERVICE_KEYS.has(canonical) ? 'recurring' : 'one_time';
+  }
+  return null;
+}
+
 module.exports = {
   MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES,
   MULTI_DAY_THRESHOLD_MINUTES,
@@ -1059,6 +1080,7 @@ module.exports = {
   resolveAdminScheduleLineDuration,
   resolveRecurringSlotBigJobDuration,
   buildMultiHourAcceptNotification,
+  inferHeldReservationServiceMode,
   _internals: {
     lawnOnSiteMinutes,
     pestOnSiteMinutes,

@@ -207,6 +207,19 @@ describe('keepComplaintCallAlert', () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  test('outbound admin calls (admin-click and admin admin-callback) stay silent; tech and inbound calls still ring', async () => {
+    expect(await rings({ call: callRow({ direction: 'outbound', source: 'admin-callback', metadata: { placed_by_role: 'admin', relatedCallId: '22222222-2222-4333-8444-555555555555' } }) })).toBe(0);
+    expect(await rings({ call: callRow({ direction: 'outbound', source: 'admin-callback', metadata: {} }) })).toBe(0);
+    expect(await rings({ call: callRow({ direction: 'outbound', source: 'admin-click' }) })).toBe(0);
+    expect(await rings({ call: callRow({ direction: 'outbound-api', source: 'admin-click' }) })).toBe(0);
+    expect(db.transaction).not.toHaveBeenCalled();
+
+    expect(await rings({ call: callRow({ direction: 'outbound', source: 'tech-click' }) })).toBe(1);
+    expect(await rings({ call: callRow({ direction: 'outbound', source: 'admin-callback', metadata: { placed_by_role: 'technician' } }) })).toBe(1);
+    expect(await rings({ call: callRow({ direction: 'inbound', source: 'waves_website' }) })).toBe(1);
+    expect(await rings({ call: callRow({ direction: 'inbound', source: 'admin-callback' }) })).toBe(1);
+  });
+
   test('the window counts from the end of the call, not its start', async () => {
     // Started 24h30m ago, 1 hour long: it ended 23h30m ago.
     expect(await rings({ call: callRow({ created_at: minutesAgo(24 * 60 + 30), duration_seconds: 3600 }) })).toBe(1);

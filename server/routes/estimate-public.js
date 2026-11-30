@@ -9896,6 +9896,22 @@ async function handleEstimateView(req, res, next) {
     // above (holdback excluded, the /api/estimates mount redirects). The mint never sets use_v2_view.
     const planQuoteForcesReactView = isEstimateAcceptActive(estimate)
       && (estimate.source === 'plan_restart' || estimate.source === 'plan_start');
+    // Multi-hour jobs (>2h) approve slotless on the React view; the legacy HTML
+    // renderer hides payment controls until a slot is selected, which dead-ends
+    // customers when /available-slots returns empty multiHourManualScheduling.
+    const multiHourForcesReactView = isEstimateAcceptActive(estimate)
+      && !effectiveInvoiceMode
+      && !isCommercialAutoAcceptEstimate(estimate)
+      && (() => {
+        const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
+        const defaultMode = isStructuralOneTimeOnlyEstimate(estData, estimate) ? 'one_time' : 'recurring';
+        if (evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: defaultMode }).multiHourOfficeSchedule) {
+          return true;
+        }
+        return Boolean(estimate.show_one_time_option)
+          && defaultMode !== 'one_time'
+          && evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: 'one_time' }).multiHourOfficeSchedule;
+      })();
     let shouldUseReactEstimateView = estimate.use_v2_view === true
       || effectiveInvoiceMode
       || cardHoldForcesReactView
@@ -9905,7 +9921,8 @@ async function handleEstimateView(req, res, next) {
       || contactGapsForceReactView
       || parkedForcesReactView
       || consumerNoticeForcesReactView
-      || planQuoteForcesReactView;
+      || planQuoteForcesReactView
+      || multiHourForcesReactView;
 
     // Estimate-view v1/v2 holdback experiment (GATE_GROWTHBOOK). Only the plain
     // v2-by-default population is eligible: published, not an admin preview, not
@@ -9933,6 +9950,7 @@ async function handleEstimateView(req, res, next) {
       && !parkedForcesReactView
       && !consumerNoticeForcesReactView
       && !planQuoteForcesReactView
+      && !multiHourForcesReactView
       && !adminPreviewRequested
       // Only estimates that can still convert: isEstimateAcceptActive excludes
       // unpublished, terminal (accepted/declined/expired/send_failed), archived,
@@ -9967,7 +9985,7 @@ async function handleEstimateView(req, res, next) {
     // the React URL for the same estimate instead of a dead-end 409. After
     // the expired carve-out: an expired estimate cannot accept, so it keeps
     // its personalized SSR expired page.
-    if (acceptanceTermsForcesReactView || contactGapsForceReactView || pafExistingForcesReactView || parkedForcesReactView || consumerNoticeForcesReactView || planQuoteForcesReactView) {
+    if (acceptanceTermsForcesReactView || contactGapsForceReactView || pafExistingForcesReactView || parkedForcesReactView || consumerNoticeForcesReactView || planQuoteForcesReactView || multiHourForcesReactView) {
       const qs = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
       return res.redirect(302, `/estimate/${encodeURIComponent(estimate.token)}${qs}`);
     }
@@ -21020,6 +21038,9 @@ function savedFloorReplayOverrides(estData) {
   if (tsKnobs) overrides.treeShrubPricingKnobs = tsKnobs;
   // Area add-on price knobs (pricing_config area_addon_pricing): a sent add-on keeps the price it was quoted at.
   Object.assign(overrides, require('../services/estimate-area-addon-knob-replay').areaAddOnReplayOverrides(estData));
+  // Saved Estimator New Services V1 keys: keeps already-saved Fire Ant, Tick, and auto-priced
+  // Commercial German Roach quotes replayable if GATE_ESTIMATOR_NEW_SERVICES_V1 is toggled off.
+  Object.assign(overrides, require('../services/estimate-new-services-v1-replay').savedNewServicesV1ReplayOverrides(estData));
   // Flea interior size basis (owner ruling 2026-11-26 "whole home"): a sent flea package quoted on the ground-floor footprint keeps it.
   // Set even when empty, so a copy inside the stored inputs never prices.
   Object.assign(overrides, require('../services/estimate-flea-size-replay').fleaSizeReplayOverrides(estData));
@@ -30685,6 +30706,7 @@ function stripInternalMarginFieldsDeep(value, depth = 0) {
     if (key === 'bandPricedPest' || key === 'oneTimePestCurrentServices' || key === 'oneTimePestChoice') continue;
     // An area add-on row's price knobs include the target margin: internal, like the margin floor.
     if (key === 'pricingKnobs' && value.service === 'area_addon') continue;
+    if (key === 'pricingKnobs' && value.service === 'area_addon_fire_ant_yard') continue;
     out[key] = stripInternalMarginFieldsDeep(nested, depth + 1);
   }
   return out;

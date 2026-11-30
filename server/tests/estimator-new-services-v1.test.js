@@ -2,10 +2,16 @@
 
 const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
 const {
-  priceStandaloneFireAnt,
+  priceFireAntYardStandalone,
   priceTickControl,
   priceCommercialGermanRoach,
+  priceAreaAddOn,
 } = require('../services/pricing-engine/service-pricing');
+const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+const { areaAddOnReplayOverrides } = require('../services/estimate-area-addon-knob-replay');
+const { savedNewServicesV1ReplayOverrides } = require('../services/estimate-new-services-v1-replay');
+const { CLIENT_IDENTITY_FIELDS, sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
+const { AREA_ADDONS, GLOBAL } = require('../services/pricing-engine/constants');
 const { estimatorNewServicesV1Live } = require('../config/feature-gates');
 
 describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
@@ -43,56 +49,241 @@ describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
     expect(gatedAddOnStaffRefusal(storedFireAnt, 'sending')?.code).toBe('ESTIMATOR_NEW_SERVICES_DISABLED');
   });
 
-  test('gate ON prices standalone Fire Ant Yard Treatment cleanly with $199 floor and >20k custom quote', () => {
+  test('gate ON unifies standalone Fire Ant onto live $99/$129/$169 Area Add-Ons up to 20k sq ft with >20k custom quote', () => {
     process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = 'true';
-    const small = priceStandaloneFireAnt({}, { areaSqFt: 3000 });
-    expect(small.price).toBe(199);
-    expect(small.quoteRequired).toBe(false);
+    const prevAreaGate = process.env.GATE_AREA_ADDONS;
+    delete process.env.GATE_AREA_ADDONS;
+    try {
+      expect(priceFireAntYardStandalone({}, { areaSqFt: 3000 })).toMatchObject({ price: 99, tierSqFt: 3000, quoteRequired: false, discountable: false });
+      expect(priceFireAntYardStandalone({}, { areaSqFt: 5000 })).toMatchObject({ price: 129, tierSqFt: 5000, quoteRequired: false, discountable: false });
+      expect(priceFireAntYardStandalone({}, { areaSqFt: 8000 })).toMatchObject({ price: 169, tierSqFt: 8000, quoteRequired: false, discountable: false });
+      expect(priceFireAntYardStandalone({}, { areaSqFt: 12000 })).toMatchObject({ price: 219, tierSqFt: 12000, quoteRequired: false, discountable: false });
+      expect(priceFireAntYardStandalone({}, { areaSqFt: 16000 })).toMatchObject({ price: 269, tierSqFt: 16000, quoteRequired: false, discountable: false });
+      expect(priceFireAntYardStandalone({}, { areaSqFt: 20000 })).toMatchObject({ price: 319, tierSqFt: 20000, quoteRequired: false, discountable: false });
 
-    const large = priceStandaloneFireAnt({}, { areaSqFt: 15000 });
-    expect(large.price).toBeGreaterThan(199);
+      const huge = priceFireAntYardStandalone({}, { areaSqFt: 25000 });
+      expect(huge.price).toBeNull();
+      expect(huge.requiresCustomQuote).toBe(true);
 
-    const huge = priceStandaloneFireAnt({}, { areaSqFt: 25000 });
-    expect(huge.price).toBeNull();
-    expect(huge.requiresCustomQuote).toBe(true);
+      // Direct priceAreaAddOn and services.areaAddOns STILL fail closed with 400 when GATE_AREA_ADDONS is off.
+      expect(() => priceAreaAddOn('fire_ant_yard', { areaSqFt: 5000 })).toThrow(expect.objectContaining({ code: 'AREA_ADDONS_GATED' }));
 
-    const est = generateEstimate({ lawnSqFt: 5000, services: { fireAnt: { areaSqFt: 5000 } } });
-    const row = est.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
-    expect(row?.price).toBeGreaterThanOrEqual(199);
-    expect(row?.catalogServiceKey).toBe('area_addon_fire_ant_yard');
-    expect(row?.total).toBeUndefined();
+      const est = generateEstimate({ lawnSqFt: 5000, services: { fireAnt: { areaSqFt: 5000 } } });
+      const row = est.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
+      expect(row?.price).toBe(129);
+      expect(row?.tierSqFt).toBe(5000);
+      expect(row?.discountable).toBe(false);
+      expect(row?.pricingKnobs).toMatchObject({ materialPer1000: 3.66, tiers: [3000, 5000, 8000, 12000, 16000, 20000] });
+      expect(row?.catalogServiceKey).toBe('area_addon_fire_ant_yard');
+      expect(row?.total).toBeUndefined();
 
-    // Mapped specialty row preserves catalogServiceKey for booking
-    const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
-    const legacy = mapV1ToLegacyShape(est);
-    const mappedFa = (legacy.specItems || legacy.oneTime?.specItems || []).find((l) => l.service === 'area_addon_fire_ant_yard');
-    expect(mappedFa?.catalogServiceKey).toBe('area_addon_fire_ant_yard');
+      // Recurring-customer perk and WaveGuard discounts never apply to standalone Fire Ant.
+      const recurringEst = generateEstimate({
+        lawnSqFt: 5000,
+        isRecurringCustomer: true,
+        services: { pest: { tier: 'standard' }, fireAnt: { areaSqFt: 5000 } },
+      });
+      const recRow = recurringEst.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
+      expect(recRow?.price).toBe(129);
 
-    // Enforces TopChoice annual 1x/yr limit when property history already has an application
-    const blocked = priceStandaloneFireAnt({}, {
-      areaSqFt: 5000,
-      history: { available: true, asOf: '2026-11-28', byKey: { fire_ant_yard: { dates: ['2026-06-01'] } } },
+      // Mapped specialty row preserves catalogServiceKey, pricingKnobs, and tierSqFt for replay/booking.
+      const legacy = mapV1ToLegacyShape(est);
+      const mappedFa = (legacy.specItems || legacy.oneTime?.specItems || []).find((l) => l.service === 'area_addon_fire_ant_yard');
+      expect(mappedFa?.catalogServiceKey).toBe('area_addon_fire_ant_yard');
+      expect(mappedFa?.tierSqFt).toBe(5000);
+      expect(mappedFa?.pricingKnobs).toMatchObject({ tiers: [3000, 5000, 8000, 12000, 16000, 20000] });
+      expect(mappedFa?.discountable).toBe(false);
+
+      // Enforces TopChoice annual 1x/yr limit when property history already has an application.
+      const blocked = priceFireAntYardStandalone({}, {
+        areaSqFt: 5000,
+        history: { available: true, asOf: '2026-11-28', byKey: { fire_ant_yard: { dates: ['2026-06-01'] } } },
+      });
+      expect(blocked.price).toBeNull();
+      expect(blocked.customQuoteReason).toBe('area_addon_yearly_limit_reached');
+
+      // Unavailable history routes to staff review rather than silently issuing a price.
+      const unavailable = priceFireAntYardStandalone({}, {
+        areaSqFt: 5000,
+        history: { available: false, reason: 'history_unavailable' },
+      });
+      expect(unavailable.price).toBeNull();
+      expect(unavailable.requiresManualReview).toBe(true);
+      expect(unavailable.customQuoteReason).toBe('area_addon_history_unavailable');
+
+      // Rejects selecting BOTH standalone Fire Ant and same-trip fire_ant_yard add-on.
+      expect(() => generateEstimate({
+        lawnSqFt: 5000,
+        services: {
+          fireAnt: { areaSqFt: 5000 },
+          areaAddOns: [{ key: 'fire_ant_yard', areaSqFt: 5000 }],
+        },
+      })).toThrow(/not both/i);
+    } finally {
+      if (prevAreaGate === undefined) delete process.env.GATE_AREA_ADDONS;
+      else process.env.GATE_AREA_ADDONS = prevAreaGate;
+    }
+  });
+
+  test('saved Fire Ant / Tick / Commercial German Roach quotes replay cleanly when GATE_ESTIMATOR_NEW_SERVICES_V1 is toggled off, while new/forged quotes remain blocked', () => {
+    process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = 'true';
+    const fireAntEst = generateEstimate({ lawnSqFt: 5000, services: { fireAnt: { areaSqFt: 5000 } } });
+    const fireAntLegacy = mapV1ToLegacyShape(fireAntEst);
+    const tickEst = generateEstimate({ lawnSqFt: 5000, services: { tickControl: { areaSqFt: 5000 } } });
+    const tickLegacy = mapV1ToLegacyShape(tickEst);
+    const roachEst = generateEstimate({
+      isCommercial: true,
+      homeSqFt: 2500,
+      verifiedActiveMonthlyCommercialPestPlan: true,
+      services: { germanRoach: { severity: 'heavy' } },
     });
-    expect(blocked.price).toBeNull();
-    expect(blocked.customQuoteReason).toBe('area_addon_yearly_limit_reached');
+    const roachLegacy = mapV1ToLegacyShape(roachEst);
 
-    // Unavailable history routes to staff review rather than silently issuing a price
-    const unavailable = priceStandaloneFireAnt({}, {
-      areaSqFt: 5000,
-      history: { available: false, reason: 'history_unavailable' },
-    });
-    expect(unavailable.price).toBeNull();
-    expect(unavailable.requiresManualReview).toBe(true);
-    expect(unavailable.customQuoteReason).toBe('area_addon_history_unavailable');
+    const savedLabor = GLOBAL.LABOR_RATE;
+    const savedTiers = [...AREA_ADDONS.items.fire_ant_yard.tiers];
+    try {
+      // Mutate globals and toggle gate OFF after save.
+      delete process.env.GATE_ESTIMATOR_NEW_SERVICES_V1;
+      GLOBAL.LABOR_RATE = savedLabor * 2;
+      AREA_ADDONS.items.fire_ant_yard.tiers = [3000, 5000];
 
-    // Rejects selecting BOTH standalone Fire Ant and same-trip fire_ant_yard add-on
-    expect(() => generateEstimate({
+      // Forged client replay flags are stripped by CLIENT_IDENTITY_FIELDS and still refused 400.
+      expect(CLIENT_IDENTITY_FIELDS).toContain('savedNewServicesV1Keys');
+      const forged = sanitizeClientIdentityFields({
+        lawnSqFt: 5000,
+        services: { fireAnt: { areaSqFt: 5000 } },
+        savedEstimateReplay: true,
+        savedNewServicesV1Keys: ['area_addon_fire_ant_yard'],
+      });
+      expect(() => generateEstimate(forged)).toThrow(/disabled/i);
+
+      // Saved Fire Ant replays frozen $129 price via stored pricingKnobs & server replay keys without throwing 400.
+      const savedFaData = { result: fireAntLegacy, engineResult: fireAntEst };
+      const replayedFa = generateEstimate({
+        lawnSqFt: 5000,
+        services: { fireAnt: { areaSqFt: 5000 } },
+        savedEstimateReplay: true,
+        ...areaAddOnReplayOverrides(savedFaData),
+        ...savedNewServicesV1ReplayOverrides(savedFaData),
+      });
+      expect(replayedFa.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard')?.price).toBe(129);
+
+      // Saved Tick replays cleanly when gate is off.
+      const savedTickData = { result: tickLegacy, engineResult: tickEst };
+      const replayedTick = generateEstimate({
+        lawnSqFt: 5000,
+        services: { tickControl: { areaSqFt: 5000 } },
+        savedEstimateReplay: true,
+        ...savedNewServicesV1ReplayOverrides(savedTickData),
+      });
+      expect(replayedTick.lineItems.find((l) => l.service === 'tick_control')?.price).toBe(
+        tickEst.lineItems.find((l) => l.service === 'tick_control')?.price,
+      );
+
+      // Saved auto-priced Commercial German Roach replays $650 auto_estimate when gate is off.
+      const savedRoachData = { result: roachLegacy, engineResult: roachEst };
+      const replayedRoach = generateEstimate({
+        isCommercial: true,
+        homeSqFt: 2500,
+        verifiedActiveMonthlyCommercialPestPlan: true,
+        services: { germanRoach: { severity: 'heavy' } },
+        savedEstimateReplay: true,
+        ...savedNewServicesV1ReplayOverrides(savedRoachData),
+      });
+      expect(replayedRoach.lineItems.find((l) => l.service === 'german_roach')).toMatchObject({
+        price: 650,
+        commercialPricingMode: 'auto_estimate',
+      });
+
+      // Adding Fire Ant during an edit/add-service mutation while gate is off still throws 400.
+      expect(() => generateEstimate({
+        lawnSqFt: 5000,
+        services: { fireAnt: { areaSqFt: 5000 } },
+        savedEstimateReplay: true,
+        addedServiceKeys: ['area_addon_fire_ant_yard'],
+        ...savedNewServicesV1ReplayOverrides(savedFaData),
+      })).toThrow(/disabled/i);
+
+      // Codex P1 fix: pre-unification unstamped Fire Ant rows ($199 @ 5k, $285 @ 15k, no pricingKnobs)
+      // never enter the UNSTAMPED area-add-on fallback and preserve their stored price across replays
+      // whether GATE_ESTIMATOR_NEW_SERVICES_V1 is off OR back on (and stay unstamped across replays).
+      const preUnification5k = {
+        result: { oneTime: { specItems: [{ service: 'area_addon_fire_ant_yard', name: 'Fire Ant Yard Treatment', areaSqFt: 5000, price: 199 }] } },
+      };
+      const preUnification15k = {
+        result: { oneTime: { specItems: [{ service: 'area_addon_fire_ant_yard', name: 'Fire Ant Yard Treatment', areaSqFt: 15000, price: 285 }] } },
+      };
+      expect(areaAddOnReplayOverrides(preUnification5k)).toEqual({});
+      expect(areaAddOnReplayOverrides(preUnification15k)).toEqual({});
+
+      for (const gateVal of [undefined, 'true']) {
+        if (gateVal === undefined) delete process.env.GATE_ESTIMATOR_NEW_SERVICES_V1;
+        else process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = gateVal;
+
+        const r5 = generateEstimate({
+          lawnSqFt: 5000,
+          services: { fireAnt: { areaSqFt: 5000 } },
+          savedEstimateReplay: true,
+          ...areaAddOnReplayOverrides(preUnification5k),
+          ...savedNewServicesV1ReplayOverrides(preUnification5k),
+        });
+        const row5 = r5.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
+        expect(row5).toMatchObject({ price: 199, quoteRequired: false });
+        expect(row5.pricingKnobs).toBeUndefined();
+
+        const r15 = generateEstimate({
+          lawnSqFt: 15000,
+          services: { fireAnt: { areaSqFt: 15000 } },
+          savedEstimateReplay: true,
+          ...areaAddOnReplayOverrides(preUnification15k),
+          ...savedNewServicesV1ReplayOverrides(preUnification15k),
+        });
+        const row15 = r15.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
+        expect(row15).toMatchObject({ price: 285, quoteRequired: false });
+        expect(row15.requiresCustomQuote).toBeUndefined();
+        expect(row15.pricingKnobs).toBeUndefined();
+
+        // Pre-unification Fire Ant quote with a 10% manual discount keeps its $179.10 net amount on replay.
+        const discountedLegacy = generateEstimate({
+          lawnSqFt: 5000,
+          services: { fireAnt: { areaSqFt: 5000 } },
+          savedEstimateReplay: true,
+          manualDiscount: { type: 'PERCENT', value: 10, label: 'Legacy 10%' },
+          ...areaAddOnReplayOverrides(preUnification5k),
+          ...savedNewServicesV1ReplayOverrides(preUnification5k),
+        });
+        const discountedRow = discountedLegacy.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
+        expect(discountedRow).toMatchObject({ price: 199, manualFinalOneTime: 179.1 });
+        expect(discountedLegacy.summary.oneTimeTotal).toBe(179.1);
+      }
+    } finally {
+      GLOBAL.LABOR_RATE = savedLabor;
+      AREA_ADDONS.items.fire_ant_yard.tiers = savedTiers;
+    }
+
+    // New unified Fire Ant quotes are non-discountable under manual discounts too.
+    process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = 'true';
+    const unifiedManualDiscount = generateEstimate({
       lawnSqFt: 5000,
-      services: {
-        fireAnt: { areaSqFt: 5000 },
-        areaAddOns: [{ key: 'fire_ant_yard', areaSqFt: 5000 }],
-      },
-    })).toThrow(/not both/i);
+      services: { fireAnt: { areaSqFt: 5000 } },
+      manualDiscount: { type: 'PERCENT', value: 10, label: 'Should not apply' },
+    });
+    expect(unifiedManualDiscount.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard')).toMatchObject({
+      price: 129,
+      discountable: false,
+    });
+    expect(unifiedManualDiscount.summary.oneTimeTotal).toBe(129);
+
+    // Forged client savedStandaloneFireAntPrice is stripped and cannot override live $129 pricing.
+    process.env.GATE_ESTIMATOR_NEW_SERVICES_V1 = 'true';
+    expect(CLIENT_IDENTITY_FIELDS).toContain('savedStandaloneFireAntPrice');
+    const strippedLegacy = sanitizeClientIdentityFields({
+      lawnSqFt: 5000,
+      services: { fireAnt: { areaSqFt: 5000 } },
+      savedStandaloneFireAntPrice: 199,
+    });
+    const freshLive = generateEstimate(strippedLegacy);
+    expect(freshLive.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard')?.price).toBe(129);
   });
 
   test('fire-ant annual limit recheck stays active when GATE_AREA_ADDONS is off and reads proposal collections', async () => {

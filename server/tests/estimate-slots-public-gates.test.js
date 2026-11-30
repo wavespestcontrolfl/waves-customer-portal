@@ -103,6 +103,7 @@ const TOKEN = 'test-token-abc123';
 let server;
 let base;
 let currentEstimate;
+let currentHoldRow = null;
 // customers row the texting AI's phone-fallback ownership reads (by id).
 let customersById = {};
 let lastFirstArgs;
@@ -116,6 +117,15 @@ beforeAll((done) => {
         where: jest.fn((w) => { id = w?.id; return q; }),
         whereNull: jest.fn(() => q),
         first: jest.fn(async () => customersById[id]),
+      };
+      return q;
+    }
+    if (table === 'scheduled_services') {
+      const q = {
+        where: jest.fn(() => q),
+        whereNull: jest.fn(() => q),
+        whereNotNull: jest.fn(() => q),
+        first: jest.fn(async () => currentHoldRow),
       };
       return q;
     }
@@ -2095,6 +2105,63 @@ describe('multi-hour (>2h) office-schedule hold on public slot and card-intent r
       findLinkedUpcomingAppointment.mockResolvedValue(null);
       resolveCardHoldPolicy.mockReset();
       createCardHoldSetupIntentForEstimate.mockReset();
+    }
+  });
+
+  test('extend revalidates using the held reservation service mode (one-time hold extends on a >2h combined recurring bundle)', async () => {
+    const prevCombo = process.env.GATE_VISIT_COMBINED_CAPACITY;
+    process.env.GATE_VISIT_COMBINED_CAPACITY = 'true';
+    const mixedRow = {
+      id: 'est-mixed-extend',
+      token: TOKEN,
+      status: 'sent',
+      expires_at: null,
+      archived_at: null,
+      show_one_time_option: true,
+      estimate_data: {
+        engineResult: {
+          property: { homeSqFt: 2500, turfSf: 50000 },
+          lineItems: [
+            { service: 'pest_control', monthly: 55, diagnosticEstimatedMinutes: 28 },
+            { service: 'lawn_care', lawnSqFt: 50000, monthly: 179, estimatedOnSiteMinutes: 100 },
+          ],
+        },
+      },
+    };
+    currentEstimate = mixedRow;
+    isStructuralOneTimeOnlyEstimate.mockReturnValue(false);
+    currentHoldRow = {
+      id: HOLD,
+      service_type: 'One-Time Pest Control',
+      service_key_snapshot: 'one_time_pest',
+      notes: 'Accepted service mix: One-Time Pest Control.',
+      reservation_service_mix: null,
+    };
+    slotReservation.extendReservation.mockImplementationOnce(async ({ revalidateEstimate }) => {
+      const refusal = await revalidateEstimate(mixedRow, undefined, { holdRow: currentHoldRow });
+      expect(refusal).toBeNull();
+      return { scheduledServiceId: HOLD, expiresAt: '2030-01-01T10:00:00.000Z' };
+    });
+    try {
+      const ok = await post(`reserve/${HOLD}/extend`, {});
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toMatchObject({ scheduledServiceId: HOLD });
+
+      // Conversely, a recurring combined hold on the same estimate IS refused with 409.
+      currentHoldRow = {
+        id: HOLD,
+        service_type: 'Pest Control',
+        service_key_snapshot: 'pest_quarterly',
+        notes: 'Accepted service mix: Pest Control + Lawn Care.',
+        reservation_service_mix: { version: 2, services: ['pest_control', 'lawn_care'], durations: [60, 105], durationMinutes: 165 },
+      };
+      const refused = await post(`reserve/${HOLD}/extend`, {});
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ multiHourManualScheduling: true });
+    } finally {
+      currentHoldRow = null;
+      if (prevCombo === undefined) delete process.env.GATE_VISIT_COMBINED_CAPACITY;
+      else process.env.GATE_VISIT_COMBINED_CAPACITY = prevCombo;
     }
   });
 });

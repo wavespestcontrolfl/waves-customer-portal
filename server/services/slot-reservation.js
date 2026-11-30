@@ -2929,7 +2929,7 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
       .where({ id: scheduledServiceId, source_estimate_id: estimateId })
       .whereNull('customer_id')
       .whereNotNull('reservation_expires_at')
-      .first('id', 'scheduled_date');
+      .first('id', 'scheduled_date', 'service_type', 'service_key_snapshot', 'notes', 'reservation_service_mix');
     if (!preRow) {
       const err = new Error('reservation not found');
       err.code = 'RESERVATION_NOT_FOUND';
@@ -3008,7 +3008,7 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
       // viewability predicate above does not re-derive. The route owns the
       // predicate and the response bodies; this only enforces the verdict.
       if (typeof revalidateEstimate === 'function') {
-        const refusal = await revalidateEstimate(estimate, trx);
+        const refusal = await revalidateEstimate(estimate, trx, { holdRow: preRow });
         if (refusal) {
           const err = new Error('estimate cannot be self-booked');
           err.code = 'ESTIMATE_NO_BOOKING';

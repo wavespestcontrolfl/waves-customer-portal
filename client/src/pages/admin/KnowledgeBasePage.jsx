@@ -4,7 +4,6 @@ import { BookOpen, Brain, Gauge, ListChecks, Plus, ShieldCheck, Sprout } from "l
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { ActionFeedback, UiSurface } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
-import { getAdminUser } from "../../lib/adminAuth";
 import { adminFetch } from "../../utils/admin-fetch";
 import AuditTab from "./knowledge-base/AuditTab";
 import BrowseTab from "./knowledge-base/BrowseTab";
@@ -44,10 +43,6 @@ function knowledgeBaseTabs(isAdminRole) {
   return isAdminRole
     ? tabs
     : tabs.filter(({ key }) => !OWNER_ONLY_KB_TABS.includes(key));
-}
-
-function staffRole() {
-  return getAdminUser()?.role || null;
 }
 
 function useIsMobile(breakpoint = 768) {
@@ -173,7 +168,6 @@ export default function KnowledgeBasePage({ embedded = false }) {
         <FieldIntelligenceTab
           showFeedback={showFeedback}
           isMobile={isMobile}
-          canRegenerate={staffRole() === "admin"}
           canReviewQueue={isAdminRole}
         />
       )}

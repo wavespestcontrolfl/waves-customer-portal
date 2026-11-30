@@ -62,4 +62,13 @@ describe('knowledge_base reads skip admin-deactivated rows', () => {
     expect(techCalls).toHaveLength(2);
     expect(metaExcludes).toHaveLength(2);
   });
+
+  test('both FTS and ILIKE exclude retired mirror sources (auto-sync, wiki-sync, wiki-import) while allowing NULL source', () => {
+    kbFtsQuery('bifenthrin', false, 5);
+    kbIlikeQuery('%bifenthrin%', false, 5);
+    const mirrorFilters = mockCalls.filter(
+      ([m, sql]) => m === 'whereRaw' && sql === "COALESCE(source, '') NOT IN ('auto-sync', 'wiki-sync', 'wiki-import')",
+    );
+    expect(mirrorFilters).toHaveLength(2);
+  });
 });

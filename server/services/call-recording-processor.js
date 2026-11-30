@@ -11799,13 +11799,29 @@ function buildComplaintCallAlert({ call, customerId, name = null, v2Extraction =
   };
 }
 
+// Outbound calls placed by an admin (`admin-click` follow-up or `admin-callback` from a bell/call log) do not raise a
+// new "call them back" complaint bell: otherwise calling a customer back from a complaint bell immediately echoes a
+// duplicate complaint bell on the same thread. Technician outbound callbacks/calls still ring for admin visibility.
+function isAdminOutboundCall(call) {
+  if (!isOutboundCall(call)) return false;
+  const source = String(call?.source || '').trim();
+  if (source === 'admin-click') return true;
+  if (source === 'admin-callback') {
+    const role = callMetadataObject(call)?.placed_by_role;
+    return !role || role === 'admin';
+  }
+  return false;
+}
+
 // Raise it once per call, right after the label is written. All of these must hold, or nothing rings: this pass
 // wrote complaint_escalated, a customer is known and is not a test customer, the call is not a voice-relay
-// sandbox or tech-line call, it ended in the last 24 hours by the call timeline's own end time (a row inserted
-// after the call with no stamped end has none, so it never rings), and this pass still owns the call: one
-// locked read, in the same transaction as the bell's insert, finds the call at this pass's processing_generation with
-// the label still complaint_escalated (a newer force-reprocess, or no generation known, rings nothing). One bell per call ever: dedupeKey with no dedupeOpenOnly, so a reprocess neither rings again nor re-opens a closed
-// bell. A failure is logged by code and never fails the call. Sends nothing to the customer.
+// sandbox or tech-line call, it is not an outbound admin call (`admin-click` or admin `admin-callback`), it ended in
+// the last 24 hours by the call timeline's own end time (a row inserted after the call with no stamped end has none,
+// so it never rings), and this pass still owns the call: one locked read, in the same transaction as the bell's
+// insert, finds the call at this pass's processing_generation with the label still complaint_escalated (a newer
+// force-reprocess, or no generation known, rings nothing). One bell per call ever: dedupeKey with no dedupeOpenOnly, so
+// a reprocess neither rings again nor re-opens a closed bell. A failure is logged by code and never fails the call.
+// Sends nothing to the customer.
 async function keepComplaintCallAlert({ written, disposition, call, callSid, customerId, v2Extraction, procGeneration, now = new Date() }) {
   if (written !== true || disposition !== 'complaint_escalated') return null;
   if (require('./call-hygiene-guards').isCompetitorOrNonWavesComplaint(v2Extraction)) return null;
@@ -11813,6 +11829,7 @@ async function keepComplaintCallAlert({ written, disposition, call, callSid, cus
     const id = customerId || call.customer_id;
     if (!id || require('./internal-test-customers').isInternalTestCustomerId(id)) return null;
     if (require('./voice-agent/relay-protocol').isInternalCallSource(call.source)) return null;
+    if (isAdminOutboundCall(call)) return null;
     if (procGeneration == null) return null;
     const endedAt = require('../utils/call-timeline').callEndedAt(call);
     if (!endedAt || Number.isNaN(endedAt.getTime()) || now.getTime() - endedAt.getTime() > 24 * 60 * 60 * 1000) return null;

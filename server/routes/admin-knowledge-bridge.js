@@ -98,15 +98,12 @@ router.post('/auto-link', async (req, res, next) => {
 });
 
 // =========================================================================
-// POST /sync — push wiki outcome summaries into Claudeopedia
+// POST /sync — retired 2026-11-29 (owner unification: zero wiki-sync mirrors)
 // =========================================================================
-router.post('/sync', async (req, res, next) => {
-  try {
-    const stats = await KnowledgeBridge.syncToClaudeopedia();
-    res.json({ success: true, ...stats });
-  } catch (err) {
-    next(err);
-  }
+router.post('/sync', (req, res) => {
+  res.status(410).json({
+    error: 'Agronomic wiki to Knowledge Base mirror sync has been retired. Useful lawn notes are archived directly in Knowledge Base articles.',
+  });
 });
 
 // =========================================================================

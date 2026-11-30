@@ -29,9 +29,6 @@ jest.mock('../config/models', () => ({
 jest.mock('../services/photos', () => ({
   getPhotoBase64: jest.fn(),
 }));
-jest.mock('../services/agronomic-wiki', () => ({
-  markOutcomePagesStale: jest.fn(async () => 1),
-}));
 jest.mock('../services/llm/call', () => ({
   dispatchWithFallback: jest.fn(async (policy, payload, { validate } = {}) => {
     const result = await global.__visionDispatch(policy, payload);
@@ -49,7 +46,6 @@ jest.mock('../services/llm/call', () => ({
 const MODELS = require('../config/models');
 const VisionDelta = require('../services/vision-delta');
 const PhotoService = require('../services/photos');
-const AgronomicWiki = require('../services/agronomic-wiki');
 
 function makeDb(responses = {}) {
   const state = { responses, calls: {}, updates: {} };
@@ -129,7 +125,6 @@ beforeEach(() => {
   delete process.env.GATE_VISION_DELTA;
   PhotoService.getPhotoBase64.mockReset();
   PhotoService.getPhotoBase64.mockResolvedValue({ data: 'aGk=', mimeType: 'image/jpeg' });
-  AgronomicWiki.markOutcomePagesStale.mockClear();
   global.__visionDispatch = jest.fn(async () => verdictResponse(GOOD_VERDICT));
 });
 
@@ -203,12 +198,6 @@ describe('scoreOutcome', () => {
     expect(policy).toBe(MODELS.TEXT_POLICIES.visionAnalysis);
     expect(payload.images).toHaveLength(2);
     expect(payload.text).toContain('FIRST image is BEFORE');
-
-    // A persisted score marks the outcome's wiki pages regenerate-eligible
-    expect(AgronomicWiki.markOutcomePagesStale).toHaveBeenCalledTimes(1);
-    expect(AgronomicWiki.markOutcomePagesStale).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'o1' }),
-    );
   });
 
   test('a genuine out-of-range number is clamped, not rejected', async () => {
@@ -330,7 +319,6 @@ describe('scoreOutcome', () => {
     const res = await VisionDelta.scoreOutcome('o1');
     expect(res.ok).toBe(false);
     expect(state.updates.treatment_outcomes).toEqual([{ vision_score_attempts: 1 }]);
-    expect(AgronomicWiki.markOutcomePagesStale).not.toHaveBeenCalled();
   });
 
   test('persistence writes are conditioned on the loaded photo-key pair + still-unscored', async () => {
@@ -356,7 +344,6 @@ describe('scoreOutcome', () => {
     // Exactly one write was ATTEMPTED (the conditioned verdict update) and
     // nothing else — no follow-up stamp, no attempt charge.
     expect(state.updates.treatment_outcomes).toHaveLength(1);
-    expect(AgronomicWiki.markOutcomePagesStale).not.toHaveBeenCalled();
   });
 
   test('failed attempt against a superseded pair is not charged to the new pair', async () => {
@@ -379,27 +366,16 @@ describe('scoreOutcome', () => {
     expect(failRec.ops).toContainEqual(['whereNull', ['vision_scored_at']]);
     expect(failRec.ops).toContainEqual(['where', ['vision_score_attempts', 2]]);
   });
-
-  test('null-score verdicts and failures never stale-flag wiki pages', async () => {
-    useDb({ treatment_outcomes: [OUTCOME] });
-    global.__visionDispatch = jest.fn(async () => verdictResponse({ ...GOOD_VERDICT, comparable: false }));
-    await VisionDelta.scoreOutcome('o1');
-    expect(AgronomicWiki.markOutcomePagesStale).not.toHaveBeenCalled();
-
-    useDb({ treatment_outcomes: [OUTCOME] });
-    global.__visionDispatch = jest.fn(async () => { throw new Error('overloaded'); });
-    await VisionDelta.scoreOutcome('o1');
-    expect(AgronomicWiki.markOutcomePagesStale).not.toHaveBeenCalled();
-  });
 });
 
 // ── setOutcomeBestPhotoKey ─────────────────────────────────────────────────
 
 describe('setOutcomeBestPhotoKey', () => {
-  test('writes the key and guards every vision field behind an IS DISTINCT FROM case', async () => {
+  test('writes the key in one atomic UPDATE with no pre-read and guards every vision field behind IS DISTINCT FROM', async () => {
     const state = useDb({ treatment_outcomes: [] });
     await VisionDelta.setOutcomeBestPhotoKey('o1', 'post_best_photo_key', 'new.jpg');
 
+    expect(state.calls.treatment_outcomes).toHaveLength(1);
     const [patch] = state.updates.treatment_outcomes;
     expect(patch.post_best_photo_key).toBe('new.jpg');
     // Same-key writes must be a no-op on vision state; changed keys clear it —
@@ -411,28 +387,6 @@ describe('setOutcomeBestPhotoKey', () => {
     }
     // attempts reset to 0 for the new pair (fresh 3, and the sweep re-selects)
     expect(patch.vision_score_attempts.__raw).toContain('THEN 0');
-  });
-
-  test('a key change that clears an existing score stale-flags the outcome pages', async () => {
-    const scoredRow = { ...OUTCOME, vision_delta_score: 42, vision_scored_at: new Date('2026-08-10') };
-    useDb({ treatment_outcomes: [scoredRow] });
-    await VisionDelta.setOutcomeBestPhotoKey('o1', 'post_best_photo_key', 'new.jpg');
-    expect(AgronomicWiki.markOutcomePagesStale).toHaveBeenCalledTimes(1);
-    expect(AgronomicWiki.markOutcomePagesStale).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'o1' }),
-    );
-  });
-
-  test('same-key rewrite and never-scored rows do not stale-flag', async () => {
-    // Same key on a scored row — vision state survives, pages still accurate.
-    useDb({ treatment_outcomes: [{ ...OUTCOME, vision_delta_score: 42 }] });
-    await VisionDelta.setOutcomeBestPhotoKey('o1', 'post_best_photo_key', OUTCOME.post_best_photo_key);
-    expect(AgronomicWiki.markOutcomePagesStale).not.toHaveBeenCalled();
-
-    // Changed key on a never-scored row — nothing consumed a score.
-    useDb({ treatment_outcomes: [{ ...OUTCOME, vision_delta_score: null }] });
-    await VisionDelta.setOutcomeBestPhotoKey('o1', 'post_best_photo_key', 'new.jpg');
-    expect(AgronomicWiki.markOutcomePagesStale).not.toHaveBeenCalled();
   });
 
   test('rejects columns outside the photo-key allowlist', async () => {

@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../lib/adminFetch';
 
-// The caller's own rewards scoreboard (GATE_TECH_REWARDS_SCOREBOARD). One request, made when the Scoreboard tab opens
-// (the Staff page's every-load check is useTechScoreboardAvailability): a 404 means the gate is off. status is
-// 'loading' | 'off' | 'ready' | 'error'.
-export default function useTechScoreboard() {
+// The caller's own Monthly Scorecard v2 (GATE_TECH_REWARDS_SCOREBOARD). One request when the tab opens
+// (or when a different month is picked): a 404 means the gate is off. status is 'loading' | 'off' | 'ready' | 'error'.
+export default function useTechScoreboard(month = '') {
   const [state, setState] = useState({ status: 'loading', scoreboard: null, error: '' });
   useEffect(() => {
     const controller = new AbortController();
-    adminFetch('/tech/rewards-scoreboard', { signal: controller.signal })
+    const query = month ? `?month=${encodeURIComponent(month)}` : '';
+    setState(prev => ({ ...prev, status: 'loading', error: '' }));
+    adminFetch(`/tech/rewards-scoreboard${query}`, { signal: controller.signal })
       .then(async response => {
         if (controller.signal.aborted) return;
         if (response.status === 404) { setState({ status: 'off', scoreboard: null, error: '' }); return; }
@@ -22,6 +23,6 @@ export default function useTechScoreboard() {
       })
       .catch(() => { if (!controller.signal.aborted) setState({ status: 'error', scoreboard: null, error: 'Unable to load the scoreboard.' }); });
     return () => controller.abort();
-  }, []);
+  }, [month]);
   return state;
 }

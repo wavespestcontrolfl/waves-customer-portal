@@ -134,83 +134,21 @@ router.get('/:slug(*)', async (req, res, next) => {
 });
 
 // =========================================================================
-// POST /update/:slug(*) — trigger manual update for a page
-// requireAdmin: each update burns a DEEP-model generation call
+// POST /update/:slug(*) — retired 2026-11-29 (owner unification)
 // =========================================================================
-router.post('/update/:slug(*)', requireAdmin, async (req, res, next) => {
-  try {
-    const page = await wiki.getPage(req.params.slug);
-    if (!page) return res.status(404).json({ error: 'Page not found' });
-
-    let updated;
-    if (page.category === 'product') {
-      const productName = page.title.replace(/^Product:\s*/i, '');
-      updated = await wiki.updateProductPage(productName);
-    } else if (page.category === 'track') {
-      updated = await wiki.updateTrackPage(wiki.trackIdFromPage(page));
-    } else if (page.category === 'condition') {
-      const conditionName = page.title.replace(/^Condition:\s*/i, '');
-      updated = await wiki.updateConditionPage(conditionName);
-    } else if (page.category === 'seasonal') {
-      const monthNames = ['january','february','march','april','may','june','july','august','september','october','november','december'];
-      const monthSlug = page.slug.replace('seasonal/', '');
-      const monthIdx = monthNames.indexOf(monthSlug);
-      if (monthIdx >= 0) {
-        updated = await wiki.updateSeasonalPage(monthIdx + 1);
-      }
-    }
-
-    if (!updated) {
-      return res.status(400).json({ error: 'Could not update page — no data or unsupported category' });
-    }
-
-    res.json({ success: true, page: updated });
-  } catch (err) {
-    next(err);
-  }
+router.post('/update/:slug(*)', requireAdmin, (req, res) => {
+  res.status(410).json({
+    error: 'Agronomic wiki AI page regeneration has been retired. Useful lawn notes are archived in Knowledge Base articles.',
+  });
 });
 
 // =========================================================================
-// POST /generate — generate a new page
-// Body: { category, subject }
-// requireAdmin: each generation burns a DEEP-model call
+// POST /generate — retired 2026-11-29 (owner unification)
 // =========================================================================
-router.post('/generate', requireAdmin, async (req, res, next) => {
-  try {
-    const { category, subject } = req.body;
-    if (!category || !subject) {
-      return res.status(400).json({ error: 'category and subject are required' });
-    }
-
-    let page;
-    if (category === 'product') {
-      page = await wiki.updateProductPage(subject);
-    } else if (category === 'condition') {
-      page = await wiki.updateConditionPage(subject);
-    } else if (category === 'track') {
-      page = await wiki.updateTrackPage(subject);
-    } else if (category === 'seasonal') {
-      const monthNum = parseInt(subject);
-      if (monthNum >= 1 && monthNum <= 12) {
-        page = await wiki.updateSeasonalPage(monthNum);
-      } else {
-        return res.status(400).json({ error: 'For seasonal category, subject must be a month number (1-12)' });
-      }
-    } else {
-      // Generic page generation
-      const slug = `${category}/${subject.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-      const result = await wiki.generatePage(slug, category, { outcomes: [] }, subject);
-      page = result?.entry || null;
-    }
-
-    if (!page) {
-      return res.status(400).json({ error: 'Could not generate page — no data available' });
-    }
-
-    res.json({ success: true, page });
-  } catch (err) {
-    next(err);
-  }
+router.post('/generate', requireAdmin, (req, res) => {
+  res.status(410).json({
+    error: 'Agronomic wiki AI page generation has been retired. Useful lawn notes are archived in Knowledge Base articles.',
+  });
 });
 
 module.exports = router;

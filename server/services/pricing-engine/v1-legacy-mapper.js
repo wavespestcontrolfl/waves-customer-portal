@@ -235,6 +235,16 @@ function areaAddOnFields(li = {}) {
   };
 }
 
+function standaloneFireAntSpecFields(li = {}) {
+  const fields = {};
+  if (Number(li.tierSqFt) > 0) fields.tierSqFt = Number(li.tierSqFt);
+  if (li.service === 'area_addon_fire_ant_yard') {
+    if (li.discountable === false) fields.discountable = false;
+    if (li.pricingKnobs && typeof li.pricingKnobs === 'object') fields.pricingKnobs = li.pricingKnobs;
+  }
+  return fields;
+}
+
 function planLabelFor(li = {}) {
   return PLAN_LABELED_SERVICES.has(li.service) && li.name ? li.name : null;
 }
@@ -893,6 +903,8 @@ function mapV1ToLegacyShape(v1Result) {
   // lawn → pest → tree_shrub → mosquito → termite_bait.
   // perTreatment + visitsPerYear are forwarded so the customer-facing estimate
   // can render per-application pricing per service.
+  const hasEnlargedRecurringMember = (v1Result.lineItems || [])
+    .some((item) => item && (Number(item.estimatedOnSiteMinutes) > 60 || Number(item.installEstimatedOnSiteMinutes) > 60));
   const services = [];
   const svcAdd = (name, li, extra = {}) => {
     if (!li) return;
@@ -909,11 +921,13 @@ function mapV1ToLegacyShape(v1Result) {
       ? Number(li.annualAfterDiscount) : null;
     const manualFinalAnnual = Number.isFinite(Number(li.manualFinalAnnual))
       ? Number(li.manualFinalAnnual) : null;
+    const estMin = Number(li.estimatedOnSiteMinutes);
+    const keepEstMin = estMin > 60 || (hasEnlargedRecurringMember && estMin > 0);
     services.push({
       name, mo, monthly: mo, perTreatment, visitsPerYear,
       ...(annualAfterDiscount != null ? { annualAfterDiscount } : {}),
       ...(manualFinalAnnual != null ? { manualFinalAnnual } : {}),
-      ...(Number(li.estimatedOnSiteMinutes) > 60 ? { estimatedOnSiteMinutes: Math.round(Number(li.estimatedOnSiteMinutes)) } : {}),
+      ...(keepEstMin ? { estimatedOnSiteMinutes: Math.round(estMin) } : {}),
       ...(li.multiDay === true ? { multiDay: true } : {}),
       ...measurementMetadataFields(li), ...extra,
     });
@@ -1259,8 +1273,9 @@ function mapV1ToLegacyShape(v1Result) {
         ...(li.catalogServiceKey ? { catalogServiceKey: li.catalogServiceKey } : {}),
         ...(li.addOnKey ? { addOnKey: li.addOnKey } : {}),
         ...(Number(li.areaSqFt) > 0 ? { areaSqFt: Number(li.areaSqFt) } : {}),
-      ...(Number(li.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(li.onSiteMinutes)) } : {}),
-      ...require('./service-duration').mappedBigJobDurationFields(li),
+        ...(Number(li.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(li.onSiteMinutes)) } : {}),
+        ...standaloneFireAntSpecFields(li),
+        ...require('./service-duration').mappedBigJobDurationFields(li),
         // Accepted NET after a manual discount hit this specialty line —
         // `price` stays GROSS, same contract as the ONE_TIME_SERVICES
         // branch. Zero is a real accepted value.

@@ -214,7 +214,7 @@ Price table, "carrier" = the first priced add-on of the group, "other" = every f
 |---|---|---|---|---|---|---|---|
 | `bed_pre_emergent` | Snapshot 2.5TG, 3.45 lb/1K | 1,000 / 2,000 / 3,500 | $99 / $139 / $199 | $49 / $89 / $149 | $69 / $109 / $169 | $49 / $89 / $149 | 4 in 12 months, 60 days apart |
 | `lawn_insect_spot` | Arena 50 WDG, 0.147 oz/1K (Florida 2(ee) rate; St. Augustine only, any other or unknown grass is a custom quote; treated area) | 1,000 / 2,000 / 3,500 | $79 / $89 / $109 | $29 / $39 / $59 | $49 / $59 / $79 | $29 / $39 / $59 | 2 in 12 months, 8 weeks apart |
-| `fire_ant_yard` | Topchoice, 2 lb/1K | 3,000 / 5,000 / 8,000 | $99 / $129 / $169 | $49 / $79 / $119 | $69 / $99 / $139 | $49 / $79 / $119 | 1 in 12 months |
+| `fire_ant_yard` | Topchoice, 2 lb/1K | 3,000 / 5,000 / 8,000 / 12,000 / 16,000 / 20,000 | $99 / $129 / $169 / $219 / $269 / $319 | $49 / $79 / $119 / $169 / $219 / $269 | $69 / $99 / $139 / $189 / $239 / $289 | $49 / $79 / $119 / $169 / $219 / $269 | 1 in 12 months |
 | `lawn_insect_preventive` | Acelepryn, 0.184 fl oz/1K | 3,000 / 5,000 / 8,000 | $99 / $119 / $149 | $49 / $69 / $99 | $69 / $89 / $119 | $49 / $69 / $99 | 1 in 12 months |
 | `hardscape_weed` | Roundup QuikPro SC Total, 16 fl oz/1K (label rate; hard surfaces and bare ground only) | 1,000 / 2,000 / 3,500 | $119 / $179 / $259 | $69 / $129 / $209 | $89 / $149 / $229 | $69 / $129 / $209 | 2 in 12 months |
 | `web_sweep` | labor only, flat | — | $89 | $39 | $59 | $39 | none |

@@ -23,15 +23,25 @@ const DEFAULTS = require('./pricing-engine/constants').areaAddOnPricingDefaults(
 // default is its fallback.
 const UNSTAMPED = require('../models/migrations/20261010110000_area_addon_pricing_config').SEED;
 const { areaAddOnKnobsFor } = require('./pricing-engine/area-addon-config');
-const { storedAreaAddOnRows } = require('./estimate-result-container');
+const { storedAreaAddOnRows, storedStandaloneFireAntRows } = require('./estimate-result-container');
 
 // Every stored row of a priced area add-on, from the authoritative container (a revision's stale
 // `engineResult` never supplies a knob stamp for an add-on the revision removed).
+const rowAddOnKey = (row) => (typeof row?.addOnKey === 'string' && row.addOnKey)
+  || (row?.service === 'area_addon_fire_ant_yard' ? 'fire_ant_yard' : null);
+
 function pricedAddOnRows(estData) {
   // Priced by ANY amount field the booking reads (area-addon-limits isSoldAddOnRow): a row sold through `amount`, `total` or a
-  // discounted field freezes its knobs too.
+  // discounted field freezes its knobs too. Stamped standalone Fire Ant rows (`area_addon_fire_ant_yard`) ride the same freeze;
+  // unstamped pre-unification standalone rows used the legacy $199 pricer (never the area-add-on table), so they stay out here.
   const { isSoldAddOnRow } = require('./area-addon-limits');
-  return storedAreaAddOnRows(estData).filter((row) => isSoldAddOnRow(row) && Object.prototype.hasOwnProperty.call(DEFAULTS.items, row.addOnKey));
+  const rows = [
+    ...storedAreaAddOnRows(estData),
+    ...storedStandaloneFireAntRows(estData)
+      .filter((row) => row.pricingKnobs && typeof row.pricingKnobs === 'object')
+      .map((row) => ({ ...row, addOnKey: rowAddOnKey(row) })),
+  ];
+  return rows.filter((row) => isSoldAddOnRow(row) && Object.prototype.hasOwnProperty.call(DEFAULTS.items, row.addOnKey));
 }
 
 function areaAddOnKnobSignalForReplay(estDataRaw) {
