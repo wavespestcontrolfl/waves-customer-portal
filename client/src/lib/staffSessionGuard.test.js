@@ -47,4 +47,25 @@ describe('installStaffSessionGuard', () => {
     expect(onEnrollmentRequired).toHaveBeenCalledTimes(1);
     expect(onRejected).not.toHaveBeenCalled();
   });
+
+  it('skips onRejected when a 401 TOKEN_EXPIRED is silently refreshed, and rejects when refresh fails or token is revoked', async () => {
+    let token = 'expired-a';
+    const onRejected = vi.fn();
+    const onExpired = vi.fn(async () => {
+      token = 'fresh-b';
+      return true;
+    });
+    const make401 = (code) => ({ status: 401, clone: () => ({ json: async () => ({ code }) }) });
+    const target = {
+      fetch: vi.fn(async (url) => make401(url.endsWith('/revoked') ? 'TOKEN_REVOKED' : 'TOKEN_EXPIRED')),
+    };
+    installStaffSessionGuard({ getToken: () => token, onRejected, onExpired, target });
+
+    await target.fetch('/api/admin/expired', { headers: { Authorization: 'Bearer expired-a' } });
+    expect(onExpired).toHaveBeenCalledWith('expired-a');
+    expect(onRejected).not.toHaveBeenCalled();
+
+    await target.fetch('/api/admin/revoked', { headers: { Authorization: 'Bearer fresh-b' } });
+    expect(onRejected).toHaveBeenCalledTimes(1);
+  });
 });

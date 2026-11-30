@@ -1,0 +1,117 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  _resetRefreshSessionState,
+  isTokenExpiredJwt,
+  loadStaffOfflinePass,
+  notifyServerLogout,
+  refreshAdminSession,
+  tokenExpiresWithin,
+} from './adminAuth';
+
+function makeJwt(expSec, sig = 'sig-a') {
+  const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).replace(/=/g, '');
+  const payload = btoa(JSON.stringify({ exp: expSec })).replace(/=/g, '');
+  return `${header}.${payload}.${sig}`;
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  _resetRefreshSessionState();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  _resetRefreshSessionState();
+});
+
+describe('adminAuth token expiry & silent refresh', () => {
+  it('distinguishes real expired JWTs from non-JWT test tokens', () => {
+    const now = 1_700_000_000_000;
+    const expired = makeJwt(Math.floor(now / 1000) - 60);
+    const soon = makeJwt(Math.floor(now / 1000) + 3600);
+    const fresh = makeJwt(Math.floor(now / 1000) + 8 * 3600);
+
+    expect(isTokenExpiredJwt(expired, now)).toBe(true);
+    expect(isTokenExpiredJwt(soon, now)).toBe(false);
+    expect(isTokenExpiredJwt('desktop-jwt', now)).toBe(false);
+
+    expect(tokenExpiresWithin(soon, 2 * 3600 * 1000, now)).toBe(true);
+    expect(tokenExpiresWithin(fresh, 2 * 3600 * 1000, now)).toBe(false);
+    expect(tokenExpiresWithin('desktop-jwt', 2 * 3600 * 1000, now)).toBe(false);
+  });
+
+  it('deduplicates concurrent refreshes, updates offline pass binding, and sends X-Waves-Refresh + credentials', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const oldToken = makeJwt(nowSec - 10, 'old-sig');
+    const newToken = makeJwt(nowSec + 12 * 3600, 'new-sig');
+    const user = { id: 'tech-1', name: 'Owner', role: 'admin', mustChangePassword: false };
+    localStorage.setItem('waves_admin_token', oldToken);
+
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ token: newToken, user }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const [a, b] = await Promise.all([
+      refreshAdminSession(oldToken),
+      refreshAdminSession(oldToken),
+    ]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/admin/auth/refresh',
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'X-Waves-Refresh': '1' },
+      }),
+    );
+    expect(a).toEqual({ token: newToken, user });
+    expect(b).toEqual({ token: newToken, user });
+    expect(localStorage.getItem('waves_admin_token')).toBe(newToken);
+    expect(loadStaffOfflinePass(newToken)).toEqual(user);
+  });
+
+  it('never resurrects a session that signed out while refresh was in flight', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const oldToken = makeJwt(nowSec - 10, 'old-sig');
+    const newToken = makeJwt(nowSec + 12 * 3600, 'new-sig');
+    localStorage.setItem('waves_admin_token', oldToken);
+
+    let resolveFetch;
+    const fetchMock = vi.fn(() => new Promise((resolve) => { resolveFetch = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pending = refreshAdminSession(oldToken);
+    localStorage.removeItem('waves_admin_token');
+    resolveFetch({ ok: true, status: 200, json: async () => ({ token: newToken, user: { id: 't1', role: 'admin' } }) });
+
+    expect(await pending).toBeNull();
+    expect(localStorage.getItem('waves_admin_token')).toBeNull();
+  });
+
+  it('stops retrying refresh after a definitive 401 for the same token and sends credentials on logout', async () => {
+    localStorage.setItem('waves_admin_token', 'expired-jwt');
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await refreshAdminSession('expired-jwt')).toBeNull();
+    expect(await refreshAdminSession('expired-jwt')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await notifyServerLogout('expired-jwt');
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/admin/auth/logout',
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'include',
+        keepalive: true,
+        headers: { Authorization: 'Bearer expired-jwt' },
+      }),
+    );
+  });
+});

@@ -42,14 +42,31 @@ function tokenBinding(token) {
   return parts.length === 3 && parts[2] ? parts[2] : null;
 }
 
-function tokenUnexpired(token, now = Date.now()) {
+function parseTokenExpMs(token) {
   try {
-    const segment = String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const parts = String(token || '').split('.');
+    if (parts.length !== 3 || !parts[1]) return null;
+    const segment = parts[1].replace(/-/g, '+').replace(/_/g, '/');
     const { exp } = JSON.parse(atob(segment.padEnd(Math.ceil(segment.length / 4) * 4, '=')));
-    return typeof exp === 'number' && exp * 1000 > now;
+    return typeof exp === 'number' && Number.isFinite(exp) ? exp * 1000 : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function tokenUnexpired(token, now = Date.now()) {
+  const expMs = parseTokenExpMs(token);
+  return expMs !== null && expMs > now;
+}
+
+export function isTokenExpiredJwt(token, now = Date.now()) {
+  const expMs = parseTokenExpMs(token);
+  return expMs !== null && expMs <= now;
+}
+
+export function tokenExpiresWithin(token, windowMs, now = Date.now()) {
+  const expMs = parseTokenExpMs(token);
+  return expMs !== null && expMs <= now + windowMs;
 }
 
 // Pass format version. 2 = written by a build that checks the two-step
@@ -103,15 +120,83 @@ export function getAdminDisplayName(fallback = 'Tech') {
   return user?.name || localStorage.getItem('techName') || localStorage.getItem('adminName') || fallback;
 }
 
-// Best-effort server logout (clears HttpOnly waves_staff_device MFA cookie and
-// disconnects live sockets). Must be called BEFORE removing waves_admin_token
-// from localStorage. Never rejects.
+let inFlightRefresh = null;
+let inFlightRefreshForToken = null;
+let lastFailedRefreshToken = null;
+
+export function _resetRefreshSessionState() {
+  inFlightRefresh = null;
+  inFlightRefreshForToken = null;
+  lastFailedRefreshToken = null;
+}
+
+// Exchanges the HttpOnly waves_admin_refresh cookie for a fresh 12h access
+// token. Deduplicates concurrent callers for the same token and refuses to
+// resurrect a signed-out session or overwrite another tab's newer login.
+export async function refreshAdminSession(expectedToken = null, { signal } = {}) {
+  if (typeof fetch !== 'function') return null;
+  const current = getAdminAuthToken();
+  if (!current) return null;
+  if (expectedToken && current !== expectedToken) {
+    return { token: current, user: getAdminUser() };
+  }
+  const targetToken = expectedToken || current;
+  if (lastFailedRefreshToken && lastFailedRefreshToken === targetToken) return null;
+  if (inFlightRefresh && inFlightRefreshForToken === targetToken) return inFlightRefresh;
+
+  const run = (async () => {
+    const response = await fetch(`${API_BASE}/admin/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Waves-Refresh': '1' },
+      ...(signal ? { signal } : {}),
+    });
+    if (!response?.ok) {
+      if (response?.status === 401 || response?.status === 403) {
+        lastFailedRefreshToken = targetToken;
+      }
+      return null;
+    }
+    const data = await response.json().catch(() => null);
+    if (!data?.token || typeof data.token !== 'string') return null;
+    const latest = getAdminAuthToken();
+    if (!latest || latest !== targetToken) return null;
+    lastFailedRefreshToken = null;
+    try {
+      localStorage.setItem('waves_admin_token', data.token);
+      if (data.user) {
+        localStorage.setItem('waves_admin_user', JSON.stringify(data.user));
+        saveStaffOfflinePass(data.token, data.user);
+      }
+    } catch {
+      return null;
+    }
+    return { token: data.token, user: data.user || getAdminUser() };
+  })();
+
+  inFlightRefresh = run;
+  inFlightRefreshForToken = targetToken;
+  try {
+    return await run;
+  } finally {
+    if (inFlightRefresh === run) {
+      inFlightRefresh = null;
+      inFlightRefreshForToken = null;
+    }
+  }
+}
+
+// Best-effort server logout (revokes access + refresh token jtis, clears
+// HttpOnly cookies, and disconnects live sockets). Must be called BEFORE
+// removing waves_admin_token from localStorage. Never rejects.
 export function notifyServerLogout(token) {
+  lastFailedRefreshToken = null;
   const authToken = token || getAdminAuthToken();
   if (!authToken || typeof fetch !== 'function') return Promise.resolve();
   try {
     return Promise.resolve(fetch(`${API_BASE}/admin/auth/logout`, {
       method: 'POST',
+      credentials: 'include',
       keepalive: true,
       headers: { Authorization: `Bearer ${authToken}` },
     })).catch(() => {});
@@ -165,6 +250,7 @@ export function releaseWebPushOnSignOut(token) {
 // keys (unless another tab already replaced the session), and redirects to
 // /admin/login preserving the current ?next= path.
 export function handleAdminUnauthorized(sentToken) {
+  lastFailedRefreshToken = null;
   const current = getAdminAuthToken();
   if (!sentToken || !current || current === sentToken) {
     clearStaffDeviceData();

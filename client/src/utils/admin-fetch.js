@@ -19,7 +19,7 @@
 // don't get the 429 grace path. Migrate as touched.
 
 import { countRequestWait } from '../lib/portalVersion';
-import { handleAdminUnauthorized } from '../lib/adminAuth';
+import { handleAdminUnauthorized, refreshAdminSession } from '../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const MAX_RETRIES = 1;
@@ -61,12 +61,54 @@ async function plainTextError(r) {
   return /^\s*<(!doctype|html)/i.test(text) ? '' : text;
 }
 
+async function readUnauthorizedCode(r) {
+  if (typeof r?.clone !== 'function') return 'UNAUTHENTICATED';
+  try {
+    const body = await r.clone().json();
+    return body?.code || 'UNAUTHENTICATED';
+  } catch {
+    return 'UNAUTHENTICATED';
+  }
+}
+
+async function tryRefreshForRetry(sentToken, signal) {
+  if (!sentToken || signal?.aborted) return false;
+  try {
+    const refreshed = await refreshAdminSession(sentToken, { signal });
+    return Boolean(refreshed?.token && refreshed.token !== sentToken);
+  } catch {
+    return false;
+  }
+}
+
+async function buildFailedResponseError(r) {
+  // Try to surface the server's error string when present, otherwise
+  // fall back to status text. Don't blow up if the body isn't JSON.
+  let serverMsg = '';
+  let serverCode = null;
+  let serverBody = null;
+  try {
+    const body = await r.clone().json();
+    serverMsg = body?.error;
+    serverCode = body?.code;
+    serverBody = body;
+  } catch {
+    serverMsg = await plainTextError(r);
+  }
+  const err = new Error(serverMsg || `Request failed (${r.status}${r.statusText ? ` ${r.statusText}` : ''})`);
+  err.status = r.status;
+  if (serverCode) err.code = serverCode;
+  if (serverBody && typeof serverBody === 'object') err.details = serverBody;
+  return err;
+}
+
 // redirectOn401: false hands a 401 back to the caller without navigating
 // (a caller that must first check the answer still belongs to the stored
 // token, e.g. the field workspace's staff check).
 export async function adminFetch(path, { redirectOn401 = true, ...options } = {}) {
   let attempt = 0;
-   
+  let refreshedOnce = false;
+
   while (true) {
     const sentToken = localStorage.getItem('waves_admin_token') || '';
     const r = await fetch(`${API_BASE}${path}`, {
@@ -80,10 +122,15 @@ export async function adminFetch(path, { redirectOn401 = true, ...options } = {}
     });
 
     if (r.status === 401) {
+      const serverCode = await readUnauthorizedCode(r);
+      if (serverCode === 'TOKEN_EXPIRED' && !refreshedOnce) {
+        refreshedOnce = true;
+        if (await tryRefreshForRetry(sentToken, options.signal)) continue;
+      }
       if (redirectOn401) handleAdminUnauthorized(sentToken);
       const err = new Error('Session expired');
       err.status = 401;
-      err.code = 'UNAUTHENTICATED';
+      err.code = serverCode;
       throw err;
     }
 
@@ -105,24 +152,7 @@ export async function adminFetch(path, { redirectOn401 = true, ...options } = {}
     }
 
     if (!r.ok) {
-      // Try to surface the server's error string when present, otherwise
-      // fall back to status text. Don't blow up if the body isn't JSON.
-      let serverMsg = '';
-      let serverCode = null;
-      let serverBody = null;
-      try {
-        const body = await r.clone().json();
-        serverMsg = body?.error;
-        serverCode = body?.code;
-        serverBody = body;
-      } catch {
-        serverMsg = await plainTextError(r);
-      }
-      const err = new Error(serverMsg || `Request failed (${r.status}${r.statusText ? ` ${r.statusText}` : ''})`);
-      err.status = r.status;
-      if (serverCode) err.code = serverCode;
-      if (serverBody && typeof serverBody === 'object') err.details = serverBody;
-      throw err;
+      throw await buildFailedResponseError(r);
     }
 
     if (r.status === 204) return null;

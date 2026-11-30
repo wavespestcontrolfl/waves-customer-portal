@@ -34,11 +34,38 @@ function requestParts(input, init) {
   return { url, auth };
 }
 
+async function readResponseCode(response) {
+  if (typeof response?.clone !== 'function') return null;
+  try {
+    const body = await response.clone().json();
+    return body?.code || null;
+  } catch {
+    return null;
+  }
+}
+
+async function tryRefreshExpired(response, token, onExpired) {
+  if (typeof onExpired !== 'function') return false;
+  const code = await readResponseCode(response);
+  if (code !== 'TOKEN_EXPIRED') return false;
+  try {
+    return Boolean(await onExpired(token));
+  } catch {
+    return false;
+  }
+}
+
 // `onEnrollmentRequired` (optional): a 403 MFA_ENROLLMENT_REQUIRED for the
 // current token (GATE_ADMIN_MFA_ENFORCE) is the same kind of verdict on the
 // session; the body is read from a clone, in the background, so the caller's
 // response is untouched.
-export function installStaffSessionGuard({ getToken, onRejected, onEnrollmentRequired = null, target = globalThis }) {
+export function installStaffSessionGuard({
+  getToken,
+  onRejected,
+  onEnrollmentRequired = null,
+  onExpired = null,
+  target = globalThis,
+}) {
   const original = target.fetch;
   if (typeof original !== 'function') return () => {};
   // Once per token: a later login gets a fresh guard.
@@ -51,8 +78,11 @@ export function installStaffSessionGuard({ getToken, onRejected, onEnrollmentReq
       const { url, auth } = requestParts(input, init);
       const forCurrentSession = Boolean(token) && API_PATH.test(url) && auth === `Bearer ${token}`;
       if (firedFor !== token && response?.status === 401 && forCurrentSession && !NOT_SESSION_401.some((re) => re.test(url))) {
-        firedFor = token;
-        onRejected();
+        const refreshed = await tryRefreshExpired(response, token, onExpired);
+        if (!refreshed && firedFor !== token && getToken() === token) {
+          firedFor = token;
+          onRejected();
+        }
       }
       if (onEnrollmentRequired && enrollmentFiredFor !== token && response?.status === 403 && forCurrentSession
         && typeof response.clone === 'function') {
