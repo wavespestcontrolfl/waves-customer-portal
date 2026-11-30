@@ -235,6 +235,16 @@ function areaAddOnFields(li = {}) {
   };
 }
 
+function standaloneFireAntSpecFields(li = {}) {
+  const fields = {};
+  if (Number(li.tierSqFt) > 0) fields.tierSqFt = Number(li.tierSqFt);
+  if (li.service === 'area_addon_fire_ant_yard') {
+    if (li.discountable === false) fields.discountable = false;
+    if (li.pricingKnobs && typeof li.pricingKnobs === 'object') fields.pricingKnobs = li.pricingKnobs;
+  }
+  return fields;
+}
+
 function planLabelFor(li = {}) {
   return PLAN_LABELED_SERVICES.has(li.service) && li.name ? li.name : null;
 }
@@ -1257,6 +1267,7 @@ function mapV1ToLegacyShape(v1Result) {
         ...(li.addOnKey ? { addOnKey: li.addOnKey } : {}),
         ...(Number(li.areaSqFt) > 0 ? { areaSqFt: Number(li.areaSqFt) } : {}),
         ...(Number(li.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(li.onSiteMinutes)) } : {}),
+        ...standaloneFireAntSpecFields(li),
         // Accepted NET after a manual discount hit this specialty line —
         // `price` stays GROSS, same contract as the ONE_TIME_SERVICES
         // branch. Zero is a real accepted value.

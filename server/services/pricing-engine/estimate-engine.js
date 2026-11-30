@@ -313,7 +313,7 @@ const {
   pricePestControlUnitBand, priceOneTimePestUnitBand, unitBandQuoteRequiredLine,
   priceTrenching, priceBoraCare, pricePreSlabTermiticide, pricePreSlabTermidor, normalizePreSlabTermiticideProduct,
   priceGermanRoach, priceCommercialGermanRoach, priceGermanRoachInitial,
-  priceStandaloneFireAnt, priceTickControl, priceBedBugTreatment, priceWDO, priceFlea,
+  priceFireAntYardStandalone, priceTickControl, priceBedBugTreatment, priceWDO, priceFlea,
   priceTopDressing, priceDethatching, priceAreaAddOnList, assertAreaAddOnHostVisit,
   pricePlugging, pluggingAreaRequiredLine, priceFoamDrill, priceRecurringFoam, priceStingingInsect, priceExclusion, priceRodentExclusionV2, priceRodentGuarantee, barrelMeasurementHold,
   calculatePluggingPrice, calculateFoamPrice, calculateStingingPrice,
@@ -1156,6 +1156,34 @@ function legacyOneTimePestBuffer(input, serviceKey = null) {
 const PEST_ABOVE_TABLE_SERVICES = new Set(['pest_control', 'one_time_pest']);
 function legacyPestAboveTable(input) {
   return input?.legacyPestAboveTable === true;
+}
+
+function resolveNewServicesV1ReplayState(input, newServicesV1Live) {
+  const isAdded = (key) => Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes(key);
+  const replayAllows = (key, requireExplicitKey = false) => {
+    if (input?.savedEstimateReplay !== true) return false;
+    if (Array.isArray(input.savedNewServicesV1Keys)) {
+      return input.savedNewServicesV1Keys.includes(key);
+    }
+    return !requireExplicitKey;
+  };
+  const fireAntAllowed = newServicesV1Live
+    || (!isAdded('area_addon_fire_ant_yard') && replayAllows('area_addon_fire_ant_yard'));
+  const legacyPrice = Number(input?.savedStandaloneFireAntPrice);
+  const legacyFireAntPriceReplay = input?.savedEstimateReplay === true
+    && !isAdded('area_addon_fire_ant_yard')
+    && Number.isFinite(legacyPrice)
+    && legacyPrice > 0
+    ? legacyPrice
+    : undefined;
+  return {
+    commercialGermanRoachAllowed: newServicesV1Live
+      || (!isAdded('german_roach') && replayAllows('commercial_german_roach', true)),
+    fireAntAllowed,
+    tickControlAllowed: newServicesV1Live
+      || (!isAdded('tick_control') && replayAllows('tick_control')),
+    legacyFireAntPriceReplay,
+  };
 }
 
 // Whole-home sizing (owner 2026-11-26 "whole home"): the bed bug treatment and the yearly rodent guarantee price on the home's
@@ -2460,7 +2488,8 @@ function generateEstimate(input) {
     lineItems.push(result);
   }
   const newServicesV1Live = require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true;
-  if (services.germanRoach && property.isCommercial && newServicesV1Live) {
+  const newServicesV1Replay = resolveNewServicesV1ReplayState(input, newServicesV1Live);
+  if (services.germanRoach && property.isCommercial && newServicesV1Replay.commercialGermanRoachAllowed) {
     const grOpts = serviceOptions(services.germanRoach);
     const hasBundledMonthlyCommercialPest = lineItems.some((line) => line
       && (line.service === 'pest_control' || line.service === 'commercial_pest')
@@ -2538,7 +2567,7 @@ function generateEstimate(input) {
     });
     lineItems.push(result);
   }
-  if ((services.fireAnt || services.tickControl) && !newServicesV1Live) {
+  if ((services.fireAnt && !newServicesV1Replay.fireAntAllowed) || (services.tickControl && !newServicesV1Replay.tickControlAllowed)) {
     throw buildPricingError(
       'Standalone Fire Ant and Tick Control pricing is currently disabled on the server.',
       400,
@@ -2555,7 +2584,12 @@ function generateEstimate(input) {
   if (services.fireAnt && !useCommercialManualQuote(services.fireAnt, 'pest_control')) {
     const faOpts = serviceOptions(services.fireAnt);
     const explicitArea = Math.max(0, Number(faOpts.areaSqFt) || 0);
-    const result = priceStandaloneFireAnt(property, { ...faOpts, history: services.areaAddOnHistory });
+    const result = priceFireAntYardStandalone(property, {
+      ...faOpts,
+      history: services.areaAddOnHistory,
+      pricingKnobs: input.areaAddOnPricingKnobs,
+      legacyPriceReplay: newServicesV1Replay.legacyFireAntPriceReplay,
+    });
     if (explicitArea <= 0 && (property.turfConfidence === 'LOW' || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT')))) {
       result.price = null;
       result.quoteRequired = true;
@@ -2698,9 +2732,7 @@ function generateEstimate(input) {
     const result = priceTopDressing(
       explicitArea || property.lawnSqFt,
       services.topDressing.depth || 'eighth',
-      // An explicit top-dress area (e.g. just the front or back yard) is the
-      // exact area to price — pass hasRecurringLawn=true so priceTopDressing
-      // skips its 0.65 non-recurring reduction and uses the entered area as-is.
+      // Full-lawn and partial top-dressing estimates both use the full 1.0x entered/measured area.
       explicitArea > 0 ? true : !!services.lawn
     );
     // Surface the scoped area on the customer-visible row so a partial quote

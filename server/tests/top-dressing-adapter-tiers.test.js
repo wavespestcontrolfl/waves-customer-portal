@@ -109,8 +109,9 @@ describe('top dressing adapter (quote-only)', () => {
     const fullLine = fullLawn.lineItems.find((line) => line.service === 'top_dressing');
     const partialLine = partial.lineItems.find((line) => line.service === 'top_dressing');
 
-    // The audit number stays on the raw engine line: the explicit area is used
-    // as-is, bypassing the 0.65 non-recurring reduction of the full-lawn path.
+    // Full-lawn and partial top-dressing estimates both price off 1.0x area (no 0.65 non-recurring discount).
+    expect(fullLine.price).toBe(priceTopDressing(16000, 'eighth', false).price);
+    expect(priceTopDressing(16000, 'eighth', false).price).toBe(priceTopDressing(16000, 'eighth', true).price);
     expect(partialLine.price).toBe(priceTopDressing(8000, 'eighth', true).price);
     expect(partialLine.price).toBeLessThan(fullLine.price);
     expect(partialLine.detail).toBe('Covers 8,000 sq ft');

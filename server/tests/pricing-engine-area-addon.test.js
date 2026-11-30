@@ -252,7 +252,7 @@ describe('area add-ons in the estimate engine (GATE_AREA_ADDONS)', () => {
   test('a custom-quote add-on stays unpriced and hoists its review reason', () => {
     const estimate = generateEstimate({
       ...HOME,
-      services: { areaAddOns: [{ key: 'fire_ant_yard', areaSqFt: 9000 }, { key: 'web_sweep' }] },
+      services: { areaAddOns: [{ key: 'fire_ant_yard', areaSqFt: 25000 }, { key: 'web_sweep' }] },
     });
     const [custom, priced] = addOnLines(estimate);
     expect(custom).toMatchObject({ price: null, requiresCustomQuote: true });
@@ -604,7 +604,7 @@ describe('area add-ons through the legacy mapper', () => {
   test('a custom-quote add-on maps like other custom-quote one-time lines: unpriced spec row', () => {
     const estimate = generateEstimate({
       ...HOME,
-      services: { areaAddOns: [{ key: 'fire_ant_yard', areaSqFt: 9000 }, { key: 'web_sweep' }] },
+      services: { areaAddOns: [{ key: 'fire_ant_yard', areaSqFt: 25000 }, { key: 'web_sweep' }] },
     });
     const mapped = mapV1ToLegacyShape(estimate);
     expect(mapped.oneTime.items.map((i) => i.name)).toEqual(['Web Sweep']);
@@ -629,7 +629,7 @@ describe('area add-on rows carry one price and the catalog key through the mappe
   test('no row carries an application count or a unit price, and an unpriced custom-quote row keeps its catalog key', () => {
     const estimate = generateEstimate({
       ...HOME,
-      services: { areaAddOns: [{ key: 'fire_ant_yard', areaSqFt: 9000 }, { key: 'hardscape_weed', areaSqFt: 1000 }] },
+      services: { areaAddOns: [{ key: 'fire_ant_yard', areaSqFt: 25000 }, { key: 'hardscape_weed', areaSqFt: 1000 }] },
     });
     const mapped = mapV1ToLegacyShape(estimate);
     const spec = mapped.oneTime.specItems.find((i) => i.addOnKey === 'fire_ant_yard');

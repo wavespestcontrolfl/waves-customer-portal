@@ -5934,7 +5934,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     services.fireAnt = { areaSqFt: o.fireAntAreaSqFt };
   }
   if (sel.has('TICK_CONTROL')) {
-    services.tickControl = { areaSqFt: o.tickAreaSqFt, visits: o.tickVisits };
+    services.tickControl = { areaSqFt: o.tickAreaSqFt };
   }
   if (sel.has('PRESLAB')) {
     services.preSlabTermiticide = {

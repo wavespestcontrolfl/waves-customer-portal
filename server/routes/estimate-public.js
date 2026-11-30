@@ -20956,6 +20956,9 @@ function savedFloorReplayOverrides(estData) {
   if (tsKnobs) overrides.treeShrubPricingKnobs = tsKnobs;
   // Area add-on price knobs (pricing_config area_addon_pricing): a sent add-on keeps the price it was quoted at.
   Object.assign(overrides, require('../services/estimate-area-addon-knob-replay').areaAddOnReplayOverrides(estData));
+  // Saved Estimator New Services V1 keys: keeps already-saved Fire Ant, Tick, and auto-priced
+  // Commercial German Roach quotes replayable if GATE_ESTIMATOR_NEW_SERVICES_V1 is toggled off.
+  Object.assign(overrides, require('../services/estimate-new-services-v1-replay').savedNewServicesV1ReplayOverrides(estData));
   // Flea interior size basis (owner ruling 2026-11-26 "whole home"): a sent flea package quoted on the ground-floor footprint keeps it.
   // Set even when empty, so a copy inside the stored inputs never prices.
   Object.assign(overrides, require('../services/estimate-flea-size-replay').fleaSizeReplayOverrides(estData));
@@ -30507,6 +30510,7 @@ function stripInternalMarginFieldsDeep(value, depth = 0) {
     if (key === 'bandPricedPest' || key === 'oneTimePestCurrentServices' || key === 'oneTimePestChoice') continue;
     // An area add-on row's price knobs include the target margin: internal, like the margin floor.
     if (key === 'pricingKnobs' && value.service === 'area_addon') continue;
+    if (key === 'pricingKnobs' && value.service === 'area_addon_fire_ant_yard') continue;
     out[key] = stripInternalMarginFieldsDeep(nested, depth + 1);
   }
   return out;

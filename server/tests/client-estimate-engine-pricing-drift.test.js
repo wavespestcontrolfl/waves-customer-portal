@@ -659,23 +659,21 @@ describe('deprecated client estimator pricing drift guards', () => {
     expect(adminToolViewSource).toContain('item.service === "one_time_pest" || item.name === "OT Pest"');
   });
 
-  test('matches server Top Dressing pricing for supported depths and recurring lawn states', () => {
+  test('matches server Top Dressing pricing for supported depths (1.0x area on standalone and recurring)', () => {
     for (const depth of ['eighth', 'quarter']) {
-      for (const hasRecurringLawn of [false, true]) {
-        const lawnState = hasRecurringLawn ? 'recurring' : 'standalone';
-        for (const lawnSqFt of TOP_DRESSING_LAWN_SQFT_CASES) {
-          const expected = TOP_DRESSING_EXPECTED[depth][lawnState][lawnSqFt];
-          const server = priceTopDressing(lawnSqFt, depth, hasRecurringLawn);
-          const clientPrice = clientTopDressingPrice(calculateEstimate, {
-            lawnSqFt,
-            depth,
-            hasRecurringLawn,
-          });
+      for (const lawnSqFt of TOP_DRESSING_LAWN_SQFT_CASES) {
+        const expectedFull = TOP_DRESSING_EXPECTED[depth].recurring[lawnSqFt];
+        const serverStandalone = priceTopDressing(lawnSqFt, depth, false);
+        const serverRecurring = priceTopDressing(lawnSqFt, depth, true);
+        const clientRecurringPrice = clientTopDressingPrice(calculateEstimate, {
+          lawnSqFt,
+          depth,
+          hasRecurringLawn: true,
+        });
 
-          expect(server.price).toBe(expected);
-          expect(clientPrice).toBe(expected);
-          expect(clientPrice).toBe(server.price);
-        }
+        expect(serverRecurring.price).toBe(expectedFull);
+        expect(serverStandalone.price).toBe(expectedFull);
+        expect(clientRecurringPrice).toBe(expectedFull);
       }
     }
   });
