@@ -266,6 +266,11 @@ function deriveCapaFromVisit({ data = {} } = {}) {
   };
 
   collectTypedCapaItems(data?.typedReport?.findings, pushItem);
+  for (const companion of Array.isArray(data?.companionReports) ? data.companionReports : []) {
+    if (companion && !companion.internalOnly) {
+      collectTypedCapaItems(companion.findings, pushItem);
+    }
+  }
   collectRecommendationCapaItems(data?.recommendations, pushItem);
   collectFindingCapaItems(data?.findings, pushItem);
   return items.slice(0, 12);
@@ -340,6 +345,14 @@ function stationSummaryCopy({
   return `${networkTotal} facility station${plural} monitored — all clear`;
 }
 
+function sanitizeStationLabel(station) {
+  const fallback = station?.number != null
+    ? `Station #${station.number}`
+    : (station?.id != null ? `Station #${station.id}` : 'Monitoring station');
+  const cleaned = station?.label ? sanitizeBusinessCopy(station.label, { fallback: '' }) : '';
+  return cleaned || fallback;
+}
+
 /**
  * Sort facility bait stations exceptions-first (activity -> inaccessible -> not_checked -> serviced -> setup -> ok).
  */
@@ -350,7 +363,7 @@ function buildFacilityStationOverview(stationMap) {
   const stations = stationMap.stations
     .map((s) => {
       const status = normalizeStationStatus(s.status, isInitialSetup);
-      const label = s.label || `Station #${s.number || s.id || '?'}`;
+      const label = sanitizeStationLabel(s);
       const numberLabel = s.number != null ? `S-${String(s.number).padStart(2, '0')}` : label;
       const cleanNotes = s.notes ? sanitizeBusinessCopy(s.notes, { fallback: '' }) : '';
       return {
@@ -454,33 +467,36 @@ function hashInspectorToken(rawToken) {
 }
 
 async function mintInspectorLink(knex, serviceRecordId, { createdByRole = 'customer_report' } = {}) {
-  const existing = await knex('service_report_inspector_links')
-    .where({ service_record_id: serviceRecordId })
-    .whereNull('revoked_at')
-    .orderBy('created_at', 'asc')
-    .select('id');
+  return knex.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`sr-inspector-links:${serviceRecordId}`]);
+    const existing = await trx('service_report_inspector_links')
+      .where({ service_record_id: serviceRecordId })
+      .whereNull('revoked_at')
+      .orderBy('created_at', 'asc')
+      .select('id');
 
-  if (existing.length >= MAX_ACTIVE_INSPECTOR_LINKS_PER_RECORD) {
-    const toRevoke = existing.slice(0, existing.length - MAX_ACTIVE_INSPECTOR_LINKS_PER_RECORD + 1).map((r) => r.id);
-    if (toRevoke.length) {
-      await knex('service_report_inspector_links')
-        .whereIn('id', toRevoke)
-        .update({ revoked_at: knex.fn.now() });
+    if (existing.length >= MAX_ACTIVE_INSPECTOR_LINKS_PER_RECORD) {
+      const toRevoke = existing.slice(0, existing.length - MAX_ACTIVE_INSPECTOR_LINKS_PER_RECORD + 1).map((r) => r.id);
+      if (toRevoke.length) {
+        await trx('service_report_inspector_links')
+          .whereIn('id', toRevoke)
+          .update({ revoked_at: knex.fn.now() });
+      }
     }
-  }
 
-  const inspectorToken = crypto.randomBytes(32).toString('hex');
-  const tokenHash = hashInspectorToken(inspectorToken);
-  await knex('service_report_inspector_links').insert({
-    service_record_id: serviceRecordId,
-    token_hash: tokenHash,
-    created_by_role: createdByRole,
+    const inspectorToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashInspectorToken(inspectorToken);
+    await trx('service_report_inspector_links').insert({
+      service_record_id: serviceRecordId,
+      token_hash: tokenHash,
+      created_by_role: createdByRole,
+    });
+
+    return {
+      inspectorToken,
+      inspectorPath: `/report/inspector/${inspectorToken}`,
+    };
   });
-
-  return {
-    inspectorToken,
-    inspectorPath: `/report/inspector/${inspectorToken}`,
-  };
 }
 
 async function resolveInspectorLink(knex, rawToken) {
@@ -490,6 +506,25 @@ async function resolveInspectorLink(knex, rawToken) {
     .where({ token_hash: tokenHash })
     .whereNull('revoked_at')
     .first('id', 'service_record_id', 'created_at');
+}
+
+function sanitizeInspectorStationMap(stationMap) {
+  if (!stationMap?.available) return null;
+  return {
+    available: true,
+    program: stationMap.program,
+    summary: stationMap.summary,
+    ...(stationMap.initialSetup === true ? { initialSetup: true } : {}),
+    ...(stationMap.setupCountVerified === false ? { setupCountVerified: false } : {}),
+    stations: Array.isArray(stationMap.stations)
+      ? stationMap.stations.map((s) => ({
+        ...s,
+        label: sanitizeStationLabel(s),
+        notes: s.notes ? sanitizeBusinessCopy(s.notes, { fallback: '' }) || null : null,
+      }))
+      : [],
+    image: stationMap.image,
+  };
 }
 
 /**
@@ -518,20 +553,7 @@ function buildInspectorReadOnlyPayload({ data = {}, commercialPartner = null } =
       readOnly: true,
     },
     facilityStations: commercialPartner.facilityStations,
-    stationMap: data.stationMap?.available ? {
-      available: true,
-      program: data.stationMap.program,
-      summary: data.stationMap.summary,
-      ...(data.stationMap.initialSetup === true ? { initialSetup: true } : {}),
-      ...(data.stationMap.setupCountVerified === false ? { setupCountVerified: false } : {}),
-      stations: Array.isArray(data.stationMap.stations)
-        ? data.stationMap.stations.map((s) => ({
-          ...s,
-          notes: s.notes ? sanitizeBusinessCopy(s.notes, { fallback: '' }) || null : null,
-        }))
-        : [],
-      image: data.stationMap.image,
-    } : null,
+    stationMap: sanitizeInspectorStationMap(data.stationMap),
     visitSummary: data.summary
       ? sanitizeBusinessCopy(data.summary, { fallback: 'Commercial service completed and documented for audit readiness.' })
       : null,

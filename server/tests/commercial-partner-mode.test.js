@@ -297,6 +297,8 @@ describe('Phase 3 Commercial Partner Mode', () => {
     });
 
     const result = await mintInspectorLink(db, 'sr-1');
+    expect(db.transaction).toHaveBeenCalledTimes(1);
+    expect(db.raw).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext(?))', ['sr-inspector-links:sr-1']);
     expect(result.inspectorToken).toMatch(/^[a-f0-9]{64}$/);
     expect(result.inspectorPath).toBe(`/report/inspector/${result.inspectorToken}`);
     expect(revokedIds).toHaveLength(1);
@@ -631,6 +633,50 @@ describe('Phase 3 Commercial Partner Mode', () => {
     expect(partialOverview).toMatchObject({ total: 14, checkedCount: 12, notCheckedCount: 2 });
     expect(partialOverview.summaryLine).toContain('12 of 14 facility stations checked');
     expect(partialOverview.summaryLine).not.toMatch(/all clear/i);
+
+    // 9. Round 6 guards: sanitize station labels in overview and inspector map, and collect non-internal companion CAPA findings
+    const unsafeStationMap = {
+      available: true,
+      program: 'rodent',
+      summary: { total: 1, checked: 1, activity: 0 },
+      stations: [{ id: 's7', number: 7, label: 'Gate code is 1234', status: 'ok', notes: 'All normal' }],
+      image: { url: '/api/reports/x/map.svg', width: 640, height: 340 },
+    };
+    const sanitizedOverview = buildFacilityStationOverview(unsafeStationMap);
+    expect(sanitizedOverview.stations[0].label).toBe('Station #7');
+    expect(JSON.stringify(sanitizedOverview)).not.toContain('1234');
+
+    const sanitizedInspectorDto = buildInspectorReadOnlyPayload({
+      data: { stationMap: unsafeStationMap, applications: [] },
+      commercialPartner: {
+        auditHeader: { businessName: 'Bayside Bistro LLC', fdacsLicense: 'JB351547' },
+        businessAdvisory: 'Keep staff clear.',
+        epaSdsPacket: [],
+        capa: { readOnly: true, summary: { total: 0, cleared: 0, open: 0, scorePct: 100 }, items: [] },
+        facilityStations: sanitizedOverview,
+      },
+    });
+    expect(sanitizedInspectorDto.stationMap.stations[0].label).toBe('Station #7');
+    expect(JSON.stringify(sanitizedInspectorDto)).not.toContain('1234');
+
+    const companionCapa = buildCommercialCapaItems({
+      data: {
+        companionReports: [
+          {
+            type: 'rodent_exclusion',
+            internalOnly: false,
+            findings: [{ fieldKey: 'structural_entry_points', customerLabel: 'Entry points', customerValueParts: ['Garage door gaps'] }],
+          },
+          {
+            type: 'rodent_sanitation',
+            internalOnly: true,
+            findings: [{ fieldKey: 'sanitation_limitations', customerLabel: 'Internal limit', customerValueParts: ['Hidden attic item'] }],
+          },
+        ],
+      },
+    });
+    expect(companionCapa.items.map((i) => i.title)).toEqual(['Garage door gaps']);
+    expect(companionCapa.summary).toMatchObject({ total: 1, cleared: 0, open: 1 });
   });
 
   test('Codex round 2 guards: dark routes reject 404 before rate limiters, inspector-link is limited at 5/min, and inspector reads skip narrative generation', async () => {

@@ -247,4 +247,22 @@ describe('Phase 3 Commercial Partner Mode UI', () => {
     expect(screen.getByText(/Numbered pins show where the traps went out on this visit/)).toBeInTheDocument();
     expect(screen.getAllByText(/Set this visit/i).length).toBeGreaterThanOrEqual(1);
   });
+
+  it('uses factual program-specific activity wording instead of claiming unrecorded bait replacement', () => {
+    const trappingActivityCommercial = {
+      ...SAMPLE_COMMERCIAL,
+      facilityStations: {
+        program: 'trapping',
+        total: 1,
+        exceptionCount: 1,
+        summaryLine: '1 facility station flagged first out of 1 on site',
+        stations: [
+          { id: 't2', code: 'S-02', label: 'Back Hall', status: 'activity', statusLabel: 'Activity Logged', notes: null },
+        ],
+      },
+    };
+    render(<CommercialPartnerSection commercialPartner={trappingActivityCommercial} live />);
+    expect(screen.getByText(/Activity \(capture\) logged at this station during this visit\./)).toBeInTheDocument();
+    expect(screen.queryByText(/bait checked and refreshed/i)).not.toBeInTheDocument();
+  });
 });
