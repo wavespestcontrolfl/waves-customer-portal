@@ -26368,6 +26368,9 @@ async function resolveSupersededInvoices({ visitIds, estimateId, customerId, con
     // or arbitrary office-edited lines still fail closed.
     // deposit_credit lines are exempt here only so the DEDICATED guard below
     // refuses them with its accurate ledger-restore reason.
+    if (lines.some((li) => String(li?.category || '') === 'first_visit_discount')) {
+      return { ok: false, blockReason: `can’t be switched here — ${invLabel} for this visit carries a first-visit discount. Void it from Invoices (which releases the discount) and handle the prepay from Customer 360` };
+    }
     const unrecognized = findUnrecognizedAcceptLine(lines);
     if (unrecognized) {
       return { ok: false, blockReason: `can’t be switched here — ${inv.invoice_number || 'the accept invoice'} carries charges beyond this plan’s setup fee and first application (“${String(unrecognized?.description || '').slice(0, 60)}”). Handle it from Customer 360, where the invoice can be split first` };

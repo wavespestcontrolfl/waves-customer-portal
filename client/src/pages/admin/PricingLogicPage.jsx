@@ -1,10 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Calculator, ClipboardList, Download, Gauge, Percent, RefreshCw, Scale, SlidersHorizontal } from "lucide-react";
+import { Calculator, ClipboardList, Download, Gauge, Percent, RefreshCw, SlidersHorizontal } from "lucide-react";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import PricingLogicPanel from "../../components/admin/PricingLogicPanel";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import PricingRealityCheckPage from "./PricingRealityCheckPage";
 import {
   ActionFeedback,
   Badge,
@@ -31,7 +30,6 @@ const PRICING_SECTIONS = [
   { key: "calibration", label: "Calibration", Icon: Gauge },
   { key: "specs", label: "Services", Icon: ClipboardList },
   { key: "logic", label: "Rules", Icon: SlidersHorizontal },
-  { key: "reality", label: "Audit", Icon: Scale },
 ];
 
 function sectionFromSearchParams(searchParams) {
@@ -275,7 +273,7 @@ export default function PricingLogicPage({ embedded = false, onSecondaryNav } = 
   const sectionChangeRef = useRef(handleSectionChange); sectionChangeRef.current = handleSectionChange;
   useEffect(() => {
     if (!embedded || !onSecondaryNav) return undefined;
-    onSecondaryNav({ sections: PRICING_SECTIONS, activeKey: activeSection, onChange: (key) => sectionChangeRef.current(key), ariaLabel: "Pricing section", navGridClassName: "grid-cols-2 md:grid-cols-5" });
+    onSecondaryNav({ sections: PRICING_SECTIONS, activeKey: activeSection, onChange: (key) => sectionChangeRef.current(key), ariaLabel: "Pricing section", navGridClassName: "grid-cols-2 md:grid-cols-4" });
     return () => onSecondaryNav(null);
   }, [embedded, onSecondaryNav, activeSection]);
 
@@ -288,7 +286,6 @@ export default function PricingLogicPage({ embedded = false, onSecondaryNav } = 
       <section id="pricing-calibration"><PestCalibrationPanel /></section>
       <section id="pricing-specs"><SpecServicesPanel /></section>
       <section id="pricing-logic"><PricingLogicPanel /></section>
-      <section id="pricing-reality">{activeSection === "reality" && <PricingRealityCheckPage />}</section>
     </div>
   );
   // Same as Strategy: the routed path is always embedded, and main capped this
@@ -296,7 +293,7 @@ export default function PricingLogicPage({ embedded = false, onSecondaryNav } = 
   if (embedded) return <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">{content}</UiSurface>;
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary">
-      <AdminCommandHeader variant="workspace" title="Pricing" icon={Calculator} sections={PRICING_SECTIONS} activeKey={activeSection} onSectionChange={handleSectionChange} navGridClassName="grid-cols-2 md:grid-cols-5" />
+      <AdminCommandHeader variant="workspace" title="Pricing" icon={Calculator} sections={PRICING_SECTIONS} activeKey={activeSection} onSectionChange={handleSectionChange} navGridClassName="grid-cols-2 md:grid-cols-4" />
       {content}
     </UiSurface>
   );

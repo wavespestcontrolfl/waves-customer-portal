@@ -31,9 +31,6 @@ vi.mock("./PricingLogicPage", () => ({
     return <div>Logic workspace</div>;
   },
 }));
-vi.mock("./PricingStrategyPage", () => ({
-  default: () => <div>Strategy workspace</div>,
-}));
 vi.mock("./AdminPriceChangePage", () => ({
   default: () => <div>Price notices workspace</div>,
 }));
@@ -87,34 +84,22 @@ describe("PricingHubPage", () => {
       .toHaveAttribute("aria-current", "page");
   });
 
-  it("deep-links directly to Pricing Strategy", () => {
+  it("falls back to Logic and Margins for unknown or removed areas", () => {
     renderHub("/admin/pricing-logic?source=bookmark&area=strategy");
 
-    expect(screen.getByText("Strategy workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Strategy" }))
-      .toHaveAttribute("aria-current", "page");
-  });
-
-  it("hides the admin-only Strategy area from technicians", () => {
-    mockGetAdminUser.mockReturnValue({ role: "tech" });
-    renderHub("/admin/pricing-logic?area=strategy");
-
-    expect(screen.queryByRole("button", { name: "Strategy" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Strategy workspace")).not.toBeInTheDocument();
-    // A deep link to the hidden area falls back to Logic & Margins.
     expect(screen.getByText("Logic workspace")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Logic" }))
       .toHaveAttribute("aria-current", "page");
   });
 
   it("switches areas without dropping existing query context", () => {
-    renderHub("/admin/pricing-logic?source=alert&section=reality");
+    renderHub("/admin/pricing-logic?source=alert&section=margins");
 
     fireEvent.click(screen.getByRole("button", { name: "Notices" }));
 
     expect(screen.getByText("Price notices workspace")).toBeInTheDocument();
     expect(screen.getByTestId("location-search")).toHaveTextContent(
-      "?source=alert&section=reality&area=notices",
+      "?source=alert&section=margins&area=notices",
     );
   });
 
@@ -129,9 +114,9 @@ describe("PricingHubPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Brackets" }));
     expect(mockLogicSectionChange).toHaveBeenCalledWith("brackets");
 
-    // Strategy has no sub-tabs — the second row must unmount with Logic.
-    fireEvent.click(screen.getByRole("button", { name: "Strategy" }));
-    expect(screen.getByText("Strategy workspace")).toBeInTheDocument();
+    // Notices has no sub-tabs — the second row must unmount with Logic.
+    fireEvent.click(screen.getByRole("button", { name: "Notices" }));
+    expect(screen.getByText("Price notices workspace")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Pricing section" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Pricing" })).toBeInTheDocument();
   });

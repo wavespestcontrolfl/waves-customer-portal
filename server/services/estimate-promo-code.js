@@ -70,6 +70,7 @@ function parseEstimateData(estimate) {
 function estimateHasStaffDiscount(estimate) {
   const data = parseEstimateData(estimate);
   if (Number(data?.operatorPriceAdjustment?.value) > 0) return true;
+  if (Number(data?.firstVisitDiscount?.amount) > 0) return true;
   return storedManualDiscountCandidates(data)
     .some((d) => d && typeof d === 'object' && (Number(d.value) > 0 || Number(d.amount) > 0));
 }
