@@ -34,7 +34,7 @@ function fmtScore(value) {
 
 function tierBadgeTone(tier) {
   if (tier === 'gold' || tier === 'silver') return 'strong';
-  return 'default';
+  return 'neutral';
 }
 
 function Stat({ label, value, note }) {
@@ -103,11 +103,13 @@ function reviewNoteText(reviews) {
 
 function MoneySummaryCard({ scoreboard }) {
   const { moneyThisMonth, reviews, commission } = scoreboard;
-  const monthlyBonusNote = moneyThisMonth.monthlyBonusPaid
-    ? 'Paid on your paycheck.'
-    : moneyThisMonth.monthlyBonusCents > 0
-      ? `Estimate. Paid ${dayLabel(moneyThisMonth.monthlyBonusPayDate)} if employed on payday.`
-      : 'Score 80+ for Silver ($100) or 90+ for Gold ($200).';
+  const monthlyBonusNote = moneyThisMonth.monthlyBonusEligible === false
+    ? 'Monthly score bonuses begin Jan 2027.'
+    : moneyThisMonth.monthlyBonusPaid
+      ? 'Paid on your paycheck.'
+      : moneyThisMonth.monthlyBonusCents > 0 && moneyThisMonth.monthlyBonusPayDate
+        ? `Estimate. Paid ${dayLabel(moneyThisMonth.monthlyBonusPayDate)} if employed on payday.`
+        : 'Score 80+ for Silver ($100) or 90+ for Gold ($200).';
 
   return <Card className="grid gap-4 p-4" aria-label="Money earned this month">
     <h3 className="m-0 text-ui-title font-medium">Money earned — {scoreboard.monthLabel}</h3>
@@ -224,7 +226,7 @@ function StreakAndSeasonCard({ streak, busySeason, onSelectPrizeChoice, prizeBus
     <Card className="grid gap-3 p-4" aria-label="Gold streak">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="m-0 text-ui-title font-medium">Gold streak</h3>
-        <Badge tone={streak.streakBonusUnlocked ? 'strong' : 'default'}>{streak.currentGoldStreak} in a row</Badge>
+        <Badge tone={streak.streakBonusUnlocked ? 'strong' : 'neutral'}>{streak.currentGoldStreak} in a row</Badge>
       </div>
       <p className="m-0 text-ui-caption text-ink-secondary">{streakLine}</p>
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
@@ -235,7 +237,7 @@ function StreakAndSeasonCard({ streak, busySeason, onSelectPrizeChoice, prizeBus
     <Card className="grid gap-3 p-4" aria-label="Busy-season top prize">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="m-0 text-ui-title font-medium">{busySeason.year} busy-season top prize</h3>
-        <Badge tone={busySeason.qualified ? 'strong' : 'default'}>{busySeason.goldMonths} / 6 Gold</Badge>
+        <Badge tone={busySeason.qualified ? 'strong' : 'neutral'}>{busySeason.goldMonths} / 6 Gold</Badge>
       </div>
       <p className="m-0 text-ui-caption text-ink-secondary">{prizeStatus}</p>
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
@@ -350,7 +352,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
         <h3 className="m-0 text-ui-title font-medium">Waiting on you</h3>
         <p className="m-0 text-ui-caption text-ink-secondary">Only flagged truck checks, busy-season prize choices, and missing hire dates appear here.</p>
       </div>
-      <Badge tone={totalCount > 0 ? 'strong' : 'default'}>{totalCount} open</Badge>
+      <Badge tone={totalCount > 0 ? 'strong' : 'neutral'}>{totalCount} open</Badge>
     </div>
 
     {totalCount === 0 && <p className="m-0 text-ui-caption text-ink-secondary">Nothing waiting on you right now.</p>}

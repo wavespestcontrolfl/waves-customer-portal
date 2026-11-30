@@ -163,6 +163,19 @@ describe('Tech Scoreboard v2 tab', () => {
     expect(screen.getByText('Hire date not on file')).toBeInTheDocument();
   });
 
+  it('explains that monthly score bonuses begin Jan 2027 when viewing a 2026 month', async () => {
+    await showBoard({
+      ...BOARD_V2,
+      month: '2026-11',
+      monthLabel: 'Nov 2026',
+      moneyThisMonth: {
+        monthlyBonusEligible: false, monthlyBonusCents: 0, monthlyBonusPaid: false, monthlyBonusPayDate: null,
+        reviewBonusCents: 3000, totalCents: 3000,
+      },
+    });
+    expect(screen.getByText('Monthly score bonuses begin Jan 2027.')).toBeInTheDocument();
+  });
+
   it('availability hook fails closed and 404 renders nothing without asking for year-statement', async () => {
     adminFetch.mockImplementation(() => reply({ available: true }));
     const { result } = renderHook(() => useTechScoreboardAvailability());

@@ -19,6 +19,10 @@ const db = require('../models/db');
 const v2Calc = require('./tech-scorecard-v2-calc');
 const v2Monthly = require('./tech-scorecard-v2-monthly');
 const reviewIncentives = require('./review-incentives');
+const {
+  SOURCE_TYPE: REVIEW_LINE_SOURCE_TYPE,
+  CATCHUP_SOURCE_TYPE: REVIEW_CATCHUP_SOURCE_TYPE,
+} = require('./payroll-review-bonuses');
 const truckPhotoCheck = require('./tech-truck-photo-check');
 const { applyAssignable } = require('./technician-eligibility');
 const {
@@ -139,12 +143,29 @@ function formatParts(monthly) {
   });
 }
 
-function summarizeMonthlyReviews(payoutRows, policy) {
-  const plan = reviewIncentives.computeMonthlyReviewStepPlan({ policy, payouts: payoutRows });
+function totalReviewPayoutCents(payout, plan, paidLineAmountByPayoutId, paidCatchupByPayoutId) {
+  const paidCatchup = Math.max(0, Number(paidCatchupByPayoutId?.get(payout.id)) || 0);
+  if (payout.status === 'paid') {
+    const paidLine = paidLineAmountByPayoutId?.get(payout.id);
+    const basePaid = paidLine != null ? Number(paidLine) : (Number(payout.amount_cents) || 0);
+    const owedCatchup = plan.catchupByPayoutId.get(payout.id)?.amountCents || 0;
+    return basePaid + paidCatchup + owedCatchup;
+  }
+  const effective = plan.effectiveAmountByPayoutId.get(payout.id) || 0;
+  return paidCatchup + effective;
+}
+
+function summarizeMonthlyReviews(payoutRows, policy, { paidLineAmountByPayoutId = new Map(), paidCatchupByPayoutId = new Map() } = {}) {
+  const plan = reviewIncentives.computeMonthlyReviewStepPlan({
+    policy, payouts: payoutRows, paidLineAmountByPayoutId, paidCatchupByPayoutId,
+  });
   let earnedCents = 0;
   let paidCount = 0;
+  const amountByPayoutId = new Map();
   for (const p of plan.cappedPayouts) {
-    earnedCents += plan.effectiveAmountByPayoutId.get(p.id) || 0;
+    const total = totalReviewPayoutCents(p, plan, paidLineAmountByPayoutId, paidCatchupByPayoutId);
+    amountByPayoutId.set(p.id, total);
+    earnedCents += total;
     if (p.status === 'paid') paidCount += 1;
   }
   const recent = [...payoutRows]
@@ -158,7 +179,7 @@ function summarizeMonthlyReviews(payoutRows, policy) {
     .slice(0, 3)
     .map((p) => ({
       earnedDate: p.earned_date,
-      amountCents: plan.effectiveAmountByPayoutId.get(p.id) ?? (Number(p.amount_cents) || 0),
+      amountCents: plan.overCapPayoutIds.has(p.id) ? 0 : (amountByPayoutId.get(p.id) ?? (Number(p.amount_cents) || 0)),
       overCap: plan.overCapPayoutIds.has(p.id),
       status: p.status || 'earned',
     }));
@@ -350,21 +371,50 @@ async function readBusySeasonBlock(conn, technicianId, seasonYear, today, getMon
   };
 }
 
+async function readMonthlyPaidReviewLines(conn, technicianId, payoutRows) {
+  const paidLineAmountByPayoutId = new Map();
+  const paidCatchupByPayoutId = new Map();
+  const ids = payoutRows.map((p) => String(p.id || '').toLowerCase()).filter((id) => UUID_RE.test(id));
+  if (!ids.length) return { paidLineAmountByPayoutId, paidCatchupByPayoutId };
+
+  const baseRows = await conn('payroll_pay_lines')
+    .where({ technician_id: technicianId, source_type: REVIEW_LINE_SOURCE_TYPE, status: 'paid' })
+    .whereRaw('lower(source_id) = ANY(?::text[])', [ids])
+    .select('source_id', 'amount_cents');
+  for (const row of baseRows) {
+    const id = String(row.source_id || '').toLowerCase();
+    paidLineAmountByPayoutId.set(id, (paidLineAmountByPayoutId.get(id) || 0) + (Number(row.amount_cents) || 0));
+  }
+
+  const catchupRows = await conn('payroll_pay_lines')
+    .where({ technician_id: technicianId, source_type: REVIEW_CATCHUP_SOURCE_TYPE, status: 'paid' })
+    .whereRaw("lower(split_part(source_id, ':', 1)) = ANY(?::text[])", [ids])
+    .select('source_id', 'amount_cents');
+  for (const row of catchupRows) {
+    const id = String(row.source_id || '').split(':')[0].toLowerCase();
+    if (!UUID_RE.test(id)) continue;
+    paidCatchupByPayoutId.set(id, (paidCatchupByPayoutId.get(id) || 0) + (Number(row.amount_cents) || 0));
+  }
+  return { paidLineAmountByPayoutId, paidCatchupByPayoutId };
+}
+
 async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today) {
   const currentMonth = today.slice(0, 7);
   const technician = await readTechnician(conn, technicianId);
   const getMonth = await createMonthReader(conn, technicianId, technician.hireDate, currentMonth);
   const monthlyRaw = await getMonth(targetMonth);
   const streak = await readStreakBlock(getMonth, targetMonth);
-  const estimatedMonthlyBonusCents = monthlyRaw.complete
+  const monthlyBonusEligible = targetMonth >= FIRST_MONTHLY_BONUS_MONTH;
+  const estimatedMonthlyBonusCents = monthlyBonusEligible && monthlyRaw.complete
     ? v2Calc.monthlyBonusCents({ score: monthlyRaw.score, consecutiveGoldPrior: streak.consecutiveGoldPrior })
     : 0;
-  const paidMonthlyCents = targetMonth >= FIRST_MONTHLY_BONUS_MONTH
+  const paidMonthlyCents = monthlyBonusEligible
     ? await monthlyBonusPaidCents(conn, technicianId, targetMonth)
     : null;
   const reviewPolicy = await reviewIncentives.getPolicy(conn);
   const payoutRows = await readMonthlyReviewPayouts(conn, technicianId, targetMonth);
-  const reviews = summarizeMonthlyReviews(payoutRows, reviewPolicy);
+  const paidLines = await readMonthlyPaidReviewLines(conn, technicianId, payoutRows);
+  const reviews = summarizeMonthlyReviews(payoutRows, reviewPolicy, paidLines);
   const seasonYear = Number(targetMonth.slice(0, 4));
   const busySeason = await readBusySeasonBlock(conn, technicianId, seasonYear, today, getMonth);
   const stayStatus = technician.hireDate
@@ -394,9 +444,10 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today) 
     streak,
     reviews,
     moneyThisMonth: {
+      monthlyBonusEligible,
       monthlyBonusCents: effectiveMonthlyCents,
       monthlyBonusPaid: paidMonthlyCents != null,
-      monthlyBonusPayDate: v2Calc.firstFridayAfterMonth(targetMonth),
+      monthlyBonusPayDate: monthlyBonusEligible ? v2Calc.firstFridayAfterMonth(targetMonth) : null,
       reviewBonusCents: reviews.earnedCents,
       totalCents: effectiveMonthlyCents + reviews.earnedCents,
     },

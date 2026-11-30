@@ -95,7 +95,30 @@ describe('summarizeMonthlyReviews', () => {
       count: 16, countedCount: 15, earnedCents: 30000, stepReached: true, monthlyCapCount: 15,
     });
     expect(capped.latestReview.overCap).toBe(true);
+    expect(capped.latestReview.amountCents).toBe(0);
     expect(capped.recent).toHaveLength(3);
+  });
+
+  test('includes paid reviews and step catch-ups (both owed and already paid) in monthly earnings total', () => {
+    const onePaid = [{ ...makePayout(1, '2027-03-04'), status: 'paid' }];
+    expect(summarizeMonthlyReviews(onePaid, policy)).toMatchObject({
+      count: 1, paidCount: 1, earnedCents: 1500, stepReached: false,
+    });
+
+    // 4 paid at $15 + 4 earned hitting the 8-review $20 step -> all 8 count at $20 ($160) both before and after catch-up is paid
+    const mixed = Array.from({ length: 8 }, (_, i) => ({
+      ...makePayout(i + 1, `2027-03-${String(i + 1).padStart(2, '0')}`),
+      status: i < 4 ? 'paid' : 'earned',
+    }));
+    const paidLineMap = new Map(mixed.slice(0, 4).map((p) => [p.id, 1500]));
+    const beforeCatchup = summarizeMonthlyReviews(mixed, policy, { paidLineAmountByPayoutId: paidLineMap });
+    expect(beforeCatchup).toMatchObject({ count: 8, paidCount: 4, earnedCents: 16000, stepReached: true });
+
+    const paidCatchupMap = new Map(mixed.slice(0, 4).map((p) => [p.id, 500]));
+    const afterCatchup = summarizeMonthlyReviews(mixed, policy, {
+      paidLineAmountByPayoutId: paidLineMap, paidCatchupByPayoutId: paidCatchupMap,
+    });
+    expect(afterCatchup).toMatchObject({ count: 8, paidCount: 4, earnedCents: 16000, stepReached: true });
   });
 });
 

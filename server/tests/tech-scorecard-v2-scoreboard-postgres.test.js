@@ -180,7 +180,7 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     expect(board.reviews.latestReview).toMatchObject({ earnedDate: '2027-07-09', amountCents: 2000 });
     // $300 3rd+ straight Gold + $160 reviews = $460
     expect(board.moneyThisMonth).toMatchObject({
-      monthlyBonusCents: 30000, monthlyBonusPaid: false, reviewBonusCents: 16000, totalCents: 46000,
+      monthlyBonusEligible: true, monthlyBonusCents: 30000, monthlyBonusPaid: false, reviewBonusCents: 16000, totalCents: 46000,
     });
     expect(board.busySeason).toMatchObject({
       year: 2027, goldMonths: 5, qualified: true, choice: 'cash', prizeCents: 50000, altPaidDaysOff: 2,
@@ -188,6 +188,47 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     expect(board.stayBonus).toMatchObject({ years: 1, amountCents: 150000, dueDate: '2027-08-15', status: 'upcoming' });
     // Zero customer PII leaks from review notes
     expect(JSON.stringify(board)).not.toMatch(/Jane Private|123 Secret/i);
+
+    // Mark all 8 reviews as paid (4 paid at $15 + $5 catch-up paid, 4 paid at $20) -> monthly earnings total stays $160!
+    const payoutIds = (await trx('review_incentive_payouts').where({ technician_id: techId }).orderBy('earned_at', 'asc').select('id')).map((r) => r.id);
+    await trx('review_incentive_payouts').whereIn('id', payoutIds).update({ status: 'paid' });
+    const [runRow] = await trx('payroll_runs').insert({ week_start: '2027-07-05', pay_date: '2027-07-16', status: 'finalized' }).returning('id');
+    const [chkRow] = await trx('payroll_checks').insert({
+      run_id: runRow.id || runRow, technician_id: techId, employee_name: 'Sample FieldTech', week_start: '2027-07-05', pay_date: '2027-07-16',
+      hourly_rate: 22, regular_minutes: 2400, overtime_minutes: 0, gross_cents: 88000, regular_pay_cents: 88000, overtime_pay_cents: 0,
+      overtime_premium_cents: 0, federal_income_tax_cents: 0, social_security_cents: 0, medicare_cents: 0, additional_medicare_cents: 0,
+      net_cents: 0, employer_social_security_cents: 0, employer_medicare_cents: 0, futa_cents: 0, fl_reemployment_cents: 0,
+      ytd_gross_before_cents: 0, calc_snapshot: '{}', pay_method: 'check', status: 'finalized',
+    }).returning('id');
+    const checkId = chkRow.id || chkRow;
+    for (let i = 0; i < payoutIds.length; i += 1) {
+      await trx('payroll_pay_lines').insert({
+        technician_id: techId, kind: 'review_bonus', status: 'paid', check_id: checkId,
+        amount_cents: i < 4 ? 1500 : 2000, earned_week_start: '2027-07-05',
+        source_type: 'review_incentive_payout', source_id: payoutIds[i],
+      });
+      if (i < 4) {
+        await trx('payroll_pay_lines').insert({
+          technician_id: techId, kind: 'review_bonus', status: 'paid', check_id: checkId,
+          amount_cents: 500, earned_week_start: '2027-07-05',
+          source_type: 'review_incentive_step_catchup', source_id: `${payoutIds[i]}:1500:2000`,
+        });
+      }
+    }
+    const afterPaid = await scoreboardV2.getScoreboardV2(techId, {
+      month: '2027-07', now: new Date('2027-07-20T16:00:00Z'),
+    });
+    expect(afterPaid.reviews).toMatchObject({ count: 8, paidCount: 8, earnedCents: 16000, stepReached: true });
+    expect(afterPaid.moneyThisMonth).toMatchObject({ monthlyBonusCents: 30000, reviewBonusCents: 16000, totalCents: 46000 });
+
+    // Pre-2027 month (before FIRST_MONTHLY_BONUS_MONTH = '2027-01') never estimates a monthly bonus or payday
+    const pre2027 = await scoreboardV2.getScoreboardV2(techId, {
+      month: '2026-11', now: new Date('2026-11-29T16:00:00Z'),
+    });
+    expect(pre2027.monthly).toMatchObject({ complete: true, score: 92, tier: 'gold' });
+    expect(pre2027.moneyThisMonth).toMatchObject({
+      monthlyBonusEligible: false, monthlyBonusCents: 0, monthlyBonusPaid: false, monthlyBonusPayDate: null,
+    });
   });
 
   it('loads real Waiting-on-you queue (truck photo check joined to technicians.name, prize choices, missing hire date) and resolves actions via admin routes', async () => {
