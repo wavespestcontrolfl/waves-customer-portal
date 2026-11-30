@@ -858,13 +858,49 @@ function seasonalDateSegments(dateFrom, dateTo, seasonal) {
 // the cap lowered would not be a floor. With the capacity gate on the catalog pass
 // sums the same minutes per service (resolveCatalogSlotProfile).
 const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'area_addon_fire_ant_yard', 'rodent_dead_animal_removal']);
-function oneTimeVisitDurationMinutes(base, services, serviceMode) {
+function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null) {
   if (serviceMode !== 'one_time') return base;
+  let duration = base;
   const addOns = services.filter((row) => ON_SITE_MINUTE_ENGINE_KEYS.has(row.engineKey));
   const addOnMinutes = addOns.reduce((sum, row) => sum + (Number(row.durationMinutes) || 0), 0);
-  if (!(addOnMinutes > 0)) return base;
-  const floor = addOns.length < services.length ? base + addOnMinutes : Math.max(base, addOnMinutes);
-  return capacityEnabled() ? Math.ceil(floor) : Math.ceil(floor / 15) * 15;
+  if (addOnMinutes > 0) {
+    const floor = addOns.length < services.length ? base + addOnMinutes : Math.max(base, addOnMinutes);
+    duration = Math.max(duration, capacityEnabled() ? Math.ceil(floor) : Math.ceil(floor / 15) * 15);
+  }
+  if (estData) {
+    const { estimateVisitDurationSummary } = require('./pricing-engine/service-duration');
+    const summary = estimateVisitDurationSummary(estData, { serviceMode: 'one_time' });
+    if (summary.onSiteMinutes && summary.onSiteMinutes > 60) {
+      const calibrated = capacityEnabled()
+        ? Math.ceil(summary.onSiteMinutes)
+        : (summary.slotMinutes || Math.ceil(summary.onSiteMinutes / 15) * 15);
+      duration = Math.max(duration, calibrated);
+    }
+  }
+  return duration;
+}
+
+function calibratedBigJobDuration(row, estData, serviceKey, preserveCapacity) {
+  const { resolveDurationForMappedLine, roundUpToQuarterHour, ROUTINE_SLOT_THRESHOLD_MINUTES } = require('./pricing-engine/service-duration');
+  const explicit = Number(row.estimatedDurationMinutes || row.estimated_duration_minutes || row.durationMinutes);
+  if ((capacityEnabled() || preserveCapacity) && Number.isFinite(explicit) && explicit > 0) {
+    return explicit;
+  }
+  // Recurring big jobs (>60m, e.g. estate lawn, large T&S, 14+ station termite
+  // bait install, recurring foam >1h) block their calibrated quarter-hour slot
+  // regardless of GATE_SCHEDULING_CAPACITY=plan. Routine <=60m stays untouched.
+  if (Number.isFinite(explicit) && explicit > ROUTINE_SLOT_THRESHOLD_MINUTES) {
+    return (capacityEnabled() || preserveCapacity) ? Math.ceil(explicit) : roundUpToQuarterHour(explicit);
+  }
+  const isTermiteInstall = serviceKey === 'termite_bait'
+    && (Number(row.stations) > 0 || Number(estData?.oneTime?.tmInstall) > 0 || Number(estData?.result?.oneTime?.tmInstall) > 0
+      || (Array.isArray(estData?.engineResult?.lineItems)
+        && estData.engineResult.lineItems.some((li) => li?.service === 'termite_bait' && Number(li.stations) > 0 && li.monitoringOnly !== true)));
+  const calibrated = resolveDurationForMappedLine(row, estData, { isInstall: isTermiteInstall });
+  if (calibrated && calibrated > ROUTINE_SLOT_THRESHOLD_MINUTES) {
+    return (capacityEnabled() || preserveCapacity) ? Math.ceil(calibrated) : roundUpToQuarterHour(calibrated);
+  }
+  return null;
 }
 
 function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
@@ -910,14 +946,13 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
         // cadence catalog link can refuse residential rows (codex r12 P1).
         const rawIdentity = [row.service, row.serviceKey, row.service_key, row.key, row.name, row.label, row.displayName]
           .filter(Boolean).join(' ');
-        const explicitDuration = Number(row.estimatedDurationMinutes || row.estimated_duration_minutes || row.durationMinutes);
+        const resolvedDuration = calibratedBigJobDuration(row, estData, key, userOpts.preserveCapacity);
         return {
           service: key,
           label,
           visitsPerYear: visitsForService(row),
           commercial: /commercial/i.test(rawIdentity) || undefined,
-          ...((capacityEnabled() || userOpts.preserveCapacity) && Number.isFinite(explicitDuration) && explicitDuration > 0
-            ? { durationMinutes: explicitDuration } : {}),
+          ...(resolvedDuration ? { durationMinutes: resolvedDuration } : {}),
         };
       })
       .filter((row) => row.service && row.label);
@@ -947,9 +982,16 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
       throw require('./combined-visit-capacity').capacityUnavailable();
     }
   }
+  const baseSlotDuration = clampDuration(userOpts.durationMinutes || DEFAULT_OPTS.durationMinutes);
+  const singleBigJobDuration = serviceMode !== 'one_time' && !reservationServiceMix
+    ? services.reduce((max, svc) => Math.max(max, Number(svc.durationMinutes) > 60 ? Number(svc.durationMinutes) : 0), 0)
+    : 0;
   const durationMinutes = reservationServiceMix
     ? reservationServiceMix.durationMinutes
-    : oneTimeVisitDurationMinutes(clampDuration(userOpts.durationMinutes || DEFAULT_OPTS.durationMinutes), services, serviceMode);
+    : Math.max(
+      oneTimeVisitDurationMinutes(baseSlotDuration, services, serviceMode, estData),
+      singleBigJobDuration,
+    );
   const serviceLabel = formatServiceProfileLabel(services)
     || estimate.service_interest
     || (serviceMode === 'one_time' ? 'One-time service' : 'Estimate service');

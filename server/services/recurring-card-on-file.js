@@ -398,6 +398,19 @@ function applyCommercialManualBillingExemption(policy, { commercialManualBilling
   return policy;
 }
 
+function applyMultiHourOfficeScheduleExemption(policy, { multiHourOfficeSchedule = false } = {}) {
+  if (!policy || multiHourOfficeSchedule !== true) return policy;
+  if (!(policy.required === true || policy.afterVisitCard === true)) return policy;
+  policy.required = false;
+  policy.exemptReason = 'multi_hour_office_schedule';
+  delete policy.savedMethodRowId;
+  delete policy.customerId;
+  delete policy.afterVisitCard;
+  delete policy.autopayPaused;
+  delete policy.autopayDisabled;
+  return policy;
+}
+
 async function resolveRecurringCardPolicyForEstimate({
   estimate,
   membership = null,
@@ -2346,6 +2359,7 @@ module.exports = {
   explicitAutopayDisable,
   pafExistingDriftUnderLock,
   applyCommercialManualBillingExemption,
+  applyMultiHourOfficeScheduleExemption,
   resolveRecurringCardPolicyForEstimate,
   resolveGroupedEstimateOwnerId,
   resolveGroupedEstimateOwnerIds,

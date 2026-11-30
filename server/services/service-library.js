@@ -70,13 +70,31 @@ function withSchedulingDuration(service) {
     min_duration_minutes: policy.min_duration_minutes, max_duration_minutes: policy.max_duration_minutes };
 }
 
+// Pure one-time big-job catalog rows whose DB default_duration_minutes sits
+// below min_duration_minutes (60m vs 120–180m). Never include termite_bait
+// (shared with recurring quarterly checks).
+const ONE_TIME_BIG_JOB_MIN_FLOOR_KEYS = new Set([
+  'termite_trenching',
+  'termite_liquid',
+  'termite_installation_setup',
+  'rodent_sanitation_heavy',
+  'rodent_trapping_exclusion',
+  'rodent_trapping_sanitation',
+  'rodent_trapping_exclusion_sanitation',
+]);
+
 // All booking callers use the catalog allowance. Appointment overrides are
 // supplied separately by staff paths and must never be truncated to this range.
 function serviceDurationMinutes(service, fallback = 60, { preserveCapacity = false } = {}) {
   const policy = activeSchedulingPolicy(service);
-  const duration = Number(preserveCapacity && policy
-    ? policy.default_duration_minutes : withSchedulingDuration(service)?.default_duration_minutes);
-  return Number.isInteger(duration) && duration > 0 ? duration : fallback;
+  const resolved = preserveCapacity && policy ? policy : withSchedulingDuration(service);
+  const duration = Number(resolved?.default_duration_minutes);
+  const base = Number.isInteger(duration) && duration > 0 ? duration : fallback;
+  if (service?.service_key && ONE_TIME_BIG_JOB_MIN_FLOOR_KEYS.has(service.service_key)) {
+    const minFloor = Number(resolved?.min_duration_minutes ?? service.min_duration_minutes);
+    if (Number.isInteger(minFloor) && minFloor > base) return minFloor;
+  }
+  return base;
 }
 
 function validationError(message) {

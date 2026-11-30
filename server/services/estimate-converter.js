@@ -4085,6 +4085,13 @@ function durationMinutesForRecurringService(svc = {}, pattern = null, parentRow 
   // default so combined follow-ups inherit the right visit length.
   const explicit = firstPositiveNumber(svc.estimatedDurationMinutes, svc.estimated_duration_minutes);
   if (explicit) return explicit;
+  // Calibrated big-job duration (>60m, e.g. estate lawn or large T&S; termite
+  // bait stores install duration separately so quarterly checks stay 60m).
+  const calibratedOnSite = firstPositiveNumber(svc.estimatedOnSiteMinutes);
+  if (calibratedOnSite && calibratedOnSite > 60) {
+    const { roundUpToQuarterHour } = require('./pricing-engine/service-duration');
+    return roundUpToQuarterHour(calibratedOnSite);
+  }
   // The new policy resolves defaults from the catalog at the booking
   // boundary. Follow-ups inherit that reserved allowance, including custom
   // longer estimates, instead of reinstating the retired family-wide hour.
@@ -7422,8 +7429,13 @@ const EstimateConverter = {
                   ? (catalogRow.name || standaloneRow.service_type) : standaloneRow.service_type;
                 unit.service.name = standaloneRow.service_type;
                 if (catalogRow.default_duration_minutes && !identityOnlyCatalogKey(unit.catalogServiceKey)) {
+                  const bigJobMinutes = firstPositiveNumber(unit.service.estimatedOnSiteMinutes);
+                  const bigJobSlot = bigJobMinutes && bigJobMinutes > 60
+                    ? require('./pricing-engine/service-duration').roundUpToQuarterHour(bigJobMinutes)
+                    : 0;
                   standaloneRow.estimated_duration_minutes = Math.max(
                     protectedDuration || serviceDurationMinutes(catalogRow),
+                    bigJobSlot,
                     (protectV2Member || require('./scheduling/policy').capacityEnabled())
                       ? firstPositiveNumber(unit.service.estimatedDurationMinutes, unit.service.estimated_duration_minutes) || 0 : 0);
                 }
@@ -8052,7 +8064,12 @@ const EstimateConverter = {
                 acceptedPestServiceName = catalogRow.name;
               }
               if (catalogRow.default_duration_minutes && !identityOnlyCatalogKey(unit.catalogServiceKey)) {
+                const bigJobMinutes = firstPositiveNumber(svc.estimatedOnSiteMinutes);
+                const bigJobSlot = bigJobMinutes && bigJobMinutes > 60
+                  ? require('./pricing-engine/service-duration').roundUpToQuarterHour(bigJobMinutes)
+                  : 0;
                 svc.estimatedDurationMinutes = Math.max(serviceDurationMinutes(catalogRow),
+                  bigJobSlot,
                   require('./scheduling/policy').capacityEnabled()
                     ? firstPositiveNumber(svc.estimatedDurationMinutes, svc.estimated_duration_minutes) || 0 : 0);
               }

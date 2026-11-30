@@ -2612,6 +2612,8 @@ function priceLawnCare(property, options = {}) {
         ? ['Bermudagrass suppression applies to St. Augustine lawns only — not included in this price.']
         : []),
     ],
+    // Read-only calibrated duration (tapered above 20k turf sf; never mutates cost floor or price).
+    estimatedOnSiteMinutes: require('./service-duration')._internals.lawnOnSiteMinutes({ lawnSqFt }, property),
     marketMonthly: selected.marketMonthly,
     marketAnnual: selected.marketAnnual,
     // Lawn V2 is cost-floor authoritative; the bracket table is reference-only.
@@ -3306,6 +3308,7 @@ function priceTreeShrub(property, options = {}) {
     },
     access,
     onSiteMin,
+    estimatedOnSiteMinutes: Number.isFinite(Number(onSiteMin)) && Number(onSiteMin) > 0 ? Math.round(Number(onSiteMin)) : null,
     materialModel: {
       fixedAnnual: materialModel.fixedAnnual ?? 15,
       perTreeAnnual: materialModel.perTreeAnnual ?? 4,
@@ -5087,6 +5090,11 @@ function priceMosquito(property, options = {}) {
     },
     margin: Math.round(margin * 1000) / 1000,
     marginFloorOk,
+    // Read-only calibrated duration (>15k treatable sf lifts above 30m; never mutates laborCost or marginFloorOk).
+    estimatedOnSiteMinutes: require('./service-duration')._internals.mosquitoOnSiteMinutes(
+      { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
+      property,
+    ),
     requiresManualReview: manualReviewReasons.length > 0,
     manualReviewReasons,
     warnings,
@@ -5410,6 +5418,7 @@ function priceMosquitoMisting(property, options = {}) {
     solution: choice.solution,
     nozzles,
     risers,
+    installEstimatedOnSiteMinutes: require('./service-duration')._internals.mosquitoMistingInstallMinutes({ nozzles, risers }),
     extraNozzles: Math.max(0, nozzles - basis.includedNozzles),
     extraRisers: Math.max(0, risers - basis.includedRisers),
     refill: {
@@ -5848,6 +5857,8 @@ function priceTermiteBait(property, options = {}) {
     perimeterSource: perimeterResolution.source,
     perimeterWasManualOverride: perimeterResolution.wasManualOverride,
     stations,
+    // Install visit duration ONLY (30 + stations * 5); quarterly monitoring checks remain untouched at catalog default.
+    installEstimatedOnSiteMinutes: Math.round(30 + stations * 5),
     measurements: {
       footprintSqFt: measurementObject(footprintResolution.value, footprintResolution.source),
       perimeterLF: measurementObject(perimeter, perimeterResolution.source),
@@ -6400,6 +6411,14 @@ function priceSanitation(options = {}) {
   // Flag for custom quote when debris exceeds heavy-tier ceiling
   const customQuoteRecommended = aliasedTier === 'heavy' && insulationRemovalCuFt > 25 + 25;
 
+  // Read-only calibrated duration (never mutates price or margin).
+  const durationAccessMult = accessMult > 1
+    ? accessMult
+    : (accessType === 'crawlspace' ? 1.15 : (accessType === 'tight' ? 1.25 : 1.0));
+  const estimatedOnSiteMinutes = Math.round(
+    ((Number(cfg.durationMin) || 240) + (sqFtOverage / 100) * 6 + debrisOverage * 5) * durationAccessMult,
+  );
+
   return {
     service: 'rodent_sanitation',
     tier: aliasedTier,
@@ -6410,7 +6429,10 @@ function priceSanitation(options = {}) {
     debrisOverage,
     sqFtCharge: Math.round(sqFtCharge * 100) / 100,
     debrisCharge: Math.round(debrisCharge),
+    accessType,
     accessMult,
+    estimatedOnSiteMinutes,
+    ...(estimatedOnSiteMinutes > 480 ? { multiDay: true } : {}),
     customQuoteRecommended,
     requiresManualReview: customQuoteRecommended,
     manualReviewReasons: customQuoteRecommended ? ['sanitation_debris_custom_quote_recommended'] : [],
@@ -7660,8 +7682,12 @@ function priceTrenching(property = {}, options = {}, replay) {
     ? uniqueList([...manualReviewReasons, 'product_manual_override_used'])
     : uniqueList(manualReviewReasons);
 
+  const trenchingEstimatedOnSiteMinutes = Math.round(45 + measurements.dirtLF * 0.7 + measurements.concreteLF * 1.8);
+
   return {
     ...baseResult,
+    estimatedOnSiteMinutes: trenchingEstimatedOnSiteMinutes,
+    ...(trenchingEstimatedOnSiteMinutes > 480 ? { multiDay: true } : {}),
     dirtFinishedGallons: roundMoney(dirtFinishedGallons),
     concreteFinishedGallons: roundMoney(concreteFinishedGallons),
     concreteVolumePadGallons: roundMoney(concreteVolumePadGallons),
@@ -7955,6 +7981,7 @@ function priceBoraCare(input, options = {}) {
       finishedGallons: v2.finishedGallons,
       gallons: v2.gallons,
       laborHrs: Math.round(v2.laborHrs * 10) / 10,
+      estimatedOnSiteMinutes: Math.round(v2.laborHrs * 60),
       isMultiDay: v2.isMultiDay,
       cost: Math.round(v2.cost),
       price,
@@ -7979,6 +8006,7 @@ function priceBoraCare(input, options = {}) {
     ...baseResult,
     gallons,
     laborHrs: Math.round(laborHrs * 10) / 10,
+    estimatedOnSiteMinutes: Math.round(laborHrs * 60),
     isMultiDay,
     cost: Math.round(cost),
     price,
@@ -8217,6 +8245,7 @@ function pricePreSlabTermiticide(input, options = {}) {
     productCost: roundMoney(allocatedProductCost),
     fullContainerProductCost: roundMoney(fullContainerProductCost),
     laborHrs: roundMoney(laborHrs),
+    estimatedOnSiteMinutes: Math.round(laborHrs * 60),
     laborCost: roundMoney(laborCost),
     complianceAdminCost: roundMoney(complianceAdminCost),
     driveCost: roundMoney(driveCost),
@@ -9227,6 +9256,10 @@ function priceBedBugTreatment(property, options) {
     result.internalCostBasis = BED_BUG.internalCostBasis;
   }
   Object.assign(result, sizeEvidence);
+  result.estimatedOnSiteMinutes = require('./service-duration')._internals.bedBugOnSiteMinutes({
+    rooms: normalized.rooms,
+    method: normalized.method,
+  });
   result.requiresManualReview = footprintResolution.requiresManualReview;
   result.manualReviewReasons = footprintResolution.manualReviewReasons;
   result.warnings = uniqueWarnings(result.warnings, footprintResolution.warnings);
@@ -9846,7 +9879,10 @@ function priceTopDressing(lawnSqFt, depth = 'eighth', hasRecurringLawn = false) 
   }
   price = Math.max(cfg.floor, price);
 
-  return { service: 'top_dressing', depth, lawnSqFt: Math.round(lawnEst), price };
+  const estimatedOnSiteMinutes = Math.round(
+    depth === 'eighth' ? (lawnEst / 130 + 30) : ((lawnEst / 130) * 1.5 + 45),
+  );
+  return { service: 'top_dressing', depth, lawnSqFt: Math.round(lawnEst), price, estimatedOnSiteMinutes };
 }
 
 function normalizeDethatchingChoice(value, choices, fallback, warningCode) {
@@ -10054,6 +10090,7 @@ function priceDethatching(lawnSqFt, options = {}) {
     basePrice,
     rawCost: roundMoney(rawCost),
     timeMin: roundMoney(timeMin),
+    estimatedOnSiteMinutes: Math.round(timeMin),
     laborCost: roundMoney(laborCostVal),
     materialCost: roundMoney(materialCost),
     equipmentCost: roundMoney(equipmentCost),
@@ -10453,12 +10490,15 @@ function pricePlugging(lawnSqFt, spacing = 12, options = {}) {
   let price = Math.max(cfg.floor, Math.round(cost / cfg.marginDivisor));
   price = applyUrgency(price, urgency, afterHours, options.legacyUrgency === true);
   const perSf = Math.round(price / Math.max(1, lawnSqFt) * 100) / 100;
+  const estimatedOnSiteMinutes = Math.round((totalPlugs / cfg.laborPerPlugs) * 60);
   return {
     service: 'plugging',
     name: 'Lawn Plugging Service',
     price,
     detail: `${label} | ${lawnSqFt.toLocaleString()} sf | ${totalPlugs.toLocaleString()} plugs | $${perSf}/sf`,
     lawnSqFt, spacing, totalPlugs, trays, perSf, label,
+    estimatedOnSiteMinutes,
+    ...(estimatedOnSiteMinutes > 480 ? { multiDay: true } : {}),
     sodWarning: spacing === 6,
   };
 }
@@ -10518,12 +10558,15 @@ function priceFoamDrill(points = 5, options = {}) {
   let price = Math.max(cfg.floor, Math.round(cost / cfg.marginDivisor));
   price = applyUrgency(price, urgency, afterHours, options.legacyUrgency === true);
   const label = foamDrillTierLabel(tier);
+  const estimatedOnSiteMinutes = Math.round(tier.laborHrs * 60);
   return {
     service: 'foam_drill',
     name: 'Termite Foam Service',
     price,
     detail: `${label} | ${tier.cans} can${tier.cans > 1 ? 's' : ''}`,
     points: pointCount, tier: label, cans: tier.cans,
+    laborHours: tier.laborHrs,
+    estimatedOnSiteMinutes,
   };
 }
 
@@ -11125,6 +11168,22 @@ function priceRodentExclusionV2(options = {}) {
   const floorDelta = minimumApplied ? Math.max(0, reconcileDelta) : 0;
   const roundingDelta = minimumApplied ? 0 : reconcileDelta;
   const urgencyDelta = Math.max(0, cents(installWithUrgency - installPrice));
+  const barrelEaveFt = roof ? roof.eaveFt : 0;
+  const birdBoxCount = stdBoxes + tileBoxes + custBoxes;
+  const hasCountedWork = stdPts > 0 || advPts > 0 || birdBoxCount > 0 || softLF > 0 || hardLF > 0 || barrelEaveFt > 0;
+  const highAccessDurationMult = (twoStoryFactor > 1 || (roof && roof.tile)) ? 1.25 : 1.0;
+  const jobEstimatedOnSiteMinutes = hasCountedWork
+    ? Math.round(
+      30
+      + stdPts * 10
+      + advPts * 18 * highAccessDurationMult
+      + birdBoxCount * 25
+      + softLF * 2
+      + hardLF * 3
+      + barrelEaveFt * 1.5,
+    )
+    : (wholeHome ? Math.max(90, Math.round(wholeHome.homeSqFt / 20)) : null);
+
   const componentLineItems = [];
   const pushComponent = (component, label, price, componentDetail) => {
     componentLineItems.push({
@@ -11135,6 +11194,7 @@ function priceRodentExclusionV2(options = {}) {
       price: cents(price),
       detail: componentDetail,
       pricingVersion: 'RODENT_EXCLUSION_V2_MESH_BIRD_BOX',
+      ...(jobEstimatedOnSiteMinutes ? { jobEstimatedOnSiteMinutes } : {}),
       ...guaranteeFields,
     });
   };
@@ -11238,6 +11298,11 @@ function priceRodentExclusionV2(options = {}) {
     total,
 
     equivalentExclusionPoints,
+    ...(jobEstimatedOnSiteMinutes ? {
+      estimatedOnSiteMinutes: jobEstimatedOnSiteMinutes,
+      jobEstimatedOnSiteMinutes,
+      ...(jobEstimatedOnSiteMinutes > 480 ? { multiDay: true } : {}),
+    } : {}),
     warrantyEligible: true,
     exclusionCompleted: total > 0,
     ...guaranteeFields,

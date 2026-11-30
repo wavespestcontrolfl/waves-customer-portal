@@ -859,6 +859,14 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
   };
   const rawServiceKey = String(line?.service || matched?.service_key || '').trim();
   const resolvedServiceKey = CATALOG_TO_ENGINE_KEY[rawServiceKey] || rawServiceKey;
+  const { serviceDurationMinutes } = require('../services/service-library');
+  const { resolveDurationForMappedLine, roundUpToQuarterHour, MULTI_DAY_THRESHOLD_MINUTES, ROUTINE_SLOT_THRESHOLD_MINUTES } = require('../services/pricing-engine/service-duration');
+  const catalogDuration = matched ? serviceDurationMinutes(matched, matched.default_duration_minutes || null) : null;
+  const engineOnSiteMinutes = resolveDurationForMappedLine(line, estimate?.estimate_data, { isInstall: kind !== 'recurring' });
+  const engineSlotDuration = engineOnSiteMinutes && engineOnSiteMinutes > ROUTINE_SLOT_THRESHOLD_MINUTES
+    ? roundUpToQuarterHour(engineOnSiteMinutes)
+    : null;
+  const resolvedDuration = Math.max(Number(catalogDuration) || 0, Number(engineSlotDuration) || 0) || null;
   return {
     serviceId: matched?.id || null,
     serviceKey: matched?.service_key || line?.service || null,
@@ -868,7 +876,11 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
     billingType: matched?.billing_type || (kind === 'recurring' ? 'recurring' : 'one_time'),
     frequency: matched?.frequency || line?.frequency || null,
     visitsPerYear: matched?.visits_per_year || line?.visitsPerYear || null,
-    duration: matched?.default_duration_minutes || null,
+    duration: resolvedDuration,
+    ...(engineOnSiteMinutes && engineOnSiteMinutes > ROUTINE_SLOT_THRESHOLD_MINUTES
+      ? { estimatedOnSiteMinutes: engineOnSiteMinutes } : {}),
+    ...(engineOnSiteMinutes && engineOnSiteMinutes > MULTI_DAY_THRESHOLD_MINUTES
+      ? { multiDay: true } : {}),
     price,
     cadence: schedulerCadence,
     intervalDays: cadence === 'every_6_weeks' ? 42 : null,
@@ -1184,6 +1196,7 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
       matched = serviceIndex.byKey.get('palm_injection') || null;
       if (!matched) return lines;
     }
+    const { serviceDurationMinutes } = require('../services/service-library');
     lines.push({
       serviceId: matched?.id || null,
       serviceKey: matched?.service_key || null,
@@ -1193,7 +1206,7 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
       billingType: matched?.billing_type || (fallbackIsRecurring ? 'recurring' : 'one_time'),
       frequency: matched?.frequency || null,
       visitsPerYear: matched?.visits_per_year || null,
-      duration: matched?.default_duration_minutes || null,
+      duration: matched ? serviceDurationMinutes(matched, matched.default_duration_minutes || null) : null,
       price: fallbackPrice,
       cadence: fallbackIsRecurring ? 'quarterly' : 'one_time',
       source: fallbackIsRecurring ? 'recurring' : 'one_time',
@@ -3456,7 +3469,7 @@ router.get('/:id/schedule-estimates', requireAdmin, async (req, res, next) => {
         .where((q) => q.where({ is_active: true }).orWhere({ service_key: 'mosquito_seasonal' }))
         .select(
           'id', 'service_key', 'name', 'short_name', 'category', 'billing_type',
-          'frequency', 'visits_per_year', 'default_duration_minutes',
+          'frequency', 'visits_per_year', 'default_duration_minutes', 'min_duration_minutes',
           'base_price', 'price_range_min', 'price_range_max',
         )
         .catch(() => []),

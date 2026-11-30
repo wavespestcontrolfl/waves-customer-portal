@@ -1,0 +1,485 @@
+/**
+ * Unit & integration coverage for calibrated estimator job durations,
+ * 61–120m slot sizing, >120m office-schedule hold, 7 pure one-time big-job
+ * catalog floors, and Admin schedule-estimates pre-fill.
+ */
+
+const {
+  generateEstimate,
+  priceLawnCare,
+  priceTreeShrub,
+  priceMosquito,
+  priceMosquitoMisting,
+  priceTermiteBait,
+  priceTrenching,
+  priceBoraCare,
+  pricePreSlabTermiticide,
+  priceBedBug,
+  priceTopDressing,
+  priceDethatching,
+  pricePlugging,
+  priceFoamDrill,
+  priceRecurringFoam,
+  priceSanitation,
+  priceRodentExclusionV2,
+} = require('../services/pricing-engine');
+const {
+  MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES,
+  MULTI_DAY_THRESHOLD_MINUTES,
+  roundUpToQuarterHour,
+  estimateLineOnSiteMinutes,
+  estimateVisitDurationSummary,
+  evaluateMultiHourOfficeSchedule,
+} = require('../services/pricing-engine/service-duration');
+const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+const { serviceDurationMinutes } = require('../services/service-library');
+const { resolveEstimateSlotProfile } = require('../services/estimate-slot-availability');
+const { durationMinutesForRecurringService } = require('../services/estimate-converter');
+const { _private: adminCustomersPrivate } = require('../routes/admin-customers');
+const estimatePublic = require('../routes/estimate-public');
+
+function baseProperty(overrides = {}) {
+  return {
+    homeSqFt: 2000,
+    footprint: 2000,
+    lotSqFt: 10000,
+    turfSf: 5000,
+    stories: 1,
+    serviceZone: 'A',
+    constructionMaterial: 'CBS',
+    foundationType: 'Slab',
+    roofType: 'Shingle',
+    estimatedBedAreaSf: 1500,
+    features: { complexity: 'standard', trees: 'light', shrubs: 'light', pestPressure: 'NORMAL' },
+    ...overrides,
+  };
+}
+
+describe('calibrated estimator job durations (service-duration.js & pricers)', () => {
+  test('lawn care tapers above 20k turf sf without inflating mega-estates or mutating cost floors', () => {
+    const routine = priceLawnCare(baseProperty({ turfSf: 5000 }), { tier: 'enhanced' });
+    expect(routine.estimatedOnSiteMinutes).toBeLessThanOrEqual(60);
+
+    const oneAcre = priceLawnCare(baseProperty({ turfSf: 43560 }), { tier: 'enhanced' });
+    // 12 + 20*2.5 + 23.56*1.25 = 91.45 -> 91
+    expect(oneAcre.estimatedOnSiteMinutes).toBe(91);
+
+    const threeAcres = priceLawnCare(baseProperty({ turfSf: 130680 }), { tier: 'enhanced' });
+    // 12 + 20*2.5 + 110.68*1.25 = 200.35 -> 200
+    expect(threeAcres.estimatedOnSiteMinutes).toBe(200);
+
+    const estate147k = priceLawnCare(baseProperty({ turfSf: 147000 }), { tier: 'enhanced' });
+    expect(estate147k.estimatedOnSiteMinutes).toBe(221);
+    expect(estate147k.estimatedOnSiteMinutes).toBeLessThan(260);
+  });
+
+  test('mosquito lifts only above 15k treatable sf and never mutates laborCost or triggers margin holds', () => {
+    const routine = priceMosquito(baseProperty({ lotSqFt: 10000, mosquitoTreatableSqFt: 8000 }));
+    expect(routine.estimatedOnSiteMinutes).toBe(30);
+
+    const oneAcre = priceMosquito(baseProperty({ lotSqFt: 43560, mosquitoTreatableSqFt: 35000 }));
+    // 25 + 35*1.5 = 77.5 -> 78
+    expect(oneAcre.estimatedOnSiteMinutes).toBe(78);
+    expect(oneAcre.costs.laborPerVisit).toBe(routine.costs.laborPerVisit);
+    expect(oneAcre.manualReviewReasons).not.toContain('margin_below_floor');
+
+    const twoAcres = priceMosquito(baseProperty({ lotSqFt: 87120, mosquitoTreatableSqFt: 87120 }));
+    // 25 + 87.12*1.5 = 155.68 -> 156
+    expect(twoAcres.estimatedOnSiteMinutes).toBe(156);
+    expect(twoAcres.costs.laborPerVisit).toBe(routine.costs.laborPerVisit);
+    expect(twoAcres.manualReviewReasons).not.toContain('margin_below_floor');
+  });
+
+  test('mosquito misting install reports 2-tech crew minutes (office/margin display)', () => {
+    const mist = priceMosquitoMisting(baseProperty(), { tier: 'standard', nozzles: 25, risers: 4 });
+    // ((4 + 25*(12/60) + 4*(20/60)) / 2) * 60 = ((4 + 5 + 1.3333)/2)*60 = 310
+    expect(mist.installEstimatedOnSiteMinutes).toBe(310);
+  });
+
+  test('termite bait install uses 30 + stations * 5 while quarterly checks stay null/untouched', () => {
+    const bait14 = priceTermiteBait(baseProperty({ footprint: 2000 }), { system: 'trelona', perimeterLF: 200 });
+    // ceil(200/15) = 14 stations -> 30 + 70 = 100m
+    expect(bait14.stations).toBe(14);
+    expect(bait14.installEstimatedOnSiteMinutes).toBe(100);
+    expect(bait14.estimatedOnSiteMinutes).toBeUndefined();
+    expect(estimateLineOnSiteMinutes(bait14, { isInstall: false })).toBeNull();
+    expect(estimateLineOnSiteMinutes(bait14, { isInstall: true })).toBe(100);
+
+    const bait24 = priceTermiteBait(baseProperty({ footprint: 4500 }), { system: 'trelona', perimeterLF: 350 });
+    expect(bait24.stations).toBe(24);
+    expect(bait24.installEstimatedOnSiteMinutes).toBe(150);
+  });
+
+  test('trenching computes 45 + dirtLF*0.7 + concreteLF*1.8', () => {
+    const dirtOnly = priceTrenching(baseProperty(), { perimeterLF: 200, concretePct: 0 });
+    expect(dirtOnly.estimatedOnSiteMinutes).toBe(185);
+
+    const mixed = priceTrenching(baseProperty(), { perimeterLF: 200, concretePct: 25 });
+    // 150 dirt * 0.7 + 50 concrete * 1.8 + 45 = 105 + 90 + 45 = 240
+    expect(mixed.estimatedOnSiteMinutes).toBe(240);
+  });
+
+  test('rodent exclusion V2 computes points/boxes/linear/barrel + 1.25x high access and never double-counts sections', () => {
+    const excl = priceRodentExclusionV2({
+      standardWireMeshPoints: 10,
+      advancedWireMeshPoints: 4,
+      standardBirdBoxes: 2,
+      meshSoftLF: 20,
+      meshConcreteLF: 10,
+      stories: 2,
+    });
+    // 30 + 10*10 + 4*18*1.25 + 2*25 + 20*2 + 10*3 = 30 + 100 + 90 + 50 + 40 + 30 = 340
+    expect(excl.estimatedOnSiteMinutes).toBe(340);
+    expect(excl.lineItems.length).toBeGreaterThanOrEqual(3);
+    for (const row of excl.lineItems) {
+      expect(row.jobEstimatedOnSiteMinutes).toBe(340);
+    }
+
+    const summary = estimateVisitDurationSummary({ engineResult: { lineItems: excl.lineItems } }, { serviceMode: 'one_time' });
+    expect(summary.onSiteMinutes).toBe(340);
+    expect(summary.exceedsSelfBookCutoff).toBe(true);
+  });
+
+  test('rodent exclusion V2 whole-home minimum without counted points falls back to max(90, homeSqFt/20)', () => {
+    const wholeHome = priceRodentExclusionV2({ sealScope: 'whole_home', homeSqFt: 3200 });
+    expect(wholeHome.estimatedOnSiteMinutes).toBe(160);
+  });
+
+  test('attic sanitation scales tier base with sqFt overage, debris overage, and access multiplier', () => {
+    const light = priceSanitation({ tier: 'light', affectedSqFt: 300, insulationRemovalCuFt: 0, accessType: 'normal' });
+    expect(light.estimatedOnSiteMinutes).toBe(120);
+
+    const heavyTight = priceSanitation({ tier: 'heavy', affectedSqFt: 1500, insulationRemovalCuFt: 40, accessType: 'tight' });
+    // (420 + (750/100)*6 + 15*5) * 1.25 = (420 + 45 + 75) * 1.25 = 675
+    expect(heavyTight.estimatedOnSiteMinutes).toBe(675);
+    expect(heavyTight.multiDay).toBe(true);
+    expect(heavyTight.estimatedOnSiteMinutes).toBeGreaterThan(MULTI_DAY_THRESHOLD_MINUTES);
+  });
+
+  test('specialty pricers expose calibrated durations (Bora-Care, Pre-Slab, Bed Bug Chem, Dethatch, Top Dress, Plug, Foam, T&S)', () => {
+    const bora = priceBoraCare({ atticSqFt: 2400 });
+    expect(bora.estimatedOnSiteMinutes).toBe(Math.round(bora.laborHrs * 60));
+    expect(bora.estimatedOnSiteMinutes).toBeGreaterThan(MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES);
+
+    const preslab = pricePreSlabTermiticide({ slabSqFt: 1200 });
+    expect(preslab.estimatedOnSiteMinutes).toBe(Math.round(preslab.laborHrs * 60));
+
+    const bb1 = priceBedBug(1, 'CHEMICAL');
+    const bb2 = priceBedBug(2, 'CHEMICAL');
+    const bb3 = priceBedBug(3, 'CHEMICAL');
+    expect(bb1.estimatedOnSiteMinutes).toBe(60);
+    expect(bb2.estimatedOnSiteMinutes).toBe(105);
+    expect(bb3.estimatedOnSiteMinutes).toBe(150);
+
+    const dethatch = priceDethatching(5000, { grassType: 'bermuda', cleanupLevel: 'light' });
+    expect(dethatch.estimatedOnSiteMinutes).toBe(Math.round(dethatch.timeMin));
+
+    const td = priceTopDressing(5000, 'quarter', true);
+    expect(td.estimatedOnSiteMinutes).toBe(Math.round((5000 / 130) * 1.5 + 45));
+
+    const plug = pricePlugging(1000, 12);
+    expect(plug.estimatedOnSiteMinutes).toBe(Math.round((plug.totalPlugs / 150) * 60));
+
+    const foam5 = priceFoamDrill(5);
+    const foam10 = priceFoamDrill(10);
+    const foam15 = priceFoamDrill(15);
+    expect(foam5.estimatedOnSiteMinutes).toBe(60);
+    expect(foam10.estimatedOnSiteMinutes).toBe(90);
+    expect(foam15.estimatedOnSiteMinutes).toBe(120);
+
+    const foamRec15 = priceRecurringFoam(15, { cadence: 'quarterly' });
+    expect(estimateLineOnSiteMinutes(foamRec15)).toBe(120);
+
+    const ts = priceTreeShrub(baseProperty({ estimatedBedAreaSf: 8000, lotSqFt: 43560 }), { palmCount: 15 });
+    expect(ts.estimatedOnSiteMinutes).toBe(Math.round(ts.onSiteMin));
+  });
+
+  test('already-sent live Bora-Care 3.3h quote (no estimatedOnSiteMinutes field yet) trips >2h hold immediately', () => {
+    const legacySentQuote = {
+      estimate_data: {
+        engineResult: {
+          lineItems: [{ service: 'bora_care', atticSqFt: 2400, laborHrs: 3.3, price: 2450 }],
+        },
+        oneTimeBreakdown: {
+          items: [{ service: 'bora_care', name: 'Bora-Care Attic Treatment', price: 2450 }],
+        },
+      },
+    };
+    const verdict = evaluateMultiHourOfficeSchedule(legacySentQuote, null, { serviceMode: 'one_time' });
+    expect(verdict.multiHourOfficeSchedule).toBe(true);
+    expect(verdict.onSiteMinutes).toBe(198);
+    expect(verdict.slotMinutes).toBe(210);
+    expect(verdict.multiDay).toBe(false);
+  });
+
+  test('routine 4-service residential Platinum bundle stays self-bookable (never falsely held)', () => {
+    const engineResult = generateEstimate({
+      homeSqFt: 2000,
+      footprint: 2000,
+      lotSqFt: 10000,
+      turfSf: 5000,
+      stories: 1,
+      serviceZone: 'A',
+      estimatedBedAreaSf: 1500,
+      services: { pest: true, lawn: true, treeShrub: true, mosquito: true },
+    });
+    const verdict = evaluateMultiHourOfficeSchedule({ estimate_data: { engineResult } }, null, { serviceMode: 'recurring' });
+    expect(verdict.multiHourOfficeSchedule).toBe(false);
+  });
+});
+
+describe('catalog 7 pure one-time big-job floors & termite_bait separation', () => {
+  const SEVEN_KEYS = [
+    'termite_trenching',
+    'termite_liquid',
+    'termite_installation_setup',
+    'rodent_sanitation_heavy',
+    'rodent_trapping_exclusion',
+    'rodent_trapping_sanitation',
+    'rodent_trapping_exclusion_sanitation',
+  ];
+
+  test.each(SEVEN_KEYS)('%s lifts from 60m default to min_duration_minutes floor', (serviceKey) => {
+    expect(serviceDurationMinutes({
+      service_key: serviceKey,
+      default_duration_minutes: 60,
+      min_duration_minutes: 150,
+    })).toBe(150);
+  });
+
+  test('termite_bait recurring monitoring stays at 60m even if min_duration_minutes is larger', () => {
+    expect(serviceDurationMinutes({
+      service_key: 'termite_bait',
+      default_duration_minutes: 60,
+      min_duration_minutes: 120,
+    })).toBe(60);
+  });
+});
+
+describe('slot sizing under GATE_SCHEDULING_CAPACITY=plan (61–120m exact ceil15; <=60m unchanged)', () => {
+  const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
+  beforeAll(() => { process.env.GATE_SCHEDULING_CAPACITY = 'plan'; });
+  afterAll(() => {
+    if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+    else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
+  });
+
+  test('one-time 2-room bed bug chemical (105m) books 105m slot while routine pest stays 60m', () => {
+    const routineEst = {
+      estimate_data: {
+        oneTimeBreakdown: { items: [{ service: 'one_time_pest', name: 'One-Time Pest Control', price: 249 }] },
+        engineResult: { lineItems: [{ service: 'one_time_pest', diagnosticEstimatedMinutes: 35, price: 249 }] },
+      },
+    };
+    expect(resolveEstimateSlotProfile(routineEst, { serviceMode: 'one_time' }).durationMinutes).toBe(60);
+
+    const bedBug2Est = {
+      estimate_data: {
+        oneTimeBreakdown: { items: [{ service: 'bed_bug', name: 'Bed Bug Treatment', price: 795 }] },
+        engineResult: { lineItems: [{ service: 'bed_bug', rooms: 2, method: 'CHEMICAL', estimatedOnSiteMinutes: 105, price: 795 }] },
+      },
+    };
+    expect(resolveEstimateSlotProfile(bedBug2Est, { serviceMode: 'one_time' }).durationMinutes).toBe(105);
+  });
+
+  test('recurring 1-acre lawn (91m) books 105m slot in plan mode while routine lawn stays 60m', () => {
+    const oneAcreLawnEst = {
+      estimate_data: {
+        services: [{ service: 'lawn_care', name: 'Lawn Care', monthly: 149, visitsPerYear: 9, estimatedOnSiteMinutes: 91 }],
+        engineResult: {
+          property: { turfSf: 43560 },
+          lineItems: [{ service: 'lawn_care', lawnSqFt: 43560, estimatedOnSiteMinutes: 91 }],
+        },
+      },
+    };
+    expect(resolveEstimateSlotProfile(oneAcreLawnEst, { serviceMode: 'recurring' }).durationMinutes).toBe(105);
+
+    const routineLawnEst = {
+      estimate_data: {
+        services: [{ service: 'lawn_care', name: 'Lawn Care', monthly: 69, visitsPerYear: 9 }],
+        engineResult: {
+          property: { turfSf: 5000 },
+          lineItems: [{ service: 'lawn_care', lawnSqFt: 5000, estimatedOnSiteMinutes: 25 }],
+        },
+      },
+    };
+    expect(resolveEstimateSlotProfile(routineLawnEst, { serviceMode: 'recurring' }).durationMinutes).toBe(60);
+  });
+
+  test('recurring termite_bait 14-station install Visit 1 books 105m; monitoring-only stays 60m', () => {
+    const installEst = {
+      estimate_data: {
+        services: [{ service: 'termite_bait', name: 'Termite Bait Stations', monthly: 45, visitsPerYear: 4, stations: 14 }],
+        oneTime: { tmInstall: 950 },
+        engineResult: {
+          lineItems: [{ service: 'termite_bait', stations: 14, installation: { price: 950 }, installEstimatedOnSiteMinutes: 100 }],
+        },
+      },
+    };
+    expect(resolveEstimateSlotProfile(installEst, { serviceMode: 'recurring' }).durationMinutes).toBe(105);
+
+    const monitoringRenewalEst = {
+      estimate_data: {
+        services: [{ service: 'termite_bait', name: 'Termite Bait Monitoring', monthly: 45, visitsPerYear: 4 }],
+        engineResult: {
+          lineItems: [{ service: 'termite_bait', monitoringOnly: true, stations: 14 }],
+        },
+      },
+    };
+    expect(resolveEstimateSlotProfile(monitoringRenewalEst, { serviceMode: 'recurring' }).durationMinutes).toBe(60);
+  });
+
+  test('estimate-converter honors >60m estimatedOnSiteMinutes on recurring visits and leaves termite checks at 60m', () => {
+    expect(durationMinutesForRecurringService({ service: 'lawn_care', estimatedOnSiteMinutes: 91 }, 'every_6_weeks')).toBe(105);
+    expect(durationMinutesForRecurringService({ service: 'lawn_care', estimatedOnSiteMinutes: 30 }, 'every_6_weeks')).toBe(60);
+    expect(durationMinutesForRecurringService({ service: 'termite_bait', installEstimatedOnSiteMinutes: 150 }, 'quarterly')).toBeNull();
+  });
+});
+
+describe('Admin schedule-estimates pre-fill & multi-day flag', () => {
+  test('scheduleLinesFromEstimate pre-fills calibrated duration and sets multiDay above 480m', () => {
+    const serviceIndex = adminCustomersPrivate.indexServicesForSchedule([
+      { id: 'svc-bora', service_key: 'bora_care', name: 'Bora-Care Treatment', category: 'termite', billing_type: 'one_time', default_duration_minutes: 60 },
+      { id: 'svc-san', service_key: 'rodent_sanitation_heavy', name: 'Rodent Sanitation (Heavy)', category: 'rodent', billing_type: 'one_time', default_duration_minutes: 60, min_duration_minutes: 180 },
+      { id: 'svc-tb', service_key: 'termite_bait', name: 'Termite Bait Stations', category: 'termite', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4, default_duration_minutes: 60, min_duration_minutes: 120 },
+      { id: 'svc-tbi', service_key: 'termite_installation_setup', name: 'Trelona Installation', category: 'termite', billing_type: 'one_time', default_duration_minutes: 60, min_duration_minutes: 120 },
+    ]);
+
+    const boraEst = {
+      id: 'est-bora',
+      onetime_total: 2450,
+      estimate_data: {
+        engineResult: { lineItems: [{ service: 'bora_care', atticSqFt: 2400, laborHrs: 3.3, price: 2450 }] },
+        oneTimeBreakdown: { items: [{ service: 'bora_care', name: 'Bora-Care Treatment', price: 2450 }] },
+      },
+    };
+    const boraLines = adminCustomersPrivate.scheduleLinesFromEstimate(boraEst, serviceIndex);
+    expect(boraLines[0].duration).toBe(210);
+    expect(boraLines[0].estimatedOnSiteMinutes).toBe(198);
+    expect(boraLines[0].multiDay).toBeUndefined();
+
+    const heavySanEst = {
+      id: 'est-san',
+      onetime_total: 1850,
+      estimate_data: {
+        engineResult: {
+          lineItems: [{
+            service: 'rodent_sanitation', tier: 'heavy', sqFtOverage: 750, debrisOverage: 15, accessType: 'tight', accessMult: 1.25, price: 1850,
+          }],
+        },
+        oneTimeBreakdown: { items: [{ service: 'rodent_sanitation', name: 'Rodent Sanitation (Heavy)', price: 1850 }] },
+      },
+    };
+    const sanLines = adminCustomersPrivate.scheduleLinesFromEstimate(heavySanEst, serviceIndex);
+    expect(sanLines[0].duration).toBe(675);
+    expect(sanLines[0].multiDay).toBe(true);
+
+    const baitEst = {
+      id: 'est-bait',
+      monthly_total: 45,
+      onetime_total: 1200,
+      estimate_data: {
+        services: [{ service: 'termite_bait', name: 'Termite Bait Stations', mo: 45, visitsPerYear: 4 }],
+        oneTimeBreakdown: { items: [{ service: 'termite_bait_installation', name: 'Trelona Installation', price: 1200, stations: 24 }] },
+        engineResult: {
+          lineItems: [{
+            service: 'termite_bait',
+            stations: 24,
+            monthly: 45,
+            annual: 540,
+            installation: { price: 1200 },
+            monitoring: { monthly: 45, annual: 540 },
+          }],
+        },
+      },
+    };
+    const baitLines = adminCustomersPrivate.scheduleLinesFromEstimate(baitEst, serviceIndex);
+    const recurringBaitLine = baitLines.find((l) => l.source === 'recurring');
+    const installBaitLine = baitLines.find((l) => l.source === 'one_time');
+    expect(recurringBaitLine.duration).toBe(60);
+    expect(installBaitLine.duration).toBe(150);
+  });
+});
+
+describe('2-hour self-book hold acceptance contract, success payload, and office bell', () => {
+  test('buildEstimateAcceptanceContract yields to higher-precedence modes and returns multi_hour_office_schedule', () => {
+    expect(estimatePublic.buildEstimateAcceptanceContract({
+      multiHourOfficeSchedule: true,
+      multiHourMinutes: 210,
+    })).toEqual({
+      mode: 'multi_hour_office_schedule',
+      ctaLabel: 'Approve estimate',
+      reason: null,
+      estimatedMinutes: 210,
+    });
+
+    expect(estimatePublic.buildEstimateAcceptanceContract({
+      existingAppointment: { id: 'ss-1', scheduled_date: '2026-12-05', window_start: '09:00', window_end: '12:00' },
+      multiHourOfficeSchedule: true,
+      multiHourMinutes: 210,
+    }).mode).toBe('existing_appointment');
+
+    expect(estimatePublic.buildEstimateAcceptanceContract({
+      quoteRequirement: { quoteRequired: true, reason: 'custom' },
+      multiHourOfficeSchedule: true,
+    }).mode).toBe('quote_required');
+  });
+
+  test('buildAcceptSuccessPayload returns office_schedule with no booking link', () => {
+    const payload = estimatePublic.buildAcceptSuccessPayload({
+      treatAsOneTime: true,
+      reservationCommitted: false,
+      multiHourOfficeSchedule: true,
+      multiHourMinutes: 210,
+      bookingUrl: null,
+    });
+    expect(payload.nextStep).toBe('office_schedule');
+    expect(payload.multiHourOfficeSchedule).toBe(true);
+    expect(payload.estimatedMinutes).toBe(210);
+    expect(payload.bookingUrl).toBeNull();
+  });
+
+  test('buildAcceptNotificationPayload alerts office with visit_booked doneWhen and estimated hours', () => {
+    const notify = estimatePublic.buildAcceptNotificationPayload({
+      customerName: 'Alex Homeowner',
+      serviceLabel: 'Bora-Care Attic Treatment',
+      treatAsOneTime: true,
+      reservationCommitted: false,
+      multiHourOfficeSchedule: true,
+      multiHourMinutes: 210,
+    });
+    expect(notify.adminDoneWhen).toBe('visit_booked');
+    expect(notify.adminBody).toContain('3.5 hrs');
+    expect(notify.adminBody).toContain('>2h');
+    expect(notify.customerBody).toContain('dedicated time block');
+  });
+
+  test('v1-legacy-mapper omits estimatedOnSiteMinutes on routine <=60m estimates and carries >60m on big jobs', () => {
+    const routineEngine = generateEstimate({
+      homeSqFt: 2000,
+      footprint: 2000,
+      lotSqFt: 10000,
+      turfSf: 5000,
+      stories: 1,
+      serviceZone: 'A',
+      services: { pest: true, lawn: true },
+    });
+    const routineMapped = mapV1ToLegacyShape(routineEngine);
+    expect(JSON.stringify(routineMapped)).not.toMatch(/estimatedOnSiteMinutes/);
+
+    const bigEngine = generateEstimate({
+      homeSqFt: 2000,
+      footprint: 2000,
+      lotSqFt: 60000,
+      measuredTurfSf: 43560,
+      stories: 1,
+      serviceZone: 'A',
+      services: { lawn: true },
+    });
+    const bigMapped = mapV1ToLegacyShape(bigEngine);
+    const mappedServices = bigMapped.recurring?.services || [];
+    const lawnSvc = mappedServices.find((s) => s.service === 'lawn_care');
+    expect(lawnSvc.estimatedOnSiteMinutes).toBe(91);
+    expect(roundUpToQuarterHour(lawnSvc.estimatedOnSiteMinutes)).toBe(105);
+  });
+});

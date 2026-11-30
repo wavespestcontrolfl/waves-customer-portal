@@ -29,6 +29,7 @@ export const ACCEPT_MODE_LABELS = Object.freeze({
   existing_appointment: 'Confirm appointment',
   invoice_only: 'Accept + send invoice',
   commercial_site_confirmation: 'Approve estimate',
+  multi_hour_office_schedule: 'Approve estimate',
 });
 
 // Modes whose accepted estimate has a visit to show. Every other accepted mode
@@ -78,6 +79,7 @@ const GO_AHEAD_TAIL = {
   existing_appointment: ' — your appointment stays as scheduled.',
   invoice_only: ' — no appointment is needed, and we’ll send your invoice by text and email.',
   commercial_site_confirmation: ' — after you approve, a Waves team member reaches out to schedule your service, and your account manager confirms the exact price on a quick site visit before your first invoice.',
+  multi_hour_office_schedule: ' — after you approve, a Waves team member will call to schedule a dedicated time block for your service.',
 };
 
 const link = (href, children) => <a href={href} style={{ color: NAVY }}>{children}</a>;

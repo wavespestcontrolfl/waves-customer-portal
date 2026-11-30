@@ -14,6 +14,7 @@ const {
   assertValidPestPricingConfig,
 } = require('./db-bridge');
 const modifiers = require('./modifiers');
+const serviceDuration = require('./service-duration');
 
 module.exports = {
   // Main entry points
@@ -22,6 +23,10 @@ module.exports = {
 
   // Individual service pricing (for admin tools, calculators)
   ...servicePricing,
+
+  // Calibrated read-only duration estimators
+  ...serviceDuration,
+  serviceDuration,
 
   // Property calculations
   ...propertyCalculator,

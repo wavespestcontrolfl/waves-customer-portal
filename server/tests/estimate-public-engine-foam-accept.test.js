@@ -126,11 +126,11 @@ describe('engine-backed foam frequency recovers cadence / annual / duration from
     expect(q.perTreatment).toBe(277); // 1108 / 4
   });
 
-  test('foam booking slots use the flat 60-minute default, not the tier labor minutes', () => {
-    // Owner directive (2026-07-03): every service call defaults to 60 minutes;
-    // techs adjust individual appointments afterward. Tier durations carried on
-    // engine rows no longer stretch the reserved slot.
-    const profile = resolveEstimateSlotProfile({
+  test('foam booking slots honor >60m tier labor duration while <=60m keeps the 60-minute default', () => {
+    // Owner ruling 2026-11-29 (estimator-big-job-duration): jobs over 60m honor
+    // their calibrated quarter-hour duration instead of collapsing to 60m; jobs
+    // <=60m keep the 60-minute default unchanged.
+    const bigProfile = resolveEstimateSlotProfile({
       estimate_data: {
         result: {
           recurring: {
@@ -139,7 +139,18 @@ describe('engine-backed foam frequency recovers cadence / annual / duration from
         },
       },
     }, {});
-    expect(profile.durationMinutes).toBe(60);
+    expect(bigProfile.durationMinutes).toBe(180);
+
+    const routineProfile = resolveEstimateSlotProfile({
+      estimate_data: {
+        result: {
+          recurring: {
+            services: [{ service: 'foam_recurring', name: 'Recurring Foam Treatment', estimatedDurationMinutes: 60, mo: 60 }],
+          },
+        },
+      },
+    }, {});
+    expect(routineProfile.durationMinutes).toBe(60);
   });
 });
 

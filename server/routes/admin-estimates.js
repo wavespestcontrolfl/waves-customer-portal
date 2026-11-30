@@ -5870,7 +5870,7 @@ router.get('/:id/schedule-source', async (req, res, next) => {
       .where({ is_active: true })
       .select(
         'id', 'service_key', 'name', 'short_name', 'category', 'billing_type',
-        'frequency', 'visits_per_year', 'default_duration_minutes',
+        'frequency', 'visits_per_year', 'default_duration_minutes', 'min_duration_minutes',
         'base_price', 'price_range_min', 'price_range_max',
       )
       .catch(() => []);

@@ -913,6 +913,8 @@ function mapV1ToLegacyShape(v1Result) {
       name, mo, monthly: mo, perTreatment, visitsPerYear,
       ...(annualAfterDiscount != null ? { annualAfterDiscount } : {}),
       ...(manualFinalAnnual != null ? { manualFinalAnnual } : {}),
+      ...(Number(li.estimatedOnSiteMinutes) > 60 ? { estimatedOnSiteMinutes: Math.round(Number(li.estimatedOnSiteMinutes)) } : {}),
+      ...(li.multiDay === true ? { multiDay: true } : {}),
       ...measurementMetadataFields(li), ...extra,
     });
   };
@@ -1247,6 +1249,8 @@ function mapV1ToLegacyShape(v1Result) {
       // The perk rate itself, so a stored row is self-describing even where a
       // reader only has the net price (codex #3521 r8 P0).
       if (perkRateOf(li) > 0) item.recurringCustomerDiscountRate = perkRateOf(li);
+      if (Number(li.estimatedOnSiteMinutes) > 60) item.estimatedOnSiteMinutes = Math.round(Number(li.estimatedOnSiteMinutes));
+      if (li.multiDay === true) item.multiDay = true;
       v1OtItems.push(item);
       if (li.service === 'trenching' && !quoteRequired) R.trench = true;
     } else {
@@ -1257,6 +1261,9 @@ function mapV1ToLegacyShape(v1Result) {
         ...(li.addOnKey ? { addOnKey: li.addOnKey } : {}),
         ...(Number(li.areaSqFt) > 0 ? { areaSqFt: Number(li.areaSqFt) } : {}),
         ...(Number(li.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(li.onSiteMinutes)) } : {}),
+        ...(Number(li.estimatedOnSiteMinutes) > 60 ? { estimatedOnSiteMinutes: Math.round(Number(li.estimatedOnSiteMinutes)) } : {}),
+        ...(Number(li.jobEstimatedOnSiteMinutes) > 60 ? { jobEstimatedOnSiteMinutes: Math.round(Number(li.jobEstimatedOnSiteMinutes)) } : {}),
+        ...(li.multiDay === true ? { multiDay: true } : {}),
         // Accepted NET after a manual discount hit this specialty line —
         // `price` stays GROSS, same contract as the ONE_TIME_SERVICES
         // branch. Zero is a real accepted value.
@@ -1357,6 +1364,9 @@ function mapV1ToLegacyShape(v1Result) {
         ? `${tbLI.stations} stations · $${tbLI.setup?.perStation ?? ''} per station · Waves-owned`
         : `${tbLI.stations} stations · ${tbLI.perimeter} linear ft perimeter`,
       ...(isSetup ? { kind: 'setup', tierDiscountable: false } : {}),
+      ...(Number(tbLI.stations) > 0 ? { stations: Number(tbLI.stations) } : {}),
+      ...(Number(tbLI.installEstimatedOnSiteMinutes) > 60 ? { estimatedOnSiteMinutes: Math.round(Number(tbLI.installEstimatedOnSiteMinutes)) } : {}),
+      ...(tbLI.installMultiDay === true ? { multiDay: true } : {}),
       ...measurementMetadataFields(tbLI),
     });
   }

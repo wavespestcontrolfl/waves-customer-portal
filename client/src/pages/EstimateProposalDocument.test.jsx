@@ -876,6 +876,14 @@ describe('acceptance mode', () => {
     expect(v.nextSteps.textContent).not.toMatch(/pick a start date/);
   });
 
+  it('multi_hour_office_schedule: Approve estimate, and office calls to schedule a dedicated block', () => {
+    const v = view(withMode({ mode: 'multi_hour_office_schedule', ctaLabel: 'Approve estimate', estimatedMinutes: 210 }));
+    expect(v.button.textContent).toBe('Approve estimate');
+    expect(v.nextSteps.textContent).toContain('tap Approve estimate above');
+    expect(v.nextSteps.textContent).toContain('call to schedule a dedicated time block');
+    expect(v.nextSteps.textContent).not.toMatch(/pick a start date/);
+  });
+
   it('contact_office: no online button, call and email only, in the page\'s wording', () => {
     const v = view(withMode({ mode: 'contact_office', ctaLabel: 'Call Waves' }));
     expect(v.button).toBeNull();
@@ -932,7 +940,7 @@ describe('accepted wording follows the acceptance mode (codex #6343 r7)', () => 
     expect(v.next).toContain('has your visit details');
   });
 
-  it.each(['invoice_only', 'contact_office', 'commercial_site_confirmation', 'quote_required', 'some_future_mode'])('%s: acceptance-neutral wording, no visit promise', (mode) => {
+  it.each(['invoice_only', 'contact_office', 'commercial_site_confirmation', 'multi_hour_office_schedule', 'quote_required', 'some_future_mode'])('%s: acceptance-neutral wording, no visit promise', (mode) => {
     const v = accepted({ mode });
     expect(v.button).toBe('View your estimate');
     expect(v.next).toContain('This estimate has been approved.');

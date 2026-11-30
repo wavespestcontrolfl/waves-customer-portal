@@ -2664,6 +2664,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         visits_per_year: line.visitsPerYear || undefined,
         duration: line.duration || 30,
         default_duration_minutes: line.duration || 30,
+        estimatedOnSiteMinutes: line.estimatedOnSiteMinutes || null,
+        multiDay: line.multiDay === true,
         priceMin: line.price,
         priceMax: line.price,
         base_price: line.price,
@@ -6595,6 +6597,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   </div>
                   {!isMobile && idx === 0 && services.length > 1 && (
                     <div style={{ fontSize: 11, color: D.muted, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 4 }}>Primary</div>
+                  )}
+                  {(svc.multiDay || Number(svc.duration) > 480) && (
+                    <div style={{ fontSize: 14, color: '#92400E', marginTop: 4, fontWeight: 500 }}>
+                      Estimated {Math.round(((svc.estimatedOnSiteMinutes || svc.duration) / 60) * 10) / 10} hrs — consider splitting across multiple days
+                    </div>
                   )}
                 </div>
 

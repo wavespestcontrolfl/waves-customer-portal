@@ -73,6 +73,7 @@ jest.mock('../routes/estimate-public', () => ({
   resolveEstimateAcceptance: jest.fn(async () => ({ acceptance: { mode: 'standard_slot_pick' } })),
   isStructuralOneTimeOnlyEstimate: jest.fn(() => false),
   isRodentGuaranteeOnlyEstimate: jest.fn(() => false),
+  commercialAcceptDepositExempt: jest.fn(() => false),
   estimateTrenchingReviewRequired: jest.fn(() => false),
   resolveEstimateInvoiceMode: jest.fn(() => false),
   // B18 park (the real implementations are pinned in estimate-public-accept-phone-match / -atomicity).
@@ -1791,7 +1792,7 @@ describe('offerableEstimateSlots — the page\'s acceptance contract', () => {
     getAvailableSlots.mockResolvedValue({ primary: [{ date: '2027-05-20', windowStart: '09:00' }], expander: [] });
   });
 
-  test.each(['quote_required', 'existing_appointment', 'invoice_only', 'contact_office', 'commercial_site_confirmation'])(
+  test.each(['quote_required', 'existing_appointment', 'invoice_only', 'contact_office', 'commercial_site_confirmation', 'multi_hour_office_schedule'])(
     '%s → no picker on the page → no times, draft or fresh recheck',
     async (mode) => {
       resolveEstimateAcceptance.mockResolvedValue({ acceptance: { mode } });
@@ -1907,5 +1908,120 @@ describe('the office stuck-booking alert hears every slot answer (estimate page 
     expect(stuckAlert.noteHoldReleased).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'est-1' }), {
       scheduledServiceId: HOLD, released: true,
     });
+  });
+});
+
+describe('multi-hour (>2h) office-schedule hold on public slot and card-intent routes', () => {
+  const { isStructuralOneTimeOnlyEstimate } = require('../routes/estimate-public');
+  const HOLD = '22222222-2222-4222-8222-222222222222';
+  const post = (leg, body = {}) => fetch(`${base}/${TOKEN}/${leg}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const BORA_ROW = {
+    id: 'est-bora-hold',
+    token: TOKEN,
+    status: 'sent',
+    expires_at: null,
+    archived_at: null,
+    customer_id: 'cust-1',
+    onetime_total: 2450,
+    monthly_total: 0,
+    estimate_data: {
+      engineResult: {
+        lineItems: [{ service: 'bora_care', atticSqFt: 2400, laborHrs: 3.3, price: 2450 }],
+      },
+      oneTimeBreakdown: {
+        items: [{ service: 'bora_care', name: 'Bora-Care Attic Treatment', price: 2450 }],
+      },
+    },
+  };
+  const ESTATE_LAWN_ROW = {
+    id: 'est-estate-lawn',
+    token: TOKEN,
+    status: 'sent',
+    expires_at: null,
+    archived_at: null,
+    customer_id: 'cust-1',
+    monthly_total: 420,
+    onetime_total: 0,
+    estimate_data: {
+      services: [{ service: 'lawn_care', name: 'Lawn Care', mo: 420, visitsPerYear: 9, estimatedOnSiteMinutes: 200 }],
+      engineResult: {
+        property: { turfSf: 130680 },
+        lineItems: [{ service: 'lawn_care', lawnSqFt: 130680, estimatedOnSiteMinutes: 200 }],
+      },
+    },
+  };
+
+  beforeEach(() => {
+    currentEstimate = BORA_ROW;
+    isStructuralOneTimeOnlyEstimate.mockReturnValue(true);
+    getAvailableSlots.mockClear();
+    findEstimateSlots.mockClear();
+    slotReservation.reserveSlot.mockClear();
+    slotReservation.extendReservation.mockClear();
+  });
+
+  afterEach(() => {
+    isStructuralOneTimeOnlyEstimate.mockReturnValue(false);
+  });
+
+  test('one-time >2h Bora-Care returns 200 empty manual-scheduling on browse/find and 409 on reserve/extend/card-hold', async () => {
+    const browse = await fetch(`${base}/${TOKEN}/available-slots?serviceMode=one_time`);
+    expect(browse.status).toBe(200);
+    expect(await browse.json()).toMatchObject({
+      primary: [],
+      availableSlots: [],
+      multiHourManualScheduling: true,
+      estimatedMinutes: 210,
+    });
+    expect(getAvailableSlots).not.toHaveBeenCalled();
+
+    const found = await post('find-slots', { query: 'next week', serviceMode: 'one_time' });
+    expect(found.status).toBe(200);
+    expect(await found.json()).toMatchObject({
+      primary: [],
+      multiHourManualScheduling: true,
+      estimatedMinutes: 210,
+    });
+    expect(findEstimateSlots).not.toHaveBeenCalled();
+
+    const reserved = await post('reserve', { slotId: '2030-01-01_09-00_unassigned', serviceMode: 'one_time' });
+    expect(reserved.status).toBe(409);
+    expect(await reserved.json()).toMatchObject({
+      multiHourManualScheduling: true,
+      estimatedMinutes: 210,
+    });
+    expect(slotReservation.reserveSlot).not.toHaveBeenCalled();
+
+    const extended = await post(`reserve/${HOLD}/extend`, {});
+    expect(extended.status).toBe(409);
+    expect(await extended.json()).toMatchObject({
+      multiHourManualScheduling: true,
+      estimatedMinutes: 210,
+    });
+    expect(slotReservation.extendReservation).not.toHaveBeenCalled();
+
+    const cardHold = await post('card-hold-intent', { serviceMode: 'one_time' });
+    expect(cardHold.status).toBe(409);
+    expect(await cardHold.json()).toMatchObject({ exemptReason: 'multi_hour_office_schedule' });
+  });
+
+  test('recurring >2h estate lawn exempts recurring-card-intent and refuses reserve with 409', async () => {
+    currentEstimate = ESTATE_LAWN_ROW;
+    isStructuralOneTimeOnlyEstimate.mockReturnValue(false);
+
+    const reserved = await post('reserve', { slotId: '2030-01-01_09-00_unassigned', serviceMode: 'recurring' });
+    expect(reserved.status).toBe(409);
+    expect(await reserved.json()).toMatchObject({
+      multiHourManualScheduling: true,
+      estimatedMinutes: 210,
+    });
+
+    const recurringCard = await post('recurring-card-intent', { serviceMode: 'recurring' });
+    expect(recurringCard.status).toBe(409);
+    expect(await recurringCard.json()).toMatchObject({ exemptReason: 'multi_hour_office_schedule' });
   });
 });
