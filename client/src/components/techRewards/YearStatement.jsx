@@ -26,6 +26,8 @@ const PAY_ROWS = [
   ['commissionCents', 'Commission'],
   ['healthAllowanceCents', 'Health allowance'],
   ['productionShareCents', 'Production share'],
+  ['monthlyScoreBonusCents', 'Monthly score bonus'],
+  ['seasonTopPrizeCents', 'Busy-season top prize'],
   ['seasonBonusCents', 'Season bonus'],
   ['stayBonusCents', 'Stay bonus'],
   ['decemberGiftCents', 'December gift'],

@@ -47,6 +47,18 @@ const SEASON_TOP_PRIZE_CENTS = 50000;
 const SEASON_TOP_PRIZE_PAID_DAYS_OFF = 2;
 const SEASON_TOP_PRIZE_MIN_GOLD_MONTHS = 5;
 const SEASON_MONTH_COUNT = 6;
+const SEASON_START_MONTH = 3;
+const SEASON_END_MONTH = 8;
+const SEASON_END_DAY = 31;
+const FRIDAY = 5;
+
+const STAY_BONUS_FLAT_MILESTONES = Object.freeze([
+  Object.freeze({ years: 1, cents: 150000 }),
+  Object.freeze({ years: 3, cents: 300000 }),
+  Object.freeze({ years: 5, cents: 500000 }),
+]);
+
+const DATE_RE = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 const CALLBACK_FULL_PER_100 = 2;
 const CALLBACK_ZERO_PER_100 = 6;
@@ -412,6 +424,92 @@ function seasonTopPrize(opts) {
   };
 }
 
+function parseDateParts(ymdStr, code, label) {
+  if (typeof ymdStr !== 'string') fail(code, `${label} must be YYYY-MM-DD`);
+  const match = DATE_RE.exec(ymdStr);
+  if (!match) fail(code, `${label} must be YYYY-MM-DD`);
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (day > daysInMonth(year, month)) fail(code, `${label} is not a real calendar date`);
+  return { year, month, day };
+}
+
+function addCalendarYears(ymdStr, years, code = 'INVALID_DATE', label = 'date') {
+  const { year, month, day } = parseDateParts(ymdStr, code, label);
+  const targetYear = year + years;
+  // Match Waves anniversary rule (tech-rewards-calc.js): Feb 29 becomes Mar 1 in non-leap years.
+  if (month === 2 && day === 29 && daysInMonth(targetYear, 2) < 29) {
+    return `${String(targetYear).padStart(4, '0')}-03-01`;
+  }
+  return `${String(targetYear).padStart(4, '0')}-${pad2(month)}-${pad2(day)}`;
+}
+
+function addCalendarDays(ymdStr, days) {
+  const { year, month, day } = parseDateParts(ymdStr, 'INVALID_DATE', 'date');
+  const d = new Date(Date.UTC(year, month - 1, day + days));
+  return `${String(d.getUTCFullYear()).padStart(4, '0')}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
+/** Calendar month immediately before `yearMonth` ('YYYY-MM'). */
+function previousYearMonth(yearMonth) {
+  const { year, month } = parseYearMonth(yearMonth);
+  return month === 1 ? `${year - 1}-12` : `${year}-${pad2(month - 1)}`;
+}
+
+/** First payday (Friday) strictly after the calendar month `yearMonth` ends. */
+function firstFridayAfterMonth(yearMonth) {
+  const { to } = monthWindow(yearMonth);
+  const endDow = new Date(`${to}T12:00:00Z`).getUTCDay(); // 0=Sun..6=Sat
+  const delta = ((FRIDAY - endDow + 7) % 7) || 7; // strictly after month end: 1..7 days
+  return addCalendarDays(to, delta);
+}
+
+/** Busy-season window (Mar 1 - Aug 31) for `year`. */
+function seasonWindowV2(year) {
+  if (!Number.isInteger(year) || year < 2000 || year > 2200) {
+    fail('INVALID_YEAR', 'year must be an integer between 2000 and 2200');
+  }
+  return {
+    start: `${year}-${pad2(SEASON_START_MONTH)}-01`,
+    end: `${year}-${pad2(SEASON_END_MONTH)}-${pad2(SEASON_END_DAY)}`,
+  };
+}
+
+/** Last Friday of September of `year` (ET calendar date): busy-season top prize payday. */
+function seasonTopPrizePayDate(year) {
+  if (!Number.isInteger(year) || year < 2000 || year > 2200) {
+    fail('INVALID_YEAR', 'year must be an integer between 2000 and 2200');
+  }
+  const sep30 = `${year}-09-30`;
+  const dow = new Date(`${sep30}T12:00:00Z`).getUTCDay();
+  const delta = (dow - FRIDAY + 7) % 7;
+  return addCalendarDays(sep30, -delta);
+}
+
+/**
+ * Flat anniversary stay bonus schedule for `hireDate` (Nov 27 Waterfall lock):
+ * Year 1 = $1,500, Year 3 = $3,000, Year 5 = $5,000.
+ */
+function stayBonusFlatSchedule(hireDate) {
+  parseDateParts(hireDate, 'INVALID_HIRE_DATE', 'hireDate');
+  return STAY_BONUS_FLAT_MILESTONES.map(({ years, cents }) => ({
+    years,
+    cents,
+    dueDate: addCalendarYears(hireDate, years, 'INVALID_HIRE_DATE', 'hireDate'),
+  }));
+}
+
+/** Next flat anniversary stay bonus on or after `asOf`, or null after Year 5. */
+function nextFlatStayBonus(opts) {
+  requireObject(opts, 'INVALID_OPTIONS', 'nextFlatStayBonus options');
+  const { hireDate, asOf } = opts;
+  parseDateParts(hireDate, 'INVALID_HIRE_DATE', 'hireDate');
+  parseDateParts(asOf, 'INVALID_AS_OF', 'asOf');
+  if (hireDate > asOf) fail('INVALID_HIRE_DATE', 'hireDate must not be after asOf');
+  return stayBonusFlatSchedule(hireDate).find((m) => m.dueDate >= asOf) || null;
+}
+
 module.exports = {
   TechScorecardV2Error,
   MONTHLY_PART_KEYS,
@@ -423,6 +521,7 @@ module.exports = {
   SEASON_TOP_PRIZE_CENTS,
   SEASON_TOP_PRIZE_PAID_DAYS_OFF,
   SEASON_TOP_PRIZE_MIN_GOLD_MONTHS,
+  STAY_BONUS_FLAT_MILESTONES,
   CALLBACK_FULL_PER_100,
   CALLBACK_ZERO_PER_100,
   PRODUCT_USE_FULL_BAND_PCT,
@@ -431,6 +530,12 @@ module.exports = {
   REVIEW_HALF_MIN_COUNT,
   monthWindow,
   rollingThreeMonthWindow,
+  previousYearMonth,
+  firstFridayAfterMonth,
+  seasonWindowV2,
+  seasonTopPrizePayDate,
+  stayBonusFlatSchedule,
+  nextFlatStayBonus,
   monthlyTier,
   monthlyWeightedScore,
   monthlyBonusCents,

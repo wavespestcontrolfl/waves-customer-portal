@@ -30,20 +30,24 @@ const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 const { addStaffWorkDays, staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// The kinds an admin can add by hand. The Tech Rewards Plan kinds (season bonus, stay bonus, December gift) are never added or
-// removed by hand: the pay run works them out, and a hand-made one would pay a bonus the plan never earned.
+// The kinds an admin can add by hand. The Tech Rewards Plan kinds (monthly score bonus, busy-season top prize, stay bonus,
+// plus retired legacy season bonus and December gift) are never added or removed by hand: the pay run works them out.
 const KINDS = ['review_bonus', 'commission', 'health_allowance', 'hsa_employer'];
-const TECH_REWARD_KINDS = ['season_bonus', 'stay_bonus', 'december_gift'];
+const TECH_REWARD_KINDS = ['monthly_score_bonus', 'season_top_prize', 'stay_bonus', 'season_bonus', 'december_gift'];
 // source_type of the lines the pay run's Tech Rewards sync writes (tech-rewards-pay-lines.js).
 const TECH_REWARDS_SOURCE = 'tech_rewards';
-// The kinds that sync writes, each with the form of its key (the last part of the source id).
-//   december_gift   the year of the gift, 4 digits
-//   season_bonus    the year of the season (Mar 1 - Aug 31), 4 digits, 2027 or later: no earlier season has a bonus
-//                   (tech-rewards-pay-lines.js FIRST_SEASON_YEAR), so a row keyed for one is somebody's hand-made line
-//   stay_bonus      the years of service of the milestone: 1, 3 or 5. One key for a milestone whatever its date, so a hire
-//                   date corrected after the bonus was paid never pays the same milestone again.
+// The kinds that sync owns, each with the form of its key (the last part of the source id).
+//   monthly_score_bonus  YYYY-MM calendar month, 2027-01 or later
+//   season_top_prize     4-digit busy-season year (Mar 1 - Aug 31), 2027 or later
+//   stay_bonus           years of service of the milestone: 1, 3 or 5
+//   december_gift        retired v1 kind kept in ownership matcher so sync/void cleanly remove leftover open rows
+//   season_bonus         retired v1 kind kept in ownership matcher so sync/void cleanly remove leftover open rows
 const TECH_REWARDS_KEYS = {
-  december_gift: { length: 4, pattern: '^[0-9]{4}$' }, season_bonus: { length: 4, pattern: '^(202[7-9]|20[3-9][0-9]|2[1-9][0-9]{2}|[3-9][0-9]{3})$' }, stay_bonus: { length: 1, pattern: '^[135]$' },
+  monthly_score_bonus: { length: 7, pattern: '^(202[7-9]|20[3-9][0-9]|2[1-9][0-9]{2}|[3-9][0-9]{3})-(0[1-9]|1[0-2])$' },
+  season_top_prize: { length: 4, pattern: '^(202[7-9]|20[3-9][0-9]|2[1-9][0-9]{2}|[3-9][0-9]{3})$' },
+  stay_bonus: { length: 1, pattern: '^[135]$' },
+  december_gift: { length: 4, pattern: '^[0-9]{4}$' },
+  season_bonus: { length: 4, pattern: '^(202[7-9]|20[3-9][0-9]|2[1-9][0-9]{2}|[3-9][0-9]{3})$' },
 };
 const TECH_REWARDS_SYNC_KINDS = Object.keys(TECH_REWARDS_KEYS);
 // The source id of the sync's line for one technician and one key.
@@ -82,8 +86,10 @@ const KIND_WORDS = {
   commission: 'Commission',
   health_allowance: 'Health allowance',
   hsa_employer: 'HSA from Waves',
-  season_bonus: 'Season bonus',
+  monthly_score_bonus: 'Monthly score bonus',
+  season_top_prize: 'Busy-season top prize',
   stay_bonus: 'Stay bonus',
+  season_bonus: 'Season bonus',
   december_gift: 'December gift',
 };
 const MAX_NOTE = 500;

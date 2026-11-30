@@ -10,6 +10,9 @@ jest.mock('../services/tech-scorecard-closeout', () => ({
 jest.mock('../services/tech-rewards-scores', () => ({
   readTruck: jest.fn(),
 }));
+jest.mock('../services/tech-truck-photo-check', () => ({
+  readTruckPhotoMonthlyScore: jest.fn(),
+}));
 jest.mock('../services/callback-credit', () => ({
   callbackCreditByTechnician: jest.fn(),
   PERFORMED_OUTCOME_SQL: () => 'TRUE',
@@ -23,6 +26,7 @@ const { readSiteOneProductUse } = require('../services/tech-scorecard-siteone-us
 const { readArrivalOnTime } = require('../services/tech-scorecard-arrival');
 const { readCloseoutInTwoHours } = require('../services/tech-scorecard-closeout');
 const { readTruck } = require('../services/tech-rewards-scores');
+const { readTruckPhotoMonthlyScore } = require('../services/tech-truck-photo-check');
 const { callbackCreditByTechnician } = require('../services/callback-credit');
 const {
   MonthlyScorecardError,
@@ -115,6 +119,34 @@ describe('tech-scorecard-v2-monthly', () => {
     expect(reviewCall[0]).toContain('earned_at');
     expect(reviewCall[0]).toContain('source = ANY(?)');
     expect(reviewCall[0]).not.toContain('review_published_at');
+  });
+
+  test('uses readTruckPhotoMonthlyScore when GATE_TECH_TRUCK_PHOTO_CHECK is true', async () => {
+    const prev = process.env.GATE_TECH_TRUCK_PHOTO_CHECK;
+    process.env.GATE_TECH_TRUCK_PHOTO_CHECK = 'true';
+    try {
+      const mockConn = {
+        raw: jest.fn()
+          .mockResolvedValueOnce({ rows: [{ visits: 100 }] })
+          .mockResolvedValueOnce({ rows: [{ total: 4 }] }),
+      };
+      callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 0]]));
+      readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 100 });
+      readSiteOneProductUse.mockResolvedValueOnce({ status: 'scored', score: 100 });
+      readTruckPhotoMonthlyScore.mockResolvedValueOnce({ status: 'scored', score: 50, totalChecks: 2, passedChecks: 1, failedChecks: 1 });
+      readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'scored', score: 100 });
+
+      const res = await readMonthlyScorecard(TECH_ID, '2027-04', {}, mockConn);
+      expect(readTruckPhotoMonthlyScore).toHaveBeenCalledTimes(1);
+      expect(readTruck).not.toHaveBeenCalled();
+      // 100*85 + 50*15 = 9250 / 100 = 92.5 (Gold -> $200)
+      expect(res.score).toBe(92.5);
+      expect(res.bonusCents).toBe(20000);
+      expect(res.details.truck).toMatchObject({ status: 'scored', score: 50, totalChecks: 2 });
+    } finally {
+      if (prev === undefined) delete process.env.GATE_TECH_TRUCK_PHOTO_CHECK;
+      else process.env.GATE_TECH_TRUCK_PHOTO_CHECK = prev;
+    }
   });
 
   test('rejects invalid technicianId or year', async () => {

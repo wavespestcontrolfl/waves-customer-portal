@@ -20,7 +20,8 @@ const STATEMENT = {
   pay: {
     regularPayCents: 700000, overtimePayCents: 50000, ptoPayCents: 20000, holidayPayCents: 0,
     commissionCents: 60000, reviewBonusCents: 4500, healthAllowanceCents: 30000, productionShareCents: 16200,
-    seasonBonusCents: 80000, stayBonusCents: 0, decemberGiftCents: 30000,
+    monthlyScoreBonusCents: 30000, seasonTopPrizeCents: 50000,
+    seasonBonusCents: 0, stayBonusCents: 0, decemberGiftCents: 0,
     lineOvertimePremiumCents: 5500, otherCents: 0, grossCents: 980000,
   },
   fromWaves: { simpleEmployerCents: 19600, hsaEmployerCents: 12000 },
@@ -44,7 +45,7 @@ describe('Yearly pay statement', () => {
     expect(screen.getByText('3 paychecks, pay dates Jan 8, 2027 to Dec 24, 2027.')).toBeInTheDocument();
     for (const [label, amount] of [
       ['Regular pay', '$7,000.00'], ['Overtime pay', '$500.00'], ['Paid time off', '$200.00'], ['Review bonus', '$45.00'],
-      ['Commission', '$600.00'], ['Health allowance', '$300.00'], ['Production share', '$162.00'], ['Season bonus', '$800.00'], ['December gift', '$300.00'],
+      ['Commission', '$600.00'], ['Health allowance', '$300.00'], ['Production share', '$162.00'], ['Monthly score bonus', '$300.00'], ['Busy-season top prize', '$500.00'],
       ['Overtime on additional earnings', '$55.00'], ['Gross pay', '$9,800.00'], ['Federal income tax', '$900.00'],
       ['Social Security', '$607.60'], ['Medicare', '$142.10'], ['SIMPLE IRA (pre-tax)', '$294.00'], ['Net pay', '$7,856.30'],
     ]) expect(rowOf(pay, label)).toHaveTextContent(amount);
@@ -93,7 +94,7 @@ describe('Yearly pay statement', () => {
   });
 
   it('shows pay no row names as "Other pay", so the rows still add up to gross pay', async () => {
-    adminFetch.mockImplementation(() => reply({ statement: { ...STATEMENT, pay: { ...STATEMENT.pay, seasonBonusCents: 70000, otherCents: 10000 } } }));
+    adminFetch.mockImplementation(() => reply({ statement: { ...STATEMENT, pay: { ...STATEMENT.pay, monthlyScoreBonusCents: 20000, otherCents: 10000 } } }));
     render(<YearStatement path={PATH} />);
     const pay = await screen.findByRole('table', { name: 'Pay in 2027' });
     expect(rowOf(pay, 'Other pay')).toHaveTextContent('$100.00');
