@@ -524,6 +524,7 @@ const DesignSystemPage = lazyWithRetry(() => import('./pages/admin/_DesignSystem
 const DesignSystemFlagsPage = lazyWithRetry(() => import('./pages/admin/_DesignSystemFlagsPage'));
 const AdminBankingPage = lazyWithRetry(() => import('./pages/admin/BankingPage'));
 const AdminTodayShell = lazyWithRetry(() => import('./pages/admin/TodayShell'));
+const TechFieldReferencePage = lazyWithRetry(() => import('./pages/tech/TechFieldReferencePage'));
 const PublicBookingPage = lazyWithRetry(() => import('./pages/PublicBookingPage'));
 const ServiceOutlinePage = lazyWithRetry(() => import('./pages/ServiceOutlinePage'));
 const NewsletterArchivePage = lazyWithRetry(() => import('./pages/NewsletterArchivePage'));
@@ -947,6 +948,7 @@ export default function App() {
                   technicians stay in /admin/today instead of bouncing off admin-only /admin/pipeline. */}
               <Route path="estimate" element={<TodayEstimateRedirect />} />
               <Route path="protocols" element={<Suspense fallback={<RouteFallback label="Loading protocols..." />}><TechProtocolsPage /></Suspense>} />
+              <Route path="reference" element={<Suspense fallback={<RouteFallback label="Loading field reference…" />}><TechFieldReferencePage /></Suspense>} />
               <Route path="documents" element={<Suspense fallback={<RouteFallback label="Loading documents..." />}><StaffDocumentLibrary /></Suspense>} />
               <Route path="lawn-diagnostic" element={<Suspense fallback={<RouteFallback label="Loading lawn diagnostic..." />}><TechLawnDiagnosticPage /></Suspense>} />
               <Route path="social-post" element={<Suspense fallback={<RouteFallback label="Loading social post..." />}><TechSocialPostPage /></Suspense>} />

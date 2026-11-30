@@ -310,6 +310,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/tech/field-lead` | tech-field-lead |
 | GET | `/api/tech/knowledge/lookup` | tech-knowledge |
 | POST | `/api/tech/knowledge/query` | tech-knowledge |
+| GET | `/api/tech/knowledge/reference` | tech-knowledge |
 | POST | `/api/tech/lawn-diagnostic` | tech-lawn-diagnostic |
 | POST | `/api/tech/lawn-diagnostic/:id/lead` | tech-lawn-diagnostic |
 | POST | `/api/tech/lawn-diagnostic/:id/send` | tech-lawn-diagnostic |

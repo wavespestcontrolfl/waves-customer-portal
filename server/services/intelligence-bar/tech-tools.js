@@ -639,24 +639,98 @@ function withoutMlLabelRate(content) {
 // termite, renders about 2,000 characters).
 const PROTOCOL_SNIPPET_CHARS = 2500;
 
+function formatLiveProductSnippet(product, { forTech, technician }) {
+  const withheldRate = forTech && (isMlUnit(product.default_unit) || !product.label_verified_at);
+  const lines = [
+    `**${product.name}**`,
+    product.active_ingredient ? `Active Ingredient: ${product.active_ingredient}` : null,
+    product.moa_group ? `MOA Group: ${product.moa_group}` : null,
+    product.formulation ? `Formulation: ${product.formulation}` : null,
+    !withheldRate && product.default_rate ? `Default Rate: ${product.default_rate}${product.default_unit ? ` ${product.default_unit}` : ''}` : null,
+    product.signal_word ? `Signal Word: ${product.signal_word}` : null,
+    product.rei_hours > 0 ? `REI: ${product.rei_hours} hours` : null,
+    product.pollinator_precautions ? `Pollinator Precautions: ${product.pollinator_precautions}` : null,
+  ].filter(Boolean);
+  const raw = lines.join('\n');
+  const cleaned = technician ? technicianText(raw) : raw;
+  return Array.from(forTech ? withoutMlLabelRate(cleaned) : cleaned).slice(0, 300).join('');
+}
+
+async function searchLiveProducts(query, { forTech, technician }) {
+  const needle = String(query || '').trim();
+  if (needle.length < 3) return [];
+  try {
+    const q = db('products_catalog');
+    if (typeof q.where !== 'function' || typeof q.whereILike !== 'function') return [];
+    const rows = await q
+      .where({ active: true })
+      .whereILike('name', `%${needle}%`)
+      .orderBy('name')
+      .limit(3)
+      .select(
+        'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
+        'default_rate', 'default_unit', 'signal_word', 'rei_hours',
+        'pollinator_precautions', 'label_verified_at',
+      );
+    const clean = (text) => (technician ? technicianText(text) : text);
+    return (rows || []).map((row) => ({
+      title: clean(row.name),
+      category: row.category || 'chemicals',
+      snippet: formatLiveProductSnippet(row, { forTech, technician }),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function searchLiveProtocols(query, { forTech, technician }) {
+  const needle = String(query || '').trim().toLowerCase();
+  if (needle.length < 3) return [];
+  try {
+    const protocols = {
+      ...require('../../config/protocols.json'),
+      lawn: require('../lawn-program').lawnProtocols(),
+    };
+    const hits = [];
+    const walk = (node, keyPath) => {
+      for (const [key, value] of Object.entries(node || {})) {
+        if (!value || typeof value !== 'object') continue;
+        const fullKey = keyPath ? `${keyPath}.${key}` : key;
+        if (!Array.isArray(value.visits)) { walk(value, fullKey); continue; }
+        const label = String(value.name || fullKey);
+        if (!label.toLowerCase().includes(needle) && !fullKey.toLowerCase().includes(needle)) continue;
+        const safe = technician ? deepStripPriceTokens(stripOwnerOnlyProtocolCostFields(value)) : value;
+        const text = [
+          `**${safe.name || fullKey}**`,
+          ...(Array.isArray(safe.notes) ? safe.notes : []),
+          ...safe.visits.map((v) => `Visit ${v.visit}${v.month ? ` (${v.month})` : ''}: ${v.primary || ''}`),
+        ].filter(Boolean).join('\n');
+        const body = forTech ? withoutMlLabelRate(text) : text;
+        hits.push({
+          title: technician ? technicianText(label) : label,
+          category: 'protocols',
+          snippet: Array.from(body).slice(0, PROTOCOL_SNIPPET_CHARS).join(''),
+        });
+      }
+    };
+    walk(protocols, '');
+    return hits.slice(0, 2);
+  } catch {
+    return [];
+  }
+}
+
 async function searchKnowledgeBase(query, { forTech = false, technician = false } = {}) {
-  // Trusted knowledge only — same gate the admin field-intelligence tool
-  // uses, so red wiki pages awaiting review never reach a tech answer.
   try {
     const KnowledgeBridge = require('../knowledge-bridge');
     // A technician's search reads explicitly tech-visible articles only (owner ruling 2026-11-29).
-    const { claudeopedia, wiki } = await KnowledgeBridge.unifiedSearch(query, {
+    const { claudeopedia } = await KnowledgeBridge.unifiedSearch(query, {
       limit: 5, trustedOnly: true,
       ...(technician ? { visibleToTechsOnly: true } : {}),
     });
     // Vendor price lines and dollar tokens never reach a technician's title or snippet.
     const clean = (text) => (technician ? technicianText(text) : text);
 
-    // unifiedSearch returns metadata only — attach snippets: each page's first
-    // 300 characters, once an mL label rate is out of it for a technician. A
-    // protocol page gets PROTOCOL_SNIPPET_CHARS instead: its first 300
-    // characters are the program title and notes, so the visit steps a tech
-    // asks about never reached the answer (owner 2026-10-01).
     const kbIds = (claudeopedia || []).map((r) => r.id).filter(Boolean);
     const kbCategoryById = Object.fromEntries((claudeopedia || []).map((r) => [r.id, r.category]));
     const kbRows = kbIds.length
@@ -671,26 +745,19 @@ async function searchKnowledgeBase(query, { forTech = false, technician = false 
         .slice(0, kbCategoryById[r.id] === 'protocols' ? PROTOCOL_SNIPPET_CHARS : 300).join(''),
     ]));
 
-    const wikiIds = (wiki || []).map((r) => r.id).filter(Boolean);
-    const wikiRows = wikiIds.length
-      ? await db('knowledge_entries').whereIn('id', wikiIds).select('id', 'summary', db.raw('LEFT(content, 300) as snippet'))
-      : [];
-    const wikiById = Object.fromEntries(wikiRows.map((r) => [r.id, r]));
-
-    // Interleave the two corpora (wiki first — field outcomes lead, matching
-    // the admin tool's presentation) so a populated KB can never push every
-    // wiki hit past the cap, and vice versa.
-    // Titles too: a field article may carry a price in its title.
-    const wikiResults = (wiki || []).map((r) => ({ title: clean(r.title), category: r.category, snippet: clean(wikiById[r.id]?.summary || wikiById[r.id]?.snippet || null) }));
     const kbResults = (claudeopedia || [])
       .filter((r) => !allowedKbIds || allowedKbIds.has(r.id))
       .map((r) => ({ title: clean(r.title), category: r.category, snippet: kbSnippetById[r.id] || null }));
-    const results = [];
-    for (let i = 0; results.length < 5 && (i < wikiResults.length || i < kbResults.length); i++) {
-      if (i < wikiResults.length) results.push(wikiResults[i]);
-      if (results.length < 5 && i < kbResults.length) results.push(kbResults[i]);
-    }
 
+    const seenTitles = new Set(kbResults.map((r) => String(r.title || '').toLowerCase()));
+    const liveExtras = kbResults.length < 5
+      ? [
+        ...(await searchLiveProducts(query, { forTech, technician })),
+        ...searchLiveProtocols(query, { forTech, technician }),
+      ].filter((r) => !seenTitles.has(String(r.title || '').toLowerCase()))
+      : [];
+
+    const results = [...kbResults, ...liveExtras].slice(0, 5);
     return { results };
   } catch {
     return { results: [], note: 'Knowledge base search unavailable' };
