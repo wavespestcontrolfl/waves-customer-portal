@@ -1,10 +1,10 @@
 /**
- * 20261129231000 — blank-price specialty rows (wildlife_trapping, tick_control,
+ * 20261130010000 — blank-price specialty rows (wildlife_trapping, tick_control,
  * mud_dauber_removal) stop being self-bookable; general_appointment and every
  * other bookable row stay; admin re-enables survive reruns; down() is a no-op.
  * Owner ruling 2026-11-28 (pricing audit A4).
  */
-const migration = require('../models/migrations/20261129231000_blank_price_specialty_no_self_booking');
+const migration = require('../models/migrations/20261130010000_blank_price_specialty_no_self_booking');
 
 function fakeKnex(db) {
   const knex = (table) => {
@@ -43,7 +43,7 @@ const STAYS = [
   'one_time_pest_control', 'pest_general_quarterly', 'rodent_exclusion',
 ];
 
-describe('20261129231000 blank-price specialty rows stop self-booking', () => {
+describe('20261130010000 blank-price specialty rows stop self-booking', () => {
   test('hides exactly the three ruled keys', () => {
     expect([...migration.HIDE_KEYS].sort()).toEqual(['mud_dauber_removal', 'tick_control', 'wildlife_trapping']);
   });

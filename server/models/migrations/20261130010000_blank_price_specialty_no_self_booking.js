@@ -20,7 +20,7 @@
  * choice). down() is a documented no-op — a "still false" row cannot be told
  * apart from an admin choice.
  */
-const STATE_KEY = 'migration.20261129231000.state';
+const STATE_KEY = 'migration.20261130010000.state';
 
 const HIDE_KEYS = ['wildlife_trapping', 'tick_control', 'mud_dauber_removal'];
 
