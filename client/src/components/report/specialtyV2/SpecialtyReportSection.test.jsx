@@ -70,7 +70,7 @@ describe('Phase 4A Specialty Living Visuals UI', () => {
   });
 
   it('renders Waves Mister animated reservoir, nozzle count, dawn/dusk schedule, and zone chips', () => {
-    const { container } = render(
+    const { container, rerender } = render(
       <SpecialtyReportSection
         visual={{
           family: 'waves_mister',
@@ -92,6 +92,28 @@ describe('Phase 4A Specialty Living Visuals UI', () => {
     expect(screen.getByText('6:15 AM')).toBeInTheDocument();
     expect(screen.getByText('Pool Deck')).toBeInTheDocument();
     expect(container.querySelector('.sv-wave-shift')).not.toBeNull();
+
+    rerender(
+      <SpecialtyReportSection
+        visual={{
+          family: 'waves_mister',
+          subtype: 'service',
+          eyebrow: 'Waves Mister System',
+          title: 'Automated Reservoir & Nozzle Circuit',
+          subtitle: 'Automated perimeter misting circuit documented on this visit.',
+          tankLevelPct: null,
+          tankGallons: null,
+          tankStatusLabel: 'Reservoir Check Scheduled',
+          nozzleCount: null,
+          scheduleLabels: [],
+          zoneLabels: [],
+        }}
+        live
+      />,
+    );
+    expect(screen.getByText('Reservoir Check Scheduled')).toBeInTheDocument();
+    expect(screen.queryByText('Ready')).not.toBeInTheDocument();
+    expect(container.querySelector('.sv-wave-shift')).toBeNull();
   });
 
   it('switches interactive 21-day Bed Bug and Flea lifecycle curve milestones and suppresses when not live', () => {

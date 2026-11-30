@@ -145,12 +145,11 @@ function formatTrappingCountLabel({ stationMap, initialSetup, setupCountVerified
   const summary = stationMap?.summary || {};
   const stations = stationMap?.stations || [];
   const total = Number(summary.total ?? stations.length) || 0;
+  const hasChecked = Object.prototype.hasOwnProperty.call(summary, 'checked');
+  const checked = hasChecked ? Number(summary.checked) || 0 : total;
   if (initialSetup) {
-    return total > 0 ? `${total} trap${pluralSuffix(total)} placed this visit` : 'Traps placed this visit';
+    return checked > 0 ? `${checked} trap${pluralSuffix(checked)} placed this visit` : 'Trap placement locations documented';
   }
-  const checked = Object.prototype.hasOwnProperty.call(summary, 'checked')
-    ? Number(summary.checked) || 0
-    : total;
   if (!total || checked === 0) return 'Monitoring program documented on this visit';
   if (checked < total) return `${checked} of ${total} monitoring stations checked this visit`;
   return `${total} station${pluralSuffix(total)} checked this visit`;
@@ -177,15 +176,19 @@ function isClearConcernItem(item) {
   return /^(?:none|no|none observed|none noted|n\/?a|no limitations|no (?:remaining )?concerns(?: observed)?)$/i.test(String(item || '').trim());
 }
 
+function hasActiveExclusionWork(rawWork, cleanWork, sig = '') {
+  const values = rawWork.length ? rawWork : cleanWork;
+  if (!values.length) return !/\binspection\b/i.test(sig);
+  return values.some((item) => !/^(?:inspection only|none|n\/?a)$/i.test(String(item || '').trim()));
+}
+
 function buildRodentSuiteVisual({ data, service, reports, commercialMode }) {
   const sig = combinedServiceSignature(data, service);
   const subtype = detectRodentSubtype(sig, reports, data.stationMap);
   const entryPoints = sanitizeStringList(findFieldValues(reports, ['entry_points_addressed', 'entry_points_found']), { commercialMode });
   const materials = sanitizeStringList(findFieldValues(reports, ['exclusion_materials']), { commercialMode, limit: 6 });
-  const workCompleted = sanitizeStringList(
-    findFieldValues(reports, ['exclusion_work_completed', 'sanitation_work_completed', 'sanitation_areas']),
-    { commercialMode, limit: 6 },
-  );
+  const rawWork = findFieldValues(reports, ['exclusion_work_completed', 'sanitation_work_completed', 'sanitation_areas']);
+  const workCompleted = sanitizeStringList(rawWork, { commercialMode, limit: 6 });
   const remainingConcerns = sanitizeStringList(
     findFieldValues(reports, ['remaining_concerns', 'sanitation_limitations']),
     { commercialMode, limit: 4 },
@@ -194,10 +197,31 @@ function buildRodentSuiteVisual({ data, service, reports, commercialMode }) {
   const clean = (t, fb) => sanitizeSpecialtyText(t, { fallback: fb, commercialMode });
 
   if (subtype === 'exclusion') {
+    if (!hasActiveExclusionWork(rawWork, workCompleted, sig)) {
+      return {
+        family: 'rodent_suite',
+        subtype: 'exclusion',
+        inspectionOnly: true,
+        eyebrow: 'Rodent Exclusion Inspection',
+        title: 'Structural Entry-Point Review',
+        subtitle: clean(
+          'Structural inspection documented property conditions without seal or repair work on this visit.',
+          'Structural inspection documented facility conditions without repair work on this visit.',
+        ),
+        entryPoints,
+        materials: [],
+        workCompleted,
+        remainingConcerns,
+        guaranteeBadge: null,
+        scopeNote: 'Inspection only — no structural exclusion repairs were completed on this visit.',
+      };
+    }
+
     const wholeHome = isWholeHomeExclusionConfirmed({ data, service, reports, workCompleted });
     return {
       family: 'rodent_suite',
       subtype: 'exclusion',
+      inspectionOnly: false,
       eyebrow: 'Rodent Exclusion Protection',
       title: 'Structural Entry-Point Seal Status',
       subtitle: clean(
@@ -264,19 +288,33 @@ function formatMistTimeLabel(raw) {
   return `${hour12}:${minute} ${suffix}`;
 }
 
-function buildWavesMisterVisual({ data, service, commercialMode }) {
-  const mistingMeta = data?.mistingSystem || service?.misting_calibration || {};
+function pickNumber(...candidates) {
+  for (const raw of candidates) {
+    const num = Number(raw);
+    if (Number.isFinite(num) && num > 0) return num;
+  }
+  return null;
+}
+
+function buildWavesMisterVisual({ data, service, mistingCalibration, commercialMode }) {
+  const mistingMeta = mistingCalibration || data?.mistingSystem || service?.misting_calibration || {};
   const levelRaw = Number(mistingMeta.tankLevelPct);
   const hasTankLevel = Number.isFinite(levelRaw) && levelRaw >= 0 && levelRaw <= 100;
-  const rawTimes = Array.isArray(mistingMeta.mistTimes) ? mistingMeta.mistTimes : [];
+  const tankGallons = pickNumber(mistingMeta.tankGallons, mistingMeta.tank_gallons);
+  const rawTimes = Array.isArray(mistingMeta.mistTimes)
+    ? mistingMeta.mistTimes
+    : (Array.isArray(mistingMeta.mist_times) ? mistingMeta.mist_times : []);
   const scheduleLabels = rawTimes.map(formatMistTimeLabel).filter(Boolean);
-  const nozzleCount = Number(mistingMeta.nozzleCount);
+  const nozzleCount = pickNumber(mistingMeta.nozzleCount, mistingMeta.nozzle_count);
   const zoneLabels = sanitizeStringList(
     Array.isArray(mistingMeta.zones) && mistingMeta.zones.length
       ? mistingMeta.zones
       : (Array.isArray(data?.zones) ? data.zones.map((z) => z?.name) : []),
     { commercialMode, limit: 6 },
   );
+  const neutralTankLabel = tankGallons
+    ? `${Math.round(tankGallons)}-Gallon Calibrated Tank`
+    : 'Reservoir Check Scheduled';
 
   return {
     family: 'waves_mister',
@@ -288,9 +326,10 @@ function buildWavesMisterVisual({ data, service, commercialMode }) {
       { fallback: 'Automated perimeter misting circuit documented on this visit.', commercialMode },
     ),
     tankLevelPct: hasTankLevel ? Math.round(levelRaw) : null,
-    tankStatusLabel: hasTankLevel ? `${Math.round(levelRaw)}% Reservoir Fill` : 'Reservoir Checked',
-    nozzleCount: Number.isFinite(nozzleCount) && nozzleCount > 0 ? Math.round(nozzleCount) : null,
-    scheduleLabels: scheduleLabels.length ? scheduleLabels : ['Automated Misting Schedule'],
+    tankGallons: tankGallons ? Math.round(tankGallons) : null,
+    tankStatusLabel: hasTankLevel ? `${Math.round(levelRaw)}% Reservoir Fill` : neutralTankLabel,
+    nozzleCount: nozzleCount ? Math.round(nozzleCount) : null,
+    scheduleLabels,
     zoneLabels,
   };
 }
@@ -306,8 +345,15 @@ function isWholeHomeBedBugConfirmed({ data, service }) {
   return WHOLE_HOME_BED_BUG_RE.test(scopeText);
 }
 
+function isBedBugInspectionOnly(methods, rawWork) {
+  const inspectionMethod = methods.some((m) => /inspection\s*\/\s*monitoring\s*only|\binspection\s*only\b/i.test(m));
+  if (!inspectionMethod) return false;
+  return !rawWork.some((w) => /treatment|dust|steam|vacuum|install/i.test(String(w || '')));
+}
+
 function buildBedBugVisual({ data, service, reports, commercialMode }) {
   const methods = sanitizeStringList(findFieldValues(reports, ['treatment_method']), { commercialMode, limit: 2 });
+  const rawWork = findFieldValues(reports, ['work_completed']);
   const treatedAreas = sanitizeStringList(
     findFieldValues(reports, ['areas_treated', 'rooms_treated']),
     { commercialMode, limit: 6 },
@@ -317,11 +363,51 @@ function buildBedBugVisual({ data, service, reports, commercialMode }) {
     findFieldValues(reports, ['prep_status'])[0] || '',
     { fallback: '', commercialMode },
   );
-  const wholeHome = isWholeHomeBedBugConfirmed({ data, service });
+  const inspectionOnly = isBedBugInspectionOnly(methods, rawWork);
+  const wholeHome = !inspectionOnly && isWholeHomeBedBugConfirmed({ data, service });
   const clean = (t, fb) => sanitizeSpecialtyText(t, { fallback: fb, commercialMode });
+
+  if (inspectionOnly) {
+    return {
+      family: 'bed_bug',
+      inspectionOnly: true,
+      eyebrow: 'Bed Bug Inspection Review',
+      title: 'Inspection & Monitoring Walkthrough',
+      subtitle: clean(
+        'Visual inspection and monitoring documented without treatment application on this visit.',
+        'Visual inspection documented without treatment application on this visit.',
+      ),
+      methodLabel: methods[0] || 'Inspection / monitoring only',
+      treatedAreas,
+      prepStatus: prepStatus || null,
+      checklist: prepItems,
+      guaranteeBadge: null,
+      stages: [
+        {
+          id: 'day1',
+          dayLabel: 'Today',
+          title: 'Visual Inspection',
+          summary: clean('Accessible sleeping and seating areas inspected with monitoring noted.', 'Accessible areas inspected with monitoring noted.'),
+        },
+        {
+          id: 'day14',
+          dayLabel: 'Follow-Up',
+          title: 'Preparation & Review',
+          summary: clean('Complete listed preparation steps before any scheduled treatment visit.', 'Complete listed preparation steps before scheduled follow-up.'),
+        },
+        {
+          id: 'day21',
+          dayLabel: 'Day 21',
+          title: 'Re-Evaluation Check',
+          summary: clean('Verification inspection checks documented zones for recurring signs.', 'Verification inspection checks documented zones.'),
+        },
+      ],
+    };
+  }
 
   return {
     family: 'bed_bug',
+    inspectionOnly: false,
     eyebrow: '21-Day Bed Bug Protocol',
     title: 'Three-Stage Bed Bug Lifecycle Timeline',
     subtitle: clean(
@@ -374,18 +460,58 @@ function buildBedBugVisual({ data, service, reports, commercialMode }) {
   };
 }
 
-function buildFleaVisual({ reports, commercialMode }) {
+function hasGrowthRegulatorEvidence(treatments, data) {
+  if (treatments.some((t) => /growth regulator|\bigr\b/i.test(String(t || '')))) return true;
+  const apps = Array.isArray(data?.applications) ? data.applications : [];
+  return apps.some((app) => {
+    const label = `${app?.product?.name || ''} ${app?.product?.active_ingredient || ''}`;
+    return /\bigr\b|growth regulator|methoprene|pyriproxyfen|nyguard|precor|tekko|archer/i.test(label);
+  });
+}
+
+function buildFleaVisual({ data, reports, commercialMode }) {
   const treatedAreas = sanitizeStringList(findFieldValues(reports, ['areas_treated']), { commercialMode, limit: 6 });
+  const rawTreatments = findFieldValues(reports, ['treatment_completed']);
+  const hasInspectionFlag = rawTreatments.some((t) => /^inspection only$/i.test(String(t || '').trim()));
+  const hasTreatmentItem = rawTreatments.some((t) => !/^(?:inspection only|none|n\/?a)$/i.test(String(t || '').trim()));
+  const inspectionOnly = hasInspectionFlag && !hasTreatmentItem;
+  const hasIgr = !inspectionOnly && hasGrowthRegulatorEvidence(rawTreatments, data);
   const checklist = sanitizeStringList(
     findFieldValues(reports, ['customer_prep', 'contributing_conditions']),
     { commercialMode, limit: 6 },
   );
   const clean = (t, fb) => sanitizeSpecialtyText(t, { fallback: fb, commercialMode });
 
+  const firstStage = inspectionOnly
+    ? {
+      id: 'today',
+      dayLabel: 'Today',
+      title: 'Inspection & Assessment',
+      summary: clean(
+        'Visual flea inspection documented without product application on this visit.',
+        'Visual flea inspection documented without product application.',
+      ),
+    }
+    : {
+      id: 'today',
+      dayLabel: 'Today',
+      title: hasIgr ? 'Adult Knockdown & IGR' : 'Flea Control Application',
+      summary: hasIgr
+        ? clean(
+          'Fast adult control paired with an insect growth regulator stops egg and larval development.',
+          'Initial control paired with a growth regulator stops development.',
+        )
+        : clean(
+          'Targeted flea treatment applied across documented interior and exterior resting areas.',
+          'Targeted flea treatment applied across documented facility areas.',
+        ),
+    };
+
   return {
     family: 'flea',
-    eyebrow: 'Flea Lifecycle Break',
-    title: 'Adult, Pupae & Follow-Up Emergence Curve',
+    inspectionOnly,
+    eyebrow: inspectionOnly ? 'Flea Inspection Review' : 'Flea Lifecycle Break',
+    title: inspectionOnly ? 'Inspection & Readiness Timeline' : 'Adult, Pupae & Follow-Up Emergence Curve',
     subtitle: clean(
       'Coordinated treatment plus daily vacuuming breaks the dormant cocoon cycle.',
       'Coordinated treatment and facility cleaning break the dormant cocoon cycle.',
@@ -393,15 +519,7 @@ function buildFleaVisual({ reports, commercialMode }) {
     treatedAreas,
     checklist,
     stages: [
-      {
-        id: 'today',
-        dayLabel: 'Today',
-        title: 'Adult Knockdown & IGR',
-        summary: clean(
-          'Fast adult control paired with an insect growth regulator stops egg and larval development.',
-          'Initial control paired with a growth regulator stops development.',
-        ),
-      },
+      firstStage,
       {
         id: 'days7_14',
         dayLabel: 'Days 7–14',
@@ -441,6 +559,31 @@ function detectPhase4AFamily(data, service, reports) {
   return null;
 }
 
+async function resolveMistingPropertyId(knex, service) {
+  if (service.property_id) return service.property_id;
+  if (service.scheduled_service_id) {
+    const ss = await knex('scheduled_services').where({ id: service.scheduled_service_id }).first('property_id');
+    if (ss?.property_id) return ss.property_id;
+  }
+  const props = await knex('customer_properties').where({ customer_id: service.customer_id, active: true }).select('id');
+  return Array.isArray(props) && props.length === 1 ? props[0].id : null;
+}
+
+async function resolveMistingCalibrationForReport(knex, { data, service, mode = 'live', preview = false } = {}) {
+  if (mode !== 'live' || preview || !knex || !service?.customer_id) return null;
+  const sig = combinedServiceSignature(data, service);
+  if (!MISTING_SERVICE_RE.test(sig) || MISTING_RIDER_RE.test(sig)) return null;
+  try {
+    const propertyId = await resolveMistingPropertyId(knex, service);
+    if (!propertyId) return null;
+    const { currentCalibration, toCalibration } = require('../misting-records');
+    const row = await currentCalibration(knex, service.customer_id, propertyId);
+    return row ? toCalibration(row) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Build Phase 4A structured living visual payload (`data.specialtyVisualV2`),
  * returning `null` for non-live, preview, WDO/Pre-Slab, Mister Refill/Design,
@@ -452,6 +595,7 @@ function buildSpecialtyVisualV2({
   mode = 'live',
   preview = false,
   commercialPartner = null,
+  mistingCalibration = null,
 } = {}) {
   if (!isSpecialtyEligible({ data, service, mode, preview })) return null;
   const reports = collectTypedReports(data);
@@ -461,9 +605,9 @@ function buildSpecialtyVisualV2({
   const commercialMode = Boolean(commercialPartner?.enabled);
   const builders = {
     rodent_suite: () => buildRodentSuiteVisual({ data, service, reports, commercialMode }),
-    waves_mister: () => buildWavesMisterVisual({ data, service, commercialMode }),
+    waves_mister: () => buildWavesMisterVisual({ data, service, mistingCalibration, commercialMode }),
     bed_bug: () => buildBedBugVisual({ data, service, reports, commercialMode }),
-    flea: () => buildFleaVisual({ reports, commercialMode }),
+    flea: () => buildFleaVisual({ data, reports, commercialMode }),
   };
 
   return builders[family] ? builders[family]() : null;
@@ -472,5 +616,6 @@ function buildSpecialtyVisualV2({
 module.exports = {
   sanitizeSpecialtyText,
   detectPhase4AFamily,
+  resolveMistingCalibrationForReport,
   buildSpecialtyVisualV2,
 };

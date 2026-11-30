@@ -48,6 +48,7 @@ function makeChain(overrides = {}) {
     where: jest.fn().mockReturnThis(),
     whereIn: jest.fn().mockReturnThis(),
     whereNull: jest.fn().mockReturnThis(),
+    join: jest.fn().mockReturnThis(),
     leftJoin: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
     select: jest.fn().mockReturnThis(),
@@ -347,6 +348,158 @@ describe('Phase 4A Specialty Living Visuals', () => {
       expect(pdfRes.status).toBe(200);
       const pdfBody = await pdfRes.json();
       expect(pdfBody.specialtyVisualV2).toBeUndefined();
+    });
+  });
+
+  test('Codex P2 guards: inspection-only exclusion/bed_bug/flea do not emit treatment claims, IGR requires evidence, setup uses checked count, and mister loads misting_calibrations', async () => {
+    // 1. Inspection-only rodent exclusion never claims reinforced entry zones
+    const inspRodent = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Whole-Home Rodent Exclusion' },
+      data: {
+        serviceLine: 'rodent',
+        typedReport: {
+          type: 'rodent_exclusion',
+          findings: [
+            { fieldKey: 'entry_points_addressed', customerValueParts: ['Soffit gap'] },
+            { fieldKey: 'exclusion_work_completed', customerValueParts: ['Inspection only'] },
+          ],
+        },
+      },
+    });
+    expect(inspRodent.inspectionOnly).toBe(true);
+    expect(inspRodent.guaranteeBadge).toBeNull();
+    expect(inspRodent.subtitle).not.toMatch(/reinforced/i);
+
+    // 2. Partial setup uses verified visit count (checked), not full network total
+    const partialSetup = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Rodent Trapping Setup' },
+      data: {
+        serviceLine: 'rodent',
+        typedReport: { type: 'rodent_trapping', findings: [] },
+        stationMap: {
+          available: true,
+          program: 'trapping',
+          initialSetup: true,
+          setupCountVerified: true,
+          summary: { total: 4, checked: 2, activity: 0 },
+        },
+      },
+    });
+    expect(partialSetup.summaryLine).toBe('2 traps placed this visit');
+
+    // 3. Bed bug Inspection / monitoring only never claims treatment applied or coverage
+    const inspBedBug = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Whole-Home Bed Bug Elimination' },
+      data: {
+        serviceLine: 'pest',
+        typedReport: {
+          type: 'bed_bug',
+          findings: [{ fieldKey: 'treatment_method', customerValueParts: ['Inspection / monitoring only'] }],
+        },
+      },
+    });
+    expect(inspBedBug.inspectionOnly).toBe(true);
+    expect(inspBedBug.guaranteeBadge).toBeNull();
+    expect(inspBedBug.stages[0].summary).not.toMatch(/applied/i);
+
+    // 4. Flea inspection-only vs treatment without IGR vs treatment with Growth regulator
+    const inspFlea = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Flea Service' },
+      data: {
+        serviceLine: 'pest',
+        typedReport: {
+          type: 'flea',
+          findings: [{ fieldKey: 'treatment_completed', customerValueParts: ['Inspection only'] }],
+        },
+      },
+    });
+    expect(inspFlea.inspectionOnly).toBe(true);
+    expect(inspFlea.stages[0].title).toBe('Inspection & Assessment');
+
+    const nonIgrFlea = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Flea Service' },
+      data: {
+        serviceLine: 'pest',
+        typedReport: {
+          type: 'flea',
+          findings: [{ fieldKey: 'treatment_completed', customerValueParts: ['Exterior flea treatment'] }],
+        },
+      },
+    });
+    expect(nonIgrFlea.inspectionOnly).toBe(false);
+    expect(nonIgrFlea.stages[0].title).toBe('Flea Control Application');
+    expect(JSON.stringify(nonIgrFlea)).not.toMatch(/\bIGR\b|growth regulator/i);
+
+    const igrFlea = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_type: 'Flea Service' },
+      data: {
+        serviceLine: 'pest',
+        typedReport: {
+          type: 'flea',
+          findings: [{ fieldKey: 'treatment_completed', customerValueParts: ['Exterior flea treatment', 'Growth regulator'] }],
+        },
+      },
+    });
+    expect(igrFlea.stages[0].title).toBe('Adult Knockdown & IGR');
+
+    // 5. GET /reports/:token/data loads current property calibration from misting_calibrations
+    buildReportV1Data.mockResolvedValue({
+      reportVersion: 'service_report_v1',
+      serviceLine: 'mosquito',
+      serviceType: 'Waves Mister Monthly Service',
+      applications: [],
+    });
+    db.mockImplementation((table) => {
+      if (table === 'service_records') {
+        return makeChain({
+          first: jest.fn().mockResolvedValue({
+            id: 'sr-mister-1',
+            customer_id: 'cust-m-1',
+            property_id: 'prop-m-1',
+            service_key: 'mosquito_misting_service',
+            service_type: 'Waves Mister Monthly Service',
+            report_template_version: 'service_report_v1',
+          }),
+        });
+      }
+      if (String(table).startsWith('misting_calibrations')) {
+        return makeChain({
+          then(resolve) {
+            return Promise.resolve([{
+              id: 'cal-1',
+              customer_id: 'cust-m-1',
+              property_id: 'prop-m-1',
+              installed_address_line1: '742 Sarasota Bay Rd',
+              home_line1: '742 Sarasota Bay Rd',
+              tank_gallons: 55,
+              nozzle_count: 24,
+              mist_times: ['06:30', '20:00'],
+              concentrate_fl_oz_per_tank: 64,
+            }]).then(resolve);
+          },
+        });
+      }
+      return makeChain();
+    });
+
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/reports/${VALID_TOKEN}/data`);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.specialtyVisualV2).toMatchObject({
+        family: 'waves_mister',
+        tankLevelPct: null,
+        tankGallons: 55,
+        tankStatusLabel: '55-Gallon Calibrated Tank',
+        nozzleCount: 24,
+        scheduleLabels: ['6:30 AM', '8:00 PM'],
+      });
     });
   });
 });

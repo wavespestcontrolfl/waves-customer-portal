@@ -21,11 +21,12 @@ function ChipGroup({ label, items, sealStyle = false }) {
 
 export function RodentSuiteVisual({ visual }) {
   const isExclusion = visual.subtype === 'exclusion';
+  const showSealBarrier = isExclusion && !visual.inspectionOnly;
   const badgeCount = Math.max(1, Math.min(4, visual.entryPoints?.length || 2));
 
   return (
     <div style={{ fontFamily: FONTS.body }}>
-      {isExclusion && (
+      {showSealBarrier && (
         <div className="sv-visual-stage" aria-label="Entry-point seal illustration">
           <svg viewBox="0 0 360 76" role="img" aria-label="Rodent exclusion seal barrier" style={{ width: '100%', maxHeight: 82, display: 'block' }}>
             <line x1="28" y1="38" x2="332" y2="38" stroke={COLORS.green} strokeWidth="3" strokeDasharray="6 4" />
@@ -51,7 +52,11 @@ export function RodentSuiteVisual({ visual }) {
         </div>
       )}
 
-      <ChipGroup label="Sealed & Reinforced Entry Points" items={visual.entryPoints} sealStyle={isExclusion} />
+      <ChipGroup
+        label={showSealBarrier ? 'Sealed & Reinforced Entry Points' : 'Documented Entry Points'}
+        items={visual.entryPoints}
+        sealStyle={showSealBarrier}
+      />
       <ChipGroup label="Materials Applied" items={visual.materials} />
       <ChipGroup label="Work Completed" items={visual.workCompleted} />
       <ChipGroup label="Check Notes" items={visual.checkNotes} />
@@ -63,30 +68,37 @@ export function RodentSuiteVisual({ visual }) {
 }
 
 export function WavesMisterVisual({ visual }) {
-  const pct = typeof visual.tankLevelPct === 'number' ? visual.tankLevelPct : 72;
-  const fillY = 92 - Math.round((pct / 100) * 64);
+  const hasLevel = typeof visual.tankLevelPct === 'number';
+  const fillY = hasLevel ? 92 - Math.round((visual.tankLevelPct / 100) * 64) : 58;
+  const centerLabel = hasLevel
+    ? `${visual.tankLevelPct}%`
+    : (visual.tankGallons ? `${visual.tankGallons} gal` : '--');
 
   return (
     <div style={{ fontFamily: FONTS.body }}>
       <div className="sv-visual-stage">
         <div className="sv-grid-2" style={{ marginTop: 0, alignItems: 'center' }}>
-          <svg viewBox="0 0 180 120" role="img" aria-label={visual.tankStatusLabel || 'Mister tank level'} style={{ width: '100%', maxHeight: 130, display: 'block' }}>
+          <svg viewBox="0 0 180 120" role="img" aria-label={visual.tankStatusLabel || 'Mister tank calibration'} style={{ width: '100%', maxHeight: 130, display: 'block' }}>
             <defs>
               <clipPath id="sv-mister-tank-clip">
                 <rect x="44" y="18" width="92" height="78" rx="14" />
               </clipPath>
             </defs>
             <rect x="44" y="18" width="92" height="78" rx="14" fill={COLORS.white} stroke={COLORS.glassNavy} strokeWidth="2.5" />
-            <g clipPath="url(#sv-mister-tank-clip)">
-              <path
-                className="sv-wave-shift"
-                d={`M20 ${fillY} Q55 ${fillY - 6} 90 ${fillY} T160 ${fillY} V110 H20 Z`}
-                fill={COLORS.blueLight}
-                fillOpacity="0.28"
-              />
-            </g>
-            <text x="90" y="64" textAnchor="middle" fontSize="16" fontWeight="700" fill={COLORS.glassNavy}>
-              {typeof visual.tankLevelPct === 'number' ? `${visual.tankLevelPct}%` : 'Ready'}
+            {hasLevel ? (
+              <g clipPath="url(#sv-mister-tank-clip)">
+                <path
+                  className="sv-wave-shift"
+                  d={`M20 ${fillY} Q55 ${fillY - 6} 90 ${fillY} T160 ${fillY} V110 H20 Z`}
+                  fill={COLORS.blueLight}
+                  fillOpacity="0.28"
+                />
+              </g>
+            ) : (
+              <line x1="54" y1="68" x2="126" y2="68" stroke={COLORS.slate300} strokeWidth="2" strokeDasharray="5 4" />
+            )}
+            <text x="90" y="58" textAnchor="middle" fontSize="16" fontWeight="700" fill={COLORS.glassNavy}>
+              {centerLabel}
             </text>
             <text x="90" y="114" textAnchor="middle" fontSize="14" fontWeight="600" fill={COLORS.slate600}>
               {visual.tankStatusLabel}
