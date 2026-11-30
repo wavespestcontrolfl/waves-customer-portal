@@ -2192,7 +2192,7 @@ export default function EstimateToolViewV2({
     bedbugRooms: "1",
     bedbugMethod: "CHEMICAL",
     bedbugSeverity: "light",
-    germanRoachSeverity: "light",
+    germanRoachSeverity: "",
     bedbugPrepStatus: "ready",
     bedbugOccupancyType: "singleFamily",
     bedbugEquipment: "INHOUSE",
@@ -5159,7 +5159,7 @@ export default function EstimateToolViewV2({
         roachType: form.roachType || "REGULAR",
         standaloneRoachTreatment: !!form.svcRoach && form.roachType === "REGULAR",
         germanRoachCleanoutSelected: !!form.svcRoach && form.roachType === "GERMAN",
-        germanRoachSeverity: form.germanRoachSeverity || "light",
+        germanRoachSeverity: form.germanRoachSeverity || "",
         onetimeLawnType: form.otLawnType || "FERT",
         commercialPricingMode: form.commercialPricingMode || "manual_quote",
         commercialSubtype: formIsCommercial ? form.commercialSubtype || "" : "",
@@ -8792,16 +8792,24 @@ export default function EstimateToolViewV2({
                     />
                   </Field>{" "}
                   {form.roachType === "GERMAN" && (
-                    <Field label="Infestation Severity" className="mb-0 mt-2" id="estimate-germanRoachSeverity">
-                      <SelectV2
-                        k="germanRoachSeverity"
-                        options={[
-                          { value: "light", label: "Light — 2 Visits ($350)" },
-                          { value: "moderate", label: "Medium — 3 Visits ($450)" },
-                          { value: "heavy", label: "Heavy — 4 Visits ($550)" },
-                        ]}
-                      />
-                    </Field>
+                    <>
+                      <Field label="Infestation Severity (required)" className="mb-0 mt-2" id="estimate-germanRoachSeverity">
+                        <SelectV2
+                          k="germanRoachSeverity"
+                          options={[
+                            { value: "", label: "Select severity (required)" },
+                            { value: "light", label: "Light — 2 Visits ($350)" },
+                            { value: "moderate", label: "Medium — 3 Visits ($450)" },
+                            { value: "heavy", label: "Heavy — 4 Visits ($550)" },
+                          ]}
+                        />
+                      </Field>
+                      {!form.germanRoachSeverity && !(isCommercialEstimateInput(form) && estimatorNewServicesV1Available) && (
+                        <div className="text-14 text-zinc-600 mt-2" data-testid="german-roach-severity-note">
+                          Pick an infestation severity. Without one, this line is held as a custom quote.
+                        </div>
+                      )}
+                    </>
                   )}
                   {form.roachType === "GERMAN" && (
                     <div className="text-14 text-ink-secondary mt-2">

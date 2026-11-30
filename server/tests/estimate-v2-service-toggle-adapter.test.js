@@ -364,6 +364,7 @@ describe('estimate v2 service toggle adapter', () => {
       ['ROACH'],
       {
         roachType: 'GERMAN',
+        germanRoachSeverity: 'light',
       }
     );
 
@@ -385,6 +386,42 @@ describe('estimate v2 service toggle adapter', () => {
     }));
     expect(mapped.oneTime.total).toBe(350);
     expect(mapped.totals.year1).toBe(350);
+  });
+
+  test('holds German Roach Cleanout as a custom quote when severity is missing', () => {
+    const input = translateV2CallToV1Input(
+      {
+        ...baseProfile(),
+        homeSqFt: 2800,
+        footprint: 2800,
+      },
+      ['ROACH'],
+      {
+        roachType: 'GERMAN',
+      }
+    );
+
+    const estimate = generateEstimate(input);
+    const mapped = mapV1ToLegacyShape(estimate);
+    const cleanout = mapped.oneTime.specItems.find((line) => line.service === 'german_roach');
+
+    expect(estimate.summary.specialtyTotal).toBe(0);
+    expect(estimate.pricingMetadata.manualReviewReasons).toContain('german_roach_severity_required');
+    expect(cleanout).toEqual(expect.objectContaining({
+      service: 'german_roach',
+      price: null,
+      total: null,
+      severity: null,
+      visits: null,
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: 'german_roach_severity_required',
+    }));
+    expect(mapped.oneTime.total).toBe(0);
+    expect(mapped.quoteRequired).toBe(true);
+    expect(mapped.quoteRequiredItems).toEqual(expect.arrayContaining([
+      expect.objectContaining({ service: 'german_roach', quoteRequired: true }),
+    ]));
   });
 
   test('does not double-bill regular roach when recurring pest already includes regular knockdown', () => {

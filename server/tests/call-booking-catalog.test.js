@@ -2065,6 +2065,30 @@ describe('loadBookableCallServices (catalog order feeds the prompt hash)', () =>
     expect(chain.where).toHaveBeenCalledWith({ is_active: true, booking_enabled: true });
     expect(chain.whereNotIn).toHaveBeenCalledWith('service_key', expect.arrayContaining(['tree_shrub_quarterly']));
   });
+
+  test('excludes blank-price rows with booking_enabled=false while retaining general_appointment', async () => {
+    const catalog = [
+      { id: '1', service_key: 'general_appointment', name: 'Waves Pest Control Appointment', is_active: true, booking_enabled: true },
+      { id: '2', service_key: 'wildlife_trapping', name: 'Wildlife Trapping', is_active: true, booking_enabled: false },
+      { id: '3', service_key: 'tick_control', name: 'Tick Control', is_active: true, booking_enabled: false },
+      { id: '4', service_key: 'mud_dauber_removal', name: 'Mud Dauber Removal', is_active: true, booking_enabled: false },
+    ];
+    let rows = [...catalog];
+    const chain = {
+      where: jest.fn((cond) => {
+        rows = rows.filter((r) => Object.entries(cond).every(([k, v]) => r[k] === v));
+        return chain;
+      }),
+      whereNotIn: jest.fn((col, vals) => {
+        rows = rows.filter((r) => !vals.includes(r[col]));
+        return chain;
+      }),
+      orderBy: jest.fn().mockReturnThis(),
+      select: jest.fn(async () => rows),
+    };
+    const result = await loadBookableCallServices(jest.fn(() => chain));
+    expect(result.map((r) => r.service_key)).toEqual(['general_appointment']);
+  });
 });
 
 describe('plan-covered pest one-time rows → free Pest Control Re-Service (owner 2026-11-02, call 534ea913)', () => {

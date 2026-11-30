@@ -254,16 +254,24 @@ describe('pest-control pricing hardening', () => {
     expect(unknown.lineItems.find(line => line.service === 'pest_control').warnings).toContain('invalid_roach_type_defaulted_to_none');
     expect(unknown.lineItems.filter(line => line.service === 'pest_initial_roach')).toHaveLength(0);
 
-    const specialty = generateEstimate({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: true } });
+    const specialty = generateEstimate({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: { severity: 'light' } } });
     expect(specialty.lineItems.filter(line => line.service === 'german_roach')).toHaveLength(1);
     expect(specialty.lineItems.filter(line => line.service === 'pest_initial_roach')).toHaveLength(0);
     expect(specialty.lineItems.filter(line => line.service === 'german_roach_initial')).toHaveLength(0);
     expect(specialty.summary.oneTimeTotal).toBe(0);
     expect(specialty.summary.specialtyTotal).toBe(350);
     expect(specialty.summary.year1Total).toBe(350);
-    expect(quickQuote({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: true } }).services).toContainEqual(
+    expect(quickQuote({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: { severity: 'light' } } }).services).toContainEqual(
       expect.objectContaining({ name: 'german_roach', price: 350 })
     );
+
+    const missingSeverity = generateEstimate({ homeSqFt: 2800, stories: 1, lotSqFt: 10000, services: { germanRoach: true } });
+    expect(missingSeverity.summary.specialtyTotal).toBe(0);
+    expect(missingSeverity.lineItems.find(line => line.service === 'german_roach')).toEqual(expect.objectContaining({
+      price: null,
+      quoteRequired: true,
+      customQuoteReason: 'german_roach_severity_required',
+    }));
 
     const directDuplicate = generateEstimate({
       homeSqFt: 1800,
@@ -325,7 +333,7 @@ describe('pest-control pricing hardening', () => {
       stories: 1,
       lotSqFt: 10000,
       recurringCustomer: true,
-      services: { germanRoach: true },
+      services: { germanRoach: { severity: 'light' } },
     });
     const germanLine = germanCleanout.lineItems.find(line => line.service === 'german_roach');
     expect(germanLine.priceAfterDiscount).toBe(germanLine.price);
@@ -354,13 +362,40 @@ describe('pest-control pricing hardening', () => {
   });
 
   test('German Roach severity tiers and WDO boundaries preserve valid pricing', () => {
-    // Footprint no longer factors in; severity drives the all-in flat price.
+    // Missing or invalid severity must not silently default to light (owner 2026-11-28 A4 ruling).
     expect(priceGermanRoach({ footprint: 2800 })).toEqual(expect.objectContaining({
       source: 'german_roach_cleanout_selected',
       pricingModel: 'german_roach_severity_tier_cleanout',
       legacyPricingModel: 'german_roach_three_visit_cleanout',
+      severity: null,
+      severitySource: 'missing',
+      severityWasDefaulted: false,
+      price: null,
+      setupCharge: 0,
+      total: null,
+      visits: null,
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: 'german_roach_severity_required',
+      requiresManualReview: true,
+      manualReviewReasons: ['german_roach_severity_required'],
+      label: 'German Roach Cleanout Service — Severity Required',
+    }));
+    expect(priceGermanRoach({ footprint: 2800 }, { severity: 'bogus' })).toEqual(expect.objectContaining({
+      price: null,
+      total: null,
+      severity: null,
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      customQuoteReason: 'german_roach_severity_required',
+      warnings: expect.arrayContaining(['invalid_roach_severity_ignored']),
+    }));
+    expect(priceGermanRoach({ footprint: 2800 }, { severity: 'light' })).toEqual(expect.objectContaining({
+      source: 'german_roach_cleanout_selected',
+      pricingModel: 'german_roach_severity_tier_cleanout',
+      legacyPricingModel: 'german_roach_three_visit_cleanout',
       severity: 'light',
-      severityWasDefaulted: true,
+      severityWasDefaulted: false,
       price: 350,
       setupCharge: 0,
       total: 350,
