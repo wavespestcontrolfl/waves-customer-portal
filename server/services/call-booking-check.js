@@ -43,7 +43,7 @@ const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
 const { OFFICE_REVIEW_PENDING_SOURCE_ACTIONS } = require('./call-booking-source-actions');
-const { resolveStatedOneTimeCallPrice } = require('../utils/call-agreed-price');
+const { resolveStatedOneTimeCallPrice, resolveConfirmedCallStatedPrice } = require('../utils/call-agreed-price');
 const { readsAsOneOneTimeJob, serviceNameKey: nameKey } = require('./call-one-time-job');
 
 const OWN_PREFIX = 'call-booking-check:';
@@ -144,8 +144,9 @@ function rowTakesNoCallPrice(row) {
 // accepted it, whether it was final) is that rule's question.
 function statedPriceFor(reading, catalogRow) {
   if (reading.service_request.price_discussed === false) return null;
+  const rawPrice = resolveStatedOneTimeCallPrice(reading) ?? resolveConfirmedCallStatedPrice(reading)?.amount ?? null;
   const { price, source } = require('./call-booking-catalog').resolveCallBookingPrice({
-    quotedPrice: resolveStatedOneTimeCallPrice(reading), catalogRow,
+    quotedPrice: rawPrice, catalogRow,
   });
   return source === 'transcript' ? price : null;
 }

@@ -240,6 +240,15 @@ describe('what a visit and the reading of its call say about the price', () => {
     expect(problemOf(planVisit({ estimated_price: null, ai_extraction_enriched: pricedReading() }), BILLING))
       .toEqual({ kind: 'service', heard: 'One-Time Pest Control Service' });
     expect(problemOf(unpriced(), BILLING)).toEqual({ kind: 'price', amount: 250 });
+    expect(problemOf(pricedAs({
+      price_offered_by_staff: true,
+      price_is_final: false,
+      price_accepted_by_caller: false,
+      price: { amount_usd: 199, amount_max_usd: null, unit: 'unknown', stated_by: 'agent', caller_response: 'no_response', accepted: false },
+      prices: [{ amount_usd: 199, amount_max_usd: null, unit: 'unknown', stated_by: 'agent', caller_response: 'no_response', accepted: false }],
+    }, {
+      scheduling: { status: 'confirmed', caller_accepted_slot: true, agent_committed_booking: true },
+    }), BILLING)).toEqual({ kind: 'price', amount: 199 });
     expect(problemOf(unpriced({ estimated_price: 250 }), BILLING)).toBeNull();
     expect(problemOf(visit(), BILLING)).toBeNull();
   });

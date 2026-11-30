@@ -22642,6 +22642,18 @@ const CallRecordingProcessor = {
                       && bookingExtracted.quoted_price > 0)
                       ? `Rate quoted on call: $${bookingExtracted.quoted_price.toFixed(2)} (recurring service — set up plan billing at this rate; intentionally not stamped on this visit).`
                       : null,
+                    // Confirmed one-time booking where staff stated a single price
+                    // on the call that V2 held as non-final / unconfirmed (e.g.
+                    // caller booked the slot without verbally confirming the
+                    // dollar figure): surface it in the dispatch JobDrawer right
+                    // away so the visit never runs unpriced.
+                    (() => {
+                      if (bookedPriceInfo.price != null || !callBookingCatalogRow || callBookingCatalogRow.billing_type !== 'one_time') return null;
+                      if (isReServiceBooking || require('./assessment-booking').isAssessmentCatalogRow(callBookingCatalogRow)) return null;
+                      if (!v2ApprovedExtraction?.service_request || !require('./call-one-time-job').readsAsOneOneTimeJob(v2ApprovedExtraction)) return null;
+                      const spoken = require('../utils/call-agreed-price').resolveConfirmedCallStatedPrice(v2ApprovedExtraction);
+                      return spoken ? `Price quoted on call: $${spoken.amount.toFixed(2)} (unconfirmed/non-final — confirm and set visit price before completion).` : null;
+                    })(),
                   ].filter(Boolean).join(' ') || null,
                   booking_source: 'phone_call',
                   source_call_log_id: call.id,

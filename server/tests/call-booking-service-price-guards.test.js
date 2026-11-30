@@ -925,4 +925,24 @@ describe('PR A1: 60-minute callback price propagation (73b3b240 -> f391c6b9)', (
     expect(src).toContain('applyCatalogSelectionGuard');
     expect(src).toContain('syncCallbackPriceIfEligible');
   });
+
+  test('non-final confirmed agent quote returns disputed instead of falling back to fixed catalog base price', () => {
+    const nonFinalV2 = {
+      scheduling: { status: 'confirmed', caller_accepted_slot: true, agent_committed_booking: true },
+      service_request: {
+        specific_service_name: 'One-Time Pest Control Service',
+        primary_service_category: 'pest_general',
+        service_intent: 'active_infestation_treatment',
+        quoted_price_usd: null,
+        price_discussed: true,
+        price_is_final: false,
+        price_offered_by_staff: true,
+        price_accepted_by_caller: false,
+        price: { amount_usd: 199, amount_max_usd: null, unit: 'unknown', stated_by: 'agent', caller_response: 'no_response', accepted: false },
+        prices: [],
+      },
+    };
+    expect(implicitConfirmedAgentPrice(nonFinalV2, SERVICES[1])).toBeNull();
+    expect(resolveCallBookingPrice({ quotedPrice: null, catalogRow: SERVICES[1], v2Extraction: nonFinalV2 })).toEqual({ price: null, source: null });
+  });
 });

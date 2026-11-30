@@ -29,7 +29,7 @@ const {
 } = _test;
 // ONE shared resolver + formatter for the processor gate and the engine
 // backstop (codex #4815 r6 P2).
-const { resolveCallAgreedPrice, resolveStatedOneTimeCallPrice, resolveAgreedOneTimeJobPrice, formatAgreedPriceLabel } = require('../utils/call-agreed-price');
+const { resolveCallAgreedPrice, resolveStatedOneTimeCallPrice, resolveConfirmedCallStatedPrice, resolveAgreedOneTimeJobPrice, formatAgreedPriceLabel } = require('../utils/call-agreed-price');
 const { flatView, mapAdditionalPropertiesToLegacy } = require('../utils/extraction-compat');
 const { validateModelOutput } = require('../schemas/validate-extraction');
 const { canAutoRoute, ADVISORY_TRIAGE_FLAGS } = require('../services/call-triage-flags');
@@ -643,5 +643,34 @@ describe('resolveAgreedOneTimeJobPrice', () => {
     expect(resolveAgreedOneTimeJobPrice(call([stated({ stated_by: 'caller' })]))).toBeNull();
     expect(resolveAgreedOneTimeJobPrice(null)).toBeNull();
     expect(resolveAgreedOneTimeJobPrice({ service_request: {} })).toBeNull();
+  });
+});
+
+describe('resolveConfirmedCallStatedPrice', () => {
+  const confirmed = (svc = {}, priceOver = {}) => ({
+    scheduling: { status: 'confirmed', caller_accepted_slot: true, agent_committed_booking: true },
+    service_request: {
+      quoted_price_usd: null,
+      price_discussed: true,
+      price_offered_by_staff: true,
+      price_is_final: false,
+      price_accepted_by_caller: false,
+      price: { amount_usd: 250, amount_max_usd: null, unit: 'unknown', stated_by: 'agent', caller_response: 'no_response', accepted: false, ...priceOver },
+      prices: [],
+      ...svc,
+    },
+  });
+
+  test('returns amount and isFinal when agent states one exact price on a confirmed booking', () => {
+    expect(resolveConfirmedCallStatedPrice(confirmed())).toEqual({ amount: 250, isFinal: false });
+    expect(resolveConfirmedCallStatedPrice(confirmed({ price_is_final: true, price_accepted_by_caller: true }, { caller_response: 'accepted' }))).toEqual({ amount: 250, isFinal: true });
+  });
+
+  test('returns null for unconfirmed slots, quoted totals, ranges, or plan rates', () => {
+    expect(resolveConfirmedCallStatedPrice({ ...confirmed(), scheduling: { status: 'proposed', caller_accepted_slot: true, agent_committed_booking: true } })).toBeNull();
+    expect(resolveConfirmedCallStatedPrice(confirmed({ quoted_price_usd: 250 }))).toBeNull();
+    expect(resolveConfirmedCallStatedPrice(confirmed({}, { amount_max_usd: 300 }))).toBeNull();
+    expect(resolveConfirmedCallStatedPrice(confirmed({}, { unit: 'per_month' }))).toBeNull();
+    expect(resolveConfirmedCallStatedPrice(confirmed({}, { tier_mentioned: 'gold' }))).toBeNull();
   });
 });
