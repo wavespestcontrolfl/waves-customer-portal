@@ -677,6 +677,53 @@ describe('Phase 3 Commercial Partner Mode', () => {
     });
     expect(companionCapa.items.map((i) => i.title)).toEqual(['Garage door gaps']);
     expect(companionCapa.summary).toMatchObject({ total: 1, cleared: 0, open: 1 });
+
+    // 10. Round 7 guards: applicationArea sanitization in EPA packet & inspector DTO, plus canonical 'No' negative finding clearance
+    const unsafeApps = [
+      {
+        product: { id: 'p-area', name: 'Demand CS', epa_reg: '100-1066' },
+        applicationArea: 'Storage room. Gate code is 1234',
+        targets: ['Cockroaches', 'Gate code 9999'],
+      },
+    ];
+    const safeEpaRows = buildEpaSdsPacket({ applications: unsafeApps });
+    expect(safeEpaRows[0].applicationArea).toBeNull();
+    const safeInspectorApps = buildInspectorReadOnlyPayload({
+      data: { applications: unsafeApps },
+      commercialPartner: {
+        auditHeader: { businessName: 'Bayside Bistro LLC', fdacsLicense: 'JB351547' },
+        businessAdvisory: 'Keep staff clear.',
+        epaSdsPacket: safeEpaRows,
+        capa: { readOnly: true, summary: { total: 0, cleared: 0, open: 0, scorePct: 100 }, items: [] },
+        facilityStations: null,
+      },
+    });
+    expect(JSON.stringify(safeInspectorApps)).not.toContain('1234');
+    expect(JSON.stringify(safeInspectorApps)).not.toContain('9999');
+
+    const negativeCanonicalCapa = buildCommercialCapaItems({
+      data: {
+        typedReport: {
+          findings: [
+            {
+              fieldKey: 'sanitation_issue',
+              value: 'No',
+              customerLabel: 'Sanitation check',
+              customerValueLabel: 'No sanitation concerns noted today',
+              customerValueParts: ['No sanitation concerns noted today'],
+            },
+            {
+              fieldKey: 'entry_points_observed',
+              value: 'No',
+              customerLabel: 'Entry point check',
+              customerValueLabel: 'No obvious entry points observed today',
+              customerValueParts: ['No obvious entry points observed today'],
+            },
+          ],
+        },
+      },
+    });
+    expect(negativeCanonicalCapa.summary).toMatchObject({ total: 2, cleared: 2, open: 0, scorePct: 100 });
   });
 
   test('Codex round 2 guards: dark routes reject 404 before rate limiters, inspector-link is limited at 5/min, and inspector reads skip narrative generation', async () => {

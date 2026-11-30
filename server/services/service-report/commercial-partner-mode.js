@@ -103,6 +103,11 @@ function firstNonEmpty(...values) {
   return null;
 }
 
+function sanitizeApplicationArea(rawArea) {
+  const cleaned = rawArea ? sanitizeBusinessCopy(rawArea, { fallback: '' }) : '';
+  return cleaned || null;
+}
+
 function buildEpaSdsRow(app, catalogById) {
   const product = (app && app.product) || {};
   const productId = firstNonEmpty(product.catalogId, product.id, app && app.product_id);
@@ -118,7 +123,7 @@ function buildEpaSdsRow(app, catalogById) {
     signalWord: firstNonEmpty(product.signal_word, catalog.signal_word),
     labelUrl: safeHttpsUrl(firstNonEmpty(product.label_url, catalog.label_url)),
     sdsUrl: safeHttpsUrl(firstNonEmpty(product.sds_url, catalog.sds_url)),
-    applicationArea: (app && app.applicationArea) || null,
+    applicationArea: sanitizeApplicationArea(app && app.applicationArea),
   };
 }
 
@@ -174,8 +179,24 @@ function normalizePersistedCapaRow(row) {
 
 const CAPA_FIELD_KEY_RE = /(sanitation|conducive|structural|damage|entry|drain|gap|remaining_concerns)/i;
 const NON_CAPA_COMPLETED_FIELD_RE = /(?:_areas?|_work_completed|_completed|_serviced|_treated|_addressed|_sealed|_resolved|_cleaned|_closed|_fixed|_products?|areas_serviced|work_completed|areas_treated|entry_points_addressed)$/i;
-const CAPA_CLEAR_VALUE_RE = /^(none|none observed|none noted|none found|no|no concerns|no issues|no limitations|no remaining concerns(?: observed)?|clear|good|intact|n\/?a)$/i;
+const CAPA_CLEAR_VALUE_RE = /^(none|none observed|none noted|none found|no|no concerns|no issues|no limitations|no remaining concerns(?: observed)?|no sanitation concerns(?: noted(?: today)?)?|no obvious entry points(?: observed(?: today)?)?|clear|good|intact|n\/?a)$/i;
 const CAPA_KEYWORD_RE = /(sanitation|structural|door|sweep|gap|drain|trash|dumpster|seal|clean|conducive|moisture|clutter)/i;
+
+function extractCanonicalFindingValues(finding) {
+  if (Array.isArray(finding?.value)) {
+    return finding.value.map((v) => String(v == null ? '' : v).trim()).filter(Boolean);
+  }
+  const single = String(finding?.value == null ? '' : finding.value).trim();
+  return single ? [single] : [];
+}
+
+function isClearTypedFinding(finding, parts) {
+  const canonical = extractCanonicalFindingValues(finding);
+  if (canonical.length > 0 && canonical.every((v) => CAPA_CLEAR_VALUE_RE.test(v))) {
+    return true;
+  }
+  return parts.length === 1 && CAPA_CLEAR_VALUE_RE.test(parts[0]);
+}
 
 function extractTypedFindingParts(finding) {
   const parts = Array.isArray(finding?.customerValueParts) && finding.customerValueParts.length
@@ -192,7 +213,7 @@ function collectTypedCapaItems(typedFindings, pushItem) {
     if (!CAPA_FIELD_KEY_RE.test(fKey) || NON_CAPA_COMPLETED_FIELD_RE.test(fKey)) continue;
     const parts = extractTypedFindingParts(f);
     if (!parts.length) continue;
-    if (parts.length === 1 && CAPA_CLEAR_VALUE_RE.test(parts[0])) {
+    if (isClearTypedFinding(f, parts)) {
       pushItem({
         key: `typed:${fKey}`,
         title: f.customerLabel || 'Facility sanitation check',
@@ -538,8 +559,10 @@ function buildInspectorReadOnlyPayload({ data = {}, commercialPartner = null } =
     activeIngredient: app?.product?.active_ingredient || null,
     epaReg: formatEpaRegDisplay(app?.product?.epa_reg || app?.product?.epa_reg_number),
     method: app?.method || null,
-    applicationArea: app?.applicationArea || null,
-    targets: Array.isArray(app?.targets) ? app.targets : [],
+    applicationArea: sanitizeApplicationArea(app?.applicationArea),
+    targets: (Array.isArray(app?.targets) ? app.targets : [])
+      .map((t) => sanitizeBusinessCopy(t, { fallback: '' }))
+      .filter(Boolean),
   })).filter((app) => app.name);
 
   return {
