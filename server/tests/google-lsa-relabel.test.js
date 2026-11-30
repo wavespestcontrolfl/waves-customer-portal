@@ -683,13 +683,26 @@ describe('LSA campaign_id linking', () => {
     expect(ops('ad_service_attribution', 'update', true)).toHaveLength(0);
   });
 
-  test('linkUnlinkedLsaCampaignRows only backfills google_lsa rows with NULL campaign_id', async () => {
+  test('linkUnlinkedLsaCampaignRows only backfills google_lsa rows with NULL campaign_id belonging to the account', async () => {
     await linkUnlinkedLsaCampaignRows('7636809139', 'camp-lsa-1');
     expect(ops('ad_service_attribution', 'where')[0].args[0]).toEqual({ lead_source: 'google_lsa' });
     expect(ops('ad_service_attribution', 'whereNull')[0].args[0]).toBe('campaign_id');
+    expect(ops('ad_service_attribution', 'whereIn')[0].args[0]).toBe('lead_id');
+    expect(ops('lsa_leads', 'where')[0].args[0]).toEqual({ account_id: '7636809139' });
+    expect(ops('lsa_leads', 'whereNotNull')[0].args[0]).toBe('lead_id');
     expect(ops('ad_service_attribution', 'update')[0].args[0]).toMatchObject({
       campaign_id: 'camp-lsa-1',
       campaign_link_basis: CAMPAIGN_LINK_BASIS,
     });
+  });
+
+  test('relabelInTransaction ignores lsaCampaignId when locked lsa_leads row belongs to another account', async () => {
+    mockState.first = {
+      lsa_leads: { ...LSA, match_basis: 'phone_time', relabeled_at: null, account_id: 'old-account' },
+      leads: { id: 'lead-1', customer_id: 'cust-1', twilio_call_sid: 'CA-1' },
+      ad_service_attribution: { id: 'a-1', lead_source: 'google_lsa', source_call_id: CALL_ID, campaign_id: null },
+    };
+    await relabelInTransaction((t) => builderFor(t), LSA, null, 'camp-new-account', 'new-account');
+    expect(ops('ad_service_attribution', 'update', true)).toHaveLength(0);
   });
 });

@@ -463,13 +463,20 @@ async function resolveLsaCampaignId(account) {
 
 // Backfill campaign_id onto any existing google_lsa funnel rows still missing
 // one (e.g. leads relabeled before the account row existed or before this link
-// existed). Only fills NULL campaign_id so an existing link is never overwritten.
+// existed). Scoped strictly to leads owned by `account` on lsa_leads and only
+// fills NULL campaign_id so historical leads from another LSA account and
+// existing campaign links are never overwritten.
 async function linkUnlinkedLsaCampaignRows(account, preloadedCampaignId = undefined) {
+  if (!account) return 0;
   const lsaCampaignId = preloadedCampaignId !== undefined ? preloadedCampaignId : await resolveLsaCampaignId(account);
   if (!lsaCampaignId) return 0;
   const updated = await db('ad_service_attribution')
     .where({ lead_source: GoogleLsa.PLATFORM })
     .whereNull('campaign_id')
+    .whereIn('lead_id', db('lsa_leads')
+      .where({ account_id: String(account) })
+      .whereNotNull('lead_id')
+      .select('lead_id'))
     .update({
       campaign_id: lsaCampaignId,
       campaign_link_basis: CAMPAIGN_LINK_BASIS,
@@ -584,11 +591,11 @@ async function createLsaAttributionRow(trx, lsaLead, lead, startedAt, lsaCampaig
 
 // One lead, one transaction. Lock order is the repo's: the lead, then its
 // funnel row. { retry: reason } = nothing written, try again next run.
-async function relabelInTransaction(trx, lsaLead, startedAt, lsaCampaignId = null) {
+async function relabelInTransaction(trx, lsaLead, startedAt, lsaCampaignId = null, expectedAccountId = null) {
   // The match may have moved since the batch read (a refill, a re-match):
   // act only on the ids still on the row, under its lock.
   const current = await trx('lsa_leads').where({ id: lsaLead.id }).forUpdate()
-    .first('lead_id', 'customer_id', 'call_log_id', 'match_basis', 'relabeled_at');
+    .first('lead_id', 'customer_id', 'call_log_id', 'match_basis', 'relabeled_at', 'account_id');
   if (!current || current.relabeled_at || current.match_basis !== 'phone_time'
     || String(current.lead_id) !== String(lsaLead.lead_id)
     || String(current.customer_id) !== String(lsaLead.customer_id)
@@ -607,18 +614,31 @@ async function relabelInTransaction(trx, lsaLead, startedAt, lsaCampaignId = nul
     .where({ lead_id: lsaLead.lead_id })
     .forUpdate()
     .first('id', 'lead_source', 'source_call_id', 'campaign_id');
+  const effectiveCampaignId = expectedAccountId && current.account_id && String(current.account_id) !== String(expectedAccountId)
+    ? null
+    : lsaCampaignId;
   const action = relabelAction(row, lsaLead);
   let result = action.result;
   let from = action.from || null;
   if (action.type === 'create') {
-    const created = await createLsaAttributionRow(trx, lsaLead, lead, startedAt, lsaCampaignId);
+    const created = await createLsaAttributionRow(trx, lsaLead, lead, startedAt, effectiveCampaignId);
     if (created.retry) return created;
     result = created.result;
     from = created.from;
   } else {
-    await applyLsaRelabelUpdate(trx, row, action, lsaCampaignId);
+    await applyLsaRelabelUpdate(trx, row, action, effectiveCampaignId);
   }
   return markLsaLead(trx, lsaLead, result, from);
+}
+
+async function resolveCampaignByAccount(rows, account, preloadedCampaignId) {
+  const byAccount = new Map();
+  if (account && preloadedCampaignId !== undefined) byAccount.set(String(account), preloadedCampaignId);
+  const accounts = [...new Set(rows.map((r) => r.account_id || account).filter(Boolean).map(String))];
+  for (const acct of accounts) {
+    if (!byAccount.has(acct)) byAccount.set(acct, await resolveLsaCampaignId(acct));
+  }
+  return byAccount;
 }
 
 // Phone-call leads matched to a call, the lead and the customer, not yet done,
@@ -633,21 +653,21 @@ async function relabelMatches(account = null, preloadedCampaignId = undefined) {
     .whereNull('relabeled_at')
     .where('lead_created_at', '>=', since)
     .orderBy('lead_created_at')
-    .select('id', 'call_log_id', 'lead_id', 'customer_id', 'lead_created_at');
+    .select('id', 'call_log_id', 'lead_id', 'customer_id', 'lead_created_at', 'account_id');
   const counts = { relabeled: 0, created: 0, kept: 0, retry: 0, failed: 0 };
   if (!rows.length) return counts;
-  const lsaCampaignId = preloadedCampaignId !== undefined
-    ? preloadedCampaignId
-    : (account ? await resolveLsaCampaignId(account) : null);
+  const campaignByAccount = await resolveCampaignByAccount(rows, account, preloadedCampaignId);
   const calls = await db('call_log').whereIn('id', rows.map((r) => r.call_log_id))
     .select('id', 'twilio_call_sid', 'created_at', 'metadata', 'duration_seconds', 'recording_duration_seconds');
   const byId = new Map(calls.map((c) => [c.id, c]));
   for (const lsaLead of rows) {
     const call = byId.get(lsaLead.call_log_id) || null;
     const startedAt = call ? callStartedAt(call) : null;
+    const rowAccount = lsaLead.account_id ? String(lsaLead.account_id) : (account ? String(account) : null);
+    const rowCampaignId = rowAccount ? (campaignByAccount.get(rowAccount) || null) : null;
     let out;
     try {
-      out = await db.transaction((trx) => relabelInTransaction(trx, lsaLead, startedAt, lsaCampaignId));
+      out = await db.transaction((trx) => relabelInTransaction(trx, lsaLead, startedAt, rowCampaignId, rowAccount));
     } catch (err) {
       // Never the row's values: the step, code, constraint and table only.
       logger.error(`[google-lsa-leads] database ${dbErrorText('relabel', err)}`);
