@@ -33,12 +33,10 @@ function TierBadge({ tier }) {
 function WikiPageDetail({
   page,
   busy,
-  canRegenerate,
   onClose,
   onReview,
   onBlock,
   onTierPin,
-  onRegenerate,
   actionError,
 }) {
   const activeOp = busy(page.slug);
@@ -80,16 +78,6 @@ function WikiPageDetail({
               Block
             </Button>
           )}
-          {canRegenerate && (
-            <Button
-              variant="secondary"
-              loading={activeOp === "regenerate"}
-              disabled={isBusy}
-              onClick={() => onRegenerate(page.slug)}
-            >
-              Regenerate
-            </Button>
-          )}
           <Select
             aria-label="Pin review tier"
             className="w-full sm:w-48"
@@ -103,6 +91,10 @@ function WikiPageDetail({
             <option value="red">Red (review)</option>
           </Select>
         </div>
+
+        <p className="mb-3 text-ui-caption text-ink-secondary">
+          AI page regeneration is retired. Useful lawn notes are archived in Knowledge Base articles.
+        </p>
 
         {page.human_notes && (
           <div className="mb-4 rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-ui-body">
@@ -284,7 +276,6 @@ function FieldIntelligenceDirectory({
 export default function FieldIntelligenceTab({
   showFeedback,
   isMobile,
-  canRegenerate,
   canReviewQueue = true,
 }) {
   const [queue, setQueue] = useState(EMPTY_QUEUE);
@@ -425,24 +416,6 @@ export default function FieldIntelligenceTab({
     }
   };
 
-  const handleRegenerate = async (slug) => {
-    if (!beginWrite(slug, "regenerate")) return;
-    setActionError(null);
-    try {
-      await adminFetch(`/admin/wiki/update/${slug}`, {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      showFeedback("Page regenerated");
-      reloadLists();
-    } catch (error) {
-      setActionError({ slug, message: error.message || "The page could not be regenerated." });
-      showFeedback("Regeneration failed — see update log", true);
-    } finally {
-      finishWrite(slug);
-    }
-  };
-
   const openBlockDialog = (event, page) => {
     event.currentTarget.focus({ preventScroll: true });
     setActionError(null);
@@ -455,12 +428,10 @@ export default function FieldIntelligenceTab({
     <WikiPageDetail
       page={selected}
       busy={(slug) => busySlugs.get(slug) || null}
-      canRegenerate={canRegenerate}
       onClose={() => setSelected(null)}
       onReview={handleReview}
       onBlock={openBlockDialog}
       onTierPin={handleTierPin}
-      onRegenerate={handleRegenerate}
       actionError={actionError?.slug === selected.slug ? actionError.message : ""}
     />
   );

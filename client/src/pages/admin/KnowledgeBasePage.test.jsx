@@ -173,9 +173,8 @@ describe("technician knowledge base is read-only", () => {
   });
 });
 
-// Regeneration is admin-only server-side (requireAdmin on /admin/wiki/update
-// burns a DEEP-model call per hit) — the Field Intelligence detail panel must
-// not render a Regenerate control that can only 403 for technicians.
+// AI page regeneration is retired (owner unification 2026-11-29; endpoint returns
+// 410 Gone), so the Field Intelligence detail panel hides Regenerate for all roles.
 describe("Field Intelligence regenerate control", () => {
   const WIKI_PAGE = {
     id: "w1",
@@ -222,17 +221,15 @@ describe("Field Intelligence regenerate control", () => {
     await screen.findByRole("button", { name: "Close" });
   }
 
-  it("hides Regenerate from technicians", async () => {
+  it("hides retired Regenerate from technicians and admins and shows retirement note", async () => {
     window.localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     await openDetail();
-
     expect(screen.queryByRole("button", { name: "Regenerate" })).not.toBeInTheDocument();
-  });
+    cleanup();
 
-  it("shows Regenerate to admins", async () => {
     window.localStorage.setItem("waves_admin_user", JSON.stringify({ role: "admin" }));
     await openDetail();
-
-    expect(screen.getByRole("button", { name: "Regenerate" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Regenerate" })).not.toBeInTheDocument();
+    expect(screen.getByText(/AI page regeneration is retired/i)).toBeInTheDocument();
   });
 });
