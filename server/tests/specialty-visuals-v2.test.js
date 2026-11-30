@@ -591,6 +591,63 @@ describe('Phase 4A Specialty Living Visuals', () => {
     });
     expect(tickUntypedInsp).toMatchObject({ family: 'tick_control', inspectionOnly: true });
 
+    const tickProtocolNoWork = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_key: 'tick_control', service_type: 'Tick Control' },
+      data: {
+        serviceLine: 'pest',
+        applications: [],
+        treatmentPerformed: false,
+        protocol: { actions: ['Inspection only'] },
+      },
+    });
+    expect(tickProtocolNoWork.inspectionOnly).toBe(true);
+    expect(tickProtocolNoWork.subtitle).not.toMatch(/applied/i);
+
+    const genericTitleHoneyBee = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_key: 'bee_wasp_removal', service_type: 'Bee & Wasp Nest Removal' },
+      data: {
+        serviceLine: 'pest',
+        applications: [],
+        treatmentPerformed: false,
+        protocol: {
+          actions: ['Inspection and identification only'],
+          structuredObservations: ['Honey bee', 'Honey bee swarm'],
+        },
+      },
+    });
+    expect(genericTitleHoneyBee).toMatchObject({
+      family: 'stinging_insects',
+      subtype: 'honey_bee_referral',
+      inspectionOnly: true,
+    });
+    expect(genericTitleHoneyBee.subtitle).toMatch(/fdacs\.gov/i);
+
+    const fireAntContactOnly = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_key: 'area_addon_fire_ant_yard', service_type: 'Fire Ant Yard Control' },
+      data: {
+        serviceLine: 'pest',
+        treatmentPerformed: true,
+        protocol: { actions: ['Broadcast contact treatment'] },
+      },
+    });
+    expect(fireAntContactOnly.subtype).toBe('contact_or_mound');
+    expect(JSON.stringify(fireAntContactOnly)).not.toMatch(/\bbait\b|granules/i);
+
+    const fireAntBait = buildSpecialtyVisualV2({
+      mode: 'live',
+      service: { service_key: 'area_addon_fire_ant_yard', service_type: 'Fire Ant Yard Control' },
+      data: {
+        serviceLine: 'pest',
+        treatmentPerformed: true,
+        protocol: { actions: ['Broadcast bait application'] },
+      },
+    });
+    expect(fireAntBait.subtype).toBe('bait_application');
+    expect(fireAntBait.checklist.join(' ')).toMatch(/bait/i);
+
     const baitSetupExcluded = buildSpecialtyVisualV2({
       mode: 'live',
       service: { service_type: 'Termite Treatment' },

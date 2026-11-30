@@ -27,13 +27,19 @@ function lowerText(values) {
   return (Array.isArray(values) ? values : [values]).filter(Boolean).join(' ').toLowerCase();
 }
 
-function isOnlyInspectionWork(values, apps, sig = '') {
-  const cleaned = (Array.isArray(values) ? values : []).map((v) => String(v || '').trim()).filter(Boolean);
-  const noApps = !Array.isArray(apps) || apps.length === 0;
-  if (!cleaned.length) return noApps && /\binspection\b/i.test(sig);
-  const hasInspection = cleaned.some((v) => /\binspection\s*only\b|\bassessment\s*only\b/i.test(v));
-  const hasTreatment = cleaned.some((v) => !/^(?:inspection only|assessment only|photos taken|flagged for monitoring|none|n\/?a)$/i.test(v));
-  return hasInspection && !hasTreatment && noApps;
+const NON_TREATMENT_LABEL_RE = /^(?:inspection(?:\s+and\s+identification)?\s*only|assessment\s*only|no treatment recommended|work deferred(?:;.*)?|treatment deferred.*|area inaccessible.*|photos taken|flagged for monitoring|none|n\/?a)$/i;
+
+function isNoTreatmentVisit(data, typedValues, sig = '') {
+  if (data?.treatmentPerformed === false) return true;
+  const actions = Array.isArray(data?.protocol?.actions) ? data.protocol.actions : [];
+  const allLabels = [...(Array.isArray(typedValues) ? typedValues : []), ...actions]
+    .map((v) => String(v || '').trim())
+    .filter(Boolean);
+  const noApps = !Array.isArray(data?.applications) || data.applications.length === 0;
+  if (!allLabels.length) return data?.treatmentPerformed !== true && noApps && /\binspection\b/i.test(sig);
+  const hasExplicitNoWork = allLabels.some((v) => NON_TREATMENT_LABEL_RE.test(v));
+  const hasTreatmentLabel = allLabels.some((v) => !NON_TREATMENT_LABEL_RE.test(v));
+  return hasExplicitNoWork && !hasTreatmentLabel && data?.treatmentPerformed !== true && noApps;
 }
 
 function makeCleanFn(sanitizeSpecialtyText, commercialMode) {
@@ -45,13 +51,16 @@ function buildTickControlVisual({ data, service, reports, commercialMode }, help
   const sig = combinedServiceSignature(data, service);
   const clean = makeCleanFn(sanitizeSpecialtyText, commercialMode);
   const rawTreatments = findFieldValues(reports, ['treatment_completed']);
-  const inspectionOnly = isOnlyInspectionWork(rawTreatments, data?.applications, sig);
+  const inspectionOnly = isNoTreatmentVisit(data, rawTreatments, sig);
   const treatedAreas = sanitizeStringList(
     findFieldValues(reports, ['areas_treated', 'treatment_zones', 'activity_areas']),
     { commercialMode, limit: 6 },
   );
   const checklist = sanitizeStringList(
-    findFieldValues(reports, ['customer_prep', 'customer_recommendations', 'contributing_conditions']),
+    [
+      ...findFieldValues(reports, ['customer_prep', 'customer_recommendations', 'contributing_conditions']),
+      ...(Array.isArray(data?.protocol?.structuredRecommendations) ? data.protocol.structuredRecommendations : []),
+    ],
     { commercialMode, limit: 5 },
   );
 
@@ -84,35 +93,43 @@ function buildTickControlVisual({ data, service, reports, commercialMode }, help
   };
 }
 
-function detectStingingSubpathway(sig, reports, apps, findFieldValues) {
+function detectStingingSubpathway(sig, reports, data, findFieldValues) {
+  const proto = data?.protocol || {};
+  const protocolObs = proto.structuredObservations?.length ? proto.structuredObservations : (proto.observations || []);
   const evidenceText = lowerText([
     sig,
     ...findFieldValues(reports, ['species', 'pest_identified', 'pests_identified', 'work_completed', 'treatment_method']),
+    ...protocolObs,
+    ...(proto.actions || []),
   ]);
-  const hasHoneyBee = /\bhoney[\s_-]*bee\b/i.test(evidenceText);
-  const hasCombOut = /\bcomb[\s_-]*(?:out|removal)\b/i.test(evidenceText);
-  const hasCarpenterBee = /\bcarpenter[\s_-]*bee\b/i.test(evidenceText);
-  const hasReferralCue = /\b(?:refer(?:red|ral)?|beekeeper|fdacs|5e-14\.151|swarm)\b/i.test(evidenceText);
-  if (hasHoneyBee && hasCombOut) return 'honey_bee_comb_out';
-  if (hasHoneyBee && (hasReferralCue || !Array.isArray(apps) || apps.length === 0)) return 'honey_bee_referral';
-  if (hasHoneyBee) return 'honey_bee_treatment';
-  if (hasCarpenterBee) return 'carpenter_bee';
-  return 'wasp_hornet_yellowjacket';
+  if (!/\bhoney[\s_-]*bee\b/i.test(evidenceText)) {
+    return /\bcarpenter[\s_-]*bee\b/i.test(evidenceText) ? 'carpenter_bee' : 'wasp_hornet_yellowjacket';
+  }
+  if (/\bcomb[\s_-]*(?:out|removal)\b|\bhoney bee removal performed\b/i.test(evidenceText)) {
+    return 'honey_bee_comb_out';
+  }
+  const hasApps = Array.isArray(data?.applications) && data.applications.length > 0;
+  const eradicated = /\bhoney bee colony eradication performed\b/i.test(evidenceText) || hasApps;
+  const referred = /\b(?:refer(?:red|ral)?|beekeeper|fdacs|5e-14\.151|swarm)\b/i.test(evidenceText);
+  return (referred || !eradicated || data?.treatmentPerformed === false) ? 'honey_bee_referral' : 'honey_bee_treatment';
 }
 
 function buildStingingInsectsVisual({ data, service, reports, commercialMode }, helpers) {
   const { combinedServiceSignature, findFieldValues, sanitizeSpecialtyText, sanitizeStringList } = helpers;
   const sig = combinedServiceSignature(data, service);
   const clean = makeCleanFn(sanitizeSpecialtyText, commercialMode);
-  const subtype = detectStingingSubpathway(sig, reports, data?.applications, findFieldValues);
+  const subtype = detectStingingSubpathway(sig, reports, data, findFieldValues);
   const rawWork = findFieldValues(reports, ['work_completed', 'treatment_completed']);
-  const inspectionOnly = subtype !== 'honey_bee_referral' && isOnlyInspectionWork(rawWork, data?.applications, sig);
+  const inspectionOnly = subtype !== 'honey_bee_referral' && isNoTreatmentVisit(data, rawWork, sig);
   const treatedAreas = sanitizeStringList(
     findFieldValues(reports, ['areas_treated', 'nest_locations', 'locations']),
     { commercialMode, limit: 6 },
   );
   const recommendations = sanitizeStringList(
-    findFieldValues(reports, ['customer_recommendations']),
+    [
+      ...findFieldValues(reports, ['customer_recommendations']),
+      ...(Array.isArray(data?.protocol?.structuredRecommendations) ? data.protocol.structuredRecommendations : []),
+    ],
     { commercialMode, limit: 5 },
   );
 
@@ -188,43 +205,93 @@ function buildStingingInsectsVisual({ data, service, reports, commercialMode }, 
   };
 }
 
+function detectFireAntMethod({ data, actions, rawWork }) {
+  const methodText = lowerText([...actions, ...rawWork]);
+  const appText = lowerText((data?.applications || []).map((a) => `${a?.product?.name || ''} ${a?.product?.active_ingredient || ''} ${a?.method || ''}`));
+  const hasBait = /\bbait\b/i.test(methodText)
+    || /\b(?:extinguish|advion|amdro|hydramethylnon|indoxacarb|abamectin|spinosad)\b|fire[\s_-]*ant[\s_-]*bait/i.test(appText);
+  if (hasBait || /\btwo[\s_-]*step\b/i.test(methodText)) return 'bait_application';
+  if (/\b(?:individual mound|broadcast contact|targeted treatment|mound|drench)\b/i.test(methodText)) {
+    return 'contact_or_mound';
+  }
+  return 'fire_ant_control';
+}
+
 function buildFireAntsVisual({ data, service, reports, commercialMode }, helpers) {
   const { combinedServiceSignature, findFieldValues, sanitizeSpecialtyText, sanitizeStringList } = helpers;
   const sig = combinedServiceSignature(data, service);
   const clean = makeCleanFn(sanitizeSpecialtyText, commercialMode);
-  const rawWork = findFieldValues(reports, ['treatment_completed', 'work_completed']);
-  const inspectionOnly = isOnlyInspectionWork(rawWork, data?.applications, sig);
+  const rawWork = findFieldValues(reports, ['treatment_completed', 'work_completed', 'treatment_method']);
+  const actions = Array.isArray(data?.protocol?.actions) ? data.protocol.actions : [];
+  const inspectionOnly = isNoTreatmentVisit(data, rawWork, sig);
   const treatedAreas = sanitizeStringList(
     findFieldValues(reports, ['areas_treated', 'treatment_zones']),
     { commercialMode, limit: 6 },
   );
   const checklist = sanitizeStringList(
-    findFieldValues(reports, ['customer_recommendations']),
+    [
+      ...findFieldValues(reports, ['customer_recommendations']),
+      ...(Array.isArray(data?.protocol?.structuredRecommendations) ? data.protocol.structuredRecommendations : []),
+    ],
     { commercialMode, limit: 5 },
   );
 
+  if (inspectionOnly) {
+    return {
+      family: 'fire_ants',
+      subtype: 'inspection',
+      inspectionOnly: true,
+      eyebrow: 'Fire Ant Survey',
+      title: 'Turf Mound Activity Review',
+      subtitle: clean('Turf mound locations mapped without bait or contact application on this visit.', 'Turf mound assessment documented.'),
+      treatedAreas,
+      checklist: checklist.length ? checklist : ['Monitor shaded borders and walkways for new mound formation.'],
+    };
+  }
+
+  const subtype = detectFireAntMethod({ data, actions, rawWork });
+  const copyByMethod = {
+    bait_application: {
+      eyebrow: 'Colony Bait & Transfer Control',
+      title: 'Fire Ant Bait Protection',
+      subtitle: clean(
+        'Targeted fire-ant bait application allows foraging ants to transfer control into the colony.',
+        'Targeted fire-ant bait coverage documented on this visit.',
+      ),
+      fallbackChecklist: [
+        'Leave treated mounds undisturbed so worker ants carry bait deep into the colony.',
+        clean('Allow fresh bait granules to stay dry before the next lawn irrigation cycle.', 'Allow fresh bait granules to stay dry before the next irrigation cycle.'),
+      ],
+    },
+    contact_or_mound: {
+      eyebrow: 'Active Mound & Zone Control',
+      title: 'Targeted Mound & Perimeter Control',
+      subtitle: clean(
+        'Active mounds and adjacent perimeter zones treated directly to reduce foraging activity.',
+        'Targeted mound and perimeter coverage documented on this visit.',
+      ),
+      fallbackChecklist: [
+        'Stay off freshly treated mound areas until applications finish settling and drying.',
+        'Notify us if satellite mounds emerge along walkways or utility pads.',
+      ],
+    },
+    fire_ant_control: {
+      eyebrow: 'Fire Ant Turf Defense',
+      title: 'Turf & Perimeter Fire Ant Service',
+      subtitle: clean('Serviced turf zones and perimeter margins addressed for fire ant activity.', 'Serviced grounds addressed for fire ant activity.'),
+      fallbackChecklist: ['Monitor yard borders and report newly active mounds near entryways.'],
+    },
+  };
+  const chosen = copyByMethod[subtype];
   return {
     family: 'fire_ants',
-    subtype: inspectionOnly ? 'inspection' : 'broadcast_and_mound',
-    inspectionOnly,
-    eyebrow: inspectionOnly ? 'Fire Ant Survey' : 'Colony Bait & Mound Control',
-    title: inspectionOnly ? 'Turf Mound Activity Review' : 'Broadcast & Active Mound Protection',
-    subtitle: inspectionOnly
-      ? clean('Turf mound locations mapped without bait or drench application on this visit.', 'Turf mound assessment documented.')
-      : clean(
-        'Granular bait transfer and targeted mound attention work from the outside lawn inward to reduce foraging colonies.',
-        'Targeted mound and lawn coverage documented on this visit.',
-      ),
+    subtype,
+    inspectionOnly: false,
+    eyebrow: chosen.eyebrow,
+    title: chosen.title,
+    subtitle: chosen.subtitle,
     treatedAreas,
-    checklist: checklist.length
-      ? checklist
-      : [
-        'Leave treated mounds undisturbed so worker ants carry bait deep into the colony.',
-        clean(
-          'Allow fresh bait granules to stay dry before the next lawn irrigation cycle.',
-          'Allow fresh bait granules to stay dry before the next irrigation cycle.',
-        ),
-      ],
+    checklist: checklist.length ? checklist : chosen.fallbackChecklist,
   };
 }
 
@@ -235,9 +302,10 @@ function buildPalmInjectionVisual({ data, reports, commercialMode }, helpers) {
   const clean = makeCleanFn(sanitizeSpecialtyText, commercialMode);
   const species = sanitizeStringList(findFieldValues(reports, ['palm_species']), { commercialMode, limit: 4 });
   const rawWork = findFieldValues(reports, ['work_completed']);
-  const hasInjectionWork = rawWork.some((w) => PALM_WORK_ACTIVE_RE.test(w))
-    || (Array.isArray(data?.applications) && data.applications.length > 0);
-  const inspectionOnly = rawWork.length > 0 && !hasInjectionWork;
+  const hasInjectionWork = (rawWork.some((w) => PALM_WORK_ACTIVE_RE.test(w))
+    || (Array.isArray(data?.applications) && data.applications.length > 0))
+    && data?.treatmentPerformed !== false;
+  const inspectionOnly = data?.treatmentPerformed === false || (rawWork.length > 0 && !hasInjectionWork);
   const rawCount = Number(findFieldValues(reports, ['palms_serviced'])[0]);
   const palmsServiced = Number.isInteger(rawCount) && rawCount > 0 ? rawCount : null;
   const condition = sanitizeSpecialtyText(
@@ -286,7 +354,7 @@ function buildTermiteLiquidFoamVisual({ data, service, reports, commercialMode }
   if (methods.some((m) => /\b(?:bait[\s_-]*station|cartridge)\b/i.test(m))) {
     return null;
   }
-  const inspectionOnly = isOnlyInspectionWork(methods, data?.applications, sig)
+  const inspectionOnly = isNoTreatmentVisit(data, methods, sig)
     || methods.some((m) => /\binspection\s*only\b/i.test(m));
   const targetTermite = sanitizeSpecialtyText(
     findFieldValues(reports, ['target_termite'])[0] || '',
@@ -366,7 +434,7 @@ function buildOneTimeAndEventVisual({ data, service, reports, commercialMode }, 
   const isEvent = reports.some((r) => r.type === 'mosquito_event') || /\bmosquito[\s_-]*event\b/i.test(sig);
   const isCallback = data?.isCallback === true || /\bre[\s_-]*service|callback\b/i.test(sig);
   const rawTreatments = findFieldValues(reports, ['treatment_completed']);
-  const inspectionOnly = isOnlyInspectionWork(rawTreatments, data?.applications, sig);
+  const inspectionOnly = isNoTreatmentVisit(data, rawTreatments, sig);
   const treatedAreas = sanitizeStringList(
     findFieldValues(reports, ['treatment_zones', 'areas_treated', 'source_reduction']),
     { commercialMode, limit: 6 },
@@ -418,7 +486,7 @@ function buildLawnAddonVisual({ data, service, reports, commercialMode }, helper
   const clean = makeCleanFn(sanitizeSpecialtyText, commercialMode);
   const subtype = detectLawnAddonSubtype(sig);
   const rawWork = findFieldValues(reports, ['work_completed', 'treatment_completed']);
-  const inspectionOnly = isOnlyInspectionWork(rawWork, data?.applications, sig);
+  const inspectionOnly = isNoTreatmentVisit(data, rawWork, sig);
   const treatedAreas = sanitizeStringList(
     findFieldValues(reports, ['areas_treated', 'treatment_zones']),
     { commercialMode, limit: 6 },
