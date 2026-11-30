@@ -118,7 +118,7 @@ describe('SiteOne deals digest catch-up (Mon + Tue 10:52)', () => {
   });
 
   test('the Monday 8:00 tick: no pre-check, and it alone asks for AI end dates', async () => {
-    await tick('0 8 * * 1')();
+    await tick('0 8 * * 1', 'siteone-deals-digest')();
     expect(siteone.weekIsMissing).not.toHaveBeenCalled();
     expect(runExclusive).toHaveBeenCalledWith('siteone-deals-digest', expect.any(Function));
     expect(siteone.runSiteOneDealsDigest).toHaveBeenCalledWith({ aiEndDates: true });
