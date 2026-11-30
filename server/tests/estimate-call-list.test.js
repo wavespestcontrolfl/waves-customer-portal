@@ -320,7 +320,7 @@ describe('estimateListQuery', () => {
     expect(all.calls.map(([name]) => name)).not.toContain('whereNotNull');
   });
 
-  test('sentOnly includes accepted/declined rows even when sent_at is null (mid-flight acceptance/decline)', () => {
+  test('sentOnly includes accepted rows even when sent_at is null and scopes declined rows by delivery evidence', () => {
     const outer = recorder();
     const inner = recorder();
     estimateListQuery(() => outer.q, { sentOnly: true });
@@ -330,7 +330,8 @@ describe('estimateListQuery', () => {
     expect(inner.calls).toContainEqual(['whereNotNull', 'estimates.sent_at']);
     const statusCall = inner.calls.find(([name]) => name === 'orWhereIn');
     expect(statusCall[1]).toBe('estimates.status');
-    expect(statusCall[2]).toEqual(expect.arrayContaining(['scheduled', 'sending', 'send_failed', 'accepted', 'declined']));
+    expect(statusCall[2]).toEqual(['scheduled', 'sending', 'send_failed']);
+    expect(inner.calls).toContainEqual(['orWhere', 'estimates.status', 'accepted']);
   });
 });
 
@@ -666,5 +667,76 @@ describe('callTodayFields: an undelivered self-serve quote carries no sentAt (co
       status: 'viewed', sentAt: stored.sent_at, viewedAt: stored.viewed_at, lastViewedAt: stored.last_viewed_at,
       undeliveredSelfServe: false,
     });
+  });
+});
+
+describe('estimateListQuery sentOnly scope', () => {
+  test('includes accepted rows and delivery-evidenced declined rows while excluding never-sent draft declines', () => {
+    const clauses = [];
+    const makeNode = (target) => {
+      const node = {
+        leftJoin: () => node,
+        select: () => node,
+        orderBy: () => node,
+        whereNull: (...a) => { target.push(['whereNull', ...a]); return node; },
+        whereNotNull: (...a) => { target.push(['whereNotNull', ...a]); return node; },
+        orWhereNotNull: (...a) => { target.push(['orWhereNotNull', ...a]); return node; },
+        orWhereIn: (...a) => { target.push(['orWhereIn', ...a]); return node; },
+        orWhereRaw: (...a) => { target.push(['orWhereRaw', ...a]); return node; },
+        where: (...a) => {
+          if (typeof a[0] === 'function') {
+            const sub = [];
+            a[0].call(makeNode(sub));
+            target.push(['where', sub]);
+          } else {
+            target.push(['where', ...a]);
+          }
+          return node;
+        },
+        orWhere: (...a) => {
+          if (typeof a[0] === 'function') {
+            const sub = [];
+            a[0].call(makeNode(sub));
+            target.push(['orWhere', sub]);
+          } else {
+            target.push(['orWhere', ...a]);
+          }
+          return node;
+        },
+      };
+      return node;
+    };
+    const fakeDb = () => makeNode(clauses);
+    estimateListQuery(fakeDb, { sentOnly: true });
+    expect(clauses[0]).toEqual([
+      'where',
+      [
+        ['whereNotNull', 'estimates.sent_at'],
+        ['orWhereIn', 'estimates.status', ['scheduled', 'sending', 'send_failed']],
+        ['orWhere', 'estimates.status', 'accepted'],
+        ['orWhere', [
+          ['where', 'estimates.status', 'declined'],
+          ['where', [
+            ['whereNotNull', 'estimates.viewed_at'],
+            ['orWhereNotNull', 'estimates.send_method'],
+            ['orWhereRaw', "COALESCE(estimates.estimate_data #>> '{deliveryState,firstDeliveredAt}', estimates.estimate_data #>> '{deliveryState,lastDeliveredAt}', '') <> ''"],
+          ]],
+        ]],
+      ],
+    ]);
+  });
+
+  test('estimateMatchesSentOnlyScope matches SQL scope for accepted, evidenced declined, and never-sent draft declines', () => {
+    const { estimateMatchesSentOnlyScope } = adminEstimatesRouter._internals;
+    expect(estimateMatchesSentOnlyScope({ status: 'accepted', sent_at: null })).toBe(true);
+    expect(estimateMatchesSentOnlyScope({ status: 'declined', sent_at: null })).toBe(false);
+    expect(estimateMatchesSentOnlyScope({ status: 'declined', sent_at: null, viewed_at: '2026-11-01T12:00:00Z' })).toBe(true);
+    expect(estimateMatchesSentOnlyScope({ status: 'declined', sent_at: null, send_method: 'sms' })).toBe(true);
+    expect(estimateMatchesSentOnlyScope({
+      status: 'declined',
+      sent_at: null,
+      estimate_data: { deliveryState: { firstDeliveredAt: '2026-11-01T12:00:00Z' } },
+    })).toBe(true);
+    expect(estimateMatchesSentOnlyScope({ status: 'draft', sent_at: null })).toBe(false);
   });
 });

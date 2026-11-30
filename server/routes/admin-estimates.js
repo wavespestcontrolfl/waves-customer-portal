@@ -105,8 +105,25 @@ const { OUTLINE_PROGRAMS, outlineProgram } = require('../services/service-outlin
 const { ESTIMATE_LIST_LIMIT, SENT_ONLY_DELIVERY_ATTEMPT_STATUSES, estimateListQuery, clickStatsByEstimateId } = require('../services/estimate-call-list');
 const SENDABLE_ESTIMATE_STATUSES = new Set(['draft', 'scheduled', 'sending', 'sent', 'viewed', 'send_failed']);
 
+function hasDeclinedDeliveryEvidence(estimate = {}) {
+  if (estimate.viewed_at || estimate.send_method) return true;
+  const ds = parseEstimateData(estimate.estimate_data)?.deliveryState;
+  return Boolean(ds?.firstDeliveredAt || ds?.lastDeliveredAt);
+}
+
 function estimateMatchesSentOnlyScope(estimate = {}) {
-  return !!estimate.sent_at || SENT_ONLY_DELIVERY_ATTEMPT_STATUSES.includes(String(estimate.status || ''));
+  if (estimate.sent_at) return true;
+  const status = String(estimate.status || '');
+  if (SENT_ONLY_DELIVERY_ATTEMPT_STATUSES.includes(status)) return true;
+  if (status === 'accepted') return true;
+  return status === 'declined' && hasDeclinedDeliveryEvidence(estimate);
+}
+
+function isExtendEligibleRow(estimate = {}) {
+  return !estimate.archived_at
+    && !hasFixedBidValidity(estimate)
+    && ['sent', 'viewed', 'expired'].includes(estimate.status)
+    && (estimate.status !== 'expired' || Boolean(estimate.sent_at || estimate.viewed_at));
 }
 
 async function renderTemplate(templateKey, vars, context = {}) {
@@ -4861,6 +4878,9 @@ router.get('/', async (req, res, next) => {
           // rejects COMMERCIAL rows).
           isCommercialProposal: isCommercialProposalData(estData),
           fixedBidValidity: hasFixedBidValidity(e),
+          // Authoritative extend eligibility evaluated on the raw DB row (before
+          // callTodayFields masks sentAt on undelivered self-serve quotes).
+          extendEligible: isExtendEligibleRow(e),
           repricePending: siblingRepricePending(e),
           confirmedAppointment,
           automation: leadEstimateAutomationSummary(estData),
@@ -5088,6 +5108,7 @@ router.get('/:id/proposal', async (req, res, next) => {
         acceptedAt: estimate.accepted_at,
         expiresAt: estimate.expires_at,
         fixedBidValidity: hasFixedBidValidity(estimate),
+        extendEligible: isExtendEligibleRow(estimate),
         archivedAt: estimate.archived_at,
         priceLockedAt: estimate.price_locked_at,
         billByInvoice: estimate.bill_by_invoice,

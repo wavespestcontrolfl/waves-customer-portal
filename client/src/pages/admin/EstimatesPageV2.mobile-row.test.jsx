@@ -276,4 +276,14 @@ describe("MobileEstimateRow send and booking-link actions", () => {
     openActions();
     expect(screen.getByRole("button", { name: "Send booking link" })).toBeEnabled();
   });
+
+  it("honors server extendEligible on an undelivered self-serve row whose sentAt was masked to null", () => {
+    renderRow({ estimate: { ...ESTIMATE, status: "sent", sentAt: null, viewedAt: null, extendEligible: true } });
+    openActions();
+    expect(screen.getByRole("button", { name: "Extend estimate" })).toBeEnabled();
+    cleanup();
+    renderRow({ estimate: { ...ESTIMATE, status: "expired", sentAt: null, viewedAt: null, extendEligible: false } });
+    openActions();
+    expect(screen.queryByRole("button", { name: "Reopen + extend" })).not.toBeInTheDocument();
+  });
 });
