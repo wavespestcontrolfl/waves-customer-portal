@@ -8036,9 +8036,34 @@ it is the owner of a session by a fresh Google sign-in instead: the public
 carry `googleAuthAt` (the sign-in time, in seconds) in the access token, and for ten minutes after it that account may set up,
 replace or turn off two-step verification without a password; with a stale or absent
 claim the server asks for the password or a fresh Google sign-in, and a password
-account never uses it. An ordinary `POST /logout` disconnects only the live sockets opened with
-the departing token, while `/logout-all` and credential changes still disconnect
-every socket for the account. The `/mfa*` self-service
+account never uses it. Staff access JWTs live 12 hours and carry a UUID `jti`;
+the 30-day refresh JWT (`type: 'refresh'`, UUID `jti`, same `tokenVersion` and
+session proof claims) is delivered strictly via the `HttpOnly`, `SameSite=Strict`,
+`Secure` (in production) cookie `waves_admin_refresh` on path `/api/admin/auth`
+and is never returned in JSON bodies (and is cleared/omitted while
+`must_change_password` or MFA enrollment holds the session). The public
+`POST /api/admin/auth/refresh` route sets `noStore` headers, sits behind a
+production-only `refreshLimiter` (30 per 15 min keyed on
+`unauthenticatedAuthLimitKey`), requires the custom CSRF header
+`X-Waves-Refresh: 1` (else 403 `CSRF_REQUIRED`), verifies the
+`waves_admin_refresh` cookie signature (`HS256`), `type: 'refresh'`, non-terminal
+scope, `tokenVersion`, and valid `jti` (else clears the cookie and answers 401
+`REFRESH_REQUIRED` or `REFRESH_INVALID`), checks the active staff row, matching
+`auth_token_version`, and `staff_revoked_tokens` denylist (else clears the cookie
+and answers 401 `TOKEN_REVOKED`), enforces `!must_change_password` (else clears
+the cookie and answers 403 `PASSWORD_CHANGE_REQUIRED`) and `sessionMfaBlock`
+(else clears the cookie and answers 401 `MFA_REQUIRED` or 403
+`MFA_ENROLLMENT_REQUIRED`), preserves still-valid `mfa`, `mfaRecoveryUntil`, and
+`googleAuthAt` without extending their windows, refreshes `waves_admin`, and
+answers `{ token, user }`. An ordinary `POST /logout` revokes both the access
+token `jti` and the matching staff member's `waves_admin_refresh` cookie `jti` in
+`staff_revoked_tokens`, clears `waves_admin_refresh`, `waves_staff_device`, and
+`waves_admin`, and disconnects only the live sockets opened with the departing
+token (matched by `jti`), while `/logout-all` and credential changes bump
+`auth_token_version` and disconnect every socket for the account. Every staff
+authenticator (`adminAuthenticate`, `verifyStaffBearer`, `socketAuth`,
+`revalidateStaffSocket`, `authenticateTerminalToken`, `staffCanViewSuppressed`,
+and `admin-push` row-lock revalidation) rejects any revoked `jti`. The `/mfa*` self-service
 routes require the staff bearer, are fenced on the session's credential
 version, and 404 while the gate is off. OAuth callbacks validate a one-time `state` nonce, never bearer (see
 the AGENTS.md admin OAuth rule).
@@ -8078,8 +8103,9 @@ pins `google_sub` with a compare-and-set under the partial unique indexes.
 `POST /google/finish { result, verifier }` burns the result first (single use,
 valid 2 minutes after the callback), then compares SHA-256(verifier) with the
 page challenge and re-reads the staff row (still active, same pinned
-`google_sub`); it then answers `{ token, refreshToken, user }` plus the
-`waves_admin` marker cookie, or `{ mfaRequired, challengeToken }` for an
+`google_sub`); it then answers `{ token, user }` plus the `waves_admin` marker
+cookie and (when the session is not held for password rotation or MFA enrollment)
+the `HttpOnly` `waves_admin_refresh` cookie, or `{ mfaRequired, challengeToken }` for an
 account enrolled under `GATE_ADMIN_MFA` when the request carries no valid
 `waves_staff_device` cookie for that staff row. A remembered device (owner
 2026-11-02, option A: the code once per device) gets the session with the `mfa`

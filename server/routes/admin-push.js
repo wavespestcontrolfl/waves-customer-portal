@@ -29,6 +29,7 @@ const {
   requireTechOrAdmin,
   staffTokenVersionMatches,
 } = require('../middleware/admin-auth');
+const { isStaffTokenRevoked } = require('../services/staff-token-revocation');
 
 // VAPID public key is public by design (browsers need it to subscribe).
 // Keep this endpoint UNAUTHENTICATED so an expired admin token can't
@@ -77,6 +78,7 @@ async function lockCurrentStaff(trx, req) {
     || !['admin', 'technician'].includes(technician.role)
     || technician.must_change_password
     || !staffTokenVersionMatches(req.staffToken, technician)
+    || await isStaffTokenRevoked(req.staffToken?.jti, trx)
   ) {
     return null;
   }

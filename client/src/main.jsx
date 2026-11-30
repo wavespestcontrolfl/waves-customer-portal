@@ -8,7 +8,7 @@ import { initNativePush } from './native/nativePush';
 import { initNativeLinks } from './native/nativeLinks';
 import { initNativeBackButton } from './native/nativeBackButton';
 import { initNativeChrome } from './native/nativeChrome';
-import { clearStaffDeviceData, getAdminAuthToken, refreshAdminSession } from './lib/adminAuth';
+import { clearStaffDeviceData, getAdminAuthToken, handleExpiredStaffToken } from './lib/adminAuth';
 import { installStaffSessionGuard } from './lib/staffSessionGuard';
 import { installPortalVersionWatch } from './lib/portalVersion';
 import { handleVitePreloadError, stripNetworkOnlyParam, watchPageUse } from './lib/staleChunkReload';
@@ -31,7 +31,7 @@ installStaffSessionGuard({
   getToken: getAdminAuthToken,
   onRejected: clearStaffDeviceData,
   onEnrollmentRequired: clearStaffDeviceData,
-  onExpired: (token) => refreshAdminSession(token).then(Boolean).catch(() => false),
+  onExpired: handleExpiredStaffToken,
 });
 
 // Stale-chunk healing for tabs that live across a deploy: Vite's dependency

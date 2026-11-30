@@ -52,6 +52,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
+import { bindStaffSocketTokenExpiry, subscribeAdminTokenRefresh } from '../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const DISPATCH_LOCATION_FRESH_MS = 24 * 60 * 60 * 1000;
@@ -438,6 +439,9 @@ export function useDispatchBoard() {
     };
   }, [requestResync, markMaybeStale]);
 
+  const [socketAuthEpoch, setSocketAuthEpoch] = useState(0);
+  useEffect(() => subscribeAdminTokenRefresh(() => setSocketAuthEpoch((n) => n + 1)), []);
+
   // ---- socket subscription ----
   useEffect(() => {
     const token = localStorage.getItem('waves_admin_token');
@@ -529,7 +533,7 @@ export function useDispatchBoard() {
     }
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
-    socket.on('connect_error', handleDisconnect);
+    const unbindTokenExpiry = bindStaffSocketTokenExpiry(socket, token, handleDisconnect);
 
     // Cleanup: remove ALL handlers AND disconnect. Any one missing leaks.
     return () => {
@@ -538,10 +542,10 @@ export function useDispatchBoard() {
       socket.off('dispatch:tech_absence', handleTechAbsence);
       socket.off('connect', handleConnect);
       socket.off('disconnect', handleDisconnect);
-      socket.off('connect_error', handleDisconnect);
+      unbindTokenExpiry();
       socket.disconnect();
     };
-  }, [refreshTechs, applyTechStatus, applyJobUpdate, requestResync, markMaybeStale]);
+  }, [refreshTechs, applyTechStatus, applyJobUpdate, requestResync, markMaybeStale, socketAuthEpoch]);
 
   // Derived: stable array snapshot for consumers. Sorted by name to
   // match the API endpoint's ORDER BY so the roster doesn't reshuffle

@@ -2,10 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   _resetRefreshSessionState,
+  bindStaffSocketTokenExpiry,
+  handleExpiredStaffToken,
   isTokenExpiredJwt,
   loadStaffOfflinePass,
   notifyServerLogout,
   refreshAdminSession,
+  subscribeAdminTokenRefresh,
   tokenExpiresWithin,
 } from './adminAuth';
 
@@ -113,5 +116,49 @@ describe('adminAuth token expiry & silent refresh', () => {
         headers: { Authorization: 'Bearer expired-jwt' },
       }),
     );
+  });
+
+  it('throws a retryable transient error on 429/5xx without caching failure or clearing the session', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const oldToken = makeJwt(nowSec - 10, 'old-sig');
+    const newToken = makeJwt(nowSec + 12 * 3600, 'new-sig');
+    localStorage.setItem('waves_admin_token', oldToken);
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ token: newToken, user: { id: 't1', role: 'admin' } }) });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(refreshAdminSession(oldToken)).rejects.toMatchObject({ status: 503, transient: true });
+    expect(localStorage.getItem('waves_admin_token')).toBe(oldToken);
+
+    const refreshedListener = vi.fn();
+    const unsub = subscribeAdminTokenRefresh(refreshedListener);
+    try {
+      const recovered = await refreshAdminSession(oldToken);
+      expect(recovered).toEqual({ token: newToken, user: { id: 't1', role: 'admin' } });
+      expect(refreshedListener).toHaveBeenCalledWith(newToken);
+    } finally {
+      unsub();
+    }
+  });
+
+  it('handleExpiredStaffToken distinguishes transient 429/5xx from unauthorized and socket helper triggers refresh on token_expired', async () => {
+    localStorage.setItem('waves_admin_token', 'old-jwt');
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 429 }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await handleExpiredStaffToken('old-jwt')).toMatchObject({ status: 'transient' });
+
+    const handlers = {};
+    const socket = {
+      on: vi.fn((event, fn) => { handlers[event] = fn; }),
+      off: vi.fn(),
+    };
+    const unbind = bindStaffSocketTokenExpiry(socket, 'old-jwt');
+    handlers['auth:revoked']({ code: 'IDENTITY_REVOKED', reason: 'token_expired' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    unbind();
+    expect(socket.off).toHaveBeenCalledTimes(2);
   });
 });

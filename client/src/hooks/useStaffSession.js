@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   clearStaffDeviceData,
   getAdminAuthToken,
+  handleExpiredStaffToken,
   isTokenExpiredJwt,
   loadStaffOfflinePass,
   refreshAdminSession,
@@ -100,6 +101,7 @@ export default function useStaffSession() {
         .then((refreshed) => {
           if (superseded()) return;
           if (refreshed?.token && refreshed.token !== token) {
+            refetchFlags().catch(() => {});
             setVerifyRun((n) => n + 1);
             return;
           }
@@ -236,7 +238,7 @@ export default function useStaffSession() {
       getToken: getAdminAuthToken,
       onRejected: () => endSession(adminLoginUrl(signInReturnLocation(locationRef.current))),
       onEnrollmentRequired: toTwoStep,
-      onExpired: (expiredToken) => refreshAdminSession(expiredToken).then(Boolean).catch(() => false),
+      onExpired: handleExpiredStaffToken,
     });
   }, [navigate, onField]);
 

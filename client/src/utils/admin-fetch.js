@@ -19,7 +19,7 @@
 // don't get the 429 grace path. Migrate as touched.
 
 import { countRequestWait } from '../lib/portalVersion';
-import { handleAdminUnauthorized, refreshAdminSession } from '../lib/adminAuth';
+import { getTransientRefreshError, handleAdminUnauthorized, refreshAdminSession } from '../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const MAX_RETRIES = 1;
@@ -72,12 +72,13 @@ async function readUnauthorizedCode(r) {
 }
 
 async function tryRefreshForRetry(sentToken, signal) {
-  if (!sentToken || signal?.aborted) return false;
+  if (!sentToken || signal?.aborted) return { status: 'unauthorized' };
   try {
     const refreshed = await refreshAdminSession(sentToken, { signal });
-    return Boolean(refreshed?.token && refreshed.token !== sentToken);
-  } catch {
-    return false;
+    if (refreshed?.token && refreshed.token !== sentToken) return { status: 'refreshed' };
+    return { status: 'unauthorized' };
+  } catch (error) {
+    return { status: 'transient', error };
   }
 }
 
@@ -122,10 +123,14 @@ export async function adminFetch(path, { redirectOn401 = true, ...options } = {}
     });
 
     if (r.status === 401) {
+      const priorTransient = getTransientRefreshError(r);
+      if (priorTransient) throw priorTransient;
       const serverCode = await readUnauthorizedCode(r);
       if (serverCode === 'TOKEN_EXPIRED' && !refreshedOnce) {
         refreshedOnce = true;
-        if (await tryRefreshForRetry(sentToken, options.signal)) continue;
+        const outcome = await tryRefreshForRetry(sentToken, options.signal);
+        if (outcome.status === 'refreshed') continue;
+        if (outcome.status === 'transient') throw outcome.error;
       }
       if (redirectOn401) handleAdminUnauthorized(sentToken);
       const err = new Error('Session expired');

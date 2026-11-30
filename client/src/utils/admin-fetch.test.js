@@ -103,4 +103,20 @@ describe("silent refresh on 401 TOKEN_EXPIRED", () => {
       .rejects.toMatchObject({ status: 401, code: "TOKEN_REVOKED" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("preserves the session and does not redirect when refresh fails transiently (503/429)", async () => {
+    const location = { pathname: "/admin/dashboard", search: "", hash: "", href: "" };
+    vi.stubGlobal("window", { location });
+    localStorage.setItem("waves_admin_token", "expired-token");
+    const fetchMock = vi.fn(async (url) => {
+      if (url === "/api/admin/auth/refresh") return { ok: false, status: 503 };
+      return { ok: false, status: 401, clone: () => ({ json: async () => ({ code: "TOKEN_EXPIRED" }) }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(adminFetch("/admin/dashboard/summary"))
+      .rejects.toMatchObject({ status: 503, transient: true });
+    expect(localStorage.getItem("waves_admin_token")).toBe("expired-token");
+    expect(location.href).toBe("");
+  });
 });

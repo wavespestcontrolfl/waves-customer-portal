@@ -329,4 +329,38 @@ describe('staff session hardening (12h access TTL, jti revocation, HttpOnly refr
     expect(pwRes.body.code).toBe('PASSWORD_CHANGE_REQUIRED');
     expect(pwRes.cleared.some((c) => c.name === REFRESH_COOKIE)).toBe(true);
   });
+
+  test('independent staff authenticators (stripe-terminal & reports-public) reject revoked jtis', async () => {
+    const { terminalAuthenticateAnyKind } = require('../routes/stripe-terminal')._test;
+    const { staffCanViewSuppressed } = require('../routes/reports-public');
+
+    const jti = 'independent-auth-jti-123456';
+    const token = jwt.sign({
+      technicianId: mockTechRow.id,
+      role: 'admin',
+      name: 'Field Admin',
+      type: 'access',
+      jti,
+      tokenVersion: 2,
+    }, SECRET, { expiresIn: '12h' });
+
+    // Unrevoked token passes both boundaries
+    const okTerminalRes = makeRes();
+    const okTerminalNext = jest.fn();
+    await terminalAuthenticateAnyKind({ headers: { authorization: `Bearer ${token}` } }, okTerminalRes, okTerminalNext);
+    expect(okTerminalNext).toHaveBeenCalled();
+    expect(await staffCanViewSuppressed({ headers: { authorization: `Bearer ${token}` } })).toBe(true);
+
+    // Revoking jti blocks both independent authenticators immediately
+    revokedStore.add(jti);
+
+    const revokedTerminalRes = makeRes();
+    const revokedTerminalNext = jest.fn();
+    await terminalAuthenticateAnyKind({ headers: { authorization: `Bearer ${token}` } }, revokedTerminalRes, revokedTerminalNext);
+    expect(revokedTerminalNext).not.toHaveBeenCalled();
+    expect(revokedTerminalRes.statusCode).toBe(401);
+    expect(revokedTerminalRes.body.code).toBe('TOKEN_REVOKED');
+
+    expect(await staffCanViewSuppressed({ headers: { authorization: `Bearer ${token}` } })).toBe(false);
+  });
 });
