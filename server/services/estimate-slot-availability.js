@@ -974,10 +974,22 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
   }
 
   // Legacy and single-service bookings retain their default. Combined stops
-  // reserve the owner-approved 60 minutes for EACH selected service, and only
-  // when every member can be seeded as its own recurring program.
+  // reserve the owner-approved 60 minutes for EACH selected service (or the
+  // calibrated >60m allowance for an enlarged big-job member), and only when
+  // every member can be seeded as its own recurring program.
+  const hasEnlargedCombinedMember = combinedPolicy && services.length > 1
+    && services.some((svc) => Number(svc.durationMinutes) > 60);
+  if (hasEnlargedCombinedMember) {
+    services = services.map((svc) => ({
+      ...svc,
+      durationMinutes: Math.max(60, Number(svc.durationMinutes) || 60),
+    }));
+  }
   const reservationServiceMix = combinedPolicy && services.length > 1
-    ? require('./combined-visit-capacity').capacityForServices(services)
+    ? require('./combined-visit-capacity').capacityForServices(
+      services,
+      hasEnlargedCombinedMember ? services.map((svc) => svc.durationMinutes) : undefined,
+    )
     : null;
   if (reservationServiceMix) {
     const { converterFollowUpSeedingPattern } = require('./estimate-converter');

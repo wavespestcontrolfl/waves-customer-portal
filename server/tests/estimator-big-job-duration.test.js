@@ -999,4 +999,62 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
     expect(serverRepriced.onSiteMinutes).toBeLessThanOrEqual(60);
     expect(serverRepriced.multiHourOfficeSchedule).toBe(false);
   });
+
+  test('combined plan-mode booking preserves enlarged member duration (pest 60m + 1-acre lawn 105m = 165m)', () => {
+    const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
+    const prevCombo = process.env.GATE_VISIT_COMBINED_CAPACITY;
+    const prevSep = process.env.GATE_SEPARATE_COMBO_VISITS;
+    process.env.GATE_SCHEDULING_CAPACITY = 'plan';
+    process.env.GATE_VISIT_COMBINED_CAPACITY = 'true';
+    process.env.GATE_SEPARATE_COMBO_VISITS = 'true';
+    try {
+      const { windowForCapacityService } = require('../services/combined-visit-capacity');
+      const est = {
+        estimate_data: {
+          services: [
+            { service: 'pest_control', name: 'Pest Control', mo: 55, visitsPerYear: 4 },
+            { service: 'lawn_care', name: 'Lawn Care', mo: 149, visitsPerYear: 9, estimatedOnSiteMinutes: 91 },
+          ],
+          engineResult: {
+            property: { homeSqFt: 2000, turfSf: 43560 },
+            lineItems: [
+              { service: 'pest_control', monthly: 55, diagnosticEstimatedMinutes: 28 },
+              { service: 'lawn_care', lawnSqFt: 43560, monthly: 149, estimatedOnSiteMinutes: 91 },
+            ],
+          },
+        },
+      };
+      // Total on-site is 28 + 91 = 119m (<= 120m self-bookable).
+      expect(evaluateMultiHourOfficeSchedule(est, null, { serviceMode: 'recurring' }).multiHourOfficeSchedule).toBe(false);
+
+      const profile = resolveEstimateSlotProfile(est, { serviceMode: 'recurring' });
+      expect(profile.durationMinutes).toBe(165);
+      expect(profile.reservationServiceMix).toEqual({
+        version: 2,
+        services: ['pest_control', 'lawn_care'],
+        durations: [60, 105],
+        durationMinutes: 165,
+      });
+      expect(profile.services.map((s) => s.durationMinutes)).toEqual([60, 105]);
+
+      const anchor = { window_start: '09:00', reservation_service_mix: profile.reservationServiceMix };
+      expect(windowForCapacityService(anchor, 0, 'pest_quarterly')).toEqual({
+        window_start: '09:00',
+        window_end: '10:00',
+        estimated_duration_minutes: 60,
+      });
+      expect(windowForCapacityService(anchor, 1, 'lawn_care_enhanced')).toEqual({
+        window_start: '09:00',
+        window_end: '10:45',
+        estimated_duration_minutes: 105,
+      });
+    } finally {
+      if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+      else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
+      if (prevCombo === undefined) delete process.env.GATE_VISIT_COMBINED_CAPACITY;
+      else process.env.GATE_VISIT_COMBINED_CAPACITY = prevCombo;
+      if (prevSep === undefined) delete process.env.GATE_SEPARATE_COMBO_VISITS;
+      else process.env.GATE_SEPARATE_COMBO_VISITS = prevSep;
+    }
+  });
 });
