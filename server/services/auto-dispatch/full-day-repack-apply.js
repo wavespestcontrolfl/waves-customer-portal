@@ -28,6 +28,7 @@ const SmartRebooker = require('../rebooker');
 const visitHold = require('../visit-hold');
 const { toDateStr } = require('./dates');
 const flexTier = require('./flex-tier');
+const { getCustomerSchedulingPreferences } = require('./preferences');
 const autoDispatchApply = require('./apply');
 const dayReplan = require('../day-replan/index');
 const dayReplanApply = require('../day-replan/apply');
@@ -97,6 +98,33 @@ async function verifyLockedRepackDays(trx, deps, { service, techId, origDate, de
   if (sortedBlocksKey(liveBlocks) !== sortedBlocksKey(plan.destBlocks)) {
     throw coded('CHANGED_SINCE_PLAN', 'destination schedule blocks changed since repack plan');
   }
+  return destRows;
+}
+
+async function recheckNeighborTimePrefs(trx, deps, { destRows, neighborMoves }) {
+  if (!neighborMoves || !neighborMoves.length) return;
+  const byId = new Map((destRows || []).map((r) => [String(r.id), r]));
+  const readPrefs = typeof deps.getCustomerSchedulingPreferences === 'function'
+    ? deps.getCustomerSchedulingPreferences
+    : getCustomerSchedulingPreferences;
+  for (const move of neighborMoves) {
+    const row = byId.get(String(move.id));
+    if (!row) throw coded('CHANGED_SINCE_PLAN', `destination neighbor ${move.id} missing under lock`);
+    if (row.customer_id == null) continue;
+    let prefs;
+    try {
+      prefs = await readPrefs(row.customer_id, row.service_type, trx, {
+        serviceId: row.service_id,
+        serviceKey: row.service_key_snapshot,
+      });
+    } catch (err) {
+      throw coded('CHANGED_SINCE_PLAN', `destination neighbor ${move.id} time preferences unreadable (${err.message})`);
+    }
+    const win = prefs && prefs.preferred_time_window;
+    if (win && (move.toStart < win.startMin || move.toStart >= win.endMin)) {
+      throw coded('CHANGED_SINCE_PLAN', `destination neighbor ${move.id} would move outside saved preferred time window`);
+    }
+  }
 }
 
 async function persistDestRouteOrder(trx, deps, { destDate, techId, destRoute, runNow }) {
@@ -147,7 +175,7 @@ async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNo
   const destDate = toDateStr(best.date);
 
   await lockRepackDays(trx, deps, { techId, origDate, destDate });
-  await verifyLockedRepackDays(trx, deps, { service: entry.service, techId, origDate, destDate, plan });
+  const destRows = await verifyLockedRepackDays(trx, deps, { service: entry.service, techId, origDate, destDate, plan });
 
   const neighborMoves = plan.neighborMoves || [];
   for (const move of neighborMoves) {
@@ -158,6 +186,7 @@ async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNo
       allowSameTechSameCustomer: true,
     });
   }
+  await recheckNeighborTimePrefs(trx, deps, { destRows, neighborMoves });
 
   const writtenNeighbors = neighborMoves.length > 0
     ? await dayReplanApply._internals.writeMoves(trx, deps, {
@@ -276,6 +305,7 @@ module.exports = {
   _internals: {
     lockRepackDays,
     verifyLockedRepackDays,
+    recheckNeighborTimePrefs,
     persistDestRouteOrder,
     tidyOriginRouteOrder,
     sharesCustomerOrSeries,

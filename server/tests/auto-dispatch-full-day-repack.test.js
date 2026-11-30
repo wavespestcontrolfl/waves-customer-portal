@@ -153,10 +153,11 @@ describe('full-day repack planner helpers, dry_time relaxation, ranking, and sin
       mkEntry('c', 10, softMorning, 'dry_time', 27.38),
       mkEntry('d', 11, softMorning, 'dry_time', 27.39),
     ];
+    const techRows = entries.map((e) => e.row);
     const dayCtx = { toldStart: new Map(), toldCap: new Map() };
     const dayReplan = require('../services/day-replan/index');
-    const { coVisitGroups } = require('../services/day-replan/app-sim');
-    const stops = dayReplan._internals.buildPlannerStops(coVisitGroups(entries));
+    const groups = R.groupEntriesByCoVisit(techRows, entries);
+    const stops = dayReplan._internals.buildPlannerStops(groups);
     const candStop = R.makeCandidatePlannerStop(
       { id: 'v_new', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 45, service_type: 'Lawn Spray' },
       { lat: 27.40, lng: -82.50 },
@@ -164,7 +165,9 @@ describe('full-day repack planner helpers, dry_time relaxation, ranking, and sin
     );
     // 5 stops in 4 morning hours (maxPerHour=1): infeasible with soft dry_time, feasible after relaxing ONLY soft dry_time!
     const solved = R.runPlanDayWithDryTimeFallback({
+      techRows,
       entries,
+      groups,
       dayCtx,
       stops,
       addCandidate: { stop: candStop, prefSource: 'dry_time' },
@@ -176,6 +179,82 @@ describe('full-day repack planner helpers, dry_time relaxation, ranking, and sin
     // Explicit customer pref on stop 'a' (8-10 AM) MUST remain strictly honored!
     expect(solved.res.best.slots.a).toBeGreaterThanOrEqual(8 * 60);
     expect(solved.res.best.slots.a).toBeLessThan(10 * 60);
+  });
+
+  test('groupEntriesByCoVisit merges same-tech co-visit rows into one stop and propagates locks across partners', () => {
+    const r1 = {
+      id: 'cv1', visit_id: null, customer_id: 'c1', technician_id: 't1', window_start: '09:00:00', window_end: '10:00:00',
+      service_address_line1: '100 Main St', service_address_city: 'Sarasota', service_address_zip: '34232',
+      lat: 27.35, lng: -82.50, estimated_duration_minutes: 45,
+    };
+    const r2 = {
+      id: 'cv2', visit_id: null, customer_id: 'c1', technician_id: 't1', window_start: '09:00:00', window_end: '10:00:00',
+      service_address_line1: '100 Main St', service_address_city: 'Sarasota', service_address_zip: '34232',
+      lat: 27.35, lng: -82.50, estimated_duration_minutes: 30,
+    };
+    const r3 = {
+      id: 'other', visit_id: null, customer_id: 'c2', technician_id: 't1', window_start: '11:00:00', window_end: '12:00:00',
+      service_address_line1: '200 Oak Ave', service_address_city: 'Sarasota', service_address_zip: '34232',
+      lat: 27.38, lng: -82.50, estimated_duration_minutes: 45,
+    };
+    const entries = [
+      { row: r1, why: 'person_placed', pref: null, prefSource: null },
+      { row: r2, why: null, pref: null, prefSource: null },
+      { row: r3, why: null, pref: null, prefSource: null },
+    ];
+    const groups = R.groupEntriesByCoVisit([r3, r2, r1], entries);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].map((e) => e.row.id)).toEqual(['cv1', 'cv2']);
+    expect(groups[0].every((e) => e.why === 'person_placed')).toBe(true);
+    expect(groups[1].map((e) => e.row.id)).toEqual(['other']);
+  });
+
+  test('configured tech shift sets closeByWork=true, rounds mid-hour shift starts up, and prevents work past shift end', () => {
+    const env = {
+      openMin: 8 * 60,
+      closeMin: 17 * 60,
+      sharedWindowsMode: 'off',
+      techRoles: new Map([['t1', 'technician']]),
+      shiftOf: () => ({ startMin: 8 * 60 + 30, endMin: 17 * 60 }),
+    };
+    const policy = R.resolveTechDayPolicy(env, 't1', '2026-12-08');
+    expect(policy.closeByWork).toBe(true);
+    expect(policy.firstHour).toBe(9);
+    expect(policy.closeMin).toBe(17 * 60);
+
+    // 90-min work stop with a 1-hr window cannot be placed at 16:00 when shift closes at 17:00
+    const longStop = {
+      id: 'long1', lat: 27.35, lng: -82.50, slotStartMin: 16 * 60, slotWidthMin: 60,
+      workMin: 90, storedMin: 90, movable: true, pref: { startMin: 16 * 60, endMin: 17 * 60 },
+    };
+    const blocked = R.solveSingleStopDay(longStop, {
+      home: { lat: 27.35, lng: -82.50 },
+      departureMin: 8 * 60,
+      firstHour: 9,
+      closeMin: 17 * 60,
+      closeByWork: true,
+      blocks: [],
+      blockedHours: [],
+      returnByMin: null,
+    });
+    expect(blocked.feasible).toBe(false);
+  });
+
+  test('withTechRamp resolves technician ramp_extra_minutes into both candidate planner stop and simulation row', () => {
+    const rawSvc = {
+      id: 'v_ramp', technician_id: 't_new', window_start: '09:00:00', window_end: '10:00:00',
+      estimated_duration_minutes: 45, service_type: 'General Pest',
+    };
+    const run = { rampMinutes: new Map([['t_new', 20]]) };
+    const enriched = R.withTechRamp(rawSvc, run);
+    expect(enriched.ramp_extra_minutes).toBe(20);
+
+    const baseStop = R.makeCandidatePlannerStop(rawSvc, { lat: 27.35, lng: -82.50 }, null);
+    const rampStop = R.makeCandidatePlannerStop(enriched, { lat: 27.35, lng: -82.50 }, null);
+    expect(rampStop.workMin).toBe(baseStop.workMin + 20);
+
+    const simRow = R.makeCandidateSyntheticRow(enriched, { lat: 27.35, lng: -82.50 }, '2026-12-09', 10 * 60);
+    expect(simRow.ramp_extra_minutes).toBe(20);
   });
 
   test('rankRepackCandidates puts non-Sunday first, then highest netSaving, then fewest shifted neighbors', () => {
@@ -423,6 +502,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === origDate ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: null })),
       locationFields: [],
       excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
     };
@@ -501,6 +581,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: null })),
       locationFields: [],
       excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
     };
@@ -525,6 +606,67 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       deps,
       conn: { transaction: async (fn) => fn({}) },
     })).rejects.toMatchObject({ code: 'NOT_MOVABLE' });
+
+    expect(writeMovesSpy).not.toHaveBeenCalled();
+    expect(rescheduleSpy).not.toHaveBeenCalled();
+  });
+
+  test('applyAutoDispatchFullDayRepack aborts cleanly before any writes if a shifted neighbor saved a narrower time preference', async () => {
+    const autoDispatchApply = require('../services/auto-dispatch/apply');
+    const SmartRebooker = require('../services/rebooker');
+    const dayReplanApply = require('../services/day-replan/apply');
+
+    const movingSvc = {
+      id: 'v_move', customer_id: 'c_move', technician_id: 't1', scheduled_date: '2026-12-08',
+      window_start: '09:00:00', window_end: '10:00:00', status: 'confirmed', estimated_duration_minutes: 60,
+    };
+    const neighborRow = {
+      id: 'n1', customer_id: 'c_n1', technician_id: 't1', scheduled_date: '2026-12-09',
+      window_start: '10:00:00', window_end: '11:00:00', status: 'confirmed', estimated_duration_minutes: 60,
+      service_type: 'General Pest', auto_dispatch_locked: false, auto_dispatch_excluded: false, updated_at: '2026-11-30T00:00:00Z',
+    };
+
+    jest.spyOn(autoDispatchApply, 'revalidatePlacement').mockResolvedValue({ ok: true, fresh: movingSvc });
+    jest.spyOn(autoDispatchApply, 'buildSingleMoveSpec').mockReturnValue({
+      newWindow: { start: '10:00', end: '11:00' }, options: { expect: {} }, techChanged: false,
+    });
+    jest.spyOn(dayReplanApply._internals, 'recheckVisit').mockResolvedValue();
+    const writeMovesSpy = jest.spyOn(dayReplanApply._internals, 'writeMoves').mockResolvedValue([]);
+    const rescheduleSpy = jest.spyOn(SmartRebooker, 'reschedule').mockResolvedValue({});
+
+    // Customer edited property_preferences to 08:00-11:00 while repack planned n1 -> 11:00 (660)
+    const deps = {
+      acquireOccupancyLock: jest.fn(async () => {}),
+      lockTechDays: jest.fn(async () => {}),
+      lockDayRows: jest.fn(async () => {}),
+      loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
+      versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
+      loadBlocks: jest.fn(async () => []),
+      getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: { startMin: 8 * 60, endMin: 11 * 60 } })),
+      locationFields: [],
+      excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show'],
+    };
+
+    await expect(applyAutoDispatchFullDayRepack({
+      entry: { service: movingSvc, prefs: {}, ctx: {} },
+      best: { date: '2026-12-09', start_time: '10:00', end_time: '11:00', technician_id: 't1' },
+      plan: {
+        origHash: 'hash:v_move',
+        destHash: 'hash:n1',
+        destBeforeRows: [neighborRow],
+        destBeforeGroups: [[neighborRow]],
+        destBlocks: [],
+        neighborMoves: [{ id: 'n1', fromStart: 600, toStart: 660, widthMin: 60, openEnd: false, workMin: 60, pref: null }],
+        destRoute: { order: ['v_move', 'n1'], finalStarts: new Map([['v_move', 600], ['n1', 660]]) },
+        destFreshMeta: { origin: { lat: 27.35, lng: -82.5 }, blocks: [], returnByMin: null },
+      },
+      config: {},
+      runId: 'run-3',
+      runNow: new Date('2026-12-01T09:10:00Z'),
+      env: { departureMin: 8 * 60 },
+      deps,
+      conn: { transaction: async (fn) => fn({}) },
+    })).rejects.toMatchObject({ code: 'CHANGED_SINCE_PLAN' });
 
     expect(writeMovesSpy).not.toHaveBeenCalled();
     expect(rescheduleSpy).not.toHaveBeenCalled();

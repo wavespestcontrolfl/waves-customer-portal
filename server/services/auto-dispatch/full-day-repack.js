@@ -50,6 +50,7 @@ const departureTime = require('../scheduling/departure-time');
 const { techScopedConfirmActive } = require('../scheduling/occupancy');
 const blackoutDates = require('../scheduling/blackout-dates');
 const { canShareHour, packingPolicyForTech } = require('../scheduling/shared-arrival-windows');
+const { normalizeRampMinutes, rampFromMap } = require('../scheduling/tech-ramp');
 const techEligibility = require('../technician-eligibility');
 const { sharesCustomerOrSeries } = require('./full-day-repack-apply');
 
@@ -151,6 +152,15 @@ function buildCandidatePref(prefs) {
   return dry ? { pref: dry, source: 'dry_time' } : { pref: null, source: null };
 }
 
+function withTechRamp(service, run) {
+  const ramp = normalizeRampMinutes(
+    service && service.ramp_extra_minutes != null
+      ? service.ramp_extra_minutes
+      : rampFromMap(run && run.rampMinutes, service && service.technician_id),
+  );
+  return ramp > 0 ? { ...service, ramp_extra_minutes: ramp } : service;
+}
+
 function makeCandidatePlannerStop(service, geo, pref) {
   const width = Math.max(60, durationMinutesOf(service));
   const workMin = workDuration(service);
@@ -159,7 +169,7 @@ function makeCandidatePlannerStop(service, geo, pref) {
     lat: Number(geo.lat),
     lng: Number(geo.lng),
     // Synthetic late baseline so planDay's ctx.dayEndMin never clips legal afternoon
-    // placements; closeMin and returnByMin (hired-tech home-6) still enforce shift end.
+    // placements; closeMin, closeByWork, and returnByMin (hired-tech home-6) still enforce shift end.
     slotStartMin: SYNTHETIC_CANDIDATE_SLOT_MIN,
     slotWidthMin: width,
     openEnd: !service.window_end,
@@ -228,24 +238,45 @@ async function loadRepackEnv(conn, run, techIds, sampleCtx = null) {
 
 function resolveTechDayPolicy(env, techId, dateStr) {
   const shift = typeof env.shiftOf === 'function' ? env.shiftOf(techId, dateStr) : null;
-  const openMin = shift && Number.isFinite(shift.startMin) ? Math.max(env.openMin, shift.startMin) : env.openMin;
+  const shiftOpen = shift && Number.isFinite(shift.startMin) ? Math.ceil(shift.startMin / 60) * 60 : env.openMin;
+  const openMin = Math.max(env.openMin, shiftOpen);
   const closeMin = shift && Number.isFinite(shift.endMin) ? Math.min(env.closeMin, shift.endMin) : env.closeMin;
   const firstHour = Math.floor(openMin / 60);
   const techRole = env.techRoles ? (env.techRoles.get(String(techId)) ?? null) : null;
   const policy = packingPolicyForTech({ role: techRole, shift, sharedWindowsMode: env.sharedWindowsMode });
   const liveMaxPerHour = env.sharedWindowsMode === 'true' ? (policy.maxPerHour || 2) : 1;
   const returnByMin = env.sharedWindowsMode === 'true' && policy.returnByMin != null ? policy.returnByMin : null;
-  return { openMin, closeMin, firstHour, liveMaxPerHour, returnByMin };
+  return {
+    shift,
+    openMin,
+    closeMin,
+    firstHour,
+    closeByWork: Boolean(shift),
+    liveMaxPerHour,
+    returnByMin,
+  };
 }
 
-async function buildDayEntries(conn, techRows, dayCtx) {
+function groupEntriesByCoVisit(techRows, entries) {
+  const entryById = new Map(entries.map((e) => [String(e.row.id), e]));
+  const rowGroups = coVisitGroups(promisedWindowOrder(techRows));
+  const groups = rowGroups
+    .map((rg) => rg.map((r) => entryById.get(String(r.id))).filter(Boolean))
+    .filter((g) => g.length > 0);
+  for (const grp of groups) {
+    const fixed = grp.find((e) => e.why)?.why;
+    if (fixed) for (const e of grp) if (!e.why) e.why = fixed;
+  }
+  return groups;
+}
+
+async function buildDayEntries(conn, techRows, dayCtx, shift = null) {
   const techCtx = { ...dayCtx, allowSameTechSameCustomer: true };
-  const entries = techRows.map((row) => ({
-    row,
-    why: dr().fixedReason(row, techCtx) || null,
-    pref: null,
-    prefSource: null,
-  }));
+  const entries = techRows.map((row) => {
+    const fixed = dr().fixedReason(row, techCtx)
+      || (shift && typeof dr().outsideShift === 'function' && dr().outsideShift(row, shift) ? 'outside_shift' : null);
+    return { row, why: fixed || null, pref: null, prefSource: null };
+  });
   for (const entry of entries) {
     if (entry.why) continue;
     try {
@@ -257,7 +288,7 @@ async function buildDayEntries(conn, techRows, dayCtx) {
     }
   }
   dr().limitToldShift(entries, dayCtx.toldStart, dayCtx.toldCap);
-  const groups = coVisitGroups(entries);
+  const groups = groupEntriesByCoVisit(techRows, entries);
   const stops = dr().buildPlannerStops(groups);
   return { entries, groups, stops };
 }
@@ -272,10 +303,11 @@ function hourBlocked(slotMin, widthMin, blocks, blockedHours) {
   return (blocks || []).some((b) => slotMin < b.endMin && slotMin + widthMin > b.startMin);
 }
 
-function pickSingleStopSlot(stop, { firstHour, closeMin, blocks, blockedHours }) {
+function pickSingleStopSlot(stop, { firstHour, closeMin, closeByWork = false, blocks, blockedHours }) {
   const width = stop.slotWidthMin || DEFAULT_DURATION_MINUTES;
   if (!stop.movable) return stop.slotStartMin;
-  const lastHour = Math.floor((closeMin - width) / 60);
+  const block = closeByWork ? Math.max(width, Number(stop.workMin) || 0, Number(stop.storedMin) || 0) : width;
+  const lastHour = Math.floor((closeMin - block) / 60);
   for (let h = firstHour; h <= lastHour; h += 1) {
     const start = h * 60;
     if (stop.pref && (start < stop.pref.startMin || start >= stop.pref.endMin)) continue;
@@ -285,14 +317,20 @@ function pickSingleStopSlot(stop, { firstHour, closeMin, blocks, blockedHours })
   return null;
 }
 
-function solveSingleStopDay(stop, { home, departureMin, firstHour, closeMin, blocks, blockedHours, returnByMin }) {
-  const slot = pickSingleStopSlot(stop, { firstHour, closeMin, blocks, blockedHours });
+function solveSingleStopDay(stop, {
+  home, departureMin, firstHour, closeMin, closeByWork = false, blocks, blockedHours, returnByMin,
+}) {
+  const slot = pickSingleStopSlot(stop, { firstHour, closeMin, closeByWork, blocks, blockedHours });
   if (slot == null) return { feasible: false, reason: 'no_single_stop_slot' };
   const leg = dr().legMin;
   const driveIn = leg(home, stop);
   const driveOut = leg(stop, home);
   const arrival = Math.max(departureMin + driveIn, slot);
-  const endMin = arrival + stop.workMin + driveOut;
+  const workEnd = arrival + stop.workMin;
+  if (closeByWork && stop.movable && workEnd > closeMin) {
+    return { feasible: false, reason: 'shift_close_exceeded' };
+  }
+  const endMin = workEnd + driveOut;
   if (returnByMin != null && endMin > returnByMin) {
     return { feasible: false, reason: 'return_cutoff' };
   }
@@ -306,19 +344,19 @@ function solveSingleStopDay(stop, { home, departureMin, firstHour, closeMin, blo
 }
 
 function runPlanDayWithDryTimeFallback({
-  entries, dayCtx, stops, addCandidate, options, home, departureMin,
+  techRows, entries, groups, dayCtx, stops, addCandidate, options, home, departureMin,
 }) {
   const leg = dr().legMin;
   const fullStops = addCandidate ? [...stops, addCandidate.stop] : stops;
   const firstRes = planDay({ stops: fullStops, origin: home, departureMin, legMin: leg, options });
-  if (firstRes.best) return { res: firstRes, stops: fullStops, groups: coVisitGroups(entries) };
+  if (firstRes.best) return { res: firstRes, stops: fullStops, groups };
 
   const hasSoftDry = entries.some((e) => !e.why && e.prefSource === 'dry_time')
     || Boolean(addCandidate && addCandidate.prefSource === 'dry_time');
-  if (!hasSoftDry) return { res: firstRes, stops: fullStops, groups: coVisitGroups(entries) };
+  if (!hasSoftDry) return { res: firstRes, stops: fullStops, groups };
 
   const relaxedEntries = dr().relaxDryTimeEntries(entries, dayCtx);
-  const relaxedGroups = coVisitGroups(relaxedEntries);
+  const relaxedGroups = groupEntriesByCoVisit(techRows, relaxedEntries);
   const relaxedExisting = dr().buildPlannerStops(relaxedGroups);
   const relaxedCand = addCandidate
     ? (addCandidate.prefSource === 'dry_time' ? { ...addCandidate.stop, pref: null } : addCandidate.stop)
@@ -417,7 +455,7 @@ async function solveTechDay(conn, env, {
   }
 
   const built = techRows.length > 0 && dayCtx
-    ? await buildDayEntries(conn, techRows, dayCtx)
+    ? await buildDayEntries(conn, techRows, dayCtx, policy.shift)
     : { entries: [], groups: [], stops: [] };
   const blockedHours = dr().blockedHoursFor(allRows, techId, env.techBlind);
   const totalStops = built.stops.length + (addCandidate ? 1 : 0);
@@ -432,7 +470,8 @@ async function solveTechDay(conn, env, {
     const onlyStop = addCandidate ? addCandidate.stop : built.stops[0];
     const single = solveSingleStopDay(onlyStop, {
       home, departureMin: env.departureMin, firstHour: policy.firstHour,
-      closeMin: policy.closeMin, blocks, blockedHours, returnByMin: policy.returnByMin,
+      closeMin: policy.closeMin, closeByWork: policy.closeByWork,
+      blocks, blockedHours, returnByMin: policy.returnByMin,
     });
     return {
       ...single, groups: built.groups, stops: [onlyStop],
@@ -449,10 +488,11 @@ async function solveTechDay(conn, env, {
     blocks,
     blockedHours,
     maxPerHour: policy.liveMaxPerHour,
+    ...(policy.closeByWork ? { closeByWork: true } : {}),
     ...(policy.returnByMin != null ? { returnByMin: policy.returnByMin } : {}),
   };
   const solved = runPlanDayWithDryTimeFallback({
-    entries: built.entries, dayCtx, stops: built.stops, addCandidate, options,
+    techRows, entries: built.entries, groups: built.groups, dayCtx, stops: built.stops, addCandidate, options,
     home, departureMin: env.departureMin,
   });
   if (!solved.res.best) {
@@ -598,7 +638,7 @@ function hasSameTechCoVisitOnOrig(service, origAllRows) {
 }
 
 async function evaluateDestOption({
-  entry, geo, destDate, origDate, origWith, originSaving, minBar, candStop, candPrefSource, env, run, caches,
+  entry, serviceWithRamp, geo, destDate, origDate, origWith, originSaving, minBar, candStop, candPrefSource, env, run, caches,
 }) {
   const { service, prefs, ctx } = entry;
   const techId = service.technician_id;
@@ -625,7 +665,7 @@ async function evaluateDestOption({
   const netSaving = round2(originSaving - destAdded);
   if (netSaving < minBar) return null;
 
-  const candRow = makeCandidateSyntheticRow(service, geo, destDate, placedMin);
+  const candRow = makeCandidateSyntheticRow(serviceWithRamp, geo, destDate, placedMin);
   const cert = verifyPlannedDestRoute({
     order: destWith.order,
     slots: destWith.slots,
@@ -730,7 +770,8 @@ async function evaluateEntryCandidates(entry, env, run, caches) {
   if (originSaving < minBar) return [];
 
   const { pref, source: candPrefSource } = buildCandidatePref(prefs);
-  const candStop = makeCandidatePlannerStop(service, geo, pref);
+  const serviceWithRamp = withTechRamp(service, run);
+  const candStop = makeCandidatePlannerStop(serviceWithRamp, geo, pref);
   const southRule = await southDayKept.ruleFor(service, ctx);
   const dateFrom = ctx.tierWindow.dateFrom < run.today ? run.today : ctx.tierWindow.dateFrom;
   const dateTo = ctx.tierWindow.dateTo > run.lookaheadEnd ? run.lookaheadEnd : ctx.tierWindow.dateTo;
@@ -742,7 +783,7 @@ async function evaluateEntryCandidates(entry, env, run, caches) {
     });
     if (!allowed) continue;
     const cand = await evaluateDestOption({
-      entry, geo, destDate, origDate, origWith, originSaving, minBar, candStop, candPrefSource, env, run, caches,
+      entry, serviceWithRamp, geo, destDate, origDate, origWith, originSaving, minBar, candStop, candPrefSource, env, run, caches,
     });
     if (cand) found.push(cand);
   }
@@ -960,8 +1001,11 @@ module.exports = {
     enumerateDates,
     resolveSharedWindowsMode,
     resolveTechDayPolicy,
+    withTechRamp,
+    groupEntriesByCoVisit,
     buildCandidatePref,
     makeCandidatePlannerStop,
+    makeCandidateSyntheticRow,
     pickSingleStopSlot,
     solveSingleStopDay,
     runPlanDayWithDryTimeFallback,
