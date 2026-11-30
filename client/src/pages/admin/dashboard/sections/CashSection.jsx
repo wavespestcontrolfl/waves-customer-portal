@@ -12,8 +12,32 @@ import { KpiStrip, KpiTile } from "../KpiTile";
 import Verdict from "../Verdict";
 import { agingVerdict } from "../scorecard-metrics";
 
+function formatSnapshotMonth(isoMonth) {
+  if (!isoMonth || !/^\d{4}-\d{2}-\d{2}/.test(String(isoMonth))) return null;
+  const d = new Date(`${String(isoMonth).slice(0, 10)}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return null;
+  const month = d.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+  const yr = String(d.getUTCFullYear()).slice(2);
+  return `${month} \u2019${yr}`;
+}
+
+function prepaidDraftsSub(prepaid, monthLabel, draftCount, draftTotal, hasDrafts) {
+  if (prepaid != null) {
+    const basis = monthLabel ? `${monthLabel} snapshot` : "monthly snapshot";
+    if (draftCount == null) return `${basis} · draft count unavailable`;
+    if (hasDrafts) {
+      return `${basis} · ${draftCount} live unsent draft${draftCount === 1 ? "" : "s"} (${fmtMoneyCompact(draftTotal)}) 3d+`;
+    }
+    return `${basis} · 0 live stale drafts`;
+  }
+  return draftCount != null
+    ? `${draftCount} unsent 3+ days · invisible to dunning`
+    : "unavailable";
+}
+
 function PrepaidAndDraftsTile({ staleDrafts, buyerView }) {
   const prepaid = buyerView?.prepaidOwed?.value;
+  const monthLabel = formatSnapshotMonth(buyerView?.prepaidOwed?.month);
   const draftCount = staleDrafts?.count ?? null;
   const draftTotal = staleDrafts?.total ?? 0;
   const hasDrafts = draftCount != null && draftCount > 0;
@@ -23,15 +47,7 @@ function PrepaidAndDraftsTile({ staleDrafts, buyerView }) {
       ? fmtMoneyCompact(draftTotal)
       : "—";
   const label = prepaid != null ? "Prepaid Owed" : "Stale Draft Invoices";
-  const sub = prepaid != null
-    ? draftCount == null
-      ? "unearned prepay · draft count unavailable"
-      : hasDrafts
-        ? `${draftCount} unsent draft${draftCount === 1 ? "" : "s"} (${fmtMoneyCompact(draftTotal)}) 3d+`
-        : "unearned prepay · 0 stale drafts"
-    : draftCount != null
-      ? `${draftCount} unsent 3+ days · invisible to dunning`
-      : "unavailable";
+  const sub = prepaidDraftsSub(prepaid, monthLabel, draftCount, draftTotal, hasDrafts);
   return <KpiTile label={label} value={value} sub={sub} alert={hasDrafts} />;
 }
 

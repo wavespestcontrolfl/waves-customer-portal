@@ -273,7 +273,7 @@ const FIXTURES = {
     ownerProfit: { marginPct: 14.2, sde: 31000, sdeMonthsCounted: 12, monthsCounted: 12, ownerPay: { officeMonths: 12, fieldMonths: 12, months: 12 }, basis: "Profit basis." },
     officeCost: { perStop: 11.5, pctOfRevenue: 8.1, monthsCounted: 12, basis: "Office basis." },
     ownerFieldHoursPerWeek: { value: 21.5, available: true },
-    prepaidOwed: { value: 15500 },
+    prepaidOwed: { value: 15500, month: "2026-05-01" },
     pnlIncompleteMonths: [],
   },
   "/admin/dashboard/service-mix": { mix: [], total_services: 3 },
@@ -505,6 +505,9 @@ describe("DashboardPageV2 sections", () => {
     // CASH
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Prepaid Owed"),
+    );
+    expect(document.getElementById("cash")).toContainElement(
+      screen.getByText(/May ’26 snapshot · 1 live unsent draft/),
     );
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Cash forecast & runway"),
