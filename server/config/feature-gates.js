@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_COMMERCIAL_REPORT_MODE=true (owner 2026-11-27 "go all, optional photo, capa ready", Phase 3: enables Commercial Partner Mode on live commercial service reports — audit header with FDACS #JB351547, EPA/SDS web packet from products_catalog, business-only copy with zero pet/homeowner/cross-sell/referral wording, exceptions-first facility station map, read-only CAPA tracker, and revocable read-only health-inspector link via POST /api/reports/:token/inspector-link + GET /api/reports/inspector/:inspectorToken/data. Has a gate because it exposes new public tokenized inspector routes and changes live commercial report views. Simple emailed PDF and legal WDO/pre-slab documents stay untouched. Read at call time via commercialReportModeLive(), strict 'true', dark by default. Off = commercial reports render identically to before and inspector routes return uniform 404. Kill = unset.)
  *   GATE_ESTIMATOR_NEW_SERVICES_V1=true (owner 2026-11-28 "ok do all": enables standalone Fire Ant Yard Treatment, priced Tick Control yard spray, Commercial/Restaurant German Roach auto-pricing, and the Pre-Drywall 2-ft Borate preset in the Admin Estimator. Has a gate because it introduces new priced services in the estimator. Off = services hidden and commercial German Roach stays manual quote. Read at call time via estimatorNewServicesV1Live(), strict 'true', dark by default. Kill = unset.)
  *   GATE_ADS_ROUTE_FILL_LIVE=true (owner 2026-11-29: enables once-daily deterministic Google Ads Route Fill ZIP target and budget pushes from server/services/ads/route-fill.js for active route-marked Google Search campaigns; Meta Ads stays strictly read-only. Requires GATE_ADS_BUDGET_LIVE_PUSH=true too so disabling live ad pushes kills this as well. Enforces active-only, max 1 push per ET calendar day per campaign via system_settings ads.route_fill.last_push_date, Search + PRESENCE pre-flight checks, no-op suppression, fail-closed ZIP sync before raising budget, and 1% stop floor without emptying locations. Has a gate because it mutates live Google Ads spend and geo targets. Read at call time via adsRouteFillLive(), strict 'true', dark by default. Off = 100% byte-identical shadow record-only with zero Google Ads writes. Kill = unset.)
  *   GATE_ESTIMATE_SECOND_LOOK=true (owner 2026-11-29 "do these 4", Decision 4: enables approve-first sending of weekly "Second-Look" check-in emails for eligible expired residential non-termite estimates — silently extends each approved quote by 14 days [zero SMS] and sends the estimate.second_look email via EmailTemplateLibrary. Has a gate because it emails prospective customers and reopens expired quotes. Read at call time via estimateSecondLookLive(), strict 'true', dark by default. Off = preview-only GET /api/admin/estimates/second-look works, POST /api/admin/estimates/second-look/approve refuses 409 with zero emails sent and zero extensions. Kill = unset.)
@@ -488,9 +489,8 @@
  *   GATE_CALL_RECORDING_CARD_PAUSE=true (owner 2026-11-16 "ok build all", live-call suite part 9: while card details are spoken on a live-transcribed call, the call recording pauses for 90 seconds. When a stored utterance says "card number", "credit card", "debit card", "card ending", "expiration date", "security code", "CVV", "CVC" or "code on the back", or the live scrub masked a card number, the Dial recording on the caller's call is paused by REST (silence, so it stays aligned with the live text) and resumed at the end; a later trigger only moves the end out. State is call_log.metadata.live_transcription.card_pause. Needs GATE_LIVE_CALL_TRANSCRIPTION on. Read via isEnabled('callRecordingCardPause') at boot, strict 'true', dark by default; off = no recording change and nothing new required. RISK: if a resume fails, the rest of that call's recording is silent and the post-call transcript loses it; the gate is the instant off switch. Sends nothing to a customer; no paid call beyond the Twilio REST update. Kill: delete the variable.)
  *   GATE_REVIEW_YEARLY_ASK=true (owner 2026-11-20, Tech Rewards plan D6-R1: a yearly review ask for long-time recurring customers. A daily job at 10:36 AM ET picks recurring customers with 12 or more months since their first completed recurring visit, no Google review (linked or probable), no review ask in 30 days, no review-link tap in 180 days, texts and review asks on, and no yearly ask in 365 days, and enrolls ONE ask in the 14 days after the service anniversary through the normal review cadence, so every existing review guard still applies. Off: the job still runs but only counts and logs the volume, with no enrollment, no text and no writes. Needs GATE_REVIEW_SEQUENCES on to enroll. Texts a customer, so the flip is the owner's. Strict `=== 'true'`, read at call time via reviewYearlyAskLive(). Kill: unset.)
  *   GATE_TECH_REWARDS_SCOREBOARD=true (owner 2026-11-20, Tech Rewards plan D5-4: a technician sees their own rewards scoreboard on the Staff page, tab Scoreboard under Time: the live season score and its five parts, review rate, commission year to date, season bonus estimate and next stay bonus date, all labeled estimates where they are. Under the board, D5-6: their yearly pay statement, the amounts on their finalized paychecks by pay date. Own numbers only; another technician's id answers 403. Named risk: it shows pay estimates, and a wrong number creates a pay expectation, so the owner checks the numbers first in Staff > Team > Scoreboard preview, which works with this off. Read at call time, strict 'true', dark by default; off = GET /api/tech/rewards-scoreboard answers 404 and the tab is hidden. Pays, sends and files nothing; rollback = unset)
- *   GATE_TECH_REWARDS_PAY_LINES=true (owner 2026-11-20, Tech Rewards plan D5-5: pay runs add the $300 December gift, due the last Friday on or before Dec 20, to each active W-2 field technician's check as an open pay line, in the first pay run dated on or after that day (up to 60 days after) that is ready for them. A gift that is not ready waits for the next run, shows as a note on the pay run, and never holds a pay run. Needs GATE_PAYROLL_PAY_LINES. Named risk: it adds money to technician checks; the line is taxable wages and counts in the regular rate. Pay runs write and work out the open lines at draft, recompute and finalize; a paid line never changes. Read at call time, strict 'true', dark by default; off = no line is written and every open one comes off the next pay run, paid lines stay; rollback = unset. Pays, sends and files nothing; the owner finalizes every run and makes every payment himself)
- *   GATE_TECH_REWARDS_STAY_BONUS=true (owner 2026-11-20, Tech Rewards plan D2 / D5-5: pay runs add the stay bonus to an active W-2 field technician's check as an open pay line: 2% of the pay earned in the 12 months before the 1 year hire anniversary, 4% at 3 years, 8% at 5 years, each once. The first pay run dated on or after the anniversary (up to 60 days after) that pays a week after those 12 months and is ready writes it, from the pay on the finalized paychecks of those 12 months' pay weeks (a later paycheck never counts). A bonus that is not ready waits for the next run, shows as a note on the pay run, and never holds a pay run. Needs GATE_PAYROLL_PAY_LINES; it does not need GATE_TECH_REWARDS_PAY_LINES. Named risk: it adds money to technician checks; the line is taxable wages and counts in the regular rate. A paid line never changes. Read at call time, strict 'true', dark by default; off = no stay bonus line is written and every open one comes off the next pay run, paid lines stay; rollback = unset. Pays, sends and files nothing; the owner finalizes every run and makes every payment himself)
- *   GATE_TECH_REWARDS_SEASON_BONUS=true (owner 2026-11-20, Tech Rewards plan D1 / D5-5: pay runs add the season bonus to an active W-2 field technician's check as an open pay line: the band rate of their season score (4%, 2.5%, 1% or none) times the pay earned Mar 1 to Aug 31 times their multiplier (years of service, review rate, level), from the 2027 season on. It is due the last Friday of September. The first pay run dated on or after that day (up to 60 days after) that is ready writes it, from the pay earned in the season on the finalized paychecks for the pay weeks before the bonus's own (a later paycheck never counts) and from the score, the review rate and the settings as the scoreboard reads them. A bonus that is not ready (a score part with no data, a week not paid, no hire date) waits for the next run, shows as a note on the pay run, and never holds a pay run. A complete score under the lowest cut line earns no bonus. Needs GATE_PAYROLL_PAY_LINES; it does not need the other Tech Rewards gates. Named risk: it adds money to technician checks; the line is taxable wages and counts in the regular rate. A paid line never changes. Read at call time, strict 'true', dark by default; off = no season bonus line is written and every open one comes off the next pay run, paid lines stay; rollback = unset. Pays, sends and files nothing; the owner finalizes every run and makes every payment himself)
+ *   GATE_TECH_REWARDS_STAY_BONUS=true (owner 2026-11-27 Waterfall lock / Scorecard PR 6: pay runs add the flat anniversary stay bonus to an active W-2 field technician's check as an open pay line: $1,500 at 1 year, $3,000 at 3 years, $5,000 at 5 years (replaces earlier 2%/4%/8% draft), each once. The first ready pay run dated on or after the anniversary (up to 60 days after) writes it, covering the prior 12 months for regular-rate overtime. A bonus that is not ready waits for the next run, shows as a note on the pay run, and never holds a pay run. Needs GATE_PAYROLL_PAY_LINES. Named risk: it adds money to technician checks; taxable wages and counts in the regular rate. A paid line never changes. Read at call time via techRewardsStayBonusLive(), strict 'true', dark by default; off = no stay bonus line is written and every open one comes off the next pay run, paid lines stay; rollback = unset. Owner flips.)
+ *   GATE_TECH_REWARDS_MONTHLY_BONUS=true (owner 2026-11-27 Waterfall lock / Scorecard PR 6: pay runs add Monthly Scorecard v2 flat score bonuses — $100 Silver (80-89), $200 Gold (90+), $300 on the 3rd+ consecutive Gold month, due the first Friday after month end from Jan 2027 on — and the September busy-season top prize — $500 flat for Gold in >=5 of 6 months Mar-Aug, skipped if the tech elects 2 paid days off, due the last Friday of September from 2027 on — as open pay lines (monthly_score_bonus, season_top_prize) for active W-2 field technicians employed on payday. Retires skipped $300 December gift and superseded v1 % season bonus. Needs GATE_PAYROLL_PAY_LINES. Named risk: it adds money to technician checks; taxable wages and counts in the regular rate. Read at call time via techRewardsMonthlyBonusLive(), strict 'true', dark by default; off = no monthly/top-prize line is written and every open one comes off the next pay run, paid lines stay; rollback = unset. Owner flips.)
  *   GATE_MAIL_HOME_PAGE=true (owner 2026-11-22, mailer step 2c: the page of one new home on the county deed list, GET /api/public/home/:token, opened from the QR code on a later postcard. It answers with the home's address and its stored quarterly pest plan price, and counts a real open. Off = every request, a real token too, gets the same 404 as an unknown token. It is a new public link page. Read at call time via mailHomePageLive(), strict 'true', dark by default. Nothing is sent. Kill = unset.)
  *   GATE_PAYROLL_PRODUCTION_SHARE=true (owner 2026-11-24, technician production share PR 2 (Technician Terms v3, "Production share"): a pay run adds a "Production share" earning line to the check of a W-2 technician who has production share settings in force for the pay week: the rate times the credited production above the bar, from production-share.js shareForWeek, paid on the Friday check for its own pay week. It is taxable wages and counts in the federal regular rate for its own week (the half-time premium on the share, share / hours worked x 1/2 x overtime hours, rides on the same check through payroll-regular-rate.js). The check stores production_share_cents and a frozen snapshot of the credit (calc_snapshot.productionShare); a stop marked needs review pays $0 and the draft says how many stops need review. The pay stub, run table, run CSV, run totals, the Tech Rewards pay dating, the yearly statement and the tax package W-2 CSV carry it. Needs GATE_PAYROLL; works with GATE_PAYROLL_PAY_LINES on or off. Named risk: it adds money to technician checks. Read at call time via payrollProductionShareLive(), strict 'true', dark by default; off = no share is worked out and every pay run output is byte for byte today's for checks drafted with it off; a check drafted with it on keeps showing what it stored; rollback = unset. Pays, sends and files nothing; the owner finalizes every run and makes every payment himself.)
  *   GATE_MAIL_HOME_TEXT_BOOK=true (owner 2026-11-23, mailer step 2d-3: the new-home postcard prints "Text 101 EXAMPLE to (941) 297-2817". A text to one of the four office lines (Lakewood Ranch, Parrish, Sarasota, Venice) whose body is the house number and street name of a live home on the new-home mail list (a street type and a ZIP are accepted) gets one auto-reply from the same line with that home's short link, https://portal.wavespestcontrol.com/nh/<slug>, once per sender and home per 24 hours. It texts a person, so the flip is the owner's. Also needs GATE_MAIL_HOME_PAGE (the page the link opens). Off = the text is handled as any other inbound text. Read at call time via mailHomeTextBookLive(), strict 'true', dark by default. Kill = unset.)
@@ -4597,12 +4597,6 @@ const gates = {
   // fastCompleteInvoicedVisitsLive().
   fastCompleteInvoicedVisits: process.env.GATE_FAST_COMPLETE_INVOICED_VISITS === 'true',
 
-  // Plant/tree/shrub/palm photo ID referee (owner ruling 2026-09-28): a
-  // still-unsure scope after the Gemini -> OpenAI Sol escalation gets one
-  // more look from Claude Fable 5.1. Ships DARK: off unless exactly 'true'.
-  // This entry is for logGateStatus only: plant-engine.js's runReferee()
-  // reads GATE_PLANT_ID_REFEREE at call time via plantIdRefereeLive().
-  plantIdReferee: process.env.GATE_PLANT_ID_REFEREE === 'true',
   // Lawn visit assessment name referee (owner ruling 2026-09-29): this entry
   // is for logGateStatus only; lawn-visit-assessment.js reads
   // GATE_LAWN_ASSESSMENT_REFEREE at call time via lawnAssessmentRefereeLive().
@@ -6422,17 +6416,6 @@ function visitPrepPhotosLive() {
   return process.env.GATE_VISIT_PREP_PHOTOS === 'true';
 }
 
-// GATE_PLANT_ID_REFEREE read at CALL time — ships DARK, off unless exactly
-// 'true' (owner ruling 2026-09-28, plant engine only — the pest engine's
-// TEXT_POLICIES.photoIdVision ladder is untouched). The one canonical reader
-// for plant-engine.js's runReferee(): on, a scope still unsure after the
-// Gemini -> OpenAI Sol escalation gets one more look from Claude Fable 5.1 as
-// a deciding vote. Off, byte-identical to the Gemini -> Sol ladder — no third
-// call, no third-vote merge.
-function plantIdRefereeLive() {
-  return process.env.GATE_PLANT_ID_REFEREE === 'true';
-}
-
 // GATE_CALL_LEAD_FORM_ADDRESS_STREET_LEVEL read at CALL time — strict
 // `=== 'true'`, ships DARK (owner ruling 2026-09-30). The one canonical reader
 // for call-recording-processor.js's on-file verdict path: on, a web-form lead's
@@ -7950,7 +7933,6 @@ module.exports.smsVoiceProfilePinVersion = smsVoiceProfilePinVersion;
 module.exports.smsPromptB1Live = smsPromptB1Live;
 module.exports.signupSingleEmailLive = signupSingleEmailLive;
 module.exports.leadEmailLinksLive = leadEmailLinksLive;
-module.exports.plantIdRefereeLive = plantIdRefereeLive;
 module.exports.callCommercialDictatedBookingLive = callCommercialDictatedBookingLive;
 module.exports.callCommercialAssessmentBookingLive = callCommercialAssessmentBookingLive;
 module.exports.callExtractionSystemPromptLive = callExtractionSystemPromptLive;
@@ -8929,32 +8911,15 @@ function techRewardsScoreboardLive() {
 // GATE_TECH_REWARDS_SCOREBOARD reader, on its own line so gate PRs never conflict.
 module.exports.techRewardsScoreboardLive = techRewardsScoreboardLive;
 
-// GATE_TECH_REWARDS_PAY_LINES read at CALL time, strict `=== 'true'`, dark (owner 2026-11-20, Tech Rewards Plan D5-5). Named risk: it adds
-// December gift money to W-2 technician checks (services/tech-rewards-pay-lines.js, payroll-runs.js). Needs GATE_PAYROLL_PAY_LINES.
-// Off = no line is written and every open Tech Rewards line comes off the next run; paid lines stay.
-function techRewardsPayLinesLive() {
-  return process.env.GATE_TECH_REWARDS_PAY_LINES === 'true';
-}
-// GATE_TECH_REWARDS_PAY_LINES reader, on its own line so gate PRs never conflict.
-module.exports.techRewardsPayLinesLive = techRewardsPayLinesLive;
-
-// GATE_TECH_REWARDS_STAY_BONUS read at CALL time, strict `=== 'true'`, dark (owner 2026-11-20, Tech Rewards Plan D2 / D5-5). Named risk: it
-// adds stay bonus money to W-2 technician checks (services/tech-rewards-pay-lines.js, payroll-runs.js). Needs GATE_PAYROLL_PAY_LINES.
+// GATE_TECH_REWARDS_STAY_BONUS read at CALL time, strict `=== 'true'`, dark (owner 2026-11-27 Waterfall lock / Scorecard PR 6).
+// Named risk: adds flat anniversary stay bonus ($1,500 Yr 1 / $3,000 Yr 3 / $5,000 Yr 5) to W-2 technician checks
+// (services/tech-rewards-pay-lines.js, payroll-runs.js). Needs GATE_PAYROLL_PAY_LINES.
 // Off = no stay bonus line is written and every open one comes off the next run; paid lines stay.
 function techRewardsStayBonusLive() {
   return process.env.GATE_TECH_REWARDS_STAY_BONUS === 'true';
 }
 // GATE_TECH_REWARDS_STAY_BONUS reader, on its own line so gate PRs never conflict.
 module.exports.techRewardsStayBonusLive = techRewardsStayBonusLive;
-
-// GATE_TECH_REWARDS_SEASON_BONUS read at CALL time, strict `=== 'true'`, dark (owner 2026-11-20, Tech Rewards Plan D1 / D5-5). Named risk:
-// it adds season bonus money to W-2 technician checks (services/tech-rewards-pay-lines.js, payroll-runs.js). Needs GATE_PAYROLL_PAY_LINES.
-// Off = no season bonus line is written and every open one comes off the next run; paid lines stay.
-function techRewardsSeasonBonusLive() {
-  return process.env.GATE_TECH_REWARDS_SEASON_BONUS === 'true';
-}
-// GATE_TECH_REWARDS_SEASON_BONUS reader, on its own line so gate PRs never conflict.
-module.exports.techRewardsSeasonBonusLive = techRewardsSeasonBonusLive;
 
 // GATE_MAIL_HOME_PAGE read at CALL time, strict `=== 'true'`, dark (owner 2026-11-22, mailer step 2c). Named risk: it adds a
 // public link page (GET /api/public/home/:token, routes/mail-home-public.js) that shows a home's address and shadow price.
@@ -9359,3 +9324,24 @@ function reviewAskDay0CommsLive() {
 }
 // GATE_REVIEW_ASK_DAY0_COMMS reader, on its own line so gate PRs never conflict.
 module.exports.reviewAskDay0CommsLive = reviewAskDay0CommsLive;
+
+// GATE_TECH_REWARDS_MONTHLY_BONUS read at CALL time, strict `=== 'true'`, dark (owner 2026-11-27 Waterfall lock / Scorecard PR 6).
+// Named risk: adds flat monthly score bonus ($100 Silver / $200 Gold / $300 3rd+ straight Gold) and busy-season top prize
+// ($500 flat for Gold in >=5 of 6 months Mar-Aug, skipped if 2 paid days off elected) to W-2 technician checks
+// (services/tech-rewards-pay-lines.js, payroll-runs.js). Needs GATE_PAYROLL_PAY_LINES.
+// Off = no monthly/top-prize line is written and every open one comes off the next run; paid lines stay.
+function techRewardsMonthlyBonusLive() {
+  return process.env.GATE_TECH_REWARDS_MONTHLY_BONUS === 'true';
+}
+// GATE_TECH_REWARDS_MONTHLY_BONUS reader, on its own line so gate PRs never conflict.
+module.exports.techRewardsMonthlyBonusLive = techRewardsMonthlyBonusLive;
+
+// GATE_COMMERCIAL_REPORT_MODE read at CALL time (Phase 3 Service Reports Redesign): strict 'true', dark by default.
+// Gates Commercial Partner Mode on live commercial service reports (audit header, EPA/SDS packet, read-only CAPA,
+// exceptions-first facility stations, business-only copy) and revocable read-only health-inspector share links.
+// Off = commercial reports are byte-identical to before and inspector routes return 404. Kill = unset.
+function commercialReportModeLive() {
+  return process.env.GATE_COMMERCIAL_REPORT_MODE === 'true';
+}
+// GATE_COMMERCIAL_REPORT_MODE reader, on its own line so gate PRs never conflict.
+module.exports.commercialReportModeLive = commercialReportModeLive;

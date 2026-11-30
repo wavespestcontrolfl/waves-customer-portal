@@ -110,8 +110,8 @@ describe('resolveOneTimeServiceCopy', () => {
     const two = resolveOneTimeServiceCopy(roach2);
     expect(two.key).toBe('german_roach');
     expect(two.outcome).toMatch(/Two targeted visits/);
-    expect(two.includes).toContain('Visit 2 about 10–14 days later — re-fog, re-bait, and confirm zero live activity');
-    expect(two.includes.some((line) => /ULV fogging with a non-repellent plus an insect growth regulator/.test(line))).toBe(true);
+    expect(two.includes).toContain('Visit 2 about 10–14 days later — inspect monitors, refresh bait where consumed, and spot-treat any remaining activity');
+    expect(two.includes.some((line) => /Non-repellent crack-and-crevice spray plus a one-time insect growth regulator/.test(line))).toBe(true);
     expect(two.includes.some((line) => /prep email before your first visit/.test(line))).toBe(true);
     expect(two.outcome).not.toMatch(/^Your kitchen back/);
     // Assurance rides as the LAST bullet, like the recurring card's guarantee line.
@@ -127,8 +127,8 @@ describe('resolveOneTimeServiceCopy', () => {
     expect(oneTimeOnlyIntelligenceCopy([{ name: 'German Roach Cleanout — 3 Visit Program', price: 450 }]).hero.sub).toMatch(/^Three targeted visits/);
     const three = resolveOneTimeServiceCopy(roach3);
     expect(three.outcome).toMatch(/Three targeted visits/);
-    expect(three.includes).toContain('Follow-up visits every 10–14 days — re-fog, re-bait, and confirm zero live activity — three visits in total');
-    expect(three.includes).not.toContain('Visit 2 about 10–14 days later — re-fog, re-bait, and confirm zero live activity');
+    expect(three.includes).toContain('Follow-up visits every 10–14 days — inspect monitors, refresh bait where consumed, and spot-treat any remaining activity — three visits in total');
+    expect(three.includes).not.toContain('Visit 2 about 10–14 days later — inspect monitors, refresh bait where consumed, and spot-treat any remaining activity');
   });
 
   test('flea: copy follows the priced row — warranty from warrantyType, exact retreat terms from the row, yard bullet only when the exterior was priced', () => {
@@ -1096,7 +1096,7 @@ describe('server-rendered page', () => {
     // A closed <details> prints nothing — the page opens every inclusion list on beforeprint (codex r6).
     expect(html).toContain("window.addEventListener('beforeprint', () => { document.querySelectorAll('details.onetime-includes-wrap')");
     expect(html).toContain('Gel bait placed where German roaches actually live');
-    expect(html).toContain('ULV fogging with a non-repellent plus an insect growth regulator (IGR)');
+    expect(html).toContain('Non-repellent crack-and-crevice spray plus a one-time insect growth regulator (IGR)');
     expect(html).toContain('Visit 2 about 10–14 days later');
     // Hero names the service, with the first name and the visit count filled.
     expect(html).toContain('<div class="eyebrow">Your German roach cleanout</div>');
@@ -1173,5 +1173,15 @@ describe('server-rendered page', () => {
     expect(html).not.toContain('class="onetime-outcome"');
     expect(html).not.toContain('<details class="onetime-includes-wrap"');
     expect(html).not.toContain('class="hero-sub"');
+  });
+
+  test('one-time copy packs stay aligned with live field protocols and wording standards (2026-11-29 audit)', () => {
+    const serialized = JSON.stringify(ONE_TIME_SERVICE_COPY);
+    expect(serialized).not.toMatch(/ULV fogging|\bre-fog\b/i);
+    expect(serialized).not.toMatch(/electronic traps/i);
+    expect(serialized).not.toMatch(/nest is dead/i);
+    expect(serialized).not.toMatch(/\bsafe once dry\b/i);
+    expect(ONE_TIME_SERVICE_COPY.bed_bug.includes.join(' ')).toContain('fitted when purchased');
+    expect(ONE_TIME_SERVICE_COPY.rodent_trapping.includes.join(' ')).toContain('Up to 8 attic snap traps');
   });
 });

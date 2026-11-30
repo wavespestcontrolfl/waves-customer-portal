@@ -74,35 +74,47 @@ function proposalRowLanes(row) {
   return serviceKeysFromText(row?.service, row?.serviceKey, row?.description, row?.label, row?.name);
 }
 
+function proposalRowCarriesPlanTerms(row) {
+  const { RECURRING_TERMS_LANES } = require('./estimate-followup-copy');
+  const lanes = proposalRowLanes(row);
+  if (lanes.length !== 1 || lanes[0] === 'palm_injection' || !RECURRING_TERMS_LANES.includes(lanes[0])) return false;
+  if (row?.frequency === 'one_time') {
+    const { ONE_TIME_SERVICE_COPY, oneTimeCopyKeyFor } = require('./estimate-one-time-copy');
+    const copyKey = oneTimeCopyKeyFor({
+      service: row.service || row.serviceKey,
+      label: row.description || row.label || row.name,
+      name: row.name || row.description || row.label,
+    });
+    if (copyKey && Object.prototype.hasOwnProperty.call(ONE_TIME_SERVICE_COPY, copyKey) && !ONE_TIME_SERVICE_COPY[copyKey]?.assurance) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Whether a guarantee line may cover the whole proposal document: a
 // residential proposal (never an authored, enabled one, which is commercial)
-// whose every printed row is in a recurring residential lane (pest, lawn,
-// mosquito, tree & shrub, palm). Rodent, commercial, mixed-with-neutral,
-// termite and unknown scope stay terms-neutral (AGENTS.md estimate truth
-// scope).
+// whose every printed row carries recurring residential plan terms (pest, lawn,
+// mosquito, tree & shrub — never palm injection or no-assurance one-time work).
+// Rodent, commercial, mixed-with-neutral, termite and unknown scope stay
+// terms-neutral (AGENTS.md estimate truth scope).
 function proposalCarriesPlanTerms(proposal, estimateId = null) {
   if (!proposal || typeof proposal !== 'object' || proposal.enabled === true) return false;
   if (proposalMakesNoGuaranteeClaim(proposal, estimateId)) return false;
-  const { RECURRING_TERMS_LANES } = require('./estimate-followup-copy');
   const rows = proposalRows(proposal);
-  return rows.length > 0 && rows.every((row) => {
-    const lanes = proposalRowLanes(row);
-    return lanes.length === 1 && RECURRING_TERMS_LANES.includes(lanes[0]);
-  });
+  return rows.length > 0 && rows.every(proposalRowCarriesPlanTerms);
 }
 
 // The terms one printed row states on its own (owner ruling 2026-09-27: each
-// service carries its own terms): 'all' for a row in one recurring
-// residential lane (pest, lawn, mosquito, tree & shrub, palm) on a
+// service carries its own terms): 'all' for a row carrying recurring
+// residential plan terms (pest, lawn, mosquito, tree & shrub) on a
 // residential proposal, 'satisfaction' for any other row and every row of an
 // authored (commercial) proposal, 'none' on a document that makes no
 // guarantee claim (the caller's proposalMakesNoGuaranteeClaim result).
 function proposalRowTermsScope(proposal, row, noGuaranteeClaims = false) {
   if (noGuaranteeClaims === true) return 'none';
   if (proposal?.enabled === true) return 'satisfaction';
-  const { RECURRING_TERMS_LANES } = require('./estimate-followup-copy');
-  const lanes = proposalRowLanes(row);
-  return lanes.length === 1 && RECURRING_TERMS_LANES.includes(lanes[0]) ? 'all' : 'satisfaction';
+  return proposalRowCarriesPlanTerms(row) ? 'all' : 'satisfaction';
 }
 
 // Whether the PDF may print its canned IPM/callback sentence, a recurring

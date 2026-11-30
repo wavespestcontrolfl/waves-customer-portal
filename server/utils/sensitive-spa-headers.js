@@ -23,6 +23,7 @@ function isServiceReportPath(reqPath = '') {
   const value = String(reqPath || '');
   return /^\/report\/[a-f0-9]{32}\/?$/i.test(value)
     || /^\/report\/project\/[a-z0-9-]+\/?$/i.test(value)
+    || /^\/report\/inspector\/[^/]+\/*$/i.test(routerDecodedPath(value))
     // Recap player carries the same bearer report token in the URL.
     || /^\/recap\/[a-f0-9]{32}\/?$/i.test(value)
     || /^\/visit\/[a-f0-9]{64}\/?$/.test(value);

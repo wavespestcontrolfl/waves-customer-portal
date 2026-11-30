@@ -241,7 +241,7 @@ async function loadLaneCatalog(database = db) {
 // the stored pin, else a staff-verified pin or the canonical geocode) — an
 // offer made anywhere else would be for a location the commit never uses
 // (Codex #4992 P1). Nothing resolvable, no offers.
-async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, config, duration, timeOfDay, lanes, serviceIdentity = null, offer = false, onLocation = null }) {
+async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, config, duration, timeOfDay, lanes, serviceIdentity = null, offer = false, onLocation = null, makeRoomTargetStart }) {
   const booking = require('./booking');
   const { customerBookingLocation, buildBookingAvailability, bookInsertionOffersLive, funnelServiceLines } = booking._internals;
 
@@ -289,6 +289,8 @@ async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, conf
     // the rebuild and the commit run in the same request, so both see the
     // same gate and grace value.
     bookArrivalGrace: true,
+    allowMakeRoom: true,
+    ...(makeRoomTargetStart ? { makeRoomTargetStart } : {}),
     ...(timeOfDay ? { timeOfDay } : {}),
     mintSignedOffers: false,
   });
@@ -297,9 +299,11 @@ async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, conf
 // The one shape every availability response on this route sends — GET,
 // find-slots, and both SLOT_TAKEN refreshes.
 function reserviceAvailabilityPayload(availability, range) {
+  const stripMakeRoomFlag = require('./booking')._internals?.stripMakeRoomFlag;
+  const clean = typeof stripMakeRoomFlag === 'function' ? stripMakeRoomFlag(availability) : availability;
   return {
-    slots: availability.slots,
-    days: availability.days,
+    slots: clean.slots,
+    days: clean.days,
     nearby: availability.nearby,
     rangeFrom: range.rangeFrom,
     rangeTo: range.rangeTo,
@@ -573,6 +577,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
       duration: catalog.durationMinutes,
       lanes: [lane],
       serviceIdentity,
+      makeRoomTargetStart: startTime,
       onLocation: (location) => { rebuildLocation = location; },
     });
     const day = dayAvailability?.days?.find((d) => d.date === date);
@@ -614,6 +619,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
         serviceType: catalog.serviceType,
         durationMinutes: catalog.durationMinutes,
         expectedIdentity: serviceIdentity,
+        allowMakeRoom: slot.make_room === true,
         // The exact location the availability rebuild above resolved.
         ...(rebuildLocation ? { expectedLocation: { lat: rebuildLocation.lat, lng: rebuildLocation.lng } } : {}),
         // Clean re-service request storage (migration 20260927100000) — the
@@ -783,7 +789,7 @@ async function tryLinkFold({ fold, customer, lane, date, startTime, config, deta
   const svc = await reschedule.loadById(target.id);
   const elig = svc ? await reschedule.pageEligibility(svc) : null;
   if (!elig?.ok) return {};
-  const availability = await reschedule.buildAvailabilityForService(svc, { rangeFrom: date, rangeTo: date, config, singleMove: true });
+  const availability = await reschedule.buildAvailabilityForService(svc, { rangeFrom: date, rangeTo: date, config, singleMove: true, allowMakeRoom: false });
   const slot = availability?.days?.find((d) => d.date === date)?.slots?.find((s) => s.start_time === startTime);
   if (!slot) return {};
   const moved = await fold.moveFoldTargetForCustomer({

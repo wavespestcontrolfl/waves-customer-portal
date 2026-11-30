@@ -84,6 +84,7 @@ const FIXTURES = {
   "/admin/dashboard/organic-traffic": { gsc: { empty: true }, ga4: { empty: true } },
   "/admin/dashboard/report-engagement": { total: { visits: 0 } },
   "/admin/dashboard/cash-runway": { opening: { bank_usd: 1000 } },
+  "/admin/dashboard/recurring-plans-bridge": { today: "2026-07-01", reconstructed: true, basis: "customers_lifecycle", summary: { customers: 0, monthly: 0, byLane: {} }, months: [] },
 };
 
 function mockFetch() {

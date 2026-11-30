@@ -111,9 +111,14 @@ describe('POST /login', () => {
     const res = await invoke(login, { body: { email: 'owner@example.test', password: 'correct horse battery' } });
 
     expect(res.statusCode).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(['refreshToken', 'token', 'user']);
+    expect(Object.keys(res.body).sort()).toEqual(['token', 'user']);
     expect(res.body.user).toEqual({ id: 'tech-1', name: 'Owner', email: 'owner@example.test', role: 'admin', mustChangePassword: false });
     expect(jwt.verify(res.body.token, SECRET).mfa).toBeUndefined();
+    expect(res.cookie).toHaveBeenCalledWith('waves_admin_refresh', expect.any(String), expect.objectContaining({
+      httpOnly: true,
+      sameSite: 'strict',
+      path: '/api/admin/auth',
+    }));
   });
 
   test('gate on, enrolled: the password returns only a short-lived challenge — no session, no cookie', async () => {

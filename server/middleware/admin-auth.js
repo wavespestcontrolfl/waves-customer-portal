@@ -5,6 +5,7 @@ const { installStaffCallRecordingPrivacy } = require('./staff-call-recording-pri
 const { stampPortalBuild } = require('./portal-build-header');
 const { enforceTechnicianScope } = require('./technician-scope');
 const { sessionMfaBlock } = require('../services/staff-mfa');
+const { isStaffSessionRevoked } = require('../services/staff-token-revocation');
 
 function isStaffAccessToken(decoded) {
   return decoded?.type === 'access'
@@ -42,14 +43,33 @@ function mfaEnrollmentRouteAllowed(req) {
     || routePath === '/api/admin/auth/mfa/totp/confirm';
 }
 
+function isActiveStaffAccount(tech) {
+  return Boolean(tech && tech.employment_status === 'active' && ['admin', 'technician'].includes(tech.role));
+}
+
+function isLogoutRoute(req) {
+  const routePath = `${req.baseUrl || ''}${req.path || ''}`.replace(/\/+$/, '');
+  return routePath === '/api/admin/auth/logout' && (!req.method || req.method === 'POST');
+}
+
+function verifyAccessToken(rawToken, allowExpired) {
+  return allowExpired
+    ? jwt.verify(rawToken, config.jwt.secret, { algorithms: ['HS256'], ignoreExpiration: true })
+    : jwt.verify(rawToken, config.jwt.secret);
+}
+
 async function adminAuthenticate(req, res, next) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Admin authentication required' });
   }
 
+  const logoutRequest = isLogoutRoute(req);
   try {
-    const decoded = jwt.verify(authHeader.split(' ')[1], config.jwt.secret);
+    // Ordinary single-device sign-out accepts a validly signed EXPIRED staff
+    // access JWT so signing out after the 12h access window still revokes and
+    // clears the 30-day HttpOnly waves_admin_refresh cookie.
+    const decoded = verifyAccessToken(authHeader.split(' ')[1], logoutRequest);
     if (!isStaffAccessToken(decoded)) return res.status(401).json({ error: 'Invalid token type' });
     if (!decoded.technicianId) return res.status(401).json({ error: 'Invalid admin token' });
     if (decoded.scope === 'terminal') return res.status(401).json({ error: 'Terminal-scoped token not accepted here' });
@@ -57,11 +77,13 @@ async function adminAuthenticate(req, res, next) {
     const tech = await db('technicians').where({ id: decoded.technicianId }).first();
     // Sign-in follows employment_status alone (prospective = not started,
     // inactive = offboarded); field eligibility is a separate question.
-    if (!tech || tech.employment_status !== 'active') return res.status(401).json({ error: 'Account not found or inactive' });
-    if (!['admin', 'technician'].includes(tech.role)) {
+    if (!isActiveStaffAccount(tech)) {
       return res.status(401).json({ error: 'Account not found or inactive' });
     }
     if (!staffTokenVersionMatches(decoded, tech)) {
+      return res.status(401).json({ error: 'Session has been revoked', code: 'TOKEN_REVOKED' });
+    }
+    if (!logoutRequest && await isStaffSessionRevoked(decoded)) {
       return res.status(401).json({ error: 'Session has been revoked', code: 'TOKEN_REVOKED' });
     }
     if (tech.must_change_password && !passwordChangeRouteAllowed(req)) {
@@ -70,9 +92,11 @@ async function adminAuthenticate(req, res, next) {
         code: 'PASSWORD_CHANGE_REQUIRED',
       });
     }
-    const mfaBlock = sessionMfaBlock(decoded, tech);
-    if (mfaBlock && !(mfaBlock.code === 'MFA_ENROLLMENT_REQUIRED' && mfaEnrollmentRouteAllowed(req))) {
-      return res.status(mfaBlock.status).json({ error: mfaBlock.error, code: mfaBlock.code });
+    if (!logoutRequest) {
+      const mfaBlock = sessionMfaBlock(decoded, tech);
+      if (mfaBlock && !(mfaBlock.code === 'MFA_ENROLLMENT_REQUIRED' && mfaEnrollmentRouteAllowed(req))) {
+        return res.status(mfaBlock.status).json({ error: mfaBlock.error, code: mfaBlock.code });
+      }
     }
 
     req.technician = tech;
@@ -116,9 +140,9 @@ async function verifyStaffBearer(req) {
     if (!decoded.technicianId) return null;
     if (decoded.scope === 'terminal') return null;
     const tech = await db('technicians').where({ id: decoded.technicianId }).first();
-    if (!tech || tech.employment_status !== 'active') return null;
-    if (!['admin', 'technician'].includes(tech.role)) return null;
+    if (!isActiveStaffAccount(tech)) return null;
     if (!staffTokenVersionMatches(decoded, tech)) return null;
+    if (await isStaffSessionRevoked(decoded)) return null;
     if (tech.must_change_password) return null;
     if (sessionMfaBlock(decoded, tech)) return null;
     return tech;

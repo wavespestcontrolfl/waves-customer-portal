@@ -201,12 +201,17 @@ const TOLD_ROW_COLUMNS = [
  */
 async function toldLockFacts(trx, deps, { row, id, dateStr }) {
   const levels = await promiseLevelFacts(trx, deps, { id, dateStr });
-  // askRecorded: the app records whether the customer asked for the time (owner 2026-11-22): a set time (the visit may not
-  // be promised as a day only) stops the write as set_time, and an answer that cannot be read (a thrown read included) as
-  // set_time_unread.
-  const ask = { askRecorded: true, setTime: await deps.loadSetTime(trx, [{ id }], deps.now()) };
+  // Unified aggressive nightly locks (owner 2026-11-29): matches 4:10 AM auto-dispatch.
+  // Explicit customer_asked_time / Waves Assessment / staff_lock (via isPersonPlacedVisit)
+  // and told-hour promises (with +0..+2 hr slide) stay fixed; leftover set_time and
+  // first_or_one_time freezes on un-told stops no longer block 4:40 AM.
   const verdict = await deps.isPersonPlacedVisit({ ...row, scheduled_date: dateStr }, trx);
-  return { toldLock: true, ...levels, ...ask, personPlaced: new Set(!verdict || verdict.placed !== false ? [id] : []) };
+  return {
+    toldLock: true,
+    unifiedNightLocks: true,
+    ...levels,
+    personPlaced: new Set(!verdict || verdict.placed !== false ? [id] : []),
+  };
 }
 
 
@@ -355,15 +360,19 @@ async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, f
 }
 
 /** The final state, in this transaction, must pass the app's occupancy predicate for every moved visit (the others at their new hours too). */
-async function assertNoClash(trx, deps, { dateStr, techId, written, route = null, fresh = null, env = null }) {
+async function assertNoClash(trx, deps, { dateStr, techId, written, route = null, fresh = null, env = null, excludeServiceIds = [] }) {
   const { sharedArrivalWindowsLive, isHardConflictRow } = require('../scheduling/shared-arrival-windows');
   const sharedLive = sharedArrivalWindowsLive() && Boolean(route);
   const allowedIds = sharedLive ? new Set((route.order || []).map(String)) : null;
+  const callerExcluded = Array.isArray(excludeServiceIds) ? excludeServiceIds.map(String).filter(Boolean) : [];
   let sharedClashSeen = false;
   for (const w of written) {
-    const excludeServiceIds = w.coVisitIds && w.coVisitIds.length > 1 ? w.coVisitIds : [w.id];
+    const ownExcluded = w.coVisitIds && w.coVisitIds.length > 1 ? w.coVisitIds : [w.id];
+    const rowExcludeIds = callerExcluded.length
+      ? [...new Set([...ownExcluded.map(String), ...callerExcluded])]
+      : ownExcluded;
     const clashes = await deps.findConflicts({
-      db: trx, date: dateStr, windowStart: w.start, windowEnd: w.end, excludeServiceIds, technicianId: techId, excludeStatuses: deps.occupancyExcludeStatuses,
+      db: trx, date: dateStr, windowStart: w.start, windowEnd: w.end, excludeServiceIds: rowExcludeIds, technicianId: techId, excludeStatuses: deps.occupancyExcludeStatuses,
     });
     if (!clashes.length) continue;
     if (!sharedLive) throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
@@ -377,8 +386,9 @@ async function assertNoClash(trx, deps, { dateStr, techId, written, route = null
   }
 }
 
-/** Writes route_order = position for the technician's live stops, in the accepted order, and reads the numbers back. */
-async function writeRouteOrder(trx, deps, { dateStr, techId, order, finalStarts }) {
+/** Writes route_order = position for the technician's live stops (or NULL beyond the 14-day horizon), and reads back. */
+async function writeRouteOrder(trx, deps, { dateStr, techId, order, finalStarts, now = null }) {
+  const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
   const rows = await require('../visit-hold').excludeHeld(trx('scheduled_services')
     .where({ scheduled_date: dateStr, technician_id: techId })
     .whereNotIn('status', deps.excludedStatuses), 'scheduled_services')
@@ -388,6 +398,12 @@ async function writeRouteOrder(trx, deps, { dateStr, techId, order, finalStarts 
   if (rows.length !== want.size || rows.some((r) => !want.has(String(r.id)))) throw coded('ROUTE_CHANGED', 'the technician\'s stops are not the planned ones');
   for (const r of rows) {
     if (norm5(r.window_start) !== minToHhmm(finalStarts.get(String(r.id)))) throw coded('ROUTE_CHANGED', 'a stop is not on its planned hour');
+  }
+  if (isBeyondRouteOrderHorizon(dateStr, now || deps.now())) {
+    if (order.length) {
+      await trx('scheduled_services').whereIn('id', order).whereNotNull('route_order').update({ route_order: null });
+    }
+    return;
   }
   for (const [i, id] of order.entries()) {
     await trx('scheduled_services').where({ id }).whereRaw('route_order IS DISTINCT FROM ?', [i + 1]).update({ route_order: i + 1 });
@@ -407,7 +423,9 @@ async function writeDay(trx, deps, { dateStr, techId, fresh, moves, route, env =
   for (const move of moves) await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart, allowSameTechSameCustomer: true });
   const written = await writeMoves(trx, deps, { dateStr, moves });
   await assertNoClash(trx, deps, { dateStr, techId, written, route, fresh, env });
-  await writeRouteOrder(trx, deps, { dateStr, techId, order: route.order, finalStarts: route.finalStarts });
+  await writeRouteOrder(trx, deps, {
+    dateStr, techId, order: route.order, finalStarts: route.finalStarts, now: (env && env.runNow) || deps.now(),
+  });
   // The applied marker commits WITH the hours, before any post-commit effect: a crash right after the commit still
   // leaves an applied plan that reconcileApplied repairs (self-booking snapshot, visit record, reminders).
   if (planId) {

@@ -89,7 +89,7 @@ test('catalog rows add the short label, stock unit, formulation and a numeric st
   expect(seen.catalogWhere).toEqual({ active: true });
   expect(seen.catalogColumns).toEqual(expect.arrayContaining([
     'id', 'name', 'category', 'default_rate', 'rate_unit', 'default_rate_per_1000', 'max_label_rate_per_1000',
-    'application_method', 'display_name', 'inventory_unit', 'inventory_on_hand', 'formulation',
+    'application_method', 'display_name', 'inventory_unit', 'inventory_on_hand', 'formulation', 'epa_reg_number',
   ]));
   expect(result.products).toEqual([
     { id: 'p-taurus', name: 'Taurus SC', display_name: 'Taurus', inventory_unit: 'fl_oz', inventory_on_hand: 12.5 },

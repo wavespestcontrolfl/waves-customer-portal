@@ -62,13 +62,15 @@ maybeDescribe('follow-up due alerts (live Postgres)', () => {
   }
 
   // A flagged follow-up: the completed source visit plus its dispatch card, created 2026-10-20.
-  async function flagged({ due, resolved = false, customerOver = {} }) {
+  async function flagged({ due, resolved = false, customerOver = {}, serviceType = 'Quarterly Pest Control Service', visitOver = {} }) {
     const customerId = await customer(customerOver);
-    const sourceId = await visit(customerId, { day: '2026-10-20', createdAt: '2026-10-01T12:00:00Z' });
+    const sourceId = await visit(customerId, {
+      day: '2026-10-20', createdAt: '2026-10-01T12:00:00Z', over: { service_type: serviceType, ...visitOver },
+    });
     const [alert] = await db('dispatch_alerts').insert({
       type: 'follow_up_needed', severity: 'info', job_id: sourceId, created_at: '2026-10-20T15:00:00Z',
       resolved_at: resolved ? '2026-10-25T15:00:00Z' : null,
-      payload: JSON.stringify({ customerId, serviceType: 'Quarterly Pest Control Service', suggestedFollowupDate: due }),
+      payload: JSON.stringify({ customerId, serviceType, suggestedFollowupDate: due }),
     }).returning('id');
     cards.push(alert.id);
     return { cardId: alert.id, customerId, sourceId };
@@ -149,5 +151,35 @@ maybeDescribe('follow-up due alerts (live Postgres)', () => {
     expect(backRows[0].read_at).toBeNull();
     expect(backRows[0].done_at).toBeNull();
     expect(backRows[0].metadata).toMatchObject({ autoCleared: false, recurrenceGeneration: 1 });
+  });
+
+  test('different-program visit does not clear a rodent follow-up card; same-program visit does', async () => {
+    const rodent = await flagged({
+      due: '2026-11-02',
+      serviceType: 'Rodent Trapping Service',
+      visitOver: { service_key_snapshot: 'rodent_trapping' },
+    });
+    // A newer quarterly pest visit is a different program — card must remain uncovered and raise its own alert.
+    await visit(rodent.customerId, {
+      day: '2026-11-05',
+      createdAt: '2026-10-25T12:00:00Z',
+      over: { service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly' },
+    });
+
+    await run();
+    const openRows = await ownRows(rodent.cardId);
+    expect(openRows).toHaveLength(1);
+    expect(openRows[0].done_at).toBeNull();
+
+    // Booking a same-program rodent follow-up closes the open alert.
+    await visit(rodent.customerId, {
+      day: '2026-11-06',
+      createdAt: '2026-11-02T14:00:00Z',
+      over: { service_type: 'Rodent Trapping Follow-Up Visit Service', service_key_snapshot: 'rodent_trapping_followup' },
+    });
+    await run(new Date('2026-11-02T14:30:00Z'));
+    const [closedRow] = await ownRows(rodent.cardId);
+    expect(closedRow.done_at).not.toBeNull();
+    expect(closedRow.metadata).toMatchObject({ autoCleared: true, autoClearedReason: 'followup_booked' });
   });
 });

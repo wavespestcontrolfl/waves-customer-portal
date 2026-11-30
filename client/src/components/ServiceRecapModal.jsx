@@ -304,7 +304,7 @@ export default function ServiceRecapModal({
 
   // Taurus SC's label limit: a warning (never a block) when it is selected over the limit, else the line
   // saying the house mix left it off (over the limit, or this year's count unavailable). Null when the count is under the limit.
-  const taurusNote = taurusYearlyNote(taurusYearlyOf(ctx?.taurusYearly), [...selected].flatMap((id) => taurusWarningRows(productById.get(id), rates[id], recordedLedger[id])), { mixVisit: houseMixSeeded });
+  const taurusNote = taurusYearlyNote(taurusYearlyOf(ctx?.taurusYearly), [...selected].flatMap((id) => taurusWarningRows(productById.get(id), rates[id], recordedLedger[id])), { mixVisit: houseMixSeeded, countChecked: Boolean(ctx) });
 
   const [restoredNames, setRestoredNames] = useState({});
   const draft = useServiceRecapDraft({

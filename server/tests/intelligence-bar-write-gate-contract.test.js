@@ -727,7 +727,7 @@ const UNCONFIRMED_CALLS = [
     // cancel_plan's preview needs the customer to EXIST (create_customer's
     // duplicate check needs it to be missing), so it carries its own seed —
     // merged on top of SEED for this call only.
-    ['tools', 'executeTool', 'cancel_plan', { customer_id: '00000000-0000-0000-0000-00000000c001' }, {
+    ['tools', 'executeTool', 'cancel_plan', { customer_id: '00000000-0000-0000-0000-00000000c001', reason_code: 'price' }, {
       customers: [{
         id: '00000000-0000-0000-0000-00000000c001', first_name: 'Pat', last_name: 'Tester',
         phone: '9415550100', email: 'pat@example.com', active: true, pipeline_stage: 'active_customer',

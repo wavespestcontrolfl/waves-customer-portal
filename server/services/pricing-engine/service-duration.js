@@ -500,20 +500,36 @@ function isTermiteInstallPresent(line = {}, estData = {}) {
   return !!(installPrice || line.ownership === 'rent' || line.installation);
 }
 
-function propertyFromEstimateData(estData = {}) {
-  const engineProperty = estData?.engineResult?.property || estData?.property || {};
-  const inputs = estData?.engineInputs || {};
-  return {
-    ...engineProperty,
-    stories: engineProperty.stories ?? inputs.stories,
-    roofType: engineProperty.roofType ?? inputs.roofType,
-    homeSqFt: engineProperty.homeSqFt ?? inputs.homeSqFt,
-    footprint: engineProperty.footprint ?? inputs.footprint,
-    turfSf: engineProperty.turfSf ?? inputs.turfSf ?? inputs.measuredTurfSf ?? inputs.lawnSqFt,
-    lawnSqFt: engineProperty.lawnSqFt ?? inputs.lawnSqFt,
-    lotSqFt: engineProperty.lotSqFt ?? inputs.lotSqFt,
-    mosquitoTreatableSqFt: engineProperty.mosquitoTreatableSqFt ?? inputs.mosquitoTreatableSqFt,
-  };
+const PROPERTY_INPUT_KEYS = ['stories', 'roofType', 'homeSqFt', 'footprint', 'turfSf', 'lawnSqFt', 'lotSqFt', 'mosquitoTreatableSqFt'];
+
+function resolveBaseProperty(estData, authoritative, pricingAuthority) {
+  const auth = authoritative ?? authoritativeContainerFor(estData, pricingAuthority);
+  const authProperty = auth?.property || auth?.results?.property || null;
+  if (authProperty) return { base: authProperty, auth };
+  if (estData?.property) return { base: estData.property, auth };
+  const allowEngineFallback = !isServerAuthority(estData, pricingAuthority)
+    && !(auth && auth !== estData?.engineResult);
+  return { base: (allowEngineFallback && estData?.engineResult?.property) || {}, auth };
+}
+
+function lawnMetaSqFtOf(auth) {
+  if (!auth || typeof auth !== 'object') return null;
+  const nested = auth.results && auth.results.lawnMeta;
+  const direct = auth.lawnMeta;
+  return positiveNumber(nested && nested.lsf) ?? positiveNumber(direct && direct.lsf);
+}
+
+function propertyFromEstimateData(estData = {}, { authoritative = null, pricingAuthority = null } = {}) {
+  const { base, auth } = resolveBaseProperty(estData, authoritative, pricingAuthority);
+  const inputs = (estData && (estData.inputs || estData.engineInputs)) || {};
+  const lawnMetaSqFt = lawnMetaSqFtOf(auth);
+  const merged = { ...base };
+  for (const key of PROPERTY_INPUT_KEYS) {
+    if (merged[key] == null && inputs[key] != null) merged[key] = inputs[key];
+  }
+  if (merged.turfSf == null) merged.turfSf = lawnMetaSqFt ?? inputs.measuredTurfSf ?? inputs.lawnSqFt;
+  if (merged.lawnSqFt == null && lawnMetaSqFt != null) merged.lawnSqFt = lawnMetaSqFt;
+  return merged;
 }
 
 function collectRemovedServiceKeys(estData = {}) {
@@ -785,7 +801,7 @@ function selectRecurringVisitRows(rows, { combinedVisits } = {}) {
 function estimateVisitDurationSummary(estimateOrData = {}, options = {}) {
   const { estData, pricingAuthority, showOneTimeOption } = unpackEstimateInput(estimateOrData, options);
   const serviceMode = options.serviceMode === 'one_time' ? 'one_time' : 'recurring';
-  const property = propertyFromEstimateData(estData);
+  const property = propertyFromEstimateData(estData, { pricingAuthority });
   const allRows = activeDurationRows(estData, { serviceMode, pricingAuthority, showOneTimeOption });
   const rows = serviceMode === 'one_time'
     ? allRows
@@ -837,7 +853,7 @@ function engineFallbackMinutesForMappedLine(mappedRow, data, { targetService, pr
 
 function resolveDurationForMappedLine(mappedRow = {}, estData = {}, { isInstall = false, pricingAuthority = null } = {}) {
   const data = parseEstimateDataSafe(estData);
-  const property = propertyFromEstimateData(data);
+  const property = propertyFromEstimateData(data, { pricingAuthority });
   const targetService = inferCanonicalServiceKey(mappedRow);
   const treatInstall = isInstall || TERMITE_INSTALL_KEYS.has(targetService);
   const direct = estimateLineOnSiteMinutes(mappedRow, { property, isInstall: treatInstall });

@@ -2404,7 +2404,7 @@ async function makeRoomOfferSlot(args, { durationMinutes }) {
   try {
     // The finder and the card's technician name, both inside the page's one wait.
     const build = async () => {
-      const found = await require('./scheduling/booking-make-room').findMakeRoomOffers(args);
+      const found = await require('./scheduling/booking-make-room').findMakeRoomOffers({ ...args, includeSavingPass: true });
       const earliest = found?.hours?.[0];
       if (!earliest) return null;
       let name = null;
@@ -2446,6 +2446,7 @@ const BEST_TIMES_CARDS = 3;
 // (GATE_MAKE_ROOM_LATER_DAYS: a day with no free time after the first free day) is one more choice on its own day, not a
 // best time: it goes after the first BEST_TIMES_CARDS cards, and always inside the list.
 function withMakeRoomSlot(selected, makeRoomSlot, { pool, total }) {
+  if (selected.some((s) => s.date === makeRoomSlot.date && s.windowStart === makeRoomSlot.windowStart)) return selected;
   const firstFreeDay = (pool || []).map((slot) => slot?.date).filter(Boolean).sort()[0] ?? null;
   if (firstFreeDay == null || makeRoomSlot.date < firstFreeDay) return [makeRoomSlot, ...selected].slice(0, total);
   const at = Math.max(0, Math.min(BEST_TIMES_CARDS, selected.length, total - 1));

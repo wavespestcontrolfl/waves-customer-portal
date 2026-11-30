@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { io } from 'socket.io-client';
+import { ADMIN_TOKEN_REFRESHED_EVENT } from '../lib/adminAuth';
 import { useDispatchAlerts, mergeHydration, RESYNC_DEBOUNCE_MS } from './useDispatchAlerts';
 
 const socketHandlers = vi.hoisted(() => ({}));
@@ -250,7 +252,13 @@ describe('cleanup', () => {
     const hook = await loaded();
     act(() => { window.dispatchEvent(new Event('focus')); }); // timer pending
     hook.unmount();
-    expect(socketOff.mock.calls.map((c) => c[0]).sort()).toEqual(['connect', 'dispatch:alert', 'dispatch:alert_resolved']);
+    expect(socketOff.mock.calls.map((c) => c[0]).sort()).toEqual([
+      'auth:revoked',
+      'connect',
+      'connect_error',
+      'dispatch:alert',
+      'dispatch:alert_resolved',
+    ]);
     expect(socketDisconnect).toHaveBeenCalled();
     expect(removeWin.mock.calls.map((c) => c[0])).toEqual(expect.arrayContaining(['focus', 'online']));
     expect(removeDoc.mock.calls.map((c) => c[0])).toContain('visibilitychange');
@@ -259,6 +267,19 @@ describe('cleanup', () => {
     expect(fetch).not.toHaveBeenCalled();
     removeWin.mockRestore();
     removeDoc.mockRestore();
+  });
+
+  it('reauthenticates the socket with the fresh token after silent token refresh', async () => {
+    const hook = await loaded();
+    io.mockClear();
+    socketDisconnect.mockClear();
+    localStorage.setItem('waves_admin_token', 'refreshed-jwt');
+    act(() => {
+      window.dispatchEvent(new CustomEvent(ADMIN_TOKEN_REFRESHED_EVENT, { detail: { token: 'refreshed-jwt' } }));
+    });
+    expect(socketDisconnect).toHaveBeenCalledTimes(1);
+    expect(io).toHaveBeenCalledWith(expect.objectContaining({ auth: { token: 'refreshed-jwt' } }));
+    hook.unmount();
   });
 });
 

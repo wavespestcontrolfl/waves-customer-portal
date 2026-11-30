@@ -34,6 +34,7 @@ describe('composeStatement', () => {
       pay: {
         regularPayCents: 683800, overtimePayCents: 50000, ptoPayCents: 20000, holidayPayCents: 10000, minimumWeekPayCents: 0, holidayWorkPremiumCents: 0,
         commissionCents: 60000, reviewBonusCents: 4500, healthAllowanceCents: 30000, productionShareCents: 16200,
+        monthlyScoreBonusCents: 0, seasonTopPrizeCents: 0,
         seasonBonusCents: 80000, stayBonusCents: 10000, decemberGiftCents: 30000,
         lineOvertimePremiumCents: 5500, otherCents: 0, grossCents: 1000000,
       },

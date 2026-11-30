@@ -65,7 +65,7 @@ const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy')
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
 const { annotateRowRamps, normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { dayDepartureMinutes } = require('../scheduling/departure-time');
-const { baseWorkDuration, workDuration, currentOrder, promisedWindowOrder, staleOrderReasons } = require('../route-reorder-window-fit');
+const { baseWorkDuration, workDuration, currentOrder, promisedWindowOrder, staleOrderReasons, effectiveDayOrder } = require('../route-reorder-window-fit');
 const { getCustomerSchedulingPreferences } = require('../auto-dispatch/preferences');
 const { windowByKey } = require('../auto-dispatch/dry-time');
 const RouteOptimizer = require('../route-optimizer');
@@ -360,7 +360,20 @@ function withinToldShift(row, toldStart, toldCap) {
   return start >= told && start <= toldShiftEnd(row.id, told, toldCap);
 }
 
-function toldLockReason(row, { told, personPlaced, dayTold, askRecorded, setTime, toldStart, toldCap }) {
+function unifiedToldLockReason(row, { told, personPlaced, toldStart, toldCap }) {
+  const shift = withinToldShift(row, toldStart, toldCap);
+  if (!personPlaced || personPlaced.has(row.id)) return 'person_placed';
+  if (!shift && (!told || told.has(row.id))) return 'time_told';
+  return null;
+}
+
+function toldLockReason(row, ctx) {
+  // Unified aggressive nightly lock rule (owner 2026-11-29 /grill-me): matches 4:10 AM
+  // auto-dispatch. Only explicit customer_asked_time / Waves Assessment / staff_lock
+  // (personPlaced, fail closed) and told-hour promises (with +0..+2 hr window slide)
+  // lock a stop; un-told online bookings, reschedules, first visits, and one-time visits move freely.
+  if (ctx.unifiedNightLocks === true) return unifiedToldLockReason(row, ctx);
+  const { told, personPlaced, dayTold, askRecorded, setTime, toldStart, toldCap } = ctx;
   if (askRecorded === true) {
     const set = setTime ? setTime.get(row.id) : 'set_time_unread';
     if (set) return set;
@@ -481,13 +494,19 @@ function dryWindowPref(info) {
   return window ? { startMin: window.startMin, endMin: window.endMin } : null;
 }
 
-/** The stop's hard time window as { startMin, endMin }: the customer's explicit one, else the dry window, else null. Throws when the read fails. */
-async function loadPref(conn, row) {
-  if (row.customer_id == null) return null;
+/** The stop's time window and its origin ('customer' explicit preference vs soft 'dry_time' rain preference). */
+async function loadPrefWithSource(conn, row) {
+  if (row.customer_id == null) return { pref: null, source: null };
   const prefs = await getCustomerSchedulingPreferences(row.customer_id, row.service_type, conn);
   const window = prefs && prefs.preferred_time_window;
-  if (window) return { startMin: window.startMin, endMin: window.endMin };
-  return dryWindowPref(prefs && prefs.dry_time);
+  if (window) return { pref: { startMin: window.startMin, endMin: window.endMin }, source: 'customer' };
+  const dry = dryWindowPref(prefs && prefs.dry_time);
+  return dry ? { pref: dry, source: 'dry_time' } : { pref: null, source: null };
+}
+
+/** The stop's hard time window as { startMin, endMin }: the customer's explicit one, else the dry window, else null. Throws when the read fails. */
+async function loadPref(conn, row) {
+  return (await loadPrefWithSource(conn, row)).pref;
 }
 
 /** Adds the preference to each movable stop; one that cannot be read becomes FIXED (fail closed). */
@@ -495,12 +514,30 @@ async function attachPrefs(conn, entries) {
   for (const entry of entries) {
     if (entry.why) continue;
     try {
-      entry.pref = await loadPref(conn, entry.row);
+      const loaded = await loadPrefWithSource(conn, entry.row);
+      entry.pref = loaded.pref;
+      entry.prefSource = loaded.source;
     } catch (err) {
       entry.why = 'pref_unknown';
       logger.warn(`[day-replan] preference read failed for a stop (${err.message}); it stays fixed`);
     }
   }
+}
+
+/**
+ * Fallback entries when soft morning dry_time makes a busy 1-stop/hour day mathematically
+ * infeasible (e.g. 5+ outdoor stops inside 4 morning hours): drops ONLY soft dry_time
+ * prefs while keeping every explicit customer preference and told-hour +0..+2 hr band intact.
+ */
+function relaxDryTimeEntries(entries, dayContext) {
+  const relaxed = entries.map((entry) => {
+    if (entry.prefSource !== 'dry_time') return { ...entry };
+    const hasToldStart = dayContext.toldStart && Number.isFinite(dayContext.toldStart.get(entry.row.id));
+    const why = entry.why === 'time_told' && hasToldStart ? null : entry.why;
+    return { ...entry, why, pref: null, prefSource: null };
+  });
+  limitToldShift(relaxed, dayContext.toldStart, dayContext.toldCap);
+  return relaxed;
 }
 
 /**
@@ -659,12 +696,21 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
   const blocks = await loadBlocks(conn, dateStr, techId);
   if (blocksWholeDay(blocks, env.openMin, env.closeMin)) return { skip: { reason: 'DAY_BLOCKED' } };
   const origin = homeFromMap(env.techHomes, techId);
-  const techCtx = { ...dayContext, allowSameTechSameCustomer: true };
-  const entries = rows.map((row) => ({ row, why: fixedReason(row, techCtx) || outsideShift(row, env.shift), pref: null }));
+  const techCtx = { ...dayContext, allowSameTechSameCustomer: true, unifiedNightLocks: true };
+  const entries = rows.map((row) => ({ row, why: fixedReason(row, techCtx) || outsideShift(row, env.shift), pref: null, prefSource: null }));
   await attachPrefs(conn, entries);
   limitToldShift(entries, dayContext.toldStart, dayContext.toldCap);
-  const planned = planEntries(env, { rows, entries, blocks, origin, techId, dayContext });
-  const plan = { entries, blocks, origin, dayContext, ...planned, hash: versionHash(dayContext.allRows) };
+  let effectiveEntries = entries;
+  let planned = planEntries(env, { rows, entries: effectiveEntries, blocks, origin, techId, dayContext });
+  if (!planned.result.best && entries.some((e) => e.prefSource === 'dry_time')) {
+    const relaxedEntries = relaxDryTimeEntries(entries, dayContext);
+    const retry = planEntries(env, { rows, entries: relaxedEntries, blocks, origin, techId, dayContext });
+    if (retry.result.best) {
+      effectiveEntries = relaxedEntries;
+      planned = retry;
+    }
+  }
+  const plan = { entries: effectiveEntries, blocks, origin, dayContext, ...planned, hash: versionHash(dayContext.allRows) };
   // The day's own bounds ride with the plan when a shift or shared-window policy set them (boundsOf / apply.js).
   if (env !== runEnv) {
     Object.assign(plan, {
@@ -1037,6 +1083,44 @@ async function applyPlan(conn, env, { dateStr, techId, plan, planId, summary }) 
   return outcome;
 }
 
+/**
+ * Repairs stale, partly numbered, or clock-inverted route_order values on a day
+ * inside the 14-day horizon when no hour shift was accepted (0 hour changes, 0
+ * customer comms). Acquires the tech-day lock, verifies versionHash, and writes
+ * clean 1..N numbers in effectiveDayOrder (ascending clock order with existing
+ * route_order as same-hour tiebreak).
+ */
+async function repairStaleDayOrder(conn, env, { dateStr, techId, staleReasons, hash }) {
+  const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
+  if (!staleReasons || !staleReasons.length || !env.deps || typeof conn.transaction !== 'function') return false;
+  if (isBeyondRouteOrderHorizon(dateStr, env.runNow || env.deps.now())) return false;
+  try {
+    return await conn.transaction(async (trx) => {
+      if (!await env.deps.lockTechDays(trx, [{ techId, date: dateStr }])) return false;
+      const freshRows = await env.deps.loadDayRows(trx, dateStr);
+      if (!freshRows || versionHash(freshRows) !== hash) return false;
+      const techRows = freshRows.filter((r) => String(r.technician_id || '') === String(techId));
+      if (techRows.length < 2 || skipReason(techRows)) return false;
+      const freshStale = staleOrderReasons(techRows, techRows, { futureDay: true });
+      if (!freshStale.length) return false;
+      const cleanOrder = effectiveDayOrder(techRows);
+      for (let i = 0; i < cleanOrder.length; i += 1) {
+        await trx('scheduled_services')
+          .where({ id: cleanOrder[i].id, scheduled_date: dateStr, technician_id: techId })
+          .whereNotIn('status', EXCLUDED_STATUSES)
+          .whereNull('reservation_expires_at')
+          .whereRaw('route_order IS DISTINCT FROM ?', [i + 1])
+          .update({ route_order: i + 1 });
+      }
+      logger.info(`[day-replan] ${dateStr} tech ${techId}: repaired stale route_order (${freshStale.join(',')}, ${cleanOrder.length} stops)`);
+      return true;
+    });
+  } catch (err) {
+    logger.warn(`[day-replan] ${dateStr} tech ${techId}: stale route_order repair skipped (${err.message})`);
+    return false;
+  }
+}
+
 /** Returns true when apply mode attempted writes for the day (its rows may have changed). */
 async function planTechDay(conn, env, { dateStr, techId, rows, dayContext }, summary) {
   const plan = await computeTechDay(conn, env, { dateStr, techId, rows, dayContext });
@@ -1070,7 +1154,10 @@ async function planTechDay(conn, env, { dateStr, techId, rows, dayContext }, sum
     summary.savedMin += verdict.savedMin;
     summary.changedVisits += result.changes.length;
   }
-  if (!apply || !verdict.accepted) return false;
+  if (!apply) return false;
+  if (!verdict.accepted) {
+    return repairStaleDayOrder(conn, env, { dateStr, techId, staleReasons, hash: plan.hash });
+  }
   const outcome = await applyPlan(conn, env, { dateStr, techId, plan, planId, summary });
   return outcome.status !== 'skipped';
 }
@@ -1153,6 +1240,7 @@ async function buildEnv(conn, { apply, runId, deps, now }) {
   const sharedWindowsMode = sharedArrivalWindowsMode();
   return {
     runId,
+    runNow: now,
     mode: apply ? 'apply' : 'shadow',
     techHomes: await loadTechStartPoints(conn),
     departureMin: await dayDepartureMinutes(conn),
@@ -1251,6 +1339,6 @@ function applyDeps() {
 module.exports = { runDayReplanIfEnabled, _internals: { techDayEnv, outsideShift, boundsOf, applyDeps, lockDayRows, plannerStop, buildPlannerStops, versionHash, loadDayContext, loadReminder24hOffIds, computeTechDay, rowHours, baselinesFor, loadBlocks, blocksWholeDay, dryWindowPref, blockedHoursFor, fixedReason, loadSetTime, skipReason, horizonDates, LOCK_HOURS,
   limitToldShift, toldStartsOnDate, toldFactsOf, TOLD_SHIFT_MIN,
   // The booking-time make-room check (scheduling/booking-make-room.js) reads a day, a preference and a leg the same way.
-  loadDayStops, loadPref, legMin,
+  loadDayStops, loadPref, loadPrefWithSource, relaxDryTimeEntries, repairStaleDayOrder, legMin,
   // The close-gaps measurement (owner 2026-11-18) and shared arrival window shadow comparison (owner 2026-11-29).
   measureCloseGaps, computeSharedWindowShadow, sharedHoursInPlan } };

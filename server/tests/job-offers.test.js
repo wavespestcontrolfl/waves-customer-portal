@@ -45,9 +45,11 @@ describe('dates', () => {
 });
 
 describe('defaults', () => {
-  test('are the owner rulings, with the step date from the suggested start', () => {
+  test('are the owner rulings, with no default automatic pay step', () => {
+    expect(J.DEFAULTS.stepRate).toBeNull();
+    expect(J.DEFAULTS.stepAfterDays).toBeNull();
     expect(J.defaultsFor(NOW)).toEqual({
-      jobTitle: 'Pest Control Technician', startDate: '2026-12-14', hourlyRate: 23, stepRate: 25, stepEffectiveOn: '2027-03-15',
+      jobTitle: 'Pest Control Technician', startDate: '2026-12-14', hourlyRate: 23, stepRate: null, stepEffectiveOn: null,
       hoursLine: '40 paid hours each full week, four 10-hour days, Monday to Thursday',
     });
   });
@@ -67,7 +69,8 @@ describe('validateOffer', () => {
     expect(fields({ startDate: '2026-11-18' })).toContain('startDate'); // past
     expect(fields({ startDate: '2026-12-18' })).toContain('startDate'); // Friday
     expect(fields({ startDate: '2026-12-19' })).toContain('startDate'); // Saturday
-    expect(fields({ startDate: '2026-12-17', stepEffectiveOn: '2027-03-15' })).toEqual([]); // Thursday
+    expect(fields({ startDate: '2026-12-17' })).toEqual([]); // Thursday
+    expect(fields({ startDate: '2026-12-17', stepRate: 25, stepEffectiveOn: '2027-03-15' })).toEqual([]); // Thursday with explicit step
     expect(fields({ startDate: 'soon' })).toContain('startDate');
   });
 
@@ -77,17 +80,18 @@ describe('validateOffer', () => {
     expect(fields({ hourlyRate: 23.555 })).toContain('hourlyRate');
     expect(fields({ hourlyRate: 'abc' })).toContain('hourlyRate');
     expect(run({ hourlyRate: '22.50' }).value.hourlyRate).toBe(22.5);
-    expect(fields({ stepRate: 23 })).toContain('stepRate');
-    expect(fields({ stepRate: 22 })).toContain('stepRate');
+    expect(fields({ stepRate: 23, stepEffectiveOn: '2027-03-15' })).toContain('stepRate');
+    expect(fields({ stepRate: 22, stepEffectiveOn: '2027-03-15' })).toContain('stepRate');
   });
 
   test('the step rate and step date come together or not at all, and the step date is a Monday after the start', () => {
     expect(run({ stepRate: null, stepEffectiveOn: null }).errors).toEqual([]);
     expect(run({ stepRate: null, stepEffectiveOn: null }).value).toMatchObject({ stepRate: null, stepEffectiveOn: null });
+    expect(run({ stepRate: 25, stepEffectiveOn: '2027-03-15' }).errors).toEqual([]);
     expect(fields({ stepRate: 25, stepEffectiveOn: null })).toContain('stepEffectiveOn');
     expect(fields({ stepRate: null, stepEffectiveOn: '2027-03-15' })).toContain('stepRate');
-    expect(fields({ stepEffectiveOn: '2027-03-16' })).toContain('stepEffectiveOn'); // Tuesday
-    expect(fields({ stepEffectiveOn: '2026-12-14' })).toContain('stepEffectiveOn'); // not after the start
+    expect(fields({ stepRate: 25, stepEffectiveOn: '2027-03-16' })).toContain('stepEffectiveOn'); // Tuesday
+    expect(fields({ stepRate: 25, stepEffectiveOn: '2026-12-14' })).toContain('stepEffectiveOn'); // not after the start
   });
 
   test('the title and hours line are required, bounded and never mention a check or a test', () => {
@@ -102,24 +106,27 @@ describe('validateOffer', () => {
 
 describe('mergeOfferInput', () => {
   const base = J.defaultsFor(NOW);
+  const withStep = { ...base, stepRate: 25, stepEffectiveOn: J.stepDateFor(base.startDate) };
 
-  test('only the keys a request carries change; a new start date recomputes the step date', () => {
-    expect(J.mergeOfferInput(base, { hourlyRate: 24 })).toEqual({ ...base, hourlyRate: 24 });
-    const moved = J.mergeOfferInput(base, { startDate: '2027-01-04' });
+  test('with no default step, changing startDate or hourlyRate never adds a step; with an explicit step, a new start date recomputes the step date', () => {
+    expect(J.mergeOfferInput(base, { hourlyRate: 24 })).toEqual({ ...base, hourlyRate: 24, stepRate: null, stepEffectiveOn: null });
+    expect(J.mergeOfferInput(base, { startDate: '2027-01-04' })).toMatchObject({ startDate: '2027-01-04', stepRate: null, stepEffectiveOn: null });
+    expect(J.mergeOfferInput(withStep, { hourlyRate: 24 })).toEqual({ ...withStep, hourlyRate: 24 });
+    const moved = J.mergeOfferInput(withStep, { startDate: '2027-01-04' });
     expect(moved.stepEffectiveOn).toBe('2027-04-05');
-    expect(J.mergeOfferInput(base, { startDate: '2027-01-04', stepEffectiveOn: '2027-05-03' }).stepEffectiveOn).toBe('2027-05-03');
+    expect(J.mergeOfferInput(withStep, { startDate: '2027-01-04', stepEffectiveOn: '2027-05-03' }).stepEffectiveOn).toBe('2027-05-03');
   });
 
   test('the same start date sent again keeps a negotiated raise date; a different one recomputes it', () => {
-    const negotiated = { ...base, stepEffectiveOn: addStaffWorkDays(base.stepEffectiveOn, 7) };
-    expect(J.mergeOfferInput(negotiated, { startDate: base.startDate, hoursLine: 'Four 10-hour days' }).stepEffectiveOn).toBe(negotiated.stepEffectiveOn);
+    const negotiated = { ...withStep, stepEffectiveOn: addStaffWorkDays(withStep.stepEffectiveOn, 7) };
+    expect(J.mergeOfferInput(negotiated, { startDate: withStep.startDate, hoursLine: 'Four 10-hour days' }).stepEffectiveOn).toBe(negotiated.stepEffectiveOn);
     expect(J.mergeOfferInput(negotiated, { startDate: '2027-01-04' }).stepEffectiveOn).toBe('2027-04-05');
   });
 
   test('clearing the step rate clears the step date; adding one computes it', () => {
-    expect(J.mergeOfferInput(base, { stepRate: null })).toMatchObject({ stepRate: null, stepEffectiveOn: null });
-    const none = { ...base, stepRate: null, stepEffectiveOn: null };
-    expect(J.mergeOfferInput(none, { stepRate: 26 })).toMatchObject({ stepRate: 26, stepEffectiveOn: J.stepDateFor(base.startDate) });
+    expect(J.mergeOfferInput(withStep, { stepRate: null })).toMatchObject({ stepRate: null, stepEffectiveOn: null });
+    expect(J.mergeOfferInput(base, { stepRate: 26 })).toMatchObject({ stepRate: 26, stepEffectiveOn: J.stepDateFor(base.startDate) });
+    expect(J.mergeOfferInput(base, { stepRate: 26, stepEffectiveOn: '2027-05-03' })).toMatchObject({ stepRate: 26, stepEffectiveOn: '2027-05-03' });
   });
 });
 

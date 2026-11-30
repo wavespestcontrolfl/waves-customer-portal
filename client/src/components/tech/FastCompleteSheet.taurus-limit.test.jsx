@@ -106,4 +106,12 @@ describe('FastCompleteSheet Taurus yearly limit', () => {
     expect(screen.getByText("Over the label's yearly Taurus limit at this home.")).toBeTruthy();
     expect(screen.queryByText(/Taurus left out/)).toBeNull();
   });
+
+  test('adding Taurus back from the picker when the count is unknown keeps a warn-only unknown-history notice', async () => {
+    await open(null);
+    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
+    const picker = screen.getByRole('dialog', { name: 'Add a product' });
+    fireEvent.click(within(picker).getByRole('button', { name: /^Taurus SC\b/ }));
+    expect(screen.getByText("This year's Taurus count is unavailable. Confirm this home is still within the label's yearly limit before applying.")).toBeTruthy();
+  });
 });

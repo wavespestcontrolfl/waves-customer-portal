@@ -44,20 +44,46 @@ const { etDateString, dateOnlyString } = require('../utils/datetime-et');
 // close-out warning (client lib/taurus-yearly-limit.js) reads an application as this count does.
 const { TAURUS_LOW_RATE_SINCE, taurusConcentration } = require('../../shared/taurus-concentration.cjs');
 
-// The close-out picker's own identity rule (client lib/taurus-yearly-limit.js: /^taurus\s*sc\b/i on the trimmed name).
+// The close-out picker's own identity rule (client lib/taurus-yearly-limit.js: /^taurus\s*sc\b/i on the trimmed name)
+// plus EPA Reg. No. 53883-279 so renamed catalog rows still count toward the perimeter pest label cap.
 const TAURUS_NAME_PATTERN = '^\\s*taurus\\s*sc\\M';
+const TAURUS_EPA_REG = '53883-279';
+const TAURUS_EPA_PATTERN = '(^|[^0-9])53883-279([^0-9]|$)';
+// Subterranean termite trenching / rodding / pre-slab treatments fall under the separate termite section of
+// EPA 53883-279 and must NOT consume the home's exterior perimeter pest allowance.
+// Combined pest + termite bait monitoring visits (e.g. legacy pest_termite_bait_quarterly) and bait/inspection
+// visits still apply perimeter-pest Taurus sprays and MUST remain counted.
+const TERMITE_METHOD_PATTERN = '(trench|sub[_ -]?slab|pre[_ -]?slab|soil[_ -]?barrier|termite[_ -]?(liquid|trench))';
+const TERMITE_KEY_PATTERN = '^termite_(liquid|trench|pre|slab|sub_?slab|soil|barrier)';
+const TERMITE_SERVICE_PATTERN = '\\y(subterranean\\s+termite|termite\\s+(liquid|trench|trenching|pre[- ]?treat|pretreat|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|sub[- ]?slab)\\y';
+const NON_LIQUID_TERMITE_PATTERN = '\\y(pest|bait|monitor|monitoring|inspection|wdo|renewal|bond)\\y';
 
-// The rows that count at all (not retracted, this year, a Taurus SC product): shared by the one-visit and the
-// batched reads so the two cannot disagree on what a Taurus application is.
+// The rows that count at all (not retracted, this year, a Taurus SC product by EPA 53883-279 or name,
+// excluding subterranean termite trenching / pre-slab applications): shared by the one-visit and the
+// batched reads so the two cannot disagree on what a perimeter Taurus application is.
 const COUNTED_ROWS_SQL = `
   pah.retracted_at IS NULL
     AND pah.application_date >= CAST(:yearStart AS date)
     AND pah.application_date < CAST(:nextYearStart AS date)
     AND (
-      pah.product_id IN (SELECT pc.id FROM products_catalog pc WHERE pc.name ~* :namePattern)
-      OR EXISTS (
-        SELECT 1 FROM service_products sp
-        WHERE sp.id = pah.service_product_id AND sp.product_name ~* :namePattern
+      pah.epa_registration_number ~* :epaPattern
+      OR pah.product_id IN (
+        SELECT pc.id FROM products_catalog pc
+        WHERE pc.name ~* :namePattern OR pc.epa_reg_number ~* :epaPattern
+      )
+      OR sp.product_name ~* :namePattern
+      OR sp.epa_reg_number ~* :epaPattern
+    )
+    AND NOT (
+      CONCAT_WS(' ', pah.application_method, sp.application_method) ~* :termiteMethodPattern
+      OR (
+        NOT (CONCAT_WS(' ', pah.application_method, sp.application_method) ~* 'perimeter')
+        AND NOT (LOWER(COALESCE(NULLIF(ss.service_key_snapshot, ''), NULLIF(s.service_key, ''), '')) ~* '(^pest_|bait|monitor|inspection|renewal|bond)')
+        AND NOT (CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :nonLiquidTermitePattern)
+        AND (
+          LOWER(COALESCE(NULLIF(ss.service_key_snapshot, ''), NULLIF(s.service_key, ''), '')) ~* :termiteKeyPattern
+          OR CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :termiteServicePattern
+        )
       )
     )`;
 
@@ -71,8 +97,10 @@ const LEDGER_SQL = `
          pah.quantity_unit,
          pah.dilution_rate
   FROM property_application_history pah
+  LEFT JOIN service_products sp ON sp.id = pah.service_product_id
   LEFT JOIN service_records sr ON sr.id = pah.service_record_id
   LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
+  LEFT JOIN services s ON s.id = COALESCE(ss.service_id, sr.service_id)
   WHERE ${COUNTED_ROWS_SQL}
     AND NOT EXISTS (
       SELECT 1 FROM service_records cur
@@ -101,8 +129,10 @@ const BATCH_LEDGER_SQL = `
          pah.quantity_unit,
          pah.dilution_rate
   FROM property_application_history pah
+  LEFT JOIN service_products sp ON sp.id = pah.service_product_id
   LEFT JOIN service_records sr ON sr.id = pah.service_record_id
   LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
+  LEFT JOIN services s ON s.id = COALESCE(ss.service_id, sr.service_id)
   JOIN jsonb_to_recordset(CAST(:pairs AS jsonb)) AS q(customer_id uuid, property_id uuid) ON (
     (q.property_id IS NOT NULL AND COALESCE(pah.property_id, ss.property_id) = q.property_id)
     OR (pah.customer_id = q.customer_id
@@ -158,6 +188,11 @@ async function yearAnswer(knex, visit, bounds) {
     yearStart: bounds.yearStart,
     nextYearStart: bounds.nextYearStart,
     namePattern: TAURUS_NAME_PATTERN,
+    epaPattern: TAURUS_EPA_PATTERN,
+    termiteMethodPattern: TERMITE_METHOD_PATTERN,
+    termiteKeyPattern: TERMITE_KEY_PATTERN,
+    termiteServicePattern: TERMITE_SERVICE_PATTERN,
+    nonLiquidTermitePattern: NON_LIQUID_TERMITE_PATTERN,
   });
   const rows = result?.rows;
   if (!Array.isArray(rows)) throw new Error('no rows');
@@ -257,7 +292,15 @@ async function projectTaurusEligibility(visits, { knex = db, now = new Date() } 
     await savepointRead(knex, async (k) => {
       for (const bounds of years.values()) {
         const result = await k.raw(BATCH_LEDGER_SQL, {
-          pairs: JSON.stringify(pairs), yearStart: bounds.yearStart, nextYearStart: bounds.nextYearStart, namePattern: TAURUS_NAME_PATTERN,
+          pairs: JSON.stringify(pairs),
+          yearStart: bounds.yearStart,
+          nextYearStart: bounds.nextYearStart,
+          namePattern: TAURUS_NAME_PATTERN,
+          epaPattern: TAURUS_EPA_PATTERN,
+          termiteMethodPattern: TERMITE_METHOD_PATTERN,
+          termiteKeyPattern: TERMITE_KEY_PATTERN,
+          termiteServicePattern: TERMITE_SERVICE_PATTERN,
+          nonLiquidTermitePattern: NON_LIQUID_TERMITE_PATTERN,
         });
         const byHome = new Map();
         for (const row of result.rows) {
@@ -288,5 +331,6 @@ async function projectTaurusEligibility(visits, { knex = db, now = new Date() } 
 
 module.exports = {
   taurusYearlyCount, projectTaurusEligibility, taurusEligible, applicationConcentration, etYearBounds,
-  TAURUS_LOW_RATE_SINCE, TAURUS_NAME_PATTERN,
+  TAURUS_LOW_RATE_SINCE, TAURUS_NAME_PATTERN, TAURUS_EPA_REG, TAURUS_EPA_PATTERN,
+  TERMITE_METHOD_PATTERN, TERMITE_KEY_PATTERN, TERMITE_SERVICE_PATTERN, NON_LIQUID_TERMITE_PATTERN,
 };

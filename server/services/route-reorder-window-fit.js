@@ -511,17 +511,7 @@ function staleOrderReasons(rows, members = rows, { futureDay = false } = {}) {
  * CONSECUTIVE rows (Codex #4829 r4 P1's fix, generalized to visit_id groups
  * for a caller — route-reorder.js — that never pre-groups them).
  */
-function promisedWindowOrder(rows) {
-  const rangeFor = (row) => row.arrivalRange || effectiveWindowRange(row);
-  const sorted = [...rows].sort((a, b) => {
-    const sa = rangeFor(a)?.startMin ?? Infinity;
-    const sb = rangeFor(b)?.startMin ?? Infinity;
-    if (sa !== sb) return sa - sb;
-    const ca = a.created_at ? new Date(a.created_at).getTime() : 0;
-    const cb = b.created_at ? new Date(b.created_at).getTime() : 0;
-    if (ca !== cb) return ca - cb;
-    return String(a.id) < String(b.id) ? -1 : 1;
-  });
+function pullSiblingsAdjacent(sorted, rangeFor) {
   const isSibling = (prev, row) => isCoVisitPair(rangeFor, prev, row)
     || (prev.visit_id != null && row.visit_id != null && String(prev.visit_id) === String(row.visit_id));
   const ordered = [];
@@ -537,6 +527,47 @@ function promisedWindowOrder(rows) {
     }
   }
   return ordered;
+}
+
+function promisedWindowOrder(rows) {
+  const rangeFor = (row) => row.arrivalRange || effectiveWindowRange(row);
+  const sorted = [...rows].sort((a, b) => {
+    const sa = rangeFor(a)?.startMin ?? Infinity;
+    const sb = rangeFor(b)?.startMin ?? Infinity;
+    if (sa !== sb) return sa - sb;
+    const ca = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const cb = b.created_at ? new Date(b.created_at).getTime() : 0;
+    if (ca !== cb) return ca - cb;
+    return String(a.id) < String(b.id) ? -1 : 1;
+  });
+  return pullSiblingsAdjacent(sorted, rangeFor);
+}
+
+/**
+ * Display and stale-repair order for one technician's day (owner 2026-11-29):
+ * clean numbered days keep their stored currentOrder; partly numbered ('null')
+ * or clock-inverted ('inversion') days fall back to ascending clock order while
+ * keeping stored route_order ONLY as a same-hour tiebreak (preserving Shared
+ * Arrival Windows order within a clock hour).
+ */
+function effectiveDayOrder(rows) {
+  if (!Array.isArray(rows) || rows.length <= 1) return Array.isArray(rows) ? [...rows] : [];
+  const reasons = staleOrderReasons(rows);
+  if (!reasons.includes('null') && !reasons.includes('inversion')) return currentOrder(rows);
+  const rangeFor = (row) => row.arrivalRange || effectiveWindowRange(row);
+  const sorted = [...rows].sort((a, b) => {
+    const sa = rangeFor(a)?.startMin ?? Infinity;
+    const sb = rangeFor(b)?.startMin ?? Infinity;
+    if (sa !== sb) return sa - sb;
+    const ra = a.route_order == null ? 999 : Number(a.route_order);
+    const rb = b.route_order == null ? 999 : Number(b.route_order);
+    if (ra !== rb) return ra - rb;
+    const ca = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const cb = b.created_at ? new Date(b.created_at).getTime() : 0;
+    if (ca !== cb) return ca - cb;
+    return String(a.id) < String(b.id) ? -1 : 1;
+  });
+  return pullSiblingsAdjacent(sorted, rangeFor);
 }
 
 /** Repair the demonstrated null-position insertion defect. Keep the relative
@@ -851,5 +882,6 @@ module.exports = {
   startCoVisitChain,
   staleOrderReasons,
   promisedWindowOrder,
+  effectiveDayOrder,
   _internals: { sequenceCount, exhaustiveSearch, greedyInsertion, EXHAUSTIVE_SEQUENCE_CAP },
 };

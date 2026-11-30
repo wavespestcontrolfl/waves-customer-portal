@@ -59,6 +59,7 @@ const logger = require('../services/logger');
 const db = require('../models/db');
 const { staffTokenVersionMatches } = require('../middleware/admin-auth');
 const { sessionMfaBlock } = require('../services/staff-mfa');
+const { isStaffTokenRevoked } = require('../services/staff-token-revocation');
 const { techRoom, technicianRoomsLive } = require('./tech-rooms');
 
 // Module-level singleton so service modules (server/services/*.js)
@@ -83,12 +84,15 @@ function disconnectSocket(socket, reason = 'credential_revoked') {
   return true;
 }
 
-// `session` ({ issuedAt, expiresAt } from the departing JWT) narrows the sweep
-// to the sockets opened with that one token, so signing out on one device
+// `session` ({ jti, issuedAt, expiresAt } from the departing JWT) narrows the
+// sweep to the sockets opened with that one token, so signing out on one device
 // leaves the account's other sessions live. Without it the sweep is
 // account-wide (credential revocations, logout-all).
 function sameStaffSession(socket, session) {
   if (!session) return true;
+  if (typeof session.jti === 'string' && session.jti) {
+    return socket.staffTokenJti === session.jti;
+  }
   if (!Number.isInteger(session.issuedAt) || !Number.isInteger(session.expiresAt)) return false;
   return socket.staffTokenIssuedAt === session.issuedAt && socket.staffTokenExpiresAt === session.expiresAt;
 }
@@ -118,10 +122,14 @@ async function revalidateStaffSocket(socket) {
   }
 
   let tech;
+  let tokenRevoked = false;
   try {
     tech = await db('technicians')
       .where({ id: socket.userId })
       .first('id', 'active', 'role', 'auth_token_version', 'must_change_password', 'mfa_enabled_at');
+    if (socket.staffTokenJti) {
+      tokenRevoked = await isStaffTokenRevoked(socket.staffTokenJti);
+    }
   } catch (err) {
     logger.error(`[socket] staff recheck failed: tech_id=${socket.userId} error=${err.message}`);
     disconnectSocket(socket, 'auth_backend_unavailable');
@@ -139,6 +147,7 @@ async function revalidateStaffSocket(socket) {
     && tech.role === socket.userType
     && ['admin', 'technician'].includes(tech.role)
     && versionMatches
+    && !tokenRevoked
     // Two-step sign-in (GATE_ADMIN_MFA): enrolling, or the gate going on,
     // drops a socket whose session never passed the code.
     && !sessionMfaBlock({ mfa: socket.staffTokenMfa === true }, tech)

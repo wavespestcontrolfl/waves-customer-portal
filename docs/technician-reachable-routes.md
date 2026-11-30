@@ -189,7 +189,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries` | admin-neighborhood-access |
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries/:entryId/wrong` | admin-neighborhood-access |
 | GET | `/api/admin/notifications` | admin-notifications |
-| PUT | `/api/admin/notifications/:id/done` | admin-notifications |
 | PUT | `/api/admin/notifications/:id/read` | admin-notifications |
 | PUT | `/api/admin/notifications/read-all` | admin-notifications |
 | GET | `/api/admin/notifications/unread-count` | admin-notifications |

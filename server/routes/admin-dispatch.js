@@ -1544,6 +1544,35 @@ router.post('/recap-preview', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+function orderDispatchDayRows(services) {
+  if (!Array.isArray(services) || services.length <= 1) return Array.isArray(services) ? services : [];
+  const { effectiveDayOrder } = require('../services/route-reorder-window-fit');
+  const liveByTech = new Map();
+  for (const s of services) {
+    if (!s || !s.technician_id || !['pending', 'confirmed', 'en_route', 'on_site'].includes(s.status)) continue;
+    const key = String(s.technician_id);
+    if (!liveByTech.has(key)) liveByTech.set(key, []);
+    liveByTech.get(key).push(s);
+  }
+  const orderedByTech = new Map();
+  for (const [key, list] of liveByTech) orderedByTech.set(key, effectiveDayOrder(list));
+  const emittedTech = new Set();
+  const out = [];
+  for (const s of services) {
+    if (s && s.technician_id && liveByTech.has(String(s.technician_id))
+      && ['pending', 'confirmed', 'en_route', 'on_site'].includes(s.status)) {
+      const key = String(s.technician_id);
+      if (!emittedTech.has(key)) {
+        emittedTech.add(key);
+        out.push(...orderedByTech.get(key));
+      }
+    } else {
+      out.push(s);
+    }
+  }
+  return out;
+}
+
 function stripTechDispatchBillingFields(req, row) {
   if (!isTechnicianRequest(req)) return row;
   for (const field of [
@@ -1602,15 +1631,19 @@ router.get('/:date?', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
+    // Partly numbered or clock-inverted days fall back to clock order per tech
+    // while keeping route_order as a same-hour tiebreak (owner 2026-11-29).
+    const orderedServices = orderDispatchDayRows(services);
+
     // Truck-GPS time on site for the completed visits (one query); the visit card marks its source.
-    const gpsOnSite = await loadGpsOnSiteMinutes(db, services.filter((s) => s.status === 'completed').map((s) => s.id));
+    const gpsOnSite = await loadGpsOnSiteMinutes(db, orderedServices.filter((s) => s.status === 'completed').map((s) => s.id));
     // Enrich with property preferences and last service
     const activeHomesByCustomer = isTechnicianRequest(req)
-      ? await loadActiveHomesByCustomerIds(db, services.map((s) => s.customer_id))
+      ? await loadActiveHomesByCustomerIds(db, orderedServices.map((s) => s.customer_id))
       : null;
-    const techPrimaryAllowedIds = await loadTechPrimaryAccessIds(db, req, services, activeHomesByCustomer);
+    const techPrimaryAllowedIds = await loadTechPrimaryAccessIds(db, req, orderedServices, activeHomesByCustomer);
     const techRecheckCandidates = [];
-    const enriched = await Promise.all(services.map(async (s) => {
+    const enriched = await Promise.all(orderedServices.map(async (s) => {
       const prefs = await db('property_preferences').where({ customer_id: s.customer_id }).first();
       // Any-line latest keeps the "Last:" card + new-customer detection
       // semantics; the line-scoped record feeds the service dashboard so a
@@ -3879,12 +3912,14 @@ router.put('/:serviceId/reorder', async (req, res, next) => {
       if (!technicianVisitRowInScope(req, prov)) {
         throw Object.assign(new Error('Not assigned to this service'), { status: 403, code: 'service_not_assigned' });
       }
+      const { routeOrderValueForDate } = require('../services/scheduling/route-order-horizon');
+      const nextRouteOrder = routeOrderValueForDate(prov.day, req.body.routeOrder);
       await lockTechDays(trx, [{ techId: prov.technician_id, date: prov.day }]);
       const updated = await trx('scheduled_services')
         .where({ id: req.params.serviceId })
         .whereRaw("to_char(scheduled_date, 'YYYY-MM-DD') = ?", [prov.day])
         .modify((q) => (prov.technician_id ? q.where('technician_id', prov.technician_id) : q.whereNull('technician_id')))
-        .update({ route_order: req.body.routeOrder });
+        .update({ route_order: nextRouteOrder });
       if (updated !== 1) throw Object.assign(new Error('schedule changed while reordering'), { code: 'STALE_OPTIMIZE' });
       reorderedDay = prov.day;
     });
@@ -3939,11 +3974,13 @@ router.put('/reorder/bulk', async (req, res, next) => {
         // unknown id (ADMIN-BUG-R35 / codex-review: not just a bare
         // technician_id compare).
         if (!technicianVisitRowInScope(req, prov)) continue;
+        const { routeOrderValueForDate } = require('../services/scheduling/route-order-horizon');
+        const nextRouteOrder = routeOrderValueForDate(prov.day, item.routeOrder);
         const updated = await trx('scheduled_services')
           .where({ id: item.serviceId })
           .whereRaw("to_char(scheduled_date, 'YYYY-MM-DD') = ?", [prov.day])
           .modify((q) => (prov.technician_id ? q.where('technician_id', prov.technician_id) : q.whereNull('technician_id')))
-          .update({ route_order: item.routeOrder });
+          .update({ route_order: nextRouteOrder });
         if (updated !== 1) throw Object.assign(new Error('schedule changed while reordering'), { code: 'STALE_OPTIMIZE' });
         reorderedDays.add(prov.day);
       }

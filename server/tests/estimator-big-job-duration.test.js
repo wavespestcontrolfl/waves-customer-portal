@@ -949,3 +949,54 @@ describe('Codex Round 4 regressions (non-combined recurring cutoff, exclusion ba
     expect(src.slice(idx, idx + 380)).toContain('evaluateMultiHourOfficeSchedule');
   });
 });
+
+describe('Codex Round 5 regression (authoritative property measurements on revised estimates)', () => {
+  test('smaller revised lawn result stored beside stale large-property engineResult uses new property turf area', () => {
+    const bigLawnEngine = generateEstimate({
+      homeSqFt: 3000,
+      footprint: 3000,
+      lotSqFt: 120000,
+      measuredTurfSf: 98000,
+      stories: 1,
+      serviceZone: 'A',
+      services: { lawn: true },
+    });
+    const smallLawnEngine = generateEstimate({
+      homeSqFt: 2000,
+      footprint: 2000,
+      lotSqFt: 10000,
+      measuredTurfSf: 5500,
+      stories: 1,
+      serviceZone: 'A',
+      services: { lawn: true },
+    });
+    const smallMapped = mapV1ToLegacyShape(smallLawnEngine);
+
+    // Big engine alone is >2h (160m).
+    const bigVerdict = evaluateMultiHourOfficeSchedule(
+      { estimate_data: { engineResult: bigLawnEngine } },
+      null,
+      { serviceMode: 'recurring' },
+    );
+    expect(bigVerdict.onSiteMinutes).toBeGreaterThan(120);
+    expect(bigVerdict.multiHourOfficeSchedule).toBe(true);
+
+    // Revised smaller mapped result stored beside stale big engineResult -> 26m, NOT 160m!
+    const revised = evaluateMultiHourOfficeSchedule(
+      { estimate_data: { result: smallMapped, engineResult: bigLawnEngine } },
+      null,
+      { serviceMode: 'recurring' },
+    );
+    expect(revised.onSiteMinutes).toBeLessThanOrEqual(60);
+    expect(revised.multiHourOfficeSchedule).toBe(false);
+
+    // SERVER-authoritative reprice also ignores stale engineResult.property.
+    const serverRepriced = evaluateMultiHourOfficeSchedule(
+      { pricing_authority: 'SERVER', estimate_data: { result: smallMapped, engineResult: bigLawnEngine } },
+      null,
+      { serviceMode: 'recurring' },
+    );
+    expect(serverRepriced.onSiteMinutes).toBeLessThanOrEqual(60);
+    expect(serverRepriced.multiHourOfficeSchedule).toBe(false);
+  });
+});

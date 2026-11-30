@@ -30,7 +30,10 @@ const TECHNICIAN_ALLOW_LIST = [
   // Session plumbing the admin shell needs for any staff role.
   { bucket: 'session', methods: ANY, pattern: /^\/api\/admin\/auth(\/.*)?$/ },
   { bucket: 'session', methods: ANY, pattern: /^\/api\/admin\/push(\/.*)?$/ },
-  { bucket: 'session', methods: ANY, pattern: /^\/api\/admin\/notifications(\/.*)?$/ },
+  // Admin bell: a technician reads its own scoped feed/badge and marks rows read;
+  // Done, Reopen, actions, explain, Claude queue, issues and diagnose are admin-only.
+  { bucket: 'session', methods: READ, pattern: /^\/api\/admin\/notifications(\/unread-count)?$/ },
+  { bucket: 'session', methods: ['PUT'], pattern: /^\/api\/admin\/notifications\/(read-all|[^/]+\/read)$/ },
   { bucket: 'session', methods: ANY, pattern: /^\/api\/tech\/notifications(\/.*)?$/ },
   // Portal usage: the admin shell fires /track on every route change for any
   // staff role (navigation slugs only, validated server-side); /summary is

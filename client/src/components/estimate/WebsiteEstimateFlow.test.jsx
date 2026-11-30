@@ -26,7 +26,8 @@ it('shows recurring prices and additional one-time work without repeating a setu
   expect(screen.getByText('Quarterly Pest Control Service')).toBeInTheDocument();
   expect(screen.getByText('One-Time Wasp Nest Removal')).toBeInTheDocument();
   expect(screen.getAllByText('$99.00')).toHaveLength(1);
-  expect(screen.getByText('$99.00 one-time WaveGuard membership fee')).toBeInTheDocument();
+  expect(screen.getByText('$99.00 one-time initial setup fee')).toBeInTheDocument();
+  expect(screen.queryByText(/WaveGuard membership fee/i)).not.toBeInTheDocument();
   expect(screen.getByText('$150.00')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /book my service/i }));
   expect(screen.getByText('Available times')).toBeInTheDocument();

@@ -17706,6 +17706,16 @@ const CallRecordingProcessor = {
       }
     }
 
+    // Durable tenant marker (owner 2026-11-27): even when a call does not book a visit (or SMS is blocked), record
+    // any caller-named tenant on this customer's durable marker list and existing contact slots before Step 5 exits.
+    if (customerId && v2CanonicalExtraction) {
+      await require('./call-visit-recipient').recordTenantMarkersForCall({
+        customerId,
+        call,
+        v2Extraction: v2CanonicalExtraction,
+      });
+    }
+
     // Phone-only reachback (stampCallerIdReachback): stamped after every exit that skips the lead
     // step, before the Step 4 write that stores it and the Step 4b gate that reads it.
     extracted = stampCallerIdReachback(extracted, adoptedV2Extraction, {

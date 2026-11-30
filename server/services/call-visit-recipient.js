@@ -105,11 +105,15 @@ const messageTypeFor = (kind) => KINDS[kind].messageType;
 function eligibleEntries(v2Extraction, { excludePhones = [] } = {}) {
   const taken = new Set(excludePhones.map(lastTen).filter(Boolean));
   const raw = [v2Extraction?.secondary_contact, ...(Array.isArray(v2Extraction?.secondary_contacts) ? v2Extraction.secondary_contacts : [])];
-  // A "this_visit" limit on ANY copy of a number (the singleton and its array mirror, in either order) wins for that number.
+  // A "this_visit" limit or a "tenant" role on ANY copy of a number (the singleton and its array mirror, in either order) wins for that number.
   const visitOnlyKeys = new Set();
+  const tenantKeys = new Set();
   for (const rawEntry of raw) {
     const mapped = mapSecondaryContactToLegacy(rawEntry);
-    if (mapped && appointmentTextsScope(rawEntry && rawEntry.appointment_texts_scope) === 'this_visit') visitOnlyKeys.add(lastTen(mapped.phone));
+    const key = mapped ? lastTen(mapped.phone) : '';
+    if (!key) continue;
+    if (appointmentTextsScope(rawEntry && rawEntry.appointment_texts_scope) === 'this_visit') visitOnlyKeys.add(key);
+    if (isTenantRole(mapped.role)) tenantKeys.add(key);
   }
   const out = [];
   for (const rawEntry of raw) {
@@ -118,13 +122,14 @@ function eligibleEntries(v2Extraction, { excludePhones = [] } = {}) {
     const key = lastTen(entry.phone);
     if (taken.has(key)) continue;
     taken.add(key);
-    const role = String(entry.role || '').trim().toLowerCase();
+    const rawRole = String(entry.role || '').trim().toLowerCase();
+    const role = tenantKeys.has(key) ? 'tenant' : (rawRole && rawRole !== 'unknown' ? rawRole.slice(0, 30) : null);
     out.push({
       phoneKey: key,
       phoneE164: toE164(entry.phone),
       firstName: entry.first_name || null,
       lastName: entry.last_name || null,
-      role: role && role !== 'unknown' ? role.slice(0, 30) : null,
+      role,
       // "this_visit": the caller limited the texts to the booked visit, so the person is not put on the customer's list.
       // Anything else (ongoing, unspecified, missing) is every visit (owner 2026-11-24 PM).
       thisVisitOnly: visitOnlyKeys.has(key),
@@ -159,7 +164,7 @@ async function suppressedNumber(phoneKey, conn) {
  */
 async function recordForVisit({ scheduledServiceId, customerId = null, callLogId = null, v2Extraction, excludePhones = [], blocked = false, conn = db }) {
   const result = { recorded: [], skipped: [] };
-  if (!scheduledServiceId || blocked) return { ...result, skipped: [{ reason: blocked ? 'call_sms_blocked' : 'no_visit' }] };
+  if (!scheduledServiceId) return { ...result, skipped: [{ reason: 'no_visit' }] };
   const { disclaimedNumberHeld } = require('./disclaimed-number-holds');
   // The account holder already gets this visit's texts as themselves: no second row for their own number.
   const holder = await conn('scheduled_services as s').join('customers as c', 'c.id', 's.customer_id')
@@ -169,6 +174,14 @@ async function recordForVisit({ scheduledServiceId, customerId = null, callLogId
   if (!holder || !holder.customer_id || (customerId && String(customerId) !== String(holder.customer_id))) {
     return { ...result, skipped: [{ reason: 'customer_mismatch' }] };
   }
+  // Every call naming a person as a TENANT durably marks tenant_at on this customer (even for this_visit,
+  // wants_appointment_texts=false, SMS-blocked, held/suppressed, or standing rows), and marks any existing
+  // contact slot holding that phone under customers FOR UPDATE before any per-visit lock runs.
+  const tenantEntries = extractTenantEntries(v2Extraction, { excludePhones: [holder.phone] });
+  if (tenantEntries.length) {
+    await recordTenantMarkers({ customerId: holder.customer_id, entries: tenantEntries, callLogId, conn });
+  }
+  if (blocked) return { ...result, skipped: [{ reason: 'call_sms_blocked' }] };
   for (const entry of eligibleEntries(v2Extraction, { excludePhones: [...excludePhones, holder.phone] })) {
     if (await disclaimedNumberHeld(entry.phoneE164, conn, { strict: true })) { result.skipped.push({ reason: 'disclaimed_number' }); continue; }
     if (await suppressedNumber(entry.phoneKey, conn)) { result.skipped.push({ reason: 'suppressed' }); continue; }
@@ -197,21 +210,31 @@ async function recordForVisit({ scheduledServiceId, customerId = null, callLogId
       // that grants nothing, so like any ineligible row it is replaced by a fresh row with a NEW id (main's rule above).
       const stands = existing && existing.customer_id && String(existing.customer_id) === String(visit.customer_id)
         && (existing.source !== REMINDER_SOURCE || await listedBy(visit.customer_id, entry.phoneKey, trx));
-      if (stands) return 'kept';
+      if (stands) {
+        if (isTenantRole(entry.role)) await trx(TABLE).where({ id: existing.id }).update({ role: 'tenant' });
+        return 'kept';
+      }
       if (existing) await trx(TABLE).where({ id: existing.id }).del();
       await trx(TABLE).insert({ ...fresh, customer_id: visit.customer_id });
       // Every visit: the person also goes on the customer's list, unless the caller limited it to this visit. ONLY the pass that
-      // CREATES this visit's row for the number may list them: a reprocess of any call, or a second call about the same visit,
-      // finds the row and lists nobody, so no replay order can widen a "just this visit" answer (the cost: a later call that
-      // says "always" about a visit that already has the person adds nothing; a call about another visit does). ON CONFLICT DO
-      // NOTHING, so a call never changes a listed person and never narrows one ("just this visit" removes nobody).
+      // CREATES this visit's row for the number may list them: upsert preserves listed_for_visits=true and sticky tenant_at/role='tenant'.
       if (!entry.thisVisitOnly) {
         await trx.raw(
-          `INSERT INTO ${REMINDER_TABLE} (customer_id, phone_key, phone_e164, first_name, last_name, role, source, consent_version, call_log_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (customer_id, phone_key) DO NOTHING`,
+          `INSERT INTO ${REMINDER_TABLE} (customer_id, phone_key, phone_e164, first_name, last_name, role, source, consent_version, call_log_id, listed_for_visits, tenant_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, true, CASE WHEN ?::boolean THEN clock_timestamp() ELSE NULL END)
+           ON CONFLICT (customer_id, phone_key) DO UPDATE SET
+             listed_for_visits = true,
+             role = CASE
+               WHEN ${REMINDER_TABLE}.tenant_at IS NOT NULL
+                 OR lower(trim(coalesce(${REMINDER_TABLE}.role, ''))) = 'tenant'
+                 OR lower(trim(coalesce(EXCLUDED.role, ''))) = 'tenant'
+               THEN 'tenant'
+               ELSE ${REMINDER_TABLE}.role
+             END,
+             tenant_at = COALESCE(${REMINDER_TABLE}.tenant_at, EXCLUDED.tenant_at)`,
           // The list is the CALLER's customer's (the call's own customer, verified against the visit above), never whoever the
           // visit belongs to later: a visit moved after this read cannot carry the grant onto the other account.
-          [customerId || visit.customer_id, fresh.phone_key, fresh.phone_e164, fresh.first_name, fresh.last_name, fresh.role, SOURCE, REMINDER_CONSENT_VERSION, callLogId],
+          [customerId || visit.customer_id, fresh.phone_key, fresh.phone_e164, fresh.first_name, fresh.last_name, fresh.role, SOURCE, REMINDER_CONSENT_VERSION, callLogId, isTenantRole(entry.role)],
         );
         // The visit moved to another customer while this ran: undo both writes (the call's grant was for a visit of its own customer).
         const after = await trx('scheduled_services').where({ id: scheduledServiceId }).first('customer_id');
@@ -225,6 +248,87 @@ async function recordForVisit({ scheduledServiceId, customerId = null, callLogId
     result.recorded.push({ phoneKey: entry.phoneKey, created: outcome === 'created' });
   }
   return result;
+}
+
+function isTenantRole(role) {
+  return String(role || '').trim().toLowerCase() === 'tenant';
+}
+
+/**
+ * Extract normalized tenant entries from V2 extraction (`secondary_contact` and `secondary_contacts[]`),
+ * regardless of `appointment_texts_scope` or `wants_appointment_texts`, excluding caller-excluded phones
+ * (such as the account holder's own phone or company line). Pure.
+ */
+function extractTenantEntries(v2Extraction, { excludePhones = [] } = {}) {
+  const taken = new Set(excludePhones.map(lastTen).filter(Boolean));
+  const raw = [v2Extraction?.secondary_contact, ...(Array.isArray(v2Extraction?.secondary_contacts) ? v2Extraction.secondary_contacts : [])];
+  const out = [];
+  for (const rawEntry of raw) {
+    const entry = mapSecondaryContactToLegacy(rawEntry);
+    if (!entry || !isValidNanpNumber(entry.phone) || !isTenantRole(entry.role)) continue;
+    const key = lastTen(entry.phone);
+    if (!key || taken.has(key)) continue;
+    taken.add(key);
+    out.push({
+      phoneKey: key,
+      phoneE164: toE164(entry.phone),
+      firstName: entry.first_name ? String(entry.first_name).slice(0, 100) : null,
+      lastName: entry.last_name ? String(entry.last_name).slice(0, 100) : null,
+      role: 'tenant',
+    });
+  }
+  return out;
+}
+
+/**
+ * Durably upsert `tenant_at` on `customer_reminder_contacts` (never cleared by later calls, and keeping
+ * `listed_for_visits = false` for non-list calls) and mark any existing matching slot on `customers`
+ * via `customer-contact.markServiceContactSlotsAsTenant` under the `customers` FOR UPDATE row lock.
+ */
+async function recordTenantMarkers({ customerId, entries = [], callLogId = null, conn = db }) {
+  if (!customerId || !entries.length) return { marked: 0 };
+  const run = async (trx) => {
+    const cust = await trx('customers').where({ id: customerId }).forUpdate().first();
+    if (!cust) return { marked: 0 };
+    const holderKey = lastTen(cust.phone);
+    const markedKeys = [];
+    for (const entry of entries) {
+      if (!entry?.phoneKey || entry.phoneKey === holderKey) continue;
+      await trx.raw(
+        `INSERT INTO ${REMINDER_TABLE} (customer_id, phone_key, phone_e164, first_name, last_name, role, source, consent_version, call_log_id, listed_for_visits, tenant_at)
+         VALUES (?, ?, ?, ?, ?, 'tenant', ?, ?, ?, false, clock_timestamp())
+         ON CONFLICT (customer_id, phone_key) DO UPDATE SET
+           role = 'tenant',
+           tenant_at = COALESCE(${REMINDER_TABLE}.tenant_at, EXCLUDED.tenant_at)`,
+        [customerId, entry.phoneKey, entry.phoneE164, entry.firstName, entry.lastName, SOURCE, REMINDER_CONSENT_VERSION, callLogId],
+      );
+      markedKeys.push(entry.phoneKey);
+    }
+    if (markedKeys.length) {
+      await require('./customer-contact').markServiceContactSlotsAsTenant(trx, cust, markedKeys);
+    }
+    return { marked: markedKeys.length };
+  };
+  try {
+    return conn.isTransaction ? await run(conn) : await conn.transaction(run);
+  } catch (err) {
+    throw codeOnly(err);
+  }
+}
+
+/** Fail-soft helper for calls where tenant info is named even without a new visit booking. */
+async function recordTenantMarkersForCall({ customerId, call = {}, v2Extraction, conn = db }) {
+  if (!gateLive() || !customerId || !v2Extraction) return null;
+  try {
+    const cust = await conn('customers').where({ id: customerId }).first('phone');
+    const companyPhone = call?.direction === 'outbound' ? call?.from_phone : call?.to_phone;
+    const entries = extractTenantEntries(v2Extraction, { excludePhones: [cust?.phone, companyPhone] });
+    if (!entries.length) return { marked: 0 };
+    return await recordTenantMarkers({ customerId, entries, callLogId: call?.id || null, conn });
+  } catch (err) {
+    logger.warn(`[call-visit-recipient] tenant marker not recorded for customer ${customerId}: ${err.code || err.name || 'error'}`);
+    return null;
+  }
 }
 
 /**
@@ -279,14 +383,14 @@ async function materializeForVisit(scheduledServiceId, conn = db, { expectedCust
         USING scheduled_services s
         WHERE s.id = ? AND s.customer_id = ? AND s.status IN (${live.map(() => '?').join(', ')}) AND r.scheduled_service_id = s.id
           AND r.customer_id IS DISTINCT FROM s.customer_id
-          AND r.phone_key IN (SELECT c.phone_key FROM ${REMINDER_TABLE} c WHERE c.customer_id = s.customer_id)`,
+          AND r.phone_key IN (SELECT c.phone_key FROM ${REMINDER_TABLE} c WHERE c.customer_id = s.customer_id AND c.listed_for_visits = true)`,
       [scheduledServiceId, owner, ...live],
     );
     await trx.raw(
       `INSERT INTO ${TABLE} (scheduled_service_id, customer_id, phone_key, phone_e164, first_name, last_name, role, source, consent_version, call_log_id)
        SELECT s.id, s.customer_id, c.phone_key, c.phone_e164, c.first_name, c.last_name, c.role, ?, c.consent_version, c.call_log_id
          FROM scheduled_services s
-         JOIN ${REMINDER_TABLE} c ON c.customer_id = s.customer_id AND c.texts_stopped_at IS NULL
+         JOIN ${REMINDER_TABLE} c ON c.customer_id = s.customer_id AND c.listed_for_visits = true AND c.texts_stopped_at IS NULL
         WHERE s.id = ? AND s.customer_id = ? AND s.status IN (${LIVE_STATUSES.map(() => '?').join(', ')})
        ON CONFLICT (scheduled_service_id, phone_key) DO NOTHING`,
       [REMINDER_SOURCE, scheduledServiceId, owner, ...LIVE_STATUSES],
@@ -344,7 +448,7 @@ function stopFields(phoneKey, stops) {
 
 // The customer lists the number for every visit.
 async function listedBy(customerId, phoneKey, conn) {
-  return !!(await conn(REMINDER_TABLE).where({ customer_id: customerId, phone_key: phoneKey }).first('id'));
+  return !!(await conn(REMINDER_TABLE).where({ customer_id: customerId, phone_key: phoneKey, listed_for_visits: true }).first('id'));
 }
 
 /**
@@ -984,11 +1088,20 @@ function releaseDeferredClaim(meta, { conn = db } = {}) {
  */
 async function listReminderContacts(customerId, { conn = db } = {}) {
   if (!customerId) return [];
-  const rows = await conn(REMINDER_TABLE).where({ customer_id: customerId }).orderBy('created_at', 'asc')
+  const rows = await conn(REMINDER_TABLE).where({ customer_id: customerId, listed_for_visits: true }).orderBy('created_at', 'asc')
     .select('id', 'phone_key', 'phone_e164', 'first_name', 'last_name', 'created_at');
   if (!rows.length) return [];
   const customer = await conn('customers').where({ id: customerId }).first();
-  const { getServiceContactSlots, phoneKeyOf } = require('./customer-contact');
+  const { contactLoginLive } = require('../config/feature-gates');
+  const { getServiceContactSlots, phoneKeyOf, unconsentedSlotPhoneKeys, contactSlotMayLogIn } = require('./customer-contact');
+  const loginLive = contactLoginLive() && !!customer && customer.active === true && !customer.deleted_at;
+  // Numbers waiting on their own YES reply: the holder's save keeps that hold, so it cannot give sign-in.
+  const held = unconsentedSlotPhoneKeys(customer || {});
+  const tenantKeys = await tenantPhoneKeys(customerId, { conn });
+  const slotTenantKeys = new Set(
+    getServiceContactSlots(customer).filter((slot) => isTenantRole(slot.contactRole)).map((slot) => phoneKeyOf(slot.phone)).filter(Boolean),
+  );
+  const ownAccount = loginLive ? await ownAccountKeys(rows, conn) : new Set();
   const slotKeys = new Set(getServiceContactSlots(customer).map((slot) => phoneKeyOf(slot.phone)).filter(Boolean));
   // A stop saved on a record merged into this one counts here too (the same check the senders use).
   let stops;
@@ -997,17 +1110,81 @@ async function listReminderContacts(customerId, { conn = db } = {}) {
   } catch (err) {
     throw codeOnly(err);
   }
-  return rows.map((row) => ({
-    id: row.id,
-    firstName: row.first_name || '',
-    lastName: row.last_name || '',
-    phone: row.phone_e164,
-    ...stopFields(row.phone_key, stops),
-    addedAt: row.created_at,
-    // Also in one of the account's on-location contact spots: those texts have their own controls (the contacts editor);
-    // a stop on this list still stops the texts this list sends.
-    inContacts: slotKeys.has(row.phone_key),
-  }));
+  return rows.map((row) => {
+    const inContacts = slotKeys.has(row.phone_key);
+    const hasAppAccess = !!(loginLive && !ownAccount.has(row.phone_key) && inContacts && customer && contactSlotMayLogIn(customer, row.phone_key));
+    const canGiveAppAccess = !!(loginLive && !hasAppAccess && !tenantKeys.has(row.phone_key) && !slotTenantKeys.has(row.phone_key) && !held.has(row.phone_key) && !ownAccount.has(row.phone_key));
+    return {
+      id: row.id,
+      firstName: row.first_name || '',
+      lastName: row.last_name || '',
+      phone: row.phone_e164,
+      ...stopFields(row.phone_key, stops),
+      addedAt: row.created_at,
+      // Also in one of the account's on-location contact spots: those texts have their own controls (the contacts editor);
+      // a stop on this list still stops the texts this list sends.
+      inContacts,
+      hasAppAccess,
+      canGiveAppAccess,
+    };
+  });
+}
+
+/**
+ * Listed numbers that are someone's own Waves account: such a number signs in as that account (the login's holder-first
+ * rule), never as a contact. One query finds the candidate numbers; only those go through the login's own admission
+ * check. Errors carry a code only (no phone number reaches a log).
+ */
+async function ownAccountKeys(rows, conn) {
+  const keys = [...new Set(rows.map((r) => r.phone_key).filter(Boolean))];
+  if (!keys.length) return new Set();
+  try {
+    const { sessionCustomerAdmitted } = require('../middleware/auth');
+    const hits = await conn('customers').whereNull('deleted_at')
+      .whereRaw("right(regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g'), 10) = ANY(?)", [keys])
+      .select('active', 'deleted_at', 'pipeline_stage', conn.raw("right(regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g'), 10) AS phone_key"));
+    const own = new Set();
+    for (const h of hits) {
+      const admitted = typeof sessionCustomerAdmitted === 'function' ? sessionCustomerAdmitted(h) : h.active === true;
+      if (admitted && h.phone_key) own.add(h.phone_key);
+    }
+    return own;
+  } catch {
+    throw Object.assign(new Error('own-account check failed'), { code: 'REMINDER_OWN_ACCOUNT_UNREADABLE' });
+  }
+}
+
+/**
+ * Numbers a call recorded as a TENANT on this customer (durable `tenant_at` on `customer_reminder_contacts`,
+ * role='tenant' on the list, or role='tenant' on any `visit_text_recipients` row across this customer's lineage).
+ * Holder/staff contact saves read this under the `customers` FOR UPDATE row lock (deny wins) so tenants never
+ * reach withheld service reports (`slotWithheldFromReports`).
+ */
+async function tenantPhoneKeys(customerId, { conn = db } = {}) {
+  const keys = new Set();
+  if (!customerId) return keys;
+  try {
+    const lineage = lineageWithMergeSql('?');
+    const fromList = await conn.raw(
+      `SELECT DISTINCT r.phone_key
+         FROM ${REMINDER_TABLE} r
+         JOIN (${lineage}) lin ON lin.id = r.customer_id
+        WHERE r.tenant_at IS NOT NULL OR lower(trim(coalesce(r.role, ''))) = 'tenant'`,
+      [customerId],
+    );
+    for (const row of fromList?.rows || []) if (row.phone_key) keys.add(row.phone_key);
+    const fromVisits = await conn.raw(
+      `SELECT DISTINCT r.phone_key
+         FROM ${TABLE} r
+         JOIN (${lineage}) lin ON lin.id = r.customer_id
+        WHERE lower(trim(coalesce(r.role, ''))) = 'tenant'`,
+      [customerId],
+    );
+    for (const row of fromVisits?.rows || []) if (row.phone_key) keys.add(row.phone_key);
+    return keys;
+  } catch (err) {
+    throw codeOnly(err);
+  }
 }
 
 /**
@@ -1019,7 +1196,7 @@ async function setReminderContactStopped({ customerId, id, stopped, by, conn = d
   if (!customerId || !id || !['customer', 'staff'].includes(by)) return null;
   if (!conn.isTransaction) return conn.transaction((trx) => setReminderContactStopped({ customerId, id, stopped, by, conn: trx }));
   try {
-    const own = await conn(REMINDER_TABLE).where({ id, customer_id: customerId }).forUpdate().first('id', 'phone_key', 'texts_stopped_at');
+    const own = await conn(REMINDER_TABLE).where({ id, customer_id: customerId, listed_for_visits: true }).forUpdate().first('id', 'phone_key', 'texts_stopped_at');
     if (!own) return null;
     const before = stopFields(own.phone_key, await effectiveStops(customerId, [own.phone_key], conn));
     // Only a real change writes: a repeat stop keeps the first stop's time and who made it; a restart needs a stop that
@@ -1049,6 +1226,11 @@ async function setReminderContactStopped({ customerId, id, stopped, by, conn = d
 module.exports = {
   listReminderContacts,
   setReminderContactStopped,
+  tenantPhoneKeys,
+  recordTenantMarkers,
+  recordTenantMarkersForCall,
+  extractTenantEntries,
+  isTenantRole,
   gateLive,
   SOURCE,
   CONSENT_VERSION,

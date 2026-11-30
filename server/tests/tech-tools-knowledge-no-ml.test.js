@@ -14,7 +14,7 @@ jest.mock('../services/knowledge-bridge', () => ({
 }));
 jest.mock('../models/db', () => jest.fn((table) => ({
   whereIn: () => ({
-    select: () => Promise.resolve(table === 'knowledge_base' ? mockKbRows : []),
+    select: () => Promise.resolve(table === 'knowledge_base' ? mockKbRows.map((r) => ({ visible_to_techs: true, ...r })) : []),
   }),
 })));
 

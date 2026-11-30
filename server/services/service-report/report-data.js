@@ -4737,6 +4737,10 @@ async function loadUpcomingVisitsCardContext({ service, serviceLine, knex, previ
   }
 }
 
+function shouldRunLiveNarrative(opts) {
+  return opts?.mode === 'live' && opts?.skipNarrativeGeneration !== true;
+}
+
 async function buildReportV1Data(joinedService, token, knex = db, options = {}) {
   // Identity facts frozen at completion (report-identity-snapshot.js)
   // overlay the live customer/schedule/technician join; pre-snapshot
@@ -6815,6 +6819,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       reportSections = Array.isArray(technicianReport.sections) ? technicianReport.sections : null;
     }
   }
+  const allowLiveNarrative = shouldRunLiveNarrative(opts);
   if (
     serviceLine === 'pest'
     && !typedSnapshot
@@ -6823,7 +6828,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     // The AI report is already the rich, reviewed version of this visit —
     // reweaving it through the narrative would only risk distorting it.
     && visitSummarySource !== 'technician_report'
-    && opts.mode === 'live'
+    && allowLiveNarrative
     && process.env.PEST_VISIT_SUMMARY_NARRATIVE === 'true'
   ) {
     visitSummary = await applyVisitSummaryNarrative({
@@ -6852,7 +6857,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     rodentReportRefresh
     && typedSnapshot
     && visitSummarySource !== 'technician_report'
-    && opts.mode === 'live'
+    && allowLiveNarrative
   ) {
     const narrated = await applyRodentReportNarrative({
       recap: visitSummary,
@@ -6918,7 +6923,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     && typedSnapshot
     && visitSummarySource !== 'technician_report'
     && typedSnapshot.todaysResult?.bodySource !== 'technician_report'
-    && opts.mode === 'live'
+    && allowLiveNarrative
     && process.env.GATE_TYPED_REPORT_NARRATIVE === 'true'
   ) {
     const narrativeInput = {

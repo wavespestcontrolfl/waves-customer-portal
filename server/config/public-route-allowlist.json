@@ -290,7 +290,7 @@
     {
       "router": "server/routes/admin-auth.js",
       "mount": "/api/admin/auth",
-      "reason": "Staff login / two-step code step / forgot-password / reset-password — the routes that mint staff credentials cannot require them (login/mfa requires the signed short-lived challenge /login issued after the password, and shares /login's rate limiter); Sign in with Google (GATE_STAFF_GOOGLE_SIGNIN, owner 2026-11-02, dark = 404): google/status says whether the button shows, google/start and google/callback run Google's code flow (single-use state held in an HttpOnly cookie, nonce, PKCE; the callback accepts only a company-domain ID token linked to an active staff row), google/finish swaps the one-time result for the same answer as /login and needs the starting page's secret",
+      "reason": "Staff login / two-step code step / session refresh / forgot-password / reset-password — the routes that mint staff credentials cannot require an active access token (login/mfa requires the signed short-lived challenge /login issued after the password, and shares /login's rate limiter; /refresh requires the HttpOnly SameSite=Strict waves_admin_refresh cookie + X-Waves-Refresh CSRF header and checks tokenVersion, revocation, and MFA status); Sign in with Google (GATE_STAFF_GOOGLE_SIGNIN, owner 2026-11-02, dark = 404): google/status says whether the button shows, google/start and google/callback run Google's code flow (single-use state held in an HttpOnly cookie, nonce, PKCE; the callback accepts only a company-domain ID token linked to an active staff row), google/finish swaps the one-time result for the same answer as /login and needs the starting page's secret",
       "routes": [
         "GET /api/admin/auth/google/callback",
         "GET /api/admin/auth/google/start",
@@ -299,6 +299,7 @@
         "POST /api/admin/auth/google/finish",
         "POST /api/admin/auth/login",
         "POST /api/admin/auth/login/mfa",
+        "POST /api/admin/auth/refresh",
         "POST /api/admin/auth/reset-password"
       ]
     },
@@ -804,10 +805,12 @@
         "GET /api/reports/:token/preview.jpg",
         "GET /api/reports/:token/recap",
         "GET /api/reports/:token/recap/video",
+        "GET /api/reports/inspector/:inspectorToken/data",
         "GET /api/reports/project/:token/data",
         "GET /api/reports/project/:token/fdacs-pdf",
         "POST /api/reports/:token/ask",
         "POST /api/reports/:token/events",
+        "POST /api/reports/:token/inspector-link",
         "POST /api/reports/:token/pest-pressure/client-rating",
         "POST /api/reports/:token/referral-link",
         "POST /api/reports/project/:token/ask"

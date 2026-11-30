@@ -53,6 +53,7 @@ const jwt = require('jsonwebtoken');
 const config = require('../config');
 const { isStaffAccessToken, staffTokenVersionMatches } = require('../middleware/admin-auth');
 const { sessionMfaBlock } = require('../services/staff-mfa');
+const { isStaffTokenRevoked } = require('../services/staff-token-revocation');
 
 // internal_only / disabled typed completions (Phase-1b shadow, kill switch)
 // store a report for STAFF review only. These public token routes serve them
@@ -120,6 +121,7 @@ async function staffCanViewSuppressed(req) {
       && ['admin', 'technician'].includes(tech.role)
       && !tech.must_change_password
       && staffTokenVersionMatches(decoded, tech)
+      && !(await isStaffTokenRevoked(decoded.jti))
       && !sessionMfaBlock(decoded, tech)
     );
   } catch {
@@ -136,7 +138,7 @@ async function staffCanViewSuppressed(req) {
 // token-keyed 5/min action limiter as /events and enforces suppression
 // itself, post-limiter — without the bypass, this param gate's DB read runs
 // on every over-limit request and defeats the limiter's purpose.
-const RATE_LIMITED_WRITE_RE = /^\/[a-f0-9]{32}\/(events|referral-link|pest-pressure\/client-rating)$/i;
+const RATE_LIMITED_WRITE_RE = /^\/[a-f0-9]{32}\/(events|referral-link|inspector-link|pest-pressure\/client-rating)$/i;
 router.param('token', async (req, res, next, token) => {
   try {
     if (!FULL_TOKEN_RE.test(String(token || ''))) return next();
@@ -175,7 +177,7 @@ const { buildPestPressureCustomerView } = require('../services/pest-pressure/cus
 const { isOneTimePressureExcludedRecord } = require('../services/pest-pressure/one-time-exclusion');
 const { renderServiceReportV1Pdf, countUnreachableReportPhotos } = require('../services/service-report/pdf');
 const { stripFixedReentryTiming, sanitizeProductTargets, REENTRY_SAFE_COPY } = require('../services/social-media');
-const { publicOriginPdfSignature } = require('../utils/portal-url');
+const { publicOriginPdfSignature, configuredPublicPortalOrigin } = require('../utils/portal-url');
 const { reportCleanup1020PdfSignature } = require('../services/service-report/report-cleanup-1020');
 const { dateOnlyStamp } = require('../services/service-report/time-format');
 const {
@@ -202,6 +204,24 @@ const { pestReportV2PdfSignature } = require('../services/service-report/pest-re
 const { attachTermiteReportV2, termiteReportV2PdfSignature } = require('../services/service-report/termite-report-v2');
 const { cockroachReportV2PdfSignature, cockroachReportV2RenderedSignature, attachCockroachReportV2 } = require('../services/service-report/cockroach-report-v2');
 const { resolveLivingVisualsMeta } = require('../services/service-report/living-visuals-meta');
+const {
+  INSPECTOR_TOKEN_RE,
+  isCommercialServiceReport,
+  sanitizeBusinessCopy,
+  buildCommercialPartnerPayload,
+  mintInspectorLink,
+  resolveInspectorLink,
+  buildInspectorReadOnlyPayload,
+} = require('../services/service-report/commercial-partner-mode');
+
+function commercialReportModeGateOn() {
+  try {
+    const gates = require('../config/feature-gates');
+    return typeof gates.commercialReportModeLive === 'function' && gates.commercialReportModeLive();
+  } catch {
+    return false;
+  }
+}
 const { reserviceReportPdfSignature, reserviceReportRenderedSignature, reserviceTrendsPdfSignature, reserviceReportCopyGateOn } = require('../services/service-report/reservice-report');
 const { reserviceCardRenderFence } = require('../services/service-report/reservice-report-card');
 const { reportPhotoSetPdfSignature } = require('../services/service-report/photo-set-signature');
@@ -294,13 +314,33 @@ async function reportAskBudgetFor(service, req, deps = {}) {
 // suppression DB read) ahead of both this and the limiter, and a param-gate
 // 404 would then go out without these headers.
 const REPORT_ASK_PATH_RE = /^\/(?:project\/)?[^/]+\/ask\/?$/i;
+const INSPECTOR_PATH_RE = /^\/inspector(?:\/|$)/i;
+function handleDarkInspectorRequest(req, res) {
+  const path = String(req.path || '');
+  const isInspectorData = req.method === 'GET' && INSPECTOR_PATH_RE.test(path);
+  const isInspectorMint = req.method === 'POST' && /^\/[^/]+\/inspector-link\/?$/i.test(path);
+  if ((isInspectorData || isInspectorMint) && !commercialReportModeGateOn()) {
+    if (isInspectorMint) res.setHeader('Cache-Control', 'no-store');
+    res.status(404).json({ error: 'Report not found' });
+    return true;
+  }
+  return false;
+}
+
 function reportsAskPrivacyHeaders(req, res, next) {
   if (REPORT_ASK_PATH_RE.test(req.path || '')) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  } else if (INSPECTOR_PATH_RE.test(req.path || '')) {
+    res.setHeader('Cache-Control', 'no-store, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Referrer-Policy', 'no-referrer');
   }
+  if (handleDarkInspectorRequest(req, res)) return;
   next();
 }
+
 // Also mounted app-level ahead of the global /api limiter and JSON parser
 // (server/index.js); kept here so the router is self-contained.
 router.use(reportsAskPrivacyHeaders);
@@ -340,13 +380,16 @@ const normalizedEventName = (req) => String(req?.body?.eventName || '').trim();
 // eventName-only predicate silently exempted it and left promoter
 // enrollment behind the 120/min IP-keyed limiter alone.
 const isReferralLinkRequest = (req) => /\/referral-link\/?$/.test(String(req?.path || ''));
+const isInspectorLinkRequest = (req) => /\/inspector-link\/?$/.test(String(req?.path || ''));
 const crossSellActionLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 5,
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => `xsell:${req.params.token || 'anon'}`,
-  skip: (req) => normalizedEventName(req) !== 'cross_sell_requested' && !isReferralLinkRequest(req),
+  skip: (req) => normalizedEventName(req) !== 'cross_sell_requested'
+    && !isReferralLinkRequest(req)
+    && !isInspectorLinkRequest(req),
   message: { error: 'Too many requests. Please try again in a minute.' },
 });
 
@@ -489,6 +532,115 @@ function maybeAttachLawnWateringCloseOut(data, service, { mode, lawnWateringClos
   return Promise.resolve();
 }
 
+async function resolvePropertyForCommercialCheck(service) {
+  if (!service?.scheduled_service_id) return null;
+  const ssRow = await Promise.resolve(
+    db('scheduled_services')
+      .where({ id: service.scheduled_service_id })
+      .first('property_id'),
+  ).catch(() => null);
+  if (!ssRow?.property_id) return null;
+  return Promise.resolve(
+    db('customer_properties')
+      .where({ id: ssRow.property_id })
+      .first('id', 'property_type', 'label'),
+  ).catch(() => null);
+}
+
+function sanitizeApplicationsForCommercial(applications) {
+  if (!Array.isArray(applications)) return applications;
+  return applications.map((app) => {
+    if (!app?.product?.report_copy?.pets_kids) return app;
+    return {
+      ...app,
+      product: {
+        ...app.product,
+        report_copy: {
+          ...app.product.report_copy,
+          pets_kids: sanitizeBusinessCopy(app.product.report_copy.pets_kids),
+        },
+      },
+    };
+  });
+}
+
+function sanitizeCommercialPayloadStrings(data, dynamicContext) {
+  if (data.advisory?.pet_advisory) data.advisory.pet_advisory = sanitizeBusinessCopy(data.advisory.pet_advisory);
+  if (dynamicContext?.reentry?.petAdvisory) {
+    dynamicContext.reentry.petAdvisory = sanitizeBusinessCopy(dynamicContext.reentry.petAdvisory);
+  }
+  if (dynamicContext?.reentry?.customerSummary) {
+    dynamicContext.reentry.customerSummary = sanitizeBusinessCopy(dynamicContext.reentry.customerSummary);
+  }
+  if (data.summary) {
+    data.summary = sanitizeBusinessCopy(data.summary, {
+      fallback: 'Commercial service completed and documented for audit readiness.',
+    });
+  }
+  data.applications = sanitizeApplicationsForCommercial(data.applications);
+}
+
+function attachLiveCommercialAndOffers(basePayload, { commercialPartner, crossSell, referral, staffViewer }) {
+  return {
+    ...basePayload,
+    ...(!commercialPartner && crossSell ? { crossSell } : {}),
+    ...(!commercialPartner && referral ? { referral } : {}),
+    ...(commercialPartner ? { commercialPartner } : {}),
+    ...(staffViewer ? { staffViewer: true } : {}),
+  };
+}
+
+async function resolveCommercialPartnerForLiveReport({ service, data, dynamicContext, mode, preview }) {
+  if (mode !== 'live' || !commercialReportModeGateOn()) return null;
+  try {
+    const propertyRow = await resolvePropertyForCommercialCheck(service);
+    const customerRow = {
+      property_type: service.customer_property_type || service.property_type || null,
+      company_name: service.customer_company_name || service.company_name || null,
+    };
+    if (!isCommercialServiceReport({ service, customer: customerRow, property: propertyRow })) {
+      return null;
+    }
+    const productIds = [...new Set(
+      (data.applications || [])
+        .map((app) => app?.product?.catalogId ?? app?.product?.id ?? app?.product_id)
+        .filter(Boolean),
+    )];
+    const [catalogRows, persistedCapaRows] = await Promise.all([
+      productIds.length
+        ? Promise.resolve(
+          db('products_catalog')
+            .whereIn('id', productIds)
+            .select('id', 'name', 'active_ingredient', 'epa_reg_number', 'label_url', 'sds_url', 'signal_word'),
+        ).catch(() => [])
+        : Promise.resolve([]),
+      service.id
+        ? Promise.resolve(
+          db('commercial_capa_items')
+            .where({ service_record_id: service.id })
+            .orderBy('created_at', 'asc'),
+        ).catch(() => [])
+        : Promise.resolve([]),
+    ]);
+    const commercialPartner = buildCommercialPartnerPayload({
+      data,
+      service,
+      customer: customerRow,
+      property: propertyRow,
+      catalogRows,
+      persistedCapaRows,
+      mode,
+      preview,
+      gateLive: true,
+    });
+    if (!commercialPartner) return null;
+    sanitizeCommercialPayloadStrings(data, dynamicContext);
+    return commercialPartner;
+  } catch {
+    return null;
+  }
+}
+
 async function buildServiceReportV1ResponseData(service, token, {
   mode = 'live',
   pestPressureConfig,
@@ -547,6 +699,7 @@ async function buildServiceReportV1ResponseData(service, token, {
   // skipped, and the record-keyed dynamic context (AI summary cache insert,
   // pressure/neighborhood reads) is not built: it has no record to key on.
   preview = false,
+  skipNarrativeGeneration = false,
   // Optional pre-resolved suppression/hold verdict from the route handler to
   // avoid running the hold check a second time on the same request.
   suppressedOrHeld: precomputedSuppressedOrHeld,
@@ -590,6 +743,7 @@ async function buildServiceReportV1ResponseData(service, token, {
     lawnRainfastWatch,
     lawnWaterInRain,
     preview,
+    skipNarrativeGeneration,
   });
   if (!isV1Template) return data;
 
@@ -886,13 +1040,18 @@ async function buildServiceReportV1ResponseData(service, token, {
     ? { crossSell: null, referral: null }
     : await offersPromise;
 
-  return {
-    ...data,
+  const commercialPartner = await resolveCommercialPartnerForLiveReport({
+    service,
+    data,
     dynamicContext,
-    ...(crossSell ? { crossSell } : {}),
-    ...(referral ? { referral } : {}),
-    ...(staffViewer ? { staffViewer: true } : {}),
-  };
+    mode,
+    preview,
+  });
+
+  return attachLiveCommercialAndOffers(
+    { ...data, dynamicContext },
+    { commercialPartner, crossSell, referral, staffViewer },
+  );
 }
 
 // The FDACS filing a WDO report link shows: the last one emailed. A report held until paid (GATE_WDO_REPORT_HOLD) whose
@@ -1733,6 +1892,56 @@ router.post('/:token/referral-link', reportEventLimiter, crossSellActionLimiter,
   }
 });
 
+// POST /api/reports/:token/inspector-link — mint a revocable, hashed
+// read-only health-inspector share link for a live commercial service report.
+// Gated behind GATE_COMMERCIAL_REPORT_MODE; uniform 404 when off, suppressed,
+// or non-commercial. Never logs the raw inspector token.
+router.post('/:token/inspector-link', reportEventLimiter, crossSellActionLimiter, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!commercialReportModeGateOn() || !FULL_TOKEN_RE.test(req.params.token || '')) {
+    return res.status(404).json({ error: 'Report not found' });
+  }
+  try {
+    const service = await db('service_records')
+      .where({ report_view_token: req.params.token })
+      .leftJoin('customers', 'service_records.customer_id', 'customers.id')
+      .select(
+        'service_records.id',
+        'service_records.customer_id',
+        'service_records.scheduled_service_id',
+        'service_records.service_type',
+        'service_records.report_template_version',
+        'service_records.structured_notes',
+        'customers.property_type as customer_property_type',
+        'customers.company_name as customer_company_name',
+      )
+      .first();
+    if (!service || service.report_template_version !== 'service_report_v1') {
+      return res.status(404).json({ error: 'Report not found' });
+    }
+    if (await serviceReportSuppressedOrHeld(service)) {
+      return res.status(404).json({ error: 'Report not found' });
+    }
+    const propertyRow = await resolvePropertyForCommercialCheck(service);
+    const customerRow = {
+      property_type: service.customer_property_type || service.property_type || null,
+      company_name: service.customer_company_name || service.company_name || null,
+    };
+    if (!isCommercialServiceReport({ service, customer: customerRow, property: propertyRow })) {
+      return res.status(404).json({ error: 'Report not found' });
+    }
+    const { inspectorPath } = await mintInspectorLink(db, service.id);
+    const origin = configuredPublicPortalOrigin();
+    return res.json({
+      inspectorPath,
+      inspectorUrl: origin ? `${origin}${inspectorPath}` : inspectorPath,
+    });
+  } catch (err) {
+    logger.warn(`[reports-public] inspector-link failed (code=${err?.code || 'none'}, token=${req.params.token.slice(0, 8)}…)`);
+    return res.status(503).json({ error: 'Inspector link unavailable — please try again' });
+  }
+});
+
 // POST /api/reports/:token/pest-pressure/client-rating — customer-facing,
 // token-scoped capture of the "how much pest activity have you noticed?"
 // rating. Updates service_records.client_pest_rating (source='customer'),
@@ -2459,6 +2668,107 @@ router.get('/:token/map.svg', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+function loadServiceRecordForData(whereClause) {
+  return db('service_records')
+    .where(whereClause)
+    .leftJoin('customers', 'service_records.customer_id', 'customers.id')
+    .leftJoin('scheduled_services as ss', 'service_records.scheduled_service_id', 'ss.id')
+    .leftJoin('technicians', 'service_records.technician_id', 'technicians.id')
+    .select(
+      'service_records.*',
+      'customers.first_name',
+      'customers.last_name',
+      'customers.phone',
+      'customers.email',
+      'customers.property_type as customer_property_type',
+      'customers.company_name as customer_company_name',
+      // Report address = the visit's stamped service address when present
+      // (a phone-booked rental completes at the rental, not the primary
+      // home); the customer mirror is the fallback (codex round-9 P2).
+      db.raw('COALESCE(ss.service_address_line1, customers.address_line1) as address_line1'),
+      db.raw(`${stampedLine2Sql('ss', 'customers')} as address_line2`),
+      db.raw('COALESCE(ss.service_address_city, customers.city) as city'),
+      db.raw('COALESCE(ss.service_address_state, customers.state) as state'),
+      db.raw('COALESCE(ss.service_address_zip, customers.zip) as zip'),
+      // Stored office = the review resolver's last resort (tracking-number
+      // leads with an area-label city, no mapped ZIP, no coords) — without
+      // it the report CTA falls through to the default office (codex r6).
+      'customers.nearest_location_id',
+      'customers.has_left_google_review',
+      'customers.waveguard_tier',
+      // Map center follows the treated parcel: stamped visit coords first,
+      // the primary home only for non-divergent stamps (codex round-9 P2).
+      db.raw(`COALESCE(ss.lat, CASE WHEN NOT ${stampedDivergesSql('ss', 'customers')} THEN customers.latitude END) as customer_latitude`),
+      db.raw(`COALESCE(ss.lng, CASE WHEN NOT ${stampedDivergesSql('ss', 'customers')} THEN customers.longitude END) as customer_longitude`),
+      // A stamped (rental) address that diverges from the home: the weekly
+      // watering plan is computed for the HOME parcel/county, so the report
+      // for the other property must not carry it (codex #3565 r6 P1).
+      db.raw(`${stampedDivergesSql('ss', 'customers')} as stamped_address_diverges`),
+      'technicians.name as technician_name',
+      'technicians.photo_url as technician_photo_url',
+      'technicians.avatar_url as technician_avatar_url',
+      'technicians.photo_s3_key as technician_photo_s3_key',
+      // FDACS applicator identification card number (F.S. 482.2265(1)(b)) —
+      // resolved/withheld in report-data.js's resolveApplicatorFdacsId.
+      'technicians.fl_applicator_license as technician_fdacs_id',
+      'technicians.license_expiry as technician_license_expiry',
+    )
+    .first()
+    .then((row) => (row ? applyReportIdentitySnapshot(row) : row));
+}
+
+// GET /api/reports/inspector/:inspectorToken/data — strictly read-only
+// commercial health/food-safety inspector view. Uses :inspectorToken (not
+// :token) so router.param('token') never runs; zero report_viewed_at or
+// activity_log writes; zero PII/pricing/upsell disclosure.
+router.get('/inspector/:inspectorToken/data', async (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  if (!commercialReportModeGateOn() || !INSPECTOR_TOKEN_RE.test(req.params.inspectorToken || '')) {
+    return res.status(404).json({ error: 'Report not found' });
+  }
+  try {
+    const link = await resolveInspectorLink(db, req.params.inspectorToken);
+    if (!link?.service_record_id) {
+      return res.status(404).json({ error: 'Report not found' });
+    }
+    const service = await loadServiceRecordForData({ 'service_records.id': link.service_record_id });
+    if (!service || service.report_template_version !== 'service_report_v1') {
+      return res.status(404).json({ error: 'Report not found' });
+    }
+    if (await serviceReportSuppressedOrHeld(service)) {
+      return res.status(404).json({ error: 'Report not found' });
+    }
+    const v1Data = await buildServiceReportV1ResponseData(service, '', {
+      mode: 'live',
+      staffViewer: false,
+      preview: true,
+      composeOffers: false,
+      planSummary: false,
+      upcomingVisitsCard: false,
+      nearYou: false,
+      lawnPhotoFindings: false,
+      lawnLighting: false,
+      lawnWateringCloseOut: false,
+      lawnRainfastWatch: false,
+      lawnWaterInRain: false,
+      skipNarrativeGeneration: true,
+      suppressedOrHeld: false,
+    });
+    if (!v1Data?.commercialPartner) {
+      return res.status(404).json({ error: 'Report not found' });
+    }
+    return res.json(buildInspectorReadOnlyPayload({
+      data: v1Data,
+      commercialPartner: v1Data.commercialPartner,
+    }));
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // GET /api/reports/:token/data — JSON report data (for the branded viewer page)
 router.get('/:token/data', async (req, res, next) => {
   if (!FULL_TOKEN_RE.test(req.params.token || '')) {
@@ -2476,44 +2786,7 @@ router.get('/:token/data', async (req, res, next) => {
     // This is the customer-facing document view. The token gates the report,
     // and the document should mirror other customer documents by showing the
     // service address.
-    const service = await db('service_records')
-      .where({ report_view_token: req.params.token })
-      .leftJoin('customers', 'service_records.customer_id', 'customers.id')
-      .leftJoin('scheduled_services as ss', 'service_records.scheduled_service_id', 'ss.id')
-      .leftJoin('technicians', 'service_records.technician_id', 'technicians.id')
-      .select('service_records.*', 'customers.first_name', 'customers.last_name', 'customers.phone', 'customers.email',
-        // Report address = the visit's stamped service address when present
-        // (a phone-booked rental completes at the rental, not the primary
-        // home); the customer mirror is the fallback (codex round-9 P2).
-        db.raw('COALESCE(ss.service_address_line1, customers.address_line1) as address_line1'),
-        db.raw(`${stampedLine2Sql('ss', 'customers')} as address_line2`),
-        db.raw('COALESCE(ss.service_address_city, customers.city) as city'),
-        db.raw('COALESCE(ss.service_address_state, customers.state) as state'),
-        db.raw('COALESCE(ss.service_address_zip, customers.zip) as zip'),
-        // Stored office = the review resolver's last resort (tracking-number
-        // leads with an area-label city, no mapped ZIP, no coords) — without
-        // it the report CTA falls through to the default office (codex r6).
-        'customers.nearest_location_id',
-        'customers.has_left_google_review',
-        'customers.waveguard_tier',
-        // Map center follows the treated parcel: stamped visit coords first,
-        // the primary home only for non-divergent stamps (codex round-9 P2).
-        db.raw(`COALESCE(ss.lat, CASE WHEN NOT ${stampedDivergesSql('ss', 'customers')} THEN customers.latitude END) as customer_latitude`),
-        db.raw(`COALESCE(ss.lng, CASE WHEN NOT ${stampedDivergesSql('ss', 'customers')} THEN customers.longitude END) as customer_longitude`),
-        // A stamped (rental) address that diverges from the home: the weekly
-        // watering plan is computed for the HOME parcel/county, so the report
-        // for the other property must not carry it (codex #3565 r6 P1).
-        db.raw(`${stampedDivergesSql('ss', 'customers')} as stamped_address_diverges`),
-        'technicians.name as technician_name',
-        'technicians.photo_url as technician_photo_url',
-        'technicians.avatar_url as technician_avatar_url',
-        'technicians.photo_s3_key as technician_photo_s3_key',
-        // FDACS applicator identification card number (F.S. 482.2265(1)(b)) —
-        // resolved/withheld in report-data.js's resolveApplicatorFdacsId.
-        'technicians.fl_applicator_license as technician_fdacs_id',
-        'technicians.license_expiry as technician_license_expiry')
-      .first()
-      .then((row) => (row ? applyReportIdentitySnapshot(row) : row));
+    const service = await loadServiceRecordForData({ report_view_token: req.params.token });
 
     if (!service) return res.status(404).json({ error: 'Report not found' });
     serviceRecordId = service.id;
@@ -2720,6 +2993,7 @@ module.exports.reportLimiter = reportLimiter;
 module.exports.reportsAskPrivacyHeaders = reportsAskPrivacyHeaders;
 module.exports.storedRevisionMatches = storedRevisionMatches;
 module.exports.suppressedTypedReport = suppressedTypedReport;
+module.exports.staffCanViewSuppressed = staffCanViewSuppressed;
 module.exports.buildServiceReportV1ResponseData = buildServiceReportV1ResponseData;
 module.exports.reportAskBudgetFor = reportAskBudgetFor;
 module.exports.reserveSharedReportAskBudget = reserveSharedReportAskBudget;

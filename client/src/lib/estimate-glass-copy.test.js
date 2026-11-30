@@ -755,4 +755,14 @@ describe('the mosquito misting system plan is its own service (owner wording 202
     expect(glassDayLinesFor('mosquito_misting')).toBeNull();
     expect(glassDayLinesFor('mosquito')).not.toBeNull();
   });
+
+  it('states first-visit-then-on-request interior scope on pest and keeps plant-health / palm guarantees accurate', () => {
+    setGlassDefault(true);
+    expect(glassPestInclusions(4, false).join(' ')).toContain('Interior treatment on your first visit, then whenever you ask');
+    expect(glassCtaMicroFor('tree_shrub')).toBe('Cancel online anytime · Free between-visit service calls');
+    expect(glassCtaMicroFor('tree_shrub')).not.toMatch(/Unlimited free callbacks|Money-back guarantee/i);
+    expect(glassCtaMicroFor('palm_injection')).not.toMatch(/guarantee|callbacks/i);
+    expect(glassCtaMicroForKeys(['pest_control', 'palm_injection'])).not.toMatch(/guarantee|callbacks/i);
+    expect(glassEstimateCopyFor('palm_injection').eyebrow).toBe('Your palm injection plan');
+  });
 });

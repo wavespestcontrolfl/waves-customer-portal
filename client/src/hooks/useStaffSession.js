@@ -3,8 +3,15 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   clearStaffDeviceData,
   getAdminAuthToken,
+  handleExpiredStaffToken,
+  isSameStaffSessionRenewal,
+  isTokenExpiredJwt,
   loadStaffOfflinePass,
+  notifyAdminTokenRefreshed,
+  refreshAdminSession,
   saveStaffOfflinePass,
+  subscribeAdminTokenRefresh,
+  tokenExpiresWithin,
 } from "../lib/adminAuth";
 import { isFieldPath } from "../lib/adminBookmarkMeta";
 import { installStaffSessionGuard } from "../lib/staffSessionGuard";
@@ -34,6 +41,9 @@ export default function useStaffSession() {
   const [verifyRun, setVerifyRun] = useState(0);
   const locationRef = useRef(location);
   locationRef.current = location;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const verifiedTokenRef = useRef(null);
   const onField = isFieldPath(location.pathname);
   const wasOnField = useRef(onField);
 
@@ -43,6 +53,7 @@ export default function useStaffSession() {
   // lands (sign-in, or the reset flow with its `state`). Release device data
   // (including iOS push unregistration) BEFORE deleting the token.
   const endSession = (to, state) => {
+    verifiedTokenRef.current = null;
     clearStaffDeviceData();
     SESSION_KEYS.forEach((key) => localStorage.removeItem(key));
     patch({ user: null, status: "checking" });
@@ -78,63 +89,81 @@ export default function useStaffSession() {
     // Every path handles the 401 below, after the token check, so an old
     // login's late 401 never sends a newer login (another tab) to the sign-in
     // page (pre-push P1; Codex #5573 r14 for non-field pages).
-    adminFetch("/admin/auth/me", { redirectOn401: false, ...(abort ? { signal: abort.signal } : {}) })
-      .then((profile) => {
-        if (superseded()) return;
-        if (!profile) {
-          patch({ status: "error" });
-          return;
-        }
-        if (profile.mustChangePassword) {
-          // The field workspace keeps the retired /tech shell's flow: the
-          // verified session goes to the signed-in change-password page, which
-          // adminAuthenticate permits for a rotation (Codex #5573 r11).
-          // The token stays for that flow, but the offline pass and route
-          // snapshot go: a reopen with no signal before the rotation must not
-          // unlock Today from a pass that predates it (Codex #5573 r22).
-          // A two-step session (GATE_ADMIN_MFA; /me only answers an enrolled
-          // account's session that passed the code) also keeps its token for
-          // the signed-in change page: the email reset would revoke it and,
-          // after the last recovery code, leave no way back in.
-          if (isFieldPath(locationRef.current.pathname) || profile.twoStep?.enabled) {
-            clearStaffDeviceData();
-            navigate("/admin/change-password", { replace: true });
-          } else endSession("/admin/forgot-password", { email: profile.email, resetRequired: true });
-          return;
-        }
-        if (profile.twoStep?.enrollmentRequired) {
-          // GATE_ADMIN_MFA_ENFORCE: the server answers only /me and the setup
-          // routes until an authenticator is set up. The token stays for that
-          // page; the offline pass goes so Today cannot open around it.
-          clearStaffDeviceData();
-          navigate("/admin/two-step", { replace: true });
-          return;
-        }
-        patch({ user: profile, offline: false, status: "ready" });
-        // A failed cache write must not leave a stale copy behind.
-        try {
-          localStorage.setItem("waves_admin_user", JSON.stringify(profile));
-        } catch {
-          try { localStorage.removeItem("waves_admin_user"); } catch { /* storage unavailable */ }
-        }
-        // Every verified check refreshes the pass, so a later offline reopen
-        // of the field workspace has one.
-        saveStaffOfflinePass(token, profile);
-      })
-      .catch((err) => {
-        if (superseded()) return;
-        if (err?.status === 401) {
+    const onVerifyError = (err) => {
+      if (superseded()) return;
+      if (err?.status === 401) {
+        endSession(adminLoginUrl(signInReturnLocation(location)));
+        return;
+      }
+      // Judged on the path NOW: navigating off Today while the check was
+      // pending must not open another admin page from the pass.
+      const stored = field && isFieldPath(locationRef.current.pathname) && err?.status === undefined
+        ? loadStaffOfflinePass(token)
+        : null;
+      patch(stored ? { user: stored, offline: true, status: "ready" } : { status: "error" });
+    };
+
+    if (isTokenExpiredJwt(token)) {
+      refreshAdminSession(token, { signal: abort?.signal })
+        .then((refreshed) => {
+          if (superseded()) return;
+          if (refreshed?.token && refreshed.token !== token) {
+            refetchFlags().catch(() => {});
+            setVerifyRun((n) => n + 1);
+            return;
+          }
           endSession(adminLoginUrl(signInReturnLocation(location)));
-          return;
-        }
-        // Judged on the path NOW: navigating off Today while the check was
-        // pending must not open another admin page from the pass.
-        const stored = field && isFieldPath(locationRef.current.pathname) && err?.status === undefined
-          ? loadStaffOfflinePass(token)
-          : null;
-        patch(stored ? { user: stored, offline: true, status: "ready" } : { status: "error" });
-      })
-      .finally(() => clearTimeout(timer));
+        })
+        .catch(onVerifyError)
+        .finally(() => clearTimeout(timer));
+    } else {
+      adminFetch("/admin/auth/me", { redirectOn401: false, ...(abort ? { signal: abort.signal } : {}) })
+        .then((profile) => {
+          if (superseded()) return;
+          if (!profile) {
+            patch({ status: "error" });
+            return;
+          }
+          if (profile.mustChangePassword) {
+            // The field workspace keeps the retired /tech shell's flow: the
+            // verified session goes to the signed-in change-password page, which
+            // adminAuthenticate permits for a rotation (Codex #5573 r11).
+            // The token stays for that flow, but the offline pass and route
+            // snapshot go: a reopen with no signal before the rotation must not
+            // unlock Today from a pass that predates it (Codex #5573 r22).
+            // A two-step session (GATE_ADMIN_MFA; /me only answers an enrolled
+            // account's session that passed the code) also keeps its token for
+            // the signed-in change page: the email reset would revoke it and,
+            // after the last recovery code, leave no way back in.
+            if (isFieldPath(locationRef.current.pathname) || profile.twoStep?.enabled) {
+              clearStaffDeviceData();
+              navigate("/admin/change-password", { replace: true });
+            } else endSession("/admin/forgot-password", { email: profile.email, resetRequired: true });
+            return;
+          }
+          if (profile.twoStep?.enrollmentRequired) {
+            // GATE_ADMIN_MFA_ENFORCE: the server answers only /me and the setup
+            // routes until an authenticator is set up. The token stays for that
+            // page; the offline pass goes so Today cannot open around it.
+            clearStaffDeviceData();
+            navigate("/admin/two-step", { replace: true });
+            return;
+          }
+          verifiedTokenRef.current = token;
+          patch({ user: profile, offline: false, status: "ready" });
+          // A failed cache write must not leave a stale copy behind.
+          try {
+            localStorage.setItem("waves_admin_user", JSON.stringify(profile));
+          } catch {
+            try { localStorage.removeItem("waves_admin_user"); } catch { /* storage unavailable */ }
+          }
+          // Every verified check refreshes the pass, so a later offline reopen
+          // of the field workspace has one.
+          saveStaffOfflinePass(token, profile);
+        })
+        .catch(onVerifyError)
+        .finally(() => clearTimeout(timer));
+    }
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -143,15 +172,38 @@ export default function useStaffSession() {
     };
   }, [navigate, verifyRun]);
 
+  // Keep verifiedTokenRef synced with same-tab silent refreshes so a later
+  // cross-tab renewal still recognizes the exact same active session.
+  useEffect(() => subscribeAdminTokenRefresh((nextToken) => {
+    if (verifiedTokenRef.current && nextToken) verifiedTokenRef.current = nextToken;
+  }), []);
+
   // The whole shell (it stays mounted across admin pages, so a switch made
   // while on another page must not reach Today later; pre-push P1): another
   // tab signing in or out changes the stored token under this shell. Drop the
   // identity verified for the old token at once (the outlet unmounts while
-  // "checking") and verify the new one.
+  // "checking") and verify the new one — EXCEPT when another tab silently
+  // renewed the exact same verified session (same staff id, role, credential
+  // version, and MFA level), in which case keep the mounted page intact and
+  // reauthenticate this tab's sockets with the fresh token.
   useEffect(() => {
     const onStorage = (event) => {
       if (event.key !== null && event.key !== "waves_admin_token") return;
-      restart({ user: null, status: getAdminAuthToken() ? "checking" : "error" });
+      const nextToken = getAdminAuthToken();
+      const currentSession = sessionRef.current;
+      if (
+        event.key === "waves_admin_token"
+        && currentSession.status === "ready"
+        && !currentSession.offline
+        && nextToken
+        && isSameStaffSessionRenewal(verifiedTokenRef.current || event.oldValue, nextToken, currentSession.user)
+      ) {
+        verifiedTokenRef.current = nextToken;
+        notifyAdminTokenRefreshed(nextToken);
+        return;
+      }
+      verifiedTokenRef.current = null;
+      restart({ user: null, status: nextToken ? "checking" : "error" });
       refetchFlags().catch(() => {});
     };
     window.addEventListener("storage", onStorage);
@@ -186,6 +238,26 @@ export default function useStaffSession() {
     navigate("/admin/two-step", { replace: true });
   };
 
+  // Keep an open session ahead of the 12h access-token window while active so
+  // field and office tabs do not hit a surprise expiry after a long idle period.
+  useEffect(() => {
+    if (session.status !== "ready" || session.offline) return undefined;
+    const maybeRefresh = () => {
+      const current = getAdminAuthToken();
+      if (!current || !tokenExpiresWithin(current, 2 * 60 * 60 * 1000)) return;
+      refreshAdminSession(current).catch(() => {});
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") maybeRefresh();
+    };
+    const interval = setInterval(maybeRefresh, 30 * 60 * 1000);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [session.status, session.offline]);
+
   // Field workspace only: a 401 from ANY staff API call for the current token
   // ends the session here, so an offline reopen cannot unlock from a session
   // the server already refused. A layout effect, so it is installed before
@@ -197,6 +269,7 @@ export default function useStaffSession() {
       getToken: getAdminAuthToken,
       onRejected: () => endSession(adminLoginUrl(signInReturnLocation(locationRef.current))),
       onEnrollmentRequired: toTwoStep,
+      onExpired: handleExpiredStaffToken,
     });
   }, [navigate, onField]);
 

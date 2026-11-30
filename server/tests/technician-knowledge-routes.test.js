@@ -7,10 +7,10 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
 const ROWS = [
-  { id: 1, path: 'kb/chemicals/product-sample-herbicide.md', title: 'Sample Herbicide', category: 'chemicals', summary: 'Pre-emergent', content: '**Sample Herbicide**\nBest Price: $139.50 (Test Vendor)\nSignal Word: Caution', tags: '[]', backlinks: '[]', source_documents: '[]' },
-  { id: 2, path: 'kb/pricing/cogs-lawn.md', title: 'Lawn COGS Breakdown', category: 'pricing', summary: 'Unit costs', content: 'cost_per_unit $0.42', tags: '[]', backlinks: '[]', source_documents: '[]' },
-  { id: 3, path: 'wiki/techs/technician-profiles.md', title: 'Technician Profile', category: 'techs', summary: 'Revenue per route hour', content: 'Upsell rate 31%', tags: '[]', backlinks: '[]', source_documents: '[]' },
-  { id: 4, path: 'wiki/_summaries.md', title: 'Summaries', category: 'index', summary: 's', content: 'every article', tags: '[]', backlinks: '[]', source_documents: '[]' },
+  { id: 1, path: 'kb/chemicals/product-sample-herbicide.md', title: 'Sample Herbicide', category: 'chemicals', summary: 'Pre-emergent', content: '**Sample Herbicide**\nBest Price: $139.50 (Test Vendor)\nSignal Word: Caution', tags: '[]', backlinks: '[]', source_documents: '[]', visible_to_techs: true, status: 'active', active: true },
+  { id: 2, path: 'kb/pricing/cogs-lawn.md', title: 'Lawn COGS Breakdown', category: 'pricing', summary: 'Unit costs', content: 'cost_per_unit $0.42', tags: '[]', backlinks: '[]', source_documents: '[]', visible_to_techs: false, status: 'active', active: true },
+  { id: 3, path: 'wiki/techs/technician-profiles.md', title: 'Technician Profile', category: 'techs', summary: 'Revenue per route hour', content: 'Upsell rate 31%', tags: '[]', backlinks: '[]', source_documents: '[]', visible_to_techs: false, status: 'active', active: true },
+  { id: 4, path: 'wiki/_summaries.md', title: 'Summaries', category: 'index', summary: 's', content: 'every article', tags: '[]', backlinks: '[]', source_documents: '[]', visible_to_techs: true, status: 'active', active: true },
 ];
 const mockQuery = jest.fn();
 
@@ -25,19 +25,28 @@ jest.mock('../services/knowledge/wiki-qa', () => {
 });
 jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 jest.mock('../models/db', () => jest.fn((table) => {
-  let categories = null;
+  let categoryEq = null;
   let id = null;
   let pathEq = null;
-  const visible = () => ROWS.filter((r) => (!categories || categories.includes(r.category))
+  let techVisibleOnly = false;
+  let excludeWikiMeta = false;
+  const visible = () => ROWS.filter((r) => (!categoryEq || r.category === categoryEq)
+    && (!techVisibleOnly || r.visible_to_techs === true)
+    && (!excludeWikiMeta || !String(r.path || '').startsWith('wiki/_'))
     && (id == null || String(r.id) === String(id)) && (pathEq == null || r.path === pathEq));
   const qb = {
     where(a, b) {
       if (a === 'id') id = b;
       if (a === 'path') pathEq = b;
+      if (a === 'visible_to_techs' && b === true) techVisibleOnly = true;
+      if (a && typeof a === 'object' && a.category) categoryEq = a.category;
       return qb;
     },
-    whereNot() { return qb; },
-    whereIn(col, list) { if (col === 'category') categories = list; return qb; },
+    whereNot(col, op, val) {
+      if (col === 'path' && op === 'like' && val === 'wiki/_%') excludeWikiMeta = true;
+      return qb;
+    },
+    whereIn() { return qb; },
     whereRaw() { return qb; },
     select() { return qb; },
     groupBy() { return qb; },
@@ -49,13 +58,15 @@ jest.mock('../models/db', () => jest.fn((table) => {
   return qb;
 }));
 jest.mock('../services/knowledge-base', () => ({
-  search: jest.fn(async (q, opts) => ROWS.filter((r) => !opts.categories || opts.categories.includes(r.category)).map((r) => ({ ...r }))),
+  search: jest.fn(async (q, opts) => ROWS.filter((r) => (!opts.visibleToTechs || r.visible_to_techs === true) && !String(r.path || '').startsWith('wiki/_')).map((r) => ({ ...r }))),
   list: jest.fn(async (opts) => {
-    const entries = ROWS.filter((r) => !opts.categories || opts.categories.includes(r.category)).map((r) => ({ ...r }));
+    const entries = ROWS.filter((r) => (!opts.visibleToTechs || r.visible_to_techs === true)).map((r) => ({ ...r }));
     return { entries, total: entries.length };
   }),
   getById: jest.fn(async (id) => { const r = ROWS.find((x) => String(x.id) === String(id)); return r ? { ...r } : undefined; }),
   getAudits: jest.fn(async () => [{ findings: 'quotes Best Price $139.50' }]),
+  create: jest.fn(async (payload) => ({ id: 99, slug: 'created', ...payload, visible_to_techs: payload.visible_to_techs === true })),
+  update: jest.fn(async (id, payload) => ({ id, ...payload })),
 }));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => {
@@ -118,6 +129,22 @@ describe('/kb (admin-kb)', () => {
       expect((await get(baseUrl, '/kb/1', 'admin')).body.entry.content).toContain('Best Price: $139.50');
       expect((await get(baseUrl, '/kb/2', 'admin')).status).toBe(200);
       expect((await get(baseUrl, '/kb/1', 'admin')).body.audits).toHaveLength(1);
+    });
+  });
+
+  test('POST /kb and PUT /kb/:id reject non-boolean visible_to_techs and accept real booleans', async () => {
+    await withServer(async (baseUrl) => {
+      const send = (method, path, body) => fetch(`${baseUrl}${path}`, {
+        method,
+        headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect((await send('POST', '/kb', { title: 'SOP', visible_to_techs: 'false' })).status).toBe(400);
+      expect((await send('PUT', '/kb/1', { visible_to_techs: 'true' })).status).toBe(400);
+      expect((await send('PUT', '/admin-knowledge/article/1', { visible_to_techs: 1 })).status).toBe(400);
+      const ok = await send('POST', '/kb', { title: 'Field SOP', visible_to_techs: true });
+      expect(ok.status).toBe(201);
+      expect((await ok.json()).visible_to_techs).toBe(true);
     });
   });
 });

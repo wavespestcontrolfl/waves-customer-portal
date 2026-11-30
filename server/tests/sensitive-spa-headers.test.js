@@ -181,9 +181,18 @@ describe('sensitive SPA document headers', () => {
     expect(isServiceReportPath(`/report/${REPORT_TOKEN}/`)).toBe(true);
     expect(isServiceReportPath('/report/project/van-lee-0123456789ab')).toBe(true);
     expect(isServiceReportPath('/report/project/van-lee-2-0123456789ab')).toBe(true);
+    expect(isServiceReportPath(`/report/inspector/${'a'.repeat(64)}`)).toBe(true);
+    expect(isServiceReportPath(`/report/inspector/${'a'.repeat(64)}/`)).toBe(true);
+    expect(isServiceReportPath('/report/inspector/revoked-or-bad-token')).toBe(true);
     expect(isServiceReportPath('/report/not-a-real-token')).toBe(false);
     expect(isServiceReportPath('/api/reports/0123456789abcdef0123456789abcdef')).toBe(false);
     expect(isServiceReportPath('/reports')).toBe(false);
+
+    const inspectorRes = mockResponse();
+    applySensitiveSpaHeaders(`/report/inspector/${'a'.repeat(64)}`, inspectorRes);
+    expect(inspectorRes.set).toHaveBeenCalledWith('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    expect(inspectorRes.set).toHaveBeenCalledWith('Referrer-Policy', 'no-referrer');
+    expect(inspectorRes.set).toHaveBeenCalledWith('Cache-Control', 'no-store');
   });
 
   test('marks customer estimate token pages (hex and slug-style) noindex, no-referrer, no-store', () => {

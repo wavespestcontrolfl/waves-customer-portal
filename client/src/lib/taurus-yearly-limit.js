@@ -21,8 +21,38 @@ import {
   LOW_RATE_MAX_FL_OZ_PER_GAL, TAURUS_LOW_RATE_SINCE, flOzAmount, isFlOzPerGalUnit, isHouseTaurusFlOz, taurusConcentration,
 } from '@taurus-concentration';
 const TAURUS_RE = /^taurus\s*sc\b/i;
+export const TAURUS_EPA_REG = '53883-279';
+const TAURUS_EPA_RE = /(?:^|[^0-9])53883-279(?:[^0-9]|$)/;
+const TERMITE_LIQUID_KEY_RE = /^termite_(?:liquid|trench|pre|slab|sub_?slab|soil|barrier)/;
+const TERMITE_LIQUID_VISIT_RE = /\b(?:subterranean\s+termite|termite\s+(?:liquid|trench|trenching|pre[- ]?treat|pretreat|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|sub[- ]?slab)\b/i;
+const NON_LIQUID_TERMITE_VISIT_RE = /\b(?:pest|bait|monitor|monitoring|inspection|wdo|renewal|bond)\b/i;
 
-export const isTaurusProduct = (product) => TAURUS_RE.test(String(product?.name || product?.product_name || product?.productName || '').trim());
+export function productEpaRegNumber(product, catalog = null) {
+  const direct = product?.epa_reg_number ?? product?.epaRegNumber ?? product?.epa_registration_number ?? product?.product?.epa_reg_number ?? null;
+  if (direct) return direct;
+  if (!Array.isArray(catalog) || !product?.id) return null;
+  return catalog.find((p) => String(p.id) === String(product.id))?.epa_reg_number ?? null;
+}
+
+// Subterranean liquid / trenching / pre-slab termite treatments are governed by the separate termite label
+// section of EPA 53883-279, not the exterior perimeter pest yearly cap. Combined pest + termite bait monitoring
+// visits (e.g. pest_termite_bait_quarterly) and bait/inspection visits still follow the perimeter pest cap.
+export function isTermiteTaurusExempt(service) {
+  if (!service || typeof service !== 'object') return false;
+  const key = String(service.completionProfile?.serviceKey || service.serviceKey || service.service_key_snapshot || '').toLowerCase();
+  const label = String(service.serviceType || service.service_type || '');
+  if (key && /(^pest_|bait|monitor|inspection|renewal|bond)/.test(key)) return false;
+  if (NON_LIQUID_TERMITE_VISIT_RE.test(label)) return false;
+  if (TERMITE_LIQUID_KEY_RE.test(key)) return true;
+  return TERMITE_LIQUID_VISIT_RE.test(label);
+}
+
+export const isTaurusProduct = (product) => {
+  if (!product || typeof product !== 'object') return false;
+  const epa = String(productEpaRegNumber(product) || '').trim();
+  if (epa && TAURUS_EPA_RE.test(epa)) return true;
+  return TAURUS_RE.test(String(product.name || product.product_name || product.productName || '').trim());
+};
 
 // The server's `taurusYearly` object when it answers whether another application fits; null when unknown.
 export function taurusYearlyOf(taurusYearly) {
@@ -60,6 +90,7 @@ export function applyTaurusYearlyLimit(selections, taurusYearly) {
 }
 
 const UNKNOWN_LINE = "Taurus left out: this year's count is unavailable. Add it only if this home is still within the label's yearly limit.";
+export const UNKNOWN_SELECTED_WARNING = "This year's Taurus count is unavailable. Confirm this home is still within the label's yearly limit before applying.";
 
 // The line under the house mix when Taurus was left out; null when the answer says it stays.
 export function taurusLeftOutLine(taurusYearly) {
@@ -71,7 +102,7 @@ export function taurusLeftOutLine(taurusYearly) {
 
 // The warning when a Taurus row is on the list although the label has no room for it at this home; null otherwise.
 // A row mixed above 0.4 fl_oz/gal is a 0.06% application and is judged by `eligibleHigh`, any other by `eligible`.
-// `products` are the selected rows ({ name, rate, rateUnit, totalAmount, amountUnit }) or catalog entries; warns only, never blocks.
+// `products` are the selected rows ({ name, epaRegNumber, rate, rateUnit, totalAmount, amountUnit }) or catalog entries; warns only, never blocks.
 export function taurusOverLimitWarning(taurusYearly, products) {
   if (!known(taurusYearly)) return null;
   const list = Array.isArray(products) ? products : [];
@@ -84,11 +115,17 @@ export function taurusOverLimitWarning(taurusYearly, products) {
   return over ? "Over the label's yearly Taurus limit at this home." : null;
 }
 
-// The one note a close-out shows: the warning when Taurus is selected over the limit, else, on a visit that
-// opens on the house mix (`mixVisit`) with Taurus not selected, the left-out line; else null.
-export function taurusYearlyNote(taurusYearly, selectedProducts, { mixVisit = false } = {}) {
-  const warning = taurusOverLimitWarning(taurusYearly, selectedProducts);
-  if (warning) return warning;
+// The one note a close-out shows:
+//   - when Taurus is selected over a known limit -> over-limit warning;
+//   - when Taurus is selected while this year's count is unavailable -> unknown-history warning (warns only, never blocks);
+//   - on a visit that opens on the house mix (`mixVisit`) with Taurus not selected -> left-out line;
+//   - else null (including while the count is still loading or on termite visits where `countChecked` is false).
+export function taurusYearlyNote(taurusYearly, selectedProducts, { mixVisit = false, countChecked = true, service = null } = {}) {
+  if (!countChecked || isTermiteTaurusExempt(service)) return null;
   const list = Array.isArray(selectedProducts) ? selectedProducts : [];
-  return mixVisit && !list.some((p) => p && isTaurusProduct(p)) ? taurusLeftOutLine(taurusYearly) : null;
+  const warning = taurusOverLimitWarning(taurusYearly, list);
+  if (warning) return warning;
+  const hasTaurus = list.some((p) => p && isTaurusProduct(p));
+  if (!known(taurusYearly) && hasTaurus) return UNKNOWN_SELECTED_WARNING;
+  return mixVisit && !hasTaurus ? taurusLeftOutLine(taurusYearly) : null;
 }

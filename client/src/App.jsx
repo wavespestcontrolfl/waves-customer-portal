@@ -449,6 +449,7 @@ export function lazyWithRetry(factory) {
 const StaffDocumentLibrary = lazyWithRetry(() => import('./components/staffDocuments/Library'));
 const PortalPage = lazyWithRetry(() => import('./pages/PortalPage'));
 const ReportViewPage = lazyWithRetry(() => import('./pages/ReportViewPage'));
+const InspectorReportPage = lazyWithRetry(() => import('./pages/InspectorReportPage'));
 const ReportPreviewPage = lazyWithRetry(() => import('./pages/ReportViewPage').then((m) => ({ default: m.ReportPreviewPage })));
 const VisitSummaryPage = lazyWithRetry(() => import('./pages/VisitSummaryPage'));
 const ProjectReportViewPage = lazyWithRetry(() => import('./pages/ProjectReportViewPage'));
@@ -763,6 +764,7 @@ export default function App() {
           {/* New-home postcard page (QR code on a mailer; strangers, no account). Browser-only: /h is in BROWSER_ONLY_PATH_ROOTS. */}
           <Route path="/h/:token" element={<Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><WavesShell><MailHomePage /></WavesShell></Suspense>} />
           <Route path="/report/project/:token" element={<Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><WavesShell><ProjectReportViewPage /></WavesShell></Suspense>} />
+          <Route path="/report/inspector/:token" element={<Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><WavesShell><InspectorReportPage /></WavesShell></Suspense>} />
           <Route path="/report/:token" element={<Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><WavesShell><ReportViewPage /></WavesShell></Suspense>} />
           <Route path="/recap/:token" element={<RecapLinkRedirect />} />
           <Route path="/visit/:token" element={<Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><WavesShell><VisitSummaryPage /></WavesShell></Suspense>} />

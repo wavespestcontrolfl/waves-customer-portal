@@ -61,7 +61,13 @@ const CHECK_SUMS = Object.freeze({
   net_cents: 'net',
 });
 // Pay line kind -> its row in `pay`.
-const REWARD_ROWS = Object.freeze({ season_bonus: 'seasonBonusCents', stay_bonus: 'stayBonusCents', december_gift: 'decemberGiftCents' });
+const REWARD_ROWS = Object.freeze({
+  monthly_score_bonus: 'monthlyScoreBonusCents',
+  season_top_prize: 'seasonTopPrizeCents',
+  season_bonus: 'seasonBonusCents',
+  stay_bonus: 'stayBonusCents',
+  december_gift: 'decemberGiftCents',
+});
 
 const cents = (value) => Number(value) || 0;
 

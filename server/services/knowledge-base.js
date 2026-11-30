@@ -327,8 +327,21 @@ async function staleCorpora(gateOn, reclaimedOn = false) {
   return stale.filter((_, i) => inUse[i]);
 }
 
+function applyListFilters(query, { category, categories, status, confidence, visibleToTechs, activeOnly, source, excludeSources }) {
+  let q = query;
+  if (categories) q = q.whereIn('category', categories);
+  if (category) q = q.where({ category });
+  if (status) q = q.where({ status });
+  if (confidence) q = q.where({ confidence });
+  if (typeof visibleToTechs === 'boolean') q = q.where({ visible_to_techs: visibleToTechs });
+  if (activeOnly) q = q.whereRaw('active IS NOT FALSE');
+  if (source) q = q.where({ source });
+  if (Array.isArray(excludeSources) && excludeSources.length) q = q.whereNotIn('source', excludeSources);
+  return q;
+}
+
 const KnowledgeBaseService = {
-  async create({ title, content, category, tags, source, confidence, metadata, status }) {
+  async create({ title, content, category, tags, source, confidence, metadata, status, visible_to_techs }) {
     const safeTitle = cleanText(title) || 'Knowledge Base Entry';
     const safeCategory = normalizeCategory(category);
     const slug = await uniqueSlug(safeTitle);
@@ -343,6 +356,7 @@ const KnowledgeBaseService = {
       confidence: confidence || 'medium',
       metadata: JSON.stringify(metadata || {}),
       status: status || 'active',
+      visible_to_techs: visible_to_techs === true,
       last_verified_at: new Date(),
       verified_by: source === 'wiki-import' ? 'wiki-import' : 'waves',
     }).returning('*');
@@ -351,10 +365,14 @@ const KnowledgeBaseService = {
 
   async update(id, updates) {
     const allowed = ['title', 'content', 'category', 'tags', 'source', 'confidence',
-      'metadata', 'status', 'last_verified_at', 'verified_by', 'supersedes'];
+      'metadata', 'status', 'last_verified_at', 'verified_by', 'supersedes', 'visible_to_techs'];
     const data = { updated_at: new Date() };
     for (const key of allowed) {
       if (updates[key] !== undefined) {
+        if (key === 'visible_to_techs') {
+          if (typeof updates[key] === 'boolean') data.visible_to_techs = updates[key];
+          continue;
+        }
         data[key] = (key === 'tags' || key === 'metadata')
           ? JSON.stringify(updates[key]) : updates[key];
       }
@@ -402,28 +420,20 @@ const KnowledgeBaseService = {
     return true;
   },
 
-  async list({ category, categories, status, confidence, limit = 50, offset = 0, sort = 'updated_at', order = 'desc' } = {}) {
-    let query = db('knowledge_base');
-    if (categories) query = query.whereIn('category', categories);
-    if (category) query = query.where({ category });
-    if (status) query = query.where({ status });
-    if (confidence) query = query.where({ confidence });
-    query = query.orderBy(sort, order).limit(limit).offset(offset);
+  async list(opts = {}) {
+    const { limit = 50, offset = 0, sort = 'updated_at', order = 'desc' } = opts;
+    const entries = await applyListFilters(db('knowledge_base'), opts)
+      .orderBy(sort, order)
+      .limit(limit)
+      .offset(offset);
 
-    const entries = await query;
-
-    let countQuery = db('knowledge_base');
-    if (categories) countQuery = countQuery.whereIn('category', categories);
-    if (category) countQuery = countQuery.where({ category });
-    if (status) countQuery = countQuery.where({ status });
-    if (confidence) countQuery = countQuery.where({ confidence });
-    const [{ count }] = await countQuery.count('* as count');
+    const [{ count }] = await applyListFilters(db('knowledge_base'), opts).count('* as count');
 
     return { entries, total: parseInt(count) };
   },
 
   // ── Full-Text Search ──
-  async search(query, { category, categories, limit = 20 } = {}) {
+  async search(query, { category, categories, visibleToTechs, limit = 20 } = {}) {
     let q = db('knowledge_base')
       .select('*', db.raw("ts_rank(search_vector, websearch_to_tsquery('english', ?)) as rank", [query]))
       .whereRaw("search_vector @@ websearch_to_tsquery('english', ?)", [query])
@@ -433,6 +443,7 @@ const KnowledgeBaseService = {
       .whereRaw('active IS NOT FALSE');
     if (categories) q = q.whereIn('category', categories);
     if (category) q = q.where({ category });
+    if (typeof visibleToTechs === 'boolean') q = q.where({ visible_to_techs: visibleToTechs });
     q = q.orderBy('rank', 'desc').limit(limit);
     return q;
   },
@@ -444,6 +455,7 @@ const KnowledgeBaseService = {
       db.raw("COUNT(*) FILTER (WHERE status = 'active') as active"),
       db.raw("COUNT(*) FILTER (WHERE status = 'flagged') as flagged"),
       db.raw("COUNT(*) FILTER (WHERE status = 'archived') as archived"),
+      db.raw("COUNT(*) FILTER (WHERE visible_to_techs = true AND status = 'active' AND active IS NOT FALSE) as tech_visible"),
       db.raw("COUNT(*) FILTER (WHERE confidence = 'high') as high_confidence"),
       db.raw("COUNT(*) FILTER (WHERE confidence = 'medium') as medium_confidence"),
       db.raw("COUNT(*) FILTER (WHERE confidence = 'low' OR confidence = 'unverified') as low_confidence"),
@@ -460,6 +472,7 @@ const KnowledgeBaseService = {
       active: parseInt(totals.active),
       flagged: parseInt(totals.flagged),
       archived: parseInt(totals.archived),
+      techVisible: parseInt(totals.tech_visible || 0),
       highConfidence: parseInt(totals.high_confidence),
       mediumConfidence: parseInt(totals.medium_confidence),
       lowConfidence: parseInt(totals.low_confidence),

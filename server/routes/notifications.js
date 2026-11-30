@@ -112,6 +112,26 @@ function serviceContactSlotUpdates(contacts = [], before = {}) {
   return updates;
 }
 
+// A number a call recorded as a TENANT on this customer is a tenant in its slot (deny wins), however the person was added
+// (owner 2026-11-27, Give app access): a tenant never reaches the service reports (slotWithheldFromReports). Read under
+// the customers row lock the save holds; the call side marks a slot that already exists (call-visit-recipient.js markTenantSlots).
+async function applyTenantRoles(trx, customerId, updates) {
+  const { phoneKeyOf } = require('../services/customer-contact');
+  const slotCols = [
+    ['service_contact_phone', 'service_contact_role'],
+    ['service_contact2_phone', 'service_contact2_role'],
+    ['service_contact3_phone', 'service_contact3_role'],
+  ];
+  if (!slotCols.some(([phoneCol]) => phoneKeyOf(updates?.[phoneCol]))) return updates;
+  const { tenantPhoneKeys } = require('../services/call-visit-recipient');
+  const tenantKeys = await tenantPhoneKeys(customerId, { conn: trx });
+  for (const [phoneCol, roleCol] of slotCols) {
+    const key = phoneKeyOf(updates[phoneCol]);
+    if (key && tenantKeys.has(key)) updates[roleCol] = 'tenant';
+  }
+  return updates;
+}
+
 function normalizeContactInput(contact = {}) {
   return {
     // slice: joined first+last (50+1+50) can exceed the varchar(100) column
@@ -1432,6 +1452,7 @@ router.put('/property-preferences/:customerId', async (req, res, next) => {
         lockedBefore = await trx('customers').where({ id: req.params.customerId }).forUpdate().first() || {};
         lockedAt = new Date();
         slotUpdates = serviceContactSlotUpdates(contacts, lockedBefore);
+        await applyTenantRoles(trx, req.params.customerId, slotUpdates);
         consentUpdates = serviceContactConsentUpdates(contacts, updates.serviceContactsConsent);
         // The assigned addresses take the shared email key after the row
         // lock, so a bounce recovery's ownership check cannot be overtaken
@@ -1523,6 +1544,7 @@ router.put('/property-preferences/:customerId', async (req, res, next) => {
           service_contact_email: slot1.service_contact_email,
           service_contact_role: slot1.service_contact_role,
         };
+        await applyTenantRoles(trx, req.params.customerId, legacySlot1Updates);
         legacyConsentUpdates = serviceContactConsentUpdates(lockedPostSave, updates.serviceContactsConsent);
         await require('../utils/customer-comms-lock').lockAssignedCustomerEmails(trx, legacySlot1Updates);
         if (updates.serviceContactsConsent === true && lockedPostSave.some((c) => c.phone)) {
@@ -1694,6 +1716,7 @@ router._private = {
   serviceContactPayload,
   serviceContactsPayload,
   serviceContactSlotUpdates,
+  applyTenantRoles,
   serviceContactConsentUpdates,
   serviceContactsRequireConsent,
   normalizeContactInput,

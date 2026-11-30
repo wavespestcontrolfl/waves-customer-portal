@@ -104,12 +104,26 @@ describe('requireStaffTokenForLargeBody', () => {
     expect(run({ 'content-length': LARGE, authorization: `Bearer ${noTech}` }).status).toBe(401);
   });
 
-  test('forged, wrong-secret, and expired tokens are rejected', () => {
+  test('forged, wrong-secret, and expired tokens are rejected (expired staff access tokens carry TOKEN_EXPIRED)', () => {
     const wrongSecret = jwt.sign({ technicianId: 't1', type: 'access', tokenVersion: 1 }, 'other-secret');
     const expired = jwt.sign({ technicianId: 't1', type: 'access', tokenVersion: 1 }, 'test-secret', { expiresIn: -10 });
-    expect(run({ 'content-length': LARGE, authorization: 'Bearer garbage' }).status).toBe(401);
-    expect(run({ 'content-length': LARGE, authorization: `Bearer ${wrongSecret}` }).status).toBe(401);
-    expect(run({ 'content-length': LARGE, authorization: `Bearer ${expired}` }).status).toBe(401);
+    const expiredCustomer = jwt.sign({ customerId: 'c1' }, 'test-secret', { expiresIn: -10 });
+    const expiredTerminal = jwt.sign({ technicianId: 't1', type: 'access', tokenVersion: 1, scope: 'terminal' }, 'test-secret', { expiresIn: -10 });
+
+    const garbageRes = run({ 'content-length': LARGE, authorization: 'Bearer garbage' });
+    expect(garbageRes.status).toBe(401);
+    expect(garbageRes.body).toEqual({ error: 'Authentication required' });
+
+    const wrongRes = run({ 'content-length': LARGE, authorization: `Bearer ${wrongSecret}` });
+    expect(wrongRes.status).toBe(401);
+    expect(wrongRes.body).toEqual({ error: 'Authentication required' });
+
+    const expiredRes = run({ 'content-length': LARGE, authorization: `Bearer ${expired}` });
+    expect(expiredRes.status).toBe(401);
+    expect(expiredRes.body).toEqual({ error: 'Token expired', code: 'TOKEN_EXPIRED' });
+
+    expect(run({ 'content-length': LARGE, authorization: `Bearer ${expiredCustomer}` }).body).toEqual({ error: 'Authentication required' });
+    expect(run({ 'content-length': LARGE, authorization: `Bearer ${expiredTerminal}` }).body).toEqual({ error: 'Authentication required' });
   });
 });
 

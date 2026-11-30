@@ -700,7 +700,10 @@ postgres('payroll pay lines', () => {
 
     it('is a kind the table allows beside the four earlier ones, and any other kind is refused', async () => {
       const id = await readyTech('Sample Alpha');
-      for (const kind of ['review_bonus', 'commission', 'health_allowance', 'hsa_employer', 'season_bonus', 'stay_bonus', 'december_gift']) {
+      for (const kind of [
+        'review_bonus', 'commission', 'health_allowance', 'hsa_employer',
+        'monthly_score_bonus', 'season_top_prize', 'season_bonus', 'stay_bonus', 'december_gift',
+      ]) {
         expect(await refused(() => trx('payroll_pay_lines').insert({ technician_id: id, kind, amount_cents: 100, earned_week_start: W1 }))).toBeUndefined();
       }
       const other = await refused(() => trx('payroll_pay_lines').insert({ technician_id: id, kind: 'free_money', amount_cents: 100, earned_week_start: W1 }));
@@ -709,7 +712,7 @@ postgres('payroll pay lines', () => {
 
     it('cannot be added or removed by hand, and shows in the list', async () => {
       const id = await readyTech('Sample Alpha');
-      for (const kind of ['season_bonus', 'stay_bonus', 'december_gift']) {
+      for (const kind of ['monthly_score_bonus', 'season_top_prize', 'season_bonus', 'stay_bonus', 'december_gift']) {
         const added = await api('POST', '/pay-lines', { body: { kind, technicianId: id, amountCents: 30000, earnedWeekStart: W1 } });
         expect(added.status).toBe(400);
       }

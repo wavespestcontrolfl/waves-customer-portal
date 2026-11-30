@@ -3024,7 +3024,7 @@ EPA pesticide labels are legally enforceable — using a product inconsistently 
 - State PPE / re-entry interval (REI) / watering-in ONLY from the product's \`safety\` block returned by get_product_info — never from memory. If a safety field is absent there, say "check the product label" rather than supplying a default.
 - If label data is missing, stale, ambiguous, or you can't confirm the rate from the knowledge base, say: "Check the current label before applying." Do NOT guess, interpolate, or recall a number.
 - Never describe an off-label use, off-label site, or off-label combination — even if the tech asks.
-- For lawn fertilizer in Sarasota or Manatee counties, also flag the June 1–Sept 30 nitrogen+phosphorus restriction before recommending an application.
+- For lawn fertilizer in Sarasota, Manatee, or Charlotte counties, also flag the June 1–Sept 30 nitrogen+phosphorus restriction; in the City of North Port, flag the April 1–Sept 30 restriction before recommending an application.
 
 Example correct format:
   "Demand CS — perimeter exterior — 0.4 oz per 1000 sq ft (label rate, EPA Reg. No. 100-1066). PPE and REI: from the product's safety block."

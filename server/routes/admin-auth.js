@@ -31,6 +31,7 @@ const { employmentPatch } = require('../services/technician-eligibility');
 const { seedNewHireCapabilities } = require('../services/technician-capabilities');
 const { assertMayChangeFullAccessEmail, ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const staffMfa = require('../services/staff-mfa');
+const { isStaffTokenRevoked, isValidJti, revokeStaffToken } = require('../services/staff-token-revocation');
 const { noStore } = require('../middleware/no-store');
 const { loginMfaPreParserGuard } = require('../middleware/staff-mfa-guard');
 const googleSignin = require('../services/staff-google-signin');
@@ -87,6 +88,19 @@ const mfaManageLimiter = rateLimit({
 
 const MFA_CHALLENGE_TYPE = 'staff_mfa_challenge';
 const MFA_CHALLENGE_TTL = '5m';
+const STAFF_ACCESS_TOKEN_TTL = '12h';
+const STAFF_REFRESH_TOKEN_TTL = '30d';
+const REFRESH_COOKIE = 'waves_admin_refresh';
+const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: { error: 'Too many session refresh requests. Please sign in again.' },
+  // Unauthenticated endpoint: attached JWTs must not create extra buckets.
+  keyGenerator: unauthenticatedAuthLimitKey,
+  skip: () => process.env.NODE_ENV !== 'production',
+});
 
 function staffTokenVersion(tech) {
   const version = Number(tech?.auth_token_version);
@@ -107,33 +121,82 @@ function staffUser(tech) {
   };
 }
 
+function staffSessionProofClaims({ mfa = false, mfaRecoveryUntil = null, googleAuthAt = null } = {}) {
+  return {
+    ...(mfa ? { mfa: true } : {}),
+    // Epoch seconds until which this recovery-code session may replace a
+    // lost authenticator without a second code (staff-mfa.js).
+    ...(mfa && Number.isFinite(mfaRecoveryUntil) ? { mfaRecoveryUntil } : {}),
+    // Epoch seconds when Google OAuth verified this session (used by
+    // Google-only staff hires who have no password to manage two-step MFA).
+    ...(Number.isFinite(googleAuthAt) ? { googleAuthAt } : {}),
+  };
+}
+
 // `mfa: true` marks an access token issued after the two-step code passed, or
 // after a Google sign-in from a device that passed the code before
 // (GATE_ADMIN_MFA); the claim is omitted otherwise, so gate-off tokens are
-// unchanged.
-function mintStaffTokens(tech, { mfa = false, mfaRecoveryUntil = null, googleAuthAt = null } = {}) {
+// unchanged. Access tokens live 12h (covering a full offline field shift);
+// long-lived renewal uses the HttpOnly waves_admin_refresh cookie (30d).
+function mintStaffAccessToken(tech, proof = {}) {
+  const tokenVersion = staffTokenVersion(tech);
+  return jwt.sign({
+    technicianId: tech.id,
+    role: tech.role,
+    name: tech.name,
+    type: 'access',
+    jti: crypto.randomUUID(),
+    tokenVersion,
+    ...staffSessionProofClaims(proof),
+  }, config.jwt.secret, { expiresIn: STAFF_ACCESS_TOKEN_TTL });
+}
+
+function mintStaffTokens(tech, proof = {}) {
   const tokenVersion = staffTokenVersion(tech);
   return {
-    token: jwt.sign({
-      technicianId: tech.id,
-      role: tech.role,
-      name: tech.name,
-      type: 'access',
-      tokenVersion,
-      ...(mfa ? { mfa: true } : {}),
-      // Epoch seconds until which this recovery-code session may replace a
-      // lost authenticator without a second code (staff-mfa.js).
-      ...(mfa && Number.isFinite(mfaRecoveryUntil) ? { mfaRecoveryUntil } : {}),
-      // Epoch seconds when Google OAuth verified this session (used by
-      // Google-only staff hires who have no password to manage two-step MFA).
-      ...(Number.isFinite(googleAuthAt) ? { googleAuthAt } : {}),
-    }, config.jwt.secret, { expiresIn: '30d' }),
+    token: mintStaffAccessToken(tech, proof),
     refreshToken: jwt.sign({
       technicianId: tech.id,
       type: 'refresh',
+      jti: crypto.randomUUID(),
       tokenVersion,
-    }, config.jwt.secret, { expiresIn: '30d' }),
+      ...staffSessionProofClaims(proof),
+    }, config.jwt.secret, { expiresIn: STAFF_REFRESH_TOKEN_TTL }),
   };
+}
+
+function refreshCookieOptions() {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    path: '/api/admin/auth',
+  };
+}
+
+function clearRefreshCookie(res) {
+  if (typeof res.clearCookie === 'function') {
+    res.clearCookie(REFRESH_COOKIE, refreshCookieOptions());
+  }
+}
+
+function setRefreshCookie(res, refreshToken, tech) {
+  if (typeof res.cookie !== 'function') return;
+  if (!refreshToken || tech?.must_change_password || staffMfa.enrollmentRequired(tech)) {
+    clearRefreshCookie(res);
+    return;
+  }
+  res.cookie(REFRESH_COOKIE, refreshToken, {
+    ...refreshCookieOptions(),
+    maxAge: REFRESH_COOKIE_MAX_AGE_MS,
+  });
+}
+
+function readCookie(req, name) {
+  const header = req.headers?.cookie;
+  if (typeof header !== 'string') return '';
+  const prefix = `${name}=`;
+  return header.split(';').map((part) => part.trim()).find((part) => part.startsWith(prefix))?.slice(prefix.length) || '';
 }
 
 function normalizeStaffEmail(value) {
@@ -230,10 +293,7 @@ function clearDeviceCookie(res) {
 }
 
 function deviceRemembered(req, tech) {
-  const header = req.headers?.cookie;
-  if (typeof header !== 'string') return false;
-  const prefix = `${DEVICE_COOKIE}=`;
-  const value = header.split(';').map((part) => part.trim()).find((part) => part.startsWith(prefix))?.slice(prefix.length);
+  const value = readCookie(req, DEVICE_COOKIE);
   if (!value || !JWT_SHAPE_RE.test(value)) return false;
   let claims;
   try {
@@ -329,9 +389,10 @@ async function respondWithStaffSession(req, res, tech, { viaGoogle = false } = {
 
   await db('technicians').where({ id: tech.id }).update({ last_login_at: db.fn.now() });
   setAdminMarkerCookie(res, tech.id);
+  setRefreshCookie(res, refreshToken, tech);
 
   return res.json({
-    token, refreshToken,
+    token,
     user: staffUser(tech),
   });
 }
@@ -476,8 +537,9 @@ async function loginMfa(req, res, next) {
     await db('technicians').where({ id: tech.id }).update({ last_login_at: db.fn.now() })
       .catch((stampErr) => logger.warn(`[staff-auth] last_login_at stamp failed after two-step sign-in (${stampErr?.code || 'db_error'})`));
     setAdminMarkerCookie(res, tech.id);
+    setRefreshCookie(res, refreshToken, tech);
     rememberDevice(res, tech);
-    return res.json({ token, refreshToken, user: staffUser(tech) });
+    return res.json({ token, user: staffUser(tech) });
   } catch (err) { return next(err); }
 }
 
@@ -548,16 +610,16 @@ async function mfaSetup(req, res, next) {
     // A recovery code spent here (lost authenticator) gives this session the
     // same replacement window a recovery-code sign-in gets, so a failed,
     // expired or cancelled setup can be retried with the password alone.
-    const recoverySession = started.method === 'recovery'
-      ? {
-        ...mintStaffTokens(tech, {
-          mfa: true,
-          mfaRecoveryUntil: staffMfa.recoveryReplaceDeadline(),
-          googleAuthAt: staffMfa.hasRecentGoogleAuth(req.staffToken) ? req.staffToken.googleAuthAt : null,
-        }),
-        replaceWithoutCode: true,
-      }
-      : {};
+    let recoverySession = {};
+    if (started.method === 'recovery') {
+      const { token, refreshToken } = mintStaffTokens(tech, {
+        mfa: true,
+        mfaRecoveryUntil: staffMfa.recoveryReplaceDeadline(),
+        googleAuthAt: staffMfa.hasRecentGoogleAuth(req.staffToken) ? req.staffToken.googleAuthAt : null,
+      });
+      setRefreshCookie(res, refreshToken, tech);
+      recoverySession = { token, replaceWithoutCode: true };
+    }
     return res.json({
       secret: started.secret,
       otpauthUrl: started.otpauthUrl,
@@ -598,7 +660,8 @@ async function mfaConfirm(req, res, next) {
       ...(Number.isInteger(req.staffToken?.googleAuthAt) ? { googleAuthAt: req.staffToken.googleAuthAt } : {}),
     });
     setAdminMarkerCookie(res, tech.id);
-    return res.json({ token, refreshToken, user: staffUser(tech), recoveryCodes: result.recoveryCodes });
+    setRefreshCookie(res, refreshToken, tech);
+    return res.json({ token, user: staffUser(tech), recoveryCodes: result.recoveryCodes });
   } catch (err) { return next(err); }
 }
 
@@ -638,7 +701,8 @@ async function mfaDisable(req, res, next) {
       ...(Number.isInteger(req.staffToken?.googleAuthAt) ? { googleAuthAt: req.staffToken.googleAuthAt } : {}),
     });
     setAdminMarkerCookie(res, tech.id);
-    return res.json({ ok: true, token, refreshToken, user: staffUser(disabled.technician) });
+    setRefreshCookie(res, refreshToken, disabled.technician);
+    return res.json({ ok: true, token, user: staffUser(disabled.technician) });
   } catch (err) { return next(err); }
 }
 
@@ -821,11 +885,13 @@ async function resetPassword(req, res, next) {
     // A reset link proves the inbox, not the authenticator: an enrolled staff
     // member signs in again with the new password and their code.
     if (adminMfaLive() && staffMfa.mfaEnabled(updated)) {
+      clearRefreshCookie(res);
       return res.json({ passwordReset: true, signInRequired: true });
     }
-    const tokens = mintStaffTokens(updated);
+    const { token: accessToken, refreshToken } = mintStaffTokens(updated);
     setAdminMarkerCookie(res, updated.id);
-    return res.json({ ...tokens, user: staffUser(updated) });
+    setRefreshCookie(res, refreshToken, updated);
+    return res.json({ token: accessToken, user: staffUser(updated) });
   } catch (error) {
     return next(error);
   }
@@ -883,7 +949,8 @@ async function changePassword(req, res, next) {
       mfaRecoveryUntil: staffMfa.recoverySessionCanReplace(req.staffToken) ? req.staffToken.mfaRecoveryUntil : null,
     });
     setAdminMarkerCookie(res, updated.id);
-    res.json({ token, refreshToken, user: staffUser(updated) });
+    setRefreshCookie(res, refreshToken, updated);
+    res.json({ token, user: staffUser(updated) });
   } catch (err) { next(err); }
 }
 
@@ -993,16 +1060,118 @@ async function register(req, res, next) {
   }
 }
 
-async function logout(req, res) {
+function verifyRefreshCookie(req) {
+  const raw = readCookie(req, REFRESH_COOKIE);
+  if (!raw || !JWT_SHAPE_RE.test(raw)) return { error: 'Refresh session required', code: 'REFRESH_REQUIRED' };
+  let claims;
+  try {
+    claims = jwt.verify(raw, config.jwt.secret, { algorithms: ['HS256'] });
+  } catch {
+    return { error: 'Refresh session expired', code: 'REFRESH_INVALID' };
+  }
+  if (
+    claims?.type !== 'refresh'
+    || !claims.technicianId
+    || claims.scope === 'terminal'
+    || !Number.isInteger(claims.tokenVersion)
+    || claims.tokenVersion < 1
+    || !isValidJti(claims.jti)
+  ) {
+    return { error: 'Invalid refresh token', code: 'REFRESH_INVALID' };
+  }
+  return { claims };
+}
+
+async function refreshSession(req, res, next) {
+  try {
+    const header = typeof req.get === 'function'
+      ? req.get('x-waves-refresh')
+      : req.headers?.['x-waves-refresh'];
+    if (header !== '1') {
+      return res.status(403).json({ error: 'Refresh header required', code: 'CSRF_REQUIRED' });
+    }
+    const parsed = verifyRefreshCookie(req);
+    if (parsed.error) {
+      clearRefreshCookie(res);
+      return res.status(401).json({ error: parsed.error, code: parsed.code });
+    }
+    const { claims } = parsed;
+    const tech = await db('technicians').where({ id: claims.technicianId }).first();
+    const activeStaff = Boolean(tech && tech.employment_status === 'active' && ['admin', 'technician'].includes(tech.role));
+    const versionOk = activeStaff && Number(tech.auth_token_version) === claims.tokenVersion;
+    const revoked = versionOk ? await isStaffTokenRevoked(claims.jti) : true;
+    if (!activeStaff || !versionOk || revoked) {
+      clearRefreshCookie(res);
+      return res.status(401).json({ error: 'Session has been revoked', code: 'TOKEN_REVOKED' });
+    }
+    if (tech.must_change_password) {
+      clearRefreshCookie(res);
+      return res.status(403).json({ error: 'Password change required', code: 'PASSWORD_CHANGE_REQUIRED' });
+    }
+    const mfaBlock = staffMfa.sessionMfaBlock(claims, tech);
+    if (mfaBlock) {
+      clearRefreshCookie(res);
+      return res.status(mfaBlock.status).json({ error: mfaBlock.error, code: mfaBlock.code });
+    }
+    const token = mintStaffAccessToken(tech, {
+      mfa: claims.mfa === true,
+      mfaRecoveryUntil: staffMfa.recoverySessionCanReplace(claims) ? claims.mfaRecoveryUntil : null,
+      googleAuthAt: staffMfa.hasRecentGoogleAuth(claims) ? claims.googleAuthAt : null,
+    });
+    setAdminMarkerCookie(res, tech.id);
+    return res.json({ token, user: staffUser(tech) });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function revokeRefreshCookieToken(req, techId) {
+  const rawRefresh = readCookie(req, REFRESH_COOKIE);
+  if (!rawRefresh || !JWT_SHAPE_RE.test(rawRefresh)) return;
+  let claims;
+  try {
+    claims = jwt.verify(rawRefresh, config.jwt.secret, { algorithms: ['HS256'] });
+  } catch {
+    return;
+  }
+  if (claims?.type !== 'refresh' || String(claims.technicianId) !== String(techId) || !isValidJti(claims.jti)) {
+    return;
+  }
+  await revokeStaffToken({
+    jti: claims.jti,
+    technicianId: techId,
+    expiresAt: Number.isInteger(claims.exp) ? claims.exp * 1000 : null,
+  });
+}
+
+async function logout(req, res, next) {
+  clearRefreshCookie(res);
   clearDeviceCookie(res);
   clearAdminMarkerCookie(res);
+  const token = req.staffToken || {};
+  const techId = req.technicianId || req.technician?.id;
+  try {
+    if (typeof token.jti === 'string' && isValidJti(token.jti) && techId) {
+      await revokeStaffToken({
+        jti: token.jti,
+        technicianId: techId,
+        expiresAt: Number.isInteger(token.exp) ? token.exp * 1000 : null,
+      });
+    }
+    if (techId) {
+      await revokeRefreshCookieToken(req, techId);
+    }
+  } catch (err) {
+    return next(err);
+  }
   // Ordinary sign-out ends only this device's live channel; the account's other
   // sessions stay valid, so their sockets stay up (logout-all sweeps them all).
-  const token = req.staffToken || {};
-  disconnectRevokedStaffSessions(req.technicianId || req.technician?.id, 'staff_logout', {
+  const session = {
     issuedAt: Number.isInteger(token.iat) ? token.iat * 1000 : null,
     expiresAt: Number.isInteger(token.exp) ? token.exp * 1000 : null,
-  });
+    ...(typeof token.jti === 'string' && token.jti ? { jti: token.jti } : {}),
+  };
+  disconnectRevokedStaffSessions(techId, 'staff_logout', session);
   return res.json({ ok: true });
 }
 
@@ -1022,6 +1191,7 @@ async function logoutAll(req, res, next) {
       if (row) await PushService.deactivateStaffUser(row.id, trx);
       return row || null;
     });
+    clearRefreshCookie(res);
     clearDeviceCookie(res);
     clearAdminMarkerCookie(res);
     if (!updated) {
@@ -1032,6 +1202,7 @@ async function logoutAll(req, res, next) {
   } catch (err) { return next(err); }
 }
 
+router.post('/refresh', noStore, refreshLimiter, refreshSession);
 router.post('/logout', noStore, adminAuthenticate, logout);
 router.post('/logout-all', noStore, adminAuthenticate, logoutAll);
 
@@ -1067,7 +1238,9 @@ module.exports._handlers = {
   mfaDisable,
   mfaRegenerateRecoveryCodes,
   mfaSetup,
+  refreshSession,
   register,
   resetPassword,
 };
 module.exports._deviceTrust = { DEVICE_COOKIE, clearDeviceCookie, deviceCookieOptions, rememberDevice };
+module.exports._refreshCookie = { REFRESH_COOKIE, clearRefreshCookie, refreshCookieOptions, setRefreshCookie };

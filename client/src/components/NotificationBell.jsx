@@ -171,11 +171,16 @@ function SourceText({ n, type, style }) {
 // "Show full text" / "Hide full text": its own click and key handling, never
 // the row's — the row still navigates to its link and marks itself read only
 // on its own tap. `pre-wrap` keeps a list body's line breaks.
-// A persisted admin row can be marked done (docs/admin-notifications.md
-// section 4.3: read is not done). The `live:` dashboard overlay rows have no
-// persisted id and customer bells have no done state, so neither offers it.
-function canMarkDone(n, type) {
+function isPersistedAdminRow(n, type) {
   return type === 'admin' && n?.id != null && !String(n.id).startsWith('live:');
+}
+
+// A persisted admin row can be marked done by an admin (docs/admin-notifications.md
+// section 4.3: read is not done; PUT /:id/done is requireAdmin). The `live:`
+// dashboard overlay rows have no persisted id and customer/technician bells
+// cannot close shared admin alerts, so none of them offer Done.
+function canMarkDone(n, type) {
+  return isPersistedAdminRow(n, type) && staffRoleFromToken() === 'admin';
 }
 
 // A voicemail bell's recording (owner 2026-11-04: "a button where we can click on the voicemail and listen to it
@@ -289,7 +294,7 @@ function linkOpensBell(url) {
 // Buttons the server set on an open persisted admin row (`actions`: an array of
 // { id, label, prompt? }). Never on a `live:` row or a customer bell.
 function actionsFor(n, type) {
-  if (!canMarkDone(n, type) || !Array.isArray(n.actions)) return [];
+  if (!isPersistedAdminRow(n, type) || staffRoleFromToken() === 'technician' || !Array.isArray(n.actions)) return [];
   return n.actions.filter((a) => a && typeof a.id === 'string' && a.id && typeof a.label === 'string' && a.label);
 }
 

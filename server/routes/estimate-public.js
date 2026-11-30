@@ -25073,6 +25073,30 @@ async function noVisitLineDocBlock(estimate, estData, pricingBundle) {
 // unclassifiable work anywhere, or an authored (commercial) proposal, means
 // no estimate-wide guarantee line (AGENTS.md estimate truth scope).
 const PLAN_TERMS_CATEGORIES = new Set(['pest_control', 'lawn_care', 'mosquito', 'mosquito_misting', 'tree_shrub']);
+
+// Palm injections carry no guarantee (protocols.json: "Protection, never a
+// cure, never a guarantee"), so they never qualify for the estimate-wide
+// "Backed by the Waves Guarantee" footer or recurring plan-terms guarantees.
+function isPalmInjectionServiceRow(row = {}, key = '') {
+  const rawKey = String(key || row?.service || row?.serviceKey || row?.key || '').toLowerCase();
+  if (rawKey === 'palm_injection' || rawKey.startsWith('palm_injection_')) return true;
+  const label = [row?.name, row?.label, row?.displayName, row?.description].filter(Boolean).join(' ');
+  return /\bpalm[\s_-]*injections?\b|\bpalm[\s_-]*trunk[\s_-]*injections?\b|\blethal[\s_-]*bronzing\b/i.test(label);
+}
+
+// One-time rows whose own copy pack deliberately sets `assurance: null`
+// (one-time lawn, plugging, dethatching, top dressing, palm injection, area
+// add-ons) must not inherit the estimate-wide Waves Guarantee footer.
+function oneTimeRowCarriesPlanGuarantee(item = {}) {
+  if (isPalmInjectionServiceRow(item)) return false;
+  const { ONE_TIME_SERVICE_COPY, oneTimeCopyKeyFor } = require('../services/estimate-one-time-copy');
+  const copyKey = oneTimeCopyKeyFor(item);
+  if (copyKey && Object.prototype.hasOwnProperty.call(ONE_TIME_SERVICE_COPY, copyKey) && !ONE_TIME_SERVICE_COPY[copyKey]?.assurance) {
+    return false;
+  }
+  return PLAN_TERMS_CATEGORIES.has(serviceCategoryForOneTimeItem(item));
+}
+
 function serviceMixCarriesPlanTerms(recurringServices = [], oneTimeItems = []) {
   if (serviceMixMakesNoGuaranteeClaim(recurringServices, oneTimeItems)) return false;
   let services = 0;
@@ -25081,12 +25105,13 @@ function serviceMixCarriesPlanTerms(recurringServices = [], oneTimeItems = []) {
     const key = String(recurringServiceKey(svc) || '');
     if (NON_SERVICE_RECURRING_KEY_RX.test(key)) continue;
     if (svc.isCommercial === true || key.startsWith('commercial_')
+      || isPalmInjectionServiceRow(svc, key)
       || !PLAN_TERMS_CATEGORIES.has(categoryForRecurringServiceKey(key))) return false;
     services += 1;
   }
   for (const item of (Array.isArray(oneTimeItems) ? oneTimeItems : [])) {
     if (!item || typeof item !== 'object' || isNonServiceOneTimeItem(item)) continue;
-    if (!PLAN_TERMS_CATEGORIES.has(serviceCategoryForOneTimeItem(item))) return false;
+    if (!oneTimeRowCarriesPlanGuarantee(item)) return false;
     services += 1;
   }
   return services > 0;
@@ -25141,10 +25166,11 @@ function serviceRowTermsScope(estimateScope, row, { recurring = false, commercia
     const keys = Array.isArray(row.memberKeys) && row.memberKeys.length ? row.memberKeys : [row.key];
     if (keys.some((key) => !key || key === 'bundle')) return null;
     carries = keys.every((key) => !String(key).startsWith('commercial_')
+      && !isPalmInjectionServiceRow(row, key)
       && PLAN_TERMS_CATEGORIES.has(categoryForRecurringServiceKey(key)));
   } else {
     if (isNonServiceOneTimeItem(row)) return null;
-    carries = PLAN_TERMS_CATEGORIES.has(serviceCategoryForOneTimeItem(row));
+    carries = oneTimeRowCarriesPlanGuarantee(row);
   }
   return serviceGuaranteeScope(estimateScope, !commercial && row.isCommercial !== true && carries ? 'all' : 'satisfaction');
 }
