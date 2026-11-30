@@ -80,7 +80,7 @@ describe('resolveGbpCtaUrl', () => {
       'Shoes coming back orange after you mow in Parrish? Rust fungus alert.',
       fixedDate,
     ));
-    expect(parrish.pathname).toBe('/lawn-fungus-control-parrish-fl/');
+    expect(parrish.pathname).toBe('/lawn-care-parrish-fl/');
     expect(parrish.searchParams.get('utm_campaign')).toBe('parrish');
   });
 
@@ -110,7 +110,7 @@ describe('resolveGbpCtaUrl', () => {
   test('matches topic keywords to verified city service pages and rotates when generic', () => {
     expect(pickGbpServicePath('bradenton', 'Hearing roof rats in your attic', fixedDate)).toBe('/rodent-control-lakewood-ranch-fl/');
     expect(pickGbpServicePath('sarasota', 'Subterranean termite swarmers spotted', fixedDate)).toBe('/termite-control-sarasota-fl/');
-    expect(pickGbpServicePath('venice', 'Chinch bugs browning St. Augustine', fixedDate)).toBe('/chinch-bug-control-venice-fl/');
+    expect(pickGbpServicePath('venice', 'Chinch bugs browning St. Augustine', fixedDate)).toBe('/lawn-care-venice-fl/');
     expect(pickGbpServicePath('parrish', 'Mosquitoes around the lanai', fixedDate)).toBe('/mosquito-control-parrish-fl/');
     // Offices without a dedicated mosquito page fall back to their local pest page, never lawn care.
     expect(pickGbpServicePath('sarasota', 'Mosquitoes around the lanai', fixedDate)).toBe('/pest-control-sarasota-fl/');
@@ -135,6 +135,18 @@ describe('resolveGbpCtaUrl', () => {
       rotated.add(pickGbpServicePath('bradenton', 'Seasonal home tip for Florida homeowners', d));
     }
     expect(rotated.size).toBe(6);
+  });
+
+  test('catalog never uses spoke-only lawn subpages or retired mosquito city URLs', () => {
+    for (const [locId, catalog] of Object.entries(GBP_SERVICE_PAGES_BY_LOCATION)) {
+      for (const pagePath of Object.values(catalog)) {
+        expect(pagePath).toMatch(/^\/[a-z0-9-]+-fl\/$/);
+        expect(pagePath).not.toMatch(/^\/(?:chinch-bug-control|lawn-fungus-control)-/);
+        if (locId === 'sarasota' || locId === 'venice') {
+          expect(pagePath).not.toMatch(/^\/mosquito-control-/);
+        }
+      }
+    }
   });
 
   test('generated UTM parameters attribute cleanly to the office in lead-source-classify', () => {
