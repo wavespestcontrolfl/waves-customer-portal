@@ -7,7 +7,13 @@ try { Anthropic = require('@anthropic-ai/sdk'); } catch { Anthropic = null; }
 
 const { createDeepMessage } = require('./llm/deep');
 const { etDateString } = require('../utils/datetime-et');
-const { convertToOz, costLineFromUsage, countUnitsCompatible, normalizeUnit, parsePackCount } = require('./product-costing');
+const {
+  cogsLineForUsage,
+  cogsTotalLine,
+  formatCogsEntryContent,
+  formatPricingEngineContent,
+  formatProductCatalogContent,
+} = require('./knowledge-index/live-snapshots');
 
 // ══════════════════════════════════════════════════════════════
 // SLUG GENERATION
@@ -166,104 +172,8 @@ async function flagIsFromAIAudit(entry, conn = db) {
 // ══════════════════════════════════════════════════════════════
 // CORE CRUD
 // ══════════════════════════════════════════════════════════════
-// One COGS line per usage row. The per-unit cost comes from
-// product-costing.costLineFromUsage (cost_per_unit, or the package price
-// scaled by unit_size_oz) so the write-up never prices an ounce at the whole
-// jug; usage counted in whole containers (1 bottle, 2 bags) prices at the
-// package. The amount mirrors usageAmountForArea: a usage_per_1000sf row
-// scales with the treated area, plus its flat amount on base-plus rows, and
-// at least its flat amount on max rows (kept as its own term, never folded
-// into a linear total).
-const CONTAINER_USAGE_UNITS = new Set(['bottle', 'bottles', 'jug', 'jugs', 'container', 'containers', 'can', 'cans', 'bag', 'bags', 'pail', 'pails', 'box', 'boxes', 'case', 'cases', 'each', 'ea', 'unit', 'units']);
-
-// How many usage units one catalog package holds when both are counts:
-// "1 trap" for traps, "4 x 30g tubes" for tubes. Null when the pack is
-// measured by weight/volume ("500 g" of packets, an "18 lb pail" of blocks).
-function packCountForUsage(containerSize, usageUnit) {
-  // Same count-noun normalization parsePackCount applies (boxes -> box,
-  // blox -> block); anything it does not know just drops a trailing s.
-  const singular = (w) => {
-    const word = String(w || '').trim().toLowerCase();
-    return parsePackCount(`1 ${word}`)?.unit || word.replace(/s$/, '');
-  };
-  const pack = parsePackCount(containerSize);
-  if (pack && countUnitsCompatible(pack.unit, singular(usageUnit))) return pack.count;
-  const multi = String(containerSize || '').trim().toLowerCase().match(/^(\d+)\s*x\s.*?([a-z]+)$/);
-  // "4 x 1 gal case": a trailing case/pack/box/kit names the outer wrapper,
-  // not the multiplied item, so one case keeps the full package price.
-  const outer = /^(?:case|pack|box|kit|carton)$/;
-  if (multi && Number(multi[1]) > 0 && !outer.test(singular(multi[2])) && singular(multi[2]) === singular(usageUnit)) return Number(multi[1]);
-  return null;
-}
-
-function cogsUnitCost(p) {
-  // cost_per_unit only applies when its unit is the usage unit or both
-  // convert to ounces — an $/oz cost never prices a bottle or a block.
-  const costUnit = p.cost_unit || p.usage_unit;
-  const sameUnit = normalizeUnit(costUnit) === normalizeUnit(p.usage_unit);
-  const bothMeasured = convertToOz(1, costUnit) != null && convertToOz(1, p.usage_unit) != null;
-  const usable = p.cost_per_unit != null && (sameUnit || bothMeasured);
-  // A zero is a placeholder, never a real unit cost: fall back to the
-  // package price scaled by unit_size_oz.
-  const unitLine = (withCostPerUnit) => costLineFromUsage({
-    ...p, ...(withCostPerUnit ? {} : { cost_per_unit: null }), usage_amount: 1, usage_per_1000sf: null, notes: '',
-  }, 0);
-  for (const line of usable ? [unitLine(true), unitLine(false)] : [unitLine(false)]) {
-    if (!line.warning && Number.isFinite(line.cost) && line.cost > 0) return line.cost;
-  }
-  const price = parseFloat(p.best_price);
-  if (!Number.isFinite(price) || price <= 0) return null;
-  const count = packCountForUsage(p.container_size, p.usage_unit);
-  if (count) return price / count;
-  if (CONTAINER_USAGE_UNITS.has(String(p.usage_unit || '').trim().toLowerCase())) return price;
-  return null;
-}
-
-function cogsLineForUsage(p) {
-  const base = parseFloat(p.usage_amount || 0) || 0;
-  const rate = parseFloat(p.usage_per_1000sf || 0) || 0;
-  const unit = p.usage_unit || '';
-  const n = (x) => Number(x.toFixed(4));
-  const $ = (x) => `$${x.toFixed(2)}`;
-  const head = `- ${p.product_name} (${p.active_ingredient || 'n/a'}):`;
-  const notes = String(p.notes || '');
-  const kind = rate <= 0 ? 'flat'
-    : notes.includes('[usage:base_plus_per_1000]') ? 'base_plus'
-      : notes.includes('[usage:max_base_or_per_1000]') ? 'max' : 'area';
-  const amount = kind === 'flat' ? `${p.usage_amount || '?'} ${unit}`
-    : kind === 'base_plus' ? `${n(base)} ${unit} + ${n(rate)} ${unit} per 1,000 sq ft`
-      : kind === 'max' ? `greater of ${n(base)} ${unit} or ${n(rate)} ${unit} per 1,000 sq ft`
-        : `${n(rate)} ${unit} per 1,000 sq ft`;
-  const unitCost = cogsUnitCost(p);
-  if (unitCost == null) return { term: null, line: `${head} ${amount} — cost unavailable (no normalized price)` };
-  const at = `@ ${$(unitCost)}/${unit || 'unit'}`;
-  const fixed = base * unitCost;
-  const per1000 = rate * unitCost;
-  if (kind === 'flat') return { term: { fixed, per1000: 0 }, line: `${head} ${amount} ${at} = ${$(fixed)}` };
-  if (kind === 'base_plus') return { term: { fixed, per1000 }, line: `${head} ${amount} ${at} = ${$(fixed)} + ${$(per1000)} per 1,000 sq ft` };
-  if (kind === 'max') return { term: { floor: fixed, per1000 }, line: `${head} ${amount} ${at} = greater of ${$(fixed)} or ${$(per1000)} per 1,000 sq ft` };
-  return { term: { fixed: 0, per1000 }, line: `${head} ${amount} ${at} = ${$(per1000)} per 1,000 sq ft` };
-}
-
-function cogsTotalLine(terms) {
-  const $ = (x) => `$${x.toFixed(2)}`;
-  let fixed = 0;
-  let per1000 = 0;
-  const maxes = [];
-  let missing = 0;
-  for (const t of terms) {
-    if (!t) { missing++; continue; }
-    if (t.floor != null) { maxes.push(t); continue; }
-    fixed += t.fixed;
-    per1000 += t.per1000;
-  }
-  const parts = [];
-  if (fixed > 0 || (per1000 === 0 && maxes.length === 0)) parts.push($(fixed));
-  if (per1000 > 0) parts.push(`${$(per1000)} per 1,000 sq ft`);
-  for (const m of maxes) parts.push(`the greater of ${$(m.floor)} or ${$(m.per1000)} per 1,000 sq ft`);
-  const suffix = missing ? ` (excludes ${missing} product${missing === 1 ? '' : 's'} with no normalized price)` : '';
-  return `Total COGS per application: ${parts.join(' + ')}${suffix}`;
-}
+// COGS helpers live in ./knowledge-index/live-snapshots.js (shared with the
+// direct `cogs` knowledge-index connector and re-exported on _internals below).
 
 // Tag on the four lawn protocol entries while they hold the v13 program.
 const LAWN_V13_TAG = 'lawn-v13';
@@ -901,23 +811,9 @@ const KnowledgeBaseService = {
     try {
       const products = await db('products_catalog').where({ active: true }).orderBy('name');
       for (const p of products) {
-        const lines = [`**${p.name}**`];
-        if (p.active_ingredient) lines.push(`Active Ingredient: ${p.active_ingredient}`);
-        if (p.moa_group) lines.push(`MOA Group: ${p.moa_group}`);
-        if (p.formulation) lines.push(`Formulation: ${p.formulation}`);
-        if (p.container_size) lines.push(`Container: ${p.container_size}`);
-        if (p.default_rate) lines.push(`Default Rate: ${p.default_rate} ${p.default_unit || ''}`);
-        if (p.signal_word) lines.push(`Signal Word: ${p.signal_word}`);
-        if (p.rei_hours) lines.push(`REI: ${p.rei_hours} hours`);
-        if (p.rain_free_hours) lines.push(`Rain-Free: ${p.rain_free_hours} hours`);
-        if (p.max_wind_mph) lines.push(`Max Wind: ${p.max_wind_mph} mph`);
-        if (p.restricted_use) lines.push(`⚠ RESTRICTED USE PRODUCT`);
-        if (p.pollinator_precautions) lines.push(`🐝 Pollinator: ${p.pollinator_precautions}`);
-        if (p.compatibility_notes) lines.push(`Compatibility: ${p.compatibility_notes}`);
-
         const slug = `product-${slugify(p.name)}`;
         const tags = [p.category, p.moa_group, p.active_ingredient].filter(Boolean);
-        await upsert(slug, p.name, lines.join('\n'), 'chemicals', tags);
+        await upsert(slug, p.name, formatProductCatalogContent(p), 'chemicals', tags);
       }
       logger.info(`[kb-sync] Products: ${products.length} processed`);
     } catch (e) { logger.error(`[kb-sync] Products sync failed: ${e.message}`); }
@@ -955,44 +851,7 @@ const KnowledgeBaseService = {
       if (pricingSyncOk === false) {
         throw new Error('live pricing sync unavailable — keeping previous snapshot');
       }
-      const { PEST, PROPERTY_TYPE_ADJ, WAVEGUARD, LAWN_TIERS, LAWN_PRICING_V2 } = pricingEngine.constants;
-      const signed = (n) => (n > 0 ? `+$${n}` : n < 0 ? `-$${Math.abs(n)}` : '$0');
-      const adj = PEST.additionalAdjustments || {};
-      const roachTierText = (rows) => (rows || [])
-        .map((r) => `$${r.price}`)
-        .join('/');
-      const curve = PEST.frequencyDiscounts?.v2 || {};
-      const tierPct = (t) => `${Math.round(((WAVEGUARD.tiers?.[t]?.discount) || 0) * 100)}%`;
-      const pricingContent = [
-        '**Pest Control Pricing**',
-        `Base price: $${PEST.base}/visit | Floor: $${PEST.floor}`,
-        '',
-        'Footprint modifiers (interpolated):',
-        (PEST.footprintBrackets || []).map((b) => `${b.sqft.toLocaleString()}sf: ${signed(b.adj)}`).join(' | '),
-        `Above ${PEST.aboveTableStartSqFt.toLocaleString()}sf (new quotes): +$${PEST.aboveTablePer1000}/visit per 1,000 sf on the quarterly price, pro-rated, no cap`,
-        '',
-        'Property features:',
-        `Pool cage: small ${signed(adj.poolCageSmall)} | medium ${signed(adj.poolCageMedium)} | large ${signed(adj.poolCageLarge)} | oversized ${signed(adj.poolCageOversized)} | Pool (no cage): ${signed(adj.poolNoCage)}`,
-        `Shrubs: light ${signed(adj.shrubs_light)} | moderate ${signed(adj.shrubs_moderate)} | heavy ${signed(adj.shrubs_heavy)} | Landscape: simple ${signed(adj.complexity_simple)} | moderate ${signed(adj.complexity_moderate)} | complex ${signed(adj.complexity_complex)}`,
-        `Near water: ${signed(adj.nearWater)} | Indoor service: ${signed(adj.indoor)} | Attached garage: ${signed(adj.attachedGarage)}`,
-        '',
-        `Property type: Townhome end ${signed(PROPERTY_TYPE_ADJ.townhome_end)} | Townhome interior ${signed(PROPERTY_TYPE_ADJ.townhome_interior)} | Duplex ${signed(PROPERTY_TYPE_ADJ.duplex)} | Condo ground ${signed(PROPERTY_TYPE_ADJ.condo_ground)} | Condo upper ${signed(PROPERTY_TYPE_ADJ.condo_upper)}`,
-        '',
-        `Per-visit cadence multipliers (v2, LIVE default): Quarterly ${curve.quarterly}x | Bi-Monthly ${curve.bimonthly}x | Monthly ${curve.monthly}x`,
-        '(v1 0.85/0.70 is RETIRED — replay-only for estimates sold under it; never quote v1 prices on new estimates)',
-        `Roach: recurring roach percentages are retired. Recurring pest with native roach adds a one-time ${PEST.pestInitialRoach?.display?.regular?.name || 'Cockroach Treatment Service'} (${roachTierText(PEST.pestInitialRoach?.regular)}); German adds ${PEST.pestInitialRoach?.display?.german?.name || 'German Cockroach Treatment'} (${roachTierText(PEST.pestInitialRoach?.german)}). These first-visit fees are not waived with annual prepay and do not receive the recurring-customer one-time discount. Standalone regular roach uses ${roachTierText(PEST.pestInitialRoach?.regular_standalone)} by footprint | WaveGuard Membership: flat $${PEST.initialFee} (waived with annual prepay)`,
-        '',
-        `WaveGuard tiers: Bronze ${tierPct('bronze')} | Silver ${tierPct('silver')} | Gold ${tierPct('gold')} | Platinum ${tierPct('platinum')}`,
-        'Tier qualification: 1 service = Bronze | 2 = Silver | 3 = Gold | 4+ = Platinum',
-        '',
-        '**Lawn Care Pricing**',
-        `Version: ${LAWN_PRICING_V2?.pricingVersion || 'LAWN_PRICING_V2'} — market bracket table (turf sqft × tier), DB-authoritative via lawn_pricing_brackets`,
-        'One lawn price (new quotes): a St. Augustine, Bermuda or Zoysia plan prices from the St. Augustine rows; Bahia keeps its own rows. A quote made before the rule keeps the rows of its own grass. Grass type still picks the program and the products.',
-        `Tiers: ${Object.values(LAWN_TIERS || {}).map((t) => `${t.label}${t.hidden ? ' (retired/hidden)' : ''}`).join(' | ')}`,
-        // The tracks the live lawn program holds (v13 has no bahia track: those lawns are reviewed by the office).
-        ...require('./lawn-program').lawnTrackKnowledgeLines(),
-        'Turf area: fixed hardscape (800sf base + 3% excess) + complexity scoring + smoothed turf factor',
-      ].join('\n');
+      const pricingContent = formatPricingEngineContent(pricingEngine.constants);
       await upsert('pricing-engine-current', 'Pest & Lawn Pricing Engine', pricingContent, 'pricing', ['pest', 'lawn', 'modifiers']);
       logger.info('[kb-sync] Pricing snapshot synced');
     } catch (e) { logger.error(`[kb-sync] Pricing sync failed: ${e.message}`); }
@@ -1014,16 +873,8 @@ const KnowledgeBaseService = {
       });
 
       for (const [svcType, products] of Object.entries(grouped)) {
-        const lines = [`**${svcType} — Cost of Goods**\n`];
-        const terms = [];
-        for (const p of products) {
-          const c = cogsLineForUsage(p);
-          terms.push(c.term);
-          lines.push(c.line);
-        }
-        lines.push(`\n${cogsTotalLine(terms)}`);
         const slug = `cogs-${slugify(svcType)}`;
-        await upsert(slug, `${svcType} — COGS Breakdown`, lines.join('\n'), 'pricing', ['cogs', svcType.toLowerCase()]);
+        await upsert(slug, `${svcType} — COGS Breakdown`, formatCogsEntryContent(svcType, products), 'pricing', ['cogs', svcType.toLowerCase()]);
       }
       logger.info('[kb-sync] COGS synced');
     } catch (e) { logger.error(`[kb-sync] COGS sync failed: ${e.message}`); }

@@ -358,6 +358,25 @@ describe('tools', () => {
     expect(toolResult(missing.body).error).toMatch(/not found/);
   });
 
+  test('get_document and search_knowledge accept direct live sources (company_facts, product_catalog, pricing, cogs)', async () => {
+    const directSources = ['company_facts', 'product_catalog', 'pricing', 'cogs'];
+    mockRows = [{ source: 'company_facts', source_id: 'code-1', title: 'Company Fact', content: 'No deposit.' }];
+    const searched = await callTool('search_knowledge', { query: 'deposit', sources: directSources });
+    expect(searched.body.result.isError).toBe(false);
+    expect(toolResult(searched.body).results[0]).toMatchObject({ source: 'company_facts', sourceId: 'code-1' });
+    const filtered = builders.filter((b) => b.whereIn.mock.calls.some(
+      ([col, vals]) => col === 'source' && Array.isArray(vals) && vals.join(',') === directSources.join(','),
+    ));
+    expect(filtered.length).toBeGreaterThan(0);
+
+    for (const source of directSources) {
+      mockTableRows.knowledge_embeddings = [{ title: `${source} doc`, content: `${source} doc\n\nlive content` }];
+      const { body } = await callTool('get_document', { source, source_id: 'doc-1' });
+      expect(body.result.isError).toBe(false);
+      expect(toolResult(body)).toMatchObject({ source, sourceId: 'doc-1', text: 'live content' });
+    }
+  });
+
   test('search fuses vector + FTS when the embedder responds', async () => {
     mockEmbedQuery.mockResolvedValue({ ok: true, vector: [0.1, 0.2], model: 'stub' });
     mockRows = [{ source: 'kb', source_id: 'k1', title: 'T', content: 'c', rank: 0.5 }];

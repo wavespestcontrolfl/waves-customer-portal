@@ -20,6 +20,14 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { RETIRED_SALE_SERVICE_KEYS } = require('../pricing-engine/retired-sale-catalog');
 const { TRUSTED_STATUSES } = require('../agronomic-wiki');
+const {
+  slugify,
+  formatCogsEntryContent,
+  formatProductCatalogContent,
+  formatPricingEngineContent,
+  companyFactCodeSourceId,
+  companyFactCodeTitle,
+} = require('./live-snapshots');
 
 const clean = (v) => String(v || '').trim();
 const joinParts = (parts) => parts.map(clean).filter(Boolean).join('\n\n');
@@ -381,16 +389,152 @@ function loadSpeciesTechNotes() {
     }));
 }
 
+// ── company_facts: standing COMPANY_FACTS + verified company_fact_bank ──
+// Reads both the static owner-approved lines (sms-company-facts.js) and the
+// live owner-approved bank rows (company-facts-bank.js readVerifiedFacts).
+// Fails closed on a bank read error so a DB blip preserves existing chunks
+// instead of dropping approved bank facts.
+async function loadCompanyFacts() {
+  const { COMPANY_FACTS } = require('../sms-company-facts');
+  const { readVerifiedFacts } = require('../company-facts-bank');
+  const { facts: bankFacts } = await readVerifiedFacts({ dbi: db });
+  const docs = [];
+  const seenText = new Set();
+
+  for (const rawLine of COMPANY_FACTS) {
+    const text = clean(rawLine);
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seenText.has(key)) continue;
+    seenText.add(key);
+    docs.push({
+      sourceId: companyFactCodeSourceId(text),
+      title: companyFactCodeTitle(text),
+      content: text,
+      metadata: { origin: 'code', audience: 'customer' },
+      sourceUpdatedAt: null,
+    });
+  }
+
+  for (const fact of bankFacts) {
+    const text = clean(fact.text);
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seenText.has(key)) continue;
+    seenText.add(key);
+    docs.push({
+      sourceId: `bank-${fact.id}`,
+      title: fact.topic ? `Company Fact — ${clean(fact.topic)}` : 'Company Fact',
+      content: text,
+      metadata: { origin: 'bank', topic: fact.topic || null, audience: 'customer' },
+      sourceUpdatedAt: fact.approvedAt || null,
+    });
+  }
+
+  return docs;
+}
+
+// ── product_catalog: active products_catalog specs (no vendor prices) ──
+// Direct replacement for the legacy knowledge_base product mirror rows.
+// Never selects or emits best_price / best_vendor (owner ruling 2026-11-04).
+async function loadProductCatalog() {
+  const rows = await db('products_catalog')
+    .where({ active: true })
+    .orderBy([{ column: 'name', order: 'asc' }, { column: 'id', order: 'asc' }])
+    .select(
+      'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
+      'container_size', 'default_rate', 'default_unit', 'signal_word', 'rei_hours',
+      'rain_free_hours', 'max_wind_mph', 'restricted_use', 'pollinator_precautions',
+      'compatibility_notes', 'updated_at',
+    );
+  return rows
+    .filter((p) => p && p.id != null && clean(p.name))
+    .map((p) => ({
+      sourceId: String(p.id),
+      title: clean(p.name),
+      content: formatProductCatalogContent(p, { includeCategory: true }),
+      metadata: {
+        category: p.category || null,
+        activeIngredient: p.active_ingredient || null,
+        moaGroup: p.moa_group || null,
+        signalWord: p.signal_word || null,
+        restrictedUse: Boolean(p.restricted_use),
+      },
+      sourceUpdatedAt: p.updated_at || null,
+    }));
+}
+
+// ── pricing: live Pest & Lawn pricing engine snapshot (internal) ───────
+// Fails closed when syncConstantsFromDB returns false so stale code defaults
+// never overwrite verified live pricing chunks.
+async function loadPricing() {
+  const pricingEngine = require('../pricing-engine');
+  const synced = await pricingEngine.syncConstantsFromDB(db);
+  if (synced === false) {
+    throw new Error('live pricing sync unavailable — keeping previous snapshot');
+  }
+  return [{
+    sourceId: 'pricing-engine-current',
+    title: 'Pest & Lawn Pricing Engine',
+    content: formatPricingEngineContent(pricingEngine.constants),
+    metadata: { category: 'pricing', audience: 'internal' },
+    sourceUpdatedAt: null,
+  }];
+}
+
+// ── cogs: live per-service cost of goods from service_product_usage ────
+// Internal-only corpus; ordered deterministically so chunk hashes stay stable.
+async function loadCogs() {
+  const usage = await db('service_product_usage')
+    .join('products_catalog', 'service_product_usage.product_id', 'products_catalog.id')
+    .select(
+      'service_product_usage.*',
+      'products_catalog.name as product_name',
+      'products_catalog.best_price',
+      'products_catalog.active_ingredient',
+      'products_catalog.unit_size_oz',
+      'products_catalog.cost_per_unit',
+      'products_catalog.cost_unit',
+      'products_catalog.container_size',
+      'products_catalog.inventory_unit',
+    )
+    .orderBy([
+      { column: 'service_product_usage.service_type', order: 'asc' },
+      { column: 'products_catalog.name', order: 'asc' },
+      { column: 'service_product_usage.id', order: 'asc' },
+    ]);
+
+  const grouped = new Map();
+  for (const row of usage) {
+    const svcType = clean(row.service_type);
+    if (!svcType) continue;
+    if (!grouped.has(svcType)) grouped.set(svcType, []);
+    grouped.get(svcType).push(row);
+  }
+
+  return [...grouped.entries()].map(([svcType, products]) => ({
+    sourceId: slugify(svcType),
+    title: `${svcType} — Cost of Goods`,
+    content: formatCogsEntryContent(svcType, products),
+    metadata: { serviceType: svcType, audience: 'internal' },
+    sourceUpdatedAt: null,
+  }));
+}
+
 const CONNECTORS = [
   { source: 'wiki', load: loadWiki },
   { source: 'kb', load: loadKb },
+  { source: 'company_facts', load: loadCompanyFacts },
   { source: 'service', load: loadServices },
   { source: 'protocol', load: loadProtocols },
   { source: 'lawn_module', load: loadLawnModules },
   { source: 'jurisdiction', load: loadJurisdictions },
+  { source: 'product_catalog', load: loadProductCatalog },
   { source: 'product_label', load: loadProductLabels },
   { source: 'prep_guide', load: loadPrepGuides },
   { source: 'ops_rule', load: loadOpsRules },
+  { source: 'pricing', load: loadPricing },
+  { source: 'cogs', load: loadCogs },
   { source: 'resolution', load: loadResolutions },
   { source: 'call_research', load: loadCallResearch },
   { source: 'species', load: loadSpeciesCatalog },
