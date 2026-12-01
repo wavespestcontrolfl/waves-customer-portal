@@ -18,6 +18,7 @@ function fmt(cents) {
 
 export default function MobileCashTenderSheet({
   desktopVisible = false,
+  stackedOverSheet = false,
   invoiceId,
   amount,           // invoice total (dollars)
   onClose,
@@ -112,7 +113,7 @@ export default function MobileCashTenderSheet({
   const displayValue = entered > 0 ? fmt(entered) : '';
 
   return (
-    <div className={`fixed inset-0 z-[115] bg-white flex flex-col ${desktopVisible ? '' : 'md:hidden'}`}>
+    <div className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white flex flex-col ${desktopVisible ? '' : 'md:hidden'}`}>
       {/* Header */}
       <div
         className="flex items-center px-3 border-b border-hairline border-zinc-200"

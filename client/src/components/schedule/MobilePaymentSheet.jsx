@@ -40,6 +40,7 @@ import { launchTapToPay } from '../../lib/tapToPay';
 import { getAdminUser } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
+import useModalFocus from '../../hooks/useModalFocus';
 import MobileManualCardSheet from './MobileManualCardSheet';
 import MobileCashTenderSheet from './MobileCashTenderSheet';
 import MobileCheckTenderSheet from './MobileCheckTenderSheet';
@@ -91,6 +92,7 @@ export default function MobilePaymentSheet({
   onPrepaidRecorded,
   desktopVisible = false,
   hideInvoiceTender = false,
+  stackedOverSheet = false,
 }) {
   const [charging, setCharging] = useState(false);
   const [awaitingSafariReturn, setAwaitingSafariReturn] = useState(false);
@@ -108,6 +110,18 @@ export default function MobilePaymentSheet({
   // Missing or unknown role fails closed to the technician's card-only list:
   // the server refuses the office tenders to anyone but an admin.
   const isAdmin = useIsStaffAdmin();
+  const subSheetOpen = showManualCard || showCash || showCheck || showCardOnFile;
+  const dialogRef = useModalFocus(
+    Boolean(service && invoiceId),
+    () => {
+      if (showManualCard) setShowManualCard(false);
+      else if (showCash) setShowCash(false);
+      else if (showCheck) setShowCheck(false);
+      else if (showCardOnFile) setShowCardOnFile(false);
+      else if (!sendingInvoice) onClose?.();
+    },
+    !subSheetOpen,
+  );
 
   // Safari Tap-to-Pay hands off via deep link without a callback: if the user
   // cancels WavesPay or returns to Safari, unlock the button instead of leaving
@@ -242,7 +256,13 @@ export default function MobilePaymentSheet({
 
   return createPortal(
     <>
-      <div className={`fixed inset-0 z-[110] bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Take payment"
+        className={`fixed inset-0 ${stackedOverSheet ? 'z-[1020]' : 'z-[110]'} bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}
+      >
         {/* Header */}
         <div
           className="box-border sticky top-0 z-[1] shrink-0 bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
@@ -355,6 +375,7 @@ export default function MobilePaymentSheet({
       {showManualCard && invoiceToken && (
         <MobileManualCardSheet
           desktopVisible={desktopVisible}
+          stackedOverSheet={stackedOverSheet}
           invoiceToken={invoiceToken}
           amount={amount}
           onClose={() => setShowManualCard(false)}
@@ -368,6 +389,7 @@ export default function MobilePaymentSheet({
       {showCash && (
         <MobileCashTenderSheet
           desktopVisible={desktopVisible}
+          stackedOverSheet={stackedOverSheet}
           invoiceId={invoiceId}
           amount={amount}
           onClose={() => setShowCash(false)}
@@ -381,6 +403,7 @@ export default function MobilePaymentSheet({
       {showCheck && (
         <MobileCheckTenderSheet
           desktopVisible={desktopVisible}
+          stackedOverSheet={stackedOverSheet}
           invoiceId={invoiceId}
           amount={amount}
           onClose={() => setShowCheck(false)}
@@ -394,6 +417,7 @@ export default function MobilePaymentSheet({
       {showCardOnFile && (
         <MobileCardOnFileSheet
           desktopVisible={desktopVisible}
+          stackedOverSheet={stackedOverSheet}
           service={service}
           invoiceId={invoiceId}
           customerId={service?.customerId || service?.customer_id}

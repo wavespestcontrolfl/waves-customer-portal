@@ -455,3 +455,22 @@ describe.each([['desktop', false], ['phone sheet', true]])('Send to Claude under
     expect(ideaPosts()).toHaveLength(0);
   });
 });
+
+describe('GlobalCommandPalette technician scoping', () => {
+  it('skips admin-only threads, tasks, and claude-ideas probes when opened by a technician', async () => {
+    useIsMobile.mockReturnValue(false);
+    const ref = createRef();
+    render(
+      <MemoryRouter initialEntries={['/admin/today']}>
+        <IntelligenceBarPageDataProvider>
+          <GlobalCommandPalette ref={ref} user={{ id: 'tech-1', role: 'technician' }} />
+        </IntelligenceBarPageDataProvider>
+      </MemoryRouter>,
+    );
+    act(() => ref.current.open());
+    await screen.findByPlaceholderText(/Ask anything/);
+    expect(callsTo('/claude-ideas/status')).toHaveLength(0);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/intelligence-bar/threads/latest'))).toBe(false);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/intelligence-bar/tasks'))).toBe(false);
+  });
+});

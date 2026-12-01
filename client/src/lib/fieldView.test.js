@@ -69,8 +69,12 @@ describe('fieldViewLanding (an open of /admin, before the session check)', () =>
     expect(fieldViewLanding('/admin')).toBeNull();
   });
 
-  it('does nothing for a pass whose login is not an admin', () => {
-    signedIn({ profile: { id: 'tech-1', name: 'Fixture Tech', role: 'technician' } });
+  it('sends /admin to Today for a technician offline pass even without a Field view switch, and ignores non-staff roles', () => {
+    signedIn({ profile: { id: 'tech-1', name: 'Fixture Tech', role: 'technician' }, fieldView: null });
+    expect(fieldViewLanding('/admin')).toBe('/admin/today');
+    expect(fieldViewLanding('/admin/')).toBe('/admin/today');
+    localStorage.clear();
+    signedIn({ profile: { id: 'other-1', name: 'Fixture Guest', role: 'customer' }, fieldView: true });
     expect(fieldViewLanding('/admin')).toBeNull();
   });
 

@@ -69,6 +69,7 @@ import { completionBillingFacts, wrapUpSheetFields } from '../../lib/completion-
 import { accessSheetFields } from '../../lib/schedule-access';
 import ConsultationOutcomeSheet from '../../components/ConsultationOutcomeSheet';
 import MobileAppointmentDetailSheet from '../../components/schedule/MobileAppointmentDetailSheet';
+import MobilePaymentSheet from '../../components/schedule/MobilePaymentSheet';
 import RouteShiftNotice from '../../components/schedule/RouteShiftNotice';
 import TechRecapCapture from './TechRecapCapture';
 import { useRecapRecoveryHold } from '../../lib/recapUploads';
@@ -105,6 +106,14 @@ import {
   stationMapKnownOff, stationMapKnownOn,
 } from '../../lib/pest-fast-complete';
 import { ROUTE_FETCH_TIMEOUT_MS, loadRouteSnapshot, saveRouteSnapshot, savedRouteNotice, formatSnapshotTime } from './routeSnapshot';
+import {
+  applyOfflineOnSite,
+  isOfflineNetworkError,
+  loadOfflineOnSiteIds,
+  queueOfflineOnSite,
+  removeOfflineOnSite,
+  replayOfflineOnSite,
+} from './offlineOnSite';
 import VisitBriefPanel from './VisitBriefPanel';
 import OnboardingCard from '../../components/staffDocuments/OnboardingCard';
 import { recordlessVisitNeedsCloseout, shortAddress } from './visitBrief';
@@ -498,6 +507,9 @@ export default function TechHomePage({ section = 'today' }) {
   const [showProjectPicker, setShowProjectPicker] = useState(false);
   const [projectDefaults, setProjectDefaults] = useState(null);
   const [photoTarget, setPhotoTarget] = useState(null); // { id, customerName }
+  const [paymentTarget, setPaymentTarget] = useState(null); // { service, invoiceId, amount }
+  const [offlineOnSiteIds, setOfflineOnSiteIds] = useState(() => loadOfflineOnSiteIds({ techId: staff?.id, date: etDateString() }));
+  const flushingOfflineOnSiteRef = useRef(false);
   const [zoneTarget, setZoneTarget] = useState(null); // schedule row → treatment-zone mapper open
   const [leadTarget, setLeadTarget] = useState(null);
   const [leadServiceType, setLeadServiceType] = useState('');
@@ -639,6 +651,18 @@ export default function TechHomePage({ section = 'today' }) {
           rainChance: next.rainChance,
           services: scheduleRowsFromResponse(result.data).filter((s) => String(serviceTechnicianId(s)) === String(techId)),
         } });
+        // Live signal confirmed: replay any queued offline "On site" taps.
+        if (techId && loadOfflineOnSiteIds({ techId, date: today }).length > 0 && !flushingOfflineOnSiteRef.current) {
+          flushingOfflineOnSiteRef.current = true;
+          void replayOfflineOnSite({ apiBase: API, token, techId, date: today })
+            .then(({ synced, remaining }) => {
+              if (!sessionEnded()) {
+                setOfflineOnSiteIds(remaining);
+                if (synced > 0) void fetchSchedule({ background: true });
+              }
+            })
+            .finally(() => { flushingOfflineOnSiteRef.current = false; });
+        }
         // The fresh rows, for a caller that needs one visit's current row
         // (Details → Access after a gate code change). Every other path
         // answers nothing.
@@ -743,9 +767,38 @@ export default function TechHomePage({ section = 'today' }) {
     }
   }, [enRouteState.pendingId, fetchSchedule, clearBannerLater]);
 
+  const flushOfflineOnSite = useCallback(async ({ refreshOnSync = true } = {}) => {
+    if (flushingOfflineOnSiteRef.current) return;
+    const techId = staffRef.current?.id || null;
+    const token = getAdminAuthToken();
+    const today = etDateString();
+    if (!techId || !token) return;
+    const queued = loadOfflineOnSiteIds({ techId, date: today });
+    if (!queued.length) {
+      setOfflineOnSiteIds([]);
+      return;
+    }
+    flushingOfflineOnSiteRef.current = true;
+    try {
+      const { synced, remaining } = await replayOfflineOnSite({ apiBase: API, token, techId, date: today });
+      setOfflineOnSiteIds(remaining);
+      if (synced > 0 && refreshOnSync) fetchSchedule({ background: true });
+    } finally {
+      flushingOfflineOnSiteRef.current = false;
+    }
+  }, [fetchSchedule]);
+
+  useEffect(() => {
+    const onOnline = () => { void flushOfflineOnSite({ refreshOnSync: true }); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [flushOfflineOnSite]);
+
   const handleOnSite = useCallback(async (serviceId) => {
     if (!serviceId || onSiteState.pendingId) return;
     setOnSiteState({ pendingId: serviceId, message: '', isError: false });
+    const techId = staffRef.current?.id || null;
+    const today = etDateString();
     try {
       const token = getAdminAuthToken();
       const res = await fetch(`${API}/api/tech/services/${serviceId}/on-site`, {
@@ -754,11 +807,25 @@ export default function TechHomePage({ section = 'today' }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (techId) setOfflineOnSiteIds(removeOfflineOnSite({ techId, date: today, serviceId }).ids);
       const msg = data.alreadyOnSite ? 'Already marked on site' : 'Marked on site';
       setOnSiteState({ pendingId: null, serviceId, message: msg, isError: false });
       fetchSchedule();
       clearBannerLater(() => setOnSiteState((s) => s.message === msg ? { pendingId: null, message: '', isError: false } : s), 3000);
     } catch (err) {
+      if (techId && isOfflineNetworkError(err)) {
+        const queued = queueOfflineOnSite({ techId, date: today, serviceId });
+        setOfflineOnSiteIds(queued.ids);
+        setOnSiteState({
+          pendingId: null,
+          serviceId,
+          message: queued.saved
+            ? 'Saved on site offline — will sync when signal returns'
+            : 'No connection and device storage is full or blocked — tap On site again when signal returns.',
+          isError: !queued.saved,
+        });
+        return;
+      }
       setOnSiteState({ pendingId: null, serviceId, message: err.message || 'Failed to mark on site', isError: true });
     }
   }, [fetchSchedule, onSiteState.pendingId, clearBannerLater]);
@@ -810,7 +877,10 @@ export default function TechHomePage({ section = 'today' }) {
   // entire dispatch board, so nextStop, counts, and the Today's
   // Services list all need filtering before they're consumed.
   const myServices = currentTechId
-    ? schedule.filter((s) => String(serviceTechnicianId(s)) === String(currentTechId))
+    ? applyOfflineOnSite(
+      schedule.filter((s) => String(serviceTechnicianId(s)) === String(currentTechId)),
+      offlineOnSiteIds,
+    )
     : [];
   // This device's saved Fast Complete attempts (useSavedFastCompletions).
   const saved = useSavedFastCompletions({
@@ -1155,6 +1225,7 @@ export default function TechHomePage({ section = 'today' }) {
                 onProject={openServiceReport} onZone={setZoneTarget}
                 onLead={(service, initialType = '') => { setLeadServiceType(typeof initialType === 'string' ? initialType : ''); setLeadTarget(service); }}
                 onEstimate={estimateSetup ? (service) => setEstimateTarget({ service }) : null}
+                onTakePayment={(service, invoice) => setPaymentTarget({ service, invoiceId: invoice.id, amount: invoice.amountDue })}
                 onOutcome={setOutcomeTarget}
                 techLine={techLine} request={techRequest}
                 onBusyChange={(busy) => onStopBusyChange(selectedVisit, busy)}
@@ -1526,6 +1597,19 @@ export default function TechHomePage({ section = 'today' }) {
           serviceId={photoTarget.id}
           customerName={photoTarget.customerName}
           onClose={() => setPhotoTarget(null)}
+        />
+      )}
+
+      {paymentTarget && (
+        <MobilePaymentSheet
+          desktopVisible
+          hideInvoiceTender
+          service={paymentTarget.service}
+          invoiceId={paymentTarget.invoiceId}
+          amount={paymentTarget.amount}
+          onClose={() => setPaymentTarget(null)}
+          onChargeSuccess={() => { setPaymentTarget(null); fetchSchedule(); }}
+          onPrepaidRecorded={() => { setPaymentTarget(null); fetchSchedule(); }}
         />
       )}
 

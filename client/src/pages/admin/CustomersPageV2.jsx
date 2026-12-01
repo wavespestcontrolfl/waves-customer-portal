@@ -1336,7 +1336,9 @@ function CustomerDirectoryView({
                 No customers found
               </div>{" "}
               <div className="text-ui-body text-ink-tertiary">
-                Try adjusting your filters or add a new customer
+                {isAdmin
+                  ? "Try adjusting your filters or add a new customer"
+                  : "Try adjusting your filters"}
               </div>{" "}
             </CardBody>{" "}
           </Card>

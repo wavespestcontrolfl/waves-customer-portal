@@ -761,3 +761,44 @@ describe('VisitBriefPanel consultation outcome action', () => {
     expect(screen.getByRole('button', { name: 'Outcome' })).toBeInTheDocument();
   });
 });
+
+describe('VisitBriefPanel balance due, door payment, and completed access-code scoping', () => {
+  it('shows the customer open balance once on the visit card even when today has no separate charge', () => {
+    const svc = {
+      ...BASE_SERVICE,
+      billingLane: { mode: 'monthly_membership', openBalance: 143.75, openInvoiceCount: 1, hasOverdue: true },
+    };
+    render(<VisitBriefPanel stop={stopOf(svc)} detail={detailFor({})} onProject={vi.fn()} />);
+    expect(screen.getByTestId('visit-brief-open-balance')).toHaveTextContent(
+      /Open balance:\s*\$143\.75 across 1 unpaid invoice — includes overdue/i,
+    );
+  });
+
+  it('offers Take payment on an attached open invoice and hands the service + invoice to onTakePayment', () => {
+    const onTakePayment = vi.fn();
+    const svc = {
+      ...BASE_SERVICE,
+      status: 'completed',
+      checkoutInvoiceId: 'inv-42',
+      checkoutInvoiceStatus: 'sent',
+      checkoutInvoiceTotal: 129,
+      checkoutInvoiceAmountPaid: 29,
+      billingLane: null,
+    };
+    render(<VisitBriefPanel stop={stopOf(svc)} detail={detailFor({})} onProject={vi.fn()} onTakePayment={onTakePayment} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Take payment ($100)' }));
+    expect(onTakePayment).toHaveBeenCalledWith(svc, expect.objectContaining({ id: 'inv-42', amountDue: 100 }));
+  });
+
+  it('does not fetch live access codes for a technician reopening a completed visit', () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'tech-1', role: 'technician' }));
+    const request = vi.fn(async () => ({ accessCodes: [] }));
+    const completed = { ...BASE_SERVICE, id: 'svc-done', customer_id: 'cust-1', status: 'completed', billingLane: null };
+    try {
+      render(<VisitBriefPanel stop={stopOf(completed)} detail={detailFor({})} request={request} onProject={vi.fn()} />);
+      expect(request).not.toHaveBeenCalledWith('/admin/access-codes/visits/svc-done');
+    } finally {
+      localStorage.removeItem('waves_admin_user');
+    }
+  });
+});

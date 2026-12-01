@@ -37,7 +37,7 @@ import { renderAnswerInline } from "./answerInline";
 import KnowledgeGapPrompt, { useKnowledgeGaps } from "./KnowledgeGapPrompt";
 import { filesToImageParts, MAX_ATTACHMENTS } from "../../utils/ibImages";
 import { formatETDateTime } from "../../lib/timezone";
-import { ASK_RECENTS_KEY } from "../../lib/adminAuth";
+import { ASK_RECENTS_KEY, getAdminUser } from "../../lib/adminAuth";
 import useAdminNavigation from "../../hooks/useAdminNavigation";
 import AdminPageFinder from "./AdminPageFinder";
 import useAskDraftHold from "../../hooks/useAskDraftHold";
@@ -357,6 +357,7 @@ function stuckAnswerFrom(data, { ask, held, taskId, exchange }) {
 
 // ─── MAIN COMPONENT ─────────────────────────────────────────────
 function GlobalCommandPalette({ user, onNavigate }, ref) {
+  const isTechnician = user?.role === "technician" || (!user && getAdminUser()?.role === "technician");
   const canFindPages = Boolean(useAdminNavigation());
   const [navigationOpen, setNavigationOpen] = useState(false);
   useEffect(() => { if (!canFindPages) setNavigationOpen(false); }, [canFindPages]);
@@ -561,8 +562,9 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   }, [setAttachmentBusy]);
 
   // The free "Send to Claude" beside Ask: no model call, nothing on the Ask path.
+  // Admin-only endpoint: skip probing /admin/claude-ideas/status for technicians.
   const claudeIdea = useSendToClaudeIdea({
-    open, prompt, attachments, attachmentsLoading, dictationPending, pastedRef, dictationUsedRef, pageData: ibPageData, route: location.pathname,
+    open, disabled: isTechnician, prompt, attachments, attachmentsLoading, dictationPending, pastedRef, dictationUsedRef, pageData: ibPageData, route: location.pathname,
     onSent: () => {
       dictationUsedRef.current = false;
       pastedRef.current = false;
@@ -671,6 +673,12 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   // this session's saved requests. 404/403 means the list is off for this
   // login (an empty list); any other failure keeps the last list and is shown.
   const loadThreads = useCallback(() => {
+    if (isTechnician) {
+      setThreads([]);
+      setSavedTasks([]);
+      setThreadsLoading(false);
+      return;
+    }
     const load = ++historyLoadRef.current;
     const current = () => historyLoadRef.current === load;
     const failed = (list, clear) => (err) => {
@@ -687,7 +695,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
     adminFetch(`/admin/intelligence-bar/tasks?session_id=${encodeURIComponent(sessionIdRef.current)}`)
       .then(data => { if (current()) setSavedTasks(data.tasks || []); })
       .catch(failed("tasks", () => setSavedTasks([])));
-  }, []);
+  }, [isTechnician]);
 
   const toggleThreads = () => {
     const next = !showThreads;
@@ -769,7 +777,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   // with no local history. 404 = threads not enabled — quietly stay
   // ephemeral (the pre-threads behavior).
   useEffect(() => {
-    if (!open || resumeAttemptedRef.current || conversationHistory.length > 0) return;
+    if (!open || isTechnician || resumeAttemptedRef.current || conversationHistory.length > 0) return;
     resumeAttemptedRef.current = true;
     const epoch = threadEpochRef.current;
     adminFetch("/admin/intelligence-bar/threads/latest")
@@ -790,7 +798,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
           resumeAttemptedRef.current = false;
         }
       });
-  }, [open, conversationHistory.length]);
+  }, [open, isTechnician, conversationHistory.length]);
 
   // The query request for the thread this palette holds. thread_reopened marks a
   // History open or a restored saved task, so the server's idle rule keeps it.
@@ -1024,11 +1032,11 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   </div>;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || isTechnician) return;
     adminFetch(`/admin/intelligence-bar/tasks?session_id=${encodeURIComponent(sessionIdRef.current)}`)
       .then(data => { setTasksAvailable(true); setSavedTasks(data.tasks || []); })
       .catch(() => setTasksAvailable(false));
-  }, [open]);
+  }, [open, isTechnician]);
 
   const addAttachments = useCallback(
     async (files) => {
