@@ -1064,14 +1064,9 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     expect(preview.keptIndoor).toEqual([]);
     expect(preview.movable.map((m) => m.serviceId)).toEqual(['svc-addon-mix']);
 
-    // 2. Live clock crossing 20:00 ET mid-batch: stop 1 sends immediately (19:59:50 ET), stop 2 defers to 07:30 ET tomorrow (20:00:05 ET)
-    const clockTicks = [
-      new Date('2026-12-02T00:59:50Z'), // startNow: 19:59:50 ET Tue Dec 1
-      new Date('2026-12-02T00:59:55Z'), // stop 1 delivery: 19:59:55 ET (inside window -> immediate)
-      new Date('2026-12-02T01:00:05Z'), // stop 2 delivery: 20:00:05 ET (past 20:00 ET -> deferred!)
-    ];
-    let tickIdx = 0;
-    const nowFn = () => clockTicks[Math.min(tickIdx++, clockTicks.length - 1)];
+    // 2. Live clock crossing 20:00 ET mid-batch: stop 1 sends immediately (19:59:55 ET), stop 2 defers to 07:30 ET tomorrow (20:00:05 ET)
+    let fakeClock = new Date('2026-12-02T00:59:55Z'); // 19:59:55 ET Tue Dec 1
+    const nowFn = () => fakeClock;
     const stop1 = makeStop({ id: 'svc-tick-1', scheduled_date: '2026-12-02', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
     const stop2 = makeStop({ id: 'svc-tick-2', scheduled_date: '2026-12-02', window_start: '09:00:00', window_end: '10:00:00', is_recurring: false });
     const tickConn = makeFakeConn();
@@ -1091,9 +1086,16 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       conn: tickConn,
       deps: {
         nowFn,
-        rebooker: { reschedule: jest.fn(async () => ({ ok: true })) },
+        rebooker: {
+          reschedule: jest.fn(async (id) => {
+            if (id === 'svc-tick-2') fakeClock = new Date('2026-12-02T01:00:05Z'); // 20:00:05 ET!
+            return { ok: true };
+          }),
+        },
         rainOut: { sendMovedSms: tickSendMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
         syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
         loadDayStops: async () => [stop1, stop2],
         loadGroupMembers: async () => [],
         loadReminderOffIds: async () => new Set(),
@@ -1125,5 +1127,70 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     // 4. makeRoomAdmit-style outdoor-hold predicate drops held morning make-room candidates while allowing afternoon
     expect(OutdoorHold.slotBlockedByOutdoorHold(holds, { date: '2026-12-01', technicianId: 'tech-1', startMin: 9 * 60, endMin: 10 * 60 })).toBe(true);
     expect(OutdoorHold.slotBlockedByOutdoorHold(holds, { date: '2026-12-01', technicianId: 'tech-1', startMin: 14 * 60, endMin: 15 * 60 })).toBe(false);
+  });
+
+  test('Codex Round 8: stops notifying when fenced claim CAS loses ownership, and covers/re-arms reminder windows around immediate daytime SMS', async () => {
+    // 1. Lost ownership on fenced CAS after move commits must NOT send or queue SMS
+    const conn = makeFakeConn();
+    const stop = makeStop({ id: 'svc-lease-lost', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
+    const claimKey = `${RainOutBatch.BATCH_STOP_KEY_PREFIX}batch-lease-lost:svc-lease-lost`;
+    const sendMovedSmsMock = jest.fn(async () => ({ sent: true }));
+    const resLost = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-lease-lost',
+      moves: [{ serviceId: 'svc-lease-lost', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: {
+          reschedule: jest.fn(async () => {
+            // Simulate a recovering worker taking over the expired lease mid-move!
+            conn._settings.set(claimKey, JSON.stringify({ state: 'in_progress', leaseToken: 'other-worker' }));
+            return { ok: true };
+          }),
+        },
+        rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
+        loadDayStops: async () => [stop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(sendMovedSmsMock).not.toHaveBeenCalled();
+    expect(resLost.results[0]).toMatchObject({ id: 'svc-lease-lost', ok: true, leaseLost: true, smsSent: false, smsReason: 'lease_lost' });
+
+    // 2. Daytime immediate send passes willNotify: true to syncRescheduleReminder and re-arms windows if SMS fails
+    const syncSpy = jest.fn(async () => true);
+    const guardsSpy = jest.fn(async () => [{ id: 'rem-1', appointmentTime: new Date('2026-12-02T13:00:00Z'), updatedAt: new Date() }]);
+    const rearmSpy = jest.fn(async () => {});
+    const resFailedSms = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-rearm-1',
+      moves: [{ serviceId: 'svc-lease-lost', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: {
+        rebooker: { reschedule: jest.fn(async () => ({ ok: true })) },
+        rainOut: { sendMovedSms: jest.fn(async () => ({ sent: false, reason: 'provider_error' })), MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        syncRescheduleReminder: syncSpy,
+        captureReminderGuards: guardsSpy,
+        rearmReminderWindows: rearmSpy,
+        loadDayStops: async () => [stop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(syncSpy).toHaveBeenCalledWith('svc-lease-lost', '2026-12-02', { start: '08:00', end: '09:00' }, { willNotify: true });
+    expect(guardsSpy).toHaveBeenCalledWith('svc-lease-lost');
+    expect(rearmSpy).toHaveBeenCalledTimes(1);
+    expect(resFailedSms.results[0]).toMatchObject({ ok: true, smsSent: false, reminderSynced: true });
   });
 });

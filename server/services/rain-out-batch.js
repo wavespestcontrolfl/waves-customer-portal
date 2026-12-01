@@ -817,7 +817,13 @@ async function executePickLinkStop({ job, reasonCode, actorUserId, batchKey, not
   await rainOut.afterHandOffCommit({ written, dueDate, actorUserId, initiatedBy: 'admin', reasonCode });
   const qualityDates = [dateOnlyString(job.scheduled_date), dueDate].filter(Boolean);
   if (onPickWritten) {
-    await onPickWritten({ dueDate, pickBy, templateBody: prepared.templateBody, qualityDates });
+    const stillOwned = await onPickWritten({ dueDate, pickBy, templateBody: prepared.templateBody, qualityDates });
+    if (stillOwned === false) {
+      return {
+        ok: true, id: String(job.id), mode: 'pick_link', leaseLost: true, newDate: dueDate, newWindow: null,
+        smsSent: false, smsDeferred: false, smsReason: 'lease_lost', qualityDates,
+      };
+    }
   }
   const sms = await deliverDeferredOrImmediatePickText({
     job, reasonCode, templateBody: prepared.templateBody, now: readNow(), pickBy, dueDate, actorUserId, batchKey, conn, rainOut,
@@ -1130,10 +1136,10 @@ async function defaultSyncRescheduleReminder(serviceId, date, window, opts = {})
   }
 }
 
-async function syncReminderBeforeNotify({ serviceId, date, window, syncReminderFn }) {
+async function syncReminderBeforeNotify({ serviceId, date, window, willNotify = false, syncReminderFn }) {
   if (!date || !window?.start || typeof syncReminderFn !== 'function') return false;
   try {
-    const synced = await syncReminderFn(serviceId, date, window, { willNotify: false });
+    const synced = await syncReminderFn(serviceId, date, window, { willNotify });
     return synced !== false;
   } catch (err) {
     logger.warn(`[rain-out-batch] pre-notify reminder sync failed for ${serviceId}: ${err.message}`);
@@ -1141,21 +1147,58 @@ async function syncReminderBeforeNotify({ serviceId, date, window, syncReminderF
   }
 }
 
+async function defaultCaptureReminderGuards(serviceId) {
+  try {
+    const dispatch = require('../routes/admin-dispatch');
+    if (typeof dispatch.captureReminderGuards === 'function') {
+      return await dispatch.captureReminderGuards(serviceId);
+    }
+  } catch (err) {
+    logger.warn(`[rain-out-batch] reminder guard snapshot failed for ${serviceId}: ${err.message}`);
+  }
+  return { failed: true, guards: [] };
+}
+
+async function defaultRearmReminderWindows(guards, fallback) {
+  try {
+    const dispatch = require('../routes/admin-dispatch');
+    if (typeof dispatch.rearmRescheduleReminderWindows === 'function') {
+      await dispatch.rearmRescheduleReminderWindows(guards, fallback);
+    }
+  } catch (err) {
+    logger.warn(`[rain-out-batch] reminder re-arm failed: ${err.message}`);
+  }
+}
+
+function reminderFallbackEntry(serviceId, date, window) {
+  const start = String(window?.start || '08:00').slice(0, 5);
+  return [{ scheduledServiceId: serviceId, appointmentTime: parseETDateTime(`${date}T${start}`) }];
+}
+
 async function finishMovedStopNotification({ id, job, target, moved, claim, ctx, recovered = false }) {
   const {
     date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now, getNow, conn, rainOut, forecastHealth, claimLeaseMs, qualityDates,
-    syncReminderFn,
+    syncReminderFn, captureReminderGuardsFn, rearmReminderWindowsFn,
   } = ctx;
+  const readNow = typeof getNow === 'function' ? getNow : () => now;
+  const deliveryNow = readNow();
+  const willNotifyNow = notifyCustomer !== false && isInsideBatchTextWindow(deliveryNow);
   qualityDates.add(moved.newDate);
   // Finalize grouped-move reminder hold via handleReschedule BEFORE sending the
-  // notice so daytime grouped stops do not hit MOVE_HOLD and drop the SMS.
+  // notice, covering due windows for immediate sends so the reminder cron cannot
+  // race in, and re-arming them if immediate delivery fails.
   const reminderSynced = await syncReminderBeforeNotify({
-    serviceId: id, date: moved.newDate, window: moved.newWindow, syncReminderFn,
+    serviceId: id, date: moved.newDate, window: moved.newWindow, willNotify: willNotifyNow, syncReminderFn,
   });
+  const reminderGuards = willNotifyNow && reminderSynced ? await captureReminderGuardsFn(id) : null;
   const sms = await safeNotifyMovedStop({
     notifyCustomer, job, target, sourceDate: date, reasonCode, actorUserId,
-    batchKey: cleanBatchKey, now, getNow, conn, rainOut, forecastHealth,
+    batchKey: cleanBatchKey, now: deliveryNow, getNow: () => deliveryNow, conn, rainOut, forecastHealth,
   });
+  if (willNotifyNow && reminderSynced && !sms.smsSent) {
+    await rearmReminderWindowsFn(reminderGuards, reminderFallbackEntry(id, moved.newDate, moved.newWindow));
+  }
+  const finishNow = readNow();
   if (notifyCustomer !== false && sms.smsReason === 'MOVE_HOLD') {
     // Keep the stop retryable (state 'moved' with expired lease) so a retry
     // finishes the notice once the hold clears instead of dropping it forever.
@@ -1174,7 +1217,7 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
         jobSnapshot: jobNotifySnapshot(job),
         target,
       },
-      { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now, claimLeaseMs: 0 },
+      { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: finishNow, claimLeaseMs: 0 },
     );
     return {
       id,
@@ -1193,7 +1236,7 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
   await updateBatchStopRecord(
     conn, cleanBatchKey, id,
     { state: 'done', mode: 'moved', newDate: moved.newDate, newWindow: moved.newWindow, smsSent: sms.smsSent, smsDeferred: sms.smsDeferred },
-    { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now, claimLeaseMs },
+    { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: finishNow, claimLeaseMs },
   );
   return {
     id,
@@ -1212,26 +1255,31 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
 async function commitClaimedStop(id, job, claim, ctx) {
   const {
     pickSet, moveById, qualityDates, date, reasonCode, actorUserId, cleanBatchKey,
-    notifyCustomer, now, conn, rainOut, rebooker, applySeriesEffectsFn, claimLeaseMs, coveredIds, partialStragglers,
+    notifyCustomer, now, getNow, conn, rainOut, rebooker, applySeriesEffectsFn, claimLeaseMs, coveredIds, partialStragglers,
   } = ctx;
+  const readNow = typeof getNow === 'function' ? getNow : () => now;
   const leaseState = { raw: claim.raw, leaseToken: claim.leaseToken };
 
   if (pickSet.has(id)) {
     const pickRes = await executePickLinkStop({
-      job, reasonCode, actorUserId, batchKey: cleanBatchKey, notifyCustomer, now, getNow: ctx.getNow, conn, rainOut,
+      job, reasonCode, actorUserId, batchKey: cleanBatchKey, notifyCustomer, now: readNow(), getNow: readNow, conn, rainOut,
       onPickWritten: async ({ dueDate, pickBy, templateBody, qualityDates: qDates }) => {
         const saved = await updateBatchStopRecord(conn, cleanBatchKey, id, {
           state: 'pick_moved', mode: 'pick_link', dueDate, pickBy, templateBody, qualityDates: qDates,
           reasonCode, jobSnapshot: jobNotifySnapshot(job),
-        }, { expectedRaw: leaseState.raw, leaseToken: leaseState.leaseToken, now, claimLeaseMs });
-        if (saved.updated) leaseState.raw = saved.raw;
+        }, { expectedRaw: leaseState.raw, leaseToken: leaseState.leaseToken, now: readNow(), claimLeaseMs });
+        if (!saved.updated) return false;
+        leaseState.raw = saved.raw;
+        return true;
       },
     });
     if (pickRes.ok) {
       for (const qd of pickRes.qualityDates || []) qualityDates.add(qd);
-      await updateBatchStopRecord(conn, cleanBatchKey, id, {
-        state: 'done', mode: 'pick_link', newDate: pickRes.newDate, smsSent: pickRes.smsSent, smsDeferred: pickRes.smsDeferred,
-      }, { expectedRaw: leaseState.raw, leaseToken: leaseState.leaseToken, now, claimLeaseMs });
+      if (!pickRes.leaseLost) {
+        await updateBatchStopRecord(conn, cleanBatchKey, id, {
+          state: 'done', mode: 'pick_link', newDate: pickRes.newDate, smsSent: pickRes.smsSent, smsDeferred: pickRes.smsDeferred,
+        }, { expectedRaw: leaseState.raw, leaseToken: leaseState.leaseToken, now: readNow(), claimLeaseMs });
+      }
       return pickRes;
     }
     if (!moveById.get(id)?.target) {
@@ -1267,7 +1315,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
     };
     await updateBatchStopRecord(conn, cleanBatchKey, id, {
       state: 'incomplete', mode: 'moved', newDate: moved.newDate, newWindow: moved.newWindow, needsAttention,
-    }, { expectedRaw: leaseState.raw, leaseToken: leaseState.leaseToken, now, claimLeaseMs });
+    }, { expectedRaw: leaseState.raw, leaseToken: leaseState.leaseToken, now: readNow(), claimLeaseMs });
     qualityDates.add(moved.newDate);
     return formatIncompleteResult(id, {
       newDate: moved.newDate,
@@ -1278,7 +1326,9 @@ async function commitClaimedStop(id, job, claim, ctx) {
     });
   }
 
-  // Persist immediately after move commits so any crash before notify recovers WITHOUT re-moving.
+  // Persist immediately after move commits using the live clock so any crash before
+  // notify recovers WITHOUT re-moving. If the CAS fails, another worker took over
+  // the lease — stop immediately so we never send a duplicate customer notice.
   const movedSaved = await updateBatchStopRecord(conn, cleanBatchKey, id, {
     state: 'moved',
     mode: 'moved',
@@ -1291,8 +1341,25 @@ async function commitClaimedStop(id, job, claim, ctx) {
     notifyCustomer,
     jobSnapshot: jobNotifySnapshot(job),
     target: reqMove.target,
-  }, { expectedRaw: leaseState.raw, leaseToken: leaseState.leaseToken, now, claimLeaseMs });
-  if (movedSaved.updated) leaseState.raw = movedSaved.raw;
+  }, { expectedRaw: leaseState.raw, leaseToken: leaseState.leaseToken, now: readNow(), claimLeaseMs });
+  if (!movedSaved.updated) {
+    logger.warn(`[rain-out-batch] lost fenced claim ownership for ${id} after move — skipping duplicate notify`);
+    qualityDates.add(moved.newDate);
+    return {
+      id,
+      ok: true,
+      mode: 'moved',
+      leaseLost: true,
+      newDate: moved.newDate,
+      newWindow: moved.newWindow,
+      shiftedSeries: moved.shiftedSeries === true,
+      ...(moved.boardBroadcastBySeriesEffects ? { boardBroadcastBySeriesEffects: true } : {}),
+      smsSent: false,
+      smsDeferred: false,
+      smsReason: 'lease_lost',
+    };
+  }
+  leaseState.raw = movedSaved.raw;
 
   return finishMovedStopNotification({ id, job, target: reqMove.target, moved, claim: leaseState, ctx });
 }
@@ -1381,7 +1448,8 @@ async function runPreChecksAndCommit(id, job, claim, ctx) {
 }
 
 async function commitOneStop(id, ctx) {
-  const { liveById, cleanBatchKey, now, conn, claimLeaseMs, coveredIds, partialStragglers } = ctx;
+  const { liveById, cleanBatchKey, now, getNow, conn, claimLeaseMs, coveredIds, partialStragglers } = ctx;
+  const claimNow = typeof getNow === 'function' ? getNow() : now;
   if (partialStragglers.has(id)) {
     return { id, ok: false, skippedPartialStraggler: true, reason: 'visit_move_incomplete' };
   }
@@ -1389,7 +1457,7 @@ async function commitOneStop(id, ctx) {
     return { id, ok: true, coveredByVisit: true, smsSent: false, smsReason: 'covered_by_visit' };
   }
   const hasLiveOnSource = liveById.has(id);
-  const claim = await claimBatchStop(conn, cleanBatchKey, id, now, { claimLeaseMs, hasLiveOnSource });
+  const claim = await claimBatchStop(conn, cleanBatchKey, id, claimNow, { claimLeaseMs, hasLiveOnSource });
   if (claim.status === 'done') {
     return { id, ok: true, skippedIdempotent: true, ...(claim.existing || {}) };
   }
@@ -1452,6 +1520,8 @@ function resolveCommitDeps(deps) {
     saveHoldFn: deps.saveOutdoorHold || saveOutdoorHold,
     applySeriesEffectsFn: deps.applySeriesMoveEffects || null,
     syncReminderFn: deps.syncRescheduleReminder || defaultSyncRescheduleReminder,
+    captureReminderGuardsFn: deps.captureReminderGuards || defaultCaptureReminderGuards,
+    rearmReminderWindowsFn: deps.rearmReminderWindows || defaultRearmReminderWindows,
     claimLeaseMs: Number.isFinite(deps.claimLeaseMs) && deps.claimLeaseMs > 0 ? deps.claimLeaseMs : DEFAULT_CLAIM_LEASE_MS,
   };
 }
@@ -1515,7 +1585,9 @@ async function commitBatchRainOut({
     liveById, memberIdsByAnchor, reminderState, resolvedBlock, pickSet, moveById, callList, qualityDates,
     date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now: startNow, getNow, conn,
     rainOut: d.rainOut, rebooker: d.rebooker, loadStopByIdFn: d.loadStopByIdFn,
-    applySeriesEffectsFn: d.applySeriesEffectsFn, syncReminderFn: d.syncReminderFn, claimLeaseMs: d.claimLeaseMs,
+    applySeriesEffectsFn: d.applySeriesEffectsFn, syncReminderFn: d.syncReminderFn,
+    captureReminderGuardsFn: d.captureReminderGuardsFn, rearmReminderWindowsFn: d.rearmReminderWindowsFn,
+    claimLeaseMs: d.claimLeaseMs,
     coveredIds: new Set(), partialStragglers: new Set(),
     forecastHealth: { degraded: false },
   };

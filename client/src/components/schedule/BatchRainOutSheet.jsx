@@ -310,8 +310,7 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
   const previewMatchesControls = Boolean(preview) && previewSig === activeSig;
   const batchKeyRef = useRef(makeBatchKey(startDate, 'morning', 'all'));
   const reqIdRef = useRef(0);
-  const dialogRef = useRef(null);
-  useModalFocus(dialogRef, { onClose });
+  const dialogRef = useModalFocus(true, onClose);
 
   useEffect(() => {
     const controller = new AbortController();
