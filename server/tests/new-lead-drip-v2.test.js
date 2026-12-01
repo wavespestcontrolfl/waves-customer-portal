@@ -78,7 +78,7 @@ const {
   _test: stopInternals,
 } = require('../services/new-lead-drip-stops');
 const { processNewLeadDripHotClicks } = require('../services/new-lead-drip-hot-clicks');
-const { sendStep } = require('../services/automation-runner');
+const { sendStep, testSequence } = require('../services/automation-runner');
 const publicLeadDripRouter = require('../routes/public-lead-drip');
 
 const LEAD_UUID = '11111111-1111-4111-8111-111111111111';
@@ -678,7 +678,7 @@ describe('hot-click watcher (processNewLeadDripHotClicks)', () => {
       sms_log: [chain({ first: null })],
       emails: [chain({
         result: [{
-          created_at: staffEmailAt,
+          received_at: staffEmailAt,
           to_address: 'Pat Synthetic <pat@example.invalid>',
           cc_address: '',
           bcc_address: '',
@@ -690,6 +690,33 @@ describe('hot-click watcher (processNewLeadDripHotClicks)', () => {
       defer: true,
       deferUntil: new Date(staffEmailAt.getTime() + MANUAL_BREATHER_MS),
     }));
+  });
+
+  test('testSequence routes new_lead drip steps through the tracked renderer with non-bearer test links when extended gate is on', async () => {
+    setDbQueues({
+      automation_templates: [chain({ first: { key: 'new_lead', name: 'New Lead', asm_group: 'newsletter' } })],
+      automation_steps: [chain({
+        result: [{
+          id: NEW_LEAD_DRIP_STEP_IDS[0],
+          step_order: 1,
+          delay_hours: 48,
+          subject: 'Old stored subject',
+          html_body: '<p>Old stored body</p>',
+          text_body: 'Old stored body',
+          from_email: 'automations@wavespestcontrol.com',
+          from_name: 'Waves Pest Control',
+        }],
+      })],
+    });
+    const out = await testSequence({ templateKey: 'new_lead', toEmail: 'staff@example.invalid' });
+    expect(out.results[0].sent).toBe(true);
+    const range = getLiveQuarterlyPestRange();
+    expect(sendgrid.sendOne).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'staff@example.invalid',
+      subject: '[TEST step 1] What pest control costs at a home like yours',
+      text: expect.stringContaining(`$${range.low} to $${range.high} per application`),
+    }));
+    expect(createShortCode).not.toHaveBeenCalled();
   });
 });
 

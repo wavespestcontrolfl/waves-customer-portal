@@ -194,7 +194,7 @@ async function lastManualEmailAt({ who, emails }, nowMs) {
   const targetSet = new Set(emails);
   const since = breatherCutoff(who.enrolled_at, nowMs);
   const rows = await db('emails')
-    .where('created_at', '>=', since)
+    .where('received_at', '>=', since)
     .whereRaw(personSentFilter('emails'))
     .where((match) => {
       for (const addr of emails) {
@@ -204,13 +204,13 @@ async function lastManualEmailAt({ who, emails }, nowMs) {
         );
       }
     })
-    .orderBy('created_at', 'desc')
+    .orderBy('received_at', 'desc')
     .limit(20)
-    .select('created_at', 'to_address', 'cc_address', 'bcc_address');
+    .select('received_at', 'to_address', 'cc_address', 'bcc_address');
   for (const row of rows) {
     const addrs = [row.to_address, row.cc_address, row.bcc_address].flatMap(extractEmailAddresses);
     if (addrs.some((addr) => targetSet.has(addr))) {
-      const ms = new Date(row.created_at).getTime();
+      const ms = new Date(row.received_at).getTime();
       if (Number.isFinite(ms)) return ms;
     }
   }

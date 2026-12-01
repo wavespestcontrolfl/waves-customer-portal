@@ -1253,7 +1253,7 @@ async function settleAmbiguousRetrySend({ enrollment, step, sendRow, err, handof
 async function resolveTrackedNewLeadStep({ template, step, enrollment, sendId, recipient, testRecipient }) {
   if (!isNewLeadDripStep(template.key, step)) return null;
   if (require('../config/feature-gates').newLeadDripExtendedLive?.() !== true) return null;
-  const leadId = enrollmentLeadId(enrollment);
+  const leadId = enrollment ? enrollmentLeadId(enrollment) : null;
   let lead = null;
   if (leadId) {
     try {
@@ -1266,7 +1266,7 @@ async function resolveTrackedNewLeadStep({ template, step, enrollment, sendId, r
       return { defer: true, reason: 'The lead track lookup failed; email deferred' };
     }
   }
-  const hot = enrollmentMetadata(enrollment).hot_click;
+  const hot = enrollment ? enrollmentMetadata(enrollment).hot_click : null;
   const isHotClickNudge = Boolean(!testRecipient && hot && !hot.nudge_sent_at);
   const { renderTrackedNewLeadStep } = require('./new-lead-drip-tracks');
   const rendered = await renderTrackedNewLeadStep({
@@ -1584,20 +1584,25 @@ async function testSequence({ templateKey, toEmail }) {
   for (const step of steps) {
     if (!step.html_body && !step.text_body) { results.push({ step: step.step_order, skipped: 'empty' }); continue; }
     try {
-      const rendered = renderAutomationStepContent({
+      const trackedStep = await resolveTrackedNewLeadStep({
+        template, step, enrollment: null, sendId: null, recipient: toEmail, testRecipient: toEmail,
+      });
+      const rendered = buildStepRenderInput({
         template,
-        htmlBody: nudgeBody(step.html_body, nudgeDecision, true),
-        textBody: nudgeBody(step.text_body, nudgeDecision, false),
-        previewText: nudgePreviewLine(step.preview_text, nudgeDecision),
-        customer: fake,
+        step,
+        personal: fake,
         asmGroupId,
+        consultationBlock: { html: '', text: '' },
+        nudge: { decision: nudgeDecision },
+        trackedStep,
+        defaultSubject: substitute(step.subject || template.name, fake),
       });
       const res = await sendgrid.sendOne({
         to: toEmail,
         fromEmail: normalizeAutomationFromEmail(step.from_email),
         fromName: step.from_name,
         replyTo: step.reply_to,
-        subject: `[TEST step ${step.step_order}] ${substitute(step.subject || template.name, fake)}`,
+        subject: `[TEST step ${step.step_order}] ${rendered.effectiveSubject}`,
         html: rendered.html || undefined,
         text: rendered.text || undefined,
         categories: ['automation_test', `template_${template.key}`],
