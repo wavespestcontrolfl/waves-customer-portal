@@ -76,6 +76,65 @@ function clampLeadText(fields) {
 const CONTACT_NAME_MAX = 50;
 const ESTIMATE_CUSTOMER_NAME_MAX = 100;
 
+// Decide how `/calculate` may handle a lead's newest quote_wizard draft under lock:
+//  - 'staff_archived': archived without any consuming booking → stays untouched, no handoff;
+//  - 'consumed_keep_immutable': already booked into a non-cancelled visit or recorded in
+//    commission_sales → leave the consumed draft archived so each self-booked quote keeps its
+//    own immutable source_estimate_id / commission_sales lineage, and mint a fresh draft instead;
+//  - 'refreshable': live draft (or archived only by a cancelled booking with no sale) → refresh in place.
+async function wizardDraftConsumedState(trx, estimateId, archivedAt) {
+  const consumedBy = await trx('scheduled_services')
+    .where({ source_estimate_id: estimateId })
+    .select('id', 'status');
+  const hasAnyBooking = consumedBy.length > 0;
+  const hasLiveBooking = consumedBy.some((row) => row.status !== 'cancelled');
+  const hasCommissionSale = hasLiveBooking
+    || Boolean(await trx('commission_sales').where({ estimate_id: estimateId }).first('id'));
+  if (archivedAt && !hasAnyBooking) return 'staff_archived';
+  if (hasLiveBooking || hasCommissionSale) return 'consumed_keep_immutable';
+  return 'refreshable';
+}
+
+// Create (or reuse if a concurrent request just created one under the same lead lock) a fresh
+// quote_wizard draft after the prior draft was consumed by a self-booking.
+async function insertFreshWizardDraft(trx, {
+  leadId, priorEstimateId, estFields, estimateDataObj, carried, carriedAddressFlag, clearedUnderLock,
+}) {
+  const nextData = carried
+    ? { ...estimateDataObj, addressUnverified: true, addressUnverifiedFlag: carriedAddressFlag, addressUnverifiedClearedBy: null }
+    : clearedUnderLock
+      ? { ...estimateDataObj, addressUnverified: false, addressUnverifiedFlag: null }
+      : estimateDataObj;
+  const newerOpen = await trx('estimates')
+    .where({ source: 'quote_wizard', status: 'draft' })
+    .whereNull('archived_at')
+    .whereNot({ id: priorEstimateId })
+    .whereRaw("estimate_data->>'lead_id' = ?", [leadId])
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .forUpdate()
+    .first('id', 'address');
+  if (newerOpen) {
+    const { DELIVERY_CLAIM_NOT_LIVE_SQL: CLAIM_NOT_LIVE } = require('../utils/estimate-claim-sql');
+    const addrChanged = String(newerOpen.address || '').trim().toLowerCase()
+      !== String(estFields.address || '').trim().toLowerCase();
+    const updated = await trx('estimates').where({ id: newerOpen.id }).whereRaw(CLAIM_NOT_LIVE).update({
+      ...estFields,
+      estimate_data: nextData,
+      ...(addrChanged ? { property_id: null } : {}),
+      updated_at: new Date(),
+    });
+    return updated === 1 ? { id: newerOpen.id, claimBlocked: false } : { id: null, claimBlocked: true };
+  }
+  const [inserted] = await trx('estimates').insert({
+    ...estFields,
+    estimate_data: nextData,
+    status: 'draft',
+    source: 'quote_wizard',
+  }).returning('id');
+  return { id: inserted?.id || inserted || null, claimBlocked: false };
+}
+
 // `excludeLeadId` is the caller's OWN row (the token path re-checks a row the
 // property-lookup stage already minted) — a row is never its own prior.
 // `onlyLeadId` re-validates ONE already-chosen target against the exact same
@@ -3654,6 +3713,8 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       const existingEst = await db('estimates')
         .where({ source: 'quote_wizard', status: 'draft' })
         .whereRaw("estimate_data->>'lead_id' = ?", [lead.id])
+        .orderBy('created_at', 'desc')
+        .orderBy('id', 'desc')
         .first();
       // A refreshed wizard draft whose ADDRESS changed must drop its stale
       // property_id (codex #3504 r11): the draft row is reused across
@@ -3739,12 +3800,8 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             .forUpdate()
             .first('id', 'source', 'status', 'archived_at', 'address', 'estimate_data');
           if (!lockedEst || lockedEst.source !== 'quote_wizard' || lockedEst.status !== 'draft') return;
-          if (lockedEst.archived_at) {
-            const consumedBy = await trx('scheduled_services')
-              .where({ source_estimate_id: existingEst.id })
-              .first('id');
-            if (!consumedBy) return;
-          }
+          const draftState = await wizardDraftConsumedState(trx, existingEst.id, lockedEst.archived_at);
+          if (draftState === 'staff_archived') return;
           await applySetupFeeQuote(trx);
           let carried = carryDraftAddressBlock(lockedEst);
           let clearedUnderLock = false;
@@ -3754,6 +3811,20 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             if (rec.newerClean) { carried = false; clearedUnderLock = true; addressUnverified = null; cleanEvidenceAt = rec.newerClean; }
           }
           if (carried) draftAddressBlockCarried = true;
+          if (draftState === 'consumed_keep_immutable') {
+            const minted = await insertFreshWizardDraft(trx, {
+              leadId: lead.id,
+              priorEstimateId: existingEst.id,
+              estFields,
+              estimateDataObj,
+              carried,
+              carriedAddressFlag,
+              clearedUnderLock,
+            });
+            draftEstimateId = minted.id;
+            draftReconcileFailed = minted.claimBlocked;
+            return;
+          }
           // Never over a LIVE delivery claim (pre-push audit P1 after r45):
           // this whole-blob refresh would erase the delivering_at / token
           // another request holds across its provider sends, and a flag
@@ -4769,6 +4840,7 @@ router.post('/upsell', quoteLimiter, async (req, res) => {
     try {
       await db('estimates')
         .where({ source: 'quote_wizard', status: 'draft' })
+        .whereNull('archived_at')
         .whereRaw("estimate_data->>'lead_id' = ?", [leadId])
         .update({ service_interest: mergedInterest, updated_at: new Date() });
     } catch (e) { logger.error(`[public-quote] Estimate upsell sync failed: ${e.message}`); }
@@ -4858,6 +4930,8 @@ module.exports._internals = {
   publicQuoteTreeShrubTierInput,
   QUOTE_UPDATE_EXTRACTED_SQL,
   QUOTE_SNAPSHOT_EXTRACTED_SQL,
+  wizardDraftConsumedState,
+  insertFreshWizardDraft,
 };
 module.exports.PUBLIC_QUOTE_SERVICE_KEYS = PUBLIC_QUOTE_SERVICE_KEYS;
 module.exports.KEYED_ONLY_SERVICE_KEYS = KEYED_ONLY_SERVICE_KEYS;

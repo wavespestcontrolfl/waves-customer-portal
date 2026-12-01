@@ -42,6 +42,7 @@ const {
   loadSoldByForList,
 } = require('../services/estimate-sold-by');
 const { syncCommissionLines } = require('../services/payroll-commission');
+const { _internals: publicQuoteInternals } = require('../routes/public-quote');
 const migration = require('../models/migrations/20261201230000_print_tech_slots');
 
 jest.setTimeout(60000);
@@ -417,6 +418,186 @@ postgres('reusable print technician slots (PostgreSQL)', () => {
       technicianId: null,
       actorId: ADMIN_ID,
     })).rejects.toMatchObject({ statusCode: 409 });
+
+    // Persisted Maps evidence beats stale print UTMs even without a stored referrer
+    const mapsEst = await makeEstimate(cust, { source: 'lead_webhook' });
+    await makeLead(cust, {
+      estimate_id: mapsEst,
+      created_at: new Date('2027-02-10T15:00:00Z'),
+      extracted_data: JSON.stringify({
+        attribution: { utm: { source: 'business_card', content: 'tech2' } },
+        source_evidence: { kind: 'google_business', label: 'Google Maps', basis: 'Observed a Google Maps referral.' },
+      }),
+    });
+    const mapsFilled = await autoFillSoldBy(trx, await trx('estimates').where({ id: mapsEst }).first(), {
+      now: () => new Date('2027-02-10T16:00:00Z'),
+    });
+    expect(mapsFilled.sold_by_source).toBeNull();
+  });
+
+  test('consumed quote_wizard draft stays immutable and a later wizard run mints a fresh draft with its own commission window', async () => {
+    const tech2 = await makeTech('Alex RouteTwo');
+    const tech3 = await makeTech('Casey RouteThree');
+    const cust = await makeCustomer();
+    const lead = await makeLead(cust, {
+      created_at: new Date('2027-01-10T15:00:00Z'),
+      extracted_data: JSON.stringify({ utm: { source: 'business_card', content: 'tech2' } }),
+    });
+    const est1 = await makeEstimate(cust, {
+      source: 'quote_wizard',
+      status: 'draft',
+      sold_by_technician_id: tech2,
+      sold_by_source: 'print',
+      sold_by_lead_id: lead,
+      archived_at: new Date('2027-01-10T16:00:00Z'),
+      estimate_data: JSON.stringify({ lead_id: lead }),
+    });
+    await trx('scheduled_services').insert({
+      id: randomUUID(),
+      customer_id: cust,
+      service_type: 'General Pest Control',
+      scheduled_date: '2027-01-15',
+      status: 'confirmed',
+      source_estimate_id: est1,
+      created_at: new Date('2027-01-10T16:00:00Z'),
+    });
+
+    // Already consumed by a live booking → must NOT overwrite est1
+    const state1 = await publicQuoteInternals.wizardDraftConsumedState(trx, est1, new Date('2027-01-10T16:00:00Z'));
+    expect(state1).toBe('consumed_keep_immutable');
+
+    // Staff-archived unbooked draft stays staff_archived
+    const staffArchivedEst = await makeEstimate(cust, {
+      source: 'quote_wizard',
+      status: 'draft',
+      archived_at: new Date('2027-01-10T16:00:00Z'),
+    });
+    expect(await publicQuoteInternals.wizardDraftConsumedState(trx, staffArchivedEst, new Date())).toBe('staff_archived');
+
+    // Mint a fresh draft for the later wizard run while est1 remains archived & untouched
+    const minted = await publicQuoteInternals.insertFreshWizardDraft(trx, {
+      leadId: lead,
+      priorEstimateId: est1,
+      estFields: {
+        customer_id: cust,
+        customer_name: 'Sample Homeowner',
+        customer_phone: '+19415550199',
+        address: '202 Second Property Way, Bradenton, FL 34211',
+        service_interest: 'Lawn Care',
+      },
+      estimateDataObj: { lead_id: lead },
+      carried: false,
+      carriedAddressFlag: null,
+      clearedUnderLock: false,
+    });
+    expect(minted.claimBlocked).toBe(false);
+    expect(minted.id).toBeTruthy();
+    expect(minted.id).not.toBe(est1);
+
+    const est1Row = await trx('estimates').where({ id: est1 }).first();
+    expect(est1Row.archived_at).toBeTruthy();
+    expect(est1Row.sold_by_technician_id).toBe(tech2);
+
+    // Credit est2 to tech3 and self-book 3 months later → two separate commission_sales windows
+    await setEstimateSoldBy({ database: trx, estimateId: minted.id, technicianId: tech3, actorId: ADMIN_ID });
+    await trx('estimates').where({ id: minted.id }).update({ archived_at: new Date('2027-04-10T16:00:00Z') });
+    await trx('scheduled_services').insert({
+      id: randomUUID(),
+      customer_id: cust,
+      service_type: 'Lawn Care',
+      scheduled_date: '2027-04-15',
+      status: 'confirmed',
+      source_estimate_id: minted.id,
+      created_at: new Date('2027-04-10T16:00:00Z'),
+    });
+
+    await syncCommissionLines(trx, { weekEnd: '2027-04-14' });
+    const sales = await trx('commission_sales')
+      .whereIn('estimate_id', [est1, minted.id])
+      .orderBy('accepted_on', 'asc')
+      .select(
+        'estimate_id',
+        'technician_id',
+        trx.raw("to_char(accepted_on, 'YYYY-MM-DD') as accepted_on"),
+        trx.raw("to_char(window_end, 'YYYY-MM-DD') as window_end"),
+      );
+    expect(sales).toEqual([
+      { estimate_id: est1, technician_id: tech2, accepted_on: '2027-01-10', window_end: '2028-01-09' },
+      { estimate_id: minted.id, technician_id: tech3, accepted_on: '2027-04-10', window_end: '2028-04-09' },
+    ]);
+  });
+
+  test('syncCommissionLines serializes on estimates FOR UPDATE with overlapping Sold by edits', async () => {
+    // Runs on real committed rows across two connections so PG row locks actually contend.
+    const techA = randomUUID();
+    const techB = randomUUID();
+    const custId = randomUUID();
+    const estId = randomUUID();
+    const visitId = randomUUID();
+    try {
+      await database('technicians').insert([
+        { id: techA, name: 'Race Tech A', employment_type: 'w2', employment_status: 'active', active: true, role: 'technician' },
+        { id: techB, name: 'Race Tech B', employment_type: 'w2', employment_status: 'active', active: true, role: 'technician' },
+      ]);
+      await database('customers').insert({
+        id: custId, first_name: 'Race', last_name: 'Customer',
+        phone: `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`,
+        address_line1: '303 Lock Test Ln', city: 'Bradenton', zip: '34211',
+      });
+      await database('estimates').insert({
+        id: estId, customer_id: custId, customer_name: 'Race Customer', customer_phone: '+19415550188',
+        address: '303 Lock Test Ln, Bradenton, FL 34211', status: 'draft', source: 'quote_wizard',
+        sold_by_technician_id: techA, sold_by_source: 'print', archived_at: new Date('2027-03-05T15:00:00Z'),
+      });
+      await database('scheduled_services').insert({
+        id: visitId, customer_id: custId, service_type: 'General Pest Control',
+        scheduled_date: '2027-03-08', status: 'confirmed', source_estimate_id: estId,
+        created_at: new Date('2027-03-05T15:00:00Z'),
+      });
+
+      // Tx1 holds FOR UPDATE on estimates (simulating an admin Sold by edit in flight from techA -> techB)
+      let releaseTx1;
+      const gate = new Promise((r) => { releaseTx1 = r; });
+      let markLocked;
+      const tx1Locked = new Promise((r) => { markLocked = r; });
+      const tx1Done = database.transaction(async (t1) => {
+        await t1('estimates').where({ id: estId }).forUpdate().first();
+        markLocked();
+        await gate;
+        await t1('estimates').where({ id: estId }).update({
+          sold_by_technician_id: techB,
+          sold_by_source: 'office',
+          sold_by_set_by: null,
+          sold_by_set_at: new Date(),
+        });
+      });
+      await tx1Locked;
+
+      // Tx2 runs syncCommissionLines while Tx1 holds the estimate lock: Tx2 must wait for Tx1,
+      // then observe techB (never stale techA).
+      let syncDone = false;
+      const syncPromise = database.transaction(async (t2) => {
+        await syncCommissionLines(t2, { weekEnd: '2027-03-07' });
+        syncDone = true;
+      });
+
+      await new Promise((r) => setTimeout(r, 80));
+      expect(syncDone).toBe(false);
+      releaseTx1();
+      await Promise.all([tx1Done, syncPromise]);
+
+      const sale = await database('commission_sales').where({ estimate_id: estId }).first();
+      expect(sale).toBeTruthy();
+      expect(sale.technician_id).toBe(techB);
+    } finally {
+      await database.raw('ALTER TABLE commission_sales DISABLE TRIGGER protect_commission_sales').catch(() => {});
+      await database('commission_sales').where({ estimate_id: estId }).del().catch(() => {});
+      await database.raw('ALTER TABLE commission_sales ENABLE TRIGGER protect_commission_sales').catch(() => {});
+      await database('scheduled_services').where({ id: visitId }).del().catch(() => {});
+      await database('estimates').where({ id: estId }).del().catch(() => {});
+      await database('customers').where({ id: custId }).del().catch(() => {});
+      await database('technicians').whereIn('id', [techA, techB]).del().catch(() => {});
+    }
   });
 
   test('admin payroll /print-slots routes enforce auth and support GET/PUT/DELETE', async () => {

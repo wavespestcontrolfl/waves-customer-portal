@@ -70,11 +70,17 @@ function attributionFromLead(lead) {
 /**
  * Extract `{ slotCode, sourceKey, sourceLabel }` from a lead row when (and only when) the lead's
  * attribution classifies as a commission-eligible printed piece carrying a valid slot code in
- * `utm_content`. Paid clicks, GBP/Maps, yard signs, and postcards return null.
+ * `utm_content`. Paid clicks, GBP/Maps, persisted non-offline acquisition evidence, yard signs,
+ * and postcards return null.
  */
 function extractPrintSlotFromLead(lead) {
   const attr = attributionFromLead(lead);
   if (!attr) return null;
+  // Honor persisted intake source_evidence when it already proved a non-offline channel
+  // (e.g. google_business from a Google Maps referrer, google_ads, meta_ads) even if the
+  // stored attribution payload omitted the raw referrer or later triage compacted it.
+  const persistedKind = parseExtracted(lead.extracted_data).source_evidence?.kind;
+  if (persistedKind && persistedKind !== 'offline') return null;
   const classified = classifyAttributionSignals(attr);
   if (classified.bucket !== 'print' || !classified.print?.techCommissionEligible) return null;
   const slotCode = normalizeSlotCode(classified.p?.content);

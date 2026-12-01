@@ -65,7 +65,7 @@ describe('extractPrintSlotFromLead', () => {
     })).toBeNull();
   });
 
-  test('paid click ids (column or extracted_data) and GBP always beat print tags', () => {
+  test('paid click ids (column or extracted_data), GBP, and persisted non-offline source_evidence beat print tags', () => {
     const base = { utm: { source: 'business_card', content: 'tech2' } };
     expect(extractPrintSlotFromLead({ gclid: 'g-1', extracted_data: base })).toBeNull();
     expect(extractPrintSlotFromLead({ fbclid: 'fb-1', extracted_data: base })).toBeNull();
@@ -73,6 +73,29 @@ describe('extractPrintSlotFromLead', () => {
     expect(extractPrintSlotFromLead({
       extracted_data: { ...base, referrer: 'https://www.google.com/maps/place/waves' },
     })).toBeNull();
+    // Persisted google_business evidence beats stale print UTMs even when referrer is absent
+    expect(extractPrintSlotFromLead({
+      extracted_data: {
+        attribution: { utm: { source: 'business_card', content: 'tech2' } },
+        source_evidence: { kind: 'google_business', label: 'Google Maps', basis: 'Observed a Google Maps referral.' },
+      },
+    })).toBeNull();
+    // Persisted offline evidence (print piece) still allows print slot extraction
+    expect(extractPrintSlotFromLead({
+      extracted_data: {
+        attribution: { utm: { source: 'business_card', content: 'tech2' } },
+        source_evidence: { kind: 'offline', label: 'Business card', basis: 'Observed the campaign tag printed on a Waves card, sign or mailer link.' },
+      },
+    })).toEqual({ slotCode: 'tech2', sourceKey: 'business_card', sourceLabel: 'Business card' });
+  });
+
+  test('lead-webhook persists attribution.referrer in webhookStageBase so Maps referrals keep precedence', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const src = fs.readFileSync(path.join(__dirname, '../routes/lead-webhook.js'), 'utf8');
+    const stageIdx = src.indexOf('const webhookStageBase = {');
+    const stageBlock = src.slice(stageIdx, stageIdx + 900);
+    expect(stageBlock).toContain('referrer: intake.referrer,');
   });
 
   test('returns null when utm_content is missing or malformed', () => {
