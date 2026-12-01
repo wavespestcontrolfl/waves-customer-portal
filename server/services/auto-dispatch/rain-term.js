@@ -832,7 +832,7 @@ async function applyOneLiveMove(entry, state, run, helpers, claimedSlots = new S
     checked = proof.checked || null;
     if (!proof.ok) { await logLiveBlocked(targetEntry, state, run, helpers, proof, checked); return; }
     const result = await helpers.applyMove(targetEntry, targetEntry.bestSlot, checked, run);
-    const landed = result && result.appliedSlot ? result.appliedSlot : targetEntry.bestSlot;
+    const landed = (result && (result.applied || result.appliedSlot)) || targetEntry.bestSlot;
     claimedSlots.add(slotKeyOf(landed, entry.service.technician_id));
     await logLiveApplied({ ...targetEntry, bestSlot: landed }, state, run, helpers, result, checked);
   } catch (err) {

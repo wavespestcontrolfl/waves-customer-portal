@@ -542,5 +542,55 @@ describe('auto-dispatch rain pass', () => {
       const [row] = await planRainPass({ now: NOW, db: {}, deps: d });
       expect(row.wet).toBe(false);
     });
+
+    test('observed ASOS rain overrides only imminent visits (<=3h away), never dry afternoon stops', async () => {
+      const now0900 = parseETDateTime(`${TODAY}T09:00`);
+      const imminent = stop({ id: 'v-imm', scheduled_date: TODAY, window_start: '11:00:00', window_end: '12:00:00' });
+      const afternoon = stop({ id: 'v-pm', scheduled_date: TODAY, window_start: '16:00:00', window_end: '17:00:00' });
+      const obs = new Map([['SRQ', new Map([[8, { p01i: 0.25, wxcodes: ['RA'] }], [9, { p01i: 0.15, wxcodes: [] }]])]]);
+      const d = deps([imminent, afternoon], {
+        hourlyRain: jest.fn(async () => hourlyFor([])), // dry forecast all day
+        activeAlerts: jest.fn(async () => []),
+        useObservedRain: true,
+        fetchObservedRain: jest.fn(async () => obs),
+      });
+      const rows = await planRainPass({ now: now0900, db: {}, deps: d });
+      expect(rows.find((r) => r.visit.id === 'v-imm')).toMatchObject({ wet: true, reason: 'observed_rain' });
+      expect(rows.find((r) => r.visit.id === 'v-pm')).toMatchObject({ wet: false, reason: 'not_wet' });
+    });
+
+    test('consolidated tech alert excludes internal demo customer visits so real customers are not suppressed', async () => {
+      process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
+      const demoVisit = stop({ id: 'v-demo', customer_id: '3274944a-f509-413c-9dee-a8b0cdb16493', scheduled_date: D1, window_start: '08:00:00', window_end: '09:00:00' });
+      const realVisit = stop({ id: 'v-real', customer_id: 'cust-real-1', scheduled_date: D1, window_start: '10:00:00', window_end: '11:00:00' });
+      const d = deps([demoVisit, realVisit], {
+        hourlyRain: jest.fn(async () => hourlyFor([8, 10])),
+        activeAlerts: jest.fn(async () => []),
+      });
+      await runRainPass({ now: NOW, db: {}, deps: d });
+      expect(d.raiseAdminAlert).toHaveBeenCalledTimes(1);
+      const [, spec, opts] = d.raiseAdminAlert.mock.calls[0];
+      expect(spec.subject.id).toBe('v-real');
+      expect(opts.metadata.customerId).toBe('cust-real-1');
+      expect(opts.metadata.visit_ids).toEqual(['v-real']);
+    });
+
+    test('closeSettled preserves legacy per-stop rain alert keys when forecast is unreadable', async () => {
+      process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
+      const v1 = stop({ id: 'v-unread', scheduled_date: D1, window_start: '10:00:00', window_end: '11:00:00' });
+      const legacyKey = `rain-pass:${v1.id}:${D1}:10:00`;
+      const episodes = {
+        loadOpenKeys: jest.fn(async () => new Set([legacyKey])),
+        loadRungTodayKeys: jest.fn(async () => new Set()),
+        closeAdminAlertKeys: jest.fn(async () => {}),
+      };
+      const d = deps([v1], {
+        hourlyRain: jest.fn(async () => null), // unreadable forecast -> no_forecast
+        activeAlerts: jest.fn(async () => []),
+        episodes,
+      });
+      await runRainPass({ now: NOW, db: {}, deps: d });
+      expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
+    });
   });
 });

@@ -354,6 +354,17 @@ function buildWetStopVerdict({ storm, liveObs, peak, work, proposal, advisoryFie
   };
 }
 
+// Live airport ASOS observations reflect the current and previous hour only,
+// so observed rain overrides only imminent visits (within 3h of start), never
+// a dry afternoon stop hours later.
+const OBSERVED_RAIN_LEAD_MINUTES = 180;
+
+function observedRainForStop(date, today, reach, nowMin, ctx, point) {
+  if (date !== today || !ctx.observedToday) return null;
+  if (reach.ownStartMin > nowMin + OBSERVED_RAIN_LEAD_MINUTES) return null;
+  return liveRainAt(ctx.observedToday, point, ctx.nowHour);
+}
+
 // One stop's verdict: { wet: false, reason } or { wet: true, peak, proposal }.
 async function judgeStop(visit, ctx) {
   const { db, deps, today, nowMin, occupancy, day } = ctx;
@@ -373,7 +384,7 @@ async function judgeStop(visit, ctx) {
   const storm = spanStorm(hourly, date, reach.startMin, reach.endMin, alerts);
   const { peak, complete } = storm;
   const advisoryFields = storm.advisories.length ? { advisories: storm.advisories.map((a) => ({ event: a.event, category: a.category })) } : {};
-  const liveObs = date === today && ctx.observedToday ? liveRainAt(ctx.observedToday, point, ctx.nowHour) : null;
+  const liveObs = observedRainForStop(date, today, reach, nowMin, ctx, point);
   if (!storm.wetByStorm && !(liveObs && liveObs.wet === true)) {
     if (peak == null) return { wet: false, reason: 'no_forecast', ...advisoryFields };
     if (peak < MOVE_PCT) return { wet: false, reason: 'not_wet', peak, dry: complete, ...advisoryFields };
@@ -649,10 +660,11 @@ async function closeSettled(rows, standing, { episodes, db, now, consolidateByTe
   const keepRow = (row) => row.wet || unread(row) || row.reason === 'too_soon';
   const keptRows = rows.filter(keepRow);
   const keep = new Set(keptRows.map(consolidateByTech ? techNoticeKey : noticeKey));
-  // Preserve any legacy per-stop key whose stop is still too_soon/unread/wet until moved or replaced.
+  // Preserve any legacy per-stop key whose stop is still too_soon or unreadable
+  // until a verified dry resolution or consolidated replacement lands.
   if (consolidateByTech) {
     for (const r of keptRows) {
-      if (r.reason === 'too_soon') keep.add(noticeKey(r));
+      if (r.reason === 'too_soon' || unread(r)) keep.add(noticeKey(r));
     }
   }
   const settled = [...standing].filter((key) => !keep.has(key));
@@ -663,8 +675,12 @@ async function closeSettled(rows, standing, { episodes, db, now, consolidateByTe
 }
 
 function groupWetByTechDay(wet) {
+  const { isInternalTestCustomerId } = require('../internal-test-customers');
   const groups = new Map();
   for (const row of wet) {
+    // Exclude internal demo accounts before consolidating so a demo visit
+    // never becomes the anchor customerId and suppresses real customer alerts.
+    if (isInternalTestCustomerId(row.visit?.customer_id)) continue;
     const key = techNoticeKey(row);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
