@@ -361,6 +361,26 @@ function decidedCage(trustedTurf) {
   return null;
 }
 
+// Yard-touching water / dock signals for Mosquito (+10% flat, owner 2026-12-01).
+// When the server cache re-read (trustedTurf) carries water classification, it
+// owns all three fields atomically so a client payload cannot mix a spoofed
+// waterDistance onto a server-read waterfront parcel.
+function websiteWaterSignals(ep = {}, trustedTurf = {}) {
+  const serverHasWater = Boolean(
+    trustedTurf?.waterProximity || trustedTurf?.nearWater || trustedTurf?.waterDistance
+  );
+  const waterProximity = serverHasWater
+    ? (trustedTurf.waterProximity || trustedTurf.nearWater)
+    : (ep.waterProximity || ep.nearWater);
+  const waterDistance = serverHasWater ? trustedTurf.waterDistance : ep.waterDistance;
+  const hasDock = trustedTurf?.hasDock === true || (!serverHasWater && ep.hasDock === true);
+  return {
+    ...(waterProximity ? { waterProximity } : {}),
+    ...(waterDistance ? { waterDistance } : {}),
+    ...(hasDock ? { hasDock: true } : {}),
+  };
+}
+
 function isPublicCommercialQuote(body = {}, enriched = {}) {
   const enrichedCommercial = isCommercialProperty({
     propertyType: enriched.propertyType,
@@ -1929,18 +1949,9 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         nearWater: ep.nearWater === 'YES' || ep.nearWater === true,
       },
       // Yard-touching water / dock evidence for Mosquito (+10% flat across all
-      // channels, owner 2026-12-01 "mosquito flat 10"). Server lookup wins when
-      // present; falls back to the posted profile.
-      ...(() => {
-        const waterProximity = trustedTurf.waterProximity || trustedTurf.nearWater || ep.waterProximity || ep.nearWater;
-        const waterDistance = trustedTurf.waterDistance || ep.waterDistance;
-        const hasDock = trustedTurf.hasDock === true || ep.hasDock === true;
-        return {
-          ...(waterProximity ? { waterProximity } : {}),
-          ...(waterDistance ? { waterDistance } : {}),
-          ...(hasDock ? { hasDock: true } : {}),
-        };
-      })(),
+      // channels, owner 2026-12-01 "mosquito flat 10"). Server lookup wins
+      // atomically when present; falls back to the posted profile.
+      ...websiteWaterSignals(ep, trustedTurf),
       services: {},
     };
     // Only accept non-empty numeric values. Number(null)/Number('') are 0
@@ -4883,6 +4894,8 @@ module.exports._internals = {
   lotPricedServiceRequested,
   publicQuoteTreeShrubTierRejection,
   publicQuoteTreeShrubTierInput,
+  websiteCageFeatures,
+  websiteWaterSignals,
   QUOTE_UPDATE_EXTRACTED_SQL,
   QUOTE_SNAPSHOT_EXTRACTED_SQL,
 };

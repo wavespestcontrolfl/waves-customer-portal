@@ -5,7 +5,8 @@ const {
   translateV2CallToV1Input,
   _private: lookupPrivate,
 } = require('../routes/property-lookup-v2');
-const { buildEngineInput, _private: draftPrivate } = require('../services/estimator-engine/draft-builder');
+const { _private: draftPrivate, buildEngineInput } = require('../services/estimator-engine/draft-builder');
+const { _internals: publicQuotePrivate } = require('../routes/public-quote');
 const { _private: customerPricingPrivate } = require('../services/customer-pricing-ai');
 const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
 const { mosquitoYardTouchingWater } = require('../services/pricing-engine/property-calculator');
@@ -132,6 +133,40 @@ describe('vision confidence 0..1 normalization and $0 cache-hit repair', () => {
 });
 
 describe('no-pool screened porch guard across channels', () => {
+  test('Website websiteCageFeatures drops lookup no-pool porch while keeping explicit customer quick-taps', () => {
+    const { websiteCageFeatures, websiteWaterSignals } = publicQuotePrivate;
+    const lookupPorch = websiteCageFeatures(
+      { pool: 'NO', poolCage: 'YES', poolCageSize: 'MEDIUM' },
+      { pool: 'NO', poolCage: 'YES', poolCageSize: 'MEDIUM' },
+    );
+    expect(lookupPorch.pool).toBe(false);
+    expect(lookupPorch.poolCage).toBe(false);
+    expect(lookupPorch.poolCageSize).toBeUndefined();
+
+    // Explicit quick-tap omits pool='NO' and still prices as a pool cage.
+    const quickTap = websiteCageFeatures(
+      { poolCage: 'YES', poolCageSize: 'MEDIUM' },
+      { pool: 'NO', poolCage: 'NO' },
+    );
+    expect(quickTap.pool).toBe(true);
+    expect(quickTap.poolCage).toBe(true);
+    expect(quickTap.poolCageSize).toBe('medium');
+
+    // Server lookup owns all water fields atomically — client cannot spoof waterDistance over a server waterfront read.
+    const serverOwned = websiteWaterSignals(
+      { waterProximity: 'NONE', waterDistance: 'WITHIN_500FT', hasDock: false },
+      { waterProximity: 'LAKE_ADJACENT', waterDistance: undefined, hasDock: true },
+    );
+    expect(serverOwned).toEqual({ waterProximity: 'LAKE_ADJACENT', hasDock: true });
+
+    // Falls back to posted profile only when server re-read carries no water read.
+    const clientFallback = websiteWaterSignals(
+      { waterProximity: 'CANAL_ADJACENT', waterDistance: 'ADJACENT', hasDock: true },
+      {},
+    );
+    expect(clientFallback).toEqual({ waterProximity: 'CANAL_ADJACENT', waterDistance: 'ADJACENT', hasDock: true });
+  });
+
   test('Call Draft lookupFeatureModifiers drops poolCage when pool is not YES', () => {
     const porch = draftPrivate.lookupFeatureModifiers({
       pool: 'NO',
