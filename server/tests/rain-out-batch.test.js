@@ -952,4 +952,76 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       else process.env.GATE_MULTI_TECH_CONFIRM = prevMultiTech;
     }
   });
+
+  test('Codex Round 5: preserves anchor own duration on grouped stops while packing full stop span, and resolves funnel Termite Inspection label as indoor', async () => {
+    const conn = makeFakeConn();
+    const anchor = makeStop({ id: 'svc-grp-1h', visit_id: 'vis-span', window_start: '08:00:00', window_end: '09:00:00', estimated_duration_minutes: 60, is_recurring: false });
+    const sibling = makeStop({ id: 'svc-grp-2h', visit_id: 'vis-span', window_start: '08:00:00', window_end: '10:00:00', estimated_duration_minutes: 120, is_recurring: false });
+
+    // Packing reserves the full 120m grouped span (13:00-15:00)
+    const preview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn,
+      deps: {
+        rainOut: {
+          loadOccupancy: async () => ({ byDate: {} }),
+          conflictsForTarget: () => [],
+          customerPickOffer: async () => ({ available: false, unavailableReason: 'grouped_stop' }),
+        },
+        loadDayStops: async () => [anchor, sibling],
+        loadReminderOffIds: async () => new Set(),
+        withCatalogKeys: async (items) => items,
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80, '2026-12-01T09': 80 }),
+        blackoutDates: async () => new Set(),
+        loadSeries: async () => new Map(),
+        loadActiveOutdoorHolds: async () => [],
+      },
+    });
+    expect(preview.movable[0].target.window).toEqual({ start: '13:00', end: '15:00' });
+
+    // Writing passes the anchor's own 60m duration (13:00-14:00), not the 2h grouped span
+    const rebookerMock = { reschedule: jest.fn(async () => ({ ok: true })) };
+    await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-grp-anchor-dur',
+      moves: [{ serviceId: 'svc-grp-1h', target: preview.movable[0].target }],
+      notifyCustomer: false,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: rebookerMock,
+        syncRescheduleReminder: async () => true,
+        loadDayStops: async () => [anchor, sibling],
+        loadGroupMembers: async () => [anchor, sibling],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(rebookerMock.reschedule).toHaveBeenCalledWith(
+      'svc-grp-1h',
+      '2026-12-01',
+      { start: '13:00', end: '14:00' },
+      'weather_rain',
+      'admin',
+      expect.any(Object),
+    );
+
+    // Funnel label 'Termite Inspection' with serviceKey: null resolves via withCatalogKeys to indoor (not blocked)
+    process.env.GATE_RAINOUT_BATCH_MOVER = 'true';
+    const holdConn = makeFakeConn();
+    await OutdoorHold.saveOutdoorHold({
+      date: '2026-12-01', startMin: 8 * 60, endMin: 13 * 60, technicianId: 'tech-1',
+      batchKey: 'batch-termite-label', conn: holdConn, todayEt: '2026-12-01',
+    });
+    const catalogResolver = jest.fn(async (items) => items.map((i) => (/termite inspection/i.test(i.name) ? { ...i, serviceKey: 'termite_inspection' } : i)));
+    expect(await OutdoorHold.isCommitBlockedByOutdoorHold({
+      date: '2026-12-01', startHHMM: '09:00', endHHMM: '10:00', technicianId: 'tech-1',
+      serviceTypes: [{ name: 'Termite Inspection', serviceKey: null }],
+      conn: holdConn, todayEt: '2026-12-01', withCatalogKeysFn: catalogResolver,
+    })).toBe(false);
+    expect(catalogResolver).toHaveBeenCalledTimes(1);
+  });
 });

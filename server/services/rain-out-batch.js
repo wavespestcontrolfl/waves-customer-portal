@@ -824,8 +824,19 @@ function extractVisitMoveOutcome(moveRes, job) {
   };
 }
 
+function anchorTargetWindow(job, targetWindow) {
+  const start = String(targetWindow.start).slice(0, 5);
+  const fallbackEnd = String(targetWindow.end).slice(0, 5);
+  if (!job?.visit_id) return { start, end: fallbackEnd };
+  const targetStartMin = hhmmToMin(start);
+  const anchorStartMin = hhmmToMin(job.window_start);
+  if (targetStartMin == null || anchorStartMin == null) return { start, end: fallbackEnd };
+  const anchorDur = Math.max(15, memberEndMin(job, anchorStartMin) - anchorStartMin);
+  return { start, end: minToHHMM(targetStartMin + anchorDur) };
+}
+
 async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, qualityDates, applySeriesEffectsFn }) {
-  const newWindow = { start: String(target.window.start).slice(0, 5), end: String(target.window.end).slice(0, 5) };
+  const newWindow = anchorTargetWindow(job, target.window);
   const jobDateStr = dateOnlyString(job.scheduled_date) || '';
   const targetDateStr = dateOnlyString(target.date) || '';
   const wantsSeries = process.env.GATE_COLLECTIVE_SERIES_ANCHOR === 'true'

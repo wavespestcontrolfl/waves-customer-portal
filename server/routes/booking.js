@@ -3320,9 +3320,12 @@ function verifiedWeatherServiceTypes({ callbackVisit, serviceKey }) {
     }];
   }
   const keys = String(serviceKey || '').split('+').map((k) => k.trim()).filter(Boolean);
+  // Funnel keys (e.g. 'termite') are not catalog service_keys; leave serviceKey null
+  // so isOutdoorSelfBookingResolved resolves each trusted canonical label via withCatalogKeys,
+  // matching buildBookingAvailability's offer-time classification.
   return keys.map((k) => ({
     name: BOOKING_FUNNEL_SERVICE_LABELS[k] || k.replace(/_/g, ' '),
-    serviceKey: k,
+    serviceKey: null,
   }));
 }
 

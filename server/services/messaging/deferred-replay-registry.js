@@ -1727,6 +1727,7 @@ const REGISTRY = {
       if (!meta.scheduled_service_id) return { eligible: false, reason: 'service-missing' };
       const visit = await visitStillUpcoming(meta.scheduled_service_id, 'rain-out-batch', slotPinFor(meta));
       if (visit.eligible === false) return visit;
+      if (meta.is_pick_link === true) return pickHandoffStillPending(meta.scheduled_service_id);
       return meta.promise_level === 'day' ? dayPromiseStillValid(meta) : { eligible: true };
     },
     async dispatch(meta) {
@@ -2010,6 +2011,25 @@ async function dayPromiseStillValid(meta) {
     return { eligible: false, reason: verdict === 'suppress' ? 'day-promise-superseded' : 'day-promise-no-longer-valid' };
   } catch (err) {
     return failClosed('notice-contact-day-promise', meta.scheduled_service_id, err);
+  }
+}
+
+async function pickHandoffStillPending(serviceId) {
+  try {
+    const row = await db('scheduled_services')
+      .where({ id: serviceId })
+      .first('window_start', 'customer_pick_by');
+    if (!row) return { eligible: false, reason: 'service-missing' };
+    if (row.window_start != null || !row.customer_pick_by) {
+      return { eligible: false, reason: 'pick-handoff-settled' };
+    }
+    const pickByMs = Date.parse(row.customer_pick_by);
+    if (Number.isFinite(pickByMs) && pickByMs <= Date.now()) {
+      return { eligible: false, reason: 'pick-handoff-expired' };
+    }
+    return { eligible: true };
+  } catch (err) {
+    return failClosed('rain-out-batch', serviceId, err);
   }
 }
 
