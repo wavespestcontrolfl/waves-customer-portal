@@ -79,7 +79,7 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
     expect(await screen.findByRole('button', { name: 'Move appointment' })).toBeInTheDocument();
   });
 
-  it('P1-9: BillingLaneCard and EstimateProvenanceCard hide owner money when adminActions is false', () => {
+  it('P1-9: BillingLaneCard and EstimateProvenanceCard hide owner money (monthly rate, quote totals) while keeping balance due when adminActions is false', () => {
     render(
       <>
         <BillingLaneCard
@@ -106,7 +106,9 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
 
     expect(screen.getByText(/BILLING HOLD/i)).toBeInTheDocument();
     expect(screen.queryByText(/\$89\.50/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/\$179/)).not.toBeInTheDocument();
+    // Owner ruling D2 A (2026-11-04) + 2026-11-30 2nd-tech audit: balance due
+    // stays visible to technicians while monthly rate and quote totals stay hidden.
+    expect(screen.getByText(/Open balance: \$179\.00 across 2 unpaid invoices\./i)).toBeInTheDocument();
     expect(screen.queryByText(/\$540/)).not.toBeInTheDocument();
     expect(screen.queryByText(/\$135/)).not.toBeInTheDocument();
   });
