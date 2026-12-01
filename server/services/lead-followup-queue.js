@@ -27,6 +27,7 @@ const { createShortCode } = require('./short-url');
 const EmailTemplateLibrary = require('./email-template-library');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const { etDateString } = require('../utils/datetime-et');
+const { classifyLeadDripTrack } = require('./new-lead-drip-tracks');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_BUCKETS = new Set(['hot_click', 'stale_draft', 'quiet_caller', 'winback']);
@@ -43,26 +44,11 @@ const HOT_CLICK_LOOKBACK_DAYS = 7;
 const QUOTE_LINK_TTL_MS = 30 * 24 * 3600 * 1000;
 const PORTAL_BASE_URL = (process.env.PUBLIC_PORTAL_URL || 'https://portal.wavespestcontrol.com').replace(/\/+$/, '');
 
-const TERMITE_WDO_RE = /\b(?:termite|termites|wdo|wood[\s-]*destroying|pre[\s-]*slab|preslab|trench(?:ing)?|bora[\s-]*care|boracare|sentricon|trelona|tent(?:ing)?|fumigat\w*|drywood|subterranean)\b/i;
-const LAWN_TS_RE = /\b(?:lawn|turf|weed|fertili[sz]\w*|sod|grass|st\.?\s*augustine|zoysia|bermuda|bahia|chinch|fungus|brown\s*patch|tree\s*(?:&|and)?\s*shrub|ornamental|palm\s*injection|arborjet)\b/i;
-const SPECIALTY_RE = /\b(?:mosquito|misting|rodent|rat|rats|mice|mouse|exclusion|attic\s*sanit\w*|bed\s*bug|bedbug|roach|cockroach|german\s*roach|flea|fleas|tick|ticks|bee|bees|wasp|wasps|hornet|yellow\s*jacket|fire\s*ant|wildlife)\b/i;
-
 const NON_DRAFT_ESTIMATE_SQL = "(e.sent_at IS NOT NULL OR LOWER(COALESCE(e.status, 'draft')) <> 'draft')";
 const ALLOWED_WINBACK_SUPPRESSION_GROUPS = Object.freeze(['service_operational', 'marketing_nurture', 'marketing_newsletter']);
 const WINBACK_ALLOWED_STATUSES = new Set(['unresponsive', 'new', 'contacted']);
 
-function classifyTrack(lead) {
-  const extra = lead?.extracted_data && typeof lead.extracted_data === 'object' ? lead.extracted_data : {};
-  const text = [lead?.service_interest, lead?.service_key, extra.service_interest, extra.service_key, extra.service]
-    .filter(Boolean)
-    .join(' ')
-    .replace(/[_-]+/g, ' ');
-  if (!text) return 'pest';
-  if (TERMITE_WDO_RE.test(text)) return 'termite_wdo';
-  if (LAWN_TS_RE.test(text)) return 'lawn_ts';
-  if (SPECIALTY_RE.test(text)) return 'specialty';
-  return 'pest';
-}
+const classifyTrack = classifyLeadDripTrack;
 
 function isTech2PriorityTrack(track) {
   return track === 'pest' || track === 'specialty';

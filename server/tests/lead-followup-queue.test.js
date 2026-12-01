@@ -162,7 +162,17 @@ describe('getFollowUpQueue ranking & filtering', () => {
         chain({ result: [] }),
         chain({ first: null }), // dismissedWinbackBlock inside winbackEmailBlockReason
       ],
-      new_lead_drip_hot_clicks: [chain({ result: [] })],
+      new_lead_drip_hot_clicks: [chain({
+        result: [
+          {
+            hot_click_id: 'hc-1', cta_kind: 'quote', clicked_at: new Date('2026-11-30T15:00:00Z'),
+            nudge_scheduled_for: new Date('2026-12-01T15:00:00Z'), nudge_sent_at: null,
+            lead_id: LEAD_PEST, customer_id: null, first_name: 'Pat', last_name: 'Pest',
+            phone: '+19415550100', email: 'pat@example.invalid', service_interest: 'General pest',
+            service_key: 'pest', extracted_data: null, city: 'Bradenton',
+          },
+        ],
+      })],
       leads: [
         // Stale drafts bucket (lawn newer than pest -> pest must still rank first!)
         chain({
@@ -222,6 +232,7 @@ describe('getFollowUpQueue ranking & filtering', () => {
 
     const queue = await getFollowUpQueue({ now });
     expect(queue.winbackGateLive).toBe(false);
+    expect(queue.hotClicks.map((i) => i.leadId)).toEqual([LEAD_PEST]);
     expect(queue.staleDrafts.map((i) => i.leadId)).toEqual([LEAD_PEST, LEAD_LAWN]);
     expect(queue.quietCallers.map((i) => i.leadId)).toEqual([LEAD_PEST]);
     expect(queue.quietCallers[0].phoneOnly).toBe(true);
