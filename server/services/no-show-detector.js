@@ -2,6 +2,7 @@
 
 const { gateEnvValue } = require('../config/feature-gates');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 // Lazy, like this file's other write-path requires (./dispatch-alerts,
 // ./tech-visit-notifications): audit-log.js requires ../models/db at module
 // scope, and ops/agents/replay-no-show-detector.js imports THIS module for
@@ -1438,6 +1439,21 @@ function noticeStillCurrent({ live, visit, notice, recipientTech, held = false }
 // `office` is false for a stage-1 card with a recipient tech — the tech's own
 // notice is the whole treatment there, and any office row still open from an
 // earlier stage or recipient is superseded rather than kept.
+// Pure bell title + deep link for an office tracking alert. Lazy require keeps
+// replay-no-show-detector.js's module-scope require chain database-free.
+function officeAlertBell(card, visit) {
+  const { fullName, fitAction } = require('./admin-alert-names');
+  const who = fullName(card);
+  const title = who
+    ? `Schedule — ${fitAction('Schedule', who, [(n) => `check ${n}'s arrival`, (n) => `check ${n}`])}`
+    : 'A promised arrival needs attention';
+  const dateStr = dateOnlyString(visit?.scheduled_date ?? card?.scheduled_date);
+  const link = dateStr && card?.id
+    ? `/admin/dispatch?tab=schedule&date=${encodeURIComponent(dateStr)}&appointment=${encodeURIComponent(card.id)}`
+    : '/admin/dispatch';
+  return { title, link };
+}
+
 async function reconcileOfficeAlert(trx, { card, visit, live, key, type, recipient, recipientTech, office }) {
   const dispatch = require('./dispatch-alerts');
   // Only alerts THIS detector created (matches clearTrackingBells in
@@ -1465,14 +1481,20 @@ async function reconcileOfficeAlert(trx, { card, visit, live, key, type, recipie
       scheduled_date: visit.scheduled_date, window_start: visit.window_start, window_end: visit.window_end,
       ...trackingIdentityFields(recipientTech, card) } });
   if (!result.created) return false;
-  await require('./notification-service').notifyAdmin('alert', 'A promised arrival needs attention', live.message, {
+  const { title, link } = officeAlertBell(card, visit);
+  await require('./notification-service').notifyAdmin('alert', title, live.message, {
     // The tracking card lives on the dispatch Action Queue (this office alert
     // is a tech_late/unassigned_overdue dispatch_alerts row), not
     // Communications -> Owed — that tab loads only
     // /admin/call-recordings/commitments/open, which never includes this
     // alert type (codex P1 af4925f71).
-    dedupeKey: `dispatch-alert:${result.row.id}`, trx, link: '/admin/dispatch', bell: true,
-    metadata: { dispatch_alert_id: result.row.id, scheduled_service_id: card.id, stage: live.stage },
+    dedupeKey: `dispatch-alert:${result.row.id}`, trx, link, bell: true,
+    metadata: {
+      dispatch_alert_id: result.row.id,
+      scheduled_service_id: card.id,
+      stage: live.stage,
+      ...(card.customer_id ? { customerId: card.customer_id } : {}),
+    },
   });
   return true;
 }
@@ -1808,4 +1830,4 @@ async function sweep(conn, { now = new Date() } = {}) {
   return { alerted, active: rows.length };
 }
 
-module.exports = { textActuallyWentOut, enabled, techPingEnabled, skipsTechPing, cleanupAfterDisable, evaluateNoShow, promisedStartAt, trackingStage, callCommitmentInstant, LIVE_STATUSES, latestPromises, loadPromiseEvents, seriesSupersessions, byVisit, reminderTier, promisedVisitIds, groupedStops, representativeOf, stopState, stopPromise, lockedStop, recordSentWindowFallback, listNoShows, sweep, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert, noticeStillCurrent };
+module.exports = { textActuallyWentOut, enabled, techPingEnabled, skipsTechPing, cleanupAfterDisable, evaluateNoShow, promisedStartAt, trackingStage, callCommitmentInstant, LIVE_STATUSES, latestPromises, loadPromiseEvents, seriesSupersessions, byVisit, reminderTier, promisedVisitIds, groupedStops, representativeOf, stopState, stopPromise, lockedStop, recordSentWindowFallback, listNoShows, sweep, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert, noticeStillCurrent, officeAlertBell };

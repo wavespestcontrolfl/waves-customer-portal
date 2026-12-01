@@ -1296,6 +1296,20 @@ function legacySpecialty1126(input, serviceKey = null) {
     && !(serviceKey && [input.addedServiceKeys, input.specialty1126CurrentServices].some((list) => Array.isArray(list) && list.includes(serviceKey)));
 }
 
+// Mosquito flat +10% yard-touching water rule (new quotes only, owner 2026-12-01 "mosquito flat 10"):
+// retires the graduated mosquitoWaterMult (1.20x-1.75x) and irrigation (+0.08) pressure factor on new
+// quotes and applies a flat +10% when water touches the yard (ON_PROPERTY / ADJACENT / county dock /
+// manual override). Quotes priced before 2026-12-01 replay their exact original price through
+// pricingMetadata.legacyMosquitoWaterFlat (true = legacy graduated water + irrigation, false = flat 10).
+function legacyMosquitoWaterFlat(input, serviceKey = null) {
+  return input?.legacyMosquitoWaterFlat === true
+    && !(serviceKey === 'mosquito' && Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('mosquito'));
+}
+
+function stampMosquitoWaterFlatOnLine(line, input) {
+  if (line && line.service === 'mosquito') line.legacyMosquitoWaterFlat = legacyMosquitoWaterFlat(input, 'mosquito');
+}
+
 // Year-1 no-5% annual prepay policy (GATE_NO_YEAR1_PREPAY_DISCOUNT, owner 2026-11-05 + 2026-11-27):
 // returns { year1PrepayNoPercent: true } only when active on a fresh quote or replayed from a stamped quote.
 function year1PrepayStamp(input) {
@@ -1513,7 +1527,10 @@ function generateEstimate(input) {
     homeSizeTrusted: input.homeSizeTrusted,
     roofType: input.roofType,
     nearWater: input.nearWater,
+    waterProximity: input.waterProximity,
     waterDistance: input.waterDistance,
+    hasDock: input.hasDock,
+    nearWaterManualOverride: input.nearWaterManualOverride,
     isHOA: input.isHOA,
     hoaFee: input.hoaFee,
     isRental: input.isRental,
@@ -1598,6 +1615,8 @@ function generateEstimate(input) {
     legacySpecialty1126: legacySpecialty1126(input),
     // Termite bait % discount exclusion stamp (owner 2026-11-28): true = priced before the exclusion (receives tier %).
     legacyTermiteBaitPercentDiscount: legacyTermiteBaitPercentDiscount(input),
+    // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
+    legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input),
     ...year1PrepayStamp(input),
     // On an estimate priced before the specialty prices: the services of the three priced under them (added by this or an earlier
     // revision), so the next revision and replay keep them there while the older lines keep theirs.
@@ -2032,6 +2051,8 @@ function generateEstimate(input) {
         lotSizeMeasured: input.lotSizeMeasured,
         // A quote priced before the specialty prices keeps the flat curve and the hand-price hold above 2 acres.
         legacySpecialty1126: legacySpecialty1126(input, 'mosquito'),
+        // A quote priced before 2026-12-01 keeps graduated water multipliers and irrigation pressure.
+        legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input, 'mosquito'),
         // A lot above 2 acres is priced from the SAME home at exactly 2 acres (its own hardscape, lot category and treatable area),
         // plus $85 per added acre. Built here because the profile owns those derivations.
         twoAcreProperty: mosquitoTwoAcreProperty(property, propertyProfileInput),
@@ -3938,6 +3959,7 @@ function generateEstimate(input) {
     if (line && LAWN_ONE_LANE_SERVICES.has(line.service)) line.legacyLawnOneLane = legacyLawnOneLane(input);
     stampLawnMinRaiseOnLine(line, input);
     stampTermiteBaitRuleOnLine(line, input);
+    stampMosquitoWaterFlatOnLine(line, input);
     if (line && PRICE_RULE_FIX_SERVICES.has(line.service)) line.legacyPricingRules = legacyPricingRules(input, line.service === 'commercial_pest' ? 'pest_control' : null);
   }
 

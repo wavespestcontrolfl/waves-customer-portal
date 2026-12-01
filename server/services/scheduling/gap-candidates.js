@@ -167,6 +167,41 @@ async function deactivatedFor(conn, rows) {
   return conn('technician_capabilities').whereIn('service_category', categories).where('active', false).pluck('technician_id');
 }
 
+function hasValidCoords(row) {
+  return Number.isFinite(Number(row.lat)) && Number.isFinite(Number(row.lng)) && Boolean(row.lat) && Boolean(row.lng);
+}
+
+function hasValidDuration(row) {
+  return Number(row.estimated_duration_minutes) > 0
+    || (parseHHMM(row.window_start) != null && parseHHMM(row.window_end) > parseHHMM(row.window_start));
+}
+
+function pendingRowsRefusal(service, others, technicianId) {
+  // Completed stops stay in context.rows for resolvePlacementOrigin (today's
+  // actual last-stop origin), but are excluded from pending-work checks.
+  const pendingOthers = others.filter((row) => row.status !== 'completed');
+  const pendingAll = [service, ...pendingOthers];
+  if (pendingAll.some((row) => row.visit_id)) return 'grouped_work_requires_review';
+  if (pendingAll.some((row) => !hasValidCoords(row))) return 'missing_coordinates';
+  if (pendingAll.some((row) => !hasValidDuration(row))) return 'default_service_durations';
+  if (pendingOthers.some((row) => (row.technician_id !== technicianId || row.reservation_expires_at != null)
+    && parseHHMM(row.window_start) == null)) return 'untimed_unallocated_work';
+  return null;
+}
+
+function requiresActualProgress(date, today, allowToday) {
+  if (date < today) return true;
+  return date === today && allowToday !== true;
+}
+
+function sameDayEarliestStart(baseEarliest, { date, today, now }) {
+  if (date !== today || !now) return baseEarliest;
+  const { etParts } = require('../../utils/datetime-et');
+  const parts = etParts(now);
+  const floor = Math.ceil((parts.hour * 60 + parts.minute + 30) / 60) * 60;
+  return Math.max(baseEarliest, floor);
+}
+
 function analyzeGapCandidate(candidate, rows, {
   date, technicianId, now, today, departureMinutes, targetReturnMinutes, breakMinutes, closed,
   // The tech's start point (GATE_TECH_START_POINTS); absent = the office.
@@ -177,12 +212,16 @@ function analyzeGapCandidate(candidate, rows, {
   // read them (the 07:05 fill list); absent = none, as before.
   blocks,
   rampExtraMinutes,
+  // Actual-progress-aware same-day fill analysis (Fill Open Hours live board):
+  // when allowToday is true, today's route continues from `activeStop` (or now+30m).
+  allowToday = false,
+  activeStop = null,
 }) {
   const response = { candidateId: candidate.service?.id || null, routeFits: [], feasibleInsertionWindows: null,
     automaticMoveAuthorized: false, reviewRequirements: ['customer_commitments_and_access', 'locked_save_recheck'] };
   if (candidate.unavailable) return { ...response, reason: candidate.unavailable };
   const { service, preferences, holds, siblingDates, deactivated, prospective } = candidate;
-  if (date <= today) return { ...response, reason: 'actual_progress_required' };
+  if (requiresActualProgress(date, today, allowToday)) return { ...response, reason: 'actual_progress_required' };
   if (closed) return { ...response, reason: 'scheduled_day_off' };
   if (deactivated.includes(technicianId)) return { ...response, reason: 'technician_category_deactivated' };
   if (siblingDates.includes(date)) return { ...response, reason: 'another_series_visit_on_date' };
@@ -205,27 +244,14 @@ function analyzeGapCandidate(candidate, rows, {
   if (service.recurring_dispatch_due_date && (date < shiftDateStr(toDateStr(service.recurring_dispatch_due_date), -3)
     || date > shiftDateStr(toDateStr(service.recurring_dispatch_due_date), 3))) return { ...response, reason: 'outside_recurring_due_range' };
   const others = rows.filter(row => row.id !== service.id);
-  const all = [service, ...others];
-  if (all.some(row => row.visit_id)) return { ...response, reason: 'grouped_work_requires_review' };
-  if (all.some(row => !Number.isFinite(Number(row.lat)) || !Number.isFinite(Number(row.lng)) || !Number(row.lat) || !Number(row.lng))) {
-    return { ...response, reason: 'missing_coordinates' };
-  }
-  if (all.some(row => !(Number(row.estimated_duration_minutes) > 0)
-    && !(parseHHMM(row.window_start) != null && parseHHMM(row.window_end) > parseHHMM(row.window_start)))) {
-    return { ...response, reason: 'default_service_durations' };
-  }
-  // Fixed occupancy in the staff checker needs a concrete work-block start;
-  // a legacy "morning" band alone cannot certify where that work sits.
-  if (others.some(row => (row.technician_id !== technicianId || row.reservation_expires_at != null)
-    && parseHHMM(row.window_start) == null)) {
-    return { ...response, reason: 'untimed_unallocated_work' };
-  }
+  const rowRefusal = pendingRowsRefusal(service, others, technicianId);
+  if (rowRefusal) return { ...response, reason: rowRefusal };
   const configured = [departureMinutes, targetReturnMinutes, breakMinutes].every(Number.isFinite)
     && targetReturnMinutes > departureMinutes && breakMinutes >= 0;
   const departure = departureMinutes ?? modeledDepartureMinutes;
   // A caller's own departure also opens the first window (as before). The
   // Settings departure only moves the van: no window opens before 08:00.
-  const earliestStart = departureMinutes ?? Math.max(480, departure);
+  const earliestStart = sameDayEarliestStart(departureMinutes ?? Math.max(480, departure), { date, today, now });
   // Respect any known return limit even when another workday input is
   // missing. Such results stay provisional; an omitted break is not zero.
   const returnBy = Number.isFinite(targetReturnMinutes)
@@ -246,7 +272,8 @@ function analyzeGapCandidate(candidate, rows, {
   // earlier day, day-replan/fill-list.js) is tried at every place in the route: the staff finder's check of a new
   // customer (arrival-route.js staffPlacement, with its margin for later stops). A saved visit keeps the order its save
   // would produce.
-  const context = { target, rows: others, date, now, grouped: false, activeTarget: false, home, vanDepartureMin: modeledDepartureMinutes,
+  const context = { target, rows: others, date, now, grouped: false, activeTarget: false, activeStop: date === today ? activeStop : null,
+    home, vanDepartureMin: modeledDepartureMinutes,
     prospective, blocks, rampExtraMinutes: normalizeRampMinutes(rampExtraMinutes) };
   const result = enumerateArrivalPlacements(context, { durationMinutes: duration, earliestStartMin: earliestStart,
     latestServiceEndMin: Math.min(ADMIN_DAY_END_MINUTES, returnBy ?? ADMIN_DAY_END_MINUTES),

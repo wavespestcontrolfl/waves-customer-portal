@@ -15,7 +15,7 @@
 const db = require('../../models/db');
 const SmartRebooker = require('../rebooker');
 const logger = require('../logger');
-const { toDateStr } = require('./dates');
+const { toDateStr, shiftDateStr } = require('./dates');
 const { resolveGeo } = require('./geo');
 const routeTiers = require('./route-tiers');
 const flexTier = require('./flex-tier');
@@ -25,7 +25,7 @@ const preferences = require('./preferences');
 const southDayKept = require('./south-day-kept');
 const { classifyServiceCategory } = require('./service-category');
 const { assertCapabilitiesActive } = require('../technician-capabilities');
-const { etDateString } = require('../../utils/datetime-et');
+const { etDateString, parseETDateTime } = require('../../utils/datetime-et');
 const { violatesPreferredTime, _internals: { isSaturday, isWeekendDay } } = require('./candidate-slots');
 const { isEligibleForAutoDispatch, isRecurringPlanActive, isPersonPlacedVisit } = require('./eligibility');
 const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
@@ -212,25 +212,38 @@ async function fenceFlexSeries(trx, rows, refuse) {
 // earlier night's move never resets them. Refuses (fail closed) on an
 // unreadable or busy read, an unknown anchor or neighbor set, or best.date
 // outside a window.
-async function assertFlexWindows(trx, rows, best, today, refuse) {
+function effectiveTodayForFlex({ today, rainTerm73hFloor, now, best, destination, firstRowId, refuse }) {
+  if (rainTerm73hFloor !== true) return today;
+  const floorMs = now.getTime() + flexTier.FLEX_TIER_FREEZE_HOURS * 3600 * 1000;
+  const destDate = toDateStr((destination && destination.date) || best.date);
+  const destStart = String((destination && destination.windowStart) || best.start_time || '').slice(0, 5);
+  const destAt = destDate && destStart ? parseETDateTime(`${destDate}T${destStart}`) : null;
+  if (!destAt || destAt.getTime() < floorMs) {
+    throw refuse(firstRowId, `cannot legally move to ${destDate || best.date} ${destStart || '(no start)'} (inside the ${flexTier.FLEX_TIER_FREEZE_HOURS}-hour rain-term landing floor)`);
+  }
+  return shiftDateStr(etDateString(new Date(floorMs)), -routeTiers.MIN_DESTINATION_DAYS_OUT);
+}
+
+async function assertFlexWindows(trx, rows, best, today, refuse, { rainTerm73hFloor = false, now = new Date(), destination = null } = {}) {
   const neighborMap = await flexTier.loadSeriesNeighbors(trx, rows, { lock: true, withRadius: true });
   if (neighborMap === null) throw refuse(rows[0].id, 'series occurrence order is unreadable or being edited (no move, fail closed)');
   const anchorMap = await routeTiers.loadAnchorMap(trx, rows.map((r) => r.id));
   if (anchorMap === null) throw refuse(rows[0].id, 'drift-anchor evidence is unreadable (no move, fail closed)');
+  const effectiveToday = effectiveTodayForFlex({ today, rainTerm73hFloor, now, best, destination, firstRowId: rows[0].id, refuse });
+  const floorDesc = rainTerm73hFloor === true
+    ? `the ${flexTier.FLEX_TIER_FREEZE_HOURS}-hour rain-term landing floor`
+    : `the ${routeTiers.MIN_DESTINATION_DAYS_OUT}-day destination floor`;
   for (const r of rows) {
     const anchor = routeTiers.resolveAnchor(r, anchorMap);
     if (!anchor) throw refuse(r.id, 'has no derivable drift anchor (no move, fail closed)');
     const neighbors = neighborMap.get(r.id);
     if (!neighbors) throw refuse(r.id, 'is missing from its own series read (no move, fail closed)');
-    // The band is this row's own (7 for a plan of 2 months or longer, else 5), from the
-    // pattern the locked neighbor read just saw: never a pass-1 value. No radius reads 5.
-    // A live sibling inside 56 days also reads 5 (flexBandRadius: a pattern can be wrong for the visits it labels).
     const radius = flexTier.flexBandRadius({ radiusDays: neighbors.radiusDays, neighbors });
     const window = flexTier.flexTierMoveWindow({
-      origDate: r.scheduled_date, anchorDate: anchor, today, neighbors, radiusDays: radius,
+      origDate: r.scheduled_date, anchorDate: anchor, today: effectiveToday, neighbors, radiusDays: radius,
     });
     if (!flexTier.flexWindowAdmits(window, r.scheduled_date, best.date)) {
-      throw refuse(r.id, `cannot legally move to ${best.date} (outside its ±${radius}-day flex window of its current and original date ${anchor}, the ${routeTiers.MIN_DESTINATION_DAYS_OUT}-day destination floor, clamped by its series' adjacent occurrence)`);
+      throw refuse(r.id, `cannot legally move to ${best.date} (outside its ±${radius}-day flex window of its current and original date ${anchor}, ${floorDesc}, clamped by its series' adjacent occurrence)`);
     }
   }
 }
@@ -263,7 +276,7 @@ function isUnplacedDueDate(row) {
 //
 // `lock24h` (the run always passes true; owner 2026-11-03): the freeze is 25 hours
 // instead of 73, so the refusal text names the hours actually enforced (flexFreezeHoursFor).
-async function checkFlexOwnBounds(trx, row, best, guardMode, refuse, destination, lock24h = false) {
+async function checkFlexOwnBounds(trx, row, best, guardMode, refuse, destination, lock24h = false, { rainTerm73hFloor = false } = {}) {
   // Every visit the run moves gets the freeze and the band: a plan visit, a
   // plan's first visit and a one-time visit (owner 2026-11-26). Only a
   // booster-month row (never loaded; eligibility.js) and the unplaced
@@ -279,7 +292,7 @@ async function checkFlexOwnBounds(trx, row, best, guardMode, refuse, destination
     throw refuse(row.id, `would start within ${hours} hours at its destination (${destination.date} ${destination.windowStart || 'no start'}) — frozen`);
   }
   await fenceFlexSeries(trx, [row], refuse);
-  await assertFlexWindows(trx, [row], best, etDateString(new Date()), refuse);
+  await assertFlexWindows(trx, [row], best, etDateString(now), refuse, { rainTerm73hFloor, now, destination });
 }
 
 // A move that skipped the score bar and the drive floor because the visit
@@ -482,7 +495,7 @@ async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse, con
     throw refuse(row && row.id, 'no longer has an active same-tech partner stop at the destination');
   }
   const expected = expectedNeighboursFor(fullRow, best, config);
-  if (best.co_visit_adjacency_required === true && !expected) {
+  if (best.co_visit_adjacency_required === true && !expected && best.co_visit_same_hour_required !== true) {
     await assertAdjacentCoVisitPartnerActive(trx, fullRow, best, receiving, refuse);
     return;
   }
@@ -498,6 +511,16 @@ async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse, con
     .filter((p) => isSameTechCoVisitPartner(moving, receiving, p));
   if (!matching.length) {
     throw refuse(fullRow.id, 'no longer has an active same-tech partner stop at the destination');
+  }
+  const hhmm = (v) => (v ? String(v).slice(0, 5) : null);
+  if (best.co_visit_same_hour_required === true) {
+    const targetStart = hhmm(best.start_time || fullRow.window_start);
+    const movingGeo = resolveGeo(moving);
+    const hasSameHourPartner = matching.some((p) => hhmm(p.window_start) === targetStart
+      && sameCoords(movingGeo, resolveGeo(p)));
+    if (!hasSameHourPartner) {
+      throw refuse(fullRow.id, 'no longer has a same-hour same-tech partner stop at the destination');
+    }
   }
   if (best.co_visit_adjacency_required === true && expected) {
     const expectedIds = new Set([expected.prevId, expected.nextId].filter(Boolean).map(String));
@@ -565,7 +588,9 @@ function makeMoveGuard({ service, best, config = {} }) {
     await require('./proofreader/nightly').assertStillApproved(trx, service, config, refuse, row);
     if (config.rainTermOutdoorCheck === true) await assertRainTermOutdoor(trx, row, refuse);
     await assertLockedPreferencesUnchanged(trx, row, config, refuse);
-    await checkFlexOwnBounds(trx, row, best, config.guardMode, refuse, destination, true);
+    await checkFlexOwnBounds(trx, row, best, config.guardMode, refuse, destination, true, {
+      rainTerm73hFloor: config.rainTerm73hFloor === true,
+    });
     await assertSourceConflictHolds(trx, service, config.sourceConflict, refuse, sourceCheck);
     // The destination against the customer's blackout dates and mowing rule as saved now.
     await preferences.assertDestinationClear(trx, row, best.date, refuse, [row.service_type]);
@@ -1174,6 +1199,10 @@ function placeInRouteOptsFor(service, best, config) {
 }
 
 function applyPlaceInRouteOptions(options, service, best, config) {
+  if (best && best.co_visit_same_hour === true) {
+    options.allowCoVisitSameHour = true;
+    return;
+  }
   if (!Array.isArray(best && best.route_order_ids) || !best.route_order_ids.length) return;
   options.placeInRoute = true;
   options.placeInRouteOpts = placeInRouteOptsFor(service, best, config);

@@ -31,6 +31,7 @@ const NotificationService = require('./notification-service');
 // Used through the module object, so a unit test can stand them in for their SQL.
 const episodes = require('./admin-alert-episodes');
 const { etDateString } = require('../utils/datetime-et');
+const { isInternalTestCustomerId, isInternalTestContact } = require('./internal-test-customers');
 
 const SIGNED_UNSENT_HOURS = 6;
 const STUCK_APPT_HOURS = 24;
@@ -120,7 +121,7 @@ async function findAttentionItems(now = new Date()) {
       .orWhere((releasing) => releasing
         .where('p.report_hold_status', 'releasing')
         .where('p.report_hold_locked_at', '<', new Date(now.getTime() - 60 * 60e3))))
-    .select('p.id', 'p.report_hold_attempts', 'p.report_hold_last_error', 'i.status as invoice_status');
+    .select('p.id', 'p.customer_id', 'p.report_hold_attempts', 'p.report_hold_last_error', 'i.status as invoice_status');
 
   const stuckApptIds = new Set(stuckAppts.map((a) => String(a.id)));
   const rawUnsignedDrafts = await db('projects as dp')
@@ -135,7 +136,37 @@ async function findAttentionItems(now = new Date()) {
     (p) => !p.scheduled_service_id || !stuckApptIds.has(String(p.scheduled_service_id)),
   );
 
-  return { signedUnsent, stuckAppts, stuckHolds, unsignedDrafts };
+  return excludeInternalTestItems({ signedUnsent, stuckAppts, stuckHolds, unsignedDrafts });
+}
+
+async function excludeInternalTestItems({ signedUnsent, stuckAppts, stuckHolds, unsignedDrafts }) {
+  const allRows = [...signedUnsent, ...stuckAppts, ...stuckHolds, ...unsignedDrafts];
+  const candidateIds = [...new Set(
+    allRows
+      .map((r) => (r.customer_id == null ? null : String(r.customer_id)))
+      .filter((id) => id && !isInternalTestCustomerId(id)),
+  )];
+  const testIds = new Set();
+  if (candidateIds.length) {
+    const customers = await db('customers')
+      .whereIn('id', candidateIds)
+      .select('id', 'first_name', 'last_name', 'email', 'phone');
+    for (const c of customers || []) {
+      if (isInternalTestContact({
+        customerId: c.id, firstName: c.first_name, lastName: c.last_name, email: c.email, phone: c.phone,
+      })) {
+        testIds.add(String(c.id));
+      }
+    }
+  }
+  const keep = (row) => !isInternalTestCustomerId(row.customer_id)
+    && (!row.customer_id || !testIds.has(String(row.customer_id)));
+  return {
+    signedUnsent: signedUnsent.filter(keep),
+    stuckAppts: stuckAppts.filter(keep),
+    stuckHolds: stuckHolds.filter(keep),
+    unsignedDrafts: unsignedDrafts.filter(keep),
+  };
 }
 
 function itemIds({ signedUnsent, stuckAppts, stuckHolds, unsignedDrafts = [] }) {

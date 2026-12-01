@@ -315,6 +315,16 @@ function discussedPestVisitReason({ intent, engineInput, lines }) {
   return `pest visit count: ${discussed.name} (${discussed.perYear} a year) was discussed, and this draft prices quarterly (4 a year) — change the visit count before send if the customer wants ${discussed.name}`;
 }
 
+function lookupWaterEngineFields(lookupEnriched, isCommercial) {
+  if (isCommercial || !lookupEnriched) return {};
+  const out = {};
+  const wp = lookupEnriched.waterProximity || lookupEnriched.nearWater;
+  if (knownEnrichedValue(wp)) out.waterProximity = wp;
+  if (knownEnrichedValue(lookupEnriched.waterDistance)) out.waterDistance = lookupEnriched.waterDistance;
+  if (lookupEnriched.hasDock === true) out.hasDock = true;
+  return out;
+}
+
 function buildEngineInput({
   intent, propertyFacts, context, priorQualifyingServices = [],
   profileDescribesQuotedProperty = false, profileMeasurementUnitExact = false,
@@ -502,13 +512,11 @@ function buildEngineInput({
     ...(!isCommercial && knownEnrichedValue(lookupEnriched?.roofType)
       ? { roofType: lookupEnriched.roofType }
       : {}),
-    // The lookup grades water severity beyond the profile's coarse scale
-    // (POND_ON_PROPERTY 1.75 vs profile ceiling 1.35) — its precomputed
-    // mosquitoWaterMult must override the boolean-derived 1.20, or the
-    // highest-pressure waterfront mosquito drafts underprice.
-    ...(!isCommercial && Number(lookupEnriched?.modifiers?.mosquitoWaterMult) > 1
-      ? { modifierOverrides: { mosquitoWaterMult: Number(lookupEnriched.modifiers.mosquitoWaterMult) } }
-      : {}),
+    // Mosquito water rule unified across all 4 channels (owner 2026-12-01
+    // "mosquito flat 10"): pass yard-touching water / county dock evidence
+    // instead of the legacy 1.13x-1.75x multiplier override so phone drafts
+    // price identically to Admin, Website, and Portal quotes.
+    ...lookupWaterEngineFields(lookupEnriched, isCommercial),
     stories: positive(propertyFacts?.stories) || 1,
     // Provenance the story-sensitive pricers key their review reasons off —
     // a defaulted count on a 2-story home must carry storiesSource so

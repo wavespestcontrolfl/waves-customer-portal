@@ -41,7 +41,7 @@ const modelSwitchboard = require('../services/model-switchboard');
 
 // 2026-09-04 17:30 ET (EDT, UTC-4) — a fixed clock so buckets are stable.
 const NOW = new Date('2026-09-04T21:30:00Z');
-const GATES = ['GATE_AGENT_CONTROL_READ', 'GATE_ADMIN_OPS_QUEUE', 'GATE_AGENT_ACTIVITY', 'GATE_LLM_CALL_LEDGER', 'GATE_LLM_DISPATCH_METRICS', 'GATE_LLM_COST_TRACKING'];
+const GATES = ['GATE_AGENT_ACTIVITY', 'GATE_LLM_CALL_LEDGER', 'GATE_LLM_DISPATCH_METRICS', 'GATE_LLM_COST_TRACKING'];
 const saved = {};
 
 beforeAll(() => { for (const g of GATES) saved[g] = process.env[g]; });
@@ -216,7 +216,7 @@ describe('readLanes / readAreas', () => {
       { lane_id: 'sms_tone', calls: 2, ok_calls: 2, recent_calls: 0, recent_errors: 0, chains: 0, fallbacks: 0, bucket: '2026-09-04', errors: 0 },
     ];
     const out = await hubRead.readLanes({ area: 'sms', now: NOW });
-    expect(out.phases).toEqual({ ledger: false, runs: false, cost: false, verification: false });
+    expect(out.phases).toEqual({ ledger: true, runs: false, cost: false, verification: false });
     expect(out.basis).toMatchObject({ source: 'llm_dispatch_log', rowKinds: ['call', 'session_turn'], workloads: ['live'], sessions: 'per_turn', ledgerRecording: false, window: { key: '7d', unit: 'day' } });
     expect(out.counts).toEqual({ all: out.lanes.length, active: 1, attention: 1, idle: out.lanes.length - 2 });
     expect(out.lanes.every((l) => l.area === 'sms')).toBe(true);
@@ -225,12 +225,10 @@ describe('readLanes / readAreas', () => {
     const only = await hubRead.readLanes({ area: 'sms', status: 'attention', now: NOW });
     expect(only.counts).toEqual(out.counts);
     expect(only.lanes.map((l) => l.id)).toEqual(['sms_draft']);
-    expect(mockOpsQueue).not.toHaveBeenCalled();
     expect(mockActivity).not.toHaveBeenCalled();
   });
 
-  test('ops-queue and Activity reasons arrive only behind their gates and never break the read', async () => {
-    process.env.GATE_ADMIN_OPS_QUEUE = 'true';
+  test('ops-queue (always on) and Activity reasons arrive and never break the read', async () => {
     process.env.GATE_AGENT_ACTIVITY = 'true';
     mockOpsQueue.mockResolvedValue({ lanes: [
       { key: 'calls', label: 'Call processing', failed: 2 },
@@ -283,7 +281,6 @@ describe('readLanes / readAreas', () => {
   });
 
   test('phases + basis flip with the gates', async () => {
-    process.env.GATE_AGENT_CONTROL_READ = 'true';
     process.env.GATE_LLM_CALL_LEDGER = 'true';
     const out = await hubRead.readAreas({ window: 'today', now: NOW });
     expect(out.basis.ledgerRecording).toBe(true);
@@ -365,33 +362,12 @@ describe('routes', () => {
     try { return await fn(`http://127.0.0.1:${server.address().port}`); } finally { await new Promise((r) => server.close(r)); }
   }
 
-  test('hub probe reports the Hygiene review tab from GATE_DATA_HYGIENE_UI and fails closed on anything but true', async () => {
-    const featureGates = require('../config/feature-gates');
-    const real = featureGates.isEnabled;
-    let hygiene = false;
-    const spy = jest.spyOn(featureGates, 'isEnabled').mockImplementation((g) => (g === 'dataHygieneReviewUi' ? hygiene : real(g)));
-    try {
-      await withServer(async (base) => {
-        const admin = { headers: { Authorization: 'Bearer admin' } };
-        const probe = async () => (await (await fetch(`${base}/api/admin/agents/control/hub`, admin)).json()).features.hygiene;
-        expect(await probe()).toBe(false);
-        hygiene = 'yes';
-        expect(await probe()).toBe(false);
-        hygiene = true;
-        expect(await probe()).toBe(true);
-      });
-    } finally { spy.mockRestore(); }
-  });
-
-  test('gate off → probe says no ledger and both reads 404; gate on → admin reads, tech 403, bad param 400', async () => {
+  test('hub probe reports Hygiene and ledger always on; admin reads, tech 403, bad param 400', async () => {
     await withServer(async (base) => {
       const admin = { headers: { Authorization: 'Bearer admin' } };
-      expect((await (await fetch(`${base}/api/admin/agents/control/hub`, admin)).json()).features.ledger).toBe(false);
-      expect((await fetch(`${base}/api/admin/agents/control/areas`, admin)).status).toBe(404);
-      expect((await fetch(`${base}/api/admin/agents/control/lanes`, admin)).status).toBe(404);
-
-      process.env.GATE_AGENT_CONTROL_READ = 'true';
-      expect((await (await fetch(`${base}/api/admin/agents/control/hub`, admin)).json()).features.ledger).toBe(true);
+      const hub = await (await fetch(`${base}/api/admin/agents/control/hub`, admin)).json();
+      expect(hub.features.hygiene).toBe(true);
+      expect(hub.features.ledger).toBe(true);
       expect((await fetch(`${base}/api/admin/agents/control/lanes`, { headers: { Authorization: 'Bearer tech' } })).status).toBe(403);
       expect((await fetch(`${base}/api/admin/agents/control/lanes?window=90d`, admin)).status).toBe(400);
       expect((await fetch(`${base}/api/admin/agents/control/lanes?window=constructor`, admin)).status).toBe(400);

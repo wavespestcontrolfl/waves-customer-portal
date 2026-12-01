@@ -543,7 +543,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/knowledge-bridge/stats` | admin-knowledge-bridge |
 | POST | `/api/admin/knowledge-bridge/sync` | admin-knowledge-bridge |
 | GET | `/api/admin/lookup/property` | admin-property-lookup |
-| POST | `/api/admin/lookup/satellite-ai` | admin-property-lookup |
 | GET | `/api/admin/needs-me` | admin-needs-me |
 | GET | `/api/admin/notification-events` | admin-notification-events |
 | GET | `/api/admin/review-requests` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |

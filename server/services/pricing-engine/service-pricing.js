@@ -16,6 +16,7 @@ const { areaAddOnLimitVerdict, limitText } = require('./area-addon-limits');
 const { areaAddOnKnobsFor } = require('./area-addon-config');
 const { resolveLawnCostPlusBasis, costPlusFloorTuning, liveLawnMarketSchedule } = require('./lawn-cost-plus-knobs');
 const {
+  mosquitoYardTouchingWater,
   resolveMosquitoTreatableArea,
   resolveMosquitoLotCategory,
   treeShrubBedBasisSqFt,
@@ -4924,6 +4925,30 @@ const MOSQUITO_LOT_ABOVE_2_ACRES_TEXT = 'Lot above 2 acres: set the mosquito pri
 const MOSQUITO_RECORD_LOT_CAP_SQFT = 200000;
 const MOSQUITO_LOT_AT_RECORD_CAP_TEXT = 'Lot is 4.59 acres or more (property records stop there): enter the real lot size to price mosquito, or set the price by hand';
 
+function applyMosquitoWaterAndIrrigationPressure(basePressure, property, f, modifiers, isLegacy) {
+  if (!isLegacy) {
+    // Owner ruling 2026-12-01 ("mosquito flat 10"): flat +10% when water touches
+    // the yard (no graduated water multiplier, no irrigation surcharge).
+    const pressure = basePressure + (mosquitoYardTouchingWater(property) ? MOSQUITO.pressureFactors.nearWater : 0);
+    return {
+      waterMeta: { waterMultiplier: 1.0, waterMultiplierSource: 'default', warnings: [] },
+      pressure,
+      recommendByWater: false,
+    };
+  }
+  const waterMeta = normalizeMosquitoWaterMultiplier((modifiers || {}).mosquitoWaterMult);
+  const waterMultiplier = waterMeta.waterMultiplier;
+  let pressure = basePressure;
+  if (f.nearWater && !(waterMultiplier > 1.0)) pressure += MOSQUITO.pressureFactors.nearWater;
+  if (f.irrigation) pressure += MOSQUITO.pressureFactors.irrigation;
+  return {
+    waterMeta,
+    pressure,
+    recommendByWater: waterMultiplier >= 1.20,
+    applyMult: true,
+  };
+}
+
 function priceMosquito(property, options = {}) {
   const {
     tier = null,
@@ -4943,9 +4968,6 @@ function priceMosquito(property, options = {}) {
   const categoryIndex = MOSQUITO.lotCategories.findIndex((c) => c.key === lotCategory);
   const categoryFloorSqFt = categoryIndex > 0 ? MOSQUITO.lotCategories[categoryIndex - 1].maxSqFt + 1 : 0;
   const pricingSqFt = Math.max(areaResolution.mosquitoTreatableSqFt || 0, categoryFloorSqFt);
-  const waterMeta = normalizeMosquitoWaterMultiplier((modifiers || {}).mosquitoWaterMult);
-  const waterMultiplier = waterMeta.waterMultiplier;
-  const hasGraduatedWaterMultiplier = waterMultiplier > 1.0;
 
   // Pressure multiplier
   let pressure = 1.00;
@@ -4955,18 +4977,19 @@ function priceMosquito(property, options = {}) {
   if (f.complexity === 'complex') pressure += MOSQUITO.pressureFactors.complexity_complex;
   else if (f.complexity === 'moderate') pressure += MOSQUITO.pressureFactors.complexity_moderate;
   if (f.pool || f.poolCage) pressure += MOSQUITO.pressureFactors.pool;
-  if (f.nearWater && !hasGraduatedWaterMultiplier) pressure += MOSQUITO.pressureFactors.nearWater;
-  if (f.irrigation) pressure += MOSQUITO.pressureFactors.irrigation;
-  pressure += mosquitoLotSizePressure(pricingSqFt);
-  if (waterMultiplier && waterMultiplier !== 1.0) {
-    pressure *= waterMultiplier;
-  }
+  const waterRes = applyMosquitoWaterAndIrrigationPressure(
+    pressure, property, f, modifiers, options.legacyMosquitoWaterFlat === true,
+  );
+  const waterMeta = waterRes.waterMeta;
+  const waterMultiplier = waterMeta.waterMultiplier;
+  pressure = waterRes.pressure + mosquitoLotSizePressure(pricingSqFt);
+  if (waterRes.applyMult) pressure *= waterMultiplier;
   const pressureBeforeCap = pressure;
   pressure = Math.min(pressure, MOSQUITO.pressureCap);
 
   const recommendationReasons = [];
   if (pressure >= 1.30) recommendationReasons.push('pressure_at_or_above_1_30');
-  if (waterMultiplier >= 1.20) recommendationReasons.push('water_multiplier_at_or_above_1_20');
+  if (waterRes.recommendByWater) recommendationReasons.push('water_multiplier_at_or_above_1_20');
   if (f.trees === 'heavy') recommendationReasons.push('heavy_trees');
   const recommendedProgram = recommendationReasons.length > 0 ? 'monthly12' : 'seasonal9';
   if (recommendedProgram === 'seasonal9') recommendationReasons.push('seasonal_default_low_pressure');

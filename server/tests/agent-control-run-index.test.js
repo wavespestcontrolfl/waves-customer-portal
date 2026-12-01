@@ -50,7 +50,6 @@ const uid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 beforeEach(() => {
   for (const k of Object.keys(fixtures)) delete fixtures[k];
-  delete process.env.GATE_AGENT_CONTROL_READ;
 });
 
 describe('adapters project onto the canonical shape', () => {
@@ -631,7 +630,7 @@ describe('routes', () => {
     try { return await fn(`http://127.0.0.1:${server.address().port}`); } finally { await new Promise((r) => server.close(r)); }
   }
 
-  test('reads 404 while the read gate is off; on, list + detail answer, tech is 403, bad params 400, probe reports runs enabled', async () => {
+  test('list + detail answer for admin, tech is 403, bad params 400, probe reports runs enabled', async () => {
     jest.spyOn(runIndex, 'listRuns');
     jest.spyOn(agentRuns, 'list').mockResolvedValue({ runs: [], unavailable: false });
     for (const s of [autonomousRuns, messageDrafts, agentDecisions, callLog, jobHealth, managedSessions]) jest.spyOn(s, 'list').mockResolvedValue({ runs: [], unavailable: false });
@@ -639,11 +638,7 @@ describe('routes', () => {
     jest.spyOn(agentRuns, 'findMirror').mockResolvedValue(null);
     await withServer(async (base) => {
       const admin = { headers: { Authorization: 'Bearer admin' } };
-      expect((await fetch(`${base}/api/admin/agents/control/runs`, admin)).status).toBe(404);
-      expect((await fetch(`${base}/api/admin/agents/control/runs/job_health/j`, admin)).status).toBe(404);
       expect((await (await fetch(`${base}/api/admin/agents/control/hub`, admin)).json()).features.runs).toBe(true);
-
-      process.env.GATE_AGENT_CONTROL_READ = 'true';
       expect((await fetch(`${base}/api/admin/agents/control/runs`, { headers: { Authorization: 'Bearer tech' } })).status).toBe(403);
       expect((await fetch(`${base}/api/admin/agents/control/runs?window=90d`, admin)).status).toBe(400);
       expect((await fetch(`${base}/api/admin/agents/control/runs?status=constructor`, admin)).status).toBe(400);

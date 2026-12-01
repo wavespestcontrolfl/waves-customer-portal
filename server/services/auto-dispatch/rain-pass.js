@@ -29,6 +29,7 @@ const {
   rainFitFor, rainClassOf, withCatalogKeys, inRainHorizon,
   RAIN_AFTER_HOURS, RAIN_DAYS,
 } = require('../scheduling/rain-fit');
+const { fetchHourlyObs, liveRainAt } = require('../scheduling/work-hour-rain');
 const { etParts, etDateString, addETDays, parseETDateTime, formatETTime, dateOnlyString } = require('../../utils/datetime-et');
 
 const GATE = 'GATE_AUTO_DISPATCH_RAIN_PASS';
@@ -40,6 +41,10 @@ const DRY_PCT = 40;
 const THUNDER_MOVE_PCT = 50;
 const THUNDER_DRY_PCT = 40;
 const LEAD_MINUTES = 120;
+// Consolidated per-tech morning alerts fire 1h before a tech's first wet stop today (so an 8 AM stop rings at 7 AM);
+// today's stops stay visible inside that 1h window down to 30 min before start so the morning bell never drops them.
+const CONSOLIDATED_TODAY_LEAD_MINUTES = 30;
+const FIRST_STOP_LEAD_MINUTES = 60;
 // docs/admin-notifications.md section 3: at most this many new notices an ET
 // day, over every run of that day. The rest ring on a later day's run; a
 // standing notice never uses the budget.
@@ -320,6 +325,53 @@ function groupStops(rows, addOns = []) {
   return stops;
 }
 
+function buildWetStopVerdict({ storm, liveObs, peak, work, proposal, advisoryFields }) {
+  const wetByObserved = Boolean(liveObs && liveObs.wet === true);
+  const observedLabel = wetByObserved
+    ? (liveObs.thunder
+      ? `observed thunderstorm at ${liveObs.station || 'airport'}`
+      : `observed rain (${liveObs.inches}" at ${liveObs.station || 'airport'})`)
+    : null;
+  const stormLabel = storm.stormLabel || observedLabel;
+  const optionalStorm = Object.fromEntries([
+    ['stormLabel', stormLabel],
+    ['hasThunder', storm.hasThunder || Boolean(liveObs && liveObs.thunder)],
+    ['severeAlerts', storm.severeAlerts.length ? storm.severeAlerts.map((a) => a.event) : null],
+    ['observedInches', wetByObserved ? liveObs.inches : null],
+    ['observedStation', wetByObserved ? liveObs.station : null],
+  ].filter(([, v]) => Boolean(v)));
+  const wetReason = wetByObserved && !storm.wetByStorm && !(peak >= MOVE_PCT)
+    ? 'observed_rain'
+    : (storm.wetByStorm && !(peak >= MOVE_PCT) ? 'storm' : 'wet');
+  return {
+    wet: true,
+    reason: wetReason,
+    peak,
+    work,
+    proposal: proposal == null ? null : toHHMM(proposal),
+    ...optionalStorm,
+    ...advisoryFields,
+  };
+}
+
+// Live airport ASOS observations reflect the current and previous hour only,
+// so observed rain overrides only imminent visits (within 3h of start), never
+// a dry afternoon stop hours later.
+const OBSERVED_RAIN_LEAD_MINUTES = 180;
+
+function observedRainForStop(date, today, reach, nowMin, ctx, point) {
+  if (date !== today || !ctx.observedToday) return null;
+  if (reach.ownStartMin > nowMin + OBSERVED_RAIN_LEAD_MINUTES) return null;
+  return liveRainAt(ctx.observedToday, point, ctx.nowHour);
+}
+
+function proposalFloorForStop(earliestMin, nowMin, liveObs) {
+  if (liveObs && liveObs.wet === true) {
+    return Math.max(earliestMin, nowMin + OBSERVED_RAIN_LEAD_MINUTES + 1);
+  }
+  return earliestMin;
+}
+
 // One stop's verdict: { wet: false, reason } or { wet: true, peak, proposal }.
 async function judgeStop(visit, ctx) {
   const { db, deps, today, nowMin, occupancy, day } = ctx;
@@ -327,12 +379,9 @@ async function judgeStop(visit, ctx) {
   if (!inRainHorizon(date, today)) return { wet: false, reason: 'past_horizon' };
   const services = await (deps.withCatalogKeys || withCatalogKeys)(visit.services, db, { gate: deps.catalogGate === undefined ? GATE : deps.catalogGate });
   if (rainFitFor(services) !== 'avoid') return { wet: false, reason: 'not_outdoor' };
-  // The service the notice names: the one that needs dry weather, which on a
-  // shared stop or a visit with add-ons is not always the visit's own.
   const outdoor = services.find((service) => rainClassOf(service) === 'outdoor');
   const work = String([outdoor?.name, outdoor, visit.service_type, 'visit'].find((v) => v != null));
   const { reach } = visit;
-  // `deps.catalogGate` (null = always use the catalog) and `deps.leadMinutes` are for the schedule rain record, which judges rain for every visit and has no notice to lead.
   const earliestMin = date === today ? nowMin + (deps.leadMinutes ?? LEAD_MINUTES) : 0;
   if (reach.ownStartMin < earliestMin) return { wet: false, reason: 'too_soon' };
   const point = areaPoint(visit.point);
@@ -342,28 +391,18 @@ async function judgeStop(visit, ctx) {
   const storm = spanStorm(hourly, date, reach.startMin, reach.endMin, alerts);
   const { peak, complete } = storm;
   const advisoryFields = storm.advisories.length ? { advisories: storm.advisories.map((a) => ({ event: a.event, category: a.category })) } : {};
-  // `dry` only when every hour was read: a missing hour is not a dry one.
-  // Heat/wind advisories stay informational only (never set wet: true).
-  if (!storm.wetByStorm) {
+  const liveObs = observedRainForStop(date, today, reach, nowMin, ctx, point);
+  if (!storm.wetByStorm && !(liveObs && liveObs.wet === true)) {
     if (peak == null) return { wet: false, reason: 'no_forecast', ...advisoryFields };
     if (peak < MOVE_PCT) return { wet: false, reason: 'not_wet', peak, dry: complete, ...advisoryFields };
   }
   const isFree = (startMin, endMin) => !occupancy.conflicts(visit, date, startMin, endMin);
-  const proposal = dryStart({ hourly, alerts, date, reach, isFree, earliestMin, dayStartMin: day.startMin, dayEndMin: day.endMin });
-  const optionalStorm = Object.fromEntries([
-    ['stormLabel', storm.stormLabel],
-    ['hasThunder', storm.hasThunder],
-    ['severeAlerts', storm.severeAlerts.length ? storm.severeAlerts.map((a) => a.event) : null],
-  ].filter(([, v]) => Boolean(v)));
-  return {
-    wet: true,
-    reason: storm.wetByStorm && !(peak >= MOVE_PCT) ? 'storm' : 'wet',
-    peak,
-    work,
-    proposal: proposal == null ? null : toHHMM(proposal),
-    ...optionalStorm,
-    ...advisoryFields,
-  };
+  const proposal = dryStart({
+    hourly, alerts, date, reach, isFree,
+    earliestMin: proposalFloorForStop(earliestMin, nowMin, liveObs),
+    dayStartMin: day.startMin, dayEndMin: day.endMin,
+  });
+  return buildWetStopVerdict({ storm, liveObs, peak, work, proposal, advisoryFields });
 }
 
 // The technician's other stops, from Rain Out's own occupancy probe (the one
@@ -403,8 +442,15 @@ async function planRainPass({ now = new Date(), db, deps = {} } = {}) {
   const defaultAlertRead = typeof wf.getNwsActiveAlerts === 'function'
     ? (lat, lng) => wf.getNwsActiveAlerts(lat, lng, { fetchTimeoutMs: wf.NWS_PATIENT_WAIT_MS || 10000 })
     : null;
+  const hasTodayStop = stops.some((s) => dateOnly(s.scheduled_date) === today);
+  const readObservedToday = () => {
+    if (!hasTodayStop || deps.useObservedRain !== true || deps.observedRain === null) return Promise.resolve(null);
+    const fn = deps.observedRain || ((d) => fetchHourlyObs(d, { includeSpeci: true }));
+    return Promise.resolve().then(() => fn(today)).catch(() => null);
+  };
+  const [observedToday, occupancy] = await Promise.all([readObservedToday(), loadDayOccupancy(today, last, deps)]);
   const ctx = {
-    db, deps: deps, today, nowMin: parts.hour * 60 + parts.minute,
+    db, deps: deps, today, nowMin: parts.hour * 60 + parts.minute, nowHour: parts.hour, observedToday,
     // A caller's own reader (the schedule rain record) is asked as before; default is NWS primary + Open-Meteo backup.
     readHourly: deps.hourlyRain
       ? (lat, lng) => deps.hourlyRain(lat, lng, true)
@@ -412,7 +458,7 @@ async function planRainPass({ now = new Date(), db, deps = {} } = {}) {
     readAlerts: deps.activeAlerts
       ? nwsAlertsReader(deps.activeAlerts)
       : (defaultAlertRead ? nwsAlertsReader(defaultAlertRead) : async () => []),
-    occupancy: await loadDayOccupancy(today, last, deps), day: serviceDay(deps),
+    occupancy, day: serviceDay(deps),
   };
   const rows = [];
   for (const visit of stops) {
@@ -440,9 +486,102 @@ async function keysRungToday(db, now) {
   return rows.map((row) => row.dedupe_key);
 }
 
-// One key per physical stop at a date and start: the durable visit_id for a
-// grouped stop (its members and their order can change), else the row's id.
+// One key per physical stop at a date and start (legacy per-stop key) and one consolidated key per tech-day.
 const noticeKey = (row) => `${KEY_PREFIX}${row.visit.visit_id || row.visit.id}:${row.date}:${row.start}`;
+const techNoticeKey = (row) => `${KEY_PREFIX}tech:${row.visit.technician_id || 'unassigned'}:${row.date}`;
+
+async function lookupTechName(db, techId, deps) {
+  if (!techId) return null;
+  if (deps.techName) return deps.techName(techId);
+  try {
+    const row = await db('technicians').where({ id: techId }).first('name');
+    return row?.name ? String(row.name).trim().split(/\s+/)[0] : null;
+  } catch {
+    return null;
+  }
+}
+
+function summarizeGroupWeather(group) {
+  const peak = group.reduce((m, r) => (r.peak != null && (m == null || r.peak > m) ? r.peak : m), null);
+  const stormRow = group.find((r) => r.stormLabel);
+  const dryCount = group.filter((r) => r.proposal).length;
+  const weatherDesc = stormRow
+    ? `${stormRow.stormLabel}${peak != null ? ` (${peak}% rain)` : ''}`
+    : `${peak ?? 0}% rain`;
+  const dryDesc = dryCount === group.length
+    ? 'dry open hours available'
+    : (dryCount > 0 ? `${dryCount} of ${group.length} have dry open hours` : 'no dry open hours that day');
+  return { peak, weatherDesc, dryDesc, stormRow };
+}
+
+async function sendTechDayNotice(group, { db, deps, reopen = null, now = new Date() }) {
+  const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
+  const { lookupCustomerName } = require('../admin-alert-names');
+  const sorted = [...group].sort((a, b) => (toMin(a.start) ?? 0) - (toMin(b.start) ?? 0));
+  const first = sorted[0];
+  const { date } = first;
+  const techId = first.visit.technician_id || null;
+  const techName = await lookupTechName(db, techId, deps);
+  const at = parseETDateTime(`${date}T${first.start}`);
+  const spokenDay = at.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/New_York' }).replace(',', '');
+  const { peak, weatherDesc, dryDesc, stormRow } = summarizeGroupWeather(sorted);
+  const who = techName ? `${techName}'s ` : '';
+  const action = sorted.length === 1
+    ? `move ${who}wet visit (${spokenDay})`
+    : `move ${who}${sorted.length} wet stops (${spokenDay})`;
+  const why = cutAtWord(`${spokenDay} from ${formatETTime(at)}: ${weatherDesc}; ${dryDesc}.`, MAX_WHY_CHARS);
+  const stopLines = await Promise.all(sorted.map(async (r) => {
+    const cust = await (deps.customerName || lookupCustomerName)(db, r.visit.customer_id);
+    const slot = formatETTime(parseETDateTime(`${r.date}T${r.start}`));
+    const dry = r.proposal ? `dry ${formatETTime(parseETDateTime(`${r.date}T${r.proposal}`))}` : 'no dry hour';
+    return `- ${slot} ${cust || 'Customer'} (${r.work || r.visit.service_type}, ${r.stormLabel || `${r.peak}% rain`}; ${dry})`;
+  }));
+  const link = sorted.length === 1
+    ? `/admin/dispatch?tab=schedule&date=${encodeURIComponent(date)}&appointment=${encodeURIComponent(first.visit.id)}`
+    : `/admin/dispatch?tab=schedule&date=${encodeURIComponent(date)}`;
+  const singleService = sorted.length === 1 ? String(first.work || first.visit.service_type || 'visit').replace(/\s+/g, ' ').trim() : null;
+  const singleDry = sorted.length === 1
+    ? (first.proposal ? `; ${formatETTime(parseETDateTime(`${date}T${first.proposal}`))} is dry and open` : '; no dry open hour that day')
+    : null;
+  const singleWhy = singleService
+    ? `${cutAtWord(singleService, MAX_WHY_CHARS - (` ${spokenDay} ${formatETTime(at)} has ${weatherDesc}${singleDry}.`).length)} ${spokenDay} ${formatETTime(at)} has ${weatherDesc}${singleDry}.`
+    : why;
+  return (deps.raiseAdminAlert || raiseAdminAlert)(
+    'schedule',
+    {
+      area: 'Schedule',
+      action,
+      why: singleWhy,
+      severity: 'needs-you',
+      link,
+      subject: { type: 'visit', id: String(first.visit.id) },
+      doneWhen: 'visit_moved_or_done',
+      who: 'person',
+    },
+    {
+      dedupeKey: techNoticeKey(first),
+      refreshOnDedupe: true,
+      ringOnRefresh: (_existing, meta) => meta?.autoCleared === true,
+      bellDefault: true,
+      ...(reopen ? { dedupeVersion: reopen } : {}),
+      detail: `${techName || 'Technician'} has ${sorted.length} outdoor stop${sorted.length === 1 ? '' : 's'} in rain on ${date}:\n${stopLines.join('\n')}\nNothing was moved and no customer was texted.`,
+      metadata: {
+        technicianId: techId,
+        scheduledServiceId: first.visit.id,
+        visit_ids: sorted.map((r) => String(r.visit.id)),
+        wet_count: sorted.length,
+        rain_chance_pct: peak,
+        scheduled_date: date,
+        window_start: first.start,
+        proposed_start: first.proposal,
+        autoCleared: false,
+        customerId: first.visit.customer_id,
+        ...(stormRow?.stormLabel ? { storm_hazard: stormRow.stormLabel } : {}),
+        ...(reopen ? { rang_on: etDateString(now) } : {}),
+      },
+    },
+  );
+}
 
 // The notice, by the shared composer: the customer's name in the headline, a
 // spoken day and time in the why (no ISO date), a link that opens the visit.
@@ -524,12 +663,22 @@ const UNKNOWN = new Set(['no_forecast', 'no_point', 'error']);
 // section 2): every standing notice whose stop is not wet now is closed. That
 // covers a forecast that dried, work that is no longer outdoor, and a visit
 // that is no longer on that slot at all (moved, parked, cancelled, under way,
-// done, date passed): such a visit is not in `rows`, or has another key. Only
-// an unknown verdict keeps a notice. Returns the keys closed.
-async function closeSettled(rows, standing, { episodes, db, now }) {
-  // Under the threshold with an hour unread is not a dry reading either.
+// done, date passed). Unknown verdicts AND `too_soon` (still live/unworked
+// inside the pre-start window — owner 2026-12-01) keep their standing notice
+// alive instead of disappearing right as rain arrives.
+async function closeSettled(rows, standing, { episodes, db, now, consolidateByTech = true, replacedTechKeys = new Set() }) {
   const unread = (row) => UNKNOWN.has(row.reason) || (row.reason === 'not_wet' && row.dry !== true);
-  const keep = new Set(rows.filter((row) => row.wet || unread(row)).map(noticeKey));
+  const keepRow = (row) => row.wet || unread(row) || row.reason === 'too_soon';
+  const keptRows = rows.filter(keepRow);
+  const keep = new Set(keptRows.map(consolidateByTech ? techNoticeKey : noticeKey));
+  // Preserve legacy per-stop keys for too_soon, unreadable, OR wet stops whose
+  // consolidated tech-day replacement was not yet written (deferred/failed).
+  if (consolidateByTech) {
+    for (const r of keptRows) {
+      const replaced = r.wet && replacedTechKeys.has(techNoticeKey(r));
+      if (!replaced) keep.add(noticeKey(r));
+    }
+  }
   const settled = [...standing].filter((key) => !keep.has(key));
   if (settled.length) {
     await episodes.closeAdminAlertKeys(db, settled, 'no_longer_in_rain', { now, resolution: 'Cleared: this visit is no longer outdoor work in rain at that time' });
@@ -537,14 +686,23 @@ async function closeSettled(rows, standing, { episodes, db, now }) {
   return settled;
 }
 
-// One notice per wet stop. A standing notice is only rewritten. A new one,
-// or a closed one whose rain is back, rings when the day's budget has room
-// and it has not rung today already: a forecast that goes dry and wet again
-// inside one day rings once, and comes back on a later day if still wet.
-async function ringWet(wet, standing, rungToday, { db, deps, now }) {
+function groupWetByTechDay(wet) {
+  const { isInternalTestCustomerId } = require('../internal-test-customers');
+  const groups = new Map();
+  for (const row of wet) {
+    // Exclude internal demo accounts before consolidating so a demo visit
+    // never becomes the anchor customerId and suppresses real customer alerts.
+    if (isInternalTestCustomerId(row.visit?.customer_id)) continue;
+    const key = techNoticeKey(row);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return [...groups.values()];
+}
+
+async function ringPerStop(wet, standing, rungToday, { db, deps, now, budget }) {
   let noticed = 0;
   let deferred = 0;
-  const budget = Math.max(0, MAX_NOTICES_PER_DAY - rungToday.size);
   for (const row of wet) {
     const key = noticeKey(row);
     const isStanding = standing.has(key);
@@ -559,6 +717,46 @@ async function ringWet(wet, standing, rungToday, { db, deps, now }) {
   return { noticed, deferred };
 }
 
+function shouldDeferTechGroup({ group, isStanding, today, nowMin, noticed, budget, rungToday, key }) {
+  if (isStanding) return false;
+  if (noticed >= budget || rungToday.has(key)) return true;
+  if (group[0].date !== today) return false;
+  const earliestMin = Math.min(...group.map((r) => toMin(r.start) ?? Infinity));
+  return Number.isFinite(earliestMin) && nowMin < earliestMin - FIRST_STOP_LEAD_MINUTES;
+}
+
+// One consolidated notice per tech per wet day (owner 2026-12-01), or per-stop when
+// consolidateByTech is explicitly false. On today, a tech's first bell holds until
+// FIRST_STOP_LEAD_MINUTES (60 min) before their earliest wet stop so 5:30 AM runs do not buzz early.
+async function ringWet(wet, standing, rungToday, { db, deps, now, consolidateByTech = true }) {
+  const budget = Math.max(0, MAX_NOTICES_PER_DAY - rungToday.size);
+  if (!consolidateByTech) return { ...(await ringPerStop(wet, standing, rungToday, { db, deps, now, budget })), writtenTechKeys: new Set() };
+  let noticed = 0;
+  let deferred = 0;
+  const writtenTechKeys = new Set();
+  const today = etDateString(now);
+  const parts = etParts(now);
+  const nowMin = parts.hour * 60 + parts.minute;
+  for (const group of groupWetByTechDay(wet)) {
+    const key = techNoticeKey(group[0]);
+    const isStanding = standing.has(key);
+    if (shouldDeferTechGroup({ group, isStanding, today, nowMin, noticed, budget, rungToday, key })) {
+      deferred += 1;
+      continue;
+    }
+    try {
+      const result = await sendTechDayNotice(group, { db, deps, now, reopen: isStanding ? null : `run:${now.toISOString()}` });
+      if (result && !result.suppressed) {
+        writtenTechKeys.add(key);
+        if (!result.deduped || result.rung === true) noticed += 1;
+      }
+    } catch (err) {
+      logger.warn(`[rain-pass] tech-day notice ${key} failed: ${err.message}`);
+    }
+  }
+  return { noticed, deferred, writtenTechKeys };
+}
+
 /**
  * The cron entry. Resolves to { ran, checked, wet, noticed, deferred, closed } (for logs and
  * tests); never rejects: a failed run resolves { ran: false, reason: 'error' }
@@ -568,15 +766,23 @@ async function runRainPass({ now = new Date(), db = require('../../models/db'), 
   try {
     const { gateEnvValue } = require('../../config/feature-gates');
     if (!gateEnvValue(GATE)) return { ran: false, reason: 'gate_off' };
-    const rows = await planRainPass({ now, db, deps });
+    const consolidateByTech = deps.consolidateByTech !== false;
+    const planDeps = {
+      ...deps,
+      useObservedRain: deps.useObservedRain !== false,
+      ...(consolidateByTech && deps.leadMinutes === undefined ? { leadMinutes: CONSOLIDATED_TODAY_LEAD_MINUTES } : {}),
+    };
+    const rows = await planRainPass({ now, db, deps: planDeps });
     const wet = rows.filter((row) => row.wet);
     const episodes = deps.episodes || require('../admin-alert-episodes');
     // Standing: every notice of this pass that it has not closed.
     const standing = new Set(await episodes.openAdminAlertKeys(db, KEY_PREFIX));
-    const dried = await closeSettled(rows, standing, { episodes, db, now });
     const rungToday = new Set(wet.length ? await (deps.keysRungToday || keysRungToday)(db, now) : []);
-    const { noticed, deferred } = await ringWet(wet, standing, rungToday, { db, deps, now });
-    if (deferred) logger.info(`[rain-pass] ${deferred} wet stop(s) not rung: the day's budget (${MAX_NOTICES_PER_DAY}) is used, or the notice already rang today`);
+    // Ring/refresh consolidated replacements FIRST so closeSettled only retires
+    // legacy per-stop wet alerts once their consolidated replacement actually wrote.
+    const { noticed, deferred, writtenTechKeys } = await ringWet(wet, standing, rungToday, { db, deps, now, consolidateByTech });
+    const dried = await closeSettled(rows, standing, { episodes, db, now, consolidateByTech, replacedTechKeys: writtenTechKeys });
+    if (deferred) logger.info(`[rain-pass] ${deferred} wet alert(s) held/deferred (lead-time hold, budget ${MAX_NOTICES_PER_DAY}, or already rung today)`);
     logger.info(`[rain-pass] checked=${rows.length} wet=${wet.length} noticed=${noticed} deferred=${deferred} closed=${dried.length}`);
     return { ran: true, checked: rows.length, wet: wet.length, noticed, deferred, closed: dried.length };
   } catch (err) {
@@ -586,4 +792,4 @@ async function runRainPass({ now = new Date(), db = require('../../models/db'), 
 }
 
 // loadStops, loadPoints, spanRain, spanStorm, dryStart and serviceDay are read-only; the schedule rain record (scheduling/rain-schedule-record.js) reuses them.
-module.exports = { runRainPass, planRainPass, loadStops, loadPoints, spanRain, spanStorm, dryStart, candidateStarts, serviceDay, GATE, KEY_PREFIX, MOVE_PCT, DRY_PCT, THUNDER_MOVE_PCT, THUNDER_DRY_PCT, MAX_NOTICES_PER_DAY, _test: { spanRain, spanStorm, dryStart, groupStops, pickPoint, VISIT_COLUMNS } };
+module.exports = { runRainPass, planRainPass, loadStops, loadPoints, spanRain, spanStorm, dryStart, candidateStarts, serviceDay, GATE, KEY_PREFIX, MOVE_PCT, DRY_PCT, THUNDER_MOVE_PCT, THUNDER_DRY_PCT, MAX_NOTICES_PER_DAY, CONSOLIDATED_TODAY_LEAD_MINUTES, FIRST_STOP_LEAD_MINUTES, _test: { spanRain, spanStorm, dryStart, groupStops, pickPoint, VISIT_COLUMNS, techNoticeKey, groupWetByTechDay } };

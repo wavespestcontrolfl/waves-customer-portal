@@ -283,19 +283,30 @@ function trustedFleaHomeSqFt(trustedTurf = {}, propertyRecord = null) {
 //  - Gate off: a profile with its own poolCageLegacySize key (a two-size profile from
 //    before a rollback) prices its four-size answer, the re-read first. Any other
 //    profile is today's code exactly.
+function isExplicitNoPool(profile) {
+  if (!profile || typeof profile !== 'object') return false;
+  if (profile.pool === false) return true;
+  return String(profile.pool ?? '').trim().toUpperCase() === 'NO';
+}
+
 function websiteCageFeatures(ep, trustedTurf) {
   const twoSizesOn = require('../config/feature-gates').cageTwoSizesLive?.() === true;
-  const clientCage = ep.poolCage === 'YES' || ep.poolCage === true;
-  const pool = ep.pool === 'YES' || ep.pool === true || ep.poolCage === 'YES';
+  // Unconfirmed lookup echo carrying pool='NO' with a county screened-porch
+  // sqft row is a patio/lanai, not a pool cage (matches Admin + Call Draft;
+  // owner 2026-12-01 "fix all"). Explicit customer taps omit pool='NO' and
+  // still price as a pool cage.
+  const noPoolPorch = isExplicitNoPool(ep);
+  const clientCage = !noPoolPorch && (ep.poolCage === 'YES' || ep.poolCage === true);
+  const pool = !noPoolPorch && (ep.pool === 'YES' || ep.pool === true || ep.poolCage === 'YES');
   return twoSizesOn
     ? twoSizeCageFeatures(ep, decidedCage(trustedTurf), { pool, clientCage })
-    : fourSizeCageFeatures(ep, decidedCage(trustedTurf), { pool, clientCage });
+    : fourSizeCageFeatures(ep, decidedCage(trustedTurf), { pool, clientCage, noPoolPorch });
 }
 
 // Gate off. A profile with its own poolCageLegacySize key is a two-size profile from
 // before a rollback: price its four-size answer, the re-read first, and inherit the
 // re-read's cage when the client has no decided answer. Any other profile is today's code exactly.
-function fourSizeCageFeatures(ep, trusted, { pool, clientCage }) {
+function fourSizeCageFeatures(ep, trusted, { pool, clientCage, noPoolPorch = false }) {
   const { fourSizeOf } = require('../services/property-lookup/cage-sizes');
   if (Object.prototype.hasOwnProperty.call(ep, 'poolCageLegacySize')) {
     const four = fourSizeOf(trusted) || fourSizeOf(ep);
@@ -309,7 +320,7 @@ function fourSizeCageFeatures(ep, trusted, { pool, clientCage }) {
   return {
     pool,
     poolCage: clientCage,
-    poolCageSize: ['small', 'medium', 'large', 'oversized'].includes(own) ? String(ep.poolCageSize).toLowerCase() : undefined,
+    poolCageSize: !noPoolPorch && ['small', 'medium', 'large', 'oversized'].includes(own) ? String(ep.poolCageSize).toLowerCase() : undefined,
   };
 }
 
@@ -340,8 +351,34 @@ function clientCageUndecided(ep, clientCage) {
 }
 
 // The server's re-read, only when it decided the cage (YES or NO).
+// A county screened-porch row with no pool (pool !== 'YES') is not a pool cage.
 function decidedCage(trustedTurf) {
-  return ['YES', 'NO'].includes(String(trustedTurf?.poolCage).toUpperCase()) ? trustedTurf : null;
+  const cage = String(trustedTurf?.poolCage || '').toUpperCase();
+  if (cage === 'NO') return trustedTurf;
+  if (cage === 'YES') {
+    return String(trustedTurf?.pool || '').toUpperCase() === 'YES' ? trustedTurf : null;
+  }
+  return null;
+}
+
+// Yard-touching water / dock signals for Mosquito (+10% flat, owner 2026-12-01).
+// When the server cache re-read (trustedTurf) carries water classification, it
+// owns all three fields atomically so a client payload cannot mix a spoofed
+// waterDistance onto a server-read waterfront parcel.
+function websiteWaterSignals(ep = {}, trustedTurf = {}) {
+  const serverHasWater = Boolean(
+    trustedTurf?.waterProximity || trustedTurf?.nearWater || trustedTurf?.waterDistance
+  );
+  const waterProximity = serverHasWater
+    ? (trustedTurf.waterProximity || trustedTurf.nearWater)
+    : (ep.waterProximity || ep.nearWater);
+  const waterDistance = serverHasWater ? trustedTurf.waterDistance : ep.waterDistance;
+  const hasDock = trustedTurf?.hasDock === true || (!serverHasWater && ep.hasDock === true);
+  return {
+    ...(waterProximity ? { waterProximity } : {}),
+    ...(waterDistance ? { waterDistance } : {}),
+    ...(hasDock ? { hasDock: true } : {}),
+  };
 }
 
 function isPublicCommercialQuote(body = {}, enriched = {}) {
@@ -1911,6 +1948,10 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         complexity: (ep.landscapeComplexity || ep.complexity || '').toString().toLowerCase() || undefined,
         nearWater: ep.nearWater === 'YES' || ep.nearWater === true,
       },
+      // Yard-touching water / dock evidence for Mosquito (+10% flat across all
+      // channels, owner 2026-12-01 "mosquito flat 10"). Server lookup wins
+      // atomically when present; falls back to the posted profile.
+      ...websiteWaterSignals(ep, trustedTurf),
       services: {},
     };
     // Only accept non-empty numeric values. Number(null)/Number('') are 0
@@ -3442,8 +3483,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
                 ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
                 : {}),
               // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): its own stamp.
-              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount']),
-              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyLawnMinRaiseList']),
+              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat']),
               // Year-1 no-5% annual prepay stamp (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27).
               ...require('../services/estimate-floor-signal-replay').savedYear1PrepayNoPercentSignal({ pricingMetadata: estimate.pricingMetadata }),
             } }
@@ -3459,8 +3499,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
             ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
             ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount']),
-            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyLawnMinRaiseList']),
+            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat']),
             annual: item.annualAfterDiscount ?? item.annual ?? null,
             monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
             price: item.priceAfterDiscount ?? item.price ?? null,
@@ -4855,6 +4894,8 @@ module.exports._internals = {
   lotPricedServiceRequested,
   publicQuoteTreeShrubTierRejection,
   publicQuoteTreeShrubTierInput,
+  websiteCageFeatures,
+  websiteWaterSignals,
   QUOTE_UPDATE_EXTRACTED_SQL,
   QUOTE_SNAPSHOT_EXTRACTED_SQL,
 };

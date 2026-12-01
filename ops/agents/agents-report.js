@@ -89,7 +89,7 @@ const live = PORTAL_ENV ? {
   typedDecisions: featureGates.typedDecisionsLive(),
   contentEmailApprovals: featureGates.isEnabled('contentEmailApprovals'),
 } : { ledgerRecording: null, chainRecording: null, typedDecisions: null, contentEmailApprovals: null };
-for (const gate of ['GATE_LLM_COST_TRACKING', 'GATE_LLM_DISPATCH_METRICS', 'GATE_ADMIN_OPS_QUEUE', 'GATE_AGENT_ACTIVITY']) process.env[gate] = 'true';
+for (const gate of ['GATE_LLM_COST_TRACKING', 'GATE_LLM_DISPATCH_METRICS', 'GATE_AGENT_ACTIVITY']) process.env[gate] = 'true';
 
 const db = require(path.join(SERVER, 'models', 'db'));
 const hub = require(path.join(SERVER, 'services', 'agent-control', 'hub-read'));

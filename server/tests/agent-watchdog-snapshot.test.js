@@ -113,8 +113,7 @@ describe('buildWatchdogSnapshot', () => {
     expect(JSON.stringify(snap)).not.toContain('ECONNRESET');
   });
 
-  test('the ops queue is still read (and its failed lanes still judged) when the Queue TAB gate is off', async () => {
-    gateEnvValue.mockImplementation((name) => name !== 'GATE_ADMIN_OPS_QUEUE');
+  test('the ops queue is read and its failed lanes are judged', async () => {
     getOpsQueue.mockResolvedValue({
       totals: { pending: 0, parked: 0, failed: 1 },
       lanes: [{ key: 'calls', label: 'Call processing', pending: 0, parked: 0, failed: 1, error: null, items: [] }],

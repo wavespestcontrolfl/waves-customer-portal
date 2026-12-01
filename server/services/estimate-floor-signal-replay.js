@@ -487,6 +487,35 @@ function savedLegacyLawnMinRaiseListSignal(rawEstData) {
   return { legacyLawnMinRaiseList: flag };
 }
 
+// Mosquito flat +10% yard-touching water rule (new quotes only, owner 2026-12-01 "mosquito flat 10"):
+// retires graduated mosquitoWaterMult (1.20x-1.75x) and irrigation (+0.08) on new quotes; saved quotes
+// priced before 2026-12-01 replay their exact original price through pricingMetadata.legacyMosquitoWaterFlat.
+function storedRequestsMosquito(estData) {
+  const data = normalizeStored(estData);
+  if (!data || typeof data !== 'object') return false;
+  const container = require('./estimate-result-container').storedEstimateContainer(data) || null;
+  const request = data.engineRequest && typeof data.engineRequest === 'object' ? data.engineRequest : null;
+  if (request && Array.isArray(request.selectedServices)
+    && request.selectedServices.some((key) => String(key || '').toUpperCase() === 'MOSQUITO')) return true;
+  return [data.engineInputs, data.inputs, data.engineInput, container && container.inputs, request && request.inputs]
+    .some((carrier) => carrier && typeof carrier === 'object' && (
+      carrier.svcMosquito === true
+      || (carrier.services && typeof carrier.services === 'object' && !!carrier.services.mosquito)));
+}
+
+function savedLegacyMosquitoWaterFlatSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container, flag } = readRuleStamp(estData, 'legacyMosquitoWaterFlat');
+  const mqLines = [].concat(container.lineItems || [], estData?.engineResult?.lineItems || [])
+    .filter((line) => line && line.service === 'mosquito');
+  if (mqLines.some((line) => line.legacyMosquitoWaterFlat === false)
+    || container.results?.mqMeta?.legacyMosquitoWaterFlat === false) {
+    return { legacyMosquitoWaterFlat: false };
+  }
+  if (flag === undefined && storedRequestsMosquito(estData)) return { legacyMosquitoWaterFlat: true };
+  return { legacyMosquitoWaterFlat: flag };
+}
+
 // Which pest services a stored estimate priced (or asked for), from EVERY shape the estimate page's choice and breakdown readers read
 // (routes/estimate-public.js: oneTimePestChoiceAmountFromResultStats / FromRecurringServices / FromBreakdown, normalizeOneTimeBreakdown,
 // recurringServicesWithSupplements). One list of shapes, kept here so the stamp reader and the page cannot drift (a table test names each).
@@ -601,6 +630,7 @@ const FROZEN_RULE_STAMPS = [
   ['legacySpecialty1126', (data) => savedLegacySpecialty1126Signal(data).legacySpecialty1126],
   ['legacyTermiteBaitPercentDiscount', (data) => savedLegacyTermiteBaitPercentDiscountSignal(data).legacyTermiteBaitPercentDiscount],
   ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
+  ['legacyMosquitoWaterFlat', (data) => savedLegacyMosquitoWaterFlatSignal(data).legacyMosquitoWaterFlat],
 ];
 
 // Before a send snapshot's pricing bundle is dropped (a tier change, a relabel), freeze the rule stamps its prices were read
@@ -747,6 +777,7 @@ function savedFloorReplaySignals(estData) {
   Object.assign(signals, savedLegacySpecialty1126Signal(estData));
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
+  Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
   if (currentSpecialty.length) signals.specialty1126CurrentServices = currentSpecialty;
   // Only when a saved line carries the evidence; a posted copy in the stored inputs is stripped by the identity fields.
@@ -791,6 +822,7 @@ module.exports = {
   savedLegacySpecialty1126Signal,
   savedLegacyTermiteBaitPercentDiscountSignal,
   savedLegacyLawnMinRaiseListSignal,
+  savedLegacyMosquitoWaterFlatSignal,
   savedSpecialty1126CurrentServices,
   savedOneTimePestRuleLegacy,
   savedOneTimePestCurrentServices,

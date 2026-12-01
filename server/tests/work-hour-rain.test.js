@@ -234,4 +234,19 @@ describe('ASOS wxcodes thunderstorm grading', () => {
     expect(w.tallyHours(mixedObs, ['SRQ', 'VNC'], [14])).toEqual({ wet_hours: 0, inches: 0, missing: 0 });
     expect(w.tallyHours(mixedObs, ['SRQ', 'VNC'], [15])).toEqual({ wet_hours: 1, inches: 0, missing: 0 });
   });
+
+  test('includeSpeci adds report_type=4 with its own cache slot, and liveRainAt detects heavy rain and thunder', async () => {
+    const fetchFn = jest.fn(async () => ({ ok: true, text: async () => CSV }));
+    const noSleep = { sleep: jest.fn(async () => {}), paceMs: 0 };
+    await w.fetchHourlyObs('2026-11-25', { fetchFn, ...noSleep, includeSpeci: false });
+    await w.fetchHourlyObs('2026-11-25', { fetchFn, ...noSleep, includeSpeci: true });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(fetchFn.mock.calls[0][0]).toMatch(/report_type=3$/);
+    expect(fetchFn.mock.calls[1][0]).toMatch(/report_type=3&report_type=4$/);
+
+    const stormObs = { SRQ: { 8: 0.06, 9: 0.50 }, _thunder: { SRQ: { 9: true } } };
+    expect(w.liveRainAt(stormObs, ZONE_COORDS.sarasota, 9)).toEqual({ wet: true, inches: 0.56, thunder: true, station: 'SRQ' });
+    const dryObs = { SRQ: { 8: 0.00, 9: 0.01 } };
+    expect(w.liveRainAt(dryObs, ZONE_COORDS.sarasota, 9)).toEqual({ wet: false, inches: 0.01, thunder: false, station: 'SRQ' });
+  });
 });

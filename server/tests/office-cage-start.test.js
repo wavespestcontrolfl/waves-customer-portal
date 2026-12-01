@@ -85,38 +85,22 @@ const { SQFT_SOURCES } = require('../services/estimator-engine/source-arbitratio
 // the mapping cases through its own file.
 const { generateEstimate: priceForReal } = require('../services/pricing-engine/estimate-engine');
 
-const GATE = 'GATE_CAGE_START_MEDIUM';
 const TWO_SIZES = 'GATE_CAGE_TWO_SIZES';
-let priorGate;
 let priorTwoSizes;
-beforeAll(() => { priorGate = process.env[GATE]; priorTwoSizes = process.env[TWO_SIZES]; });
+beforeAll(() => { priorTwoSizes = process.env[TWO_SIZES]; });
 afterAll(() => {
   // process.env persists across files on one worker — restore, never leak.
-  if (priorGate === undefined) delete process.env[GATE];
-  else process.env[GATE] = priorGate;
   if (priorTwoSizes === undefined) delete process.env[TWO_SIZES];
   else process.env[TWO_SIZES] = priorTwoSizes;
 });
-const gate = (value) => {
-  if (value === undefined) delete process.env[GATE];
-  else process.env[GATE] = value;
-};
-beforeEach(() => { gate(undefined); delete process.env[TWO_SIZES]; });
+beforeEach(() => { delete process.env[TWO_SIZES]; });
 
 const ADDRESS = '123 Example St, Testville, FL 34200';
 // The lookup's own sizes for these areas (classifyPoolCageSize).
 const cagedHome = (sqft, size, over = {}) => ({ pool: 'YES', poolCage: 'YES', poolCageSize: size, poolCageSqft: sqft, ...over });
 
 describe('officeCageStartSize', () => {
-  test('gate off or unset: no start size, whatever the area', () => {
-    for (const value of [undefined, 'false', '1', 'on']) {
-      gate(value);
-      expect(officeCageStartSize(cagedHome(812, 'LARGE'))).toBeNull();
-    }
-  });
-
-  test('gate on: Medium from over 600 sq ft through 2,000 sq ft, and only there', () => {
-    gate('true');
+  test('always on (when two-sizes is off): Medium from over 600 sq ft through 2,000 sq ft, and only there', () => {
     expect(officeCageStartSize(cagedHome(600, 'MEDIUM'))).toBeNull();
     expect(officeCageStartSize(cagedHome(601, 'LARGE'))).toBe('MEDIUM');
     expect(officeCageStartSize(cagedHome(1300, 'OVERSIZED'))).toBe('MEDIUM');
@@ -125,54 +109,33 @@ describe('officeCageStartSize', () => {
     expect(officeCageStartSize(cagedHome(250, 'SMALL'))).toBeNull();
   });
 
-  test('gate on: a cage sized from the satellite image has no county area and keeps its size', () => {
-    gate('true');
+  test('a cage sized from the satellite image has no county area and keeps its size', () => {
     expect(officeCageStartSize(cagedHome(null, 'LARGE'))).toBeNull();
     expect(officeCageStartSize(null)).toBeNull();
-  });
-
-  test('a whole-module feature-gates mock without the reader reads as off', () => {
-    gate('true');
-    jest.isolateModules(() => {
-      jest.doMock('../config/feature-gates', () => ({ isEnabled: () => false }));
-      const isolated = require('../services/property-lookup/office-cage-start');
-      expect(isolated.officeCageStartSize(cagedHome(812, 'LARGE'))).toBeNull();
-      const profile = cagedHome(812, 'LARGE');
-      expect(isolated.agentDraftCageProfile(profile)).toBe(profile);
-    });
-    jest.dontMock('../config/feature-gates');
   });
 });
 
 describe('agentDraftCageProfile (the call-agent draft)', () => {
-  test('gate off: the same object comes back, for every shape', () => {
-    for (const profile of [cagedHome(812, 'LARGE'), cagedHome(704, 'LARGE', { pool: 'NO' }), null]) {
-      expect(agentDraftCageProfile(profile)).toBe(profile);
-    }
-  });
-
-  test('gate on: a 601-2,000 sq ft cage starts at Medium and the lookup\'s profile is not changed', () => {
-    gate('true');
+  test('a 601-2,000 sq ft cage starts at Medium and the lookup\'s profile is not changed', () => {
     const profile = cagedHome(812, 'LARGE', { shrubDensity: 'HEAVY' });
     const draft = agentDraftCageProfile(profile);
     expect(draft).toEqual({ ...profile, poolCageSize: 'MEDIUM' });
     expect(profile.poolCageSize).toBe('LARGE');
   });
 
-  test('gate on: sizes the rule does not cover pass through as the same object', () => {
-    gate('true');
+  test('sizes the rule does not cover pass through as the same object', () => {
     for (const profile of [
       cagedHome(2400, 'OVERSIZED'),
       cagedHome(450, 'MEDIUM'),
       cagedHome(null, 'LARGE'),
       { pool: 'YES', poolCage: 'NO', poolCageSize: 'NONE' },
+      null,
     ]) {
       expect(agentDraftCageProfile(profile)).toBe(profile);
     }
   });
 
-  test('gate on: a cage with no decided pool is dropped, as the estimate tool does', () => {
-    gate('true');
+  test('a cage with no decided pool is dropped, as the estimate tool does', () => {
     for (const pool of ['NO', 'POSSIBLE', 'UNKNOWN', undefined]) {
       const profile = cagedHome(704, 'LARGE', { pool });
       expect(agentDraftCageProfile(profile)).toEqual({ ...profile, poolCage: 'NO', poolCageSize: 'NONE' });
@@ -182,8 +145,7 @@ describe('agentDraftCageProfile (the call-agent draft)', () => {
 });
 
 describe('GATE_CAGE_TWO_SIZES supersedes the Medium start', () => {
-  test('on: no start size even with the start gate on; the lookup\'s two-size answer stands', () => {
-    gate('true');
+  test('on: no start size; the lookup\'s two-size answer stands', () => {
     process.env[TWO_SIZES] = 'true';
     expect(officeCageStartSize(cagedHome(1300, 'LARGE'))).toBeNull();
     expect(officeCageStartSize(cagedHome(812, 'MEDIUM'))).toBeNull();
@@ -191,8 +153,7 @@ describe('GATE_CAGE_TWO_SIZES supersedes the Medium start', () => {
     expect(agentDraftCageProfile(profile)).toBe(profile);
   });
 
-  test('on: the draft still drops a cage on a home with no decided pool (start gate rule)', () => {
-    gate('true');
+  test('on: the draft still drops a cage on a home with no decided pool', () => {
     process.env[TWO_SIZES] = 'true';
     const noPool = cagedHome(704, 'MEDIUM', { pool: 'NO' });
     expect(agentDraftCageProfile(noPool)).toEqual({ ...noPool, poolCage: 'NO', poolCageSize: 'NONE' });
@@ -206,25 +167,21 @@ describe('GATE_CAGE_TWO_SIZES supersedes the Medium start', () => {
     expect(result.enriched.poolCageSize).toBe('LARGE');
   });
 
-  test('off or unset: no poolCageTwoSizes, and the 2,000 sq ft Medium start is as before', () => {
+  test('off or unset: no poolCageTwoSizes, and the 2,000 sq ft Medium start applies', () => {
     for (const value of [undefined, 'false', '1']) {
       if (value === undefined) delete process.env[TWO_SIZES]; else process.env[TWO_SIZES] = value;
-      gate('true');
       const result = { enriched: cagedHome(1300, 'OVERSIZED'), meta: {} };
       expect(stampEstimateToolCageStart(result).meta).toEqual({ poolCageStartSize: 'MEDIUM' });
     }
-    gate(undefined);
-    const off = { enriched: cagedHome(1300, 'OVERSIZED'), meta: {} };
-    expect(stampEstimateToolCageStart(off).meta).toEqual({});
   });
 
-  test('a whole-module feature-gates mock without the reader reads as off', () => {
+  test('a whole-module feature-gates mock without the reader reads two-sizes as off (office start stays on)', () => {
     process.env[TWO_SIZES] = 'true';
     jest.isolateModules(() => {
       jest.doMock('../config/feature-gates', () => ({ isEnabled: () => false }));
       const isolated = require('../services/property-lookup/office-cage-start');
       const result = { enriched: cagedHome(1300, 'LARGE'), meta: {} };
-      expect(isolated.stampEstimateToolCageStart(result).meta).toEqual({});
+      expect(isolated.stampEstimateToolCageStart(result).meta).toEqual({ poolCageStartSize: 'MEDIUM' });
     });
     jest.dontMock('../config/feature-gates');
   });
@@ -266,9 +223,8 @@ describe('customerCageHold (automatic customer prices keep today\'s manual-quote
     expect(customerCageHold({ poolCageSize: 'LARGE', poolCageLegacySize: 'MEDIUM' })).toBe(false);
   });
 
-  test('the start gate does not matter: two sizes alone holds', () => {
+  test('two sizes alone holds', () => {
     process.env[TWO_SIZES] = 'true';
-    gate(undefined);
     expect(customerCageHold(legacy('LARGE'))).toBe(true);
   });
 
@@ -364,18 +320,14 @@ describe('seededCageFeatures (an accepted estimate\'s saved cage replayed on a l
 });
 
 describe('stampEstimateToolCageStart (the estimate tool\'s first fill)', () => {
-  test('gate on: the hint sits beside the profile and the profile keeps the lookup\'s size', () => {
-    gate('true');
+  test('the hint sits beside the profile and the profile keeps the lookup\'s size', () => {
     const result = { enriched: cagedHome(1300, 'OVERSIZED'), meta: { cache: 'miss' } };
     expect(stampEstimateToolCageStart(result)).toBe(result);
     expect(result.meta).toEqual({ cache: 'miss', poolCageStartSize: 'MEDIUM' });
     expect(result.enriched.poolCageSize).toBe('OVERSIZED');
   });
 
-  test('gate off, or a cage outside the rule: no hint', () => {
-    const off = { enriched: cagedHome(1300, 'OVERSIZED'), meta: {} };
-    expect(stampEstimateToolCageStart(off).meta).toEqual({});
-    gate('true');
+  test('a cage outside the rule: no hint', () => {
     const large = { enriched: cagedHome(2400, 'OVERSIZED'), meta: {} };
     expect(stampEstimateToolCageStart(large).meta).toEqual({});
     expect(stampEstimateToolCageStart({ enriched: null, meta: {} }).meta).toEqual({});
@@ -398,34 +350,28 @@ describe('pricing', () => {
   const CAGE_REASONS = ['large_pool_cage', 'oversized_pool_cage', 'pest_large_or_oversized_pool_cage'];
   const cageReasons = (line) => (line.manualReviewReasons || []).filter((r) => CAGE_REASONS.includes(r));
 
-  test('gate on: the draft prices the cage at Medium, with no large-cage review reason', () => {
-    const before = pestLine(agentDraftCageProfile(cagedHome(812, 'LARGE')));
-    expect(before.poolCageSize).toBe('large');
-    expect(cageReasons(before)).toEqual(['large_pool_cage', 'pest_large_or_oversized_pool_cage']);
+  test('the draft prices the cage at Medium, with no large-cage review reason', () => {
+    const rawLookup = pestLine(cagedHome(812, 'LARGE'));
+    expect(rawLookup.poolCageSize).toBe('large');
+    expect(cageReasons(rawLookup)).toEqual(['large_pool_cage', 'pest_large_or_oversized_pool_cage']);
 
-    gate('true');
     const after = pestLine(agentDraftCageProfile(cagedHome(812, 'LARGE')));
     const handSetMedium = pestLine(cagedHome(812, 'MEDIUM'));
     expect(after.poolCageSize).toBe('medium');
     expect(cageReasons(after)).toEqual([]);
     expect(after.perApp).toBe(handSetMedium.perApp);
-    expect(after.perApp).toBeLessThan(before.perApp);
+    expect(after.perApp).toBeLessThan(rawLookup.perApp);
   });
 
-  test('gate on: a cage on a home with no decided pool is not priced', () => {
+  test('a cage on a home with no decided pool is not priced', () => {
     const noPool = cagedHome(704, 'LARGE', { pool: 'NO' });
-    const before = pestLine(agentDraftCageProfile(noPool));
-    expect(before.poolCageSize).toBe('large');
-
-    gate('true');
     const after = pestLine(agentDraftCageProfile(noPool));
     const noCage = pestLine({ pool: 'NO', poolCage: 'NO', poolCageSize: 'NONE' });
     expect(after.poolCageSize).toBe('none');
     expect(after.perApp).toBe(noCage.perApp);
   });
 
-  test('gate on: buildEngineInput itself is untouched (tech estimate tool, moving re-price)', () => {
-    gate('true');
+  test('buildEngineInput itself is untouched (tech estimate tool, moving re-price)', () => {
     const input = buildEngineInput({ intent: intent(), propertyFacts: facts(), context: {}, lookupEnriched: cagedHome(812, 'LARGE') });
     expect(input.features).toMatchObject({ pool: true, poolCage: true, poolCageSize: 'large' });
     const noPool = buildEngineInput({ intent: intent(), propertyFacts: facts(), context: {}, lookupEnriched: cagedHome(704, 'LARGE', { pool: 'NO' }) });
@@ -494,23 +440,12 @@ describe('the call-agent pipeline applies the rule', () => {
     }));
   });
 
-  test('gate off: the lookup\'s Large cage, and a cage with no pool, reach the pricing engine as before', async () => {
-    lookupReturns(cagedHome(812, 'LARGE'));
-    expect(await pricedFeatures()).toMatchObject({ pool: true, poolCage: true, poolCageSize: 'large' });
-
-    jest.clearAllMocks();
-    lookupReturns(cagedHome(704, 'LARGE', { pool: 'NO' }));
-    expect(await pricedFeatures()).toMatchObject({ pool: false, poolCage: true, poolCageSize: 'large' });
-  });
-
-  test('gate on: the cage reaches the pricing engine at Medium', async () => {
-    gate('true');
+  test('the cage reaches the pricing engine at Medium', async () => {
     lookupReturns(cagedHome(812, 'LARGE'));
     expect(await pricedFeatures()).toMatchObject({ pool: true, poolCage: true, poolCageSize: 'medium' });
   });
 
-  test('gate on: a cage with no decided pool does not reach the pricing engine', async () => {
-    gate('true');
+  test('a cage with no decided pool does not reach the pricing engine', async () => {
     lookupReturns(cagedHome(704, 'LARGE', { pool: 'NO' }));
     const features = await pricedFeatures();
     expect(features).toMatchObject({ pool: false, poolCage: false });
