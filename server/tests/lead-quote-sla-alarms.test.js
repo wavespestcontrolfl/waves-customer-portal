@@ -250,6 +250,91 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     expect(updates[0].resolution.binds[0]).toBe('All overdue digital leads were contacted');
   });
 
+  test('runLeadSpeedSlaAlarm preserves manually dismissed lead IDs and covers leads spanning closed weekends', async () => {
+    // Friday Dec 4 2026 21:00 ET (= Dec 5 02:00 UTC); Sat Dec 5 & Sun Dec 6 closed -> due Mon Dec 7 08:15 ET (= Dec 7 13:15 UTC).
+    const mondayMorning = new Date('2026-12-07T13:20:00Z'); // 08:20 ET, ~59h after submission (>48h)
+    const weekendCal = { start: '08:00', end: '20:00', closed: new Set(['2026-12-05', '2026-12-06']) };
+    const fridayLead = {
+      id: 'lead-weekend',
+      first_name: 'Riley',
+      last_name: 'Grant',
+      phone: '9415550177',
+      status: 'new',
+      first_contact_channel: 'website_quote',
+      first_contact_at: '2026-12-05T02:00:00Z',
+      created_at: '2026-12-05T02:00:00Z',
+    };
+    let capturedSince = null;
+    const connWeekend = makeFakeConn({
+      leads: (op, state) => {
+        const sinceRaw = (state.raws || []).find((r) => r.sql.includes('COALESCE(first_contact_at, created_at) >= ?'));
+        if (sinceRaw) capturedSince = sinceRaw.binds[0];
+        return [fridayLead];
+      },
+      notifications: (op) => (op === 'first' ? null : []),
+      estimates: () => [],
+    });
+    raiseAdminAlert.mockResolvedValueOnce({ id: 'notif-wknd', suppressed: false });
+    const wkndRes = await runLeadSpeedSlaAlarm({
+      now: mondayMorning,
+      conn: connWeekend,
+      calendar: weekendCal,
+      judgeLeadsFn: jest.fn().mockResolvedValue(new Map([['lead-weekend', { skip: 'no_contact_evidence' }]])),
+    });
+    expect(wkndRes).toMatchObject({ skipped: false, overdue: 1, alerted: 1 });
+    expect(capturedSince.getTime()).toBeLessThan(new Date(fridayLead.first_contact_at).getTime());
+
+    // Admin marks the bell Done manually while lead-weekend is still unworked -> next tick must NOT re-ring!
+    raiseAdminAlert.mockClear();
+    const dismissedUpdates = [];
+    const connDismissed = makeFakeConn({
+      leads: () => [fridayLead],
+      notifications: (op, state, patch) => {
+        if (op === 'first') {
+          return {
+            id: 'notif-wknd',
+            done_at: '2026-12-07T13:21:00Z',
+            metadata: { overdue_lead_ids: ['lead-weekend'] },
+          };
+        }
+        if (op === 'update') { dismissedUpdates.push(patch); return 1; }
+        return [];
+      },
+      estimates: () => [],
+    });
+    const repeatRes = await runLeadSpeedSlaAlarm({
+      now: new Date('2026-12-07T13:25:00Z'),
+      conn: connDismissed,
+      calendar: weekendCal,
+      judgeLeadsFn: jest.fn().mockResolvedValue(new Map([['lead-weekend', { skip: 'no_contact_evidence' }]])),
+    });
+    expect(repeatRes).toMatchObject({ skipped: false, overdue: 1, alerted: 0, closed: 0 });
+    expect(raiseAdminAlert).not.toHaveBeenCalled();
+    expect(dismissedUpdates).toHaveLength(0);
+
+    // Once a genuinely NEW overdue lead joins, it rings again.
+    const secondLead = { ...fridayLead, id: 'lead-second', phone: '9415550188', first_name: 'Alex' };
+    raiseAdminAlert.mockResolvedValueOnce({ id: 'notif-wknd-2', suppressed: false });
+    const connNewLead = makeFakeConn({
+      leads: () => [fridayLead, secondLead],
+      notifications: (op) => (op === 'first'
+        ? { id: 'notif-wknd', done_at: '2026-12-07T13:21:00Z', metadata: { overdue_lead_ids: ['lead-weekend'] } }
+        : []),
+      estimates: () => [],
+    });
+    const newRes = await runLeadSpeedSlaAlarm({
+      now: new Date('2026-12-07T13:30:00Z'),
+      conn: connNewLead,
+      calendar: weekendCal,
+      judgeLeadsFn: jest.fn().mockResolvedValue(new Map([
+        ['lead-weekend', { skip: 'no_contact_evidence' }],
+        ['lead-second', { skip: 'no_contact_evidence' }],
+      ])),
+    });
+    expect(newRes).toMatchObject({ skipped: false, overdue: 2, alerted: 1, closed: 0 });
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+  });
+
   test('runUnsentDraftQuotesAlarm posts daily EOD bell and skips closed holidays', async () => {
     const now = new Date('2026-12-01T22:30:00Z'); // 5:30 PM ET
     const holidayRes = await runUnsentDraftQuotesAlarm({

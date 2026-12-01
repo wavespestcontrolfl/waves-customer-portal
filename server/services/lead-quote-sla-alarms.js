@@ -29,7 +29,10 @@ const { phoneIdentityKey } = require('../utils/phone');
 const DIGITAL_LEAD_CHANNELS = Object.freeze(['website_quote', 'form', 'email']);
 const LEAD_SLA_MINUTES = 15;
 const LEAD_WINDOW_MS = 24 * 60 * 60 * 1000;
-const LEAD_LOOKBACK_MS = 48 * 60 * 60 * 1000;
+// Match callback-cards staffedDeadline's 60-day closed-day span (followup-sla-watcher.js)
+// so leads submitted before closed weekends or multi-day holidays remain eligible when office hours resume.
+const CLOSED_SPAN_DAYS = 60;
+const LEAD_LOOKBACK_MS = LEAD_WINDOW_MS + CLOSED_SPAN_DAYS * 24 * 60 * 60 * 1000;
 const DRAFT_MIN_AGE_MS = 15 * 60 * 1000;
 const DRAFT_MAX_AGE_MS = 48 * 60 * 60 * 1000;
 const DAY_OPEN = '08:00';
@@ -82,7 +85,7 @@ function isWithinOfficeHoursET(now = new Date(), calendar = OPEN_CALENDAR) {
 
 async function loadOfficeCalendar(conn, from, now = new Date()) {
   const { getBlackoutLayers } = require('./scheduling/blackout-dates');
-  const { dates } = await getBlackoutLayers(etDateString(from), etDateString(addETDays(now, 14)), conn);
+  const { dates } = await getBlackoutLayers(etDateString(from), etDateString(addETDays(now, CLOSED_SPAN_DAYS)), conn);
   return { start: DAY_OPEN, end: DAY_CLOSE, closed: dates };
 }
 
@@ -275,7 +278,7 @@ async function emptiedLeadResolution(conn, shownIds, { judgeLeadsFn = null } = {
 }
 
 async function closeLeadSpeedBell(conn, latest, meta, resolution, now) {
-  await conn('notifications').where({ id: latest.id }).whereNull('done_at').update({
+  await conn('notifications').where({ id: latest.id }).update({
     ...NotificationService._private.doneColumns({
       by: 'lead-speed-sla',
       resolution,
@@ -311,8 +314,9 @@ async function retirePreviousLeadBells(conn, currentKey, now) {
 async function publishLeadSpeedBell(conn, unworked, now, { judgeLeadsFn = null } = {}) {
   const latest = await loadLatestLeadSpeedBell(conn);
   const meta = parseMeta(latest?.metadata);
-  const active = Boolean(latest && !latest.done_at && !meta.emptied);
-  const shown = active ? (meta.overdue_lead_ids || []).map(String) : [];
+  // Preserve shown IDs even when an admin manually marked the bell Done (done_at set,
+  // meta.emptied unset) so unchanged overdue leads never re-ring every 5 minutes.
+  const shown = latest && !meta.emptied ? (meta.overdue_lead_ids || []).map(String) : [];
   const ids = unworked.map((l) => String(l.id)).sort();
   const fresh = ids.filter((id) => !shown.includes(id));
 
@@ -333,8 +337,9 @@ async function publishLeadSpeedBell(conn, unworked, now, { judgeLeadsFn = null }
   if (!ids.length) {
     const resolution = await emptiedLeadResolution(conn, shown, { judgeLeadsFn });
     await closeLeadSpeedBell(conn, latest, meta, resolution, now);
-    return { alerted: 0, closed: 1 };
+    return { alerted: 0, closed: latest.done_at ? 0 : 1 };
   }
+  if (latest.done_at) return { alerted: 0, closed: 0 };
 
   const alert = composeLeadSpeedAlert(unworked, now);
   if (isUnchangedLeadBell(alert, latest, ids, shown)) return { alerted: 0, closed: 0 };
@@ -351,14 +356,14 @@ async function publishLeadSpeedBell(conn, unworked, now, { judgeLeadsFn = null }
 async function settleOpenLeadBellAfterHours(conn, now, { judgeLeadsFn = null } = {}) {
   const latest = await loadLatestLeadSpeedBell(conn);
   const meta = parseMeta(latest?.metadata);
-  const shown = latest && !latest.done_at && !meta.emptied ? (meta.overdue_lead_ids || []).map(String) : [];
+  const shown = latest && !meta.emptied ? (meta.overdue_lead_ids || []).map(String) : [];
   if (!shown.length) return 0;
   const rows = await conn('leads').whereIn('id', shown).select(LEAD_SELECT_COLS);
   const stillNew = rows.filter(isUnworkedDigitalLeadRow);
   const contacted = stillNew.length ? await findContactedLeadIds(conn, stillNew, { judgeLeadsFn }) : new Set();
   if (stillNew.some((l) => !contacted.has(String(l.id)))) return 0;
   await closeLeadSpeedBell(conn, latest, meta, 'All overdue digital leads were contacted', now);
-  return 1;
+  return latest.done_at ? 0 : 1;
 }
 
 async function runLeadSpeedSlaAlarm({ now = new Date(), conn = db, calendar = null, judgeLeadsFn = null } = {}) {
@@ -375,8 +380,8 @@ async function runLeadSpeedSlaAlarm({ now = new Date(), conn = db, calendar = nu
     .whereNull('response_time_minutes')
     .whereIn('first_contact_channel', DIGITAL_LEAD_CHANNELS)
     .whereRaw('COALESCE(first_contact_at, created_at) >= ?', [since])
-    .orderByRaw('COALESCE(first_contact_at, created_at) asc')
-    .limit(100);
+    .orderByRaw('COALESCE(first_contact_at, created_at) desc')
+    .limit(200);
   const rows = await excludeInternalTestLeads(query, conn).select(LEAD_SELECT_COLS);
 
   const candidates = selectOverdueDigitalLeads(rows, { now, calendar: cal });

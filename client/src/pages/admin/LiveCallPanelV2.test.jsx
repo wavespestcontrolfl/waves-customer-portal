@@ -280,7 +280,7 @@ describe("LiveCallPanelV2", () => {
     expect(quoteLink.getAttribute("href")).toContain("serviceInterest=Quarterly+Pest+Control");
 
     const slot1 = screen.getByRole("link", { name: "Book Wed Dec 2 at 9 AM" });
-    expect(slot1).toHaveAttribute("href", "/admin/dispatch?book=1&date=2026-12-02&windowStart=09%3A00");
+    expect(slot1).toHaveAttribute("href", "/admin/dispatch?tab=schedule&book=1&date=2026-12-02&windowStart=09%3A00");
     expect(screen.getByTestId("live-call-two-time-prompt")).toHaveTextContent(
       'Offer 2 times: "Would Wed Dec 2 at 9 AM or Thu Dec 3 at 11 AM work better?"',
     );
@@ -309,15 +309,15 @@ describe("LiveCallPanelV2", () => {
     expect(screen.getByRole("link", { name: "Open Draft Quote" })).toHaveAttribute("href", "/admin/estimates?editEstimateId=est-draft-9");
     expect(screen.getByRole("link", { name: "Book Wed Dec 2 at 9 AM" })).toHaveAttribute(
       "href",
-      "/admin/dispatch?book=1&customer=cust-1&date=2026-12-02&windowStart=09%3A00",
+      "/admin/dispatch?tab=schedule&book=1&customer=cust-1&date=2026-12-02&windowStart=09%3A00",
     );
     expect(screen.queryByTestId("live-call-two-time-prompt")).not.toBeInTheDocument();
 
-    // Sent open quote links to estimateId and fallback Book Slot omits invalid date/window.
+    // Sent open quote links to estimateId and fallback Book Slot routes to Schedule tab while omitting invalid date/window.
     expect(buildQuoteActionUrl({ copilot: { action_context: { open_estimate_id: "est-sent-2", open_estimate_status: "sent" } } }))
       .toBe("/admin/estimates?estimateId=est-sent-2");
     expect(buildBookActionUrl({ customer: { id: "cust-1" } }, { date: "bad", window_start: "9:30" }))
-      .toBe("/admin/dispatch?book=1&customer=cust-1");
+      .toBe("/admin/dispatch?tab=schedule&book=1&customer=cust-1");
   });
 
   it("formats the running time as m:ss", () => {

@@ -317,7 +317,7 @@ export function buildQuoteActionUrl(call) {
 }
 
 export function buildBookActionUrl(call, slot = null) {
-  const params = new URLSearchParams({ book: "1" });
+  const params = new URLSearchParams({ tab: "schedule", book: "1" });
   const safeCall = Object(call);
   const ctx = Object(Object(safeCall.copilot).action_context);
   const customerId = ctx.customer_id || Object(safeCall.customer).id;
