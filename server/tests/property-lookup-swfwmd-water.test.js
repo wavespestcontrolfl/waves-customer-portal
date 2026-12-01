@@ -30,24 +30,35 @@ describe('swfwmd-water.js geometry, FLUCCS classification, and fail-open contrac
     else process.env.SWFWMD_WATER_DISABLED = savedDisabled;
   });
 
-  test('buildSearchEnvelope expands residential parcel polygon by 50 ft and falls back to 75 ft point for missing or giant master parcels', () => {
-    // ~100ft x 100ft lot in Sarasota
-    const lotPolygon = [[
-      [-82.5300, 27.3300],
-      [-82.5297, 27.3300],
-      [-82.5297, 27.3303],
-      [-82.5300, 27.3303],
-      [-82.5300, 27.3300],
+  test('buildSearchGeometry sends true parcel polygon + 50 ft distance and falls back to 75 ft point for missing, degenerate, or giant master parcels', () => {
+    // Rotated diamond residential lot (~140ft across, intentionally unclosed ring to verify auto-close)
+    const diamondPolygon = [[
+      [-82.5300, 27.3302],
+      [-82.5298, 27.3304],
+      [-82.5296, 27.3302],
+      [-82.5298, 27.3300],
     ]];
-    const lotEnv = swfwmdPrivate.buildSearchEnvelope({ lat: 27.33015, lng: -82.52985, polygon: lotPolygon });
-    expect(lotEnv.geometryMode).toBe('parcel_50ft');
-    expect(lotEnv.bufferFt).toBe(50);
-    expect(lotEnv.envelope.xmin).toBeLessThan(-82.5300);
-    expect(lotEnv.envelope.xmax).toBeGreaterThan(-82.5297);
-    expect(lotEnv.envelope.ymin).toBeLessThan(27.3300);
-    expect(lotEnv.envelope.ymax).toBeGreaterThan(27.3303);
+    const lotGeom = swfwmdPrivate.buildSearchGeometry({ lat: 27.3302, lng: -82.5298, polygon: diamondPolygon });
+    expect(lotGeom.geometryMode).toBe('parcel_50ft');
+    expect(lotGeom.geometryType).toBe('esriGeometryPolygon');
+    expect(lotGeom.distanceFt).toBe(50);
+    expect(lotGeom.bufferFt).toBe(50);
+    expect(lotGeom.geometry.rings).toHaveLength(1);
+    expect(lotGeom.geometry.rings[0]).toHaveLength(5);
+    expect(lotGeom.geometry.rings[0][4]).toEqual([-82.5300, 27.3302]);
 
-    // Giant 2,000ft condo/HOA master parcel falls back to +/-75ft point around geocoded unit
+    // Degenerate collinear polygon falls back to 75 ft point buffer
+    const collinear = [[
+      [-82.5300, 27.3300],
+      [-82.5299, 27.3301],
+      [-82.5298, 27.3302],
+    ]];
+    const degenGeom = swfwmdPrivate.buildSearchGeometry({ lat: 27.3301, lng: -82.5299, polygon: collinear });
+    expect(degenGeom.geometryMode).toBe('point_75ft');
+    expect(degenGeom.geometryType).toBe('esriGeometryPoint');
+    expect(degenGeom.distanceFt).toBe(75);
+
+    // Giant 2,000ft condo/HOA master parcel falls back to 75ft point around geocoded unit
     const masterPolygon = [[
       [-82.535, 27.330],
       [-82.528, 27.330],
@@ -55,13 +66,16 @@ describe('swfwmd-water.js geometry, FLUCCS classification, and fail-open contrac
       [-82.535, 27.336],
       [-82.535, 27.330],
     ]];
-    const masterEnv = swfwmdPrivate.buildSearchEnvelope({ lat: 27.331, lng: -82.531, polygon: masterPolygon });
-    expect(masterEnv.geometryMode).toBe('point_75ft');
-    expect(masterEnv.bufferFt).toBe(75);
+    const masterGeom = swfwmdPrivate.buildSearchGeometry({ lat: 27.331, lng: -82.531, polygon: masterPolygon });
+    expect(masterGeom.geometryMode).toBe('point_75ft');
+    expect(masterGeom.geometryType).toBe('esriGeometryPoint');
+    expect(masterGeom.distanceFt).toBe(75);
+    expect(masterGeom.geometry).toEqual({ x: -82.531, y: 27.331, spatialReference: { wkid: 4326 } });
 
-    // Missing polygon falls back to +/-75ft point
-    const ptEnv = swfwmdPrivate.buildSearchEnvelope({ lat: 27.331, lng: -82.531, polygon: null });
-    expect(ptEnv.geometryMode).toBe('point_75ft');
+    // Missing polygon falls back to 75ft point
+    const ptGeom = swfwmdPrivate.buildSearchGeometry({ lat: 27.331, lng: -82.531, polygon: null });
+    expect(ptGeom.geometryMode).toBe('point_75ft');
+    expect(ptGeom.geometryType).toBe('esriGeometryPoint');
   });
 
   test('classifyFluccsWaterFeatures maps FLUCCS 5000-6999 with canal/bay > wetland > lake/pond priority', () => {
@@ -110,21 +124,38 @@ describe('swfwmd-water.js geometry, FLUCCS classification, and fail-open contrac
     ]).nearWater).toBe(false);
   });
 
-  test('lookupWaterGisByParcel returns checked hit/zero-hit, honors kill switch, and fails open on error', async () => {
+  test('lookupWaterGisByParcel sends POST polygon/point distance queries, honors kill switch, and fails open on error', async () => {
+    const diamond = [[
+      [-82.5300, 27.3302],
+      [-82.5298, 27.3304],
+      [-82.5296, 27.3302],
+      [-82.5298, 27.3300],
+      [-82.5300, 27.3302],
+    ]];
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         features: [{ attributes: { FLUCCSCODE: 5300, FLUCSDESC: 'RESERVOIRS' } }],
       }),
     });
-    const hit = await lookupWaterGisByParcel({ lat: 27.40, lng: -82.40 });
+    const hit = await lookupWaterGisByParcel({ lat: 27.3302, lng: -82.5298, polygon: diamond });
     expect(hit).toMatchObject({
       checked: true,
       nearWater: true,
       waterProximity: 'LAKE_ADJACENT',
       waterDistance: 'ADJACENT',
+      geometryMode: 'parcel_50ft',
       source: 'swfwmd_lulc_2023',
     });
+    const [reqUrl, reqOpts] = global.fetch.mock.calls[0];
+    expect(reqUrl).toMatch(/LandUseLandCoverPost2014\/MapServer\/3\/query$/);
+    expect(reqOpts.method).toBe('POST');
+    const bodyParams = new URLSearchParams(reqOpts.body);
+    expect(bodyParams.get('geometryType')).toBe('esriGeometryPolygon');
+    expect(bodyParams.get('distance')).toBe('50');
+    expect(bodyParams.get('units')).toBe('esriSRUnit_Foot');
+    expect(bodyParams.get('returnGeometry')).toBe('false');
+    expect(JSON.parse(bodyParams.get('geometry')).rings).toEqual(diamond);
 
     global.fetch = jest.fn().mockResolvedValue({
       ok: true,
@@ -136,8 +167,13 @@ describe('swfwmd-water.js geometry, FLUCCS classification, and fail-open contrac
       nearWater: false,
       waterProximity: 'NONE',
       waterDistance: 'NONE',
+      geometryMode: 'point_75ft',
       source: 'swfwmd_lulc_2023',
     });
+    const ptParams = new URLSearchParams(global.fetch.mock.calls[0][1].body);
+    expect(ptParams.get('geometryType')).toBe('esriGeometryPoint');
+    expect(ptParams.get('distance')).toBe('75');
+    expect(ptParams.get('units')).toBe('esriSRUnit_Foot');
 
     // Fail-open on network/HTTP error by default, rethrow when asked (canary)
     global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 503 });

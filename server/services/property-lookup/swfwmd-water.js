@@ -7,9 +7,11 @@
  * ponds/reservoirs, bays/estuaries, marshes/wetlands) covering Manatee,
  * Sarasota, Charlotte, and Hillsborough counties.
  *
- * Queries an envelope expanded by 50 ft around the FDOR parcel boundary
- * (falling back to +/- 75 ft around the geocoded point when no parcel polygon
- * is available or the parcel spans > 600 ft such as an HOA/condo master lot).
+ * Queries SWFWMD with the FDOR parcel polygon and ArcGIS server-side
+ * `distance=50` ft (`esriSRUnit_Foot`) buffer so rotated/irregular lots are
+ * measured from the actual parcel edge rather than an axis-aligned bounding
+ * box (falling back to a 75-ft point buffer when no valid parcel polygon is
+ * available or the parcel spans > 600 ft such as an HOA/condo master lot).
  *
  * Cached 180 days on property_record._waterGis (sibling pattern to _floodZone
  * / fema-nfhl.js). A clean zero-hit persists { checked: true, nearWater: false }
@@ -31,10 +33,12 @@ const DEFAULT_SWFWMD_WATER_URL = 'https://www25.swfwmd.state.fl.us/arcgis12/rest
 const DEFAULT_SWFWMD_WATER_TIMEOUT_MS = 3500;
 const WATER_OUT_FIELDS = ['FLUCCSCODE', 'FLUCSDESC'];
 const WATER_WHERE = 'FLUCCSCODE >= 5000 AND FLUCCSCODE < 7000';
+const WATER_DISTANCE_UNITS = 'esriSRUnit_Foot';
 const FEET_PER_DEG_LAT = 364000;
 const PARCEL_BUFFER_FT = 50;
 const POINT_FALLBACK_BUFFER_FT = 75;
 const MAX_PARCEL_SPAN_FT = 600;
+const MIN_RING_TWICE_AREA_DEG2 = 1e-12;
 
 function swfwmdWaterUrl() {
   return process.env.SWFWMD_WATER_URL || DEFAULT_SWFWMD_WATER_URL;
@@ -54,49 +58,77 @@ function coarseCoord(value) {
   return Number.isFinite(value) ? Number(value.toFixed(2)) : null;
 }
 
-function polygonBounds(polygon) {
+function ringHasArea(ring) {
+  let twiceArea = 0;
+  for (let i = 0; i < ring.length - 1; i++) {
+    twiceArea += ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
+  }
+  return Math.abs(twiceArea) > MIN_RING_TWICE_AREA_DEG2;
+}
+
+function normalizePolygonRing(ring) {
+  if (!Array.isArray(ring) || ring.length < 3) return null;
+  const pts = [];
+  for (const pt of ring) {
+    if (!Array.isArray(pt) || pt.length < 2) continue;
+    const lng = Number(pt[0]);
+    const lat = Number(pt[1]);
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+    pts.push([lng, lat]);
+  }
+  if (pts.length < 3) return null;
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  if (first[0] !== last[0] || first[1] !== last[1]) {
+    pts.push([first[0], first[1]]);
+  }
+  return pts.length >= 4 && ringHasArea(pts) ? pts : null;
+}
+
+function normalizePolygonRings(polygon) {
   if (!Array.isArray(polygon) || !polygon.length) return null;
+  const rings = [];
+  for (const ring of polygon) {
+    const normalized = normalizePolygonRing(ring);
+    if (normalized) rings.push(normalized);
+  }
+  return rings.length ? rings : null;
+}
+
+function polygonBounds(rings) {
+  if (!Array.isArray(rings) || !rings.length) return null;
   let xmin = Infinity;
   let ymin = Infinity;
   let xmax = -Infinity;
   let ymax = -Infinity;
-  let count = 0;
-  for (const ring of polygon) {
-    if (!Array.isArray(ring)) continue;
+  for (const ring of rings) {
     for (const pt of ring) {
-      if (!Array.isArray(pt) || pt.length < 2) continue;
-      const lng = Number(pt[0]);
-      const lat = Number(pt[1]);
-      if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
-      if (lng < xmin) xmin = lng;
-      if (lng > xmax) xmax = lng;
-      if (lat < ymin) ymin = lat;
-      if (lat > ymax) ymax = lat;
-      count++;
+      if (pt[0] < xmin) xmin = pt[0];
+      if (pt[0] > xmax) xmax = pt[0];
+      if (pt[1] < ymin) ymin = pt[1];
+      if (pt[1] > ymax) ymax = pt[1];
     }
   }
-  return count >= 3 ? { xmin, ymin, xmax, ymax } : null;
+  return Number.isFinite(xmin) ? { xmin, ymin, xmax, ymax } : null;
 }
 
-function buildSearchEnvelope({ lat, lng, polygon = null, bufferFt = PARCEL_BUFFER_FT }) {
+function buildSearchGeometry({ lat, lng, polygon = null, bufferFt = PARCEL_BUFFER_FT }) {
   const buf = Number.isFinite(bufferFt) && bufferFt > 0 ? bufferFt : PARCEL_BUFFER_FT;
-  const bounds = polygonBounds(polygon);
+  const rings = normalizePolygonRings(polygon);
+  const bounds = rings ? polygonBounds(rings) : null;
   if (bounds) {
     const midLat = (bounds.ymin + bounds.ymax) / 2;
     const cosLat = Math.max(0.2, Math.cos((midLat * Math.PI) / 180));
     const widthFt = (bounds.xmax - bounds.xmin) * FEET_PER_DEG_LAT * cosLat;
     const heightFt = (bounds.ymax - bounds.ymin) * FEET_PER_DEG_LAT;
     if (Math.max(widthFt, heightFt) <= MAX_PARCEL_SPAN_FT) {
-      const dLat = buf / FEET_PER_DEG_LAT;
-      const dLng = buf / (FEET_PER_DEG_LAT * cosLat);
       return {
-        envelope: {
-          xmin: bounds.xmin - dLng,
-          ymin: bounds.ymin - dLat,
-          xmax: bounds.xmax + dLng,
-          ymax: bounds.ymax + dLat,
+        geometry: {
+          rings,
           spatialReference: { wkid: 4326 },
         },
+        geometryType: 'esriGeometryPolygon',
+        distanceFt: buf,
         bufferFt: buf,
         geometryMode: 'parcel_50ft',
       };
@@ -104,18 +136,15 @@ function buildSearchEnvelope({ lat, lng, polygon = null, bufferFt = PARCEL_BUFFE
   }
 
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  const cosLat = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
   const fb = POINT_FALLBACK_BUFFER_FT;
-  const dLat = fb / FEET_PER_DEG_LAT;
-  const dLng = fb / (FEET_PER_DEG_LAT * cosLat);
   return {
-    envelope: {
-      xmin: lng - dLng,
-      ymin: lat - dLat,
-      xmax: lng + dLng,
-      ymax: lat + dLat,
+    geometry: {
+      x: lng,
+      y: lat,
       spatialReference: { wkid: 4326 },
     },
+    geometryType: 'esriGeometryPoint',
+    distanceFt: fb,
     bufferFt: fb,
     geometryMode: 'point_75ft',
   };
@@ -167,7 +196,7 @@ async function lookupWaterGisByParcel({ lat, lng, polygon = null } = {}, options
     return null;
   }
 
-  const search = buildSearchEnvelope({ lat, lng, polygon, bufferFt: options.bufferFt });
+  const search = buildSearchGeometry({ lat, lng, polygon, bufferFt: options.bufferFt });
   if (!search) return null;
 
   const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
@@ -177,10 +206,12 @@ async function lookupWaterGisByParcel({ lat, lng, polygon = null } = {}, options
   const params = new URLSearchParams({
     f: 'json',
     where: WATER_WHERE,
-    geometry: JSON.stringify(search.envelope),
-    geometryType: 'esriGeometryEnvelope',
+    geometry: JSON.stringify(search.geometry),
+    geometryType: search.geometryType,
     inSR: '4326',
     spatialRel: 'esriSpatialRelIntersects',
+    distance: String(search.distanceFt),
+    units: WATER_DISTANCE_UNITS,
     outFields: WATER_OUT_FIELDS.join(','),
     returnGeometry: 'false',
   });
@@ -190,7 +221,12 @@ async function lookupWaterGisByParcel({ lat, lng, polygon = null } = {}, options
   const t0 = Date.now();
 
   try {
-    const resp = await fetch(`${swfwmdWaterUrl()}?${params.toString()}`, { signal: controller.signal });
+    const resp = await fetch(swfwmdWaterUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+      signal: controller.signal,
+    });
     if (!resp.ok) throw new Error(`SWFWMD LULC ${resp.status}`);
     const data = await resp.json();
     if (data?.error) throw new Error(`SWFWMD LULC error: ${data.error.message || data.error.code}`);
@@ -229,8 +265,9 @@ module.exports = {
   lookupWaterGisByParcel,
   swfwmdWaterTimeoutMs,
   _private: {
+    normalizePolygonRings,
     polygonBounds,
-    buildSearchEnvelope,
+    buildSearchGeometry,
     classifyFluccsWaterFeatures,
     isSwfwmdWaterDisabled,
     PARCEL_BUFFER_FT,
