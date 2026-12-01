@@ -74,11 +74,11 @@ describe('auto-dispatch rain pass', () => {
     const [category, spec, opts] = d.raiseAdminAlert.mock.calls[0];
     expect(category).toBe('schedule');
     const composed = require('../services/admin-alert-compose').composeAdminAlert(spec);
-    expect(composed.headline).toBe("Schedule — move Test Person's visit out of rain");
+    expect(composed.headline).toMatch(/^Schedule — move .*wet visit/);
     // 10:00 is the last start whose work hour and two drying hours end before the 13:00 rain.
     expect(composed.why).toMatch(/2:00 PM has 80% rain; 10:00 AM is dry and open\.$/);
     expect(spec.link).toBe(`/admin/dispatch?tab=schedule&date=${D1}&appointment=visit-1`);
-    expect(opts.dedupeKey).toBe(`rain-pass:visit-1:${D1}:14:00`);
+    expect(opts.dedupeKey).toBe(`rain-pass:tech:tech-1:${D1}`);
     // A later run rewrites the standing notice (a new chance, a new dry hour) and never rings it again.
     expect(opts.refreshOnDedupe).toBe(true);
     expect(opts.ringOnRefresh({}, { autoCleared: false })).toBe(false);
@@ -159,15 +159,18 @@ describe('auto-dispatch rain pass', () => {
     expect(row).toMatchObject({ wet: true, peak: 80, proposal: '09:00' });
   });
 
-  test('the budget is for the whole day: a run after six notices today rings four more', async () => {
+  test('the budget is for the whole day: a run after six notices today rings four more tech-day alerts', async () => {
     process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
-    const d = deps(Array.from({ length: 7 }, (_, i) => stop({ id: `visit-${i}` })), { keysRungToday: jest.fn(async () => Array.from({ length: 6 }, (_, i) => `rain-pass:earlier-${i}:${D1}:09:00`)) });
+    const d = deps(
+      Array.from({ length: 7 }, (_, i) => stop({ id: `visit-${i}`, technician_id: `tech-${i}` })),
+      { keysRungToday: jest.fn(async () => Array.from({ length: 6 }, (_, i) => `rain-pass:tech:earlier-${i}:${D1}`)) },
+    );
     expect(await runRainPass({ now: NOW, db: {}, deps: d })).toMatchObject({ wet: 7, noticed: 4, deferred: 3 });
   });
 
   test('a notice rings once a day: closed and wet again the same day, it waits for a later day', async () => {
     process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
-    const d = deps([stop()], { keysRungToday: jest.fn(async () => [`rain-pass:visit-1:${D1}:14:00`]) });
+    const d = deps([stop()], { keysRungToday: jest.fn(async () => [`rain-pass:tech:tech-1:${D1}`]) });
     expect(await runRainPass({ now: NOW, db: {}, deps: d })).toMatchObject({ wet: 1, noticed: 0, deferred: 1 });
     expect(d.raiseAdminAlert).not.toHaveBeenCalled();
   });
@@ -180,16 +183,16 @@ describe('auto-dispatch rain pass', () => {
     expect(pair(2, 1).id).toBe('visit-a');
   });
 
-  test('a storm rings at most ten new notices a day; a standing notice is rewritten outside the budget', async () => {
+  test('a storm rings at most ten new tech-day notices a day; a standing notice is rewritten outside the budget', async () => {
     process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
-    const rows = Array.from({ length: 13 }, (_, i) => stop({ id: `visit-${i}` }));
+    const rows = Array.from({ length: 13 }, (_, i) => stop({ id: `visit-${i}`, technician_id: `tech-${i}` }));
     const d = deps(rows);
-    d.episodes.openAdminAlertKeys = jest.fn(async () => [`rain-pass:visit-12:${D1}:14:00`]);
-    d.raiseAdminAlert = jest.fn(async (_category, _spec, opts) => (opts.dedupeKey.includes('visit-12:')
+    d.episodes.openAdminAlertKeys = jest.fn(async () => [`rain-pass:tech:tech-12:${D1}`]);
+    d.raiseAdminAlert = jest.fn(async (_category, _spec, opts) => (opts.dedupeKey.includes('tech-12:')
       ? { notification: { id: 'old' }, deduped: true, refreshed: true, rung: false } : { notification: { id: 'new' } }));
     expect(await runRainPass({ now: NOW, db: {}, deps: d })).toEqual({ ran: true, checked: 13, wet: 13, noticed: 10, deferred: 2, closed: 0 });
     // The standing notice is rewritten with no version: only its content can change it.
-    const standingOpts = d.raiseAdminAlert.mock.calls.find(([, , opts]) => opts.dedupeKey.includes('visit-12:'))[2];
+    const standingOpts = d.raiseAdminAlert.mock.calls.find(([, , opts]) => opts.dedupeKey.includes('tech-12:'))[2];
     expect(standingOpts.dedupeVersion).toBeUndefined();
     // A quiet rewrite does not use the budget: it stamps no ring day.
     expect(standingOpts.metadata).not.toHaveProperty('rang_on');
@@ -198,15 +201,15 @@ describe('auto-dispatch rain pass', () => {
 
   test('a standing notice is closed when its visit reads dry, and kept when its forecast cannot be read', async () => {
     process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
-    const key = (id) => `rain-pass:${id}:${D1}:14:00`;
+    const key = (tech) => `rain-pass:tech:${tech}:${D1}`;
     const allDry = hourlyFor([]);
-    const d = deps([stop(), stop({ id: 'visit-2', point: { lat: 27.5, lng: -82.4 } })], {
+    const d = deps([stop({ technician_id: 'tech-1' }), stop({ id: 'visit-2', technician_id: 'tech-2', point: { lat: 27.5, lng: -82.4 } })], {
       // visit-2's point has no reading for 15:00.
       hourlyRain: jest.fn(async (lat) => (lat === 27.5 ? allDry.filter((h) => !h.startTime.startsWith(`${D1}T15`)) : allDry)),
     });
-    d.episodes.openAdminAlertKeys = jest.fn(async () => [key('visit-1'), key('visit-2')]);
+    d.episodes.openAdminAlertKeys = jest.fn(async () => [key('tech-1'), key('tech-2')]);
     expect(await runRainPass({ now: NOW, db: {}, deps: d })).toMatchObject({ wet: 0, noticed: 0, closed: 1 });
-    expect(d.episodes.closeAdminAlertKeys.mock.calls[0].slice(1, 3)).toEqual([[key('visit-1')], 'no_longer_in_rain']);
+    expect(d.episodes.closeAdminAlertKeys.mock.calls[0].slice(1, 3)).toEqual([[key('tech-1')], 'no_longer_in_rain']);
   });
 
   test('an add-on that is outdoor work makes a rain-OK visit outdoor', async () => {
@@ -223,22 +226,22 @@ describe('auto-dispatch rain pass', () => {
     await runRainPass({ now: NOW, db: {}, deps: d });
     const [, spec, opts] = d.raiseAdminAlert.mock.calls[0];
     expect(spec.why).toMatch(/^Mosquito Treatment /);
-    expect(opts.detail).toMatch(/Mosquito Treatment on /);
+    expect(opts.detail).toMatch(/Mosquito Treatment/);
   });
 
   test('a standing notice is closed when its visit becomes rain-OK work', async () => {
     process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
     const d = deps([stop({ service_type: 'WDO Inspection', service_key_snapshot: 'wdo_inspection' })]);
-    d.episodes.openAdminAlertKeys = jest.fn(async () => [`rain-pass:visit-1:${D1}:14:00`]);
+    d.episodes.openAdminAlertKeys = jest.fn(async () => [`rain-pass:tech:tech-1:${D1}`]);
     expect(await runRainPass({ now: NOW, db: {}, deps: d })).toMatchObject({ wet: 0, closed: 1 });
   });
 
   test('a standing notice whose visit is no longer on that slot (moved, parked, under way, cancelled) is closed', async () => {
     process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
-    // The pass reads only live visits: the old slot's visit is simply not there. One other stop is wet.
-    const d = deps([stop({ id: 'visit-9' })]);
-    const gone = `rain-pass:visit-1:${D1}:14:00`;
-    d.episodes.openAdminAlertKeys = jest.fn(async () => [gone, `rain-pass:visit-9:${D1}:14:00`]);
+    // The pass reads only live visits: tech-1's old visit is gone, while tech-9 still has a wet stop.
+    const d = deps([stop({ id: 'visit-9', technician_id: 'tech-9' })]);
+    const gone = `rain-pass:tech:tech-1:${D1}`;
+    d.episodes.openAdminAlertKeys = jest.fn(async () => [gone, `rain-pass:tech:tech-9:${D1}`]);
     d.raiseAdminAlert = jest.fn(async () => ({ notification: { id: 'old' }, deduped: true }));
     expect(await runRainPass({ now: NOW, db: {}, deps: d })).toMatchObject({ wet: 1, noticed: 0, closed: 1 });
     expect(d.episodes.closeAdminAlertKeys.mock.calls[0][1]).toEqual([gone]);
@@ -255,11 +258,11 @@ describe('auto-dispatch rain pass', () => {
     expect(opts.metadata.rang_on).toBe(TODAY);
   });
 
-  test('a grouped stop is keyed by its visit id, whatever its members or their order', async () => {
+  test('a grouped stop consolidates into one tech-day key regardless of member order', async () => {
     process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
     const d = deps([stop({ visit_id: 'stop-1' }), stop({ id: 'visit-0', visit_id: 'stop-1' })]);
     await runRainPass({ now: NOW, db: {}, deps: d });
-    expect(d.raiseAdminAlert.mock.calls[0][2].dedupeKey).toBe(`rain-pass:stop-1:${D1}:14:00`);
+    expect(d.raiseAdminAlert.mock.calls[0][2].dedupeKey).toBe(`rain-pass:tech:tech-1:${D1}`);
   });
 
   test('two rows of one customer at the same premise, point and window with no visit id are one stop, with no phantom hour', async () => {
@@ -331,9 +334,55 @@ describe('auto-dispatch rain pass', () => {
     const raiseAdminAlert = jest.fn()
       .mockRejectedValueOnce(new Error('db down'))
       .mockResolvedValueOnce({ notification: { id: 'n1' }, deduped: true });
-    const d = deps([stop(), stop({ id: 'visit-2' })], { raiseAdminAlert });
+    const d = deps([stop({ technician_id: 'tech-1' }), stop({ id: 'visit-2', technician_id: 'tech-2' })], { raiseAdminAlert });
     expect(await runRainPass({ now: NOW, db: {}, deps: d })).toEqual({ ran: true, checked: 2, wet: 2, noticed: 0, deferred: 0, closed: 0 });
     expect(raiseAdminAlert).toHaveBeenCalledTimes(2);
+  });
+
+  describe('2026-12-01 rain dispatch fixes: too_soon retention, live ASOS observed rain, and 1 bell per tech', () => {
+    test('too_soon never auto-closes a standing bell right before rain hits', async () => {
+      process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
+      const d = deps([stop({ scheduled_date: TODAY, window_start: '09:00:00', window_end: '10:00:00' })], {
+        leadMinutes: 120,
+      });
+      d.episodes.openAdminAlertKeys = jest.fn(async () => [`rain-pass:tech:tech-1:${TODAY}`, `rain-pass:visit-1:${TODAY}:09:00`]);
+      const res = await runRainPass({ now: parseETDateTime(`${TODAY}T07:30`), db: {}, deps: d });
+      expect(res.closed).toBe(0);
+      expect(d.episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
+    });
+
+    test('live airport ASOS observed rain/thunder keeps today wet even when NWS reads 60% with no thunder tag', async () => {
+      process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
+      const subThreshold = hourlyFor([]).map((h) => ({ ...h, rainChance: 60 }));
+      const d = deps([stop({ scheduled_date: TODAY, window_start: '10:00:00', window_end: '11:00:00' })], {
+        hourlyRain: jest.fn(async () => subThreshold),
+        observedRain: jest.fn(async () => ({ SRQ: { 8: 0.15, 9: 0.50 }, _thunder: { SRQ: { 9: true } } })),
+      });
+      const res = await runRainPass({ now: parseETDateTime(`${TODAY}T09:00`), db: {}, deps: d });
+      expect(res).toMatchObject({ ran: true, wet: 1, noticed: 1 });
+      const [, spec] = d.raiseAdminAlert.mock.calls[0];
+      expect(spec.why).toMatch(/observed thunderstorm/i);
+    });
+
+    test('consolidates multiple wet stops into 1 bell per tech and holds today until 1h before first wet stop', async () => {
+      process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
+      const wetAllDay = hourlyFor([8, 9, 10, 11, 12, 13, 14]);
+      const todayStops = [
+        stop({ id: 'a1', technician_id: 'adam', scheduled_date: TODAY, window_start: '08:00:00', window_end: '09:00:00' }),
+        stop({ id: 'a2', technician_id: 'adam', scheduled_date: TODAY, window_start: '09:00:00', window_end: '10:00:00' }),
+        stop({ id: 'a3', technician_id: 'adam', scheduled_date: TODAY, window_start: '10:00:00', window_end: '11:00:00' }),
+        stop({ id: 'b1', technician_id: 'tech2', scheduled_date: TODAY, window_start: '09:00:00', window_end: '10:00:00' }),
+      ];
+      // At 5:30 AM, both techs are > 60 min before first stop -> held (0 rung, 2 deferred)
+      const early = deps(todayStops, { hourlyRain: jest.fn(async () => wetAllDay), observedRain: jest.fn(async () => null) });
+      expect(await runRainPass({ now: parseETDateTime(`${TODAY}T05:30`), db: {}, deps: early })).toMatchObject({ wet: 4, noticed: 0, deferred: 2 });
+      // At 7:00 AM, Adam (8 AM first stop) rings 1 consolidated bell for all 3 stops; Tech 2 (9 AM) still holds until 8 AM
+      const seven = deps(todayStops, { hourlyRain: jest.fn(async () => wetAllDay), observedRain: jest.fn(async () => null) });
+      expect(await runRainPass({ now: parseETDateTime(`${TODAY}T07:00`), db: {}, deps: seven })).toMatchObject({ wet: 4, noticed: 1, deferred: 1 });
+      expect(seven.raiseAdminAlert).toHaveBeenCalledTimes(1);
+      expect(seven.raiseAdminAlert.mock.calls[0][2].dedupeKey).toBe(`rain-pass:tech:adam:${TODAY}`);
+      expect(seven.raiseAdminAlert.mock.calls[0][2].metadata.wet_count).toBe(3);
+    });
   });
 
   describe('the default forecast read (no hourlyRain dep): free NWS only', () => {

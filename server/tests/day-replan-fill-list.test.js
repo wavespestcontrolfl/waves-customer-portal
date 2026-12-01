@@ -323,6 +323,12 @@ describe('leads that asked for a look (owner *1a*)', () => {
     expect(id('Lawn Care Service + Rodent Inspection Service + WDO Inspection')).toBe('svc-rodent');
     // Any other ask needs a price first: a plan service, a one-time job, a treatment, or no ask.
     for (const ask of ['Pest Control Service', 'One-Time Pest Control', 'Termite Treatment', '', null]) expect(id(ask)).toBeNull();
+    // Indoor / rain-OK pest leads map to an inspection or assessment visit so wet days surface them ($0).
+    expect(id('Rodent Control')).toBe('svc-rodent');
+    expect(id('Termite Monitoring')).toBe('svc-assess');
+    expect(id('Cockroach Treatment')).toBe('svc-assess');
+    expect(id('Bed Bugs')).toBe('svc-assess');
+    expect(id('Wildlife Trapping')).toBe('svc-assess');
     // Only what the Schedule button offers: an inspection off the list is not booked from here.
     expect(id('WDO Inspection', CATALOG.filter((row) => row.id !== 'svc-wdo'))).toBeNull();
     // No assessment on the list: the next part of the ask is still read.

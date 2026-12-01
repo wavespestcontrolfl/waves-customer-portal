@@ -74,7 +74,7 @@ const { dayDepartureMinutes } = require('../scheduling/departure-time');
 const { shiftDateStr } = require('../auto-dispatch/dates');
 const { isUnplacedDueDate } = require('../auto-dispatch/move-rules');
 const mowingDays = require('../auto-dispatch/mowing-days');
-const { rainFitFor, isWetWindow, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, RAIN_PCT } = require('../scheduling/rain-fit');
+const { RAIN_OK_KEYS, rainFitFor, isWetWindow, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, RAIN_PCT } = require('../scheduling/rain-fit');
 const { ZONE_COORDS } = require('../scheduling/forecast-zones');
 const { loadReminderOffIds } = require('../auto-dispatch/reminder-off');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
@@ -158,6 +158,28 @@ async function openEstimates(conn, now) {
  * names the ask, as on the Leads screen (routes/admin-leads.js serviceDisplayFor): a staff edit changes the text but
  * keeps leads.service_key, so the key can name a service the lead no longer asks for. Pure.
  */
+// Indoor / rain-OK pest leads that qualify for an on-site assessment / inspection visit even on rainy days
+// (owner 2026-12-01 rain dispatch scope Step 1: surface Rodent, Cockroach, Bed Bug, Termite Monitoring/Bait, and Wildlife leads).
+// Outdoor / needs-quote asks (e.g. Pest Control Service, One-Time Pest Control, Termite Treatment) remain excluded.
+const INDOOR_LEAD_PATTERNS = [
+  { re: /\b(?:rodent|rats?|mice|mouse)\b/i, preferredKeys: ['rodent_inspection'] },
+  { re: /\btermite\s+(?:monitoring|bait)\b/i, preferredKeys: ['termite_inspection', 'termite_monitoring'] },
+  { re: /\b(?:cockroach|german\s+(?:cock)?roach|bed\s*bugs?|wildlife|trapping)\b/i, preferredKeys: [] },
+];
+
+function matchIndoorRainOkLead(part, catalog, assessment) {
+  const rainOkRow = catalog.find((r) => RAIN_OK_KEYS.has(r.service_key)
+    && [part, `${part} service`].includes(String(r.name || '').trim().toLowerCase()));
+  if (rainOkRow) return rainOkRow;
+  const hit = INDOOR_LEAD_PATTERNS.find(({ re }) => re.test(part));
+  if (!hit) return null;
+  for (const key of hit.preferredKeys) {
+    const row = catalog.find((r) => r.service_key === key);
+    if (row) return row;
+  }
+  return assessment;
+}
+
 function leadVisit(serviceInterest, catalog) {
   const assessment = catalog.find(isAssessmentServiceRow) || null;
   const inspections = catalog.filter((row) => row.category === 'inspection' && !isAssessmentServiceRow(row));
@@ -169,6 +191,8 @@ function leadVisit(serviceInterest, catalog) {
     }
     const row = inspections.find((r) => [part, `${part} service`].includes(String(r.name || '').trim().toLowerCase()));
     if (row) return row;
+    const indoor = matchIndoorRainOkLead(part, catalog, assessment);
+    if (indoor) return indoor;
   }
   return null;
 }

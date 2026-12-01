@@ -923,6 +923,63 @@ describe('live mode (true)', () => {
     expect(r.quarantinedIds.has('sib-9')).toBe(true);
     expect(r.strandedIds.has('sib-9')).toBe(true);
   });
+
+  test('scatters multiple wet stops across distinct dry slots instead of piling onto one slot', async () => {
+    const { state } = await liveStateWith();
+    const s1 = visit({ id: 'v-scatter-1' });
+    const s2 = visit({ id: 'v-scatter-2' });
+    const s3 = visit({ id: 'v-scatter-3' });
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({
+      candidates: [
+        cand('2026-12-02', 't1', '09:00'),
+        cand('2026-12-02', 't1', '10:00'),
+        cand('2026-12-02', 't1', '11:00'),
+      ],
+    });
+    for (const s of [s1, s2, s3]) {
+      await rainTerm.note(state, { service: s, prefs: {}, ctx: {}, guard: flexGuard(s), evalResult: freshEval(), run });
+    }
+    const r = liveRun({ rainTerm: state });
+    const helpers = liveHelpers();
+    await rainTerm.applyLiveMoves(r, helpers);
+    expect(helpers.applyMove).toHaveBeenCalledTimes(3);
+    const chosenStarts = helpers.applyMove.mock.calls.map((c) => c[1].start_time);
+    expect(chosenStarts).toEqual(['09:00', '10:00', '11:00']);
+    // Proofreader was only called on each stop's actual non-claimed slot
+    expect(helpers.checkProofreader.mock.calls.map((c) => c[1].start_time)).toEqual(['09:00', '10:00', '11:00']);
+  });
+
+  test('GATE_AUTO_DISPATCH_RAIN_TERM_73H enables landing on dry day 3-4 while default off keeps 5-day floor', async () => {
+    // TODAY is 2026-11-26 04:10 ET -> 2026-11-30 is 4 days out (inside 5-day floor, outside 73h floor)
+    const dryDay4Only = { ...WET_DAYS, '2026-12-02': 85, '2026-11-30': 10 };
+    process.env[ENV] = 'true';
+    const state4 = await rainTerm.start(run, { read: async () => hoursFor(dryDay4Only), readBackup: async () => null, readAlerts: async () => [] });
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-11-30', 't1', '10:00')] });
+
+    // Gate OFF: 5-day floor rejects day 4
+    delete process.env.GATE_AUTO_DISPATCH_RAIN_TERM_73H;
+    const vOff = visit({ id: 'v-73-off', scheduled_date: '2026-11-29' });
+    await rainTerm.note(state4, { service: vOff, prefs: {}, ctx: {}, guard: flexGuard(vOff), evalResult: freshEval(), run });
+    expect(rainTerm.hasLiveCandidate(state4, vOff)).toBe(false);
+
+    // Gate ON: 73h floor queues dry day 4 (73+ hours ahead)
+    process.env.GATE_AUTO_DISPATCH_RAIN_TERM_73H = 'true';
+    try {
+      const vOn = visit({ id: 'v-73-on', scheduled_date: '2026-11-29' });
+      const ev = freshEval();
+      await rainTerm.note(state4, { service: vOn, prefs: {}, ctx: {}, guard: flexGuard(vOn), evalResult: ev, run });
+      expect(rainTerm.hasLiveCandidate(state4, vOn)).toBe(true);
+      expect(ev.audit.constraints.rain_term.used_73h_floor).toBe(true);
+      const r = liveRun({ rainTerm: state4 });
+      const helpers = liveHelpers();
+      await rainTerm.applyLiveMoves(r, helpers);
+      expect(helpers.applyMove).toHaveBeenCalledTimes(1);
+      expect(helpers.applyMove.mock.calls[0][0].use73h).toBe(true);
+      expect(helpers.applyMove.mock.calls[0][1].date).toBe('2026-11-30');
+    } finally {
+      delete process.env.GATE_AUTO_DISPATCH_RAIN_TERM_73H;
+    }
+  });
 });
 
 describe('no paid road call', () => {

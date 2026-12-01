@@ -111,14 +111,16 @@ function paced(task, { now = Date.now, sleep = (ms) => new Promise((r) => setTim
  * read this run", never "no rain" and never a reason to give up on a score. An object (even one with missing hours) is a
  * successful read. Kept 10 minutes; a failure is never kept.
  */
-function fetchHourlyObs(day, { fetchFn = fetch, timeoutMs = FETCH_MS, now = Date.now, sleep, paceMs } = {}) {
-  const hit = cache.get(day);
+function fetchHourlyObs(day, { fetchFn = fetch, timeoutMs = FETCH_MS, now = Date.now, sleep, paceMs, includeSpeci = false } = {}) {
+  const cacheKey = includeSpeci ? `${day}:speci` : day;
+  const hit = cache.get(cacheKey);
   if (hit && now() - hit.at < CACHE_MS) return hit.promise;
   const [y1, m1, d1] = day.split('-');
   const [y2, m2, d2] = dayAfter(day).split('-');
   const stations = Object.keys(STATIONS).map((s) => `station=${s}`).join('&');
+  const reportTypes = includeSpeci ? 'report_type=3&report_type=4' : 'report_type=3';
   const url = `${ASOS_URL}?${stations}&data=p01i&data=wxcodes&year1=${y1}&month1=${Number(m1)}&day1=${Number(d1)}`
-    + `&year2=${y2}&month2=${Number(m2)}&day2=${Number(d2)}&hour2=0&minute2=30&tz=America%2FNew_York&format=onlycomma&latlon=no&missing=M&trace=T&report_type=3`;
+    + `&year2=${y2}&month2=${Number(m2)}&day2=${Number(d2)}&hour2=0&minute2=30&tz=America%2FNew_York&format=onlycomma&latlon=no&missing=M&trace=T&${reportTypes}`;
   const promise = paced(async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -136,9 +138,40 @@ function fetchHourlyObs(day, { fetchFn = fetch, timeoutMs = FETCH_MS, now = Date
       clearTimeout(timer);
     }
   }, { now, sleep, paceMs }).catch(() => null);
-  cache.set(day, { at: now(), promise });
-  promise.then((obs) => { if (!obs && cache.get(day)?.promise === promise) cache.delete(day); });
+  cache.set(cacheKey, { at: now(), promise });
+  promise.then((obs) => { if (!obs && cache.get(cacheKey)?.promise === promise) cache.delete(cacheKey); });
   return promise;
+}
+
+const LIVE_HOUR_WET_IN = 0.05;
+const LIVE_TWO_HOUR_WET_IN = 0.10;
+
+/**
+ * Live observed-rain check at `point` for the current ET hour and the previous hour
+ * (used by rain-pass so a live downpour or ASOS thunderstorm keeps morning rain alerts alive
+ * even if NWS drops a thunder label mid-storm). Pure; returns { wet, inches, thunder, station }.
+ */
+function liveRainAt(obs, point, nowHour) {
+  if (!obs || !point || !Number.isFinite(nowHour)) return { wet: false, inches: null, thunder: false, station: null };
+  const stations = stationsNear(point);
+  const hours = nowHour > 0 ? [nowHour, nowHour - 1] : [nowHour];
+  let total = 0;
+  let maxHour = 0;
+  let anyRead = false;
+  let thunder = false;
+  for (const h of hours) {
+    const reading = readHourObs(obs, stations, h);
+    if (reading.thunder) thunder = true;
+    if (reading.inches != null) {
+      anyRead = true;
+      total += reading.inches;
+      maxHour = Math.max(maxHour, reading.inches);
+    }
+  }
+  const rounded = anyRead ? Math.round(total * 100) / 100 : null;
+  const wet = thunder || (anyRead && (maxHour >= LIVE_HOUR_WET_IN || total >= LIVE_TWO_HOUR_WET_IN));
+  const station = stations.find((s) => hours.some((h) => Number.isFinite(obs?.[s]?.[h]) || obs?._thunder?.[s]?.[h] === true)) || null;
+  return { wet, inches: rounded, thunder, station };
 }
 
 /**
@@ -277,11 +310,14 @@ function dayChances(hours, day, afterHours) {
 
 module.exports = {
   MEASURABLE_IN,
+  LIVE_HOUR_WET_IN,
+  LIVE_TWO_HOUR_WET_IN,
   STATIONS,
   AREA_STATIONS,
   WORK_HOURS,
   parseObs,
   fetchHourlyObs,
+  liveRainAt,
   tallyHours,
   measureAreas,
   wetDayFrom,

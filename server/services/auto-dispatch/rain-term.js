@@ -108,11 +108,20 @@ const REASONS = {
   FOUND_73H_UNSURE: 'drier_date_with_73h_floor_5day_uncertain',
 };
 
-// The call-time gate reader, tolerant of a suite that mocks feature-gates whole.
+// The call-time gate readers, tolerant of a suite that mocks feature-gates whole.
 function modeOf() {
   const { autoDispatchRainTermMode } = require('../../config/feature-gates');
   return typeof autoDispatchRainTermMode === 'function' ? autoDispatchRainTermMode() : 'off';
 }
+
+function floor73hEnabled() {
+  const { autoDispatchRainTerm73hLive } = require('../../config/feature-gates');
+  return typeof autoDispatchRainTerm73hLive === 'function' && autoDispatchRainTerm73hLive() === true;
+}
+
+const MAX_CANDIDATE_SLOTS = 24;
+const MAX_FALLBACK_ALTERNATES = 6;
+const slotKeyOf = (slot, fallbackTechId) => `${slot.technician_id || fallbackTechId || ''}|${toDateStr(slot.date)}|${String(slot.start_time || '').slice(0, 5)}`;
 
 const clamp01 = (n) => Math.min(1, Math.max(0, n));
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -504,11 +513,18 @@ async function searchVerdict({
   let r73 = await firstFree(opts73, check);
   // Any slot valid under the 5-day floor is valid under 73 hours when it also starts 73 hours out.
   if (!r73.opt && r5.opt && startsAfterFloor(r5.opt.slot, run)) r73 = r5;
+  const use73h = floor73hEnabled();
+  const activeResult = use73h ? r73 : r5;
+  const activeOpts = use73h ? opts73 : opts5;
+  const row = searchRow(base, {
+    r5, r73, cov5, cov73, grouped,
+  });
+  if (use73h) row.used_73h_floor = true;
   return {
-    row: searchRow(base, {
-      r5, r73, cov5, cov73, grouped,
-    }),
-    bestSlot: r5.opt ? r5.opt.slot : null,
+    row,
+    bestSlot: activeResult.opt ? activeResult.opt.slot : null,
+    candidateSlots: activeOpts.slice(0, MAX_CANDIDATE_SLOTS).map((o) => o.slot),
+    use73h,
   };
 }
 
@@ -518,20 +534,29 @@ async function judge(args, state, lead) {
   const area = areaOf(service);
   const wet = area && state.forecast.has(area) ? state.forecast.get(area).get(date) : null;
   const base = rowFor(service, area || null, lead, wet, {}, state.mode);
-  if (!area) return { row: { ...base, reason: REASONS.NO_AREA }, bestSlot: null };
-  if (wet == null) return { row: { ...base, reason: REASONS.NO_FORECAST }, bestSlot: null };
+  if (!area) return { row: { ...base, reason: REASONS.NO_AREA }, bestSlot: null, candidateSlots: [], use73h: false };
+  if (wet == null) return { row: { ...base, reason: REASONS.NO_FORECAST }, bestSlot: null, candidateSlots: [], use73h: false };
   base.current.score = round2(wet * trustFor(lead));
   if (state.partial.has(`${area}|${date}`)) base.current.partial_forecast = true;
-  if (wet * trustFor(lead) < WET_SCORE) return { row: { ...base, reason: REASONS.DRY }, bestSlot: null };
-  if (!(await isOutdoor(service))) return { row: { ...base, reason: REASONS.INDOOR }, bestSlot: null };
+  if (wet * trustFor(lead) < WET_SCORE) return { row: { ...base, reason: REASONS.DRY }, bestSlot: null, candidateSlots: [], use73h: false };
+  if (!(await isOutdoor(service))) return { row: { ...base, reason: REASONS.INDOOR }, bestSlot: null, candidateSlots: [], use73h: false };
   return searchVerdict(args, state, base, area, await movesWithOthers(service));
 }
 
-function queueLiveCandidate(state, args, row, bestSlot) {
-  if (state.mode !== MODE_LIVE || !bestSlot || !row.would_move) return;
+function queueLiveCandidate(state, args, row, bestSlot, { candidateSlots = [], use73h = false } = {}) {
+  const eligible = use73h ? row.would_move_73h : row.would_move;
+  if (state.mode !== MODE_LIVE || !bestSlot || !eligible) return;
   if (args.evalResult.kind !== 'no_change' || args.evalResult.conflict) return;
   state.liveCandidates.set(String(args.service.id), {
-    service: args.service, prefs: args.prefs, ctx: args.ctx, guard: args.guard, evalResult: args.evalResult, bestSlot, row,
+    service: args.service,
+    prefs: args.prefs,
+    ctx: args.ctx,
+    guard: args.guard,
+    evalResult: args.evalResult,
+    bestSlot,
+    candidateSlots: candidateSlots.length ? candidateSlots : [bestSlot],
+    use73h,
+    row,
   });
 }
 
@@ -559,10 +584,14 @@ async function note(state, args) {
   state.counts.in_range += 1;
   let row;
   let bestSlot = null;
+  let candidateSlots = [];
+  let use73h = false;
   try {
     const verdict = await judge(args, state, lead);
     row = verdict.row;
     bestSlot = verdict.bestSlot || null;
+    candidateSlots = verdict.candidateSlots || [];
+    use73h = verdict.use73h === true;
   } catch (err) {
     state.counts.errors += 1;
     row = {
@@ -571,7 +600,7 @@ async function note(state, args) {
   }
   tallyVerdict(state, row);
   args.evalResult.audit.constraints = { ...args.evalResult.audit.constraints, rain_term: row };
-  queueLiveCandidate(state, args, row, bestSlot);
+  queueLiveCandidate(state, args, row, bestSlot, { candidateSlots, use73h });
 }
 
 function hasLiveCandidate(state, service) {
@@ -593,6 +622,53 @@ function sortLiveCandidates(candidates) {
     || (((a.row.best_5day && a.row.best_5day.expected) || 0) - ((b.row.best_5day && b.row.best_5day.expected) || 0)));
 }
 
+function activeWindowFor(entry, run) {
+  if (entry.use73h) {
+    const bands = bandsFor(entry.service, entry.guard, run);
+    return bands ? bands.pending73h : (entry.ctx && entry.ctx.tierWindow);
+  }
+  return entry.ctx && entry.ctx.tierWindow;
+}
+
+function slotAllowedByBand(entry, slot, run) {
+  const win = activeWindowFor(entry, run);
+  if (win && !flexTier.flexWindowAdmits(win, toDateStr(entry.service.scheduled_date), toDateStr(slot.date))) {
+    return false;
+  }
+  if (entry.use73h && !startsAfterFloor(slot, run)) return false;
+  return true;
+}
+
+async function pickAvailableSlot(entry, run, claimedSlots) {
+  const pool = [entry.bestSlot, ...(entry.candidateSlots || [])].filter(Boolean);
+  const seen = new Set();
+  const distinct = [];
+  for (const slot of pool) {
+    const key = slotKeyOf(slot, entry.service.technician_id);
+    if (seen.has(key) || claimedSlots.has(key)) continue;
+    seen.add(key);
+    if (!slotAllowedByBand(entry, slot, run)) continue;
+    distinct.push(slot);
+  }
+  if (!distinct.length) return { chosen: null, alternates: [] };
+  // If the first candidate was not already claimed and no earlier rain move landed yet, keep it without extra DB probe.
+  if (claimedSlots.size === 0 && distinct[0] === entry.bestSlot) {
+    return { chosen: distinct[0], alternates: distinct.slice(1, 1 + MAX_FALLBACK_ALTERNATES) };
+  }
+  const memo = new Map();
+  let probes = 0;
+  for (let i = 0; i < distinct.length; i += 1) {
+    const slot = distinct[i];
+    if (probes >= MAX_OCCUPANCY_CHECKS) break;
+    probes += 1;
+    const free = await slotFree(slot, { service: entry.service, ctx: entry.ctx, run, memo });
+    if (free === true) {
+      return { chosen: slot, alternates: distinct.slice(i + 1, i + 1 + MAX_FALLBACK_ALTERNATES) };
+    }
+  }
+  return { chosen: null, alternates: [] };
+}
+
 async function precheckLiveMove(entry, run, helpers) {
   const live = await helpers.revalidatePlacement(entry.service);
   if (!live.ok) {
@@ -606,8 +682,7 @@ async function precheckLiveMove(entry, run, helpers) {
   if (limited) {
     return { ok: false, reason_code: limited.reason_code, reason_description: limited.reason_description, apply_status: 'move_limit' };
   }
-  if (entry.ctx && entry.ctx.tierWindow
-    && !flexTier.flexWindowAdmits(entry.ctx.tierWindow, toDateStr(entry.service.scheduled_date), toDateStr(entry.bestSlot.date))) {
+  if (!slotAllowedByBand(entry, entry.bestSlot, run)) {
     return { ok: false, reason_code: 'RAIN_TERM_WINDOW_CHANGED', reason_description: `Drier date ${toDateStr(entry.bestSlot.date)} is no longer inside the visit's flex window`, apply_status: 'window_changed' };
   }
   const unitSize = await helpers.unitMoveSize(entry.service, entry.bestSlot);
@@ -728,17 +803,38 @@ async function logLiveError(entry, state, run, helpers, err, checked) {
   }).catch(() => {});
 }
 
-async function applyOneLiveMove(entry, state, run, helpers) {
+async function applyOneLiveMove(entry, state, run, helpers, claimedSlots = new Set()) {
   if (isAlreadyHandled(run, String(entry.service.id))) return;
   let checked = null;
   try {
-    const pre = await precheckLiveMove(entry, run, helpers);
-    if (!pre.ok) { await logLiveBlocked(entry, state, run, helpers, pre); return; }
-    const proof = await helpers.checkProofreader(entry, entry.bestSlot, run);
+    if (run.totals.changed >= run.config.maxChangesPerRun) {
+      await logLiveBlocked(entry, state, run, helpers, {
+        action: 'recommended',
+        reason_code: 'MAX_CHANGES_REACHED',
+        reason_description: `Per-run change cap ${run.config.maxChangesPerRun} reached (rain move held)`,
+        apply_status: 'cap_held',
+      });
+      return;
+    }
+    const picked = await pickAvailableSlot(entry, run, claimedSlots);
+    if (!picked.chosen) {
+      await logLiveBlocked(entry, state, run, helpers, {
+        reason_code: 'SLOT_TAKEN',
+        reason_description: 'All drier candidate slots were already claimed earlier in this run',
+        apply_status: 'slot_taken',
+      });
+      return;
+    }
+    const targetEntry = { ...entry, bestSlot: picked.chosen, alternateCandidates: picked.alternates };
+    const pre = await precheckLiveMove(targetEntry, run, helpers);
+    if (!pre.ok) { await logLiveBlocked(targetEntry, state, run, helpers, pre); return; }
+    const proof = await helpers.checkProofreader(targetEntry, targetEntry.bestSlot, run);
     checked = proof.checked || null;
-    if (!proof.ok) { await logLiveBlocked(entry, state, run, helpers, proof, checked); return; }
-    const result = await helpers.applyMove(entry, entry.bestSlot, checked, run);
-    await logLiveApplied(entry, state, run, helpers, result, checked);
+    if (!proof.ok) { await logLiveBlocked(targetEntry, state, run, helpers, proof, checked); return; }
+    const result = await helpers.applyMove(targetEntry, targetEntry.bestSlot, checked, run);
+    const landed = result && result.appliedSlot ? result.appliedSlot : targetEntry.bestSlot;
+    claimedSlots.add(slotKeyOf(landed, entry.service.technician_id));
+    await logLiveApplied({ ...targetEntry, bestSlot: landed }, state, run, helpers, result, checked);
   } catch (err) {
     await logLiveError(entry, state, run, helpers, err, checked);
   }
@@ -752,8 +848,9 @@ async function applyLiveMoves(run, helpers) {
   const state = run && run.rainTerm;
   if (!state || state.mode !== MODE_LIVE || !run.config || run.config.mode !== 'apply') return;
   if (!state.liveCandidates || state.liveCandidates.size === 0) return;
+  const claimedSlots = new Set();
   for (const entry of sortLiveCandidates(state.liveCandidates.values())) {
-    await applyOneLiveMove(entry, state, run, helpers);
+    await applyOneLiveMove(entry, state, run, helpers, claimedSlots);
   }
 }
 

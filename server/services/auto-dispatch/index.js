@@ -2105,6 +2105,9 @@ async function checkRainTermProofreader(entry, bestSlot, run) {
 
 function applyRainTermMove(entry, bestSlot, checked, run) {
   const { config, totals, lockBoundary } = run;
+  const alternates = Array.isArray(entry.alternateCandidates)
+    ? entry.alternateCandidates.filter((c) => c && c !== bestSlot)
+    : [];
   return applyAutoDispatchMove(entry.service, bestSlot, run.runId, {
     ...config,
     remainingChanges: config.maxChangesPerRun - totals.changed,
@@ -2115,9 +2118,10 @@ function applyRainTermMove(entry, bestSlot, checked, run) {
     sourceConflict: null,
     rejectGrouped: true,
     rainTermOutdoorCheck: true,
+    rainTerm73hFloor: entry.use73h === true,
     startPointFor: (technicianId) => require('./candidate-slots')._internals.scoredStartPoint(entry.ctx, technicianId),
     sourceDayTechnicianId: null,
-    ...moveCheck.writeOptions(checked, { alternateCandidates: [] }),
+    ...moveCheck.writeOptions(checked, { alternateCandidates: alternates }),
   });
 }
 
