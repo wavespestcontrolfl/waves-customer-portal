@@ -2239,10 +2239,20 @@ async function handleVendorInvoice(email, classification) {
 }
 
 async function handleVendorComm(email) {
-  const domain = email.from_address?.split('@')[1];
-  const vendor = domain ? await db('vendor_email_domains').where('domain', domain).first() : null;
+  const { normalizeAddress } = require('./spam-blocker');
+  const mailbox = normalizeAddress(email.from_address);
+  const domain = domainFromAddress(mailbox);
+  const candidates = [mailbox, domain].filter(Boolean);
+  let vendor = null;
+  if (candidates.length) {
+    vendor = await db('vendor_email_domains').whereIn('domain', candidates).first();
+  }
+  let autoAction = vendor ? `vendor_tagged:${vendor.vendor_name}` : 'vendor_unmatched';
+  if (!vendor && await require('./vendor-sender').isVendorWeUse(email).catch(() => false)) {
+    autoAction = 'vendor_tagged:Known vendor';
+  }
   await db('emails').where({ id: email.id }).update({
-    auto_action: vendor ? `vendor_tagged:${vendor.vendor_name}` : 'vendor_unmatched',
+    auto_action: autoAction,
     updated_at: new Date(),
   });
 }

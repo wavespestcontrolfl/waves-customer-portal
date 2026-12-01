@@ -168,7 +168,9 @@ router.get('/inbox', async (req, res) => {
     const parsedPage = Math.max(parseInt(page) || 1, 1);
     const offset = (parsedPage - 1) * parsedLimit;
 
-    let query = db('emails').where('is_archived', is_archived === 'true');
+    let query = category === 'quarantine'
+      ? db('emails').where('auto_action', 'spam_quarantined')
+      : db('emails').where('is_archived', is_archived === 'true');
 
     if (category === 'unread') query = query.where('is_read', false);
     else if (category === 'starred') query = query.where('is_starred', true);
@@ -177,8 +179,8 @@ router.get('/inbox', async (req, res) => {
     else if (category === 'invoices') query = query.where('classification', 'vendor_invoice');
     else if (category === 'customer') query = query.whereIn('classification', ['customer_request', 'scheduling']);
     else if (category === 'complaints') query = query.where('classification', 'complaint');
-    else if (is_read === 'false') query = query.where('is_read', false);
-    else if (is_read === 'true') query = query.where('is_read', true);
+    else if (category !== 'quarantine' && is_read === 'false') query = query.where('is_read', false);
+    else if (category !== 'quarantine' && is_read === 'true') query = query.where('is_read', true);
 
     if (search) {
       query = query.where(function () {
@@ -360,7 +362,13 @@ router.post('/message/:id/trash', async (req, res) => {
     const email = await db('emails').where('id', req.params.id).first();
     if (!email) return res.status(404).json({ error: 'Not found' });
     if (!(await applyInGmail(() => gmailClient.trashMessage(email.gmail_id)))) return res.status(502).json({ error: GMAIL_REFUSED });
-    await db('emails').where('id', req.params.id).update({ is_archived: true });
+    const patch = { is_archived: true };
+    if (['spam_quarantined', 'spam_quarantine_ambiguous'].includes(email.auto_action)) {
+      patch.auto_action = 'spam_trashed_manual';
+      patch.quarantined_at = null;
+      patch.updated_at = new Date();
+    }
+    await db('emails').where('id', req.params.id).update(patch);
     res.json({ trashed: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -630,6 +638,7 @@ router.get('/stats', async (req, res) => {
     const [starred] = await db('emails').where({ is_starred: true, is_archived: false }).count('* as count');
 
     const [todayCount] = await db('emails').where('received_at', '>=', etMidnight()).count('* as count');
+    const [quarantined] = await db('emails').where('auto_action', 'spam_quarantined').count('* as count');
 
     res.json({
       unread: parseInt(unread.count),
@@ -637,6 +646,7 @@ router.get('/stats', async (req, res) => {
       vendor: parseInt(vendor.count),
       starred: parseInt(starred.count),
       today: parseInt(todayCount.count),
+      quarantined: parseInt(quarantined.count),
     });
   } catch (err) {
     res.status(500).json({ error: err.message });

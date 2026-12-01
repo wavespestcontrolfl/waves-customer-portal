@@ -42,9 +42,17 @@ function shouldRestoreInboxAfterCancel(classification, autoAction) {
   return !LEGACY_ARCHIVED_NEWSLETTER_RE.test(autoAction || '');
 }
 const QUARANTINE_HOURS = 24;
-const NUDGE_AFTER_DAYS = 3;
+// Owner Option A (2026-12-01): nudge unanswered customer/lead threads after 2
+// hours (instead of waiting 3 full days) so yesterday's inquiries show in the
+// 7:00 AM morning action list.
+const NUDGE_AFTER_HOURS = 2;
 const NUDGE_WINDOW_DAYS = 10;
 const NUDGE_CATEGORIES = ['customer_request', 'scheduling', 'complaint', 'lead_inquiry'];
+const URGENT_OPS_CATEGORIES = ['vendor_invoice', 'vendor_communication', 'regulatory', 'other', 'review_notification'];
+const URGENT_OPS_SUBJECT_SOURCE = '(?:reauth(?:entication)?|action\\s+required|past\\s+due|payment\\s+(?:failed|declined)|price[- ]match|bid\\s+invite|project\\s+notification|policy\\s+renewal|suspended|account\\s+is\\s+ready|interview\\s+update)';
+const URGENT_OPS_SUBJECT_RE = new RegExp(`\\b${URGENT_OPS_SUBJECT_SOURCE}\\b`, 'i');
+// Postgres ARE word boundaries (\m...\M) so SQL applies the exact same filter BEFORE LIMIT.
+const URGENT_OPS_SUBJECT_PG_RE = `\\m${URGENT_OPS_SUBJECT_SOURCE}\\M`;
 // Mirrors email-actions / spam-blocker (CLOSED_STATUSES in leads-tools).
 const TERMINAL_LEAD_STATUSES = ['won', 'lost', 'disqualified', 'duplicate', 'unresponsive', 'handled'];
 
@@ -732,8 +740,8 @@ async function rescueSpamFolder(now = new Date()) {
  * Inbound conversation mail with no outbound reply — digest fodder, capped
  * so one noisy day can't turn the digest into a triage queue.
  */
-async function collectUnansweredNudges(now = new Date(), limit = 5) {
-  const newest = new Date(now.getTime() - NUDGE_AFTER_DAYS * 86400000);
+async function collectUnansweredNudges(now = new Date(), limit = 10) {
+  const newest = new Date(now.getTime() - NUDGE_AFTER_HOURS * 3600000);
   const oldest = new Date(now.getTime() - NUDGE_WINDOW_DAYS * 86400000);
   // Thread grouping happens IN SQL (latest inbound row per thread) BEFORE
   // any cap — a chatty thread or a pile of answered rows can never consume
@@ -805,6 +813,123 @@ async function collectUnansweredNudges(now = new Date(), limit = 5) {
     }
   }
   return nudges;
+}
+
+function parseExtractedSafe(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Non-archived vendor, regulatory, review, or account emails from the last 24h
+ * that need owner/office attention (urgent flag, unlogged vendor invoice, or
+ * reauth/bid/price-match/renewal/interview subject). Read-only, $0 LLM spend.
+ */
+async function collectUrgentVendorAndAccountItems(now = new Date(), limit = 8) {
+  const since = new Date(now.getTime() - 24 * 3600000);
+  const ownAddress = normalizeAddress(process.env.GMAIL_USER_EMAIL || 'contact@wavespestcontrol.com');
+  const rows = await db('emails')
+    .where('received_at', '>=', since)
+    .where({ is_archived: false })
+    .whereIn('classification', URGENT_OPS_CATEGORIES)
+    .whereRaw("NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'SENT')")
+    .whereRaw("NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'DRAFT')")
+    .whereRaw('LOWER(from_address) <> ?', [ownAddress])
+    .where((q) => {
+      q.whereRaw("COALESCE(extracted_data->>'is_urgent', '') = 'true'")
+        .orWhere((inv) => inv.where('classification', 'vendor_invoice').whereNull('expense_id'))
+        .orWhereRaw("COALESCE(subject, '') ~* ?", [URGENT_OPS_SUBJECT_PG_RE]);
+    })
+    .orderBy('received_at', 'desc')
+    .limit(limit)
+    .select('id', 'from_address', 'from_name', 'subject', 'classification', 'received_at', 'expense_id', 'extracted_data', 'auto_action');
+
+  const picked = [];
+  for (const row of rows || []) {
+    if (picked.length >= limit) break;
+    const data = parseExtractedSafe(row.extracted_data);
+    const isUrgent = data.is_urgent === true;
+    const unloggedInvoice = row.classification === 'vendor_invoice' && !row.expense_id;
+    const urgentSubject = URGENT_OPS_SUBJECT_RE.test(String(row.subject || ''));
+    if (isUrgent || unloggedInvoice || urgentSubject) {
+      picked.push({
+        id: row.id,
+        from_address: row.from_address,
+        from_name: row.from_name,
+        subject: row.subject,
+        classification: row.classification,
+        received_at: row.received_at,
+        reason: unloggedInvoice ? 'unlogged_invoice' : (isUrgent ? 'urgent' : 'action_subject'),
+      });
+    }
+  }
+  return picked;
+}
+
+/**
+ * Senders/subjects currently sitting in Spam Hold so the 7:00 AM morning action
+ * list surfaces them BEFORE the 8:00 PM sweep trashes and auto-blocks them.
+ */
+async function collectPendingQuarantinePreview(limit = 10) {
+  const [countRow] = await db('emails')
+    .where('auto_action', 'spam_quarantined')
+    .count('* as c');
+  const total = parseInt(countRow?.c || 0, 10) || 0;
+  if (total === 0) return { total: 0, items: [] };
+  const items = await db('emails')
+    .where('auto_action', 'spam_quarantined')
+    .orderBy('quarantined_at', 'asc')
+    .limit(limit)
+    .select('id', 'from_address', 'from_name', 'subject', 'quarantined_at');
+  return { total, items: items || [] };
+}
+
+function shortEmailLine(row) {
+  const who = row.from_name || row.from_address || 'Unknown sender';
+  const subj = String(row.subject || '(no subject)').slice(0, 45);
+  return `${who} ("${subj}")`;
+}
+
+/**
+ * Collects the three morning action sections in isolation (a single query
+ * failure degrades that section to empty without blocking the digest).
+ */
+async function collectMorningDigestActionSections(now = new Date()) {
+  let nudges = [];
+  let urgentOps = [];
+  let quarantine = { total: 0, items: [] };
+  try { nudges = await collectUnansweredNudges(now); }
+  catch (e) { logger.warn(`[email-digest] nudge collection failed: ${e.message}`); }
+  try { urgentOps = await collectUrgentVendorAndAccountItems(now); }
+  catch (e) { logger.warn(`[email-digest] urgent ops collection failed: ${e.message}`); }
+  try { quarantine = await collectPendingQuarantinePreview(5); }
+  catch (e) { logger.warn(`[email-digest] quarantine preview failed: ${e.message}`); }
+
+  const segments = [];
+  if (nudges.length) {
+    segments.push(`Awaiting your reply: ${nudges.slice(0, 5).map(shortEmailLine).join('; ')}.`);
+  }
+  if (urgentOps.length) {
+    segments.push(`Vendor/account items: ${urgentOps.slice(0, 5).map(shortEmailLine).join('; ')}.`);
+  }
+  if (quarantine.total > 0) {
+    const preview = quarantine.items.map(shortEmailLine).join('; ');
+    const more = quarantine.total > quarantine.items.length ? ` (+${quarantine.total - quarantine.items.length} more)` : '';
+    segments.push(`Spam Hold (trashes 8 PM): ${preview}${more}.`);
+  }
+  return {
+    nudges,
+    urgentOps,
+    quarantine,
+    hasActionItems: nudges.length > 0 || urgentOps.length > 0 || quarantine.total > 0,
+    text: segments.length ? ` ${segments.join(' ')}` : '',
+  };
 }
 
 /**
@@ -984,6 +1109,8 @@ async function reconcilePendingDrafts(now = new Date()) {
 module.exports = {
   QUARANTINE_LABEL,
   QUARANTINE_HOURS,
+  NUDGE_AFTER_HOURS,
+  URGENT_OPS_SUBJECT_RE,
   isKnownSender,
   hasAlignedAuth,
   hasStrictDmarcPass,
@@ -993,5 +1120,8 @@ module.exports = {
   sweepQuarantine,
   rescueSpamFolder,
   collectUnansweredNudges,
+  collectUrgentVendorAndAccountItems,
+  collectPendingQuarantinePreview,
+  collectMorningDigestActionSections,
   reconcilePendingDrafts,
 };
