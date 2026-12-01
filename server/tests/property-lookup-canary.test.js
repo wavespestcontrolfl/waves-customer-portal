@@ -526,3 +526,26 @@ describe('notification trigger registration', () => {
     expect(trigger.build({}).body).toContain('0 check(s) failing');
   });
 });
+
+describe('checkRecentVisionConfidenceScale ($0 decimal-confidence guard)', () => {
+  const { checkRecentVisionConfidenceScale } = require('../services/property-lookup-canary')._private;
+
+  it('returns ok when no recent lookup stored confidence on a 0..1 decimal scale', async () => {
+    const fakeDb = { raw: jest.fn().mockResolvedValue({ rows: [{ decimal_count: 0 }] }) };
+    const result = await checkRecentVisionConfidenceScale(fakeDb);
+    expect(result).toEqual({ key: 'vision_confidence_scale', status: 'ok', details: [] });
+  });
+
+  it('returns regression (day-1 page, zero PII) when decimal-scale rows appear', async () => {
+    const fakeDb = { raw: jest.fn().mockResolvedValue({ rows: [{ decimal_count: 4 }] }) };
+    const result = await checkRecentVisionConfidenceScale(fakeDb);
+    expect(result.key).toBe('vision_confidence_scale');
+    expect(result.status).toBe('regression');
+    expect(result.details[0]).toContain('4 recent lookup(s)');
+  });
+
+  it('fails open (null) when DB is unavailable or mocked', async () => {
+    const fakeDb = { raw: jest.fn().mockRejectedValue(new Error('no db')) };
+    expect(await checkRecentVisionConfidenceScale(fakeDb)).toBeNull();
+  });
+});

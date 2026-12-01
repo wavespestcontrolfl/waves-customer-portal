@@ -6329,6 +6329,25 @@ re-read first, with the same rule for an undecided answer; any other profile
 prices its own `poolCageSize`, exactly as before the gate. Either way a Large or
 Oversized cage is held as before. The response
 shape does not change; `quote_required` was already a possible answer.
+No-pool screened porch guard (owner 2026-12-01, "fix all"): an unconfirmed lookup
+echo carrying `enrichedProfile.pool` explicitly `"NO"` or `false` alongside
+`poolCage: "YES"` (e.g., a county screened-patio square-footage row on a home
+with no pool) is treated as a patio/lanai rather than a pool cage (matches Admin,
+Customer Portal, and Call Draft), and a cache re-read `poolCage: "YES"` without
+`pool: "YES"` is not inherited. Explicit visitor pool-cage quick-taps that omit
+`pool: "NO"` continue to price as a pool cage.
+Mosquito yard-touching water inputs (owner 2026-12-01, "mosquito flat 10"):
+`/api/public/quote/calculate` reads optional `waterProximity`, `waterDistance`,
+and `hasDock` from the server's cache-only lookup re-read (`trustedTurf`) first,
+and falls back to `enrichedProfile.waterProximity`, `enrichedProfile.waterDistance`,
+and `enrichedProfile.hasDock` only when the cache re-read carries no water
+classification (server lookup owns all three fields atomically so a client
+payload cannot mix a spoofed `waterDistance` onto a server-read waterfront
+parcel). New Mosquito quotes retire the graduated water multiplier and irrigation
+factor and apply a flat `+10%` only when water touches the yard (`ON_PROPERTY` /
+`ADJACENT` or county `hasDock: true`); saved pre-2026-12-01 quotes replay
+unchanged via the server-derived `legacyMosquitoWaterFlat` stamp. No new route,
+auth change, rate-limit change, response key, or PII exposure.
 Returning customer setup fee (`GATE_RETURNING_SETUP_FEE_GAP`, owner
 2026-11-24, "make this a rule"; dark by default;
 `server/services/returning-setup-fee-waiver.js`): gate on, a contact the

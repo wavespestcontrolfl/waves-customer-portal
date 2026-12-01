@@ -1616,6 +1616,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   assertSpecialtyClientFallbackSave(estimateData);
   stampPestAboveTableOnClientFallbackSave(estimateData, { storedEstimateData });
   stampSpecialtyOnClientFallbackSave(estimateData, { storedEstimateData });
+  stampMosquitoWaterFlatOnClientFallbackSave(estimateData, { storedEstimateData });
   // A rodent guarantee row is refused too: the browser cannot set its price (see the function).
   guardWholeHomeSizingOnClientFallbackSave(estimateData, { storedEstimateData });
   // Year-1 no-5% prepay stamp is server-owned on fallback saves too (never browser-forged).
@@ -2249,6 +2250,26 @@ function stampSpecialtyOnClientFallbackSave(estimateData, { storedEstimateData =
     container.pricingMetadata = metadata;
     if (isPlainRecord(container.routingMetadata)) {
       const { legacySpecialty1126: _flag, specialty1126CurrentServices: _list, ...rest } = container.routingMetadata;
+      container.routingMetadata = rest;
+    }
+  }
+}
+
+// Mosquito flat +10% water rule stamp (new quotes only, owner 2026-12-01): server-owned on
+// browser-priced saves too (mosquito rows themselves are refused by assertSpecialtyClientFallbackSave).
+function stampMosquitoWaterFlatOnClientFallbackSave(estimateData, { storedEstimateData = null } = {}) {
+  if (!isPlainRecord(estimateData)) return;
+  const replay = require('./estimate-floor-signal-replay');
+  const legacy = !!storedEstimateData
+    && replay.savedLegacyMosquitoWaterFlatSignal(storedEstimateData).legacyMosquitoWaterFlat === true;
+  const containers = [estimateData.result, estimateData.engineResult].filter(isPlainRecord);
+  for (const container of containers.length ? containers : [estimateData]) {
+    container.pricingMetadata = {
+      ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}),
+      legacyMosquitoWaterFlat: legacy,
+    };
+    if (isPlainRecord(container.routingMetadata)) {
+      const { legacyMosquitoWaterFlat: _flag, ...rest } = container.routingMetadata;
       container.routingMetadata = rest;
     }
   }

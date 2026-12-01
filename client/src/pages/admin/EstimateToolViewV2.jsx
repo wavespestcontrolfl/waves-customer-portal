@@ -584,6 +584,7 @@ function buildTurfRequestProfile(baseProfile, form) {
   // default). Falling back to the lookup here re-priced a number the form
   // no longer showed.
   const dims = formDimensions(form);
+  const manualFields = Array.isArray(form._manualFields) ? form._manualFields : [];
   const profile = {
     ...baseProfile,
     homeSqFt: dims.homeSqFt,
@@ -593,7 +594,7 @@ function buildTurfRequestProfile(baseProfile, form) {
       form.bedArea,
       Number(baseProfile.estimatedBedAreaSf) || 0,
     ),
-    bedAreaSource: form._manualFields?.includes("bedArea") && parseNonNegativeNumber(form.bedArea) !== undefined
+    bedAreaSource: manualFields.includes("bedArea") && parseNonNegativeNumber(form.bedArea) !== undefined
       ? "manual" : baseProfile.bedAreaSource,
     // Provenance for the server's footprintSizeEstimated flag (primary
     // review of PR #4840 r7 P2) — an operator who typed into the Home Sq Ft
@@ -694,6 +695,7 @@ function buildTurfRequestProfile(baseProfile, form) {
   profile.landscapeComplexity =
     form.landscapeComplexity || profile.landscapeComplexity;
   profile.nearWater = form.nearWater === "YES" ? "YES" : "NO";
+  profile.nearWaterManualOverride = manualFields.includes("nearWater");
   profile.propertyType = form.propertyType || profile.propertyType;
   // formIsCommercial computed earlier, above the suite-footprint rule.
   profile.isCommercial = formIsCommercial;
