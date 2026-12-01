@@ -162,6 +162,164 @@ describe('ProfileEditCard', () => {
       fireEvent.click(screen.getByTestId('profile-code-resend'));
       await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Too many profile changes'));
       expect(screen.getByTestId('profile-code-form')).toBeInTheDocument();
+      expect(screen.getByTestId('profile-code-form')).toHaveTextContent(`We sent a code to ${NEW}`);
+      expect(screen.getByTestId('profile-code-resend')).not.toBeDisabled();
+    });
+
+    it('a resend refused as unavailable clears the stale "We sent a code" copy, disables Confirm and Resend, and lets the customer try another email', async () => {
+      const onPendingEmailChange = vi.fn();
+      function ControlledCard() {
+        const [pendingEmail, setPendingEmail] = React.useState('');
+        return (
+          <ProfileEditCard
+            customer={customer}
+            refreshCustomer={vi.fn().mockResolvedValue(undefined)}
+            pendingEmail={pendingEmail}
+            onPendingEmailChange={(next) => { onPendingEmailChange(next); setPendingEmail(next); }}
+          />
+        );
+      }
+      api.updateCustomerProfile.mockResolvedValueOnce({ changed: [], emailPending: { email: NEW, expiresInMinutes: 15 } });
+      render(<ControlledCard />);
+      fireEvent.click(screen.getByTestId('profile-edit-open'));
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: NEW } });
+      fireEvent.click(screen.getByTestId('profile-edit-save'));
+      await screen.findByTestId('profile-code-form');
+      fireEvent.change(screen.getByLabelText('Code'), { target: { value: '123456' } });
+
+      api.updateCustomerProfile.mockRejectedValueOnce(
+        Object.assign(new Error("We can't send email to that address. Please call or text the office."), {
+          status: 409,
+          code: 'email_unavailable_for_code',
+        }),
+      );
+      fireEvent.click(screen.getByTestId('profile-code-resend'));
+
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent("We can't send email to that address."));
+      const form = screen.getByTestId('profile-code-form');
+      expect(form).not.toHaveTextContent('We sent a code');
+      expect(form).toHaveTextContent(`We could not send a code to ${NEW}.`);
+      expect(screen.getByLabelText('Code')).toBeDisabled();
+      expect(screen.getByLabelText('Code')).toHaveValue('');
+      expect(screen.getByTestId('profile-code-confirm')).toBeDisabled();
+      expect(screen.getByTestId('profile-code-resend')).toBeDisabled();
+      expect(onPendingEmailChange).toHaveBeenLastCalledWith('');
+
+      fireEvent.click(screen.getByTestId('profile-code-change-email'));
+      expect(screen.getByTestId('profile-edit-form')).toBeInTheDocument();
+      expect(screen.getByLabelText('Email')).toHaveValue(NEW);
+      expect(screen.queryByRole('alert')).toBeNull();
+
+      const FIXED = 'fixed.address@example.test';
+      api.updateCustomerProfile.mockResolvedValueOnce({ changed: [], emailPending: { email: FIXED, expiresInMinutes: 15 } });
+      fireEvent.change(screen.getByLabelText('Email'), { target: { value: FIXED } });
+      fireEvent.click(screen.getByTestId('profile-edit-save'));
+      await screen.findByTestId('profile-code-form');
+      expect(api.updateCustomerProfile).toHaveBeenLastCalledWith({ email: FIXED });
+      expect(screen.getByTestId('profile-code-form')).toHaveTextContent(`We sent a code to ${FIXED}`);
+    });
+
+    it('closing and reopening the Account menu after a blocked resend does not revive a stale code prompt', async () => {
+      function ControlledHost() {
+        const [pendingEmail, setPendingEmail] = React.useState(NEW);
+        const [openMenu, setOpenMenu] = React.useState(true);
+        return (
+          <div>
+            <button type="button" data-testid="toggle-menu" onClick={() => setOpenMenu((v) => !v)}>Toggle</button>
+            {openMenu && (
+              <ProfileEditCard
+                customer={customer}
+                refreshCustomer={vi.fn().mockResolvedValue(undefined)}
+                pendingEmail={pendingEmail}
+                onPendingEmailChange={setPendingEmail}
+              />
+            )}
+          </div>
+        );
+      }
+      render(<ControlledHost />);
+      api.updateCustomerProfile.mockRejectedValueOnce(
+        Object.assign(new Error("We can't send email to that address. Please call or text the office."), {
+          status: 409,
+          code: 'email_unavailable_for_code',
+        }),
+      );
+      fireEvent.click(screen.getByTestId('profile-code-resend'));
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent("We can't send email to that address."));
+      fireEvent.click(screen.getByTestId('toggle-menu'));
+      fireEvent.click(screen.getByTestId('toggle-menu'));
+      expect(screen.queryByTestId('profile-code-form')).toBeNull();
+      expect(screen.getByTestId('profile-edit-open')).toBeInTheDocument();
+    });
+
+    it('a resend that fails at the mail provider clears the stale prompt, keeps Resend enabled without cooldown, and lets a retry succeed', async () => {
+      await startEmailChange();
+      api.updateCustomerProfile.mockRejectedValueOnce(
+        Object.assign(new Error('We could not send the code. Please try again in a moment.'), {
+          status: 502,
+          code: 'code_send_failed',
+        }),
+      );
+      fireEvent.click(screen.getByTestId('profile-code-resend'));
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('could not send the code'));
+      expect(screen.getByTestId('profile-code-form')).not.toHaveTextContent('We sent a code');
+      expect(screen.getByTestId('profile-code-form')).toHaveTextContent(`We could not send a new code to ${NEW}.`);
+      expect(screen.getByLabelText('Code')).toBeDisabled();
+      expect(screen.getByTestId('profile-code-confirm')).toBeDisabled();
+      expect(screen.getByTestId('profile-code-resend')).not.toBeDisabled();
+
+      api.updateCustomerProfile.mockResolvedValueOnce({ changed: [], emailPending: { email: NEW, expiresInMinutes: 15 } });
+      fireEvent.click(screen.getByTestId('profile-code-resend'));
+      await waitFor(() => expect(screen.getByTestId('profile-code-form')).toHaveTextContent(`We sent a code to ${NEW}`));
+      expect(screen.getByLabelText('Code')).not.toBeDisabled();
+      expect(screen.getByTestId('profile-code-resend')).toBeDisabled();
+    });
+
+    it('a retry after code_send_failed when another tab already confirmed the email closes as Saved and refreshes', async () => {
+      const refreshCustomer = await startEmailChange();
+      api.updateCustomerProfile.mockRejectedValueOnce(
+        Object.assign(new Error('We could not send the code. Please try again in a moment.'), {
+          status: 502,
+          code: 'code_send_failed',
+        }),
+      );
+      fireEvent.click(screen.getByTestId('profile-code-resend'));
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('could not send the code'));
+
+      api.updateCustomerProfile.mockResolvedValueOnce({ changed: [] });
+      fireEvent.click(screen.getByTestId('profile-code-resend'));
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/^Saved\.$/));
+      expect(refreshCustomer).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('profile-code-form')).toBeNull();
+    });
+
+    it('a confirm refused as email_unavailable clears the stale prompt, disables Confirm and Resend, and offers Try another email', async () => {
+      await startEmailChange();
+      api.confirmCustomerEmail.mockRejectedValueOnce(
+        Object.assign(new Error('That email address cannot be used here. Please call or text the office to change it.'), {
+          status: 409,
+          code: 'email_unavailable',
+        }),
+      );
+      fireEvent.change(screen.getByLabelText('Code'), { target: { value: '123456' } });
+      fireEvent.click(screen.getByTestId('profile-code-confirm'));
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('cannot be used here'));
+      expect(screen.getByTestId('profile-code-form')).not.toHaveTextContent('We sent a code');
+      expect(screen.getByTestId('profile-code-form')).toHaveTextContent(`We could not update your email to ${NEW}.`);
+      expect(screen.getByTestId('profile-code-confirm')).toBeDisabled();
+      expect(screen.getByTestId('profile-code-resend')).toBeDisabled();
+      fireEvent.click(screen.getByTestId('profile-code-change-email'));
+      expect(screen.getByTestId('profile-edit-form')).toBeInTheDocument();
+      expect(screen.getByLabelText('Email')).toHaveValue(NEW);
+    });
+
+    it('Try another email from step 2 opens the edit form with the attempted address so a typo can be fixed in one tap', async () => {
+      await startEmailChange();
+      fireEvent.click(screen.getByTestId('profile-code-change-email'));
+      expect(screen.queryByTestId('profile-code-form')).toBeNull();
+      expect(screen.getByTestId('profile-edit-form')).toBeInTheDocument();
+      expect(screen.getByLabelText('First name')).toHaveValue('Pat');
+      expect(screen.getByLabelText('Email')).toHaveValue(NEW);
     });
 
     it('a name and a new email together: the name is saved and re-read at once, the email waits for its code', async () => {
