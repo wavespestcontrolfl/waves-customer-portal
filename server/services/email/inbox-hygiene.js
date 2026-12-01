@@ -35,6 +35,12 @@ const emailAuthStrictLive = () => typeof featureGates.emailAuthStrictLive === 'f
 const { isOperationalDomain, domainFromAddress, normalizeAddress } = require('./spam-blocker');
 
 const QUARANTINE_LABEL = 'Quarantine';
+const LEGACY_ARCHIVED_NEWSLETTER_RE = /^newsletter_(unsubscribed|unsub_attempted|archived|processing)/;
+
+function shouldRestoreInboxAfterCancel(classification, autoAction) {
+  if (classification !== 'marketing_newsletter') return true;
+  return !LEGACY_ARCHIVED_NEWSLETTER_RE.test(autoAction || '');
+}
 const QUARANTINE_HOURS = 24;
 const NUDGE_AFTER_DAYS = 3;
 const NUDGE_WINDOW_DAYS = 10;
@@ -158,7 +164,7 @@ async function sweepQuarantine(now = new Date()) {
   const stuck = await db('emails')
     .where('auto_action', 'spam_trashing')
     .where('updated_at', '<', claimGraceCutoff)
-    .select('id', 'gmail_id', 'from_address');
+    .select('id', 'gmail_id', 'from_address', 'gmail_thread_id', 'authentication_results', 'received_at');
   for (const row of stuck) {
     try {
       const labels = await gmailClient.getMessageLabels(row.gmail_id);
@@ -259,7 +265,7 @@ async function sweepQuarantine(now = new Date()) {
           let restoreInbox = true;
           if (row.classification === 'marketing_newsletter') {
             const postAction = await db('emails').where({ id: row.id }).first();
-            restoreInbox = !/^newsletter_(unsubscribed|unsub_attempted|archived|processing)/.test(postAction?.auto_action || '');
+            restoreInbox = shouldRestoreInboxAfterCancel(row.classification, postAction?.auto_action);
           }
           await cancelQuarantine(row, { restoreInbox });
         } catch (e) {
@@ -298,7 +304,7 @@ async function sweepQuarantine(now = new Date()) {
         // (their quarantined_at also clears at settle — this is the belt)
         'spam_trashed_block_pending', 'spam_trashed_blocking', 'spam_trashed_after_quarantine', 'spam_blocked',
       ])
-      .select('id', 'gmail_id', 'from_address', 'classification');
+      .select('id', 'gmail_id', 'from_address', 'classification', 'auto_action');
     for (const row of strandedCancels) {
       try {
         // Same COMMIT sequence as the live reclassification path: sender
@@ -316,9 +322,9 @@ async function sweepQuarantine(now = new Date()) {
             continue;
           }
         }
-        // Same category rule as the live cancellation path: a newsletter's
-        // handler archived it on purpose — recovery must not resurface it.
-        await cancelQuarantine(row, { restoreInbox: row.classification !== 'marketing_newsletter' });
+        await cancelQuarantine(row, {
+          restoreInbox: shouldRestoreInboxAfterCancel(row.classification, row.auto_action),
+        });
       } catch (e) {
         logger.warn(`[inbox-hygiene] stranded-cancel completion failed (email ${row.id}): ${e.message}`);
       }
@@ -347,7 +353,7 @@ async function sweepQuarantine(now = new Date()) {
   const blockPending = await db('emails')
     .where('auto_action', 'spam_trashed_block_pending')
     .where('updated_at', '<', claimGraceCutoff)
-    .select('id', 'gmail_id', 'from_address');
+    .select('id', 'gmail_id', 'from_address', 'gmail_thread_id', 'authentication_results', 'received_at');
   for (const row of blockPending) {
     await settleDeferredBlock(row);
   }
@@ -374,7 +380,7 @@ async function sweepQuarantine(now = new Date()) {
   const rows = await db('emails')
     .where('auto_action', 'spam_quarantined')
     .where('quarantined_at', '<', cutoff)
-    .select('id', 'gmail_id', 'from_address', 'authentication_results');
+    .select('id', 'gmail_id', 'from_address', 'gmail_thread_id', 'authentication_results', 'received_at');
   for (const row of rows) {
     try {
       // The sender may have BECOME a customer/live lead during the undo

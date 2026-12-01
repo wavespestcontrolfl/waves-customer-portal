@@ -433,7 +433,7 @@ async function executeAutoAction(email, classification) {
     }
     switch (classification.category) {
       case 'spam':
-        await handleSpam(email);
+        await handleSpam(email, classification);
         break;
       case 'marketing_newsletter':
         await handleNewsletter(email);
@@ -497,16 +497,79 @@ async function skipIfAuthenticatedKnownSender(email, categoryLabel) {
   return true;
 }
 
-async function handleSpam(email) {
+// Minimum AI confidence required before automatic spam quarantine/trash/block.
+// Audit 2026-12-01: every <0.90 automated spam verdict since Opus 5.5 started
+// (0.60-0.88) hit legitimate directory confirmations, press interview replies,
+// or borderline local mail, while cold spam scores 0.90-0.99.
+const SPAM_MIN_CONFIDENCE = 0.90;
+
+const TRANSACTIONAL_SUBJECT_PATTERNS = [
+  /\b(?:verif(?:y|ication)\s+(?:your\s+)?(?:email|account|business|code|link)|confirm\s+(?:your\s+)?(?:email|account|signup|sign-up)|one[- ]time\s+(?:code|passcode|link)|reset\s+your\s+password|your\s+(?:login|sign[- ]in)\s+(?:details|link|code)|account\s+is\s+ready|your\s+[a-z0-9._-]{1,40}\s+code\s*:\s*\d{4,8})\b/i,
+  /\b(?:business\s+profile\s+updated|your\s+(?:business|listing|claim|waves)\b.{0,80}\b(?:is\s+now\s+live|is\s+live|is\s+drafted|claim\s+is\s+in|approved|verified)|you(?:'|\u2019)re\s+live\b.{0,60}\blisting|you(?:'|\u2019)ve\s+claimed\s+waves\b|confirm\s+waves\s+pest\s+control|business\s+verified\b|verified\s+ownership\s+of\b|your\s+[a-z0-9._-]{1,40}\s+account\s+for\s+waves\b)/i,
+  /\b(?:interview\s+(?:update|questions|questionnaire)|magazine\s+interview)\b/i,
+  /\b(?:a\s+neighbor\s+(?:near\s+you\s+)?needs?\s+a\s+pest\s+control|project\s+notification\s+from\s+[a-z ]{1,40}county)\b/i,
+];
+
+function isTransactionalOrAccountEmail(email) {
+  const subject = String(email?.subject || '').trim();
+  if (!subject) return false;
+  return TRANSACTIONAL_SUBJECT_PATTERNS.some((re) => re.test(subject));
+}
+
+async function spamGuardSkipAction(email, classification) {
+  // Explicit staff "Mark as Spam" picks always proceed to quarantine.
+  if (classification?.staff_label === true) return null;
+
+  const rawConf = classification && classification.confidence !== undefined
+    ? classification.confidence
+    : email?.classification_confidence;
+  const parsedConf = (typeof rawConf === 'number' || (typeof rawConf === 'string' && rawConf.trim() !== ''))
+    ? Number(rawConf)
+    : NaN;
+  if (Number.isFinite(parsedConf) && parsedConf < SPAM_MIN_CONFIDENCE) {
+    return 'spam_low_confidence_kept';
+  }
+
+  const { hasWavesOutboundToSenderInThread } = require('./spam-blocker');
+  if (await hasWavesOutboundToSenderInThread({
+    gmailThreadId: email.gmail_thread_id,
+    fromAddress: email.from_address,
+    emailId: email.id,
+    receivedAt: email.received_at,
+    authResults: email.authentication_results,
+  })) {
+    return 'spam_skipped_outbound_thread';
+  }
+
+  const { hasAlignedAuth } = require('./inbox-hygiene');
+  if (isTransactionalOrAccountEmail(email)
+    && hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address))) {
+    return 'spam_skipped_transactional';
+  }
+
+  return null;
+}
+
+async function handleSpam(email, classification = null) {
   const { quarantineMessage } = require('./inbox-hygiene');
 
   if (await skipIfAuthenticatedKnownSender(email, 'spam')) return;
 
+  const skipAction = await spamGuardSkipAction(email, classification);
+  if (skipAction) {
+    await db('emails').where({ id: email.id }).update({
+      is_archived: false,
+      auto_action: skipAction,
+      updated_at: new Date(),
+    });
+    logger.info(`[email-actions] Spam quarantine skipped (${skipAction}, email ${email.id})`);
+    return;
+  }
+
   // NOTE: spam-classified mail is deliberately NEVER auto-unsubscribed —
   // any harvesting spammer can present a List-Unsubscribe header (and can
   // even SPF/DKIM-authenticate a throwaway domain), so touching their URL
-  // confirms a live mailbox. Legitimate bulk mail is the classifier's
-  // marketing_newsletter lane, whose unsubscribe workflow handles it.
+  // confirms a live mailbox.
 
   // Quarantine instead of instant trash — 24h undo window, swept daily
   // (inbox-hygiene). A misfire costs one label-click inside a day. The
@@ -539,58 +602,17 @@ async function handleSpam(email) {
 
 async function handleNewsletter(email) {
   // 0. Same known-sender protection as spam: an authenticated customer or
-  // vendor misclassified as a newsletter is neither archived nor
-  // unsubscribed.
+  // vendor misclassified as a newsletter gets marked important.
   if (await skipIfAuthenticatedKnownSender(email, 'newsletter')) return;
 
-  // ATOMIC claim in Postgres — reclassification runs auto-actions twice
-  // with the same stale in-memory row, and a memory check can't see the
-  // first run's outcome (the second run was overwriting
-  // newsletter_unsubscribed with newsletter_archived). Only the caller that
-  // flips the row into 'newsletter_processing' acts; the final update below
-  // re-asserts the claim. This claim is also what makes the unsubscribe
-  // request effectively once-per-email — autoUnsubscribe is only reachable
-  // by the claim winner.
-  const staleClaimCutoff = new Date(Date.now() - 3600000);
-  const claimed = await db('emails')
-    .where({ id: email.id })
-    .where((q) => q
-      .whereNull('auto_action')
-      .orWhereRaw("auto_action NOT LIKE 'newsletter_%'")
-      // Stale-claim takeover: a crash mid-action leaves 'newsletter_processing'
-      // forever; an hour-old claim is recoverable (the unsubscribe attempt
-      // log keeps the live request once-per-email regardless).
-      .orWhere((qq) => qq.where('auto_action', 'newsletter_processing').where('updated_at', '<', staleClaimCutoff)))
-    .update({ auto_action: 'newsletter_processing', updated_at: new Date() });
-  if (!claimed) return;
-
-  // 1. Archive in Gmail
-  try { await gmailClient.archiveMessage(email.gmail_id); } catch (e) { /* non-critical */ }
-
-  // 2. Try to unsubscribe. Only a CONFIRMED completion (RFC 8058 one-click
-  // 2xx) is recorded — and digested — as unsubscribed; a best-effort GET on
-  // a preference page is an attempt, not a claim.
-  let unsubMethod = 'none';
-  let unsubConfirmed = false;
-  try {
-    const { autoUnsubscribe } = require('./auto-unsubscribe');
-    const result = await autoUnsubscribe(email);
-    unsubMethod = result.method;
-    unsubConfirmed = !!result.confirmed;
-  } catch (e) {
-    logger.warn(`[email-actions] Unsubscribe failed (email ${email.id}): ${e.message}`);
-  }
-
-  // 3. Mark in DB — re-asserting the processing claim so only the claim
-  // winner's outcome lands.
-  const newsletterAction = unsubConfirmed
-    ? `newsletter_unsubscribed:${unsubMethod}`
-    : (unsubMethod !== 'none' ? `newsletter_unsub_attempted:${unsubMethod}` : 'newsletter_archived');
-  await db('emails').where({ id: email.id, auto_action: 'newsletter_processing' }).update({
-    is_archived: true,
-    auto_action: newsletterAction,
+  // Owner ruling 2026-12-01: the email agent only removes spam — never
+  // auto-archive or auto-unsubscribe newsletters, promos, or lead/bid alerts.
+  await db('emails').where({ id: email.id }).update({
+    is_archived: false,
+    auto_action: 'newsletter_kept',
     updated_at: new Date(),
   });
+  logger.info(`[email-actions] Newsletter kept in inbox (email ${email.id})`);
 }
 
 // source_type of the lead_sources row (seeded by migration 20261102080000,
@@ -2251,6 +2273,8 @@ module.exports = {
   leadEmailAutoReplyEligible,
   // Exported for unit testing the hands-off upgrade
   handleSpam,
+  SPAM_MIN_CONFIDENCE,
+  isTransactionalOrAccountEmail,
   emailAutoDraftsEnabled,
   draftReplyForEmail,
   senderOwnsCustomerFacts,

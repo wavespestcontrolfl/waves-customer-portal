@@ -57,7 +57,7 @@ KNOWN VENDOR DOMAINS: ${vendorList || 'none configured'}
 SENDER DOMAIN: ${senderDomain}
 
 Categories:
-- lead_inquiry: Someone asking about pest control, lawn care, mosquito, termite, or other services. They want a quote, estimate, or to schedule service.
+- lead_inquiry: Someone asking about pest control, lawn care, mosquito, termite, or other services. They want a quote, estimate, or to schedule service. Includes local homeowner service-request alerts (such as Nextdoor alerts that a neighbor needs a pest control pro).
 - customer_request: An existing customer asking about their account, scheduling, billing, rescheduling, or service questions.
 - complaint: A customer expressing dissatisfaction, frustration, or reporting a problem with service (including a missed appointment or no-show — even when replying to an appointment confirmation).
 - vendor_invoice: An invoice, statement, receipt, or billing document for money Waves owes or paid to a known vendor/supplier (never incoming payouts or deposits).
@@ -67,8 +67,8 @@ Categories:
 - regulatory: FDACS, EPA, DEP, or any government/regulatory body communication.
 - marketing_newsletter: Marketing emails, newsletters, promotional offers, or optimization tips FROM other companies/platforms (not customer inquiries about our services).
 - internal: Email from team members, internal communications.
-- spam: Unsolicited commercial email, phishing, irrelevant solicitations, SEO services pitches, link building outreach, "business opportunity" spam.
-- other: Automated developer/system notifications (e.g., GitHub PR/CI/bot alerts), account login codes, or anything that doesn't fit any category above.
+- spam: Clearly unsolicited cold commercial pitches, phishing, irrelevant solicitations, SEO/web-design/app-dev agency pitches, link-building/guest-post-buying pitches, cold business-loan offers, or "business opportunity" spam. NEVER classify replies to threads Waves started, account/directory verifications or live-listing confirmations, press/magazine interview follow-ups, or grant notices as spam.
+- other: Automated developer/system notifications (e.g., GitHub PR/CI/bot alerts), account setups, login/verification codes or links, password emails, business directory claim/approval/live-listing/profile-update confirmations, press/magazine interview follow-ups, grant notices, or anything that doesn't fit any category above.
 
 Respond ONLY in JSON, no markdown:
 {

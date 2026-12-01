@@ -1,4 +1,5 @@
 const { google } = require('googleapis');
+const psl = require('psl');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { PUBLIC_PORTAL_DOMAINS } = require('../bid-desk/detector');
@@ -179,37 +180,99 @@ async function ledgerUnconfirmedFilter({ filterId, blockEmail = null, blockDomai
   }
 }
 
-async function blockSpamSender(email) {
-  const fromAddress = normalizeAddress(email.from_address);
-  const domain = domainFromAddress(fromAddress);
-  if (!domain) return;
-  const redactedFrom = redactEmail(fromAddress);
+const MAILBOX_RE = /([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/gi;
 
+function extractMailboxes(header) {
+  if (!header) return [];
+  const matches = String(header).toLowerCase().match(MAILBOX_RE) || [];
+  return [...new Set(matches.map((m) => m.replace(/\.$/, '')))];
+}
+
+function recipientMatchesSender(row, mailbox, senderDomain, senderOrg, sharedDomain) {
+  const rcpts = [
+    ...extractMailboxes(row?.to_address),
+    ...extractMailboxes(row?.cc_address),
+    ...extractMailboxes(row?.bcc_address),
+  ];
+  for (const rcpt of rcpts) {
+    if (rcpt === mailbox) return true;
+    if (!sharedDomain && senderOrg) {
+      const rcptDomain = domainFromAddress(rcpt);
+      if (rcptDomain === senderDomain || psl.get(rcptDomain) === senderOrg) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when Waves previously sent an email in this Gmail thread to this sender
+ * (or a colleague on the same non-shared domain) AND the inbound reply passes
+ * aligned SPF/DKIM authentication. Prevents auto-trashing or auto-blocking
+ * real replies on conversations Waves initiated (e.g., chamber/vendor/press
+ * threads whose sender had an older spam_auto block).
+ */
+async function hasWavesOutboundToSenderInThread({
+  gmailThreadId,
+  fromAddress,
+  emailId = null,
+  receivedAt = null,
+  authResults = null,
+} = {}) {
+  if (!gmailThreadId || !fromAddress) return false;
+  const { senderMailbox } = require('./vendor-sender');
+  const mailbox = senderMailbox(fromAddress);
+  const senderDomain = domainFromAddress(mailbox);
+  if (!mailbox || !senderDomain) return false;
+  const { hasAlignedAuth } = require('./inbox-hygiene');
+  if (!hasAlignedAuth(authResults, senderDomain)) return false;
+
+  const sharedDomain = isProtectedDomain(senderDomain);
+  const senderOrg = psl.get(senderDomain) || null;
+  try {
+    const q = db('emails')
+      .where('gmail_thread_id', gmailThreadId)
+      .whereRaw("jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'SENT') AND NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'DRAFT')");
+    if (emailId != null) q.whereNot('id', emailId);
+    if (receivedAt && !Number.isNaN(new Date(receivedAt).getTime())) {
+      q.where('received_at', '<', new Date(receivedAt));
+    }
+    const sentRows = await q.select('to_address', 'cc_address', 'bcc_address').limit(20);
+    return (sentRows || []).some((row) => recipientMatchesSender(row, mailbox, senderDomain, senderOrg, sharedDomain));
+  } catch (err) {
+    logger.warn(`[spam-blocker] outbound thread lookup failed: ${err.message}`);
+    return false;
+  }
+}
+
+async function isProtectedFromAutoBlock(email, fromAddress, domain) {
   // Never let an automatic classifier decision suppress Waves-owned or
   // critical platform mail. These senders carry customer replies, account
   // security notices, GBP, GSC, calendar, and infrastructure alerts.
-  if (isOperationalDomain(domain)) return;
+  if (isOperationalDomain(domain)) return true;
   // Nor a government sender: a spoof of a real agency address that fails
   // auth is still trashed by the sweep, but the agency itself must never
   // land on the block list.
-  if (isGovernmentDomain(domain)) return;
+  if (isGovernmentDomain(domain)) return true;
   // Nor a feed the weekly SiteOne deals digest reads (owner 2026-11-18): a
   // spam verdict still quarantines that one email, but a block row and its
   // Gmail filter would trash every later promo or price notice. Lazy require:
   // the digest loads inbox-hygiene, which loads this module.
-  if (require('../procurement/siteone-deals-digest').isDealSenderDomain(fromAddress)) return;
+  if (require('../procurement/siteone-deals-digest').isDealSenderDomain(fromAddress)) return true;
   // Nor any vendor we use (owner 2026-11-25): the one email is still
   // quarantined, but no block row or Gmail trash filter for later promo mail.
-  if (await require('./vendor-sender').isVendorWeUse(email, { strict: true })) return;
-
+  if (await require('./vendor-sender').isVendorWeUse(email, { strict: true })) return true;
+  // Never auto-block an authenticated sender replying on a thread Waves started.
+  if (email.gmail_thread_id && await hasWavesOutboundToSenderInThread({
+    gmailThreadId: email.gmail_thread_id,
+    fromAddress,
+    emailId: email.id,
+    receivedAt: email.received_at,
+    authResults: email.authentication_results,
+  })) return true;
   // Don't block known good domains
-  const isVendor = await db('vendor_email_domains').where('domain', domain).first();
-  if (isVendor) return;
-
+  if (await db('vendor_email_domains').where('domain', domain).first()) return true;
   // Don't block customer emails (stored casing may differ)
-  const isCustomer = await db('customers').whereRaw('LOWER(email) = ?', [fromAddress]).first();
-  if (isCustomer) return;
-
+  if (await db('customers').whereRaw('LOWER(email) = ?', [fromAddress]).first()) return true;
   // Don't block live leads either — a prospect whose first email tripped
   // the classifier must stay reachable while the lead is OPEN. Closed leads
   // (lost/disqualified/duplicate/unresponsive) get no exemption.
@@ -218,7 +281,16 @@ async function blockSpamSender(email) {
     .whereNull('deleted_at')
     .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_LEAD_STATUSES))
     .first();
-  if (isLead) return;
+  return !!isLead;
+}
+
+async function blockSpamSender(email) {
+  const fromAddress = normalizeAddress(email.from_address);
+  const domain = domainFromAddress(fromAddress);
+  if (!domain) return;
+  const redactedFrom = redactEmail(fromAddress);
+
+  if (await isProtectedFromAutoBlock(email, fromAddress, domain)) return;
 
   // Check if already blocked
   const existingQuery = db('blocked_email_senders').where('email_address', fromAddress);
@@ -680,7 +752,60 @@ async function reconcileStaleAutoBlocks() {
   return counts;
 }
 
-async function isBlocked(fromAddress, { gmailId = null } = {}) {
+async function shouldBypassAutoBlockForThread(blockRow, { gmailThreadId, normalized, authResults, receivedAt }) {
+  if (!blockRow || blockRow.reason !== 'spam_auto' || !gmailThreadId) return false;
+  return hasWavesOutboundToSenderInThread({
+    gmailThreadId,
+    fromAddress: normalized,
+    authResults,
+    receivedAt,
+  });
+}
+
+async function findApplicableManualDomainBlock(domain) {
+  if (isProtectedDomain(domain)) return null;
+  if (await db('vendor_email_domains').where('domain', domain).first()) return null;
+  const domainBlock = await db('blocked_email_senders')
+    .where('domain', domain)
+    .whereNull('email_address')
+    .first();
+  return domainBlock && domainBlock.reason !== 'spam_auto' ? domainBlock : null;
+}
+
+async function resolveExactBlock(exactBlocked, domain, threadCtx) {
+  if (await shouldBypassAutoBlockForThread(exactBlocked, threadCtx)) {
+    const manualDomainBlock = await findApplicableManualDomainBlock(domain);
+    if (manualDomainBlock) {
+      await db('blocked_email_senders').where({ id: manualDomainBlock.id }).increment('blocked_count', 1);
+      return true;
+    }
+    await removeStaleAutoBlock(threadCtx.normalized, { untrashGmailId: threadCtx.gmailId });
+    return false;
+  }
+  await db('blocked_email_senders').where({ id: exactBlocked.id }).increment('blocked_count', 1);
+  return true;
+}
+
+async function enforceOrBypassDomainBlock(domainBlock, threadCtx) {
+  if (await shouldBypassAutoBlockForThread(domainBlock, threadCtx)) return false;
+  await db('blocked_email_senders').where({ id: domainBlock.id }).increment('blocked_count', 1);
+  return true;
+}
+
+async function isProtectedIdentity(normalized, domain, governmentSender) {
+  if (isOperationalDomain(domain) || governmentSender) return true;
+  // Live customers only — a soft-deleted customer is no longer a protected
+  // identity (mirrors isKnownSender), so their block stays enforced.
+  if (await db('customers').whereRaw('LOWER(email) = ?', [normalized]).whereNull('deleted_at').first()) return true;
+  const openLead = await db('leads')
+    .whereRaw('LOWER(email) = ?', [normalized])
+    .whereNull('deleted_at')
+    .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_LEAD_STATUSES))
+    .first();
+  return !!openLead;
+}
+
+async function isBlocked(fromAddress, { gmailId = null, gmailThreadId = null, authResults = null, receivedAt = null } = {}) {
   if (!fromAddress) return false;
   const normalized = normalizeAddress(fromAddress);
   const domain = domainFromAddress(normalized);
@@ -701,17 +826,7 @@ async function isBlocked(fromAddress, { gmailId = null } = {}) {
   // A government sender is an identity too: a stale AUTOMATIC block on an
   // agency address is removed; a manual admin block still stands.
   const governmentSender = isGovernmentDomain(domain);
-  const identity = isOperationalDomain(domain)
-    || governmentSender
-    // Live customers only — a soft-deleted customer is no longer a protected
-    // identity (mirrors isKnownSender), so their block stays enforced.
-    || !!(await db('customers').whereRaw('LOWER(email) = ?', [normalized]).whereNull('deleted_at').first())
-    || !!(await db('leads')
-      .whereRaw('LOWER(email) = ?', [normalized])
-      .whereNull('deleted_at')
-      .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_LEAD_STATUSES))
-      .first());
-  if (identity) {
+  if (await isProtectedIdentity(normalized, domain, governmentSender)) {
     // A MANUAL exact block on a protected address is an explicit admin
     // decision and stays honored; only stale AUTOMATIC blocks are removed.
     if (exactBlocked && exactBlocked.reason !== 'spam_auto') {
@@ -737,10 +852,9 @@ async function isBlocked(fromAddress, { gmailId = null } = {}) {
 
   // Exact sender blocks still outrank the vendor-DOMAIN fail-open (a domain
   // is not an identity — one bad sender at a vendor domain stays blocked).
-  if (exactBlocked) {
-    await db('blocked_email_senders').where({ id: exactBlocked.id }).increment('blocked_count', 1);
-    return true;
-  }
+  // An authenticated reply on a thread Waves started unwinds a stale spam_auto block.
+  const threadCtx = { gmailThreadId, normalized, authResults, receivedAt, gmailId };
+  if (exactBlocked) return resolveExactBlock(exactBlocked, domain, threadCtx);
 
   const isVendor = await db('vendor_email_domains').where('domain', domain).first();
   if (isVendor) return false;
@@ -748,11 +862,7 @@ async function isBlocked(fromAddress, { gmailId = null } = {}) {
   if (isProtectedDomain(domain)) return false;
 
   const blocked = await db('blocked_email_senders').where('domain', domain).first();
-
-  if (blocked) {
-    await db('blocked_email_senders').where({ id: blocked.id }).increment('blocked_count', 1);
-    return true;
-  }
+  if (blocked) return enforceOrBypassDomainBlock(blocked, threadCtx);
   return false;
 }
 
@@ -763,6 +873,7 @@ module.exports = {
   unblockSender,
   reconcileStaleAutoBlocks,
   isBlocked,
+  hasWavesOutboundToSenderInThread,
   domainFromAddress,
   domainMatches,
   isProtectedDomain,
