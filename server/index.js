@@ -525,6 +525,9 @@ app.use('/api/card', require('./middleware/no-store').noStore);
 // outcome, the GLOBAL /api limiter's 429s and the body parsers' 400s included, and while dark
 // the generic 404 page before either of them (same reasoning as secure-card above).
 app.use('/api/public/email-resubscribe', require('./routes/public-email-resubscribe').preParserGuard);
+// Public "Already handled / close my file" confirmation link from new_lead drip emails
+// (GATE_NEW_LEAD_DRIP_EXTENDED): uniform 404 + privacy headers while dark, read-only GET.
+app.use('/api/public/lead-drip', require('./routes/public-lead-drip').preParserGuard);
 // The public agent surfaces (MCP + A2A) carry the same unobservable-when-
 // dark contract as the funnels above: while their gates are off they must
 // read 404 even for an IP that already exhausted the global /api/ limiter
@@ -1026,6 +1029,7 @@ app.use('/api/admin/notification-events', require('./routes/admin-notification-e
 app.use('/api/admin/newsletter', require('./routes/admin-newsletter'));
 app.use('/api/public/newsletter', require('./routes/public-newsletter'));
 app.use('/api/public/email-resubscribe', require('./routes/public-email-resubscribe'));
+app.use('/api/public/lead-drip', require('./routes/public-lead-drip'));
 app.use('/api/public/ui-flags', require('./routes/public-ui-flags'));
 app.use('/api/public/social-feed', require('./routes/social-feed-public'));
 app.use('/api/public/automation-preview', require('./routes/public-automation-preview'));

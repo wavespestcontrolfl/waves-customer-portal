@@ -263,6 +263,26 @@ function openSession(WebSocketImpl, socket, ids) {
   return session;
 }
 
+function handleUpstreamOpen(session, hints, reply) {
+  if (session.ended) return;
+  try {
+    const update = sessionUpdate(hints.prompt, hints.keywords);
+    const keywordCount = update.session.audio.input.transcription.keywords.length;
+    sendUpstream(session, update);
+    session.ready = true;
+    clearTimeout(session.openTimer);
+    armIdleTimer(session);
+    session.maxTimer = setTimeout(() => endSession(session, 'max_time'), MAX_SESSION_MS);
+    session.maxTimer.unref?.();
+    logger.info(`[dictation-live] start role=${session.role} user=${session.userId} context=${session.context} promptChars=${String(hints.prompt || '').length} keywords=${keywordCount}`);
+    reply({ ok: true });
+  } catch (err) {
+    logger.warn(`[dictation-live] open failed name=${String(err?.name || 'Error').slice(0, 40)}`);
+    if (!session.ready) reply({ ok: false, reason: 'open_failed' });
+    endSession(session, 'open_failed');
+  }
+}
+
 async function onStart(socket, payload, ack, WebSocketImpl) {
   const reply = typeof ack === 'function' ? ack : () => {};
   try {
@@ -286,17 +306,7 @@ async function onStart(socket, payload, ack, WebSocketImpl) {
       }
     }, OPEN_TIMEOUT_MS);
     session.openTimer.unref?.();
-    ws.on('open', () => {
-      if (session.ended) return;
-      sendUpstream(session, sessionUpdate(hints.prompt, hints.keywords));
-      session.ready = true;
-      clearTimeout(session.openTimer);
-      armIdleTimer(session);
-      session.maxTimer = setTimeout(() => endSession(session, 'max_time'), MAX_SESSION_MS);
-      session.maxTimer.unref?.();
-      logger.info(`[dictation-live] start role=${session.role} user=${session.userId} context=${session.context} promptChars=${String(hints.prompt || '').length} keywords=${liveKeywords(hints.keywords).length}`);
-      reply({ ok: true });
-    });
+    ws.on('open', () => handleUpstreamOpen(session, hints, reply));
     ws.on('message', (raw) => {
       let event;
       try {

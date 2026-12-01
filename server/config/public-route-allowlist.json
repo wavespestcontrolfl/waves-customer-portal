@@ -69,6 +69,7 @@
         "USE /api/public/secure-card (inline function#8abc12e6)",
         "USE /api/public/track (trackPublicPreparser#28c4556d)",
         "USE /api/public/email-resubscribe (preParserGuard#dee30806)",
+        "USE /api/public/lead-drip (preParserGuard#4eb0e9ac)",
         "USE /api/public/home (preLimiterGuard#fcbfa1c4)",
         "USE /api/rate (rejectUndecodablePath#bb89d3d2)",
         "USE /api/review (rejectUndecodablePath#bb89d3d2)",
@@ -406,6 +407,16 @@
         "USE /api/public/email-resubscribe (preParserGuard#dee30806)",
         "GET /api/public/email-resubscribe/:token",
         "POST /api/public/email-resubscribe/:token"
+      ]
+    },
+    {
+      "router": "server/routes/public-lead-drip.js",
+      "mount": "/api/public/lead-drip",
+      "reason": "Emailed 'Already handled / close my file' confirm link from new_lead drip emails (owner 2026-11-29 /grill-me Decision 7/8): read-only GET renders confirm page so mail scanners never mutate state, POST cancels active drip and marks open lead lost ('already_handled'); HMAC-SHA256 signed token ('lead-drip-close:'), 30-day expiry; uniform 404 with privacy headers while GATE_NEW_LEAD_DRIP_EXTENDED is dark",
+      "routes": [
+        "USE /api/public/lead-drip (preParserGuard#4eb0e9ac)",
+        "GET /api/public/lead-drip/close/:token",
+        "POST /api/public/lead-drip/close/:token"
       ]
     },
     {

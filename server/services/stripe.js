@@ -1075,6 +1075,97 @@ async function maybeSupersedeFailedCardAttemptsAfterPaid({ invoiceId, customerId
   }
 }
 
+function stripeRefId(value) {
+  if (typeof value === 'string') return value;
+  return value && value.id ? value.id : null;
+}
+
+function isPendingUnverifiedBankSave(existingPm, options) {
+  return existingPm.type === 'us_bank_account'
+    && options.achStatus === 'pending_verification'
+    && !options.requireAttached
+    && !options.enableAutopay
+    && options.makeDefault === false
+    && Boolean(options.setupIntentId);
+}
+
+function buildPaymentMethodRecord(customerId, stripeCustomerId, paymentMethodId, pm, opts) {
+  const record = {
+    customer_id: customerId,
+    processor: 'stripe',
+    stripe_payment_method_id: paymentMethodId,
+    stripe_customer_id: stripeCustomerId,
+    is_default: opts.makeDefault,
+    autopay_enabled: opts.enableAutopay,
+  };
+  if (pm.type === 'card' && pm.card) {
+    Object.assign(record, {
+      method_type: 'card',
+      card_brand: pm.card.brand ? pm.card.brand.toUpperCase() : null,
+      card_funding: pm.card.funding || null,
+      card_funding_checked_at: new Date(),
+      last_four: pm.card.last4,
+      exp_month: String(pm.card.exp_month).padStart(2, '0'),
+      exp_year: String(pm.card.exp_year),
+    });
+  } else if (pm.type === 'us_bank_account' && pm.us_bank_account) {
+    // achStatus override (portal ACH lane): the micro-deposit deferred
+    // save mirrors the row BEFORE verification, and the PM object
+    // carries no reliable pending marker — without the override that
+    // save would stamp an unverified account 'verified'.
+    Object.assign(record, {
+      method_type: 'ach',
+      bank_name: pm.us_bank_account.bank_name,
+      bank_last_four: pm.us_bank_account.last4,
+      last_four: pm.us_bank_account.last4,
+      ach_status: opts.achStatus || pm.us_bank_account.status || 'verified',
+    });
+  }
+  // Persisted ATOMICALLY with the row (Codex #2706 r5): a separate
+  // post-insert update left a crash window where a pending bank row
+  // existed without its SetupIntent id — removeCard then couldn't
+  // cancel the hosted verification and the tombstone guarantee broke.
+  if (opts.setupIntentId) record.stripe_setup_intent_id = opts.setupIntentId;
+  return record;
+}
+
+async function attachPaymentMethodIfNeeded(stripe, stripeCustomerId, paymentMethodId) {
+  try {
+    await stripe.paymentMethods.attach(paymentMethodId, {
+      customer: stripeCustomerId,
+    });
+  } catch (attachErr) {
+    // Already attached — that's fine
+    if (!attachErr.message.includes('already been attached')) {
+      throw attachErr;
+    }
+  }
+  return stripe.paymentMethods.retrieve(paymentMethodId);
+}
+
+async function resolveAndAttachPaymentMethod(stripe, existingPm, stripeCustomerId, paymentMethodId, options) {
+  if (!isPendingUnverifiedBankSave(existingPm, options)) {
+    return attachPaymentMethodIfNeeded(stripe, stripeCustomerId, paymentMethodId);
+  }
+  // Stripe rejects paymentMethods.attach() on an unverified us_bank_account
+  // ("PaymentMethods of type `us_bank_account` must be verified before they can be
+  // attached to a customer"). Verify the SetupIntent belongs to this Stripe customer
+  // and binds this exact PM before saving the pending mirror row; Stripe attaches it
+  // automatically once micro-deposit verification succeeds.
+  const si = await stripe.setupIntents.retrieve(options.setupIntentId);
+  if (!si || stripeRefId(si.customer) !== stripeCustomerId || stripeRefId(si.payment_method) !== paymentMethodId) {
+    logger.warn(`[stripe] Refusing pending bank save for PM ${paymentMethodId} — SetupIntent ${options.setupIntentId} ownership/binding mismatch`);
+    throw new Error('Payment method does not belong to this customer');
+  }
+  if (si.status === 'succeeded') {
+    return attachPaymentMethodIfNeeded(stripe, stripeCustomerId, paymentMethodId);
+  }
+  if (si.status !== 'requires_action' || si.next_action?.type !== 'verify_with_microdeposits') {
+    throw new Error(`SetupIntent ${options.setupIntentId} is not awaiting microdeposit verification (${si.status})`);
+  }
+  return existingPm;
+}
+
 const StripeService = {
   // =========================================================================
   // AVAILABILITY
@@ -1399,58 +1490,28 @@ const StripeService = {
         throw detachedErr;
       }
 
-      // Attach PM to the Stripe customer (may already be attached via SetupIntent)
-      try {
-        await stripe.paymentMethods.attach(paymentMethodId, {
-          customer: stripeCustomerId,
-        });
-      } catch (attachErr) {
-        // Already attached — that's fine
-        if (!attachErr.message.includes('already been attached')) {
-          throw attachErr;
-        }
-      }
+      // Attach PM to the Stripe customer (or skip attach for an unverified micro-deposit
+      // us_bank_account verified against this customer's SetupIntent).
+      const pm = await resolveAndAttachPaymentMethod(
+        stripe,
+        existingPm,
+        stripeCustomerId,
+        paymentMethodId,
+        {
+          achStatus: options.achStatus,
+          requireAttached: options.requireAttached,
+          enableAutopay,
+          makeDefault,
+          setupIntentId: options.setupIntentId,
+        },
+      );
 
-      // Retrieve full PM details (post-attach)
-      const pm = await stripe.paymentMethods.retrieve(paymentMethodId);
-
-      // Build DB record
-      const record = {
-        customer_id: customerId,
-        processor: 'stripe',
-        stripe_payment_method_id: paymentMethodId,
-        stripe_customer_id: stripeCustomerId,
-        is_default: makeDefault,
-        autopay_enabled: enableAutopay,
-      };
-
-      if (pm.type === 'card' && pm.card) {
-        record.method_type = 'card';
-        record.card_brand = pm.card.brand ? pm.card.brand.toUpperCase() : null;
-        record.card_funding = pm.card.funding || null;
-        record.card_funding_checked_at = new Date();
-        record.last_four = pm.card.last4;
-        record.exp_month = String(pm.card.exp_month).padStart(2, '0');
-        record.exp_year = String(pm.card.exp_year);
-      } else if (pm.type === 'us_bank_account' && pm.us_bank_account) {
-        record.method_type = 'ach';
-        record.bank_name = pm.us_bank_account.bank_name;
-        record.bank_last_four = pm.us_bank_account.last4;
-        record.last_four = pm.us_bank_account.last4;
-        // achStatus override (portal ACH lane): the micro-deposit deferred
-        // save mirrors the row BEFORE verification, and the PM object
-        // carries no reliable pending marker — without the override that
-        // save would stamp an unverified account 'verified'.
-        record.ach_status = options.achStatus || pm.us_bank_account.status || 'verified';
-      }
-
-      // Persisted ATOMICALLY with the row (Codex #2706 r5): a separate
-      // post-insert update left a crash window where a pending bank row
-      // existed without its SetupIntent id — removeCard then couldn't
-      // cancel the hosted verification and the tombstone guarantee broke.
-      if (options.setupIntentId) {
-        record.stripe_setup_intent_id = options.setupIntentId;
-      }
+      const record = buildPaymentMethodRecord(customerId, stripeCustomerId, paymentMethodId, pm, {
+        makeDefault,
+        enableAutopay,
+        achStatus: options.achStatus,
+        setupIntentId: options.setupIntentId,
+      });
 
       let saved;
       try {

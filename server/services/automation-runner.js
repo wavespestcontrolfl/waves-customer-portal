@@ -322,11 +322,20 @@ async function automationDeliveryBlock({ enrollment, template, recipient, sendId
   return null;
 }
 
-// The new_lead drip's later steps (GATE_NEW_LEAD_DRIP_STEPS), read at delivery: a stop ends the enrollment with nothing sent; a
-// doubt (a read failed) leaves the step due for a later tick and never sends.
+// The new_lead drip's later steps (GATE_NEW_LEAD_DRIP_STEPS + GATE_NEW_LEAD_DRIP_EXTENDED), read at delivery:
+// a hard stop ends the enrollment with nothing sent; a bounded deferral (48-hour manual-outreach breather)
+// pushes next_send_at to stop.deferUntil without cancelling; a transient read doubt defers via the standard hold.
 async function newLeadDripBlock({ enrollment, sendId, recipient }) {
   const stop = await newLeadDripStop(enrollment, recipient);
   if (!stop) return null;
+  if (stop.deferUntil) {
+    if (sendId) await db('automation_step_sends').where({ id: sendId }).del();
+    await db('automation_enrollments').where({ id: enrollment.id, status: 'active' }).update({
+      next_send_at: stop.deferUntil,
+      updated_at: new Date(),
+    });
+    return { sent: false, deferred: true, held: true, reason: stop.reason, nextSendAt: stop.deferUntil };
+  }
   if (stop.defer) return deferPaymentFailedForHold({ enrollment, sendId, reason: stop.reason });
   return blockSendAndCancelEnrollment({ enrollment, sendId, ...stop });
 }
@@ -787,7 +796,7 @@ async function enrollCustomerLocked({ conn: dbh, templateKey, customer, normaliz
     ...(estimateId ? { estimate_id: estimateId } : {}),
   };
   reactivatePayload.metadata = dbh.raw(
-    "(COALESCE(automation_enrollments.metadata,'{}'::jsonb) - 'lead_id' - 'recipient_role' - 'estimate_id' - 'passed_step_order' - 'passed_step_id' - 'passed_step_ids' - 'spelling_retry_email' - 'spelling_retry_step') || ?::jsonb",
+    "(COALESCE(automation_enrollments.metadata,'{}'::jsonb) - 'lead_id' - 'recipient_role' - 'estimate_id' - 'passed_step_order' - 'passed_step_id' - 'passed_step_ids' - 'spelling_retry_email' - 'spelling_retry_step' - 'hot_click' - 'closed_file_at') || ?::jsonb",
     [JSON.stringify(stamps)],
   );
   if (existing) {
@@ -1241,6 +1250,97 @@ async function settleAmbiguousRetrySend({ enrollment, step, sendRow, err, handof
   }
 }
 
+async function resolveTrackedNewLeadStep({ template, step, enrollment, sendId, recipient, testRecipient }) {
+  if (!isNewLeadDripStep(template.key, step)) return null;
+  if (require('../config/feature-gates').newLeadDripExtendedLive?.() !== true) return null;
+  const leadId = enrollment ? enrollmentLeadId(enrollment) : null;
+  let lead = null;
+  if (leadId) {
+    try {
+      lead = await db('leads')
+        .where({ id: leadId })
+        .whereNull('deleted_at')
+        .first('id', 'email', 'phone', 'customer_id', 'status', 'converted_at', 'deleted_at', 'service_interest', 'service_key', 'extracted_data');
+    } catch (err) {
+      logger.warn(`[automation-runner] new_lead track lead read failed enrollment=${enrollment.id}: ${(err && (err.code || err.name)) || 'error'}`);
+      return { defer: true, reason: 'The lead track lookup failed; email deferred' };
+    }
+  }
+  const hot = enrollment ? enrollmentMetadata(enrollment).hot_click : null;
+  const isHotClickNudge = Boolean(!testRecipient && hot && !hot.nudge_sent_at);
+  const { renderTrackedNewLeadStep } = require('./new-lead-drip-tracks');
+  const rendered = await renderTrackedNewLeadStep({
+    step,
+    lead,
+    enrollment,
+    sendId,
+    recipientEmail: recipient,
+    isHotClickNudge,
+    hotClickCtaKind: hot?.cta_kind || 'quote',
+    trackClicks: !testRecipient,
+  });
+  return { ...rendered, hotClickId: isHotClickNudge ? (hot.id || null) : null };
+}
+
+async function markHotClickNudgeSent(enrollmentId, hotClickId) {
+  if (!hotClickId) return;
+  const now = new Date();
+  try {
+    await db('new_lead_drip_hot_clicks')
+      .where({ id: hotClickId })
+      .whereNull('nudge_sent_at')
+      .update({ nudge_sent_at: now, updated_at: now });
+    await db('automation_enrollments')
+      .where({ id: enrollmentId })
+      .update({
+        metadata: db.raw(
+          "jsonb_set(COALESCE(metadata, '{}'::jsonb), '{hot_click,nudge_sent_at}', to_jsonb(?::text), true)",
+          [now.toISOString()],
+        ),
+        updated_at: now,
+      });
+  } catch (err) {
+    logger.warn(`[automation-runner] hot-click nudge stamp failed enrollment=${enrollmentId}: ${(err && (err.code || err.name)) || 'error'}`);
+  }
+}
+
+function buildStepRenderInput({ template, step, personal, asmGroupId, consultationBlock, nudge, trackedStep, defaultSubject }) {
+  const effectiveSubject = trackedStep ? substitute(trackedStep.subject, personal) : defaultSubject;
+  const { html, text } = renderAutomationStepContent({
+    template,
+    htmlBody: trackedStep ? trackedStep.htmlBody : nudgeBody(step.html_body, nudge.decision, true),
+    textBody: trackedStep ? trackedStep.textBody : nudgeBody(step.text_body, nudge.decision, false),
+    previewText: trackedStep ? trackedStep.previewText : nudgePreviewLine(step.preview_text, nudge.decision),
+    customer: personal,
+    asmGroupId,
+    consultationHtml: consultationBlock.html,
+    consultationText: consultationBlock.text,
+  });
+  return { effectiveSubject, html, text };
+}
+
+async function prepareStepRender({ template, step, enrollment, sendId, recipient, testRecipient, personal, asmGroupId, consultationBlock, nudge, defaultSubject }) {
+  const trackedStep = await resolveTrackedNewLeadStep({
+    template, step, enrollment, sendId, recipient, testRecipient,
+  });
+  if (trackedStep?.defer) {
+    return { deferred: await deferPaymentFailedForHold({ enrollment, sendId, reason: trackedStep.reason }) };
+  }
+  const rendered = buildStepRenderInput({
+    template, step, personal, asmGroupId, consultationBlock, nudge, trackedStep, defaultSubject,
+  });
+  return { trackedStep, ...rendered };
+}
+
+async function finalizeSentStep({ enrollment, steps, step, trackedStep }) {
+  await stampPrepSentForSequence(enrollment, step, steps);
+  const advanced = await advanceEnrollment(enrollment, steps, step);
+  if (trackedStep && trackedStep.hotClickId) {
+    await markHotClickNudgeSent(enrollment.id, trackedStep.hotClickId);
+  }
+  return advanced;
+}
+
 async function sendStepLocked(enrollment, { testRecipient } = {}) {
   const enrollmentId = enrollment.id;
   const template = await db('automation_templates').where({ key: enrollment.template_key }).first();
@@ -1299,17 +1399,16 @@ async function sendStepLocked(enrollment, { testRecipient } = {}) {
     handedOffStep: sendRow.retryHandedOff ? step : null, step, nudge });
   if (deliveryBlock) return deliveryBlock;
 
+  // Under GATE_NEW_LEAD_DRIP_EXTENDED, gate-controlled new_lead Steps 1-4 render
+  // service-matched 3-track copy with live quarterly pest pricing, dual tracked CTA
+  // buttons, safe Close-my-file links (Days 5-21), and +24h hot-click follow-ups.
   // Rendered once delivery is allowed, so a referral_nudge is worded from the decision the delivery check just read.
-  const { html, text } = renderAutomationStepContent({
-    template,
-    htmlBody: nudgeBody(step.html_body, nudge.decision, true),
-    textBody: nudgeBody(step.text_body, nudge.decision, false),
-    previewText: nudgePreviewLine(step.preview_text, nudge.decision),
-    customer: personal,
-    asmGroupId,
-    consultationHtml: consultationBlock.html,
-    consultationText: consultationBlock.text,
+  const prepared = await prepareStepRender({
+    template, step, enrollment, sendId: sendRow.id, recipient, testRecipient,
+    personal, asmGroupId, consultationBlock, nudge, defaultSubject: subject,
   });
+  if (prepared.deferred) return prepared.deferred;
+  const { trackedStep, effectiveSubject, html, text } = prepared;
 
   const handoff = { started: false, accepted: null };
   const dispatch = (providerBoundaryCheck) => sendgrid.sendOne({
@@ -1317,7 +1416,7 @@ async function sendStepLocked(enrollment, { testRecipient } = {}) {
     fromEmail,
     fromName: step.from_name,
     replyTo: step.reply_to,
-    subject: testRecipient ? `[TEST] ${subject}` : subject,
+    subject: testRecipient ? `[TEST] ${effectiveSubject}` : effectiveSubject,
     html: html || undefined,
     text: text || undefined,
     categories: ['automation', `template_${template.key}`, `step_${step.step_order}`],
@@ -1344,9 +1443,7 @@ async function sendStepLocked(enrollment, { testRecipient } = {}) {
     // For test sends we don't advance the enrollment — only real sends do.
     if (testRecipient) return { sent: true, messageId: res.messageId, test: true };
 
-    await stampPrepSentForSequence(enrollment, step, steps);
-
-    return advanceEnrollment(enrollment, steps, step);
+    return finalizeSentStep({ enrollment, steps, step, trackedStep });
   } catch (err) {
     return settleFailedSend({ enrollment, step, sendRow, err, testRecipient, handoff });
   }
@@ -1487,20 +1584,25 @@ async function testSequence({ templateKey, toEmail }) {
   for (const step of steps) {
     if (!step.html_body && !step.text_body) { results.push({ step: step.step_order, skipped: 'empty' }); continue; }
     try {
-      const rendered = renderAutomationStepContent({
+      const trackedStep = await resolveTrackedNewLeadStep({
+        template, step, enrollment: null, sendId: null, recipient: toEmail, testRecipient: toEmail,
+      });
+      const rendered = buildStepRenderInput({
         template,
-        htmlBody: nudgeBody(step.html_body, nudgeDecision, true),
-        textBody: nudgeBody(step.text_body, nudgeDecision, false),
-        previewText: nudgePreviewLine(step.preview_text, nudgeDecision),
-        customer: fake,
+        step,
+        personal: fake,
         asmGroupId,
+        consultationBlock: { html: '', text: '' },
+        nudge: { decision: nudgeDecision },
+        trackedStep,
+        defaultSubject: substitute(step.subject || template.name, fake),
       });
       const res = await sendgrid.sendOne({
         to: toEmail,
         fromEmail: normalizeAutomationFromEmail(step.from_email),
         fromName: step.from_name,
         replyTo: step.reply_to,
-        subject: `[TEST step ${step.step_order}] ${substitute(step.subject || template.name, fake)}`,
+        subject: `[TEST step ${step.step_order}] ${rendered.effectiveSubject}`,
         html: rendered.html || undefined,
         text: rendered.text || undefined,
         categories: ['automation_test', `template_${template.key}`],

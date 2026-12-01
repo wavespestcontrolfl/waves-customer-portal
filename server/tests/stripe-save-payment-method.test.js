@@ -339,3 +339,123 @@ describe('removeCard — pending bank removal cancels its SetupIntent (Codex #27
     expect(deleted).toBe(true);
   });
 });
+
+describe('savePaymentMethod — unverified us_bank_account micro-deposit deferred save (NODE-EXPRESS-3S)', () => {
+  let stripeClient;
+  let insertedRecord;
+  let retrievedSi;
+
+  beforeEach(() => {
+    jest.resetModules();
+    insertedRecord = null;
+    retrievedSi = {
+      id: 'si_md_1',
+      customer: 'cus_123',
+      payment_method: 'pm_bank_unverified',
+      status: 'requires_action',
+      next_action: { type: 'verify_with_microdeposits' },
+    };
+
+    stripeClient = {
+      paymentMethods: {
+        retrieve: jest.fn().mockResolvedValue({
+          id: 'pm_bank_unverified',
+          customer: null,
+          type: 'us_bank_account',
+          us_bank_account: {
+            bank_name: 'Chase Bank',
+            last4: '6789',
+            status: null,
+          },
+        }),
+        attach: jest.fn().mockRejectedValue(
+          new Error('PaymentMethods of type `us_bank_account` must be verified before they can be attached to a customer.'),
+        ),
+      },
+      setupIntents: {
+        retrieve: jest.fn(async () => retrievedSi),
+      },
+    };
+
+    const customerQuery = {
+      where: jest.fn(() => customerQuery),
+      first: jest.fn().mockResolvedValue({ id: 'cust_123', stripe_customer_id: 'cus_123' }),
+    };
+    const pmWriteQuery = {
+      insert: jest.fn((record) => {
+        insertedRecord = record;
+        return { returning: jest.fn().mockResolvedValue([{ id: 'pm_db_bank', ...record }]) };
+      }),
+      where: jest.fn(() => pmWriteQuery),
+      whereNot: jest.fn(() => pmWriteQuery),
+      update: jest.fn().mockResolvedValue(1),
+    };
+    const trxMock = jest.fn(() => pmWriteQuery);
+    trxMock.raw = jest.fn(async () => ({ rows: [] }));
+    const dbMock = jest.fn((table) => (table === 'customers' ? customerQuery : pmWriteQuery));
+    dbMock.transaction = jest.fn(async (cb) => cb(trxMock));
+
+    jest.doMock('stripe', () => jest.fn(() => stripeClient));
+    jest.doMock('../config', () => ({}));
+    jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
+    jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+    jest.doMock('../models/db', () => dbMock);
+  });
+
+  test('skips paymentMethods.attach and saves pending_verification row when SetupIntent binds this customer and PM', async () => {
+    const StripeService = require('../services/stripe');
+    const saved = await StripeService.savePaymentMethod('cust_123', 'pm_bank_unverified', {
+      enableAutopay: false,
+      makeDefault: false,
+      achStatus: 'pending_verification',
+      setupIntentId: 'si_md_1',
+    });
+
+    expect(stripeClient.paymentMethods.attach).not.toHaveBeenCalled();
+    expect(stripeClient.setupIntents.retrieve).toHaveBeenCalledWith('si_md_1');
+    expect(saved.id).toBe('pm_db_bank');
+    expect(insertedRecord).toEqual(expect.objectContaining({
+      customer_id: 'cust_123',
+      stripe_payment_method_id: 'pm_bank_unverified',
+      stripe_setup_intent_id: 'si_md_1',
+      method_type: 'ach',
+      bank_name: 'Chase Bank',
+      bank_last_four: '6789',
+      last_four: '6789',
+      ach_status: 'pending_verification',
+      is_default: false,
+      autopay_enabled: false,
+    }));
+  });
+
+  test.each([
+    ['different Stripe customer', { customer: 'cus_OTHER' }],
+    ['different PaymentMethod', { payment_method: 'pm_OTHER' }],
+    ['canceled SetupIntent', { status: 'canceled', next_action: null }],
+    ['missing microdeposits next_action', { status: 'requires_action', next_action: { type: 'redirect_to_url' } }],
+  ])('fails closed when SetupIntent has %s', async (_label, patch) => {
+    retrievedSi = { ...retrievedSi, ...patch };
+    const StripeService = require('../services/stripe');
+    await expect(StripeService.savePaymentMethod('cust_123', 'pm_bank_unverified', {
+      enableAutopay: false,
+      makeDefault: false,
+      achStatus: 'pending_verification',
+      setupIntentId: 'si_md_1',
+    })).rejects.toThrow('Failed to save payment method');
+    expect(insertedRecord).toBeNull();
+  });
+
+  test('if SetupIntent already succeeded in the meantime, runs the normal attach path', async () => {
+    retrievedSi = { ...retrievedSi, status: 'succeeded', next_action: null };
+    stripeClient.paymentMethods.attach.mockResolvedValueOnce({ id: 'pm_bank_unverified' });
+    const StripeService = require('../services/stripe');
+    const saved = await StripeService.savePaymentMethod('cust_123', 'pm_bank_unverified', {
+      enableAutopay: false,
+      makeDefault: false,
+      achStatus: 'pending_verification',
+      setupIntentId: 'si_md_1',
+    });
+    expect(stripeClient.paymentMethods.attach).toHaveBeenCalledWith('pm_bank_unverified', { customer: 'cus_123' });
+    expect(saved.id).toBe('pm_db_bank');
+  });
+});

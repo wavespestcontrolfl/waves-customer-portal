@@ -5243,17 +5243,18 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // EVERY 15 MIN — Phone-only residential new-lead SMS follow-up drip (Day 2 & Day 5).
+  // EVERY 15 MIN — Click-driven hot-lead watcher for new_lead drip emails (owner 2026-11-29).
+  // Replaces the retired 0-of-93 automated phone-only SMS drip cron.
   // Ships 100% DARK behind GATE_NEW_LEAD_DRIP_EXTENDED; exits BEFORE acquiring DB lock while off.
   cron.schedule('*/15 * * * *', async () => {
     if (require('../config/feature-gates').newLeadDripExtendedLive?.() !== true) return;
     try {
-      await runExclusive('new-lead-phone-sms-drip', async () => {
-        const { processPhoneOnlyLeadSmsDrip } = require('./new-lead-phone-sms-drip');
-        await processPhoneOnlyLeadSmsDrip();
+      await runExclusive('new-lead-drip-hot-clicks', async () => {
+        const { processNewLeadDripHotClicks } = require('./new-lead-drip-hot-clicks');
+        await processNewLeadDripHotClicks();
       });
     } catch (err) {
-      logger.error(`[new-lead-phone-sms-drip] tick failed: ${err.code || err.name || 'error'}`);
+      logger.error(`[new-lead-drip-hot-clicks] tick failed: ${err.code || err.name || 'error'}`);
     }
   }, { timezone: 'America/New_York' });
 
