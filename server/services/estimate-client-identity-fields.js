@@ -72,8 +72,11 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacySpecialty1126',
   'specialty1126CurrentServices',
   'oneTimePestCurrentServices',
-  // The per-visit palm minimum a saved quote was priced with: server-derived from its own palm row.
+  // The per-visit palm minimum, quote-time frequency, and retired combo flag a saved quote was priced with:
+  // server-derived from its own saved palm row (never trusted from client input).
   'palmMinPerVisitReplay',
+  'palmAppsPerYearReplay',
+  'palmLegacyComboReplay',
   // The services a legacy estimate priced under the current rules (added by a revision): server-derived from its stamp.
   'currentRulesServices',
   // Year-1 no-5% annual prepay policy (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27): server-derived from the gate or saved stamp.

@@ -4588,14 +4588,43 @@ function shouldIncludePalmInternalCostBasis(options) {
     && (options.internal === true || options.isInternal === true || options.admin === true || options.isAdmin === true);
 }
 
-function resolvePalmTreatment(treatmentType) {
+// Frozen legacy combo schedule used ONLY when replaying persisted estimates that were
+// issued before the 2026-12-01 retirement of Nutrition + Insecticide combo.
+const LEGACY_COMBO_TREATMENT = Object.freeze({
+  label: 'Nutrition + Insecticide',
+  pricingType: 'tiered',
+  defaultAppsPerYear: 2,
+  products: Object.freeze(['Palm-Jet Mg', 'Ima-Jet']),
+  requiresPalmSize: true,
+  tiers: Object.freeze([
+    Object.freeze({ size: 'small', pricePerPalm: 65 }),
+    Object.freeze({ size: 'medium', pricePerPalm: 75 }),
+    Object.freeze({ size: 'large', pricePerPalm: 95 }),
+  ]),
+  quoteBasedWhen: Object.freeze(['highDose', 'largeDiameter', 'nonstandardProduct']),
+});
+
+function resolvePalmTreatment(treatmentType, legacyComboReplay = false) {
   if (!treatmentType) throw new Error('Palm treatmentType is required');
   if (treatmentType === 'combo') {
+    if (legacyComboReplay === true) return LEGACY_COMBO_TREATMENT;
     throw new Error('Palm Nutrition + Insecticide combo is retired — quote nutrition and insecticide separately per product labels');
   }
   const treatment = PALM.treatments[treatmentType];
   if (!treatment) throw new Error(`Unknown palm treatment: ${treatmentType}`);
   return treatment;
+}
+
+function applyPalmReplayCadence(treatmentType, appsPerYear, intervalMonths, replayApps) {
+  const saved = Number(replayApps);
+  if (!Number.isFinite(saved) || saved <= 0) return { appsPerYear, intervalMonths };
+  if (treatmentType === 'treeAge' && saved === 0.5) {
+    return { appsPerYear: 0.5, intervalMonths: 24 };
+  }
+  if (treatmentType === 'insecticide' || treatmentType === 'combo' || treatmentType === 'treeAge') {
+    return { appsPerYear: saved, intervalMonths };
+  }
+  return { appsPerYear, intervalMonths };
 }
 
 function pricePalmInjection(property, options) {
@@ -4604,7 +4633,7 @@ function pricePalmInjection(property, options) {
   }
 
   const { treatmentType, customPricePerPalm } = options;
-  const treatment = resolvePalmTreatment(treatmentType);
+  const treatment = resolvePalmTreatment(treatmentType, options.legacyComboReplay === true);
 
   const palmCount = assertPositiveInteger(options.palmCount, 'palmCount');
   assertCustomPriceIfPresent(customPricePerPalm);
@@ -4704,6 +4733,9 @@ function pricePalmInjection(property, options) {
   } else {
     throw new Error(`Unsupported palm treatment pricing type: ${treatment.pricingType}`);
   }
+
+  // Preserve quote-time frequency on persisted estimate replays without affecting fresh quotes.
+  ({ appsPerYear, intervalMonths } = applyPalmReplayCadence(treatmentType, appsPerYear, intervalMonths, options.appsPerYearReplay));
 
   // The quote-time minimum rides the saved row (minPerVisit) so a replay prices under the minimum the quote was sold
   // with, never a later Settings edit (options.minPerVisit, input.palmMinPerVisitReplay in estimate-engine.js).

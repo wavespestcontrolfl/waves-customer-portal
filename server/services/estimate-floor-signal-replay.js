@@ -652,24 +652,65 @@ function savedYear1PrepayNoPercentSignal(rawEstData) {
 // lazily — that module requires the pricing engine at load, and a top-level
 // require here would close a cycle through the two replay callers. Same dodge
 // commercial-floor-replay.js uses.
-function savedFloorReplaySignals(estData) {
-  // Precision is replay state too: the pre-fix palm annual was whole dollars.
-  // Prefer the mapped snapshot, as the public/admin views do. Always overwrite
-  // any input-claimed mode, even when there is no saved palm evidence.
+function savedPalmInputOptions(saved) {
+  const services = saved?.engineInputs?.services || saved?.inputs?.services;
+  return services?.palm || services?.palmInjection || null;
+}
+
+function inferSavedPalmAppsPerYear(palm) {
+  if (!palm || typeof palm !== 'object') return undefined;
+  const direct = Number(palm.appsPerYear ?? palm.visitsPerYear);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  const annual = Number(palm.annualBeforeCredits ?? palm.annual ?? palm.ann);
+  const perVisit = Number(palm.perVisit);
+  if (!(annual > 0 && perVisit > 0)) return undefined;
+  const ratio = annual / perVisit;
+  if (Math.abs(ratio - 0.5) <= 0.05) return 0.5;
+  const rounded = Math.round(ratio);
+  return rounded >= 1 && Math.abs(ratio - rounded) <= 0.05 ? rounded : undefined;
+}
+
+const LEGACY_REMOVED_PALM_APPS = Object.freeze({ treeAge: 0.5, insecticide: 2, combo: 2 });
+
+function inferRemovedPalmAppsPerYear(saved, palmRemoval) {
+  const stamped = Number(palmRemoval?.provenance?.floorSignals?.palmAppsPerYearReplay);
+  if (Number.isFinite(stamped) && stamped > 0) return stamped;
+  const treatmentType = savedPalmInputOptions(saved)?.treatmentType;
+  return LEGACY_REMOVED_PALM_APPS[treatmentType];
+}
+
+function isSavedLegacyComboPalm(saved, palm, palmRemoval) {
+  if (!palm && !palmRemoval) return false;
+  if (palmRemoval?.provenance?.floorSignals?.palmLegacyComboReplay === true) return true;
+  if (palm?.treatmentType === 'combo') return true;
+  if (/nutrition\s*\+\s*insecticide/i.test(String(palm?.treatmentLabel || palm?.detail || ''))) return true;
+  return savedPalmInputOptions(saved)?.treatmentType === 'combo';
+}
+
+function savedPalmReplaySignals(estData) {
+  // Precision, per-visit minimum, quote-time frequency, and retired combo flag are replay state:
+  // prefer the mapped snapshot, falling back to the server-recorded opt-out removal event. Always
+  // overwrite any input-claimed values, even when there is no saved palm evidence.
   const saved = estData || {};
   const result = saved.result || saved;
   const palmRows = [result.lineItems, saved.engineResult?.lineItems].filter(Array.isArray).flat();
   const palm = result.results?.injection || palmRows.find((line) => line?.service === 'palm_injection');
-  // Removal prunes the palm output. Its server-recorded event retains the
-  // quote-time mode for restore; events predating the stamp used whole dollars.
   const palmRemoval = (Array.isArray(saved.serviceOptOut?.events) ? saved.serviceOptOut.events : [])
     .filter((event) => event?.serviceKey === 'palm_injection' && event.included === false).pop();
   const palmMode = palm ? palm.annualRounding : palmRemoval?.provenance?.floorSignals?.palmAnnualRounding;
   const savedMinimum = Number(palm ? palm.minPerVisit : palmRemoval?.provenance?.floorSignals?.palmMinPerVisitReplay);
-  const signals = { palmAnnualRounding: palm || palmRemoval ? (palmMode === 'cents' ? 'cents' : 'whole') : undefined };
-  // The per-visit palm minimum the saved quote was priced with (a replay never takes a later Settings edit).
-  // A removed palm line keeps it in the removal event, so a restore prices under the same minimum.
-  signals.palmMinPerVisitReplay = savedMinimum > 0 ? savedMinimum : undefined;
+  const savedApps = palm ? inferSavedPalmAppsPerYear(palm) : (palmRemoval ? inferRemovedPalmAppsPerYear(saved, palmRemoval) : undefined);
+  return {
+    palmAnnualRounding: palm || palmRemoval ? (palmMode === 'cents' ? 'cents' : 'whole') : undefined,
+    palmMinPerVisitReplay: savedMinimum > 0 ? savedMinimum : undefined,
+    palmAppsPerYearReplay: savedApps > 0 ? savedApps : undefined,
+    palmLegacyComboReplay: isSavedLegacyComboPalm(saved, palm, palmRemoval) ? true : undefined,
+  };
+}
+
+function savedFloorReplaySignals(estData) {
+  const saved = estData || {};
+  const signals = savedPalmReplaySignals(estData);
   const lawnArm = estimateLawnFloorArmed(estData);
   if (typeof lawnArm === 'boolean') signals.useLawnCostFloor = lawnArm;
   Object.assign(signals, savedLawnCostPlusSignal(estData));

@@ -153,4 +153,70 @@ describe('Palm injection label-conflict price fixes (owner 2026-12-01)', () => {
     expect(palmRow).toBeDefined();
     expect(palmRow.notes).not.toMatch(/\bcombo\b/i);
   });
+
+  test('persisted pre-Dec-1 combo, TREE-age, and insecticide quotes preserve their quoted pricing on replay while new quotes use Dec 1 rules', async () => {
+    const { sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
+    const { serverRecomputeFromEstimateData } = require('../services/admin-estimate-persistence');
+    const baseInputs = { homeSqFt: 2000, lotSqFt: 10000, stories: 1 };
+
+    // Client-supplied replay flags are stripped on fresh quotes so combo stays rejected.
+    const malicious = sanitizeClientIdentityFields({
+      ...baseInputs,
+      palmLegacyComboReplay: true,
+      palmAppsPerYearReplay: 0.5,
+      services: { palm: { treatmentType: 'combo', palmCount: 2, palmSize: 'medium' } },
+    });
+    expect(malicious.palmLegacyComboReplay).toBeUndefined();
+    expect(malicious.palmAppsPerYearReplay).toBeUndefined();
+    const freshCombo = await serverRecomputeFromEstimateData({ engineInputs: malicious }, { needsSync: () => false });
+    expect(freshCombo.recomputed).toBe(false);
+
+    // Persisted combo estimate replays cleanly at its legacy schedule ($75/medium palm * 2 palms * 2/yr = $300).
+    const savedCombo = {
+      engineInputs: { ...baseInputs, services: { palm: { treatmentType: 'combo', palmCount: 2, palmSize: 'medium' } } },
+      result: { results: { injection: { palms: 2, ann: 300, perVisit: 150, appsPerYear: 2, treatmentLabel: 'Nutrition + Insecticide Combo', annualRounding: 'cents' } } },
+    };
+    const replayedCombo = await serverRecomputeFromEstimateData(savedCombo, { needsSync: () => false, replaySavedPricingKnobs: true });
+    expect(replayedCombo.recomputed).toBe(true);
+    expect(replayedCombo.serverTotals.annualTotal).toBe(300);
+
+    // Persisted pre-Dec-1 TREE-age quote replays at $127.50 (cents) or $128 (whole), not $255.
+    const savedTreeAge = {
+      engineInputs: { ...baseInputs, services: { palm: { treatmentType: 'treeAge', palmCount: 3, palmSize: 'medium', dbhInches: 12 } } },
+      result: { results: { injection: { ann: 128, perVisit: 255 } } },
+    };
+    const replayedTreeAge = await serverRecomputeFromEstimateData(savedTreeAge, { needsSync: () => false, replaySavedPricingKnobs: true });
+    expect(replayedTreeAge.recomputed).toBe(true);
+    expect(replayedTreeAge.serverTotals.annualTotal).toBe(128);
+
+    const savedTreeAgeCents = {
+      engineInputs: { ...baseInputs, services: { palm: { treatmentType: 'treeAge', palmCount: 3, palmSize: 'medium', dbhInches: 12 } } },
+      result: { results: { injection: { ann: 127.5, perVisit: 255, appsPerYear: 0.5, annualRounding: 'cents' } } },
+    };
+    const replayedTreeAgeCents = await serverRecomputeFromEstimateData(savedTreeAgeCents, { needsSync: () => false, replaySavedPricingKnobs: true });
+    expect(replayedTreeAgeCents.recomputed).toBe(true);
+    expect(replayedTreeAgeCents.serverTotals.annualTotal).toBe(127.5);
+
+    // Fresh TREE-age quote (no replay) charges full visit ($255).
+    const freshTreeAge = await serverRecomputeFromEstimateData({
+      engineInputs: { ...baseInputs, services: { palm: { treatmentType: 'treeAge', palmCount: 3, palmSize: 'medium', dbhInches: 12 } } },
+    }, { needsSync: () => false });
+    expect(freshTreeAge.recomputed).toBe(true);
+    expect(freshTreeAge.serverTotals.annualTotal).toBe(255);
+
+    // Persisted pre-Dec-1 insecticide quote (2 apps/yr) replays at $440; fresh insecticide quote is $220 (1 app/yr).
+    const savedInsecticide = {
+      engineInputs: { ...baseInputs, services: { palm: { treatmentType: 'insecticide', palmCount: 4, palmSize: 'medium' } } },
+      result: { results: { injection: { ann: 440, perVisit: 220, appsPerYear: 2, annualRounding: 'cents' } } },
+    };
+    const replayedInsecticide = await serverRecomputeFromEstimateData(savedInsecticide, { needsSync: () => false, replaySavedPricingKnobs: true });
+    expect(replayedInsecticide.recomputed).toBe(true);
+    expect(replayedInsecticide.serverTotals.annualTotal).toBe(440);
+
+    const freshInsecticide = await serverRecomputeFromEstimateData({
+      engineInputs: { ...baseInputs, services: { palm: { treatmentType: 'insecticide', palmCount: 4, palmSize: 'medium' } } },
+    }, { needsSync: () => false });
+    expect(freshInsecticide.recomputed).toBe(true);
+    expect(freshInsecticide.serverTotals.annualTotal).toBe(220);
+  });
 });
