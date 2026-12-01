@@ -104,9 +104,19 @@ describe('pricing age modifiers use the Eastern calendar year', () => {
 });
 
 describe('palm annual cents and historical quote preservation', () => {
-  const services = { palm: { treatmentType: 'treeAge', palmCount: 3, palmSize: 'medium', dbhInches: 12 } };
+  // Multi-year fungal interval (24 months -> 0.5 apps/yr) yields fractional annual $127.50 on $255 per visit to exercise cents vs whole rounding replay.
+  const services = {
+    palm: {
+      treatmentType: 'fungal',
+      diagnosisConfirmed: true,
+      selectedProduct: 'PHOSPHO-Jet',
+      intervalMonths: 24,
+      customPricePerPalm: 85,
+      palmCount: 3,
+    },
+  };
   const { savedFloorReplaySignals } = require('../services/estimate-floor-signal-replay');
-  test('new TreeAge quote retains the exact annualized and event prices', () => {
+  test('new fractional-annual palm quote retains the exact annualized and event prices', () => {
     const raw = estimate(services);
     const mapped = mapV1ToLegacyShape(raw);
     expect(raw.lineItems[0]).toMatchObject({ perVisit: 255, annual: 127.5, annualRounding: 'cents' });
