@@ -1304,6 +1304,30 @@ async function markHotClickNudgeSent(enrollmentId, hotClickId) {
   }
 }
 
+function buildStepRenderInput({ template, step, personal, asmGroupId, consultationBlock, nudge, trackedStep, defaultSubject }) {
+  const effectiveSubject = trackedStep ? substitute(trackedStep.subject, personal) : defaultSubject;
+  const { html, text } = renderAutomationStepContent({
+    template,
+    htmlBody: trackedStep ? trackedStep.htmlBody : nudgeBody(step.html_body, nudge.decision, true),
+    textBody: trackedStep ? trackedStep.textBody : nudgeBody(step.text_body, nudge.decision, false),
+    previewText: trackedStep ? trackedStep.previewText : nudgePreviewLine(step.preview_text, nudge.decision),
+    customer: personal,
+    asmGroupId,
+    consultationHtml: consultationBlock.html,
+    consultationText: consultationBlock.text,
+  });
+  return { effectiveSubject, html, text };
+}
+
+async function finalizeSentStep({ enrollment, steps, step, trackedStep }) {
+  await stampPrepSentForSequence(enrollment, step, steps);
+  const advanced = await advanceEnrollment(enrollment, steps, step);
+  if (trackedStep && trackedStep.hotClickId) {
+    await markHotClickNudgeSent(enrollment.id, trackedStep.hotClickId);
+  }
+  return advanced;
+}
+
 async function sendStepLocked(enrollment, { testRecipient } = {}) {
   const enrollmentId = enrollment.id;
   const template = await db('automation_templates').where({ key: enrollment.template_key }).first();
@@ -1371,20 +1395,10 @@ async function sendStepLocked(enrollment, { testRecipient } = {}) {
   if (trackedStep?.defer) {
     return deferPaymentFailedForHold({ enrollment, sendId: sendRow.id, reason: trackedStep.reason });
   }
-  const effectiveSubject = trackedStep
-    ? substitute(trackedStep.subject, personal)
-    : subject;
 
   // Rendered once delivery is allowed, so a referral_nudge is worded from the decision the delivery check just read.
-  const { html, text } = renderAutomationStepContent({
-    template,
-    htmlBody: trackedStep ? trackedStep.htmlBody : nudgeBody(step.html_body, nudge.decision, true),
-    textBody: trackedStep ? trackedStep.textBody : nudgeBody(step.text_body, nudge.decision, false),
-    previewText: trackedStep ? trackedStep.previewText : nudgePreviewLine(step.preview_text, nudge.decision),
-    customer: personal,
-    asmGroupId,
-    consultationHtml: consultationBlock.html,
-    consultationText: consultationBlock.text,
+  const { effectiveSubject, html, text } = buildStepRenderInput({
+    template, step, personal, asmGroupId, consultationBlock, nudge, trackedStep, defaultSubject: subject,
   });
 
   const handoff = { started: false, accepted: null };
@@ -1420,13 +1434,7 @@ async function sendStepLocked(enrollment, { testRecipient } = {}) {
     // For test sends we don't advance the enrollment — only real sends do.
     if (testRecipient) return { sent: true, messageId: res.messageId, test: true };
 
-    await stampPrepSentForSequence(enrollment, step, steps);
-
-    const advanced = await advanceEnrollment(enrollment, steps, step);
-    if (trackedStep?.hotClickId) {
-      await markHotClickNudgeSent(enrollment.id, trackedStep.hotClickId);
-    }
-    return advanced;
+    return finalizeSentStep({ enrollment, steps, step, trackedStep });
   } catch (err) {
     return settleFailedSend({ enrollment, step, sendRow, err, testRecipient, handoff });
   }
