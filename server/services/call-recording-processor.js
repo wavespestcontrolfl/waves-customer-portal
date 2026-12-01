@@ -27358,6 +27358,11 @@ CallRecordingProcessor.transcribeRecording = transcribeRecording;
 // /dictation, NOT test-only): same OpenAI call + PAN scrub the call path
 // uses, so a dictated note can never be lower-integrity than a call.
 CallRecordingProcessor.transcribeWithOpenAI = transcribeWithOpenAI;
+// Shared keyword-hint helpers for live field dictation (services/dictation-live.js,
+// NOT test-only): keeping them only under `_test` caused an uncaught TypeError in
+// production when dictation-live opened a Realtime session.
+CallRecordingProcessor.transcriptionKeywords = transcriptionKeywords;
+CallRecordingProcessor.mergeTranscriptionKeywords = mergeTranscriptionKeywords;
 CallRecordingProcessor.isImplausibleTranscript = isImplausibleTranscript;
 CallRecordingProcessor.quarantineCardRecording = quarantineCardRecording;
 CallRecordingProcessor.scrubStructuredTranscript = scrubStructuredTranscript;
