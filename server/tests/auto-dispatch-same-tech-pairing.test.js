@@ -17,7 +17,17 @@ const { confirmOnRoads, ROAD_LEGS } = require('../services/auto-dispatch/road-ch
 const { assertCoVisitPartnerActive, assertDoesNotBreakSourceCoVisit } = require('../services/auto-dispatch/apply');
 const { isCoVisitPairingEnabled } = require('../services/auto-dispatch/config');
 
-const { hasSameTechCoVisit, scoreOnSharedModel } = candidateInternals;
+const {
+  isSamePremiseSameHourPartner,
+  verifyTechDayCoVisitSameHour,
+} = require('../services/scheduling/shared-arrival-windows');
+
+const {
+  hasSameTechCoVisit,
+  scoreOnSharedModel,
+  evaluateSlotOccupancy,
+  coVisitPartnerStartSlots,
+} = candidateInternals;
 
 const PREFS_OPEN = {
   preferred_day_indexes: [],
@@ -293,10 +303,10 @@ describe('move-rules same-tech co-visit pairing and anti-oscillation', () => {
     expect(ranked.movesWithoutConflict).toBe(false);
   });
 
-  test('coVisitPairingOk blocks Sunday, non-adjacent or positive detour, preference/capability/workload regression, and grouped units', () => {
+  test('coVisitPairingOk enforces dayRules for Sunday, allows busier-day workload, and still blocks non-adjacent/positive detour, preference/capability regression, and grouped units', () => {
     const current = makePlacement({ is_current: true, date: '2027-01-25', detour_minutes: 4, same_tech_co_visit: false });
     const baseCand = makePlacement({ date: '2027-01-28', detour_minutes: 0, same_tech_co_visit: true, adjacent_same_tech_co_visit: true });
-    const curSc = { customer_preference_score: 25, default_time_score: 0, dry_time_score: 0, technician_score: 15, workload_score: 5 };
+    const curSc = { customer_preference_score: 25, default_time_score: 0, dry_time_score: 0, technician_score: 15, workload_score: 10 };
     const goodSc = { ...curSc };
 
     expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(true);
@@ -309,16 +319,17 @@ describe('move-rules same-tech co-visit pairing and anti-oscillation', () => {
     expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: undefined }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
     expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: Number.NaN }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
     expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: 2 }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
-    // Sunday refused
+    // Sunday refused when dayRules is off, allowed when dayRules is on (tech work_days blocks non-Sunday techs)
     expect(coVisitPairingOk({ current, cand: { ...baseCand, date: '2027-01-31' }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
+    expect(coVisitPairingOk({ current, cand: { ...baseCand, date: '2027-01-31' }, currentScore: curSc, candScore: goodSc, config: { ...CONFIG, dayRules: true } })).toBe(true);
     // Added detour refused
     expect(coVisitPairingOk({ current, cand: { ...baseCand, detour_minutes: 5 }, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
     // Preference regression refused
     expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, customer_preference_score: 12.5 }, config: CONFIG })).toBe(false);
     // Technician skill regression refused
     expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, technician_score: 9.75 }, config: CONFIG })).toBe(false);
-    // Workload regression refused
-    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, workload_score: 3 }, config: CONFIG })).toBe(false);
+    // Busier-day workload regression ALLOWED for zero-detour co-visit pairing (owner 2026-12-01; shift/arrival caps still govern capacity)
+    expect(coVisitPairingOk({ current, cand: baseCand, currentScore: curSc, candScore: { ...goodSc, workload_score: 3 }, config: CONFIG })).toBe(true);
     // Grouped visit refused
     expect(coVisitPairingOk({ current: { ...current, grouped: true }, cand: baseCand, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
   });
@@ -696,6 +707,392 @@ describe('partner adjacency & apply.js transaction partner recheck', () => {
       'tech-adam',
       refuse,
     )).resolves.toBeUndefined();
+
+    // Same-hour co-visit recheck passes when partner still starts at 13:00, and refuses 409 when partner was retimed to 15:00!
+    const exclPartner = { ...activePartner, id: 'svc-excl-1', window_start: '13:00', window_end: '15:00' };
+    const sameHourBest = {
+      date: '2027-01-28',
+      start_time: '13:00',
+      co_visit_pairing_required: true,
+      co_visit_same_hour_required: true,
+      co_visit_adjacency_required: true,
+    };
+    await expect(assertCoVisitPartnerActive(
+      fakeTrx({ customersById: { 'cust-1': cust1 }, partners: [exclPartner] }),
+      { ...BASE_SERVICE, lat: HOME_GEO.lat, lng: HOME_GEO.lng },
+      sameHourBest,
+      'tech-adam',
+      refuse,
+    )).resolves.toBeUndefined();
+
+    await expect(assertCoVisitPartnerActive(
+      fakeTrx({ customersById: { 'cust-1': cust1 }, partners: [{ ...exclPartner, window_start: '15:00', window_end: '17:00' }] }),
+      { ...BASE_SERVICE, lat: HOME_GEO.lat, lng: HOME_GEO.lng },
+      sameHourBest,
+      'tech-adam',
+      refuse,
+    )).rejects.toMatchObject({ statusCode: 409 });
   });
 });
+
+describe('same-start-hour >60m co-visit pairing (owner 2026-12-01)', () => {
+  const { isCoVisitSameHourMoveAllowed } = require('../services/rebooker');
+  const EXCLUSION_STOP = {
+    id: 'svc-excl-1',
+    visit_id: null,
+    customer_id: 'cust-1',
+    property_id: 'prop-1',
+    technician_id: 'tech-adam',
+    service_type: 'Rodent Exclusion',
+    window_start: '13:00',
+    window_end: '15:00',
+    startMin: 13 * 60,
+    endMin: 15 * 60,
+    estimated_duration_minutes: 120,
+    route_order: 2,
+    service_address_line1: '100 Palm Ave',
+    service_address_city: 'Sarasota',
+    service_address_zip: '34236',
+    lat: HOME_GEO.lat,
+    lng: HOME_GEO.lng,
+    geo: HOME_GEO,
+  };
+  const EARLY_STOP = {
+    id: 'svc-early-1',
+    visit_id: null,
+    customer_id: 'cust-early',
+    property_id: 'prop-early',
+    technician_id: 'tech-adam',
+    service_type: 'General Pest Control',
+    window_start: '09:00',
+    window_end: '10:00',
+    startMin: 9 * 60,
+    endMin: 10 * 60,
+    estimated_duration_minutes: 30,
+    route_order: 1,
+    service_address_line1: '200 Bay Rd',
+    service_address_city: 'Sarasota',
+    service_address_zip: '34236',
+    lat: OTHER_GEO.lat,
+    lng: OTHER_GEO.lng,
+    geo: OTHER_GEO,
+  };
+  const LATE_STOP = {
+    id: 'svc-late-1',
+    visit_id: null,
+    customer_id: 'cust-late',
+    property_id: 'prop-late',
+    technician_id: 'tech-adam',
+    service_type: 'General Pest Control',
+    window_start: '15:00',
+    window_end: '16:00',
+    startMin: 15 * 60,
+    endMin: 16 * 60,
+    estimated_duration_minutes: 30,
+    route_order: 3,
+    service_address_line1: '300 Gulf Blvd',
+    service_address_city: 'Sarasota',
+    service_address_zip: '34236',
+    lat: OTHER_GEO.lat,
+    lng: OTHER_GEO.lng,
+    geo: OTHER_GEO,
+  };
+
+  test('rankCandidates prefers exact same-start-hour co-visit over different-hour adjacent slot on saving ties', () => {
+    const current = makePlacement({ is_current: true, date: '2027-01-25', detour_minutes: 10, same_tech_co_visit: false });
+    const diffHour = makePlacement({
+      date: '2027-01-28', start_time: '11:00', detour_minutes: 0, same_tech_co_visit: true, adjacent_same_tech_co_visit: true, same_hour_co_visit: false,
+    });
+    const sameHour = makePlacement({
+      date: '2027-01-28', start_time: '13:00', detour_minutes: 0, same_tech_co_visit: true, adjacent_same_tech_co_visit: true, same_hour_co_visit: true, co_visit_same_hour: true,
+    });
+    const ranked = rankCandidates({
+      service: BASE_SERVICE,
+      current,
+      currentScore: scoreAppointmentPlacement(current, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }),
+      scored: [
+        { cand: diffHour, sc: scoreAppointmentPlacement(diffHour, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) },
+        { cand: sameHour, sc: scoreAppointmentPlacement(sameHour, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) },
+      ],
+      threshold: 15,
+      config: CONFIG,
+    });
+    expect(ranked.qualifies).toBe(true);
+    expect(ranked.best.start_time).toBe('13:00');
+    expect(ranked.best.co_visit_pairing_required).toBe(true);
+    expect(ranked.best.co_visit_same_hour_required).toBe(true);
+  });
+
+  test('evaluateSlotOccupancy admits 120m Exclusion + 30m Lawn at 13:00 even with GATE_SHARED_ARRIVAL_WINDOWS shadow and enforces arrival margins, blocks, return cutoff, and non-partner clashes', () => {
+    const prevShared = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+    process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'shadow';
+    try {
+      const lawnService = { ...BASE_SERVICE, id: 'svc-lawn-move', service_type: 'Lawn Care Service', estimated_duration_minutes: 30, visit_id: null };
+      const placement = { windows: [{ start: '13:00', end: '13:30' }] };
+      const occupied = [{ id: 'svc-excl-1', technician_id: 'tech-adam', customer_id: 'cust-1', visit_id: null, startMin: 13 * 60, endMin: 15 * 60 }];
+      const baseCtx = {
+        service: lawnService,
+        geo: HOME_GEO,
+        cand: { technician_id: 'tech-adam', date: '2027-01-28', start_time: '13:00', end_time: '13:30' },
+        dayStopList: [EARLY_STOP, EXCLUSION_STOP, LATE_STOP],
+        coVisitPairingEnabled: true,
+        home: HOME_GEO,
+        departureMin: 8 * 60,
+        role: 'admin',
+        shift: null,
+        blockedIntervals: [],
+      };
+
+      // Clean >60m same-premise co-visit (120m + 30m = 150m; arrives at 15:00 stop ~15:45 <= 16:45) -> ADMITTED with adjacent route order!
+      const ok = evaluateSlotOccupancy(placement, occupied, baseCtx);
+      expect(ok.taken).toBe(false);
+      expect(ok.coVisitSameHour).toBe(true);
+      expect(ok.routeOrderIds).toEqual(['svc-early-1', 'svc-excl-1', '__candidate__', 'svc-late-1']);
+
+      // scoreOnSharedModel uses that certified route order to stay adjacent to Exclusion on the numbered day!
+      const scored = scoreOnSharedModel(
+        lawnService,
+        HOME_GEO,
+        { ...baseCtx.cand, co_visit_same_hour: true, route_order_ids: ok.routeOrderIds },
+        baseCtx.dayStopList,
+        [],
+        { targets: [] },
+        HOME_GEO,
+      );
+      expect(scored.detour_minutes).toBe(0);
+      expect(scored.same_tech_co_visit).toBe(true);
+      expect(scored.adjacent_same_tech_co_visit).toBe(true);
+      expect(scored.same_hour_co_visit).toBe(true);
+
+      // Tight downstream stop (14:00–16:00 deadline 15:45; 13:00 + 150m = 15:30 + drive to far stop > 15:45) -> REJECTED!
+      const farTightStop = { ...LATE_STOP, window_start: '14:00', window_end: '15:00', startMin: 14 * 60, endMin: 15 * 60, lat: 27.60, lng: -82.40, geo: { lat: 27.60, lng: -82.40 } };
+      const tight = evaluateSlotOccupancy(placement, occupied, { ...baseCtx, dayStopList: [EARLY_STOP, EXCLUSION_STOP, farTightStop] });
+      expect(tight.taken).toBe(true);
+
+      // Hired technician with shift ending 16:00: 13:00 + 150m + 30m work + drive home > 16:00 -> REJECTED!
+      const pastShift = evaluateSlotOccupancy(placement, occupied, { ...baseCtx, role: 'technician', shift: { startMin: 8 * 60, endMin: 16 * 60 } });
+      expect(pastShift.taken).toBe(true);
+
+      // Schedule block colliding with extended stay (15:00–16:00 block) -> REJECTED!
+      const blocked = evaluateSlotOccupancy(placement, occupied, {
+        ...baseCtx, dayStopList: [EARLY_STOP, EXCLUSION_STOP], blockedIntervals: [{ startMin: 15 * 60, endMin: 16 * 60 }],
+      });
+      expect(blocked.taken).toBe(true);
+
+      // Unrelated customer or second property or interview in the same hour -> REJECTED!
+      const otherPropStop = { ...EXCLUSION_STOP, property_id: 'prop-2', service_address_line1: '999 Oak Rd' };
+      expect(evaluateSlotOccupancy(placement, occupied, { ...baseCtx, dayStopList: [EARLY_STOP, otherPropStop] }).taken).toBe(true);
+      expect(evaluateSlotOccupancy(placement, [...occupied, { id: 'int-1', _interview: true, startMin: 13 * 60, endMin: 14 * 60 }], baseCtx).taken).toBe(true);
+    } finally {
+      if (prevShared === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+      else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevShared;
+    }
+  });
+
+  test('isSamePremiseSameHourPartner and isCoVisitSameHourMoveAllowed enforce strict premise, start-time, and writer boundaries', () => {
+    const lawnCand = {
+      ...BASE_SERVICE,
+      id: 'svc-lawn-2',
+      visit_id: null,
+      technician_id: 'tech-adam',
+      window_start: '13:00',
+      window_end: '13:30',
+      lat: HOME_GEO.lat,
+      lng: HOME_GEO.lng,
+    };
+    expect(isSamePremiseSameHourPartner(lawnCand, EXCLUSION_STOP, 'tech-adam')).toBe(true);
+    // Reject off-hour legacy starts (e.g. 13:30): auto-dispatch stays strictly on the hourly grid.
+    expect(isSamePremiseSameHourPartner({ ...lawnCand, window_start: '13:30' }, { ...EXCLUSION_STOP, window_start: '13:30' }, 'tech-adam')).toBe(false);
+    expect(isSamePremiseSameHourPartner(lawnCand, { ...EXCLUSION_STOP, window_start: '14:00' }, 'tech-adam')).toBe(false);
+    expect(isSamePremiseSameHourPartner(lawnCand, { ...EXCLUSION_STOP, property_id: 'prop-2' }, 'tech-adam')).toBe(false);
+    expect(isSamePremiseSameHourPartner(lawnCand, { ...EXCLUSION_STOP, technician_id: 'tech-2' }, 'tech-adam')).toBe(false);
+    expect(isSamePremiseSameHourPartner(lawnCand, { ...EXCLUSION_STOP, visit_id: 'v-1' }, 'tech-adam')).toBe(false);
+
+    const prevGate = process.env.GATE_AUTO_DISPATCH_CO_VISIT_PAIRING;
+    try {
+      process.env.GATE_AUTO_DISPATCH_CO_VISIT_PAIRING = 'true';
+      expect(isCoVisitSameHourMoveAllowed({ initiatedBy: 'auto_dispatch', options: {}, service: lawnCand, keptTechId: 'tech-adam', overlapAdvisory: false })).toBe(true);
+      expect(isCoVisitSameHourMoveAllowed({ initiatedBy: 'customer', options: {}, service: lawnCand, keptTechId: 'tech-adam', overlapAdvisory: false })).toBe(false);
+      expect(isCoVisitSameHourMoveAllowed({ initiatedBy: 'auto_dispatch', options: {}, service: { ...lawnCand, visit_id: 'v-1' }, keptTechId: 'tech-adam', overlapAdvisory: false })).toBe(false);
+      process.env.GATE_AUTO_DISPATCH_CO_VISIT_PAIRING = 'false';
+      expect(isCoVisitSameHourMoveAllowed({ initiatedBy: 'auto_dispatch', options: {}, service: lawnCand, keptTechId: 'tech-adam', overlapAdvisory: false })).toBe(false);
+      expect(isCoVisitSameHourMoveAllowed({ initiatedBy: 'admin', options: { allowCoVisitSameHour: true }, service: lawnCand, keptTechId: 'tech-adam', overlapAdvisory: false })).toBe(true);
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_AUTO_DISPATCH_CO_VISIT_PAIRING;
+      else process.env.GATE_AUTO_DISPATCH_CO_VISIT_PAIRING = prevGate;
+    }
+  });
+
+  test('coVisitPartnerStartSlots emits Sunday partner start for Sunday-working tech and blocks non-Sunday work_days or dayRules=false', async () => {
+    const prevSharedModel = process.env.GATE_AUTO_DISPATCH_SHARED_MODEL;
+    const prevWorkDays = process.env.GATE_TECH_WORK_DAYS;
+    process.env.GATE_AUTO_DISPATCH_SHARED_MODEL = 'true';
+    process.env.GATE_TECH_WORK_DAYS = 'true';
+    try {
+      const sundayPartnerRow = {
+        id: 'svc-excl-sun',
+        visit_id: null,
+        customer_id: 'cust-1',
+        property_id: 'prop-1',
+        technician_id: 'tech-adam',
+        scheduled_date: '2027-01-31', // Sunday
+        window_start: '13:00',
+        window_end: '15:00',
+        estimated_duration_minutes: 120,
+        status: 'confirmed',
+        reservation_expires_at: null,
+        service_type: 'Rodent Exclusion',
+        service_address_line1: '100 Palm Ave',
+        service_address_city: 'Sarasota',
+        service_address_zip: '34236',
+        svc_lat: HOME_GEO.lat,
+        svc_lng: HOME_GEO.lng,
+      };
+      const monThuPartnerRow = { ...sundayPartnerRow, id: 'svc-excl-sun-2', technician_id: 'tech-2' };
+      const makeDb = (partnerRows, techRows) => (table) => {
+        const chain = {
+          where: jest.fn(() => chain),
+          whereNot: jest.fn(() => chain),
+          whereBetween: jest.fn(() => chain),
+          whereNull: jest.fn(() => chain),
+          whereNotNull: jest.fn(() => chain),
+          whereNotIn: jest.fn(() => chain),
+          whereIn: jest.fn(() => chain),
+          leftJoin: jest.fn(() => chain),
+          orderBy: jest.fn(() => chain),
+          select: jest.fn(async () => {
+            if (table === 'scheduled_services') return partnerRows;
+            if (table === 'technicians') return techRows;
+            if (table === 'technician_absences') return [];
+            if (table === 'blackout_dates' || table === 'company_blackout_dates') return [];
+            return [];
+          }),
+          first: jest.fn(async () => null),
+          pluck: jest.fn(async () => []),
+        };
+        return chain;
+      };
+      const adamTech = { id: 'tech-adam', name: 'Adam', work_days: [0, 3, 4, 5, 6] };
+      const hiredTech = { id: 'tech-2', name: 'Tech 2', work_days: [1, 2, 3, 4] };
+      const baseCtx = {
+        db: makeDb([sundayPartnerRow, monThuPartnerRow], [adamTech, hiredTech]),
+        coVisitPairingEnabled: true,
+        dayRules: true,
+        nowDate: new Date('2027-01-20T12:00:00Z'),
+        shiftOf: () => null,
+      };
+      const svc = { ...BASE_SERVICE, technician_id: null, lat: HOME_GEO.lat, lng: HOME_GEO.lng };
+
+      // Adam (works Sun) gets 13:00 Sunday slot; Tech 2 (Mon-Thu) is blocked by work_days!
+      const slots = await coVisitPartnerStartSlots(svc, HOME_GEO, baseCtx, '2027-01-25', '2027-02-02', []);
+      expect(slots).toHaveLength(1);
+      expect(slots[0]).toMatchObject({ date: '2027-01-31', start_time: '13:00', end_time: '13:30', technician: { id: 'tech-adam', name: 'Adam' } });
+
+      // Legacy off-hour partner start (13:30) is rejected outright — never copied or rounded.
+      const offHourPartner = { ...sundayPartnerRow, id: 'svc-excl-half', window_start: '13:30', window_end: '15:30' };
+      const offHourSlots = await coVisitPartnerStartSlots(
+        svc, HOME_GEO, { ...baseCtx, db: makeDb([offHourPartner], [adamTech]) }, '2027-01-25', '2027-02-02', [],
+      );
+      expect(offHourSlots).toEqual([]);
+
+      // When dayRules is false, Sunday partner slot is NOT emitted!
+      const noSun = await coVisitPartnerStartSlots(svc, HOME_GEO, { ...baseCtx, dayRules: false }, '2027-01-25', '2027-02-02', []);
+      expect(noSun).toEqual([]);
+    } finally {
+      if (prevSharedModel === undefined) delete process.env.GATE_AUTO_DISPATCH_SHARED_MODEL;
+      else process.env.GATE_AUTO_DISPATCH_SHARED_MODEL = prevSharedModel;
+      if (prevWorkDays === undefined) delete process.env.GATE_TECH_WORK_DAYS;
+      else process.env.GATE_TECH_WORK_DAYS = prevWorkDays;
+    }
+  });
+
+  test('verifyTechDayCoVisitSameHour clears >60m same-premise co-visit and rejects non-partner or block-spilling clashes', async () => {
+    const prevShared = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+    process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'shadow';
+    try {
+      const makeDayConn = (stopRows, blockRows = [], role = 'admin') => {
+        const fn = (table) => {
+          const rows = table === 'scheduled_services' ? stopRows : (table === 'tech_schedule_blocks' ? blockRows : []);
+          const chain = {
+            where: jest.fn(() => chain),
+            andWhere: jest.fn(() => chain),
+            orWhere: jest.fn(() => chain),
+            whereNot: jest.fn(() => chain),
+            whereNotIn: jest.fn(() => chain),
+            whereIn: jest.fn(() => chain),
+            whereNull: jest.fn(() => chain),
+            whereNotNull: jest.fn(() => chain),
+            leftJoin: jest.fn(() => chain),
+            orderBy: jest.fn(() => chain),
+            select: jest.fn(() => chain),
+            first: jest.fn(async () => (table === 'technicians' ? { role } : null)),
+            then: (resolve, reject) => Promise.resolve(rows).then(resolve, reject),
+            catch: (reject) => Promise.resolve(rows).catch(reject),
+          };
+          return chain;
+        };
+        fn.raw = jest.fn((sql) => sql);
+        return fn;
+      };
+      const lawnCand = {
+        ...BASE_SERVICE,
+        id: 'svc-lawn-commit',
+        visit_id: null,
+        technician_id: 'tech-adam',
+        window_start: '13:00',
+        window_end: '13:30',
+        estimated_duration_minutes: 30,
+        lat: HOME_GEO.lat,
+        lng: HOME_GEO.lng,
+      };
+      const ok = await verifyTechDayCoVisitSameHour(
+        makeDayConn([EARLY_STOP, EXCLUSION_STOP, LATE_STOP]),
+        {
+          dateStr: '2027-01-28',
+          techId: 'tech-adam',
+          candidateStop: lawnCand,
+          candidateId: lawnCand.id,
+          clashIds: ['svc-excl-1'],
+          shift: null,
+        },
+      );
+      expect(ok.fits).toBe(true);
+      expect(ok.order).toEqual(['svc-early-1', 'svc-excl-1', 'svc-lawn-commit', 'svc-late-1']);
+
+      // Unrelated stop in clashIds fails closed!
+      const badClash = await verifyTechDayCoVisitSameHour(
+        makeDayConn([EARLY_STOP, EXCLUSION_STOP, LATE_STOP]),
+        {
+          dateStr: '2027-01-28',
+          techId: 'tech-adam',
+          candidateStop: lawnCand,
+          candidateId: lawnCand.id,
+          clashIds: ['svc-excl-1', 'svc-late-1'],
+          shift: null,
+        },
+      );
+      expect(badClash.fits).toBe(false);
+      expect(badClash.reason).toBe('non_covisit_clash');
+
+      // Block spilling at 15:00-16:00 fails closed!
+      const badBlock = await verifyTechDayCoVisitSameHour(
+        makeDayConn([EARLY_STOP, EXCLUSION_STOP], [{ start_time: '15:00', end_time: '16:00' }]),
+        {
+          dateStr: '2027-01-28',
+          techId: 'tech-adam',
+          candidateStop: lawnCand,
+          candidateId: lawnCand.id,
+          clashIds: ['svc-excl-1'],
+          shift: null,
+        },
+      );
+      expect(badBlock.fits).toBe(false);
+      expect(badBlock.reason).toBe('blocked_interval_overlap');
+    } finally {
+      if (prevShared === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+      else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevShared;
+    }
+  });
+});
+
 
