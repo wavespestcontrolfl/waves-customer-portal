@@ -361,13 +361,15 @@ function decidedCage(trustedTurf) {
   return null;
 }
 
-// Yard-touching water / dock signals for Mosquito (+10% flat, owner 2026-12-01).
-// When the server cache re-read (trustedTurf) carries water classification, it
+// Yard-touching water / dock signals for General Pest (+$3/visit) and Mosquito
+// (+10% flat, owner 2026-12-01 "mosquito flat 10" + "gis 50ft"). When the server
+// cache re-read (trustedTurf) carries water classification or a county dock, it
 // owns all three fields atomically so a client payload cannot mix a spoofed
 // waterDistance onto a server-read waterfront parcel.
 function websiteWaterSignals(ep = {}, trustedTurf = {}) {
   const serverHasWater = Boolean(
     trustedTurf?.waterProximity || trustedTurf?.nearWater || trustedTurf?.waterDistance
+    || trustedTurf?.hasDock === true
   );
   const waterProximity = serverHasWater
     ? (trustedTurf.waterProximity || trustedTurf.nearWater)
@@ -379,6 +381,16 @@ function websiteWaterSignals(ep = {}, trustedTurf = {}) {
     ...(waterDistance ? { waterDistance } : {}),
     ...(hasDock ? { hasDock: true } : {}),
   };
+}
+
+// Boolean nearWater for General Pest (+$3/visit) derived from the exact same
+// server-first water signals (handles SWFWMD/lookup enums like LAKE_ADJACENT,
+// county hasDock, and legacy YES/true client values).
+function websiteNearWaterBool(ep = {}, trustedTurf = {}) {
+  const signals = websiteWaterSignals(ep, trustedTurf);
+  if (signals.hasDock === true) return true;
+  const prox = String(signals.waterProximity ?? '').trim().toUpperCase();
+  return Boolean(prox) && !['NONE', 'NO', 'FALSE', 'UNKNOWN'].includes(prox);
 }
 
 function isPublicCommercialQuote(body = {}, enriched = {}) {
@@ -1946,7 +1958,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         shrubs: (ep.shrubDensity || ep.shrubs || '').toString().toLowerCase() || undefined,
         trees: (ep.treeDensity || ep.trees || '').toString().toLowerCase() || undefined,
         complexity: (ep.landscapeComplexity || ep.complexity || '').toString().toLowerCase() || undefined,
-        nearWater: ep.nearWater === 'YES' || ep.nearWater === true,
+        nearWater: websiteNearWaterBool(ep, trustedTurf),
       },
       // Yard-touching water / dock evidence for Mosquito (+10% flat across all
       // channels, owner 2026-12-01 "mosquito flat 10"). Server lookup wins
@@ -4896,6 +4908,7 @@ module.exports._internals = {
   publicQuoteTreeShrubTierInput,
   websiteCageFeatures,
   websiteWaterSignals,
+  websiteNearWaterBool,
   QUOTE_UPDATE_EXTRACTED_SQL,
   QUOTE_SNAPSHOT_EXTRACTED_SQL,
 };

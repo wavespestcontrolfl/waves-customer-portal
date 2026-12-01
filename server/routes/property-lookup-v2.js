@@ -20,6 +20,7 @@ const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('../services/llm/call');
 const { auditAddressHouseNumber, hasCountyEvidence, canonicalLookupAddress, lookupStoriesEvidenceFromAI, lookupPropertyFromAITrio, condoUnitFolioEnabled, addressMayNameUnit, buildPropertyDataQuality, detectUnassessedVacantParcel, detectVacantRollBareLandImagery, detectMultiSitusMasterParcel, detectStaleImageryTurfConflict, COUNTY_LOT_SQFT_MAX } = require('../services/property-lookup/ai-property-lookup');
 const { lookupFloodZoneByPoint } = require('../services/property-lookup/fema-nfhl');
+const { lookupWaterGisByParcel } = require('../services/property-lookup/swfwmd-water');
 const { isInServiceAreaBox, zipFromAddressText, namesExcludedPlace, namesSharedZipWithoutCity } = require('../services/service-area');
 const { lookupPoolPermitsByParcel } = require('../services/property-lookup/county-permits');
 const { lookupSubdivisionMedianLivingSqft, SUBDIVISION_MEDIAN_MIN_SAMPLES } = require('../services/property-lookup/county-parcel-gis');
@@ -45,6 +46,7 @@ const {
 } = require('../services/property-lookup/business-scope');
 const {
   attachFloodZoneToCachedLookup,
+  attachWaterGisToCachedLookup,
   attachPoolPermitsToCachedLookup,
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
@@ -539,6 +541,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
           if (persist) await attachFloodZoneToCachedLookup(address, floodZone);
         }
       }
+      await backfillCachedWaterGis(address, cached, { cacheOnly, persist });
       // Permit-evidence backfill, same pattern: query once on hit, persist
       // even when empty (a checked marker), retry only on provider failure.
       // A gisUnavailable marker (synced pool evidence returned while the
@@ -766,15 +769,9 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
       }
     }
 
-    // FEMA NFHL flood-zone evidence (point query, fail-open, evidence-only).
-    // Rides the merged property record so cache hits keep it. Skipped on
-    // partial-match geocodes (low-trust point) and when no record exists to
-    // carry it. Zone polygons are large, so ROOFTOP precision isn't required
-    // the way it is for parcel matching.
-    if (geo && !geo.partialMatch && Number.isFinite(geo.lat) && Number.isFinite(geo.lng)) {
-      const floodZone = await lookupFloodZoneByPoint(geo.lat, geo.lng).catch(() => null);
-      if (floodZone) result.propertyRecord._floodZone = floodZone;
-    }
+    // FEMA NFHL flood-zone + SWFWMD 2023 50-ft water/wetland GIS (parallel,
+    // fail-open). Both ride property_record so cache hits keep them.
+    await attachLiveGeoEvidence(result, geo);
 
     // County pool/enclosure permit evidence (positive-only, fail-open) —
     // keyed on the GIS parcel identity; rides the cached record like
@@ -2715,7 +2712,7 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
   }
   ai = repairDecimalAiConfidence(ai);
   const footprintTurf = computeFootprintTurf(rc);
-  const { waterProximity, waterDistance } = resolveWaterSignals(ai);
+  const { waterProximity, waterDistance, waterSource } = resolveEnrichedWaterSignals(rc, ai);
   const imperviousSurfacePercent = firstNonNegativeNumber(
     ai?.imperviousSurfacePercent,
     ai?.imperviosSurfacePercent
@@ -3197,7 +3194,7 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
       pool: poolSource(rc, ai) !== null,
       poolCage: !!rc?.poolCageSqft || !!ai?.poolCage,
       poolCageSize: !!rc?.poolCageSqft || !!ai?.poolCageSize,
-      nearWater: !!(ai?.waterProximity || ai?.nearWater),
+      nearWater: Boolean(waterSource),
     },
 
     // ── LANDSCAPE (from satellite AI, with property-record cross-ref) ──
@@ -3306,6 +3303,8 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
     nearWater: waterProximity,
     waterProximity,
     waterDistance,
+    waterSource,
+    waterGis: rc?._waterGis || null,
     // FEMA NFHL flood-zone evidence (cached with the record). SFHA now feeds
     // inferFoundation (its documented "properties in flood zones" exception)
     // CONSERVATIVELY: an SFHA zone downgrades an unknown foundation slab->UNKNOWN
@@ -3373,11 +3372,9 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
         mergeField(rc?.constructionMaterial, ai?.constructionVisible, 'UNKNOWN'),
         inferFoundation(rc, ai)
       ),
-      // Mosquito: water proximity severity
-      mosquitoWaterMult: calcMosquitoWaterMult(
-        waterProximity,
-        waterDistance
-      ),
+      // Mosquito: graduated water multiplier retired 2026-12-01 ("mosquito flat 10");
+      // flat +10% applies in service-pricing.js from waterProximity/waterDistance/hasDock.
+      mosquitoWaterMult: 1.0,
       // Lawn: impervious surface correction
       turfCorrectionFactor: imperviousSurfacePercent !== undefined
         ? (100 - imperviousSurfacePercent) / 100
@@ -4555,30 +4552,6 @@ function calcWDOTimeMult(material, foundation) {
   if (material === 'WOOD_FRAME' || material === 'MIXED') mult += 0.20;     // More areas to inspect
   if (foundation === 'CRAWLSPACE') mult += 0.30;   // Crawlspace adds 30% time
   if (foundation === 'RAISED') mult += 0.25;        // Under-building inspection
-  return Math.round(mult * 100) / 100;
-}
-
-/**
- * Mosquito: water proximity multiplier
- * Replaces the binary near-water flag with graduated severity
- * Returns multiplier on mosquito base pricing (1.0 = baseline)
- */
-function calcMosquitoWaterMult(waterType, waterDistance) {
-  let mult = 1.0;
-  // Water type severity
-  switch (waterType) {
-    case 'POND_ON_PROPERTY': mult = 1.75; break;     // Standing water on property
-    case 'WETLAND_ADJACENT': mult = 1.60; break;      // Marshy/wetland next door
-    case 'CANAL_ADJACENT': mult = 1.40; break;         // Canal running along property
-    case 'LAKE_ADJACENT': mult = 1.30; break;          // Lake nearby (less breeding)
-    case 'RETENTION_NEARBY': mult = 1.25; break;       // Retention pond in neighborhood
-    default: mult = 1.0;
-  }
-  // Distance attenuation (if water type is set but farther away)
-  if (waterDistance === 'WITHIN_500FT' && mult > 1.0) mult = 1.0 + (mult - 1.0) * 0.5;
-  if (waterDistance === 'WITHIN_200FT' && mult > 1.0) mult = 1.0 + (mult - 1.0) * 0.75;
-  // ON_PROPERTY and ADJACENT use full multiplier
-
   return Math.round(mult * 100) / 100;
 }
 
@@ -6964,11 +6937,73 @@ function normalizeRoofTileStyle(value) {
   return ['BARREL', 'FLAT'].includes(text) ? text : 'UNKNOWN';
 }
 
+// Backfills SWFWMD 2023 50-ft water/wetland GIS on cached rows predating it.
+// Mirrors _floodZone backfill: skipped on cacheOnly, fail-open on outages, and
+// persists clean zero-hits so dry inland parcels aren't re-queried for 180d.
+async function backfillCachedWaterGis(address, cached, { cacheOnly, persist }) {
+  if (cacheOnly || !cached?.property_record || cached.property_record._waterGis !== undefined) return;
+  const lat = Number(cached.lat);
+  const lng = Number(cached.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  const waterGis = await lookupWaterGisByParcel({
+    lat,
+    lng,
+    polygon: cached.property_record._parcel?.polygon || null,
+  }).catch(() => null);
+  if (!waterGis) return;
+  cached.property_record._waterGis = waterGis;
+  if (persist && typeof attachWaterGisToCachedLookup === 'function') {
+    await attachWaterGisToCachedLookup(address, waterGis);
+  }
+}
+
+// Live-path FEMA NFHL + SWFWMD 2023 50-ft water GIS queries run in parallel
+// so SWFWMD adds zero sequential latency to fresh lookups.
+async function attachLiveGeoEvidence(result, geo) {
+  if (!geo || geo.partialMatch || !Number.isFinite(geo.lat) || !Number.isFinite(geo.lng)) return;
+  const polygon = result.propertyRecord?._parcel?.polygon || null;
+  const [floodZone, waterGis] = await Promise.all([
+    lookupFloodZoneByPoint(geo.lat, geo.lng).catch(() => null),
+    lookupWaterGisByParcel({ lat: geo.lat, lng: geo.lng, polygon }).catch(() => null),
+  ]);
+  if (floodZone) result.propertyRecord._floodZone = floodZone;
+  if (waterGis) result.propertyRecord._waterGis = waterGis;
+}
+
 function resolveWaterSignals(ai) {
   const waterProximity = String(ai?.waterProximity || ai?.nearWater || 'NONE').toUpperCase();
   const rawDistance = String(ai?.waterDistance || '').toUpperCase();
   const waterDistance = waterProximity === 'NONE' ? 'NONE' : (rawDistance || 'NONE');
   return { waterProximity, waterDistance };
+}
+
+// Authoritative water precedence (owner 2026-12-01 "gis 50ft"):
+// 1) County-recorded dock (hasDock === true) -> waterfront/adjacent.
+// 2) SWFWMD 2023 LULC 50-ft parcel-edge check (_waterGis.checked === true) ->
+//    mapped water type or clean NONE (overrides noisy 500-ft AI vision guesses).
+// 3) Satellite AI vision fallback only when GIS was unavailable/unqueried.
+function resolveEnrichedWaterSignals(rc, ai) {
+  const gis = rc?._waterGis?.checked === true ? rc._waterGis : null;
+  if (rc?.hasDock === true) {
+    return {
+      waterProximity: (gis?.nearWater && gis.waterProximity) || 'CANAL_ADJACENT',
+      waterDistance: 'ADJACENT',
+      waterSource: 'county_dock',
+    };
+  }
+  if (gis) {
+    return {
+      waterProximity: gis.nearWater ? (gis.waterProximity || 'LAKE_ADJACENT') : 'NONE',
+      waterDistance: gis.nearWater ? (gis.waterDistance || 'ADJACENT') : 'NONE',
+      waterSource: 'swfwmd_gis',
+    };
+  }
+  const vision = resolveWaterSignals(ai);
+  const visionObserved = Boolean(ai?.waterProximity || ai?.nearWater);
+  return {
+    ...vision,
+    waterSource: visionObserved ? 'vision' : null,
+  };
 }
 
 function normalizeSatelliteAnalysis(analysis = {}) {
@@ -7120,6 +7155,7 @@ module.exports._private = {
   mergePool,
   normalizeConfidencePercent,
   repairDecimalAiConfidence,
+  resolveEnrichedWaterSignals,
   parcelTurfBoundSqft,
   geocodeAddress,
   parseGeocodeResult,

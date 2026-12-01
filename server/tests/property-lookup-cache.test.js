@@ -16,6 +16,7 @@ const {
   addressKey,
   applyVerifiedOverrides,
   attachFloodZoneToCachedLookup,
+  attachWaterGisToCachedLookup,
   getCachedLookup,
   getVerifiedOverrides,
   markLookupAttempt,
@@ -649,6 +650,28 @@ describe('attachFloodZoneToCachedLookup (#1698 backfill)', () => {
     await expect(
       attachFloodZoneToCachedLookup('x', { floodZone: 'X', sfha: false }),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('attachWaterGisToCachedLookup (SWFWMD 2023 backfill)', () => {
+  test('atomic jsonb merge guarded on _waterGis absence without resetting freshness anchors', async () => {
+    const calls = { whereRaws: [], updates: [] };
+    mockDbHandler = () => ({
+      where() { return this; },
+      whereNotNull() { return this; },
+      whereRaw(sql) { calls.whereRaws.push(sql); return this; },
+      update: async (payload) => { calls.updates.push(payload); return 1; },
+    });
+
+    await attachWaterGisToCachedLookup('123 Test St, Bradenton, FL', {
+      checked: true, nearWater: false, waterProximity: 'NONE', waterDistance: 'NONE', source: 'swfwmd_lulc_2023',
+    });
+
+    expect(calls.whereRaws.some((sql) => sql.includes('_waterGis'))).toBe(true);
+    expect(calls.updates).toHaveLength(1);
+    expect(calls.updates[0].property_record.__raw).toContain('||');
+    expect(calls.updates[0].data_saved_at).toBeUndefined();
+    expect(calls.updates[0].expires_at).toBeUndefined();
   });
 });
 

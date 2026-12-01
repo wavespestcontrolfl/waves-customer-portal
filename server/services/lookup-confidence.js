@@ -478,9 +478,18 @@ function poolCageIsRecordBacked(enriched) {
   return Number.isFinite(sqft) && sqft > 0;
 }
 
+// County-recorded dock or official SWFWMD 2023 GIS water/wetland check survives
+// a low AI vision grade (deterministic record/GIS data, not an imagery guess).
+function waterIsRecordBacked(enriched) {
+  if (enriched?.hasDock === true) return true;
+  const src = String(enriched?.waterSource || '').trim().toLowerCase();
+  return src === 'county_dock' || src === 'swfwmd_gis';
+}
+
 module.exports = {
   poolFeaturesAreRecordBacked,
   poolCageIsRecordBacked,
+  waterIsRecordBacked,
   LOOKUP_AI_CONFIDENCE_FLOOR,
   hasGlobalVerifyFlag,
   lookupConfidenceIsAdequate,

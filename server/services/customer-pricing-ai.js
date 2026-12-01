@@ -431,7 +431,7 @@ const {
   lookupTurfEstimateIsTrustworthy, lookupTurfReadIsTrustworthy,
   lookupTurfZeroIsObserved, lookupTreeCountIsTrustworthy,
   structuralFactIsTrustworthy,
-  poolFeaturesAreRecordBacked, poolCageIsRecordBacked,
+  poolFeaturesAreRecordBacked, poolCageIsRecordBacked, waterIsRecordBacked,
 } = require('./lookup-confidence');
 
 // GATE_PEST_PRICE_PHOTO_FACTS (owner 2026-11-21, "1, 2"): the three photo facts
@@ -495,11 +495,20 @@ function lookupPoolFlags(p, obs) {
   };
 }
 
+function adoptRecordBackedWater(p, features, lookupFeatureKeys) {
+  if (!waterIsRecordBacked(p)) return;
+  const raw = String(p?.nearWater || p?.waterProximity || '').trim().toUpperCase();
+  features.nearWater = p?.hasDock === true
+    || (Boolean(raw) && !['NONE', 'NO', 'FALSE', 'UNKNOWN'].includes(raw));
+  lookupFeatureKeys.add('nearWater');
+}
+
 function lookupWaterSignalsForInput(p, obs, featuresTrusted) {
   const out = {};
   if (p?.hasDock === true) out.hasDock = true;
-  if (!featuresTrusted) return out;
-  const observed = obs ? !!obs.nearWater : !!p?.nearWater;
+  const recordBacked = waterIsRecordBacked(p);
+  if (!featuresTrusted && !recordBacked) return out;
+  const observed = recordBacked || (obs ? !!obs.nearWater : !!p?.nearWater);
   if (!observed) return out;
   const wp = String(p?.waterProximity || p?.nearWater || '').trim().toUpperCase();
   if (wp && wp !== 'UNKNOWN') out.waterProximity = wp;
@@ -862,6 +871,7 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
           features.pool = p.pool === 'YES' || features.pool;
           lookupFeatureKeys.add('pool');
         }
+        adoptRecordBackedWater(p, features, lookupFeatureKeys);
         // A county screened-porch row with no pool (pool !== 'YES') is a patio/lanai,
         // not a pool cage (matches Admin, Website, and Call Draft; owner 2026-12-01).
         if (poolCageIsRecordBacked(p) && poolFlags.hasPool) {
