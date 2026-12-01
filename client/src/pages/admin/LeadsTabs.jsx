@@ -1106,6 +1106,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     const next = new URLSearchParams(searchParams);
     next.delete("leadsTab");
     next.delete("followup");
+    next.delete("lead");
+    next.delete("leadId");
     setSearchParams(next, { replace: true });
   }, [followupRequested, searchParams, setSearchParams]);
   const openMessages = useCustomerSms();

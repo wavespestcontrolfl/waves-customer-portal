@@ -22,10 +22,14 @@ jest.mock('../services/email-template-library', () => ({
   sendTemplate: jest.fn(async () => ({ sent: true, emailMessageId: 'em-1' })),
   thrownSendDeliveryOutcome: jest.fn((err) => (err && err.providerHandoffStarted ? 'uncertain' : 'not_sent')),
 }));
+jest.mock('../services/new-lead-drip-stops', () => ({
+  newLeadDripStop: jest.fn(async () => null),
+}));
 
 const db = require('../models/db');
 const { checkStaffDnc } = require('../services/email-division/eligibility');
 const EmailTemplateLibrary = require('../services/email-template-library');
+const { newLeadDripStop } = require('../services/new-lead-drip-stops');
 const { leadFollowupWinbackLive } = require('../config/feature-gates');
 const winbackMigration = require('../models/migrations/20261201020000_lead_followup_winback_sends');
 const {
@@ -85,6 +89,7 @@ beforeEach(() => {
   delete process.env.GATE_NEW_LEAD_FOLLOWUP_WINBACK;
   jest.clearAllMocks();
   checkStaffDnc.mockResolvedValue(null);
+  newLeadDripStop.mockResolvedValue(null);
   EmailTemplateLibrary.sendTemplate.mockResolvedValue({ sent: true, emailMessageId: 'em-1' });
   EmailTemplateLibrary.thrownSendDeliveryOutcome.mockImplementation((err) => (err && err.providerHandoffStarted ? 'uncertain' : 'not_sent'));
 });
@@ -226,6 +231,7 @@ describe('getFollowUpQueue ranking & filtering', () => {
       ],
       email_suppressions: [chain({ first: null })],
       newsletter_subscribers: [chain({ first: null })],
+      notification_prefs: [chain({ first: null })],
       estimates: [chain({ first: null })],
       lead_followup_winback_sends: [
         chain({ first: { cnt: '0' } }), // weekly cap count in loadWinbackBucket
@@ -295,6 +301,31 @@ describe('getFollowUpQueue ranking & filtering', () => {
     const queue = await getFollowUpQueue({ now });
     expect(queue.hotClicks.map((i) => i.leadId)).toEqual([LEAD_PEST]);
   });
+
+  test('omits persisted Hot Clicks when newLeadDripStop reports completion (e.g. quote sent or replied)', async () => {
+    const now = new Date('2026-11-30T18:00:00Z');
+    newLeadDripStop.mockResolvedValueOnce({ cancelReason: 'new_lead_estimate', reason: 'quote sent' });
+    setDbQueues({
+      lead_followup_dismissals: [chain({ result: [] }), chain({ result: [] }), chain({ result: [] }), chain({ result: [] })],
+      new_lead_drip_hot_clicks: [chain({
+        result: [{
+          hot_click_id: 'hc-quoted', enrollment_id: '66666666-6666-4666-8666-666666666666',
+          cta_kind: 'quote', clicked_at: new Date('2026-11-30T15:00:00Z'),
+          nudge_scheduled_for: null, nudge_sent_at: null,
+          enrollment_status: 'active', enrollment_customer_id: null,
+          enrollment_email: 'pat@example.invalid', enrolled_at: new Date('2026-11-28T15:00:00Z'),
+          enrollment_metadata: { lead_id: LEAD_PEST },
+          lead_id: LEAD_PEST, customer_id: null, first_name: 'Pat', last_name: 'Pest',
+          phone: '+19415550100', email: 'pat@example.invalid', service_interest: 'General pest',
+          service_key: 'pest', extracted_data: null, city: 'Bradenton',
+        }],
+      })],
+      leads: [chain({ result: [] }), chain({ result: [] }), chain({ result: [] })],
+      lead_followup_winback_sends: [chain({ first: { cnt: '0' } })],
+    });
+    const queue = await getFollowUpQueue({ now });
+    expect(queue.hotClicks).toEqual([]);
+  });
 });
 
 describe('dismissFollowUpItem & approveAndSendWinback', () => {
@@ -337,6 +368,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       lead_followup_dismissals: [chain({ first: null })],
       email_suppressions: [chain({ first: null })],
       newsletter_subscribers: [chain({ first: null })],
+      notification_prefs: [chain({ first: null })],
       estimates: [chain({ first: null })],
       lead_followup_winback_sends: [
         chain({ first: { cnt: '0' } }), // weekly cap count under advisory lock
@@ -410,6 +442,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       lead_followup_dismissals: [chain({ first: null })],
       email_suppressions: [chain({ first: null })],
       newsletter_subscribers: [chain({ first: null })],
+      notification_prefs: [chain({ first: null })],
       estimates: [chain({ first: null })],
       lead_followup_winback_sends: [
         chain({ first: { cnt: '0' } }), // weekly cap count under advisory lock
@@ -450,6 +483,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       lead_followup_dismissals: [chain({ first: null })],
       email_suppressions: [chain({ first: null })],
       newsletter_subscribers: [chain({ first: null })],
+      notification_prefs: [chain({ first: null })],
       estimates: [chain({ first: null })],
       lead_followup_winback_sends: [
         chain({ first: { cnt: '0' } }),
@@ -526,5 +560,24 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
     });
     const rCap = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam', now });
     expect(rCap.results[0]).toMatchObject({ status: 'skipped', reason: 'weekly_cap_reached' });
+
+    // 5. Unlinked lead (customer_id = null) still honors email-matched notification_prefs opt-out
+    setDbQueues({
+      lead_followup_winback_sends: [chain({ first: { cnt: '0' } })],
+      leads: [chain({
+        first: {
+          id: LEAD_PEST, customer_id: null, estimate_id: null, first_name: 'Pat', last_name: 'Pest',
+          phone: '+19415550100', email: 'pat@example.invalid', status: 'unresponsive', lost_reason: 'no_response',
+          converted_at: null, is_commercial: false, service_interest: 'General pest', service_key: 'pest',
+          extracted_data: null, created_at: created30dAgo,
+        },
+      })],
+      lead_followup_dismissals: [chain({ first: null })],
+      email_suppressions: [chain({ first: null })],
+      newsletter_subscribers: [chain({ first: null })],
+      notification_prefs: [chain({ first: { customer_id: '77777777-7777-4777-8777-777777777777' } })],
+    });
+    const rPrefs = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam', now });
+    expect(rPrefs.results[0]).toMatchObject({ status: 'skipped', reason: 'prefs_opted_out' });
   });
 });

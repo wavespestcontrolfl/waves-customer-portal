@@ -28,6 +28,7 @@ const EmailTemplateLibrary = require('./email-template-library');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const { etDateString } = require('../utils/datetime-et');
 const { classifyLeadDripTrack } = require('./new-lead-drip-tracks');
+const { newLeadDripStop } = require('./new-lead-drip-stops');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_BUCKETS = new Set(['hot_click', 'stale_draft', 'quiet_caller', 'winback']);
@@ -113,25 +114,59 @@ async function loadDismissedTimestamps(conn, bucket) {
   return map;
 }
 
+async function hotClickStillIncomplete(row, now) {
+  if (!row.enrollment_id || !row.enrolled_at) return true;
+  if (row.enrollment_status === 'cancelled') return false;
+  const enrollment = {
+    id: row.enrollment_id,
+    template_key: 'new_lead',
+    customer_id: row.enrollment_customer_id || row.customer_id || null,
+    email: row.enrollment_email || row.email || '',
+    enrolled_at: row.enrolled_at,
+    metadata: row.enrollment_metadata || { lead_id: row.lead_id },
+  };
+  const stop = await newLeadDripStop(enrollment, enrollment.email, { now });
+  return !(stop && !stop.defer);
+}
+
 async function loadHotClicksBucket(conn, now) {
   if (!(await conn.schema.hasTable('new_lead_drip_hot_clicks'))) return [];
   const since = new Date(now.getTime() - HOT_CLICK_LOOKBACK_DAYS * 24 * 3600 * 1000);
   const dismissedAtByLead = await loadDismissedTimestamps(conn, 'hot_click');
   const rows = await conn('new_lead_drip_hot_clicks as hc')
     .join('leads as l', 'l.id', 'hc.lead_id')
+    .leftJoin('automation_enrollments as ae', 'ae.id', 'hc.enrollment_id')
     .whereNull('hc.resolved_at')
     .where('hc.clicked_at', '>=', since)
     .whereNull('l.deleted_at')
     .whereNull('l.converted_at')
-    .whereIn('l.status', OPEN_LEAD_STATUSES)
+    .whereIn('l.status', ['new', 'contacted'])
+    .whereNotExists(function noSentEstimate() {
+      this.select(1)
+        .from('estimates as e')
+        .whereRaw("(e.id = l.estimate_id OR e.estimate_data->>'lead_id' = l.id::text)")
+        .whereRaw(NON_DRAFT_ESTIMATE_SQL);
+    })
+    .whereNotExists(function noLiveVisit() {
+      this.select(1)
+        .from('scheduled_services as ss')
+        .whereRaw('ss.customer_id = l.customer_id')
+        .whereNotIn('ss.status', NON_LIVE_APPOINTMENT_STATUSES);
+    })
     .orderBy('hc.clicked_at', 'desc')
     .limit(40)
     .select(
       'hc.id as hot_click_id',
+      'hc.enrollment_id',
       'hc.cta_kind',
       'hc.clicked_at',
       'hc.nudge_scheduled_for',
       'hc.nudge_sent_at',
+      'ae.status as enrollment_status',
+      'ae.customer_id as enrollment_customer_id',
+      'ae.email as enrollment_email',
+      'ae.enrolled_at',
+      'ae.metadata as enrollment_metadata',
       'l.id as lead_id',
       'l.customer_id',
       'l.first_name',
@@ -148,6 +183,7 @@ async function loadHotClicksBucket(conn, now) {
     const dismissedAt = dismissedAtByLead.get(String(row.lead_id));
     const clickedMs = row.clicked_at ? new Date(row.clicked_at).getTime() : 0;
     if (dismissedAt && clickedMs <= dismissedAt) continue;
+    if (!(await hotClickStillIncomplete(row, now))) continue;
     const track = classifyTrack(row);
     items.push({
       bucket: 'hot_click',
@@ -382,15 +418,23 @@ async function customerWinbackBlock(conn, customerId, email) {
     .where({ customer_id: customerId })
     .whereNotIn('status', NON_LIVE_APPOINTMENT_STATUSES)
     .first('id');
-  if (booked) return 'visit_booked';
-  const prefs = await conn('notification_prefs')
-    .where({ customer_id: customerId })
-    .first('email_enabled', 'marketing_offers', 'marketing_channel');
-  if (!prefs) return null;
-  const smsOnly = String(prefs.marketing_channel || '').toLowerCase() === 'sms';
-  return (prefs.email_enabled === false || prefs.marketing_offers === false || smsOnly)
-    ? 'prefs_opted_out'
-    : null;
+  return booked ? 'visit_booked' : null;
+}
+
+async function mailboxPrefsWinbackBlock(conn, customerId, email) {
+  const optedOut = await conn('notification_prefs as np')
+    .leftJoin('customers as c', 'c.id', 'np.customer_id')
+    .where((q) => {
+      if (customerId) q.where('np.customer_id', customerId);
+      q.orWhereRaw("LOWER(BTRIM(COALESCE(c.email, ''))) = ?", [email]);
+    })
+    .where((q) => {
+      q.where('np.email_enabled', false)
+        .orWhere('np.marketing_offers', false)
+        .orWhereRaw("LOWER(BTRIM(COALESCE(np.marketing_channel, ''))) = 'sms'");
+    })
+    .first('np.customer_id');
+  return optedOut ? 'prefs_opted_out' : null;
 }
 
 async function emailSuppressionWinbackBlock(conn, lead, email) {
@@ -445,6 +489,7 @@ async function winbackEmailBlockReason(conn, lead, email, now, opts = {}) {
   return basicLeadWinbackBlock(lead, email, now)
     || await dismissedWinbackBlock(conn, lead.id)
     || await emailSuppressionWinbackBlock(conn, lead, email)
+    || await mailboxPrefsWinbackBlock(conn, lead.customer_id, email)
     || await customerWinbackBlock(conn, lead.customer_id, email)
     || await estimateAndCooldownWinbackBlock(conn, lead, email, now, opts);
 }
