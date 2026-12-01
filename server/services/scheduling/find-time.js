@@ -37,6 +37,9 @@ const { customerWindowAdmits } = require('./customer-windows');
 const {
   BLOCK_METRICS, DAY_STOP_CONTEXT, SIM_META, blockMetricsFromArrivals, blockMetricsFromStops, rankSlotsWithBlockSteering,
 } = require('./block-rank');
+const {
+  loadOutdoorHoldsForBooking, slotBlockedByOutdoorHold, outdoorHoldsAsScheduleBlocks,
+} = require('./rain-outdoor-hold');
 
 // customerWindowAdmits (scheduling/customer-windows.js) is the ONE grid /
 // day-end admission rule for customer-facing callers — the
@@ -438,14 +441,12 @@ function candidateRouteOrderIds(opts, fit, targetId, options, context) {
 }
 
 async function loadOutdoorHoldsForCapacity(opts, today) {
-  const holdMod = require('./rain-outdoor-hold');
-  if (!holdMod.isOutdoorSelfBooking(opts)) return [];
-  return holdMod.loadActiveOutdoorHolds({ todayEt: today });
+  return loadOutdoorHoldsForBooking(opts, { todayEt: today });
 }
 
 function blockedByOutdoorHold(outdoorHolds, { date, techId, start, durationMinutes, reject }) {
   if (!outdoorHolds.length) return false;
-  const hit = require('./rain-outdoor-hold').slotBlockedByOutdoorHold(outdoorHolds, {
+  const hit = slotBlockedByOutdoorHold(outdoorHolds, {
     date, technicianId: techId, startMin: start, endMin: start + durationMinutes,
   });
   if (hit) reject('weather_outdoor_hold', date);
@@ -1715,10 +1716,9 @@ async function findAvailableSlots(opts) {
   const todayEt = etDateString();
   const nowEt = etParts(new Date());
   const todayFloorMin = nowEt.hour * 60 + nowEt.minute + 30;
-  const rainOutdoorHold = require('./rain-outdoor-hold');
-  const outdoorHoldBlocks = rainOutdoorHold.isOutdoorSelfBooking(opts)
-    ? rainOutdoorHold.outdoorHoldsAsScheduleBlocks(await rainOutdoorHold.loadActiveOutdoorHolds({ todayEt }))
-    : [];
+  const outdoorHoldBlocks = outdoorHoldsAsScheduleBlocks(
+    await loadOutdoorHoldsForBooking(opts, { todayEt }),
+  );
   const effectiveScheduleBlocks = outdoorHoldBlocks.length
     ? [...scheduleBlocks, ...outdoorHoldBlocks]
     : scheduleBlocks;

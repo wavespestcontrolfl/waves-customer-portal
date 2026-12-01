@@ -180,14 +180,25 @@ function SafetyBanners({ preview, notifyCustomer }) {
 
 function CommitResultBox({ result }) {
   if (!result) return null;
+  const attention = Array.isArray(result.needsAttention) ? result.needsAttention : [];
   return (
-    <div className="p-3 rounded bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
-      Done: moved <strong>{result.movedCount}</strong> stop(s),{' '}
-      <strong>{result.pickHandoffCount}</strong> Pick-Link hand-off(s),{' '}
-      <strong>{result.sentSmsCount}</strong> sent text(s),{' '}
-      <strong>{result.deferredSmsCount}</strong> text(s) queued for 7:30 AM ET,{' '}
-      <strong>{result.failedCount}</strong> conflict/error(s).
-      {result.outdoorHoldActive ? ' Outdoor self-booking paused for this block.' : ''}
+    <div className="space-y-2">
+      <div className="p-3 rounded bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+        Done: moved <strong>{result.movedCount}</strong> stop(s),{' '}
+        <strong>{result.pickHandoffCount}</strong> Pick-Link hand-off(s),{' '}
+        <strong>{result.sentSmsCount}</strong> sent text(s),{' '}
+        <strong>{result.deferredSmsCount}</strong> text(s) queued for 7:30 AM ET,{' '}
+        <strong>{result.failedCount}</strong> conflict/error(s).
+        {result.outdoorHoldActive ? ' Outdoor self-booking paused for this block.' : ''}
+      </div>
+      {attention.length > 0 && (
+        <div className="p-3 rounded bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
+          <div className="font-semibold">Needs Office Review ({attention.length} incomplete grouped stop{attention.length === 1 ? '' : 's'} — customer not texted):</div>
+          {attention.map((item) => (
+            <div key={item.id}>{item.needsAttention?.message || 'Incomplete grouped-stop move — check Dispatch.'}</div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

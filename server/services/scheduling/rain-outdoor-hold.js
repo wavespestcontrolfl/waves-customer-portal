@@ -13,12 +13,19 @@
  */
 const db = require('../../models/db');
 const logger = require('../logger');
-const { rainoutBatchMoverLive } = require('../../config/feature-gates');
-const { rainFitFor } = require('./rain-fit');
+const { withCatalogKeys, rainFitFor } = require('./rain-fit');
 const { etDateString } = require('../../utils/datetime-et');
+const { dateOnlyString, validDateOnly } = require('../../utils/date-only');
 
 const HOLD_KEY = 'schedule.rain_outdoor_holds';
+const HOLD_LOCK_KEY = 'schedule.rain_outdoor_holds';
 const MAX_HOLDS = 40;
+
+function isOutdoorHoldGateLive() {
+  const gates = require('../../config/feature-gates');
+  if (typeof gates.rainoutBatchMoverLive === 'function') return gates.rainoutBatchMoverLive();
+  return process.env.GATE_RAINOUT_BATCH_MOVER === 'true';
+}
 
 function parseHolds(raw) {
   if (Array.isArray(raw)) return raw;
@@ -33,7 +40,7 @@ function parseHolds(raw) {
 
 function validHold(h, todayEt) {
   if (!h || typeof h !== 'object') return false;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(h.date || ''))) return false;
+  if (!validDateOnly(String(h.date || ''))) return false;
   if (todayEt && String(h.date) < todayEt) return false;
   const startMin = Number(h.startMin);
   const endMin = Number(h.endMin);
@@ -52,12 +59,25 @@ function normalizeHold(h) {
   };
 }
 
+async function withHoldLock(conn, fn) {
+  const run = async (trx) => {
+    if (typeof trx.raw === 'function') {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), 0)', [HOLD_LOCK_KEY]);
+    }
+    return fn(trx);
+  };
+  if (typeof conn.transaction === 'function' && !conn.isTransaction) {
+    return conn.transaction(run);
+  }
+  return run(conn);
+}
+
 /**
  * Load active outdoor-only weather holds (>= today ET).
  * Returns [] with zero DB queries when GATE_RAINOUT_BATCH_MOVER is off.
  */
 async function loadActiveOutdoorHolds({ conn = db, todayEt = etDateString() } = {}) {
-  if (!rainoutBatchMoverLive()) return [];
+  if (!isOutdoorHoldGateLive()) return [];
   try {
     const row = await conn('system_settings').where({ key: HOLD_KEY }).first('value');
     return parseHolds(row?.value)
@@ -79,6 +99,7 @@ async function writeHolds(holds, { conn = db } = {}) {
 
 /**
  * Save (idempotently upsert) an outdoor-only self-book weather hold.
+ * Serialized via pg_advisory_xact_lock so concurrent batch commits cannot clobber each other.
  */
 async function saveOutdoorHold({
   date, startMin, endMin, technicianId = null, batchKey = null, actorUserId = null,
@@ -88,58 +109,98 @@ async function saveOutdoorHold({
   if (!validHold(next, todayEt)) {
     throw new Error('Invalid outdoor weather hold parameters');
   }
-  const existing = await conn('system_settings').where({ key: HOLD_KEY }).first('value');
-  const current = parseHolds(existing?.value).filter((h) => validHold(h, todayEt)).map(normalizeHold);
-  const filtered = current.filter((h) => {
-    if (next.batchKey && h.batchKey === next.batchKey) return false;
-    return !(h.date === next.date && h.technicianId === next.technicianId
-      && h.startMin === next.startMin && h.endMin === next.endMin);
+  return withHoldLock(conn, async (trx) => {
+    const existing = await trx('system_settings').where({ key: HOLD_KEY }).first('value');
+    const current = parseHolds(existing?.value).filter((h) => validHold(h, todayEt)).map(normalizeHold);
+    const filtered = current.filter((h) => {
+      if (next.batchKey && h.batchKey === next.batchKey) return false;
+      return !(h.date === next.date && h.technicianId === next.technicianId
+        && h.startMin === next.startMin && h.endMin === next.endMin);
+    });
+    filtered.push(next);
+    await writeHolds(filtered, { conn: trx });
+    return next;
   });
-  filtered.push(next);
-  await writeHolds(filtered, { conn });
-  return next;
 }
 
 /**
  * Clear matching outdoor-only holds for a date (and optional technicianId / batchKey).
+ * Serialized via pg_advisory_xact_lock against concurrent saves.
  */
 async function clearOutdoorHold({ date, technicianId = null, batchKey = null, conn = db, todayEt = etDateString() } = {}) {
-  const existing = await conn('system_settings').where({ key: HOLD_KEY }).first('value');
-  const current = parseHolds(existing?.value).filter((h) => validHold(h, todayEt)).map(normalizeHold);
-  const kept = current.filter((h) => {
-    if (batchKey && h.batchKey === String(batchKey)) return false;
-    if (date && h.date === String(date)) {
-      if (technicianId == null) return false;
-      if (h.technicianId === String(technicianId)) return false;
-    }
-    return true;
+  return withHoldLock(conn, async (trx) => {
+    const existing = await trx('system_settings').where({ key: HOLD_KEY }).first('value');
+    const current = parseHolds(existing?.value).filter((h) => validHold(h, todayEt)).map(normalizeHold);
+    const kept = current.filter((h) => {
+      if (batchKey && h.batchKey === String(batchKey)) return false;
+      if (date && h.date === String(date)) {
+        if (technicianId == null) return false;
+        if (h.technicianId === String(technicianId)) return false;
+      }
+      return true;
+    });
+    const removed = current.length - kept.length;
+    if (removed > 0) await writeHolds(kept, { conn: trx });
+    return { removed, remaining: kept };
   });
-  const removed = current.length - kept.length;
-  if (removed > 0) await writeHolds(kept, { conn });
-  return { removed, remaining: kept };
 }
 
-/**
- * True when a find-time request is a customer-facing OUTDOOR self-booking that
- * must respect active rain-out outdoor holds.
- *
- * Indoor / rain-OK bookings (rainFitFor === 'prefer') return false so online
- * indoor bookings stay open during washed-out mornings. Staff/internal callers
- * (customerFacing !== true) always return false.
- */
-function isOutdoorSelfBooking(opts = {}) {
-  if (opts.customerFacing !== true) return false;
+function extractBookingItems(opts = {}) {
   const items = [];
   if (Array.isArray(opts.serviceTypes) && opts.serviceTypes.length) {
     for (const s of opts.serviceTypes) {
-      if (s && typeof s === 'object') items.push({ name: s.name || s.service_type || '', serviceKey: s.serviceKey || s.service_key || null });
-      else if (typeof s === 'string' && s.trim()) items.push(s.trim());
+      if (s && typeof s === 'object') {
+        items.push({ name: s.name || s.service_type || '', serviceKey: s.serviceKey || s.service_key || null });
+      } else if (typeof s === 'string' && s.trim()) {
+        items.push({ name: s.trim(), serviceKey: null });
+      }
     }
   } else if (opts.serviceType || opts.serviceKey) {
     items.push({ name: opts.serviceType || opts.serviceKey || '', serviceKey: opts.serviceKey || null });
   }
+  return items;
+}
+
+/**
+ * Synchronous check (when catalog keys are already present or no DB is available).
+ */
+function isOutdoorSelfBooking(opts = {}) {
+  if (opts.customerFacing !== true) return false;
+  const items = extractBookingItems(opts);
   if (!items.length) return true;
   return rainFitFor(items) !== 'prefer';
+}
+
+/**
+ * Catalog-resolved check so plain estimate/booking labels (e.g. "Rodent Trapping Service",
+ * "Termite Bait Stations") resolve their canonical catalog keys before rainFitFor runs.
+ */
+async function isOutdoorSelfBookingResolved(opts = {}, { conn = db, withCatalogKeysFn = withCatalogKeys } = {}) {
+  if (opts.customerFacing !== true) return false;
+  const items = extractBookingItems(opts);
+  if (!items.length) return true;
+  let resolved = items;
+  if (items.some((item) => !item.serviceKey)) {
+    try {
+      resolved = await withCatalogKeysFn(items, conn, { gate: null });
+    } catch {
+      resolved = items;
+    }
+  }
+  return rainFitFor(resolved) !== 'prefer';
+}
+
+/**
+ * Load active outdoor holds applicable to a booking search.
+ * Zero DB queries when gate is off or request is not customer-facing; zero catalog
+ * queries when no active weather hold exists.
+ */
+async function loadOutdoorHoldsForBooking(opts = {}, { conn = db, todayEt = etDateString(), withCatalogKeysFn = withCatalogKeys } = {}) {
+  if (!isOutdoorHoldGateLive() || opts.customerFacing !== true) return [];
+  const holds = await loadActiveOutdoorHolds({ conn, todayEt });
+  if (!holds.length) return [];
+  const outdoor = await isOutdoorSelfBookingResolved(opts, { conn, withCatalogKeysFn });
+  return outdoor ? holds : [];
 }
 
 /**
@@ -147,7 +208,7 @@ function isOutdoorSelfBooking(opts = {}) {
  */
 function slotBlockedByOutdoorHold(holds, { date, technicianId, startMin, endMin }) {
   if (!Array.isArray(holds) || !holds.length) return false;
-  const dateStr = String(date || '');
+  const dateStr = dateOnlyString(date) || String(date || '');
   const techStr = technicianId == null ? null : String(technicianId);
   return holds.some((h) => (
     h.date === dateStr
@@ -176,18 +237,23 @@ function parseClockMin(hhmm) {
 async function isCommitBlockedByOutdoorHold({
   date, startHHMM, endHHMM = null, durationMinutes = 60, technicianId = null,
   serviceTypes = null, serviceType = null, serviceKey = null,
-  conn = db, todayEt = etDateString(),
+  conn = db, todayEt = etDateString(), withCatalogKeysFn = withCatalogKeys,
 } = {}) {
-  if (!rainoutBatchMoverLive()) return false;
-  if (!isOutdoorSelfBooking({ customerFacing: true, serviceTypes, serviceType, serviceKey })) return false;
+  if (!isOutdoorHoldGateLive()) return false;
+  const holds = await loadActiveOutdoorHolds({ conn, todayEt });
+  if (!holds.length) return false;
+  const outdoor = await isOutdoorSelfBookingResolved(
+    { customerFacing: true, serviceTypes, serviceType, serviceKey },
+    { conn, withCatalogKeysFn },
+  );
+  if (!outdoor) return false;
   const startMin = parseClockMin(startHHMM);
   if (startMin == null) return false;
   const parsedEnd = parseClockMin(endHHMM);
   const endMin = parsedEnd != null && parsedEnd > startMin
     ? parsedEnd
     : startMin + (Number(durationMinutes) > 0 ? Number(durationMinutes) : 60);
-  const dateStr = date instanceof Date ? date.toISOString().slice(0, 10) : String(date || '').slice(0, 10);
-  const holds = await loadActiveOutdoorHolds({ conn, todayEt });
+  const dateStr = dateOnlyString(date) || '';
   return slotBlockedByOutdoorHold(holds, { date: dateStr, technicianId, startMin, endMin });
 }
 
@@ -207,10 +273,14 @@ function outdoorHoldsAsScheduleBlocks(holds) {
 
 module.exports = {
   HOLD_KEY,
+  HOLD_LOCK_KEY,
+  isOutdoorHoldGateLive,
   loadActiveOutdoorHolds,
+  loadOutdoorHoldsForBooking,
   saveOutdoorHold,
   clearOutdoorHold,
   isOutdoorSelfBooking,
+  isOutdoorSelfBookingResolved,
   slotBlockedByOutdoorHold,
   isCommitBlockedByOutdoorHold,
   outdoorHoldsAsScheduleBlocks,

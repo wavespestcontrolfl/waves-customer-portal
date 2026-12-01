@@ -67,12 +67,27 @@ function makeStop(overrides = {}) {
 function makeFakeConn() {
   const settings = new Map();
   const smsInserts = [];
+  const rawCalls = [];
+  const txCalls = [];
   const conn = (table) => {
     if (table === 'system_settings') {
       return {
-        where: ({ key }) => ({
-          first: async () => (settings.has(key) ? { key, value: settings.get(key) } : null),
-          delete: async () => (settings.delete(key) ? 1 : 0),
+        where: (filter) => ({
+          first: async () => (settings.has(filter.key) ? { key: filter.key, value: settings.get(filter.key) } : null),
+          delete: async () => {
+            if (!settings.has(filter.key)) return 0;
+            if ('value' in filter && settings.get(filter.key) !== filter.value) return 0;
+            settings.delete(filter.key);
+            return 1;
+          },
+          update: (patch) => ({
+            returning: async () => {
+              if (!settings.has(filter.key)) return [];
+              if ('value' in filter && settings.get(filter.key) !== filter.value) return [];
+              settings.set(filter.key, patch.value);
+              return [{ key: filter.key }];
+            },
+          }),
         }),
         insert: (row) => ({
           onConflict: () => ({
@@ -101,8 +116,21 @@ function makeFakeConn() {
     }
     throw new Error(`Unexpected table ${table}`);
   };
+  conn.raw = jest.fn(async (sql, bindings) => {
+    rawCalls.push({ sql, bindings });
+    return { rows: [] };
+  });
+  conn.transaction = jest.fn(async (fn) => {
+    txCalls.push(1);
+    const trx = (table) => conn(table);
+    trx.raw = conn.raw;
+    trx.isTransaction = true;
+    return fn(trx);
+  });
   conn._settings = settings;
   conn._smsInserts = smsInserts;
+  conn._rawCalls = rawCalls;
+  conn._txCalls = txCalls;
   return conn;
 }
 
@@ -442,5 +470,321 @@ describe('commitBatchRainOut (all 6 safety guards + Codex P1 regressions)', () =
       renderedSlotMs: new Date('2026-12-03T13:00:00.000Z').getTime(),
     }));
     expect(sendFn.mock.calls[0][0].renderedSlot).toBeUndefined();
+  });
+});
+
+describe('Codex Round 2 regressions (duration, partial grouped stops, day-only promises, interrupted claims, catalog holds, hold lock)', () => {
+  const prevGate = process.env.GATE_RAINOUT_BATCH_MOVER;
+  afterEach(() => {
+    if (prevGate === undefined) delete process.env.GATE_RAINOUT_BATCH_MOVER;
+    else process.env.GATE_RAINOUT_BATCH_MOVER = prevGate;
+  });
+
+  test('preserves exact non-hour service durations (75m, 90m, 45m) while aligning candidate starts on whole hours', async () => {
+    const conn = makeFakeConn();
+    const stops = [
+      makeStop({ id: 'svc-75', window_start: '08:00:00', window_end: '09:15:00', estimated_duration_minutes: 75 }),
+      makeStop({ id: 'svc-90', window_start: '09:30:00', window_end: '11:00:00', estimated_duration_minutes: 90 }),
+      makeStop({ id: 'svc-45', window_start: '11:00:00', window_end: '11:45:00', estimated_duration_minutes: 45 }),
+    ];
+    const preview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn,
+      deps: {
+        rainOut: {
+          loadOccupancy: async () => ({ byDate: {} }),
+          conflictsForTarget: () => [],
+          customerPickOffer: async () => ({ available: false, unavailableReason: 'not_recurring_plan_visit' }),
+        },
+        loadDayStops: async () => stops,
+        loadReminderOffIds: async () => new Set(),
+        withCatalogKeys: async (items) => items,
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80, '2026-12-01T09': 80, '2026-12-01T10': 80, '2026-12-01T11': 80 }),
+        blackoutDates: async () => new Set(),
+        loadSeries: async () => new Map(),
+        loadActiveOutdoorHolds: async () => [],
+      },
+    });
+    expect(preview.movable.find((m) => m.serviceId === 'svc-75').target).toMatchObject({ date: '2026-12-01', window: { start: '13:00', end: '14:15' } });
+    expect(preview.movable.find((m) => m.serviceId === 'svc-90').target).toMatchObject({ date: '2026-12-01', window: { start: '15:00', end: '16:30' } });
+    // 17:00 is DAY_CLOSE, so the 45-minute stop rolls cleanly to tomorrow 08:00-08:45 preserving its exact 45m span
+    expect(preview.movable.find((m) => m.serviceId === 'svc-45').target).toMatchObject({ date: '2026-12-02', window: { start: '08:00', end: '08:45' } });
+  });
+
+  test('surfaces partial grouped-stop moves as incomplete, suppresses SMS, and never locks claim as done', async () => {
+    const conn = makeFakeConn();
+    const anchor = makeStop({ id: 'svc-grp-a', visit_id: 'vis-1', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
+    const rebookerMock = {
+      reschedule: jest.fn(async () => ({
+        ok: true,
+        visitMove: {
+          visitId: 'vis-1',
+          moved: ['svc-grp-a'],
+          failed: [{ id: 'svc-grp-b', reason: 'locked' }],
+          parentRetargetFailed: false,
+        },
+      })),
+    };
+    const sendMovedSmsMock = jest.fn();
+
+    const res = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-partial-1',
+      moves: [{ serviceId: 'svc-grp-a', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: rebookerMock,
+        rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [anchor],
+        loadGroupMembers: async () => [anchor],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(sendMovedSmsMock).not.toHaveBeenCalled();
+    expect(res.needsAttentionCount).toBe(1);
+    expect(res.results[0]).toMatchObject({
+      id: 'svc-grp-a',
+      incomplete: true,
+      smsSent: false,
+      smsReason: 'visit_move_incomplete',
+      needsAttention: expect.objectContaining({ code: 'VISIT_MOVE_INCOMPLETE', memberIds: ['svc-grp-b'] }),
+    });
+    const stored = JSON.parse(conn._settings.get('schedule.rain_batch.stop:batch-partial-1:svc-grp-a'));
+    expect(stored.state).toBe('incomplete');
+
+    // Retrying after anchor moved off sourceDate still surfaces needsAttention instead of clean skippedIdempotent
+    const retry = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-partial-1',
+      moves: [{ serviceId: 'svc-grp-a', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: rebookerMock,
+        rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(retry.skippedIdempotentCount).toBe(0);
+    expect(retry.needsAttentionCount).toBe(1);
+  });
+
+  test('preserves day-only promise markers through deferred queue and 07:30 ET replay', async () => {
+    const conn = makeFakeConn();
+    const stop = makeStop({ id: 'svc-day-1', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
+    const guardSlotMs = new Date('2026-12-04T13:00:00.000Z').getTime();
+    const sendMovedSmsMock = jest.fn(async () => ({
+      sent: false,
+      rendered: true,
+      body: 'Rain expected — moved to Fri Dec 4. Exact arrival window follows the day before.',
+      renderedKey: 'rain_out_moved_day_v1',
+      templateKey: 'rain_out_moved_day_v1',
+      dayRungSendArgs: { promisedWindowUnknown: true },
+      metadata: {
+        promise_level: 'day',
+        window_unknown: true,
+        guard_slot_ms: guardSlotMs,
+        promised_date: '2026-12-04',
+        move_notice_slot_ms: guardSlotMs,
+      },
+    }));
+
+    const res = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-day-promise-1',
+      moves: [{ serviceId: 'svc-day-1', target: { date: '2026-12-04', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: EARLY_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: { reschedule: jest.fn(async () => ({ ok: true })) },
+        rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [stop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(res.deferredSmsCount).toBe(1);
+    const queuedMeta = JSON.parse(conn._smsInserts[0].metadata);
+    expect(queuedMeta).toMatchObject({
+      promise_level: 'day',
+      window_unknown: true,
+      guard_slot_ms: guardSlotMs,
+      promised_date: '2026-12-04',
+      move_notice_slot_ms: guardSlotMs,
+      promised_window_unknown: true,
+    });
+
+    const sendFn = jest.fn(async () => ({ sent: true }));
+    await RainOutBatch.replayDeferredBatchSms(queuedMeta, { now: AT_0730_ET, sendFn });
+    expect(sendFn).toHaveBeenCalledWith(expect.objectContaining({
+      promisedWindowUnknown: true,
+      renderedSlotMs: guardSlotMs,
+      metadata: expect.objectContaining({
+        promise_level: 'day',
+        window_unknown: true,
+        guard_slot_ms: guardSlotMs,
+        promised_date: '2026-12-04',
+        move_notice_slot_ms: guardSlotMs,
+      }),
+    }));
+  });
+
+  test('recovers expired in_progress and moved stop claims without double-moving or treating active claims as complete', async () => {
+    const conn = makeFakeConn();
+    const stop = makeStop({ id: 'svc-recov', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
+    const target = { date: '2026-12-02', window: { start: '08:00', end: '09:00' } };
+    const claimKey = `${RainOutBatch.BATCH_STOP_KEY_PREFIX}batch-recov:svc-recov`;
+
+    // 1. Active non-expired in_progress claim must return ok:false stop_in_progress (NOT skippedIdempotent)
+    conn._settings.set(claimKey, JSON.stringify({
+      state: 'in_progress',
+      batchKey: 'batch-recov',
+      serviceId: 'svc-recov',
+      leaseToken: 'live-worker',
+      leaseExpiresAt: new Date(MID_MORNING_ET.getTime() + 60_000).toISOString(),
+      at: MID_MORNING_ET.toISOString(),
+    }));
+    const rebookerMock = { reschedule: jest.fn(async () => ({ ok: true })) };
+    const sendMovedSmsMock = jest.fn(async () => ({ sent: true }));
+    const activeRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-recov',
+      moves: [{ serviceId: 'svc-recov', target }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: rebookerMock,
+        rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [stop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(activeRes.skippedIdempotentCount).toBe(0);
+    expect(activeRes.results[0]).toMatchObject({ id: 'svc-recov', ok: false, inProgress: true, reason: 'stop_in_progress' });
+    expect(rebookerMock.reschedule).not.toHaveBeenCalled();
+
+    // 2. Expired `moved` claim (crashed after DB move, before SMS) resumes ONLY SMS without re-moving
+    conn._settings.set(claimKey, JSON.stringify({
+      state: 'moved',
+      mode: 'moved',
+      batchKey: 'batch-recov',
+      serviceId: 'svc-recov',
+      leaseToken: 'dead-worker',
+      leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 10_000).toISOString(),
+      at: new Date(MID_MORNING_ET.getTime() - 180_000).toISOString(),
+      newDate: '2026-12-02',
+      newWindow: { start: '08:00', end: '09:00' },
+      sourceDate: '2026-12-01',
+      reasonCode: 'weather_rain',
+      notifyCustomer: true,
+      jobSnapshot: { id: 'svc-recov', customer_id: 'cust-1', phone: '+19415551234', first_name: 'Jane', zip: '34211' },
+      target,
+    }));
+    const resumedMoved = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-recov',
+      moves: [{ serviceId: 'svc-recov', target }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: rebookerMock,
+        rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(rebookerMock.reschedule).not.toHaveBeenCalled();
+    expect(sendMovedSmsMock).toHaveBeenCalledTimes(1);
+    expect(resumedMoved.results[0]).toMatchObject({ id: 'svc-recov', ok: true, recovered: true, smsSent: true });
+    expect(JSON.parse(conn._settings.get(claimKey)).state).toBe('done');
+
+    // 3. Expired `in_progress` claim (crashed before move) reclaims and executes move + SMS
+    conn._settings.set(claimKey, JSON.stringify({
+      state: 'in_progress',
+      batchKey: 'batch-recov',
+      serviceId: 'svc-recov',
+      leaseToken: 'dead-worker-2',
+      leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 10_000).toISOString(),
+      at: new Date(MID_MORNING_ET.getTime() - 180_000).toISOString(),
+    }));
+    sendMovedSmsMock.mockClear();
+    const resumedInProgress = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-recov',
+      moves: [{ serviceId: 'svc-recov', target }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: rebookerMock,
+        rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [stop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(rebookerMock.reschedule).toHaveBeenCalledTimes(1);
+    expect(sendMovedSmsMock).toHaveBeenCalledTimes(1);
+    expect(resumedInProgress.movedCount).toBe(1);
+    expect(JSON.parse(conn._settings.get(claimKey)).state).toBe('done');
+  });
+
+  test('resolves catalog keys for plain indoor service labels and serializes outdoor-hold writes with advisory lock', async () => {
+    process.env.GATE_RAINOUT_BATCH_MOVER = 'true';
+    const conn = makeFakeConn();
+    await OutdoorHold.saveOutdoorHold({
+      date: '2026-12-01',
+      startMin: 8 * 60,
+      endMin: 13 * 60,
+      technicianId: 'tech-1',
+      batchKey: 'batch-lock-1',
+      conn,
+      todayEt: '2026-12-01',
+    });
+    expect(conn._txCalls.length).toBeGreaterThanOrEqual(1);
+    expect(conn._rawCalls.some((c) => c.sql.includes('pg_advisory_xact_lock'))).toBe(true);
+
+    // Plain estimate labels without serviceKey resolve via withCatalogKeys so indoor services stay open
+    const fakeCatalogResolver = jest.fn(async (items) => items.map((item) => {
+      if (/rodent trapping/i.test(item.name)) return { ...item, serviceKey: 'rodent_trapping' };
+      if (/termite bait/i.test(item.name)) return { ...item, serviceKey: 'termite_bait' };
+      return item;
+    }));
+    expect(await OutdoorHold.loadOutdoorHoldsForBooking(
+      { customerFacing: true, serviceTypes: ['Rodent Trapping Service'] },
+      { conn, todayEt: '2026-12-01', withCatalogKeysFn: fakeCatalogResolver },
+    )).toEqual([]);
+    expect(await OutdoorHold.isCommitBlockedByOutdoorHold({
+      date: '2026-12-01', startHHMM: '09:00', endHHMM: '10:00', technicianId: 'tech-1',
+      serviceTypes: ['Termite Bait Stations'], conn, todayEt: '2026-12-01', withCatalogKeysFn: fakeCatalogResolver,
+    })).toBe(false);
+    expect(await OutdoorHold.isCommitBlockedByOutdoorHold({
+      date: '2026-12-01', startHHMM: '09:00', endHHMM: '10:00', technicianId: 'tech-1',
+      serviceTypes: ['Lawn Care Service'], conn, todayEt: '2026-12-01', withCatalogKeysFn: fakeCatalogResolver,
+    })).toBe(true);
   });
 });

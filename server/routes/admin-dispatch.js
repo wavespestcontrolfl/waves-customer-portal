@@ -5757,7 +5757,7 @@ router.post('/:serviceId/customer-pick', async (req, res, next) => {
 
 // ── 1-tap Post-Rain Route Mover (GATE_RAINOUT_BATCH_MOVER, admin-only) ─────
 const rainoutBatchMoverGate = (req, res, next) => (
-  require('../config/feature-gates').rainoutBatchMoverLive()
+  require('../services/scheduling/rain-outdoor-hold').isOutdoorHoldGateLive()
     ? next()
     : res.status(404).json({ enabled: false })
 );
@@ -5790,7 +5790,7 @@ async function applyBatchRainOutSideEffects(req, result) {
   const qualityDates = new Set(result.qualityDates || []);
   for (const item of result.results || []) {
     if (!item.ok || item.skippedIdempotent || item.alreadyMoved) continue;
-    if (item.mode === 'moved' && item.newDate && item.newWindow) {
+    if (item.mode === 'moved' && item.newDate && item.newWindow && !item.incomplete) {
       await syncRescheduleReminder(item.id, item.newDate, item.newWindow, { willNotify: item.smsSent === true });
       if (item.smsSent === true) await markRescheduleReminderNotified(item.id);
     }
@@ -5843,7 +5843,7 @@ router.post('/rain-out/batch-commit', requireAdmin, rainoutBatchMoverGate, async
 router.post('/rain-out/outdoor-hold/clear', requireAdmin, rainoutBatchMoverGate, async (req, res, next) => {
   try {
     const { date, technicianId, batchKey } = req.body || {};
-    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(String(date))) {
+    if (date && !require('../utils/date-only').validDateOnly(String(date))) {
       return res.status(400).json({ error: 'bad_date', code: 'bad_date' });
     }
     const { clearOutdoorHold } = require('../services/scheduling/rain-outdoor-hold');

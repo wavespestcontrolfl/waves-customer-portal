@@ -2076,7 +2076,7 @@ async function resolveLandedMovedSms(prebuiltSms, serviceId, customer) {
 }
 
 function resolveMoveWeatherContext({ reasonCode, isSameDay, todayStr, sourceDate, outlook }) {
-  const sourceYmd = sourceDate ? String(sourceDate).slice(0, 10) : null;
+  const sourceYmd = sourceDate ? require('../utils/date-only').dateOnlyString(sourceDate) : null;
   const isDayBefore = Boolean(sourceYmd && sourceYmd > todayStr);
   const todayChance = outlook?.[todayStr]?.rainChance ?? null;
   const sourceChance = isDayBefore ? (outlook?.[sourceYmd]?.rainChance ?? null) : todayChance;

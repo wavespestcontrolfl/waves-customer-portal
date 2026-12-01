@@ -1725,7 +1725,9 @@ const REGISTRY = {
   rain_out_batch_deferred: {
     async recheck(meta) {
       if (!meta.scheduled_service_id) return { eligible: false, reason: 'service-missing' };
-      return visitStillUpcoming(meta.scheduled_service_id, 'rain-out-batch', slotPinFor(meta));
+      const visit = await visitStillUpcoming(meta.scheduled_service_id, 'rain-out-batch', slotPinFor(meta));
+      if (visit.eligible === false) return visit;
+      return meta.promise_level === 'day' ? dayPromiseStillValid(meta) : { eligible: true };
     },
     async dispatch(meta) {
       return require('../rain-out-batch').replayDeferredBatchSms(meta);
