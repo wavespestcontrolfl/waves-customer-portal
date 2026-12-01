@@ -725,23 +725,24 @@ async function wasForwardAccepted({ parentCallSid, dialCallSid }) {
   return metadataHasForwardAcceptance(childMatch?.metadata, { parentCallSid, dialCallSid });
 }
 
-function resolveInboundDialCompletion({ status, duration, forwardAccepted }) {
-  const shouldRecordVoicemail = ['no-answer', 'busy', 'failed'].includes(status)
+function resolveInboundDialCompletion({ status, duration, forwardAccepted, parentCallEnded = false }) {
+  const unanswered = ['no-answer', 'busy', 'failed'].includes(status)
     || (status === 'completed' && !forwardAccepted);
+  const shouldRecordVoicemail = unanswered && !parentCallEnded;
 
   let answeredBy = 'unknown';
   if (status === 'completed' && duration > 0 && forwardAccepted) answeredBy = 'human';
-  else if (status === 'no-answer' || status === 'busy') answeredBy = 'missed';
+  else if (status === 'no-answer' || status === 'busy' || status === 'canceled') answeredBy = 'missed';
   if (shouldRecordVoicemail) answeredBy = 'voicemail';
 
   return { shouldRecordVoicemail, answeredBy };
 }
 
-function shouldAlertInboundDialFailure({ status, shouldRecordVoicemail }) {
+function shouldAlertInboundDialFailure({ status, shouldRecordVoicemail, parentCallEnded = false }) {
   // A failed staff-forward leg is not a failed customer call when the same
-  // TwiML response deliberately continues into Waves-owned voicemail. Alert
-  // only when the dial failure is terminal; downstream webhook/recording
-  // failures have their own failure paths.
+  // TwiML response deliberately continues into Waves-owned voicemail, or when
+  // the inbound caller already hung up during the ring (parentCallEnded).
+  if (parentCallEnded && status !== 'failed') return false;
   return isFailureStatus(status) && !shouldRecordVoicemail;
 }
 
@@ -1921,9 +1922,22 @@ async function pendingHoldVoicemailTwiml(query, callSid, shouldRecordVoicemail) 
   return holdVoicemailTwiml(callSid);
 }
 
+// Twilio invokes a <Dial action> (/call-complete) even when the inbound caller
+// hung up during the ring, carrying DialCallStatus='no-answer' alongside a
+// terminal parent CallStatus ('completed' / 'canceled'). Starting GPT-Live
+// Marin, ConversationRelay, stage-2 office ringing, or voicemail <Record> on an
+// already-ended parent call burns ledger budget reservations, triggers Twilio
+// 21220 update errors, and falsely stamps answered_by='ai_agent'.
+function endedParentCallStatus(body) {
+  const parentStatus = String(body?.CallStatus || '').trim().toLowerCase();
+  return TERMINAL_CALL_STATUSES.has(parentStatus) ? parentStatus : null;
+}
+
 router.post('/call-complete', async (req, res) => {
   try {
     const { CallSid, CallDuration, DialCallSid, DialCallStatus, DialCallDuration } = req.body;
+    const parentEndedStatus = endedParentCallStatus(req.body);
+    const parentCallEnded = Boolean(parentEndedStatus);
 
     let duration = parseInt(DialCallDuration || CallDuration || 0);
     let status = DialCallStatus || 'completed';
@@ -1936,6 +1950,7 @@ router.post('/call-complete', async (req, res) => {
       status,
       duration,
       forwardAccepted,
+      parentCallEnded,
     });
 
     // Tech line, stage 1 over without an accept (no answer, busy, or carrier
@@ -1944,7 +1959,7 @@ router.post('/call-complete', async (req, res) => {
     // outcome is stamped here; the office leg's own /call-complete does that
     // (voicemail / AI backstop / human, unchanged). An empty office list
     // falls through to voicemail below exactly as an office line would.
-    if (req.query.stage === 'tech_line' && shouldRecordVoicemail) {
+    if (req.query.stage === 'tech_line' && shouldRecordVoicemail && !parentCallEnded) {
       const officeNumbers = getFallbackForwardNumbers();
       if (officeNumbers.length) {
         logger.info(`[call-complete] tech line leg ${status} for ${maskSid(CallSid)} — ringing the office list`);
@@ -1964,31 +1979,39 @@ router.post('/call-complete', async (req, res) => {
       }
     }
 
-    const holdVoicemailXml = await pendingHoldVoicemailTwiml(req.query, CallSid, shouldRecordVoicemail);
+    const holdVoicemailXml = parentCallEnded ? null : await pendingHoldVoicemailTwiml(req.query, CallSid, shouldRecordVoicemail);
+    const parentCallDuration = parseInt(CallDuration || 0, 10);
+    if (parentCallEnded && Number.isFinite(parentCallDuration) && parentCallDuration > duration) {
+      duration = parentCallDuration;
+    }
+    const persistedStatus = parentEndedStatus === 'completed' ? 'completed' : status;
 
     const callUpdate = {
       // Hold voicemail keeps the caller on the line for up to 120 s inside the call's own recording:
       // defer stamping terminal status='completed' until /call-status on actual hangup so card-pause
       // recovery does not abort mid-voicemail.
-      ...(holdVoicemailXml ? {} : { status }),
+      ...(holdVoicemailXml ? {} : { status: persistedStatus }),
       // A Sandy transfer (PR 2A) reaches this Dial AFTER the relay leg: the
       // AI portion (row created → packet transferred_at) is added back so the
       // saved duration is the whole call, not the staff leg (codex r1 P2).
       // One expression, no extra read; rows without a packet keep `duration`.
       duration_seconds: db.raw(
-        "? + COALESCE(CASE WHEN (metadata->'relay_handoff'->>'transferred_at') IS NOT NULL "
-        + "THEN GREATEST(0, EXTRACT(EPOCH FROM ((metadata->'relay_handoff'->>'transferred_at')::timestamptz - created_at)))::int ELSE 0 END, 0)",
+        parentCallEnded
+          ? "GREATEST(COALESCE(duration_seconds, 0), ? + COALESCE(CASE WHEN (metadata->'relay_handoff'->>'transferred_at') IS NOT NULL "
+            + "THEN GREATEST(0, EXTRACT(EPOCH FROM ((metadata->'relay_handoff'->>'transferred_at')::timestamptz - created_at)))::int ELSE 0 END, 0))"
+          : "? + COALESCE(CASE WHEN (metadata->'relay_handoff'->>'transferred_at') IS NOT NULL "
+            + "THEN GREATEST(0, EXTRACT(EPOCH FROM ((metadata->'relay_handoff'->>'transferred_at')::timestamptz - created_at)))::int ELSE 0 END, 0)",
         [duration],
       ),
       answered_by: answeredBy,
       updated_at: new Date(),
     };
-    if (shouldRecordVoicemail) callUpdate.call_outcome = 'voicemail';
+    if (shouldRecordVoicemail && !parentCallEnded) callUpdate.call_outcome = 'voicemail';
 
     await db('call_log').where('twilio_call_sid', CallSid).update(callUpdate);
     queueVoiceMessageSync(CallSid);
 
-    if (shouldAlertInboundDialFailure({ status, shouldRecordVoicemail })) {
+    if (shouldAlertInboundDialFailure({ status, shouldRecordVoicemail, parentCallEnded })) {
       notifyTwilioFailure({
         channel: 'voice',
         direction: 'inbound',
@@ -2015,6 +2038,11 @@ router.post('/call-complete', async (req, res) => {
     // the recorded asset's content is opaque to the repo. Any change
     // that drops or bypasses the /voice disclosure must restore a
     // reaffirmation here before <Record>.
+    if (parentCallEnded && !forwardAccepted) {
+      logger.info(`[call-complete] parent call already ended (${parentEndedStatus}) for ${maskSid(CallSid)} — skipping voicemail/AI backstop`);
+      return res.type('text/xml').send(EMPTY_RESPONSE_XML);
+    }
+
     if (shouldRecordVoicemail) {
       const twiml = new VoiceResponse();
       let handedToAgent = false;
@@ -5393,6 +5421,7 @@ router._test = {
   dialedSourceColumn,
   resolveCsrName,
   resolveInboundDialCompletion,
+  endedParentCallStatus,
   techLineUnacceptedLegSid,
   sanitizeVoiceProviderError,
   shouldAlertInboundDialFailure,
