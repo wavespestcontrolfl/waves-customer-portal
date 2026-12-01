@@ -7,6 +7,7 @@ jest.mock('../services/sendgrid-mail', () => ({ isConfigured: () => false, sendO
 const {
   normalizeOwnedUrl,
   isOwnedFleetUrl,
+  loadIntentionalNoindexContentUrls,
   mapSharedResultToVerdict,
   checkOwnedUrlHealth,
   collectCitedOwnedUrls,
@@ -275,6 +276,82 @@ describe('mapSharedResultToVerdict', () => {
     });
   });
 
+  // 2026-11-30: off-topic/deprecated blog posts marked robots: noindex,follow
+  // in Astro PR #975 stay live at HTTP 200 and sync into content_registry.
+  describe('noindex on intentional content_registry blog posts', () => {
+    const HUB_BLOG = 'https://www.wavespestcontrol.com/pest-control/artificial-intelligence/';
+    const intentionalNoindexUrls = new Set(['/pest-control/artificial-intelligence/']);
+
+    test('a present registry noindex page returning HTTP 200 is ok', () => {
+      const result = mapSharedResultToVerdict(
+        shared({ target_url: HUB_BLOG, final_url: HUB_BLOG, live_status: 'noindex', noindex_detected: true }),
+        { intentionalNoindexUrls },
+      );
+      expect(result.verdict).toBe('ok');
+    });
+
+    test('a present registry noindex page reached through a 301 is redirect_ok', () => {
+      const result = mapSharedResultToVerdict(
+        shared({
+          target_url: 'https://wavespestcontrol.com/pest-control/artificial-intelligence',
+          final_url: HUB_BLOG,
+          http_status: '301',
+          redirect_target_url: HUB_BLOG,
+          live_status: 'noindex',
+          noindex_detected: true,
+        }),
+        { intentionalNoindexUrls },
+      );
+      expect(result.verdict).toBe('redirect_ok');
+    });
+
+    test('soft_404, 404, challenge, canonical_elsewhere, and empty_body still fail', () => {
+      expect(mapSharedResultToVerdict(
+        shared({ final_url: HUB_BLOG, live_status: 'noindex', noindex_detected: true, soft_not_found: true }),
+        { intentionalNoindexUrls },
+      ).verdict).toBe('noindex');
+      expect(mapSharedResultToVerdict(
+        shared({ final_url: HUB_BLOG, live_status: 'missing', http_status: '404' }),
+        { intentionalNoindexUrls },
+      ).verdict).toBe('not_found');
+      expect(mapSharedResultToVerdict(
+        shared({ final_url: HUB_BLOG, live_status: 'challenge' }),
+        { intentionalNoindexUrls },
+      ).verdict).toBe('challenge');
+      expect(mapSharedResultToVerdict(
+        shared({
+          final_url: HUB_BLOG,
+          live_status: 'noindex',
+          noindex_detected: true,
+          canonical_target_url: 'https://www.wavespestcontrol.com/other/',
+        }),
+        { intentionalNoindexUrls },
+      ).verdict).toBe('canonical_elsewhere');
+      expect(mapSharedResultToVerdict(
+        shared({ final_url: HUB_BLOG, live_status: 'noindex', noindex_detected: true, visible_text_length: 10 }),
+        { intentionalNoindexUrls },
+      ).verdict).toBe('soft_404');
+    });
+
+    test('an unlisted hub page with noindex still fails', () => {
+      const unlisted = 'https://www.wavespestcontrol.com/pest-control/unlisted-post/';
+      const result = mapSharedResultToVerdict(
+        shared({ target_url: unlisted, final_url: unlisted, live_status: 'noindex', noindex_detected: true }),
+        { intentionalNoindexUrls },
+      );
+      expect(result.verdict).toBe('noindex');
+    });
+
+    test('a spoke page with the same path as a hub registry noindex post still fails', () => {
+      const spoke = 'https://www.bradentonflpestcontrol.com/pest-control/artificial-intelligence/';
+      const result = mapSharedResultToVerdict(
+        shared({ target_url: spoke, final_url: spoke, live_status: 'noindex', noindex_detected: true }),
+        { intentionalNoindexUrls },
+      );
+      expect(result.verdict).toBe('noindex');
+    });
+  });
+
   test('a shared "canonicalized" classifies as canonical_elsewhere, carrying the canonical target', () => {
     const result = mapSharedResultToVerdict(shared({ live_status: 'canonicalized', canonical_target_url: 'https://wavespestcontrol.com/other-page/' }));
     expect(result).toMatchObject({ verdict: 'canonical_elsewhere', detail: { canonicalUrl: 'https://wavespestcontrol.com/other-page/' } });
@@ -490,6 +567,48 @@ describe('checkOwnedUrlHealth (shared checker, injected fetchImpl)', () => {
     }));
     const result = await checkOwnedUrlHealth('https://wavespestcontrol.com/x/', { fetchImpl });
     expect(result.verdict).toBe('fetch_blocked');
+  });
+
+  test('checkOwnedUrlHealth honors intentionalNoindexUrls end to end', async () => {
+    const blogUrl = 'https://www.wavespestcontrol.com/pest-control/artificial-intelligence/';
+    const html = '<html><head><title>AI at Waves</title><meta name="robots" content="noindex,follow"><link rel="canonical" href="https://www.wavespestcontrol.com/pest-control/artificial-intelligence/"></head><body>Real article content here, plenty of it, well past the minimum visible length this module enforces for a clean page.</body></html>';
+    const fetchImpl = jest.fn(fetchMap({ [blogUrl]: response(200, html, { 'content-type': 'text/html' }, blogUrl) }));
+    const withoutSet = await checkOwnedUrlHealth(blogUrl, { fetchImpl });
+    expect(withoutSet.verdict).toBe('noindex');
+    const withSet = await checkOwnedUrlHealth(blogUrl, {
+      fetchImpl,
+      intentionalNoindexUrls: new Set(['/pest-control/artificial-intelligence/']),
+    });
+    expect(withSet.verdict).toBe('ok');
+  });
+});
+
+describe('loadIntentionalNoindexContentUrls', () => {
+  test('queries present content_registry rows and normalizes canonical_url into a Set', async () => {
+    const whereCalls = [];
+    const builder = {
+      where(col, val) {
+        if (typeof col === 'function') col.call(builder);
+        else whereCalls.push([col, val]);
+        return builder;
+      },
+      whereNotNull: jest.fn(() => builder),
+      whereRaw: jest.fn(() => builder),
+      orWhereRaw: jest.fn(() => builder),
+      select: jest.fn(async () => [
+        { canonical_url: 'https://www.wavespestcontrol.com/pest-control/artificial-intelligence/' },
+        { canonical_url: 'https://www.bradentonflpestcontrol.com/some-spoke-page/' },
+        { canonical_url: null },
+      ]),
+    };
+    const database = jest.fn(() => builder);
+    const urls = await loadIntentionalNoindexContentUrls(database);
+    expect(database).toHaveBeenCalledWith('content_registry');
+    expect(whereCalls).toContainEqual(['astro_status', 'present']);
+    expect(builder.whereNotNull).toHaveBeenCalledWith('canonical_url');
+    expect(urls.has('/pest-control/artificial-intelligence/')).toBe(true);
+    expect(urls.has('https://bradentonflpestcontrol.com/some-spoke-page/')).toBe(true);
+    expect(urls.size).toBe(2);
   });
 });
 

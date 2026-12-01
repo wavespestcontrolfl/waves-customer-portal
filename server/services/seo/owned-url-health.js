@@ -180,19 +180,45 @@ const LEGAL_PATH_RE = /^\/(terms|terms-of-service|terms-and-conditions|terms-of-
 const HUB_NOINDEX_HOSTS = new Set(['wavespestcontrol.com', 'www.wavespestcontrol.com']);
 const HUB_FUNNEL_NOINDEX_PATH_RE = /^\/(?:estimate\/[^/]+|quote)\/?$/i;
 
-function intentionalNoindexStatus(shared) {
+// Intentional noindex from Astro frontmatter synced into content_registry
+// (e.g., off-topic or deprecated blog posts marked robots: "noindex,follow" in
+// Astro PR #975 that remain HTTP 200 live HTML for readers and AI citations).
+// Only present Astro files count (deleted/missing rows never excuse a stale
+// noindex), and normalizeContentUrl keeps spoke hosts distinct from hub paths.
+async function loadIntentionalNoindexContentUrls(database = db) {
+  const rows = await database('content_registry')
+    .where('astro_status', 'present')
+    .whereNotNull('canonical_url')
+    .where(function whereIntentionalNoindex() {
+      this.whereRaw("LOWER(COALESCE(metadata->'frontmatter'->>'robots', '')) LIKE '%noindex%'")
+        .orWhereRaw("LOWER(COALESCE(metadata->'frontmatter'->>'indexing', '')) LIKE '%noindex%'")
+        .orWhereRaw("(metadata->'frontmatter'->>'noindex') = 'true'");
+    })
+    .select('canonical_url');
+  const out = new Set();
+  for (const row of rows || []) {
+    const normalized = registry.normalizeContentUrl(row.canonical_url);
+    if (normalized) out.add(normalized);
+  }
+  return out;
+}
+
+function intentionalNoindexStatus(shared, intentionalNoindexUrls = null) {
   if (shared.live_status !== 'noindex' || shared.soft_not_found === true) return null;
   let parsed;
   try { parsed = new URL(shared.final_url); } catch { return null; }
   const isLegal = LEGAL_PATH_RE.test(parsed.pathname);
   const isHubFunnel = HUB_NOINDEX_HOSTS.has(parsed.hostname.toLowerCase())
     && HUB_FUNNEL_NOINDEX_PATH_RE.test(parsed.pathname);
-  if (!isLegal && !isHubFunnel) return null;
+  const isRegistryNoindex = intentionalNoindexUrls instanceof Set
+    && intentionalNoindexUrls.size > 0
+    && intentionalNoindexUrls.has(registry.normalizeContentUrl(shared.final_url));
+  if (!isLegal && !isHubFunnel && !isRegistryNoindex) return null;
   return shared.redirect_target_url ? 'redirected' : 'live';
 }
 
-function effectiveLiveStatus(shared) {
-  const excusedNoindex = intentionalNoindexStatus(shared);
+function effectiveLiveStatus(shared, intentionalNoindexUrls = null) {
+  const excusedNoindex = intentionalNoindexStatus(shared, intentionalNoindexUrls);
   if (excusedNoindex) return excusedNoindex;
   if (shared.live_status !== 'soft_404' || shared.non_html !== true || shared.soft_not_found !== false) return shared.live_status;
   if (!/^text\/plain\b/i.test(String(shared.content_type || ''))) return shared.live_status;
@@ -203,8 +229,8 @@ function effectiveLiveStatus(shared) {
   return shared.redirect_target_url ? 'redirected' : 'live';
 }
 
-function mapSharedResultToVerdict(shared) {
-  const liveStatus = effectiveLiveStatus(shared);
+function mapSharedResultToVerdict(shared, { intentionalNoindexUrls = null } = {}) {
+  const liveStatus = effectiveLiveStatus(shared, intentionalNoindexUrls);
   const httpStatusNum = Number(shared.http_status);
   const detailBase = {
     requestedUrl: shared.target_url,
@@ -316,16 +342,17 @@ function refreshStubTarget(shared, mapped) {
 async function checkOwnedUrlHealth(url, {
   fetchImpl = liveStatus.safeFetchImpl,
   timeoutMs = liveStatus.DEFAULT_TIMEOUT_MS,
+  intentionalNoindexUrls = null,
 } = {}) {
   const requestedUrl = normalizeOwnedUrl(url) || url;
   try {
     const shared = await liveStatus.checkUrlLiveStatus(requestedUrl, { fetchImpl, timeoutMs });
-    const mapped = mapSharedResultToVerdict(shared);
+    const mapped = mapSharedResultToVerdict(shared, { intentionalNoindexUrls });
     const stubTarget = refreshStubTarget(shared, mapped);
     if (!stubTarget) return { url: requestedUrl, ...mapped };
     // One hop only: a refresh on the target page is not followed again, so
     // a stub pointing at another stub stays noindex.
-    const landed = mapSharedResultToVerdict(await liveStatus.checkUrlLiveStatus(stubTarget, { fetchImpl, timeoutMs }));
+    const landed = mapSharedResultToVerdict(await liveStatus.checkUrlLiveStatus(stubTarget, { fetchImpl, timeoutMs }), { intentionalNoindexUrls });
     const detail = { ...mapped.detail, ...landed.detail, requestedUrl: mapped.detail.requestedUrl, refreshTargetUrl: stubTarget, stubVerdict: mapped.verdict };
     const clean = landed.verdict === 'ok' || landed.verdict === 'redirect_ok';
     return {
@@ -430,9 +457,12 @@ async function runOwnedUrlHealthCheck({
 } = {}) {
   const checkedOn = etDateString(now);
   const candidates = await collectCitedOwnedUrls({ database, now });
+  const intentionalNoindexUrls = candidates.length
+    ? await loadIntentionalNoindexContentUrls(database)
+    : new Set();
 
   const results = await liveStatus.runWithConcurrency(candidates, concurrency, async ({ url, citationCount }) => {
-    const result = await checkOwnedUrlHealth(url);
+    const result = await checkOwnedUrlHealth(url, { intentionalNoindexUrls });
     return { ...result, citationCount };
   });
 
@@ -517,6 +547,7 @@ module.exports = {
   normalizeOwnedUrl,
   isOwnedFleetUrl,
   collectCitedOwnedUrls,
+  loadIntentionalNoindexContentUrls,
   mapSharedResultToVerdict,
   checkOwnedUrlHealth,
   runOwnedUrlHealthCheck,
