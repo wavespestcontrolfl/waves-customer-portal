@@ -156,6 +156,15 @@ describe('Chart of Accounts (coa-seed)', () => {
     const interest = SYSTEM_ACCOUNTS.find((a) => a.code === SYSTEM_CODES.OPEX_INTEREST_OTHER);
     expect(interest.schedule_c_line).toBe('16b');
 
+    const rent = SYSTEM_ACCOUNTS.find((a) => a.code === SYSTEM_CODES.OPEX_RENT);
+    expect(rent).toBeDefined();
+    expect(rent.code).toBe('6480');
+    expect(rent.account_type).toBe('expense');
+    expect(rent.schedule_c_line).toBe('20b');
+    expect(rent.form_1120s_line).toBe('11');
+    expect(rent.legacy_category_name).toBe('Rent');
+    expect(rent.deductible_pct ?? 100).toBe(100);
+
     const meals = SYSTEM_ACCOUNTS.find((a) => a.code === SYSTEM_CODES.OPEX_BUSINESS_MEALS);
     const entertainment = SYSTEM_ACCOUNTS.find((a) => a.code === SYSTEM_CODES.OPEX_ENTERTAINMENT);
     expect(meals.deductible_pct).toBe(50);
@@ -3382,5 +3391,191 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
     const settlePreview = await syncSubledgersToGl({ fromDate: '2026-07-01', toDate: '2026-07-31', dryRun: true, conn: settleConn });
     expect(settlePreview.payroll_settlements.would_adjust).toBe(1);
     expect(settlePreview.payroll_settlements.errors).toEqual([]);
+  });
+
+  test('syncSubledgersToGl reclassifies a previously 6990-booked Rent expense into 6480 Office & Storage Rent', async () => {
+    const accounts = makeSyntheticAccounts();
+    const rentAcct = accounts.find((a) => a.code === SYSTEM_CODES.OPEX_RENT);
+    const rentCatId = 'cat-rent-0001';
+    rentAcct.expense_category_id = rentCatId;
+
+    const expId = '00000000-0000-4000-8000-000000006480';
+    const conn = (table) => {
+      const state = { hasExpFilter: false, isEntryCheck: false };
+      const chain = {
+        join: () => chain,
+        leftJoin: () => chain,
+        where: (arg) => {
+          if (typeof arg === 'object' && arg && arg['e.source_type'] === 'expense' && arg['e.source_id'] === expId) {
+            state.hasExpFilter = true;
+          }
+          if (typeof arg === 'object' && arg && arg.source_type === 'expense' && arg.source_id === expId) {
+            state.isEntryCheck = true;
+          }
+          return chain;
+        },
+        whereIn: () => chain,
+        whereNotIn: () => chain,
+        whereNot: () => chain,
+        whereBetween: () => chain,
+        whereNotNull: () => chain,
+        whereNull: () => chain,
+        whereRaw: () => chain,
+        whereExists: () => chain,
+        whereNotExists: () => chain,
+        orWhere: () => chain,
+        orWhereIn: () => chain,
+        orWhereRaw: () => chain,
+        orderBy: () => chain,
+        select: () => {
+          if (table === 'gl_accounts') return Promise.resolve(accounts);
+          if (table === 'expenses as e') {
+            return Promise.resolve([{
+              id: expId,
+              category_id: rentCatId,
+              category_name: 'Rent',
+              description: 'Commercial office rent',
+              amount: '500.00',
+              tax_deductible_amount: '500.00',
+              notes: '[Bank import capital-one-checking-3098]',
+              expense_date: '2026-09-08',
+              vendor_name: 'Office Landlord LLC',
+              payment_method: 'bank_transfer',
+              scheduled_service_id: null,
+              updated_at: '2026-10-30T15:00:00.000Z',
+            }]);
+          }
+          if (table === 'gl_journal_lines as l' && state.hasExpFilter) {
+            return Promise.resolve([
+              { entry_id: 'je-rent-orig', reversed_by_entry_id: null, code: SYSTEM_CODES.OPEX_UNCATEGORIZED, debit_cents: 50000, credit_cents: 0 },
+              { entry_id: 'je-rent-orig', reversed_by_entry_id: null, code: SYSTEM_CODES.CHECKING_PRIMARY, debit_cents: 0, credit_cents: 50000 },
+            ]);
+          }
+          if (table === 'gl_journal_entries' && state.isEntryCheck) {
+            return Promise.resolve([{ id: 'je-rent-orig', reversed_by_entry_id: null }]);
+          }
+          return Promise.resolve([]);
+        },
+        first: () => Promise.resolve(null),
+      };
+      return chain;
+    };
+    conn.raw = (sql) => sql;
+    conn.schema = { hasTable: () => Promise.resolve(true), hasColumn: () => Promise.resolve(true) };
+
+    const preview = await syncSubledgersToGl({ fromDate: '2026-09-01', toDate: '2026-09-30', dryRun: true, conn });
+    expect(preview.missing_system_accounts).toEqual([]);
+    expect(preview.expenses.would_adjust).toBe(1);
+    expect(preview.expenses.errors).toEqual([]);
+  });
+});
+
+describe('Office & Storage Rent migration (20261201164000_gl_office_rent_account)', () => {
+  const migration = require('../models/migrations/20261201164000_gl_office_rent_account');
+
+  function createMigrationFakeKnex({ accounts = [], categories = [{ id: 'cat-rent', name: 'Rent' }] } = {}) {
+    const state = {
+      accounts: accounts.map((a) => ({ ...a })),
+      categories: categories.map((c) => ({ ...c })),
+    };
+
+    const knex = (table) => {
+      const filters = [];
+      const nullCols = [];
+      const chain = {
+        where: (arg, val) => {
+          if (typeof arg === 'string') filters.push((r) => r[arg] === val);
+          else if (arg && typeof arg === 'object') {
+            for (const [k, v] of Object.entries(arg)) filters.push((r) => r[k] === v);
+          }
+          return chain;
+        },
+        whereRaw: (_sql, bindings) => {
+          const target = String(bindings?.[0] || '').toLowerCase();
+          filters.push((r) => String(r.name || '').trim().toLowerCase() === target);
+          return chain;
+        },
+        whereNull: (col) => {
+          nullCols.push(col);
+          return chain;
+        },
+        orderBy: () => chain,
+        first: () => {
+          if (table === 'expense_categories') {
+            const hit = state.categories.find((r) => filters.every((f) => f(r)));
+            return Promise.resolve(hit || null);
+          }
+          if (table === 'gl_accounts') {
+            const hit = state.accounts.find((r) => filters.every((f) => f(r)) && nullCols.every((c) => r[c] == null));
+            return Promise.resolve(hit || null);
+          }
+          return Promise.resolve(null);
+        },
+        insert: (row) => ({
+          onConflict: () => ({
+            ignore: () => {
+              if (!state.accounts.some((a) => a.code === row.code)) {
+                state.accounts.push({ id: `acct-${row.code}`, ...row });
+              }
+              return Promise.resolve();
+            },
+          }),
+        }),
+        update: (patch) => {
+          for (const a of state.accounts) {
+            if (filters.every((f) => f(a)) && nullCols.every((c) => a[c] == null)) {
+              Object.assign(a, patch);
+            }
+          }
+          return Promise.resolve(1);
+        },
+      };
+      return chain;
+    };
+    knex.schema = { hasTable: () => Promise.resolve(true) };
+    return { knex, state };
+  }
+
+  test('up seeds 6480 linked to Rent category and is idempotent on re-run', async () => {
+    const { knex, state } = createMigrationFakeKnex();
+    await migration.up(knex);
+    expect(state.accounts).toHaveLength(1);
+    expect(state.accounts[0]).toMatchObject({
+      code: '6480',
+      name: 'Office & Storage Rent',
+      schedule_c_line: '20b',
+      expense_category_id: 'cat-rent',
+      is_system: true,
+    });
+
+    await migration.up(knex);
+    expect(state.accounts).toHaveLength(1);
+  });
+
+  test('up does not overwrite a custom non-system 6480 account or duplicate an owned Rent category', async () => {
+    const { knex, state } = createMigrationFakeKnex({
+      accounts: [{ id: 'custom-1', code: '6480', name: 'Custom Rent', is_system: false, expense_category_id: null }],
+    });
+    await migration.up(knex);
+    expect(state.accounts).toHaveLength(1);
+    expect(state.accounts[0].name).toBe('Custom Rent');
+    expect(state.accounts[0].expense_category_id).toBeNull();
+  });
+
+  test('down is an intentional no-op that preserves administrator-edited 6480 configuration', async () => {
+    const { knex, state } = createMigrationFakeKnex({
+      accounts: [{
+        id: 'acct-6480',
+        code: '6480',
+        name: 'Warehouse & Branch Rent',
+        schedule_c_line: '20b',
+        deductible_pct: 100,
+        is_system: true,
+        active: true,
+      }],
+    });
+    await migration.down(knex);
+    expect(state.accounts).toHaveLength(1);
+    expect(state.accounts[0].name).toBe('Warehouse & Branch Rent');
   });
 });
