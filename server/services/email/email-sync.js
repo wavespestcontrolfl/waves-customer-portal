@@ -560,7 +560,12 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
   } catch { /* module unavailable — fall through to normal handling */ }
 
   // Check blocklist before inserting — skip blocked senders
-  if (!approvalControlEarly && await isBlocked(parsed.from_address, { gmailId: parsed.gmail_id })) {
+  if (!approvalControlEarly && await isBlocked(parsed.from_address, {
+    gmailId: parsed.gmail_id,
+    gmailThreadId: parsed.gmail_thread_id,
+    authResults: parsed.authentication_results,
+    receivedAt: parsed.received_at,
+  })) {
     // Auto-trash without wasting a Sonnet call
     try { await gmailClient.trashMessage(parsed.gmail_id); } catch (e) { /* non-critical */ }
     emailData.is_archived = true;

@@ -298,7 +298,7 @@ async function sweepQuarantine(now = new Date()) {
         // (their quarantined_at also clears at settle — this is the belt)
         'spam_trashed_block_pending', 'spam_trashed_blocking', 'spam_trashed_after_quarantine', 'spam_blocked',
       ])
-      .select('id', 'gmail_id', 'from_address', 'classification');
+      .select('id', 'gmail_id', 'from_address', 'classification', 'auto_action');
     for (const row of strandedCancels) {
       try {
         // Same COMMIT sequence as the live reclassification path: sender
@@ -316,9 +316,11 @@ async function sweepQuarantine(now = new Date()) {
             continue;
           }
         }
-        // Same category rule as the live cancellation path: a newsletter's
-        // handler archived it on purpose — recovery must not resurface it.
-        await cancelQuarantine(row, { restoreInbox: row.classification !== 'marketing_newsletter' });
+        // Same handler-outcome rule as the live cancellation path: only
+        // legacy archived/unsubscribed newsletters stay out of INBOX.
+        const restoreInbox = row.classification !== 'marketing_newsletter'
+          || !/^newsletter_(unsubscribed|unsub_attempted|archived|processing)/.test(row.auto_action || '');
+        await cancelQuarantine(row, { restoreInbox });
       } catch (e) {
         logger.warn(`[inbox-hygiene] stranded-cancel completion failed (email ${row.id}): ${e.message}`);
       }
