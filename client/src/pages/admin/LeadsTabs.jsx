@@ -1595,8 +1595,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     );
   }, [legacyLinkedLeadId, setSearchParams]);
   useEffect(() => {
-    if (!linkedLeadId) {
-      openedLinkedLeadRef.current = null;
+    if (!linkedLeadId || followupRequested) {
+      if (!linkedLeadId) openedLinkedLeadRef.current = null;
       return;
     }
     // URL writes (for example switching List -> Board) can replace the
@@ -1615,6 +1615,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   }, [
     linkedLeadId,
     legacyLinkedLeadId,
+    followupRequested,
     setActiveLead,
     loadLeadActivities,
     setPipelineView,
@@ -5139,8 +5140,17 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           openEstimateSend={openEstimateSend}
           navigate={navigate}
           onOpenLead={(leadId) => {
+            openedLinkedLeadRef.current = null;
             setTab("pipeline");
-            setActiveLead(leadId);
+            setPipelineView("table");
+            setSearchParams((prev) => {
+              const next = new URLSearchParams(prev);
+              next.delete("leadsTab");
+              next.delete("followup");
+              next.delete("leadId");
+              next.set("lead", leadId);
+              return next;
+            }, { replace: true });
           }}
         />
       )}

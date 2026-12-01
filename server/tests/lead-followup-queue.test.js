@@ -48,7 +48,7 @@ function chain({ result = [], first = null, returning = [] } = {}) {
   [
     'where', 'whereRaw', 'whereIn', 'whereNot', 'whereNotIn', 'whereNull', 'whereNotNull',
     'whereNotExists', 'orWhere', 'orWhereRaw', 'join', 'leftJoin', 'on', 'orOn',
-    'orderBy', 'limit', 'select', 'insert', 'onConflict', 'merge', 'forUpdate', 'max',
+    'orderBy', 'limit', 'select', 'insert', 'onConflict', 'merge', 'forUpdate', 'max', 'count',
   ].forEach((m) => { q[m] = jest.fn(() => q); });
   q.first = jest.fn(async () => first);
   q.returning = jest.fn(async () => returning);
@@ -227,7 +227,10 @@ describe('getFollowUpQueue ranking & filtering', () => {
       email_suppressions: [chain({ first: null })],
       newsletter_subscribers: [chain({ first: null })],
       estimates: [chain({ first: null })],
-      lead_followup_winback_sends: [chain({ first: null })],
+      lead_followup_winback_sends: [
+        chain({ first: { cnt: '0' } }), // weekly cap count in loadWinbackBucket
+        chain({ first: null }), // 90d cooldown check
+      ],
     });
 
     const queue = await getFollowUpQueue({ now });
@@ -237,6 +240,60 @@ describe('getFollowUpQueue ranking & filtering', () => {
     expect(queue.quietCallers.map((i) => i.leadId)).toEqual([LEAD_PEST]);
     expect(queue.quietCallers[0].phoneOnly).toBe(true);
     expect(queue.winback.map((i) => i.leadId)).toEqual([LEAD_PEST]);
+    expect(queue.counts.winbackWeeklyRemaining).toBe(MAX_WINBACK_BATCH);
+  });
+
+  test('scopes Hot Clicks dismissals by timestamp so a newer click after dismissal reappears', async () => {
+    const now = new Date('2026-11-30T18:00:00Z');
+    const makeBucketDismissalChain = () => {
+      let bucket = null;
+      const q = chain({ result: [] });
+      q.where = jest.fn((arg) => {
+        if (arg && typeof arg === 'object' && arg.bucket) bucket = arg.bucket;
+        return q;
+      });
+      q.then = (resolve, reject) => Promise.resolve(
+        bucket === 'hot_click'
+          ? [
+            { lead_id: LEAD_PEST, created_at: new Date('2026-11-30T12:00:00Z') },
+            { lead_id: LEAD_LAWN, created_at: new Date('2026-11-30T16:00:00Z') },
+          ]
+          : [],
+      ).then(resolve, reject);
+      return q;
+    };
+    setDbQueues({
+      lead_followup_dismissals: [
+        makeBucketDismissalChain(),
+        makeBucketDismissalChain(),
+        makeBucketDismissalChain(),
+        makeBucketDismissalChain(),
+      ],
+      new_lead_drip_hot_clicks: [chain({
+        result: [
+          // Newer click AFTER 12:00 dismissal -> MUST reappear
+          {
+            hot_click_id: 'hc-new', cta_kind: 'quote', clicked_at: new Date('2026-11-30T15:00:00Z'),
+            nudge_scheduled_for: null, nudge_sent_at: null,
+            lead_id: LEAD_PEST, customer_id: null, first_name: 'Pat', last_name: 'Pest',
+            phone: '+19415550100', email: 'pat@example.invalid', service_interest: 'General pest',
+            service_key: 'pest', extracted_data: null, city: 'Bradenton',
+          },
+          // Older click BEFORE 16:00 dismissal -> stays hidden
+          {
+            hot_click_id: 'hc-old', cta_kind: 'quote', clicked_at: new Date('2026-11-30T14:00:00Z'),
+            nudge_scheduled_for: null, nudge_sent_at: null,
+            lead_id: LEAD_LAWN, customer_id: null, first_name: 'Sam', last_name: 'Yard',
+            phone: '+19415550101', email: 'sam@example.invalid', service_interest: 'Lawn care',
+            service_key: 'lawn', extracted_data: null, city: 'Sarasota',
+          },
+        ],
+      })],
+      leads: [chain({ result: [] }), chain({ result: [] }), chain({ result: [] })],
+      lead_followup_winback_sends: [chain({ first: { cnt: '0' } })],
+    });
+    const queue = await getFollowUpQueue({ now });
+    expect(queue.hotClicks.map((i) => i.leadId)).toEqual([LEAD_PEST]);
   });
 });
 
@@ -282,6 +339,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       newsletter_subscribers: [chain({ first: null })],
       estimates: [chain({ first: null })],
       lead_followup_winback_sends: [
+        chain({ first: { cnt: '0' } }), // weekly cap count under advisory lock
         chain({ first: null }), // 90d cooldown check
         chain({ returning: [{ id: CLAIM_ID, lead_id: LEAD_PEST }] }), // claim insert
         sendRowUpdate, // settle sent
@@ -299,6 +357,8 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       templateKey: 'lead.followup_winback',
       to: 'pat@example.invalid',
       suppressionGroupKey: 'marketing_nurture',
+      recipientType: 'lead',
+      recipientId: LEAD_PEST,
       suppressProviderErrorLog: true,
       withProviderHandoff: expect.any(Function),
     }));
@@ -352,6 +412,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       newsletter_subscribers: [chain({ first: null })],
       estimates: [chain({ first: null })],
       lead_followup_winback_sends: [
+        chain({ first: { cnt: '0' } }), // weekly cap count under advisory lock
         chain({ first: null }), // claim-time 90d cooldown check
         chain({ returning: [{ id: CLAIM_ID, lead_id: LEAD_PEST }] }), // atomic claim insert
         releaseUpdate, // settle released after boundary veto
@@ -391,6 +452,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       newsletter_subscribers: [chain({ first: null })],
       estimates: [chain({ first: null })],
       lead_followup_winback_sends: [
+        chain({ first: { cnt: '0' } }),
         chain({ first: null }),
         chain({ returning: [{ id: CLAIM_ID, lead_id: LEAD_PEST }] }),
         claimNoteUpdate,
@@ -413,6 +475,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
 
     // 1. Duplicate status rejected
     setDbQueues({
+      lead_followup_winback_sends: [chain({ first: { cnt: '0' } })],
       leads: [chain({
         first: {
           id: LEAD_PEST, customer_id: null, estimate_id: null, first_name: 'Pat', last_name: 'Pest',
@@ -427,6 +490,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
 
     // 2. Too recent (<14d) rejected
     setDbQueues({
+      lead_followup_winback_sends: [chain({ first: { cnt: '0' } })],
       leads: [chain({
         first: {
           id: LEAD_PEST, customer_id: null, estimate_id: null, first_name: 'Pat', last_name: 'Pest',
@@ -442,6 +506,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
     // 3. STAFF_DNC blocked using actual REASONS.STAFF_DNC return value
     checkStaffDnc.mockResolvedValueOnce('STAFF_DNC');
     setDbQueues({
+      lead_followup_winback_sends: [chain({ first: { cnt: '0' } })],
       leads: [chain({
         first: {
           id: LEAD_PEST, customer_id: null, estimate_id: null, first_name: 'Pat', last_name: 'Pest',
@@ -454,5 +519,12 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
     });
     const rDnc = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam', now });
     expect(rDnc.results[0]).toMatchObject({ status: 'skipped', reason: 'staff_dnc' });
+
+    // 4. Rolling 7-day 20/wk cap enforced atomically across batches
+    setDbQueues({
+      lead_followup_winback_sends: [chain({ first: { cnt: String(MAX_WINBACK_BATCH) } })],
+    });
+    const rCap = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam', now });
+    expect(rCap.results[0]).toMatchObject({ status: 'skipped', reason: 'weekly_cap_reached' });
   });
 });

@@ -33,6 +33,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const VALID_BUCKETS = new Set(['hot_click', 'stale_draft', 'quiet_caller', 'winback']);
 const WINBACK_TEMPLATE_KEY = 'lead.followup_winback';
 const MAX_WINBACK_BATCH = 20;
+const WINBACK_WEEKLY_WINDOW_DAYS = 7;
 const WINBACK_COOLDOWN_DAYS = 90;
 const WINBACK_MIN_AGE_DAYS = 14;
 const WINBACK_MAX_AGE_DAYS = 90;
@@ -101,10 +102,21 @@ async function loadDismissedSet(conn, bucket) {
   return new Set(rows.map((r) => String(r.lead_id)));
 }
 
+async function loadDismissedTimestamps(conn, bucket) {
+  if (!(await conn.schema.hasTable('lead_followup_dismissals'))) return new Map();
+  const rows = await conn('lead_followup_dismissals').where({ bucket }).select('lead_id', 'created_at');
+  const map = new Map();
+  for (const r of rows) {
+    const ms = r.created_at ? new Date(r.created_at).getTime() : 0;
+    map.set(String(r.lead_id), Number.isFinite(ms) ? ms : 0);
+  }
+  return map;
+}
+
 async function loadHotClicksBucket(conn, now) {
   if (!(await conn.schema.hasTable('new_lead_drip_hot_clicks'))) return [];
   const since = new Date(now.getTime() - HOT_CLICK_LOOKBACK_DAYS * 24 * 3600 * 1000);
-  const dismissed = await loadDismissedSet(conn, 'hot_click');
+  const dismissedAtByLead = await loadDismissedTimestamps(conn, 'hot_click');
   const rows = await conn('new_lead_drip_hot_clicks as hc')
     .join('leads as l', 'l.id', 'hc.lead_id')
     .whereNull('hc.resolved_at')
@@ -133,7 +145,9 @@ async function loadHotClicksBucket(conn, now) {
     );
   const items = [];
   for (const row of rows) {
-    if (dismissed.has(String(row.lead_id))) continue;
+    const dismissedAt = dismissedAtByLead.get(String(row.lead_id));
+    const clickedMs = row.clicked_at ? new Date(row.clicked_at).getTime() : 0;
+    if (dismissedAt && clickedMs <= dismissedAt) continue;
     const track = classifyTrack(row);
     items.push({
       bucket: 'hot_click',
@@ -435,10 +449,25 @@ async function winbackEmailBlockReason(conn, lead, email, now, opts = {}) {
     || await estimateAndCooldownWinbackBlock(conn, lead, email, now, opts);
 }
 
+async function countWeeklyWinbackUsed(conn, now) {
+  if (!(await conn.schema.hasTable('lead_followup_winback_sends'))) return 0;
+  const weekSince = new Date(now.getTime() - WINBACK_WEEKLY_WINDOW_DAYS * 24 * 3600 * 1000);
+  const row = await conn('lead_followup_winback_sends')
+    .whereIn('status', ['claimed', 'sent'])
+    .where('created_at', '>=', weekSince)
+    .count('* as cnt')
+    .first();
+  return Number(row?.cnt || 0);
+}
+
 async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH) {
   const olderThan = new Date(now.getTime() - WINBACK_MIN_AGE_DAYS * 24 * 3600 * 1000);
   const newerThan = new Date(now.getTime() - WINBACK_MAX_AGE_DAYS * 24 * 3600 * 1000);
-  const dismissed = await loadDismissedSet(conn, 'winback');
+  const [dismissed, weeklyUsed] = await Promise.all([
+    loadDismissedSet(conn, 'winback'),
+    countWeeklyWinbackUsed(conn, now),
+  ]);
+  const weeklyRemaining = Math.max(0, MAX_WINBACK_BATCH - weeklyUsed);
   const rows = await conn('leads as l')
     .whereNull('l.deleted_at')
     .whereNull('l.converted_at')
@@ -488,9 +517,12 @@ async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH) {
 
   const ranked = rankTech2First(eligible);
   const cap = Math.max(1, Math.min(Number(limit) || MAX_WINBACK_BATCH, MAX_WINBACK_BATCH));
+  const sliceLen = Math.min(cap, weeklyRemaining);
   return {
-    items: ranked.slice(0, cap),
+    items: sliceLen > 0 ? ranked.slice(0, sliceLen) : [],
     totalEligiblePool: ranked.length,
+    weeklyUsed,
+    weeklyRemaining,
   };
 }
 
@@ -510,6 +542,8 @@ async function getFollowUpQueue({ now = new Date(), winbackLimit = MAX_WINBACK_B
       quietCallers: quietCallers.length,
       winback: winback.items.length,
       winbackTotalPool: winback.totalEligiblePool,
+      winbackWeeklyUsed: winback.weeklyUsed,
+      winbackWeeklyRemaining: winback.weeklyRemaining,
       total: hotClicks.length + staleDrafts.length + quietCallers.length + winback.items.length,
     },
     hotClicks,
@@ -583,6 +617,10 @@ const WINBACK_LEAD_COLS = Object.freeze([
 
 async function claimWinbackLead(conn, { leadId, actor, batchKey, now }) {
   return conn.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', ['lead_followup_winback:weekly_cap']);
+    const weeklyUsed = await countWeeklyWinbackUsed(trx, now);
+    if (weeklyUsed >= MAX_WINBACK_BATCH) return { skipped: 'weekly_cap_reached' };
+
     const lead = await trx('leads')
       .where({ id: leadId })
       .whereNull('deleted_at')
@@ -717,7 +755,7 @@ async function sendClaimedWinback(conn, { lead, email, track, claim, actor, batc
       },
       suppressionGroupKey: 'marketing_nurture',
       recipientType: lead.customer_id ? 'customer' : 'lead',
-      recipientId: lead.customer_id || null,
+      recipientId: lead.customer_id || lead.id,
       triggerEventId: idempotencyKey,
       idempotencyKey,
       categories: ['lead_followup_winback'],
