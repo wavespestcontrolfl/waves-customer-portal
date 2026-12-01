@@ -32,7 +32,8 @@ const { applyAssignable, absentTechDays, loadTechShifts, shiftBounds } = require
 const logger = require('./logger');
 const { findAvailableSlots } = require('./scheduling/find-time');
 const {
-  isOutdoorHoldGateLive, loadActiveOutdoorHolds, filterOutdoorHeldSlots, outdoorHoldsCacheKey,
+  isOutdoorHoldGateLive, loadActiveOutdoorHolds, isOutdoorSelfBookingResolved,
+  slotBlockedByOutdoorHold, filterOutdoorHeldSlots, outdoorHoldsCacheKey,
 } = require('./scheduling/rain-outdoor-hold');
 const { capacityEnabled, selfServeArrivalGraceMinutes } = require('./scheduling/policy');
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
@@ -1489,11 +1490,21 @@ function estimateWeatherServiceTypes(serviceProfile) {
   return label ? [{ name: label, serviceKey: null }] : [];
 }
 
-async function loadEstimateOutdoorHolds() {
-  if (!isOutdoorHoldGateLive()) return { holds: [], key: 'rain-hold:none', todayEt: null };
+async function loadEstimateOutdoorHolds(serviceProfile) {
+  if (!isOutdoorHoldGateLive()) return { holds: [], applicableHolds: [], key: 'rain-hold:none', todayEt: null };
   const todayEt = etDateString();
   const holds = await loadActiveOutdoorHolds({ todayEt });
-  return { holds, key: outdoorHoldsCacheKey(holds), todayEt };
+  if (!holds.length) return { holds: [], applicableHolds: [], key: 'rain-hold:none', todayEt };
+  const outdoor = await isOutdoorSelfBookingResolved({
+    customerFacing: true,
+    serviceTypes: estimateWeatherServiceTypes(serviceProfile),
+  });
+  return {
+    holds,
+    applicableHolds: outdoor ? holds : [],
+    key: outdoorHoldsCacheKey(holds),
+    todayEt,
+  };
 }
 
 async function applyEstimateOutdoorHolds(slots, { serviceProfile, holds, todayEt }) {
@@ -2404,12 +2415,18 @@ function funnelAllows(funnelDays, funnel, slot, techDays = null) {
 
 // This page's own offer rules for one window the make-room check tries: the request's dates and weekends, the
 // customer grid and close, the zone days, the time of day, the notice and the season.
-function makeRoomAdmit({ opts, serviceProfile, dateFrom, dateTo, funnelDays, funnelTechDays = null, funnel = null }) {
+function makeRoomAdmit({ opts, serviceProfile, dateFrom, dateTo, funnelDays, funnelTechDays = null, funnel = null, outdoorHolds = [] }) {
   return (slot) => {
     if (!slot?.date || slot.date < dateFrom || slot.date > dateTo) return false;
     if (!enumerateETDateStrings(slot.date, slot.date, { includeWeekends: opts.includeWeekends }).length) return false;
     if (!slotWindowFitsDay(slot.windowStart, slot.windowEnd)) return false;
     if (!funnelAllows(funnelDays, funnel, slot, funnelTechDays)) return false;
+    if (outdoorHolds.length && slotBlockedByOutdoorHold(outdoorHolds, {
+      date: slot.date,
+      technicianId: slot.techId ?? null,
+      startMin: timeToMinutes(slot.windowStart),
+      endMin: timeToMinutes(slot.windowEnd),
+    })) return false;
     const kept = filterPastSlotsForToday(filterTimeOfDay([slot], opts.timeOfDay), { minimumLeadMinutes: opts.minimumLeadMinutes });
     return filterSeasonalSlots(kept, serviceProfile).length === 1;
   };
@@ -2637,7 +2654,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   const makeRoomMode = makeRoomModeFor(userOpts);
   const makeRoomOffer = makeRoomOffersOn(makeRoomMode);
   const moveInDate = await estimateMoveInDate(estimate);
-  const outdoorHoldState = await loadEstimateOutdoorHolds();
+  const outdoorHoldState = await loadEstimateOutdoorHolds(serviceProfile);
   const cacheKey = [
     estimateId,
     `move-in:${moveInDate || 'none'}`,
@@ -2823,7 +2840,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
         filterPastSlotsForToday(filtered, { minimumLeadMinutes: opts.minimumLeadMinutes }),
         serviceProfile,
       ),
-      { serviceProfile, holds: outdoorHoldState.holds, todayEt: outdoorHoldState.todayEt },
+      { serviceProfile, holds: outdoorHoldState.applicableHolds, todayEt: outdoorHoldState.todayEt },
     );
     // Funnel AFTER the timeOfDay preference (a seed day must be chosen from
     // days that can actually satisfy the request — seeding a morning-only
@@ -2965,7 +2982,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
       filterPastSlotsForToday(sortedPool, { minimumLeadMinutes: opts.minimumLeadMinutes }),
       serviceProfile,
     ),
-    { serviceProfile, holds: outdoorHoldState.holds, todayEt: outdoorHoldState.todayEt },
+    { serviceProfile, holds: outdoorHoldState.applicableHolds, todayEt: outdoorHoldState.todayEt },
   );
   // Funnel AFTER the timeOfDay preference (a seed day must come from days
   // that can satisfy the request — a morning-only seed day for an afternoon
@@ -2986,7 +3003,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
       filterPastSlotsForToday(filterTimeOfDay(classified, opts.timeOfDay), { minimumLeadMinutes: opts.minimumLeadMinutes }),
       serviceProfile,
     ),
-    { serviceProfile, holds: outdoorHoldState.holds, todayEt: outdoorHoldState.todayEt },
+    { serviceProfile, holds: outdoorHoldState.applicableHolds, todayEt: outdoorHoldState.todayEt },
   );
   let preferredSeedDates = [];
   for (const s of seedRankedRoute) {
@@ -3018,7 +3035,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     capabilityRows: serviceProfile.reservationServiceMix ? capabilityRowsFor(serviceProfile.reservationServiceMix) : null,
     // The zone the page passes find-time, for the self-serve drive cap's route-day lift.
     zoneSlug: routeDaySlug,
-    admit: makeRoomAdmit({ opts, serviceProfile, dateFrom, dateTo, funnelDays, funnelTechDays, funnel }),
+    admit: makeRoomAdmit({ opts, serviceProfile, dateFrom, dateTo, funnelDays, funnelTechDays, funnel, outdoorHolds: outdoorHoldState.applicableHolds }),
     placement: makeRoomPlacement({ estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, estimateId, lineRanking }),
   };
   // Mode on: the earliest passing make-room hour joins the list below (the free list when none does). Shadow, and

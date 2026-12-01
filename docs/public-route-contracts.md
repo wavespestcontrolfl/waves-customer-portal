@@ -1190,7 +1190,7 @@ With default-off `GATE_RAINOUT_BATCH_MOVER` (owner 2026-12-01, strict `'true'`),
 when the office enables an outdoor-only morning rain-out hold
 (`system_settings` key `schedule.rain_outdoor_holds`), customer-facing OUTDOOR
 availability surfaces (`find-time` capacity and legacy modes, plus the estimate
-picker's ASAP and coordinate-fallback pools; estimate slot-availability cache
+picker's ASAP, make-room, and coordinate-fallback pools; estimate slot-availability cache
 keys include the active hold set) withhold slots overlapping an active hold for
 that date and technician (or an all-technician hold), while INDOOR / rain-OK
 services (`rainFitFor === 'prefer'` after catalog resolution via

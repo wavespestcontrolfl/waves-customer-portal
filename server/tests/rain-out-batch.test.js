@@ -1121,5 +1121,9 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       todayEt: '2026-12-01',
     });
     expect(indoorKept.map((s) => s.slotId)).toEqual(['am', 'pm']);
+
+    // 4. makeRoomAdmit-style outdoor-hold predicate drops held morning make-room candidates while allowing afternoon
+    expect(OutdoorHold.slotBlockedByOutdoorHold(holds, { date: '2026-12-01', technicianId: 'tech-1', startMin: 9 * 60, endMin: 10 * 60 })).toBe(true);
+    expect(OutdoorHold.slotBlockedByOutdoorHold(holds, { date: '2026-12-01', technicianId: 'tech-1', startMin: 14 * 60, endMin: 15 * 60 })).toBe(false);
   });
 });
