@@ -362,7 +362,13 @@ router.post('/message/:id/trash', async (req, res) => {
     const email = await db('emails').where('id', req.params.id).first();
     if (!email) return res.status(404).json({ error: 'Not found' });
     if (!(await applyInGmail(() => gmailClient.trashMessage(email.gmail_id)))) return res.status(502).json({ error: GMAIL_REFUSED });
-    await db('emails').where('id', req.params.id).update({ is_archived: true });
+    const patch = { is_archived: true };
+    if (['spam_quarantined', 'spam_quarantine_ambiguous'].includes(email.auto_action)) {
+      patch.auto_action = 'spam_trashed_manual';
+      patch.quarantined_at = null;
+      patch.updated_at = new Date();
+    }
+    await db('emails').where('id', req.params.id).update(patch);
     res.json({ trashed: true });
   } catch (err) {
     res.status(500).json({ error: err.message });

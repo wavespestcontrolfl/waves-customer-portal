@@ -49,7 +49,10 @@ const NUDGE_AFTER_HOURS = 2;
 const NUDGE_WINDOW_DAYS = 10;
 const NUDGE_CATEGORIES = ['customer_request', 'scheduling', 'complaint', 'lead_inquiry'];
 const URGENT_OPS_CATEGORIES = ['vendor_invoice', 'vendor_communication', 'regulatory', 'other', 'review_notification'];
-const URGENT_OPS_SUBJECT_RE = /\b(?:reauth(?:entication)?|action\s+required|past\s+due|payment\s+(?:failed|declined)|price[- ]match|bid\s+invite|project\s+notification|policy\s+renewal|suspended|account\s+is\s+ready|interview\s+update)\b/i;
+const URGENT_OPS_SUBJECT_SOURCE = '(?:reauth(?:entication)?|action\\s+required|past\\s+due|payment\\s+(?:failed|declined)|price[- ]match|bid\\s+invite|project\\s+notification|policy\\s+renewal|suspended|account\\s+is\\s+ready|interview\\s+update)';
+const URGENT_OPS_SUBJECT_RE = new RegExp(`\\b${URGENT_OPS_SUBJECT_SOURCE}\\b`, 'i');
+// Postgres ARE word boundaries (\m...\M) so SQL applies the exact same filter BEFORE LIMIT.
+const URGENT_OPS_SUBJECT_PG_RE = `\\m${URGENT_OPS_SUBJECT_SOURCE}\\M`;
 // Mirrors email-actions / spam-blocker (CLOSED_STATUSES in leads-tools).
 const TERMINAL_LEAD_STATUSES = ['won', 'lost', 'disqualified', 'duplicate', 'unresponsive', 'handled'];
 
@@ -838,8 +841,13 @@ async function collectUrgentVendorAndAccountItems(now = new Date(), limit = 8) {
     .whereRaw("NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'SENT')")
     .whereRaw("NOT jsonb_exists(COALESCE(label_ids::jsonb, '[]'::jsonb), 'DRAFT')")
     .whereRaw('LOWER(from_address) <> ?', [ownAddress])
+    .where((q) => {
+      q.whereRaw("COALESCE(extracted_data->>'is_urgent', '') = 'true'")
+        .orWhere((inv) => inv.where('classification', 'vendor_invoice').whereNull('expense_id'))
+        .orWhereRaw("COALESCE(subject, '') ~* ?", [URGENT_OPS_SUBJECT_PG_RE]);
+    })
     .orderBy('received_at', 'desc')
-    .limit(100)
+    .limit(limit)
     .select('id', 'from_address', 'from_name', 'subject', 'classification', 'received_at', 'expense_id', 'extracted_data', 'auto_action');
 
   const picked = [];

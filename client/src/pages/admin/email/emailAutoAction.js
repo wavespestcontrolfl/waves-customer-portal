@@ -31,6 +31,7 @@ function spamActionNote(action) {
   if (action.startsWith("quarantine_restored") || action === "restored_false_positive_spam") {
     return { text: "Restored to inbox", needsReview: false };
   }
+  if (action === "spam_trashed_manual") return { text: "Trashed", needsReview: false };
   return { text: "Blocked & trashed", needsReview: false };
 }
 

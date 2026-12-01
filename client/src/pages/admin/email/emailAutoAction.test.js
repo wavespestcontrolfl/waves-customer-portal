@@ -42,6 +42,8 @@ describe("autoActionNote", () => {
       .toEqual({ text: "Account/listing mail — kept", needsReview: false });
     expect(autoActionNote({ classification: "spam", auto_action: "quarantine_restored" }))
       .toEqual({ text: "Restored to inbox", needsReview: false });
+    expect(autoActionNote({ classification: "spam", auto_action: "spam_trashed_manual" }))
+      .toEqual({ text: "Trashed", needsReview: false });
     expect(autoActionNote({ classification: "spam", auto_action: "blocked_sender_trashed" }))
       .toEqual({ text: "Blocked & trashed", needsReview: false });
   });

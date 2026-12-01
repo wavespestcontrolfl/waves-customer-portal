@@ -18,6 +18,7 @@ jest.mock('../services/email/gmail-client', () => ({
   getThread: jest.fn(async () => ({ messages: [] })),
   getMessageLabels: jest.fn(async () => ['INBOX']),
   modifyLabels: jest.fn(async () => {}),
+  trashMessage: jest.fn(async () => {}),
   ensureLabel: jest.fn(async () => 'Label_Quarantine'),
   getAuthClient: jest.fn(async () => null),
 }));
@@ -47,7 +48,7 @@ const CHAIN_METHODS = [
 ];
 
 function setupDb({ select = {}, first = {}, raw = [] } = {}) {
-  const state = { updates: [], wheres: [] };
+  const state = { updates: [], wheres: [], rawWheres: [], limits: [] };
   const selectQ = Object.fromEntries(Object.entries(select).map(([k, v]) => [k, [...v]]));
   const firstQ = Object.fromEntries(Object.entries(first).map(([k, v]) => [k, [...v]]));
   const rawQ = [...raw];
@@ -58,6 +59,8 @@ function setupDb({ select = {}, first = {}, raw = [] } = {}) {
     for (const m of CHAIN_METHODS) {
       b[m] = jest.fn((...args) => {
         if (m === 'where') state.wheres.push({ table, args });
+        if (m === 'whereRaw' || m === 'orWhereRaw') state.rawWheres.push({ table, method: m, args });
+        if (m === 'limit') state.limits.push({ table, value: args[0], priorRawCount: state.rawWheres.length });
         if (typeof args[0] === 'function') args[0].call(b, b);
         return b;
       });
@@ -109,8 +112,8 @@ describe('Option A — 7 AM Morning Action List collectors', () => {
     expect(params[3].toISOString()).toBe('2026-12-01T10:00:00.000Z');
   });
 
-  test('collectUrgentVendorAndAccountItems flags urgent, unlogged invoices, and ops action subjects while skipping routine mail', async () => {
-    setupDb({
+  test('collectUrgentVendorAndAccountItems flags urgent, unlogged invoices, and ops action subjects in SQL before LIMIT', async () => {
+    const state = setupDb({
       select: {
         emails: [[
           {
@@ -162,9 +165,14 @@ describe('Option A — 7 AM Morning Action List collectors', () => {
       },
     });
 
-    const items = await collectUrgentVendorAndAccountItems(new Date('2026-12-01T12:00:00Z'));
+    const items = await collectUrgentVendorAndAccountItems(new Date('2026-12-01T12:00:00Z'), 8);
     expect(items.map((i) => i.id)).toEqual(['e-reauth', 'e-unlogged-inv', 'e-urgent-flag']);
     expect(items.map((i) => i.reason)).toEqual(['action_subject', 'unlogged_invoice', 'urgent']);
+    const rawSql = state.rawWheres.map((w) => w.args[0]).join(' | ');
+    expect(rawSql).toContain("COALESCE(extracted_data->>'is_urgent', '') = 'true'");
+    expect(rawSql).toContain("COALESCE(subject, '') ~* ?");
+    // All urgency predicates must be applied BEFORE limit(8)
+    expect(state.limits).toEqual([{ table: 'emails', value: 8, priorRawCount: state.rawWheres.length }]);
   });
 
   test('collectPendingQuarantinePreview returns total count and preview items', async () => {
@@ -285,6 +293,40 @@ describe('Option A — Spam Hold inbox route, stats, and vendor matching', () =>
       const res = await getJson(port, '/api/admin/email/stats');
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ unread: 4, total: 20, vendor: 5, starred: 2, today: 6, quarantined: 3 });
+    } finally {
+      server.close();
+    }
+  });
+
+  function postJson(port, path) {
+    return new Promise((resolve, reject) => {
+      const req = http.request({ hostname: '127.0.0.1', port, path, method: 'POST' }, (res) => {
+        let body = '';
+        res.on('data', (chunk) => { body += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  test('POST /message/:id/trash settles spam_quarantined state so trashed items leave Spam Hold', async () => {
+    const state = setupDb({
+      first: {
+        emails: [{ id: 'q-1', gmail_id: 'g-q1', auto_action: 'spam_quarantined', quarantined_at: new Date() }],
+      },
+    });
+    const { server, port } = await startRouteServer();
+    try {
+      const res = await postJson(port, '/api/admin/email/message/q-1/trash');
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ trashed: true });
+      const patch = state.updates.find((u) => u.table === 'emails')?.patch;
+      expect(patch).toMatchObject({
+        is_archived: true,
+        auto_action: 'spam_trashed_manual',
+        quarantined_at: null,
+      });
     } finally {
       server.close();
     }
