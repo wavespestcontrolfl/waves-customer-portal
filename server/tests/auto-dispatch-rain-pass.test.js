@@ -580,8 +580,7 @@ describe('auto-dispatch rain pass', () => {
       const v1 = stop({ id: 'v-unread', scheduled_date: D1, window_start: '10:00:00', window_end: '11:00:00' });
       const legacyKey = `rain-pass:${v1.id}:${D1}:10:00`;
       const episodes = {
-        loadOpenKeys: jest.fn(async () => new Set([legacyKey])),
-        loadRungTodayKeys: jest.fn(async () => new Set()),
+        openAdminAlertKeys: jest.fn(async () => new Set([legacyKey])),
         closeAdminAlertKeys: jest.fn(async () => {}),
       };
       const d = deps([v1], {
@@ -590,6 +589,27 @@ describe('auto-dispatch rain pass', () => {
         episodes,
       });
       await runRainPass({ now: NOW, db: {}, deps: d });
+      expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
+    });
+
+    test('closeSettled retains wet legacy per-stop alert when consolidated replacement is deferred by morning lead hold', async () => {
+      process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
+      // 06:00 ET run on TODAY; wet stop at 08:00 ET -> consolidated bell defers until 07:00 ET
+      const now0600 = parseETDateTime(`${TODAY}T06:00`);
+      const v1 = stop({ id: 'v-legacy-wet', scheduled_date: TODAY, window_start: '08:00:00', window_end: '09:00:00' });
+      const legacyKey = `rain-pass:${v1.id}:${TODAY}:08:00`;
+      const episodes = {
+        openAdminAlertKeys: jest.fn(async () => new Set([legacyKey])),
+        closeAdminAlertKeys: jest.fn(async () => {}),
+      };
+      const d = deps([v1], {
+        hourlyRain: jest.fn(async () => hourlyFor([8])),
+        activeAlerts: jest.fn(async () => []),
+        episodes,
+      });
+      const res = await runRainPass({ now: now0600, db: {}, deps: d });
+      expect(res.deferred).toBe(1);
+      expect(d.raiseAdminAlert).not.toHaveBeenCalled();
       expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
     });
   });

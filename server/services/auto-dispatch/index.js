@@ -2105,9 +2105,12 @@ async function checkRainTermProofreader(entry, bestSlot, run) {
 
 function applyRainTermMove(entry, bestSlot, checked, run) {
   const { config, totals, lockBoundary } = run;
-  const alternates = Array.isArray(entry.alternateCandidates)
+  const rawAlternates = Array.isArray(entry.alternateCandidates)
     ? entry.alternateCandidates.filter((c) => c && c !== bestSlot)
     : [];
+  const alternates = run.sundays && typeof run.sundays.fallbacks === 'function'
+    ? run.sundays.fallbacks(entry.service, rawAlternates)
+    : rawAlternates;
   return applyAutoDispatchMove(entry.service, bestSlot, run.runId, {
     ...config,
     remainingChanges: config.maxChangesPerRun - totals.changed,

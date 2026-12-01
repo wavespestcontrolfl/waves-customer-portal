@@ -655,16 +655,17 @@ const UNKNOWN = new Set(['no_forecast', 'no_point', 'error']);
 // done, date passed). Unknown verdicts AND `too_soon` (still live/unworked
 // inside the pre-start window — owner 2026-12-01) keep their standing notice
 // alive instead of disappearing right as rain arrives.
-async function closeSettled(rows, standing, { episodes, db, now, consolidateByTech = true }) {
+async function closeSettled(rows, standing, { episodes, db, now, consolidateByTech = true, replacedTechKeys = new Set() }) {
   const unread = (row) => UNKNOWN.has(row.reason) || (row.reason === 'not_wet' && row.dry !== true);
   const keepRow = (row) => row.wet || unread(row) || row.reason === 'too_soon';
   const keptRows = rows.filter(keepRow);
   const keep = new Set(keptRows.map(consolidateByTech ? techNoticeKey : noticeKey));
-  // Preserve any legacy per-stop key whose stop is still too_soon or unreadable
-  // until a verified dry resolution or consolidated replacement lands.
+  // Preserve legacy per-stop keys for too_soon, unreadable, OR wet stops whose
+  // consolidated tech-day replacement was not yet written (deferred/failed).
   if (consolidateByTech) {
     for (const r of keptRows) {
-      if (r.reason === 'too_soon' || unread(r)) keep.add(noticeKey(r));
+      const replaced = r.wet && replacedTechKeys.has(techNoticeKey(r));
+      if (!replaced) keep.add(noticeKey(r));
     }
   }
   const settled = [...standing].filter((key) => !keep.has(key));
@@ -718,9 +719,10 @@ function shouldDeferTechGroup({ group, isStanding, today, nowMin, noticed, budge
 // FIRST_STOP_LEAD_MINUTES (60 min) before their earliest wet stop so 5:30 AM runs do not buzz early.
 async function ringWet(wet, standing, rungToday, { db, deps, now, consolidateByTech = true }) {
   const budget = Math.max(0, MAX_NOTICES_PER_DAY - rungToday.size);
-  if (!consolidateByTech) return ringPerStop(wet, standing, rungToday, { db, deps, now, budget });
+  if (!consolidateByTech) return { ...(await ringPerStop(wet, standing, rungToday, { db, deps, now, budget })), writtenTechKeys: new Set() };
   let noticed = 0;
   let deferred = 0;
+  const writtenTechKeys = new Set();
   const today = etDateString(now);
   const parts = etParts(now);
   const nowMin = parts.hour * 60 + parts.minute;
@@ -733,12 +735,15 @@ async function ringWet(wet, standing, rungToday, { db, deps, now, consolidateByT
     }
     try {
       const result = await sendTechDayNotice(group, { db, deps, now, reopen: isStanding ? null : `run:${now.toISOString()}` });
-      if (result && !result.suppressed && (!result.deduped || result.rung === true)) noticed += 1;
+      if (result && !result.suppressed) {
+        writtenTechKeys.add(key);
+        if (!result.deduped || result.rung === true) noticed += 1;
+      }
     } catch (err) {
       logger.warn(`[rain-pass] tech-day notice ${key} failed: ${err.message}`);
     }
   }
-  return { noticed, deferred };
+  return { noticed, deferred, writtenTechKeys };
 }
 
 /**
@@ -761,9 +766,11 @@ async function runRainPass({ now = new Date(), db = require('../../models/db'), 
     const episodes = deps.episodes || require('../admin-alert-episodes');
     // Standing: every notice of this pass that it has not closed.
     const standing = new Set(await episodes.openAdminAlertKeys(db, KEY_PREFIX));
-    const dried = await closeSettled(rows, standing, { episodes, db, now, consolidateByTech });
     const rungToday = new Set(wet.length ? await (deps.keysRungToday || keysRungToday)(db, now) : []);
-    const { noticed, deferred } = await ringWet(wet, standing, rungToday, { db, deps, now, consolidateByTech });
+    // Ring/refresh consolidated replacements FIRST so closeSettled only retires
+    // legacy per-stop wet alerts once their consolidated replacement actually wrote.
+    const { noticed, deferred, writtenTechKeys } = await ringWet(wet, standing, rungToday, { db, deps, now, consolidateByTech });
+    const dried = await closeSettled(rows, standing, { episodes, db, now, consolidateByTech, replacedTechKeys: writtenTechKeys });
     if (deferred) logger.info(`[rain-pass] ${deferred} wet alert(s) held/deferred (lead-time hold, budget ${MAX_NOTICES_PER_DAY}, or already rung today)`);
     logger.info(`[rain-pass] checked=${rows.length} wet=${wet.length} noticed=${noticed} deferred=${deferred} closed=${dried.length}`);
     return { ran: true, checked: rows.length, wet: wet.length, noticed, deferred, closed: dried.length };
