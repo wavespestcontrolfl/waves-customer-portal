@@ -710,7 +710,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
       <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         {reportFlow ? <>
           <SentSummary result={submission.done.response} base={`/admin/dispatch/${service.id}`} request={request} followupBooking={ctx.followupBooking} />
-          <CollectPayment result={submission.done.response} />
+          <CollectPayment result={submission.done.response} service={service} />
         </> : <CustomerTextResult outcome={submission.done.customerText} />}
       </SavedView>
     );
@@ -2224,7 +2224,7 @@ function ReportFlowForm({
     return (
       <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <SentSummary result={submission.done.response} doneMarks={doneMarks} base={base} request={request} followupBooking={ctx.followupBooking} />
-        <CollectPayment result={submission.done.response} />
+        <CollectPayment result={submission.done.response} service={service} />
       </SavedView>
     );
   }

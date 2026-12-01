@@ -49,12 +49,16 @@ describe('Field view preference', () => {
       delete navigator.serviceWorker;
     }
   });
-  it('a login not verified yet, or one that is not an admin, never readies Today', () => {
-    for (const id of ['acct-1', 'acct-3']) localStorage.setItem(`waves_admin_navigation:${id}`, JSON.stringify({ version: 2, fieldView: true }));
+  it('an unverified login or non-staff role never readies Today, while a verified technician does', () => {
+    for (const id of ['acct-1', 'acct-4']) localStorage.setItem(`waves_admin_navigation:${id}`, JSON.stringify({ version: 2, fieldView: true }));
     render(<MemoryRouter><AdminNavigationProvider user={{ id: 'acct-1', role: 'admin' }} enabled={false}><Probe /></AdminNavigationProvider></MemoryRouter>);
     cleanup();
-    mount({ id: 'acct-3', role: 'technician' });
+    mount({ id: 'acct-4', role: 'customer' });
     expect(warmFieldViewLanding).not.toHaveBeenCalled();
+    cleanup();
+    mount({ id: 'acct-3', role: 'technician' });
+    expect(warmFieldViewLanding).toHaveBeenCalledTimes(1);
+    expect(warmFieldViewLanding).toHaveBeenCalledWith();
   });
   it('is off by default', () => {
     mount({ id: 'acct-1', role: 'admin' });

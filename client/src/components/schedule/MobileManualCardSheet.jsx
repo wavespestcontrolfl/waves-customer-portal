@@ -29,6 +29,7 @@ const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 export default function MobileManualCardSheet({
   desktopVisible = false,
+  stackedOverSheet = false,
   invoiceToken,
   amount,
   onClose,
@@ -243,7 +244,7 @@ export default function MobileManualCardSheet({
   const displayedTotal = quoteData?.total ?? amount;
 
   return (
-    <div className={`fixed inset-0 z-[115] bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
+    <div className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
       {/* Header */}
       <div
         className="sticky top-0 bg-white flex items-center px-3"

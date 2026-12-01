@@ -12,6 +12,15 @@ function gapNamesFor(stop, gaps) {
   return [...new Set(gaps.filter((gap) => ids.has(String(gap.serviceId))).flatMap((gap) => gap.missing || []))];
 }
 
+function stopOpenBalanceAmount(stop) {
+  let max = 0;
+  for (const row of stop?.services || []) {
+    const val = Number(row?.billingLane?.openBalance);
+    if (Number.isFinite(val) && val > max) max = val;
+  }
+  return max;
+}
+
 function StopCard({ stop, onOpen, disabled, featured = false, index, gaps }) {
   const service = stop.primary;
   const name = service.customerName || service.customer_name || 'Customer';
@@ -19,6 +28,7 @@ function StopCard({ stop, onOpen, disabled, featured = false, index, gaps }) {
   const serviceLabel = stopSummaryLabel(stop) || service.serviceTypeDisplay || service.serviceType || service.service_type || 'Service';
   const customerSentPhotos = stopHasCustomerSentPhotos(stop);
   const toolGap = gapNamesFor(stop, gaps);
+  const openBalance = stopOpenBalanceAmount(stop);
   if (!featured) return (
     <button type="button" className="tf-stop" onClick={() => onOpen(stop)} disabled={disabled}>
       <span className="tf-stop-number">{index + 1}</span>
@@ -27,6 +37,7 @@ function StopCard({ stop, onOpen, disabled, featured = false, index, gaps }) {
         <strong>{name}</strong>
         <span className="tf-muted">{service.address}</span>
         <span className="tf-muted">{serviceLabel}</span>
+        {openBalance > 0 && <span className="tf-tag">Balance due: ${openBalance.toFixed(2)}</span>}
         {customerSentPhotos && <span className="tf-tag">📷 Customer sent photos</span>}
         {toolGap.length > 0 && <span className="tf-tag">Tool not on truck</span>}
       </span>
@@ -40,7 +51,11 @@ function StopCard({ stop, onOpen, disabled, featured = false, index, gaps }) {
         <p className="tf-muted">{serviceWindowLabel(stopWindow(stop)) || 'Time not set'}</p>
         <h2>{name}</h2>
         <p className="tf-muted">{service.address}</p>
-        <div className="tf-tags"><span className="tf-tag">{serviceLabel}</span>{customerSentPhotos && <span className="tf-tag">📷 Customer sent photos</span>}</div>
+        <div className="tf-tags">
+          <span className="tf-tag">{serviceLabel}</span>
+          {openBalance > 0 && <span className="tf-tag">Balance due: ${openBalance.toFixed(2)}</span>}
+          {customerSentPhotos && <span className="tf-tag">📷 Customer sent photos</span>}
+        </div>
         {toolGap.length > 0 && <div className="tf-alert tf-error">Not on your truck: {toolGap.join(', ')}</div>}
         {stopPropertyAlerts(stop).map((alert, i) => (
           <div key={i} className={`tf-alert ${alert?.type === 'chemical' ? 'tf-error' : ''}`}>

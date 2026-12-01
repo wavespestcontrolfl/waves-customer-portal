@@ -31,6 +31,7 @@ export function fieldViewLanding(pathname) {
   if (target !== '/admin') return null;
   try {
     const profile = loadStaffOfflinePass(getAdminAuthToken());
+    if (profile?.role === 'technician') return '/admin/today';
     if (profile?.role !== 'admin') return null;
     return readFieldViewPreference(profile.id) ? '/admin/today' : null;
   } catch { return null; }

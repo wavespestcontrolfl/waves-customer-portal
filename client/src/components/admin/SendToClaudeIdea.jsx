@@ -23,7 +23,7 @@ export const pickIds = (pageData) => Object.fromEntries(ID_KEYS.filter((key) => 
 // locked Claude tab that writes a plan for the owner's bell and builds nothing. The note says so as soon as it is sent.
 export const SENT_PASTED_NOTE = 'Sent to Claude. It has pasted text, so you get a plan only, in your bell.';
 
-export function useSendToClaudeIdea({ open, prompt, attachments, attachmentsLoading, dictationPending, pastedRef, dictationUsedRef, pageData, route, onSent, onRestore }) {
+export function useSendToClaudeIdea({ open, disabled = false, prompt, attachments, attachmentsLoading, dictationPending, pastedRef, dictationUsedRef, pageData, route, onSent, onRestore }) {
   // Whether the box offers the button: asked once per session (kept once answered); a failed ask reads as hidden and is
   // asked again the next time the box opens.
   const [enabled, setEnabled] = useState(false);
@@ -41,12 +41,13 @@ export function useSendToClaudeIdea({ open, prompt, attachments, attachmentsLoad
   attachmentsLoadingRef.current = attachmentsLoading;
 
   useEffect(() => {
+    if (disabled) { setEnabled(false); return; }
     if (!open || askedRef.current) return;
     askedRef.current = true;
     adminFetch('/admin/claude-ideas/status')
       .then((out) => { setEnabled(out?.enabled === true); })
       .catch(() => { askedRef.current = false; setEnabled(false); });
-  }, [open]);
+  }, [open, disabled]);
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 

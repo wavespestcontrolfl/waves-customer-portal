@@ -770,19 +770,20 @@ describe('complete and send', () => {
     expect(body.products.map((product) => product.applicationArea)).toEqual(['Outside', 'Outside', 'Outside']);
   });
 
-  test('a bill the pay link did not reach can be paid now on the tech\'s phone', async () => {
+  test('a bill the pay link did not reach opens the card payment sheet on the tech\'s phone (never /pay/)', async () => {
     const opened = vi.spyOn(window, 'open').mockImplementation(() => null);
     const request = makeRequest({
       complete: [{
         success: true, completionSmsStatus: 'blocked', completionSmsError: 'customer opted out of texts',
-        invoiceId: 'inv-1', invoiceToken: 'tok-1', invoiceTotal: 95, invoiceStatus: 'sent', invoicePaymentActionRequired: true,
+        invoiceId: 'inv-1', invoiceTotal: 95, invoiceStatus: 'sent', invoicePaymentActionRequired: true,
       }],
     });
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Take payment now ($95.00)' }));
-    expect(opened).toHaveBeenCalledWith('/pay/tok-1', '_blank', 'noopener,noreferrer');
+    expect(opened).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Tap to Pay on iPhone' })).toBeTruthy();
   });
 
   test.each([

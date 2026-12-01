@@ -187,14 +187,12 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
     };
   }, [enabled, darkMode]);
 
-  // A verified session with the switch on readies Today too: after a deploy
-  // the app can open on another page (a push tap), and the next open with no
-  // signal still lands on Today. Each mount reuses the page's try (see
-  // warmFieldViewLanding). The signal returning tries anew, as does a worker
-  // that takes control of the page: the app registers it after the page
-  // loads, and a new worker may hold other storage.
+  // A verified session whose offline landing is Today (admin with Field view
+  // on, or any technician) warms Today's code so a reopen with no signal lands
+  // on Today even after a deploy.
+  const warmsToday = fieldView || user?.role === 'technician';
   useEffect(() => {
-    if (!enabled || !fieldView) return undefined;
+    if (!enabled || !warmsToday) return undefined;
     const warm = () => { void warmFieldViewLanding(); };
     const warmAgain = () => { void warmFieldViewLanding({ again: true }); };
     const worker = typeof navigator === 'undefined' ? null : navigator.serviceWorker;
@@ -205,7 +203,7 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
       window.removeEventListener('online', warmAgain);
       worker?.removeEventListener?.('controllerchange', warmAgain);
     };
-  }, [enabled, fieldView]);
+  }, [enabled, warmsToday]);
 
   return <AdminNavigationContext.Provider value={enabled ? { groups, expanded, toggleGroup, selection, publishView, pinnedItems, togglePin, fieldView, setFieldView, darkMode, setDarkMode } : null}>
     {children}

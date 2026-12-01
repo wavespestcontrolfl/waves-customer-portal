@@ -91,6 +91,7 @@ export default function MobilePaymentSheet({
   onPrepaidRecorded,
   desktopVisible = false,
   hideInvoiceTender = false,
+  stackedOverSheet = false,
 }) {
   const [charging, setCharging] = useState(false);
   const [awaitingSafariReturn, setAwaitingSafariReturn] = useState(false);
@@ -242,7 +243,7 @@ export default function MobilePaymentSheet({
 
   return createPortal(
     <>
-      <div className={`fixed inset-0 z-[110] bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}>
+      <div className={`fixed inset-0 ${stackedOverSheet ? 'z-[1020]' : 'z-[110]'} bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}>
         {/* Header */}
         <div
           className="box-border sticky top-0 z-[1] shrink-0 bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
@@ -355,6 +356,7 @@ export default function MobilePaymentSheet({
       {showManualCard && invoiceToken && (
         <MobileManualCardSheet
           desktopVisible={desktopVisible}
+          stackedOverSheet={stackedOverSheet}
           invoiceToken={invoiceToken}
           amount={amount}
           onClose={() => setShowManualCard(false)}
@@ -368,6 +370,7 @@ export default function MobilePaymentSheet({
       {showCash && (
         <MobileCashTenderSheet
           desktopVisible={desktopVisible}
+          stackedOverSheet={stackedOverSheet}
           invoiceId={invoiceId}
           amount={amount}
           onClose={() => setShowCash(false)}
@@ -381,6 +384,7 @@ export default function MobilePaymentSheet({
       {showCheck && (
         <MobileCheckTenderSheet
           desktopVisible={desktopVisible}
+          stackedOverSheet={stackedOverSheet}
           invoiceId={invoiceId}
           amount={amount}
           onClose={() => setShowCheck(false)}
@@ -394,6 +398,7 @@ export default function MobilePaymentSheet({
       {showCardOnFile && (
         <MobileCardOnFileSheet
           desktopVisible={desktopVisible}
+          stackedOverSheet={stackedOverSheet}
           service={service}
           invoiceId={invoiceId}
           customerId={service?.customerId || service?.customer_id}

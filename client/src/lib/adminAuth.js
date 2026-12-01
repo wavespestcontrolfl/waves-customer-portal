@@ -7,6 +7,9 @@ const API_BASE = import.meta.env.VITE_API_URL || '/api';
 // notes, so EVERY path that ends a staff session must call
 // clearStaffDeviceData() next to removing the token.
 export const TECH_ROUTE_SNAPSHOT_KEY = 'waves_tech_route_snapshot';
+// Queued offline "On site" arrival taps (offlineOnSite.js), scoped to the
+// current tech + ET date and cleared on every sign-out / 401 path.
+export const TECH_OFFLINE_ONSITE_KEY = 'waves_tech_offline_onsite';
 // The one record that may unlock the tech shell with no signal: the profile
 // /admin/auth/me returned, bound to the exact token it verified (the JWT
 // signature segment). A token written without its profile (a failed write,
@@ -26,7 +29,7 @@ const ASK_PROMPT_KEY_PREFIXES = [ASK_RECENTS_KEY, 'ib.recents.', 'ib.favorites.'
 export function clearStaffDeviceData() {
   // Waves Admin (the iOS staff app): this iPhone stops getting staff alerts.
   void releaseInAppPush();
-  for (const key of [TECH_ROUTE_SNAPSHOT_KEY, STAFF_OFFLINE_PASS_KEY]) {
+  for (const key of [TECH_ROUTE_SNAPSHOT_KEY, TECH_OFFLINE_ONSITE_KEY, STAFF_OFFLINE_PASS_KEY]) {
     try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
   }
   try {

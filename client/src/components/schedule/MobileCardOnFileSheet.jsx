@@ -114,6 +114,7 @@ function LegacyCardLoadState({ loading, readError, cardsCount, onRetry }) {
 
 export default function MobileCardOnFileSheet({
   desktopVisible = false,
+  stackedOverSheet = false,
   presentation = "legacy",
   service,
   invoiceId,
@@ -394,7 +395,7 @@ export default function MobileCardOnFileSheet({
 
   return (
     <div
-      className={`fixed inset-0 z-[115] bg-white overflow-y-auto ${desktopVisible ? "" : "md:hidden"}`}
+      className={`fixed inset-0 ${stackedOverSheet ? "z-[1025]" : "z-[115]"} bg-white overflow-y-auto ${desktopVisible ? "" : "md:hidden"}`}
     >
       {/* Header — back button left, customer name centered. */}
       <div

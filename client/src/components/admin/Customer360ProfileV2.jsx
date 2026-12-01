@@ -8551,22 +8551,28 @@ function CustomerProfileCompliance({
             </TR>
           </THead>
           <TBody>
-            {compliance.map((r, i) => (
-              <TR key={i}>
-
-                <TD>{fmtDate(r.applied_at)}</TD>
-                <TD className="text-zinc-900">
-                  {r.product_name || r.product_id}
-                </TD>
-                <TD className="u-nums">
-                  {r.rate_per_1000_sqft
-                    ? `${r.rate_per_1000_sqft}/1k sqft`
-                    : "—"}
-                </TD>
-                <TD>{r.area_treated || "—"}</TD>
-                <TD>{r.technician_name || "—"}</TD>
-              </TR>
-            ))}
+            {compliance.map((r, i) => {
+              const rateText = r.rate_per_1000_sqft
+                ? `${r.rate_per_1000_sqft}/1k sqft`
+                : (r.dilution_rate
+                  || (r.application_rate != null ? `${r.application_rate}${r.rate_unit ? ` ${r.rate_unit}` : ""}` : "—"));
+              const areaText = r.area_treated
+                || (Number(r.area_treated_sqft) > 0 ? `${Number(r.area_treated_sqft).toLocaleString()} sq ft` : "")
+                || r.treatment_zone
+                || r.application_site
+                || "—";
+              return (
+                <TR key={r.id || i}>
+                  <TD>{fmtDate(r.applied_at || r.application_date)}</TD>
+                  <TD className="text-zinc-900">
+                    {r.product_name || r.product_id}
+                  </TD>
+                  <TD className="u-nums">{rateText}</TD>
+                  <TD>{areaText}</TD>
+                  <TD>{r.technician_name || "—"}</TD>
+                </TR>
+              );
+            })}
           </TBody>
         </Table>
       ) : (

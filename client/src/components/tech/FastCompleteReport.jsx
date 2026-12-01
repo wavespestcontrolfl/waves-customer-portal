@@ -13,6 +13,7 @@ import {
 } from '../schedule/PromiseCheck';
 import { Chip, ChoiceSection } from './FastCompleteParts';
 import { blogPostPath, useBlogPostSearch } from '../schedule/BlogPostPicker';
+import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
 import NoteBoxPhotos from '../schedule/NoteBoxPhotos';
 import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction } from '../../lib/service-completion-presets';
@@ -1183,31 +1184,59 @@ export function InspectionCreditToggle({ checked, locked, onChange }) {
 
 // A bill the completion says still needs collecting on the spot: an unpaid
 // invoice whose pay link did not go out with the report (a blocked text, no
-// phone). The rule Dispatch applies after a completion (DispatchPageV2
-// applyCompletionResult); null when nothing is owed now.
+// phone). Requires invoiceId (never invoiceToken — technicians do not receive
+// public bearer pay tokens, and MobilePaymentSheet collects cards via Tap to
+// Pay / Card on File using invoiceId alone).
 const INVOICE_TEXT_TYPES = new Set(['service_complete_with_invoice', 'service_report_v1_with_invoice']);
 export function collectibleBill(result) {
   const amount = Number(result?.invoiceTotal || 0);
   const linkWent = INVOICE_TEXT_TYPES.has(result?.completionSmsType) && result?.completionSmsStatus === 'sent';
-  const owed = result?.invoiceId && result?.invoiceToken && amount > 0
+  const owed = result?.invoiceId && amount > 0
     && result?.invoicePaymentActionRequired !== false && !SETTLED_BILL[result?.invoiceStatus];
-  return owed && !linkWent ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken, amount } : null;
+  return owed && !linkWent ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken || null, amount } : null;
 }
 
-// Collect it on the spot: the customer's own pay page for this invoice (the
-// page the report's pay link opens: card, Apple Pay, bank), opened in a new
-// tab on the tech's phone. It works for every tech role and never stacks a
-// second dialog over the sheet; otherwise the office's follow-ups take it.
-export function CollectPayment({ result }) {
+// Collect it on the spot via the role-scoped MobilePaymentSheet (owner ruling
+// 2026-11-04: technicians take cards only — Tap to Pay / Card on File — never
+// the public /pay/:token page which offers bank ACH transfer).
+export function CollectPayment({ result, service = null, onCollected = null }) {
   const bill = useMemo(() => collectibleBill(result), [result]);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [collected, setCollected] = useState(false);
   if (!bill) return null;
-  const openPayPage = () => window.open(`/pay/${encodeURIComponent(bill.invoiceToken)}`, '_blank', 'noopener,noreferrer');
+  if (collected) {
+    return (
+      <div data-testid="fast-complete-collect">
+        <p className="tech-visit-muted" role="status">Payment collected.</p>
+      </div>
+    );
+  }
+  const paymentService = service || { id: result?.serviceId || 'visit' };
+  const handlePaid = () => {
+    setCollected(true);
+    setSheetOpen(false);
+    onCollected?.();
+  };
   return (
     <div data-testid="fast-complete-collect">
-      <p className="tech-visit-muted">The pay link did not reach the customer. They can pay now on your phone, or the office follows up.</p>
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={openPayPage}>
+      <p className="tech-visit-muted">The pay link did not reach the customer. They can pay by card now, or the office follows up.</p>
+      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={() => setSheetOpen(true)}>
         Take payment now ({money(bill.amount)})
       </Button>
+      {sheetOpen && (
+        <MobilePaymentSheet
+          desktopVisible
+          hideInvoiceTender
+          stackedOverSheet
+          service={paymentService}
+          invoiceId={bill.invoiceId}
+          invoiceToken={bill.invoiceToken || undefined}
+          amount={bill.amount}
+          onClose={() => setSheetOpen(false)}
+          onChargeSuccess={handlePaid}
+          onPrepaidRecorded={handlePaid}
+        />
+      )}
     </div>
   );
 }

@@ -1635,7 +1635,7 @@ function SheetBody({ service, request, catalog, catalogError, ctx, propertyAreas
   if (submission.done) {
     return (
       <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
-        {collectOnSheet && <CollectPayment result={submission.done.response} />}
+        {collectOnSheet && <CollectPayment result={submission.done.response} service={service} />}
       </SavedView>
     );
   }

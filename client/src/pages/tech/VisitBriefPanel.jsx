@@ -31,7 +31,8 @@
 // Tech portal style rule (CLAUDE.md): inline styles, no Tailwind, no
 // components/ui.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Camera, ClipboardCheck, ClipboardList, FileText, Flag, Map, MessageSquare, Phone } from 'lucide-react';
+import { Camera, ClipboardCheck, ClipboardList, CreditCard, FileText, Flag, Map, MessageSquare, Phone } from 'lucide-react';
+import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { DEAD_ASSIGNMENT_STATUSES, stopPropertyAlerts, TERMINAL_STATUSES } from './routeStops';
 import { withPassLinks } from './passLinks';
 import CustomerAskedSection from './CustomerAskedSection';
@@ -798,7 +799,7 @@ function MemberPrepayRows({ payment }) {
   );
 }
 
-function MemberMoney({ service, estimate, showType }) {
+function MemberMoney({ service, estimate, showType, onTakePayment = null }) {
   const summary = visitMoneySummary(service);
   const prepaid = prepaidLine(service);
   // SERVICE-scoped posture only (resolved per requested
@@ -815,9 +816,10 @@ function MemberMoney({ service, estimate, showType }) {
   if (summary.headline) {
     rows.push(['Amount due today', summary.headline, summary.collectNeeded ? DARK.amber : null]);
   }
+  const canTakePayment = Boolean(onTakePayment && summary.invoice?.open && summary.invoice.amountDue > 0);
   const hasDepositInfo = Boolean(deposit?.payerBilled || deposit?.required
     || payment?.annualPrepay || payment?.annualPrepayCovered || payment?.billingTerm);
-  if (!rows.length && !hasDepositInfo) return null;
+  if (!rows.length && !hasDepositInfo && !canTakePayment) return null;
   return (
     <>
       <MemberLabel service={service} show={showType} />
@@ -843,30 +845,75 @@ function MemberMoney({ service, estimate, showType }) {
       {(summary.invoice?.lines || []).map((li, i) => (
         <p key={i} style={factMutedStyle}>• {li.description} — {fmtMoney(li.amount)}</p>
       ))}
+      {canTakePayment && (
+        <div style={{ marginTop: 8 }}>
+          <button
+            type="button"
+            className="tf-button"
+            onClick={() => onTakePayment(service, summary.invoice)}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            <CreditCard size={16} aria-hidden="true" />
+            Take payment ({fmtMoney(summary.invoice.amountDue)})
+          </button>
+        </div>
+      )}
     </>
   );
 }
 
-function MoneySection({ memberBits, quotedEstimate, grouped }) {
+// Customer-level open balance from billingLane (owner ruling 2026-11-04:
+// balance due stays visible to technicians on the visit card). Deduplicated
+// once per stop so grouped visits at the same home do not repeat it.
+function stopOpenBalance(memberBits) {
+  let best = null;
+  for (const m of memberBits || []) {
+    const lane = m?.service?.billingLane;
+    const amount = Number(lane?.openBalance);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    if (!best || amount > best.amount) {
+      best = {
+        amount,
+        count: Number(lane?.openInvoiceCount) || 0,
+        hasOverdue: Boolean(lane?.hasOverdue),
+      };
+    }
+  }
+  return best;
+}
+
+function MoneySection({ memberBits, quotedEstimate, grouped, onTakePayment = null }) {
   // Honest framing (never a blended monthly+one-time number): unit-aware
   // terms when the lines prove their units, the legacy total otherwise.
   const quoted = quotedTermsLabel(quotedEstimate);
+  const openBalance = stopOpenBalance(memberBits);
   const memberHasMoney = memberBits.some((m) => {
     const s = visitMoneySummary(m.service);
     return s.headline || s.invoice || prepaidLine(m.service)
       || (m.estimate?.linked && (m.estimate.deposit || m.estimate.payment));
   });
-  if (!quoted && !memberHasMoney) return null;
+  if (!quoted && !openBalance && !memberHasMoney) return null;
   return (
     <>
       <SectionLabel>Money</SectionLabel>
+      {openBalance && (
+        <p
+          data-testid="visit-brief-open-balance"
+          style={{ ...factRowStyle, color: openBalance.hasOverdue ? DARK.amber : DARK.text, fontWeight: openBalance.hasOverdue ? 500 : undefined }}
+        >
+          <span style={{ color: DARK.muted, fontWeight: 400 }}>Open balance: </span>
+          {fmtMoney(openBalance.amount)}
+          {openBalance.count > 0 ? ` across ${openBalance.count} unpaid invoice${openBalance.count === 1 ? '' : 's'}` : ''}
+          {openBalance.hasOverdue ? ' — includes overdue' : ''}
+        </p>
+      )}
       {quoted && (
         <p style={factRowStyle}>
           <span style={{ color: DARK.muted }}>Quoted: </span>{quoted}
         </p>
       )}
       {memberBits.map((m) => (
-        <MemberMoney key={m.service.id} service={m.service} estimate={m.estimate} showType={grouped} />
+        <MemberMoney key={m.service.id} service={m.service} estimate={m.estimate} showType={grouped} onTakePayment={onTakePayment} />
       ))}
     </>
   );
@@ -1315,7 +1362,8 @@ function AddonPromptBanner({ detail, memberBits, fallbackService, onLead }) {
   );
 }
 
-export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onProject, onZone, onLead, onOutcome = null, onEstimate = null, techLine = null, request = null, onBusyChange = null, onGateChanged = null }) {
+export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onProject, onZone, onLead, onOutcome = null, onEstimate = null, onTakePayment = null, techLine = null, request = null, onBusyChange = null, onGateChanged = null }) {
+  const isAdmin = useIsStaffAdmin();
   const service = stop.primary;
   const estimateService = stop.services.find((member) => !DEAD_ASSIGNMENT_STATUSES.has(member.status));
   const phone = service.customerPhone || service.customer_phone || null;
@@ -1475,7 +1523,9 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
       <VisitAccessCodes
         request={request}
         customerId={service.customer_id || service.customerId || null}
-        visitIds={stop.services.map((m) => m.id).filter(Boolean)}
+        visitIds={stop.services
+          .filter((m) => m.id && (isAdmin || !TERMINAL_STATUSES.has(m.status)))
+          .map((m) => m.id)}
         shownCodes={CODE_LABELS.map(([key]) => [PROFILE_CODE_KIND[key], access?.codes?.[key]]).filter(([, v]) => Boolean(v))}
       />
 
@@ -1518,6 +1568,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
         memberBits={memberBits}
         quotedEstimate={estimates.length === 1 ? estimates[0] : null}
         grouped={grouped}
+        onTakePayment={onTakePayment}
       />
 
       {/* facts.past_visits (last five visits, every line) replaces the single Last visit block; absent = the children. */}
