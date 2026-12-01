@@ -853,8 +853,8 @@ const ONE_TIME_CALLBACK_TERMS = 'This one-time service may include a 30-day call
 
 // Whether one row carries the plan terms itself (owner ruling 2026-09-27:
 // each service carries its own terms; the page's serviceRowTermsScope):
-// residential pest, lawn, mosquito, tree & shrub or palm work, on an
-// estimate with no termite, unclassifiable or commercial scope.
+// residential pest, lawn, mosquito or tree & shrub work (excluding palm
+// injection), on an estimate with no termite, unclassifiable or commercial scope.
 function rowCarriesOwnPlanTerms(row, { noGuaranteeClaims = false, commercialScope = false } = {}) {
   if (noGuaranteeClaims === true || commercialScope === true || !row || row.isCommercial === true) return false;
   const lanes = rowGuaranteeLanes(row);

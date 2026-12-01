@@ -1148,7 +1148,7 @@ function estimateSmtpContent({ firstName, viewUrl, priceLine, proposalMode, upda
     `Questions? Reply to this email or call ${WAVES_SUPPORT_PHONE_DISPLAY}.`,
     '- Waves Pest Control',
   ]);
-  const subject = proposalMode ? 'Your pest control proposal from Waves'
+  const subject = proposalMode ? 'Your service proposal from Waves'
     : (isUpdated ? 'Your Updated Waves Pest Control Estimate is Ready' : 'Your Waves Pest Control Estimate is Ready');
   return { subject, html, text };
 }

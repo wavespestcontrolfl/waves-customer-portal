@@ -138,7 +138,7 @@ describe('estimate.engage_* seeds — render QA across the v1 category packs', (
       payload: payloadFor(pack),
     }).text;
     expect(render(copyPrivate.PACKS.pest)).toContain(copyPrivate.RECURRING_TERMS_BENEFIT);
-    expect(render(copyPrivate.PACKS.lawn)).toContain(copyPrivate.RECURRING_TERMS_BENEFIT);
+    expect(render(copyPrivate.PACKS.lawn)).toContain(copyPrivate.LAWN_BENEFIT);
     expect(render(copyPrivate.PACKS.bundle)).toContain(copyPrivate.NEUTRAL_BENEFIT);
     expect(render(copyPrivate.PACKS.bundle)).not.toContain('90-day');
   });
