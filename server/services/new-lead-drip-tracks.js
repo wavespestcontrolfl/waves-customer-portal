@@ -49,8 +49,8 @@ const TYPICAL_QUARTERLY_LANDSCAPES = Object.freeze([
 ]);
 
 const TERMITE_WDO_RE = /\b(?:termite|termites|wdo|wood[\s-]*destroying|pre[\s-]*slab|preslab|trench(?:ing)?|bora[\s-]*care|boracare|sentricon|trelona|tent(?:ing)?|fumigat\w*|drywood|subterranean)\b/i;
-const LAWN_TS_RE = /\b(?:lawn|turf|weed|fertili[sz]\w*|sod|grass|st\.?\s*augustine|zoysia|bermuda|bahia|chinch|fungus|brown\s*patch|tree\s*(?:&|and)?\s*shrub|ornamental|palm\s*injection|arborjet)\b/i;
-const SPECIALTY_RE = /\b(?:mosquito|misting|rodent|rat|rats|mice|mouse|exclusion|attic\s*sanit\w*|bed\s*bug|bedbug|roach|cockroach|german\s*roach|flea|fleas|tick|ticks|bee|bees|wasp|wasps|hornet|yellow\s*jacket|fire\s*ant|wildlife)\b/i;
+const LAWN_TS_RE = /\b(?:lawns?|turf|weeds?|fertili[sz]\w*|sod|grass|st\.?\s*augustine|zoysia|bermuda|bahia|chinch|fungus|brown\s*patch|trees?\s*(?:&|and)?\s*shrubs?|shrubs?|ornamentals?|palms?\s*injection|arborjet)\b/i;
+const SPECIALTY_RE = /\b(?:mosquito(?:es|s)?|misting|rodents?|rats?|mice|mouse|exclusion|attic\s*sanit\w*|bed\s*bugs?|bedbugs?|(?:cock)?roach(?:es)?|german\s*roach(?:es)?|fleas?|ticks?|stinging(?:\s*insects?)?|bees?|wasps?|hornets?|yellow\s*jackets?|fire\s*ants?|wildlife)\b/i;
 
 function leadServiceText(lead) {
   if (!lead) return '';

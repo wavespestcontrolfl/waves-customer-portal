@@ -251,6 +251,13 @@ describe('3 service tracks, live pricing, dual CTAs & fail-closed links', () => 
     expect(classifyLeadDripTrack({ service_key: 'wdo_inspection' })).toBe('termite_wdo');
     expect(classifyLeadDripTrack({ service_key: 'tree_shrub_care' })).toBe('lawn_ts');
     expect(classifyLeadDripTrack({ service_key: 'bed_bug_treatment' })).toBe('specialty');
+    expect(classifyLeadDripTrack({ service_interest: 'Mosquitoes' })).toBe('specialty');
+    expect(classifyLeadDripTrack({ service_interest: 'Bed bugs' })).toBe('specialty');
+    expect(classifyLeadDripTrack({ service_interest: 'Rodents' })).toBe('specialty');
+    expect(classifyLeadDripTrack({ service_interest: 'Roaches' })).toBe('specialty');
+    expect(classifyLeadDripTrack({ service_interest: 'Stinging Insect' })).toBe('specialty');
+    expect(classifyLeadDripTrack({ service_interest: 'Fire ants and hornets' })).toBe('specialty');
+    expect(classifyLeadDripTrack({ service_interest: 'Weeds and shrubs' })).toBe('lawn_ts');
   });
 
   test('computes live quarterly pest range from pricing-engine without hardcoded numbers', () => {
