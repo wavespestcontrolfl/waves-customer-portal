@@ -314,7 +314,7 @@ Book a free Waves Assessment below, or reply with your address and what you are 
 function step2Copy(track) {
   if (track === 'lawn_ts') {
     return {
-      subject: 'One quick question about your yard, {{first_name}}',
+      subject: 'One quick question about your yard',
       previewText: 'Weeds, brown spots, thinning grass, or shrubs? A one-word reply is enough.',
       bodyHtml: `<p>Hi {{first_name}},</p>
 <p>One quick question: what are you noticing in your yard right now — weeds, brown spots, thinning turf, or shrubs?</p>
@@ -328,7 +328,7 @@ Reply with a word or two and we will tell you what usually causes it here in Sou
   }
   if (track === 'specialty') {
     return {
-      subject: 'One quick question, {{first_name}}',
+      subject: 'One quick question about your request',
       previewText: 'Still seeing activity around the home? Reply with a quick note and we will map out the fix.',
       bodyHtml: `<p>Hi {{first_name}},</p>
 <p>One quick question: are you still seeing activity around the house or yard?</p>
@@ -341,7 +341,7 @@ Reply with a quick note on where you are spotting it and we will tell you the ex
     };
   }
   return {
-    subject: 'One question, {{first_name}}',
+    subject: 'One quick question about your home',
     previewText: 'What are you seeing at home? A one-word reply is enough.',
     bodyHtml: `<p>Hi {{first_name}},</p>
 <p>One question: what are you seeing at home right now — ants, roaches, spiders, or something else?</p>
@@ -355,30 +355,48 @@ Reply with one word and we will tell you what usually causes it and what fixes i
 }
 
 function step3Copy(track) {
-  const isLawn = track === 'lawn_ts';
-  return {
-    subject: isLawn
-      ? 'Still looking for lawn care help, {{first_name}}?'
-      : 'Still seeing pests around the house, {{first_name}}?',
-    previewText: 'Local family-owned team across Manatee, Sarasota, and Charlotte counties — no long contract.',
-    bodyHtml: isLawn
-      ? `<p>Hi {{first_name}},</p>
+  if (track === 'lawn_ts') {
+    return {
+      subject: 'Still looking for lawn care help?',
+      previewText: 'Local family-owned team across Manatee, Sarasota, and Charlotte counties — no long contract.',
+      bodyHtml: `<p>Hi {{first_name}},</p>
 <p>Checking in once more in case you are still looking for reliable local lawn or shrub care.</p>
 <p>We are a family-owned Southwest Florida team with offices in Lakewood Ranch, Parrish, Sarasota, and Venice — no long contracts and free return visits between stops on recurring plans.</p>
-<p>Tap below to book a free Waves Assessment or get your exact price.</p>`
-      : `<p>Hi {{first_name}},</p>
-<p>Checking in once more in case pests are still popping up around your home.</p>
-<p>With Waves Pest Control, every quarterly pest visit covers the outside, plus an inside spray on your first visit and whenever you ask — with free return visits between stops and no long contract.</p>
-<p>Tap below for your exact price or to book a free Waves Assessment.</p>`,
-    bodyText: isLawn
-      ? `Hi {{first_name}},
+<p>Tap below to book a free Waves Assessment or get your exact price.</p>`,
+      bodyText: `Hi {{first_name}},
 
 Checking in once more in case you are still looking for reliable local lawn or shrub care.
 
 We are a family-owned Southwest Florida team with offices in Lakewood Ranch, Parrish, Sarasota, and Venice — no long contracts and free return visits between stops on recurring plans.
 
-Use the links below to book a free Waves Assessment or get your exact price.`
-      : `Hi {{first_name}},
+Use the links below to book a free Waves Assessment or get your exact price.`,
+    };
+  }
+  if (track === 'specialty') {
+    return {
+      subject: 'Still need a hand with your property?',
+      previewText: 'Clear written pricing before work starts — local Southwest Florida team, no long-term lock-in.',
+      bodyHtml: `<p>Hi {{first_name}},</p>
+<p>Checking in once more in case you are still dealing with activity around your home or yard.</p>
+<p>We are a local family-owned Southwest Florida team with offices in Lakewood Ranch, Parrish, Sarasota, and Venice — clear written pricing before any work starts and no long-term lock-in on residential plans.</p>
+<p>Tap below to book a free Waves Assessment or get your exact price.</p>`,
+      bodyText: `Hi {{first_name}},
+
+Checking in once more in case you are still dealing with activity around your home or yard.
+
+We are a local family-owned Southwest Florida team with offices in Lakewood Ranch, Parrish, Sarasota, and Venice — clear written pricing before any work starts and no long-term lock-in on residential plans.
+
+Use the links below to book a free Waves Assessment or get your exact price.`,
+    };
+  }
+  return {
+    subject: 'Still seeing pests around the house?',
+    previewText: 'Local family-owned team across Manatee, Sarasota, and Charlotte counties — no long contract.',
+    bodyHtml: `<p>Hi {{first_name}},</p>
+<p>Checking in once more in case pests are still popping up around your home.</p>
+<p>With Waves Pest Control, every quarterly pest visit covers the outside, plus an inside spray on your first visit and whenever you ask — with free return visits between stops and no long contract.</p>
+<p>Tap below for your exact price or to book a free Waves Assessment.</p>`,
+    bodyText: `Hi {{first_name}},
 
 Checking in once more in case pests are still popping up around your home.
 
@@ -390,7 +408,7 @@ Use the links below for your exact price or to book a free Waves Assessment.`,
 
 function step4Copy() {
   return {
-    subject: 'Should we close your Waves file, {{first_name}}?',
+    subject: 'Should we close your Waves file?',
     previewText: 'Quick check so we do not clutter your inbox.',
     bodyHtml: `<p>Hi {{first_name}},</p>
 <p>We have not heard back, so we do not want to keep filling up your inbox.</p>
@@ -406,8 +424,8 @@ If you still want a quote or free Waves Assessment for your home or yard, use th
 function hotClickNudgeCopy(track, ctaKind) {
   const checkedAssessment = ctaKind === 'assessment';
   const subject = checkedAssessment
-    ? 'Want us to hold a Waves Assessment time for you, {{first_name}}?'
-    : 'Need a hand finishing your Waves quote, {{first_name}}?';
+    ? 'Want us to hold a Waves Assessment time for you?'
+    : 'Need a hand finishing your Waves quote?';
   const intro = checkedAssessment
     ? 'If you were looking at times for a free Waves Assessment and did not see the exact slot you wanted, just reply with a day that works and we will fit you in.'
     : (track === 'lawn_ts'

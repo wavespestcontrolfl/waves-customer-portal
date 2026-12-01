@@ -95,9 +95,13 @@ router.get('/close/:token', async (req, res) => {
     const state = await loadState(parsed.leadId, parsed.enrollmentId);
     if (!state) return notAvailable(req, res);
 
-    const alreadyClosed = state.enrollment.status !== 'active'
-      || Boolean(state.meta.closed_file_at)
-      || state.lead?.lost_reason === 'already_handled';
+    const enrollmentActive = state.enrollment.status === 'active';
+    const leadOpen = Boolean(
+      state.lead && !state.lead.converted_at && OPEN_LEAD_STATUSES.includes(state.lead.status),
+    );
+    const alreadyClosed = Boolean(state.meta.closed_file_at)
+      || state.lead?.lost_reason === 'already_handled'
+      || (!enrollmentActive && !leadOpen);
     if (alreadyClosed) {
       return htmlPage(
         res,
@@ -138,7 +142,7 @@ router.post('/close/:token', async (req, res) => {
     };
 
     await db.transaction(async (trx) => {
-      await trx('automation_enrollments')
+      const cancelled = await trx('automation_enrollments')
         .where({ id: parsed.enrollmentId, template_key: 'new_lead', status: 'active' })
         .update({
           status: 'cancelled',
@@ -147,6 +151,14 @@ router.post('/close/:token', async (req, res) => {
           metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(closeMeta)]),
           updated_at: now,
         });
+      if (!cancelled) {
+        await trx('automation_enrollments')
+          .where({ id: parsed.enrollmentId, template_key: 'new_lead' })
+          .update({
+            metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ closed_file_at: now.toISOString() })]),
+            updated_at: now,
+          });
+      }
 
       const leadUpdated = await trx('leads')
         .where({ id: parsed.leadId })
@@ -171,7 +183,7 @@ router.post('/close/:token', async (req, res) => {
       }
 
       await trx('new_lead_drip_hot_clicks')
-        .where({ enrollment_id: parsed.enrollmentId })
+        .where((q) => q.where({ enrollment_id: parsed.enrollmentId }).orWhere({ lead_id: parsed.leadId }))
         .whereNull('resolved_at')
         .update({
           resolved_at: now,

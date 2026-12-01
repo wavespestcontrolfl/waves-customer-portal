@@ -142,8 +142,8 @@ async function raiseHotClickBell({ claim, lead, enrollment, ctaKind }) {
   const name = leadDisplayName(lead, enrollment);
   const what = ctaKind === 'assessment' ? 'Waves Assessment booking' : 'quote pricing';
   const link = claim.lead_id
-    ? `/admin/leads?tab=followup&lead=${encodeURIComponent(claim.lead_id)}`
-    : '/admin/leads?tab=followup';
+    ? `/admin/pipeline?tab=leads&leadsTab=followup&lead=${encodeURIComponent(claim.lead_id)}`
+    : '/admin/pipeline?tab=leads&leadsTab=followup';
   const spec = {
     area: 'Leads',
     action: fitAction('Leads', name, [(who) => `follow up with ${who}`, (who) => `call ${who}`]),
@@ -198,7 +198,8 @@ async function handleCandidate(conn, row, now) {
       .ignore();
     return 'stopped';
   }
-  if (stop?.defer) return 'deferred';
+  if (stop?.defer && !stop.deferUntil) return 'deferred';
+  const breatherFloorMs = stop?.deferUntil ? new Date(stop.deferUntil).getTime() : 0;
 
   if (await hasRecentLeadHotClick(conn, { leadId: validUuidOrNull(row.lead_id), enrollmentId, now })) {
     await conn('new_lead_drip_hot_clicks')
@@ -222,7 +223,7 @@ async function handleCandidate(conn, row, now) {
 
   const ctaKind = ctaKindFromPurpose(row.purpose);
   const clickedMs = new Date(row.clicked_at).getTime();
-  const nudgeAt = new Date(Math.max(now.getTime(), clickedMs + HOT_CLICK_NUDGE_DELAY_MS));
+  const nudgeAt = new Date(Math.max(now.getTime(), clickedMs + HOT_CLICK_NUDGE_DELAY_MS, breatherFloorMs));
   const claim = await claimHotClick(conn, row, ctaKind, nudgeAt, now);
   if (!claim) return 'already_claimed';
 

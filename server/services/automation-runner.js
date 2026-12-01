@@ -1319,6 +1319,19 @@ function buildStepRenderInput({ template, step, personal, asmGroupId, consultati
   return { effectiveSubject, html, text };
 }
 
+async function prepareStepRender({ template, step, enrollment, sendId, recipient, testRecipient, personal, asmGroupId, consultationBlock, nudge, defaultSubject }) {
+  const trackedStep = await resolveTrackedNewLeadStep({
+    template, step, enrollment, sendId, recipient, testRecipient,
+  });
+  if (trackedStep?.defer) {
+    return { deferred: await deferPaymentFailedForHold({ enrollment, sendId, reason: trackedStep.reason }) };
+  }
+  const rendered = buildStepRenderInput({
+    template, step, personal, asmGroupId, consultationBlock, nudge, trackedStep, defaultSubject,
+  });
+  return { trackedStep, ...rendered };
+}
+
 async function finalizeSentStep({ enrollment, steps, step, trackedStep }) {
   await stampPrepSentForSequence(enrollment, step, steps);
   const advanced = await advanceEnrollment(enrollment, steps, step);
@@ -1389,17 +1402,13 @@ async function sendStepLocked(enrollment, { testRecipient } = {}) {
   // Under GATE_NEW_LEAD_DRIP_EXTENDED, gate-controlled new_lead Steps 1-4 render
   // service-matched 3-track copy with live quarterly pest pricing, dual tracked CTA
   // buttons, safe Close-my-file links (Days 5-21), and +24h hot-click follow-ups.
-  const trackedStep = await resolveTrackedNewLeadStep({
-    template, step, enrollment, sendId: sendRow.id, recipient, testRecipient,
-  });
-  if (trackedStep?.defer) {
-    return deferPaymentFailedForHold({ enrollment, sendId: sendRow.id, reason: trackedStep.reason });
-  }
-
   // Rendered once delivery is allowed, so a referral_nudge is worded from the decision the delivery check just read.
-  const { effectiveSubject, html, text } = buildStepRenderInput({
-    template, step, personal, asmGroupId, consultationBlock, nudge, trackedStep, defaultSubject: subject,
+  const prepared = await prepareStepRender({
+    template, step, enrollment, sendId: sendRow.id, recipient, testRecipient,
+    personal, asmGroupId, consultationBlock, nudge, defaultSubject: subject,
   });
+  if (prepared.deferred) return prepared.deferred;
+  const { trackedStep, effectiveSubject, html, text } = prepared;
 
   const handoff = { started: false, accepted: null };
   const dispatch = (providerBoundaryCheck) => sendgrid.sendOne({

@@ -566,7 +566,7 @@ describe('hot-click watcher (processNewLeadDripHotClicks)', () => {
     expect(stats.claimed).toBe(1);
     expect(raiseAdminAlert).toHaveBeenCalledWith(
       'lead',
-      expect.objectContaining({ area: 'Leads', link: `/admin/leads?tab=followup&lead=${LEAD_UUID}` }),
+      expect.objectContaining({ area: 'Leads', link: `/admin/pipeline?tab=leads&leadsTab=followup&lead=${LEAD_UUID}` }),
       expect.objectContaining({ bell: true, dedupeKey: `new-lead-drip-hot-click:${CLAIM_UUID}` }),
     );
     expect(enrollUpdate.update).toHaveBeenCalledTimes(1);
@@ -650,6 +650,20 @@ describe('public safe Close-my-file route (/api/public/lead-drip/close/:token)',
         performed_by: 'lead_self_serve',
       }));
       expect(hotClickUpdate.update).toHaveBeenCalledWith(expect.objectContaining({ resolved_reason: 'lead_closed_file' }));
+    });
+  });
+
+  test('Day 21 Close-my-file still allows closing an open lead after the final step completed the enrollment', async () => {
+    const token = mintLeadDripCloseToken(LEAD_UUID, ENROLL_UUID);
+    await withServer(async (baseUrl) => {
+      setDbQueues({
+        automation_enrollments: [chain({ first: { id: ENROLL_UUID, status: 'completed', metadata: { lead_id: LEAD_UUID } } })],
+        leads: [chain({ first: { id: LEAD_UUID, status: 'new', lost_reason: null, converted_at: null } })],
+      });
+      const getRes = await fetch(`${baseUrl}/api/public/lead-drip/close/${token}`);
+      const getText = await getRes.text();
+      expect(getRes.status).toBe(200);
+      expect(getText).toContain('Yes, close my file');
     });
   });
 });
