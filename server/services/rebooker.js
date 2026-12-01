@@ -407,6 +407,26 @@ function shouldRejectOccupancy(occupancyClash, sharedCheck) {
   return (occupancyClash.length > 0 && !sharedCheck.cleared) || sharedCheck.blocked === true;
 }
 
+async function persistRescheduleRouteOrder(trx, {
+  capacityCommitFit, sharedRouteOrder, newDateStr, serviceId, placementWindowChanged, useArrivalWindows, options, overlapAdvisory,
+}) {
+  if (capacityCommitFit) {
+    await persistArrivalOrder(trx, capacityCommitFit, serviceId);
+  } else if (Array.isArray(sharedRouteOrder) && sharedRouteOrder.length) {
+    // When a shared-hour or same-hour co-visit overlap was cleared, persist its
+    // certified route_order inside the 14-day horizon (keeping days 15+ unnumbered).
+    await persistSharedArrivalRouteOrder(trx, sharedRouteOrder, newDateStr);
+  } else if (placementWindowChanged && (useArrivalWindows || options.placeInRoute === true)) {
+    // Staff route insertion: the staff check placed this visit between stops, so number
+    // the day in that order and the board shows it where the box did.
+    await placeMovedVisit(trx, {
+      serviceId, staffSave: overlapAdvisory,
+      ...(overlapAdvisory === true ? { lateDays: true } : {}),
+      ...options.placeInRouteOpts,
+    });
+  }
+}
+
 async function persistSharedArrivalRouteOrder(trx, routeOrder, scheduledDate = null, now = new Date()) {
   if (!Array.isArray(routeOrder) || !routeOrder.length) return;
   const { isBeyondRouteOrderHorizon } = require('./scheduling/route-order-horizon');
@@ -3082,25 +3102,9 @@ class SmartRebooker {
       // uses). Never reached when capacityCommitFit is null (gate off, a
       // same-day/same-tech move, or no technician) — route_order stays null,
       // byte-identical to today.
-      if (capacityCommitFit) {
-        await persistArrivalOrder(trx, capacityCommitFit, serviceId);
-      } else if (Array.isArray(sharedRouteOrder) && sharedRouteOrder.length) {
-        // When a shared-hour or same-hour co-visit overlap was cleared, persist its
-        // certified route_order inside the 14-day horizon (keeping days 15+ unnumbered).
-        await persistSharedArrivalRouteOrder(trx, sharedRouteOrder, newDateStr);
-      } else if (placementWindowChanged && (useArrivalWindows || options.placeInRoute === true)) {
-        // Staff route insertion: the staff check placed this visit between stops, so number
-        // the day in that order and the board shows it where the box did.
-        // A stop still shared with a live member is left as it was by the
-        // placement itself (the check never placed it either).
-        // overlapAdvisory = a staff move (the tech-out mover is none): its day is
-        // numbered on the road times its picker bought.
-        await placeMovedVisit(trx, {
-          serviceId, staffSave: overlapAdvisory,
-          ...(overlapAdvisory === true ? { lateDays: true } : {}),
-          ...options.placeInRouteOpts,
-        });
-      }
+      await persistRescheduleRouteOrder(trx, {
+        capacityCommitFit, sharedRouteOrder, newDateStr, serviceId, placementWindowChanged, useArrivalWindows, options, overlapAdvisory,
+      });
       if (routeOrderInvalidated && service.technician_id) {
         await clearLoneSourceDayRouteOrder(trx, {
           date: originalDate,
