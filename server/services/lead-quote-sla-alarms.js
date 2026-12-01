@@ -416,11 +416,16 @@ function estimateOwnerKeys(row) {
 }
 
 function buildSentByOwnerMap(laterSentEstimates) {
+  const { latestHandoffAt } = require('./call-commitments');
   const sentByKey = new Map();
   for (const sent of laterSentEstimates || []) {
     if (!sent || sent.archived_at) continue;
-    const sentAtMs = Math.max(asTime(sent.sent_at) || 0, asTime(sent.accepted_at) || 0, asTime(sent.created_at) || 0);
-    if (!sentAtMs) continue;
+    if (String(sent.status || '').toLowerCase() === 'draft') continue;
+    // Require canonical real delivery or customer acceptance evidence (never bare sent_at,
+    // which suppressed sends can stamp without reaching the customer).
+    const handoffAt = latestHandoffAt(sent);
+    if (!handoffAt) continue;
+    const sentAtMs = handoffAt.getTime();
     const entry = {
       id: sent.id ? String(sent.id) : null,
       sentAtMs,
@@ -529,11 +534,17 @@ function composeUnsentDraftsAlert(drafts) {
 }
 
 async function loadLaterSentEstimates(conn, since) {
-  return conn('estimates')
-    .whereNull('archived_at')
-    .where((q) => q.where('sent_at', '>=', since).orWhere('accepted_at', '>=', since).orWhere('created_at', '>=', since))
-    .where((q) => q.whereNotNull('sent_at').orWhereIn('status', ['sent', 'viewed', 'accepted']))
-    .select('id', 'customer_id', 'customer_phone', 'customer_email', 'property_id', 'address', 'status', 'sent_at', 'accepted_at', 'created_at', 'archived_at');
+  const { handedOffWithin, HANDOFF_COLS } = require('./call-commitments');
+  return handedOffWithin(
+    conn('estimates')
+      .whereNull('archived_at')
+      .whereIn('status', ['sent', 'viewed', 'accepted']),
+    since,
+  ).select(
+    'estimates.customer_id', 'estimates.customer_phone', 'estimates.customer_email',
+    'estimates.property_id', 'estimates.address', 'estimates.archived_at',
+    ...HANDOFF_COLS(conn),
+  );
 }
 
 async function loadUnsentDrafts(conn, now) {

@@ -592,6 +592,20 @@ function buildActionContext({ customer, account, callObj, assist, assistFacts, o
   };
 }
 
+function alignSlotOptionsWithAssist(fromAssist, assistFacts, computedOptions) {
+  const opts = Array.isArray(computedOptions) ? computedOptions : [];
+  if (fromAssist.length) {
+    const byLabel = new Map(opts.map((o) => [String(o.label || '').trim().toLowerCase(), o]));
+    return fromAssist
+      .map((label) => byLabel.get(String(label || '').trim().toLowerCase()))
+      .filter(Boolean);
+  }
+  // If caller stated a specific timing preference (`facts.when`) that live-assist has not matched
+  // yet, withhold unconstrained default-range Book buttons so they never contradict the caller.
+  if (assistFacts && assistFacts.when) return [];
+  return opts;
+}
+
 async function resolveRouteSlots({ account, properties, assist, assistFacts, callerSpeech, slotService, now, deps }) {
   const fromAssist = slotsFromAssist(assist);
   const isEnabled = deps.isEnabled || require('../config/feature-gates').isEnabled;
@@ -606,7 +620,10 @@ async function resolveRouteSlots({ account, properties, assist, assistFacts, cal
   const cacheKey = `${pin.cacheTarget}|${todayDay}|${svc.cacheKey}|${multiFlag}`;
   const hit = slotsCache.get(cacheKey);
   if (hit && now.getTime() - hit.at < SLOTS_TTL_MS && now.getTime() >= hit.at) {
-    return { labels: fromAssist.length ? fromAssist : hit.slots, options: hit.options || [] };
+    return {
+      labels: fromAssist.length ? fromAssist : hit.slots,
+      options: alignSlotOptionsWithAssist(fromAssist, assistFacts, hit.options),
+    };
   }
 
   const computed = await safeRead('route_slots', async () => {
@@ -645,7 +662,7 @@ async function resolveRouteSlots({ account, properties, assist, assistFacts, cal
   if (computed !== null) setBounded(slotsCache, cacheKey, { at: now.getTime(), slots: computed.labels, options: computed.options });
   return {
     labels: fromAssist.length ? fromAssist : (computed?.labels || []),
-    options: computed?.options || [],
+    options: alignSlotOptionsWithAssist(fromAssist, assistFacts, computed?.options),
   };
 }
 

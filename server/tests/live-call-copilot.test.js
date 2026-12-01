@@ -667,7 +667,7 @@ describe('buildLiveCallCopilot (Caller Brief, Route Slots, Zero Paid Lookups, Fu
       customer: { id: 'cust-1', name: 'Casey Sample' },
       meta: {},
       lines: [{ speaker: 'caller', text: 'I need a wasp nest removed' }],
-      assist: { intent: 'Wasp nest removal', times: 'Wed Dec 2 at 9 AM; Thu Dec 3 at 1 PM' },
+      assist: { intent: 'Wasp nest removal', times: 'Wednesday December 2 at 9 AM; Thursday December 3 at 1 PM' },
     }, {
       db: fakeDb,
       now: new Date('2026-11-30T15:00:00Z'),
@@ -694,5 +694,26 @@ describe('buildLiveCallCopilot (Caller Brief, Route Slots, Zero Paid Lookups, Fu
       open_estimate_id: 'est-draft-7',
       open_estimate_status: 'draft',
     });
+
+    // When caller asked for a different timing window (`facts.when` / different `assist.times`),
+    // mismatched default-range slot options are withheld so Book buttons never contradict live assist.
+    const constrained = await buildLiveCallCopilot({
+      call: { id: 'call-out-2', customer_id: 'cust-1', direction: 'inbound', from_phone: '+19415550188' },
+      customer: { id: 'cust-1', name: 'Casey Sample' },
+      meta: { live_transcription: { assist: { facts: { when: 'next Tuesday afternoon' } } } },
+      lines: [{ speaker: 'caller', text: 'I need a wasp nest removed next Tuesday afternoon' }],
+      assist: { intent: 'Wasp nest removal', times: 'Tuesday December 8 at 2 PM; Tuesday December 8 at 3 PM' },
+    }, {
+      db: fakeDb,
+      now: new Date('2026-11-30T15:00:00Z'),
+      isEnabled: () => true,
+      addressMatchesCustomer: () => true,
+      booking: {
+        loadBookingConfig: jest.fn().mockResolvedValue({ advance_days_min: 1, advance_days_max: 7, default_duration_minutes: 60 }),
+        buildBookingAvailability,
+      },
+    });
+    expect(constrained.route_slots).toEqual(['Tuesday December 8 at 2 PM', 'Tuesday December 8 at 3 PM']);
+    expect(constrained.route_slot_options).toEqual([]);
   });
 });
