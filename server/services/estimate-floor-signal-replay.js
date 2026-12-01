@@ -679,29 +679,41 @@ function inferRemovedPalmAppsPerYear(saved, palmRemoval) {
   return LEGACY_REMOVED_PALM_APPS[treatmentType];
 }
 
+const LEGACY_COMBO_PRICE_BY_SIZE = Object.freeze({ small: 65, medium: 75, large: 95 });
+
 function isSavedLegacyComboPalm(saved, palm, palmRemoval) {
   if (!palm && !palmRemoval) return false;
   if (palmRemoval?.provenance?.floorSignals?.palmLegacyComboReplay === true) return true;
   if (palm?.treatmentType === 'combo') return true;
   if (/nutrition\s*\+\s*insecticide/i.test(String(palm?.treatmentLabel || palm?.detail || ''))) return true;
-  return savedPalmInputOptions(saved)?.treatmentType === 'combo';
+  if (savedPalmInputOptions(saved)?.treatmentType === 'combo') return true;
+  const size = String(palm?.palmSize || '').toLowerCase();
+  return !palm?.treatmentType && !palm?.treatmentLabel && size in LEGACY_COMBO_PRICE_BY_SIZE
+    && Number(palm?.pricePerPalm) === LEGACY_COMBO_PRICE_BY_SIZE[size];
+}
+
+function findSavedPalmArtifacts(estData) {
+  const saved = estData || {};
+  const result = saved.result || saved;
+  const palmRows = [result.lineItems, saved.engineResult?.lineItems].filter(Array.isArray).flat();
+  const palm = result.results?.injection || palmRows.find((line) => line?.service === 'palm_injection');
+  const events = Array.isArray(saved.serviceOptOut?.events) ? saved.serviceOptOut.events : [];
+  const palmRemoval = events.filter((event) => event?.serviceKey === 'palm_injection' && event.included === false).pop();
+  return { saved, palm, palmRemoval };
 }
 
 function savedPalmReplaySignals(estData) {
   // Precision, per-visit minimum, quote-time frequency, and retired combo flag are replay state:
   // prefer the mapped snapshot, falling back to the server-recorded opt-out removal event. Always
   // overwrite any input-claimed values, even when there is no saved palm evidence.
-  const saved = estData || {};
-  const result = saved.result || saved;
-  const palmRows = [result.lineItems, saved.engineResult?.lineItems].filter(Array.isArray).flat();
-  const palm = result.results?.injection || palmRows.find((line) => line?.service === 'palm_injection');
-  const palmRemoval = (Array.isArray(saved.serviceOptOut?.events) ? saved.serviceOptOut.events : [])
-    .filter((event) => event?.serviceKey === 'palm_injection' && event.included === false).pop();
-  const palmMode = palm ? palm.annualRounding : palmRemoval?.provenance?.floorSignals?.palmAnnualRounding;
-  const savedMinimum = Number(palm ? palm.minPerVisit : palmRemoval?.provenance?.floorSignals?.palmMinPerVisitReplay);
+  const { saved, palm, palmRemoval } = findSavedPalmArtifacts(estData);
+  const removedSignals = palmRemoval?.provenance?.floorSignals || {};
+  const hasPalm = Boolean(palm || palmRemoval);
+  const palmMode = palm ? palm.annualRounding : removedSignals.palmAnnualRounding;
+  const savedMinimum = Number(palm ? palm.minPerVisit : removedSignals.palmMinPerVisitReplay);
   const savedApps = palm ? inferSavedPalmAppsPerYear(palm) : (palmRemoval ? inferRemovedPalmAppsPerYear(saved, palmRemoval) : undefined);
   return {
-    palmAnnualRounding: palm || palmRemoval ? (palmMode === 'cents' ? 'cents' : 'whole') : undefined,
+    palmAnnualRounding: hasPalm ? (palmMode === 'cents' ? 'cents' : 'whole') : undefined,
     palmMinPerVisitReplay: savedMinimum > 0 ? savedMinimum : undefined,
     palmAppsPerYearReplay: savedApps > 0 ? savedApps : undefined,
     palmLegacyComboReplay: isSavedLegacyComboPalm(saved, palm, palmRemoval) ? true : undefined,

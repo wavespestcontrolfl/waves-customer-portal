@@ -180,6 +180,27 @@ describe('Palm injection label-conflict price fixes (owner 2026-12-01)', () => {
     expect(replayedCombo.recomputed).toBe(true);
     expect(replayedCombo.serverTotals.annualTotal).toBe(300);
 
+    // Persisted engineRequest quote that omitted treatmentType (previously defaulted to combo) still replays as combo ($300), not insecticide ($220).
+    const savedDefaultedEngineRequest = {
+      engineRequest: {
+        profile: { homeSqFt: 2000, lotSqFt: 10000, stories: 1 },
+        selectedServices: ['PALM_INJECTION'],
+        options: { palmTreatmentCount: 2, palmSize: 'medium' },
+      },
+      result: { results: { injection: { palms: 2, ann: 300, perVisit: 150, pricePerPalm: 75, appsPerYear: 2, palmSize: 'medium', treatmentLabel: 'Nutrition + Insecticide', annualRounding: 'cents' } } },
+    };
+    const replayedDefaultedReq = await serverRecomputeFromEstimateData(savedDefaultedEngineRequest, { needsSync: () => false, replaySavedPricingKnobs: true });
+    expect(replayedDefaultedReq.recomputed).toBe(true);
+    expect(replayedDefaultedReq.serverTotals.annualTotal).toBe(300);
+    expect(replayedDefaultedReq.serverResult.results.injection.treatmentLabel).toBe('Nutrition + Insecticide');
+
+    // Fresh engineRequest omitting treatmentType defaults to insecticide ($110/yr for 2 medium palms @ 1/yr).
+    const freshDefaultedReq = await serverRecomputeFromEstimateData({
+      engineRequest: savedDefaultedEngineRequest.engineRequest,
+    }, { needsSync: () => false });
+    expect(freshDefaultedReq.recomputed).toBe(true);
+    expect(freshDefaultedReq.serverTotals.annualTotal).toBe(110);
+
     // Persisted pre-Dec-1 TREE-age quote replays at $127.50 (cents) or $128 (whole), not $255.
     const savedTreeAge = {
       engineInputs: { ...baseInputs, services: { palm: { treatmentType: 'treeAge', palmCount: 3, palmSize: 'medium', dbhInches: 12 } } },

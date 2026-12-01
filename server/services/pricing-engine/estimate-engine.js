@@ -1326,9 +1326,11 @@ function palmReplayOverridesFor(input) {
   if (Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('palm_injection')) {
     return { minPerVisit: undefined, legacyComboReplay: false, appsPerYearReplay: undefined };
   }
+  const legacyComboReplay = input?.palmLegacyComboReplay === true;
   return {
     minPerVisit: input?.palmMinPerVisitReplay,
-    legacyComboReplay: input?.palmLegacyComboReplay === true,
+    legacyComboReplay,
+    ...(legacyComboReplay ? { treatmentType: 'combo' } : {}),
     appsPerYearReplay: input?.palmAppsPerYearReplay,
   };
 }
