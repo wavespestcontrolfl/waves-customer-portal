@@ -518,6 +518,101 @@ describe('/voice answers-first & /call-complete backstop routing', () => {
     expect(resFull.body).toContain('<Record');
   });
 
+  test('/call-complete skips GPT-Live Marin, ledger reserve, Twilio cap update, and voicemail when parent CallStatus is already terminal', async () => {
+    const completeHandler = handlerFor('/call-complete');
+    decideVoiceRoute.mockReturnValue({ action: 'agent', reason: 'backstop_no-answer' });
+
+    for (const terminalStatus of ['completed', 'canceled']) {
+      jest.clearAllMocks();
+      const { callLogUpdate, ledger } = setupWebhookDb({ budgetUsd: 1 });
+      const res = mockRes();
+      await completeHandler({
+        query: {},
+        headers: { host: 'portal.example.com', 'x-forwarded-proto': 'https' },
+        body: {
+          CallSid: 'CA-hungup-1',
+          CallStatus: terminalStatus,
+          CallDuration: '6',
+          DialCallStatus: 'no-answer',
+          DialCallDuration: '0',
+          From: '+19415550100',
+          To: '+19415550001',
+        },
+      }, res);
+      expect(res.body).toMatch(/<Response\/>|<Response><\/Response>/);
+      expect(res.body).not.toContain('<Connect');
+      expect(res.body).not.toContain('<Record');
+      expect(ledger.insert).not.toHaveBeenCalled();
+      expect(mockCalls).not.toHaveBeenCalled();
+      expect(mockCallUpdate).not.toHaveBeenCalled();
+      expect(callLogUpdate).toHaveBeenCalledTimes(1);
+      const written = callLogUpdate.mock.calls[0][0];
+      expect(written.answered_by).toBe('missed');
+      expect(written.call_outcome).toBeUndefined();
+      expect(written.status).toBe(terminalStatus === 'completed' ? 'completed' : 'no-answer');
+      // Parent full CallDuration (6) is compared alongside dial leg (0) + relay offset without double-counting relay time
+      expect(written.duration_seconds.bindings).toEqual([6, 0]);
+      expect(written.duration_seconds.sql).toContain('GREATEST(COALESCE(duration_seconds, 0), ?, ');
+    }
+
+    // Tech-line hangup still stamps tech_line_unaccepted_leg so carrier voicemail recordings stay superseded, without dialing office
+    jest.clearAllMocks();
+    const techDb = setupWebhookDb({ budgetUsd: 1 });
+    const techRes = mockRes();
+    await completeHandler({
+      query: { stage: 'tech_line' },
+      headers: { host: 'portal.example.com', 'x-forwarded-proto': 'https' },
+      body: {
+        CallSid: 'CA-tech-hungup-1',
+        CallStatus: 'completed',
+        CallDuration: '9',
+        DialCallSid: 'CA-tech-child-vm',
+        DialCallStatus: 'completed',
+        DialCallDuration: '5',
+        From: '+19415550100',
+        To: '+19415550002',
+      },
+    }, techRes);
+    expect(techRes.body).toMatch(/<Response\/>|<Response><\/Response>/);
+    expect(techRes.body).not.toContain('<Dial');
+    expect(techRes.body).not.toContain('<Connect');
+    expect(techDb.callLogUpdate).toHaveBeenCalledTimes(2);
+    expect(techDb.callLogUpdate.mock.calls[0][0].metadata.sql).toContain('tech_line_unaccepted_leg');
+    expect(techDb.callLogUpdate.mock.calls[0][0].metadata.bindings).toEqual([JSON.stringify('CA-tech-child-vm')]);
+    expect(techDb.callLogUpdate.mock.calls[1][0].duration_seconds.bindings).toEqual([9, 5]);
+
+    // Helper contract: ended parent on no-answer/busy never fires Twilio dial-failure alert; genuine failed still can
+    expect(voiceRouter._test.shouldAlertInboundDialFailure({ status: 'no-answer', shouldRecordVoicemail: false, parentCallEnded: true })).toBe(false);
+    expect(voiceRouter._test.shouldAlertInboundDialFailure({ status: 'busy', shouldRecordVoicemail: false, parentCallEnded: true })).toBe(false);
+    expect(voiceRouter._test.resolveInboundDialCompletion({ status: 'no-answer', duration: 0, forwardAccepted: false, parentCallEnded: true })).toEqual({
+      shouldRecordVoicemail: false,
+      answeredBy: 'missed',
+    });
+    expect(voiceRouter._test.endedParentCallStatus({ CallStatus: 'completed' })).toBe('completed');
+    expect(voiceRouter._test.endedParentCallStatus({ CallStatus: 'in-progress' })).toBeNull();
+    expect(voiceRouter._test.endedParentCallStatus({})).toBeNull();
+
+    // Caller still on the line (CallStatus='in-progress') MUST still connect to Marin
+    jest.clearAllMocks();
+    setupWebhookDb({ budgetUsd: 1 });
+    const liveRes = mockRes();
+    await completeHandler({
+      query: {},
+      headers: { host: 'portal.example.com', 'x-forwarded-proto': 'https' },
+      body: {
+        CallSid: 'CA-still-live-1',
+        CallStatus: 'in-progress',
+        DialCallStatus: 'no-answer',
+        DialCallDuration: '0',
+        From: '+19415550100',
+        To: '+19415550001',
+      },
+    }, liveRes);
+    expect(liveRes.body).toContain('<Connect action="/api/webhooks/twilio/live-complete">');
+    expect(liveRes.body).toContain('wss://portal.example.com/ws/voice-live/CA-still-live-1/');
+    expect(mockCalls).toHaveBeenCalledWith('CA-still-live-1');
+  });
+
   test('/voice?lang=menu reuses unadmitted reservation for both press-2 Spanish and non-2 English continuation', async () => {
     process.env.GATE_VOICE_SPANISH_MENU = 'true';
     getCallRoutingConfig.mockResolvedValue({
