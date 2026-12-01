@@ -132,11 +132,19 @@ function passesGuardChecks({ service, ctx, targetDate, targetSlot, origDate, run
   return true;
 }
 
-function canLegLandOnTarget({ entry, targetDate, targetSlot, southRule, run }) {
+function slotShiftBounds(shiftOf, techId, targetDate) {
+  if (typeof shiftOf !== 'function' || !techId) return { openMin: DAY_OPEN, closeMin: DAY_CLOSE };
+  const shift = shiftOf(techId, targetDate);
+  return shift ? techEligibility.shiftBounds(shift, DAY_OPEN, DAY_CLOSE) : { openMin: DAY_OPEN, closeMin: DAY_CLOSE };
+}
+
+function canLegLandOnTarget({ entry, targetDate, targetSlot, southRule, run, absentDays = null, shiftOf = null }) {
   const { service, prefs, ctx } = entry;
   const origDate = toDateStr(service.scheduled_date);
   if (!targetSlot || !origDate || targetDate === origDate) return false;
-  if (targetSlot.startMin < DAY_OPEN || targetSlot.endMin > DAY_CLOSE) return false;
+  if (absentDays && service.technician_id && absentDays.has(`${service.technician_id}:${targetDate}`)) return false;
+  const { openMin, closeMin } = slotShiftBounds(shiftOf, service.technician_id, targetDate);
+  if (targetSlot.startMin < openMin || targetSlot.endMin > closeMin) return false;
   if (!sundayAllowed(service, targetDate, run)) return false;
   if (!passesGuardChecks({ service, ctx, targetDate, targetSlot, origDate, run })) return false;
   if (!passesPreferenceChecks(service, prefs, targetDate, targetSlot)) return false;
@@ -193,7 +201,7 @@ function toRouteStop(service, geo, slot, routeOrder = null, insertByTime = false
   return base;
 }
 
-function validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, southRuleB, run }) {
+function validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, southRuleB, run, absentDays = null, shiftOf = null }) {
   const a = entryA.service;
   const b = entryB.service;
   const dateA = toDateStr(a.scheduled_date);
@@ -204,8 +212,8 @@ function validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, s
 
   const slotAOnD2 = buildTargetSlot(a, b, dateB);
   const slotBOnD1 = buildTargetSlot(b, a, dateA);
-  if (!canLegLandOnTarget({ entry: entryA, targetDate: dateB, targetSlot: slotAOnD2, southRule: southRuleA, run })) return null;
-  if (!canLegLandOnTarget({ entry: entryB, targetDate: dateA, targetSlot: slotBOnD1, southRule: southRuleB, run })) return null;
+  if (!canLegLandOnTarget({ entry: entryA, targetDate: dateB, targetSlot: slotAOnD2, southRule: southRuleA, run, absentDays, shiftOf })) return null;
+  if (!canLegLandOnTarget({ entry: entryB, targetDate: dateA, targetSlot: slotBOnD1, southRule: southRuleB, run, absentDays, shiftOf })) return null;
 
   const otherD1 = (stopsD1 || []).filter((s) => String(s.id) !== String(a.id));
   const otherD2 = (stopsD2 || []).filter((s) => String(s.id) !== String(b.id));
@@ -231,9 +239,9 @@ function buildSlotMetrics(slot, cost, otherCount) {
 function evaluateStraightLineSwap({
   entryA, entryB, stopsD1, stopsD2, home = HQ, southRuleA = null, southRuleB = null,
   run = null, minSaving = MIN_SWAP_SAVING_MINUTES, maxSingleDayWorse = MAX_SINGLE_DAY_WORSE_MINUTES,
-  rampExtraMinutes = null,
+  rampExtraMinutes = null, absentDays = null, shiftOf = null,
 }) {
-  const valid = validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, southRuleB, run });
+  const valid = validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, southRuleB, run, absentDays, shiftOf });
   if (!valid) return null;
   const { dateA, dateB, slotAOnD2, slotBOnD1, otherD1, otherD2, geoA, geoB } = valid;
   const a = entryA.service;
@@ -484,6 +492,20 @@ function buildSwapLegEval({ entry, measuredCurrent, targetSlot, partner, fromDat
   };
 }
 
+async function loadSwapEligibility(techIds, allDates, run) {
+  const absentDays = allDates.length && typeof techEligibility.absentTechDays === 'function'
+    ? await techEligibility.absentTechDays(db, {
+      dateFrom: allDates[0],
+      dateTo: allDates[allDates.length - 1],
+      technicianIds: techIds,
+    })
+    : null;
+  const shiftOf = typeof techEligibility.loadTechShifts === 'function'
+    ? await techEligibility.loadTechShifts(db, { technicianIds: techIds, now: run && run.nowDate })
+    : null;
+  return { absentDays, shiftOf };
+}
+
 async function collectCandidatePairs(eligibleEntries, run) {
   const byTech = new Map();
   for (const entry of eligibleEntries) {
@@ -494,8 +516,9 @@ async function collectCandidatePairs(eligibleEntries, run) {
   const techIds = [...byTech.keys()].filter((k) => byTech.get(k).length >= 2);
   if (!techIds.length) return [];
 
-  const allDates = [...new Set(eligibleEntries.map((e) => toDateStr(e.service.scheduled_date)).filter(Boolean))];
+  const allDates = [...new Set(eligibleEntries.map((e) => toDateStr(e.service.scheduled_date)).filter(Boolean))].sort();
   const dayStopRows = await cs().loadDayStopRows(db, { technicianIds: techIds, dates: allDates, excludeIds: [] });
+  const { absentDays, shiftOf } = await loadSwapEligibility(techIds, allDates, run);
   const firstCtx = eligibleEntries[0].ctx;
   if (typeof cs().loadStartPoints === 'function') await cs().loadStartPoints(firstCtx, techIds);
 
@@ -530,6 +553,8 @@ async function collectCandidatePairs(eligibleEntries, run) {
           southRuleA: southRuleById.get(String(entryA.service.id)) || null,
           southRuleB: southRuleById.get(String(entryB.service.id)) || null,
           run,
+          absentDays,
+          shiftOf,
         });
         if (candidate) candidates.push(candidate);
       }
@@ -558,6 +583,12 @@ async function proofreadSwapPair(entryA, entryB, evalA, evalB, run, helpers) {
 }
 
 async function verifySwapDaysInTrx(trx, swap) {
+  if (swap.techId && typeof techEligibility.absentTechDays === 'function') {
+    const dateFrom = swap.dateA < swap.dateB ? swap.dateA : swap.dateB;
+    const dateTo = swap.dateA < swap.dateB ? swap.dateB : swap.dateA;
+    const absent = await techEligibility.absentTechDays(trx, { dateFrom, dateTo, technicianIds: [swap.techId] });
+    if (absent.has(`${swap.techId}:${swap.dateA}`) || absent.has(`${swap.techId}:${swap.dateB}`)) return false;
+  }
   const rowsD1 = await cs().loadDayStopRows(trx, { technicianIds: [swap.techId], dates: [swap.dateA], excludeIds: [] });
   const rowsD2 = await cs().loadDayStopRows(trx, { technicianIds: [swap.techId], dates: [swap.dateB], excludeIds: [] });
   return dayStopSignature(cs().stopsForTechDay(rowsD1, swap.techId, swap.dateA)) === swap.signatures.d1
@@ -815,6 +846,7 @@ module.exports = {
     swapConstraintNote,
     dayStopSignature,
     collectCandidatePairs,
+    verifySwapDaysInTrx,
     certifySwapArrivalOrders,
     rescoreCertifiedSwap,
     executeOneSwapCandidate,

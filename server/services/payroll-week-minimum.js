@@ -24,13 +24,20 @@
  * alone).
  */
 const { addStaffWorkDays } = require('../utils/staff-time-work-date');
+const { normalizeWorkDays } = require('./technician-eligibility');
 
 const SCHEDULED_DAYS = 4;
+const DEFAULT_WORK_DAYS = Object.freeze([1, 2, 3, 4]); // Mon-Thu (four 10-hour days)
 // Read lazily: tech-rewards-pay-lines.js reads the pay run module at call time too.
 const hireDateSql = () => require('./tech-rewards-pay-lines').HIRE_DATE_SQL;
 
 // Minutes as whole hundredths, so the sums never meet a float.
 const hundredths = (minutes) => Math.round(Number(minutes || 0) * 100);
+
+function scheduledWorkDaysOf(workDays) {
+  const normalized = typeof normalizeWorkDays === 'function' ? normalizeWorkDays(workDays) : null;
+  return normalized && normalized.length ? normalized : DEFAULT_WORK_DAYS;
+}
 
 /**
  * The minutes the minimum guarantees in one technician's week (`target`, the minimum less unpaid time off) and the
@@ -41,16 +48,22 @@ const hundredths = (minutes) => Math.round(Number(minutes || 0) * 100);
  *   lastDay        the employee's last day, or null (every scheduled day to the end counts)
  *   paidMinutes    worked (regular + overtime), paid time off (not a payout) and paid holiday minutes of the week
  *   unpaidMinutes  time-off minutes of the week that were not paid (not those before the hire date)
+ *   workDays       optional JS weekday array (0=Sun..6=Sat) from technicians.work_days; defaults to Mon-Thu
  */
-function minimumWeekMinutes({ minimumHours, weekStart, hireDate = null, lastDay = null, paidMinutes, unpaidMinutes = 0 }) {
+function minimumWeekMinutes({
+  minimumHours, weekStart, hireDate = null, lastDay = null, paidMinutes, unpaidMinutes = 0, workDays = null,
+}) {
+  const scheduled = new Set(scheduledWorkDaysOf(workDays));
   let days = 0;
-  for (let n = 0; n < SCHEDULED_DAYS; n += 1) {
+  for (let n = 0; n < 7; n += 1) {
     const day = addStaffWorkDays(weekStart, n);
+    const dow = new Date(`${day}T12:00:00Z`).getUTCDay();
+    if (!scheduled.has(dow)) continue;
     if (hireDate && day < hireDate) continue;
     if (lastDay && day > lastDay) continue;
     days += 1;
   }
-  const target = Math.max(0, Math.round((hundredths(Number(minimumHours) * 60) * days) / SCHEDULED_DAYS) - hundredths(unpaidMinutes));
+  const target = Math.max(0, Math.round((hundredths(Number(minimumHours) * 60) * days) / scheduled.size) - hundredths(unpaidMinutes));
   return { target: target / 100, added: Math.max(0, target - hundredths(paidMinutes)) / 100 };
 }
 
@@ -152,7 +165,7 @@ async function applyMinimum(conn, rows, { start, end, lock = false }) {
   const techQuery = conn('technicians')
     .whereIn('id', [...weekHours.keys()])
     .where({ employment_type: 'w2' })
-    .select('id',
+    .select('id', 'work_days',
       // A hire date the calendar code cannot read is none (held below), as Tech Rewards reads it.
       conn.raw(`${hireDateSql()} AS hire_date`),
       conn.raw("to_char(paid_week_minimum_last_day, 'YYYY-MM-DD') AS last_day"));
@@ -195,7 +208,7 @@ async function applyMinimum(conn, rows, { start, end, lock = false }) {
     // A week after the last day of its stay: no minimum.
     if (tech.stay.lastDay && start > tech.stay.lastDay) return row;
     const minimum = minimumWeekMinutes({
-      minimumHours: tech.minimumHours, weekStart: start, ...tech.stay, paidMinutes, unpaidMinutes,
+      minimumHours: tech.minimumHours, weekStart: start, ...tech.stay, paidMinutes, unpaidMinutes, workDays: tech.work_days,
     });
     return { ...row, minimum_week_minutes: minimum.added, minimum_week_target_minutes: minimum.target };
   });

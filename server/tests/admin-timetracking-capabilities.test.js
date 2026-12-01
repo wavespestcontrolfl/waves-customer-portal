@@ -444,4 +444,24 @@ describe('roster summary + new-hire seed', () => {
       expect(r).toMatchObject({ technician_id: 'new-1', capability_level: 'review_required', active: true, source: 'system_default' });
     }
   });
+
+  test('creating a pest-only technician seeds lawn and exclusion off while keeping pest lines review_required', async () => {
+    const { defaultOffCategoriesForJobTitle, seedNewHireCapabilities } = require('../services/technician-capabilities');
+    expect(defaultOffCategoriesForJobTitle('Pest Control Technician')).toEqual(['lawn', 'exclusion']);
+    expect(defaultOffCategoriesForJobTitle('Lead Pest Technician')).toEqual(['lawn', 'exclusion']);
+    expect(defaultOffCategoriesForJobTitle('Lawn & Pest Technician')).toEqual([]);
+    expect(defaultOffCategoriesForJobTitle('Exclusion Specialist')).toEqual([]);
+    expect(defaultOffCategoriesForJobTitle('')).toEqual([]);
+
+    const conn = fakeConn();
+    await seedNewHireCapabilities(conn, 'tech-pest', { jobTitle: 'Pest Control Technician' });
+    expect(conn.writes).toHaveLength(1);
+    const byCat = Object.fromEntries(conn.writes[0].map((r) => [r.service_category, r]));
+    expect(byCat.lawn.active).toBe(false);
+    expect(byCat.exclusion.active).toBe(false);
+    expect(byCat.general.active).toBe(true);
+    expect(byCat.mosquito.active).toBe(true);
+    expect(byCat.rodent.active).toBe(true);
+    expect(byCat.termite.active).toBe(true);
+  });
 });

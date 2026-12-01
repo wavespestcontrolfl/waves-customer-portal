@@ -1303,9 +1303,8 @@ async function createTechnician(req, res, next) {
       if (insertRow.pay_rate != null) {
         await auditPayRateChange(trx, req, { id: tech.id, pay_rate: null }, { pay_rate: insertRow.pay_rate });
       }
-      // Every hire starts able to take every service, pending review — the
-      // Team tab's Capabilities editor is where a category becomes Qualified.
-      await seedNewHireCapabilities(trx, tech.id);
+      // Seed capabilities at review_required; pest-only titles start with lawn and exclusion off.
+      await seedNewHireCapabilities(trx, tech.id, { jobTitle: tech.job_title });
       return { tech };
     });
     const rejected = conflictResponse(res, outcome);

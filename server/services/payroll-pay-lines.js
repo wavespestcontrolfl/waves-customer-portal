@@ -95,6 +95,8 @@ const KIND_WORDS = {
 const MAX_NOTE = 500;
 const MAX_AMOUNT_CENTS = 10000000;
 const MAX_SPAN_DAYS = 366;
+// Flat anniversary stay bonuses can cover up to 5 years (Yr 1 / Yr 3 / Yr 5) under 29 CFR 778.209.
+const MAX_STAY_BONUS_SPAN_DAYS = 1830;
 const MAX_LISTED = 500;
 
 // GATE_PAYROLL_PAY_LINES, read at call time. The typeof guard keeps a test mock of
@@ -206,8 +208,9 @@ function checkSpan(v) {
   if (hasFrom !== hasTo) throw new PayrollError(400, 'Give both dates the pay covers, or neither');
   if (!hasFrom) return { coversFrom: null, coversTo: null };
   if (v.coversFrom > v.coversTo) throw new PayrollError(400, 'The first covered date cannot be after the last');
-  if (addStaffWorkDays(v.coversFrom, MAX_SPAN_DAYS) < v.coversTo) {
-    throw new PayrollError(400, `The pay can cover at most ${MAX_SPAN_DAYS} days`);
+  const maxSpanDays = v.kind === 'stay_bonus' ? MAX_STAY_BONUS_SPAN_DAYS : MAX_SPAN_DAYS;
+  if (addStaffWorkDays(v.coversFrom, maxSpanDays) < v.coversTo) {
+    throw new PayrollError(400, `The pay can cover at most ${maxSpanDays} days`);
   }
   if (v.earnedWeekStart < staffWeekStartForWorkDate(v.coversTo)) {
     throw new PayrollError(400, 'Pick the week that holds the last covered date, or a later week');
@@ -543,6 +546,9 @@ module.exports = {
   techRewardsOwnKey,
   techRewardsOwnedSql,
   KIND_WORDS,
+  MAX_SPAN_DAYS,
+  MAX_STAY_BONUS_SPAN_DAYS,
+  checkSpan,
   payLinesOn,
   priceCheckLines,
   listPayLines,

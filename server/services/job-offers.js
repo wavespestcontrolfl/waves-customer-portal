@@ -1667,8 +1667,9 @@ async function makeStaffRecord(offerId) {
       job_title: offer.job_title,
       employment_type: 'w2',
     }).returning('id');
-    // Every hire starts able to take every service, pending review (as a row added on the Team tab does).
-    await require('./technician-capabilities').seedNewHireCapabilities(trx, tech.id);
+    // Pest-only hires start with lawn and exclusion switched off (owner 2026-11-22 split);
+    // other titles seed every category at review_required.
+    await require('./technician-capabilities').seedNewHireCapabilities(trx, tech.id, { jobTitle: offer.job_title });
     // Ids only: no name, email, phone or pay in the audit row.
     await require('./audit-log').recordAuditEvent({
       trx, critical: true, actor_type: 'system', actor_id: null,
