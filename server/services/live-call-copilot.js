@@ -27,7 +27,7 @@ const logger = require('./logger');
 const { scrubPans } = require('../utils/pan-scrub');
 const { redactAccessCodes } = require('./context-aggregator');
 const { etDateString, addETDays } = require('../utils/datetime-et');
-const { dateOnlyString } = require('../utils/date-only');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 const { loadBookableCallServices } = require('./call-booking-catalog');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
@@ -529,7 +529,7 @@ function formatHourLabel(hhmm) {
 
 function toSlotOption(slot, speakSlotFn) {
   const s = Object(slot);
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(s.date || '')) ? String(s.date) : null;
+  const date = validDateOnly(String(s.date || '')) ? String(s.date) : null;
   const rawTime = s.start_time || s.window_start || s.start || s.start_label;
   const windowStart = normalizeWholeHour(rawTime);
   if (!date || !windowStart || typeof speakSlotFn !== 'function') return null;
