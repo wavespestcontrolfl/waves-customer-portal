@@ -47,7 +47,7 @@ const CHAIN_METHODS = [
 ];
 
 function setupDb({ first = {}, select = {} } = {}) {
-  const state = { updates: [], inserts: [], deletes: [], increments: [] };
+  const state = { updates: [], inserts: [], deletes: [], increments: [], selects: [] };
   const firstQ = Object.fromEntries(Object.entries(first).map(([k, v]) => [k, [...v]]));
   const selectQ = Object.fromEntries(Object.entries(select).map(([k, v]) => [k, [...v]]));
 
@@ -63,7 +63,10 @@ function setupDb({ first = {}, select = {} } = {}) {
       const q = firstQ[table];
       return q && q.length ? q.shift() : null;
     });
-    b.select = jest.fn(() => b);
+    b.select = jest.fn((...cols) => {
+      state.selects.push({ table, cols });
+      return b;
+    });
     b.then = (resolve, reject) => {
       const q = selectQ[table];
       return Promise.resolve(q && q.length ? q.shift() : []).then(resolve, reject);
@@ -268,6 +271,7 @@ describe('spam-blocker outbound thread protection', () => {
       first: {
         blocked_email_senders: [
           { id: 'blk-chamber', email_address: 'rep@localchamber.example', reason: 'spam_auto', gmail_filter_id: null },
+          null,
           { id: 'blk-chamber', email_address: 'rep@localchamber.example', reason: 'spam_auto', gmail_filter_id: null },
         ],
       },
@@ -288,6 +292,34 @@ describe('spam-blocker outbound thread protection', () => {
 
     expect(blocked).toBe(false);
     expect(state.deletes).toContain('blocked_email_senders');
+  });
+
+  test('isBlocked keeps an overlapping MANUAL domain block enforced even on an outbound thread with a stale spam_auto exact block', async () => {
+    const state = setupDb({
+      first: {
+        blocked_email_senders: [
+          { id: 'blk-auto-exact', email_address: 'rep@spamdomain.example', reason: 'spam_auto', gmail_filter_id: null },
+          { id: 'blk-manual-domain', email_address: null, domain: 'spamdomain.example', reason: 'Manual block', gmail_filter_id: null },
+        ],
+      },
+      select: {
+        emails: [
+          [{ to_address: 'rep@spamdomain.example', cc_address: null, bcc_address: null }],
+        ],
+      },
+    });
+
+    const blocked = await isBlocked('rep@spamdomain.example', {
+      gmailId: 'g-reply-overlap',
+      gmailThreadId: 'thread-overlap-1',
+      authResults: AUTH_FOR('spamdomain.example'),
+      receivedAt: new Date('2026-11-29T22:06:00Z'),
+    });
+
+    expect(blocked).toBe(true);
+    expect(state.deletes).toHaveLength(0);
+    expect(gmailClient.modifyLabels).not.toHaveBeenCalled();
+    expect(state.increments).toHaveLength(1);
   });
 
   test('isBlocked keeps a MANUAL block enforced even on an outbound thread', async () => {
@@ -341,5 +373,43 @@ describe('spam-blocker outbound thread protection', () => {
       fromAddress: 'bob@gmail.com',
       authResults: AUTH_FOR('gmail.com'),
     })).resolves.toBe(false);
+  });
+
+  test('sweepQuarantine selects thread/auth/received_at so deferred blocking skips Waves-initiated threads', async () => {
+    const { sweepQuarantine } = require('../services/email/inbox-hygiene');
+    const state = setupDb({
+      select: {
+        emails: [
+          [], // stuck spam_trashing
+          [], // stale spam_reclassifying
+          [], // stranded cancels
+          [], // stale spam_trashed_blocking
+          [], // block_pending retry
+          [], // ambiguous quarantine
+          [{
+            id: 'e-quar-thread',
+            gmail_id: 'g-quar-thread',
+            gmail_thread_id: 'thread-waves-99',
+            from_address: 'rep@partner.example',
+            received_at: new Date('2026-11-29T12:00:00Z'),
+            authentication_results: AUTH_FOR('partner.example'),
+          }], // aged quarantined rows
+          [{ to_address: 'rep@partner.example', cc_address: null, bcc_address: null }], // prior Waves SENT in thread
+        ],
+      },
+    });
+    gmailClient.getMessageLabels.mockResolvedValueOnce(['Label_Quarantine']);
+
+    const result = await sweepQuarantine(new Date('2026-12-01T12:00:00Z'));
+
+    expect(result.trashed).toBe(1);
+    expect(state.inserts.filter((i) => i.table === 'blocked_email_senders')).toHaveLength(0);
+    const threadAwareSelects = state.selects.filter(
+      (s) => s.table === 'emails'
+        && s.cols.includes('gmail_thread_id')
+        && s.cols.includes('authentication_results')
+        && s.cols.includes('received_at')
+    );
+    expect(threadAwareSelects).toHaveLength(3);
   });
 });

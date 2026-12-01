@@ -164,7 +164,7 @@ async function sweepQuarantine(now = new Date()) {
   const stuck = await db('emails')
     .where('auto_action', 'spam_trashing')
     .where('updated_at', '<', claimGraceCutoff)
-    .select('id', 'gmail_id', 'from_address');
+    .select('id', 'gmail_id', 'from_address', 'gmail_thread_id', 'authentication_results', 'received_at');
   for (const row of stuck) {
     try {
       const labels = await gmailClient.getMessageLabels(row.gmail_id);
@@ -353,7 +353,7 @@ async function sweepQuarantine(now = new Date()) {
   const blockPending = await db('emails')
     .where('auto_action', 'spam_trashed_block_pending')
     .where('updated_at', '<', claimGraceCutoff)
-    .select('id', 'gmail_id', 'from_address');
+    .select('id', 'gmail_id', 'from_address', 'gmail_thread_id', 'authentication_results', 'received_at');
   for (const row of blockPending) {
     await settleDeferredBlock(row);
   }
@@ -380,7 +380,7 @@ async function sweepQuarantine(now = new Date()) {
   const rows = await db('emails')
     .where('auto_action', 'spam_quarantined')
     .where('quarantined_at', '<', cutoff)
-    .select('id', 'gmail_id', 'from_address', 'authentication_results');
+    .select('id', 'gmail_id', 'from_address', 'gmail_thread_id', 'authentication_results', 'received_at');
   for (const row of rows) {
     try {
       // The sender may have BECOME a customer/live lead during the undo

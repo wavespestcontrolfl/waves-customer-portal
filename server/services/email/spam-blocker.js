@@ -752,22 +752,43 @@ async function reconcileStaleAutoBlocks() {
   return counts;
 }
 
-async function shouldBypassAutoBlockForThread(blockRow, { gmailThreadId, normalized, authResults, receivedAt, gmailId, unwind }) {
+async function shouldBypassAutoBlockForThread(blockRow, { gmailThreadId, normalized, authResults, receivedAt }) {
   if (!blockRow || blockRow.reason !== 'spam_auto' || !gmailThreadId) return false;
-  const inWavesThread = await hasWavesOutboundToSenderInThread({
+  return hasWavesOutboundToSenderInThread({
     gmailThreadId,
     fromAddress: normalized,
     authResults,
     receivedAt,
   });
-  if (!inWavesThread) return false;
-  if (unwind) await removeStaleAutoBlock(normalized, { untrashGmailId: gmailId });
+}
+
+async function findApplicableManualDomainBlock(domain) {
+  if (isProtectedDomain(domain)) return null;
+  if (await db('vendor_email_domains').where('domain', domain).first()) return null;
+  const domainBlock = await db('blocked_email_senders')
+    .where('domain', domain)
+    .whereNull('email_address')
+    .first();
+  return domainBlock && domainBlock.reason !== 'spam_auto' ? domainBlock : null;
+}
+
+async function resolveExactBlock(exactBlocked, domain, threadCtx) {
+  if (await shouldBypassAutoBlockForThread(exactBlocked, threadCtx)) {
+    const manualDomainBlock = await findApplicableManualDomainBlock(domain);
+    if (manualDomainBlock) {
+      await db('blocked_email_senders').where({ id: manualDomainBlock.id }).increment('blocked_count', 1);
+      return true;
+    }
+    await removeStaleAutoBlock(threadCtx.normalized, { untrashGmailId: threadCtx.gmailId });
+    return false;
+  }
+  await db('blocked_email_senders').where({ id: exactBlocked.id }).increment('blocked_count', 1);
   return true;
 }
 
-async function enforceOrBypassBlockRow(blockRow, threadCtx) {
-  if (await shouldBypassAutoBlockForThread(blockRow, threadCtx)) return false;
-  await db('blocked_email_senders').where({ id: blockRow.id }).increment('blocked_count', 1);
+async function enforceOrBypassDomainBlock(domainBlock, threadCtx) {
+  if (await shouldBypassAutoBlockForThread(domainBlock, threadCtx)) return false;
+  await db('blocked_email_senders').where({ id: domainBlock.id }).increment('blocked_count', 1);
   return true;
 }
 
@@ -833,7 +854,7 @@ async function isBlocked(fromAddress, { gmailId = null, gmailThreadId = null, au
   // is not an identity — one bad sender at a vendor domain stays blocked).
   // An authenticated reply on a thread Waves started unwinds a stale spam_auto block.
   const threadCtx = { gmailThreadId, normalized, authResults, receivedAt, gmailId };
-  if (exactBlocked) return enforceOrBypassBlockRow(exactBlocked, { ...threadCtx, unwind: true });
+  if (exactBlocked) return resolveExactBlock(exactBlocked, domain, threadCtx);
 
   const isVendor = await db('vendor_email_domains').where('domain', domain).first();
   if (isVendor) return false;
@@ -841,7 +862,7 @@ async function isBlocked(fromAddress, { gmailId = null, gmailThreadId = null, au
   if (isProtectedDomain(domain)) return false;
 
   const blocked = await db('blocked_email_senders').where('domain', domain).first();
-  if (blocked) return enforceOrBypassBlockRow(blocked, { ...threadCtx, unwind: false });
+  if (blocked) return enforceOrBypassDomainBlock(blocked, threadCtx);
   return false;
 }
 
