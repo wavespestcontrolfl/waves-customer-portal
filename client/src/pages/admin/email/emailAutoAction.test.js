@@ -19,4 +19,30 @@ describe("autoActionNote", () => {
     expect(autoActionNote({ classification: "vendor_invoice", auto_action: "invoice_detected:unauthenticated" }))
       .toEqual({ text: "Invoice — check sender, not logged", needsReview: true });
   });
+  it("reflects real newsletter auto_action instead of always saying Unsubscribed", () => {
+    expect(autoActionNote({ classification: "marketing_newsletter", auto_action: "newsletter_kept" }))
+      .toEqual({ text: "Kept in inbox", needsReview: false });
+    expect(autoActionNote({ classification: "marketing_newsletter", auto_action: "newsletter_skipped_known_vendor" }))
+      .toEqual({ text: "Known sender — kept", needsReview: false });
+    expect(autoActionNote({ classification: "marketing_newsletter", auto_action: "newsletter_archived" }))
+      .toEqual({ text: "Archived", needsReview: false });
+    expect(autoActionNote({ classification: "marketing_newsletter", auto_action: "newsletter_unsubscribed:one_click" }))
+      .toEqual({ text: "Unsubscribed", needsReview: false });
+  });
+  it("reflects real spam auto_action and flags Spam Hold for review", () => {
+    expect(autoActionNote({ classification: "spam", auto_action: "spam_quarantined" }))
+      .toEqual({ text: "Spam Hold — trashes 8 PM", needsReview: true });
+    expect(autoActionNote({ classification: "spam", auto_action: "spam_quarantine_failed" }))
+      .toEqual({ text: "Spam Hold failed — check", needsReview: true });
+    expect(autoActionNote({ classification: "spam", auto_action: "spam_low_confidence_kept" }))
+      .toEqual({ text: "Low spam score — kept", needsReview: false });
+    expect(autoActionNote({ classification: "spam", auto_action: "spam_skipped_outbound_thread" }))
+      .toEqual({ text: "Active thread — kept", needsReview: false });
+    expect(autoActionNote({ classification: "spam", auto_action: "spam_skipped_transactional" }))
+      .toEqual({ text: "Account/listing mail — kept", needsReview: false });
+    expect(autoActionNote({ classification: "spam", auto_action: "quarantine_restored" }))
+      .toEqual({ text: "Restored to inbox", needsReview: false });
+    expect(autoActionNote({ classification: "spam", auto_action: "blocked_sender_trashed" }))
+      .toEqual({ text: "Blocked & trashed", needsReview: false });
+  });
 });

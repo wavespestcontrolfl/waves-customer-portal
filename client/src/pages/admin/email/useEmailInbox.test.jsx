@@ -231,4 +231,35 @@ describe("useEmailInbox opening a linked email", () => {
     expect(updated).toMatchObject({ classification: "complaint", auto_action: "complaint_flagged", is_starred: true });
     expect(adminFetch.mock.calls.filter(([p]) => p === "/api/admin/email/stats").length).toBeGreaterThan(statsBefore);
   });
+
+  it("handleBlockSender blocks the normalized sender address via POST /api/admin/email/block and surfaces errors", async () => {
+    adminFetch.mockImplementation((path, opts) => {
+      if (path.startsWith("/api/admin/email/oauth/status")) return json({ connected: true });
+      if (path.startsWith("/api/admin/email/inbox")) return json({ emails: [], total: 0 });
+      if (path === "/api/admin/email/block") {
+        const body = JSON.parse(opts.body);
+        if (body.email_address === "protected@customer.example") {
+          return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error: "Cannot block a protected sender" }) });
+        }
+        return json({ id: "blk-1", email_address: body.email_address });
+      }
+      return json({});
+    });
+    const wrapper = ({ children }) => <MemoryRouter initialEntries={["/admin/communications"]}>{children}</MemoryRouter>;
+    const { result } = renderHook(() => useEmailInbox(true, () => {}), { wrapper });
+    await flush();
+
+    await act(async () => {
+      await result.current.handleBlockSender({ id: "m-spam", from_address: "Cold Pitch <Spam@Cold.Example>" });
+    });
+    const blockCall = adminFetch.mock.calls.find(([p]) => p === "/api/admin/email/block");
+    expect(JSON.parse(blockCall[1].body)).toMatchObject({ email_address: "spam@cold.example", domain: null });
+    expect(result.current.actionFeedback).toMatchObject({ error: false });
+    expect(result.current.actionFeedback.message).toContain("spam@cold.example");
+
+    await act(async () => {
+      await result.current.handleBlockSender({ id: "m-cust", from_address: "protected@customer.example" });
+    });
+    expect(result.current.actionFeedback).toEqual({ error: true, message: "Cannot block a protected sender" });
+  });
 });

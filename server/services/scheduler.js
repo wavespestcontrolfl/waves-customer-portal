@@ -8055,10 +8055,11 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // DAILY 6:50 AM — Inbox hygiene: quarantine sweep + spam-folder rescue.
-  // Runs before the 7:30 digest so the digest reports what actually happened.
+  // DAILY 8:00 PM — Inbox hygiene: quarantine sweep + spam-folder rescue.
+  // Runs AFTER the 7:00 AM morning action list (owner Option A 2026-12-01) so
+  // staff have the full business day to rescue any false positive before trash.
   // =========================================================================
-  cron.schedule('50 6 * * *', async () => {
+  cron.schedule('0 20 * * *', async () => {
     try {
       // runExclusive: overlapping Railway instances scanning the same Spam
       // ids would double-insert rescue/review notifications.
@@ -8094,9 +8095,9 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // DAILY 7:30 AM — Morning email digest notification
+  // DAILY 7:00 AM — Morning email action list & digest notification
   // =========================================================================
-  cron.schedule('30 7 * * *', async () => {
+  cron.schedule('0 7 * * *', async () => {
     try {
       // runExclusive: a deploy overlap at 7:30 must not post the digest twice
       // (and job_health now records this job). The dedupeKey below is the second line of defense.
@@ -8153,19 +8154,15 @@ function initScheduledJobs() {
           && !String(e.draft_gmail_id).startsWith('auto_sent:')).length;
         if (drafted > 0) parts.push(`${drafted} repl${drafted > 1 ? 'ies' : 'y'} drafted`);
 
-        // Follow-up nudges: inbound conversation mail nobody has answered.
-        // Failure here must not kill the digest \u2014 nudges degrade to absent.
-        let nudgeLines = '';
+        // Action sections: unanswered leads/customers (2h+), urgent vendor/account
+        // items, and Spam Hold preview (before 8:00 PM sweep). Isolated so one
+        // query failure degrades its section without blocking the digest.
+        let actionSections = { hasActionItems: false, text: '' };
         try {
-          const { collectUnansweredNudges } = require('./email/inbox-hygiene');
-          const nudges = await collectUnansweredNudges();
-          if (nudges.length) {
-            nudgeLines = ` Awaiting your reply: ${nudges
-              .map((n) => `${n.from_name || n.from_address} ("${(n.subject || '(no subject)').slice(0, 40)}")`)
-              .join('; ')}.`;
-          }
+          const { collectMorningDigestActionSections } = require('./email/inbox-hygiene');
+          actionSections = await collectMorningDigestActionSections();
         } catch (e) {
-          logger.warn(`[email-digest] nudge collection failed: ${e.message}`);
+          logger.warn(`[email-digest] action section collection failed: ${e.message}`);
         }
 
         // Through NotificationService (not a raw insert) so the admin bell
@@ -8173,13 +8170,13 @@ function initScheduledJobs() {
         await require('./notification-service').notifyAdmin(
           'email_digest',
           'Morning Email Digest',
-          `${emails.length} emails overnight. ${parts.join(', ')}.${nudgeLines} Check /admin/email for details.`,
+          `${emails.length} emails overnight. ${parts.join(', ')}.${actionSections.text} Check /admin/email for details.`,
           {
             icon: '\uD83D\uDCE7',
             link: '/admin/email',
             // One digest per ET morning, even if the tick runs twice.
             dedupeKey: `email-digest:${etDateString()}`,
-            metadata: { severity: (unreadCount > 10 || nudgeLines || quarantineIssues > 0) ? 'high' : 'low' },
+            metadata: { severity: (unreadCount > 10 || actionSections.hasActionItems || quarantineIssues > 0) ? 'high' : 'low' },
           },
         );
 

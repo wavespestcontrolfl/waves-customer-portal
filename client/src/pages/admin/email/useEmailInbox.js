@@ -9,6 +9,33 @@ const SEARCH_DEBOUNCE_MS = 300;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DOMAIN_RE = /^(?!-)(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}$/i;
 
+function extractSenderEmail(raw) {
+  const text = String(raw || "").trim();
+  const angle = text.match(/<([^<>]+)>/);
+  const candidate = (angle ? angle[1] : text).trim().toLowerCase();
+  return EMAIL_RE.test(candidate) ? candidate : "";
+}
+
+function parseBlockTarget(override, blockInput) {
+  if (override && typeof override === "object" && typeof override.value === "string") {
+    return {
+      value: override.value,
+      isOverride: true,
+      actionKey: override.actionKey,
+      successMessage: override.successMessage,
+      fallbackError: override.fallbackError,
+    };
+  }
+  const value = blockInput.trim().toLowerCase().replace(/^@/, "");
+  return {
+    value,
+    isOverride: false,
+    actionKey: "block",
+    successMessage: "Sender blocked.",
+    fallbackError: "Could not block the sender. Try again.",
+  };
+}
+
 export default function useEmailInbox(active, clearDraftResult) {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -372,6 +399,7 @@ export default function useEmailInbox(active, clearDraftResult) {
       }
       loadStats();
       loadDigest();
+      if (filter === "quarantine") loadEmails();
       setActionFeedback({ message: "Email reclassified." });
     } catch {
       setActionFeedback({ error: true, message: "Could not reclassify the email. Try again." });
@@ -379,8 +407,9 @@ export default function useEmailInbox(active, clearDraftResult) {
   };
 
 
-  const handleBlock = async () => {
-    const value = blockInput.trim().toLowerCase().replace(/^@/, "");
+  const handleBlock = async (override = null) => {
+    const target = parseBlockTarget(override, blockInput);
+    const { value, isOverride, actionKey, successMessage, fallbackError } = target;
     if (!value) return;
     const isEmail = value.includes("@");
     if (
@@ -390,7 +419,7 @@ export default function useEmailInbox(active, clearDraftResult) {
       setActionFeedback({ error: true, message: "Enter a valid email address or domain, like bad@example.com or example.com." });
       return;
     }
-    if (!beginAction("block")) return;
+    if (!beginAction(actionKey)) return;
     try {
       const response = await adminFetch("/api/admin/email/block", {
         method: "POST",
@@ -400,14 +429,35 @@ export default function useEmailInbox(active, clearDraftResult) {
           reason: "Manual block from admin portal",
         }),
       });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      setBlockInput("");
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        setActionFeedback({
+          error: true,
+          message: typeof data?.error === "string" && data.error.trim() ? data.error : fallbackError,
+        });
+        return;
+      }
+      if (!isOverride) setBlockInput("");
       loadBlocked();
-      setActionFeedback({ error: Boolean(data.warning), message: data.warning || "Sender blocked." });
+      loadStats();
+      setActionFeedback({ error: Boolean(data?.warning), message: data?.warning || successMessage });
     } catch {
-      setActionFeedback({ error: true, message: "Could not block the sender. Try again." });
+      setActionFeedback({ error: true, message: fallbackError });
     } finally { finishAction(); }
+  };
+
+  const handleBlockSender = async (email) => {
+    const addr = extractSenderEmail(email?.from_address);
+    if (!addr) {
+      setActionFeedback({ error: true, message: "Could not read a valid sender email address to block." });
+      return;
+    }
+    await handleBlock({
+      value: addr,
+      actionKey: `block:${email.id}`,
+      successMessage: `Blocked ${addr}. Future emails from this sender will go to Trash.`,
+      fallbackError: "Could not block this sender. Try again.",
+    });
   };
 
   const handleUnblock = async (id) => {
@@ -500,6 +550,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     handleReclassify,
     reclassifyLabels,
     handleBlock,
+    handleBlockSender,
     handleUnblock,
     handleDownloadAttachment,
     loadStats,

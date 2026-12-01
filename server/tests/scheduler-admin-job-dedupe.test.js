@@ -128,8 +128,8 @@ describe('morning email digest', () => {
     db.mockImplementation(baseDb);
   });
 
-  test('runs under its own lock and raises the bell under a per-ET-day dedupeKey', async () => {
-    const tick = tickFor('30 7 * * *', 'email-digest-daily');
+  test('runs at 7:00 AM ET under its own lock with per-ET-day dedupeKey', async () => {
+    const tick = tickFor('0 7 * * *', 'email-digest-daily');
     useMailboxDb();
     await tick();
     expect(runExclusive).toHaveBeenCalledWith('email-digest-daily', expect.any(Function));
@@ -140,16 +140,20 @@ describe('morning email digest', () => {
     expect(opts).toMatchObject({ link: '/admin/email' });
   });
 
+  test('inbox-hygiene quarantine sweep runs at 8:00 PM ET (after the 7:00 AM morning action list)', () => {
+    expect(tickFor('0 20 * * *', 'inbox-hygiene')).toEqual(expect.any(Function));
+  });
+
   test('a tick another instance already holds posts nothing', async () => {
     runExclusive.mockResolvedValue({ skipped: true, reason: 'lease_held' });
-    const tick = tickFor('30 7 * * *', 'email-digest-daily');
+    const tick = tickFor('0 7 * * *', 'email-digest-daily');
     useMailboxDb();
     await tick();
     expect(notifyAdmin).not.toHaveBeenCalled();
   });
 
   test('counts only real Gmail drafts: a claim, a settled thread or a refused draft is not one', async () => {
-    const tick = tickFor('30 7 * * *', 'email-digest-daily');
+    const tick = tickFor('0 7 * * *', 'email-digest-daily');
     const rows = ['r-123', 'pending', 'reconciled_existing_draft', 'reconciled_replied', 'refused_blank', 'refused_verifier', null]
       .map((draftId, i) => ({ id: `e${i}`, draft_gmail_id: draftId }));
     db.mockImplementation(() => {
