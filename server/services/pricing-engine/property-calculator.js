@@ -548,6 +548,39 @@ function resolveMosquitoLotCategory(property = {}, areaResolution = resolveMosqu
   };
 }
 
+// Owner ruling 2026-12-01 ("mosquito flat 10"): Mosquito barrier pricing applies
+// a flat +10% water factor only when water actually touches or borders the yard
+// (ON_PROPERTY / ADJACENT, a county-recorded dock, or an explicit Admin Yes/No
+// override). Distant neighborhood ponds (WITHIN_200FT / WITHIN_500FT /
+// RETENTION_NEARBY) do not add the water surcharge on Mosquito.
+const MOSQUITO_TOUCHING_WATER_DISTANCES = new Set(['ON_PROPERTY', 'ADJACENT']);
+const MOSQUITO_NON_TOUCHING_WATER_DISTANCES = new Set(['WITHIN_200FT', 'WITHIN_500FT']);
+const MOSQUITO_TOUCHING_WATER_TYPES = new Set([
+  'POND_ON_PROPERTY', 'CANAL_ADJACENT', 'LAKE_ADJACENT', 'WETLAND_ADJACENT', 'ADJACENT',
+]);
+
+function mosquitoYardTouchingWater(property = {}) {
+  const f = property.features || {};
+  if (property.nearWaterManualOverride === true) {
+    return Boolean(f.nearWater);
+  }
+  if (property.hasDock === true) return true;
+
+  const dist = String(property.waterDistance || '').trim().toUpperCase();
+  const prox = String(property.waterProximity || property.nearWater || '').trim().toUpperCase();
+
+  if (MOSQUITO_TOUCHING_WATER_DISTANCES.has(dist)) {
+    return prox !== 'NONE' && prox !== 'NO';
+  }
+  if (MOSQUITO_NON_TOUCHING_WATER_DISTANCES.has(dist)) {
+    return false;
+  }
+  if (MOSQUITO_TOUCHING_WATER_TYPES.has(prox)) return true;
+  if (prox === 'RETENTION_NEARBY' || prox === 'NONE' || prox === 'NO') return false;
+
+  return Boolean(f.nearWater);
+}
+
 function calculatePropertyProfile(input) {
   const explicitFootprint = toPositiveNumber(input.footprintSqFt ?? input.footprint);
   // footprintUnknown = an association aggregate with unknown stories — the
@@ -738,7 +771,10 @@ function calculatePropertyProfile(input) {
       .filter((key) => typeof input[key] === 'boolean').map((key) => [key, input[key]])),
     roofType: input.roofType || null,
     nearWater: input.nearWater || (features.nearWater ? 'CLOSE' : 'NONE'),
+    waterProximity: input.waterProximity,
     waterDistance: input.waterDistance || null,
+    hasDock: Boolean(input.hasDock),
+    nearWaterManualOverride: Boolean(input.nearWaterManualOverride),
     isHOA: !!input.isHOA,
     hoaFee: input.hoaFee || null,
     isRental: !!input.isRental,
@@ -772,5 +808,6 @@ module.exports = {
   // INPUTS into features derives them exactly as normalizeFeatureInputs
   // does, instead of hand-rolling a denylist that misses a spelling.
   hasPresenceValue,
+  mosquitoYardTouchingWater,
   resolveMosquitoTreatableArea, resolveMosquitoLotCategory, calculatePropertyProfile,
 };

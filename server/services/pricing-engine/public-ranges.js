@@ -219,29 +219,23 @@ function buildRows() {
   }));
 
   // Base and heavier-pressure residential feature sets — the pricer's
-  // pressure multiplier (trees, pool, irrigation) raises per-application
-  // prices above a bare-lot sweep on a typical home.
+  // pressure multiplier (trees, pool, yard-touching water) raises
+  // per-application prices above a bare-lot sweep on a typical home.
+  // Owner ruling 2026-12-01: Mosquito uses flat +10% for yard-touching water
+  // (no graduated water multiplier, no irrigation surcharge).
   const MOSQUITO_PROFILES = [
     { trees: 'light' },
-    { trees: 'moderate', pool: true, irrigation: true },
+    { trees: 'moderate', pool: true, nearWater: true },
   ];
-  // 82% of looked-up homes have no water, a neighborhood retention pond, or
-  // an adjacent lake — the property lookup's graduated water multipliers for
-  // those (calcMosquitoWaterMult in routes/property-lookup-v2.js). Pond,
-  // canal, and wetland frontage price higher.
-  const TYPICAL_MOSQUITO_WATER_MULTS = [1.0, 1.25, 1.3];
   add('mosquito_program', () => rangeRow({
     key: 'mosquito_program',
     name: 'Mosquito Program',
     unit: 'per application',
     values: sweepValues(
-      TYPICAL_LOTS.flatMap((lotSqFt) => MOSQUITO_PROFILES.flatMap((features) =>
-        TYPICAL_MOSQUITO_WATER_MULTS.map((mosquitoWaterMult) => ({ lotSqFt, features, mosquitoWaterMult })))),
-      ({ lotSqFt, features, mosquitoWaterMult }) => sp.priceMosquito(
-        { footprint: MEDIAN_FOOTPRINT, lotSqFt, features },
-        { modifiers: { mosquitoWaterMult } }),
+      TYPICAL_LOTS.flatMap((lotSqFt) => MOSQUITO_PROFILES.map((features) => ({ lotSqFt, features }))),
+      ({ lotSqFt, features }) => sp.priceMosquito({ footprint: MEDIAN_FOOTPRINT, lotSqFt, features }),
       (r) => (r.tiers || []).map((t) => t.perVisit)),
-    notes: `Seasonal (${Number((constants.MOSQUITO.tierVisits || {}).seasonal9) || 9} applications/yr) or monthly (${Number((constants.MOSQUITO.tierVisits || {}).monthly12) || 12} applications/yr) program; priced by treatable area and mosquito pressure — larger lots and heavier pressure (trees, pool, irrigation, waterfront) price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%. Optional add-ons bill annually per unit: mosquito stations $${Math.round(constants.MOSQUITO.addOns.in2CareStation.price)} each, Bti dunks $${Math.round(constants.MOSQUITO.addOns.dunkTablet.price)} each.`,
+    notes: `Seasonal (${Number((constants.MOSQUITO.tierVisits || {}).seasonal9) || 9} applications/yr) or monthly (${Number((constants.MOSQUITO.tierVisits || {}).monthly12) || 12} applications/yr) program; priced by treatable area and mosquito pressure — larger lots and heavier pressure (trees, pool, waterfront) price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%. Optional add-ons bill annually per unit: mosquito stations $${Math.round(constants.MOSQUITO.addOns.in2CareStation.price)} each, Bti dunks $${Math.round(constants.MOSQUITO.addOns.dunkTablet.price)} each.`,
   }));
 
   add('wasp_hornet_removal', () => rangeRow({

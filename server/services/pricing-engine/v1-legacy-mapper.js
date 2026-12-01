@@ -818,6 +818,7 @@ function mapV1ToLegacyShape(v1Result) {
       tierWasForced: !!mqLI.tierWasForced,
       recommendationReasons: Array.isArray(mqLI.recommendationReasons) ? mqLI.recommendationReasons : [],
       addOns: mqLI.addOns || null,
+      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(mqLI, ['legacyMosquitoWaterFlat']),
       ri,
     };
   }

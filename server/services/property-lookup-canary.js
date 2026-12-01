@@ -290,6 +290,40 @@ async function canaryStateWrittenSince(since) {
   return !!row;
 }
 
+// Read-only $0 regression check for vision confidence scale (owner 2026-12-01):
+// catches any model change that starts emitting confidenceScore on a 0..1
+// decimal scale (which Math.round collapses to 1 and breaks the 60% trust floor).
+async function checkRecentVisionConfidenceScale(conn = db) {
+  try {
+    const res = await conn.raw(`
+      SELECT COUNT(*)::int AS decimal_count
+      FROM property_lookups
+      WHERE updated_at >= NOW() - INTERVAL '24 hours'
+        AND (
+          (ai_analysis->>'confidenceScore' ~ '^[0-9]+(\\.[0-9]+)?$'
+            AND (ai_analysis->>'confidenceScore')::numeric > 0
+            AND (ai_analysis->>'confidenceScore')::numeric <= 1)
+          OR (enriched_snapshot->>'aiConfidence' ~ '^[0-9]+(\\.[0-9]+)?$'
+            AND (enriched_snapshot->>'aiConfidence')::numeric > 0
+            AND (enriched_snapshot->>'aiConfidence')::numeric <= 1)
+        )
+    `);
+    if (!res || !Array.isArray(res.rows)) return null;
+    const count = Number(res.rows[0]?.decimal_count || 0);
+    if (count > 0) {
+      return {
+        key: 'vision_confidence_scale',
+        status: 'regression',
+        details: [`Property lookup vision confidence: ${count} recent lookup(s) stored on 0-1 decimal scale instead of 0-100`],
+      };
+    }
+    return { key: 'vision_confidence_scale', status: 'ok', details: [] };
+  } catch (err) {
+    logger.warn('[property-lookup-canary] vision confidence scale check skipped', { code: errLabel(err) });
+    return null;
+  }
+}
+
 async function runPropertyLookupCanaryInner() {
   logger.info('[property-lookup-canary] canary started', {
     parcels: GOLDEN_PARCELS.length, addressChecks: GOLDEN_PARCELS.length, pointChecks: 1,
@@ -384,6 +418,9 @@ async function runPropertyLookupCanaryInner() {
     }
   }
 
+  // $0 read-only DB guard: catch any vision model emitting 0..1 decimal confidence.
+  checks.push(...[await checkRecentVisionConfidenceScale()].filter(Boolean));
+
   // Escalate against the persisted streak.
   const priorCounts = await loadPriorCounts(checks.map((c) => c.key));
   const stateAvailable = priorCounts !== null;
@@ -452,6 +489,7 @@ module.exports = {
     TRANSIENT_FAILURE_ALERT_THRESHOLD,
     REPING_EVERY_RUNS,
     evaluateGoldenRecord,
+    checkRecentVisionConfidenceScale,
     errLabel,
     atAlertPoint,
     decideCanaryAlert,

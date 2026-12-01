@@ -160,7 +160,6 @@ const STATIC_MAPS_ALLOWLIST = {
   'services/signed-map-image.js': 'builds KEYLESS urls for the signed proxy; imports the base from estimate-map-image',
   'routes/estimate-public.js': 'builds KEYLESS parcel-overlay URLs for the token-scoped proxy; payloads carry the proxy path only',
   'routes/property-lookup-v2.js': 'staff/tech-gated lookup + server-side vision fetches build keyed URLs; the public lookup route converts them to signed proxy URLs and scrubs the response',
-  'services/satellite-analyzer.js': 'server-side satellite vision fetch; its keyed URLs are only returned to the staff-gated lookup path',
   'services/maps/providers/google-maps-provider.js': 'basemap provider returns a keyed imageUrl for STAFF dispatch only; customer surfaces sign center/zoom instead (satellite-treatment-map.js, routes/property.js)',
 };
 

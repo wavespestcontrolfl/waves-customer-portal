@@ -8,6 +8,19 @@ These baselines are the yardstick for Sessions 3-10. A failing regression test m
 
 ---
 
+## 2026-12-01 mosquito flat +10% yard-touching water (new quotes only)
+
+Owner ruling 2026-12-01 ("mosquito flat 10"): new Mosquito quotes retire the
+graduated water multiplier (`1.20x–1.75x`) and irrigation (`+0.08`) pressure
+factor, replacing them with a flat `+10%` when water touches the yard
+(`ON_PROPERTY` / `ADJACENT`, county `hasDock`, or Admin manual override).
+Quotes saved before 2026-12-01 replay their exact original price via the
+`legacyMosquitoWaterFlat` stamp. Both `.local-baseline.json` and `.baseline.json`
+updated for the two waterfront mosquito fixtures (`mosquito_acre_waterfront_max_pressure`
+and `v1adapter_mosquito_waterfront_heavy_pressure`: annual `1884 -> 1500`,
+monthly `157 -> 125`, seasonal9 `133.5 -> 105.75`, year1 `1983 -> 1599`);
+all other baseline fixtures are unchanged.
+
 ## 2026-11-29 lawn $55/application minimum shown honestly (list price only)
 
 Discounted lawn no longer raises its crossed-out list price to reach the
