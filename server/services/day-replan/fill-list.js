@@ -509,6 +509,16 @@ async function readCandidates(conn, blocks, now, estimates, result) {
  * catalog read it (estimate-slots-public.js, service-library.js), and the 07:05 job passes it (scheduler.js
  * runOpenBlocksAlert()), so every read sees the same rows; another connection (a transaction) throws.
  */
+async function loadSameDayActiveStop(conn, { day, today, stops, techId }) {
+  if (day !== today) return null;
+  try {
+    const { loadActiveStop } = require('../scheduling/arrival-route');
+    return await loadActiveStop(conn, stops, techId);
+  } catch {
+    return null;
+  }
+}
+
 async function fillList(conn, blocks, now, { outlooks = null } = {}) {
   if (conn !== db) throw new Error('the fill list reads the main database only');
   const { estimates, unread } = await openEstimates(conn, now);
@@ -538,12 +548,15 @@ async function fillList(conn, blocks, now, { outlooks = null } = {}) {
     const { day, techId } = blocks[indexes[0]];
     const { stops, scheduleBlocks } = days.get(day);
     const own = scheduleBlocks.filter((row) => row.technician_id == null || String(row.technician_id) === techId);
+    const activeStop = await loadSameDayActiveStop(conn, { day, today, stops, techId });
     for (const { kind, id, name, candidate, from } of candidates) {
       if (!candidate.dayOpen(day)) continue;
       const { routeFits = [] } = analyzeGapCandidate(candidate, stops, {
         date: day, technicianId: techId, now, today, closed: false, home: homeFromMap(homes, techId),
         modeledDepartureMinutes: departure, targetReturnMinutes: DISPATCH_DAY_END, blocks: own,
         rampExtraMinutes: rampFromMap(rampMap, techId),
+        allowToday: day === today,
+        activeStop,
       });
       await yieldToLoop();
       const rule = rainOf.get(candidate);

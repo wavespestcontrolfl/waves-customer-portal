@@ -557,7 +557,7 @@ describe('auto-dispatch rain pass', () => {
       });
       const rows = await planRainPass({ now: now0900, db: {}, deps: d });
       expect(d.observedRain).toHaveBeenCalledTimes(1);
-      expect(rows.find((r) => r.visit.id === 'v-imm')).toMatchObject({ wet: true, reason: 'observed_rain' });
+      expect(rows.find((r) => r.visit.id === 'v-imm')).toMatchObject({ wet: true, reason: 'observed_rain', proposal: '13:00' });
       expect(rows.find((r) => r.visit.id === 'v-pm')).toMatchObject({ wet: false, reason: 'not_wet' });
     });
 

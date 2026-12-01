@@ -1183,4 +1183,25 @@ describe('fillList', () => {
     const { conn } = fakeConn({ estimates: [estimate('near')] });
     await expect(fillList(conn, [morning], NOW)).rejects.toThrow('db down');
   });
+
+  test('same-day open block fits eligible candidates after now+30m via actual-progress-aware analysis', async () => {
+    const todayNow = new Date('2040-09-10T14:15:00Z'); // Mon 10:15 AM EDT
+    const todayStr = '2040-09-10';
+    // dayStopsQuery excludes completed/cancelled in prod; remaining afternoon stop sits at 15:00
+    dayStops({ [todayStr]: [stop('late', '15:00', { window_end: '16:00' })] });
+    locations({ near: { lat: HQ.lat + 0.01, lng: HQ.lng } });
+    const { conn } = fakeConn({ estimates: [estimate('near')] });
+    const todayAfternoon = { day: todayStr, techId: TECH, start: 11 * 60, min: 4 * 60 };
+    const out = await fillList(conn, [todayAfternoon], todayNow);
+    expect(out.byBlock[0]).toHaveLength(1);
+    expect(out.byBlock[0][0].id).toBe('near');
+    expect(out.byBlock[0][0].startMin).toBeGreaterThanOrEqual(11 * 60);
+    // Existing callers without allowToday still keep the actual_progress_required guard
+    const rawAnalyze = jest.requireActual('../services/scheduling/gap-candidates').analyzeGapCandidate;
+    expect(rawAnalyze({
+      service: { id: 'e1', service_type: 'Pest Control', estimated_duration_minutes: 60, lat: HQ.lat, lng: HQ.lng },
+      preferences: { blackout: [], preferred_days: [], preferred_time_window: null },
+      holds: [], siblingDates: [], deactivated: [], prospective: true,
+    }, [], { date: todayStr, technicianId: TECH, now: todayNow, today: todayStr, closed: false }).reason).toBe('actual_progress_required');
+  });
 });

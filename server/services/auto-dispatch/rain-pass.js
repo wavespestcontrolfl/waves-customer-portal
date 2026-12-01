@@ -365,6 +365,13 @@ function observedRainForStop(date, today, reach, nowMin, ctx, point) {
   return liveRainAt(ctx.observedToday, point, ctx.nowHour);
 }
 
+function proposalFloorForStop(earliestMin, nowMin, liveObs) {
+  if (liveObs && liveObs.wet === true) {
+    return Math.max(earliestMin, nowMin + OBSERVED_RAIN_LEAD_MINUTES + 1);
+  }
+  return earliestMin;
+}
+
 // One stop's verdict: { wet: false, reason } or { wet: true, peak, proposal }.
 async function judgeStop(visit, ctx) {
   const { db, deps, today, nowMin, occupancy, day } = ctx;
@@ -390,7 +397,11 @@ async function judgeStop(visit, ctx) {
     if (peak < MOVE_PCT) return { wet: false, reason: 'not_wet', peak, dry: complete, ...advisoryFields };
   }
   const isFree = (startMin, endMin) => !occupancy.conflicts(visit, date, startMin, endMin);
-  const proposal = dryStart({ hourly, alerts, date, reach, isFree, earliestMin, dayStartMin: day.startMin, dayEndMin: day.endMin });
+  const proposal = dryStart({
+    hourly, alerts, date, reach, isFree,
+    earliestMin: proposalFloorForStop(earliestMin, nowMin, liveObs),
+    dayStartMin: day.startMin, dayEndMin: day.endMin,
+  });
   return buildWetStopVerdict({ storm, liveObs, peak, work, proposal, advisoryFields });
 }
 
