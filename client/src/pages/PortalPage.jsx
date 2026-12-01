@@ -7176,6 +7176,11 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   const [smsPrefEnabled, setSmsPrefEnabled] = useState(true);
   const [billingPrefsSaving, setBillingPrefsSaving] = useState(false);
   const [billingPrefsStatus, setBillingPrefsStatus] = useState(null); // 'saved' | 'error' | null
+  useEffect(() => {
+    if (billingPrefsStatus !== 'saved') return undefined;
+    const timer = setTimeout(() => setBillingPrefsStatus((s) => (s === 'saved' ? null : s)), 3000);
+    return () => clearTimeout(timer);
+  }, [billingPrefsStatus]);
   const [billingPrefsLoadError, setBillingPrefsLoadError] = useState(false);
   const [billingFieldSaving, setBillingFieldSaving] = useState({});
   const [receiptTextsSaving, setReceiptTextsSaving] = useState(false);
@@ -8198,7 +8203,6 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
         setBillingPrefsSaving(false);
         setPaymentSmsReenabled(false);
         setBillingPrefsStatus('saved');
-        setTimeout(() => setBillingPrefsStatus((s) => (s === 'saved' ? null : s)), 3000);
       })
       .catch(() => {
         // A silent failure here left the customer believing prefs were saved.

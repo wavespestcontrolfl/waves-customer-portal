@@ -3,6 +3,7 @@
 // belongs to a visit group; rows without one are their own stop. Pure —
 // unit-tested without React.
 import { onSiteTimeOf } from '../../lib/on-site-time';
+import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 
 // Client copy of server/services/visit-context/statuses.js
 // TERMINAL_ROW_STATUSES — keep the two in sync.
@@ -108,15 +109,42 @@ export function stopStatusLabel(stop) {
  * stores the same union; a 09-10 + 10-11 chain is one 09-11 stop) —
  * codex #3603 r1. Falls back to the primary's own window for a single row.
  */
+function parsePlannedMin(value) {
+  if (value == null || value === '' || typeof value === 'boolean') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function stopPlannedArrivalMin(rows) {
+  const live = rows.filter((m) => !TERMINAL_STATUSES.has(m.status));
+  const pool = live.length ? live : rows;
+  const vals = pool
+    .map((m) => parsePlannedMin(m?.plannedStopArrivalMin ?? m?.plannedArrivalMin))
+    .filter((v) => v != null);
+  return vals.length ? Math.min(...vals) : null;
+}
+
 export function stopWindow(stop) {
   if (!stop) return { windowStart: null, windowEnd: null, windowDisplay: null };
   if (!stop.isVisit) {
     const p = stop.primary || {};
-    return { windowStart: p.windowStart || null, windowEnd: p.windowEnd || null, windowDisplay: p.windowDisplay || null };
+    const plannedArrivalMin = stopPlannedArrivalMin([p]);
+    return {
+      windowStart: p.windowStart || null,
+      windowEnd: p.windowEnd || null,
+      windowDisplay: p.windowDisplay || null,
+      ...(plannedArrivalMin != null ? { plannedArrivalMin } : {}),
+    };
   }
   const starts = stop.services.map((s) => s.windowStart).filter(Boolean).sort();
   const ends = stop.services.map((s) => s.windowEnd).filter(Boolean).sort();
-  return { windowStart: starts[0] || null, windowEnd: ends[ends.length - 1] || null, windowDisplay: null };
+  const plannedArrivalMin = stopPlannedArrivalMin(stop.services);
+  return {
+    windowStart: starts[0] || null,
+    windowEnd: ends[ends.length - 1] || null,
+    windowDisplay: null,
+    ...(plannedArrivalMin != null ? { plannedArrivalMin } : {}),
+  };
 }
 
 /**
@@ -179,6 +207,16 @@ const fmtWindowClock = (v) => {
 };
 export const serviceWindowLabel = (service) => {
   if (!service) return null;
+  const plannedArrivalMin = parsePlannedMin(service.plannedArrivalMin ?? service.plannedStopArrivalMin);
+  if (plannedArrivalMin != null) {
+    const withPlanned = formatWindowWithPlanned({
+      windowStart: service.windowStart,
+      windowEnd: service.windowEnd,
+      plannedArrivalMin,
+      compact: true,
+    });
+    if (withPlanned) return withPlanned;
+  }
   if (service.windowDisplay) return service.windowDisplay;
   const start = fmtWindowClock(service.windowStart);
   if (!start) return null;

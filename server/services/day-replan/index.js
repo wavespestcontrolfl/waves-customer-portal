@@ -962,12 +962,49 @@ function sharedHoursInPlan(rowGroups, best) {
   return [...counts.entries()].filter(([, n]) => n >= 2).map(([h]) => h).sort((a, b) => a - b);
 }
 
+function openFigure(fig, fallback) {
+  return fig || fallback || { sellableMin: 0, slots: 0 };
+}
+
+function figureDelta(planned, ref, key) {
+  return planned && ref ? planned[key] - ref[key] : 0;
+}
+
+/**
+ * Split shadow open-time gains into apples-to-apples capacity before live day
+ * close (5:00 PM / shift end — online-bookable window) vs the extra 5:00-6:00
+ * PM office-only tail added by `home 6`.
+ */
+function shadowOpenMetrics({ sSims, sBounds, sameCloseBounds, liveStanding, livePacked }) {
+  const sNow = openTime(sSims.current, sBounds);
+  const sPacked = openTime(sSims.planned, sBounds);
+  const sNowBeforeClose = openTime(sSims.current, sameCloseBounds);
+  const sPackedBeforeClose = openTime(sSims.planned, sameCloseBounds);
+  const ref = liveStanding || livePacked || sNow;
+  const refBeforeClose = liveStanding || livePacked || sNowBeforeClose;
+  const total = openFigure(sPacked, sNow);
+  const beforeClose = openFigure(sPackedBeforeClose, sNowBeforeClose);
+  return {
+    endSavedMin: sNow && sPacked ? sNow.endMin - sPacked.endMin : 0,
+    sellableMin: total.sellableMin,
+    extraSellableMin: figureDelta(sPacked, ref, 'sellableMin'),
+    sellableMinBeforeClose: beforeClose.sellableMin,
+    extraSellableMinBeforeClose: figureDelta(sPackedBeforeClose, refBeforeClose, 'sellableMin'),
+    tailExtraSellableMin: Math.max(0, total.sellableMin - beforeClose.sellableMin),
+    slots: total.slots,
+    extraSlots: figureDelta(sPacked, ref, 'slots'),
+    slotsBeforeClose: beforeClose.slots,
+    extraSlotsBeforeClose: figureDelta(sPackedBeforeClose, refBeforeClose, 'slots'),
+    tailExtraSlots: Math.max(0, total.slots - beforeClose.slots),
+  };
+}
+
 /**
  * Pure in-memory shadow comparison for GATE_SHARED_ARRIVAL_WINDOWS=shadow:
  * evaluates shared arrival windows + `home 6` on the exact same entries/blocks
  * without changing any live plan, DB row, or spending Google API quota ($0).
  */
-function computeSharedWindowShadow(env, plan, { techId, livePacked }) {
+function computeSharedWindowShadow(env, plan, { techId, livePacked, liveStanding = null, liveBounds = null }) {
   try {
     const dateStr = plan.dayContext.dateStr;
     const sEnv = techDayEnv({ ...env, sharedWindowsMode: 'true' }, techId, dateStr);
@@ -982,11 +1019,10 @@ function computeSharedWindowShadow(env, plan, { techId, livePacked }) {
     };
     const finalShadow = drivePlanned.verdict.accepted ? baseShadow : withPackPlan(sEnv, baseShadow, { rows, techId });
     const sBounds = boundsOf(sEnv, finalShadow, techId);
+    const sameCloseBounds = liveBounds || boundsOf(env, plan, techId);
     const sSims = simsOf(sEnv, finalShadow);
-    const sNow = openTime(sSims.current, sBounds);
-    const sPacked = openTime(sSims.planned, sBounds);
     const sharedHours = sharedHoursInPlan(finalShadow.rowGroups, finalShadow.result.best);
-    const ref = livePacked || sNow;
+    const open = shadowOpenMetrics({ sSims, sBounds, sameCloseBounds, liveStanding, livePacked });
     const record = {
       mode: 'shadow',
       accepted: finalShadow.verdict.accepted === true,
@@ -995,11 +1031,7 @@ function computeSharedWindowShadow(env, plan, { techId, livePacked }) {
       sharedHours,
       sharedHourCount: sharedHours.length,
       driveSavedMin: finalShadow.verdict.savedMin || 0,
-      endSavedMin: sNow && sPacked ? sNow.endMin - sPacked.endMin : 0,
-      sellableMin: sPacked ? sPacked.sellableMin : (sNow ? sNow.sellableMin : 0),
-      extraSellableMin: ref && sPacked ? sPacked.sellableMin - ref.sellableMin : 0,
-      slots: sPacked ? sPacked.slots : (sNow ? sNow.slots : 0),
-      extraSlots: ref && sPacked ? sPacked.slots - ref.slots : 0,
+      ...open,
       returnAtMin: sSims.planned ? Math.round(sSims.planned.returnAtMin) : null,
       homeBySixEnforced: sEnv.returnByMin != null,
       changedCount: finalShadow.verdict.accepted ? (finalShadow.result.changes || []).length : 0,
@@ -1007,7 +1039,8 @@ function computeSharedWindowShadow(env, plan, { techId, livePacked }) {
     logger.info(
       `[shared-arrival-windows] shadow ${dateStr} tech=${techId} stops=${plan.entries.length} `
       + `accepted=${record.accepted} reason=${record.reason} sharedHours=${record.sharedHourCount} `
-      + `driveSaved=${record.driveSavedMin} endSaved=${record.endSavedMin} extraSlots=${record.extraSlots} `
+      + `driveSaved=${record.driveSavedMin} endSaved=${record.endSavedMin} `
+      + `extraSlotsBeforeClose=${record.extraSlotsBeforeClose} tailExtraSlots=${record.tailExtraSlots} `
       + `returnAt=${record.returnAtMin != null ? minToHhmm(record.returnAtMin) : 'none'} homeBySix=${record.homeBySixEnforced}`,
     );
     return record;
@@ -1030,8 +1063,9 @@ async function measureCloseGaps(conn, env, plan, { techId }) {
     // The plan the live apply writes (the morning notification reads it for an applied day): the drive-best plan, or
     // the pack plan on a packed day (the plan is then the pack plan, so this is its open time).
     const packed = openTime(sims.planned, bounds);
+    const liveStanding = plan.verdict?.accepted ? (packed || nowFig) : nowFig;
     const sharedWindows = resolvedSharedMode(env) === 'shadow'
-      ? computeSharedWindowShadow(env, plan, { techId, livePacked: packed })
+      ? computeSharedWindowShadow(env, plan, { techId, livePacked: packed, liveStanding, liveBounds: bounds })
       : null;
     return {
       v: 2,

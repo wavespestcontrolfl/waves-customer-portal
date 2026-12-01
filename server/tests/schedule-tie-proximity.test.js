@@ -19,8 +19,8 @@ const {
   orderStopsByTieProximity, stampTieProximityDisplayOrder, parseWindowStartMinutes, TIE_WINDOW_MINUTES,
 } = require('../services/schedule-tie-proximity');
 
-function stop(id, { windowStart = null, lat = null, lng = null } = {}) {
-  return { id, windowStart, lat, lng };
+function stop(id, { windowStart = null, lat = null, lng = null, routeOrder = null } = {}) {
+  return { id, windowStart, lat, lng, ...(routeOrder != null ? { routeOrder } : {}) };
 }
 
 function ids(result) {
@@ -162,6 +162,35 @@ describe('schedule-tie-proximity', () => {
     it('returns an empty array for no stops', () => {
       expect(orderStopsByTieProximity([])).toEqual([]);
     });
+
+    it('honors saved routeOrder on shared-hour stops even when the second stop is closer to HQ', () => {
+      const farFirst = stop('far-1', { windowStart: '08:00', lat: 50, lng: 1, routeOrder: 1 });
+      const nearSecond = stop('near-2', { windowStart: '08:00', lat: 1, lng: 1, routeOrder: 2 });
+
+      const result = orderStopsByTieProximity([nearSecond, farFirst]);
+      expect(ids(result)).toEqual(['far-1', 'near-2']);
+      expect(result.map((s) => s.displayOrder)).toEqual([0, 1]);
+    });
+
+    it('places numbered stops ahead of unnumbered ones at the same hour, and breaks equal routeOrder ties by proximity', () => {
+      const numberedFar = stop('num-far', { windowStart: '09:00', lat: 20, lng: 1, routeOrder: 2 });
+      const unnumberedNear = stop('unnum-near', { windowStart: '09:00', lat: 1, lng: 1 });
+      expect(ids(orderStopsByTieProximity([unnumberedNear, numberedFar]))).toEqual(['num-far', 'unnum-near']);
+
+      const tiedFar = stop('tied-far', { windowStart: '09:00', lat: 20, lng: 1, routeOrder: 3 });
+      const tiedNear = stop('tied-near', { windowStart: '09:00', lat: 1, lng: 1, routeOrder: 3 });
+      expect(ids(orderStopsByTieProximity([tiedFar, tiedNear]))).toEqual(['tied-near', 'tied-far']);
+    });
+
+    it('ignores non-positive or boolean routeOrder values and never lets a later hour jump an earlier hour', () => {
+      const farInvalid = { id: 'far', windowStart: '08:00', lat: 50, lng: 1, routeOrder: true };
+      const nearZero = { id: 'near', windowStart: '08:00', lat: 1, lng: 1, routeOrder: 0 };
+      expect(ids(orderStopsByTieProximity([farInvalid, nearZero]))).toEqual(['near', 'far']);
+
+      const early = stop('early', { windowStart: '08:00', lat: 1, lng: 1, routeOrder: 5 });
+      const late = stop('late', { windowStart: '14:00', lat: 1, lng: 1, routeOrder: 1 });
+      expect(ids(orderStopsByTieProximity([late, early]))).toEqual(['early', 'late']);
+    });
   });
 });
 
@@ -197,6 +226,23 @@ describe('stampTieProximityDisplayOrder (day + week feed wiring)', () => {
     // Payloads keep their shape: no coordinates leak into the week response.
     expect('lat' in byId['a-near']).toBe(false);
     expect(payloads.map((p) => p.id)).toEqual(['a-prev', 'a-far', 'b-only', 'a-near', 'unassigned']);
+  });
+
+  test('week shape honors raw row.route_order on shared hours without leaking routeOrder/coords', () => {
+    const payloads = [
+      { id: 'prev', technicianId: 't1', windowStart: '11:00' },
+      { id: 'far-first', technicianId: 't1', windowStart: '12:00' },
+      { id: 'near-second', technicianId: 't1', windowStart: '12:00' },
+    ];
+    const rows = [
+      { id: 'prev', visit_lat: prevPt.lat, visit_lng: prevPt.lng, route_order: 1 },
+      { id: 'far-first', visit_lat: farPt.lat, visit_lng: farPt.lng, route_order: 2 },
+      { id: 'near-second', visit_lat: nearPt.lat, visit_lng: nearPt.lng, route_order: 3 },
+    ];
+    stampTieProximityDisplayOrder(payloads, rows);
+    expect(payloads.map((p) => [p.id, p.displayOrder])).toEqual([['prev', 0], ['far-first', 1], ['near-second', 2]]);
+    expect('lat' in payloads[1]).toBe(false);
+    expect('routeOrder' in payloads[1]).toBe(false);
   });
 
   test('day shape: payloads carry lat/lng themselves', () => {

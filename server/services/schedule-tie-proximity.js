@@ -65,11 +65,34 @@ function driveMinutesBetween(from, to) {
   return milesToDriveMinutes(haversine(from.lat, from.lng, to.lat, to.lng));
 }
 
+/** Positive integer route_order when stamped, else null. */
+function parseRouteOrder(stop) {
+  const raw = stop?.routeOrder ?? stop?.route_order;
+  if (raw == null || raw === '' || typeof raw === 'boolean') return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * Honor saved route_order (days 1-14 planned/shared-window routes) ahead of
+ * greedy distance-from-previous so Day Grid, Route List, Drive Legs, and
+ * Mobile Schedule match Dispatch drawers and Tech Today. Fall back to full
+ * proximity tiebreaking when route_order is absent or tied.
+ */
+function pickTiePool(candidates) {
+  const ordered = candidates.filter((e) => e.routeOrder != null);
+  if (!ordered.length) return candidates;
+  let minOrder = ordered[0].routeOrder;
+  for (const e of ordered) if (e.routeOrder < minOrder) minOrder = e.routeOrder;
+  return ordered.filter((e) => e.routeOrder === minOrder);
+}
+
 /**
  * Order ONE technician's day by tie-proximity. `stops` is that tech's
  * services for a single day; each item needs at least `id`, `windowStart`,
- * `lat`, `lng`. Returns a NEW array of shallow copies in display order, each
- * carrying a 0-based `displayOrder`. Input objects are never mutated.
+ * `lat`, `lng` (and optional `routeOrder` / `route_order`). Returns a NEW
+ * array of shallow copies in display order, each carrying a 0-based
+ * `displayOrder`. Input objects are never mutated.
  *
  * `origin` is the point the FIRST pick's drive time is measured from — HQ by
  * default (owner ruling: "first stop of the day measures from HQ/office").
@@ -79,6 +102,7 @@ function orderStopsByTieProximity(stops, { origin = HQ } = {}) {
     stop,
     idx,
     startMin: parseWindowStartMinutes(stop?.windowStart),
+    routeOrder: parseRouteOrder(stop),
     coords: hasCoords(stop) ? { lat: Number(stop.lat), lng: Number(stop.lng) } : null,
   }));
 
@@ -96,10 +120,13 @@ function orderStopsByTieProximity(stops, { origin = HQ } = {}) {
     for (const e of remaining) if (e.startMin < anchor) anchor = e.startMin;
 
     const candidates = remaining.filter((e) => e.startMin <= anchor + TIE_WINDOW_MINUTES);
-    const geocodedCandidates = candidates.filter((e) => e.coords);
+    const pool = pickTiePool(candidates);
+    const geocodedCandidates = pool.filter((e) => e.coords);
 
     let next;
-    if (previous && geocodedCandidates.length > 0) {
+    if (pool.length === 1) {
+      next = pool[0];
+    } else if (previous && geocodedCandidates.length > 0) {
       next = geocodedCandidates.reduce((best, e) => {
         const drive = driveMinutesBetween(previous, e.coords);
         const bestDrive = driveMinutesBetween(previous, best.coords);
@@ -110,7 +137,7 @@ function orderStopsByTieProximity(stops, { origin = HQ } = {}) {
       // The immediately previous stop has no usable point, so proximity is
       // unknowable. Preserve the candidates' existing order rather than
       // ranking from an older stop (or reusing HQ after the first pick).
-      next = candidates[0];
+      next = pool[0];
     }
 
     remaining.splice(remaining.indexOf(next), 1);
@@ -122,8 +149,8 @@ function orderStopsByTieProximity(stops, { origin = HQ } = {}) {
 }
 
 // Stamps a per-technician `displayOrder` (schedule-tie-proximity) onto each
-// payload in place. `rows` optionally supplies coordinates by id (the week
-// feed's raw visit_lat/visit_lng) when the payloads don't carry lat/lng.
+// payload in place. `rows` optionally supplies coordinates and route_order by
+// id (the week feed's raw rows) when the payloads don't carry them.
 function stampTieProximityDisplayOrder(payloads, rows = null) {
   const rowById = rows ? new Map(rows.map((r) => [r.id, r])) : null;
   const byTech = new Map();
@@ -132,7 +159,13 @@ function stampTieProximityDisplayOrder(payloads, rows = null) {
     if (!byTech.has(p.technicianId)) byTech.set(p.technicianId, []);
     const row = rowById && rowById.get(p.id);
     byTech.get(p.technicianId).push(row
-      ? { id: p.id, windowStart: p.windowStart, lat: row.visit_lat, lng: row.visit_lng }
+      ? {
+        id: p.id,
+        windowStart: p.windowStart,
+        lat: row.visit_lat,
+        lng: row.visit_lng,
+        routeOrder: p.routeOrder ?? row.route_order ?? null,
+      }
       : p);
   });
   const orderById = new Map();

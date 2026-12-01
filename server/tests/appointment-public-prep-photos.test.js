@@ -957,11 +957,11 @@ describe('GET /api/public/appointment/:token — additive lawnPrep', () => {
   // Owner 2026-11-14, decision 1A: the watering-time line follows the policy in force on the visit's date.
   describe('wateringLine', () => {
     const prevPolicy = process.env.IRRIGATION_RESTRICTION_POLICY;
-    const VISIT = { service_type: LAWN, scheduled_date: '2026-12-01' };
+    const VISIT = { service_type: LAWN, scheduled_date: '2099-01-15' };
     const ORDER_HOURS = [{ start: '00:01', end: '04:00' }, { start: '20:00', end: '23:59' }];
     const setPolicy = (extra = {}) => {
       process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({
-        maxDaysPerWeek: 1, effectiveFrom: '2026-10-02', expiresOn: '2027-03-31', label: 'SWFWMD Modified Phase III order',
+        maxDaysPerWeek: 1, effectiveFrom: '2098-10-02', expiresOn: '2099-03-31', label: 'SWFWMD Modified Phase III order',
         hoursNote: 'on your assigned day, during your area\'s allowed hours', coverage: { counties: ['Manatee', 'Sarasota'], partial: ['Charlotte'] },
         allowedHours: ORDER_HOURS, ...extra,
       });
@@ -989,11 +989,11 @@ describe('GET /api/public/appointment/:token — additive lawnPrep', () => {
     });
 
     test('the policy is judged on the visit\'s date: expired, or not yet effective, leaves the key out', async () => {
-      setPolicy({ expiresOn: '2026-11-30' });
+      setPolicy({ expiresOn: '2099-01-14' });
       expect((await payload(VISIT)).lawnPrep).toEqual({ petsOnFile: false });
-      setPolicy({ effectiveFrom: '2026-12-02' });
+      setPolicy({ effectiveFrom: '2099-01-16' });
       expect((await payload(VISIT)).lawnPrep).toEqual({ petsOnFile: false });
-      setPolicy({ expiresOn: '2026-12-01' });
+      setPolicy({ expiresOn: '2099-01-15' });
       expect((await payload(VISIT)).lawnPrep).toHaveProperty('wateringLine');
     });
 
