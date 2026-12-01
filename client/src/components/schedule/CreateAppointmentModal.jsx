@@ -215,9 +215,14 @@ export function useAddressAskLookup(
 
 // 14-day same-property nearby-visit heads-up (owner ruling 2026-12-01):
 // advisory-only, fails quiet on fetch errors (including strict-fetch modal tests).
-function useNearbyPropertyVisits({ customerId, propertyId, date, technicianId, enabled }) {
+function useNearbyPropertyVisits({
+  selectedCustomer, propertyId, date, techMode, techId, newCallerBookMode, bookingPropertyState,
+}) {
+  const customerId = selectedCustomer?.id || '';
+  const technicianId = techMode === 'choose' && techId ? String(techId) : '';
+  const enabled = !newCallerBookMode && ['ready', 'hidden', 'error'].includes(bookingPropertyState);
   const key = customerId && enabled && date
-    ? `${customerId}|${propertyId || ''}|${date}|${technicianId || ''}`
+    ? `${customerId}|${propertyId || ''}|${date}|${technicianId}`
     : null;
   const [state, setState] = useState(null);
   useEffect(() => {
@@ -3390,11 +3395,13 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     : rodentTrappingNoticeText(trappingAnswer?.result);
 
   const nearbyPropertyVisitsList = useNearbyPropertyVisits({
-    customerId: selectedCustomer?.id,
+    selectedCustomer,
     propertyId: trappingPropertyId,
     date: trappingDate,
-    technicianId: techMode === 'choose' ? techId : '',
-    enabled: !newCallerBookMode && ['ready', 'hidden', 'error'].includes(bookingPropertyState),
+    techMode,
+    techId,
+    newCallerBookMode,
+    bookingPropertyState,
   });
 
   const doSearch = async (val) => {
