@@ -1041,38 +1041,27 @@ router.post('/models/probe', async (req, res, next) => {
   }
 });
 
-// ── Ops queue (GATE_ADMIN_OPS_QUEUE) — read-only, admin-only (router-level
-// requireAdmin).
-function opsQueueGateOn() {
-  const { gateEnvValue } = require('../config/feature-gates');
-  return gateEnvValue('GATE_ADMIN_OPS_QUEUE') === true;
-}
-
 // Hub probe: one read that tells the Agents hub which gated surfaces exist
 // (so a dark gate renders nothing new) and the product areas its area strip
-// filters by. Feature flags land as their server layers ship — ledger, runs,
-// cost and verification are the agent-control phases; queue is the existing
-// ops-queue gate. Cheap by design: no ledger read, no DB.
+// filters by. Queue, ledger, runs, and hygiene are always on (gates retired).
+// Cheap by design: no ledger read, no DB.
 router.get('/control/hub', (_req, res) => {
   res.json({
     features: {
-      queue: opsQueueGateOn(), ledger: hubRead.readGateOn(), runs: true, cost: require('../config/feature-gates').llmCostTrackingLive(), verification: false,
+      queue: true, ledger: true, runs: true, cost: require('../config/feature-gates').llmCostTrackingLive(), verification: false,
       // GATE_TYPED_DECISIONS: the Typed review tab exists only while the lane is live.
       typed: require('../config/feature-gates').typedDecisionsLive(),
-      // GATE_DATA_HYGIENE_UI: the Hygiene review tab exists only while the gate is on.
-      hygiene: require('../config/feature-gates').isEnabled('dataHygieneReviewUi') === true,
+      hygiene: true,
     },
     areas: modelSwitchboard.AREAS,
   });
 });
 
-// Control center reads (GATE_AGENT_CONTROL_READ; off → 404 like /queue so a
-// dark gate is indistinguishable from an unshipped route). Both read the
-// call ledger through services/agent-control/hub-read.js; a bad
-// ?window / ?area / ?status is a 400 from the service.
+// Control center reads (always on; read the call ledger through
+// services/agent-control/hub-read.js; a bad ?window / ?area / ?status is a
+// 400 from the service).
 router.get('/control/areas', async (req, res, next) => {
   try {
-    if (!hubRead.readGateOn()) return res.status(404).json({ error: 'Not found' });
     return res.json(await hubRead.readAreas({ window: req.query.window || undefined }));
   } catch (err) {
     if (err.status === 400) return res.status(400).json({ error: err.message });
@@ -1082,7 +1071,6 @@ router.get('/control/areas', async (req, res, next) => {
 
 router.get('/control/lanes', async (req, res, next) => {
   try {
-    if (!hubRead.readGateOn()) return res.status(404).json({ error: 'Not found' });
     return res.json(await hubRead.readLanes({
       area: req.query.area || null,
       window: req.query.window || undefined,
@@ -1095,13 +1083,9 @@ router.get('/control/lanes', async (req, res, next) => {
 });
 
 // Runs (S3): every run ledger — the canonical agent_runs family plus the
-// legacy ledgers projected through services/agent-control/sources — behind
-// the same read gate as the other control reads (404 while off). The hub
-// probe's features.runs reports canonical run writes enabled; the reads work
-// on legacy rows as well.
+// legacy ledgers projected through services/agent-control/sources.
 router.get('/control/runs', async (req, res, next) => {
   try {
-    if (!hubRead.readGateOn()) return res.status(404).json({ error: 'Not found' });
     return res.json(await runIndex.listRuns({
       lane: req.query.lane || null,
       area: req.query.area || null,
@@ -1118,7 +1102,6 @@ router.get('/control/runs', async (req, res, next) => {
 
 router.get('/control/runs/:source/:id', async (req, res, next) => {
   try {
-    if (!hubRead.readGateOn()) return res.status(404).json({ error: 'Not found' });
     const detail = await runIndex.getRun(req.params.source, req.params.id);
     if (!detail) return res.status(404).json({ error: 'Run not found' });
     return res.json(detail);
@@ -1130,7 +1113,6 @@ router.get('/control/runs/:source/:id', async (req, res, next) => {
 
 router.get('/queue', async (_req, res, next) => {
   try {
-    if (!opsQueueGateOn()) return res.status(404).json({ error: 'Not found' });
     const { getOpsQueue } = require('../services/ops-queue');
     return res.json(await getOpsQueue());
   } catch (err) { return next(err); }

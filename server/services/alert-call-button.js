@@ -14,8 +14,8 @@
 // caller (its own done-when), with its close button, or with Done.
 //
 // A row may carry one close-only button after Call (Called back on a missed call, Handled on a text thread), so it
-// keeps the close button it had before this kind. Each button follows its own gate: Call GATE_ALERT_CALL_BUTTON,
-// the close button is always served (its tap is the close_note step itself).
+// keeps the close button it had before this kind. Both Call and the close button are always served (its tap is the
+// close_note step itself).
 //
 // The Waves Admin iPhone push carries the same Call (owner 2026-11-02, "A Call button on the phone push
 // notification itself"): pushCallAction names the row and its version, the app shows Call on the notification, and
@@ -29,11 +29,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const CALL_SID_RE = /^CA[0-9a-f]{32}$/i;
 const SMS_SID_RE = /^(?:SM|MM)[0-9a-f]{32}$/i;
 const CALL_PROMPT = 'Waves rings your phone first, then you press 1 to connect.';
-const OFF_MESSAGE = 'These buttons are turned off. Open the alert to act on it.';
 // The notification category the Waves Admin app registers with a Call action (ios/WavesPay StaffAlerts.swift).
 const PUSH_CATEGORY = 'WAVES_CALL';
 
-const gates = () => require('../config/feature-gates');
 const alertButtons = () => require('./admin-alert-buttons');
 
 // A number the Call Log would dial: a real US or Canada line that is not one of Waves' own, in E.164.
@@ -124,26 +122,23 @@ async function placeCall({ item, technicianId }) {
 
 const buttonHandler = {
   live: () => true,
-  // Each stored button follows its own gate; no record is read here (the tap reads it).
+  // Both Call and the close button are always served; no record is read here (the tap reads it).
   visibleItems(rows) {
-    const call = gates().alertCallButtonLive();
-    const served = (item) => (item?.id === 'call' ? call : true);
-    return new Map(rows.map((row) => [row.id, (row.metadata?.buttons?.items || []).filter(served).map((item) => item.id)]));
+    return new Map(rows.map((row) => [row.id, (row.metadata?.buttons?.items || []).map((item) => item.id)]));
   },
   async run(tap) {
     if (tap.item.id !== 'call') {
       return alertButtons()._private.closeNoteHandler.run(tap);
     }
-    if (!gates().alertCallButtonLive()) return { ok: false, code: 'off', message: OFF_MESSAGE };
     return placeCall(tap);
   },
 };
 
 // The Call action on the Waves Admin push for a bell row this emission wrote: its id and the version the bell
-// serves now, so the app's Call runs that row's button on the row the push showed. Null when the gate is off, the
-// row is done or gone, or it carries no Call button. The app shows the action for PUSH_CATEGORY only.
+// serves now, so the app's Call runs that row's button on the row the push showed. Null when the row is done
+// or gone, or it carries no Call button. The app shows the action for PUSH_CATEGORY only.
 async function pushCallAction(rowId) {
-  if (!UUID_RE.test(String(rowId || '')) || !gates().alertCallButtonLive()) return null;
+  if (!UUID_RE.test(String(rowId || ''))) return null;
   const { NOTIFICATION_VERSION_SQL } = require('./notification-service')._private;
   const row = await db('notifications').where({ id: rowId, recipient_type: 'admin' }).whereNull('done_at')
     .first('metadata', db.raw(`${NOTIFICATION_VERSION_SQL} AS version`));

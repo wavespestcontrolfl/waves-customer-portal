@@ -148,7 +148,7 @@ Kinds today:
   desk's own save step (`saveBidUpdate` in `server/routes/admin-bid-desk.js`, behind the page's Save
   decision) with the same checks again under its row lock: still new, and a confirmed date for Bid.
   It sends nothing to a buyer or customer and moves no money.
-- `call_back` (`server/services/alert-call-button.js`, `GATE_ALERT_CALL_BUTTON`; owner 2026-11-02:
+- `call_back` (`server/services/alert-call-button.js`, always on — gate removed 2026-12-01; owner 2026-11-02:
   "for the voicemail, or missed call notifications, or any other related to calls, cant we add a call
   button, where we can call them from the admin notification", and a lead's CALL reply): **Call** on a
   row about one caller. The owner's ruling for this kind under rule 3: a tap places a call, and only
@@ -168,7 +168,7 @@ Kinds today:
   step's own refusal (a callback already ringing) is shown as it reads. The row stays open (rule 5).
   A row that had a close button keeps it after Call (**Called back** on a missed call and a text
   call-back follow-up, **Handled** on the CALL text); that button is the `close_note` step itself and
-  is always served, while Call follows `GATE_ALERT_CALL_BUTTON` (`visibleItems`). A text thread row takes the buttons of the text it shows: the CALL text's
+  both Call and the close button are always served (`visibleItems`). A text thread row takes the buttons of the text it shows: the CALL text's
   emission carries Call, the next text's emission drops it, and an older late text keeps the row's own.
   **On the phone push** (owner 2026-11-02, "A Call button on the phone push notification itself"):
   a registry alert whose row carries Call pushes to admin-role logins with `apnsCategory: 'WAVES_CALL'`
@@ -605,7 +605,7 @@ the other order (a two-part one, from a panel left open across a deploy) restart
 | Body over 110 chars moves to `detail`, read from the bell's "Show full text" (with `GATE_ALERT_EXPLAINER` on: "What to do", the original under "Show original text") | `notification-service.js`, kill switch `ADMIN_BODY_GUARD_ALL` | enforced, all categories |
 | The bell names the customer a row is about, and "What to do" explains it in plain words (section 2) | `server/services/admin-alert-customer.js`, `server/services/admin-alert-explainer.js`, `POST /api/admin/notifications/:id/explain`, admin role only | enforced: the customer line always; "What to do" while `GATE_ALERT_EXPLAINER` is on (dark by default) |
 | Send to Claude (section 5): a bell alert our own code wrote (system with no customer, marked Claude's, or a reviewed check class) can be moved to Claude's queue from the bell with an optional note, and un-sent for 10 seconds (`POST /api/admin/notifications/:id/unsend-from-claude`, while no Mac tab has started on it); fenced on the served version and the alert's dedupe lock; a refresh keeps an open sent row in Claude's queue; `needs-me` gives each alert's customer id and marks sent rows | `server/services/admin-alert-send-to-claude.js` behind `POST /api/admin/notifications/:id/send-to-claude` (admin only), `keepSentToClaude` in `server/services/admin-alert-routing.js`, `withCustomers` in `server/services/needs-me.js` | live (no explainer gate); `needs-me` adds customer ids |
-| Buttons (section 2, part 9): only a button the row carries runs; its handler reads the record again; a tap is admin only, claims the row against the version the bell served (one tap at a time), is recorded on the row, and closes it | `server/services/admin-alert-buttons.js` (`withAlertButtons`, `runAlertButton`) behind `POST /api/admin/notifications/:id/actions/:actionId`; the shape is checked by `composeAdminAlert` | enforced (`referral_inbound` always; `call_back` while `GATE_ALERT_CALL_BUTTON` is on, dark by default, the one kind that leaves its row open) |
+| Buttons (section 2, part 9): only a button the row carries runs; its handler reads the record again; a tap is admin only, claims the row against the version the bell served (one tap at a time), is recorded on the row, and closes it | `server/services/admin-alert-buttons.js` (`withAlertButtons`, `runAlertButton`) behind `POST /api/admin/notifications/:id/actions/:actionId`; the shape is checked by `composeAdminAlert` | enforced (`referral_inbound` and `call_back` always; `call_back` is the one kind that leaves its row open) |
 
 Alert sounds (owner 2026-11-03): a Waves Admin iPhone push plays a sound per alert type. The map from
 trigger key to sound file lives in `server/services/alert-sounds.js`; `triggerNotification` and the
