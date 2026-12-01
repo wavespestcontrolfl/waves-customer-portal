@@ -556,6 +556,7 @@ describe('hot-click watcher (processNewLeadDripHotClicks)', () => {
       sms_log: [chain({ first: null })],
       emails: [chain({ result: [] })],
       new_lead_drip_hot_clicks: [
+        chain({ result: [] }), // retryPendingHotClickBells -> none
         chain({ first: null }), // 72h dedupe check -> none
         chain({ returning: [{ id: CLAIM_UUID, lead_id: LEAD_UUID, enrollment_id: ENROLL_UUID }] }), // claim insert
         alertStampUpdate, // stamp alert_raised_at
@@ -571,6 +572,75 @@ describe('hot-click watcher (processNewLeadDripHotClicks)', () => {
     );
     expect(enrollUpdate.update).toHaveBeenCalledTimes(1);
     expect(alertStampUpdate.update).toHaveBeenCalledTimes(1);
+  });
+
+  test('retries pending hot-click claims whose alert_raised_at is still NULL', async () => {
+    const now = new Date('2026-11-30T18:00:00Z');
+    const stampUpdate = chain();
+    setDbQueues({
+      new_lead_drip_hot_clicks: [
+        chain({ result: [{ id: CLAIM_UUID, enrollment_id: ENROLL_UUID, lead_id: LEAD_UUID, cta_kind: 'quote' }] }),
+        stampUpdate,
+      ],
+      automation_enrollments: [chain({ first: null })],
+      leads: [chain({ first: { id: LEAD_UUID, first_name: 'Pat', last_name: 'Synthetic', phone: '+19415550199' } })],
+      short_code_clicks: [chain({ result: [] })],
+    });
+
+    const stats = await processNewLeadDripHotClicks({ now });
+    expect(stats.retriedBells).toBe(1);
+    expect(raiseAdminAlert).toHaveBeenCalledWith(
+      'lead',
+      expect.objectContaining({ area: 'Leads' }),
+      expect.objectContaining({ dedupeKey: `new-lead-drip-hot-click:${CLAIM_UUID}` }),
+    );
+    expect(stampUpdate.update).toHaveBeenCalledWith(expect.objectContaining({ alert_raised_at: now }));
+  });
+
+  test('newLeadDripStop awaits extended stop lookups inside its try/catch and excludes voicemail on outbound calls', async () => {
+    const { _test } = require('../services/new-lead-drip-stops');
+    expect(_test.ANSWERED_CALL_PROOF_SQL).toContain("NOT LIKE 'machine%'");
+    expect(_test.ANSWERED_CALL_PROOF_SQL).toContain("is_voicemail");
+    expect(_test.ANSWERED_CALL_PROOF_SQL).toContain("v2_extraction_status = 'valid'");
+
+    const failingCallLog = chain();
+    failingCallLog.first = jest.fn(async () => {
+      const err = new Error('db failure mentioning pat@example.invalid');
+      err.code = '57P01';
+      throw err;
+    });
+    const enrollmentFixture = {
+      id: ENROLL_UUID,
+      template_key: 'new_lead',
+      customer_id: CUST_UUID,
+      email: 'pat@example.invalid',
+      enrolled_at: new Date('2026-11-20T15:00:00Z'),
+      metadata: { lead_id: LEAD_UUID },
+    };
+    const leadFixture = {
+      phone: '+19415550199',
+      converted_at: null,
+      estimate_id: null,
+      customer_id: CUST_UUID,
+      status: 'new',
+      deleted_at: null,
+      is_commercial: false,
+      service_interest: 'General pest',
+      service_key: 'pest',
+      extracted_data: null,
+      lost_reason: null,
+    };
+    setDbQueues({
+      leads: [chain({ first: leadFixture })],
+      estimates: [chain({ first: null }), chain({ first: null })],
+      scheduled_services: [chain({ first: null })],
+      invoices: [chain({ first: null })],
+      customers: [chain({ first: { pipeline_stage: 'new_lead' } }), chain({ first: { phone: '+19415550199' } })],
+      newsletter_subscribers: [chain({ first: null })],
+      call_log: [failingCallLog],
+    });
+    const stop = await newLeadDripStop(enrollmentFixture, enrollmentFixture.email);
+    expect(stop).toEqual(expect.objectContaining({ defer: true }));
   });
 });
 

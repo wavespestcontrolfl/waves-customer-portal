@@ -412,12 +412,12 @@ function step4Copy() {
     previewText: 'Quick check so we do not clutter your inbox.',
     bodyHtml: `<p>Hi {{first_name}},</p>
 <p>We have not heard back, so we do not want to keep filling up your inbox.</p>
-<p>If you still want a quote or free Waves Assessment for your home or yard, tap below or reply with your address. Otherwise you can close your file in one tap below, and you can reach us any time at <a href="${WAVES_SUPPORT_PHONE_TEL}">${WAVES_SUPPORT_PHONE_DISPLAY}</a>.</p>`,
+<p>If you still want a quote or free Waves Assessment for your home or yard, tap below or reply with your address. Otherwise you can close your file in one tap below.</p>`,
     bodyText: `Hi {{first_name}},
 
 We have not heard back, so we do not want to keep filling up your inbox.
 
-If you still want a quote or free Waves Assessment for your home or yard, use the links below or reply with your address. Otherwise you can close your file below, and you can reach us any time at ${WAVES_SUPPORT_PHONE_DISPLAY}.`,
+If you still want a quote or free Waves Assessment for your home or yard, use the links below or reply with your address. Otherwise you can close your file below.`,
   };
 }
 
@@ -436,12 +436,12 @@ function hotClickNudgeCopy(track, ctaKind) {
     previewText: 'Happy to grab your exact quote or hold a spot — just reply or tap below.',
     bodyHtml: `<p>Hi {{first_name}},</p>
 <p>${intro}</p>
-<p>You can also pick right back up below, or call us any time at <a href="${WAVES_SUPPORT_PHONE_TEL}">${WAVES_SUPPORT_PHONE_DISPLAY}</a>.</p>`,
+<p>You can also pick right back up below.</p>`,
     bodyText: `Hi {{first_name}},
 
 ${intro}
 
-You can also pick right back up below, or call us any time at ${WAVES_SUPPORT_PHONE_DISPLAY}.`,
+You can also pick right back up below.`,
   };
 }
 

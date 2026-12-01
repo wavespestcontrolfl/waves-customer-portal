@@ -224,21 +224,25 @@ async function handleCandidate(conn, row, now) {
   const ctaKind = ctaKindFromPurpose(row.purpose);
   const clickedMs = new Date(row.clicked_at).getTime();
   const nudgeAt = new Date(Math.max(now.getTime(), clickedMs + HOT_CLICK_NUDGE_DELAY_MS, breatherFloorMs));
-  const claim = await claimHotClick(conn, row, ctaKind, nudgeAt, now);
+
+  const claim = await conn.transaction(async (trx) => {
+    const inserted = await claimHotClick(trx, row, ctaKind, nudgeAt, now);
+    if (!inserted) return null;
+    await scheduleHotClickNudge(trx, {
+      enrollment,
+      claimId: inserted.id,
+      ctaKind,
+      clickedAt: row.clicked_at,
+      nudgeAt,
+      now,
+    });
+    return inserted;
+  });
   if (!claim) return 'already_claimed';
 
   const lead = claim.lead_id
     ? await conn('leads').where({ id: claim.lead_id }).first('id', 'first_name', 'last_name', 'phone')
     : null;
-
-  await scheduleHotClickNudge(conn, {
-    enrollment,
-    claimId: claim.id,
-    ctaKind,
-    clickedAt: row.clicked_at,
-    nudgeAt,
-    now,
-  });
 
   try {
     await raiseHotClickBell({ claim, lead, enrollment, ctaKind });
@@ -252,12 +256,54 @@ async function handleCandidate(conn, row, now) {
   return 'claimed';
 }
 
+async function retryPendingHotClickBells(conn, now) {
+  const since = new Date(now.getTime() - HOT_CLICK_LOOKBACK_MS);
+  const pending = await conn('new_lead_drip_hot_clicks')
+    .whereNull('resolved_at')
+    .whereNull('alert_raised_at')
+    .where('created_at', '>=', since)
+    .orderBy('created_at', 'asc')
+    .limit(BATCH_LIMIT)
+    .select('id', 'enrollment_id', 'lead_id', 'cta_kind');
+  let retried = 0;
+  for (const claim of pending) {
+    try {
+      const [enrollment, lead] = await Promise.all([
+        conn('automation_enrollments').where({ id: claim.enrollment_id }).first(),
+        claim.lead_id ? conn('leads').where({ id: claim.lead_id }).first('id', 'first_name', 'last_name', 'phone') : null,
+      ]);
+      if (enrollment) {
+        const stop = await newLeadDripStop(enrollment, enrollment.email, { now });
+        if (stop && !stop.defer) {
+          await conn('new_lead_drip_hot_clicks').where({ id: claim.id }).update({
+            resolved_at: now,
+            resolved_reason: stop.cancelReason || 'stopped',
+            updated_at: now,
+          });
+          continue;
+        }
+        if (stop?.defer && !stop.deferUntil) continue;
+      }
+      await raiseHotClickBell({ claim, lead, enrollment, ctaKind: claim.cta_kind });
+      await conn('new_lead_drip_hot_clicks').where({ id: claim.id }).update({
+        alert_raised_at: now,
+        updated_at: now,
+      });
+      retried += 1;
+    } catch (bellErr) {
+      logger.warn(`[new-lead-drip-hot-clicks] bell retry failed for claim ${claim.id}: ${(bellErr && (bellErr.code || bellErr.name)) || 'error'}`);
+    }
+  }
+  return retried;
+}
+
 async function processNewLeadDripHotClicks({ now = new Date(), conn = db } = {}) {
   if (newLeadDripExtendedLive() !== true) {
     return { skipped: 'gate_off', processed: 0, claimed: 0 };
   }
+  const retriedBells = await retryPendingHotClickBells(conn, now);
   const candidates = await fetchUnclaimedClickCandidates(conn, now);
-  const stats = { processed: candidates.length, claimed: 0, stopped: 0, deduped: 0, deferred: 0 };
+  const stats = { processed: candidates.length, claimed: 0, stopped: 0, deduped: 0, deferred: 0, retriedBells };
   for (const row of candidates) {
     try {
       const outcome = await handleCandidate(conn, row, now);

@@ -34,6 +34,7 @@ const { newLeadDripExtendedLive } = require('../config/feature-gates');
 const { HUMAN_REPLY_TYPES, SENT_STATUSES } = require('./sms-suggest-mode');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { personSentFilter, recipientAddresses } = require('./email/email-customer-link');
+const { personCallBackSql } = require('./staff-contact');
 
 const NEW_LEAD_DRIP_STEP_IDS = Object.freeze(['c215d7f2-8052-47ac-94ac-e5c049ed2ca2', '04ca91c9-8bcf-49f2-95a3-5b6c3a359602']);
 const NEW_LEAD_EXTENDED_STEP_IDS = Object.freeze(['6f4b2c10-9e3a-4b18-8c2d-7a1e5f903401', '8d9c4e21-3f5b-4a29-9d3e-1b2c6a804502']);
@@ -41,11 +42,11 @@ const NEW_LEAD_EXTENDED_STEP_IDS = Object.freeze(['6f4b2c10-9e3a-4b18-8c2d-7a1e5
 const MANUAL_OUTREACH_SMS_TYPES = Object.freeze([...new Set([...HUMAN_REPLY_TYPES, 'lead_outreach', 'admin_manual'])]);
 const MANUAL_BREATHER_MS = 48 * 3600 * 1000;
 
-const CUSTOMER_LEG_SECONDS_SQL = "CASE WHEN metadata->'customer_leg'->>'duration_seconds' ~ '^[0-9]+$' THEN (metadata->'customer_leg'->>'duration_seconds')::numeric > 0 ELSE FALSE END";
-const ANSWERED_CALL_PROOF_SQL = "(direction = 'inbound' AND (answered_by IN ('human', 'ai_agent') OR call_outcome IN ('ai_handled', 'ai_transferred')))"
-  + " OR (direction = 'outbound' AND (answered_by = 'human' OR (bridged_at IS NOT NULL AND ("
-  + "(metadata->'customer_leg'->>'status' = 'completed' AND " + CUSTOMER_LEG_SECONDS_SQL + ')'
-  + " OR (metadata->'customer_leg' IS NULL AND recording_duration_seconds > 0 AND (recording_sid IS NOT NULL OR recording_url IS NOT NULL))))))";
+const NOT_VOICEMAIL_OUTBOUND_SQL = "COALESCE(call_log.metadata->'amd'->>'answered_by', '') NOT LIKE 'machine%'"
+  + " AND COALESCE(call_log.metadata->'amd'->>'answered_by', '') <> 'fax'"
+  + " AND COALESCE(call_log.ai_extraction_enriched->'meta'->>'is_voicemail', '') <> 'true'";
+const ANSWERED_CALL_PROOF_SQL = "(call_log.direction = 'inbound' AND (call_log.answered_by IN ('human', 'ai_agent') OR call_log.call_outcome IN ('ai_handled', 'ai_transferred')))"
+  + ` OR (call_log.direction = 'outbound' AND (${NOT_VOICEMAIL_OUTBOUND_SQL}) AND (call_log.answered_by = 'human' OR ${personCallBackSql('call_log')}))`;
 
 const NON_DRAFT_ESTIMATE_SQL = "(sent_at IS NOT NULL OR LOWER(COALESCE(status, 'draft')) <> 'draft')";
 
@@ -294,7 +295,7 @@ async function newLeadDripStop(enrollment, recipient = null, { now = new Date() 
     for (const stop of BASE_STOPS) {
       if (await stop.hit(context)) return { reason: stop.reason, cancelReason: stop.cancelReason };
     }
-    return extendedOn ? evaluateExtendedStops(context, now.getTime()) : null;
+    return extendedOn ? await evaluateExtendedStops(context, now.getTime()) : null;
   } catch (e) {
     logger.warn(`[new-lead-drip] stop check failed for enrollment ${enrollment.id}: ${(e && (e.code || e.name)) || 'error'}`);
     return { defer: true, reason: 'The new lead stop check failed; email deferred' };
