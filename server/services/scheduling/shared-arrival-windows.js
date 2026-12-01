@@ -180,15 +180,7 @@ function collapsePhysicalStops(orderedRows) {
     if (prev && !prev.grouped && isCoVisitPair(effectiveWindowRange, prev.rows.at(-1), row)) {
       prev.rows.push(row);
     } else {
-      const unnumberedMatch = row.route_order == null
-        ? groups.find((g) => !g.grouped && g.rows.every((r) => r.route_order == null)
-          && isCoVisitPair(effectiveWindowRange, g.rows.at(-1), row))
-        : null;
-      if (unnumberedMatch) {
-        unnumberedMatch.rows.push(row);
-      } else {
-        groups.push({ rows: [row], grouped: false });
-      }
+      groups.push({ rows: [row], grouped: false });
     }
   }
   return groups.map(summarizePhysicalStop);

@@ -779,7 +779,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       })).toMatchObject({ fits: false, reason: 'shared_hour_cap_exceeded' });
     });
 
-    it('keeps unnumbered co-visits collapsed across created_at ties while keeping numbered probe checks fail-closed', () => {
+    it('preserves actual retained order for probe-only checks while collapsing adjacent unnumbered co-visits', () => {
       const a1 = makePremiseStop('a1', '15:00', {
         customerId: 'cust-a', lat: 27.4989, lng: -82.5748, est: 20, routeOrder: null, createdAt: new Date('2026-11-01T12:00:00Z'),
       });
@@ -790,10 +790,24 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         customerId: 'cust-a', lat: 27.4989, lng: -82.5748, est: 25, routeOrder: null, createdAt: new Date('2026-11-10T12:00:00Z'),
       });
 
-      // Far-out unnumbered day (all route_order === null): current-conflict/day check recognizes 2 physical stops.
-      const unnumbered = routeFitsSharedHour({ stops: [a1, b1, a2], origin: HQ, departureMin: 8 * 60 });
-      expect(unnumbered.fits).toBe(true);
-      expect(unnumbered.sharedHours).toEqual([15]);
+      // Probe-only check (no candidateId, no permutations): retained order [a1, b1, a2] must NOT be silently regrouped.
+      expect(routeFitsSharedHour({ stops: [a1, b1, a2], origin: HQ, departureMin: 8 * 60 })).toMatchObject({
+        fits: false,
+        reason: 'shared_hour_cap_exceeded',
+      });
+
+      // Persisting writers (candidateId set): places a2 right after a1 and returns the adjacent order to persist.
+      const persisting = routeFitsSharedHour({
+        stops: [a1, b1, a2], origin: HQ, departureMin: 8 * 60, allowEqualHourPermutations: true, candidateId: 'a2',
+      });
+      expect(persisting.fits).toBe(true);
+      expect(Math.abs(persisting.order.indexOf('a1') - persisting.order.indexOf('a2'))).toBe(1);
+
+      // Probe-only check when retained order ALREADY keeps [a1, a2] adjacent ([b1 (earlier), a1, a2]): passes cleanly.
+      const earlierB1 = { ...b1, created_at: new Date('2026-10-25T12:00:00Z') };
+      const adjacentProbe = routeFitsSharedHour({ stops: [earlierB1, a1, a2], origin: HQ, departureMin: 8 * 60 });
+      expect(adjacentProbe.fits).toBe(true);
+      expect(adjacentProbe.sharedHours).toEqual([15]);
 
       // Numbered existing day probed without candidateId (plan-taken-hour): stays fail-closed.
       const numberedExisting = routeFitsSharedHour({
