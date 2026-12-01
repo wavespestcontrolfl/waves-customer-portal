@@ -1410,7 +1410,8 @@ function buildPartnerStartSlot(p, {
   const tech = techById.get(String(p.technician_id));
   if (!tech || blackout.has(p.dateStr) || absent.has(`${tech.id}:${p.dateStr}`)) return null;
   const startMin = hhmmToMin(p.window_start);
-  if (startMin == null || startMin < DAY_OPEN) return null;
+  // Stops stay on the whole-hour grid (AGENTS.md: never propagate legacy off-hour starts like 13:30).
+  if (startMin == null || startMin < DAY_OPEN || startMin % 60 !== 0) return null;
   if (p.dateStr < todayEt || (p.dateStr === todayEt && startMin < todayFloorMin)) return null;
   const endMin = startMin + duration;
   const shift = typeof shiftOf === 'function' ? shiftOf(tech.id, p.dateStr) : null;

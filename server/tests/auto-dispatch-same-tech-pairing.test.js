@@ -901,6 +901,8 @@ describe('same-start-hour >60m co-visit pairing (owner 2026-12-01)', () => {
       lng: HOME_GEO.lng,
     };
     expect(isSamePremiseSameHourPartner(lawnCand, EXCLUSION_STOP, 'tech-adam')).toBe(true);
+    // Reject off-hour legacy starts (e.g. 13:30): auto-dispatch stays strictly on the hourly grid.
+    expect(isSamePremiseSameHourPartner({ ...lawnCand, window_start: '13:30' }, { ...EXCLUSION_STOP, window_start: '13:30' }, 'tech-adam')).toBe(false);
     expect(isSamePremiseSameHourPartner(lawnCand, { ...EXCLUSION_STOP, window_start: '14:00' }, 'tech-adam')).toBe(false);
     expect(isSamePremiseSameHourPartner(lawnCand, { ...EXCLUSION_STOP, property_id: 'prop-2' }, 'tech-adam')).toBe(false);
     expect(isSamePremiseSameHourPartner(lawnCand, { ...EXCLUSION_STOP, technician_id: 'tech-2' }, 'tech-adam')).toBe(false);
@@ -985,6 +987,13 @@ describe('same-start-hour >60m co-visit pairing (owner 2026-12-01)', () => {
       const slots = await coVisitPartnerStartSlots(svc, HOME_GEO, baseCtx, '2027-01-25', '2027-02-02', []);
       expect(slots).toHaveLength(1);
       expect(slots[0]).toMatchObject({ date: '2027-01-31', start_time: '13:00', end_time: '13:30', technician: { id: 'tech-adam', name: 'Adam' } });
+
+      // Legacy off-hour partner start (13:30) is rejected outright — never copied or rounded.
+      const offHourPartner = { ...sundayPartnerRow, id: 'svc-excl-half', window_start: '13:30', window_end: '15:30' };
+      const offHourSlots = await coVisitPartnerStartSlots(
+        svc, HOME_GEO, { ...baseCtx, db: makeDb([offHourPartner], [adamTech]) }, '2027-01-25', '2027-02-02', [],
+      );
+      expect(offHourSlots).toEqual([]);
 
       // When dayRules is false, Sunday partner slot is NOT emitted!
       const noSun = await coVisitPartnerStartSlots(svc, HOME_GEO, { ...baseCtx, dayRules: false }, '2027-01-25', '2027-02-02', []);

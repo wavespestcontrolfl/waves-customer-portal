@@ -173,7 +173,7 @@ function isSamePremiseSameHourPartner(candidateStop, row, techId) {
   if (!candidateStop.customer_id || String(row.customer_id || '') !== String(candidateStop.customer_id)) return false;
   const candStart = parseHHMM(candidateStop.window_start);
   const rowStart = parseHHMM(row.window_start);
-  if (candStart == null || rowStart == null || candStart !== rowStart) return false;
+  if (candStart == null || rowStart == null || candStart !== rowStart || candStart % 60 !== 0) return false;
   const { samePlace } = require('../auto-dispatch/current-conflict');
   if (!samePlace(row, candidateStop)) return false;
   return isCoVisitPair(effectiveWindowRange, row, candidateStop);
