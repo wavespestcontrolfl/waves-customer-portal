@@ -435,9 +435,9 @@ postgres('reusable print technician slots (PostgreSQL)', () => {
     expect(mapsFilled.sold_by_source).toBeNull();
   });
 
-  test('consumed quote_wizard draft stays immutable and a later wizard run mints a fresh draft with its own commission window', async () => {
+  test('consumed quote_wizard draft stays immutable and a later wizard run mints a fresh draft preserving print attribution with its own commission window', async () => {
     const tech2 = await makeTech('Alex RouteTwo');
-    const tech3 = await makeTech('Casey RouteThree');
+    await assignSlot('tech2', { technicianId: tech2, effectiveFrom: '2027-01-01' }, ADMIN_ID, trx);
     const cust = await makeCustomer();
     const lead = await makeLead(cust, {
       created_at: new Date('2027-01-10T15:00:00Z'),
@@ -498,8 +498,18 @@ postgres('reusable print technician slots (PostgreSQL)', () => {
     expect(est1Row.archived_at).toBeTruthy();
     expect(est1Row.sold_by_technician_id).toBe(tech2);
 
-    // Credit est2 to tech3 and self-book 3 months later → two separate commission_sales windows
-    await setEstimateSoldBy({ database: trx, estimateId: minted.id, technicianId: tech3, actorId: ADMIN_ID });
+    // autoFillSoldByEstimateId automatically preserves print attribution on the replacement wizard draft
+    const autoFilledReplacement = await autoFillSoldByEstimateId(minted.id, {
+      database: trx,
+      now: () => new Date('2027-04-10T15:30:00Z'),
+    });
+    expect(autoFilledReplacement).toMatchObject({
+      sold_by_technician_id: tech2,
+      sold_by_source: 'print',
+      sold_by_lead_id: lead,
+    });
+
+    // Self-book the replacement quote 3 months later → two separate commission_sales windows
     await trx('estimates').where({ id: minted.id }).update({ archived_at: new Date('2027-04-10T16:00:00Z') });
     await trx('scheduled_services').insert({
       id: randomUUID(),
@@ -523,8 +533,31 @@ postgres('reusable print technician slots (PostgreSQL)', () => {
       );
     expect(sales).toEqual([
       { estimate_id: est1, technician_id: tech2, accepted_on: '2027-01-10', window_end: '2028-01-09' },
-      { estimate_id: minted.id, technician_id: tech3, accepted_on: '2027-04-10', window_end: '2028-04-09' },
+      { estimate_id: minted.id, technician_id: tech2, accepted_on: '2027-04-10', window_end: '2028-04-09' },
     ]);
+
+    // If an admin explicitly cleared Sold by on a wizard draft for a lead, a replacement draft stays cleared
+    const clearedLead = await makeLead(cust, {
+      created_at: new Date('2027-01-12T15:00:00Z'),
+      extracted_data: JSON.stringify({ utm: { source: 'business_card', content: 'tech2' } }),
+    });
+    await makeEstimate(cust, {
+      source: 'quote_wizard',
+      status: 'draft',
+      sold_by_source: 'cleared',
+      archived_at: new Date('2027-01-12T16:00:00Z'),
+      estimate_data: JSON.stringify({ lead_id: clearedLead }),
+    });
+    const estAfterClear = await makeEstimate(cust, {
+      source: 'quote_wizard',
+      status: 'draft',
+      estimate_data: JSON.stringify({ lead_id: clearedLead }),
+    });
+    const afterClearFilled = await autoFillSoldByEstimateId(estAfterClear, {
+      database: trx,
+      now: () => new Date('2027-04-12T15:30:00Z'),
+    });
+    expect(afterClearFilled.sold_by_source).toBeNull();
   });
 
   test('syncCommissionLines serializes on estimates FOR UPDATE with overlapping Sold by edits', async () => {

@@ -114,23 +114,29 @@ function wizardLeadIdOf(estimate) {
   return typeof id === 'string' && UUID_RE.test(id) ? id : null;
 }
 
-// Another estimate holds a live print credit for the lead: accepted, unarchived, or consumed by a
-// non-cancelled self-booked visit (an archived unbooked webhook draft superseded by a real office
-// estimate does not block the real estimate from taking credit). Pass `leadId` for a bound UUID
-// check, or omit it inside a `leads` query to correlate against `leads.id`.
-function printCreditedElsewhere(trx, estimateId, leadId = null) {
+// Another estimate holds a live print credit for the lead: accepted, unarchived, or (for
+// non-wizard estimates) consumed by a non-cancelled self-booked visit. A consumed quote_wizard
+// draft stays archived so each later wizard run on the same print lead mints its own distinct
+// estimate and 12-month commission window; allowing a successor quote_wizard draft to re-resolve
+// the lead preserves print attribution on the replacement quote without mutating the prior sale.
+// Pass `leadId` for a bound UUID check, or omit it inside a `leads` query to correlate against
+// `leads.id`.
+function printCreditedElsewhere(trx, estimate, leadId = null) {
+  const isWizardDraft = estimate?.source === 'quote_wizard';
   return function creditedElsewhere() {
     this.select(trx.raw('1')).from('estimates as credited')
       .where('credited.sold_by_source', 'print')
-      .whereNot('credited.id', estimateId)
+      .whereNot('credited.id', estimate.id)
       .where(function activeCredit() {
         this.whereNotNull('credited.accepted_at')
-          .orWhereNull('credited.archived_at')
-          .orWhereExists(function bookedSelfServe() {
+          .orWhereNull('credited.archived_at');
+        if (!isWizardDraft) {
+          this.orWhereExists(function bookedSelfServe() {
             this.select(trx.raw('1')).from('scheduled_services as ss')
               .whereRaw('ss.source_estimate_id = credited.id')
               .whereNot('ss.status', 'cancelled');
           });
+        }
       });
     if (leadId) this.where('credited.sold_by_lead_id', leadId);
     else this.whereRaw('credited.sold_by_lead_id = leads.id');
@@ -139,6 +145,14 @@ function printCreditedElsewhere(trx, estimateId, leadId = null) {
 
 async function findMatchingPrintSlot(trx, estimate, now) {
   const wizardLeadId = wizardLeadIdOf(estimate);
+  if (estimate.source === 'quote_wizard' && wizardLeadId) {
+    const clearedPrior = await trx('estimates')
+      .where({ source: 'quote_wizard', sold_by_source: 'cleared' })
+      .whereNot('id', estimate.id)
+      .whereRaw("estimate_data->>'lead_id' = ?", [wizardLeadId])
+      .first('id');
+    if (clearedPrior) return null;
+  }
   const candidates = await trx('leads')
     .whereNull('leads.deleted_at')
     .where(function linked() {
@@ -146,7 +160,7 @@ async function findMatchingPrintSlot(trx, estimate, now) {
       if (wizardLeadId) this.orWhere('leads.id', wizardLeadId);
     })
     .where('leads.created_at', '<=', now)
-    .whereNotExists(printCreditedElsewhere(trx, estimate.id))
+    .whereNotExists(printCreditedElsewhere(trx, estimate))
     .orderBy('leads.created_at', 'desc')
     .orderBy('leads.id', 'desc')
     .forUpdate('leads')
@@ -198,7 +212,7 @@ async function autoFillSoldBy(trx, estimate, { now = () => new Date() } = {}) {
         .whereNot('credited.id', estimate.id);
     });
   } else {
-    query.whereNotExists(printCreditedElsewhere(trx, estimate.id, match.lead_id));
+    query.whereNotExists(printCreditedElsewhere(trx, current, match.lead_id));
   }
   const [filled] = await query
     .update({
