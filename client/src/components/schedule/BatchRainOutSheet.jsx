@@ -197,6 +197,7 @@ function mergeCallLists(previewCallList, commitCallList) {
 function CommitResultBox({ result }) {
   if (!result) return null;
   const attention = Array.isArray(result.needsAttention) ? result.needsAttention : [];
+  const warnings = Array.isArray(result.warnings) ? result.warnings : [];
   return (
     <div className="space-y-2">
       <div className="p-3 rounded bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
@@ -208,6 +209,14 @@ function CommitResultBox({ result }) {
         <strong>{result.failedCount}</strong> conflict/error(s).
         {result.outdoorHoldActive ? ' Outdoor self-booking paused for this block.' : ''}
       </div>
+      {warnings.length > 0 && (
+        <div className="p-3 rounded bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
+          <div className="font-semibold">Schedule Warnings ({warnings.length} — review moved stops):</div>
+          {warnings.map((msg, idx) => (
+            <div key={`${idx}-${msg}`}>{msg}</div>
+          ))}
+        </div>
+      )}
       {attention.length > 0 && (
         <div className="p-3 rounded bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
           <div className="font-semibold">Needs Office Review ({attention.length} incomplete grouped stop{attention.length === 1 ? '' : 's'} — customer not texted):</div>
@@ -284,7 +293,8 @@ function summarizeCommitToast(data) {
   const moved = data.movedCount || 0;
   const pickPart = data.pickHandoffCount ? `, ${data.pickHandoffCount} Pick-Link` : '';
   const deferPart = data.deferredSmsCount ? ` (${data.deferredSmsCount} texts held until 7:30 AM ET)` : '';
-  return `Rain-out moved ${moved} stop${moved === 1 ? '' : 's'}${pickPart}${deferPart}`;
+  const warnPart = data.warningCount ? ` — ${data.warningCount} schedule warning${data.warningCount === 1 ? '' : 's'}` : '';
+  return `Rain-out moved ${moved} stop${moved === 1 ? '' : 's'}${pickPart}${deferPart}${warnPart}`;
 }
 
 export default function BatchRainOutSheet({ initialDate, todayDate, technicians = [], onClose, onDone }) {

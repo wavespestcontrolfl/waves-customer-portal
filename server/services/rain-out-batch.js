@@ -33,6 +33,7 @@ const { loadActiveOutdoorHolds, saveOutdoorHold } = require('./scheduling/rain-o
 const { techScopedConfirmActive } = require('./scheduling/occupancy');
 const { buildRescheduleLink } = require('./reschedule-link');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
+const { last10 } = require('./messaging/deferred-recipient-identity');
 const { promiseMetaOf } = require('./time-promise');
 const { etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
 const { addDateOnlyDays, dateOnlyString, dateOnlyWeekday, validDateOnly } = require('../utils/date-only');
@@ -624,6 +625,7 @@ async function queueDeferredBatchSms({
       scheduled_service_id: String(serviceId),
       customer_id: String(customer.id),
       to_phone: customer.phone,
+      refresh_customer_phone: true,
       message_body: body,
       replay_purpose: 'appointment',
       original_message_type: messageType,
@@ -667,12 +669,65 @@ function buildReplaySmsMetadata(meta, dayPromise) {
   return out;
 }
 
+async function defaultLookupLiveCustomerPhone(conn, customerId) {
+  const row = await conn('customers')
+    .where({ id: customerId })
+    .whereNull('deleted_at')
+    .first('phone');
+  return row ? String(row.phone || '').trim() : null;
+}
+
+async function verifyDeferredRecipientPhone({ conn, customerId, candidatePhone, refreshCustomerPhone = false, lookupCustomerPhoneFn = null }) {
+  const lookup = typeof lookupCustomerPhoneFn === 'function'
+    ? (id) => lookupCustomerPhoneFn(id, conn)
+    : (id) => defaultLookupLiveCustomerPhone(conn, id);
+  let livePhone;
+  try {
+    livePhone = String(await lookup(customerId) || '').trim();
+  } catch (err) {
+    logger.warn(`[rain-out-batch] deferred recipient lookup failed for customer ${customerId}: ${err.message}`);
+    return { ok: false, result: { sent: false, blocked: true, code: 'RECIPIENT_LOOKUP_FAILED', retryable: true } };
+  }
+  const liveDigits = last10(livePhone);
+  const candDigits = last10(candidatePhone);
+  if (!livePhone || liveDigits.length < 10) {
+    return { ok: false, result: { sent: false, blocked: true, code: 'RECIPIENT_NOT_AUTHORIZED' } };
+  }
+  if (candDigits !== liveDigits) {
+    const retryable = refreshCustomerPhone === true;
+    return {
+      ok: false,
+      result: {
+        sent: false,
+        blocked: true,
+        code: retryable ? 'RECIPIENT_PHONE_CHANGED' : 'RECIPIENT_NOT_AUTHORIZED',
+        ...(retryable ? { retryable: true } : {}),
+      },
+    };
+  }
+  return { ok: true, toPhone: livePhone };
+}
+
+function deferredCandidatePhone(meta) {
+  return String(meta?.resolved_to_phone || meta?.to_phone || '').trim();
+}
+
+function hasRequiredDeferredMeta(meta, candidatePhone) {
+  return Boolean(meta?.operator_approved_at && candidatePhone && meta?.message_body && meta?.customer_id);
+}
+
 /**
  * Deferred-replay executor hook (`deferred-replay-registry.js` -> `rain_out_batch_deferred`).
  * Delivers a held early-morning batch rain-out text once inside 07:30-20:00 ET,
- * preserving day-only promise markers and scheduled_sms_log_id lineage.
+ * honoring scheduler-resolved phone updates, revalidating customer phone authorization,
+ * and preserving day-only promise markers and scheduled_sms_log_id lineage.
  */
-async function replayDeferredBatchSms(meta, { now = new Date(), sendFn = sendCustomerMessage } = {}) {
+async function replayDeferredBatchSms(meta, {
+  now = new Date(),
+  sendFn = sendCustomerMessage,
+  conn = db,
+  lookupCustomerPhoneFn = null,
+} = {}) {
   if (!isInsideBatchTextWindow(now)) {
     return {
       sent: false,
@@ -683,13 +738,22 @@ async function replayDeferredBatchSms(meta, { now = new Date(), sendFn = sendCus
       nextAllowedAt: nextBatchTextReleaseET(now).toISOString(),
     };
   }
-  if (!meta?.operator_approved_at || !meta?.to_phone || !meta?.message_body) {
+  const candidatePhone = deferredCandidatePhone(meta);
+  if (!hasRequiredDeferredMeta(meta, candidatePhone)) {
     return { sent: false, blocked: true, code: 'INVALID_BATCH_DEFERRED_META' };
   }
+  const verified = await verifyDeferredRecipientPhone({
+    conn,
+    customerId: meta.customer_id,
+    candidatePhone,
+    refreshCustomerPhone: meta.refresh_customer_phone === true,
+    lookupCustomerPhoneFn,
+  });
+  if (!verified.ok) return verified.result;
   const dayPromise = promiseMetaOf(meta);
   const promisedWindowUnknown = meta.promised_window_unknown === true || dayPromise.promise_level === 'day';
   return sendFn({
-    to: meta.to_phone,
+    to: verified.toPhone,
     body: meta.message_body,
     channel: 'sms',
     audience: 'customer',
@@ -881,6 +945,12 @@ function anchorTargetWindow(job, targetWindow) {
   return { start, end: minToHHMM(targetStartMin + anchorDur) };
 }
 
+function normalizeMoveWarnings(res) {
+  return Array.isArray(res?.warnings)
+    ? res.warnings.map((w) => String(w || '').trim()).filter(Boolean)
+    : [];
+}
+
 async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, qualityDates, applySeriesEffectsFn }) {
   const newWindow = anchorTargetWindow(job, target.window);
   const jobDateStr = dateOnlyString(job.scheduled_date) || '';
@@ -906,8 +976,10 @@ async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, 
       });
       if (Array.isArray(seriesRes?.rescheduledOccurrences)) {
         await runSeriesEffectsSafely({ seriesRes, jobId: job.id, targetDateStr, newWindow, actorUserId, qualityDates, applySeriesEffectsFn });
+        const warnings = normalizeMoveWarnings(seriesRes);
         return {
           ok: true, newDate: targetDateStr, newWindow, shiftedSeries: true, boardBroadcastBySeriesEffects: true,
+          ...(warnings.length ? { warnings } : {}),
           ...extractVisitMoveOutcome(seriesRes, job),
         };
       }
@@ -925,8 +997,10 @@ async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, 
       seriesPolicy: 'single',
       expect: { scheduled_date: job.scheduled_date, window_start: job.window_start },
     });
+    const warnings = normalizeMoveWarnings(moveRes);
     return {
       ok: true, newDate: targetDateStr, newWindow, shiftedSeries: false,
+      ...(warnings.length ? { warnings } : {}),
       ...extractVisitMoveOutcome(moveRes, job),
     };
   } catch (err) {
@@ -1099,7 +1173,9 @@ function stopHasReminderOff(id, memberIdsByAnchor, reminderState) {
   return members.some((mid) => reminderState.offIds?.has(mid));
 }
 
-function formatIncompleteResult(id, { newDate, newWindow, shiftedSeries = false, boardBroadcastBySeriesEffects = false, needsAttention }) {
+const warningsPatch = (warnings) => (Array.isArray(warnings) && warnings.length ? { warnings } : {});
+
+function formatIncompleteResult(id, { newDate, newWindow, shiftedSeries = false, boardBroadcastBySeriesEffects = false, needsAttention, warnings = [] }) {
   return {
     id,
     ok: true,
@@ -1109,6 +1185,7 @@ function formatIncompleteResult(id, { newDate, newWindow, shiftedSeries = false,
     newWindow,
     shiftedSeries,
     ...(boardBroadcastBySeriesEffects ? { boardBroadcastBySeriesEffects: true } : {}),
+    ...warningsPatch(warnings),
     smsSent: false,
     smsDeferred: false,
     smsReason: 'visit_move_incomplete',
@@ -1211,6 +1288,7 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
         newWindow: moved.newWindow,
         shiftedSeries: moved.shiftedSeries === true,
         boardBroadcastBySeriesEffects: moved.boardBroadcastBySeriesEffects === true,
+        ...warningsPatch(moved.warnings),
         sourceDate: date,
         reasonCode,
         notifyCustomer,
@@ -1230,12 +1308,21 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
       newWindow: moved.newWindow,
       shiftedSeries: moved.shiftedSeries === true,
       ...(moved.boardBroadcastBySeriesEffects ? { boardBroadcastBySeriesEffects: true } : {}),
+      ...warningsPatch(moved.warnings),
       ...sms,
     };
   }
   await updateBatchStopRecord(
     conn, cleanBatchKey, id,
-    { state: 'done', mode: 'moved', newDate: moved.newDate, newWindow: moved.newWindow, smsSent: sms.smsSent, smsDeferred: sms.smsDeferred },
+    {
+      state: 'done',
+      mode: 'moved',
+      newDate: moved.newDate,
+      newWindow: moved.newWindow,
+      ...warningsPatch(moved.warnings),
+      smsSent: sms.smsSent,
+      smsDeferred: sms.smsDeferred,
+    },
     { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: finishNow, claimLeaseMs },
   );
   return {
@@ -1248,6 +1335,7 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
     newWindow: moved.newWindow,
     shiftedSeries: moved.shiftedSeries === true,
     ...(moved.boardBroadcastBySeriesEffects ? { boardBroadcastBySeriesEffects: true } : {}),
+    ...warningsPatch(moved.warnings),
     ...sms,
   };
 }
@@ -1315,6 +1403,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
     };
     await updateBatchStopRecord(conn, cleanBatchKey, id, {
       state: 'incomplete', mode: 'moved', newDate: moved.newDate, newWindow: moved.newWindow, needsAttention,
+      ...warningsPatch(moved.warnings),
     }, { expectedRaw: leaseState.raw, leaseToken: leaseState.leaseToken, now: readNow(), claimLeaseMs });
     qualityDates.add(moved.newDate);
     return formatIncompleteResult(id, {
@@ -1323,6 +1412,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
       shiftedSeries: moved.shiftedSeries,
       boardBroadcastBySeriesEffects: moved.boardBroadcastBySeriesEffects,
       needsAttention,
+      warnings: moved.warnings,
     });
   }
 
@@ -1336,6 +1426,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
     newWindow: moved.newWindow,
     shiftedSeries: moved.shiftedSeries,
     boardBroadcastBySeriesEffects: moved.boardBroadcastBySeriesEffects === true,
+    ...warningsPatch(moved.warnings),
     sourceDate: date,
     reasonCode,
     notifyCustomer,
@@ -1354,6 +1445,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
       newWindow: moved.newWindow,
       shiftedSeries: moved.shiftedSeries === true,
       ...(moved.boardBroadcastBySeriesEffects ? { boardBroadcastBySeriesEffects: true } : {}),
+      ...warningsPatch(moved.warnings),
       smsSent: false,
       smsDeferred: false,
       smsReason: 'lease_lost',
@@ -1373,6 +1465,7 @@ async function resumeMovedStop(id, claim, ex, ctx) {
     newWindow: ex.newWindow || target?.window,
     shiftedSeries: ex.shiftedSeries === true,
     boardBroadcastBySeriesEffects: ex.boardBroadcastBySeriesEffects === true,
+    ...warningsPatch(ex.warnings),
   };
   return finishMovedStopNotification({
     id,
@@ -1469,6 +1562,7 @@ async function commitOneStop(id, ctx) {
       newDate: claim.existing?.newDate || null,
       newWindow: claim.existing?.newWindow || null,
       needsAttention: claim.existing?.needsAttention || { code: 'VISIT_MOVE_INCOMPLETE', message: 'Incomplete grouped-stop move — check Dispatch.' },
+      warnings: claim.existing?.warnings || [],
     });
   }
   if (claim.status === 'recovered') {
@@ -1488,6 +1582,7 @@ function summarizeBatchCommit({ cleanBatchKey, date, results, callList, outdoorH
   const skippedRows = results.filter((r) => r.skippedIdempotent || r.alreadyMoved);
   const failedRows = results.filter((r) => !r.ok && !r.skippedCallList);
   const needsAttention = results.filter((r) => Boolean(r.needsAttention));
+  const warnings = [...new Set(results.flatMap((r) => (Array.isArray(r.warnings) ? r.warnings : [])))];
   return {
     ok: movedRows.length > 0 || pickRows.length > 0 || skippedRows.length > 0 || Boolean(outdoorHold),
     batchKey: cleanBatchKey,
@@ -1501,6 +1596,8 @@ function summarizeBatchCommit({ cleanBatchKey, date, results, callList, outdoorH
     failedCount: failedRows.length,
     needsAttentionCount: needsAttention.length,
     needsAttention,
+    warningCount: warnings.length,
+    warnings,
     outdoorHoldActive: Boolean(outdoorHold),
     outdoorHold,
     qualityDates: [...qualityDates],

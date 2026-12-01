@@ -245,6 +245,15 @@ async function resolveScheduledRecipient(msg, claimMeta) {
   }
 }
 
+function buildReplayDispatchMeta(claimMeta, msg, toPhone) {
+  return {
+    ...claimMeta,
+    scheduled_sms_log_id: msg.id,
+    customer_id: msg.customer_id,
+    ...(toPhone ? { to_phone: toPhone, resolved_to_phone: toPhone } : {}),
+  };
+}
+
 // Only a registered Email-only replay proceeds without a phone: its row was
 // queued blank on purpose. Every other billing row that reaches the executor
 // without a resolved phone is a failed or empty lookup and stays on the
@@ -7137,11 +7146,7 @@ function initScheduledJobs() {
             if (replayBody !== msg.message_body) msg.replay_body = replayBody;
           }
           const sendReplay = () => {
-          const replayDispatchMeta = {
-            ...claimMeta,
-            scheduled_sms_log_id: msg.id,
-            customer_id: msg.customer_id,
-          };
+          const replayDispatchMeta = buildReplayDispatchMeta(claimMeta, msg, toPhone);
           const replayRegistry = require('./messaging/deferred-replay-registry');
           const replayHandoffMeta = { ...claimMeta,
             customer_id: msg.customer_id || claimMeta.customer_id || null,

@@ -1219,6 +1219,23 @@ async function assertNotOutdoorWeatherHeld({
   throw err;
 }
 
+async function assertCommittedSlotNotWeatherHeld(client, {
+  row, scheduledDate, windowStart, windowEnd, effectiveDurationMinutes, serviceProfile,
+}) {
+  return assertNotOutdoorWeatherHeld({
+    conn: client,
+    date: scheduledDate || row.scheduled_date,
+    startHHMM: windowStart,
+    endHHMM: windowEnd || row.window_end,
+    durationMinutes: effectiveDurationMinutes || row.estimated_duration_minutes || DEFAULT_DURATION_MINUTES,
+    technicianId: row.technician_id,
+    serviceProfile,
+    fallbackServiceType: row.service_type,
+    errorCode: 'RESERVATION_EXPIRED',
+    estimateId: row.source_estimate_id,
+  });
+}
+
 async function reserveSlot({
   estimateId,
   slotId,
@@ -2421,18 +2438,6 @@ async function commitReservation({
     const effectiveDurationMinutes = Number(serviceProfile?.durationMinutes) > 0
       ? Number(serviceProfile.durationMinutes)
       : null;
-    await assertNotOutdoorWeatherHeld({
-      conn: client,
-      date: row.scheduled_date,
-      startHHMM: row.window_start,
-      endHHMM: row.window_end,
-      durationMinutes: effectiveDurationMinutes || row.estimated_duration_minutes || DEFAULT_DURATION_MINUTES,
-      technicianId: row.technician_id,
-      serviceProfile,
-      fallbackServiceType: row.service_type,
-      errorCode: 'RESERVATION_EXPIRED',
-      estimateId: row.source_estimate_id,
-    });
     const heldCapacity = require('./combined-visit-capacity').capacityFromReservation(row);
     const useCapacity = row.reservation_policy_version === 2 || (capacityEnabled() && heldCapacity?.version !== 1);
     if (serviceProfile?.reservationServiceMix) {
@@ -2448,6 +2453,9 @@ async function commitReservation({
     const windowEnd = effectiveDurationMinutes && scheduledDate && windowStart
       ? addMinutesToTime(windowStart, effectiveDurationMinutes)
       : null;
+    await assertCommittedSlotNotWeatherHeld(client, {
+      row, scheduledDate, windowStart, windowEnd, effectiveDurationMinutes, serviceProfile,
+    });
 
     // No ROUND_UP_GRACE_MINUTES here (unlike reserveSlot's own initial guard,
     // which compensates for classifySlot's offer-side hour rounding): this is

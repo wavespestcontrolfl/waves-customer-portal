@@ -455,16 +455,17 @@ describe('commitBatchRainOut (all 6 safety guards + Codex P1 regressions)', () =
     };
     const sendFn = jest.fn(async () => ({ sent: true }));
 
-    const early = await RainOutBatch.replayDeferredBatchSms(meta, { now: EARLY_MORNING_ET, sendFn });
+    const lookupCustomerPhoneFn = jest.fn(async () => '+19415551234');
+    const early = await RainOutBatch.replayDeferredBatchSms(meta, { now: EARLY_MORNING_ET, sendFn, lookupCustomerPhoneFn });
     expect(early).toMatchObject({ sent: false, code: 'QUIET_HOURS_HOLD', deferred: true });
     expect(sendFn).not.toHaveBeenCalled();
 
-    const late = await RainOutBatch.replayDeferredBatchSms(meta, { now: LATE_EVENING_ET, sendFn });
+    const late = await RainOutBatch.replayDeferredBatchSms(meta, { now: LATE_EVENING_ET, sendFn, lookupCustomerPhoneFn });
     expect(late).toMatchObject({ sent: false, code: 'QUIET_HOURS_HOLD', deferred: true });
     expect(late.nextAllowedAt).toBe('2026-12-02T12:30:00.000Z');
     expect(sendFn).not.toHaveBeenCalled();
 
-    const ok = await RainOutBatch.replayDeferredBatchSms(meta, { now: AT_0730_ET, sendFn });
+    const ok = await RainOutBatch.replayDeferredBatchSms(meta, { now: AT_0730_ET, sendFn, lookupCustomerPhoneFn });
     expect(ok).toEqual({ sent: true });
     expect(sendFn).toHaveBeenCalledWith(expect.objectContaining({
       to: '+19415551234',
@@ -634,7 +635,11 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     });
 
     const sendFn = jest.fn(async () => ({ sent: true }));
-    await RainOutBatch.replayDeferredBatchSms(queuedMeta, { now: AT_0730_ET, sendFn });
+    await RainOutBatch.replayDeferredBatchSms(queuedMeta, {
+      now: AT_0730_ET,
+      sendFn,
+      lookupCustomerPhoneFn: async () => '+19415551234',
+    });
     expect(sendFn).toHaveBeenCalledWith(expect.objectContaining({
       promisedWindowUnknown: true,
       renderedSlotMs: guardSlotMs,
@@ -807,7 +812,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       notificationEventKey: 'evt-key-42',
       slot_scheduled_date: '2026-12-03',
       slot_window_start: '08:00',
-    }, { now: AT_0730_ET, sendFn });
+    }, { now: AT_0730_ET, sendFn, lookupCustomerPhoneFn: async () => '+19415551234' });
     expect(sendFn).toHaveBeenCalledWith(expect.objectContaining({
       metadata: expect.objectContaining({
         scheduled_sms_log_id: 'sms-queue-row-42',
@@ -1192,5 +1197,167 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     expect(guardsSpy).toHaveBeenCalledWith('svc-lease-lost');
     expect(rearmSpy).toHaveBeenCalledTimes(1);
     expect(resFailedSms.results[0]).toMatchObject({ ok: true, smsSent: false, reminderSynced: true });
+  });
+
+  test('Codex Round 9: honors scheduler-resolved recipient phone corrections, blocks unauthorized phones, and preserves tech shift/work-day warnings', async () => {
+    // 1. Deferred enqueue stamps refresh_customer_phone: true so scheduler refreshes live customer phone
+    const conn = makeFakeConn();
+    const stop = makeStop({ id: 'svc-r9-1', phone: '+19415551111', is_recurring: false });
+    await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r9-refresh',
+      moves: [{ serviceId: 'svc-r9-1', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: EARLY_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: { reschedule: jest.fn(async () => ({ ok: true })) },
+        rainOut: {
+          sendMovedSms: jest.fn(async () => ({ sent: false, rendered: true, body: 'Moved due to rain.', renderedKey: 'rain_out_moved_v2' })),
+          MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+        },
+        loadDayStops: async () => [stop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+      },
+    });
+    const queuedMeta = JSON.parse(conn._smsInserts[0].metadata);
+    expect(queuedMeta.refresh_customer_phone).toBe(true);
+
+    // 2. Scheduler passes resolved_to_phone (corrected phone); replay sends to corrected phone and ignores stale meta.to_phone
+    const sendFn = jest.fn(async () => ({ sent: true }));
+    const correctedRes = await RainOutBatch.replayDeferredBatchSms(
+      { ...queuedMeta, resolved_to_phone: '(941) 555-9876' },
+      { now: AT_0730_ET, sendFn, lookupCustomerPhoneFn: async () => '+19415559876' },
+    );
+    expect(correctedRes).toEqual({ sent: true });
+    expect(sendFn).toHaveBeenCalledWith(expect.objectContaining({
+      to: '+19415559876',
+      identityTrustLevel: 'phone_matches_customer',
+    }));
+
+    // 3. Cleared customer phone blocks terminally; never texts stale snapshot under verified trust
+    sendFn.mockClear();
+    const clearedRes = await RainOutBatch.replayDeferredBatchSms(
+      queuedMeta,
+      { now: AT_0730_ET, sendFn, lookupCustomerPhoneFn: async () => null },
+    );
+    expect(clearedRes).toMatchObject({ sent: false, blocked: true, code: 'RECIPIENT_NOT_AUTHORIZED' });
+    expect(clearedRes.retryable).toBeUndefined();
+    expect(sendFn).not.toHaveBeenCalled();
+
+    // 4. Mismatched live phone with refresh_customer_phone fails closed retryably; legacy non-refresh row blocks terminally
+    const raceRes = await RainOutBatch.replayDeferredBatchSms(
+      { ...queuedMeta, resolved_to_phone: '+19415551111' },
+      { now: AT_0730_ET, sendFn, lookupCustomerPhoneFn: async () => '+19415559876' },
+    );
+    expect(raceRes).toMatchObject({ sent: false, blocked: true, code: 'RECIPIENT_PHONE_CHANGED', retryable: true });
+    const legacyMismatch = await RainOutBatch.replayDeferredBatchSms(
+      { ...queuedMeta, refresh_customer_phone: false },
+      { now: AT_0730_ET, sendFn, lookupCustomerPhoneFn: async () => '+19415559876' },
+    );
+    expect(legacyMismatch).toMatchObject({ sent: false, blocked: true, code: 'RECIPIENT_NOT_AUTHORIZED' });
+    expect(legacyMismatch.retryable).toBeUndefined();
+
+    // 5. Lookup failure fails closed retryably
+    const dbErrRes = await RainOutBatch.replayDeferredBatchSms(
+      queuedMeta,
+      { now: AT_0730_ET, sendFn, lookupCustomerPhoneFn: async () => { throw new Error('db timeout'); } },
+    );
+    expect(dbErrRes).toMatchObject({ sent: false, blocked: true, code: 'RECIPIENT_LOOKUP_FAILED', retryable: true });
+    expect(sendFn).not.toHaveBeenCalled();
+
+    // 6. Preserves technician work-day & shift warnings on both single and series moves (and across idempotent retries)
+    const prevSeriesGate = process.env.GATE_COLLECTIVE_SERIES_ANCHOR;
+    process.env.GATE_COLLECTIVE_SERIES_ANCHOR = 'true';
+    try {
+      const singleStop = makeStop({ id: 'svc-warn-1', is_recurring: false });
+      const seriesStop = makeStop({ id: 'svc-warn-2', is_recurring: true, window_start: '09:00:00', window_end: '10:00:00' });
+      const warnConn = makeFakeConn();
+      const warnRes = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-r9-warnings',
+        moves: [
+          { serviceId: 'svc-warn-1', target: { date: '2026-12-02', window: { start: '16:00', end: '17:00' } } },
+          { serviceId: 'svc-warn-2', target: { date: '2026-12-05', window: { start: '08:00', end: '09:00' } } },
+        ],
+        notifyCustomer: false,
+        now: MID_MORNING_ET,
+        conn: warnConn,
+        deps: {
+          rebooker: {
+            reschedule: jest.fn(async () => ({
+              ok: true,
+              warnings: ["Outside Alex's shift hours (ends 16:00)."],
+            })),
+            rescheduleSeries: jest.fn(async () => ({
+              rescheduledOccurrences: [{ id: 'svc-warn-2' }],
+              warnings: ["Alex doesn't usually work Saturdays."],
+            })),
+          },
+          applySeriesMoveEffects: jest.fn(async () => {}),
+          syncRescheduleReminder: async () => true,
+          loadDayStops: async () => [singleStop, seriesStop],
+          loadGroupMembers: async () => [],
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+      expect(warnRes.warningCount).toBe(2);
+      expect(warnRes.warnings).toEqual([
+        "Outside Alex's shift hours (ends 16:00).",
+        "Alex doesn't usually work Saturdays.",
+      ]);
+      expect(warnRes.results[0].warnings).toEqual(["Outside Alex's shift hours (ends 16:00)."]);
+      expect(warnRes.results[1].warnings).toEqual(["Alex doesn't usually work Saturdays."]);
+
+      // Idempotent retry also surfaces preserved warnings
+      const retryWarn = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-r9-warnings',
+        moves: [
+          { serviceId: 'svc-warn-1', target: { date: '2026-12-02', window: { start: '16:00', end: '17:00' } } },
+          { serviceId: 'svc-warn-2', target: { date: '2026-12-05', window: { start: '08:00', end: '09:00' } } },
+        ],
+        notifyCustomer: false,
+        now: MID_MORNING_ET,
+        conn: warnConn,
+        deps: {
+          loadDayStops: async () => [],
+          loadGroupMembers: async () => [],
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+      expect(retryWarn.warningCount).toBe(2);
+      expect(retryWarn.warnings).toEqual([
+        "Outside Alex's shift hours (ends 16:00).",
+        "Alex doesn't usually work Saturdays.",
+      ]);
+    } finally {
+      if (prevSeriesGate === undefined) delete process.env.GATE_COLLECTIVE_SERIES_ANCHOR;
+      else process.env.GATE_COLLECTIVE_SERIES_ANCHOR = prevSeriesGate;
+    }
+
+    // 7. Weather hold check uses lengthened final endHHMM (e.g. 60m -> 90m upgrade overlapping 10:00 hold)
+    process.env.GATE_RAINOUT_BATCH_MOVER = 'true';
+    const holdConn = makeFakeConn();
+    await OutdoorHold.saveOutdoorHold({
+      date: '2026-12-01', startMin: 10 * 60, endMin: 13 * 60, technicianId: 'tech-1', batchKey: 'b-r9-hold', conn: holdConn, todayEt: '2026-12-01',
+    });
+    // Original 60m window (09:00-10:00) cleared the 10:00 hold, but accepted 90m window (09:00-10:30) overlaps!
+    expect(await OutdoorHold.isCommitBlockedByOutdoorHold({
+      date: '2026-12-01', startHHMM: '09:00', endHHMM: '10:00', durationMinutes: 90, technicianId: 'tech-1',
+      serviceTypes: [{ name: 'Lawn Care Service', serviceKey: 'lawn_care' }], conn: holdConn, todayEt: '2026-12-01',
+    })).toBe(false);
+    expect(await OutdoorHold.isCommitBlockedByOutdoorHold({
+      date: '2026-12-01', startHHMM: '09:00', endHHMM: '10:30', durationMinutes: 90, technicianId: 'tech-1',
+      serviceTypes: [{ name: 'Lawn Care Service', serviceKey: 'lawn_care' }], conn: holdConn, todayEt: '2026-12-01',
+    })).toBe(true);
   });
 });
