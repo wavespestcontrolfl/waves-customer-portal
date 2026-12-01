@@ -5229,7 +5229,9 @@ function EstimatesWorkspace() {
   const [activeTab, setActiveTab] = useState(
     hasPrefill ? "new" : initialTab || "leads",
   );
-  const [showSecondLook, setShowSecondLook] = useState(false);
+  const [showSecondLook, setShowSecondLook] = useState(
+    () => searchParams.get("secondLook") === "1",
+  );
 
   // Usage beacon for the tab that actually RENDERS. The URL only SEEDS
   // this state (prefill/estimateId deep links resolve to a tab and the
@@ -5283,9 +5285,10 @@ function EstimatesWorkspace() {
     // Estimates tab so the row can be scrolled to + highlighted. An explicit
     // tab still wins (e.g. ?estimateId=…&tab=pricing honors pricing).
     const estimateId = searchParams.get("estimateId");
+    const secondLookParam = searchParams.get("secondLook") === "1";
     const justStrippedEstimateId = strippedEstimateIdRef.current;
     strippedEstimateIdRef.current = false;
-    if (!hasIncoming && !hasTabParam && !estimateId) {
+    if (!hasIncoming && !hasTabParam && !estimateId && !secondLookParam) {
       if (justStrippedEstimateId) return;
       setActiveTab("leads");
       return;
@@ -5295,8 +5298,11 @@ function EstimatesWorkspace() {
       setActiveTab("new");
     } else if (hasTabParam) {
       setActiveTab(tabParam);
-    } else if (estimateId) {
+    } else if (estimateId || secondLookParam) {
       setActiveTab("estimates");
+    }
+    if (secondLookParam) {
+      setShowSecondLook(true);
     }
     if (estimateId)
       setDeepLink((prev) => ({
@@ -5304,11 +5310,12 @@ function EstimatesWorkspace() {
         token: prev.token + 1,
       }));
     // Keep editor identity in the URL so refresh reopens the saved draft.
-    // Notification highlights remain one-shot; selectTab clears editor keys.
-    if (estimateId) {
+    // Notification highlights and Second-Look jump remain one-shot; selectTab clears editor keys.
+    if (estimateId || secondLookParam) {
       strippedEstimateIdRef.current = true;
       const next = new URLSearchParams(searchParams);
-      next.delete("estimateId");
+      if (estimateId) next.delete("estimateId");
+      if (secondLookParam) next.delete("secondLook");
       setSearchParams(next, {
         replace: true,
       });
@@ -5356,6 +5363,7 @@ function EstimatesWorkspace() {
       setActiveTab(key);
       const next = new URLSearchParams(searchParams);
       PREFILL_PARAM_KEYS.forEach((k) => next.delete(k));
+      next.delete("secondLook");
       if (key === "leads") next.delete("tab");
       else next.set("tab", key);
       setSearchParams(next, {

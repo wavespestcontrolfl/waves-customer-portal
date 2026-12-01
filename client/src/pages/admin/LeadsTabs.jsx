@@ -44,6 +44,7 @@ import { quizAnswerLine } from "../../lib/leadQuizAnswers";
 import { etDateString, formatETDateTime } from "../../lib/timezone";
 import { isConsultationVisit } from "../../lib/consultationVisit";
 import ConsultationStatsPanel from "./ConsultationStatsPanel";
+import LeadFollowUpPanel from "../../components/admin/LeadFollowUpPanel";
 import { leadServiceAddress } from "../../utils/format-address";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -732,6 +733,10 @@ function LeadsWorkspaceNav({ active, onChange }) {
           label: "Work queue",
         },
         {
+          key: "followup",
+          label: "Follow-Up",
+        },
+        {
           key: "sources",
           label: "Sources",
         },
@@ -1093,7 +1098,16 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   feedbackEnabledRef.current = feedbackEnabled;
   const agentEstimateEnabled = useFeatureFlag("agent_estimate", false);
   const compactQueue = useIsMobile(1280);
-  const [tab, setTab] = useState("pipeline");
+  const followupRequested = searchParams.get("leadsTab") === "followup" || searchParams.get("followup") === "1";
+  const [tab, setTab] = useState(followupRequested ? "followup" : "pipeline");
+  useEffect(() => {
+    if (!followupRequested) return;
+    setTab("followup");
+    const next = new URLSearchParams(searchParams);
+    next.delete("leadsTab");
+    next.delete("followup");
+    setSearchParams(next, { replace: true });
+  }, [followupRequested, searchParams, setSearchParams]);
   const openMessages = useCustomerSms();
   const openEstimateSend = useEstimateSend();
   // appendDraft: unlike initialDraft (only seeds an EMPTY draft — an
@@ -5119,6 +5133,17 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         </ActionFeedback>
       )}
       {tab === "pipeline" && renderPipeline()}
+      {tab === "followup" && (
+        <LeadFollowUpPanel
+          onMessageLead={messageLead}
+          openEstimateSend={openEstimateSend}
+          navigate={navigate}
+          onOpenLead={(leadId) => {
+            setTab("pipeline");
+            setActiveLead(leadId);
+          }}
+        />
+      )}
       {tab === "sources" && renderSources()}
       {tab === "analytics" && renderAnalytics()}
       {renderModal()}
