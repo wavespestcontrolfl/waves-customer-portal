@@ -1280,7 +1280,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
 // on every hit because they never expire.
 async function buildResultFromCachedLookup(address, row, verifiedOverrides, t0, options = {}) {
   const record = applyVerifiedOverrides(row.property_record, verifiedOverrides);
-  const aiAnalysis = row.ai_analysis || null;
+  const aiAnalysis = row.ai_analysis ? repairDecimalAiConfidence(row.ai_analysis) : null;
   const lat = row.lat == null ? null : Number(row.lat);
   const lng = row.lng == null ? null : Number(row.lng);
   if (verifiedOverrides?.stories && record) record._storiesSource = 'verified';
@@ -2713,9 +2713,9 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
     if (rc) rc = blankUnitScopedGroundsAndSize(rc, { keepSquareFootage: unitSqFtKept });
     ai = null;
   }
+  ai = repairDecimalAiConfidence(ai);
   const footprintTurf = computeFootprintTurf(rc);
-  const waterProximity = ai?.waterProximity || ai?.nearWater || 'NONE';
-  const waterDistance = ai?.waterDistance || 'NONE';
+  const { waterProximity, waterDistance } = resolveWaterSignals(ai);
   const imperviousSurfacePercent = firstNonNegativeNumber(
     ai?.imperviousSurfacePercent,
     ai?.imperviosSurfacePercent
@@ -3360,8 +3360,7 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
       pestConstructionAdj: calcConstructionModifier(
         mergeField(rc?.constructionMaterial, ai?.constructionVisible, 'UNKNOWN')
       ),
-      // Pest: attached garage modifier
-      pestGarageAdj: detectAttachedGarage(rc) ? 8 : 0,
+      // (pestGarageAdj retired 2026-12-01 — county records returned 0/1,516 attached garages)
       // (rodentRoofAdj retired 2026-08-29 — bracket pricing ignores roof type)
       // Termite: construction vulnerability
       termiteConstructionMult: calcTermiteConstructionMult(
@@ -5828,7 +5827,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     );
     services.palm = {
       ...(servicePalmCount !== undefined ? { palmCount: servicePalmCount, measurements: { palmCount: servicePalmCount } } : {}),
-      treatmentType: palmRequest.treatmentType || o.palmTreatmentType || 'combo',
+      treatmentType: palmRequest.treatmentType || o.palmTreatmentType || 'insecticide',
       palmSize,
       appsPerYear: positiveIntegerValue(palmRequest.appsPerYear, o.palmAppsPerYear),
       intervalMonths: positiveIntegerValue(palmRequest.intervalMonths, o.palmIntervalMonths),
@@ -6369,7 +6368,10 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     ...structuralTrustVerdicts(p),
     roofType: p.roofType,
     nearWater: p.nearWater,
+    waterProximity: p.waterProximity,
     waterDistance: p.waterDistance,
+    hasDock: p.hasDock === true,
+    nearWaterManualOverride: p.nearWaterManualOverride === true,
     isHOA: p.isHOA,
     hoaFee: p.hoaFee,
     isRental: p.isRental,
@@ -6675,6 +6677,62 @@ router.post('/calculate-estimate', async (req, res) => {
 // ─────────────────────────────────────────────
 // MERGE AI ANALYSES
 // ─────────────────────────────────────────────
+// Vision models occasionally emit confidenceScore on a 0..1 decimal scale
+// (e.g. 0.92 instead of 92). Scale strictly-fractional values to 0..100 so
+// Math.round never collapses a 92% read to 1%.
+function normalizeConfidencePercent(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return value;
+  if (n > 0 && n < 1) return Math.round(n * 100);
+  return n;
+}
+
+// Non-mutating repair for cached ai_analysis payloads stored before decimal
+// confidence normalization (where Math.round(0.92) left confidenceScore === 1
+// while _geminiConfidence retained 0.92). Zero API calls on cache hits.
+function repairDecimalAiConfidence(ai) {
+  if (!ai || typeof ai !== 'object' || Array.isArray(ai)) return ai;
+  const providerKeys = Object.keys(ai).filter((k) => /^_[a-z0-9]+Confidence$/i.test(k) && !/^_(structureAttachment|bedArea|treeCount|palmCount)Confidence$/.test(k));
+  const fieldConfKeys = ['_structureAttachmentConfidence', '_bedAreaConfidence', '_treeCountConfidence', '_palmCountConfidence'];
+  const isDecimal = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 && n < 1;
+  };
+
+  let changed = false;
+  let repairedProvider = false;
+  const out = { ...ai };
+  const providerScores = [];
+
+  for (const key of providerKeys) {
+    const raw = out[key];
+    if (isDecimal(raw)) {
+      out[key] = Math.round(Number(raw) * 100);
+      changed = true;
+      repairedProvider = true;
+    }
+    const num = Number(out[key]);
+    if (Number.isFinite(num) && num > 0) providerScores.push(num);
+  }
+
+  for (const key of fieldConfKeys) {
+    if (isDecimal(out[key])) {
+      out[key] = Math.round(Number(out[key]) * 100);
+      changed = true;
+    }
+  }
+
+  if (isDecimal(out.confidenceScore)) {
+    out.confidenceScore = Math.round(Number(out.confidenceScore) * 100);
+    changed = true;
+  } else if (repairedProvider && Number(out.confidenceScore) <= 1 && providerScores.length > 0) {
+    out.confidenceScore = Math.round(providerScores.reduce((sum, n) => sum + n, 0) / providerScores.length);
+    changed = true;
+  }
+
+  return changed ? out : ai;
+}
+
 function mergeAiAnalyses(providerResults) {
   const sorted = providerResults
     .map(({ provider, analysis }) => ({ provider, analysis: normalizeSatelliteAnalysis(analysis) }))
@@ -6885,6 +6943,7 @@ function isValidSatelliteVisionAnalysis(analysis) {
     treeDensity: ['LIGHT', 'MODERATE', 'HEAVY'],
     landscapeComplexity: ['SIMPLE', 'MODERATE', 'COMPLEX'],
     nearWater: ['NONE', 'CANAL_ADJACENT', 'POND_ON_PROPERTY', 'RETENTION_NEARBY', 'LAKE_ADJACENT', 'WETLAND_ADJACENT'],
+    waterDistance: ['ON_PROPERTY', 'ADJACENT', 'WITHIN_200FT', 'WITHIN_500FT', 'NONE'],
     overallPestPressureEstimate: ['LOW', 'MODERATE', 'HIGH', 'VERY_HIGH'],
   };
   return Object.entries(enums).every(([field, values]) => values.includes(analysis[field]));
@@ -6905,6 +6964,13 @@ function normalizeRoofTileStyle(value) {
   return ['BARREL', 'FLAT'].includes(text) ? text : 'UNKNOWN';
 }
 
+function resolveWaterSignals(ai) {
+  const waterProximity = String(ai?.waterProximity || ai?.nearWater || 'NONE').toUpperCase();
+  const rawDistance = String(ai?.waterDistance || '').toUpperCase();
+  const waterDistance = waterProximity === 'NONE' ? 'NONE' : (rawDistance || 'NONE');
+  return { waterProximity, waterDistance };
+}
+
 function normalizeSatelliteAnalysis(analysis = {}) {
   const normalized = { ...analysis };
   if (normalized.roofTileStyle != null) normalized.roofTileStyle = normalizeRoofTileStyle(normalized.roofTileStyle);
@@ -6922,13 +6988,21 @@ function normalizeSatelliteAnalysis(analysis = {}) {
       normalized[field] = Number(value);
     }
   }
+  if (Number.isFinite(normalized.confidenceScore)) {
+    normalized.confidenceScore = normalizeConfidencePercent(normalized.confidenceScore);
+  }
   dropInvalidOptionalHedgeRead(normalized);
-  if (!normalized.waterProximity && normalized.nearWater) normalized.waterProximity = normalized.nearWater;
-  if (!normalized.nearWater && normalized.waterProximity) normalized.nearWater = normalized.waterProximity;
-  if (!normalized.waterDistance) normalized.waterDistance = 'NONE';
-  if (normalized.propertyUse) normalized.propertyUse = String(normalized.propertyUse).toUpperCase();
-  if (normalized.commercialUseType) normalized.commercialUseType = String(normalized.commercialUseType).toUpperCase();
-  if (normalized.structureAttachment) normalized.structureAttachment = String(normalized.structureAttachment).toUpperCase();
+  if (normalized.nearWater || normalized.waterProximity || normalized.waterDistance) {
+    const { waterProximity, waterDistance } = resolveWaterSignals(normalized);
+    normalized.nearWater = waterProximity;
+    normalized.waterProximity = waterProximity;
+    normalized.waterDistance = waterDistance;
+  } else {
+    normalized.waterDistance = 'NONE';
+  }
+  for (const key of ['propertyUse', 'commercialUseType', 'structureAttachment']) {
+    if (normalized[key]) normalized[key] = String(normalized[key]).toUpperCase();
+  }
   return normalized;
 }
 
@@ -6960,8 +7034,8 @@ Return ONLY valid JSON with these fields:
   "roofNotes": "string",
   "constructionVisible": "CBS" | "WOOD_FRAME" | "METAL" | "BRICK" | "UNKNOWN",
   "shrubDensity": "LIGHT" | "MODERATE" | "HEAVY" (density of ornamental shrubs/hedges in the landscape beds: LIGHT = sparse foundation plantings with open mulch between them, MODERATE = typical SWFL foundation beds, HEAVY = packed hedges or mass plantings, or beds wrapping most of the home),
-  "treeDensity": "LIGHT" | "MODERATE" | "HEAVY",
-  "landscapeComplexity": "SIMPLE" | "MODERATE" | "COMPLEX",
+  "treeDensity": "LIGHT" | "MODERATE" | "HEAVY" (LIGHT = 0-2 trees / open yard, MODERATE = typical 3-6 trees, HEAVY = dense canopy or >35% tree cover),
+  "landscapeComplexity": "SIMPLE" | "MODERATE" | "COMPLEX" (SIMPLE = plain lawn + basic foundation beds, MODERATE = typical beds/walkways, COMPLEX = tiered/island beds, water features, or heavy stonework),
   "estimatedPalmCount": number,
   "estimatedTreeCount": number (count of ORNAMENTAL trees a tree & shrub program would treat — small/medium landscape trees under roughly 25 ft such as crape myrtle, ligustrum, holly, magnolia, citrus or bottlebrush, in or beside the beds; EXCLUDE palms (they belong in estimatedPalmCount) and large native canopy trees such as mature oaks, pines and cypress, which are not sprayed; 0 when none),
   "estimatedBedAreaSf": number (estimated LANDSCAPE BED area in sq ft — the mulch/rock/planted foundation and island beds holding shrubs, hedges, groundcover or ornamental trees; measure the bed footprint ONLY: exclude turf, driveways/walkways/patios, the pool deck and everything inside a screened pool cage, bare dirt with no plantings, and tree canopy hanging over grass; a typical SWFL single-family home runs roughly 300-1,500 sq ft; 0 when there are no beds),
@@ -6975,8 +7049,8 @@ Return ONLY valid JSON with these fields:
   "rockBeds": "YES" | "NO" | "UNKNOWN",
   "bedMaterial": "MULCH" | "ROCK" | "MIXED" | "BARE" | "UNKNOWN",
   "irrigationVisible": "YES" | "NO" | "UNKNOWN",
-  "nearWater": "NONE" | "CANAL_ADJACENT" | "POND_ON_PROPERTY" | "RETENTION_NEARBY" | "LAKE_ADJACENT" | "WETLAND_ADJACENT",
-  "waterDistance": "ON_PROPERTY" | "ADJACENT" | "WITHIN_200FT" | "WITHIN_500FT" | "NONE",
+  "nearWater": "NONE" | "CANAL_ADJACENT" | "POND_ON_PROPERTY" | "RETENTION_NEARBY" | "LAKE_ADJACENT" | "WETLAND_ADJACENT" (NONE if no standing water visible within ~500 ft; never count swimming pools),
+  "waterDistance": "ON_PROPERTY" | "ADJACENT" | "WITHIN_200FT" | "WITHIN_500FT" | "NONE" (ON_PROPERTY/ADJACENT = water touches parcel line; NONE whenever nearWater is NONE),
   "woodedAdjacency": "NONE" | "PARTIAL" | "HEAVY",
   "woodedNotes": "string",
   "outbuildingCount": number,
@@ -6987,7 +7061,7 @@ Return ONLY valid JSON with these fields:
   "vegetationNotes": "string",
   "overallPestPressureEstimate": "LOW" | "MODERATE" | "HIGH" | "VERY_HIGH",
   "pestPressureFactors": ["string"],
-  "confidenceScore": number,
+  "confidenceScore": number (integer 0-100, e.g. 85 — NOT a 0-1 decimal),
   "analysisNotes": "string"
 }`;
 }
@@ -7044,6 +7118,8 @@ module.exports._private = {
   imageWidthFt,
   mergeAiAnalyses,
   mergePool,
+  normalizeConfidencePercent,
+  repairDecimalAiConfidence,
   parcelTurfBoundSqft,
   geocodeAddress,
   parseGeocodeResult,

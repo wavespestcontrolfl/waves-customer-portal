@@ -203,7 +203,7 @@ describe('wizardPlanServiceKey (palm identity through the tree_shrub funnel)', (
     // and returns BOTH, the engine pushes the raw result as the line item,
     // and the mirror persists item.perVisit).
     const { pricePalmInjection } = require('../services/pricing-engine/service-pricing');
-    const line = pricePalmInjection({}, { treatmentType: 'insecticide', palmCount: 4, palmSize: 'medium' });
+    const line = pricePalmInjection({}, { treatmentType: 'nutrition', palmCount: 4, appsPerYear: 2 });
     expect(line.perVisit).toBeGreaterThan(0);
     expect(line.appsPerYear).toBe(2);
     // The public-quote mirror's field mapping, applied verbatim.

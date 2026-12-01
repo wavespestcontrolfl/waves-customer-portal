@@ -18,8 +18,8 @@ describe('mosquito pricing hardening', () => {
     },
   };
 
-  test('prices protocol example A with forced monthly program metadata', () => {
-    const result = priceMosquito(baseProperty, { tier: 'monthly12' });
+  test('prices legacy protocol example A with forced monthly program metadata (legacyMosquitoWaterFlat)', () => {
+    const result = priceMosquito(baseProperty, { tier: 'monthly12', legacyMosquitoWaterFlat: true });
 
     expect(result.pressureMultiplier).toBeCloseTo(1.23, 6);
     expect(result.selectedProgram).toBe('monthly12');
@@ -43,7 +43,7 @@ describe('mosquito pricing hardening', () => {
     }));
   });
 
-  test('prices protocol example B with graduated water replacing binary nearWater', () => {
+  test('prices legacy protocol example B with graduated water replacing binary nearWater (legacyMosquitoWaterFlat)', () => {
     const result = priceMosquito({
       lotCategory: 'HALF',
       mosquitoTreatableSqFt: 25000,
@@ -55,6 +55,7 @@ describe('mosquito pricing hardening', () => {
       },
     }, {
       modifiers: { mosquitoWaterMult: 1.20 },
+      legacyMosquitoWaterFlat: true,
       stationCount: 4,
       dunkCount: 2,
     });
@@ -66,6 +67,29 @@ describe('mosquito pricing hardening', () => {
     expect(result.annual).toBe(1784);
     expect(result.monthly).toBe(148.67);
     expect(result.addOns.annualAddOns).toBe(164);
+  });
+
+  test('new quotes use flat +10% yard-touching water and ignore graduated waterMultiplier + irrigation', () => {
+    const touching = priceMosquito({
+      lotCategory: 'SMALL',
+      mosquitoTreatableSqFt: 6000,
+      waterProximity: 'LAKE_ADJACENT',
+      waterDistance: 'ADJACENT',
+      features: { nearWater: true, irrigation: true },
+    }, { tier: 'seasonal9', modifiers: { mosquitoWaterMult: 1.75 } });
+    const distant = priceMosquito({
+      lotCategory: 'SMALL',
+      mosquitoTreatableSqFt: 6000,
+      waterProximity: 'RETENTION_NEARBY',
+      waterDistance: 'WITHIN_500FT',
+      features: { nearWater: true, irrigation: true },
+    }, { tier: 'seasonal9', modifiers: { mosquitoWaterMult: 1.25 } });
+
+    expect(touching.waterMultiplier).toBe(1);
+    expect(touching.pressureMultiplier).toBeCloseTo(1.10, 6);
+    expect(touching.recommendationReasons).not.toContain('water_multiplier_at_or_above_1_20');
+    expect(distant.waterMultiplier).toBe(1);
+    expect(distant.pressureMultiplier).toBeCloseTo(1.0, 6);
   });
 
   test('recurring add-ons are added once annually', () => {
@@ -109,37 +133,37 @@ describe('mosquito pricing hardening', () => {
     expect(() => priceMosquito(property, { tier: 'not_a_program' })).toThrow(/Unknown mosquito program/);
   });
 
-  test('normalizes water multiplier and avoids double-counting nearWater', () => {
+  test('legacy replay normalizes water multiplier and avoids double-counting nearWater', () => {
     const nearWaterOnly = priceMosquito({
       lotCategory: 'SMALL',
       mosquitoTreatableSqFt: 6000,
       features: { nearWater: true },
-    }, { tier: 'seasonal9' });
+    }, { tier: 'seasonal9', legacyMosquitoWaterFlat: true });
     const waterOnly = priceMosquito({
       lotCategory: 'SMALL',
       mosquitoTreatableSqFt: 6000,
       features: {},
-    }, { tier: 'seasonal9', modifiers: { mosquitoWaterMult: 1.20 } });
+    }, { tier: 'seasonal9', modifiers: { mosquitoWaterMult: 1.20 }, legacyMosquitoWaterFlat: true });
     const both = priceMosquito({
       lotCategory: 'SMALL',
       mosquitoTreatableSqFt: 6000,
       features: { nearWater: true },
-    }, { tier: 'seasonal9', modifiers: { mosquitoWaterMult: 1.20 } });
+    }, { tier: 'seasonal9', modifiers: { mosquitoWaterMult: 1.20 }, legacyMosquitoWaterFlat: true });
     const invalid = priceMosquito({
       lotCategory: 'SMALL',
       mosquitoTreatableSqFt: 6000,
       features: {},
-    }, { tier: 'seasonal9', modifiers: { mosquitoWaterMult: 'bad' } });
+    }, { tier: 'seasonal9', modifiers: { mosquitoWaterMult: 'bad' }, legacyMosquitoWaterFlat: true });
     const belowOne = priceMosquito({
       lotCategory: 'SMALL',
       mosquitoTreatableSqFt: 6000,
       features: {},
-    }, { tier: 'seasonal9', modifiers: { mosquitoWaterMult: 0.75 } });
+    }, { tier: 'seasonal9', modifiers: { mosquitoWaterMult: 0.75 }, legacyMosquitoWaterFlat: true });
     const capped = priceMosquito({
       lotCategory: 'ACRE',
       mosquitoTreatableSqFt: 43560,
       features: { trees: 'heavy', complexity: 'complex', pool: true, nearWater: true, irrigation: true },
-    }, { tier: 'monthly12', modifiers: { mosquitoWaterMult: 99 } });
+    }, { tier: 'monthly12', modifiers: { mosquitoWaterMult: 99 }, legacyMosquitoWaterFlat: true });
 
     expect(nearWaterOnly.pressureMultiplier).toBeCloseTo(1.10, 6);
     expect(waterOnly.pressureMultiplier).toBeCloseTo(1.20, 6);

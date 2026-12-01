@@ -325,7 +325,6 @@ const FLEA_EXTERIOR_ZONES = [
 const PALM_TREATMENT_OPTIONS = [
   { value: "nutrition", label: "Palm Nutrition Injection" },
   { value: "insecticide", label: "Preventive Palm Insecticide" },
-  { value: "combo", label: "Nutrition + Insecticide" },
   { value: "fungal", label: "Palm Fungal Treatment" },
   { value: "lethalBronzing", label: "Lethal Bronzing Preventive" },
   { value: "treeAge", label: "Tree-Age Specialty Injection" },
@@ -584,6 +583,7 @@ function buildTurfRequestProfile(baseProfile, form) {
   // default). Falling back to the lookup here re-priced a number the form
   // no longer showed.
   const dims = formDimensions(form);
+  const manualFields = Array.isArray(form._manualFields) ? form._manualFields : [];
   const profile = {
     ...baseProfile,
     homeSqFt: dims.homeSqFt,
@@ -593,7 +593,7 @@ function buildTurfRequestProfile(baseProfile, form) {
       form.bedArea,
       Number(baseProfile.estimatedBedAreaSf) || 0,
     ),
-    bedAreaSource: form._manualFields?.includes("bedArea") && parseNonNegativeNumber(form.bedArea) !== undefined
+    bedAreaSource: manualFields.includes("bedArea") && parseNonNegativeNumber(form.bedArea) !== undefined
       ? "manual" : baseProfile.bedAreaSource,
     // Provenance for the server's footprintSizeEstimated flag (primary
     // review of PR #4840 r7 P2) — an operator who typed into the Home Sq Ft
@@ -694,6 +694,7 @@ function buildTurfRequestProfile(baseProfile, form) {
   profile.landscapeComplexity =
     form.landscapeComplexity || profile.landscapeComplexity;
   profile.nearWater = form.nearWater === "YES" ? "YES" : "NO";
+  profile.nearWaterManualOverride = manualFields.includes("nearWater");
   profile.propertyType = form.propertyType || profile.propertyType;
   // formIsCommercial computed earlier, above the suite-footprint rule.
   profile.isCommercial = formIsCommercial;
@@ -2111,7 +2112,7 @@ export default function EstimateToolViewV2({
     palmCount: "",
     largePalmCount: "",
     palmTreatmentCount: "",
-    palmTreatmentType: "combo",
+    palmTreatmentType: "insecticide",
     palmSize: "medium",
     palmAppsPerYear: "1",
     palmIntervalMonths: "",
@@ -5197,7 +5198,7 @@ export default function EstimateToolViewV2({
       if (form.svcInjection) {
         options.palmInjection = {
           selected: true,
-          treatmentType: form.palmTreatmentType || "combo",
+          treatmentType: form.palmTreatmentType || "insecticide",
           palmCount: palmTreatmentCount,
           measurements: { palmCount: palmTreatmentCount },
           palmSize: form.palmSize || "medium",
@@ -5215,7 +5216,7 @@ export default function EstimateToolViewV2({
             product: form.palmProduct || "Tree-Age G-4",
             licensedApplicator: !!form.palmLicensedApplicator,
           } : {}),
-          ...(form.palmTreatmentType === "insecticide" || form.palmTreatmentType === "combo" ? {
+          ...(form.palmTreatmentType === "insecticide" ? {
             highDose: !!form.palmHighDose,
             largeDiameter: !!form.palmLargeDiameter,
             nonstandardProduct: !!form.palmNonstandardProduct,
@@ -5805,7 +5806,7 @@ export default function EstimateToolViewV2({
       bedArea: "",
       palmCount: "",
       palmTreatmentCount: "",
-      palmTreatmentType: "combo",
+      palmTreatmentType: "insecticide",
       palmSize: "medium",
       palmAppsPerYear: "1",
       palmIntervalMonths: "",
@@ -6595,7 +6596,7 @@ export default function EstimateToolViewV2({
                       bedArea: "",
                       palmCount: "",
                       palmTreatmentCount: "",
-                      palmTreatmentType: "combo",
+                      palmTreatmentType: "insecticide",
                       palmSize: "medium",
                       palmAppsPerYear: "1",
                       palmIntervalMonths: "",
@@ -7671,7 +7672,7 @@ export default function EstimateToolViewV2({
                       <InputV2 k="palmTreatmentCount" type="number" placeholder={form.palmCount || "Required"} />
                     </Field>
                   </div>
-                  {(form.palmTreatmentType === "insecticide" || form.palmTreatmentType === "combo") && (
+                  {form.palmTreatmentType === "insecticide" && (
                     <>
                       <Field label="Palm size for this treatment" id="estimate-palmSize" className="mb-4">
                         <SelectV2 k="palmSize" options={PALM_SIZE_OPTIONS} />

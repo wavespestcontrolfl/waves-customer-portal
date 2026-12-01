@@ -1115,7 +1115,7 @@ describe('review fixes', () => {
     expect(otLawnLine.track).toBe('st_augustine'); // coerced — differs from the intent's paspalum
   });
 
-  test('structural lookup facts and the graduated water multiplier reach the engine input', () => {
+  test('structural lookup facts and yard-touching water signals reach the engine input without graduated multiplier overrides', () => {
     const facts = {
       home: { value: 1800, source: SQFT_SOURCES.COUNTY_ASSESSED },
       lot: { value: 9000, source: SQFT_SOURCES.COUNTY_ASSESSED },
@@ -1125,6 +1125,9 @@ describe('review fixes', () => {
       constructionMaterial: 'WOOD_FRAME',
       foundationType: 'UNKNOWN',
       roofType: 'TILE',
+      waterProximity: 'POND_ON_PROPERTY',
+      waterDistance: 'ON_PROPERTY',
+      hasDock: true,
       modifiers: { mosquitoWaterMult: 1.75 },
     };
     const input = buildEngineInput({ intent: baseIntent(), propertyFacts: facts, context: {}, lookupEnriched: enriched });
@@ -1133,17 +1136,23 @@ describe('review fixes', () => {
     // UNKNOWN merges stay off the input — the engine's own defaults apply.
     expect(input.foundationType).toBeUndefined();
     expect(input.roofType).toBe('TILE');
-    // The lookup's graduated water severity overrides the profile scale's
-    // boolean-derived 1.20 ceiling for waterfront mosquito pricing.
-    expect(input.modifierOverrides).toEqual({ mosquitoWaterMult: 1.75 });
-    // Baseline water (<=1) never rides as an override.
+    // Graduated mosquitoWaterMult is retired (owner 2026-12-01 "mosquito flat 10");
+    // structured waterProximity/waterDistance/hasDock flow cleanly instead.
+    expect(input.modifierOverrides).toBeUndefined();
+    expect(input.waterProximity).toBe('POND_ON_PROPERTY');
+    expect(input.waterDistance).toBe('ON_PROPERTY');
+    expect(input.hasDock).toBe(true);
+    // Dry lookup leaves water fields off the engine input.
     const dry = buildEngineInput({
       intent: baseIntent(),
       propertyFacts: facts,
       context: {},
-      lookupEnriched: { modifiers: { mosquitoWaterMult: 1.0 } },
+      lookupEnriched: { waterProximity: 'UNKNOWN', waterDistance: 'UNKNOWN', modifiers: { mosquitoWaterMult: 1.0 } },
     });
     expect(dry.modifierOverrides).toBeUndefined();
+    expect(dry.waterProximity).toBeUndefined();
+    expect(dry.waterDistance).toBeUndefined();
+    expect(dry.hasDock).toBeUndefined();
   });
 
   test('lookup feature modifiers map to the pest pricing vocabulary from one record', () => {
@@ -1392,7 +1401,7 @@ describe('Tree & Shrub palm count from the lookup (owner ruling 2026-10-05)', ()
   });
 
   test('a palm injection line prices identically with or without the lookup count', () => {
-    const inj = { treatmentType: 'combo', palmSize: 'medium' };
+    const inj = { treatmentType: 'insecticide', palmSize: 'medium' };
     // An injection line with no measured count must still demand one — the
     // lookup count never leaks to it through property.palmCount.
     expect(() => generateEstimate(build({ treeShrub: { tier: 'standard' }, palmInjection: inj }, { ...trusted, estimatedPalmCount: 8 })))

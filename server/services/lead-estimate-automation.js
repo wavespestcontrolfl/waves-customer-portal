@@ -620,8 +620,7 @@ function compactLineItem(item = {}) {
     ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
     ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
     ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-    ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount']),
-    ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyLawnMinRaiseList']),
+    ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat']),
     annual: item.annualAfterDiscount ?? item.annual ?? null,
     monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
     price: item.priceAfterDiscount ?? item.price ?? null,
@@ -909,8 +908,7 @@ async function buildAutomatedLeadDraftEstimate({ intake = {}, customer = {}, bod
               ...(typeof estimate.pricingMetadata.legacySpecialty1126 === 'boolean'
                 ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
                 : {}),
-              ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount']),
-              ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyLawnMinRaiseList']),
+              ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat']),
               ...year1PrepayMetadataStamp(estimate.pricingMetadata),
             } }
             : {}),

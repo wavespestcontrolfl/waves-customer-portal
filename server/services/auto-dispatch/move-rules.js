@@ -138,6 +138,15 @@ function noScoreRegression(currentScore, candScore) {
     && (Number(candScore.workload_score) || 0) >= (Number(currentScore.workload_score) || 0);
 }
 
+// Owner 2026-12-01: pulling a same-home co-visit onto a busier day where the
+// technician is already at that property saves a full return trip; shift caps,
+// route arrival margins, and return-by cutoffs enforce day capacity, so
+// workload_score regression does not veto zero-detour co-visit pairing.
+function noCoVisitScoreRegression(currentScore, candScore) {
+  return ownPreferenceScore(candScore) >= ownPreferenceScore(currentScore)
+    && (Number(candScore.technician_score) || 0) >= (Number(currentScore.technician_score) || 0);
+}
+
 function isExactZeroDetour(cand) {
   const d = cand && cand.detour_minutes;
   return d != null && Number.isFinite(Number(d)) && Number(d) === 0;
@@ -152,22 +161,25 @@ function minutesRuleOk({ service, current, cand, currentScore, candScore, config
   return driveSavingMinutes(current, cand) >= floor && noScoreRegression(currentScore, candScore);
 }
 
-// Owner 2026-11-28 (same-tech co-visit pairing, behind
+// Owner 2026-11-28 & 2026-12-01 (same-tech co-visit pairing, behind
 // GATE_AUTO_DISPATCH_CO_VISIT_PAIRING / config.coVisitPairingEnabled): an
-// unpaired visit may move onto a Monday-Saturday day where the SAME technician
-// already has another active visit for the same customer at the same premise
-// (e.g. Lawn + T&S on Adam, or Pest + Rodent/Termite on Tech #2) ONLY at a
-// slot directly adjacent to that stop (finite detour_minutes === 0 and
-// affirmative adjacent_same_tech_co_visit === true) so real-road added drive
-// is mathematically 0 with zero extra paid Google road-check calls, while
-// giving up no customer preference, technician capability, or day workload.
-// Separate visits/invoices stay intact.
+// unpaired visit may move onto a day where the SAME technician already has
+// another active visit for the same customer at the same premise (e.g. Lawn +
+// T&S or Rodent Exclusion + Lawn on Adam; Pest + Rodent/Termite on Tech #2)
+// ONLY at a slot directly adjacent to (or sharing the exact arrival start hour
+// of) that stop (finite detour_minutes === 0 and affirmative
+// adjacent_same_tech_co_visit === true) so real-road added drive is
+// mathematically 0 with zero extra paid Google road-check calls, while giving
+// up no customer preference or technician capability. Sundays are allowed when
+// config.dayRules === true (tech work_days / absentTechDays block non-Sunday
+// technicians automatically). Separate visits/invoices stay intact.
 function coVisitPairingOk({ service, current, cand, currentScore, candScore, config }) {
   if (!config?.coVisitPairingEnabled || !current || !cand) return false;
   if (!isDayMove(current, cand) || current.grouped || current.detour_group_blind || service?.visit_id != null) return false;
   if (current.same_tech_co_visit === true || cand.same_tech_co_visit !== true || cand.adjacent_same_tech_co_visit !== true) return false;
-  if (!isExactZeroDetour(cand) || isSundayDate(cand.date)) return false;
-  return driveSavingMinutes(current, cand) >= 0 && noScoreRegression(currentScore, candScore);
+  if (!isExactZeroDetour(cand)) return false;
+  if (isSundayDate(cand.date) && config.dayRules !== true) return false;
+  return driveSavingMinutes(current, cand) >= 0 && noCoVisitScoreRegression(currentScore, candScore);
 }
 
 // Protect an already-paired visit from ordinary optimization splitting it off
@@ -181,12 +193,13 @@ function breaksSameTechCoVisit({ current, cand }) {
 }
 
 // Whether committing this candidate depends on a matching active partner at
-// the destination (either a pairing-only move OR an already-paired visit moving
-// to another paired day/tech, where losing the destination partner would split
-// the original pair). apply.js rechecks this inside the move transaction.
+// the destination (a pairing-only move, a same-start-hour co-visit overlap, or
+// an already-paired visit moving to another paired day/tech, where losing the
+// destination partner would split the original pair). apply.js rechecks this
+// inside the move transaction.
 function requiresDestinationPartnerCheck({ current, cand, byCoVisitPairing, forced }) {
   if (forced) return false;
-  if (byCoVisitPairing) return true;
+  if (byCoVisitPairing || cand?.co_visit_same_hour === true) return true;
   if (!current || !cand || current.same_tech_co_visit !== true || cand.same_tech_co_visit !== true) return false;
   return isDayMove(current, cand) || String(cand.technician_id || '') !== String(current.technician_id || '');
 }
@@ -314,6 +327,7 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
     return {
       ...r.cand,
       co_visit_pairing_required: true,
+      ...(r.cand?.co_visit_same_hour === true ? { co_visit_same_hour_required: true } : {}),
       ...(r.byCoVisitPairing ? { co_visit_adjacency_required: true, co_visit_pairing_applied: true } : {}),
     };
   };
@@ -343,11 +357,14 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
 
 // Order of qualifying slots (strict weak ordering — transitive across every
 // permutation): Sunday last (owner 2026-10-24); then bigger modeled drive
-// saving first; then same-tech co-visit pairing on saving ties; then `rest`.
+// saving first; then same-tech co-visit pairing on saving ties; then exact
+// same arrival start hour (owner 2026-12-01, one arrival window & one
+// reminder); then `rest`.
 function byBarThenSaving(a, b, _flag, rest) {
   return Number(a.sunday) - Number(b.sunday)
     || b.saving - a.saving
     || Number(Boolean(b.cand && b.cand.same_tech_co_visit)) - Number(Boolean(a.cand && a.cand.same_tech_co_visit))
+    || Number(Boolean(b.cand && b.cand.same_hour_co_visit)) - Number(Boolean(a.cand && a.cand.same_hour_co_visit))
     || rest(a, b);
 }
 
@@ -359,8 +376,13 @@ function normalBestOf(conflict, rows, service, config) {
     .sort((a, b) => byBarThenSaving(a, b, 'minutesOk', (x, y) => y.gain - x.gain || x.index - y.index));
   const top = sorted[0];
   if (!top) return {};
-  const projectedCand = (r) => (r.pairingOnly
-    ? { ...r.cand, co_visit_pairing_required: true, co_visit_adjacency_required: true, co_visit_pairing_applied: true }
+  const projectedCand = (r) => (r.pairingOnly || r.cand?.co_visit_same_hour === true
+    ? {
+      ...r.cand,
+      co_visit_pairing_required: true,
+      ...(r.cand?.co_visit_same_hour === true ? { co_visit_same_hour_required: true } : {}),
+      ...(r.pairingOnly ? { co_visit_adjacency_required: true, co_visit_pairing_applied: true } : {}),
+    }
     : r.cand);
   // The road floor the projected move must keep (road-check.js withProjectionChecked).
   return {

@@ -54,7 +54,7 @@ describe('v1 legacy mapper setup fee by plan mix', () => {
   test('pest + palm injection is a multi-service plan: no cached setup fee (codex #6438 r7)', () => {
     const mapped = mapV1ToLegacyShape(generateEstimate({
       ...property,
-      services: { pest: { frequency: 'quarterly' }, palm: { palmCount: 3, treatmentType: 'combo', palmSize: 'medium' } },
+      services: { pest: { frequency: 'quarterly' }, palm: { palmCount: 3, treatmentType: 'insecticide', palmSize: 'medium' } },
     }));
     expect(mapped.recurring.palmInjectionMo).toBeGreaterThan(0);
     expect(mapped.oneTime.membershipFee).toBe(0);

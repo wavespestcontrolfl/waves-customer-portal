@@ -1053,7 +1053,9 @@ describe('lawn bounded product section', () => {
       { severity: 'block', type: 'annual_max_apps', message: 'Annual max applications reached (2/2)' },
     ]);
     expect(demoted.trigger).toBe('Annual max applications reached (2/2)');
-    expect(mockCheckLimits).toHaveBeenCalledWith('cust-1', 'prod-pro', expect.any(Date), undefined, { propertyId: null, excludeScheduledServiceId: 'svc-1' });
+    expect(mockCheckLimits).toHaveBeenCalledWith('cust-1', 'prod-pro', expect.any(Date), undefined, {
+      propertyId: null, excludeScheduledServiceId: 'svc-1', service: expect.objectContaining({ service_type: 'Lawn Care Service' }),
+    });
   });
 
   test('the limit check is scoped to the scheduled visit\'s property and leaves the visit\'s own ledger rows out', async () => {
@@ -1070,7 +1072,9 @@ describe('lawn bounded product section', () => {
     const out = await PrevisitBrief.generateVisitBrief('svc-1');
     expect(out.generated).toBe(true);
     expect(storedBrief(state)).toBeTruthy();
-    expect(mockCheckLimits).toHaveBeenCalledWith('cust-1', 'prod-dim', expect.any(Date), undefined, { propertyId: 'prop-A', excludeScheduledServiceId: 'svc-1' });
+    expect(mockCheckLimits).toHaveBeenCalledWith('cust-1', 'prod-dim', expect.any(Date), undefined, {
+      propertyId: 'prop-A', excludeScheduledServiceId: 'svc-1', service: expect.objectContaining({ service_type: 'Lawn Care Service' }),
+    });
   });
 
   test('a limit-checker outage aborts generation instead of hashing a limit-blind fixed list', async () => {

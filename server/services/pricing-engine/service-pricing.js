@@ -16,6 +16,7 @@ const { areaAddOnLimitVerdict, limitText } = require('./area-addon-limits');
 const { areaAddOnKnobsFor } = require('./area-addon-config');
 const { resolveLawnCostPlusBasis, costPlusFloorTuning, liveLawnMarketSchedule } = require('./lawn-cost-plus-knobs');
 const {
+  mosquitoYardTouchingWater,
   resolveMosquitoTreatableArea,
   resolveMosquitoLotCategory,
   treeShrubBedBasisSqFt,
@@ -4328,10 +4329,9 @@ const LETHAL_BRONZING_CUSTOMER_NOTE = 'Each injection leaves a small permanent h
 
 const PALM_WARNING_TEXT = {
   nutrition: 'Corrective injection; not a replacement for full granular palm fertilization.',
-  combo: 'Do not model as tank mix; separate compatible application steps.',
   fungal: 'Diagnosis/product-driven treatment.',
   lethalBronzing: `Preventive program only; not a cure for symptomatic or positive palms. ${LETHAL_BRONZING_CUSTOMER_NOTE}`,
-  treeAge: 'Annual value is annualized from a 24-month interval; perVisit is the event price.',
+  treeAge: 'Priced at full per-visit charge (no 24-month residual promise on palms); schedule follow-up inspection by pest and site.',
 };
 
 function roundCurrency(value) {
@@ -4589,16 +4589,60 @@ function shouldIncludePalmInternalCostBasis(options) {
     && (options.internal === true || options.isInternal === true || options.admin === true || options.isAdmin === true);
 }
 
+// Frozen legacy combo schedule used ONLY when replaying persisted estimates that were
+// issued before the 2026-12-01 retirement of Nutrition + Insecticide combo.
+const LEGACY_COMBO_TREATMENT = Object.freeze({
+  label: 'Nutrition + Insecticide',
+  pricingType: 'tiered',
+  defaultAppsPerYear: 2,
+  products: Object.freeze(['Palm-Jet Mg', 'Ima-Jet']),
+  requiresPalmSize: true,
+  tiers: Object.freeze([
+    Object.freeze({ size: 'small', pricePerPalm: 65 }),
+    Object.freeze({ size: 'medium', pricePerPalm: 75 }),
+    Object.freeze({ size: 'large', pricePerPalm: 95 }),
+  ]),
+  quoteBasedWhen: Object.freeze(['highDose', 'largeDiameter', 'nonstandardProduct']),
+});
+
+function resolvePalmTreatment(treatmentType, legacyComboReplay = false) {
+  if (!treatmentType) throw new Error('Palm treatmentType is required');
+  if (treatmentType === 'combo') {
+    if (legacyComboReplay === true) return LEGACY_COMBO_TREATMENT;
+    throw new Error('Palm Nutrition + Insecticide combo is retired — quote nutrition and insecticide separately per product labels');
+  }
+  const treatment = PALM.treatments[treatmentType];
+  if (!treatment) throw new Error(`Unknown palm treatment: ${treatmentType}`);
+  return treatment;
+}
+
+function applyPalmReplayCadence(treatmentType, appsPerYear, intervalMonths, replayApps) {
+  const saved = Number(replayApps);
+  if (!Number.isFinite(saved) || saved <= 0) return { appsPerYear, intervalMonths };
+  if (treatmentType === 'treeAge' && saved === 0.5) {
+    return { appsPerYear: 0.5, intervalMonths: 24 };
+  }
+  if (treatmentType === 'insecticide' || treatmentType === 'combo' || treatmentType === 'treeAge') {
+    return { appsPerYear: saved, intervalMonths };
+  }
+  return { appsPerYear, intervalMonths };
+}
+
+function resolveTierBasePrice(treatmentType, tierPrice, options) {
+  const savedRate = Number(options.legacyComboPricePerPalmReplay);
+  if (treatmentType === 'combo' && options.legacyComboReplay === true && Number.isFinite(savedRate) && savedRate > 0) {
+    return savedRate;
+  }
+  return tierPrice;
+}
+
 function pricePalmInjection(property, options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new Error('Palm injection options are required');
   }
 
   const { treatmentType, customPricePerPalm } = options;
-  if (!treatmentType) throw new Error('Palm treatmentType is required');
-
-  const treatment = PALM.treatments[treatmentType];
-  if (!treatment) throw new Error(`Unknown palm treatment: ${treatmentType}`);
+  const treatment = resolvePalmTreatment(treatmentType, options.legacyComboReplay === true);
 
   const palmCount = assertPositiveInteger(options.palmCount, 'palmCount');
   assertCustomPriceIfPresent(customPricePerPalm);
@@ -4629,19 +4673,20 @@ function pricePalmInjection(property, options) {
     const tier = getTierByPalmSize(treatment, palmSize);
     appsPerYear = treatment.defaultAppsPerYear;
 
+    const baseTierPrice = resolveTierBasePrice(treatmentType, tier.pricePerPalm, options);
     const quoteFlags = treatment.quoteBasedWhen || [];
     const requiresQuotePrice = quoteFlags.some(flag => options[flag] === true);
     if (requiresQuotePrice) {
       if (isMissingPrice(customPricePerPalm)) {
         throw new Error(`customPricePerPalm is required for quote-based ${treatmentType} palm pricing`);
       }
-      const quotePrice = resolveQuotePrice(customPricePerPalm, tier.pricePerPalm);
+      const quotePrice = resolveQuotePrice(customPricePerPalm, baseTierPrice);
       pricePerPalm = quotePrice.pricePerPalm;
       quoteFloorApplied = quotePrice.quoteFloorApplied;
       customPriceProvided = quotePrice.customPriceProvided;
       quoteBased = true;
     } else {
-      pricePerPalm = tier.pricePerPalm;
+      pricePerPalm = baseTierPrice;
     }
   } else if (treatmentType === 'fungal') {
     if (options.diagnosisConfirmed !== true) {
@@ -4698,6 +4743,9 @@ function pricePalmInjection(property, options) {
   } else {
     throw new Error(`Unsupported palm treatment pricing type: ${treatment.pricingType}`);
   }
+
+  // Preserve quote-time frequency on persisted estimate replays without affecting fresh quotes.
+  ({ appsPerYear, intervalMonths } = applyPalmReplayCadence(treatmentType, appsPerYear, intervalMonths, options.appsPerYearReplay));
 
   // The quote-time minimum rides the saved row (minPerVisit) so a replay prices under the minimum the quote was sold
   // with, never a later Settings edit (options.minPerVisit, input.palmMinPerVisitReplay in estimate-engine.js).
@@ -4877,6 +4925,30 @@ const MOSQUITO_LOT_ABOVE_2_ACRES_TEXT = 'Lot above 2 acres: set the mosquito pri
 const MOSQUITO_RECORD_LOT_CAP_SQFT = 200000;
 const MOSQUITO_LOT_AT_RECORD_CAP_TEXT = 'Lot is 4.59 acres or more (property records stop there): enter the real lot size to price mosquito, or set the price by hand';
 
+function applyMosquitoWaterAndIrrigationPressure(basePressure, property, f, modifiers, isLegacy) {
+  if (!isLegacy) {
+    // Owner ruling 2026-12-01 ("mosquito flat 10"): flat +10% when water touches
+    // the yard (no graduated water multiplier, no irrigation surcharge).
+    const pressure = basePressure + (mosquitoYardTouchingWater(property) ? MOSQUITO.pressureFactors.nearWater : 0);
+    return {
+      waterMeta: { waterMultiplier: 1.0, waterMultiplierSource: 'default', warnings: [] },
+      pressure,
+      recommendByWater: false,
+    };
+  }
+  const waterMeta = normalizeMosquitoWaterMultiplier((modifiers || {}).mosquitoWaterMult);
+  const waterMultiplier = waterMeta.waterMultiplier;
+  let pressure = basePressure;
+  if (f.nearWater && !(waterMultiplier > 1.0)) pressure += MOSQUITO.pressureFactors.nearWater;
+  if (f.irrigation) pressure += MOSQUITO.pressureFactors.irrigation;
+  return {
+    waterMeta,
+    pressure,
+    recommendByWater: waterMultiplier >= 1.20,
+    applyMult: true,
+  };
+}
+
 function priceMosquito(property, options = {}) {
   const {
     tier = null,
@@ -4896,9 +4968,6 @@ function priceMosquito(property, options = {}) {
   const categoryIndex = MOSQUITO.lotCategories.findIndex((c) => c.key === lotCategory);
   const categoryFloorSqFt = categoryIndex > 0 ? MOSQUITO.lotCategories[categoryIndex - 1].maxSqFt + 1 : 0;
   const pricingSqFt = Math.max(areaResolution.mosquitoTreatableSqFt || 0, categoryFloorSqFt);
-  const waterMeta = normalizeMosquitoWaterMultiplier((modifiers || {}).mosquitoWaterMult);
-  const waterMultiplier = waterMeta.waterMultiplier;
-  const hasGraduatedWaterMultiplier = waterMultiplier > 1.0;
 
   // Pressure multiplier
   let pressure = 1.00;
@@ -4908,18 +4977,19 @@ function priceMosquito(property, options = {}) {
   if (f.complexity === 'complex') pressure += MOSQUITO.pressureFactors.complexity_complex;
   else if (f.complexity === 'moderate') pressure += MOSQUITO.pressureFactors.complexity_moderate;
   if (f.pool || f.poolCage) pressure += MOSQUITO.pressureFactors.pool;
-  if (f.nearWater && !hasGraduatedWaterMultiplier) pressure += MOSQUITO.pressureFactors.nearWater;
-  if (f.irrigation) pressure += MOSQUITO.pressureFactors.irrigation;
-  pressure += mosquitoLotSizePressure(pricingSqFt);
-  if (waterMultiplier && waterMultiplier !== 1.0) {
-    pressure *= waterMultiplier;
-  }
+  const waterRes = applyMosquitoWaterAndIrrigationPressure(
+    pressure, property, f, modifiers, options.legacyMosquitoWaterFlat === true,
+  );
+  const waterMeta = waterRes.waterMeta;
+  const waterMultiplier = waterMeta.waterMultiplier;
+  pressure = waterRes.pressure + mosquitoLotSizePressure(pricingSqFt);
+  if (waterRes.applyMult) pressure *= waterMultiplier;
   const pressureBeforeCap = pressure;
   pressure = Math.min(pressure, MOSQUITO.pressureCap);
 
   const recommendationReasons = [];
   if (pressure >= 1.30) recommendationReasons.push('pressure_at_or_above_1_30');
-  if (waterMultiplier >= 1.20) recommendationReasons.push('water_multiplier_at_or_above_1_20');
+  if (waterRes.recommendByWater) recommendationReasons.push('water_multiplier_at_or_above_1_20');
   if (f.trees === 'heavy') recommendationReasons.push('heavy_trees');
   const recommendedProgram = recommendationReasons.length > 0 ? 'monthly12' : 'seasonal9';
   if (recommendedProgram === 'seasonal9') recommendationReasons.push('seasonal_default_low_pressure');
