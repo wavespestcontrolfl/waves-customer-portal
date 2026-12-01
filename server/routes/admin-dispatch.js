@@ -999,8 +999,8 @@ router.post('/:serviceId/lane-facts', async (req, res, next) => {
 
 // POST /api/admin/dispatch/:serviceId/standard-wording { values, activityScore, backfill, products }
 // — the standard sentences a typed visit's customer report keeps when its
-// record says nothing was found (GATE_STANDARD_WORDING_PREVIEW; owner mockup
-// approval 2026-10-03), for the office form to show where it greys out
+// record says nothing was found (owner mockup approval 2026-10-03; always on,
+// gate retired 2026-12-01), for the office form to show where it greys out
 // Generate AI report. Built as /complete builds the report, from the visit's
 // own form (its completion profile, never the client's) and the form's own
 // fields only (visit-typed-facts.js currentValuesFor), dated as /complete
@@ -1010,7 +1010,6 @@ router.post('/:serviceId/lane-facts', async (req, res, next) => {
 // current visit; admins office-wide (the completion routes' rule). Read-only.
 router.post('/:serviceId/standard-wording', async (req, res, next) => {
   try {
-    if (!require('../config/feature-gates').standardWordingPreviewLive()) return res.json({ available: false });
     const raw = req.body?.values;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return res.status(400).json({ error: 'values must be an object' });
     const svc = await db('scheduled_services')

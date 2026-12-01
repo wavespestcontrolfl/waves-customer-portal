@@ -44,6 +44,12 @@ const CLAUDE_QUEUE_CLASSES = Object.freeze([
     dedupeKeyPrefix: 'ops-reminder-broken:',
   },
   {
+    name: 'siteone-programs-failed',
+    // procurement/siteone-programs-check.js: "System — SiteOne programs check failed", dedupeKey 'siteone-programs-failed:<YYYY-MM>'
+    category: 'system',
+    dedupeKeyPrefix: 'siteone-programs-failed:',
+  },
+  {
     name: 'gbp-sync-degraded',
     // google-business.js _notifyDegradedSync: "Google review sync degraded for X", "Google review removal
     // reconcile failing for X", "Google reviews: some rows did not save at X". No dedupeKey; one metadata.reason.

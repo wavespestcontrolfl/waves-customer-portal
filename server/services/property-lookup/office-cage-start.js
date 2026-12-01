@@ -1,12 +1,12 @@
 /**
  * Office starting size for a county-measured pool cage
- * (GATE_CAGE_START_MEDIUM, owner 2026-11-17 "both", draft price study).
+ * (owner 2026-11-17 "both", draft price study; always on, gate retired 2026-12-01).
  *
  * The lookup sizes a cage from the county's assessed area: over 600 sq ft is
  * Large, over 900 sq ft is Oversized (classifyPoolCageSize). In 90 days of
  * sent estimates every priced cage over 600 sq ft measured 2,000 sq ft or
- * less, and the office moved nearly all of them to Medium by hand. With the
- * gate on, the two office tools start such a cage at Medium:
+ * less, and the office moved nearly all of them to Medium by hand. The two
+ * office tools start such a cage at Medium:
  *   - the call-agent draft (estimator-engine pipeline), and
  *   - the estimate tool's first fill (POST /property-lookup answers
  *     meta.poolCageStartSize, stampEstimateToolCageStart).
@@ -23,8 +23,8 @@
  * start: with it on the lookup's own answer is two sizes (Medium up to 1,000
  * sq ft, Large above), so officeCageStartSize returns null and no
  * meta.poolCageStartSize is stamped. The call-agent draft still drops a cage
- * on a home with no decided pool (GATE_CAGE_START_MEDIUM). The estimate tool is
- * told to offer two sizes by meta.poolCageTwoSizes (stampEstimateToolCageStart).
+ * on a home with no decided pool. The estimate tool is told to offer two sizes
+ * by meta.poolCageTwoSizes (stampEstimateToolCageStart).
  *
  * customerCageHold (owner 2026-11-19, "hold"): the automatic customer prices
  * (website quote, service-report offer card, restart offer) keep today's manual
@@ -39,8 +39,6 @@ const CAGE_START_ABOVE_SQFT = 600;
 const CAGE_START_MAX_SQFT = 2000;
 
 // `?.()`: a whole-module feature-gates mock without the reader reads as off.
-const gateLive = () => require('../../config/feature-gates').cageStartMediumLive?.() === true;
-
 const twoSizesLive = () => require('../../config/feature-gates').cageTwoSizesLive?.() === true;
 
 const {
@@ -53,7 +51,7 @@ const up = (value) => String(value || '').toUpperCase();
 // lookup's own size stands). Keyed on the county's assessed area only: a
 // cage sized from the satellite image has no area and keeps its size.
 function officeCageStartSize(enriched) {
-  if (!gateLive() || twoSizesLive()) return null;
+  if (twoSizesLive()) return null;
   const sqft = Number(enriched?.poolCageSqft);
   return sqft > CAGE_START_ABOVE_SQFT && sqft <= CAGE_START_MAX_SQFT ? 'MEDIUM' : null;
 }
@@ -96,11 +94,10 @@ function seededCageFeatures(features, evidence) {
   return hasLegacyKey(evidence) && four ? { ...features, poolCageSize: four.toLowerCase() } : features;
 }
 
-// The lookup profile as the call-agent draft prices it. Gate off, or nothing
-// to change: the SAME object, so the engine input is byte-identical. The
-// lookup's profile is never mutated.
+// The lookup profile as the call-agent draft prices it. When nothing changes,
+// the SAME object comes back. The lookup's profile is never mutated.
 function agentDraftCageProfile(enriched) {
-  if (!enriched || !gateLive() || up(enriched.poolCage) !== 'YES') return enriched;
+  if (!enriched || up(enriched.poolCage) !== 'YES') return enriched;
   // The estimate tool counts a cage only with a decided pool (a 'POSSIBLE'
   // pool is satellite-only and may be the neighbor's).
   if (up(enriched.pool) !== 'YES') return { ...enriched, poolCage: 'NO', poolCageSize: 'NONE' };

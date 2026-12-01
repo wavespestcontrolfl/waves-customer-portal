@@ -351,10 +351,6 @@ describe('GET /api/admin/agents/queue', () => {
     requireTechOrAdmin: (req, res, next) => (['admin', 'technician'].includes(req.techRole) ? next() : res.status(403).json({ error: 'staff' })),
     requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'admin' })),
   }));
-  const original = process.env.GATE_ADMIN_OPS_QUEUE;
-  afterAll(() => {
-    if (original === undefined) delete process.env.GATE_ADMIN_OPS_QUEUE; else process.env.GATE_ADMIN_OPS_QUEUE = original;
-  });
 
   async function withServer(fn) {
     const express = require('express');
@@ -366,16 +362,12 @@ describe('GET /api/admin/agents/queue', () => {
     try { return await fn(`http://127.0.0.1:${server.address().port}`); } finally { await new Promise((r) => server.close(r)); }
   }
 
-  test('gate off → hub probe says no queue and 404; gate on → admin gets the queue, tech 403', async () => {
-    delete process.env.GATE_ADMIN_OPS_QUEUE;
+  test('hub probe reports always-on surfaces; admin gets the queue, tech 403', async () => {
     await withServer(async (base) => {
       const a = await fetch(`${base}/api/admin/agents/control/hub`, { headers: { Authorization: 'Bearer admin' } });
       const hub = await a.json();
-      // hygiene: GATE_DATA_HYGIENE_UI defaults on outside production.
-      expect(hub.features).toEqual({ queue: false, ledger: false, runs: true, cost: false, verification: false, typed: false, hygiene: true });
+      expect(hub.features).toEqual({ queue: true, ledger: true, runs: true, cost: false, verification: false, typed: false, hygiene: true });
       expect(hub.areas.map((x) => x.key)).toContain('sms');
-      expect((await fetch(`${base}/api/admin/agents/queue`, { headers: { Authorization: 'Bearer admin' } })).status).toBe(404);
-      process.env.GATE_ADMIN_OPS_QUEUE = 'true';
       expect((await fetch(`${base}/api/admin/agents/queue`, { headers: { Authorization: 'Bearer tech' } })).status).toBe(403);
       const ok = await fetch(`${base}/api/admin/agents/queue`, { headers: { Authorization: 'Bearer admin' } });
       expect(ok.status).toBe(200);

@@ -566,6 +566,7 @@ async function runInventoryMarginWatchdog({ deps: overrides = {}, now = new Date
     dedupeOpenOnly: true,
     refreshOnDedupe: true,
     ringOnRefresh: () => false,
+    bellDefault: true,
     metadata: {
       source: 'inventory-margin-watchdog',
       spikeCount: spikes.length,

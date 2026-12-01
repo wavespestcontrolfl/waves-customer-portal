@@ -323,6 +323,12 @@ describe('leads that asked for a look (owner *1a*)', () => {
     expect(id('Lawn Care Service + Rodent Inspection Service + WDO Inspection')).toBe('svc-rodent');
     // Any other ask needs a price first: a plan service, a one-time job, a treatment, or no ask.
     for (const ask of ['Pest Control Service', 'One-Time Pest Control', 'Termite Treatment', '', null]) expect(id(ask)).toBeNull();
+    // Indoor / rain-OK pest leads map to an inspection or assessment visit so wet days surface them ($0).
+    expect(id('Rodent Control')).toBe('svc-rodent');
+    expect(id('Termite Monitoring')).toBe('svc-assess');
+    expect(id('Cockroach Treatment')).toBe('svc-assess');
+    expect(id('Bed Bugs')).toBe('svc-assess');
+    expect(id('Wildlife Trapping')).toBe('svc-assess');
     // Only what the Schedule button offers: an inspection off the list is not booked from here.
     expect(id('WDO Inspection', CATALOG.filter((row) => row.id !== 'svc-wdo'))).toBeNull();
     // No assessment on the list: the next part of the ask is still read.
@@ -1176,5 +1182,43 @@ describe('fillList', () => {
     locations({ near: { lat: HQ.lat + 0.01, lng: HQ.lng } });
     const { conn } = fakeConn({ estimates: [estimate('near')] });
     await expect(fillList(conn, [morning], NOW)).rejects.toThrow('db down');
+  });
+
+  test('same-day open block loads completed stops for actual origin and fits eligible candidates after now+30m', async () => {
+    const todayNow = new Date('2040-09-10T14:15:00Z'); // Mon 10:15 AM EDT
+    const todayStr = '2040-09-10';
+    // Completed morning stop south of HQ with completion timestamp + remaining afternoon stop at 15:00
+    const completedMorning = stop('done-south', '08:00', {
+      status: 'completed',
+      lat: HQ.lat - 0.12,
+      lng: HQ.lng,
+      completed_at: new Date('2040-09-10T13:30:00Z'),
+    });
+    dayStops({ [todayStr]: [completedMorning, stop('late', '15:00', { window_end: '16:00' })] });
+    locations({ nearSouth: { lat: HQ.lat - 0.11, lng: HQ.lng }, nearHq: { lat: HQ.lat + 0.01, lng: HQ.lng } });
+    const { conn } = fakeConn({ estimates: [estimate('nearHq'), estimate('nearSouth')] });
+    const todayAfternoon = { day: todayStr, techId: TECH, start: 11 * 60, min: 4 * 60 };
+    const out = await fillList(conn, [todayAfternoon], todayNow);
+    // Today's read includes completed stops and completion timestamps
+    expect(dayStopsQuery).toHaveBeenCalledWith(conn, expect.objectContaining({
+      dateStr: todayStr,
+      excludeStatuses: ['cancelled'],
+      select: expect.arrayContaining([
+        'scheduled_services.actual_end_time',
+        'scheduled_services.check_out_time',
+        'scheduled_services.completed_at',
+      ]),
+    }));
+    // Origin is the completed south stop, so nearSouth fits cleanly with low added drive
+    expect(out.byBlock[0].length).toBeGreaterThanOrEqual(1);
+    expect(out.byBlock[0][0].id).toBe('nearSouth');
+    expect(out.byBlock[0][0].startMin).toBeGreaterThanOrEqual(11 * 60);
+    // Existing callers without allowToday still keep the actual_progress_required guard
+    const rawAnalyze = jest.requireActual('../services/scheduling/gap-candidates').analyzeGapCandidate;
+    expect(rawAnalyze({
+      service: { id: 'e1', service_type: 'Pest Control', estimated_duration_minutes: 60, lat: HQ.lat, lng: HQ.lng },
+      preferences: { blackout: [], preferred_days: [], preferred_time_window: null },
+      holds: [], siblingDates: [], deactivated: [], prospective: true,
+    }, [], { date: todayStr, technicianId: TECH, now: todayNow, today: todayStr, closed: false }).reason).toBe('actual_progress_required');
   });
 });

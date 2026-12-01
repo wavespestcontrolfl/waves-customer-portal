@@ -74,7 +74,7 @@ const { dayDepartureMinutes } = require('../scheduling/departure-time');
 const { shiftDateStr } = require('../auto-dispatch/dates');
 const { isUnplacedDueDate } = require('../auto-dispatch/move-rules');
 const mowingDays = require('../auto-dispatch/mowing-days');
-const { rainFitFor, isWetWindow, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, RAIN_PCT } = require('../scheduling/rain-fit');
+const { RAIN_OK_KEYS, rainFitFor, isWetWindow, withCatalogKeys, bookingServiceList, OVERFLOW_SERVICE, RAIN_PCT } = require('../scheduling/rain-fit');
 const { ZONE_COORDS } = require('../scheduling/forecast-zones');
 const { loadReminderOffIds } = require('../auto-dispatch/reminder-off');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
@@ -158,6 +158,28 @@ async function openEstimates(conn, now) {
  * names the ask, as on the Leads screen (routes/admin-leads.js serviceDisplayFor): a staff edit changes the text but
  * keeps leads.service_key, so the key can name a service the lead no longer asks for. Pure.
  */
+// Indoor / rain-OK pest leads that qualify for an on-site assessment / inspection visit even on rainy days
+// (owner 2026-12-01 rain dispatch scope Step 1: surface Rodent, Cockroach, Bed Bug, Termite Monitoring/Bait, and Wildlife leads).
+// Outdoor / needs-quote asks (e.g. Pest Control Service, One-Time Pest Control, Termite Treatment) remain excluded.
+const INDOOR_LEAD_PATTERNS = [
+  { re: /\b(?:rodent|rats?|mice|mouse)\b/i, preferredKeys: ['rodent_inspection'] },
+  { re: /\btermite\s+(?:monitoring|bait)\b/i, preferredKeys: ['termite_inspection', 'termite_monitoring'] },
+  { re: /\b(?:cockroach|german\s+(?:cock)?roach|bed\s*bugs?|wildlife|trapping)\b/i, preferredKeys: [] },
+];
+
+function matchIndoorRainOkLead(part, catalog, assessment) {
+  const rainOkRow = catalog.find((r) => RAIN_OK_KEYS.has(r.service_key)
+    && [part, `${part} service`].includes(String(r.name || '').trim().toLowerCase()));
+  if (rainOkRow) return rainOkRow;
+  const hit = INDOOR_LEAD_PATTERNS.find(({ re }) => re.test(part));
+  if (!hit) return null;
+  for (const key of hit.preferredKeys) {
+    const row = catalog.find((r) => r.service_key === key);
+    if (row) return row;
+  }
+  return assessment;
+}
+
 function leadVisit(serviceInterest, catalog) {
   const assessment = catalog.find(isAssessmentServiceRow) || null;
   const inspections = catalog.filter((row) => row.category === 'inspection' && !isAssessmentServiceRow(row));
@@ -169,6 +191,8 @@ function leadVisit(serviceInterest, catalog) {
     }
     const row = inspections.find((r) => [part, `${part} service`].includes(String(r.name || '').trim().toLowerCase()));
     if (row) return row;
+    const indoor = matchIndoorRainOkLead(part, catalog, assessment);
+    if (indoor) return indoor;
   }
   return null;
 }
@@ -424,10 +448,21 @@ const yieldToLoop = () => new Promise((resolve) => { setImmediate(resolve); });
  * saved route counts it (arrival-route.js loadSavedRouteContext, reservation-occupancy.js bookedVisitOrLiveHold): a
  * booked row that kept its hold timestamp is a booked stop.
  */
-async function readDays(conn, blocks) {
+const TODAY_COMPLETION_COLS = [
+  'scheduled_services.actual_end_time',
+  'scheduled_services.check_out_time',
+  'scheduled_services.completed_at',
+];
+
+async function readDays(conn, blocks, today = null) {
   const out = new Map();
   for (const day of new Set(blocks.map((b) => b.day))) {
-    const rows = await dayStopsQuery(conn, { dateStr: day, excludeStatuses: QUALITY_EXCLUDED_STATUSES, select: dayStopSelect(conn) })
+    const isToday = Boolean(today && day === today);
+    const excludeStatuses = isToday
+      ? QUALITY_EXCLUDED_STATUSES.filter((s) => s !== 'completed')
+      : QUALITY_EXCLUDED_STATUSES;
+    const select = isToday ? [...dayStopSelect(conn), ...TODAY_COMPLETION_COLS] : dayStopSelect(conn);
+    const rows = await dayStopsQuery(conn, { dateStr: day, excludeStatuses, select })
       .where(bookedVisitOrLiveHold);
     await annotateRowRamps(conn, rows);
     const stops = rows.map((row) => (row.customer_id != null && row.reservation_expires_at != null ? { ...row, reservation_expires_at: null } : row));
@@ -485,6 +520,16 @@ async function readCandidates(conn, blocks, now, estimates, result) {
  * catalog read it (estimate-slots-public.js, service-library.js), and the 07:05 job passes it (scheduler.js
  * runOpenBlocksAlert()), so every read sees the same rows; another connection (a transaction) throws.
  */
+async function loadSameDayActiveStop(conn, { day, today, stops, techId }) {
+  if (day !== today) return null;
+  try {
+    const { loadActiveStop } = require('../scheduling/arrival-route');
+    return await loadActiveStop(conn, stops, techId);
+  } catch {
+    return null;
+  }
+}
+
 async function fillList(conn, blocks, now, { outlooks = null } = {}) {
   if (conn !== db) throw new Error('the fill list reads the main database only');
   const { estimates, unread } = await openEstimates(conn, now);
@@ -496,11 +541,11 @@ async function fillList(conn, blocks, now, { outlooks = null } = {}) {
   if (!blocks.length) return result;
   const candidates = await readCandidates(conn, blocks, now, estimates, result);
   if (!candidates.length) return result;
-  const days = await readDays(conn, blocks);
+  const today = etDateString(now);
+  const days = await readDays(conn, blocks, today);
   const homes = await loadTechStartPoints(conn, [...new Set(blocks.map((b) => b.techId))]);
   const rampMap = await loadTechRampMap(conn, [...new Set(blocks.map((b) => b.techId))]);
   const departure = await dayDepartureMinutes(conn);
-  const today = etDateString(now);
   // One ask per technician-day and candidate; each of that day's blocks takes its best fit.
   const techDays = new Map();
   blocks.forEach((block, i) => {
@@ -514,12 +559,15 @@ async function fillList(conn, blocks, now, { outlooks = null } = {}) {
     const { day, techId } = blocks[indexes[0]];
     const { stops, scheduleBlocks } = days.get(day);
     const own = scheduleBlocks.filter((row) => row.technician_id == null || String(row.technician_id) === techId);
+    const activeStop = await loadSameDayActiveStop(conn, { day, today, stops, techId });
     for (const { kind, id, name, candidate, from } of candidates) {
       if (!candidate.dayOpen(day)) continue;
       const { routeFits = [] } = analyzeGapCandidate(candidate, stops, {
         date: day, technicianId: techId, now, today, closed: false, home: homeFromMap(homes, techId),
         modeledDepartureMinutes: departure, targetReturnMinutes: DISPATCH_DAY_END, blocks: own,
         rampExtraMinutes: rampFromMap(rampMap, techId),
+        allowToday: day === today,
+        activeStop,
       });
       await yieldToLoop();
       const rule = rainOf.get(candidate);
