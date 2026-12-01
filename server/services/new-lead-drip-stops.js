@@ -35,6 +35,7 @@ const { HUMAN_REPLY_TYPES, SENT_STATUSES } = require('./sms-suggest-mode');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { personSentFilter, extractEmailAddresses } = require('./email/email-customer-link');
 const { personCallBackSql } = require('./staff-contact');
+const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 const NEW_LEAD_DRIP_STEP_IDS = Object.freeze(['c215d7f2-8052-47ac-94ac-e5c049ed2ca2', '04ca91c9-8bcf-49f2-95a3-5b6c3a359602']);
 const NEW_LEAD_EXTENDED_STEP_IDS = Object.freeze(['6f4b2c10-9e3a-4b18-8c2d-7a1e5f903401', '8d9c4e21-3f5b-4a29-9d3e-1b2c6a804502']);
@@ -46,7 +47,7 @@ const NOT_VOICEMAIL_OUTBOUND_SQL = "COALESCE(call_log.metadata->'amd'->>'answere
   + " AND COALESCE(call_log.metadata->'amd'->>'answered_by', '') <> 'fax'"
   + " AND COALESCE(call_log.ai_extraction_enriched->'meta'->>'is_voicemail', '') <> 'true'";
 const ANSWERED_CALL_PROOF_SQL = "(call_log.direction = 'inbound' AND (call_log.answered_by IN ('human', 'ai_agent') OR call_log.call_outcome IN ('ai_handled', 'ai_transferred')))"
-  + ` OR (call_log.direction = 'outbound' AND (${NOT_VOICEMAIL_OUTBOUND_SQL}) AND (call_log.answered_by = 'human' OR ${personCallBackSql('call_log')}))`;
+  + ` OR (call_log.direction = 'outbound' AND (${NOT_VOICEMAIL_OUTBOUND_SQL}) AND (call_log.answered_by = 'human' OR ${personCallBackSql()}))`;
 
 const NON_DRAFT_ESTIMATE_SQL = "(sent_at IS NOT NULL OR LOWER(COALESCE(status, 'draft')) <> 'draft')";
 
@@ -145,18 +146,18 @@ async function hasAnsweredCallSince({ who, lead, phoneCache }) {
   const phone = await resolveContactPhone(who, lead, phoneCache);
   const last10 = phoneLast10(phone);
   if (!who.customer_id && !last10) return false;
-  const row = await db('call_log')
-    .where('created_at', '>=', who.enrolled_at)
-    .whereRaw("COALESCE(source, '') <> 'voice_relay_sandbox'")
-    .where((match) => {
-      if (who.customer_id) match.orWhere('customer_id', who.customer_id);
-      if (last10) {
-        match.orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(from_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [last10]);
-        match.orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [last10]);
-      }
-    })
-    .whereRaw(`(${ANSWERED_CALL_PROOF_SQL})`)
-    .first('id');
+  const row = await whereNotSandboxCall(
+    db('call_log')
+      .where('created_at', '>=', who.enrolled_at)
+      .where((match) => {
+        if (who.customer_id) match.orWhere('customer_id', who.customer_id);
+        if (last10) {
+          match.orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(from_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [last10]);
+          match.orWhereRaw("RIGHT(REGEXP_REPLACE(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [last10]);
+        }
+      })
+      .whereRaw(`(${ANSWERED_CALL_PROOF_SQL})`),
+  ).first('id');
   return !!row;
 }
 
