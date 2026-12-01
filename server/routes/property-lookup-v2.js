@@ -5827,7 +5827,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     );
     services.palm = {
       ...(servicePalmCount !== undefined ? { palmCount: servicePalmCount, measurements: { palmCount: servicePalmCount } } : {}),
-      treatmentType: palmRequest.treatmentType || o.palmTreatmentType || 'combo',
+      treatmentType: palmRequest.treatmentType || o.palmTreatmentType || 'insecticide',
       palmSize,
       appsPerYear: positiveIntegerValue(palmRequest.appsPerYear, o.palmAppsPerYear),
       intervalMonths: positiveIntegerValue(palmRequest.intervalMonths, o.palmIntervalMonths),

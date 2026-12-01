@@ -108,21 +108,21 @@ describe('pricing engine palm injection revisions', () => {
   });
 
   describe('tiered insecticide', () => {
-    test('insecticide small uses small tier', () => {
+    test('insecticide small uses small tier and 1x/year label default', () => {
       const result = pricePalmInjection(property, { treatmentType: 'insecticide', palmCount: 2, palmSize: 'small' });
       expect(result.palmSize).toBe('small');
       expect(result.pricePerPalm).toBe(45);
-      expect(result.appsPerYear).toBe(2);
+      expect(result.appsPerYear).toBe(1);
     });
 
-    test('insecticide medium uses medium tier', () => {
+    test('insecticide medium uses medium tier and 1x/year label default', () => {
       const result = pricePalmInjection(property, { treatmentType: 'insecticide', palmCount: 3, palmSize: 'medium' });
       expect(result.pricePerPalm).toBe(55);
-      expect(result.appsPerYear).toBe(2);
+      expect(result.appsPerYear).toBe(1);
       expect(result.rawPerVisit).toBe(165);
       expect(result.perVisit).toBe(165);
-      expect(result.annual).toBe(330);
-      expect(result.monthly).toBe(27.5);
+      expect(result.annual).toBe(165);
+      expect(result.monthly).toBe(13.75);
     });
 
     test('insecticide large uses large tier', () => {
@@ -158,7 +158,7 @@ describe('pricing engine palm injection revisions', () => {
       expect(result.customPriceProvided).toBe(true);
     });
 
-    test('insecticide highDose custom quote above tier uses custom price', () => {
+    test('insecticide highDose custom quote above tier uses custom price at 1x/year', () => {
       const result = pricePalmInjection(property, {
         treatmentType: 'insecticide',
         palmCount: 2,
@@ -171,36 +171,17 @@ describe('pricing engine palm injection revisions', () => {
       expect(result.pricePerPalm).toBe(90);
       expect(result.rawPerVisit).toBe(180);
       expect(result.perVisit).toBe(180);
-      expect(result.annual).toBe(360);
+      expect(result.annual).toBe(180);
       expect(result.quoteFloorApplied).toBe(false);
       expect(result.customPriceProvided).toBe(true);
     });
   });
 
-  describe('combo tiers', () => {
-    test('combo small is 65', () => {
-      expect(pricePalmInjection(property, { treatmentType: 'combo', palmCount: 2, palmSize: 'small' }).pricePerPalm).toBe(65);
-    });
-
-    test('combo medium is 75', () => {
-      expect(pricePalmInjection(property, { treatmentType: 'combo', palmCount: 2, palmSize: 'medium' }).pricePerPalm).toBe(75);
-    });
-
-    test('combo large is 95', () => {
-      expect(pricePalmInjection(property, { treatmentType: 'combo', palmCount: 2, palmSize: 'large' }).pricePerPalm).toBe(95);
-    });
-
-    test('combo missing palmSize throws', () => {
-      expect(() => pricePalmInjection(property, { treatmentType: 'combo', palmCount: 2 })).toThrow(/palmSize/);
-    });
-
-    test('combo highDose without quote throws', () => {
-      expect(() => pricePalmInjection(property, {
-        treatmentType: 'combo',
-        palmCount: 2,
-        palmSize: 'large',
-        highDose: true,
-      })).toThrow(/customPricePerPalm/);
+  describe('retired combo bundle (owner 2026-12-01)', () => {
+    test('combo throws retired label error instead of pricing a combined visit', () => {
+      expect(() => pricePalmInjection(property, { treatmentType: 'combo', palmCount: 2, palmSize: 'medium' }))
+        .toThrow(/combo is retired/i);
+      expect(PALM.treatments.combo).toBeUndefined();
     });
   });
 
@@ -349,32 +330,32 @@ describe('pricing engine palm injection revisions', () => {
     });
   });
 
-  describe('Tree-Age annualized pricing', () => {
-    test('Tree-Age dbhInches 10 uses 24-month annualized price and one-palm visit minimum', () => {
+  describe('Tree-Age full visit pricing (owner 2026-12-01)', () => {
+    test('Tree-Age dbhInches 10 shows full visit price and one-palm visit minimum', () => {
       const result = pricePalmInjection(property, { treatmentType: 'treeAge', palmCount: 1, dbhInches: 10 });
 
       expect(result.pricePerPalm).toBe(65);
-      expect(result.intervalMonths).toBe(24);
-      expect(result.appsPerYear).toBe(0.5);
+      expect(result.intervalMonths).toBeUndefined();
+      expect(result.appsPerYear).toBe(1);
       expect(result.perVisit).toBe(75);
-      expect(result.annual).toBe(37.5);
-      expect(result.annualized).toBe(true);
+      expect(result.annual).toBe(75);
+      expect(result.annualized).toBeUndefined();
     });
 
     test('Tree-Age dbhInches 15 uses 85 tier', () => {
       expect(pricePalmInjection(property, { treatmentType: 'treeAge', palmCount: 1, dbhInches: 15 }).pricePerPalm).toBe(85);
     });
 
-    test('Tree-Age dbhInches 12 annualizes the 24-month event price', () => {
+    test('Tree-Age dbhInches 12 shows full per-visit charge without 24-month halving', () => {
       const result = pricePalmInjection(property, { treatmentType: 'treeAge', palmCount: 1, dbhInches: 12 });
 
       expect(result.pricePerPalm).toBe(85);
-      expect(result.appsPerYear).toBe(0.5);
-      expect(result.intervalMonths).toBe(24);
+      expect(result.appsPerYear).toBe(1);
+      expect(result.intervalMonths).toBeUndefined();
       expect(result.perVisit).toBe(85);
-      expect(result.annual).toBe(42.5);
-      expect(result.monthly).toBe(3.54);
-      expect(result.annualized).toBe(true);
+      expect(result.annual).toBe(85);
+      expect(result.monthly).toBe(7.08);
+      expect(result.annualized).toBeUndefined();
     });
 
     test('Tree-Age dbhInches 20 uses 110 tier', () => {
@@ -397,7 +378,7 @@ describe('pricing engine palm injection revisions', () => {
       expect(result.quoteFloorApplied).toBe(true);
     });
 
-    test('Tree-Age dbhInches above 20 with customPricePerPalm prices as quote-based', () => {
+    test('Tree-Age dbhInches above 20 with customPricePerPalm prices at full visit price', () => {
       const result = pricePalmInjection(property, {
         treatmentType: 'treeAge',
         palmCount: 1,
@@ -408,7 +389,7 @@ describe('pricing engine palm injection revisions', () => {
       expect(result.pricePerPalm).toBe(175);
       expect(result.quoteBased).toBe(true);
       expect(result.perVisit).toBe(175);
-      expect(result.annual).toBe(87.5);
+      expect(result.annual).toBe(175);
     });
   });
 
@@ -548,14 +529,14 @@ describe('pricing engine palm injection revisions', () => {
       expect(result.annual).toBe(150);
     });
 
-    test('eight combo palms require palmSize and valid tiered examples price correctly', () => {
-      expect(() => pricePalmInjection(property, { treatmentType: 'combo', palmCount: 8 })).toThrow(/palmSize/);
+    test('eight insecticide palms require palmSize and valid tiered examples price at 1x/year', () => {
+      expect(() => pricePalmInjection(property, { treatmentType: 'insecticide', palmCount: 8 })).toThrow(/palmSize/);
 
-      expect(pricePalmInjection(property, { treatmentType: 'combo', palmCount: 8, palmSize: 'small' }).pricePerPalm).toBe(65);
-      const medium = pricePalmInjection(property, { treatmentType: 'combo', palmCount: 8, palmSize: 'medium' });
-      expect(medium.pricePerPalm).toBe(75);
-      expect(medium.annual).toBe(1200);
-      expect(pricePalmInjection(property, { treatmentType: 'combo', palmCount: 8, palmSize: 'large' }).pricePerPalm).toBe(95);
+      expect(pricePalmInjection(property, { treatmentType: 'insecticide', palmCount: 8, palmSize: 'small' }).pricePerPalm).toBe(45);
+      const medium = pricePalmInjection(property, { treatmentType: 'insecticide', palmCount: 8, palmSize: 'medium' });
+      expect(medium.pricePerPalm).toBe(55);
+      expect(medium.annual).toBe(440);
+      expect(pricePalmInjection(property, { treatmentType: 'insecticide', palmCount: 8, palmSize: 'large' }).pricePerPalm).toBe(75);
     });
   });
 });

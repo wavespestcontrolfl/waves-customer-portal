@@ -1336,6 +1336,19 @@ function mosquitoTwoAcreProperty(property, base) {
   });
 }
 
+function palmReplayOverridesFor(input) {
+  if (Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('palm_injection')) {
+    return { minPerVisit: undefined, legacyComboReplay: false, legacyComboPricePerPalmReplay: undefined, appsPerYearReplay: undefined };
+  }
+  const legacyComboReplay = input?.palmLegacyComboReplay === true;
+  return {
+    minPerVisit: input?.palmMinPerVisitReplay,
+    legacyComboReplay,
+    ...(legacyComboReplay ? { treatmentType: 'combo', legacyComboPricePerPalmReplay: input?.palmLegacyComboPricePerPalmReplay } : {}),
+    appsPerYearReplay: input?.palmAppsPerYearReplay,
+  };
+}
+
 function generateEstimate(input) {
   const services = input.services || {};
   // Lawn cost-floor ENFORCEMENT arm state (owner ruling 2026-07-17: floors
@@ -1982,8 +1995,9 @@ function generateEstimate(input) {
       // Do not default palmCount to 1. Service-level count prices the number of
       // palms treated for this line; property-level count is only a resolver fallback.
       palmCount: palmCountResolution.palmCount,
-      // A replay prices under the per-visit minimum the quote was sold with (undefined on a fresh quote).
-      minPerVisit: input.palmMinPerVisitReplay,
+      // Replay preserves the quote-time per-visit minimum, frequency, and retired combo
+      // pricing on persisted estimates (never set on fresh quotes or newly added palm lines).
+      ...palmReplayOverridesFor(input),
     });
     attachPalmCountMetadata(result, palmCountResolution);
     // Historical quotes rounded this annualized value to whole dollars.

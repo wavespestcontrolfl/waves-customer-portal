@@ -299,10 +299,17 @@ const MATCH_RULES = [
   },
   {
     programKey: 'termite',
+    visit: 7,
+    reason: 'slab_pretreatment',
+    serviceKeys: ['termite_slab_pretreat', 'termite_pretreatment'],
+    terms: ['pre-slab', 'preslab', 'pre slab', 'slab pretreat', 'slab pre-treat', 'preconstruction', 'pre-construction'],
+  },
+  {
+    programKey: 'termite',
     visit: 3,
     reason: 'liquid_perimeter',
-    serviceKeys: ['termite_liquid', 'termite_trenching', 'termite_pretreatment', 'termite_slab_pretreat'],
-    terms: ['liquid', 'trench', 'trenching', 'rod', 'rodding', 'termidor', 'perimeter', 'pre-slab', 'preslab'],
+    serviceKeys: ['termite_liquid', 'termite_trenching'],
+    terms: ['liquid', 'trench', 'trenching', 'rod', 'rodding', 'termidor', 'perimeter'],
   },
   {
     programKey: 'termite',

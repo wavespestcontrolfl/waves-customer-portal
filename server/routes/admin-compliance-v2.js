@@ -4,6 +4,14 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const ComplianceService = require('../services/compliance');
 const LimitChecker = require('../services/application-limits');
+
+function pickServiceContext(body) {
+  const out = {};
+  for (const key of ['serviceLine', 'serviceType', 'serviceKey', 'serviceCategory']) {
+    if (body?.[key]) out[key] = body[key];
+  }
+  return out;
+}
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -101,9 +109,10 @@ router.post('/check-limits', async (req, res, next) => {
       if (!owned) return res.status(404).json({ error: 'That property does not belong to this customer', code: 'property_not_found' });
     }
 
+    const serviceContext = pickServiceContext(req.body);
     const results = [];
     for (const p of products) {
-      const check = await LimitChecker.checkLimits(customerId, p.productId, new Date(), undefined, { propertyId: propertyId || null, proposal: true });
+      const check = await LimitChecker.checkLimits(customerId, p.productId, new Date(), undefined, { propertyId: propertyId || null, proposal: true, ...serviceContext });
       results.push({ productId: p.productId, productName: p.name, ...check });
     }
 

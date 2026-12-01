@@ -856,7 +856,7 @@
       "CRM ordinance zone is required. Sarasota/Venice and Manatee/Parrish landscape N/P blackout runs June 1-Sept. 30. North Port turf blackout starts April 1, but landscape plants are route-gated separately. Unknown zone defaults to Sarasota/Manatee conservative.",
       "Palm/tree injections are add-ons only. Minimum $35/palm, not included in Tree & Shrub tiers.",
       "Do not make oil + copper, oil + broad-spectrum pyrethroid, or neonic systemics a default production tank. Use plant safety, pollinator status, pest ID, and life stage gates.",
-      "Waves palm fertilizer chart: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb). Weigh each palm separately and spread evenly under the canopy, never piled at the trunk, off hardscape and 10 ft from water. This is the company canopy chart, distinct from the bag directions. Keep feedings about 3 months apart, at most four per year; count both palm fertilizers together. ÷ 105 keeps one application under the 1 lb nitrogen per 1,000 sq ft limit in the Sarasota County fertilizer codes. Do not raise the rate.",
+      "Waves palm fertilizer chart: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb, 22 ft = 4.6 lb, 24 ft = 5.4 lb). Weigh each palm separately and spread evenly over the whole canopy circle, not a ring, never piled at the trunk, off hardscape and 10 ft from water. This is the company canopy chart, distinct from the bag directions. Keep feedings about 3 months apart, at most four per year; count both palm fertilizers together. ÷ 105 keeps one application under the 1 lb nitrogen per 1,000 sq ft limit in the Sarasota County fertilizer codes. Do not raise the rate.",
       "Palm scout every visit, and record only what you see (symptom + photo, never a disease name without a diagnosis): oldest fronds with translucent yellow-orange spots or dead tips (potassium) or a broad yellow band (magnesium); newest fronds small and frizzled (manganese, mainly queen, royal, pygmy date); a collapsed spear or bronzing from the oldest fronds up; a hard shelf/conk on the lower 4-5 ft of trunk; fronds dying down one side; royal palm bug, spiraling whitefly, scale, or sooty mold; over-pruning.",
       "Palm diagnosis-only issues: suspected lethal bronzing, Ganoderma butt rot, or Fusarium wilt gets a photo, a note, and a call to the owner that it needs a diagnosis; do not quote a treatment on symptoms, and never promise the fertilizer program prevents them. Lethal-bronzing injections are preventive only, for healthy palms, palms near an infected one, or palms that tested negative; a symptomatic, positive, or infected palm is handled outside the injection service. Do not cut off potassium-yellowed fronds (it speeds decline; old fronds never re-green, new growth recovers over 1-2+ years), and never prune above the 9-to-3 o'clock line.",
       "Visits start on the customer's signup date (6x about every 60 days, 9x about every 40). Each visit uses the card for its calendar month; the palm 3-month rule, Snapshot 60-day/quarter rule and the June 1–Sept 30 N/P blackout decide what is due.",
@@ -871,7 +871,8 @@
       "Oil applications require plant/weather safety check",
       "Copper is separate from routine oil tanks",
       "IRAC/FRAC log required after every product use",
-      "Injections are separate add-ons, not tier inclusions"
+      "Injections are separate add-ons, not tier inclusions",
+      "Post the Florida lawn/ornamental pesticide notice sign (FL s. 482.2265) at a conspicuous point of entry after every lawn or landscape pesticide application."
     ],
     "service_area_rules": [
       {
@@ -1894,7 +1895,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Quarterly, bimonthly and monthly pest visits. Interior treatment: targeted only.",
+        "notes": "Quarterly, bimonthly and monthly pest visits. Interior treatment: targeted only. Tell the customer: keep people and pets off treated areas until fully dry; allow 1 to 2 weeks for residual control to settle.",
         "mixRates": [
           {
             "product": "LESCO Crosscheck Plus",
@@ -1989,7 +1990,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Species ID picks the product. Ghost ants: non-repellent transfer; it takes time.",
+        "notes": "Species ID picks the product. Ghost ants: non-repellent transfer; it takes time. Tell the customer: do not spray over or wipe ant baits; heavier trail activity for a few days means bait transfer is working.",
         "mixRates": [
           {
             "product": "Atticus Antapex WSG",
@@ -2496,7 +2497,8 @@
       "No spraying in rain, or when the wind is over 15 mph (PolyZone label). In the wet season, do mosquito stops before about 1 PM.",
       "Keep 25 ft from open water and 10 ft from storm drains. No spray on open blooms, vegetables or open sunny turf.",
       "No fogger and no space spray. The mist blower or the 4-gal backpack does all of it.",
-      "Document standing water sources that cannot be corrected."
+      "Document standing water sources that cannot be corrected.",
+      "Post the Florida lawn/ornamental pesticide notice sign (FL s. 482.2265) at a conspicuous point of entry after every lawn or landscape pesticide application."
     ],
     "visits": [
       {
@@ -2512,7 +2514,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Recurring visit, about 20 minutes. Customer note: treated areas and water sources found.",
+        "notes": "Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
         "lineMeta": {
           "Barrier: Suspend PolyZone 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, the lanai base and fence lines": {
             "scope": "exterior",
@@ -3160,7 +3162,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Bait first, non-repellent. Growth regulator once: up to 6 months on roach nymphs (label), none at follow-up. Confirmed live German roaches: follow-up in 10-14 days.",
+        "notes": "Bait first, non-repellent. Growth regulator once: up to 6 months on roach nymphs (label), none at follow-up. Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not wipe gel bait or spray household sprays over treated cracks; keep food sealed and confirm the 10-to-14-day follow-up.",
         "completionDefaultProducts": [
           "Atticus Antapex WSG",
           "Tekko Pro IGR",
@@ -3666,7 +3668,7 @@
           "enhanced": false,
           "premium": true
         },
-        "notes": "Do not merge bed bug with general pest: own prep, price and follow-up.",
+        "notes": "Do not merge bed bug with general pest: own prep, price and follow-up. Tell the customer: stay out of treated rooms until sprays are completely dry; keep interceptor cups under bed and sofa legs and confirm the day-14 follow-up.",
         "lineMeta": {
           "Crossfire on mattress and box spring seams, bed frame, headboard and furniture seams: 13 fl oz in 115 fl oz of water makes 1 gallon for 1,000 sq ft, damp not wet": {
             "scope": "interior",
@@ -4123,7 +4125,7 @@
       {
         "visit": 1,
         "month": "Any",
-        "primary": "Termite Inspection / WDO Support\nInspect foundation, plumbing penetrations, garage, attic access, windows, bath traps, expansion joints, moisture\nDocument swarmers, wings, mud tubes, damaged wood, conducive conditions, evidence of prior treatment",
+        "primary": "Termite Inspection / WDO Support (Form FDACS-13645)\nInspect foundation, plumbing penetrations, garage, attic access, windows, bath traps, expansion joints, moisture\nDocument swarmers, wings, mud tubes, damaged wood, conducive conditions, evidence of prior treatment, and inaccessible areas on Florida WDO Inspection Report form FDACS-13645",
         "secondary": "Recommend bait, liquid, foam, or Bora-Care scope based on finding location\nCollect photos before treatment proposal\nEscalate active structural findings immediately",
         "material_cost": "0.00",
         "labor_cost": "inspection",
@@ -4133,13 +4135,13 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Inspection qualifies the job. Scope must match the evidence and construction."
+        "notes": "Inspection qualifies the job; real-estate WDO inspections use Florida form FDACS-13645. Tell the customer: this inspection covers visible, accessible areas on form FDACS-13645; we send the signed report once complete and paid."
       },
       {
         "visit": 2,
         "month": "Any",
         "primary": "Termite Bait Installation / Monitoring\nInstall Trelona, Advance, or HexPro stations per label and site plan\nPlace stations around accessible perimeter and high-risk conducive zones\nRecord station count, spacing exceptions, obstructions, and diagram notes",
-        "secondary": "Inspect stations on recurring cadence\nReplace consumed bait or wood monitors as needed\nEscalate active hits to treatment recommendation",
+        "secondary": "Inspect stations on recurring cadence\nReplace consumed bait or wood monitors as needed\nTrelona label bans repellent sprays over stations: skip CrossCheck around stations during general pest visits at bait homes\nEscalate active hits to treatment recommendation",
         "material_cost": "inventory",
         "labor_cost": "station_count",
         "tiers": {
@@ -4148,7 +4150,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "COGS scales with station count (Inventory tracks per-station cost)."
+        "notes": "COGS scales with station count (Inventory tracks per-station cost). Tell the customer: leave bait stations undisturbed and keep repellent sprays off station zones so termites feed on the bait."
       },
       {
         "visit": 3,
@@ -4163,7 +4165,7 @@
           "enhanced": false,
           "premium": true
         },
-        "notes": "High liability: exact label rate, volume, diagram and access notes.",
+        "notes": "High liability: exact label rate, volume, diagram and access notes. Log real trench depth to top of footing (4 gal per 10 ft per ft of depth). Tell the customer: keep people and pets clear of trenched soil until dry and do not disturb the treated foundation band.",
         "mixRates": [
           {
             "product": "Termidor SC",
@@ -4225,7 +4227,7 @@
           "enhanced": false,
           "premium": true
         },
-        "notes": "Accessible wood. Cost scales with treatable sq ft and dilution/method.",
+        "notes": "Accessible wood. Cost scales with treatable sq ft and dilution/method. Tell the customer: stay out of treated wood zones until surfaces are completely dry; painted or sealed wood cannot absorb borate.",
         "mixRates": [
           {
             "product": "Bora-Care",
@@ -4257,6 +4259,69 @@
           "premium": true
         },
         "notes": "Keeps liability covered and the graph and condition record current."
+      },
+      {
+        "visit": 7,
+        "month": "Any",
+        "visit_type": "Pre-Slab / New Construction Termite Pretreatment",
+        "primary": "Pre-Slab / New Construction Termite Pretreatment (FL s. 482.0815)\nVerify FDACS written pretreatment notice / permit timing (FL s. 482.0815 and Rule 5E-14.105: file notice before preconstruction soil treatment when required)\nVerify product appears on the current FDACS approved new-construction termiticide list; never substitute a lawn-only bifenthrin formulation\nHorizontal soil pretreatment: apply 0.06% Termidor SC (or work-order Taurus SC) at 1.0 to 1.5 gal per 10 sq ft over compacted fill before vapor barrier and concrete pour\nVertical footers, grade beams, and plumbing penetrations: apply 4 gal per 10 linear ft per foot of depth\nWood pretreatment option (when sold as borate): apply Bora-Care 1:1 to accessible raw framing after dried-in stage",
+        "secondary": "Do not apply to rain-saturated fill, standing water, or disturbed gravel beds; protect wells, drains, and water bodies per label\nDiagram slab square footage, plumbing traps, perimeter linear footage, product, EPA number, and total gallons applied; collect before/after photos\nIssue the FDACS preconstruction termite treatment certificate and schedule the final exterior perimeter grade treatment after final grading",
+        "material_cost": "inventory",
+        "labor_cost": "square_footage",
+        "tiers": {
+          "bronze": false,
+          "silver": false,
+          "enhanced": false,
+          "premium": true
+        },
+        "notes": "Preconstruction compliance is state-audited (FL s. 482.0815). Verify FDACS new-construction product approval and notice filing before spraying. Tell the customer / builder: do not disturb treated fill before pouring the slab, and schedule the final perimeter grade treatment right after final grading.",
+        "mixRates": [
+          {
+            "product": "Termidor SC",
+            "where": "Horizontal compacted fill (1.0-1.5 gal/10 sq ft) and footers/plumbing (4 gal/10 linear ft per ft of depth)",
+            "perGallon": {
+              "amount": 0.8,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "Horizontal: 1.0 to 1.5 gal per 10 sq ft; vertical/footers: 4 gal per 10 linear ft per ft of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig: 88 fl oz",
+            "limit": "Verify on current FDACS new-construction approved termiticide list; never weaker than 0.8 fl oz per gal (0.06%)",
+            "epa": "7969-210"
+          },
+          {
+            "product": "Taurus SC",
+            "where": "Pre-slab soil pretreatment only when the work order names Taurus SC",
+            "perGallon": {
+              "amount": 0.8,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "Horizontal: 1.0 to 1.5 gal per 10 sq ft; vertical/footers: 4 gal per 10 linear ft per ft of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig: 88 fl oz",
+            "limit": "Verify on current FDACS new-construction approved termiticide list; never weaker than 0.8 fl oz per gal (0.06%)",
+            "epa": "53883-279"
+          },
+          {
+            "product": "Bora-Care",
+            "where": "New-construction raw framing wood pretreatment (dried-in stage, when sold as borate)",
+            "perGallon": {
+              "amount": 64,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 part Bora-Care to 1 part water; up to 400 sq ft per gal",
+            "limit": "Raw untreated wood only; verify FDACS preconstruction borate notice and certificate requirements",
+            "epa": "64405-1"
+          }
+        ]
       }
     ]
   },

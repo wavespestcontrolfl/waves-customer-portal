@@ -444,7 +444,17 @@ describe('createOrReuseAdminEstimate — server authoritative on save', () => {
 });
 
 describe('audited pricing validation and palm replay', () => {
-  const services = { palm: { treatmentType: 'treeAge', palmCount: 3, palmSize: 'medium', dbhInches: 12 } };
+  // Multi-year fungal interval (24 months -> 0.5 apps/yr) yields fractional annual $127.50 on $255 per visit to exercise cents vs whole rounding replay.
+  const services = {
+    palm: {
+      treatmentType: 'fungal',
+      diagnosisConfirmed: true,
+      selectedProduct: 'PHOSPHO-Jet',
+      intervalMonths: 24,
+      customPricePerPalm: 85,
+      palmCount: 3,
+    },
+  };
   const engineInputs = { homeSqFt: 2000, lotSqFt: 10000, stories: 1, services };
 
   test('invalid specialty pricing cannot fall back to a client-supplied free preview', async () => {

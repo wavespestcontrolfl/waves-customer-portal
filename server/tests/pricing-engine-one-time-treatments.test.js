@@ -248,7 +248,7 @@ describe('pricing engine one-time treatment rules', () => {
   test('palm injection alone does not trigger the one-time recurring-customer perk; rodent bait DOES (WaveGuard member since 2026-08-29)', () => {
     const palmOnly = generateEstimate(estimateInput({
       services: {
-        palm: { palmCount: 3, treatmentType: 'combo', palmSize: 'medium' },
+        palm: { palmCount: 3, treatmentType: 'insecticide', palmSize: 'medium' },
         oneTimeMosquito: { stationCount: 0, dunkCount: 0 },
       },
     }));
@@ -262,7 +262,7 @@ describe('pricing engine one-time treatment rules', () => {
     // a recurring customer for the one-time perk like any other qualifier.
     const withRodent = generateEstimate(estimateInput({
       services: {
-        palm: { palmCount: 3, treatmentType: 'combo', palmSize: 'medium' },
+        palm: { palmCount: 3, treatmentType: 'insecticide', palmSize: 'medium' },
         rodentBait: {},
         oneTimeMosquito: { stationCount: 0, dunkCount: 0 },
       },
@@ -314,7 +314,7 @@ describe('pricing engine one-time treatment rules', () => {
     const services = {
       pest: { frequency: 'quarterly' },
       treeShrub: { tier: 'enhanced', treeCount: 5 },
-      palm: { palmCount: 3, treatmentType: 'combo', palmSize: 'medium' },
+      palm: { palmCount: 3, treatmentType: 'insecticide', palmSize: 'medium' },
       mosquito: { tier: 'monthly12', stationCount: 2, dunkCount: 4 },
       termite: { system: 'advance', monitoringTier: 'basic' },
       rodentBait: {},

@@ -524,6 +524,7 @@ jobs:
             tests/lawn-v13-preflip.db.test.js \
             tests/lawn-v13-rolling-year.db.test.js \
             tests/lawn-v13-three-groups.db.test.js \
+            tests/lawn-v13-weed-mix-carrier-2gal.db.test.js \
             tests/lead-funnel-breakdown-sql.test.js \
             tests/lead-webhook-triage-carry-forward.test.js \
             tests/pretreat-sent-snapshot-postgres.test.js \

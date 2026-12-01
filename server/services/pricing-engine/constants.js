@@ -933,7 +933,7 @@ const PALM_TREATMENTS = {
   insecticide: {
     label: 'Preventive Palm Insecticide',
     pricingType: 'tiered',
-    defaultAppsPerYear: 2,
+    defaultAppsPerYear: 1,
     product: 'Ima-Jet',
     requiresPalmSize: true,
     tiers: [
@@ -942,24 +942,13 @@ const PALM_TREATMENTS = {
       { size: 'large', pricePerPalm: r(75) },
     ],
     quoteBasedWhen: ['highDose', 'largeDiameter', 'nonstandardProduct'],
+    notes: [
+      'IMA-jet label: once per year (do not default to 2x/year).',
+    ],
   },
 
-  combo: {
-    label: 'Nutrition + Insecticide',
-    pricingType: 'tiered',
-    defaultAppsPerYear: 2,
-    products: ['Palm-Jet Mg', 'Ima-Jet'],
-    requiresPalmSize: true,
-    tiers: [
-      { size: 'small', pricePerPalm: r(65) },
-      { size: 'medium', pricePerPalm: r(75) },
-      { size: 'large', pricePerPalm: r(95) },
-    ],
-    quoteBasedWhen: ['highDose', 'largeDiameter', 'nonstandardProduct'],
-    notes: [
-      'Do not model this as a tank mix. Palm-Jet should be treated as a separate compatible application step.',
-    ],
-  },
+  // Nutrition + Insecticide combo retired (owner 2026-12-01): labels prohibit
+  // mixing nutrition and insecticide in one injection visit; quote separately.
 
   fungal: {
     label: 'Palm Fungal Treatment',
@@ -1007,8 +996,7 @@ const PALM_TREATMENTS = {
     pricingType: 'tiered_quote',
     quoteBased: true,
     floorPerPalm: r(65),
-    intervalMonths: 24,
-    appsPerYear: 0.5,
+    appsPerYear: 1,
     product: 'Tree-Age G-4',
     requiresDiameter: true,
     tiers: [
@@ -1018,7 +1006,7 @@ const PALM_TREATMENTS = {
       { dbhMax: null, quoteBased: true },
     ],
     notes: [
-      'Annual is annualized from a 24-month treatment interval. Use event price/perVisit for customer-facing one-time charge.',
+      'Priced at full per-visit charge (no 24-month residual promise on palms); schedule follow-up inspection by pest and site.',
     ],
   },
 };

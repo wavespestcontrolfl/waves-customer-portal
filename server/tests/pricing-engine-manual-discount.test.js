@@ -193,7 +193,7 @@ describe('pricing engine manual recurring discount', () => {
     const estimate = generateEstimate(baseInput({
       services: {
         pest: { frequency: 'quarterly' },
-        palm: { palmCount: 2, treatmentType: 'combo', palmSize: 'medium' },
+        palm: { palmCount: 2, treatmentType: 'insecticide', palmSize: 'medium' },
         rodentBait: { stationCount: 2 },
       },
       manualDiscount: { type: 'PERCENT', value: 10, label: 'Manual' },

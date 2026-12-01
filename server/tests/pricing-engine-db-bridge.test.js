@@ -877,10 +877,9 @@ describe('pricing engine DB bridge', () => {
     await expect(syncConstantsFromDB(db)).resolves.toBe(true);
 
     const insecticideMedium = constants.PALM.treatments.insecticide.tiers.find(t => t.size === 'medium');
-    const comboMedium = constants.PALM.treatments.combo.tiers.find(t => t.size === 'medium');
 
     expect(insecticideMedium.pricePerPalm).toBe(55);
-    expect(comboMedium.pricePerPalm).toBe(76);
+    expect(constants.PALM.treatments.combo).toBeUndefined();
     expect(constants.PALM.treatments.fungal.floorPerPalm).toBe(52);
     expect(constants.PALM.treatments.nutrition.defaultAppsPerYear).toBe(2);
     expect(constants.PALM.treatments.nutrition.allowedAppsPerYear).toEqual([1, 2]);

@@ -25,7 +25,7 @@ describe("palm credit never pushes the line below the per-visit minimum — clie
   it("1 and 2 palms on Gold stay at the minimum, never cheaper with more palms", () => {
     const one = calculateEstimate(palmInput(1)).results.injection;
     const two = calculateEstimate(palmInput(2)).results.injection;
-    expect(one.annualAfterCredits).toBe(150);
+    expect(one.annualAfterCredits).toBe(75);
     expect(two.annualAfterCredits).toBeGreaterThanOrEqual(one.annualAfterCredits);
   });
 
@@ -34,10 +34,10 @@ describe("palm credit never pushes the line below the per-visit minimum — clie
     expect(three.flatCreditAnnual).toBe(30);
   });
 
-  it("reads the configured per-visit minimum: a $60 minimum lets one $75 palm earn its full credit", () => {
-    applyServerPalmPricingConfig({ min_per_visit: 60 });
+  it("reads the configured per-visit minimum: a $40 minimum lets one $55 palm earn its full credit", () => {
+    applyServerPalmPricingConfig({ min_per_visit: 40 });
     const one = calculateEstimate(palmInput(1)).results.injection;
-    expect(one.annualBeforeCredits).toBe(150);
+    expect(one.annualBeforeCredits).toBe(55);
     expect(one.flatCreditAnnual).toBe(10);
   });
 });
