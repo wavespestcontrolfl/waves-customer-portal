@@ -241,6 +241,9 @@ describe("useEmailInbox opening a linked email", () => {
         if (body.email_address === "protected@customer.example") {
           return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ error: "Cannot block a protected sender" }) });
         }
+        if (body.email_address === "outage@cold.example") {
+          return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({ error: "Service unavailable" }) });
+        }
         return json({ id: "blk-1", email_address: body.email_address });
       }
       return json({});
@@ -261,5 +264,10 @@ describe("useEmailInbox opening a linked email", () => {
       await result.current.handleBlockSender({ id: "m-cust", from_address: "protected@customer.example" });
     });
     expect(result.current.actionFeedback).toEqual({ error: true, message: "Cannot block a protected sender" });
+
+    await act(async () => {
+      await result.current.handleBlockSender({ id: "m-503", from_address: "outage@cold.example" });
+    });
+    expect(result.current.actionFeedback).toEqual({ error: true, message: "Could not block this sender. Try again." });
   });
 });

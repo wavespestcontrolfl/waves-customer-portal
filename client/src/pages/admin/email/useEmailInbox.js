@@ -431,9 +431,11 @@ export default function useEmailInbox(active, clearDraftResult) {
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
+        const validationMessage = response.status >= 400 && response.status < 500
+          && typeof data?.error === "string" && data.error.trim();
         setActionFeedback({
           error: true,
-          message: typeof data?.error === "string" && data.error.trim() ? data.error : fallbackError,
+          message: validationMessage ? data.error : fallbackError,
         });
         return;
       }
