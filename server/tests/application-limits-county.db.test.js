@@ -240,6 +240,11 @@ describeDb('the county nitrogen blackout, through checkLimits', () => {
       });
       expect(npPalmApr.warnings.filter((w) => w.type === 'seasonal_blackout')).toEqual([]);
 
+      const npNestedSvcApr = await applicationLimits.checkLimits(fTs.customerId, fertilizer.id, new Date('2026-04-15T16:00:00Z'), knex, {
+        service: { service_type: 'Tree & Shrub Care', service_category_snapshot: 'tree_shrub' },
+      });
+      expect(npNestedSvcApr.warnings.filter((w) => w.type === 'seasonal_blackout')).toEqual([]);
+
       // North Port landscape plants STILL hit Sarasota County's Jun-Sep blackout row (seeded hard_block in this fixture).
       const npTsJun = await applicationLimits.checkLimits(fTs.customerId, fertilizer.id, new Date('2026-06-15T16:00:00Z'), knex, {
         serviceType: 'Tree & Shrub Fertilization',

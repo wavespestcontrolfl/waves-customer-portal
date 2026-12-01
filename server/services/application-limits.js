@@ -58,10 +58,14 @@ const NORTH_PORT_ZIPS = new Set(['34286', '34287', '34288', '34289', '34290', '3
 const LANDSCAPE_SERVICE_LINES = new Set(['tree_shrub', 'palm']);
 
 function resolveLimitServiceLine(opts = {}) {
-  const explicit = String(opts?.serviceLine || '').trim().toLowerCase();
+  const src = opts?.service && typeof opts.service === 'object' ? opts.service : null;
+  const explicit = String(opts?.serviceLine || src?.serviceLine || src?.service_line || '').trim().toLowerCase();
   if (explicit) return explicit;
-  const contextText = [opts?.serviceCategory, opts?.serviceKey, opts?.serviceType]
-    .map((value) => String(value || '').replace(/_/g, ' ').trim())
+  const contextText = [
+    opts?.serviceCategory, src?.serviceCategory, src?.service_category_snapshot,
+    opts?.serviceKey, src?.serviceKey, src?.service_key_snapshot,
+    opts?.serviceType, src?.serviceType, src?.service_type,
+  ].map((value) => String(value || '').replace(/_/g, ' ').trim())
     .filter(Boolean)
     .join(' ');
   return contextText ? detectServiceLine(contextText) : null;

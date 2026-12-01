@@ -180,9 +180,7 @@ describe('the sheet opened from a visit applies the plan\'s application limits (
       proposed: { ratePer1000: 0.5, unit: 'fl oz' },
       excludeScheduledServiceId: VISIT,
       propertyId: 'prop-A',
-      serviceType: 'Lawn Care',
-      serviceKey: null,
-      serviceCategory: null,
+      service: visit,
     });
   });
 

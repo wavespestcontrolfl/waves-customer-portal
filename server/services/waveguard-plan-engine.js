@@ -2258,11 +2258,7 @@ async function v13Limits(knex, service, serviceDate, items, { strict = false, ro
     const propertyId = item.bermudaStep
       ? await bermudaRemoval.effectivePropertyId(knex, service)
       : ((place && await require('./lawn-trouble-areas').propertyOf(knex, service)) || service.property_id || null);
-    const result = await savepointRead(knex, (k) => limits.checkLimits(service.customer_id, item.product.id, serviceDate, k, {
-      proposed, proposal: true, excludeScheduledServiceId: service.id, propertyId,
-      serviceType: service.service_type || null, serviceKey: service.service_key_snapshot || null, serviceCategory: service.service_category_snapshot || null,
-      ...(place ? { place } : {}), ...(item.bermudaStep ? { program: 'bermuda_removal' } : {}),
-    }))
+    const result = await savepointRead(knex, (k) => limits.checkLimits(service.customer_id, item.product.id, serviceDate, k, { proposed, proposal: true, excludeScheduledServiceId: service.id, propertyId, service, ...(place ? { place } : {}), ...(item.bermudaStep ? { program: 'bermuda_removal' } : {}) }))
       .catch((err) => {
         if (strict) throw err;
         return { blocks: [{ message: `${item.product.name}: application limits could not be read.` }], warnings: [] };

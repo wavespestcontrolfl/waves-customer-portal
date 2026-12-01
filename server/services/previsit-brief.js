@@ -797,11 +797,7 @@ async function loadLawnWindowGuidance(dbh, svc) {
       // The treated property and this visit scope the history, as the plan engine scopes it:
       // another property's applications, and this visit's own ledger rows, are not held against it.
       const limits = await LimitChecker.checkLimits(svc.customer_id, entry.productId, serviceDate, undefined, {
-        propertyId: svc.property_id || null,
-        excludeScheduledServiceId: svc.id,
-        serviceType: svc.service_type || null,
-        serviceKey: svc.service_key_snapshot || null,
-        serviceCategory: svc.service_category_snapshot || null,
+        propertyId: svc.property_id || null, excludeScheduledServiceId: svc.id, service: svc,
       });
       const violations = [
         ...(limits.blocks || []).map((v) => ({ severity: 'block', type: v.type || null, message: cleanText(v.message || v.description, 200) })),
