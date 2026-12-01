@@ -22,6 +22,7 @@ import DispatchReadinessStrip from './DispatchReadinessStrip';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import { openHoursForDay, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
 import { formatTimeWindow } from './timeWindow';
+import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 import { paidReportNotSent } from './visitInvoice';
 import { directionsHref } from '../../lib/directionsHref';
 
@@ -59,10 +60,21 @@ function parseHHMM(s) {
   return hh * 60 + mm;
 }
 
-// "7:00–8:00 AM", "8:00–8:30 AM", "11:00 AM–12:00 PM" (timeWindow.js);
-// '—' for a visit with no start time.
+// Planned arrival + 2-hour customer window ("~9:50 AM · 9:00–11:00 AM") when
+// the route model stamped `plannedArrivalMin` (shared arrival windows parity),
+// else "7:00–8:00 AM" / "8:00–8:30 AM" (timeWindow.js); '—' with no start time.
 function formatWindow(svc) {
-  return formatTimeWindow(svc.windowStart, svc.windowEnd) || '—';
+  const rawPlanned = svc?.plannedArrivalMin;
+  if (rawPlanned != null && rawPlanned !== '' && typeof rawPlanned !== 'boolean' && Number.isFinite(Number(rawPlanned))) {
+    const withPlanned = formatWindowWithPlanned({
+      windowStart: svc.windowStart,
+      windowEnd: svc.windowEnd,
+      plannedArrivalMin: Number(rawPlanned),
+      compact: true,
+    });
+    if (withPlanned) return withPlanned;
+  }
+  return formatTimeWindow(svc?.windowStart, svc?.windowEnd) || '—';
 }
 
 // An open hour in the same style as the visits around it: "9:00–10:00 AM".

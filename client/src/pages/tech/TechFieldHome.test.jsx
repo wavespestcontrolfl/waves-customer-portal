@@ -100,3 +100,12 @@ it('shows neither the count nor the list when nothing is on site', () => {
   render(<TechFieldHome section="today" stops={stops} nextStop={currentStopOf(stops)} onOpen={vi.fn()} />);
   expect(screen.queryByText(/still open/)).not.toBeInTheDocument();
 });
+
+it('shows planned arrival alongside the 2-hour window on Up next and route cards for shared-hour stops', () => {
+  const stop1 = { ...row('s1', 'completed'), customerName: 'First Home' };
+  const stop2 = { ...row('s2', 'confirmed'), customerName: 'Second Home', plannedArrivalMin: 9 * 60 + 50 };
+  const stops = groupServicesIntoStops([stop1, stop2]);
+  render(<TechFieldHome section="today" stops={stops} nextStop={currentStopOf(stops)} onOpen={vi.fn()} />);
+  // Featured Up Next card + route list row both show planned arrival + 2-hr window
+  expect(screen.getAllByText(/~9:50 AM · 9:00–11:00 AM/)).toHaveLength(2);
+});

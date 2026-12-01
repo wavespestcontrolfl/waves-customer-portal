@@ -321,8 +321,70 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       expect(shadow.homeBySixEnforced).toBe(true);
       expect(shadow.sharedHourCount).toBeGreaterThanOrEqual(1);
       expect(shadow.returnAtMin).toBeLessThanOrEqual(HOME_BY_SIX_MIN);
+      expect(Number.isFinite(shadow.slotsBeforeClose)).toBe(true);
+      expect(Number.isFinite(shadow.extraSlotsBeforeClose)).toBe(true);
+      expect(Number.isFinite(shadow.tailExtraSlots)).toBe(true);
+      expect(shadow.slotsBeforeClose + shadow.tailExtraSlots).toBe(shadow.slots);
+      expect(shadow.sellableMinBeforeClose + shadow.tailExtraSellableMin).toBe(shadow.sellableMin);
       // Verify zero PII keys
       expect(JSON.stringify(shadow)).not.toMatch(/cust-|address|phone/i);
+    });
+
+    it('separates 5-6 PM tail extension from before-5-PM online-bookable slot gains on unchanged days', () => {
+      process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'shadow';
+      const rows = [
+        makeStop('u1', '08:00', { lat: 27.4989, lng: -82.5748, est: 30, routeOrder: 1 }),
+        makeStop('u2', '13:00', { lat: 27.5005, lng: -82.5732, est: 30, routeOrder: 2 }),
+      ];
+      const dayContext = {
+        dateStr: '2026-12-06',
+        now: new Date('2026-11-30T09:40:00Z'),
+        allRows: rows,
+        visitCounts: new Map(),
+        customerCounts: new Map(),
+        sent24: new Set(),
+        reminder24hOff: new Set(),
+        toldLock: false,
+      };
+      const runEnv = {
+        runId: 'run-2',
+        mode: 'shadow',
+        techHomes: new Map(),
+        departureMin: 8 * 60,
+        techBlind: false,
+        openMin: 8 * 60,
+        closeMin: 17 * 60,
+        sharedWindowsMode: 'shadow',
+        techRoles: new Map([['admin-1', 'admin']]),
+        shiftOf: () => null,
+      };
+      const entries = rows.map((row) => ({ row, why: 'customer_asked_time', pref: null }));
+      const plan = {
+        entries,
+        blocks: [],
+        origin: HQ,
+        dayContext,
+        rowGroups: rows.map((r) => [r]),
+        stops: rows,
+        result: {
+          current: { order: rows.map((r) => r.id), driveMin: 10, endMin: 14 * 60 },
+          best: { order: rows.map((r) => r.id), slots: { u1: 480, u2: 780 }, driveMin: 10, endMin: 14 * 60 },
+          changes: [],
+        },
+        check: {
+          current: { driveMin: 10, endMin: 14 * 60 },
+          planned: { driveMin: 10, endMin: 14 * 60, kept: true },
+        },
+        verdict: { accepted: false, reason: 'saving_below_floor', savedMin: 0 },
+      };
+
+      const shadow = replan.computeSharedWindowShadow(runEnv, plan, { techId: 'admin-1', livePacked: null });
+      expect(shadow.accepted).toBe(false);
+      expect(shadow.sharedHourCount).toBe(0);
+      expect(shadow.extraSlotsBeforeClose).toBe(0);
+      expect(shadow.extraSellableMinBeforeClose).toBe(0);
+      expect(shadow.tailExtraSellableMin).toBe(60);
+      expect(shadow.tailExtraSlots).toBe(1);
     });
   });
 

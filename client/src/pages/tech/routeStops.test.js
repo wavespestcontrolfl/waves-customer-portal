@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentStopOf, groupServicesIntoStops, nextStopOf, stillOpenStopsOf, stopArrivalMs, stopSummaryLabel, stopWindow, stopPropertyAlerts, stopHasCustomerSentPhotos } from './routeStops';
+import { currentStopOf, groupServicesIntoStops, nextStopOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopSummaryLabel, stopWindow, stopPropertyAlerts, stopHasCustomerSentPhotos } from './routeStops';
 
 const visit = { id: 'v1', serviceCount: 2 };
 
@@ -144,5 +144,26 @@ describe('currentStopOf / stillOpenStopsOf', () => {
       { id: 'b', status: 'on_site', visit: { id: 'v' }, checkInTime: '2026-11-04T17:00:00Z' },
     ]);
     expect(stopArrivalMs(stops[0])).toBe(Date.parse('2026-11-04T17:00:00Z'));
+  });
+});
+
+describe('planned arrival display (shared arrival windows parity)', () => {
+  it('shows planned arrival alongside the 2-hour window when stamped on a single stop', () => {
+    const [stop] = groupServicesIntoStops([
+      { id: 's2', status: 'confirmed', windowStart: '09:00', windowEnd: '10:00', windowDisplay: '9:00 AM–10:00 AM', plannedArrivalMin: 9 * 60 + 50 },
+    ]);
+    const win = stopWindow(stop);
+    expect(win.plannedArrivalMin).toBe(590);
+    expect(serviceWindowLabel(win)).toBe('~9:50 AM · 9:00–11:00 AM');
+  });
+
+  it('uses earliest live plannedStopArrivalMin on a grouped visit and falls back cleanly when unmodeled', () => {
+    const [grouped] = groupServicesIntoStops([
+      { id: 'a', status: 'completed', visit, windowStart: '09:00', windowEnd: '10:00', plannedStopArrivalMin: 540 },
+      { id: 'b', status: 'confirmed', visit, windowStart: '10:00', windowEnd: '11:00', plannedStopArrivalMin: 555, plannedArrivalMin: 590 },
+    ]);
+    expect(serviceWindowLabel(stopWindow(grouped))).toBe('~9:15 AM · 9:00–11:00 AM');
+    // Unmodeled stop falls back to windowDisplay / stored window
+    expect(serviceWindowLabel({ windowStart: '09:00', windowEnd: '10:00', plannedArrivalMin: null })).toBe('9:00 AM–10:00 AM');
   });
 });

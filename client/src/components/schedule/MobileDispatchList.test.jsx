@@ -662,3 +662,35 @@ describe('MobileDispatchList gate codes', () => {
     expect(onEdit).toHaveBeenCalledWith(service);
   });
 });
+
+describe('MobileDispatchList planned arrival display (shared arrival windows parity)', () => {
+  it('shows planned arrival alongside the 2-hour window when plannedArrivalMin is present, and keeps stored window otherwise', () => {
+    const sharedSecond = {
+      ...SERVICE,
+      id: 'svc-shared-2',
+      customerName: 'Second Stop',
+      windowStart: '09:00',
+      windowEnd: '10:00',
+      plannedArrivalMin: 9 * 60 + 50,
+    };
+    const plainDone = {
+      ...SERVICE,
+      id: 'svc-done',
+      customerName: 'Done Stop',
+      status: 'completed',
+      windowStart: '08:00',
+      windowEnd: '09:00',
+      plannedArrivalMin: null,
+    };
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        services={[plainDone, sharedSecond]}
+        technicians={[]}
+      />,
+    );
+    expect(screen.getByText('~9:50 AM · 9:00–11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('8:00–9:00 AM')).toBeInTheDocument();
+  });
+});
