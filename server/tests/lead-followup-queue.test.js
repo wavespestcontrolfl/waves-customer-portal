@@ -9,7 +9,8 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/email-division/eligibility', () => ({
-  checkStaffDnc: jest.fn(async () => ({ blocked: false })),
+  checkStaffDnc: jest.fn(async () => null),
+  REASONS: { STAFF_DNC: 'STAFF_DNC' },
 }));
 jest.mock('../services/short-url', () => ({
   createShortCode: jest.fn(async () => ({
@@ -19,6 +20,7 @@ jest.mock('../services/short-url', () => ({
 }));
 jest.mock('../services/email-template-library', () => ({
   sendTemplate: jest.fn(async () => ({ sent: true, emailMessageId: 'em-1' })),
+  thrownSendDeliveryOutcome: jest.fn((err) => (err && err.providerHandoffStarted ? 'uncertain' : 'not_sent')),
 }));
 
 const db = require('../models/db');
@@ -82,8 +84,9 @@ beforeEach(() => {
   savedGate = process.env.GATE_NEW_LEAD_FOLLOWUP_WINBACK;
   delete process.env.GATE_NEW_LEAD_FOLLOWUP_WINBACK;
   jest.clearAllMocks();
-  checkStaffDnc.mockResolvedValue({ blocked: false });
+  checkStaffDnc.mockResolvedValue(null);
   EmailTemplateLibrary.sendTemplate.mockResolvedValue({ sent: true, emailMessageId: 'em-1' });
+  EmailTemplateLibrary.thrownSendDeliveryOutcome.mockImplementation((err) => (err && err.providerHandoffStarted ? 'uncertain' : 'not_sent'));
 });
 afterEach(() => {
   if (savedGate === undefined) delete process.env.GATE_NEW_LEAD_FOLLOWUP_WINBACK;
@@ -157,6 +160,7 @@ describe('getFollowUpQueue ranking & filtering', () => {
         chain({ result: [] }),
         chain({ result: [] }),
         chain({ result: [] }),
+        chain({ first: null }), // dismissedWinbackBlock inside winbackEmailBlockReason
       ],
       new_lead_drip_hot_clicks: [chain({ result: [] })],
       leads: [
@@ -251,15 +255,18 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
     process.env.GATE_NEW_LEAD_FOLLOWUP_WINBACK = 'true';
     const sendRowUpdate = chain();
     const activityInsert = chain();
+    const now = new Date('2026-11-30T18:00:00Z');
+    const created30dAgo = new Date('2026-10-31T18:00:00Z');
     setDbQueues({
       leads: [chain({
         first: {
           id: LEAD_PEST, customer_id: null, estimate_id: null, first_name: 'Pat', last_name: 'Pest',
           phone: '+19415550100', email: 'pat@example.invalid', status: 'unresponsive', lost_reason: 'no_response',
           converted_at: null, is_commercial: false, service_interest: 'General pest', service_key: 'pest',
-          extracted_data: null,
+          extracted_data: null, created_at: created30dAgo,
         },
       })],
+      lead_followup_dismissals: [chain({ first: null })],
       email_suppressions: [chain({ first: null })],
       newsletter_subscribers: [chain({ first: null })],
       estimates: [chain({ first: null })],
@@ -271,7 +278,11 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       lead_activities: [activityInsert],
     });
 
-    const summary = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam' });
+    const summary = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam', now });
+    expect(checkStaffDnc).toHaveBeenCalledWith(expect.objectContaining({
+      customer: { phone: '+19415550100' },
+      database: expect.anything(),
+    }));
     expect(summary.sent).toBe(1);
     expect(EmailTemplateLibrary.sendTemplate).toHaveBeenCalledWith(expect.objectContaining({
       templateKey: 'lead.followup_winback',
@@ -289,6 +300,8 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
 
   test('withProviderHandoff re-reads fresh lead at provider boundary and releases claim if lead converted mid-flight', async () => {
     process.env.GATE_NEW_LEAD_FOLLOWUP_WINBACK = 'true';
+    const now = new Date('2026-11-30T18:00:00Z');
+    const created30dAgo = new Date('2026-10-31T18:00:00Z');
     const releaseUpdate = chain();
     let capturedBoundaryErr = null;
     EmailTemplateLibrary.sendTemplate.mockImplementationOnce(async ({ withProviderHandoff }) => {
@@ -310,7 +323,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
             id: LEAD_PEST, customer_id: null, estimate_id: null, first_name: 'Pat', last_name: 'Pest',
             phone: '+19415550100', email: 'pat@example.invalid', status: 'unresponsive', lost_reason: 'no_response',
             converted_at: null, is_commercial: false, service_interest: 'General pest', service_key: 'pest',
-            extracted_data: null,
+            extracted_data: null, created_at: created30dAgo,
           },
         }),
         // Provider-boundary re-read: lead just converted!
@@ -319,10 +332,11 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
             id: LEAD_PEST, customer_id: null, estimate_id: null, first_name: 'Pat', last_name: 'Pest',
             phone: '+19415550100', email: 'pat@example.invalid', status: 'won', lost_reason: null,
             converted_at: new Date('2026-11-30T19:00:00Z'), is_commercial: false, service_interest: 'General pest',
-            service_key: 'pest', extracted_data: null,
+            service_key: 'pest', extracted_data: null, created_at: created30dAgo,
           },
         }),
       ],
+      lead_followup_dismissals: [chain({ first: null })],
       email_suppressions: [chain({ first: null })],
       newsletter_subscribers: [chain({ first: null })],
       estimates: [chain({ first: null })],
@@ -333,7 +347,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       ],
     });
 
-    const summary = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam' });
+    const summary = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam', now });
     expect(capturedBoundaryErr).toMatchObject({ providerBoundaryBlocked: true, reason: 'converted' });
     expect(summary.sent).toBe(0);
     expect(summary.skipped).toBe(1);
@@ -342,5 +356,92 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       status: 'released',
       error_message: 'converted',
     }));
+  });
+
+  test('preserves active claim (never flips to failed_retryable) when SendGrid handoff outcome is uncertain', async () => {
+    process.env.GATE_NEW_LEAD_FOLLOWUP_WINBACK = 'true';
+    const now = new Date('2026-11-30T18:00:00Z');
+    const created30dAgo = new Date('2026-10-31T18:00:00Z');
+    const claimNoteUpdate = chain();
+    const timeoutErr = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET', providerHandoffStarted: true });
+    EmailTemplateLibrary.sendTemplate.mockRejectedValueOnce(timeoutErr);
+
+    setDbQueues({
+      leads: [chain({
+        first: {
+          id: LEAD_PEST, customer_id: null, estimate_id: null, first_name: 'Pat', last_name: 'Pest',
+          phone: '+19415550100', email: 'pat@example.invalid', status: 'unresponsive', lost_reason: 'no_response',
+          converted_at: null, is_commercial: false, service_interest: 'General pest', service_key: 'pest',
+          extracted_data: null, created_at: created30dAgo,
+        },
+      })],
+      lead_followup_dismissals: [chain({ first: null })],
+      email_suppressions: [chain({ first: null })],
+      newsletter_subscribers: [chain({ first: null })],
+      estimates: [chain({ first: null })],
+      lead_followup_winback_sends: [
+        chain({ first: null }),
+        chain({ returning: [{ id: CLAIM_ID, lead_id: LEAD_PEST }] }),
+        claimNoteUpdate,
+      ],
+    });
+
+    const summary = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam', now });
+    expect(summary.failed).toBe(1);
+    expect(summary.results[0]).toMatchObject({ leadId: LEAD_PEST, status: 'failed', reason: 'uncertain_provider_handoff' });
+    const updateArg = claimNoteUpdate.update.mock.calls[0][0];
+    expect(updateArg.status).toBeUndefined();
+    expect(updateArg.error_message).toContain('uncertain_provider_handoff');
+  });
+
+  test('revalidates status allowlist, 14-90d age bounds, dismissals, and STAFF_DNC under claim lock', async () => {
+    process.env.GATE_NEW_LEAD_FOLLOWUP_WINBACK = 'true';
+    const now = new Date('2026-11-30T18:00:00Z');
+    const created30dAgo = new Date('2026-10-31T18:00:00Z');
+    const created5dAgo = new Date('2026-11-25T18:00:00Z');
+
+    // 1. Duplicate status rejected
+    setDbQueues({
+      leads: [chain({
+        first: {
+          id: LEAD_PEST, customer_id: null, estimate_id: null, first_name: 'Pat', last_name: 'Pest',
+          phone: '+19415550100', email: 'pat@example.invalid', status: 'duplicate', lost_reason: null,
+          converted_at: null, is_commercial: false, service_interest: 'General pest', service_key: 'pest',
+          extracted_data: null, created_at: created30dAgo,
+        },
+      })],
+    });
+    const rDup = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam', now });
+    expect(rDup.results[0]).toMatchObject({ status: 'skipped', reason: 'ineligible_status' });
+
+    // 2. Too recent (<14d) rejected
+    setDbQueues({
+      leads: [chain({
+        first: {
+          id: LEAD_PEST, customer_id: null, estimate_id: null, first_name: 'Pat', last_name: 'Pest',
+          phone: '+19415550100', email: 'pat@example.invalid', status: 'new', lost_reason: null,
+          converted_at: null, is_commercial: false, service_interest: 'General pest', service_key: 'pest',
+          extracted_data: null, created_at: created5dAgo,
+        },
+      })],
+    });
+    const rRecent = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam', now });
+    expect(rRecent.results[0]).toMatchObject({ status: 'skipped', reason: 'too_recent' });
+
+    // 3. STAFF_DNC blocked using actual REASONS.STAFF_DNC return value
+    checkStaffDnc.mockResolvedValueOnce('STAFF_DNC');
+    setDbQueues({
+      leads: [chain({
+        first: {
+          id: LEAD_PEST, customer_id: null, estimate_id: null, first_name: 'Pat', last_name: 'Pest',
+          phone: '+19415550100', email: 'pat@example.invalid', status: 'unresponsive', lost_reason: 'no_response',
+          converted_at: null, is_commercial: false, service_interest: 'General pest', service_key: 'pest',
+          extracted_data: null, created_at: created30dAgo,
+        },
+      })],
+      lead_followup_dismissals: [chain({ first: null })],
+    });
+    const rDnc = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam', now });
+    expect(rDnc.results[0]).toMatchObject({ status: 'skipped', reason: 'staff_dnc' });
   });
 });

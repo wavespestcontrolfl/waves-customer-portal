@@ -20,7 +20,7 @@ const { leadFollowupWinbackLive } = require('../config/feature-gates');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 const { CUSTOMER_STAGES } = require('./customer-stages');
 const { NON_LIVE_APPOINTMENT_STATUSES } = require('./estimate-conversion-guard');
-const { checkStaffDnc } = require('./email-division/eligibility');
+const { checkStaffDnc, REASONS: EMAIL_ELIGIBILITY_REASONS } = require('./email-division/eligibility');
 const { isValidEmail, isInternalEmailRecipient, normalizeEmail } = require('../utils/internal-email-recipients');
 const { mintLeadPrefillToken } = require('../utils/lead-prefill-token');
 const { createShortCode } = require('./short-url');
@@ -49,6 +49,7 @@ const SPECIALTY_RE = /\b(?:mosquito|misting|rodent|rat|rats|mice|mouse|exclusion
 
 const NON_DRAFT_ESTIMATE_SQL = "(e.sent_at IS NOT NULL OR LOWER(COALESCE(e.status, 'draft')) <> 'draft')";
 const ALLOWED_WINBACK_SUPPRESSION_GROUPS = Object.freeze(['service_operational', 'marketing_nurture', 'marketing_newsletter']);
+const WINBACK_ALLOWED_STATUSES = new Set(['unresponsive', 'new', 'contacted']);
 
 function classifyTrack(lead) {
   const extra = lead?.extracted_data && typeof lead.extracted_data === 'object' ? lead.extracted_data : {};
@@ -343,23 +344,38 @@ async function loadQuietCallersBucket(conn, now) {
   return rankTech2First(items);
 }
 
-function basicLeadWinbackBlock(lead, email) {
+function winbackAgeBlock(lead, now) {
+  const createdMs = lead?.created_at ? new Date(lead.created_at).getTime() : NaN;
+  if (!Number.isFinite(createdMs)) return 'invalid_created_at';
+  const minAgeCutoff = now.getTime() - WINBACK_MIN_AGE_DAYS * 24 * 3600 * 1000;
+  const maxAgeCutoff = now.getTime() - WINBACK_MAX_AGE_DAYS * 24 * 3600 * 1000;
+  if (createdMs > minAgeCutoff) return 'too_recent';
+  if (createdMs < maxAgeCutoff) return 'too_old';
+  return null;
+}
+
+function basicLeadWinbackBlock(lead, email, now) {
   if (!isValidEmail(email) || isInternalEmailRecipient(email)) return 'invalid_email';
   if (lead.is_commercial === true) return 'commercial';
   if (classifyTrack(lead) === 'termite_wdo') return 'termite_wdo';
   if (lead.converted_at) return 'converted';
+  if (!WINBACK_ALLOWED_STATUSES.has(String(lead.status || '').toLowerCase())) return 'ineligible_status';
   if (lead.lost_reason && lead.lost_reason !== 'no_response') return 'staff_lost';
-  return null;
+  return winbackAgeBlock(lead, now);
 }
 
 async function customerWinbackBlock(conn, customerId, email) {
   if (!customerId) return null;
   const cust = await conn('customers')
     .where({ id: customerId })
-    .first('id', 'deleted_at', 'pipeline_stage', 'email');
+    .first('id', 'deleted_at', 'pipeline_stage', 'email', 'phone');
   if (cust && cust.deleted_at) return 'customer_deleted';
   if (cust && CUSTOMER_STAGES.includes(cust.pipeline_stage)) return 'existing_customer';
   if (cust && cust.email && normalizeEmail(cust.email) !== email) return 'email_mismatch';
+  if (cust && cust.phone) {
+    const custDnc = await checkStaffDnc({ customer: { phone: cust.phone }, database: conn });
+    if (custDnc === EMAIL_ELIGIBILITY_REASONS.STAFF_DNC) return 'staff_dnc';
+  }
   const paid = await conn('invoices').where({ customer_id: customerId, status: 'paid' }).first('id');
   if (paid) return 'paid_customer';
   const booked = await conn('scheduled_services')
@@ -378,8 +394,10 @@ async function customerWinbackBlock(conn, customerId, email) {
 }
 
 async function emailSuppressionWinbackBlock(conn, lead, email) {
-  const dnc = await checkStaffDnc(conn, { customerId: lead.customer_id, email, phone: lead.phone });
-  if (dnc && dnc.blocked) return 'staff_dnc';
+  if (lead.phone) {
+    const verdict = await checkStaffDnc({ customer: { phone: lead.phone }, database: conn });
+    if (verdict === EMAIL_ELIGIBILITY_REASONS.STAFF_DNC) return 'staff_dnc';
+  }
   const sup = await conn('email_suppressions')
     .whereRaw('LOWER(email) = ?', [email])
     .where({ status: 'active' })
@@ -391,6 +409,14 @@ async function emailSuppressionWinbackBlock(conn, lead, email) {
     .where({ status: 'unsubscribed' })
     .first('id');
   return unsub ? 'newsletter_unsubscribed' : null;
+}
+
+async function dismissedWinbackBlock(conn, leadId) {
+  if (!(await conn.schema.hasTable('lead_followup_dismissals'))) return null;
+  const dismissed = await conn('lead_followup_dismissals')
+    .where({ lead_id: leadId, bucket: 'winback' })
+    .first('id');
+  return dismissed ? 'dismissed' : null;
 }
 
 async function estimateAndCooldownWinbackBlock(conn, lead, email, now, { excludeClaimId = null } = {}) {
@@ -416,7 +442,8 @@ async function estimateAndCooldownWinbackBlock(conn, lead, email, now, { exclude
 }
 
 async function winbackEmailBlockReason(conn, lead, email, now, opts = {}) {
-  return basicLeadWinbackBlock(lead, email)
+  return basicLeadWinbackBlock(lead, email, now)
+    || await dismissedWinbackBlock(conn, lead.id)
     || await emailSuppressionWinbackBlock(conn, lead, email)
     || await customerWinbackBlock(conn, lead.customer_id, email)
     || await estimateAndCooldownWinbackBlock(conn, lead, email, now, opts);
@@ -562,16 +589,19 @@ async function mintWinbackQuoteUrl(lead) {
   }
 }
 
+const WINBACK_LEAD_COLS = Object.freeze([
+  'id', 'customer_id', 'estimate_id', 'first_name', 'last_name', 'phone', 'email',
+  'status', 'lost_reason', 'converted_at', 'is_commercial', 'service_interest', 'service_key',
+  'extracted_data', 'created_at',
+]);
+
 async function claimWinbackLead(conn, { leadId, actor, batchKey, now }) {
   return conn.transaction(async (trx) => {
     const lead = await trx('leads')
       .where({ id: leadId })
       .whereNull('deleted_at')
       .forUpdate()
-      .first(
-        'id', 'customer_id', 'estimate_id', 'first_name', 'last_name', 'phone', 'email',
-        'status', 'lost_reason', 'converted_at', 'is_commercial', 'service_interest', 'service_key', 'extracted_data',
-      );
+      .first(...WINBACK_LEAD_COLS);
     if (!lead) return { skipped: 'lead_not_found' };
     const email = normalizeEmail(lead.email);
     if (!email) return { skipped: 'no_email' };
@@ -597,11 +627,6 @@ async function claimWinbackLead(conn, { leadId, actor, batchKey, now }) {
     return { lead, email, track, claim };
   });
 }
-
-const WINBACK_LEAD_COLS = Object.freeze([
-  'id', 'customer_id', 'estimate_id', 'first_name', 'last_name', 'phone', 'email',
-  'status', 'lost_reason', 'converted_at', 'is_commercial', 'service_interest', 'service_key', 'extracted_data',
-]);
 
 async function winbackBoundaryReason(conn, leadId, expectedEmail, claimId) {
   if (leadFollowupWinbackLive() !== true) return 'winback_gate_disabled';
@@ -714,14 +739,28 @@ async function sendClaimedWinback(conn, { lead, email, track, claim, actor, batc
       withProviderHandoff: winbackProviderHandoff(conn, lead.id, email, claim.id, boundaryOutcome),
     });
   } catch (err) {
+    const errCode = String((err && (err.code || err.name)) || 'send_error').slice(0, 160);
+    const deliveryOutcome = typeof EmailTemplateLibrary.thrownSendDeliveryOutcome === 'function'
+      ? EmailTemplateLibrary.thrownSendDeliveryOutcome(err)
+      : (err && err.providerHandoffStarted ? 'uncertain' : 'not_sent');
+    if (deliveryOutcome === 'uncertain') {
+      // Provider handoff may have succeeded — keep claim active ('claimed') pending reconciliation.
+      await conn('lead_followup_winback_sends')
+        .where({ id: claim.id })
+        .update({
+          error_message: `uncertain_provider_handoff: ${errCode}`.slice(0, 200),
+          updated_at: new Date(),
+        });
+      return { status: 'failed', leadId: lead.id, reason: 'uncertain_provider_handoff' };
+    }
     await conn('lead_followup_winback_sends')
       .where({ id: claim.id })
       .update({
         status: 'failed_retryable',
-        error_message: String((err && (err.code || err.name)) || 'send_error').slice(0, 200),
+        error_message: errCode,
         updated_at: new Date(),
       });
-    return { status: 'failed', leadId: lead.id, reason: (err && (err.code || err.name)) || 'send_error' };
+    return { status: 'failed', leadId: lead.id, retryable: true, reason: errCode };
   }
 
   return settleWinbackResult(conn, { lead, claim, res, boundaryOutcome, actor, batchKey, now });
