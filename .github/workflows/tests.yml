@@ -577,6 +577,7 @@ jobs:
             tests/estimate-followup-average-fixture-price-restore-migration-postgres.test.js \
             tests/estimate-followup-average-note-migration-postgres.test.js \
             tests/estimate-proposal-delivery-copy-migration-postgres.test.js \
+            tests/estimate-proposal-delivery-subject-migration-postgres.test.js \
             tests/llm-cost.test.js \
             tests/misting-layouts-migration-postgres.test.js \
             tests/misting-layouts-service-postgres.test.js

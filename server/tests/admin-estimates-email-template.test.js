@@ -547,6 +547,6 @@ describe('admin estimate email delivery', () => {
       priceLine: '$199',
       proposalMode: true,
     });
-    expect(prop.subject).toBe('Your pest control proposal from Waves');
+    expect(prop.subject).toBe('Your service proposal from Waves');
   });
 });

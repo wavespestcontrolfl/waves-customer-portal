@@ -20,10 +20,22 @@ jest.mock('../services/logger', () => ({
 
 const { inferEstimateServiceLines } = require('../services/estimate-service-lines');
 const {
+  RECURRING_TERMS_LANES,
   copyCategoryForEstimate,
   followupEmailVars,
   followupSmsHook,
-  _private: { PACKS, RECURRING_TERMS_BENEFIT, REPORT_TOUR_VIDEOS_LIVE, REPORT_TOURS_HELD, REPORT_TOUR_CUT },
+  _private: {
+    PACKS,
+    RECURRING_TERMS_BENEFIT,
+    LAWN_BENEFIT,
+    TREE_SHRUB_BENEFIT,
+    NO_GUARANTEE_BENEFIT,
+    ONE_TIME_MULTI_VISIT_HOOK,
+    ONE_TIME_MULTI_VISIT_INCLUDED,
+    REPORT_TOUR_VIDEOS_LIVE,
+    REPORT_TOURS_HELD,
+    REPORT_TOUR_CUT,
+  },
 } = require('../services/estimate-followup-copy');
 
 const EMAIL_VAR_KEYS = [
@@ -135,7 +147,7 @@ describe('followupEmailVars', () => {
 });
 
 describe('truth scope — recurring-terms claims only where the estimate page makes them', () => {
-  const NEUTRAL_CATEGORIES = ['rodent', 'termite', 'commercial', 'bundle', 'unknown'];
+  const NEUTRAL_CATEGORIES = ['rodent', 'termite', 'palm_injection', 'commercial', 'bundle', 'unknown'];
 
   test.each(NEUTRAL_CATEGORIES)('%s benefit line is terms-neutral', (category) => {
     const benefit = PACKS[category].benefit;
@@ -144,19 +156,43 @@ describe('truth scope — recurring-terms claims only where the estimate page ma
     expect(benefit).not.toMatch(/contract/i);
   });
 
-  test('termite makes no guarantee claim (owner ruling: guarantees stay off termite)', () => {
+  test('termite and palm injection make no guarantee claim (owner ruling)', () => {
     expect(PACKS.termite.benefit).not.toMatch(/guarantee/i);
+    expect(PACKS.palm_injection.benefit).toBe(NO_GUARANTEE_BENEFIT);
+    expect(PACKS.palm_injection.benefit).not.toMatch(/guarantee/i);
+    expect(PACKS.palm_injection.faq.betweenVisits).toBe('');
   });
 
   test('no pack promises a reply time', () => {
     for (const pack of Object.values(PACKS)) expect(pack.question).not.toMatch(/in minutes/i);
   });
 
-  test.each(['pest', 'lawn', 'mosquito', 'tree_shrub', 'palm_injection'])(
-    '%s keeps the recurring-terms line', (category) => {
+  test.each(['pest', 'mosquito'])(
+    '%s keeps the recurring-terms line with unlimited free callbacks', (category) => {
       expect(PACKS[category].benefit).toBe(RECURRING_TERMS_BENEFIT);
     },
   );
+
+  test('lawn promises free between-visit service calls and money-back guarantee without unlimited callbacks', () => {
+    expect(PACKS.lawn.benefit).toBe(LAWN_BENEFIT);
+    expect(PACKS.lawn.benefit).toContain('free between-visit service calls');
+    expect(PACKS.lawn.benefit).not.toMatch(/unlimited free callbacks/i);
+  });
+
+  test('tree_shrub promises free between-visit service calls without unlimited callbacks or money-back guarantee', () => {
+    expect(PACKS.tree_shrub.benefit).toBe(TREE_SHRUB_BENEFIT);
+    expect(PACKS.tree_shrub.benefit).not.toMatch(/unlimited free callbacks|money-back|guarantee/i);
+    expect(PACKS.tree_shrub.faq.betweenVisits).toBe('Free between-visit service calls. Reply to a service reminder text and we’ll come take a look.');
+  });
+
+  test('bundle describes separate service visits on each service schedule', () => {
+    expect(PACKS.bundle.included).toBe('Every service on your plan was priced from your actual property — one plan, separate service visits on each service’s own schedule, and one team accountable for all of it.');
+    expect(PACKS.bundle.included).not.toContain('one schedule');
+  });
+
+  test('RECURRING_TERMS_LANES covers residential plan-term lanes without palm_injection', () => {
+    expect(RECURRING_TERMS_LANES).toEqual(['pest', 'lawn', 'mosquito', 'tree_shrub']);
+  });
 });
 
 describe('followupSmsHook', () => {
@@ -197,17 +233,20 @@ describe('report-tour video slots (owner 2026-07-23 marketing videos)', () => {
     expect(REPORT_TOUR_VIDEOS_LIVE).toBe(true);
   });
 
-  // The lawn cut is held (its draft shows a re-entry countdown on camera):
-  // the lawn pack keeps its config and emits empty slots, so no email links
-  // the first lawn cut, which still carries the 90-day card.
-  test('only the lawn tour is held, and the lawn pack emits empty slots', () => {
-    expect([...REPORT_TOURS_HELD]).toEqual(['lawn']);
-    lanes('lawn');
-    const vars = followupEmailVars({ id: 'e1' });
-    expect(PACKS.lawn.video.slug).toBe('lawn');
-    expect(vars.report_video_preview).toBe('');
-    expect(vars.report_video_url).toBe('');
-    expect(vars.report_video_caption).toBe('');
+  // The lawn and tree-shrub cuts are held: lawn shows a re-entry countdown on
+  // camera, and tree-shrub (shared with palm_injection) shows closing cards
+  // promising unlimited callbacks and a money-back guarantee. Each keeps its
+  // pack config and emits empty slots until its corrected re-cut ships.
+  test('lawn and tree-shrub tours are held and emit empty slots across lawn, tree_shrub, and palm_injection', () => {
+    expect([...REPORT_TOURS_HELD].sort()).toEqual(['lawn', 'tree-shrub']);
+    for (const [category, slug] of [['lawn', 'lawn'], ['tree_shrub', 'tree-shrub'], ['palm_injection', 'tree-shrub']]) {
+      lanes(category);
+      const vars = followupEmailVars({ id: 'e1' });
+      expect(PACKS[category].video.slug).toBe(slug);
+      expect(vars.report_video_preview).toBe('');
+      expect(vars.report_video_url).toBe('');
+      expect(vars.report_video_caption).toBe('');
+    }
   });
 
   const LIVE_SLUGS = Object.entries(VIDEO_SLUGS).filter(([, slug]) => !REPORT_TOURS_HELD.has(slug));
@@ -236,11 +275,13 @@ describe('report-tour video slots (owner 2026-07-23 marketing videos)', () => {
     expect(vars.report_video_caption).toBe('');
   });
 
-  test('every configured video is one of the three produced tours, on a recurring-terms pack', () => {
+  test('every live (unheld) video is one of the produced tours, on a recurring-terms pack', () => {
     for (const pack of Object.values(PACKS)) {
       if (pack.video) {
         expect(['pest', 'lawn', 'tree-shrub']).toContain(pack.video.slug);
-        expect(pack.benefit).toBe(RECURRING_TERMS_BENEFIT);
+        if (!REPORT_TOURS_HELD.has(pack.video.slug)) {
+          expect(pack.benefit).toBe(RECURRING_TERMS_BENEFIT);
+        }
       }
     }
   });
@@ -328,6 +369,66 @@ describe('one-time-only demotion (estimator audit 2026-07-24)', () => {
   test('a one-time pest quote keeps its satisfaction guarantee', () => {
     lanes('pest');
     expect(followupEmailVars(oneTimeOnlyEstimate()).category_benefit).toMatch(/satisfaction guaranteed/i);
+  });
+
+  test.each([
+    ['German roach cleanout', ['pest'], { service: 'german_roach', name: 'German Roach Cleanout', price: 395 }],
+    ['Flea package', ['pest'], { service: 'flea_package', name: 'Flea Package', price: 295 }],
+    ['Bed bug treatment', ['pest'], { service: 'bed_bug_chemical', name: 'Bed Bug Treatment', price: 695 }],
+    ['Rodent trapping', ['rodent'], { service: 'rodent_trapping', name: 'Rodent Trapping', price: 350 }],
+  ])('multi-visit one-time %s drops "One visit" from hook and included copy', (_label, laneList, item) => {
+    lanes(...laneList);
+    const est = {
+      id: 'e-mv',
+      monthly_total: 0,
+      annual_total: 0,
+      onetime_total: item.price,
+      estimate_data: { result: { recurring: { services: [] }, oneTime: { total: item.price, items: [item] } } },
+    };
+    const vars = followupEmailVars(est);
+    expect(vars.category_hook).toBe(ONE_TIME_MULTI_VISIT_HOOK);
+    expect(vars.category_included).toBe(ONE_TIME_MULTI_VISIT_INCLUDED);
+    expect(vars.category_hook).not.toMatch(/one visit/i);
+    expect(vars.category_included).not.toMatch(/one visit/i);
+  });
+
+  test('single-visit one-time quotes keep the "One visit" wording', () => {
+    lanes('pest');
+    const est = {
+      id: 'e-sv',
+      monthly_total: 0,
+      annual_total: 0,
+      onetime_total: 185,
+      estimate_data: {
+        result: {
+          recurring: { services: [] },
+          oneTime: { total: 185, items: [{ service: 'wasp', name: 'Wasp Nest Removal', price: 185 }] },
+        },
+      },
+    };
+    const vars = followupEmailVars(est);
+    expect(vars.category_hook).toBe(PACKS.one_time.hook);
+    expect(vars.category_included).toBe(PACKS.one_time.included);
+  });
+
+  test('one-time and bundled palm injection quotes drop guarantee wording', () => {
+    lanes('palm_injection');
+    expect(followupEmailVars({
+      id: 'e-palm-ot',
+      monthly_total: 0,
+      annual_total: 0,
+      onetime_total: 240,
+      estimate_data: { result: { recurring: { services: [] }, oneTime: { total: 240, items: [{ service: 'palm_injection', name: 'Palm Trunk Injection', price: 240 }] } } },
+    }).category_benefit).toBe(NO_GUARANTEE_BENEFIT);
+
+    lanes('lawn', 'palm_injection');
+    expect(followupEmailVars({
+      id: 'e-palm-bundle',
+      monthly_total: 120,
+      annual_total: 1440,
+      onetime_total: 0,
+      estimate_data: { result: { recurring: { monthlyTotal: 120, services: [{ name: 'Lawn Care' }, { name: 'Palm Injection' }] } } },
+    }).category_benefit).toBe(NO_GUARANTEE_BENEFIT);
   });
 });
 

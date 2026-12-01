@@ -141,28 +141,30 @@ describe('placement plan', () => {
 describe('render QA', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  // Report tours are back on with the 2026-11-22 re-cut (no 90-day claim on
-  // camera): a pack that carries a tour config renders the whole module.
-  for (const packKey of ['pest', 'tree_shrub']) {
-    test(`unopened renders the ${packKey} report tour: preview linked to the mp4, with its caption`, () => {
-      const rendered = renderWith(byKey.get('estimate.engage_unopened'), packKey);
-      expect(rendered.validation.ok).toBe(true);
-      expect(rendered.missingPayload).toEqual([]);
-      expect(rendered.html).not.toMatch(/\{\{|\}\}/);
-      const { slug, caption } = copyPrivate.PACKS[packKey].video;
-      const cut = copyPrivate.REPORT_TOUR_CUT;
-      expect(rendered.html).toContain(`/app-email/videos/waves-${slug}-tour-preview.gif?v=${cut}`);
-      expect(rendered.html).toContain(`/app-email/videos/waves-${slug}-tour.mp4?v=${cut}`);
-      expect(rendered.text).toContain(caption);
-    });
-  }
-
-  test('the held lawn tour drops the report module cleanly', () => {
-    const rendered = renderWith(byKey.get('estimate.engage_unopened'), 'lawn');
+  // Report tours are on with the 2026-11-22 re-cut (no 90-day claim on
+  // camera); pest is live while lawn and tree-shrub (shared with palm) are held.
+  test('unopened renders the pest report tour: preview linked to the mp4, with its caption', () => {
+    const rendered = renderWith(byKey.get('estimate.engage_unopened'), 'pest');
     expect(rendered.validation.ok).toBe(true);
     expect(rendered.missingPayload).toEqual([]);
     expect(rendered.html).not.toMatch(/\{\{|\}\}/);
-    expect(rendered.html).not.toContain('/app-email/videos/waves-lawn-tour');
+    const { slug, caption } = copyPrivate.PACKS.pest.video;
+    const cut = copyPrivate.REPORT_TOUR_CUT;
+    expect(rendered.html).toContain(`/app-email/videos/waves-${slug}-tour-preview.gif?v=${cut}`);
+    expect(rendered.html).toContain(`/app-email/videos/waves-${slug}-tour.mp4?v=${cut}`);
+    expect(rendered.text).toContain(caption);
+  });
+
+  test.each([
+    ['lawn', 'lawn'],
+    ['tree_shrub', 'tree-shrub'],
+    ['palm_injection', 'tree-shrub'],
+  ])('the held %s tour drops the report module cleanly', (packKey, slug) => {
+    const rendered = renderWith(byKey.get('estimate.engage_unopened'), packKey);
+    expect(rendered.validation.ok).toBe(true);
+    expect(rendered.missingPayload).toEqual([]);
+    expect(rendered.html).not.toMatch(/\{\{|\}\}/);
+    expect(rendered.html).not.toContain(`/app-email/videos/waves-${slug}-tour`);
     expect(rendered.text).not.toContain('Tap to watch — what a real Waves');
   });
 

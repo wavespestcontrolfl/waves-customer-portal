@@ -41,7 +41,7 @@ describe('estimate assistant no-guarantee context', () => {
     expect(answer).not.toMatch(/includes the money-back guarantee|30-day callback/i);
   });
 
-  test.each(['pest_control', 'lawn_care', 'mosquito', 'tree_shrub', 'palm_injection'])('ordinary recurring %s estimates retain their guarantee context', (service) => {
+  test.each(['pest_control', 'lawn_care', 'mosquito', 'tree_shrub'])('ordinary recurring %s estimates retain their guarantee context', (service) => {
     const context = buildEstimateAssistantContext({
       estimate: { waveguard_tier: 'Bronze', monthly_total: 55 },
       pricingBundle: {
@@ -61,6 +61,7 @@ describe('estimate assistant no-guarantee context', () => {
 
   test.each([
     ['rodent', ['rodent_bait']],
+    ['palm injection', ['palm_injection']],
     ['commercial', ['commercial_pest']],
     ['mixed rodent', ['pest_control', 'rodent_bait']],
     ['unknown', ['unclassified_service']],

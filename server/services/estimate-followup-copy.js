@@ -34,15 +34,22 @@ const logger = require('./logger');
 
 const RECURRING_TERMS_BENEFIT =
   'No long-term contract, unlimited free callbacks, and a money-back guarantee.';
+const LAWN_BENEFIT =
+  'No long-term contract, free between-visit service calls, and a money-back guarantee.';
+const TREE_SHRUB_BENEFIT =
+  'No long-term contract, free between-visit service calls, and a real person answers when you reply.';
 const NEUTRAL_BENEFIT =
   'Licensed and insured, satisfaction guaranteed — and a real person answers when you reply.';
-// Termite carries no guarantee of any kind (owner ruling, waves-content
-// SKILL: re-treatment requires the paid bond), so any estimate with a
-// termite lane, and any estimate whose lanes are unknown, gets the neutral
-// line without "satisfaction guaranteed".
+// Termite and palm injection carry no guarantee of any kind (owner ruling:
+// termite re-treatment requires the paid bond; palm injections are protection
+// only, never a guarantee), so any estimate with a termite or palm injection
+// lane, and any estimate whose lanes are unknown, gets the neutral line without
+// "satisfaction guaranteed".
 const NO_GUARANTEE_BENEFIT =
   'FDACS-licensed and insured, with the work documented when it’s done — and a real person answers when you reply.';
 const TERMITE_LANES = new Set(['termite', 'commercial_termite_bait']);
+const NO_GUARANTEE_LANES = new Set([...TERMITE_LANES, 'palm_injection']);
+const RECURRING_TERMS_LANES = Object.freeze(['pest', 'lawn', 'mosquito', 'tree_shrub']);
 
 // FAQ answers (owner-authored voice, 2026-07-21 "a few things folks
 // usually ask"). Truth scope mirrors `benefit`: the no-contract and
@@ -58,8 +65,15 @@ const FAQ_TERMS_RECURRING =
   'No. We don’t do commitment contracts — you can pause or cancel anytime.';
 const FAQ_BETWEEN_VISITS_RECURRING =
   'Free re-service. Reply to a service reminder text and we’re back out.';
+const FAQ_BETWEEN_VISITS_TREE_SHRUB =
+  'Free between-visit service calls. Reply to a service reminder text and we’ll come take a look.';
 const FAQ_PRICE =
   'Yes — for the quoted service, your price holds until the expiration date on your estimate. We’ll always tell you before anything changes.';
+
+const ONE_TIME_MULTI_VISIT_HOOK =
+  'Priced from your actual property — not somebody else’s.';
+const ONE_TIME_MULTI_VISIT_INCLUDED =
+  'Priced from your actual property — with every visit documented so you know exactly what was done.';
 
 // Report-tour marketing videos (owner 2026-07-23: "videos to get potential
 // customers excited about signing up"). Motion tours of the REAL report
@@ -89,13 +103,16 @@ const FAQ_PRICE =
 // later cut that changes an on-camera claim needs the owner's OK again; to
 // take the report tours out of the emails, set this back to false.
 const REPORT_TOUR_VIDEOS_LIVE = true;
-// Held slugs keep empty slots while the switch is on. Lawn: the 2026-11-22
-// lawn draft shows a re-entry countdown on camera, and a fixed re-entry
-// time is banned on every customer surface (AGENTS.md, compliance
-// language). Its file under VIDEO_BASE is therefore still the first cut
-// with the 90-day card. Take 'lawn' out of this set in the PR that ships
-// the corrected lawn cut, after the owner's OK on that cut.
-const REPORT_TOURS_HELD = new Set(['lawn']);
+// Held slugs keep empty slots while the switch is on.
+// - Lawn: the 2026-11-22 lawn draft shows a re-entry countdown on camera, and a
+//   fixed re-entry time is banned on every customer surface (AGENTS.md). Its
+//   file under VIDEO_BASE is therefore still the first cut with the 90-day card.
+// - Tree & Shrub (shared by palm_injection): its 2026-11-22 cut shows closing
+//   cards promising "Unlimited free callbacks" and "A money-back guarantee",
+//   which contradict Tree & Shrub and Palm Injection terms (owner approved
+//   holding on 2026-11-30, "wording ok"). Take either slug out only in the PR
+//   that ships its corrected re-cut after the owner's OK.
+const REPORT_TOURS_HELD = new Set(['lawn', 'tree-shrub']);
 // The cut date rides each report-tour link as a query. The static mount
 // serves these files with a 1-hour max-age, so without it an email sent
 // right after a re-cut could play a cached older cut. Set it to the new
@@ -137,7 +154,7 @@ const PACKS = {
     smsHook: 'greener-lawn program',
     headline: 'Your greener-lawn game plan is ready',
     hook: 'Your price was built from your lawn — size, turf type, and current condition — nothing generic.',
-    benefit: RECURRING_TERMS_BENEFIT,
+    benefit: LAWN_BENEFIT,
     question: 'Wondering when you’ll see results, or what happens with weeds? Reply and ask — a real person answers.',
     included: 'Feeding, weed control, and fungus watch on a program built for your turf type and its current condition — the applications your lawn needs, when it needs them.',
     process: 'Approve online and we schedule your first application. After every application you get a report of exactly what went down and why — and if something looks off between applications, you reply and we handle it.',
@@ -170,14 +187,14 @@ const PACKS = {
     smsHook: 'landscape protection plan',
     headline: 'Your landscape protection plan is ready',
     hook: 'Priced bed by bed from what’s actually planted — insects, mites, disease, and nutrition handled before problems cost you a plant.',
-    benefit: RECURRING_TERMS_BENEFIT,
+    benefit: TREE_SHRUB_BENEFIT,
     question: 'Wondering which trees get treated or what gets applied? Reply and ask — a real person answers.',
     included: 'Insects, mites, disease, and nutrition for the palms, trees, and shrubs you’ve invested in — professional care that catches problems before they cost you a plant.',
     process: 'Approve online and we schedule your first visit. Your landscape gets looked at bed by bed, treated for what it actually needs, and documented in your report every time.',
     faq: {
       start: FAQ_START,
       terms: FAQ_TERMS_RECURRING,
-      betweenVisits: FAQ_BETWEEN_VISITS_RECURRING,
+      betweenVisits: FAQ_BETWEEN_VISITS_TREE_SHRUB,
       price: FAQ_PRICE,
     },
     video: { slug: 'tree-shrub', caption: 'Tap to watch — what a real Waves tree & shrub report looks like.' },
@@ -187,14 +204,14 @@ const PACKS = {
     smsHook: 'palm treatment plan',
     headline: 'Your palm treatment plan is ready',
     hook: 'Priced from your actual palms and their condition — treatment matched to what’s planted, not a generic average.',
-    benefit: RECURRING_TERMS_BENEFIT,
+    benefit: NO_GUARANTEE_BENEFIT,
     question: 'Wondering how injections work or when to treat? Reply and ask — a real person answers.',
     included: 'Treatment matched to your actual palms and their condition — targeted protection for the trees that anchor your landscape.',
     process: 'Approve online and we schedule your first visit — every treatment is documented in your report so you can see exactly what your palms received.',
     faq: {
       start: FAQ_START,
       terms: FAQ_TERMS_RECURRING,
-      betweenVisits: FAQ_BETWEEN_VISITS_RECURRING,
+      betweenVisits: '',
       price: FAQ_PRICE,
     },
     video: { slug: 'tree-shrub', caption: 'Tap to watch — what a real Waves tree & shrub report looks like.' },
@@ -239,7 +256,7 @@ const PACKS = {
     hook: 'Every service on this plan was priced from your actual property — one plan, one team accountable for all of it.',
     benefit: NEUTRAL_BENEFIT,
     question: 'Wondering what’s included or how the services work together? Reply and ask — a real person answers.',
-    included: 'Every service on your plan was priced from your actual property — one plan, one schedule, one team accountable for all of it.',
+    included: 'Every service on your plan was priced from your actual property — one plan, separate service visits on each service’s own schedule, and one team accountable for all of it.',
     process: 'Approve online once and we schedule everything — each service runs on its own right cadence, and every visit is documented in your report.',
     faq: { start: FAQ_START, terms: '', betweenVisits: '', price: FAQ_PRICE },
   },
@@ -332,6 +349,74 @@ function packForEstimate(estimate) {
   return PACKS[copyCategoryForEstimate(estimate)];
 }
 
+const MULTI_VISIT_ONE_TIME_KEYS = new Set(['german_roach', 'flea', 'bed_bug', 'rodent_trapping']);
+const MULTI_VISIT_ONE_TIME_RX = /german[\s_-]*roach|\broach[\s_-]+cleanout\b|\bflea(?:s|[\s_-]|\b)|\bbed[\s_-]*bugs?\b|\brodent[\s_-]*trapping\b/i;
+
+function parseEstimateDataSafe(estimate) {
+  const raw = estimate?.estimate_data;
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw); } catch { return {}; }
+}
+
+function collectOneTimeRowsForCopy(estData) {
+  if (!estData || typeof estData !== 'object') return [];
+  const rows = [];
+  const push = (arr, filter) => {
+    if (!Array.isArray(arr)) return;
+    for (const item of arr) {
+      if (item && typeof item === 'object' && (!filter || filter(item))) rows.push(item);
+    }
+  };
+  const notRecurring = (item) => item.recurring !== true && item.frequency !== 'recurring';
+  for (const root of [estData.result, estData.engineResult, estData.results, estData]) {
+    if (!root || typeof root !== 'object') continue;
+    push(root.oneTime?.items);
+    push(root.oneTime?.specItems);
+    push(root.specItems);
+    push(root.lineItems, notRecurring);
+  }
+  const proposal = estData.proposal;
+  if (proposal && typeof proposal === 'object') {
+    for (const building of (Array.isArray(proposal.buildings) ? proposal.buildings : [])) {
+      push(building?.lineItems, (li) => li.frequency === 'one_time');
+    }
+    push(proposal.correctiveWork);
+  }
+  return rows;
+}
+
+function itemIsMultiVisitOneTime(item) {
+  if (item.kind === 'discount' || item.kind === 'included' || item.quoteRequired === true || item.kind === 'quote_required') return false;
+  try {
+    const { oneTimeCopyKeyFor } = require('./estimate-one-time-copy');
+    const copyKey = oneTimeCopyKeyFor(item);
+    if (copyKey) return MULTI_VISIT_ONE_TIME_KEYS.has(copyKey);
+  } catch { /* fall through to text fallback */ }
+  const text = [item.service, item.offerKey, item.label, item.name, item.displayName, item.description]
+    .filter(Boolean)
+    .join(' ');
+  return MULTI_VISIT_ONE_TIME_RX.test(text);
+}
+
+function inputObjectHasMultiVisit(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  return ['germanRoach', 'flea', 'bedBug', 'rodentTrapping'].some((key) => {
+    const val = obj[key];
+    return val === true || (Boolean(val) && typeof val === 'object' && val.enabled !== false);
+  });
+}
+
+function estimateIsMultiVisitOneTime(estimate) {
+  const estData = parseEstimateDataSafe(estimate);
+  const rows = collectOneTimeRowsForCopy(estData);
+  if (rows.length > 0) return rows.some(itemIsMultiVisitOneTime);
+  const inputContainers = [estData?.inputs, estData?.inputs?.services, estData?.services]
+    .filter((obj) => obj && typeof obj === 'object' && Object.keys(obj).length > 0);
+  if (inputContainers.length > 0) return inputContainers.some(inputObjectHasMultiVisit);
+  return MULTI_VISIT_ONE_TIME_RX.test(String(estimate?.service_interest || ''));
+}
+
 /**
  * Email payload variables for the estimate templates. Every key is always
  * present (the unknown pack backstops), so template blocks that reference
@@ -339,20 +424,22 @@ function packForEstimate(estimate) {
  */
 function followupEmailVars(estimate) {
   const keys = laneKeysFor(estimate);
-  const pack = PACKS[copyCategoryForEstimate(estimate, keys)];
-  // A termite lane drops the guarantee under ANY pack: one-time trenching /
-  // pre-slab / Bora-Care quotes fold to `one_time`, termite + pest to
-  // `bundle`, bait monitoring to `commercial`, and all three carry
-  // "satisfaction guaranteed".
-  const hasTermite = (keys || []).some((k) => TERMITE_LANES.has(k));
+  const category = copyCategoryForEstimate(estimate, keys);
+  const pack = PACKS[category];
+  // A termite or palm-injection lane drops the guarantee under ANY pack:
+  // one-time trenching / pre-slab / Bora-Care / palm quotes fold to `one_time`,
+  // mixed quotes to `bundle`, bait monitoring to `commercial`, and all three
+  // otherwise carry "satisfaction guaranteed".
+  const noGuarantee = (keys || []).some((k) => NO_GUARANTEE_LANES.has(k));
+  const multiVisitOneTime = category === 'one_time' && estimateIsMultiVisitOneTime(estimate);
   const video = REPORT_TOUR_VIDEOS_LIVE && pack.video && !REPORT_TOURS_HELD.has(pack.video.slug) ? pack.video : null;
   return {
     service_label: pack.label,
     category_headline: pack.headline,
-    category_hook: pack.hook,
-    category_benefit: hasTermite ? NO_GUARANTEE_BENEFIT : pack.benefit,
+    category_hook: multiVisitOneTime ? ONE_TIME_MULTI_VISIT_HOOK : pack.hook,
+    category_benefit: noGuarantee ? NO_GUARANTEE_BENEFIT : pack.benefit,
     category_question: pack.question,
-    category_included: pack.included,
+    category_included: multiVisitOneTime ? ONE_TIME_MULTI_VISIT_INCLUDED : pack.included,
     category_process: pack.process,
     faq_start: pack.faq.start,
     faq_terms: pack.faq.terms,
@@ -376,11 +463,23 @@ function followupSmsHook(estimate) {
 }
 
 module.exports = {
-  RECURRING_TERMS_LANES: Object.freeze(Object.keys(PACKS)
-    .filter((key) => PACKS[key].benefit === RECURRING_TERMS_BENEFIT)),
+  RECURRING_TERMS_LANES,
   TERMITE_LANES,
   copyCategoryForEstimate,
   followupEmailVars,
   followupSmsHook,
-  _private: { PACKS, RECURRING_TERMS_BENEFIT, NEUTRAL_BENEFIT, NO_GUARANTEE_BENEFIT, REPORT_TOUR_VIDEOS_LIVE, REPORT_TOURS_HELD, REPORT_TOUR_CUT },
+  _private: {
+    PACKS,
+    RECURRING_TERMS_BENEFIT,
+    LAWN_BENEFIT,
+    TREE_SHRUB_BENEFIT,
+    NEUTRAL_BENEFIT,
+    NO_GUARANTEE_BENEFIT,
+    ONE_TIME_MULTI_VISIT_HOOK,
+    ONE_TIME_MULTI_VISIT_INCLUDED,
+    REPORT_TOUR_VIDEOS_LIVE,
+    REPORT_TOURS_HELD,
+    REPORT_TOUR_CUT,
+    estimateIsMultiVisitOneTime,
+  },
 };
