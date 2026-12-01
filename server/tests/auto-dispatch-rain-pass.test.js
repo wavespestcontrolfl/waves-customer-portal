@@ -52,6 +52,7 @@ function deps(rows, extra = {}) {
     raiseAdminAlert: jest.fn(async () => ({ notification: { id: 'n1' } })),
     episodes: { openAdminAlertKeys: jest.fn(async () => []), closeAdminAlertKeys: jest.fn(async () => 1) },
     keysRungToday: jest.fn(async () => []),
+    observedRain: null,
     ...extra,
   };
 }
@@ -547,14 +548,15 @@ describe('auto-dispatch rain pass', () => {
       const now0900 = parseETDateTime(`${TODAY}T09:00`);
       const imminent = stop({ id: 'v-imm', scheduled_date: TODAY, window_start: '11:00:00', window_end: '12:00:00' });
       const afternoon = stop({ id: 'v-pm', scheduled_date: TODAY, window_start: '16:00:00', window_end: '17:00:00' });
-      const obs = new Map([['SRQ', new Map([[8, { p01i: 0.25, wxcodes: ['RA'] }], [9, { p01i: 0.15, wxcodes: [] }]])]]);
+      const obs = { SRQ: { 8: 0.25, 9: 0.15 } };
       const d = deps([imminent, afternoon], {
         hourlyRain: jest.fn(async () => hourlyFor([])), // dry forecast all day
         activeAlerts: jest.fn(async () => []),
         useObservedRain: true,
-        fetchObservedRain: jest.fn(async () => obs),
+        observedRain: jest.fn(async () => obs),
       });
       const rows = await planRainPass({ now: now0900, db: {}, deps: d });
+      expect(d.observedRain).toHaveBeenCalledTimes(1);
       expect(rows.find((r) => r.visit.id === 'v-imm')).toMatchObject({ wet: true, reason: 'observed_rain' });
       expect(rows.find((r) => r.visit.id === 'v-pm')).toMatchObject({ wet: false, reason: 'not_wet' });
     });
