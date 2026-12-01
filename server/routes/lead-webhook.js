@@ -1002,6 +1002,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       await createLeadDraftEstimate();
       await linkLeadToDraftEstimate(leadRecord, linkableLeadEstimateId());
     }
+    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(linkableLeadEstimateId(), 'lead-webhook');
 
     // Enroll in the local new_lead automation sequence (SendGrid-backed).
     // Moved here (was originally right after the auto-reply block, before

@@ -3876,6 +3876,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       draftReconcileFailed = true;
       logger.error(`[public-quote] Estimate upsert failed — self-book handoff withheld: ${e.message}`);
     }
+    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(draftEstimateId, 'public-quote');
     // A carried draft block puts its structured audit back on the CURRENT
     // lead (own row, this run's insert/update above) so the lead card shows
     // the callback ask the draft still enforces (pre-push audit P1).

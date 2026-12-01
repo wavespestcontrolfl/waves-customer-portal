@@ -5,19 +5,23 @@
  * 3b-2 and reads only estimates.sold_by_technician_id. Nothing here pays, texts, emails or
  * charges anyone.
  *
- * Four ways the column gets its value:
+ * Five ways the column gets its value:
  *  - 'flag': a GPS-verified field lead of an active W-2 technician that the office built this
  *    estimate from (leads.estimate_id), for the place the GPS proved (the visited customer, or
  *    the Neighbor's typed address); one flag credits one estimate. The auto-fill runs from
  *    createOrReuseAdminEstimate and reviseAdminEstimate;
+ *  - 'print': a lead from a commission-eligible printed piece (business card, door hanger, tech
+ *    badge) carrying a reusable tech slot code (utm_content=tech2) resolved to the W-2 technician
+ *    holding that slot on the lead's Eastern date (owner 2026-12-01, "build slots");
  *  - 'creator': an active W-2 technician made the estimate with the technician estimate tool
  *    (GATE_TECH_ESTIMATES, owner 2026-11-05: "Sold by = the creator"); written by creditCreator;
  *  - 'office': an admin chose the technician;
  *  - 'cleared': an admin chose no one. Auto-fill never refills a cleared estimate.
- * Once the customer accepts (accepted_at set) the value is locked.
+ * Once the customer accepts (accepted_at set) or a commission sale is recorded, the value is locked.
  */
 const db = require('../models/db');
 const { recordAuditEvent } = require('./audit-log');
+const { extractPrintSlotFromLead, resolveSlotTechnicianAt } = require('./print-tech-slots');
 
 const FLAG_LOOKBACK_DAYS = 60;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -101,11 +105,76 @@ function flagProvesPremise(flag, estimate) {
   );
 }
 
+function wizardLeadIdOf(estimate) {
+  let data = estimate?.estimate_data;
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data); } catch { return null; }
+  }
+  const id = data && typeof data === 'object' ? data.lead_id : null;
+  return typeof id === 'string' && UUID_RE.test(id) ? id : null;
+}
+
+// Another estimate holds a live print credit for the lead: accepted, unarchived, or consumed by a
+// non-cancelled self-booked visit (an archived unbooked webhook draft superseded by a real office
+// estimate does not block the real estimate from taking credit). Pass `leadId` for a bound UUID
+// check, or omit it inside a `leads` query to correlate against `leads.id`.
+function printCreditedElsewhere(trx, estimateId, leadId = null) {
+  return function creditedElsewhere() {
+    this.select(trx.raw('1')).from('estimates as credited')
+      .where('credited.sold_by_source', 'print')
+      .whereNot('credited.id', estimateId)
+      .where(function activeCredit() {
+        this.whereNotNull('credited.accepted_at')
+          .orWhereNull('credited.archived_at')
+          .orWhereExists(function bookedSelfServe() {
+            this.select(trx.raw('1')).from('scheduled_services as ss')
+              .whereRaw('ss.source_estimate_id = credited.id')
+              .whereNot('ss.status', 'cancelled');
+          });
+      });
+    if (leadId) this.where('credited.sold_by_lead_id', leadId);
+    else this.whereRaw('credited.sold_by_lead_id = leads.id');
+  };
+}
+
+async function findMatchingPrintSlot(trx, estimate, now) {
+  const wizardLeadId = wizardLeadIdOf(estimate);
+  const candidates = await trx('leads')
+    .whereNull('leads.deleted_at')
+    .where(function linked() {
+      this.where('leads.estimate_id', estimate.id);
+      if (wizardLeadId) this.orWhere('leads.id', wizardLeadId);
+    })
+    .where('leads.created_at', '<=', now)
+    .whereNotExists(printCreditedElsewhere(trx, estimate.id))
+    .orderBy('leads.created_at', 'desc')
+    .orderBy('leads.id', 'desc')
+    .forUpdate('leads')
+    .skipLocked()
+    .select(
+      'leads.id as lead_id',
+      'leads.created_at',
+      'leads.extracted_data',
+      'leads.gclid',
+      'leads.wbraid',
+      'leads.gbraid',
+      'leads.fbclid',
+      'leads.fbc',
+    );
+  for (const lead of candidates) {
+    const parsed = extractPrintSlotFromLead(lead);
+    if (!parsed) continue;
+    const holder = await resolveSlotTechnicianAt(trx, parsed.slotCode, lead.created_at);
+    if (holder) return { lead_id: lead.lead_id, technician_id: holder.technicianId, source: 'print' };
+  }
+  return null;
+}
+
 /**
  * Auto-fill, inside the estimate's write transaction. Gate off or an accepted estimate changes
- * nothing. A flag-filled estimate is re-checked first (recheckFlagCredit); an office choice or a
- * clear is kept. Returns the
- * estimate row, with the Sold by columns when this call filled them.
+ * nothing. A flag-filled estimate is re-checked first (recheckFlagCredit); an office choice,
+ * creator credit, print credit or clear is kept. A GPS-verified field flag takes precedence over
+ * a print slot tag. Returns the estimate row, with the Sold by columns when this call filled them.
  */
 async function autoFillSoldBy(trx, estimate, { now = () => new Date() } = {}) {
   if (!soldByLive() || !estimate?.id || estimate.accepted_at) return estimate;
@@ -113,27 +182,57 @@ async function autoFillSoldBy(trx, estimate, { now = () => new Date() } = {}) {
   if (current.sold_by_source) return current;
   const at = now();
   const flag = await findMatchingFlag(trx, current, at);
-  if (!flag) return current;
-  // The guards ride the write: a concurrent accept or admin choice wins, and the flag must still
+  const match = flag ? { ...flag, source: 'flag' } : await findMatchingPrintSlot(trx, current, at);
+  if (!match) return current;
+  // The guards ride the write: a concurrent accept or admin choice wins, and the lead must still
   // credit no other estimate (re-read after the lead lock, so two saves cannot both take it).
-  const [filled] = await trx('estimates')
+  const query = trx('estimates')
     .where({ id: estimate.id })
     .whereNull('accepted_at')
-    .whereNull('sold_by_source')
-    .whereNotExists(function creditedElsewhere() {
+    .whereNull('sold_by_source');
+  if (match.source === 'flag') {
+    query.whereNotExists(function creditedElsewhere() {
       this.select(trx.raw('1')).from('estimates as credited')
-        .where('credited.sold_by_lead_id', flag.lead_id)
+        .where('credited.sold_by_lead_id', match.lead_id)
         .where('credited.sold_by_source', 'flag')
         .whereNot('credited.id', estimate.id);
-    })
+    });
+  } else {
+    query.whereNotExists(printCreditedElsewhere(trx, estimate.id, match.lead_id));
+  }
+  const [filled] = await query
     .update({
-      sold_by_technician_id: flag.technician_id,
-      sold_by_source: 'flag',
-      sold_by_lead_id: flag.lead_id,
+      sold_by_technician_id: match.technician_id,
+      sold_by_source: match.source,
+      sold_by_lead_id: match.lead_id,
       sold_by_set_at: at,
     })
     .returning(SOLD_BY_COLUMNS);
   return filled ? { ...current, ...filled } : current;
+}
+
+/**
+ * Standalone transactional auto-fill for website draft writers (public-quote.js, lead-webhook.js).
+ * Returns null with zero DB queries while GATE_COMMISSION_SOLD_BY is off.
+ */
+async function autoFillSoldByEstimateId(estimateId, { database = db, now = () => new Date() } = {}) {
+  if (!soldByLive() || typeof estimateId !== 'string' || !UUID_RE.test(estimateId)) return null;
+  return database.transaction(async (trx) => {
+    const estimate = await trx('estimates').where({ id: estimateId }).forUpdate().first('*');
+    if (!estimate) return null;
+    return autoFillSoldBy(trx, estimate, { now });
+  });
+}
+
+/** Best-effort wrapper for website draft writers so a lookup fault never breaks public quote intake. */
+async function autoFillSoldByBestEffort(estimateId, callerTag, options) {
+  if (!estimateId) return null;
+  try {
+    return await autoFillSoldByEstimateId(estimateId, options);
+  } catch (err) {
+    require('./logger').warn(`[${callerTag || 'estimate-sold-by'}] print slot Sold by auto-fill skipped: ${err.code || err.name || 'error'}`);
+    return null;
+  }
 }
 
 /**
@@ -206,6 +305,8 @@ async function setEstimateSoldBy({ database = db, estimateId, technicianId, acto
       .first('id', 'accepted_at', 'sold_by_technician_id', 'sold_by_source');
     if (!estimate) throw errorWithStatus('Estimate not found', 404);
     if (estimate.accepted_at) throw errorWithStatus(LOCKED_MESSAGE, 409);
+    const existingSale = await trx('commission_sales').where({ estimate_id: estimateId }).first('id');
+    if (existingSale) throw errorWithStatus(LOCKED_MESSAGE, 409);
     if (technicianId) await loadSellerCandidate(trx, technicianId);
     const next = {
       sold_by_technician_id: technicianId || null,
@@ -239,6 +340,26 @@ async function listSellerCandidates(database = db) {
   return database('technicians').where({ active: true, employment_type: 'w2' }).orderBy('name').select('id', 'name');
 }
 
+function buildSoldByEntry(estimate, { names, leads, slotLabels }) {
+  const techId = estimate.sold_by_technician_id || null;
+  const lead = estimate.sold_by_lead_id ? leads.get(String(estimate.sold_by_lead_id)) : null;
+  const check = lead?.gps_check && typeof lead.gps_check === 'object' ? lead.gps_check : null;
+  const printMeta = estimate.sold_by_source === 'print' && lead ? extractPrintSlotFromLead(lead) : null;
+  return {
+    technicianId: techId,
+    name: techId ? names.get(String(techId)) || null : null,
+    source: estimate.sold_by_source || null,
+    leadId: estimate.sold_by_lead_id || null,
+    gpsDistanceM: knownMeters(check?.distance_m),
+    flaggedAt: lead?.created_at || null,
+    ...(printMeta ? {
+      printSlot: printMeta.slotCode,
+      printSlotLabel: slotLabels.get(printMeta.slotCode) || printMeta.slotCode,
+      printSource: printMeta.sourceLabel,
+    } : {}),
+  };
+}
+
 // The soldBy block for the admin estimate list: one batched read for the page of estimates.
 // Returns null when the gate is off. Map of estimate id -> block.
 async function loadSoldByForList(database, estimates) {
@@ -252,21 +373,18 @@ async function loadSoldByForList(database, estimates) {
   }
   const leads = new Map();
   if (leadIds.length) {
-    for (const l of await database('leads').whereIn('id', leadIds).select('id', 'created_at', 'gps_check')) leads.set(String(l.id), l);
+    for (const l of await database('leads').whereIn('id', leadIds).select('id', 'created_at', 'gps_check', 'extracted_data')) {
+      leads.set(String(l.id), l);
+    }
+  }
+  const slotLabels = new Map();
+  if (rows.some((e) => e.sold_by_source === 'print')) {
+    for (const s of await database('print_tech_slots').select('slot_code', 'label')) {
+      slotLabels.set(s.slot_code, s.label);
+    }
   }
   const out = new Map();
-  for (const e of estimates) {
-    const lead = e.sold_by_lead_id ? leads.get(String(e.sold_by_lead_id)) : null;
-    const check = lead?.gps_check && typeof lead.gps_check === 'object' ? lead.gps_check : null;
-    out.set(e.id, {
-      technicianId: e.sold_by_technician_id || null,
-      name: e.sold_by_technician_id ? names.get(String(e.sold_by_technician_id)) || null : null,
-      source: e.sold_by_source || null,
-      leadId: e.sold_by_lead_id || null,
-      gpsDistanceM: knownMeters(check?.distance_m),
-      flaggedAt: lead?.created_at || null,
-    });
-  }
+  for (const e of estimates) out.set(e.id, buildSoldByEntry(e, { names, leads, slotLabels }));
   return out;
 }
 
@@ -286,6 +404,8 @@ module.exports = {
   LOCKED_MESSAGE,
   soldByLive,
   autoFillSoldBy,
+  autoFillSoldByEstimateId,
+  autoFillSoldByBestEffort,
   creditCreator,
   setEstimateSoldBy,
   listSellerCandidates,
