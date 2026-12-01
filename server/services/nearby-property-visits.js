@@ -6,6 +6,7 @@
 // arrival start hour with one tap (separate visits & invoices, one arrival
 // window & one reminder, $0/mo, read-only & non-blocking).
 
+const { addDateOnlyDays, diffDateOnlyDays } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 const { arrivalStartForService } = require('./reservation-arrival');
 const { excludeHeld } = require('./visit-hold');
@@ -14,19 +15,6 @@ const NEARBY_WINDOW_DAYS = 14;
 const INACTIVE_STATUSES = ['cancelled', 'completed', 'rescheduled', 'skipped', 'no_show'];
 const QUERY_LIMIT = 50;
 const RETURN_LIMIT = 5;
-
-function shiftDay(ymd, days) {
-  const [y, m, d] = String(ymd).split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCDate(dt.getUTCDate() + days);
-  return dt.toISOString().slice(0, 10);
-}
-
-function daysBetween(aYmd, bYmd) {
-  const [ay, am, ad] = String(aYmd).split('-').map(Number);
-  const [by, bm, bd] = String(bYmd).split('-').map(Number);
-  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86400000);
-}
 
 function normalizeWholeHour(timeStr) {
   if (!timeStr) return null;
@@ -65,10 +53,11 @@ async function soleActivePropertyIdReadOnly(db, customerId) {
 async function formatNearbyVisit(db, r, anchor) {
   const resolvedStart = await arrivalStartForService(db, r);
   const start = resolvedStart ? String(resolvedStart).slice(0, 5) : null;
+  const diff = diffDateOnlyDays(anchor, r.scheduled_day);
   return {
     id: r.id,
     date: r.scheduled_day,
-    daysApart: Math.abs(daysBetween(anchor, r.scheduled_day)),
+    daysApart: diff == null ? 0 : Math.abs(diff),
     windowStart: start,
     wholeHourStart: normalizeWholeHour(start),
     serviceType: r.service_type || 'Scheduled Service',
@@ -94,11 +83,11 @@ async function nearbyPropertyVisits(db, customerId, {
   premiseMatcher,
 } = {}) {
   const anchor = date || today;
-  const rawSince = shiftDay(anchor, -NEARBY_WINDOW_DAYS);
-  const since = rawSince < today ? today : rawSince;
-  const through = shiftDay(anchor, NEARBY_WINDOW_DAYS);
-  if (through < since) {
-    return { windowDays: NEARBY_WINDOW_DAYS, anchor, since, through, count: 0, visits: [] };
+  const rawSince = addDateOnlyDays(anchor, -NEARBY_WINDOW_DAYS);
+  const through = addDateOnlyDays(anchor, NEARBY_WINDOW_DAYS);
+  const since = !rawSince || rawSince < today ? today : rawSince;
+  if (!rawSince || !through || through < since) {
+    return { windowDays: NEARBY_WINDOW_DAYS, anchor, since, through: through || since, count: 0, visits: [] };
   }
 
   const inPremise = premiseMatcher
