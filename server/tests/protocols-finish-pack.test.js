@@ -105,6 +105,8 @@ describe('North Port & Charlotte County seasonal blackouts', () => {
     expect(applicationLimits.isInBlackout(new Date('2026-03-31T16:00:00Z'), 'north_port')).toBe(false);
     expect(applicationLimits.isInBlackout(new Date('2026-04-01T16:00:00Z'), 'north_port')).toBe(true);
     expect(applicationLimits.isInBlackout(new Date('2026-05-15T16:00:00Z'), 'sarasota_county', { city: 'North Port', zip: '34286' })).toBe(true);
+    expect(applicationLimits.isInBlackout(new Date('2026-05-15T16:00:00Z'), 'sarasota_county', { city: 'North Port', zip: '34286' }, { serviceType: 'Tree & Shrub Fertilization' })).toBe(false);
+    expect(applicationLimits.isInBlackout(new Date('2026-06-15T16:00:00Z'), 'sarasota_county', { city: 'North Port', zip: '34286' }, { serviceType: 'Tree & Shrub Fertilization' })).toBe(true);
     expect(applicationLimits.isInBlackout(new Date('2026-05-15T16:00:00Z'), 'sarasota_county', { city: 'Venice', zip: '34285' })).toBe(false);
     expect(applicationLimits.isInBlackout(new Date('2026-10-01T16:00:00Z'), 'north_port')).toBe(false);
 

@@ -54,3 +54,20 @@ test('a property that belongs to another customer is a 404 and nothing is checke
   expect(res.body.code).toBe('property_not_found');
   expect(LimitChecker.checkLimits).not.toHaveBeenCalled();
 });
+
+test('optional service context is forwarded to checkLimits for landscape blackout exemptions', async () => {
+  const res = await post({
+    customerId: C1,
+    propertyId: P1,
+    serviceType: 'Tree & Shrub Fertilization',
+    serviceCategory: 'tree_shrub',
+    products: [{ productId: 'prod-1', name: 'LESCO 13-0-13' }],
+  });
+  expect(res.statusCode).toBe(200);
+  expect(LimitChecker.checkLimits).toHaveBeenCalledWith(C1, 'prod-1', expect.any(Date), undefined, {
+    propertyId: P1,
+    proposal: true,
+    serviceType: 'Tree & Shrub Fertilization',
+    serviceCategory: 'tree_shrub',
+  });
+});

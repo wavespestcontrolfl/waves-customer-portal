@@ -175,8 +175,15 @@ describe('the sheet opened from a visit applies the plan\'s application limits (
     // Nutra-TECH (a different line) still computes.
     expect(itemFor(body, NUTRA).jobMix).toMatchObject({ amount: 60 });
     // The same call the plan makes: the visit's customer, product, date, the line's staged rate, the visit's property.
-    expect(mockCheckLimits).toHaveBeenCalledWith('cust-1', 'stw', expect.any(Date), db,
-      { proposal: true, proposed: { ratePer1000: 0.5, unit: 'fl oz' }, excludeScheduledServiceId: VISIT, propertyId: 'prop-A' });
+    expect(mockCheckLimits).toHaveBeenCalledWith('cust-1', 'stw', expect.any(Date), db, {
+      proposal: true,
+      proposed: { ratePer1000: 0.5, unit: 'fl oz' },
+      excludeScheduledServiceId: VISIT,
+      propertyId: 'prop-A',
+      serviceType: 'Lawn Care',
+      serviceKey: null,
+      serviceCategory: null,
+    });
   });
 
   test('a capped product has no step in the mixing order; the rest of the mix keeps its steps', async () => {

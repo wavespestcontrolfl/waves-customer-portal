@@ -7,6 +7,7 @@ const { worstPropertyCount, worstPropertyTotal } = require('../utils/property-co
 const { resolveAddressCounty, SHARED_SERVICE_AREA_ZIPS } = require('../config/address-county');
 const { SERVICE_AREA_COUNTY_ZIPS } = require('../config/county-zips');
 const { yearlyChemicalSumWarnings } = require('./yearly-chemical-sum-warnings');
+const { detectServiceLine } = require('./service-report/service-line-configs');
 
 // annual_max_rate rows with match_type 'active_ingredient' are one yearly cap on an
 // active ingredient shared by every product that carries it (prodiamine: 65 WDG,
@@ -54,17 +55,33 @@ const SHARED_ZIP_COUNTIES = new Map([...SHARED_SERVICE_AREA_ZIPS].map((zip) => [
 // City of North Port ZIPs (server/utils/zip-to-city.js): municipal turf fertilizer blackout runs April 1 through September 30,
 // two months earlier than Sarasota County's June 1 through September 30 window.
 const NORTH_PORT_ZIPS = new Set(['34286', '34287', '34288', '34289', '34290', '34291']);
+const LANDSCAPE_SERVICE_LINES = new Set(['tree_shrub', 'palm']);
 
-function filterNitrogenBlackoutLimits(rawNitrogenLimits, serviceLine) {
+function resolveLimitServiceLine(opts = {}) {
+  const explicit = String(opts?.serviceLine || '').trim().toLowerCase();
+  if (explicit) return explicit;
+  const contextText = [opts?.serviceCategory, opts?.serviceKey, opts?.serviceType]
+    .map((value) => String(value || '').replace(/_/g, ' ').trim())
+    .filter(Boolean)
+    .join(' ');
+  return contextText ? detectServiceLine(contextText) : null;
+}
+
+function isLandscapePlantService(opts = {}) {
+  return LANDSCAPE_SERVICE_LINES.has(resolveLimitServiceLine(opts));
+}
+
+function filterNitrogenBlackoutLimits(rawNitrogenLimits, opts = {}) {
+  const isLandscape = isLandscapePlantService(opts);
   const hasNorthPortBlackout = rawNitrogenLimits.some(
     (limit) => limit.limit_type === 'seasonal_blackout' && limit.jurisdiction === 'north_port',
   );
   return rawNitrogenLimits.filter((limit) => {
     if (limit.limit_type !== 'seasonal_blackout') return true;
     // North Port's Apr 1-Sep 30 restriction applies to turf only; landscape plants stay under Sarasota County's Jun 1-Sep 30 window.
-    if (serviceLine === 'tree_shrub' && limit.jurisdiction === 'north_port') return false;
+    if (isLandscape && limit.jurisdiction === 'north_port') return false;
     // Suppress overlapping Sarasota County Jun-Sep blackout when North Port's stricter municipal turf blackout row is present.
-    if (serviceLine !== 'tree_shrub' && hasNorthPortBlackout && limit.jurisdiction === 'sarasota_county') return false;
+    if (!isLandscape && hasNorthPortBlackout && limit.jurisdiction === 'sarasota_county') return false;
     return true;
   });
 }
@@ -311,7 +328,7 @@ class ApplicationLimitChecker {
       ? await database('product_limits').where({ match_type: 'nitrogen' }).where(function () {
           this.whereNull('jurisdiction').orWhereIn('jurisdiction', [...jurisdictions, 'all']);
         }) : [];
-    const nitrogenLimits = filterNitrogenBlackoutLimits(rawNitrogenLimits, opts.serviceLine);
+    const nitrogenLimits = filterNitrogenBlackoutLimits(rawNitrogenLimits, opts);
 
     // Bermuda removal rows: inert unless the gate is on (gate off, every result is the
     // one before the rows existed); when on, their history is the treated property's.
@@ -770,9 +787,9 @@ class ApplicationLimitChecker {
     return false;
   }
 
-  isInBlackout(date, county, customer = null) {
+  isInBlackout(date, county, customer = null, opts = {}) {
     const month = etParts(date).month; // 1-12 (ET calendar month)
-    if (county === 'north_port' || (customer && this.isNorthPortCustomer(customer))) {
+    if (!isLandscapePlantService(opts) && (county === 'north_port' || (customer && this.isNorthPortCustomer(customer)))) {
       return month >= 4 && month <= 9; // April-Sept inclusive (City of North Port turf blackout)
     }
     if (county !== 'sarasota_county' && county !== 'manatee_county' && county !== 'charlotte_county') return false;

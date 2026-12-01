@@ -219,12 +219,36 @@ describeDb('the county nitrogen blackout, through checkLimits', () => {
       expect(npJul.warnings.filter((w) => w.type === 'seasonal_blackout')).toHaveLength(1);
       expect(npJul.warnings.find((w) => w.type === 'seasonal_blackout').message).toMatch(/north port/);
 
-      // North Port landscape plants (tree_shrub) are outside North Port's Apr-May turf restriction.
+      // North Port landscape plants (tree_shrub / palm) are outside North Port's Apr-May turf restriction,
+      // both via explicit serviceLine and via production service context (serviceType / serviceKey / serviceCategory).
       const fTs = await fixture(knex);
       await knex('customers').where({ id: fTs.customerId }).update({ city: 'North Port', zip: '34286' });
       const npTsApr = await applicationLimits.checkLimits(fTs.customerId, fertilizer.id, new Date('2026-04-15T16:00:00Z'), knex, { serviceLine: 'tree_shrub' });
       expect(npTsApr.warnings.filter((w) => w.type === 'seasonal_blackout')).toEqual([]);
       expect(npTsApr.blocks.filter((b) => b.type === 'seasonal_blackout')).toEqual([]);
+
+      const npTsContextApr = await applicationLimits.checkLimits(fTs.customerId, fertilizer.id, new Date('2026-04-15T16:00:00Z'), knex, {
+        serviceType: 'Tree & Shrub Fertilization',
+        serviceKey: 'tree_shrub_quarterly',
+        serviceCategory: 'tree_shrub',
+      });
+      expect(npTsContextApr.warnings.filter((w) => w.type === 'seasonal_blackout')).toEqual([]);
+      expect(npTsContextApr.blocks.filter((b) => b.type === 'seasonal_blackout')).toEqual([]);
+
+      const npPalmApr = await applicationLimits.checkLimits(fTs.customerId, fertilizer.id, new Date('2026-04-15T16:00:00Z'), knex, {
+        serviceType: 'Palm Tree Fertilization',
+      });
+      expect(npPalmApr.warnings.filter((w) => w.type === 'seasonal_blackout')).toEqual([]);
+
+      // North Port landscape plants STILL hit Sarasota County's Jun-Sep blackout row (seeded hard_block in this fixture).
+      const npTsJun = await applicationLimits.checkLimits(fTs.customerId, fertilizer.id, new Date('2026-06-15T16:00:00Z'), knex, {
+        serviceType: 'Tree & Shrub Fertilization',
+        serviceKey: 'tree_shrub_quarterly',
+        serviceCategory: 'tree_shrub',
+      });
+      const junHits = [...npTsJun.blocks, ...npTsJun.warnings].filter((w) => w.type === 'seasonal_blackout');
+      expect(junHits).toHaveLength(1);
+      expect(junHits[0].message).toMatch(/sarasota county/i);
 
       // North Port is clear outside the blackout (March 15, October 1), and gives a 14-day approaching info notice on March 31.
       const npMidMar = await judge('North Port', '2026-03-15', '34286');

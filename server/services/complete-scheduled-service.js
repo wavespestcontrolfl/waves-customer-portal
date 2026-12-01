@@ -10770,7 +10770,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
         const alertedMoa = new Set();
         for (const p of products) {
           if (!p.productId) continue;
-          const result = await LimitChecker.checkLimits(svc.customer_id, p.productId, proposedDate, connection, { propertyId: svc.property_id || null });
+          const result = await LimitChecker.checkLimits(svc.customer_id, p.productId, proposedDate, connection, {
+            propertyId: svc.property_id || null,
+            serviceType: svc.service_type || null,
+            serviceKey: svc.service_key_snapshot || null,
+            serviceCategory: svc.service_category_snapshot || null,
+          });
           // checkLimits returns blocks (hard_block severity) and
           // warnings (warn/info severity). We surface BOTH for MOA
           // violations — operationally the difference is that hard
