@@ -437,6 +437,21 @@ function candidateRouteOrderIds(opts, fit, targetId, options, context) {
   return { route_order_ids: active.map((id) => (id === targetId ? '__candidate__' : String(id))) };
 }
 
+async function loadOutdoorHoldsForCapacity(opts, today) {
+  const holdMod = require('./rain-outdoor-hold');
+  if (!holdMod.isOutdoorSelfBooking(opts)) return [];
+  return holdMod.loadActiveOutdoorHolds({ todayEt: today });
+}
+
+function blockedByOutdoorHold(outdoorHolds, { date, techId, start, durationMinutes, reject }) {
+  if (!outdoorHolds.length) return false;
+  const hit = require('./rain-outdoor-hold').slotBlockedByOutdoorHold(outdoorHolds, {
+    date, technicianId: techId, startMin: start, endMin: start + durationMinutes,
+  });
+  if (hit) reject('weather_outdoor_hold', date);
+  return hit;
+}
+
 async function findCapacitySlots(opts) {
   const { dateFrom, dateTo, durationMinutes = 30, technicianId, topN = 10 } = opts;
   let query = applyAssignable(db('technicians'));
@@ -457,6 +472,7 @@ async function findCapacitySlots(opts) {
     : await getBlackoutDates(dateFrom, dateTo, undefined, { strict: opts.strictBlackout === true });
   const today = etDateString(now);
   const parts = etParts(now);
+  const outdoorHolds = await loadOutdoorHoldsForCapacity(opts, today);
   const travel = require('../route-optimizer').createSchedulingTravel(travelAllowance(opts));
   // Loaded before the candidate loop, not just before packCapacityEnds
   // (Codex r8 P1 follow-on): capacityGapNeighbours below now resolves each
@@ -550,6 +566,7 @@ async function findCapacitySlots(opts) {
       // shift bound below (Codex r3 P0, r4 P2 on #4663).
       for (let start = Math.ceil(floor / 60) * 60; start < SHIFT.endMinutes; start += 60) {
         if (opts.customerFacing && !customerWindowAdmits({ startMin: start, endMin: start + durationMinutes })) continue;
+        if (blockedByOutdoorHold(outdoorHolds, { date, techId: tech.id, start, durationMinutes, reject })) continue;
         // The job must also end by this technician's own close. The hours tried stay those of
         // the shared shift whatever the job's length is: a stored length that is not positive
         // is refused hour by hour by placementFitsShift, as before.
@@ -1698,6 +1715,13 @@ async function findAvailableSlots(opts) {
   const todayEt = etDateString();
   const nowEt = etParts(new Date());
   const todayFloorMin = nowEt.hour * 60 + nowEt.minute + 30;
+  const rainOutdoorHold = require('./rain-outdoor-hold');
+  const outdoorHoldBlocks = rainOutdoorHold.isOutdoorSelfBooking(opts)
+    ? rainOutdoorHold.outdoorHoldsAsScheduleBlocks(await rainOutdoorHold.loadActiveOutdoorHolds({ todayEt }))
+    : [];
+  const effectiveScheduleBlocks = outdoorHoldBlocks.length
+    ? [...scheduleBlocks, ...outdoorHoldBlocks]
+    : scheduleBlocks;
 
   // Expected-minutes padding (owner ruling 2026-09-23) — resolved ONCE for
   // the whole call; only ever matters for a customer-facing caller
@@ -1715,7 +1739,7 @@ async function findAvailableSlots(opts) {
   };
 
   const dayParams = {
-    services, scheduleBlocks, geo, excludeSet, wantsPackedEnds, wantsExpectedMinutesCredit,
+    services, scheduleBlocks: effectiveScheduleBlocks, geo, excludeSet, wantsPackedEnds, wantsExpectedMinutesCredit,
     slotStepMinutes, durationMinutes, dayOpen, dayClose, everyStepStart,
     techStartPoints: opts.techStartPoints === true,
   };

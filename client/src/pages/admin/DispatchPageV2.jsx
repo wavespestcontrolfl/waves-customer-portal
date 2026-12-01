@@ -53,6 +53,7 @@ import {
   completionResumeOwed,
 } from "./SchedulePage";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
+import BatchRainOutSheet from "../../components/schedule/BatchRainOutSheet";
 import ProtocolReferenceTabV2 from "./ProtocolReferenceTabV2";
 import {
   ViewModeSelectorV2,
@@ -725,6 +726,7 @@ export default function DispatchPageV2({
     customer_id: ibSelectedService?.customer_id ?? ibSelectedService?.customerId,
   });
   const [showNewAppt, setShowNewAppt] = useState(false);
+  const [showBatchRainOut, setShowBatchRainOut] = useState(false);
   const [newApptDefaults, setNewApptDefaults] = useState(null);
   const [heldVisits, setHeldVisits] = useState([]);
   // Only the newest Book it click opens the form, and only while its day is still on
@@ -1621,6 +1623,15 @@ export default function DispatchPageV2({
             Today
           </Button>
         )}
+        {verifiedRole === "admin" && safeData.rainoutBatchMover === true && activeTab === "board" && viewMode === "day" && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setShowBatchRainOut(true)}
+          >
+            Rain-Out Route
+          </Button>
+        )}
       </div>
       {/* Client search — find a customer's upcoming appointments from any
           view and jump to that day. Board tab only. */}
@@ -1712,6 +1723,18 @@ export default function DispatchPageV2({
             });
             // TimeGridDays (week / 5-day) owns its own week-fetch — bump the
             // key so it refetches and the just-created appointment shows up.
+            setScheduleRefreshKey((k) => k + 1);
+          }}
+        />
+      )}
+      {showBatchRainOut && (
+        <BatchRainOutSheet
+          initialDate={date}
+          todayDate={formatDateISO(new Date())}
+          technicians={technicians}
+          onClose={() => setShowBatchRainOut(false)}
+          onDone={() => {
+            fetchSchedule(displayedDateRef.current, { silent: true });
             setScheduleRefreshKey((k) => k + 1);
           }}
         />

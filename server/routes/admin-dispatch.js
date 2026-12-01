@@ -5755,6 +5755,102 @@ router.post('/:serviceId/customer-pick', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ── 1-tap Post-Rain Route Mover (GATE_RAINOUT_BATCH_MOVER, admin-only) ─────
+const rainoutBatchMoverGate = (req, res, next) => (
+  require('../config/feature-gates').rainoutBatchMoverLive()
+    ? next()
+    : res.status(404).json({ enabled: false })
+);
+
+// POST /api/admin/dispatch/rain-out/batch-preview
+// Zero Google Maps spend: previews movable outdoor stops, kept indoor/afternoon
+// stops, pre-split reminders-off Office Call List, and per-stop Pick-Link eligibility.
+router.post('/rain-out/batch-preview', requireAdmin, rainoutBatchMoverGate, async (req, res, next) => {
+  try {
+    const { date, technicianId, block, reasonCode } = req.body || {};
+    const RainOutBatch = require('../services/rain-out-batch');
+    const result = await RainOutBatch.previewBatchRainOut({
+      date,
+      technicianId: technicianId || null,
+      block: block || 'morning',
+      reasonCode: reasonCode || 'weather_rain',
+    });
+    if (!result.ok) {
+      return res.status(400).json({ error: result.reason, code: result.reason });
+    }
+    return res.json({ enabled: true, ...result });
+  } catch (err) { next(err); }
+});
+
+const BATCH_COMMIT_BAD_REASONS = new Set([
+  'bad_date', 'past_date', 'date_too_far', 'bad_reason', 'bad_block', 'batch_key_required',
+]);
+
+async function applyBatchRainOutSideEffects(req, result) {
+  const qualityDates = new Set(result.qualityDates || []);
+  for (const item of result.results || []) {
+    if (!item.ok || item.skippedIdempotent || item.alreadyMoved) continue;
+    if (item.mode === 'moved' && item.newDate && item.newWindow) {
+      await syncRescheduleReminder(item.id, item.newDate, item.newWindow, { willNotify: item.smsSent === true });
+      if (item.smsSent === true) await markRescheduleReminderNotified(item.id);
+    }
+    try {
+      await emitDispatchJobUpdate({ jobId: item.id, actorId: req.technicianId, qualityDates });
+    } catch (err) {
+      logger.error(`[dispatch] batch rain-out board broadcast failed for ${item.id}: ${err.message}`);
+    }
+  }
+  try {
+    await flushDispatchQualityDates(qualityDates);
+  } catch (err) {
+    logger.error(`[dispatch] batch rain-out route quality refresh failed: ${err.message}`);
+  }
+}
+
+// POST /api/admin/dispatch/rain-out/batch-commit
+// Commits approved batch moves with strict non-overlap, pre-split reminders-off
+// Call List, 07:30 ET text hold, idempotent batchKey, and optional outdoor self-book hold.
+router.post('/rain-out/batch-commit', requireAdmin, rainoutBatchMoverGate, async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const RainOutBatch = require('../services/rain-out-batch');
+    const result = await RainOutBatch.commitBatchRainOut({
+      date: body.date,
+      technicianId: body.technicianId || null,
+      block: body.block || 'morning',
+      reasonCode: body.reasonCode || 'weather_rain',
+      batchKey: body.batchKey,
+      moves: Array.isArray(body.moves) ? body.moves : [],
+      sendPickLinkIds: Array.isArray(body.sendPickLinkIds) ? body.sendPickLinkIds : [],
+      notifyCustomer: body.notifyCustomer !== false,
+      pauseOutdoorSelfBook: body.pauseOutdoorSelfBook === true,
+      actorUserId: req.technicianId || null,
+    });
+    if (!result.ok && BATCH_COMMIT_BAD_REASONS.has(result.reason)) {
+      return res.status(400).json({ error: result.reason, code: result.reason });
+    }
+    await applyBatchRainOutSideEffects(req, result);
+    logger.info(
+      `[admin-dispatch] rain-out-batch date=${body.date} actor=${req.technicianId} batch=${body.batchKey} ` +
+      `moved=${result.movedCount} pick=${result.pickHandoffCount} deferredSms=${result.deferredSmsCount} callList=${result.callListCount}`
+    );
+    return res.json({ enabled: true, ...result });
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin/dispatch/rain-out/outdoor-hold/clear
+router.post('/rain-out/outdoor-hold/clear', requireAdmin, rainoutBatchMoverGate, async (req, res, next) => {
+  try {
+    const { date, technicianId, batchKey } = req.body || {};
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(String(date))) {
+      return res.status(400).json({ error: 'bad_date', code: 'bad_date' });
+    }
+    const { clearOutdoorHold } = require('../services/scheduling/rain-outdoor-hold');
+    const cleared = await clearOutdoorHold({ date: date || null, technicianId: technicianId || null, batchKey: batchKey || null });
+    return res.json({ enabled: true, ...cleared });
+  } catch (err) { next(err); }
+});
+
 // Post-commit effects of a COMMITTED series move, shared by every staff
 // surface that lands one (dispatch drag, edit modal, a choke-point delegation
 // from a single-visit call): the schedule_conflict card for occurrences that

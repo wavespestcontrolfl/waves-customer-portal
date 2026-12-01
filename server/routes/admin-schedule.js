@@ -8121,6 +8121,8 @@ router.get('/', async (req, res, next) => {
       newCallerBooking: isEnabled('newCallerBooking'),
       // GATE_VISIT_HOLD: both apps show the hold action only when this is true.
       visitHold: visitHoldService.visitHoldLive(),
+      // GATE_RAINOUT_BATCH_MOVER: Dispatch shows 1-tap Post-Rain Route Mover to admins only when true.
+      rainoutBatchMover: req.techRole === 'admin' && require('../config/feature-gates').rainoutBatchMoverLive(),
       techSummary: Object.values(byTech),
       unassigned,
       technicians,

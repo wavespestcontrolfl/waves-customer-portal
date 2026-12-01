@@ -1,0 +1,373 @@
+// 1-tap Post-Rain Route Mover sheet (GATE_RAINOUT_BATCH_MOVER, admin-only).
+// Opened from DispatchPageV2 toolbar when the gate is ON. Previews movable
+// outdoor stops, kept indoor/dry stops, pre-split reminders-off Office Call
+// List, and per-stop Pick-Link eligibility for today or tomorrow ($0 Maps).
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import useModalFocus from '../../hooks/useModalFocus';
+import { showScheduleSaveNotice } from './ScheduleSaveNotice';
+
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
+
+const WEATHER_REASONS = [
+  { code: 'weather_rain', label: 'Rain' },
+  { code: 'weather_lightning', label: 'Lightning' },
+  { code: 'weather_wind', label: 'Wind' },
+  { code: 'weather_heat', label: 'Heat' },
+];
+
+const BLOCK_PRESETS = [
+  { key: 'morning', label: 'Morning Block (8 AM–1 PM)' },
+  { key: 'full_day', label: 'Full Day' },
+];
+
+function authHeaders() {
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${localStorage.getItem('waves_admin_token')}`,
+  };
+}
+
+function formatClock(hhmm) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || ''));
+  if (!m) return hhmm || '';
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 || 12;
+  return min ? `${h12}:${String(min).padStart(2, '0')} ${suffix}` : `${h12} ${suffix}`;
+}
+
+function addDaysYmd(ymd, n) {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return ymd;
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+function makeBatchKey(date, block, techId) {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `rb-${date}-${block}-${techId || 'all'}-${Date.now()}-${rand}`;
+}
+
+function BatchControls({ targetDate, todayDate, tomorrowDate, setTargetDate, block, setBlock, techId, setTechId, technicians, reasonCode, setReasonCode }) {
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-4 gap-3 my-4">
+      <div>
+        <label className="block text-xs font-medium text-zinc-600 mb-1">Day</label>
+        <div className="flex gap-1">
+          <button
+            type="button"
+            onClick={() => setTargetDate(todayDate)}
+            className={`flex-1 px-2 py-1.5 text-xs rounded border ${targetDate === todayDate ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-300'}`}
+          >
+            Today
+          </button>
+          <button
+            type="button"
+            onClick={() => setTargetDate(tomorrowDate)}
+            className={`flex-1 px-2 py-1.5 text-xs rounded border ${targetDate === tomorrowDate ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-300'}`}
+          >
+            Tomorrow
+          </button>
+        </div>
+      </div>
+      <div>
+        <label className="block text-xs font-medium text-zinc-600 mb-1">Block</label>
+        <select value={block} onChange={(e) => setBlock(e.target.value)} className="w-full px-2 py-1.5 text-xs rounded border border-zinc-300 bg-white">
+          {BLOCK_PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+        </select>
+      </div>
+      <div>
+        <label className="block text-xs font-medium text-zinc-600 mb-1">Technician</label>
+        <select value={techId} onChange={(e) => setTechId(e.target.value)} className="w-full px-2 py-1.5 text-xs rounded border border-zinc-300 bg-white">
+          <option value="all">All technicians</option>
+          {technicians.map((t) => <option key={t.id} value={t.id}>{t.name || t.first_name || t.id}</option>)}
+        </select>
+      </div>
+      <div>
+        <label className="block text-xs font-medium text-zinc-600 mb-1">Reason</label>
+        <select value={reasonCode} onChange={(e) => setReasonCode(e.target.value)} className="w-full px-2 py-1.5 text-xs rounded border border-zinc-300 bg-white">
+          {WEATHER_REASONS.map((r) => <option key={r.code} value={r.code}>{r.label}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+function MovableStopRow({ stop, checked, usePick, onToggleSelect, onTogglePick }) {
+  return (
+    <div className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <label className="flex items-center gap-2 min-w-[200px]">
+        <input type="checkbox" checked={checked} onChange={(e) => onToggleSelect(stop.serviceId, e.target.checked)} />
+        <span>
+          <strong>{formatClock(stop.currentWindow?.start)}</strong> · {stop.customerName}
+          <span className="block text-zinc-500">{stop.serviceType}</span>
+        </span>
+      </label>
+      <div className="flex items-center gap-2">
+        {usePick ? (
+          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-medium">
+            Send Pick Link (24h)
+          </span>
+        ) : (
+          <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
+            {stop.target?.isSameDay ? 'Later today' : stop.target?.date} {formatClock(stop.target?.window?.start)}
+            {stop.target?.rainChance != null ? ` (${stop.target.rainChance}%)` : ''}
+          </span>
+        )}
+        <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600">
+          {stop.planMoves === 'whole_plan' ? 'Whole plan' : 'This visit'}
+        </span>
+        <label
+          className={`flex items-center gap-1 ${stop.pickLinkEligible ? 'text-zinc-700' : 'text-zinc-400'}`}
+          title={stop.pickLinkEligible ? 'Send self-pick link instead of packed slot' : (stop.pickLinkUnavailableReason || 'Not eligible for Pick Link')}
+        >
+          <input
+            type="checkbox"
+            disabled={!stop.pickLinkEligible || !checked}
+            checked={usePick}
+            onChange={(e) => onTogglePick(stop.serviceId, e.target.checked)}
+          />
+          Pick Link
+        </label>
+      </div>
+    </div>
+  );
+}
+
+function CallListBox({ callList }) {
+  if (!callList?.length) return null;
+  return (
+    <div className="p-3 rounded bg-amber-50 border border-amber-200">
+      <h3 className="text-sm font-semibold text-amber-900 mb-1.5">
+        Office Call List — Not Auto-Moved ({callList.length})
+      </h3>
+      <ul className="space-y-1 text-xs text-amber-900">
+        {callList.map((item) => (
+          <li key={item.serviceId} className="flex justify-between gap-2">
+            <span>
+              <strong>{formatClock(item.currentWindow?.start)}</strong> · {item.customerName} ({item.serviceType})
+            </span>
+            <span className="text-amber-800">
+              {item.reason === 'reminders_off' ? 'Reminders OFF — call manually' : item.reason}
+              {item.customerPhone ? ` · ${item.customerPhone}` : ''}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function SafetyBanners({ preview, notifyCustomer }) {
+  if (!notifyCustomer) return null;
+  return (
+    <>
+      {preview.textWindow && !preview.textWindow.immediate && (
+        <div className="p-2.5 rounded bg-sky-50 border border-sky-200 text-xs text-sky-900">
+          Before 7:30 AM ET (or after 8 PM ET): rain-out texts will queue automatically and send at 7:30 AM ET so nobody wakes up early.
+        </div>
+      )}
+      {preview.isTomorrow && (
+        <div className="p-2.5 rounded bg-zinc-50 border border-zinc-200 text-xs text-zinc-700">
+          Moving tomorrow&apos;s route uses &ldquo;rain is expected tomorrow&rdquo; wording (never &ldquo;today&rdquo;).
+        </div>
+      )}
+    </>
+  );
+}
+
+function CommitResultBox({ result }) {
+  if (!result) return null;
+  return (
+    <div className="p-3 rounded bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+      Done: moved <strong>{result.movedCount}</strong> stop(s),{' '}
+      <strong>{result.pickHandoffCount}</strong> Pick-Link hand-off(s),{' '}
+      <strong>{result.sentSmsCount}</strong> sent text(s),{' '}
+      <strong>{result.deferredSmsCount}</strong> text(s) queued for 7:30 AM ET,{' '}
+      <strong>{result.failedCount}</strong> conflict/error(s).
+      {result.outdoorHoldActive ? ' Outdoor self-booking paused for this block.' : ''}
+    </div>
+  );
+}
+
+function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyCustomer, setPauseOutdoorSelfBook, selectedIds, pickLinkIds, setSelectedIds, setPickLinkIds, result }) {
+  const toggleSelect = (id, val) => setSelectedIds((prev) => ({ ...prev, [id]: val }));
+  const togglePick = (id, val) => setPickLinkIds((prev) => ({ ...prev, [id]: val }));
+  const movable = preview.movable || [];
+  const indoorCount = preview.keptIndoor?.length || 0;
+  const outsideCount = preview.keptOutsideBlock?.length || 0;
+  return (
+    <div className="space-y-4">
+      <SafetyBanners preview={preview} notifyCustomer={notifyCustomer} />
+      <div>
+        <h3 className="text-sm font-semibold mb-2">Outdoor Stops to Move ({movable.length})</h3>
+        {!movable.length ? (
+          <p className="text-xs text-zinc-500 border border-zinc-200 rounded p-3">No movable outdoor stops found for this block.</p>
+        ) : (
+          <div className="border border-zinc-200 rounded divide-y divide-zinc-200">
+            {movable.map((stop) => (
+              <MovableStopRow
+                key={stop.serviceId}
+                stop={stop}
+                checked={Boolean(selectedIds[stop.serviceId])}
+                usePick={Boolean(pickLinkIds[stop.serviceId])}
+                onToggleSelect={toggleSelect}
+                onTogglePick={togglePick}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+      <CallListBox callList={preview.callList} />
+      {indoorCount + outsideCount > 0 && (
+        <div className="text-xs text-zinc-600 bg-zinc-50 border border-zinc-200 rounded p-2.5">
+          Kept untouched: <strong>{indoorCount}</strong> indoor/rain-OK stop(s),{' '}
+          <strong>{outsideCount}</strong> stop(s) outside selected block.
+        </div>
+      )}
+      <div className="flex flex-wrap gap-4 pt-2 border-t border-zinc-200 text-xs">
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={notifyCustomer} onChange={(e) => setNotifyCustomer(e.target.checked)} />
+          Send rain-out texts (held until 7:30 AM ET if early)
+        </label>
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={pauseOutdoorSelfBook} onChange={(e) => setPauseOutdoorSelfBook(e.target.checked)} />
+          Pause online outdoor self-booking for these hours (indoor stays open)
+        </label>
+      </div>
+      <CommitResultBox result={result} />
+    </div>
+  );
+}
+
+function summarizeCommitToast(data) {
+  const moved = data.movedCount || 0;
+  const pickPart = data.pickHandoffCount ? `, ${data.pickHandoffCount} Pick-Link` : '';
+  const deferPart = data.deferredSmsCount ? ` (${data.deferredSmsCount} texts held until 7:30 AM ET)` : '';
+  return `Rain-out moved ${moved} stop${moved === 1 ? '' : 's'}${pickPart}${deferPart}`;
+}
+
+export default function BatchRainOutSheet({ initialDate, todayDate, technicians = [], onClose, onDone }) {
+  const tomorrowDate = useMemo(() => addDaysYmd(todayDate, 1), [todayDate]);
+  const startDate = initialDate >= todayDate && initialDate <= tomorrowDate ? initialDate : todayDate;
+
+  const [targetDate, setTargetDate] = useState(startDate);
+  const [block, setBlock] = useState('morning');
+  const [techId, setTechId] = useState('all');
+  const [reasonCode, setReasonCode] = useState('weather_rain');
+  const [notifyCustomer, setNotifyCustomer] = useState(true);
+  const [pauseOutdoorSelfBook, setPauseOutdoorSelfBook] = useState(true);
+  const [selectedIds, setSelectedIds] = useState({});
+  const [pickLinkIds, setPickLinkIds] = useState({});
+  const [preview, setPreview] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState(null);
+
+  const batchKeyRef = useRef(makeBatchKey(startDate, 'morning', 'all'));
+  const dialogRef = useRef(null);
+  useModalFocus(dialogRef, { onClose });
+
+  const loadPreview = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    setResult(null);
+    batchKeyRef.current = makeBatchKey(targetDate, block, techId);
+    try {
+      const res = await fetch(`${API_BASE}/admin/dispatch/rain-out/batch-preview`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ date: targetDate, block, technicianId: techId === 'all' ? null : techId, reasonCode }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { setPreview(null); setError(data.error || 'Could not load rain-out preview.'); return; }
+      setPreview(data);
+      const nextSelected = {};
+      for (const item of data.movable || []) nextSelected[item.serviceId] = true;
+      setSelectedIds(nextSelected);
+      setPickLinkIds({});
+    } catch {
+      setPreview(null);
+      setError('Network error loading rain-out preview.');
+    } finally {
+      setLoading(false);
+    }
+  }, [targetDate, block, techId, reasonCode]);
+
+  useEffect(() => { loadPreview(); }, [loadPreview]);
+
+  const chosenStops = useMemo(() => (preview?.movable || []).filter((item) => selectedIds[item.serviceId]), [preview, selectedIds]);
+
+  const handleCommit = async () => {
+    if (!preview || submitting) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      const moves = chosenStops.filter((s) => !pickLinkIds[s.serviceId]).map((s) => ({ serviceId: s.serviceId, target: s.target }));
+      const sendPickLinkIds = chosenStops.filter((s) => s.pickLinkEligible && pickLinkIds[s.serviceId]).map((s) => s.serviceId);
+      const res = await fetch(`${API_BASE}/admin/dispatch/rain-out/batch-commit`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          date: targetDate, block, technicianId: techId === 'all' ? null : techId, reasonCode,
+          batchKey: batchKeyRef.current, moves, sendPickLinkIds, notifyCustomer, pauseOutdoorSelfBook,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { setError(data.error || 'Could not move route.'); return; }
+      setResult(data);
+      showScheduleSaveNotice(summarizeCommitToast(data));
+      if (onDone) onDone(data);
+    } catch {
+      setError('Network error while moving stops. Retry safely — already-moved stops will not double-move.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3" role="dialog" aria-modal="true" aria-label="Rain-Out Route Mover">
+      <div ref={dialogRef} className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-md bg-white border border-zinc-200 shadow-xl p-5 text-zinc-900">
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-zinc-200">
+          <div>
+            <h2 className="text-lg font-semibold">Rain-Out Route Mover</h2>
+            <p className="text-sm text-zinc-600">Preview and pack washed-out outdoor stops onto dry open hours. Indoor stops stay put.</p>
+          </div>
+          <button type="button" onClick={onClose} className="px-2.5 py-1 text-sm rounded border border-zinc-300 text-zinc-700 hover:bg-zinc-50">Close</button>
+        </div>
+        <BatchControls
+          targetDate={targetDate} todayDate={todayDate} tomorrowDate={tomorrowDate} setTargetDate={setTargetDate}
+          block={block} setBlock={setBlock} techId={techId} setTechId={setTechId}
+          technicians={technicians} reasonCode={reasonCode} setReasonCode={setReasonCode}
+        />
+        {error && <div className="mb-3 p-3 rounded bg-red-50 border border-red-200 text-sm text-red-800">{error}</div>}
+        {loading && <div className="py-8 text-center text-sm text-zinc-500">Scanning open dry slots…</div>}
+        {!loading && preview && (
+          <>
+            <PreviewBody
+              preview={preview} notifyCustomer={notifyCustomer} pauseOutdoorSelfBook={pauseOutdoorSelfBook}
+              setNotifyCustomer={setNotifyCustomer} setPauseOutdoorSelfBook={setPauseOutdoorSelfBook}
+              selectedIds={selectedIds} pickLinkIds={pickLinkIds} setSelectedIds={setSelectedIds} setPickLinkIds={setPickLinkIds}
+              result={result}
+            />
+            <div className="flex items-center justify-end gap-2 pt-4">
+              <button type="button" onClick={onClose} className="px-3 py-2 text-xs font-medium rounded border border-zinc-300 text-zinc-700 hover:bg-zinc-50">Cancel</button>
+              <button
+                type="button"
+                disabled={submitting || (!chosenStops.length && !pauseOutdoorSelfBook)}
+                onClick={handleCommit}
+                className="px-4 py-2 text-xs font-semibold rounded bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50"
+              >
+                {submitting ? 'Moving…' : `Confirm Rain-Out (${chosenStops.length} stop${chosenStops.length === 1 ? '' : 's'})`}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}

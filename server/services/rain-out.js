@@ -611,8 +611,20 @@ function sanitizeCustomerNote(raw) {
 // present tense. A day move quotes today's NWS chance when we have one, and
 // degrades to an honest generic when we don't (NWS is fail-open). Non-rain
 // reasons state the real operational constraint rather than a weather label.
-function composeWeatherLead({ reasonCode, isSameDay, hour, todayChance }) {
+function composeDayBeforeWeatherLead({ reasonCode, sourceDate, sourceChance, todayStr }) {
+  const label = (sourceDate && todayStr ? dayLabel(sourceDate, todayStr) : null) || 'Tomorrow';
+  const dayWord = label.toLowerCase();
+  if (reasonCode === 'weather_wind') return `high winds are expected ${dayWord}`;
+  if (reasonCode === 'weather_lightning') return `storms are expected ${dayWord}`;
+  if (reasonCode === 'weather_heat') return `extreme heat is expected ${dayWord}`;
+  if (sourceChance != null && sourceChance >= 60) return `storms are expected ${dayWord} (${sourceChance}% chance)`;
+  if (sourceChance != null && sourceChance >= 30) return `rain is expected ${dayWord} (${sourceChance}% chance)`;
+  return `rain is expected ${dayWord}`;
+}
+
+function composeWeatherLead({ reasonCode, isSameDay, hour, todayChance, isDayBefore = false, sourceDate = null, sourceChance = null, todayStr = null }) {
   if (EXTRA_REASON_LEADS[reasonCode]) return EXTRA_REASON_LEADS[reasonCode];
+  if (isDayBefore) return composeDayBeforeWeatherLead({ reasonCode, sourceDate, sourceChance, todayStr });
   if (reasonCode === 'weather_wind') return 'winds are too high to spray safely today';
   if (reasonCode === 'weather_lightning') return "there's lightning in the area";
   if (reasonCode === 'weather_heat') return "today's heat is too extreme to treat safely";
@@ -2063,7 +2075,71 @@ async function resolveLandedMovedSms(prebuiltSms, serviceId, customer) {
   return (await buildRescheduleLink(serviceId, { customerId: customer.id })).url;
 }
 
-async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, customerNote = null, actorUserId = null, forecastHealth = { degraded: false }, operatorInitiated = false, prebuiltSms = null }) {
+function resolveMoveWeatherContext({ reasonCode, isSameDay, todayStr, sourceDate, outlook }) {
+  const sourceYmd = sourceDate ? String(sourceDate).slice(0, 10) : null;
+  const isDayBefore = Boolean(sourceYmd && sourceYmd > todayStr);
+  const todayChance = outlook?.[todayStr]?.rainChance ?? null;
+  const sourceChance = isDayBefore ? (outlook?.[sourceYmd]?.rainChance ?? null) : todayChance;
+  const weatherLead = composeWeatherLead({
+    reasonCode,
+    isSameDay: isDayBefore ? false : isSameDay,
+    hour: etParts().hour,
+    todayChance,
+    isDayBefore,
+    sourceDate: sourceYmd,
+    sourceChance,
+    todayStr,
+  });
+  return { baseChance: sourceChance, weatherLead, isDayBefore };
+}
+
+async function deliverMovedSms({
+  renderOnly, customer, body, serviceId, chosen, dayRung, operatorInitiated, renderedKey, reasonCode, actorUserId, legacyRendered,
+}) {
+  const metadata = {
+    original_message_type: renderedKey,
+    reason_code: reasonCode,
+    ...(actorUserId ? { adminUserId: actorUserId } : {}),
+    templateKey: legacyRendered ? 'rain_out_moved' : renderedKey,
+    ...dayRung.metadata,
+  };
+  if (renderOnly) {
+    return {
+      sent: false,
+      rendered: true,
+      body,
+      renderedKey,
+      templateKey: metadata.templateKey,
+      metadata,
+      chosen,
+      dayRungSendArgs: dayRung.sendArgs,
+    };
+  }
+  const result = await sendCustomerMessage({
+    to: customer.phone,
+    body,
+    channel: 'sms',
+    audience: 'customer',
+    purpose: 'appointment',
+    customerId: customer.id,
+    appointmentId: String(serviceId),
+    enforceMoveHold: true,
+    ...renderedSlotArg(chosen),
+    ...dayRung.sendArgs,
+    identityTrustLevel: 'phone_matches_customer',
+    ...(operatorInitiated ? { operatorInitiated: true } : {}),
+    metadata,
+  });
+  if (result?.blocked || result?.sent === false) {
+    return { sent: false, reason: result.code || result.reason || 'blocked' };
+  }
+  if (!isRealProviderSend(result)) {
+    return { sent: false, reason: result?.providerMessageId || 'send_suppressed' };
+  }
+  return { sent: true };
+}
+
+async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, customerNote = null, actorUserId = null, forecastHealth = { degraded: false }, operatorInitiated = false, prebuiltSms = null, sourceDate = null, renderOnly = false }) {
   if (!customer?.phone) return { sent: false, reason: 'no_phone' };
 
   const isCustom = reasonCode === CUSTOM_REASON;
@@ -2125,7 +2201,9 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
       forecastHealth.degraded = true;
     }
   }
-  const todayChance = outlook?.[todayStr]?.rainChance ?? null;
+  const { baseChance: todayChance, weatherLead } = resolveMoveWeatherContext({
+    reasonCode, isSameDay, todayStr, sourceDate, outlook,
+  });
   const newChance = outlook?.[String(chosen.date)]?.rainChance ?? null;
   const windowChance = windowRainChance(hourly, String(chosen.date), chosen.window?.start);
 
@@ -2142,8 +2220,6 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
     entity_type: 'scheduled_service',
     entity_id: serviceId,
   };
-
-  const weatherLead = composeWeatherLead({ reasonCode, isSameDay, hour: etParts().hour, todayChance });
 
   // Template ladder, newest first. Each rung falls through ONLY when its
   // ROW is absent (a rolled-back migration) — an existing-but-disabled row
@@ -2317,67 +2393,19 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
   // message as its opening line, so no append there.
   if (!isCustom) body = withTeamNote(body, customerNote);
 
-  const result = await sendCustomerMessage({
-    to: customer.phone,
+  return deliverMovedSms({
+    renderOnly,
+    customer,
     body,
-    channel: 'sms',
-    audience: 'customer',
-    purpose: 'appointment',
-    customerId: customer.id,
-    // Move-hold coverage at the canonical handoffs (codex r37): the notice
-    // quotes the new date/window, and another grouped mover can stamp a
-    // hold while this body renders or awaits Twilio.
-    appointmentId: String(serviceId),
-    enforceMoveHold: true,
-    // ABA guard (codex r39): the body quotes chosen.date/window — a
-    // complete later move that stamped AND cleared its hold mid-render is
-    // caught by the live-slot comparison at the canonical checkpoints.
-    ...renderedSlotArg(chosen),
-    // A day-only text quoted no window: the slot only guards the send and is not recorded as the promise (the audit row then
-    // carries the day marker below instead of rendered_slot_ms).
-    ...dayRung.sendArgs,
-    identityTrustLevel: 'phone_matches_customer',
-    // Send-window operator marker (validators/send-window.js): a quick-move
-    // notice is the direct consequence of an operator's commit click with an
-    // explicit notifyCustomer choice — the moratorium is for
-    // machine-initiated sends, not a human moving a visit at night. Threaded
-    // from the authenticated routes (never assumed here) so any future
-    // autonomous caller of commit() stays fenced by default.
-    ...(operatorInitiated ? { operatorInitiated: true } : {}),
-    // original_message_type doubles as the per-template ops kill-switch key
-    // (twilio.js isTemplateActive) and MUST be the key of the rung that
-    // actually rendered: the legacy rain_out_moved row is retired
-    // (is_active=false), and stamping a retired key suppresses every send
-    // as a sentinel "success". The legacy-render fallback stamps the v2 key
-    // for the same reason — an absent v2 row (rolled-back migration) counts
-    // as active there, so the fallback still texts. templateKey below still
-    // names the legacy row, since that is what rendered the body.
-    metadata: {
-      original_message_type: renderedKey,
-      reason_code: reasonCode,
-      // Operator attribution: twilio-sms.js writes sms_log.admin_user_id
-      // from this key. Without it every rain-out SMS — including ones
-      // carrying a dispatcher-authored note — reads as system-generated in
-      // the durable record (codex r2 P2).
-      ...(actorUserId ? { adminUserId: actorUserId } : {}),
-      // The row that rendered the body, for the template audit. Same as
-      // original_message_type except on the legacy rung, which keeps v2's
-      // kill-switch key there but rendered the legacy rain_out_moved row.
-      templateKey: legacyRendered ? 'rain_out_moved' : renderedKey,
-      ...dayRung.metadata,
-    },
+    serviceId,
+    chosen,
+    dayRung,
+    operatorInitiated,
+    renderedKey,
+    reasonCode,
+    actorUserId,
+    legacyRendered,
   });
-  if (result?.blocked || result?.sent === false) {
-    return { sent: false, reason: result.code || result.reason || 'blocked' };
-  }
-  // sent:true is necessary but not sufficient — upstream suppression paths
-  // (per-template kill switch, gates) report sent:true with a sentinel
-  // provider id and no SMS leaves. Surface those as not-sent so the rain-out
-  // sheet never tells the operator a customer was notified when they weren't.
-  if (!isRealProviderSend(result)) {
-    return { sent: false, reason: result?.providerMessageId || 'send_suppressed' };
-  }
-  return { sent: true };
 }
 
 /**
@@ -3862,11 +3890,23 @@ module.exports = {
   // are invisible to it and only this predicate can veto those hours.
   loadOccupancy,
   conflictsForTarget,
+  // Shared helpers consumed by services/rain-out-batch.js (GATE_RAINOUT_BATCH_MOVER).
+  sendMovedSms,
+  MOVABLE_STATUSES,
+  PICK_TEMPLATE_KEY,
+  preparePickText,
+  writeHandOff,
+  afterHandOffCommit,
+  renderPickBody,
+  fitPickBody,
+  pickDates,
+  pickByLabel,
+  loadServiceWithCustomer,
   _test: {
     summarizeCommitResults,
     coveredIdsFrom,
     sameDayOptions, customerArrivalOption, minutesToHHMM, hhmmToMinutes, WEATHER_PHRASES,
-    composeWeatherLead, composeBetterDayClause, composeEfficacyClause, dayLabel, windowRainChance,
+    composeWeatherLead, composeDayBeforeWeatherLead, composeBetterDayClause, composeEfficacyClause, dayLabel, windowRainChance,
     EXTRA_REASON_LEADS, GATE_ACCESS_CLAUSE, isValidReason, sanitizeCustomerNote,
     CUSTOM_REASON, CUSTOM_TEMPLATE_KEY, customLinkClause, renderCustomMovedBody,
     conflictsForTarget,
