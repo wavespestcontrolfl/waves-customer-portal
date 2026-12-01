@@ -642,6 +642,55 @@ describe('hot-click watcher (processNewLeadDripHotClicks)', () => {
     const stop = await newLeadDripStop(enrollmentFixture, enrollmentFixture.email);
     expect(stop).toEqual(expect.objectContaining({ defer: true }));
   });
+
+  test('newLeadDripStop parses real Gmail SENT recipient headers and returns bounded 48h deferUntil', async () => {
+    const now = new Date('2026-11-30T18:00:00Z');
+    const staffEmailAt = new Date('2026-11-30T10:00:00Z'); // 8h ago -> 40h left in breather
+    const enrollmentFixture = {
+      id: ENROLL_UUID,
+      template_key: 'new_lead',
+      customer_id: CUST_UUID,
+      email: 'pat@example.invalid',
+      enrolled_at: new Date('2026-11-20T15:00:00Z'),
+      metadata: { lead_id: LEAD_UUID },
+    };
+    const leadFixture = {
+      phone: '+19415550199',
+      converted_at: null,
+      estimate_id: null,
+      customer_id: CUST_UUID,
+      status: 'new',
+      deleted_at: null,
+      is_commercial: false,
+      service_interest: 'General pest',
+      service_key: 'pest',
+      extracted_data: null,
+      lost_reason: null,
+    };
+    setDbQueues({
+      leads: [chain({ first: leadFixture })],
+      estimates: [chain({ first: null }), chain({ first: null })],
+      scheduled_services: [chain({ first: null })],
+      invoices: [chain({ first: null })],
+      customers: [chain({ first: { pipeline_stage: 'new_lead' } }), chain({ first: { phone: '+19415550199' } })],
+      newsletter_subscribers: [chain({ first: null })],
+      call_log: [chain({ first: null })],
+      sms_log: [chain({ first: null })],
+      emails: [chain({
+        result: [{
+          created_at: staffEmailAt,
+          to_address: 'Pat Synthetic <pat@example.invalid>',
+          cc_address: '',
+          bcc_address: '',
+        }],
+      })],
+    });
+    const stop = await newLeadDripStop(enrollmentFixture, enrollmentFixture.email, { now });
+    expect(stop).toEqual(expect.objectContaining({
+      defer: true,
+      deferUntil: new Date(staffEmailAt.getTime() + MANUAL_BREATHER_MS),
+    }));
+  });
 });
 
 describe('public safe Close-my-file route (/api/public/lead-drip/close/:token)', () => {

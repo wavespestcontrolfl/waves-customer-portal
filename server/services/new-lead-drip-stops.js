@@ -33,7 +33,7 @@ const { classifyLeadDripTrack } = require('./new-lead-drip-tracks');
 const { newLeadDripExtendedLive } = require('../config/feature-gates');
 const { HUMAN_REPLY_TYPES, SENT_STATUSES } = require('./sms-suggest-mode');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-const { personSentFilter, recipientAddresses } = require('./email/email-customer-link');
+const { personSentFilter, extractEmailAddresses } = require('./email/email-customer-link');
 const { personCallBackSql } = require('./staff-contact');
 
 const NEW_LEAD_DRIP_STEP_IDS = Object.freeze(['c215d7f2-8052-47ac-94ac-e5c049ed2ca2', '04ca91c9-8bcf-49f2-95a3-5b6c3a359602']);
@@ -207,7 +207,8 @@ async function lastManualEmailAt({ who, emails }, nowMs) {
     .limit(20)
     .select('created_at', 'to_address', 'cc_address', 'bcc_address');
   for (const row of rows) {
-    if (recipientAddresses(row).some((addr) => targetSet.has(addr))) {
+    const addrs = [row.to_address, row.cc_address, row.bcc_address].flatMap(extractEmailAddresses);
+    if (addrs.some((addr) => targetSet.has(addr))) {
       const ms = new Date(row.created_at).getTime();
       if (Number.isFinite(ms)) return ms;
     }
