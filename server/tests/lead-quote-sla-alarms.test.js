@@ -139,22 +139,25 @@ describe('lead-quote-sla-alarms pure selectors & copy rules', () => {
     expect(multi.stored.body).toContain('Pat R');
   });
 
-  test('selectUnsentRecentDrafts enforces 15m–48h window, drops superseded drafts, and sorts by highest dollar value', () => {
+  test('selectUnsentRecentDrafts enforces 15m–48h window, requires same-property match for supersession, and sorts by highest dollar value', () => {
     const now = new Date('2026-12-01T22:30:00Z'); // 5:30 PM ET
     const drafts = [
       // Too fresh (5m old) -> excluded
       { id: 'd-fresh', status: 'draft', customer_id: 'c-1', customer_name: 'Fresh Lead', annual_total: 1200, created_at: '2026-12-01T22:25:00Z' },
-      // Valid smaller draft
-      { id: 'd-small', status: 'draft', customer_id: 'c-2', customer_name: 'Pat R.', onetime_total: 250, created_at: '2026-12-01T18:00:00Z' },
+      // Valid smaller draft (different property than later sent quote for same customer -> MUST remain unsent!)
+      { id: 'd-small', status: 'draft', customer_id: 'c-2', property_id: 'prop-a', address: '100 Maple Rd, Bradenton, FL 34202', customer_name: 'Pat R.', onetime_total: 250, created_at: '2026-12-01T18:00:00Z' },
       // Valid larger draft (monthly * 12 = 1020)
-      { id: 'd-big', status: 'draft', customer_id: 'c-3', customer_name: 'Sam T.', monthly_total: 85, created_at: '2026-12-01T19:00:00Z' },
-      // Superseded by a later sent quote for same phone
-      { id: 'd-superseded', status: 'draft', customer_id: null, customer_phone: '941-555-0144', customer_name: 'Already Sent', annual_total: 900, created_at: '2026-12-01T16:00:00Z' },
+      { id: 'd-big', status: 'draft', customer_id: 'c-3', property_id: 'prop-c', customer_name: 'Sam T.', monthly_total: 85, created_at: '2026-12-01T19:00:00Z' },
+      // Superseded by a later sent quote for same phone AND same address
+      { id: 'd-superseded', status: 'draft', customer_id: null, customer_phone: '941-555-0144', address: '410 Oakwood Ln, Bradenton, FL 34202', customer_name: 'Already Sent', annual_total: 900, created_at: '2026-12-01T16:00:00Z' },
       // Older than 48h -> excluded
       { id: 'd-old', status: 'draft', customer_id: 'c-4', customer_name: 'Old Draft', annual_total: 500, created_at: '2026-11-29T20:00:00Z' },
     ];
     const laterSent = [
-      { id: 's-1', status: 'sent', customer_id: null, customer_phone: '+19415550144', sent_at: '2026-12-01T17:00:00Z', created_at: '2026-12-01T16:30:00Z' },
+      // Same address (St/Lane normalization) -> supersedes d-superseded
+      { id: 's-1', status: 'sent', customer_id: null, customer_phone: '+19415550144', address: '410 Oakwood Lane, Bradenton, FL 34202', sent_at: '2026-12-01T17:00:00Z', created_at: '2026-12-01T16:30:00Z' },
+      // Same customer c-2, DIFFERENT property_id -> must NOT supersede d-small!
+      { id: 's-2', status: 'sent', customer_id: 'c-2', property_id: 'prop-b', address: '999 Rental Way, Bradenton, FL 34202', sent_at: '2026-12-01T20:00:00Z', created_at: '2026-12-01T19:30:00Z' },
     ];
     const picked = selectUnsentRecentDrafts(drafts, laterSent, { now });
     expect(picked.map((d) => d.id)).toEqual(['d-big', 'd-small']);
@@ -399,7 +402,7 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     );
   });
 
-  test('settleUnsentDraftQuotesAlarm keeps bell open if an >48h listed draft is STILL unsent, and closes once sent/superseded', async () => {
+  test('settleUnsentDraftQuotesAlarm keeps bell open if listed draft is >48h unsent or another property was sent, and closes once same-property sent', async () => {
     const now = new Date('2026-12-04T15:00:00Z'); // >48h after Dec 1 draft
     const updatesStillOpen = [];
     let callIdx = 0;
@@ -412,15 +415,15 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
       estimates: () => {
         callIdx += 1;
         return callIdx === 1
-          ? [{ id: 'est-old-unsent', status: 'draft', customer_id: 'c-9', customer_name: 'Pat StillWaiting', sent_at: null, archived_at: null, created_at: '2026-12-01T18:00:00Z' }]
-          : [];
+          ? [{ id: 'est-old-unsent', status: 'draft', customer_id: 'c-9', property_id: 'prop-1', customer_name: 'Pat StillWaiting', sent_at: null, archived_at: null, created_at: '2026-12-01T18:00:00Z' }]
+          : [{ id: 'est-sent-other-prop', status: 'sent', customer_id: 'c-9', property_id: 'prop-2', sent_at: '2026-12-04T14:00:00Z', created_at: '2026-12-01T12:00:00Z' }];
       },
     });
     const stayOpenRes = await settleUnsentDraftQuotesAlarm({ now, conn: stillUnsentConn });
     expect(stayOpenRes).toEqual({ checked: 1, closed: 0 });
     expect(updatesStillOpen).toHaveLength(0);
 
-    // Once superseded by a newer sent estimate, it closes cleanly.
+    // Once superseded by a newer sent estimate on the SAME property, it closes cleanly.
     const updatesClosed = [];
     callIdx = 0;
     const supersededConn = makeFakeConn({
@@ -432,8 +435,8 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
       estimates: () => {
         callIdx += 1;
         return callIdx === 1
-          ? [{ id: 'est-old-unsent', status: 'draft', customer_id: 'c-9', customer_name: 'Pat StillWaiting', sent_at: null, archived_at: null, created_at: '2026-12-01T18:00:00Z' }]
-          : [{ id: 'est-sent-newer', status: 'sent', customer_id: 'c-9', sent_at: '2026-12-04T14:00:00Z', created_at: '2026-12-01T12:00:00Z' }];
+          ? [{ id: 'est-old-unsent', status: 'draft', customer_id: 'c-9', property_id: 'prop-1', customer_name: 'Pat StillWaiting', sent_at: null, archived_at: null, created_at: '2026-12-01T18:00:00Z' }]
+          : [{ id: 'est-sent-newer', status: 'sent', customer_id: 'c-9', property_id: 'prop-1', sent_at: '2026-12-04T14:00:00Z', created_at: '2026-12-01T12:00:00Z' }];
       },
     });
     const closedRes = await settleUnsentDraftQuotesAlarm({ now, conn: supersededConn });

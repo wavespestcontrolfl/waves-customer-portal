@@ -24,6 +24,7 @@ const { isInternalTestCustomerId, INTERNAL_TEST_CUSTOMERS } = require('./interna
 const { excludeInternalTestLeads, waitingPersonKey } = require('./lead-waiting-queue');
 const { raiseAdminAlert, composeAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { tidyName, fitAction, listWords } = require('./admin-alert-names');
+const { sameProperty } = require('./estimate-draft-retire');
 const { phoneIdentityKey } = require('../utils/phone');
 
 const DIGITAL_LEAD_CHANNELS = Object.freeze(['website_quote', 'form', 'email']);
@@ -420,12 +421,40 @@ function buildSentByOwnerMap(laterSentEstimates) {
     if (!sent || sent.archived_at) continue;
     const sentAtMs = Math.max(asTime(sent.sent_at) || 0, asTime(sent.accepted_at) || 0, asTime(sent.created_at) || 0);
     if (!sentAtMs) continue;
+    const entry = {
+      id: sent.id ? String(sent.id) : null,
+      sentAtMs,
+      property_id: sent.property_id || null,
+      address: sent.address || '',
+    };
     for (const key of estimateOwnerKeys(sent)) {
-      const prev = sentByKey.get(key) || 0;
-      if (sentAtMs > prev) sentByKey.set(key, sentAtMs);
+      const list = sentByKey.get(key) || [];
+      list.push(entry);
+      sentByKey.set(key, list);
     }
   }
   return sentByKey;
+}
+
+function isSupersededBySamePropertySend(draft, createdMs, sentByKey) {
+  const draftId = draft.id ? String(draft.id) : null;
+  for (const key of estimateOwnerKeys(draft)) {
+    const sends = sentByKey.get(key);
+    if (!sends) continue;
+    for (const sent of sends) {
+      if (draftId && sent.id && draftId === sent.id) continue;
+      if (sent.sentAtMs <= createdMs) continue;
+      if (sameProperty({
+        draft_property_id: draft.property_id || null,
+        draft_address: draft.address || '',
+        sent_property_id: sent.property_id || null,
+        sent_address: sent.address || '',
+      })) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function isDraftStillUnsent(draft, sentByKey) {
@@ -436,7 +465,7 @@ function isDraftStillUnsent(draft, sentByKey) {
   if (lowName && INTERNAL_TEST_CUSTOMERS.includes(lowName)) return false;
   const createdMs = asTime(draft.created_at);
   if (!Number.isFinite(createdMs)) return false;
-  return !estimateOwnerKeys(draft).some((k) => (sentByKey.get(k) || 0) > createdMs);
+  return !isSupersededBySamePropertySend(draft, createdMs, sentByKey);
 }
 
 /** Pure: recent unsent non-archived drafts not superseded by a later sent/accepted quote. */
@@ -504,7 +533,7 @@ async function loadLaterSentEstimates(conn, since) {
     .whereNull('archived_at')
     .where((q) => q.where('sent_at', '>=', since).orWhere('accepted_at', '>=', since).orWhere('created_at', '>=', since))
     .where((q) => q.whereNotNull('sent_at').orWhereIn('status', ['sent', 'viewed', 'accepted']))
-    .select('id', 'customer_id', 'customer_phone', 'customer_email', 'status', 'sent_at', 'accepted_at', 'created_at', 'archived_at');
+    .select('id', 'customer_id', 'customer_phone', 'customer_email', 'property_id', 'address', 'status', 'sent_at', 'accepted_at', 'created_at', 'archived_at');
 }
 
 async function loadUnsentDrafts(conn, now) {
@@ -517,7 +546,7 @@ async function loadUnsentDrafts(conn, now) {
       .where('created_at', '>=', since)
       .orderBy('created_at', 'desc')
       .limit(100)
-      .select('id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email',
+      .select('id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email', 'property_id', 'address',
         'service_interest', 'status', 'annual_total', 'onetime_total', 'monthly_total',
         'sent_at', 'archived_at', 'created_at'),
     loadLaterSentEstimates(conn, since),
@@ -552,7 +581,7 @@ async function findStillUnsentListedDraftIds(conn, listedIds) {
   if (!listedIds.length) return new Set();
   const rows = await conn('estimates')
     .whereIn('id', listedIds)
-    .select('id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email', 'status', 'sent_at', 'archived_at', 'created_at');
+    .select('id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email', 'property_id', 'address', 'status', 'sent_at', 'archived_at', 'created_at');
   const candidateDrafts = rows.filter((r) => r && !r.archived_at && !r.sent_at && String(r.status || '').toLowerCase() === 'draft');
   if (!candidateDrafts.length) return new Set();
   const earliestMs = Math.min(...candidateDrafts.map((d) => asTime(d.created_at)).filter(Number.isFinite));
