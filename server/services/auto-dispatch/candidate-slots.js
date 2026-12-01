@@ -38,7 +38,7 @@
  * numbers, no pre-filter).
  */
 const { findAvailableSlots } = require('../scheduling/find-time');
-const { etDateString, addETDays } = require('../../utils/datetime-et');
+const { etDateString, addETDays, etParts } = require('../../utils/datetime-et');
 const { resolveGeo, driveMin, HQ } = require('./geo');
 const { toDateStr, shiftDateStr } = require('./dates');
 const { LAWN_ROUNDS_9, roundOf } = require('../lawn-rounds');
@@ -50,15 +50,20 @@ const { techStartPointsLive, techStartPoint, START_COLUMNS } = require('../sched
 const { loadTechRampMap, rampFromMap } = require('../scheduling/tech-ramp');
 const { ROAD_LEGS, roadLegsOf } = require('./road-check');
 const { occupiedRows, windowsOverlap } = require('../scheduling/occupancy');
-const { applyAssignable, absentTechDays } = require('../technician-eligibility');
+const { applyAssignable, absentTechDays, loadTechShifts } = require('../technician-eligibility');
 const { currentConflict, samePlace } = require('./current-conflict');
 const { capacityEnabled } = require('../scheduling/policy');
 const { arrivalWindowRoutingEnabled } = require('../scheduling/arrival-route');
+const { allocationKey } = require('../scheduling/visit-capacity');
+const { isHoldStop } = require('../scheduling/travel-gap');
 const {
+  MAX_STOPS_PER_SHARED_HOUR,
   sharedArrivalWindowsLive,
   PACK_CLOSE_MIN,
   canShareHour,
   isHardConflictRow,
+  isSamePremiseSameHourPartner,
+  coVisitSpillsIntoBlock,
   packingPolicyForTech,
   routeFitsSharedHour,
 } = require('../scheduling/shared-arrival-windows');
@@ -84,6 +89,12 @@ function hhmmToMin(t) {
   const [h, m] = String(t).split(':').map(Number);
   if (Number.isNaN(h)) return null;
   return h * 60 + (m || 0);
+}
+
+function hhmmFromMin(min) {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
 // Columns a technician-day's OTHER stops need for the shared route model
@@ -413,7 +424,7 @@ const PROBE_DATE_CONCURRENCY = 4;
 // the expansion findConflictingVisits itself applies — so a candidate
 // window then clears or clashes by the same half-open windowsOverlap the
 // probe finishes with.
-async function loadDateOccupiedSpans(db, dateStr, excludeIds) {
+async function loadDateOccupiedSpans(db, dateStr, excludeIds, includeMeta = false) {
   // Required lazily, like openMembers above (the writer modules load on use).
   const { probeMoveConflicts } = require('../rebooker');
   const { rows } = await probeMoveConflicts({
@@ -427,9 +438,9 @@ async function loadDateOccupiedSpans(db, dateStr, excludeIds) {
     },
     excludeServiceIds: [...excludeIds],
   });
-  const sharedLive = sharedArrivalWindowsLive();
+  const withMeta = includeMeta === true || sharedArrivalWindowsLive();
   return occupiedRows(rows)
-    .map((r) => (sharedLive
+    .map((r) => (withMeta
       ? {
         startMin: r.startMin,
         endMin: r.endMin,
@@ -448,12 +459,12 @@ async function loadDateOccupiedSpans(db, dateStr, excludeIds) {
 
 // Every candidate date's occupancy: one probe per DISTINCT date (never per
 // candidate or per member — Codex r1), PROBE_DATE_CONCURRENCY at a time.
-async function loadOccupiedSpansByDate(db, dates, excludeIds) {
+async function loadOccupiedSpansByDate(db, dates, excludeIds, includeMeta = false) {
   const list = [...new Set(dates)];
   const byDate = new Map();
   for (let i = 0; i < list.length; i += PROBE_DATE_CONCURRENCY) {
     const chunk = list.slice(i, i + PROBE_DATE_CONCURRENCY);
-    const spans = await Promise.all(chunk.map((d) => loadDateOccupiedSpans(db, d, excludeIds)));
+    const spans = await Promise.all(chunk.map((d) => loadDateOccupiedSpans(db, d, excludeIds, includeMeta)));
     chunk.forEach((d, j) => byDate.set(d, spans[j]));
   }
   return byDate;
@@ -651,8 +662,65 @@ function latePlacementWithinReturnCutoff(placement, sharedCtx) {
   return verdict.fits === true;
 }
 
-function slotTaken(placement, occupied, sharedCtx = null) {
-  if (!placement) return true;
+function isCoVisitCandidateEligible(placement, sharedCtx) {
+  if (!sharedCtx || sharedCtx.coVisitPairingEnabled !== true || placement.windows.length !== 1) return false;
+  const { service, geo, cand } = sharedCtx;
+  return Boolean(cand?.technician_id && geo && service?.visit_id == null && !allocationKey(service) && !isHoldStop(service));
+}
+
+function allOverlapsMatchCoVisit(overlaps, byId, candidateStop, techId) {
+  return overlaps.every((o) => {
+    const partner = o && o.id != null ? byId.get(String(o.id)) : null;
+    return Boolean(partner && isSamePremiseSameHourPartner(candidateStop, partner, techId));
+  });
+}
+
+function buildCoVisitRouteOrderIds(verdict, dayStopList, candidateId) {
+  if (!Array.isArray(verdict.order)) return null;
+  if ((dayStopList || []).some((s) => s && s.technician_id == null)) return null;
+  return verdict.order.map((id) => (String(id) === String(candidateId) ? '__candidate__' : String(id)));
+}
+
+function coVisitSameHourFit(placement, overlaps, sharedCtx) {
+  if (!isCoVisitCandidateEligible(placement, sharedCtx)) return null;
+  const {
+    service, geo, cand, dayStopList, home, departureMin, role, shift, rampExtraMinutes = 0, blockedIntervals = [],
+  } = sharedCtx;
+  const w = placement.windows[0];
+  const candidateStop = withRamp({
+    ...service,
+    visit_id: null,
+    service_address_line1: service.service_address_line1 ?? null,
+    lat: geo.lat,
+    lng: geo.lng,
+    technician_id: cand.technician_id,
+    window_start: w.start,
+    window_end: w.end,
+    route_order: null,
+  }, rampExtraMinutes);
+  const techStops = (dayStopList || [])
+    .filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id))
+    .map((s) => withRamp(s, rampExtraMinutes));
+  const byId = new Map(techStops.map((s) => [String(s.id), s]));
+  if (!allOverlapsMatchCoVisit(overlaps, byId, candidateStop, cand.technician_id)) return null;
+  const policy = packingPolicyForTech({ role, shift });
+  const sharedLive = sharedArrivalWindowsLive();
+  const verdict = routeFitsSharedHour({
+    stops: [...techStops, candidateStop],
+    origin: home,
+    departureMin,
+    blockedIntervals,
+    returnByMin: policy.returnByMin,
+    maxPerHour: sharedLive ? MAX_STOPS_PER_SHARED_HOUR : 1,
+    allowEqualHourPermutations: sharedLive,
+    candidateId: candidateStop.id,
+  });
+  if (verdict.fits !== true || coVisitSpillsIntoBlock(verdict, candidateStop.id, blockedIntervals)) return null;
+  return { fits: true, routeOrderIds: buildCoVisitRouteOrderIds(verdict, dayStopList, candidateStop.id) };
+}
+
+function evaluateSlotOccupancy(placement, occupied, sharedCtx = null) {
+  if (!placement) return { taken: true, coVisitSameHour: false, routeOrderIds: null };
   const overlaps = [];
   for (const w of placement.windows) {
     const s = hhmmToMin(w.start);
@@ -661,8 +729,18 @@ function slotTaken(placement, occupied, sharedCtx = null) {
       if (windowsOverlap(s, e, o.startMin, o.endMin)) overlaps.push(o);
     }
   }
-  if (!overlaps.length) return !latePlacementWithinReturnCutoff(placement, sharedCtx);
-  return !sharedSlotFits(placement, overlaps, sharedCtx);
+  if (!overlaps.length) {
+    return { taken: !latePlacementWithinReturnCutoff(placement, sharedCtx), coVisitSameHour: false, routeOrderIds: null };
+  }
+  const coVisit = coVisitSameHourFit(placement, overlaps, sharedCtx);
+  if (coVisit && coVisit.fits) {
+    return { taken: false, coVisitSameHour: true, routeOrderIds: coVisit.routeOrderIds };
+  }
+  return { taken: !sharedSlotFits(placement, overlaps, sharedCtx), coVisitSameHour: false, routeOrderIds: null };
+}
+
+function slotTaken(placement, occupied, sharedCtx = null) {
+  return evaluateSlotOccupancy(placement, occupied, sharedCtx).taken;
 }
 
 // The route_order the moved visit would carry: reschedule() clears it on a
@@ -681,7 +759,8 @@ function candidateRouteOrder(service, cand) {
 // mid-route insertion in both scoring and commit (apply.js placeInRoute); legacy
 // or mismatched candidates keep currentOrder on both sides.
 function certifiedRouteOrderIds(service, cand, stops, siblings) {
-  if (isSamePlacement(service, cand) || !canPlaceInRoute(siblings)) return null;
+  const allowedByCoVisit = cand?.co_visit_same_hour === true && siblings.length === 0;
+  if (isSamePlacement(service, cand) || (!canPlaceInRoute(siblings) && !allowedByCoVisit)) return null;
   if (!Array.isArray(cand.route_order_ids) || !cand.route_order_ids.length) return null;
   if ((stops || []).some((s) => s && s.technician_id == null)) return null;
   if (!routeOrderCovers(stops, cand.route_order_ids)) return null;
@@ -735,6 +814,14 @@ function hasAdjacentSameTechCoVisit(service, techId, stops, visit, cost) {
   return prevIds.some(matchesPartner) || nextIds.some(matchesPartner);
 }
 
+function hasSameHourSameTechCoVisit(service, geo, techId, startTime, stops) {
+  const startMin = hhmmToMin(startTime);
+  if (startMin == null || !geo || !Array.isArray(stops) || !stops.length) return false;
+  return stops.some((stop) => isSameTechCoVisitPartner(service, techId, stop)
+    && hhmmToMin(stop.window_start) === startMin
+    && sameCoords(stop.geo, geo));
+}
+
 function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0) {
   const moved = movedSiblings(siblings, placement, cand);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
@@ -751,6 +838,8 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
   const sameTechCoVisit = hasSameTechCoVisit(service, cand.technician_id, stops);
   const adjacentCoVisit = sameTechCoVisit
     && hasAdjacentSameTechCoVisit(service, cand.technician_id, stops, visitStop, cost);
+  const sameHourCoVisit = adjacentCoVisit
+    && hasSameHourSameTechCoVisit(service, geo, cand.technician_id, cand.start_time, stops);
   const { route_order_ids: _ignoredOrder, ...candBase } = cand;
   return {
     ...candBase,
@@ -762,6 +851,7 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     same_area_share: clusterShare(stops, geo),
     same_tech_co_visit: sameTechCoVisit,
     adjacent_same_tech_co_visit: adjacentCoVisit,
+    same_hour_co_visit: sameHourCoVisit,
     model: 'shared_v1',
     [ROAD_LEGS]: roadLegsOf(cost, cand.date, hhmmToMin(cand.start_time)),
   };
@@ -774,10 +864,36 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
  * and re-scores each survivor on the shared model over its technician's day
  * (one batched day-stop read). Nothing here writes.
  */
-async function loadSharedTechContext(db, techIds, ctx) {
-  if (!sharedArrivalWindowsLive()) return null;
+async function loadBlockedIntervalsByTechDate(db, techIds, dates) {
+  const byKey = new Map();
+  if (typeof db !== 'function' || !techIds.length || !dates.length) return () => [];
+  try {
+    const rows = await db('tech_schedule_blocks')
+      .whereIn('date', dates)
+      .whereNot('block_type', 'available')
+      .where((q) => q.whereIn('technician_id', techIds).orWhereNull('technician_id'))
+      .select('date', 'technician_id', 'start_time', 'end_time');
+    for (const b of rows || []) {
+      const startMin = hhmmToMin(b.start_time);
+      const endMin = hhmmToMin(b.end_time);
+      if (!Number.isFinite(startMin) || !Number.isFinite(endMin) || endMin <= startMin) continue;
+      const d = toDateStr(b.date);
+      const k = `${b.technician_id == null ? '*' : String(b.technician_id)}|${d}`;
+      if (!byKey.has(k)) byKey.set(k, []);
+      byKey.get(k).push({ startMin, endMin });
+    }
+  } catch {
+    return () => [];
+  }
+  return (techId, dateStr) => [...(byKey.get(`${techId}|${dateStr}`) || []), ...(byKey.get(`*|${dateStr}`) || [])];
+}
+
+async function loadSharedTechContext(db, techIds, ctx, dates = []) {
+  const needsShared = sharedArrivalWindowsLive() || ctx.coVisitPairingEnabled === true;
+  if (!needsShared) return null;
   const unique = [...new Set((techIds || []).filter(Boolean).map(String))];
-  if (!unique.length) return { roles: new Map(), shiftOf: () => null };
+  const uniqueDates = [...new Set((dates || []).filter(Boolean).map(String))];
+  if (!unique.length) return { roles: new Map(), shiftOf: () => null, blockedFor: () => [] };
   let roles = new Map();
   try {
     const rows = await db('technicians').whereIn('id', unique).select('id', 'role');
@@ -788,7 +904,6 @@ async function loadSharedTechContext(db, techIds, ctx) {
   let shiftOf = typeof ctx.shiftOf === 'function' ? ctx.shiftOf : null;
   if (!shiftOf) {
     try {
-      const { loadTechShifts } = require('../technician-eligibility');
       shiftOf = await loadTechShifts(db, { technicianIds: unique });
     } catch {
       // Fail closed when GATE_TECH_SHIFT_HOURS is active and shifts cannot be read:
@@ -796,7 +911,8 @@ async function loadSharedTechContext(db, techIds, ctx) {
       return null;
     }
   }
-  return { roles, shiftOf };
+  const blockedFor = await loadBlockedIntervalsByTechDate(db, unique, uniqueDates);
+  return { roles, shiftOf, blockedFor };
 }
 
 async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx, drops) {
@@ -804,10 +920,11 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
   const group = { members: unitMembers(service, siblings), visitWindowStart };
   const dates = candidates.map((c) => c.date);
   const techIds = candidates.map((c) => c.technician_id);
+  const includeMeta = sharedArrivalWindowsLive() || ctx.coVisitPairingEnabled === true;
   const [occupiedByDate, dayStops, sharedTech] = await Promise.all([
-    loadOccupiedSpansByDate(ctx.db, dates, excludeIds),
+    loadOccupiedSpansByDate(ctx.db, dates, excludeIds, includeMeta),
     loadDayStopRows(ctx.db, { technicianIds: techIds, dates, excludeIds }),
-    loadSharedTechContext(ctx.db, techIds, ctx),
+    loadSharedTechContext(ctx.db, techIds, ctx, dates),
   ]);
   await loadStartPoints(ctx, techIds);
   await loadRampMinutes(ctx, techIds);
@@ -821,26 +938,32 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
     const sharedCtx = sharedTech
       ? {
         service, geo, cand, dayStopList,
+        coVisitPairingEnabled: ctx.coVisitPairingEnabled === true,
         home: homeFor(ctx, cand.technician_id),
         departureMin: Number.isFinite(ctx.departureMinutes) ? ctx.departureMinutes : DAY_OPEN,
         role: sharedTech.roles.get(String(cand.technician_id)) ?? null,
         shift: sharedTech.shiftOf(cand.technician_id, cand.date),
         rampExtraMinutes: rampFor(ctx, cand.technician_id),
+        blockedIntervals: sharedTech.blockedFor(cand.technician_id, cand.date),
       }
       : null;
-    if (slotTaken(placement, occupiedByDate.get(cand.date) || [], sharedCtx)) {
+    const occ = evaluateSlotOccupancy(placement, occupiedByDate.get(cand.date) || [], sharedCtx);
+    if (occ.taken) {
       if (drops) drops.slot_taken = (drops.slot_taken || 0) + 1;
       continue;
     }
+    const effectiveCand = occ.coVisitSameHour
+      ? { ...cand, co_visit_same_hour: true, ...(occ.routeOrderIds ? { route_order_ids: occ.routeOrderIds } : {}) }
+      : cand;
     // A candidate certified only via mid-route insertion (cand.route_order_ids)
     // must still match the day's stops cleanly; if an unassigned stop or
     // between-read edit invalidated its order, drop it rather than keeping an
     // unverified append-at-999 slot.
-    if (Array.isArray(cand.route_order_ids) && !isSamePlacement(service, cand)
-      && !certifiedRouteOrderIds(service, cand, dayStopList, siblings)) {
+    if (Array.isArray(effectiveCand.route_order_ids) && !isSamePlacement(service, effectiveCand)
+      && !certifiedRouteOrderIds(service, effectiveCand, dayStopList, siblings)) {
       continue;
     }
-    kept.push(scoreOnSharedModel(service, geo, cand, dayStopList, siblings, placement, homeFor(ctx, cand.technician_id), rampFor(ctx, cand.technician_id)));
+    kept.push(scoreOnSharedModel(service, geo, effectiveCand, dayStopList, siblings, placement, homeFor(ctx, effectiveCand.technician_id), rampFor(ctx, effectiveCand.technician_id)));
   }
   return kept;
 }
@@ -1255,6 +1378,94 @@ const DAY_OPEN_MIN = 8 * 60;
 const candidateKey = (c) => `${c.date}|${c.start_time}|${c.technician_id}`;
 const slotKey = (slot) => `${slot.date}|${slot.start_time}|${slot.technician && slot.technician.id}`;
 
+// Owner 2026-12-01 (same-start-hour co-visit pairing): find-time omits hours
+// already occupied by another job on the technician's route, so a same-house
+// partner's exact window_start (e.g. 13:00 Rodent Exclusion + 13:00 Lawn Care)
+// is never proposed by find-time alone. Query matching active ungrouped
+// same-premise partners in [dateFrom, dateTo], enforce blackout/absence/
+// work_days/shift/dayRules gates, and feed their exact window_start slots
+// through flexRules, HARD_FILTERS, and coVisitSameHourFit route verification.
+async function querySamePremisePartners(service, geo, ctx, dateFrom, dateTo) {
+  const rows = await require('../visit-hold').excludeHeld(ctx.db('scheduled_services')
+    .where('scheduled_services.customer_id', service.customer_id)
+    .whereNot('scheduled_services.id', service.id)
+    .whereBetween('scheduled_services.scheduled_date', [dateFrom, dateTo])
+    .whereNotNull('scheduled_services.technician_id')
+    .whereNotNull('scheduled_services.window_start')
+    .whereNull('scheduled_services.visit_id')
+    .whereNotIn('scheduled_services.status', ['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show']), 'scheduled_services')
+    .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
+    .select(...DAY_STOP_COLUMNS, ...DAY_STOP_KEY_COLUMNS);
+  return (rows || [])
+    .map((r) => ({ ...rowToDayStop(r), scheduled_date: r.scheduled_date, dateStr: toDateStr(r.scheduled_date), technician_id: r.technician_id }))
+    .filter((p) => isActiveRouteStop(p) && !isHoldStop(p) && !allocationKey(p)
+      && samePlace(p, service) && sameCoords(p.geo, geo)
+      && (ctx.dayRules === true || weekdayOf(p.dateStr) !== 0)
+      && !(ctx.keepTech === true && service.technician_id && String(p.technician_id) !== String(service.technician_id)));
+}
+
+function buildPartnerStartSlot(p, {
+  techById, blackout, absent, shiftOf, seen, duration, todayEt, todayFloorMin,
+}) {
+  const tech = techById.get(String(p.technician_id));
+  if (!tech || blackout.has(p.dateStr) || absent.has(`${tech.id}:${p.dateStr}`)) return null;
+  const startMin = hhmmToMin(p.window_start);
+  if (startMin == null || startMin < DAY_OPEN) return null;
+  if (p.dateStr < todayEt || (p.dateStr === todayEt && startMin < todayFloorMin)) return null;
+  const endMin = startMin + duration;
+  const shift = typeof shiftOf === 'function' ? shiftOf(tech.id, p.dateStr) : null;
+  if (shift && (startMin < shift.startMin || endMin > shift.endMin)) return null;
+  const startTime = hhmmFromMin(startMin);
+  const key = `${p.dateStr}|${startTime}|${tech.id}`;
+  if (seen.has(key)) return null;
+  seen.add(key);
+  return {
+    date: p.dateStr,
+    start_time: startTime,
+    end_time: hhmmFromMin(endMin),
+    detour_minutes: 0,
+    total_drive_minutes: 0,
+    stops_that_day: 0,
+    technician: { id: tech.id, name: tech.name },
+    score: 0,
+  };
+}
+
+async function coVisitPartnerStartSlots(service, geo, ctx, dateFrom, dateTo, slots) {
+  if (!autoDispatchSharedModelLive() || ctx.coVisitPairingEnabled !== true) return [];
+  if (!service?.customer_id || service.visit_id != null || !geo) return [];
+  const partners = await querySamePremisePartners(service, geo, ctx, dateFrom, dateTo);
+  if (!partners.length) return [];
+  const partnerTechIds = [...new Set(partners.map((p) => String(p.technician_id)))];
+  const partnerDates = partners.map((p) => p.dateStr).sort();
+  const minDate = partnerDates[0];
+  const maxDate = partnerDates[partnerDates.length - 1];
+  const { getBlackoutDates } = require('../scheduling/blackout-dates');
+  const [techRows, blackout, absent, shiftOf] = await Promise.all([
+    applyAssignable(ctx.db('technicians')).whereIn('id', partnerTechIds).select('id', 'name'),
+    getBlackoutDates(minDate, maxDate, ctx.db, { strict: true }),
+    absentTechDays(ctx.db, { dateFrom: minDate, dateTo: maxDate, technicianIds: partnerTechIds }),
+    typeof ctx.shiftOf === 'function' ? ctx.shiftOf : loadTechShifts(ctx.db, { technicianIds: partnerTechIds }),
+  ]);
+  const seen = new Set((slots || []).map(slotKey));
+  const ownDate = toDateStr(service.scheduled_date);
+  const ownStart = service.window_start ? String(service.window_start).slice(0, 5) : null;
+  if (ownDate && ownStart && service.technician_id) seen.add(`${ownDate}|${ownStart}|${service.technician_id}`);
+  const nowDate = ctx.nowDate || new Date();
+  const nowEt = etParts(nowDate);
+  const buildCtx = {
+    techById: new Map((techRows || []).map((t) => [String(t.id), t])),
+    blackout,
+    absent,
+    shiftOf,
+    seen,
+    duration: service.estimated_duration_minutes || DEFAULT_DURATION,
+    todayEt: etDateString(nowDate),
+    todayFloorMin: nowEt.hour * 60 + nowEt.minute + 30,
+  };
+  return partners.map((p) => buildPartnerStartSlot(p, buildCtx)).filter(Boolean);
+}
+
 async function dryWindowSlots(prefs, findTimeArgs, ctx, slots) {
   const info = prefs.dry_time;
   const window = info && !info.customer_time ? dryTime.windowByKey(info.window_key) : null;
@@ -1605,7 +1816,11 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
   // FLEX-TIER (Codex #4995): HARD — a destination inside the 73h freeze, or
   // on a date the window does not admit, never becomes a candidate (apply.js
   // re-checks both authoritatively, grouped members' derived starts included).
-  const admitted = flexRules.admit(slots.concat(await conflictSameDaySlots(service, current, slots, findTimeArgs)), drops);
+  const [sameDayConflictSlots, partnerStartSlots] = await Promise.all([
+    conflictSameDaySlots(service, current, slots, findTimeArgs),
+    coVisitPartnerStartSlots(service, geo, ctx, dateFrom, dateTo, slots),
+  ]);
+  const admitted = flexRules.admit(slots.concat(sameDayConflictSlots, partnerStartSlots), drops);
   const hard = {
     service, prefs, ctx, category, siblingDates, drops, territoryTechId, territoryCoverId: ctx.territoryCoverId || null, mowing, south,
   };
@@ -1647,7 +1862,7 @@ module.exports = {
   violatesPreferredTime,
   _internals: {
     candidateFromSlot, unitTerritory, dropCoverWhenOwnerHas, NO_SINGLE_TERRITORY, searchWindow, hhmmToMin, weekdayOf, isSaturday, isWeekendDay, loadDayStops, loadDayStopRows, loadGroupContext,
-    filterAndScoreSharedModelCandidates, loadDateOccupiedSpans, loadOccupiedSpansByDate, stopsForTechDay, slotTaken, canPlaceInRoute, rowToDayStop, serviceToRouteStop, planUnitPlacement, movedSiblings, candidateRouteOrder, isSamePlacement, isSameTechCoVisitPartner, hasSameTechCoVisit, hasAdjacentSameTechCoVisit, sameCoords, scoreOnSharedModel, readCurrentConflict, loadStartPoints, loadAllStartPoints, homeFor, scoredStartPoint, legacyCap, movingUnitIds, dropSlotsTheUnitCannotTake,
+    filterAndScoreSharedModelCandidates, loadDateOccupiedSpans, loadOccupiedSpansByDate, stopsForTechDay, slotTaken, evaluateSlotOccupancy, coVisitSameHourFit, coVisitPartnerStartSlots, canPlaceInRoute, rowToDayStop, serviceToRouteStop, planUnitPlacement, movedSiblings, candidateRouteOrder, isSamePlacement, isSameTechCoVisitPartner, hasSameTechCoVisit, hasAdjacentSameTechCoVisit, hasSameHourSameTechCoVisit, sameCoords, scoreOnSharedModel, readCurrentConflict, loadStartPoints, loadAllStartPoints, homeFor, scoredStartPoint, legacyCap, movingUnitIds, dropSlotsTheUnitCannotTake,
   },
 };
 // Own lines: the day-replan job reads the same open/close bounds the after_hours filter uses.

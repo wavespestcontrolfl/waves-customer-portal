@@ -482,7 +482,7 @@ async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse, con
     throw refuse(row && row.id, 'no longer has an active same-tech partner stop at the destination');
   }
   const expected = expectedNeighboursFor(fullRow, best, config);
-  if (best.co_visit_adjacency_required === true && !expected) {
+  if (best.co_visit_adjacency_required === true && !expected && best.co_visit_same_hour_required !== true) {
     await assertAdjacentCoVisitPartnerActive(trx, fullRow, best, receiving, refuse);
     return;
   }
@@ -498,6 +498,16 @@ async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse, con
     .filter((p) => isSameTechCoVisitPartner(moving, receiving, p));
   if (!matching.length) {
     throw refuse(fullRow.id, 'no longer has an active same-tech partner stop at the destination');
+  }
+  const hhmm = (v) => (v ? String(v).slice(0, 5) : null);
+  if (best.co_visit_same_hour_required === true) {
+    const targetStart = hhmm(best.start_time || fullRow.window_start);
+    const movingGeo = resolveGeo(moving);
+    const hasSameHourPartner = matching.some((p) => hhmm(p.window_start) === targetStart
+      && sameCoords(movingGeo, resolveGeo(p)));
+    if (!hasSameHourPartner) {
+      throw refuse(fullRow.id, 'no longer has a same-hour same-tech partner stop at the destination');
+    }
   }
   if (best.co_visit_adjacency_required === true && expected) {
     const expectedIds = new Set([expected.prevId, expected.nextId].filter(Boolean).map(String));
@@ -1174,6 +1184,10 @@ function placeInRouteOptsFor(service, best, config) {
 }
 
 function applyPlaceInRouteOptions(options, service, best, config) {
+  if (best && best.co_visit_same_hour === true) {
+    options.allowCoVisitSameHour = true;
+    return;
+  }
   if (!Array.isArray(best && best.route_order_ids) || !best.route_order_ids.length) return;
   options.placeInRoute = true;
   options.placeInRouteOpts = placeInRouteOptsFor(service, best, config);

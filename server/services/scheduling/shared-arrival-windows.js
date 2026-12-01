@@ -160,6 +160,25 @@ function isHardConflictRow(row, techId) {
   return false;
 }
 
+/**
+ * True when `row` is an active same-technician, same-customer, same-premise,
+ * ungrouped co-visit partner starting at the exact same arrival start minute
+ * as `candidateStop` (owner ruling 2026-12-01: same-start-hour co-visit
+ * pairing, including >60m combinations like Rodent Exclusion + Lawn Care).
+ */
+function isSamePremiseSameHourPartner(candidateStop, row, techId) {
+  if (!candidateStop || !row || techId == null) return false;
+  if (isHardConflictRow(row, techId)) return false;
+  if (candidateStop.visit_id != null || allocationKey(candidateStop) || isHoldStop(candidateStop)) return false;
+  if (!candidateStop.customer_id || String(row.customer_id || '') !== String(candidateStop.customer_id)) return false;
+  const candStart = parseHHMM(candidateStop.window_start);
+  const rowStart = parseHHMM(row.window_start);
+  if (candStart == null || rowStart == null || candStart !== rowStart) return false;
+  const { samePlace } = require('../auto-dispatch/current-conflict');
+  if (!samePlace(row, candidateStop)) return false;
+  return isCoVisitPair(effectiveWindowRange, row, candidateStop);
+}
+
 /** Group ordered rows into physical stops (visit_id, allocationKey, or adjacent co-visit chain). */
 function collapsePhysicalStops(orderedRows) {
   const groups = [];
@@ -578,6 +597,100 @@ async function verifyTechDaySharedHours(conn, {
 }
 
 /**
+ * Transactional DB-backed verification for a same-premise, same-start-hour
+ * co-visit placement (owner 2026-12-01). Unlike standard shared-arrival-window
+ * pairing (<=60m across different homes), same-premise co-visits may combine
+ * longer services (e.g. 120m Rodent Exclusion + 30m Lawn Care) even while
+ * GATE_SHARED_ARRIVAL_WINDOWS is shadow/off, PROVIDED:
+ *   1) Every clashing stop on the target span is an active same-tech,
+ *      same-customer, same-premise ungrouped partner at the exact same
+ *      window_start (zero unrelated overlaps, holds, interviews, or visit groups).
+ *   2) Full route simulation over combined on-site work minutes keeps every
+ *      stop's 2-hour arrival promise with >=15m margin, respects schedule
+ *      blocks, and respects the technician's role/shift return-by cutoff.
+ */
+function allClashesAreCoVisitPartners(clashIds, byId, candidateStop, techId) {
+  for (const id of clashIds) {
+    const partner = byId.get(String(id));
+    if (!partner || !isSamePremiseSameHourPartner(candidateStop, partner, techId)) return false;
+  }
+  return true;
+}
+
+function coVisitSpillsIntoBlock(verdict, candidateId, blockedIntervals) {
+  if (!verdict?.fits || !Array.isArray(blockedIntervals) || !blockedIntervals.length) return false;
+  const idx = Array.isArray(verdict.order) ? verdict.order.findIndex((id) => String(id) === String(candidateId)) : -1;
+  const arr = idx >= 0 && verdict.sim?.arrivals?.[idx];
+  if (!arr || !Number.isFinite(arr.arrivalMin) || !Number.isFinite(arr.departureMin)) return false;
+  return blockedIntervals.some((b) => arr.arrivalMin < b.endMin && arr.departureMin > b.startMin);
+}
+
+function validateCoVisitVerifyArgs({ conn, dateStr, techId, candidateStop, clashIds }) {
+  if (!conn || !dateStr || !techId || !candidateStop) return 'missing_context';
+  if (!hasUsableCoords(candidateStop)) return 'missing_coordinates';
+  if (!Array.isArray(clashIds) || !clashIds.length) return 'no_partner_clash';
+  return null;
+}
+
+function runCoVisitRouteCheck({
+  liveStops, normalizedCand, day, enforceReturnBySix, candidateId,
+}) {
+  const policy = enforceReturnBySix ? packingPolicyForTech({ role: day.role, shift: day.shift }) : null;
+  const sharedLive = sharedArrivalWindowsLive();
+  const targetId = candidateId ?? normalizedCand.id;
+  const verdict = routeFitsSharedHour({
+    stops: [...liveStops, normalizedCand],
+    origin: day.origin,
+    departureMin: day.departureMin,
+    blockedIntervals: day.blockedIntervals,
+    returnByMin: policy ? policy.returnByMin : null,
+    maxPerHour: sharedLive ? MAX_STOPS_PER_SHARED_HOUR : 1,
+    allowEqualHourPermutations: sharedLive,
+    candidateId: targetId,
+  });
+  if (coVisitSpillsIntoBlock(verdict, targetId, day.blockedIntervals)) {
+    return { fits: false, reason: 'blocked_interval_overlap' };
+  }
+  return verdict;
+}
+
+async function verifyTechDayCoVisitSameHour(conn, {
+  dateStr,
+  techId,
+  candidateStop = null,
+  candidateId = null,
+  replaceServiceId = null,
+  excludeServiceIds = [],
+  clashIds = [],
+  excludeStatuses = null,
+  enforceReturnBySix = true,
+  shift = undefined,
+} = {}) {
+  const badArg = validateCoVisitVerifyArgs({ conn, dateStr, techId, candidateStop, clashIds });
+  if (badArg) return { fits: false, reason: badArg };
+  try {
+    const day = await loadTechDayForSharedCheck(conn, {
+      dateStr, techId, excludeStatuses, shift, loadShift: enforceReturnBySix,
+    });
+    const excluded = new Set((excludeServiceIds || []).map(String));
+    if (replaceServiceId != null) excluded.add(String(replaceServiceId));
+    const liveStops = day.stops.filter((s) => !excluded.has(String(s.id)));
+    const byId = new Map(liveStops.map((s) => [String(s.id), s]));
+    const normalizedCand = attachRampIfMissing({
+      ...candidateStop,
+      visit_id: candidateStop.visit_id ?? null,
+      service_address_line1: candidateStop.service_address_line1 ?? null,
+    }, day.rampExtraMinutes);
+    if (!allClashesAreCoVisitPartners(clashIds, byId, normalizedCand, techId)) {
+      return { fits: false, reason: 'non_covisit_clash' };
+    }
+    return runCoVisitRouteCheck({ liveStops, normalizedCand, day, enforceReturnBySix, candidateId });
+  } catch {
+    return { fits: false, reason: 'verification_error' };
+  }
+}
+
+/**
  * Resolve divergence-guarded coordinates AND effective premise columns for one
  * scheduled service (independent of GATE_SLOT_TRAVEL_GAP). Premise columns let
  * rebooker shared-hour checks match unstamped same-house co-visits identically
@@ -680,6 +793,8 @@ module.exports = {
   canShareHour,
   packingPolicyForTech,
   isHardConflictRow,
+  isSamePremiseSameHourPartner,
+  coVisitSpillsIntoBlock,
   collapsePhysicalStops,
   checkSharedHourOccupancy,
   arrivalsKeepMargin,
@@ -688,5 +803,6 @@ module.exports = {
   loadTechDayForSharedCheck,
   loadServiceCoordsForSharedCheck,
   verifyTechDaySharedHours,
+  verifyTechDayCoVisitSameHour,
   verifyNonOverlappingReturnCutoff,
 };
