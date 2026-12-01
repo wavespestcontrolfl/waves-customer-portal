@@ -4627,6 +4627,14 @@ function applyPalmReplayCadence(treatmentType, appsPerYear, intervalMonths, repl
   return { appsPerYear, intervalMonths };
 }
 
+function resolveTierBasePrice(treatmentType, tierPrice, options) {
+  const savedRate = Number(options.legacyComboPricePerPalmReplay);
+  if (treatmentType === 'combo' && options.legacyComboReplay === true && Number.isFinite(savedRate) && savedRate > 0) {
+    return savedRate;
+  }
+  return tierPrice;
+}
+
 function pricePalmInjection(property, options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new Error('Palm injection options are required');
@@ -4664,19 +4672,20 @@ function pricePalmInjection(property, options) {
     const tier = getTierByPalmSize(treatment, palmSize);
     appsPerYear = treatment.defaultAppsPerYear;
 
+    const baseTierPrice = resolveTierBasePrice(treatmentType, tier.pricePerPalm, options);
     const quoteFlags = treatment.quoteBasedWhen || [];
     const requiresQuotePrice = quoteFlags.some(flag => options[flag] === true);
     if (requiresQuotePrice) {
       if (isMissingPrice(customPricePerPalm)) {
         throw new Error(`customPricePerPalm is required for quote-based ${treatmentType} palm pricing`);
       }
-      const quotePrice = resolveQuotePrice(customPricePerPalm, tier.pricePerPalm);
+      const quotePrice = resolveQuotePrice(customPricePerPalm, baseTierPrice);
       pricePerPalm = quotePrice.pricePerPalm;
       quoteFloorApplied = quotePrice.quoteFloorApplied;
       customPriceProvided = quotePrice.customPriceProvided;
       quoteBased = true;
     } else {
-      pricePerPalm = tier.pricePerPalm;
+      pricePerPalm = baseTierPrice;
     }
   } else if (treatmentType === 'fungal') {
     if (options.diagnosisConfirmed !== true) {

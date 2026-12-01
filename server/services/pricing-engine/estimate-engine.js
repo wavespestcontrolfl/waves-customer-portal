@@ -1324,13 +1324,13 @@ function mosquitoTwoAcreProperty(property, base) {
 
 function palmReplayOverridesFor(input) {
   if (Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('palm_injection')) {
-    return { minPerVisit: undefined, legacyComboReplay: false, appsPerYearReplay: undefined };
+    return { minPerVisit: undefined, legacyComboReplay: false, legacyComboPricePerPalmReplay: undefined, appsPerYearReplay: undefined };
   }
   const legacyComboReplay = input?.palmLegacyComboReplay === true;
   return {
     minPerVisit: input?.palmMinPerVisitReplay,
     legacyComboReplay,
-    ...(legacyComboReplay ? { treatmentType: 'combo' } : {}),
+    ...(legacyComboReplay ? { treatmentType: 'combo', legacyComboPricePerPalmReplay: input?.palmLegacyComboPricePerPalmReplay } : {}),
     appsPerYearReplay: input?.palmAppsPerYearReplay,
   };
 }

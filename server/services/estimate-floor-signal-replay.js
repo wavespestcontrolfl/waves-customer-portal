@@ -681,15 +681,20 @@ function inferRemovedPalmAppsPerYear(saved, palmRemoval) {
 
 const LEGACY_COMBO_PRICE_BY_SIZE = Object.freeze({ small: 65, medium: 75, large: 95 });
 
-function isSavedLegacyComboPalm(saved, palm, palmRemoval) {
-  if (!palm && !palmRemoval) return false;
-  if (palmRemoval?.provenance?.floorSignals?.palmLegacyComboReplay === true) return true;
-  if (palm?.treatmentType === 'combo') return true;
-  if (/nutrition\s*\+\s*insecticide/i.test(String(palm?.treatmentLabel || palm?.detail || ''))) return true;
-  if (savedPalmInputOptions(saved)?.treatmentType === 'combo') return true;
-  const size = String(palm?.palmSize || '').toLowerCase();
-  return !palm?.treatmentType && !palm?.treatmentLabel && size in LEGACY_COMBO_PRICE_BY_SIZE
-    && Number(palm?.pricePerPalm) === LEGACY_COMBO_PRICE_BY_SIZE[size];
+function matchesLegacyComboSnapshot(palm) {
+  if (!palm) return false;
+  if (palm.treatmentType === 'combo') return true;
+  if (/nutrition\s*\+\s*insecticide/i.test(String(palm.treatmentLabel || palm.detail || ''))) return true;
+  if (palm.treatmentType || palm.treatmentLabel) return false;
+  const size = String(palm.palmSize || '').toLowerCase();
+  return size in LEGACY_COMBO_PRICE_BY_SIZE && Number(palm.pricePerPalm) === LEGACY_COMBO_PRICE_BY_SIZE[size];
+}
+
+function isSavedLegacyComboPalm(saved, palm, removedSignals) {
+  if (removedSignals.palmLegacyComboReplay === true) return true;
+  if (matchesLegacyComboSnapshot(palm)) return true;
+  const inputPalm = savedPalmInputOptions(saved);
+  return Boolean(inputPalm && inputPalm.treatmentType === 'combo');
 }
 
 function findSavedPalmArtifacts(estData) {
@@ -703,7 +708,7 @@ function findSavedPalmArtifacts(estData) {
 }
 
 function savedPalmReplaySignals(estData) {
-  // Precision, per-visit minimum, quote-time frequency, and retired combo flag are replay state:
+  // Precision, per-visit minimum, quote-time frequency, and retired combo rate are replay state:
   // prefer the mapped snapshot, falling back to the server-recorded opt-out removal event. Always
   // overwrite any input-claimed values, even when there is no saved palm evidence.
   const { saved, palm, palmRemoval } = findSavedPalmArtifacts(estData);
@@ -712,11 +717,14 @@ function savedPalmReplaySignals(estData) {
   const palmMode = palm ? palm.annualRounding : removedSignals.palmAnnualRounding;
   const savedMinimum = Number(palm ? palm.minPerVisit : removedSignals.palmMinPerVisitReplay);
   const savedApps = palm ? inferSavedPalmAppsPerYear(palm) : (palmRemoval ? inferRemovedPalmAppsPerYear(saved, palmRemoval) : undefined);
+  const legacyCombo = hasPalm && isSavedLegacyComboPalm(saved, palm, removedSignals);
+  const savedComboRate = Number(palm ? palm.pricePerPalm : removedSignals.palmLegacyComboPricePerPalmReplay);
   return {
     palmAnnualRounding: hasPalm ? (palmMode === 'cents' ? 'cents' : 'whole') : undefined,
     palmMinPerVisitReplay: savedMinimum > 0 ? savedMinimum : undefined,
     palmAppsPerYearReplay: savedApps > 0 ? savedApps : undefined,
-    palmLegacyComboReplay: isSavedLegacyComboPalm(saved, palm, palmRemoval) ? true : undefined,
+    palmLegacyComboReplay: legacyCombo ? true : undefined,
+    palmLegacyComboPricePerPalmReplay: legacyCombo && savedComboRate > 0 ? savedComboRate : undefined,
   };
 }
 

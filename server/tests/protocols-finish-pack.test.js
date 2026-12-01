@@ -194,6 +194,16 @@ describe('Palm injection label-conflict price fixes (owner 2026-12-01)', () => {
     expect(replayedDefaultedReq.serverTotals.annualTotal).toBe(300);
     expect(replayedDefaultedReq.serverResult.results.injection.treatmentLabel).toBe('Nutrition + Insecticide');
 
+    // Persisted combo estimate with an office-configured custom rate ($90/palm) replays at $360, not the $300 default.
+    const savedConfiguredCombo = {
+      engineInputs: { ...baseInputs, services: { palm: { treatmentType: 'combo', palmCount: 2, palmSize: 'medium' } } },
+      result: { results: { injection: { palms: 2, ann: 360, perVisit: 180, pricePerPalm: 90, appsPerYear: 2, palmSize: 'medium', treatmentLabel: 'Nutrition + Insecticide', annualRounding: 'cents' } } },
+    };
+    const replayedConfiguredCombo = await serverRecomputeFromEstimateData(savedConfiguredCombo, { needsSync: () => false, replaySavedPricingKnobs: true });
+    expect(replayedConfiguredCombo.recomputed).toBe(true);
+    expect(replayedConfiguredCombo.serverTotals.annualTotal).toBe(360);
+    expect(replayedConfiguredCombo.serverResult.results.injection.pricePerPalm).toBe(90);
+
     // Fresh engineRequest omitting treatmentType defaults to insecticide ($110/yr for 2 medium palms @ 1/yr).
     const freshDefaultedReq = await serverRecomputeFromEstimateData({
       engineRequest: savedDefaultedEngineRequest.engineRequest,

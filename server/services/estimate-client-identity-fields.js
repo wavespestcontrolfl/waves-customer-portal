@@ -77,6 +77,7 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'palmMinPerVisitReplay',
   'palmAppsPerYearReplay',
   'palmLegacyComboReplay',
+  'palmLegacyComboPricePerPalmReplay',
   // The services a legacy estimate priced under the current rules (added by a revision): server-derived from its stamp.
   'currentRulesServices',
   // Year-1 no-5% annual prepay policy (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27): server-derived from the gate or saved stamp.
