@@ -6286,10 +6286,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               if (!visit?.date) return;
               setApptDate(visit.date);
               if (visit.wholeHourStart) setWindowStart(visit.wholeHourStart);
-              if (visit.technicianId && !addressOnlyTimes) {
-                setTechMode('choose');
-                setTechId(visit.technicianId);
-              }
+              adoptChipTechnician(visit);
             }}
             style={{ marginBottom: 10 }}
           />

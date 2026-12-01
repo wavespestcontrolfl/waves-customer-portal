@@ -3,7 +3,7 @@
  */
 const { nearbyPropertyVisits, normalizeWholeHour } = require('../services/nearby-property-visits');
 
-function makeDb(rows, { properties = [] } = {}) {
+function makeDb(rows, { properties = [], arrivalByServiceId = {} } = {}) {
   const calls = [];
   const fn = (table) => {
     const entry = { table, where: [], whereNotIn: [], whereNull: [] };
@@ -25,7 +25,13 @@ function makeDb(rows, { properties = [] } = {}) {
     };
     return chain;
   };
-  fn.raw = jest.fn((sql) => sql);
+  fn.raw = jest.fn((sql, bindings) => {
+    if (String(sql).includes('reservation_arrival_start')) {
+      const id = Array.isArray(bindings) ? bindings[0] : null;
+      return Promise.resolve({ rows: [{ window_start: arrivalByServiceId[id] || null }] });
+    }
+    return sql;
+  });
   fn._calls = calls;
   return fn;
 }
@@ -112,5 +118,54 @@ describe('nearbyPropertyVisits (14-day booking heads-up)', () => {
     });
     const ssCall = db._calls.find((c) => c.table === 'scheduled_services as ss');
     expect(ssCall.where).toContainEqual(['ss.technician_id', 'tech-2']);
+  });
+
+  test('resolves canonical reservation_arrival_start for sequential combined-booking members', async () => {
+    const stamp = {
+      version: 1,
+      scheduledDate: '2026-12-14',
+      arrivalWindowStart: '09:00',
+      allocatedServiceIds: ['v-member-1', 'v-member-2'],
+    };
+    const rows = [
+      {
+        id: 'v-member-1',
+        property_id: 'prop-1',
+        technician_id: 'tech-adam',
+        technician_name: 'Adam',
+        service_type: 'General Pest Control',
+        status: 'confirmed',
+        scheduled_day: '2026-12-14',
+        window_start: '09:00:00',
+        reservation_service_mix: stamp,
+        estimated_duration_minutes: 60,
+      },
+      {
+        id: 'v-member-2',
+        property_id: 'prop-1',
+        technician_id: 'tech-adam',
+        technician_name: 'Adam',
+        service_type: 'Lawn Care',
+        status: 'confirmed',
+        scheduled_day: '2026-12-14',
+        window_start: '10:00:00',
+        reservation_service_mix: stamp,
+        estimated_duration_minutes: 60,
+      },
+    ];
+    const db = makeDb(rows, {
+      arrivalByServiceId: { 'v-member-1': '09:00:00', 'v-member-2': '09:00:00' },
+    });
+    const result = await nearbyPropertyVisits(db, 'cust-1', {
+      date: '2026-12-10',
+      today: '2026-12-01',
+      propertyId: 'prop-1',
+      premiseMatcher: () => true,
+    });
+
+    expect(result.visits).toHaveLength(2);
+    expect(result.visits[0]).toMatchObject({ id: 'v-member-1', windowStart: '09:00', wholeHourStart: '09:00' });
+    expect(result.visits[1]).toMatchObject({ id: 'v-member-2', windowStart: '09:00', wholeHourStart: '09:00' });
+    expect(db.raw).toHaveBeenCalledWith('SELECT reservation_arrival_start(?) AS window_start', ['v-member-2']);
   });
 });

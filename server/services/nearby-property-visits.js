@@ -7,6 +7,7 @@
 // window & one reminder, $0/mo, read-only & non-blocking).
 
 const { etDateString } = require('../utils/datetime-et');
+const { arrivalStartForService } = require('./reservation-arrival');
 const { excludeHeld } = require('./visit-hold');
 
 const NEARBY_WINDOW_DAYS = 14;
@@ -45,6 +46,7 @@ const STAMP_COLUMNS = [
   'ss.status',
   'ss.window_start',
   'ss.window_end',
+  'ss.reservation_service_mix',
   'ss.estimated_duration_minutes',
   'ss.service_address_line1',
   'ss.service_address_line2',
@@ -58,6 +60,23 @@ async function soleActivePropertyIdReadOnly(db, customerId) {
     .limit(2)
     .select('id');
   return rows.length === 1 ? rows[0].id : null;
+}
+
+async function formatNearbyVisit(db, r, anchor) {
+  const resolvedStart = await arrivalStartForService(db, r);
+  const start = resolvedStart ? String(resolvedStart).slice(0, 5) : null;
+  return {
+    id: r.id,
+    date: r.scheduled_day,
+    daysApart: Math.abs(daysBetween(anchor, r.scheduled_day)),
+    windowStart: start,
+    wholeHourStart: normalizeWholeHour(start),
+    serviceType: r.service_type || 'Scheduled Service',
+    status: r.status || 'pending',
+    technicianId: r.technician_id || null,
+    technicianName: r.technician_name || null,
+    estimatedDurationMinutes: Number(r.estimated_duration_minutes) || null,
+  };
 }
 
 /**
@@ -108,23 +127,9 @@ async function nearbyPropertyVisits(db, customerId, {
     .limit(QUERY_LIMIT)
     .select(...STAMP_COLUMNS, 'tech.name as technician_name', dayCol);
 
-  const visits = (rows || [])
-    .filter((row) => inPremise(row))
-    .map((r) => {
-      const start = r.window_start ? String(r.window_start).slice(0, 5) : null;
-      return {
-        id: r.id,
-        date: r.scheduled_day,
-        daysApart: Math.abs(daysBetween(anchor, r.scheduled_day)),
-        windowStart: start,
-        wholeHourStart: normalizeWholeHour(start),
-        serviceType: r.service_type || 'Scheduled Service',
-        status: r.status || 'pending',
-        technicianId: r.technician_id || null,
-        technicianName: r.technician_name || null,
-        estimatedDurationMinutes: Number(r.estimated_duration_minutes) || null,
-      };
-    })
+  const matched = (rows || []).filter((row) => inPremise(row));
+  const formatted = await Promise.all(matched.map((r) => formatNearbyVisit(db, r, anchor)));
+  const visits = formatted
     .sort((a, b) => a.daysApart - b.daysApart
       || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)
       || String(a.windowStart || '99:99').localeCompare(String(b.windowStart || '99:99')))
