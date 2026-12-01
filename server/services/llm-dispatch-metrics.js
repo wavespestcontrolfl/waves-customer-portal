@@ -129,6 +129,21 @@ const EVENT_DRIVEN_POLICIES = new Set(['imageScreen', 'visionAnalysis', 'callExt
 // one set.
 const SILENCE_EXPECTED_POLICIES = new Set([...RETIRED_POLICIES, ...BACKUP_ONLY_POLICIES]);
 
+// Policies whose only daily callers are behind a gate that can be paused by
+// the owner. While that gate is off, silence is intentional (day_agreement
+// was removed in #8616, leaving the autonomous content pipeline as the only
+// daily deepAnalysis caller). Failures and fallback spikes still report.
+function pausedByGatePolicies() {
+  const paused = new Set();
+  if (process.env.GATE_AUTONOMOUS_CONTENT !== 'true') paused.add('deepAnalysis');
+  return paused;
+}
+
+function isSilenceExpectedPolicy(policy, extraSilenceExpected) {
+  return SILENCE_EXPECTED_POLICIES.has(policy)
+    || Boolean(extraSilenceExpected && extraSilenceExpected.has(policy));
+}
+
 // Synthetic policy used only by the write-path probe; inserted and deleted
 // within probeRecorder, and excluded from stats so a failed cleanup can never
 // masquerade as a real policy in the digest.
@@ -1024,7 +1039,7 @@ function allProvidersFailedDetail(s) {
   return `${s.failed} of ${s.total} calls failed on BOTH providers (callers fell back to safe copy or errored)`;
 }
 
-function detectExceptions(yesterdayStats, priorWeekStats, recorderIssue = null, absenceJudgeable = true, recentActivePolicies = null) {
+function detectExceptions(yesterdayStats, priorWeekStats, recorderIssue = null, absenceJudgeable = true, recentActivePolicies = null, extraSilenceExpected = null) {
   const exceptions = [];
 
   // Recording health FIRST — without it, "no email" is ambiguous between
@@ -1073,7 +1088,7 @@ function detectExceptions(yesterdayStats, priorWeekStats, recorderIssue = null, 
   const yesterdayByPolicy = new Map(yesterdayStats.map((s) => [s.policy, s]));
   for (const w of (recorderIssue || !absenceJudgeable) ? [] : priorWeekStats) {
     if (EPISODIC_LANE_RE.test(w.policy)) continue; // one-shot lanes go quiet by design
-    if (SILENCE_EXPECTED_POLICIES.has(w.policy)) continue; // call removed on purpose, or backup-only
+    if (isSilenceExpectedPolicy(w.policy, extraSilenceExpected)) continue; // retired, backup-only, or caller gate paused
     if (w.total < SILENT_MIN_WEEKLY || yesterdayByPolicy.has(w.policy)) continue;
     // Cadence split: near-daily policies (or legacy stats without activeDays)
     // alarm on one zero day; bursty or low-volume ones need the whole recent
@@ -1265,6 +1280,7 @@ async function evaluateDigestDay(db, daysAgo) {
   const exceptions = detectExceptions(
     yesterdayStats, priorWeekStats, recorderIssue, heartbeats >= MIN_DAY_COVERAGE,
     new Set(recentStats.map((s) => s.policy)),
+    pausedByGatePolicies(),
   );
   return { day, exceptions };
 }
@@ -1447,5 +1463,5 @@ module.exports = {
   BACKUP_ONLY_POLICIES,
   EVENT_DRIVEN_POLICIES,
   SILENT_CONSECUTIVE_DAYS,
-  _private: { loadStats, emailExceptions, missedDigestDays, DIGEST_BOOKMARK_KEY, MAX_BACKFILL_DAYS },
+  _private: { loadStats, emailExceptions, missedDigestDays, pausedByGatePolicies, DIGEST_BOOKMARK_KEY, MAX_BACKFILL_DAYS },
 };

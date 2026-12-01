@@ -505,6 +505,25 @@ describe('llm-dispatch-metrics', () => {
         .toEqual([expect.objectContaining({ policy: 'callExtractionV1Backup', kind: 'all_providers_failed' })]);
     });
 
+    it('never flags extraSilenceExpected policies as gone silent, while still reporting failures and fallback spikes', () => {
+      const { detectExceptions, DAILY_CADENCE_MIN_DAYS } = load();
+      const live = [{ policy: 'report', total: 30, fallbacks: 0, failed: 0 }];
+      const priorWeek = [
+        { policy: 'deepAnalysis', total: 40, activeDays: DAILY_CADENCE_MIN_DAYS },
+        { policy: 'contentDraft', total: 40, activeDays: DAILY_CADENCE_MIN_DAYS },
+        { policy: 'report', total: 200, activeDays: 7 },
+      ];
+      const out = detectExceptions(live, priorWeek, null, true, new Set(['report']), new Set(['deepAnalysis']));
+      expect(out).toEqual([expect.objectContaining({ policy: 'contentDraft', kind: 'gone_silent' })]);
+
+      const failing = [...live, { policy: 'deepAnalysis', total: 6, fallbacks: 2, failed: 1 }];
+      const failOut = detectExceptions(failing, [{ policy: 'deepAnalysis', total: 40, activeDays: DAILY_CADENCE_MIN_DAYS }], null, true, new Set(['report', 'deepAnalysis']), new Set(['deepAnalysis']));
+      expect(failOut.map((e) => `${e.policy}:${e.kind}`)).toEqual([
+        'deepAnalysis:all_providers_failed',
+        'deepAnalysis:fallback_rate',
+      ]);
+    });
+
     it('gives a low-volume policy the quiet-days grace even when it ran on most days', () => {
       // Ask Waves pattern (2026-11-04 false alarm): 18 calls over 5 of 7 days,
       // 11 of them one morning, then one empty day. Below
@@ -1000,6 +1019,41 @@ describe('llm-dispatch-metrics', () => {
       await expect(runLlmDispatchDigest()).rejects.toThrow(/digest email failed.*smtp down/);
       // Retention pruning is independent of delivery and must still have run.
       expect(prune.del).toHaveBeenCalled();
+    });
+
+    it('skips gone_silent for deepAnalysis when GATE_AUTONOMOUS_CONTENT is off, and flags it when enabled', async () => {
+      process.env.GATE_LLM_DISPATCH_METRICS = 'true';
+      process.env.GATE_AUTONOMOUS_CONTENT = 'false';
+      const retire = jest.fn(async () => 1);
+      jest.doMock('../services/ops-digest-fall-off', () => ({ retireIfClean: retire }));
+      try {
+        armDb({
+          yesterdayRows: [{ policy: 'report', total: '30', fallbacks: '0', failed: '0' }],
+          priorRows: [
+            { policy: 'deepAnalysis', total: '17', activeDays: '4' },
+            { policy: 'report', total: '200', activeDays: '7' },
+          ],
+          recentRows: [{ policy: 'report', total: '30', fallbacks: '0', failed: '0' }],
+        });
+        const { runLlmDispatchDigest } = load();
+        const pausedOut = await runLlmDispatchDigest();
+        expect(pausedOut.exceptions).toEqual([]);
+        expect(retire).toHaveBeenCalledWith('llm-dispatch-exceptions', { lockKey: 'ops-digest:llm-dispatch-exceptions' });
+
+        process.env.GATE_AUTONOMOUS_CONTENT = 'true';
+        mockEmailSend.mockResolvedValue({ ok: true });
+        armDb({
+          yesterdayRows: [{ policy: 'report', total: '30', fallbacks: '0', failed: '0' }],
+          priorRows: [
+            { policy: 'deepAnalysis', total: '17', activeDays: '4' },
+            { policy: 'report', total: '200', activeDays: '7' },
+          ],
+          recentRows: [{ policy: 'report', total: '30', fallbacks: '0', failed: '0' }],
+        });
+        const { runLlmDispatchDigest: runEnabled } = load();
+        const liveOut = await runEnabled();
+        expect(liveOut.exceptions).toEqual([expect.objectContaining({ policy: 'deepAnalysis', kind: 'gone_silent' })]);
+      } finally { jest.dontMock('../services/ops-digest-fall-off'); }
     });
   });
   describe('served model for fast-speed Anthropic calls', () => {
