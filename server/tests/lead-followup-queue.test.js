@@ -232,6 +232,7 @@ describe('getFollowUpQueue ranking & filtering', () => {
       email_suppressions: [chain({ first: null })],
       newsletter_subscribers: [chain({ first: null })],
       notification_prefs: [chain({ first: null })],
+      customers: [chain({ result: [] })],
       estimates: [chain({ first: null })],
       lead_followup_winback_sends: [
         chain({ first: { cnt: '0' } }), // weekly cap count in loadWinbackBucket
@@ -369,6 +370,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       email_suppressions: [chain({ first: null })],
       newsletter_subscribers: [chain({ first: null })],
       notification_prefs: [chain({ first: null })],
+      customers: [chain({ result: [] })],
       estimates: [chain({ first: null })],
       lead_followup_winback_sends: [
         chain({ first: { cnt: '0' } }), // weekly cap count under advisory lock
@@ -443,6 +445,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       email_suppressions: [chain({ first: null })],
       newsletter_subscribers: [chain({ first: null })],
       notification_prefs: [chain({ first: null })],
+      customers: [chain({ result: [] })],
       estimates: [chain({ first: null })],
       lead_followup_winback_sends: [
         chain({ first: { cnt: '0' } }), // weekly cap count under advisory lock
@@ -484,6 +487,7 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
       email_suppressions: [chain({ first: null })],
       newsletter_subscribers: [chain({ first: null })],
       notification_prefs: [chain({ first: null })],
+      customers: [chain({ result: [] })],
       estimates: [chain({ first: null })],
       lead_followup_winback_sends: [
         chain({ first: { cnt: '0' } }),
@@ -579,5 +583,33 @@ describe('dismissFollowUpItem & approveAndSendWinback', () => {
     });
     const rPrefs = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam', now });
     expect(rPrefs.results[0]).toMatchObject({ status: 'skipped', reason: 'prefs_opted_out' });
+
+    // 6. Unlinked lead (customer_id = null) sharing email with an active customer is blocked as existing_customer
+    setDbQueues({
+      lead_followup_winback_sends: [chain({ first: { cnt: '0' } })],
+      leads: [chain({
+        first: {
+          id: LEAD_PEST, customer_id: null, estimate_id: null, first_name: 'Pat', last_name: 'Pest',
+          phone: '+19415550100', email: 'pat@example.invalid', status: 'unresponsive', lost_reason: 'no_response',
+          converted_at: null, is_commercial: false, service_interest: 'General pest', service_key: 'pest',
+          extracted_data: null, created_at: created30dAgo,
+        },
+      })],
+      lead_followup_dismissals: [chain({ first: null })],
+      email_suppressions: [chain({ first: null })],
+      newsletter_subscribers: [chain({ first: null })],
+      notification_prefs: [chain({ first: null })],
+      customers: [chain({
+        result: [{
+          id: '88888888-8888-4888-8888-888888888888',
+          deleted_at: null,
+          pipeline_stage: 'active_customer',
+          email: 'pat@example.invalid',
+          phone: '+19415550199',
+        }],
+      })],
+    });
+    const rActiveCust = await approveAndSendWinback({ leadIds: [LEAD_PEST], actor: 'Adam', now });
+    expect(rActiveCust.results[0]).toMatchObject({ status: 'skipped', reason: 'existing_customer' });
   });
 });

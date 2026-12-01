@@ -400,25 +400,45 @@ function basicLeadWinbackBlock(lead, email, now) {
   return winbackAgeBlock(lead, now);
 }
 
-async function customerWinbackBlock(conn, customerId, email) {
+function linkedCustomerMismatch(rows, customerId, email) {
   if (!customerId) return null;
-  const cust = await conn('customers')
-    .where({ id: customerId })
-    .first('id', 'deleted_at', 'pipeline_stage', 'email', 'phone');
-  if (cust && cust.deleted_at) return 'customer_deleted';
-  if (cust && CUSTOMER_STAGES.includes(cust.pipeline_stage)) return 'existing_customer';
-  if (cust && cust.email && normalizeEmail(cust.email) !== email) return 'email_mismatch';
-  if (cust && cust.phone) {
-    const custDnc = await checkStaffDnc({ customer: { phone: cust.phone }, database: conn });
+  const linked = rows.find((r) => String(r.id) === String(customerId));
+  if (linked && linked.deleted_at) return 'customer_deleted';
+  if (linked && linked.email && normalizeEmail(linked.email) !== email) return 'email_mismatch';
+  return null;
+}
+
+async function customerRecordsWinbackBlock(conn, rows, customerId) {
+  const liveRows = rows.filter((r) => !r.deleted_at);
+  if (liveRows.some((r) => CUSTOMER_STAGES.includes(r.pipeline_stage))) return 'existing_customer';
+  const phones = [...new Set(liveRows.map((r) => r.phone).filter(Boolean))];
+  for (const phone of phones) {
+    const custDnc = await checkStaffDnc({ customer: { phone }, database: conn });
     if (custDnc === EMAIL_ELIGIBILITY_REASONS.STAFF_DNC) return 'staff_dnc';
   }
-  const paid = await conn('invoices').where({ customer_id: customerId, status: 'paid' }).first('id');
+  const ids = [...new Set([customerId, ...liveRows.map((r) => r.id)].filter(Boolean))];
+  if (!ids.length) return null;
+  const paid = await conn('invoices').whereIn('customer_id', ids).where({ status: 'paid' }).first('id');
   if (paid) return 'paid_customer';
   const booked = await conn('scheduled_services')
-    .where({ customer_id: customerId })
+    .whereIn('customer_id', ids)
     .whereNotIn('status', NON_LIVE_APPOINTMENT_STATUSES)
     .first('id');
   return booked ? 'visit_booked' : null;
+}
+
+async function customerWinbackBlock(conn, customerId, email) {
+  const rows = await conn('customers')
+    .where((q) => {
+      if (customerId) q.where('id', customerId);
+      q.orWhereRaw("LOWER(BTRIM(COALESCE(email, ''))) = ?", [email]);
+    })
+    .select('id', 'deleted_at', 'pipeline_stage', 'email', 'phone');
+  if (!Array.isArray(rows) || !rows.length) {
+    return customerId ? customerRecordsWinbackBlock(conn, [], customerId) : null;
+  }
+  return linkedCustomerMismatch(rows, customerId, email)
+    || customerRecordsWinbackBlock(conn, rows, customerId);
 }
 
 async function mailboxPrefsWinbackBlock(conn, customerId, email) {
