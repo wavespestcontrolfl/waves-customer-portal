@@ -42,6 +42,7 @@ const OPEN_CALENDAR = Object.freeze({ start: DAY_OPEN, end: DAY_CLOSE, closed: n
 
 const LEAD_SLA_ROLLING_KEY = 'lead-speed-sla-rolling';
 const UNSENT_DRAFTS_KEY_PREFIX = 'unsent-draft-quotes-eod';
+const SHARED_IDENTITY_SKIP_REASONS = new Set(['shared_phone', 'shared_email', 'multiple_open_leads_for_customer']);
 
 const CHANNEL_LABEL = Object.freeze({
   website_quote: 'website quote',
@@ -221,6 +222,89 @@ async function hasCustomerQuoteHandoff(conn, customerId, inboundAt) {
   return Boolean(row);
 }
 
+// When one person submits duplicate digital leads (e.g. web form + quote wizard)
+// linked to the same customer_id, lead-contact-sync conservatively skips mutating
+// leads.status because multiple open leads share the phone/customer. For the
+// read-only SLA alarm, a verified human call or delivered staff text tied to that
+// exact customer_id after the lead arrived still proves first contact occurred.
+async function loadCustomerHumanContacts(conn, sharedLeads) {
+  const customerIds = [...new Set(sharedLeads.map((l) => (l.customer_id == null ? null : String(l.customer_id))).filter(Boolean))];
+  if (!customerIds.length) return new Map();
+  const earliestMs = Math.min(...sharedLeads.map((l) => asTime(leadInboundAt(l))).filter(Number.isFinite));
+  if (!Number.isFinite(earliestMs)) return new Map();
+  const earliest = new Date(earliestMs);
+  const { operatorReplySql, smsDeliveredSql, personCallBackSql } = require('./staff-contact');
+  const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+  const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+  const { callEndedAtSql, callStartedAtSql } = require('./sms-pending-conversations');
+  const started = callStartedAtSql('cl');
+  const ended = callEndedAtSql('cl');
+
+  const [calls, texts] = await Promise.all([
+    whereNotSandboxCall(conn('call_log as cl'), 'cl.source')
+      .where('cl.status', 'completed')
+      .whereIn('cl.customer_id', customerIds)
+      .whereIn('cl.direction', ['inbound', 'outbound'])
+      .whereRaw(`${started} > ?`, [earliest])
+      .whereRaw(`${ended} IS NOT NULL`)
+      .where((connected) => connected
+        .where((placed) => placed.where('cl.direction', 'outbound').whereRaw(personCallBackSql('cl')))
+        .orWhere((answered) => answered.where('cl.direction', 'inbound').where('cl.answered_by', 'human')))
+      .select(
+        'cl.id', 'cl.customer_id', 'cl.twilio_call_sid',
+        conn.raw(`${started} as at`),
+        conn.raw("cl.metadata->>'lead_id' as origin_lead_id"),
+        conn.raw("cl.metadata->>'relay_lead_id' as relay_lead_id"),
+      ),
+    excludeUnresolvedSendReservations(conn('sms_log as os').where('os.direction', 'outbound'), 'os')
+      .whereIn('os.customer_id', customerIds)
+      .whereRaw(operatorReplySql('os'))
+      .whereRaw(smsDeliveredSql('os'))
+      .where('os.created_at', '>', earliest)
+      .select('os.id', 'os.customer_id', 'os.created_at as at'),
+  ]);
+
+  const byCustomer = new Map();
+  const push = (cid, item) => {
+    const key = String(cid);
+    const list = byCustomer.get(key) || [];
+    list.push(item);
+    byCustomer.set(key, list);
+  };
+  for (const c of calls || []) {
+    const atMs = asTime(c.at);
+    if (!Number.isFinite(atMs) || c.customer_id == null) continue;
+    push(c.customer_id, {
+      atMs,
+      originOf: [c.origin_lead_id, c.relay_lead_id, c.twilio_call_sid].filter(Boolean).map(String),
+    });
+  }
+  for (const t of texts || []) {
+    const atMs = asTime(t.at);
+    if (!Number.isFinite(atMs) || t.customer_id == null) continue;
+    push(t.customer_id, { atMs, originOf: [] });
+  }
+  return byCustomer;
+}
+
+function hasCustomerHumanContactAfter(lead, inboundMs, contactsByCustomer) {
+  if (lead.customer_id == null) return false;
+  const rows = contactsByCustomer.get(String(lead.customer_id));
+  if (!rows || !rows.length) return false;
+  const origins = [lead.id, lead.twilio_call_sid].filter(Boolean).map(String);
+  return rows.some((row) => row.atMs > inboundMs && !origins.some((o) => row.originOf.includes(o)));
+}
+
+async function addSharedIdentityCustomerContacts(conn, sharedLeads, contacted) {
+  if (!sharedLeads.length) return;
+  const contactsByCustomer = await loadCustomerHumanContacts(conn, sharedLeads);
+  for (const lead of sharedLeads) {
+    if (hasCustomerHumanContactAfter(lead, asTime(leadInboundAt(lead)), contactsByCustomer)) {
+      contacted.add(String(lead.id));
+    }
+  }
+}
+
 async function findContactedLeadIds(conn, candidates, { judgeLeadsFn = null } = {}) {
   const contacted = new Set();
   if (!candidates.length) return contacted;
@@ -240,6 +324,7 @@ async function findContactedLeadIds(conn, candidates, { judgeLeadsFn = null } = 
     loadDirectEstimateHandoffs(conn, remaining),
   ]);
 
+  const sharedForCustomerCheck = [];
   for (const lead of remaining) {
     const id = String(lead.id);
     const inboundMs = asTime(leadInboundAt(lead));
@@ -255,8 +340,13 @@ async function findContactedLeadIds(conn, candidates, { judgeLeadsFn = null } = 
     }
     if (lead.customer_id && await hasCustomerQuoteHandoff(conn, lead.customer_id, leadInboundAt(lead))) {
       contacted.add(id);
+      continue;
+    }
+    if (lead.customer_id && verdict && SHARED_IDENTITY_SKIP_REASONS.has(verdict.skip)) {
+      sharedForCustomerCheck.push(lead);
     }
   }
+  await addSharedIdentityCustomerContacts(conn, sharedForCustomerCheck, contacted);
   return contacted;
 }
 

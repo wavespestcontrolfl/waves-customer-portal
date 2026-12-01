@@ -1,13 +1,12 @@
 /**
- * GATE_DATA_HYGIENE_UI (dataHygieneReviewUi) controls the whole Hygiene review
- * API: gate off, every route answers 404 behind admin auth (so a dark gate
- * looks like an unshipped route); gate on, the admin reviews as before. The
- * knex stub resolves empty rows; no real DB.
+ * Admin data-hygiene review API auth & scanner gate checks (the review UI gate
+ * GATE_DATA_HYGIENE_UI was retired 2026-12-01; routes are always on for admins).
+ * The knex stub resolves empty rows; no real DB.
  */
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
-const mockGates = { dataHygieneReviewUi: false };
+const mockGates = {};
 jest.mock('../config/feature-gates', () => {
   const actual = jest.requireActual('../config/feature-gates');
   return {
@@ -57,42 +56,18 @@ const call = (base, method, path, headers = admin) => fetch(`${base}${path}`, {
   body: method === 'GET' ? undefined : JSON.stringify({}),
 });
 
-const ROUTES = [
-  ['GET', '/proposals'],
-  ['GET', '/metrics'],
-  ['POST', '/scan'],
-  ['POST', '/proposals/p1/approve'],
-  ['POST', '/proposals/p1/reject'],
-  ['POST', '/proposals/p1/reveal'],
-  ['POST', '/proposals/p1/revert'],
-];
-
-describe('admin-data-hygiene review gate', () => {
-  test('gate off: every route is 404 for an admin, auth still answers first', async () => {
-    mockGates.dataHygieneReviewUi = false;
+describe('admin-data-hygiene routes (always on for admins)', () => {
+  test('unauthenticated gets 401 and technician gets 403; admin reads metrics', async () => {
     await withServer(async (base) => {
-      for (const [method, path] of ROUTES) {
-        const res = await call(base, method, path);
-        expect([method, path, res.status]).toEqual([method, path, 404]);
-        expect(await res.json()).toEqual({ error: 'Not found' });
-      }
       expect((await call(base, 'GET', '/metrics', {})).status).toBe(401);
       expect((await call(base, 'GET', '/metrics', { Authorization: 'Bearer tech' })).status).toBe(403);
-    });
-  });
-
-  test('gate on: the admin reads metrics as before; a technician is still 403', async () => {
-    mockGates.dataHygieneReviewUi = true;
-    await withServer(async (base) => {
       const res = await call(base, 'GET', '/metrics');
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual(expect.objectContaining({ days: 30 }));
-      expect((await call(base, 'GET', '/metrics', { Authorization: 'Bearer tech' })).status).toBe(403);
     });
   });
 
-  test('gate on: the scan route reaches its own scanner gate instead of the review gate', async () => {
-    mockGates.dataHygieneReviewUi = true;
+  test('the scan route still enforces its own scanner gate', async () => {
     mockGates.dataHygieneScanner = false;
     await withServer(async (base) => {
       const res = await call(base, 'POST', '/scan');

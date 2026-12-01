@@ -22,6 +22,7 @@ beforeEach(() => { bellPolicy.bellAllowed.mockClear(); });
 const CLASS_ROWS = {
   'sms-draft-canary': { category: 'system', metadata: { dedupeKey: 'sms-draft-canary:smsDraftDefault', source: 'sms-draft-canary' } },
   'ops-reminder-broken': { category: 'system', metadata: { dedupeKey: 'ops-reminder-broken:tech-tips:2026-10-26', opsJob: null, opsKind: 'ask' } },
+  'siteone-programs-failed': { category: 'system', metadata: { dedupeKey: 'siteone-programs-failed:2026-12', area: 'System', who: 'claude' } },
   'gbp-sync-degraded': { category: 'review', metadata: { locationId: 'venice', reason: 'gbp_sync_degraded', cause: 'no_client' } },
   'gbp-sync-health-escalation': { category: 'review', metadata: { opsKey: 'gbp-sync-health', observedAt: '2026-10-26T10:00:00Z' } },
   'typed-decisions-review': { category: 'typed_decisions', metadata: { dedupeKey: 'typed-decisions-review:2026-11-02', lane: 'typed_decisions', severity: 'fyi', who: 'claude' } },

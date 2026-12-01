@@ -62,10 +62,6 @@ const SOURCE_LANE = Object.freeze({
   activity: Object.freeze({ content_run: 'blog_draft', sms_draft: 'sms_draft' }),
 });
 
-function readGateOn() {
-  return gateEnvValue('GATE_AGENT_CONTROL_READ');
-}
-
 // ── Windows ──────────────────────────────────────────────────────────
 
 function etStartOfDay(date) {
@@ -247,7 +243,6 @@ async function loadCost(window) {
 }
 
 async function loadQueueReasons() {
-  if (!gateEnvValue('GATE_ADMIN_OPS_QUEUE')) return [];
   try {
     const { getOpsQueue } = require('../ops-queue');
     const queue = await getOpsQueue();
@@ -493,7 +488,7 @@ function buildAreas({ areas, laneRows, window, ledger }) {
 }
 
 function phases() {
-  return { ledger: readGateOn(), runs: false, cost: llmCostTrackingLive(), verification: false };
+  return { ledger: true, runs: false, cost: llmCostTrackingLive(), verification: false };
 }
 
 function basisFor(window, cost = null) {
@@ -576,7 +571,6 @@ function badRequest(message) {
 module.exports = {
   readAreas,
   readLanes,
-  readGateOn,
   // One snapshot for a consumer that renders both views (ops/agents/agents-report.js).
   loadHub,
   // exported for tests

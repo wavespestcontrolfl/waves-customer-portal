@@ -502,6 +502,11 @@ describe('inventory-margin-watchdog (one-way read-only alerting with normalized 
     expect(snapSpike.alerted).toBe(true);
     expect(snapSpike.spikes).toHaveLength(1);
     expect(snapSpike.spikes[0].pctIncrease).toBe(30);
+    expect(raiseAdminAlert).toHaveBeenCalledWith(
+      'system',
+      expect.objectContaining({ area: 'Inventory', who: 'person', severity: 'needs-you' }),
+      expect.objectContaining({ bellDefault: true, dedupeKey: WATCHDOG_ALERT_KEY }),
+    );
 
     // Unavailable inventory table -> MUST NOT close alert; raises incomplete-check alert!
     closeAdminAlertKeys.mockClear();
