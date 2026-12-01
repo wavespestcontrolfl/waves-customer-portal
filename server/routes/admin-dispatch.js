@@ -5783,7 +5783,7 @@ router.post('/rain-out/batch-preview', requireAdmin, rainoutBatchMoverGate, asyn
 });
 
 const BATCH_COMMIT_BAD_REASONS = new Set([
-  'bad_date', 'past_date', 'date_too_far', 'bad_reason', 'bad_block', 'batch_key_required',
+  'bad_date', 'past_date', 'date_too_far', 'bad_reason', 'bad_block', 'batch_key_required', 'pick_link_requires_notify',
 ]);
 
 async function applyBatchRainOutSideEffects(req, result) {

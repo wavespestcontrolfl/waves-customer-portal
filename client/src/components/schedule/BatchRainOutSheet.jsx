@@ -95,7 +95,11 @@ function BatchControls({ targetDate, todayDate, tomorrowDate, setTargetDate, blo
   );
 }
 
-function MovableStopRow({ stop, checked, usePick, onToggleSelect, onTogglePick }) {
+function MovableStopRow({ stop, checked, usePick, notifyCustomer, onToggleSelect, onTogglePick }) {
+  const pickDisabled = !stop.pickLinkEligible || !checked || !notifyCustomer;
+  const pickTitle = !notifyCustomer
+    ? 'Turn on rain-out texts to send a Pick Link'
+    : (stop.pickLinkEligible ? 'Send self-pick link instead of packed slot' : (stop.pickLinkUnavailableReason || 'Not eligible for Pick Link'));
   return (
     <div className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
       <label className="flex items-center gap-2 min-w-[200px]">
@@ -106,7 +110,7 @@ function MovableStopRow({ stop, checked, usePick, onToggleSelect, onTogglePick }
         </span>
       </label>
       <div className="flex items-center gap-2">
-        {usePick ? (
+        {usePick && notifyCustomer ? (
           <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-medium">
             Send Pick Link (24h)
           </span>
@@ -120,13 +124,13 @@ function MovableStopRow({ stop, checked, usePick, onToggleSelect, onTogglePick }
           {stop.planMoves === 'whole_plan' ? 'Whole plan' : 'This visit'}
         </span>
         <label
-          className={`flex items-center gap-1 ${stop.pickLinkEligible ? 'text-zinc-700' : 'text-zinc-400'}`}
-          title={stop.pickLinkEligible ? 'Send self-pick link instead of packed slot' : (stop.pickLinkUnavailableReason || 'Not eligible for Pick Link')}
+          className={`flex items-center gap-1 ${!pickDisabled ? 'text-zinc-700' : 'text-zinc-400'}`}
+          title={pickTitle}
         >
           <input
             type="checkbox"
-            disabled={!stop.pickLinkEligible || !checked}
-            checked={usePick}
+            disabled={pickDisabled}
+            checked={Boolean(usePick && notifyCustomer)}
             onChange={(e) => onTogglePick(stop.serviceId, e.target.checked)}
           />
           Pick Link
@@ -224,6 +228,7 @@ function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyC
                 stop={stop}
                 checked={Boolean(selectedIds[stop.serviceId])}
                 usePick={Boolean(pickLinkIds[stop.serviceId])}
+                notifyCustomer={notifyCustomer}
                 onToggleSelect={toggleSelect}
                 onTogglePick={togglePick}
               />
@@ -240,7 +245,15 @@ function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyC
       )}
       <div className="flex flex-wrap gap-4 pt-2 border-t border-zinc-200 text-xs">
         <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={notifyCustomer} onChange={(e) => setNotifyCustomer(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={notifyCustomer}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setNotifyCustomer(checked);
+              if (!checked) setPickLinkIds({});
+            }}
+          />
           Send rain-out texts (held until 7:30 AM ET if early)
         </label>
         <label className="flex items-center gap-1.5">
@@ -332,8 +345,11 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
     setSubmitting(true);
     setError('');
     try {
-      const moves = chosenStops.filter((s) => !pickLinkIds[s.serviceId]).map((s) => ({ serviceId: s.serviceId, target: s.target }));
-      const sendPickLinkIds = chosenStops.filter((s) => s.pickLinkEligible && pickLinkIds[s.serviceId]).map((s) => s.serviceId);
+      const sendPickLinkIds = notifyCustomer
+        ? chosenStops.filter((s) => s.pickLinkEligible && pickLinkIds[s.serviceId]).map((s) => s.serviceId)
+        : [];
+      const pickIdSet = new Set(sendPickLinkIds);
+      const moves = chosenStops.filter((s) => !pickIdSet.has(s.serviceId)).map((s) => ({ serviceId: s.serviceId, target: s.target }));
       const res = await fetch(`${API_BASE}/admin/dispatch/rain-out/batch-commit`, {
         method: 'POST',
         headers: authHeaders(),

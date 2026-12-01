@@ -787,4 +787,45 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       serviceTypes: ['Lawn Care Service'], conn, todayEt: '2026-12-01', withCatalogKeysFn: fakeCatalogResolver,
     })).toBe(true);
   });
+
+  test('Codex Round 3: preserves scheduled_sms_log_id lineage on deferred replay and refuses Pick-Link when notifyCustomer is false', async () => {
+    const sendFn = jest.fn(async () => ({ sent: true }));
+    await RainOutBatch.replayDeferredBatchSms({
+      operator_approved_at: EARLY_MORNING_ET.toISOString(),
+      to_phone: '+19415551234',
+      message_body: 'Moved due to rain.',
+      customer_id: 'cust-1',
+      scheduled_service_id: 'svc-lineage',
+      scheduled_sms_log_id: 'sms-queue-row-42',
+      notificationEventKey: 'evt-key-42',
+      slot_scheduled_date: '2026-12-03',
+      slot_window_start: '08:00',
+    }, { now: AT_0730_ET, sendFn });
+    expect(sendFn).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({
+        scheduled_sms_log_id: 'sms-queue-row-42',
+        notificationEventKey: 'evt-key-42',
+      }),
+    }));
+
+    const conn = makeFakeConn();
+    const handOffSpy = jest.fn();
+    const res = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-pick-no-notify',
+      moves: [],
+      sendPickLinkIds: ['svc-pick-1'],
+      notifyCustomer: false,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rainOut: { handOffToCustomer: handOffSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [makeStop({ id: 'svc-pick-1' })],
+      },
+    });
+    expect(res).toEqual({ ok: false, reason: 'pick_link_requires_notify' });
+    expect(handOffSpy).not.toHaveBeenCalled();
+  });
 });

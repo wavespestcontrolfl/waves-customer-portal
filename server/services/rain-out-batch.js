@@ -614,10 +614,25 @@ function deferredRenderedSlotArg(meta) {
   return at && !Number.isNaN(at.getTime()) ? { renderedSlotMs: at.getTime() } : {};
 }
 
+function buildReplaySmsMetadata(meta, dayPromise) {
+  const out = {
+    original_message_type: meta.original_message_type || 'rain_out_moved_v2',
+    templateKey: meta.template_key || meta.original_message_type || 'rain_out_moved_v2',
+    reason_code: meta.reason_code || 'weather_rain',
+    batch_key: meta.batch_key || null,
+    ...dayPromise,
+  };
+  if (meta.scheduled_sms_log_id != null) out.scheduled_sms_log_id = String(meta.scheduled_sms_log_id);
+  if (meta.notificationEventKey) out.notificationEventKey = meta.notificationEventKey;
+  if (meta.admin_user_id) out.adminUserId = meta.admin_user_id;
+  if (Number.isFinite(meta.move_notice_slot_ms)) out.move_notice_slot_ms = meta.move_notice_slot_ms;
+  return out;
+}
+
 /**
  * Deferred-replay executor hook (`deferred-replay-registry.js` -> `rain_out_batch_deferred`).
  * Delivers a held early-morning batch rain-out text once inside 07:30-20:00 ET,
- * preserving day-only promise markers so messaging audit & no-show readers stay accurate.
+ * preserving day-only promise markers and scheduled_sms_log_id lineage.
  */
 async function replayDeferredBatchSms(meta, { now = new Date(), sendFn = sendCustomerMessage } = {}) {
   if (!isInsideBatchTextWindow(now)) {
@@ -648,15 +663,7 @@ async function replayDeferredBatchSms(meta, { now = new Date(), sendFn = sendCus
     ...(promisedWindowUnknown ? { promisedWindowUnknown: true } : {}),
     identityTrustLevel: 'phone_matches_customer',
     operatorInitiated: true,
-    metadata: {
-      original_message_type: meta.original_message_type || 'rain_out_moved_v2',
-      templateKey: meta.template_key || meta.original_message_type || 'rain_out_moved_v2',
-      reason_code: meta.reason_code || 'weather_rain',
-      batch_key: meta.batch_key || null,
-      ...(meta.admin_user_id ? { adminUserId: meta.admin_user_id } : {}),
-      ...dayPromise,
-      ...(Number.isFinite(meta.move_notice_slot_ms) ? { move_notice_slot_ms: meta.move_notice_slot_ms } : {}),
-    },
+    metadata: buildReplaySmsMetadata(meta, dayPromise),
   });
 }
 
@@ -733,7 +740,10 @@ async function executeImmediatePickLink({ job, reasonCode, actorUserId, rainOut 
   };
 }
 
-async function executePickLinkStop({ job, reasonCode, actorUserId, batchKey, now, conn, rainOut, onPickWritten }) {
+async function executePickLinkStop({ job, reasonCode, actorUserId, batchKey, notifyCustomer = true, now, conn, rainOut, onPickWritten }) {
+  if (notifyCustomer === false) {
+    return { ok: false, id: String(job.id), reason: 'pick_link_requires_notify' };
+  }
   const offer = await rainOut.customerPickOffer(job, now);
   if (!offer?.available) {
     return { ok: false, id: String(job.id), reason: 'pick_link_ineligible', detail: offer?.unavailableReason || null };
@@ -933,7 +943,7 @@ async function notifyMovedBatchStop({
   };
 }
 
-function validateCommitInput({ date, reasonCode, block, batchKey, todayStr }) {
+function validateCommitInput({ date, reasonCode, block, batchKey, notifyCustomer, sendPickLinkIds, todayStr }) {
   const dateErr = validatePreviewDate(date, todayStr);
   if (dateErr) return { error: dateErr };
   if (!WEATHER_REASONS.has(reasonCode)) return { error: 'bad_reason' };
@@ -941,6 +951,9 @@ function validateCommitInput({ date, reasonCode, block, batchKey, todayStr }) {
   if (!resolvedBlock) return { error: 'bad_block' };
   const cleanBatchKey = String(batchKey || '').trim();
   if (!cleanBatchKey || cleanBatchKey.length > 128) return { error: 'batch_key_required' };
+  if (notifyCustomer === false && Array.isArray(sendPickLinkIds) && sendPickLinkIds.length > 0) {
+    return { error: 'pick_link_requires_notify' };
+  }
   return { resolvedBlock, cleanBatchKey };
 }
 
@@ -1074,7 +1087,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
 
   if (pickSet.has(id)) {
     const pickRes = await executePickLinkStop({
-      job, reasonCode, actorUserId, batchKey: cleanBatchKey, now, conn, rainOut,
+      job, reasonCode, actorUserId, batchKey: cleanBatchKey, notifyCustomer, now, conn, rainOut,
       onPickWritten: async ({ dueDate, pickBy, templateBody, qualityDates: qDates }) => {
         const saved = await updateBatchStopRecord(conn, cleanBatchKey, id, {
           state: 'pick_moved', mode: 'pick_link', dueDate, pickBy, templateBody, qualityDates: qDates,
@@ -1153,54 +1166,49 @@ async function commitClaimedStop(id, job, claim, ctx) {
   return finishMovedStopNotification({ id, job, target: reqMove.target, moved, claim: leaseState, ctx });
 }
 
-async function resumeRecoveredStop(id, claim, ctx) {
-  const {
-    conn, cleanBatchKey, date, reasonCode, actorUserId, notifyCustomer, now, rainOut,
-    claimLeaseMs, liveById, moveById, loadStopByIdFn, qualityDates,
-  } = ctx;
-  const ex = claim.existing || {};
+async function resumeMovedStop(id, claim, ex, ctx) {
+  const { conn, date, reasonCode, notifyCustomer, moveById, loadStopByIdFn } = ctx;
+  const job = ex.jobSnapshot || await loadStopByIdFn(conn, id);
+  const target = ex.target || moveById.get(id)?.target || { date: ex.newDate, window: ex.newWindow };
+  const moved = {
+    newDate: ex.newDate || dateOnlyString(target?.date),
+    newWindow: ex.newWindow || target?.window,
+    shiftedSeries: ex.shiftedSeries === true,
+    boardBroadcastBySeriesEffects: ex.boardBroadcastBySeriesEffects === true,
+  };
+  return finishMovedStopNotification({
+    id,
+    job: job || { id },
+    target,
+    moved,
+    claim,
+    ctx: { ...ctx, date: ex.sourceDate || date, reasonCode: ex.reasonCode || reasonCode, notifyCustomer: ex.notifyCustomer !== false && notifyCustomer },
+    recovered: true,
+  });
+}
 
-  if (claim.priorState === 'moved') {
-    const job = ex.jobSnapshot || await loadStopByIdFn(conn, id);
-    const target = ex.target || moveById.get(id)?.target || { date: ex.newDate, window: ex.newWindow };
-    const moved = {
-      newDate: ex.newDate || dateOnlyString(target?.date),
-      newWindow: ex.newWindow || target?.window,
-      shiftedSeries: ex.shiftedSeries === true,
-      boardBroadcastBySeriesEffects: ex.boardBroadcastBySeriesEffects === true,
-    };
-    return finishMovedStopNotification({
-      id,
-      job: job || { id },
-      target,
-      moved,
-      claim,
-      ctx: { ...ctx, date: ex.sourceDate || date, reasonCode: ex.reasonCode || reasonCode, notifyCustomer: ex.notifyCustomer !== false && notifyCustomer },
-      recovered: true,
-    });
-  }
+async function resumePickMovedStop(id, claim, ex, ctx) {
+  const { conn, cleanBatchKey, reasonCode, actorUserId, now, rainOut, claimLeaseMs, loadStopByIdFn, qualityDates } = ctx;
+  const job = ex.jobSnapshot || await loadStopByIdFn(conn, id);
+  const sms = job
+    ? await deliverDeferredOrImmediatePickText({
+      job, reasonCode: ex.reasonCode || reasonCode, templateBody: ex.templateBody, now,
+      pickBy: ex.pickBy, dueDate: ex.dueDate, actorUserId, batchKey: cleanBatchKey, conn, rainOut,
+    })
+    : { sent: false, deferred: false, reason: 'job_missing' };
+  for (const qd of ex.qualityDates || []) qualityDates.add(qd);
+  await updateBatchStopRecord(conn, cleanBatchKey, id, {
+    state: 'done', mode: 'pick_link', newDate: ex.dueDate, smsSent: sms.sent === true, smsDeferred: sms.deferred === true,
+  }, { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now, claimLeaseMs });
+  return {
+    id, ok: true, mode: 'pick_link', recovered: true, newDate: ex.dueDate, newWindow: null,
+    smsSent: sms.sent === true, smsDeferred: sms.deferred === true, smsQueuedFor: sms.scheduledFor || null,
+    smsReason: sms.sent ? null : (sms.deferred ? 'held_until_0730_et' : sms.reason),
+  };
+}
 
-  if (claim.priorState === 'pick_moved') {
-    const job = ex.jobSnapshot || await loadStopByIdFn(conn, id);
-    const sms = job
-      ? await deliverDeferredOrImmediatePickText({
-        job, reasonCode: ex.reasonCode || reasonCode, templateBody: ex.templateBody, now,
-        pickBy: ex.pickBy, dueDate: ex.dueDate, actorUserId, batchKey: cleanBatchKey, conn, rainOut,
-      })
-      : { sent: false, deferred: false, reason: 'job_missing' };
-    for (const qd of ex.qualityDates || []) qualityDates.add(qd);
-    await updateBatchStopRecord(conn, cleanBatchKey, id, {
-      state: 'done', mode: 'pick_link', newDate: ex.dueDate, smsSent: sms.sent === true, smsDeferred: sms.deferred === true,
-    }, { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now, claimLeaseMs });
-    return {
-      id, ok: true, mode: 'pick_link', recovered: true, newDate: ex.dueDate, newWindow: null,
-      smsSent: sms.sent === true, smsDeferred: sms.deferred === true, smsQueuedFor: sms.scheduledFor || null,
-      smsReason: sms.sent ? null : (sms.deferred ? 'held_until_0730_et' : sms.reason),
-    };
-  }
-
-  // Recovered expired `in_progress` claim: if still on sourceDate run normal commit;
-  // otherwise check if the DB move committed right before the prior worker died.
+async function resumeInProgressStop(id, claim, ctx) {
+  const { conn, cleanBatchKey, liveById, moveById, loadStopByIdFn } = ctx;
   const liveOnSource = liveById.get(id);
   if (liveOnSource) return runPreChecksAndCommit(id, liveOnSource, claim, ctx);
   const reqMove = moveById.get(id);
@@ -1216,6 +1224,13 @@ async function resumeRecoveredStop(id, claim, ctx) {
   }
   await releaseBatchStopClaim(conn, cleanBatchKey, id, claim.raw);
   return { id, ok: true, alreadyMoved: true, smsSent: false, smsReason: 'already_moved_off_date' };
+}
+
+async function resumeRecoveredStop(id, claim, ctx) {
+  const ex = claim.existing || {};
+  if (claim.priorState === 'moved') return resumeMovedStop(id, claim, ex, ctx);
+  if (claim.priorState === 'pick_moved') return resumePickMovedStop(id, claim, ex, ctx);
+  return resumeInProgressStop(id, claim, ctx);
 }
 
 async function runPreChecksAndCommit(id, job, claim, ctx) {
@@ -1342,7 +1357,7 @@ async function commitBatchRainOut({
   now = new Date(), conn = db, deps = {},
 } = {}) {
   const todayStr = etDateString(now);
-  const checked = validateCommitInput({ date, reasonCode, block, batchKey, todayStr });
+  const checked = validateCommitInput({ date, reasonCode, block, batchKey, notifyCustomer, sendPickLinkIds, todayStr });
   if (checked.error) return { ok: false, reason: checked.error };
   const { resolvedBlock, cleanBatchKey } = checked;
 
