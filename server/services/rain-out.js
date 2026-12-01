@@ -813,12 +813,13 @@ function customerArrivalOption(dateStr, window) {
 // arrival window comes the day before. The recorded/inferred intent decides (a customer's own set time keeps its window); the
 // rain move records no intent itself. Inside the cutoff (most rain moves: tomorrow or the day after) the decision is false and
 // the copy is today's. A dispatcher note, a custom message and a missing start keep today's copy. Never throws.
-async function rainMoveDayOnly({ job, customer, chosen, customerNote, isCustom }) {
+async function rainMoveDayOnly({ job, customer, chosen, customerNote, isCustom, now = undefined }) {
   if (isCustom || customerNote || !chosen?.date || !chosen.window?.start) return false;
   const { parseETDateTime } = require('../utils/datetime-et');
   const newStartAt = parseETDateTime(`${String(chosen.date)}T${String(chosen.window.start).slice(0, 5)}`);
   return require('./day-only-move-notice').moveNoticeDayOnly({
     serviceId: job.id, customerId: customer.id, newStartAt, oldDate: job.scheduled_date, newDate: String(chosen.date),
+    ...(now ? { now } : {}),
   });
 }
 
@@ -838,9 +839,9 @@ function renderedSlotArg(chosen) {
 // The day-only rung of the moved text (GATE_DAY_ONLY_PROMISE part B2): { body, sendArgs, metadata }. body is null when the
 // rung does not apply (a body already rendered, a custom message or a dispatcher note, a move inside the cutoff or a set
 // time, or a day row that is missing), so today's ladder renders; sendArgs and metadata then add nothing.
-async function dayRainRung({ skip, job, customer, chosen, customerNote, isCustom, weatherLead, reasonCode, rescheduleUrl, serviceId }) {
+async function dayRainRung({ skip, job, customer, chosen, customerNote, isCustom, weatherLead, reasonCode, rescheduleUrl, serviceId, now = undefined }) {
   const none = { body: null, sendArgs: {}, metadata: {} };
-  if (skip || !(await rainMoveDayOnly({ job, customer, chosen, customerNote, isCustom }))) return none;
+  if (skip || !(await rainMoveDayOnly({ job, customer, chosen, customerNote, isCustom, now }))) return none;
   const body = await renderDayRainBody({
     firstName: customer.first_name, serviceType: job.service_type, date: chosen.date, weatherLead, reasonCode, rescheduleUrl, serviceId,
   });
@@ -2075,7 +2076,7 @@ async function resolveLandedMovedSms(prebuiltSms, serviceId, customer) {
   return (await buildRescheduleLink(serviceId, { customerId: customer.id })).url;
 }
 
-function resolveMoveWeatherContext({ reasonCode, isSameDay, todayStr, sourceDate, outlook }) {
+function resolveMoveWeatherContext({ reasonCode, isSameDay, todayStr, sourceDate, outlook, now = new Date() }) {
   const sourceYmd = sourceDate ? require('../utils/date-only').dateOnlyString(sourceDate) : null;
   const isDayBefore = Boolean(sourceYmd && sourceYmd > todayStr);
   const todayChance = outlook?.[todayStr]?.rainChance ?? null;
@@ -2083,7 +2084,7 @@ function resolveMoveWeatherContext({ reasonCode, isSameDay, todayStr, sourceDate
   const weatherLead = composeWeatherLead({
     reasonCode,
     isSameDay: isDayBefore ? false : isSameDay,
-    hour: etParts().hour,
+    hour: etParts(now).hour,
     todayChance,
     isDayBefore,
     sourceDate: sourceYmd,
@@ -2139,7 +2140,7 @@ async function deliverMovedSms({
   return { sent: true };
 }
 
-async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, customerNote = null, actorUserId = null, forecastHealth = { degraded: false }, operatorInitiated = false, prebuiltSms = null, sourceDate = null, renderOnly = false }) {
+async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, customerNote = null, actorUserId = null, forecastHealth = { degraded: false }, operatorInitiated = false, prebuiltSms = null, sourceDate = null, renderOnly = false, now = new Date() }) {
   if (!customer?.phone) return { sent: false, reason: 'no_phone' };
 
   const isCustom = reasonCode === CUSTOM_REASON;
@@ -2183,7 +2184,7 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
   // budget: one slow pair marks the whole rain-out degraded so a
   // route-scope move never queues per-stop NWS waits in front of the
   // tech's response (the grid cache makes healthy repeats instant).
-  const todayStr = etDateString();
+  const todayStr = etDateString(now);
   const isSameDay = String(chosen.date) === todayStr;
   let outlook = null;
   let hourly = null;
@@ -2202,7 +2203,7 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
     }
   }
   const { baseChance: todayChance, weatherLead } = resolveMoveWeatherContext({
-    reasonCode, isSameDay, todayStr, sourceDate, outlook,
+    reasonCode, isSameDay, todayStr, sourceDate, outlook, now,
   });
   const newChance = outlook?.[String(chosen.date)]?.rainChance ?? null;
   const windowChance = windowRainChance(hourly, String(chosen.date), chosen.window?.start);
@@ -2301,7 +2302,7 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
     renderedKey = CUSTOM_TEMPLATE_KEY;
   }
   // The day-only rung (GATE_DAY_ONLY_PROMISE part B2) goes ahead of v3/v2; any failure falls through to today's ladder.
-  const dayRung = await dayRainRung({ skip: !!body, job, customer, chosen, customerNote, isCustom, weatherLead, reasonCode, rescheduleUrl, serviceId });
+  const dayRung = await dayRainRung({ skip: !!body, job, customer, chosen, customerNote, isCustom, weatherLead, reasonCode, rescheduleUrl, serviceId, now });
   if (dayRung.body) { body = dayRung.body; renderedKey = 'rain_out_moved_day_v1'; }
   if (!body && process.env.GATE_RAINOUT_MOVE_BANNER === 'true') {
     // The v3 row state the pre-move note cap OBSERVED wins over a re-read:

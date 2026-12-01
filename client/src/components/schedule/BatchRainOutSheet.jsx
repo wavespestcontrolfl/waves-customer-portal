@@ -182,6 +182,18 @@ function SafetyBanners({ preview, notifyCustomer }) {
   );
 }
 
+function mergeCallLists(previewCallList, commitCallList) {
+  const out = [];
+  const seen = new Set();
+  for (const item of [...(previewCallList || []), ...(commitCallList || [])]) {
+    const key = String(item?.serviceId || '');
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
 function CommitResultBox({ result }) {
   if (!result) return null;
   const attention = Array.isArray(result.needsAttention) ? result.needsAttention : [];
@@ -192,6 +204,7 @@ function CommitResultBox({ result }) {
         <strong>{result.pickHandoffCount}</strong> Pick-Link hand-off(s),{' '}
         <strong>{result.sentSmsCount}</strong> sent text(s),{' '}
         <strong>{result.deferredSmsCount}</strong> text(s) queued for 7:30 AM ET,{' '}
+        {result.callListCount > 0 ? <><strong>{result.callListCount}</strong> moved to Office Call List,{' '}</> : null}
         <strong>{result.failedCount}</strong> conflict/error(s).
         {result.outdoorHoldActive ? ' Outdoor self-booking paused for this block.' : ''}
       </div>
@@ -213,6 +226,7 @@ function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyC
   const movable = preview.movable || [];
   const indoorCount = preview.keptIndoor?.length || 0;
   const outsideCount = preview.keptOutsideBlock?.length || 0;
+  const mergedCallList = mergeCallLists(preview.callList, result?.callList);
   return (
     <div className="space-y-4">
       <SafetyBanners preview={preview} notifyCustomer={notifyCustomer} />
@@ -236,7 +250,7 @@ function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyC
           </div>
         )}
       </div>
-      <CallListBox callList={preview.callList} />
+      <CallListBox callList={mergedCallList} />
       {indoorCount + outsideCount > 0 && (
         <div className="text-xs text-zinc-600 bg-zinc-50 border border-zinc-200 rounded p-2.5">
           Kept untouched: <strong>{indoorCount}</strong> indoor/rain-OK stop(s),{' '}

@@ -347,6 +347,7 @@ describe('commitBatchRainOut (all 6 safety guards + Codex P1 regressions)', () =
         loadGroupMembers: async () => [],
         loadReminderOffIds: async () => new Set(['svc-off']),
         saveOutdoorHold: saveHoldMock,
+        syncRescheduleReminder: async () => true,
       },
     };
 
@@ -425,6 +426,7 @@ describe('commitBatchRainOut (all 6 safety guards + Codex P1 regressions)', () =
           loadGroupMembers: async () => [],
           loadReminderOffIds: async () => new Set(),
           applySeriesMoveEffects: applySeriesEffectsMock,
+          syncRescheduleReminder: async () => true,
         },
       });
       expect(res.movedCount).toBe(1);
@@ -615,6 +617,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
         loadDayStops: async () => [stop],
         loadGroupMembers: async () => [],
         loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
       },
     });
     expect(res.deferredSmsCount).toBe(1);
@@ -675,6 +678,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
         loadDayStops: async () => [stop],
         loadGroupMembers: async () => [],
         loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
       },
     });
     expect(activeRes.skippedIdempotentCount).toBe(0);
@@ -745,6 +749,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
         loadDayStops: async () => [stop],
         loadGroupMembers: async () => [],
         loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
       },
     });
     expect(rebookerMock.reschedule).toHaveBeenCalledTimes(1);
@@ -827,5 +832,124 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     });
     expect(res).toEqual({ ok: false, reason: 'pick_link_requires_notify' });
     expect(handOffSpy).not.toHaveBeenCalled();
+  });
+
+  test('Codex Round 4: finalizes grouped move hold before sending SMS, keeps MOVE_HOLD retryable, refreshes across-midnight copy, and scopes multi-tech packing', async () => {
+    const conn = makeFakeConn();
+    const stop = makeStop({ id: 'svc-grp-sync', visit_id: 'vis-sync-1', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
+    const callOrder = [];
+    const syncReminderMock = jest.fn(async () => {
+      callOrder.push('sync');
+      return true;
+    });
+    const sendMovedSmsMock = jest.fn(async () => {
+      callOrder.push('sms');
+      return { sent: true };
+    });
+
+    const syncedRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-sync-order-1',
+      moves: [{ serviceId: 'svc-grp-sync', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: { reschedule: jest.fn(async () => ({ ok: true, visitMove: { visitId: 'vis-sync-1', moved: ['svc-grp-sync'], failed: [] } })) },
+        rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        syncRescheduleReminder: syncReminderMock,
+        loadDayStops: async () => [stop],
+        loadGroupMembers: async () => [stop],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(callOrder).toEqual(['sync', 'sms']);
+    expect(syncedRes.results[0]).toMatchObject({ ok: true, smsSent: true, reminderSynced: true });
+
+    // If sendMovedSms still returns MOVE_HOLD, claim stays in state 'moved' (retryable) rather than 'done'
+    const holdConn = makeFakeConn();
+    const holdRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-hold-retry-1',
+      moves: [{ serviceId: 'svc-grp-sync', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: holdConn,
+      deps: {
+        rebooker: { reschedule: jest.fn(async () => ({ ok: true })) },
+        rainOut: { sendMovedSms: jest.fn(async () => ({ sent: false, reason: 'MOVE_HOLD' })), MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        syncRescheduleReminder: jest.fn(async () => false),
+        loadDayStops: async () => [stop],
+        loadGroupMembers: async () => [stop],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(holdRes.results[0]).toMatchObject({ ok: true, smsSent: false, smsReason: 'MOVE_HOLD', moveHoldPending: true });
+    expect(JSON.parse(holdConn._settings.get(`${RainOutBatch.BATCH_STOP_KEY_PREFIX}batch-hold-retry-1:svc-grp-sync`)).state).toBe('moved');
+
+    // Evening move (8:15 PM ET Tue Dec 1 for Wed Dec 2 route): renderOnly receives tomorrow's 07:30 ET delivery timestamp
+    const eveConn = makeFakeConn();
+    const eveStop = makeStop({ id: 'svc-eve', scheduled_date: '2026-12-02', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
+    const eveSendSpy = jest.fn(async () => ({ sent: false, rendered: true, body: 'Rain today...', renderedKey: 'rain_out_moved_v2' }));
+    await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-02',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-midnight-1',
+      moves: [{ serviceId: 'svc-eve', target: { date: '2026-12-03', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: LATE_EVENING_ET,
+      conn: eveConn,
+      deps: {
+        rebooker: { reschedule: jest.fn(async () => ({ ok: true })) },
+        rainOut: { sendMovedSms: eveSendSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        syncRescheduleReminder: jest.fn(async () => true),
+        loadDayStops: async () => [eveStop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(eveSendSpy).toHaveBeenCalledWith(expect.objectContaining({
+      renderOnly: true,
+      now: new Date('2026-12-02T12:30:00.000Z'),
+    }));
+
+    // Multi-tech packing honors GATE_MULTI_TECH_CONFIRM (off = tech-blind, so 2 techs cannot share 13:00)
+    const prevMultiTech = process.env.GATE_MULTI_TECH_CONFIRM;
+    delete process.env.GATE_MULTI_TECH_CONFIRM;
+    try {
+      const twoTechStops = [
+        makeStop({ id: 'svc-t1', technician_id: 'tech-1', window_start: '08:00:00', window_end: '09:00:00' }),
+        makeStop({ id: 'svc-t2', technician_id: 'tech-2', window_start: '08:00:00', window_end: '09:00:00' }),
+      ];
+      const preview = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        now: EARLY_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: {
+          rainOut: {
+            loadOccupancy: async () => ({ byDate: {} }),
+            conflictsForTarget: () => [],
+            customerPickOffer: async () => ({ available: false, unavailableReason: 'not_recurring_plan_visit' }),
+          },
+          loadDayStops: async () => twoTechStops,
+          loadReminderOffIds: async () => new Set(),
+          withCatalogKeys: async (items) => items,
+          hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+          blackoutDates: async () => new Set(),
+          loadSeries: async () => new Map(),
+          loadActiveOutdoorHolds: async () => [],
+        },
+      });
+      expect(preview.movable.map((m) => m.target.window.start)).toEqual(['13:00', '14:00']);
+    } finally {
+      if (prevMultiTech === undefined) delete process.env.GATE_MULTI_TECH_CONFIRM;
+      else process.env.GATE_MULTI_TECH_CONFIRM = prevMultiTech;
+    }
   });
 });

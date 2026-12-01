@@ -30,6 +30,7 @@ const { getBlackoutDates } = require('./scheduling/blackout-dates');
 const { datesMoveSeries } = require('./lawn-rounds');
 const { DAY_OPEN, DAY_CLOSE } = require('./auto-dispatch/candidate-slots');
 const { loadActiveOutdoorHolds, saveOutdoorHold } = require('./scheduling/rain-outdoor-hold');
+const { techScopedConfirmActive } = require('./scheduling/occupancy');
 const { buildRescheduleLink } = require('./reschedule-link');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { promiseMetaOf } = require('./time-promise');
@@ -197,8 +198,11 @@ function createForecastReader(readFn) {
   };
 }
 
-function clashesTaken(taken, techId, date, start, end) {
-  const tech = techId == null ? null : String(techId);
+function clashesTaken(taken, techId, date, start, end, techScoped = techScopedConfirmActive()) {
+  if (!techScoped) {
+    return taken.some((t) => t.date === date && overlaps(t, { start, end }));
+  }
+  const tech = techId == null || techId === '' ? null : String(techId);
   return taken.some((t) => t.date === date && (tech == null || t.tech == null || t.tech === tech) && overlaps(t, { start, end }));
 }
 
@@ -902,6 +906,7 @@ async function notifyMovedBatchStop({
     });
     return { smsSent: sent?.sent === true, smsDeferred: false, smsReason: sent?.sent ? null : (sent?.reason || 'not_sent') };
   }
+  const releaseAt = nextBatchTextReleaseET(now);
   const rendered = await rainOut.sendMovedSms({
     job,
     customer,
@@ -913,6 +918,7 @@ async function notifyMovedBatchStop({
     operatorInitiated: false,
     sourceDate,
     renderOnly: true,
+    now: releaseAt,
   });
   if (!rendered?.rendered || !rendered.body) {
     return { smsSent: false, smsDeferred: false, smsReason: rendered?.reason || 'render_failed' };
@@ -922,7 +928,7 @@ async function notifyMovedBatchStop({
     customer,
     serviceId: job.id,
     body: rendered.body,
-    scheduledFor: nextBatchTextReleaseET(now),
+    scheduledFor: releaseAt,
     messageType: rendered.renderedKey || 'rain_out_moved_v2',
     templateKey: rendered.templateKey || rendered.renderedKey || 'rain_out_moved_v2',
     reasonCode,
@@ -1051,15 +1057,86 @@ function formatIncompleteResult(id, { newDate, newWindow, shiftedSeries = false,
   };
 }
 
+async function defaultSyncRescheduleReminder(serviceId, date, window, opts = {}) {
+  try {
+    const dispatch = require('../routes/admin-dispatch');
+    if (typeof dispatch.syncRescheduleReminder === 'function') {
+      return await dispatch.syncRescheduleReminder(serviceId, date, window, opts);
+    }
+    const AppointmentReminders = require('./appointment-reminders');
+    const at = parseETDateTime(`${date}T${String(window?.start || '08:00').slice(0, 5)}`);
+    const synced = await AppointmentReminders.handleReschedule(serviceId, at, {
+      sendNotification: false,
+      coverDueWindows: opts.willNotify === true,
+      ...(opts.willNotify === true ? {} : { keepPendingConfirmation: true }),
+    });
+    return synced !== null;
+  } catch (err) {
+    logger.warn(`[rain-out-batch] pre-notify reminder sync failed for ${serviceId}: ${err.message}`);
+    return false;
+  }
+}
+
+async function syncReminderBeforeNotify({ serviceId, date, window, syncReminderFn }) {
+  if (!date || !window?.start || typeof syncReminderFn !== 'function') return false;
+  try {
+    const synced = await syncReminderFn(serviceId, date, window, { willNotify: false });
+    return synced !== false;
+  } catch (err) {
+    logger.warn(`[rain-out-batch] pre-notify reminder sync failed for ${serviceId}: ${err.message}`);
+    return false;
+  }
+}
+
 async function finishMovedStopNotification({ id, job, target, moved, claim, ctx, recovered = false }) {
   const {
     date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now, conn, rainOut, forecastHealth, claimLeaseMs, qualityDates,
+    syncReminderFn,
   } = ctx;
   qualityDates.add(moved.newDate);
+  // Finalize grouped-move reminder hold via handleReschedule BEFORE sending the
+  // notice so daytime grouped stops do not hit MOVE_HOLD and drop the SMS.
+  const reminderSynced = await syncReminderBeforeNotify({
+    serviceId: id, date: moved.newDate, window: moved.newWindow, syncReminderFn,
+  });
   const sms = await safeNotifyMovedStop({
     notifyCustomer, job, target, sourceDate: date, reasonCode, actorUserId,
     batchKey: cleanBatchKey, now, conn, rainOut, forecastHealth,
   });
+  if (notifyCustomer !== false && sms.smsReason === 'MOVE_HOLD') {
+    // Keep the stop retryable (state 'moved' with expired lease) so a retry
+    // finishes the notice once the hold clears instead of dropping it forever.
+    await updateBatchStopRecord(
+      conn, cleanBatchKey, id,
+      {
+        state: 'moved',
+        mode: 'moved',
+        newDate: moved.newDate,
+        newWindow: moved.newWindow,
+        shiftedSeries: moved.shiftedSeries === true,
+        boardBroadcastBySeriesEffects: moved.boardBroadcastBySeriesEffects === true,
+        sourceDate: date,
+        reasonCode,
+        notifyCustomer,
+        jobSnapshot: jobNotifySnapshot(job),
+        target,
+      },
+      { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now, claimLeaseMs: 0 },
+    );
+    return {
+      id,
+      ok: true,
+      mode: 'moved',
+      ...(recovered ? { recovered: true } : {}),
+      reminderSynced,
+      moveHoldPending: true,
+      newDate: moved.newDate,
+      newWindow: moved.newWindow,
+      shiftedSeries: moved.shiftedSeries === true,
+      ...(moved.boardBroadcastBySeriesEffects ? { boardBroadcastBySeriesEffects: true } : {}),
+      ...sms,
+    };
+  }
   await updateBatchStopRecord(
     conn, cleanBatchKey, id,
     { state: 'done', mode: 'moved', newDate: moved.newDate, newWindow: moved.newWindow, smsSent: sms.smsSent, smsDeferred: sms.smsDeferred },
@@ -1070,6 +1147,7 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
     ok: true,
     mode: 'moved',
     ...(recovered ? { recovered: true } : {}),
+    reminderSynced,
     newDate: moved.newDate,
     newWindow: moved.newWindow,
     shiftedSeries: moved.shiftedSeries === true,
@@ -1319,6 +1397,7 @@ function resolveCommitDeps(deps) {
     loadReminderOffIdsFn: deps.loadReminderOffIds || loadReminderOffIds,
     saveHoldFn: deps.saveOutdoorHold || saveOutdoorHold,
     applySeriesEffectsFn: deps.applySeriesMoveEffects || null,
+    syncReminderFn: deps.syncRescheduleReminder || defaultSyncRescheduleReminder,
     claimLeaseMs: Number.isFinite(deps.claimLeaseMs) && deps.claimLeaseMs > 0 ? deps.claimLeaseMs : DEFAULT_CLAIM_LEASE_MS,
   };
 }
@@ -1378,7 +1457,7 @@ async function commitBatchRainOut({
     liveById, memberIdsByAnchor, reminderState, resolvedBlock, pickSet, moveById, callList, qualityDates,
     date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now, conn,
     rainOut: d.rainOut, rebooker: d.rebooker, loadStopByIdFn: d.loadStopByIdFn,
-    applySeriesEffectsFn: d.applySeriesEffectsFn, claimLeaseMs: d.claimLeaseMs,
+    applySeriesEffectsFn: d.applySeriesEffectsFn, syncReminderFn: d.syncReminderFn, claimLeaseMs: d.claimLeaseMs,
     coveredIds: new Set(), partialStragglers: new Set(),
     forecastHealth: { degraded: false },
   };

@@ -5789,9 +5789,15 @@ async function applyBatchRainOutSideEffects(req, result) {
   const qualityDates = new Set(result.qualityDates || []);
   for (const item of result.results || []) {
     if (!item.ok || item.skippedIdempotent || item.alreadyMoved) continue;
-    if (item.mode === 'moved' && item.newDate && item.newWindow && !item.incomplete) {
-      await syncRescheduleReminder(item.id, item.newDate, item.newWindow, { willNotify: item.smsSent === true });
-      if (item.smsSent === true) await markRescheduleReminderNotified(item.id);
+    if (item.mode === 'moved' && item.newDate && item.newWindow) {
+      if (item.incomplete) {
+        await syncRescheduleReminder(item.id, item.newDate, item.newWindow, { willNotify: false, preserveMoveHold: true });
+      } else {
+        if (item.reminderSynced !== true) {
+          await syncRescheduleReminder(item.id, item.newDate, item.newWindow, { willNotify: item.smsSent === true });
+        }
+        if (item.smsSent === true) await markRescheduleReminderNotified(item.id);
+      }
     }
     if (item.boardBroadcastBySeriesEffects === true) continue;
     try {
@@ -8224,6 +8230,7 @@ module.exports.captureReminderGuards = captureReminderGuards;
 module.exports.mergeCardHoldPreviews = mergeCardHoldPreviews;
 module.exports.cancelServiceFromBar = cancelServiceFromBar;
 module.exports.applySeriesMoveEffects = applySeriesMoveEffects;
+module.exports.syncRescheduleReminder = syncRescheduleReminder;
 module.exports.reconcileSeriesMoveEffects = reconcileSeriesMoveEffects;
 module.exports.rearmRescheduleReminderWindows = rearmRescheduleReminderWindows;
 // Test surface for the reminder-time normalization (series-move incident).

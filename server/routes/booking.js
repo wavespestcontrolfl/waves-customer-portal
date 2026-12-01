@@ -3312,11 +3312,21 @@ async function selfBookingPropertyId(trx, { customerId, sourceEstimateId, stamp 
   return target.property_id || null;
 }
 
-async function selfBookingDateOrWeatherRefusal({ slotDateStr, slotStart, slotEnd, durationMinutes, technicianId, serviceType, quotedServiceLabel, callbackVisit }) {
-  const { isBlackoutDate } = require('../services/scheduling/blackout-dates');
-  if (await isBlackoutDate(slotDateStr)) {
-    return { ok: false, status: 409, error: 'That day is no longer available — please pick another day.' };
+function verifiedWeatherServiceTypes({ callbackVisit, serviceKey }) {
+  if (callbackVisit) {
+    return [{
+      name: callbackVisit.serviceType || callbackVisit.serviceKey || '',
+      serviceKey: callbackVisit.serviceKey || null,
+    }];
   }
+  const keys = String(serviceKey || '').split('+').map((k) => k.trim()).filter(Boolean);
+  return keys.map((k) => ({
+    name: BOOKING_FUNNEL_SERVICE_LABELS[k] || k.replace(/_/g, ' '),
+    serviceKey: k,
+  }));
+}
+
+async function selfBookingOutdoorWeatherRefusal({ slotDateStr, slotStart, slotEnd, durationMinutes, technicianId, callbackVisit, serviceKey }) {
   const { isCommitBlockedByOutdoorHold } = require('../services/scheduling/rain-outdoor-hold');
   const blocked = await isCommitBlockedByOutdoorHold({
     date: slotDateStr,
@@ -3324,8 +3334,7 @@ async function selfBookingDateOrWeatherRefusal({ slotDateStr, slotStart, slotEnd
     endHHMM: slotEnd,
     durationMinutes,
     technicianId,
-    serviceType: callbackVisit?.serviceType || quotedServiceLabel || serviceType || null,
-    serviceKey: callbackVisit?.serviceKey || null,
+    serviceTypes: verifiedWeatherServiceTypes({ callbackVisit, serviceKey }),
   });
   if (blocked) {
     return { ok: false, status: 409, error: 'Those morning hours are paused for rain — please pick another time.' };
@@ -3425,21 +3434,14 @@ async function createSelfBooking(payload = {}) {
       return { ok: false, status: 400, error: 'That date has already passed — please pick another day.' };
     }
 
-    // Redemption re-check for owner blackout days and active outdoor rain-out holds:
-    // a signed slot offered minutes before the admin blacked the date or paused a
-    // wet morning must not stay bookable. Indoor bookings pass through.
+    // Redemption re-check for owner blackout days: a signed slot offered
+    // minutes before the admin blacked the date out must not stay bookable.
+    // 409 + the standard refresh flow (the refreshed list drops the date).
     {
-      const dateRefusal = await selfBookingDateOrWeatherRefusal({
-        slotDateStr,
-        slotStart: slot_start,
-        slotEnd: slot_end,
-        durationMinutes: duration_minutes,
-        technicianId: technician_id,
-        serviceType: service_type,
-        quotedServiceLabel: quoted_service_label,
-        callbackVisit,
-      });
-      if (dateRefusal) return dateRefusal;
+      const { isBlackoutDate } = require('../services/scheduling/blackout-dates');
+      if (await isBlackoutDate(slotDateStr)) {
+        return { ok: false, status: 409, error: 'That day is no longer available — please pick another day.' };
+      }
     }
 
     // A new_customer payload whose street line carries a DIFFERENT inline
@@ -3964,6 +3966,18 @@ async function createSelfBooking(payload = {}) {
     }
     const allowMakeRoomCommit = resolveMakeRoomCommitFlag(callbackVisit, signedMakeRoom);
     const callbackExpectedIdentity = callbackExpectedIdentityOf(callbackVisit);
+    // Redemption re-check for active outdoor rain-out weather holds using the
+    // signature-verified canonical service identity (never client quoted_service_label).
+    const weatherHoldRefusal = await selfBookingOutdoorWeatherRefusal({
+      slotDateStr,
+      slotStart: slot_start,
+      slotEnd: endTime,
+      durationMinutes: duration,
+      technicianId: technician_id || null,
+      callbackVisit,
+      serviceKey,
+    });
+    if (weatherHoldRefusal) return weatherHoldRefusal;
     // Online-booking arrival grace (GATE_BOOK_ARRIVAL_GRACE, owner-approved
     // 2026-09-29): the EXACT grace that justified this offer. A signed offer
     // carries it as an HMAC-bound field (`<exp>.<grace>.<sig>`, verified just
