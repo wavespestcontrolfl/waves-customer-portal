@@ -1882,3 +1882,130 @@ describe('staff arrival-window save opt-in', () => {
     expect(findConflictingVisits.mock.calls[0][0]).not.toHaveProperty('arrivalWindow');
   });
 });
+
+describe('reschedule — shared arrival window co-visit premise hydration', () => {
+  const savedSharedGate = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+  const sharedWindows = require('../services/scheduling/shared-arrival-windows');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    db.raw = rawFactory('db.raw');
+    process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (savedSharedGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+    else process.env.GATE_SHARED_ARRIVAL_WINDOWS = savedSharedGate;
+  });
+
+  test('hydrates customer premise onto an unstamped co-visit candidate even when service coords exist', async () => {
+    const svc = service({
+      id: 'svc-a2',
+      customer_id: 'cust-a',
+      technician_id: 'tech-1',
+      visit_id: null,
+      lat: 27.4989,
+      lng: -82.5748,
+      service_address_line1: null,
+      estimated_duration_minutes: 25,
+      window_start: '13:00:00',
+      window_end: '14:00:00',
+    });
+    const { trxScheduled } = wireRescheduleMocks(svc);
+    findConflictingVisits.mockResolvedValue([
+      { id: 'svc-a1', technician_id: 'tech-1', customer_id: 'cust-a', visit_id: null },
+      { id: 'svc-b1', technician_id: 'tech-1', customer_id: 'cust-b', visit_id: null },
+    ]);
+    const loadSpy = jest.spyOn(sharedWindows, 'loadServiceCoordsForSharedCheck').mockResolvedValue({
+      lat: 27.4989,
+      lng: -82.5748,
+      service_address_line1: null,
+      service_address_line2: null,
+      service_address_city: null,
+      service_address_zip: null,
+      customer_address_line1: '100 Sample Way',
+      customer_address_line2: null,
+      customer_city: 'Bradenton',
+      customer_state: 'FL',
+      customer_zip: '34205',
+    });
+    const verifySpy = jest.spyOn(sharedWindows, 'verifyTechDaySharedHours').mockResolvedValue({
+      fits: true,
+      order: ['svc-a1', 'svc-a2', 'svc-b1'],
+      sharedHours: [15],
+    });
+
+    const result = await SmartRebooker.reschedule(
+      'svc-a2',
+      TARGET,
+      { start: '15:00', end: '16:00' },
+      'auto_dispatch',
+      'admin',
+      { allowSharedArrivalWindow: true },
+    );
+    expect(result.success).toBe(true);
+    expect(loadSpy).toHaveBeenCalledWith(expect.anything(), 'svc-a2');
+    expect(verifySpy).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        candidateId: 'svc-a2',
+        candidateStop: expect.objectContaining({
+          id: 'svc-a2',
+          customer_id: 'cust-a',
+          visit_id: null,
+          service_address_line1: null,
+          customer_address_line1: '100 Sample Way',
+          customer_zip: '34205',
+        }),
+      }),
+    );
+    expect(trxScheduled.update).toHaveBeenCalled();
+  });
+
+  test('still throws 409 SLOT_TAKEN when verifyTechDaySharedHours rejects a 3rd stop', async () => {
+    const svc = service({
+      id: 'svc-a2',
+      customer_id: 'cust-a',
+      technician_id: 'tech-1',
+      visit_id: null,
+      lat: 27.4989,
+      lng: -82.5748,
+      service_address_line1: '999 Other Rd',
+      estimated_duration_minutes: 25,
+      window_start: '13:00:00',
+      window_end: '14:00:00',
+    });
+    wireRescheduleMocks(svc);
+    findConflictingVisits.mockResolvedValue([
+      { id: 'svc-a1', technician_id: 'tech-1', customer_id: 'cust-a', visit_id: null },
+      { id: 'svc-b1', technician_id: 'tech-1', customer_id: 'cust-b', visit_id: null },
+    ]);
+    jest.spyOn(sharedWindows, 'loadServiceCoordsForSharedCheck').mockResolvedValue({
+      lat: 27.4989,
+      lng: -82.5748,
+      service_address_line1: '999 Other Rd',
+      service_address_line2: null,
+      service_address_city: 'Bradenton',
+      service_address_zip: '34205',
+      customer_address_line1: '100 Sample Way',
+      customer_address_line2: null,
+      customer_city: 'Bradenton',
+      customer_state: 'FL',
+      customer_zip: '34205',
+    });
+    jest.spyOn(sharedWindows, 'verifyTechDaySharedHours').mockResolvedValue({
+      fits: false,
+      reason: 'shared_hour_cap_exceeded',
+    });
+
+    await expect(SmartRebooker.reschedule(
+      'svc-a2',
+      TARGET,
+      { start: '15:00', end: '16:00' },
+      'auto_dispatch',
+      'admin',
+      { allowSharedArrivalWindow: true },
+    )).rejects.toMatchObject({ statusCode: 409, code: 'SLOT_TAKEN' });
+  });
+});

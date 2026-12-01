@@ -286,6 +286,48 @@ function isScopedProbeInEffect({ keptTechId, updates, occupancyGateEnd, options,
 
 const SHARED_LATE_HOUR_START_MIN = 17 * 60;
 
+async function loadSharedCandidateStop(trx, { service, serviceId, keptTechId, updates, occupancyGateEnd }) {
+  const { hasUsableCoords, loadServiceCoordsForSharedCheck } = require('./scheduling/shared-arrival-windows');
+  const hasCoords = hasUsableCoords(service);
+  const needsPremise = service.customer_address_line1 === undefined;
+  const loaded = (!hasCoords || needsPremise) ? await loadServiceCoordsForSharedCheck(trx, serviceId) : null;
+  const coords = hasCoords
+    ? { lat: Number(service.lat), lng: Number(service.lng) }
+    : (loaded ? { lat: loaded.lat, lng: loaded.lng } : null);
+  const premiseFields = {};
+  if (loaded && loaded.customer_address_line1 !== undefined) {
+    if (service.service_address_line1 === undefined) {
+      Object.assign(premiseFields, {
+        service_address_line1: loaded.service_address_line1,
+        service_address_line2: loaded.service_address_line2,
+        service_address_city: loaded.service_address_city,
+        service_address_zip: loaded.service_address_zip,
+      });
+    }
+    Object.assign(premiseFields, {
+      customer_address_line1: loaded.customer_address_line1,
+      customer_address_line2: loaded.customer_address_line2,
+      customer_city: loaded.customer_city,
+      customer_state: loaded.customer_state,
+      customer_zip: loaded.customer_zip,
+    });
+  }
+  return {
+    coords,
+    candidateStop: {
+      ...service,
+      ...premiseFields,
+      id: serviceId,
+      technician_id: keptTechId,
+      window_start: updates.window_start,
+      window_end: occupancyGateEnd,
+      lat: coords ? coords.lat : null,
+      lng: coords ? coords.lng : null,
+      route_order: null,
+    },
+  };
+}
+
 async function resolveSharedArrivalRebookerClash({
   trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds, occupancyClash, sharedHourAllowed,
 }) {
@@ -296,25 +338,14 @@ async function resolveSharedArrivalRebookerClash({
   const needsLateReturnCheck = !hasClash && ((endMin != null && endMin > SHARED_LATE_HOUR_START_MIN) || techShiftHoursLive());
   if (!hasClash && !needsLateReturnCheck) return { blocked: false, cleared: false, routeOrder: null };
   const {
-    isHardConflictRow, canShareHour, hasUsableCoords, loadServiceCoordsForSharedCheck,
-    verifyTechDaySharedHours, verifyNonOverlappingReturnCutoff,
+    isHardConflictRow, canShareHour, verifyTechDaySharedHours, verifyNonOverlappingReturnCutoff,
   } = require('./scheduling/shared-arrival-windows');
   if (hasClash && occupancyClash.some((c) => isHardConflictRow(c, keptTechId))) {
     return { blocked: false, cleared: false, routeOrder: null };
   }
-  const coords = hasUsableCoords(service)
-    ? { lat: Number(service.lat), lng: Number(service.lng) }
-    : await loadServiceCoordsForSharedCheck(trx, serviceId);
-  const candidateStop = {
-    ...service,
-    id: serviceId,
-    technician_id: keptTechId,
-    window_start: updates.window_start,
-    window_end: occupancyGateEnd,
-    lat: coords ? coords.lat : null,
-    lng: coords ? coords.lng : null,
-    route_order: null,
-  };
+  const { coords, candidateStop } = await loadSharedCandidateStop(trx, {
+    service, serviceId, keptTechId, updates, occupancyGateEnd,
+  });
   if (!hasClash) {
     const verdict = await verifyNonOverlappingReturnCutoff(trx, {
       dateStr: newDateStr,
