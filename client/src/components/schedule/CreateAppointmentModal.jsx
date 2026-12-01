@@ -39,6 +39,7 @@ import SlotConflictNotice from './SlotConflictNotice';
 import CallBookingConflictNotice from './CallBookingConflictNotice';
 import CancelCallNotice from './CancelCallNotice';
 import { useSlotConflicts } from './useSlotConflicts';
+import NearbyPropertyVisitsNotice from './NearbyPropertyVisitsNotice';
 import HourTechCompare from './HourTechCompare';
 import AvailabilityStrip, { stripCoversRouteWarning } from './AvailabilityStrip';
 import { useBestTimes } from './useBestTimes';
@@ -210,6 +211,33 @@ export function useAddressAskLookup(
       if (customerKey) setLookup({ customerId: customerKey, status: 'ready', notice });
     },
   };
+}
+
+// 14-day same-property nearby-visit heads-up (owner ruling 2026-12-01):
+// advisory-only, fails quiet on fetch errors (including strict-fetch modal tests).
+function useNearbyPropertyVisits({ customerId, propertyId, date, technicianId, enabled }) {
+  const key = customerId && enabled && date
+    ? `${customerId}|${propertyId || ''}|${date}|${technicianId || ''}`
+    : null;
+  const [state, setState] = useState(null);
+  useEffect(() => {
+    if (!key) return undefined;
+    let cancelled = false;
+    const [cid, pid, d, tid] = key.split('|');
+    const qs = new URLSearchParams({ customerId: cid, date: d });
+    if (pid) qs.set('propertyId', pid);
+    if (tid) qs.set('technicianId', tid);
+    Promise.resolve()
+      .then(() => adminFetch(`/admin/schedule/nearby-property-visits?${qs.toString()}`))
+      .then((result) => {
+        if (!cancelled) setState({ key, visits: Array.isArray(result?.visits) ? result.visits : [] });
+      })
+      .catch(() => {
+        if (!cancelled) setState({ key, visits: [] });
+      });
+    return () => { cancelled = true; };
+  }, [key]);
+  return key && state?.key === key ? state.visits : [];
 }
 
 // Tier chips stay on the file's zinc palette — the label carries the tier, not a metal colour.
@@ -3361,6 +3389,14 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     ? RODENT_TRAPPING_NOTICE_FAILED
     : rodentTrappingNoticeText(trappingAnswer?.result);
 
+  const nearbyPropertyVisitsList = useNearbyPropertyVisits({
+    customerId: selectedCustomer?.id,
+    propertyId: trappingPropertyId,
+    date: trappingDate,
+    technicianId: techMode === 'choose' ? techId : '',
+    enabled: !newCallerBookMode && ['ready', 'hidden', 'error'].includes(bookingPropertyState),
+  });
+
   const doSearch = async (val) => {
     setCustomerSearch(val);
     setCustomerSearchError('');
@@ -6230,6 +6266,25 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 callBookingDuplicateOverrideRef.current = new Map();
               }
             }}
+          />
+          <NearbyPropertyVisitsNotice
+            visits={nearbyPropertyVisitsList}
+            currentDate={apptDate}
+            currentStart={windowStart}
+            timeChosen={timeChosen}
+            techMode={techMode}
+            techId={techId}
+            disabled={partialCommitLocked}
+            onPair={(visit) => {
+              if (!visit?.date) return;
+              setApptDate(visit.date);
+              if (visit.wholeHourStart) setWindowStart(visit.wholeHourStart);
+              if (visit.technicianId && !addressOnlyTimes) {
+                setTechMode('choose');
+                setTechId(visit.technicianId);
+              }
+            }}
+            style={{ marginBottom: 10 }}
           />
           <SlotConflictNotice
             // The strip states the route problem itself; the

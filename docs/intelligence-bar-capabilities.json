@@ -36462,6 +36462,34 @@
       }
     },
     {
+      "id": "e170142a456e146025258eeb",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/CreateAppointmentModal.jsx",
+        "line": 231,
+        "handler": "useNearbyPropertyVisits"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/schedule/nearby-property-visits",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "DHLem_k96cy5IsMtE4M91p9tMjYms_HAkRl5ueZihRw",
+      "tools": [],
+      "evidence": [
+        "server/tests/nearby-property-visits.test.js",
+        "client/src/components/schedule/CreateAppointmentModal.nearby-visits.test.jsx"
+      ],
+      "permission": "Existing admin-schedule route with requireAdmin",
+      "approval": "Read-only staff viewing; no mutation or customer send",
+      "inputsAndEffects": "Customer UUID, optional property UUID, technician UUID, and date; returns open upcoming visits at the same property within +-14 days for the New Appointment modal's 1-tap same-hour pairing notice",
+      "exception": {
+        "review": "14-day nearby property visits heads-up: route, service, and modal tests.",
+        "reason": "Read-only advisory probe inside the New Appointment modal. No Intelligence Bar tool is added or claimed verified; parity remains unsupported/unverified in the capability denominator."
+      }
+    },
+    {
       "id": "dbef7ea7a7241c73edf787b9",
       "module": "email",
       "ui": {
