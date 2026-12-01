@@ -588,4 +588,20 @@ describe('days the re-plan does not plan (no stop, or one): open hours by the bo
       { day: '2026-11-19', tech: 'Pat', techId: TECH, grid: true, stops: 1, kind: 'hours', start: 600, min: 120, before: null },
     ]);
   });
+
+  test('live snapshot includes today remaining future hours while clipping hours already past', async () => {
+    const { buildOpenBlocksSnapshot } = require('../services/day-replan/open-blocks-alert');
+    // NOW is 2026-11-18 07:05 ET (12:05Z); use 10:15 ET (15:15Z) so 8-10 AM are past and 11 AM onward stays open.
+    const midMorning = new Date('2026-11-18T15:15:00Z');
+    const { conn } = fakeConn({
+      assignable: [{ id: TECH }],
+      services: [svc('s-today', TECH, '2026-11-18', 13)],
+    });
+    const out = await buildOpenBlocksSnapshot({ conn, now: midMorning, live: true });
+    const todayBlocks = out.sum.blocks.filter((b) => b.day === '2026-11-18' && b.techId === TECH);
+    expect(todayBlocks).toEqual([
+      expect.objectContaining({ day: '2026-11-18', start: 660, min: 120 }), // 11:00 AM - 1:00 PM
+      expect.objectContaining({ day: '2026-11-18', start: 840, min: 180 }), // 2:00 PM - 5:00 PM
+    ]);
+  });
 });
