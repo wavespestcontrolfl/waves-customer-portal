@@ -1952,6 +1952,7 @@ router.post('/call-complete', async (req, res) => {
       forwardAccepted,
       parentCallEnded,
     });
+    const dialUnanswered = shouldRecordVoicemail || (parentCallEnded && !forwardAccepted);
 
     // Tech line, stage 1 over without an accept (no answer, busy, or carrier
     // voicemail picked up and nobody pressed 1): ring the office list now —
@@ -1959,20 +1960,19 @@ router.post('/call-complete', async (req, res) => {
     // outcome is stamped here; the office leg's own /call-complete does that
     // (voicemail / AI backstop / human, unchanged). An empty office list
     // falls through to voicemail below exactly as an office line would.
-    if (req.query.stage === 'tech_line' && shouldRecordVoicemail && !parentCallEnded) {
-      const officeNumbers = getFallbackForwardNumbers();
-      if (officeNumbers.length) {
-        logger.info(`[call-complete] tech line leg ${status} for ${maskSid(CallSid)} — ringing the office list`);
-        // Remember the leg that ended without a press-1: <Dial record> may
-        // still deliver ITS recording (carrier voicemail answered the screen)
-        // and /recording-status must not let that clip become the row's
-        // recording ahead of the office conversation (codex #4053 r2 P1).
-        // Best-effort: Twilio fires this action before the recording callback,
-        // so the stamp is in place when that clip arrives.
+    // Even if the caller already hung up during stage 1, still stamp
+    // tech_line_unaccepted_leg so a late carrier-voicemail recording stays
+    // superseded rather than attaching as the customer call's recording.
+    if (req.query.stage === 'tech_line' && dialUnanswered) {
+      const officeNumbers = parentCallEnded ? [] : getFallbackForwardNumbers();
+      if (officeNumbers.length || (parentCallEnded && DialCallSid)) {
         await db('call_log').where('twilio_call_sid', CallSid).update({
           metadata: db.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{tech_line_unaccepted_leg}', ?::jsonb, true)", [JSON.stringify(DialCallSid || null)]),
           updated_at: new Date(),
         }).catch((err) => logger.warn(`[call-complete] tech line leg stamp failed for ${maskSid(CallSid)}: ${err.message}`));
+      }
+      if (officeNumbers.length) {
+        logger.info(`[call-complete] tech line leg ${status} for ${maskSid(CallSid)} — ringing the office list`);
         const twiml = new VoiceResponse();
         appendStaffRingDial(twiml, officeNumbers, 30, { language: req.query.lang === 'es' ? 'es' : null });
         return res.type('text/xml').send(twiml.toString());
@@ -1981,10 +1981,12 @@ router.post('/call-complete', async (req, res) => {
 
     const holdVoicemailXml = parentCallEnded ? null : await pendingHoldVoicemailTwiml(req.query, CallSid, shouldRecordVoicemail);
     const parentCallDuration = parseInt(CallDuration || 0, 10);
-    if (parentCallEnded && Number.isFinite(parentCallDuration) && parentCallDuration > duration) {
-      duration = parentCallDuration;
-    }
+    const parentDurationSeconds = parentCallEnded && Number.isFinite(parentCallDuration) && parentCallDuration > 0 ? parentCallDuration : 0;
+    const rawDialDuration = parseInt(DialCallDuration || 0, 10);
+    const dialDurationSeconds = Number.isFinite(rawDialDuration) && rawDialDuration > 0 ? rawDialDuration : 0;
     const persistedStatus = parentEndedStatus === 'completed' ? 'completed' : status;
+    const legWithRelaySql = "? + COALESCE(CASE WHEN (metadata->'relay_handoff'->>'transferred_at') IS NOT NULL "
+      + "THEN GREATEST(0, EXTRACT(EPOCH FROM ((metadata->'relay_handoff'->>'transferred_at')::timestamptz - created_at)))::int ELSE 0 END, 0)";
 
     const callUpdate = {
       // Hold voicemail keeps the caller on the line for up to 120 s inside the call's own recording:
@@ -1994,15 +1996,12 @@ router.post('/call-complete', async (req, res) => {
       // A Sandy transfer (PR 2A) reaches this Dial AFTER the relay leg: the
       // AI portion (row created → packet transferred_at) is added back so the
       // saved duration is the whole call, not the staff leg (codex r1 P2).
-      // One expression, no extra read; rows without a packet keep `duration`.
-      duration_seconds: db.raw(
-        parentCallEnded
-          ? "GREATEST(COALESCE(duration_seconds, 0), ? + COALESCE(CASE WHEN (metadata->'relay_handoff'->>'transferred_at') IS NOT NULL "
-            + "THEN GREATEST(0, EXTRACT(EPOCH FROM ((metadata->'relay_handoff'->>'transferred_at')::timestamptz - created_at)))::int ELSE 0 END, 0))"
-          : "? + COALESCE(CASE WHEN (metadata->'relay_handoff'->>'transferred_at') IS NOT NULL "
-            + "THEN GREATEST(0, EXTRACT(EPOCH FROM ((metadata->'relay_handoff'->>'transferred_at')::timestamptz - created_at)))::int ELSE 0 END, 0)",
-        [duration],
-      ),
+      // When the parent call already ended and carries full CallDuration, compare
+      // CallDuration against the dial-leg-only + relay total (never adding relay
+      // time onto CallDuration even if DialCallDuration is omitted).
+      duration_seconds: parentCallEnded
+        ? db.raw(`GREATEST(COALESCE(duration_seconds, 0), ?, ${legWithRelaySql})`, [parentDurationSeconds, dialDurationSeconds])
+        : db.raw(legWithRelaySql, [duration]),
       answered_by: answeredBy,
       updated_at: new Date(),
     };

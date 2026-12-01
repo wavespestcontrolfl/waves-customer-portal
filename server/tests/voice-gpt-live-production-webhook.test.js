@@ -550,9 +550,36 @@ describe('/voice answers-first & /call-complete backstop routing', () => {
       expect(written.answered_by).toBe('missed');
       expect(written.call_outcome).toBeUndefined();
       expect(written.status).toBe(terminalStatus === 'completed' ? 'completed' : 'no-answer');
-      expect(written.duration_seconds.bindings).toEqual([6]);
-      expect(written.duration_seconds.sql).toContain('GREATEST(COALESCE(duration_seconds, 0)');
+      // Parent full CallDuration (6) is compared alongside dial leg (0) + relay offset without double-counting relay time
+      expect(written.duration_seconds.bindings).toEqual([6, 0]);
+      expect(written.duration_seconds.sql).toContain('GREATEST(COALESCE(duration_seconds, 0), ?, ');
     }
+
+    // Tech-line hangup still stamps tech_line_unaccepted_leg so carrier voicemail recordings stay superseded, without dialing office
+    jest.clearAllMocks();
+    const techDb = setupWebhookDb({ budgetUsd: 1 });
+    const techRes = mockRes();
+    await completeHandler({
+      query: { stage: 'tech_line' },
+      headers: { host: 'portal.example.com', 'x-forwarded-proto': 'https' },
+      body: {
+        CallSid: 'CA-tech-hungup-1',
+        CallStatus: 'completed',
+        CallDuration: '9',
+        DialCallSid: 'CA-tech-child-vm',
+        DialCallStatus: 'completed',
+        DialCallDuration: '5',
+        From: '+19415550100',
+        To: '+19415550002',
+      },
+    }, techRes);
+    expect(techRes.body).toMatch(/<Response\/>|<Response><\/Response>/);
+    expect(techRes.body).not.toContain('<Dial');
+    expect(techRes.body).not.toContain('<Connect');
+    expect(techDb.callLogUpdate).toHaveBeenCalledTimes(2);
+    expect(techDb.callLogUpdate.mock.calls[0][0].metadata.sql).toContain('tech_line_unaccepted_leg');
+    expect(techDb.callLogUpdate.mock.calls[0][0].metadata.bindings).toEqual([JSON.stringify('CA-tech-child-vm')]);
+    expect(techDb.callLogUpdate.mock.calls[1][0].duration_seconds.bindings).toEqual([9, 5]);
 
     // Helper contract: ended parent on no-answer/busy never fires Twilio dial-failure alert; genuine failed still can
     expect(voiceRouter._test.shouldAlertInboundDialFailure({ status: 'no-answer', shouldRecordVoicemail: false, parentCallEnded: true })).toBe(false);
