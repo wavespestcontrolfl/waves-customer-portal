@@ -176,6 +176,28 @@ describe('context and session setup', () => {
     expect(ack).toHaveBeenCalledWith({ ok: false, reason: 'open_failed' });
     expect(live._sessions.size).toBe(0);
   });
+
+  test('a synchronous error during open is caught cleanly instead of crashing the process (NODE-EXPRESS-3R)', async () => {
+    const socket = fakeSocket();
+    live.registerDictationLive(socket, { WebSocket: FakeUpstream });
+    const ack = jest.fn();
+    socket.emit('dictation:live:start', {}, ack);
+    await flush();
+    FakeUpstream.last.send = () => { throw new TypeError('boom'); };
+    expect(() => FakeUpstream.last.open()).not.toThrow();
+    expect(ack).toHaveBeenCalledWith({ ok: false, reason: 'open_failed' });
+    expect(live._sessions.size).toBe(0);
+  });
+
+  test('production call-recording-processor exports transcriptionKeywords and mergeTranscriptionKeywords on its top-level module', () => {
+    const realProcessor = jest.requireActual('../services/call-recording-processor');
+    expect(typeof realProcessor.transcriptionKeywords).toBe('function');
+    expect(typeof realProcessor.mergeTranscriptionKeywords).toBe('function');
+    const base = realProcessor.transcriptionKeywords();
+    expect(Array.isArray(base)).toBe(true);
+    expect(base.length).toBeGreaterThan(0);
+    expect(realProcessor.mergeTranscriptionKeywords(base, ['Testwell'])).toContain('Testwell');
+  });
 });
 
 describe('audio and text', () => {
