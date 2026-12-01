@@ -5794,6 +5794,7 @@ async function applyBatchRainOutSideEffects(req, result) {
       await syncRescheduleReminder(item.id, item.newDate, item.newWindow, { willNotify: item.smsSent === true });
       if (item.smsSent === true) await markRescheduleReminderNotified(item.id);
     }
+    if (item.boardBroadcastBySeriesEffects === true) continue;
     try {
       await emitDispatchJobUpdate({ jobId: item.id, actorId: req.technicianId, qualityDates });
     } catch (err) {
@@ -6479,10 +6480,10 @@ async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, n
 // effects of every such row from the operation's own recorded result —
 // only for surfaces whose effects run through applySeriesMoveEffects (the
 // customer web page and Quick Move keep their own effect paths).
-const RECONCILE_SURFACES = ['dispatch_board', 'edit_modal', 'sms_reply', 'customer_web', 'quick_move', 'call_reschedule', 'call_makeup', 'intelligence_bar'];
+const RECONCILE_SURFACES = ['dispatch_board', 'edit_modal', 'sms_reply', 'customer_web', 'quick_move', 'rain_out_batch', 'call_reschedule', 'call_makeup', 'intelligence_bar'];
 // Surfaces whose series text is an authenticated staff action (quiet-hours
 // exempt); every customer-driven surface stays inside the send window.
-const STAFF_SERIES_SURFACES = new Set(['dispatch_board', 'edit_modal', 'quick_move']);
+const STAFF_SERIES_SURFACES = new Set(['dispatch_board', 'edit_modal', 'quick_move', 'rain_out_batch']);
 // Which series_moves rows a reconcile pass selects by surface and age. Default
 // (gate off): every reconcile surface older than `olderThanMs`, exactly as
 // before. `heldTexts` (GATE_SERIES_MOVE_TEXT_COALESCE) adds staff moves whose

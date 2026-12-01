@@ -163,6 +163,34 @@ function holdMinutesToHHMM(min) {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
+function parseClockMin(hhmm) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || ''));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/**
+ * Commit-time re-check for customer self-booking and estimate reservations.
+ * Returns false with zero DB reads while GATE_RAINOUT_BATCH_MOVER is OFF or
+ * when the service is indoor/rain-OK (rainFitFor === 'prefer').
+ */
+async function isCommitBlockedByOutdoorHold({
+  date, startHHMM, endHHMM = null, durationMinutes = 60, technicianId = null,
+  serviceTypes = null, serviceType = null, serviceKey = null,
+  conn = db, todayEt = etDateString(),
+} = {}) {
+  if (!rainoutBatchMoverLive()) return false;
+  if (!isOutdoorSelfBooking({ customerFacing: true, serviceTypes, serviceType, serviceKey })) return false;
+  const startMin = parseClockMin(startHHMM);
+  if (startMin == null) return false;
+  const parsedEnd = parseClockMin(endHHMM);
+  const endMin = parsedEnd != null && parsedEnd > startMin
+    ? parsedEnd
+    : startMin + (Number(durationMinutes) > 0 ? Number(durationMinutes) : 60);
+  const dateStr = date instanceof Date ? date.toISOString().slice(0, 10) : String(date || '').slice(0, 10);
+  const holds = await loadActiveOutdoorHolds({ conn, todayEt });
+  return slotBlockedByOutdoorHold(holds, { date: dateStr, technicianId, startMin, endMin });
+}
+
 /**
  * Convert active outdoor holds into schedule-block rows for legacy findAvailableSlots.
  */
@@ -184,5 +212,6 @@ module.exports = {
   clearOutdoorHold,
   isOutdoorSelfBooking,
   slotBlockedByOutdoorHold,
+  isCommitBlockedByOutdoorHold,
   outdoorHoldsAsScheduleBlocks,
 };

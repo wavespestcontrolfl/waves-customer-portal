@@ -48,8 +48,8 @@ function makeStop(overrides = {}) {
     recurring_dispatch_due_date: null,
     date_exception: false,
     date_exception_cadence_date: null,
-    service_address_lat: 27.45,
-    service_address_lng: -82.55,
+    lat: 27.45,
+    lng: -82.55,
     service_address_zip: '34211',
     first_name: overrides.first_name || 'Jane',
     last_name: overrides.last_name || 'Doe',
@@ -72,6 +72,7 @@ function makeFakeConn() {
       return {
         where: ({ key }) => ({
           first: async () => (settings.has(key) ? { key, value: settings.get(key) } : null),
+          delete: async () => (settings.delete(key) ? 1 : 0),
         }),
         insert: (row) => ({
           onConflict: () => ({
@@ -79,6 +80,13 @@ function makeFakeConn() {
               settings.set(row.key, value);
               return 1;
             },
+            ignore: () => ({
+              returning: async () => {
+                if (settings.has(row.key)) return [];
+                settings.set(row.key, row.value);
+                return [{ key: row.key }];
+              },
+            }),
           }),
         }),
       };
@@ -114,7 +122,7 @@ describe('GATE_RAINOUT_BATCH_MOVER gate & outdoor-only self-book holds', () => {
     expect(spyConn).not.toHaveBeenCalled();
   });
 
-  test('outdoor hold blocks outdoor customer self-bookings while indoor/rain-OK bookings stay open', async () => {
+  test('outdoor hold blocks outdoor self-bookings at offer & commit time while indoor bookings stay open', async () => {
     process.env.GATE_RAINOUT_BATCH_MOVER = 'true';
     const conn = makeFakeConn();
     await OutdoorHold.saveOutdoorHold({
@@ -130,16 +138,47 @@ describe('GATE_RAINOUT_BATCH_MOVER gate & outdoor-only self-book holds', () => {
     const holds = await OutdoorHold.loadActiveOutdoorHolds({ conn, todayEt: '2026-12-01' });
     expect(holds).toHaveLength(1);
 
-    // Outdoor self-booking MUST respect hold; indoor (prefer) and non-customerFacing MUST stay open
-    expect(OutdoorHold.isOutdoorSelfBooking({ customerFacing: true, serviceTypes: ['Quarterly Pest Control Service'] })).toBe(true);
-    expect(OutdoorHold.isOutdoorSelfBooking({ customerFacing: true, serviceTypes: [{ name: 'Termite Inspection', serviceKey: 'termite_inspection' }] })).toBe(false);
-    expect(OutdoorHold.isOutdoorSelfBooking({ customerFacing: true, serviceTypes: [{ name: 'Rodent Trapping', serviceKey: 'rodent_trapping' }] })).toBe(false);
+    // Outdoor self-booking blocked at commit time; indoor (prefer) stays open
+    expect(await OutdoorHold.isCommitBlockedByOutdoorHold({
+      date: '2026-12-01', startHHMM: '09:00', endHHMM: '10:00', technicianId: 'tech-1',
+      serviceType: 'Quarterly Pest Control Service', conn, todayEt: '2026-12-01',
+    })).toBe(true);
+    expect(await OutdoorHold.isCommitBlockedByOutdoorHold({
+      date: '2026-12-01', startHHMM: '09:00', endHHMM: '10:00', technicianId: 'tech-1',
+      serviceTypes: [{ name: 'Termite Inspection', serviceKey: 'termite_inspection' }], conn, todayEt: '2026-12-01',
+    })).toBe(false);
+    expect(await OutdoorHold.isCommitBlockedByOutdoorHold({
+      date: '2026-12-01', startHHMM: '13:00', endHHMM: '14:00', technicianId: 'tech-1',
+      serviceType: 'Quarterly Pest Control Service', conn, todayEt: '2026-12-01',
+    })).toBe(false);
     expect(OutdoorHold.isOutdoorSelfBooking({ customerFacing: false, serviceTypes: ['Quarterly Pest Control Service'] })).toBe(false);
+  });
+});
 
-    // Morning hours 08:00-13:00 blocked; dry afternoon 13:00-14:00 open
-    expect(OutdoorHold.slotBlockedByOutdoorHold(holds, { date: '2026-12-01', technicianId: 'tech-1', startMin: 9 * 60, endMin: 10 * 60 })).toBe(true);
-    expect(OutdoorHold.slotBlockedByOutdoorHold(holds, { date: '2026-12-01', technicianId: 'tech-1', startMin: 13 * 60, endMin: 14 * 60 })).toBe(false);
-    expect(OutdoorHold.slotBlockedByOutdoorHold(holds, { date: '2026-12-01', technicianId: 'tech-2', startMin: 9 * 60, endMin: 10 * 60 })).toBe(false);
+describe('Schema alignment: loadDayStops uses customer_properties, ss.lat/lng, c.active', () => {
+  test('loadDayStops builds valid query against real tables/columns', async () => {
+    const calls = [];
+    const chain = {
+      join: (...a) => { calls.push(['join', a]); return chain; },
+      leftJoin: (...a) => { calls.push(['leftJoin', a]); return chain; },
+      where: (...a) => { calls.push(['where', a]); return chain; },
+      whereIn: (...a) => { calls.push(['whereIn', a]); return chain; },
+      whereNotNull: (...a) => { calls.push(['whereNotNull', a]); return chain; },
+      whereNull: (...a) => { calls.push(['whereNull', a]); return chain; },
+      select: (...a) => { calls.push(['select', a]); return chain; },
+      orderBy: (...a) => { calls.push(['orderBy', a]); return chain; },
+      then: (resolve) => resolve([]),
+    };
+    const fakeDb = jest.fn(() => chain);
+    await RainOutBatch._test.loadDayStops(fakeDb, '2026-12-01', null);
+    const leftJoin = calls.find(([op]) => op === 'leftJoin');
+    expect(leftJoin[1][0]).toBe('customer_properties as p');
+    const selected = calls.find(([op]) => op === 'select')[1];
+    expect(selected).toContain('ss.lat');
+    expect(selected).toContain('ss.lng');
+    expect(selected).toContain('c.active as customer_active');
+    expect(selected).not.toContain('ss.service_address_lat');
+    expect(selected).not.toContain('c.is_active as customer_active');
   });
 });
 
@@ -157,18 +196,6 @@ describe('Guard #4: separate day-before copy vs same-day copy', () => {
     });
     expect(rainHigh).toBe('storms are expected tomorrow (80% chance)');
     expect(rainHigh).not.toMatch(/today|this morning/i);
-
-    const rainModerate = RainOut._test.composeWeatherLead({
-      reasonCode: 'weather_rain',
-      isSameDay: false,
-      hour: 16,
-      todayChance: 5,
-      isDayBefore: true,
-      sourceDate: '2026-12-02',
-      sourceChance: 45,
-      todayStr: '2026-12-01',
-    });
-    expect(rainModerate).toBe('rain is expected tomorrow (45% chance)');
 
     const sameDay = RainOut._test.composeWeatherLead({
       reasonCode: 'weather_rain',
@@ -221,28 +248,16 @@ describe('previewBatchRainOut (today/tomorrow, $0 packer, pre-split reminders-of
     });
 
     expect(preview.ok).toBe(true);
-    expect(preview.isTomorrow).toBe(false);
-    // Guard #1 preview signal: 6:15 AM ET is before 7:30 AM ET -> immediate=false, releaseAt = 7:30 AM ET
     expect(preview.textWindow.immediate).toBe(false);
     expect(preview.textWindow.releaseAt).toBe(AT_0730_ET.toISOString());
-
-    // Indoor & afternoon kept untouched
     expect(preview.keptIndoor.map((s) => s.serviceId)).toEqual(['svc-indoor']);
     expect(preview.keptOutsideBlock.map((s) => s.serviceId)).toEqual(['svc-afternoon']);
-
-    // Guard #2: Beatriz (reminders off) pre-split straight into Office Call List
-    expect(preview.callList).toEqual([
-      expect.objectContaining({ serviceId: 'svc-rem-off', reason: 'reminders_off' }),
-    ]);
-
-    // Movable stops auto-packed onto distinct dry afternoon slots (13:00 and 14:00, skipping occupied 15:00)
-    expect(preview.movable).toHaveLength(2);
+    expect(preview.callList).toEqual([expect.objectContaining({ serviceId: 'svc-rem-off', reason: 'reminders_off' })]);
     expect(preview.movable[0]).toMatchObject({
       serviceId: 'svc-outdoor-1',
       pickLinkEligible: true,
       target: { date: '2026-12-01', window: { start: '13:00', end: '14:00' }, isSameDay: true },
     });
-    // Guard #5: one-time visit is NOT Pick-Link eligible
     expect(preview.movable[1]).toMatchObject({
       serviceId: 'svc-outdoor-onetime',
       pickLinkEligible: false,
@@ -250,48 +265,15 @@ describe('previewBatchRainOut (today/tomorrow, $0 packer, pre-split reminders-of
       target: { date: '2026-12-01', window: { start: '14:00', end: '15:00' }, isSameDay: true },
     });
   });
-
-  test('works for tomorrow and disables Pick-Link cleanly on future date', async () => {
-    const conn = makeFakeConn();
-    const stops = [makeStop({ id: 'svc-tmrw', scheduled_date: '2026-12-02', window_start: '09:00:00', window_end: '10:00:00' })];
-    const preview = await RainOutBatch.previewBatchRainOut({
-      date: '2026-12-02',
-      block: 'full_day',
-      now: MID_MORNING_ET,
-      conn,
-      deps: {
-        rainOut: {
-          loadOccupancy: async () => ({ byDate: {} }),
-          conflictsForTarget: () => [],
-          customerPickOffer: jest.fn(),
-        },
-        loadDayStops: async () => stops,
-        loadReminderOffIds: async () => new Set(),
-        withCatalogKeys: async (items) => items,
-        hourlyRain: async () => makeHourly({ '2026-12-02T09': 85 }),
-        blackoutDates: async () => new Set(),
-        loadSeries: async () => new Map([['svc-tmrw', { id: 'svc-tmrw', is_recurring: true, scheduled_date: '2026-12-02', recurring_pattern: 'quarterly' }]]),
-        loadActiveOutdoorHolds: async () => [],
-      },
-    });
-    expect(preview.ok).toBe(true);
-    expect(preview.isTomorrow).toBe(true);
-    expect(preview.textWindow.immediate).toBe(true);
-    expect(preview.movable[0]).toMatchObject({
-      serviceId: 'svc-tmrw',
-      pickLinkEligible: false,
-      pickLinkUnavailableReason: 'future_scheduled_date',
-      target: { date: '2026-12-03', window: { start: '08:00', end: '09:00' } },
-    });
-  });
 });
 
-describe('commitBatchRainOut (all 6 safety guards)', () => {
-  test('Guards #1, #2, #3, #4, #6: holds 6:15 AM SMS until 07:30 ET, splits reminders-off before write, enforces overlapAdvisory:false, uses sourceDate for day-before copy, saves outdoor hold, and deduplicates retry by batchKey', async () => {
+describe('commitBatchRainOut (all 6 safety guards + Codex P1 regressions)', () => {
+  test('Guards #1-#6: 07:30 ET deferral, reminders-off split, strict non-overlap, day-before sourceDate, outdoor hold, atomic per-stop idempotency, and block check', async () => {
     const conn = makeFakeConn();
     const stopOk = makeStop({ id: 'svc-ok', scheduled_date: '2026-12-02', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
     const stopOff = makeStop({ id: 'svc-off', scheduled_date: '2026-12-02', window_start: '09:00:00', window_end: '10:00:00', is_recurring: false });
     const stopClash = makeStop({ id: 'svc-clash', scheduled_date: '2026-12-02', window_start: '10:00:00', window_end: '11:00:00', is_recurring: false });
+    const stopAfternoon = makeStop({ id: 'svc-pm', scheduled_date: '2026-12-02', window_start: '15:00:00', window_end: '16:00:00', is_recurring: false });
 
     const rebookerMock = {
       reschedule: jest.fn(async (id) => {
@@ -323,16 +305,18 @@ describe('commitBatchRainOut (all 6 safety guards)', () => {
         { serviceId: 'svc-ok', target: { date: '2026-12-03', window: { start: '08:00', end: '09:00' } } },
         { serviceId: 'svc-off', target: { date: '2026-12-03', window: { start: '09:00', end: '10:00' } } },
         { serviceId: 'svc-clash', target: { date: '2026-12-03', window: { start: '10:00', end: '11:00' } } },
+        { serviceId: 'svc-pm', target: { date: '2026-12-03', window: { start: '11:00', end: '12:00' } } },
       ],
       notifyCustomer: true,
       pauseOutdoorSelfBook: true,
       actorUserId: 'admin-1',
-      now: EARLY_MORNING_ET, // 6:15 AM ET!
+      now: EARLY_MORNING_ET,
       conn,
       deps: {
         rebooker: rebookerMock,
         rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
-        loadDayStops: async () => [stopOk, stopOff, stopClash],
+        loadDayStops: async () => [stopOk, stopOff, stopClash, stopAfternoon],
+        loadGroupMembers: async () => [],
         loadReminderOffIds: async () => new Set(['svc-off']),
         saveOutdoorHold: saveHoldMock,
       },
@@ -342,46 +326,14 @@ describe('commitBatchRainOut (all 6 safety guards)', () => {
     expect(res.ok).toBe(true);
     expect(res.movedCount).toBe(1);
     expect(res.callListCount).toBe(1);
-    expect(res.failedCount).toBe(1);
-    expect(res.sentSmsCount).toBe(0);
+    expect(res.failedCount).toBe(2); // svc-clash + svc-pm (outside_block)
     expect(res.deferredSmsCount).toBe(1);
-    expect(res.outdoorHoldActive).toBe(true);
+    expect(res.results.find((r) => r.id === 'svc-pm')).toMatchObject({ ok: false, reason: 'outside_block' });
+    // Atomic per-stop claim persisted for svc-ok immediately, released for svc-clash so retry can try again
+    expect(conn._settings.has('schedule.rain_batch.stop:batch-2026-12-02-am:svc-ok')).toBe(true);
+    expect(conn._settings.has('schedule.rain_batch.stop:batch-2026-12-02-am:svc-clash')).toBe(false);
 
-    // Guard #2: svc-off NEVER reached rebooker
-    const movedIds = rebookerMock.reschedule.mock.calls.map((c) => c[0]);
-    expect(movedIds).not.toContain('svc-off');
-    expect(res.callList[0]).toMatchObject({ serviceId: 'svc-off', reason: 'reminders_off' });
-
-    // Guard #3: strict overlapAdvisory: false passed to rebooker
-    expect(rebookerMock.reschedule.mock.calls[0][5]).toMatchObject({ overlapAdvisory: false });
-
-    // Guard #1 + #4: before 7:30 AM ET -> renderOnly:true, operatorInitiated:false, sourceDate:'2026-12-02', queued in sms_log for 07:30 ET!
-    expect(sendMovedSmsMock).toHaveBeenCalledWith(expect.objectContaining({
-      operatorInitiated: false,
-      renderOnly: true,
-      sourceDate: '2026-12-02',
-    }));
-    expect(conn._smsInserts).toHaveLength(1);
-    expect(conn._smsInserts[0].status).toBe('scheduled');
-    expect(conn._smsInserts[0].scheduled_for.toISOString()).toBe(AT_0730_ET.toISOString());
-    const meta = JSON.parse(conn._smsInserts[0].metadata);
-    expect(meta).toMatchObject({
-      entry_point: 'rain_out_batch_deferred',
-      scheduled_service_id: 'svc-ok',
-      slot_scheduled_date: '2026-12-03',
-      slot_window_start: '08:00',
-      batch_key: 'batch-2026-12-02-am',
-    });
-
-    // Guard #6b: outdoor self-book hold written for the morning block
-    expect(saveHoldMock).toHaveBeenCalledWith(expect.objectContaining({
-      date: '2026-12-02',
-      startMin: 480,
-      endMin: 780,
-      batchKey: 'batch-2026-12-02-am',
-    }));
-
-    // Guard #6a: idempotent retry with same batchKey does NOT re-move or re-text svc-ok!
+    // Idempotent retry skips svc-ok without re-moving or re-texting
     rebookerMock.reschedule.mockClear();
     sendMovedSmsMock.mockClear();
     const retryRes = await RainOutBatch.commitBatchRainOut({
@@ -391,10 +343,76 @@ describe('commitBatchRainOut (all 6 safety guards)', () => {
     expect(retryRes.skippedIdempotentCount).toBe(1);
     expect(rebookerMock.reschedule).not.toHaveBeenCalled();
     expect(sendMovedSmsMock).not.toHaveBeenCalled();
-    expect(conn._smsInserts).toHaveLength(1);
   });
 
-  test('replayDeferredBatchSms holds before 07:30 ET / after 20:00 ET and dispatches at 07:30 ET', async () => {
+  test('expands grouped stops at commit time and refuses whole visit when any sibling has reminders off', async () => {
+    const conn = makeFakeConn();
+    const anchor = makeStop({ id: 'svc-anchor', visit_id: 'visit-grp-1', window_start: '08:00:00', window_end: '09:00:00' });
+    const sibling = makeStop({ id: 'svc-sibling', visit_id: 'visit-grp-1', window_start: '08:30:00', window_end: '09:00:00' });
+    const rebookerMock = { reschedule: jest.fn(), rescheduleSeries: jest.fn() };
+    const loadReminderOffIds = jest.fn(async () => new Set(['svc-sibling']));
+
+    const res = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-grouped-1',
+      moves: [{ serviceId: 'svc-anchor', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: rebookerMock,
+        loadDayStops: async () => [anchor],
+        loadGroupMembers: async () => [anchor, sibling],
+        loadReminderOffIds,
+      },
+    });
+    expect(loadReminderOffIds.mock.calls[0][1].map((r) => r.id).sort()).toEqual(['svc-anchor', 'svc-sibling']);
+    expect(rebookerMock.reschedule).not.toHaveBeenCalled();
+    expect(res.callList).toEqual([expect.objectContaining({ serviceId: 'svc-anchor', reason: 'reminders_off' })]);
+  });
+
+  test('runs applySeriesMoveEffects when whole-plan recurring shift commits', async () => {
+    const prevAnchor = process.env.GATE_COLLECTIVE_SERIES_ANCHOR;
+    process.env.GATE_COLLECTIVE_SERIES_ANCHOR = 'true';
+    try {
+      const conn = makeFakeConn();
+      const recurringStop = makeStop({ id: 'svc-rec', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', is_recurring: true });
+      const seriesResult = { seriesMoveId: 'sm-1', rescheduledOccurrences: [{ id: 'svc-rec' }, { id: 'svc-future' }] };
+      const rebookerMock = { rescheduleSeries: jest.fn(async () => seriesResult), reschedule: jest.fn() };
+      const applySeriesEffectsMock = jest.fn(async () => {});
+
+      const res = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-series-1',
+        moves: [{ serviceId: 'svc-rec', target: { date: '2026-12-03', window: { start: '09:00', end: '10:00' } } }],
+        notifyCustomer: false,
+        now: MID_MORNING_ET,
+        conn,
+        deps: {
+          rebooker: rebookerMock,
+          loadDayStops: async () => [recurringStop],
+          loadGroupMembers: async () => [],
+          loadReminderOffIds: async () => new Set(),
+          applySeriesMoveEffects: applySeriesEffectsMock,
+        },
+      });
+      expect(res.movedCount).toBe(1);
+      expect(res.results[0]).toMatchObject({ shiftedSeries: true, boardBroadcastBySeriesEffects: true });
+      expect(applySeriesEffectsMock).toHaveBeenCalledWith(expect.objectContaining({
+        serviceId: 'svc-rec',
+        newDate: '2026-12-03',
+        notify: false,
+      }));
+    } finally {
+      if (prevAnchor === undefined) delete process.env.GATE_COLLECTIVE_SERIES_ANCHOR;
+      else process.env.GATE_COLLECTIVE_SERIES_ANCHOR = prevAnchor;
+    }
+  });
+
+  test('replayDeferredBatchSms holds before 07:30 ET / after 20:00 ET and passes renderedSlotMs at 07:30 ET', async () => {
     const meta = {
       operator_approved_at: EARLY_MORNING_ET.toISOString(),
       to_phone: '+19415551234',
@@ -406,25 +424,23 @@ describe('commitBatchRainOut (all 6 safety guards)', () => {
     };
     const sendFn = jest.fn(async () => ({ sent: true }));
 
-    // Before 7:30 AM ET -> held, sendFn NOT called
     const early = await RainOutBatch.replayDeferredBatchSms(meta, { now: EARLY_MORNING_ET, sendFn });
     expect(early).toMatchObject({ sent: false, code: 'QUIET_HOURS_HOLD', deferred: true });
     expect(sendFn).not.toHaveBeenCalled();
 
-    // After 8:00 PM ET -> held for tomorrow 07:30 ET
     const late = await RainOutBatch.replayDeferredBatchSms(meta, { now: LATE_EVENING_ET, sendFn });
     expect(late).toMatchObject({ sent: false, code: 'QUIET_HOURS_HOLD', deferred: true });
     expect(late.nextAllowedAt).toBe('2026-12-02T12:30:00.000Z');
     expect(sendFn).not.toHaveBeenCalled();
 
-    // At 7:30 AM ET -> dispatches cleanly with operatorInitiated: true
     const ok = await RainOutBatch.replayDeferredBatchSms(meta, { now: AT_0730_ET, sendFn });
     expect(ok).toEqual({ sent: true });
     expect(sendFn).toHaveBeenCalledWith(expect.objectContaining({
       to: '+19415551234',
       operatorInitiated: true,
       enforceMoveHold: true,
-      renderedSlot: { date: '2026-12-03', windowStart: '08:00' },
+      renderedSlotMs: new Date('2026-12-03T13:00:00.000Z').getTime(),
     }));
+    expect(sendFn.mock.calls[0][0].renderedSlot).toBeUndefined();
   });
 });

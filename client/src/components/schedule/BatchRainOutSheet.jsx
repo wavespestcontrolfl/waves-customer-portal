@@ -2,7 +2,7 @@
 // Opened from DispatchPageV2 toolbar when the gate is ON. Previews movable
 // outdoor stops, kept indoor/dry stops, pre-split reminders-off Office Call
 // List, and per-stop Pick-Link eligibility for today or tomorrow ($0 Maps).
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import useModalFocus from '../../hooks/useModalFocus';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
@@ -262,47 +262,62 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
   const [selectedIds, setSelectedIds] = useState({});
   const [pickLinkIds, setPickLinkIds] = useState({});
   const [preview, setPreview] = useState(null);
+  const [previewSig, setPreviewSig] = useState('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
 
+  const activeSig = `${targetDate}|${block}|${techId}|${reasonCode}`;
+  const previewMatchesControls = Boolean(preview) && previewSig === activeSig;
   const batchKeyRef = useRef(makeBatchKey(startDate, 'morning', 'all'));
+  const reqIdRef = useRef(0);
   const dialogRef = useRef(null);
   useModalFocus(dialogRef, { onClose });
 
-  const loadPreview = useCallback(async () => {
+  useEffect(() => {
+    const controller = new AbortController();
+    const reqId = ++reqIdRef.current;
+    const reqSig = `${targetDate}|${block}|${techId}|${reasonCode}`;
     setLoading(true);
     setError('');
     setResult(null);
+    setPreview(null);
+    setPreviewSig('');
     batchKeyRef.current = makeBatchKey(targetDate, block, techId);
-    try {
-      const res = await fetch(`${API_BASE}/admin/dispatch/rain-out/batch-preview`, {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ date: targetDate, block, technicianId: techId === 'all' ? null : techId, reasonCode }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) { setPreview(null); setError(data.error || 'Could not load rain-out preview.'); return; }
-      setPreview(data);
-      const nextSelected = {};
-      for (const item of data.movable || []) nextSelected[item.serviceId] = true;
-      setSelectedIds(nextSelected);
-      setPickLinkIds({});
-    } catch {
-      setPreview(null);
-      setError('Network error loading rain-out preview.');
-    } finally {
-      setLoading(false);
-    }
+    (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/admin/dispatch/rain-out/batch-preview`, {
+          method: 'POST',
+          headers: authHeaders(),
+          signal: controller.signal,
+          body: JSON.stringify({ date: targetDate, block, technicianId: techId === 'all' ? null : techId, reasonCode }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (reqId !== reqIdRef.current) return;
+        if (!res.ok) { setPreview(null); setPreviewSig(''); setError(data.error || 'Could not load rain-out preview.'); return; }
+        setPreview(data);
+        setPreviewSig(reqSig);
+        const nextSelected = {};
+        for (const item of data.movable || []) nextSelected[item.serviceId] = true;
+        setSelectedIds(nextSelected);
+        setPickLinkIds({});
+      } catch (err) {
+        if (err?.name === 'AbortError' || reqId !== reqIdRef.current) return;
+        setPreview(null);
+        setPreviewSig('');
+        setError('Network error loading rain-out preview.');
+      } finally {
+        if (reqId === reqIdRef.current) setLoading(false);
+      }
+    })();
+    return () => controller.abort();
   }, [targetDate, block, techId, reasonCode]);
 
-  useEffect(() => { loadPreview(); }, [loadPreview]);
-
-  const chosenStops = useMemo(() => (preview?.movable || []).filter((item) => selectedIds[item.serviceId]), [preview, selectedIds]);
+  const chosenStops = useMemo(() => (previewMatchesControls ? (preview?.movable || []).filter((item) => selectedIds[item.serviceId]) : []), [preview, previewMatchesControls, selectedIds]);
 
   const handleCommit = async () => {
-    if (!preview || submitting) return;
+    if (!previewMatchesControls || loading || submitting) return;
     setSubmitting(true);
     setError('');
     try {
@@ -345,7 +360,7 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
         />
         {error && <div className="mb-3 p-3 rounded bg-red-50 border border-red-200 text-sm text-red-800">{error}</div>}
         {loading && <div className="py-8 text-center text-sm text-zinc-500">Scanning open dry slots…</div>}
-        {!loading && preview && (
+        {!loading && previewMatchesControls && (
           <>
             <PreviewBody
               preview={preview} notifyCustomer={notifyCustomer} pauseOutdoorSelfBook={pauseOutdoorSelfBook}
@@ -357,7 +372,7 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
               <button type="button" onClick={onClose} className="px-3 py-2 text-xs font-medium rounded border border-zinc-300 text-zinc-700 hover:bg-zinc-50">Cancel</button>
               <button
                 type="button"
-                disabled={submitting || (!chosenStops.length && !pauseOutdoorSelfBook)}
+                disabled={submitting || !previewMatchesControls || (!chosenStops.length && !pauseOutdoorSelfBook)}
                 onClick={handleCommit}
                 className="px-4 py-2 text-xs font-semibold rounded bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50"
               >

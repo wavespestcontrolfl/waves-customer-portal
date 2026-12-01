@@ -3312,6 +3312,27 @@ async function selfBookingPropertyId(trx, { customerId, sourceEstimateId, stamp 
   return target.property_id || null;
 }
 
+async function selfBookingDateOrWeatherRefusal({ slotDateStr, slotStart, slotEnd, durationMinutes, technicianId, serviceType, quotedServiceLabel, callbackVisit }) {
+  const { isBlackoutDate } = require('../services/scheduling/blackout-dates');
+  if (await isBlackoutDate(slotDateStr)) {
+    return { ok: false, status: 409, error: 'That day is no longer available — please pick another day.' };
+  }
+  const { isCommitBlockedByOutdoorHold } = require('../services/scheduling/rain-outdoor-hold');
+  const blocked = await isCommitBlockedByOutdoorHold({
+    date: slotDateStr,
+    startHHMM: slotStart,
+    endHHMM: slotEnd,
+    durationMinutes,
+    technicianId,
+    serviceType: callbackVisit?.serviceType || quotedServiceLabel || serviceType || null,
+    serviceKey: callbackVisit?.serviceKey || null,
+  });
+  if (blocked) {
+    return { ok: false, status: 409, error: 'Those morning hours are paused for rain — please pick another time.' };
+  }
+  return null;
+}
+
 async function createSelfBooking(payload = {}) {
     const {
       estimate_id, estimate_share_token, pricing_estimate_id, estimate_token, customer_id, lead_id,
@@ -3404,14 +3425,21 @@ async function createSelfBooking(payload = {}) {
       return { ok: false, status: 400, error: 'That date has already passed — please pick another day.' };
     }
 
-    // Redemption re-check for owner blackout days: a signed slot offered
-    // minutes before the admin blacked the date out must not stay bookable.
-    // 409 + the standard refresh flow (the refreshed list drops the date).
+    // Redemption re-check for owner blackout days and active outdoor rain-out holds:
+    // a signed slot offered minutes before the admin blacked the date or paused a
+    // wet morning must not stay bookable. Indoor bookings pass through.
     {
-      const { isBlackoutDate } = require('../services/scheduling/blackout-dates');
-      if (await isBlackoutDate(slotDateStr)) {
-        return { ok: false, status: 409, error: 'That day is no longer available — please pick another day.' };
-      }
+      const dateRefusal = await selfBookingDateOrWeatherRefusal({
+        slotDateStr,
+        slotStart: slot_start,
+        slotEnd: slot_end,
+        durationMinutes: duration_minutes,
+        technicianId: technician_id,
+        serviceType: service_type,
+        quotedServiceLabel: quoted_service_label,
+        callbackVisit,
+      });
+      if (dateRefusal) return dateRefusal;
     }
 
     // A new_customer payload whose street line carries a DIFFERENT inline

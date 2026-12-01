@@ -1184,6 +1184,41 @@ function reserveTravelContext({ holdPin, techId, expectedMinutes, serviceProfile
   };
 }
 
+function profileServiceTypesForWeather(serviceProfile, fallbackServiceType = null) {
+  const list = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
+  if (list.length) {
+    return list.map((s) => ({
+      name: s.label || String(s.service || '').replace(/_/g, ' '),
+      serviceKey: s.catalogServiceKey || s.resolvedServiceKey || null,
+    }));
+  }
+  const label = serviceProfile?.serviceLabel || fallbackServiceType || null;
+  return label ? [label] : [];
+}
+
+async function assertNotOutdoorWeatherHeld({
+  conn, date, startHHMM, endHHMM = null, durationMinutes = DEFAULT_DURATION_MINUTES,
+  technicianId = null, serviceProfile = null, fallbackServiceType = null,
+  errorCode = 'SLOT_UNAVAILABLE', slotId = null, estimateId = null,
+}) {
+  const { isCommitBlockedByOutdoorHold } = require('./scheduling/rain-outdoor-hold');
+  const blocked = await isCommitBlockedByOutdoorHold({
+    conn,
+    date,
+    startHHMM,
+    endHHMM,
+    durationMinutes,
+    technicianId,
+    serviceTypes: profileServiceTypesForWeather(serviceProfile, fallbackServiceType),
+  });
+  if (!blocked) return;
+  if (estimateId) invalidateSlotAvailabilityCache(estimateId, { all: true });
+  const err = new Error('those morning hours are paused for rain');
+  err.code = errorCode;
+  if (slotId) err.slotId = slotId;
+  throw err;
+}
+
 async function reserveSlot({
   estimateId,
   slotId,
@@ -1529,6 +1564,10 @@ async function reserveSlot({
         ? Number(serviceProfile.durationMinutes)
         : DEFAULT_DURATION_MINUTES;
       const windowEnd = addMinutesToTime(windowStart, effectiveDurationMinutes);
+      await assertNotOutdoorWeatherHeld({
+        conn: trx, date, startHHMM: windowStart, endHHMM: windowEnd, durationMinutes: effectiveDurationMinutes,
+        technicianId: techId, serviceProfile, errorCode: 'SLOT_UNAVAILABLE', slotId, estimateId,
+      });
       // Offer/commit parity (owner ruling 2026-09-23): this appointment's
       // own expected-minutes padding credit, same as find-time/
       // filterCollidingSlots resolved when it was offered.
@@ -2382,6 +2421,18 @@ async function commitReservation({
     const effectiveDurationMinutes = Number(serviceProfile?.durationMinutes) > 0
       ? Number(serviceProfile.durationMinutes)
       : null;
+    await assertNotOutdoorWeatherHeld({
+      conn: client,
+      date: row.scheduled_date,
+      startHHMM: row.window_start,
+      endHHMM: row.window_end,
+      durationMinutes: effectiveDurationMinutes || row.estimated_duration_minutes || DEFAULT_DURATION_MINUTES,
+      technicianId: row.technician_id,
+      serviceProfile,
+      fallbackServiceType: row.service_type,
+      errorCode: 'RESERVATION_EXPIRED',
+      estimateId: row.source_estimate_id,
+    });
     const heldCapacity = require('./combined-visit-capacity').capacityFromReservation(row);
     const useCapacity = row.reservation_policy_version === 2 || (capacityEnabled() && heldCapacity?.version !== 1);
     if (serviceProfile?.reservationServiceMix) {
@@ -3189,6 +3240,16 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
         err.code = 'RESERVATION_EXPIRED';
         throw err;
       }
+      await assertNotOutdoorWeatherHeld({
+        conn: trx,
+        date: row.scheduled_date,
+        startHHMM: windowStart,
+        endHHMM: windowEnd,
+        technicianId: row.technician_id,
+        fallbackServiceType: row.service_type,
+        errorCode: 'RESERVATION_EXPIRED',
+        estimateId,
+      });
     }
 
     // The rung-1 date lock acquired above is the same lock reserveSlot's

@@ -42906,7 +42906,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/BatchRainOutSheet.jsx",
-        "line": 280,
+        "line": 290,
         "handler": "BatchRainOutSheet"
       },
       "operation": {
@@ -42915,7 +42915,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_exception",
-      "reviewedFingerprint": "eed1PF1Y3R9Tvdf4YdAklm7aXL8PBND-xtpVaHSHFdA",
+      "reviewedFingerprint": "WDy2L6lSb5ErsnXAMzv35OEan5ECQFr8VKs-YwSxj-8",
       "exception": {
         "review": "1-tap Post-Rain Route Mover (admin only, owner 2026-12-01, GATE_RAINOUT_BATCH_MOVER default OFF): traced against server/routes/admin-dispatch.js (requireAdmin + rainoutBatchMoverGate) and server/services/rain-out-batch.js; covered by server/tests/rain-out-batch.test.js.",
         "reason": "Visual admin-only batch route preview/commit with per-stop slot review, pre-split reminders-off Office Call List, Pick-Link toggles, 7:30 AM ET text hold, and outdoor self-book hold toggle. Same staff surface class as RainOutSheet; never offered autonomously through the Intelligence Bar."
@@ -42926,7 +42926,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/BatchRainOutSheet.jsx",
-        "line": 311,
+        "line": 326,
         "handler": "handleCommit"
       },
       "operation": {
