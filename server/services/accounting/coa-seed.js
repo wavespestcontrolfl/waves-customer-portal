@@ -71,6 +71,7 @@ const SYSTEM_CODES = {
   OPEX_SOFTWARE_TECH: '6350',
   OPEX_REPAIRS_MAINTENANCE: '6400',
   OPEX_TAXES_LICENSES: '6450',
+  OPEX_RENT: '6480',
   OPEX_UTILITIES: '6500',
   OPEX_TRAVEL: '6550',
   OPEX_BUSINESS_MEALS: '6560',
@@ -550,6 +551,18 @@ const SYSTEM_ACCOUNTS = [
     sort_order: 6450,
   },
   {
+    code: SYSTEM_CODES.OPEX_RENT,
+    name: 'Office & Storage Rent',
+    account_type: 'expense',
+    sub_type: 'operating_expense',
+    normal_balance: 'debit',
+    schedule_c_line: '20b',
+    form_1120s_line: '11',
+    legacy_category_name: 'Rent',
+    description: 'Commercial office, warehouse, and storage rent (IRS Schedule C Line 20b; excludes home office Form 8829)',
+    sort_order: 6480,
+  },
+  {
     code: SYSTEM_CODES.OPEX_UTILITIES,
     name: 'Phone & Utilities (Business Share)',
     account_type: 'expense',
@@ -732,6 +745,7 @@ async function findMissingSystemAccountCodes(conn) {
 async function ensureSystemAccounts(conn) {
   const existing = await conn('gl_accounts').select('id', 'code', 'expense_category_id');
   const byCode = new Map(existing.map((r) => [r.code, r]));
+  const usedCatIds = new Set(existing.map((r) => r.expense_category_id).filter(Boolean));
   const missing = SYSTEM_ACCOUNTS.filter((a) => !byCode.has(a.code));
   if (!missing.length) return existing.length;
 
@@ -742,9 +756,11 @@ async function ensureSystemAccounts(conn) {
   }
 
   for (const acct of missing) {
-    const matchedCatId = acct.legacy_category_name
+    const candidateCatId = acct.legacy_category_name
       ? (catByLower.get(acct.legacy_category_name.toLowerCase()) || null)
       : null;
+    const matchedCatId = candidateCatId && !usedCatIds.has(candidateCatId) ? candidateCatId : null;
+    if (matchedCatId) usedCatIds.add(matchedCatId);
     await conn('gl_accounts')
       .insert({
         code: acct.code,
