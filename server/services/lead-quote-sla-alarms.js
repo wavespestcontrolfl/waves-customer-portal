@@ -1,0 +1,612 @@
+'use strict';
+
+/**
+ * Same-day Speed-to-Lead (15 min) & End-of-Day Unsent-Draft Quotes (5:30 PM ET)
+ * internal admin alarms ($0 spend, 0 new gates, zero customer messages sent).
+ *
+ * Owner ruling 2026-11-30 ("ok go", Queue row 69):
+ *   1. Lead Speed SLA: rolling internal admin bell when a 'new' website_quote,
+ *      form, or email lead has waited >= 15 office-hours minutes (8 AM–8 PM ET,
+ *      skipping holiday blackouts) with no staff contact, sent estimate, or
+ *      booked visit. Updates quietly as leads are worked; auto-closes when 0
+ *      remain (truthfully distinguishing contacted vs aged past 24h).
+ *   2. 5:30 PM ET Unsent-Draft Quotes: one daily internal admin bell when any
+ *      recent non-archived draft quote (15 min–48h old, unsuperseded) sits
+ *      unsent at end of shift. Auto-closes once every listed draft is genuinely
+ *      sent, archived, or superseded by a newer sent/accepted quote.
+ */
+
+const db = require('../models/db');
+const NotificationService = require('./notification-service');
+const { etDateString, etParts, addETDays } = require('../utils/datetime-et');
+const { stripEmoji } = require('../utils/strip-emoji');
+const { isInternalTestCustomerId, INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
+const { excludeInternalTestLeads, waitingPersonKey } = require('./lead-waiting-queue');
+const { raiseAdminAlert, composeAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
+const { tidyName, fitAction, listWords } = require('./admin-alert-names');
+const { phoneIdentityKey } = require('../utils/phone');
+
+const DIGITAL_LEAD_CHANNELS = Object.freeze(['website_quote', 'form', 'email']);
+const LEAD_SLA_MINUTES = 15;
+const LEAD_WINDOW_MS = 24 * 60 * 60 * 1000;
+const LEAD_LOOKBACK_MS = 48 * 60 * 60 * 1000;
+const DRAFT_MIN_AGE_MS = 15 * 60 * 1000;
+const DRAFT_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+const DAY_OPEN = '08:00';
+const DAY_CLOSE = '20:00';
+const OPEN_CALENDAR = Object.freeze({ start: DAY_OPEN, end: DAY_CLOSE, closed: new Set() });
+
+const LEAD_SLA_ROLLING_KEY = 'lead-speed-sla-rolling';
+const UNSENT_DRAFTS_KEY_PREFIX = 'unsent-draft-quotes-eod';
+
+const CHANNEL_LABEL = Object.freeze({
+  website_quote: 'website quote',
+  form: 'web form',
+  email: 'email',
+});
+
+const LEAD_SELECT_COLS = Object.freeze([
+  'id', 'first_name', 'last_name', 'phone', 'email', 'customer_id', 'estimate_id',
+  'twilio_call_sid', 'first_contact_channel', 'status', 'first_contact_at',
+  'created_at', 'last_follow_up_at', 'response_time_minutes', 'deleted_at', 'converted_at',
+]);
+
+function parseMeta(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  try { return JSON.parse(String(raw || '')) || {}; } catch { return {}; }
+}
+
+function asTime(value) {
+  if (!value) return NaN;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+function safeAlertName(raw, fallback) {
+  const cleaned = stripEmoji(tidyName(raw))
+    .replace(/[!?[\]]+/g, ' ')
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ' ')
+    .replace(/\b[0-9a-f]{12,}\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || fallback;
+}
+
+function isWithinOfficeHoursET(now = new Date(), calendar = OPEN_CALENDAR) {
+  const day = etDateString(now);
+  if (calendar?.closed instanceof Set && calendar.closed.has(day)) return false;
+  const { hour } = etParts(now);
+  return hour >= 8 && hour < 20;
+}
+
+async function loadOfficeCalendar(conn, from, now = new Date()) {
+  const { getBlackoutLayers } = require('./scheduling/blackout-dates');
+  const { dates } = await getBlackoutLayers(etDateString(from), etDateString(addETDays(now, 14)), conn);
+  return { start: DAY_OPEN, end: DAY_CLOSE, closed: dates };
+}
+
+function leadInboundAt(row) {
+  return row?.first_contact_at || row?.created_at || null;
+}
+
+function leadSpeedDueAt(inboundAt, calendar = OPEN_CALENDAR, minutes = LEAD_SLA_MINUTES) {
+  const at = new Date(inboundAt);
+  if (Number.isNaN(at.getTime())) return null;
+  return require('./callback-cards').staffedDeadline(at, calendar, minutes);
+}
+
+function isUnworkedDigitalLeadRow(row) {
+  if (!row || row.deleted_at || row.converted_at) return false;
+  if (String(row.status || '').toLowerCase() !== 'new') return false;
+  if (row.response_time_minutes != null) return false;
+  if (!DIGITAL_LEAD_CHANNELS.includes(String(row.first_contact_channel || '').toLowerCase())) return false;
+  if (isInternalTestCustomerId(row.customer_id)) return false;
+  return true;
+}
+
+/** Pure: 'new' digital leads whose 15-minute office-hours SLA elapsed within the rolling 24h window. */
+function selectOverdueDigitalLeads(rows, { now = new Date(), calendar = OPEN_CALENDAR } = {}) {
+  const nowMs = now.getTime();
+  const floorMs = nowMs - LEAD_WINDOW_MS;
+  const out = [];
+  for (const row of rows || []) {
+    if (!isUnworkedDigitalLeadRow(row)) continue;
+    const inbound = leadInboundAt(row);
+    const dueAt = leadSpeedDueAt(inbound, calendar, LEAD_SLA_MINUTES);
+    if (!dueAt) continue;
+    const dueMs = dueAt.getTime();
+    if (dueMs <= nowMs && dueMs > floorMs) {
+      out.push({ ...row, sla_due_at: dueAt });
+    }
+  }
+  return out.sort((a, b) => a.sla_due_at - b.sla_due_at);
+}
+
+function leadDisplayName(row) {
+  const full = [row?.first_name, row?.last_name].filter(Boolean).join(' ').trim();
+  return safeAlertName(full, 'New lead');
+}
+
+function formatWaitAge(inboundAt, now) {
+  const mins = Math.max(LEAD_SLA_MINUTES, Math.round((now.getTime() - asTime(inboundAt)) / 60000));
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem ? `${hrs}h ${rem}m` : `${hrs}h`;
+}
+
+function groupOverduePeople(leads) {
+  const byKey = new Map();
+  for (const lead of leads) {
+    const key = waitingPersonKey(lead);
+    if (!byKey.has(key)) byKey.set(key, lead);
+  }
+  return [...byKey.values()];
+}
+
+function composeLeadSpeedAlert(leads, now = new Date()) {
+  const people = groupOverduePeople(leads);
+  const count = people.length;
+  const first = people[0];
+  const channelText = CHANNEL_LABEL[String(first.first_contact_channel || '').toLowerCase()] || 'digital';
+  const firstName = leadDisplayName(first);
+  const action = count === 1
+    ? fitAction('Leads', firstName, [
+      (who) => `Reply to ${who} (${channelText})`,
+      (who) => `Reply to ${who}`,
+    ])
+    : `${count} new web leads waiting over 15 min`;
+  const listedNames = people.slice(0, 3).map((l) => `${leadDisplayName(l)} (${formatWaitAge(leadInboundAt(l), now)})`);
+  const extra = Math.max(0, count - listedNames.length);
+  const rawWhy = count === 1
+    ? `${firstName} sent a ${channelText} lead ${formatWaitAge(leadInboundAt(first), now)} ago with no reply yet`
+    : `Waiting for first contact: ${listWords(listedNames, extra)}`;
+  const link = count === 1
+    ? `/admin/leads?lead=${encodeURIComponent(first.id)}`
+    : '/admin/leads';
+  const spec = {
+    area: 'Leads',
+    action,
+    why: cutAtWord(rawWhy, MAX_WHY_CHARS),
+    severity: 'needs-you',
+    who: 'person',
+    subject: { type: 'check', id: LEAD_SLA_ROLLING_KEY },
+    doneWhen: 'count_zero',
+    link,
+  };
+  const composed = composeAdminAlert(spec);
+  const detail = people.map((l) => {
+    const ch = CHANNEL_LABEL[String(l.first_contact_channel || '').toLowerCase()] || 'digital';
+    return `- ${leadDisplayName(l)} · ${ch} · waiting ${formatWaitAge(leadInboundAt(l), now)}`;
+  }).join('\n');
+  const stored = NotificationService.normalizeAdminText({
+    category: 'alert',
+    title: composed.headline,
+    body: composed.why,
+    detail,
+  });
+  return { spec, detail, stored, metadata: composed.metadata, link };
+}
+
+async function loadDirectEstimateHandoffs(conn, leads) {
+  const estimateIds = [...new Set(leads.map((l) => l.estimate_id).filter(Boolean))];
+  if (!estimateIds.length) return new Map();
+  const { handedOffWithin, HANDOFF_COLS, latestHandoffAt } = require('./call-commitments');
+  const earliest = new Date(Math.min(...leads.map((l) => asTime(leadInboundAt(l)))));
+  const rows = await handedOffWithin(conn('estimates').whereIn('estimates.id', estimateIds), earliest)
+    .select(HANDOFF_COLS(conn));
+  const map = new Map();
+  for (const r of rows) {
+    const at = latestHandoffAt(r);
+    if (at) map.set(String(r.id), at.getTime());
+  }
+  return map;
+}
+
+async function hasCustomerQuoteHandoff(conn, customerId, inboundAt) {
+  if (!customerId || !inboundAt) return false;
+  const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
+  const row = await whereEstimateCustomerOwnership(
+    handedOffWithin(conn('estimates'), new Date(inboundAt)),
+    customerId,
+  ).first('estimates.id');
+  return Boolean(row);
+}
+
+async function findContactedLeadIds(conn, candidates, { judgeLeadsFn = null } = {}) {
+  const contacted = new Set();
+  if (!candidates.length) return contacted;
+  const remaining = [];
+  for (const lead of candidates) {
+    const inboundMs = asTime(leadInboundAt(lead));
+    if (lead.response_time_minutes != null || asTime(lead.last_follow_up_at) > inboundMs) {
+      contacted.add(String(lead.id));
+    } else {
+      remaining.push({ ...lead, first_contact_at: leadInboundAt(lead) });
+    }
+  }
+  if (!remaining.length) return contacted;
+
+  const judge = judgeLeadsFn || require('./lead-contact-sync').judgeLeads;
+  const [verdicts, directHandoffs] = await Promise.all([
+    judge(conn, remaining, { humanOnlyCalls: true, allowPostReopenContact: true }),
+    loadDirectEstimateHandoffs(conn, remaining),
+  ]);
+
+  for (const lead of remaining) {
+    const id = String(lead.id);
+    const inboundMs = asTime(leadInboundAt(lead));
+    const verdict = verdicts.get(id);
+    if (verdict && !verdict.skip) {
+      contacted.add(id);
+      continue;
+    }
+    const directMs = lead.estimate_id ? directHandoffs.get(String(lead.estimate_id)) : null;
+    if (directMs && directMs > inboundMs) {
+      contacted.add(id);
+      continue;
+    }
+    if (lead.customer_id && await hasCustomerQuoteHandoff(conn, lead.customer_id, leadInboundAt(lead))) {
+      contacted.add(id);
+    }
+  }
+  return contacted;
+}
+
+async function loadLatestLeadSpeedBell(conn) {
+  return conn('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${LEAD_SLA_ROLLING_KEY}:%`])
+    .orderBy('created_at', 'desc')
+    .first('id', 'metadata', 'read_at', 'title', 'body', 'detail', 'link', 'done_at');
+}
+
+async function emptiedLeadResolution(conn, shownIds, { judgeLeadsFn = null } = {}) {
+  if (!shownIds.length) return 'All overdue digital leads were contacted';
+  const rows = await conn('leads').whereIn('id', shownIds).select(LEAD_SELECT_COLS);
+  const stillNew = rows.filter(isUnworkedDigitalLeadRow);
+  if (!stillNew.length) return 'All overdue digital leads were contacted';
+  const contacted = await findContactedLeadIds(conn, stillNew, { judgeLeadsFn });
+  const unworkedCount = stillNew.filter((l) => !contacted.has(String(l.id))).length;
+  return unworkedCount
+    ? `${unworkedCount} still waiting in Leads (aged past 24h)`
+    : 'All overdue digital leads were contacted';
+}
+
+async function closeLeadSpeedBell(conn, latest, meta, resolution, now) {
+  await conn('notifications').where({ id: latest.id }).whereNull('done_at').update({
+    ...NotificationService._private.doneColumns({
+      by: 'lead-speed-sla',
+      resolution,
+      at: now,
+      keepExisting: true,
+      conn,
+    }),
+    metadata: JSON.stringify({ ...meta, emptied: true }),
+  });
+}
+
+function isUnchangedLeadBell(alert, latest, ids, shown) {
+  return alert.stored.title === latest.title
+    && alert.stored.body === latest.body
+    && (alert.stored.detail ?? null) === (latest.detail ?? null)
+    && alert.link === latest.link
+    && ids.length === shown.length;
+}
+
+async function retirePreviousLeadBells(conn, currentKey, now) {
+  await NotificationService._private.openToCloser(conn('notifications').where({ recipient_type: 'admin' }), 'lead-speed-sla')
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${LEAD_SLA_ROLLING_KEY}:%`])
+    .whereRaw("metadata->>'dedupeKey' <> ?", [currentKey])
+    .update(NotificationService._private.doneColumns({
+      by: 'lead-speed-sla',
+      resolution: 'Replaced by a newer lead speed alert',
+      at: now,
+      keepExisting: true,
+      conn,
+    }));
+}
+
+async function publishLeadSpeedBell(conn, unworked, now, { judgeLeadsFn = null } = {}) {
+  const latest = await loadLatestLeadSpeedBell(conn);
+  const meta = parseMeta(latest?.metadata);
+  const active = Boolean(latest && !latest.done_at && !meta.emptied);
+  const shown = active ? (meta.overdue_lead_ids || []).map(String) : [];
+  const ids = unworked.map((l) => String(l.id)).sort();
+  const fresh = ids.filter((id) => !shown.includes(id));
+
+  if (fresh.length) {
+    const alert = composeLeadSpeedAlert(unworked, now);
+    const key = `${LEAD_SLA_ROLLING_KEY}:${now.toISOString()}`;
+    const notif = await raiseAdminAlert('alert', alert.spec, {
+      dedupeKey: key,
+      bell: true,
+      detail: alert.detail,
+      metadata: { overdue_lead_ids: ids },
+    });
+    if (notif?.id && !notif.suppressed) await retirePreviousLeadBells(conn, key, now);
+    return { alerted: fresh.length, closed: 0 };
+  }
+
+  if (!shown.length || !latest) return { alerted: 0, closed: 0 };
+  if (!ids.length) {
+    const resolution = await emptiedLeadResolution(conn, shown, { judgeLeadsFn });
+    await closeLeadSpeedBell(conn, latest, meta, resolution, now);
+    return { alerted: 0, closed: 1 };
+  }
+
+  const alert = composeLeadSpeedAlert(unworked, now);
+  if (isUnchangedLeadBell(alert, latest, ids, shown)) return { alerted: 0, closed: 0 };
+  await conn('notifications').where({ id: latest.id }).whereNull('done_at').update({
+    title: alert.stored.title,
+    body: alert.stored.body,
+    detail: alert.stored.detail,
+    link: alert.link,
+    metadata: JSON.stringify({ ...meta, ...alert.metadata, overdue_lead_ids: ids }),
+  });
+  return { alerted: 0, closed: 0 };
+}
+
+async function settleOpenLeadBellAfterHours(conn, now, { judgeLeadsFn = null } = {}) {
+  const latest = await loadLatestLeadSpeedBell(conn);
+  const meta = parseMeta(latest?.metadata);
+  const shown = latest && !latest.done_at && !meta.emptied ? (meta.overdue_lead_ids || []).map(String) : [];
+  if (!shown.length) return 0;
+  const rows = await conn('leads').whereIn('id', shown).select(LEAD_SELECT_COLS);
+  const stillNew = rows.filter(isUnworkedDigitalLeadRow);
+  const contacted = stillNew.length ? await findContactedLeadIds(conn, stillNew, { judgeLeadsFn }) : new Set();
+  if (stillNew.some((l) => !contacted.has(String(l.id)))) return 0;
+  await closeLeadSpeedBell(conn, latest, meta, 'All overdue digital leads were contacted', now);
+  return 1;
+}
+
+async function runLeadSpeedSlaAlarm({ now = new Date(), conn = db, calendar = null, judgeLeadsFn = null } = {}) {
+  const cal = calendar || await loadOfficeCalendar(conn, new Date(now.getTime() - LEAD_LOOKBACK_MS), now);
+  if (!isWithinOfficeHoursET(now, cal)) {
+    const closed = await settleOpenLeadBellAfterHours(conn, now, { judgeLeadsFn });
+    return { skipped: true, reason: 'outside_office_hours', overdue: 0, alerted: 0, closed };
+  }
+  const since = new Date(now.getTime() - LEAD_LOOKBACK_MS);
+  const query = conn('leads')
+    .where('status', 'new')
+    .whereNull('deleted_at')
+    .whereNull('converted_at')
+    .whereNull('response_time_minutes')
+    .whereIn('first_contact_channel', DIGITAL_LEAD_CHANNELS)
+    .whereRaw('COALESCE(first_contact_at, created_at) >= ?', [since])
+    .orderByRaw('COALESCE(first_contact_at, created_at) asc')
+    .limit(100);
+  const rows = await excludeInternalTestLeads(query, conn).select(LEAD_SELECT_COLS);
+
+  const candidates = selectOverdueDigitalLeads(rows, { now, calendar: cal });
+  const contacted = await findContactedLeadIds(conn, candidates, { judgeLeadsFn });
+  const unworked = candidates.filter((l) => !contacted.has(String(l.id)));
+  const outcome = await publishLeadSpeedBell(conn, unworked, now, { judgeLeadsFn });
+  return { skipped: false, scanned: rows.length, overdue: unworked.length, ...outcome };
+}
+
+// ── 5:30 PM ET Unsent-Draft Quotes Alarm ─────────────────────────────────────
+
+function estimateDollarValue(row) {
+  const candidates = [row?.annual_total, row?.onetime_total, Number(row?.monthly_total) > 0 ? Number(row.monthly_total) * 12 : 0];
+  for (const val of candidates) {
+    const n = Number(val);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+function estimateOwnerKeys(row) {
+  const keys = [];
+  if (row?.customer_id) keys.push(`c:${row.customer_id}`);
+  const phone = phoneIdentityKey(row?.customer_phone);
+  if (phone) keys.push(`p:${phone}`);
+  const email = String(row?.customer_email || '').trim().toLowerCase();
+  if (email) keys.push(`e:${email}`);
+  return keys;
+}
+
+function buildSentByOwnerMap(laterSentEstimates) {
+  const sentByKey = new Map();
+  for (const sent of laterSentEstimates || []) {
+    if (!sent || sent.archived_at) continue;
+    const sentAtMs = Math.max(asTime(sent.sent_at) || 0, asTime(sent.accepted_at) || 0, asTime(sent.created_at) || 0);
+    if (!sentAtMs) continue;
+    for (const key of estimateOwnerKeys(sent)) {
+      const prev = sentByKey.get(key) || 0;
+      if (sentAtMs > prev) sentByKey.set(key, sentAtMs);
+    }
+  }
+  return sentByKey;
+}
+
+function isDraftStillUnsent(draft, sentByKey) {
+  if (!draft || draft.archived_at || draft.sent_at) return false;
+  if (String(draft.status || '').toLowerCase() !== 'draft') return false;
+  if (isInternalTestCustomerId(draft.customer_id)) return false;
+  const lowName = String(draft.customer_name || '').trim().toLowerCase();
+  if (lowName && INTERNAL_TEST_CUSTOMERS.includes(lowName)) return false;
+  const createdMs = asTime(draft.created_at);
+  if (!Number.isFinite(createdMs)) return false;
+  return !estimateOwnerKeys(draft).some((k) => (sentByKey.get(k) || 0) > createdMs);
+}
+
+/** Pure: recent unsent non-archived drafts not superseded by a later sent/accepted quote. */
+function selectUnsentRecentDrafts(drafts, laterSentEstimates = [], { now = new Date() } = {}) {
+  const nowMs = now.getTime();
+  const minCreatedMs = nowMs - DRAFT_MAX_AGE_MS;
+  const maxCreatedMs = nowMs - DRAFT_MIN_AGE_MS;
+  const sentByKey = buildSentByOwnerMap(laterSentEstimates);
+
+  const out = [];
+  for (const draft of drafts || []) {
+    if (!isDraftStillUnsent(draft, sentByKey)) continue;
+    const createdMs = asTime(draft.created_at);
+    if (createdMs < minCreatedMs || createdMs > maxCreatedMs) continue;
+    out.push(draft);
+  }
+  return out.sort((a, b) => estimateDollarValue(b) - estimateDollarValue(a) || asTime(a.created_at) - asTime(b.created_at));
+}
+
+function formatWholeDollars(amount) {
+  return `$${Math.round(amount).toLocaleString('en-US')}`;
+}
+
+function composeUnsentDraftsAlert(drafts) {
+  const count = drafts.length;
+  const total = drafts.reduce((sum, d) => sum + estimateDollarValue(d), 0);
+  const moneyPart = total > 0 ? ` (${formatWholeDollars(total)})` : '';
+  const action = count === 1
+    ? `1 draft quote unsent${moneyPart}`
+    : `${count} draft quotes unsent${moneyPart}`;
+  const summaryParts = drafts.slice(0, 3).map((d) => {
+    const who = safeAlertName(d.customer_name, 'Customer');
+    const val = estimateDollarValue(d);
+    return val > 0 ? `${who} ${formatWholeDollars(val)}` : who;
+  });
+  const extra = Math.max(0, count - summaryParts.length);
+  const rawWhy = count === 1
+    ? `${summaryParts[0]} draft quote has not been sent yet`
+    : `Unsent draft quotes waiting to go out: ${listWords(summaryParts, extra)}`;
+  const link = count === 1
+    ? `/admin/estimates?editEstimateId=${encodeURIComponent(drafts[0].id)}`
+    : '/admin/estimates';
+  const spec = {
+    area: 'Estimates',
+    action: cutAtWord(action, 48),
+    why: cutAtWord(rawWhy, MAX_WHY_CHARS),
+    severity: 'needs-you',
+    who: 'person',
+    subject: { type: 'check', id: UNSENT_DRAFTS_KEY_PREFIX },
+    doneWhen: 'count_zero',
+    link,
+  };
+  const composed = composeAdminAlert(spec);
+  const detail = drafts.map((d) => {
+    const who = safeAlertName(d.customer_name, 'Customer');
+    const svc = safeAlertName(d.service_interest, 'Quote').slice(0, 50);
+    const val = estimateDollarValue(d);
+    return `- ${who} · ${svc}${val > 0 ? ` · ${formatWholeDollars(val)}` : ''}`;
+  }).join('\n');
+  return { spec, composed, detail, total: Math.round(total) };
+}
+
+async function loadLaterSentEstimates(conn, since) {
+  return conn('estimates')
+    .whereNull('archived_at')
+    .where((q) => q.where('sent_at', '>=', since).orWhere('accepted_at', '>=', since).orWhere('created_at', '>=', since))
+    .where((q) => q.whereNotNull('sent_at').orWhereIn('status', ['sent', 'viewed', 'accepted']))
+    .select('id', 'customer_id', 'customer_phone', 'customer_email', 'status', 'sent_at', 'accepted_at', 'created_at', 'archived_at');
+}
+
+async function loadUnsentDrafts(conn, now) {
+  const since = new Date(now.getTime() - DRAFT_MAX_AGE_MS);
+  const [draftRows, sentRows] = await Promise.all([
+    conn('estimates')
+      .whereNull('archived_at')
+      .whereNull('sent_at')
+      .where({ status: 'draft' })
+      .where('created_at', '>=', since)
+      .orderBy('created_at', 'desc')
+      .limit(100)
+      .select('id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email',
+        'service_interest', 'status', 'annual_total', 'onetime_total', 'monthly_total',
+        'sent_at', 'archived_at', 'created_at'),
+    loadLaterSentEstimates(conn, since),
+  ]);
+  return selectUnsentRecentDrafts(draftRows, sentRows, { now });
+}
+
+async function runUnsentDraftQuotesAlarm({ now = new Date(), conn = db, calendar = null } = {}) {
+  const cal = calendar || await loadOfficeCalendar(conn, now, now);
+  const today = etDateString(now);
+  if (cal.closed.has(today)) {
+    return { skipped: true, reason: 'closed_day', count: 0, alerted: false };
+  }
+  const drafts = await loadUnsentDrafts(conn, now);
+  if (!drafts.length) {
+    return { skipped: false, count: 0, alerted: false };
+  }
+  const alert = composeUnsentDraftsAlert(drafts);
+  const dedupeKey = `${UNSENT_DRAFTS_KEY_PREFIX}:${today}`;
+  const notif = await raiseAdminAlert('alert', alert.spec, {
+    dedupeKey,
+    bell: true,
+    refreshOnDedupe: true,
+    ringOnRefresh: false,
+    detail: alert.detail,
+    metadata: { unsent_draft_ids: drafts.map((d) => String(d.id)), total_dollars: alert.total },
+  });
+  return { skipped: false, count: drafts.length, total: alert.total, alerted: Boolean(notif?.id && !notif.suppressed) };
+}
+
+async function findStillUnsentListedDraftIds(conn, listedIds) {
+  if (!listedIds.length) return new Set();
+  const rows = await conn('estimates')
+    .whereIn('id', listedIds)
+    .select('id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email', 'status', 'sent_at', 'archived_at', 'created_at');
+  const candidateDrafts = rows.filter((r) => r && !r.archived_at && !r.sent_at && String(r.status || '').toLowerCase() === 'draft');
+  if (!candidateDrafts.length) return new Set();
+  const earliestMs = Math.min(...candidateDrafts.map((d) => asTime(d.created_at)).filter(Number.isFinite));
+  const sentRows = Number.isFinite(earliestMs) ? await loadLaterSentEstimates(conn, new Date(earliestMs)) : [];
+  const sentByKey = buildSentByOwnerMap(sentRows);
+  return new Set(candidateDrafts.filter((d) => isDraftStillUnsent(d, sentByKey)).map((d) => String(d.id)));
+}
+
+async function settleUnsentDraftQuotesAlarm({ now = new Date(), conn = db } = {}) {
+  const openRows = await conn('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${UNSENT_DRAFTS_KEY_PREFIX}:%`])
+    .select('id', 'metadata');
+  if (!openRows.length) return { checked: 0, closed: 0 };
+
+  const allListedIds = [...new Set(openRows.flatMap((row) => {
+    const ids = parseMeta(row.metadata).unsent_draft_ids;
+    return Array.isArray(ids) ? ids.map(String) : [];
+  }))];
+  const stillUnsentIds = await findStillUnsentListedDraftIds(conn, allListedIds);
+  let fallbackHasUnsent = null;
+  let closed = 0;
+
+  for (const row of openRows) {
+    const meta = parseMeta(row.metadata);
+    const listed = Array.isArray(meta.unsent_draft_ids) ? meta.unsent_draft_ids.map(String) : [];
+    let stillUnsent = false;
+    if (listed.length) {
+      stillUnsent = listed.some((id) => stillUnsentIds.has(id));
+    } else {
+      if (fallbackHasUnsent === null) fallbackHasUnsent = (await loadUnsentDrafts(conn, now)).length > 0;
+      stillUnsent = fallbackHasUnsent;
+    }
+    if (!stillUnsent) {
+      await conn('notifications').where({ id: row.id }).whereNull('done_at').update(
+        NotificationService._private.doneColumns({
+          by: 'unsent-draft-quotes',
+          resolution: 'All listed draft quotes were sent or cleared',
+          at: now,
+          keepExisting: true,
+          conn,
+        }),
+      );
+      closed += 1;
+    }
+  }
+  return { checked: openRows.length, closed };
+}
+
+module.exports = {
+  runLeadSpeedSlaAlarm,
+  runUnsentDraftQuotesAlarm,
+  settleUnsentDraftQuotesAlarm,
+  selectOverdueDigitalLeads,
+  selectUnsentRecentDrafts,
+  composeLeadSpeedAlert,
+  composeUnsentDraftsAlert,
+  leadSpeedDueAt,
+  isWithinOfficeHoursET,
+  DIGITAL_LEAD_CHANNELS,
+  LEAD_SLA_ROLLING_KEY,
+  UNSENT_DRAFTS_KEY_PREFIX,
+};

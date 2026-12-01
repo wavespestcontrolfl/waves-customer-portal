@@ -546,3 +546,38 @@ it('switches the desktop Day board between Grid and Route, remembers it, and ope
     localStorage.removeItem('waves_dispatch_day_layout');
   }
 });
+
+it('opens the New appointment modal prefilled from live-call ?book=1&date=&windowStart=&customer= URL params', async () => {
+  appointmentModalState.props = null;
+  vi.mocked(adminFetch).mockImplementation(async (url) => {
+    if (url === '/admin/customers/cust-live-1') {
+      return { customer: { id: 'cust-live-1', first_name: 'Casey', last_name: 'Sample', phone: '+19415550101' } };
+    }
+    return { services: [], technicians: [], products: [], types: [] };
+  });
+  render(
+    <MemoryRouter initialEntries={['/admin/dispatch?book=1&date=2026-12-02&windowStart=09:00&customer=cust-live-1']}>
+      <DispatchPageV2 activeTab="board" />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('dialog')).toHaveTextContent('New booking for 2026-12-02');
+  expect(appointmentModalState.props.defaultDate).toBe('2026-12-02');
+  expect(appointmentModalState.props.defaultWindowStart).toBe('09:00');
+  expect(appointmentModalState.props.defaultCustomer).toMatchObject({ id: 'cust-live-1' });
+});
+
+it('still opens the New appointment modal on ?book=1 when no customer is passed or customer preload fails', async () => {
+  appointmentModalState.props = null;
+  vi.mocked(adminFetch).mockImplementation(async (url) => {
+    if (url === '/admin/customers/cust-missing') throw new Error('404 not found');
+    return { services: [], technicians: [], products: [], types: [] };
+  });
+  render(
+    <MemoryRouter initialEntries={['/admin/dispatch?book=1&date=2026-12-03&windowStart=11:00&customer=cust-missing']}>
+      <DispatchPageV2 activeTab="board" />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('dialog')).toHaveTextContent('New booking for 2026-12-03');
+  expect(appointmentModalState.props.defaultWindowStart).toBe('11:00');
+  expect(appointmentModalState.props.defaultCustomer).toBeNull();
+});

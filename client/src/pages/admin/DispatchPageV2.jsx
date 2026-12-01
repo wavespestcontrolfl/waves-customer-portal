@@ -899,23 +899,44 @@ export default function DispatchPageV2({
 
   useEffect(() => {
     const customerId = searchParams.get("customer");
-    if (!customerId) return;
+    const bookFlag = searchParams.get("book") === "1";
+    if (!customerId && !bookFlag) return;
+    const rawDate = searchParams.get("date");
+    const linkedDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || "") ? rawDate : undefined;
+    const rawWindow = searchParams.get("windowStart");
+    const linkedWindow = /^([01]\d|2[0-3]):00$/.test(rawWindow || "") ? rawWindow : undefined;
     let cancelled = false;
     (async () => {
-      try {
-        const res = await adminFetch(`/admin/customers/${customerId}`);
-        if (cancelled) return;
-        setNewApptDefaults({ customer: modalCustomerFrom(res.customer) });
-        setShowNewAppt(true);
-      } catch (err) {
-        console.error("Failed to preload schedule customer:", err);
-      } finally {
-        if (!cancelled) {
-          const next = new URLSearchParams(searchParams);
-          next.delete("customer");
-          setSearchParams(next, { replace: true });
+      let customer = null;
+      if (customerId) {
+        try {
+          const res = await adminFetch(`/admin/customers/${customerId}`);
+          if (cancelled) return;
+          customer = res?.customer ? modalCustomerFrom(res.customer) : null;
+        } catch (err) {
+          console.error("Failed to preload schedule customer:", err);
+          if (!bookFlag) {
+            if (!cancelled) {
+              const next = new URLSearchParams(searchParams);
+              next.delete("customer");
+              setSearchParams(next, { replace: true });
+            }
+            return;
+          }
         }
       }
+      if (cancelled) return;
+      setNewApptDefaults({
+        ...(linkedDate ? { date: linkedDate } : {}),
+        ...(linkedWindow ? { windowStart: linkedWindow } : {}),
+        ...(customer ? { customer } : {}),
+      });
+      setShowNewAppt(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete("customer");
+      next.delete("book");
+      next.delete("windowStart");
+      setSearchParams(next, { replace: true });
     })();
     return () => {
       cancelled = true;
