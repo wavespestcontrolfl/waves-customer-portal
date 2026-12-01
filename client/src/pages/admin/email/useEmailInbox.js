@@ -412,10 +412,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     const { value, isOverride, actionKey, successMessage, fallbackError } = target;
     if (!value) return;
     const isEmail = value.includes("@");
-    if (
-      (isEmail && !EMAIL_RE.test(value)) ||
-      (!isEmail && !DOMAIN_RE.test(value))
-    ) {
+    if (!(isEmail ? EMAIL_RE : DOMAIN_RE).test(value)) {
       setActionFeedback({ error: true, message: "Enter a valid email address or domain, like bad@example.com or example.com." });
       return;
     }
@@ -431,8 +428,7 @@ export default function useEmailInbox(active, clearDraftResult) {
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
-        const validationMessage = response.status >= 400 && response.status < 500
-          && typeof data?.error === "string" && data.error.trim();
+        const validationMessage = response.status === 400 && typeof data?.error === "string" && data.error.trim();
         setActionFeedback({
           error: true,
           message: validationMessage ? data.error : fallbackError,
