@@ -49,7 +49,18 @@ const { isEnabled } = require('../config/feature-gates');
 
 const PROMISE_RE = /follow up|follow-up|will call|call you|call back|callback to|reach out|team member will|capture the lead/i;
 
-beforeEach(() => jest.clearAllMocks());
+const FIXED_NOW = new Date('2026-11-30T15:00:00.000Z'); // 10:00 AM ET, day before the 2026-12-01 fixtures
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest.useFakeTimers({
+    doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+  }).setSystemTime(FIXED_NOW);
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+});
 
 describe('practice-line get_availability (zero paid provider calls)', () => {
   test('real booking._internals exports resolveBookingCoords, loadBookingConfig, and buildBookingAvailability', () => {
