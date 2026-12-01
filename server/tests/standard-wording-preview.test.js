@@ -164,18 +164,13 @@ describe('standardWordingPreview', () => {
 });
 
 describe('POST /:serviceId/standard-wording', () => {
-  const saved = process.env.GATE_STANDARD_WORDING_PREVIEW;
   let scores;
   const countedUpTo = () => scores.calls.filter((c) => c[1] === 'where' && c[2] === 'service_date').map((c) => c[4]);
   beforeEach(() => {
     mockResolveProfile.mockReset();
     mockResolveProfile.mockResolvedValue(BAIT);
-    process.env.GATE_STANDARD_WORDING_PREVIEW = 'true';
     scores = scoresKnex();
     mockDbCurrent = (table) => (table === 'scheduled_services' ? { where: () => ({ first: async () => SVC }) } : scores(table));
-  });
-  afterEach(() => {
-    if (saved === undefined) delete process.env.GATE_STANDARD_WORDING_PREVIEW; else process.env.GATE_STANDARD_WORDING_PREVIEW = saved;
   });
   function invoke(body, actor = { techRole: 'admin', technicianId: 'admin-1' }) {
     const layer = router.stack.find((l) => l.route && l.route.path === '/:serviceId/standard-wording' && l.route.methods.post);
@@ -192,13 +187,6 @@ describe('POST /:serviceId/standard-wording', () => {
         .catch(reject);
     });
   }
-
-  test.each([undefined, '', 'false', '1', 'TRUE'])('gate %p: unavailable, nothing read', async (value) => {
-    if (value === undefined) delete process.env.GATE_STANDARD_WORDING_PREVIEW; else process.env.GATE_STANDARD_WORDING_PREVIEW = value;
-    const res = await invoke({ values: NOTHING });
-    expect(res.body).toEqual({ available: false });
-    expect(mockResolveProfile).not.toHaveBeenCalled();
-  });
 
   test('a nothing-found record answers the standard sentences, from the visit\'s own form', async () => {
     const res = await invoke({ values: { ...NOTHING, not_a_field: 'x' }, activityScore: 4 });

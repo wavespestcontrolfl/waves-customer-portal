@@ -101,9 +101,9 @@ describe('readsOn follows each gate\'s own parser (codex #7732)', () => {
     for (const [value, on] of [['true', true], ['on', false], ['1', false], ['TRUE', false], [' true ', false], [undefined, false]]) {
       withEnv({ GATE_STAFF_GOOGLE_SIGNIN: value }, () => expect(row('GATE_STAFF_GOOGLE_SIGNIN').readsOn).toBe(on));
     }
-    expect(catalog.get('GATE_ADMIN_OPS_QUEUE').reader).toBe('loose');
+    expect(catalog.get('GATE_LLM_DISPATCH_METRICS').reader).toBe('loose');
     for (const [value, on] of [['true', true], ['on', true], ['1', true], ['TRUE', true], ['false', false]]) {
-      withEnv({ GATE_ADMIN_OPS_QUEUE: value }, () => expect(row('GATE_ADMIN_OPS_QUEUE').readsOn).toBe(on));
+      withEnv({ GATE_LLM_DISPATCH_METRICS: value }, () => expect(row('GATE_LLM_DISPATCH_METRICS').readsOn).toBe(on));
     }
     // A gate whose readers all live outside feature-gates.js: the catalogue
     // sees no reader evidence there, but every real reader is gateEnvValue.
@@ -129,7 +129,7 @@ describe('flipStatus', () => {
   test('flippable = a described on/off gate; everything else says why it is Railway-only', () => {
     const { flipStatus } = require('../services/gate-list');
     const catalog = featureGates.knownGateCatalog();
-    expect(flipStatus('GATE_ADMIN_OPS_QUEUE', catalog.get('GATE_ADMIN_OPS_QUEUE')).flippable).toBe(true);
+    expect(flipStatus('GATE_LLM_DISPATCH_METRICS', catalog.get('GATE_LLM_DISPATCH_METRICS')).flippable).toBe(true);
     expect(flipStatus('GATE_SETTINGS_GATE_FLIP', catalog.get('GATE_SETTINGS_GATE_FLIP'))).toMatchObject({ flippable: false });
     expect(flipStatus('GATE_REVIEW_AUTO_REPLY', catalog.get('GATE_REVIEW_AUTO_REPLY')).notFlippableReason).toMatch(/mode/);
     expect(flipStatus('GATE_NOT_IN_CATALOGUE', undefined).notFlippableReason).toMatch(/catalogue/);

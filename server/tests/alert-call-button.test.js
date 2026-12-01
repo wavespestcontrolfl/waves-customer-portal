@@ -3,9 +3,6 @@
 // the linked page's own Call step, with the body that page's button sends. The runner's claim and close rules are
 // in admin-alert-buttons.test.js; the call step's own checks in admin-communications-call.test.js.
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../config/feature-gates', () => ({
-  alertCallButtonLive: jest.fn(() => true),
-}));
 jest.mock('../routes/admin-communications', () => ({ placeCallFromAlert: jest.fn() }));
 jest.mock('../services/admin-alert-buttons', () => ({
   closeNoteButtons: (id) => ({ kind: 'close_note', items: [{ id, label: id === 'handled' ? 'Handled' : 'Called back' }] }),
@@ -33,7 +30,6 @@ jest.mock('../models/db', () => {
   return db;
 });
 
-const gates = require('../config/feature-gates');
 const { placeCallFromAlert } = require('../routes/admin-communications');
 const { _private: { closeNoteHandler } } = require('../services/admin-alert-buttons');
 const { buttonViolations } = jest.requireActual('../services/admin-alert-compose');
@@ -60,7 +56,6 @@ beforeEach(() => {
   mockTables.leads = [{ id: LEAD_ID, phone: OTHER, customer_id: CUSTOMER_ID, deleted_at: null }];
   mockTables.sms_log = [{ twilio_sid: SMS_SID, direction: 'inbound', from_phone: OTHER, customer_id: null }];
   mockTables.notifications = [];
-  gates.alertCallButtonLive.mockReturnValue(true);
   placeCallFromAlert.mockResolvedValue({ status: 200, json: { success: true, callSid: 'CAx', callLogId: 'cl-new' } });
 });
 
@@ -93,20 +88,16 @@ describe('callButtons: what an emitter stores on the row', () => {
   });
 });
 
-describe('visibleItems: each stored button follows its own gate', () => {
+describe('visibleItems: Call and close buttons are always served', () => {
   const rows = [
     { id: 'n1', metadata: { buttons: { kind: 'call_back', items: [call({ callLogId: CALL_ID }), { id: 'called_back', label: 'Called back' }] } } },
     { id: 'n2', metadata: { buttons: { kind: 'call_back', items: [call({ customerId: CUSTOMER_ID })] } } },
   ];
 
-  test.each([
-    [true, ['call', 'called_back'], ['call']],
-    [false, ['called_back'], []],
-  ])('Call gate %s: the close button is always served', (callOn, first, second) => {
-    gates.alertCallButtonLive.mockReturnValue(callOn);
+  test('every stored item is served without hitting the DB', () => {
     const allowed = buttonHandler.visibleItems(rows);
-    expect(allowed.get('n1')).toEqual(first);
-    expect(allowed.get('n2')).toEqual(second);
+    expect(allowed.get('n1')).toEqual(['call', 'called_back']);
+    expect(allowed.get('n2')).toEqual(['call']);
     expect(buttonHandler.live()).toBe(true);
     expect(mockQueries).toEqual([]);
   });
@@ -196,13 +187,6 @@ describe('a Call tap: the linked page\'s own Call step, the row left open', () =
     placeCallFromAlert.mockRejectedValueOnce(new Error('twilio down'));
     await expect(tap({ callLogId: CALL_ID })).rejects.toThrow('twilio down');
   });
-
-  test('with its gate off, Call refuses and places nothing', async () => {
-    gates.alertCallButtonLive.mockReturnValue(false);
-    expect(await tap({ callLogId: CALL_ID })).toEqual({ ok: false, code: 'off', message: 'These buttons are turned off. Open the alert to act on it.' });
-    expect(placeCallFromAlert).not.toHaveBeenCalled();
-    expect(mockQueries).toEqual([]);
-  });
 });
 
 describe('a close button on a Call row: the close_note step itself', () => {
@@ -227,11 +211,7 @@ describe('pushCallAction: the Call on the Waves Admin push', () => {
     expect(await pushCallAction(ROW_ID)).toEqual({ callAction: `${ROW_ID}.${ROW_VERSION}`, apnsCategory: 'WAVES_CALL' });
   });
 
-  test('no Call on the push: gate off, a done or missing row, a row without Call, a bad id', async () => {
-    mockTables.notifications = [CALL_ROW()];
-    gates.alertCallButtonLive.mockReturnValue(false);
-    expect(await pushCallAction(ROW_ID)).toBeNull();
-    gates.alertCallButtonLive.mockReturnValue(true);
+  test('no Call on the push: a done or missing row, a row without Call, a bad id', async () => {
     mockTables.notifications = [CALL_ROW({ done_at: new Date() })];
     expect(await pushCallAction(ROW_ID)).toBeNull();
     mockTables.notifications = [];
