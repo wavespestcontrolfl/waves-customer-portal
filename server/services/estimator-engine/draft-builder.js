@@ -188,13 +188,11 @@ const {
 function lookupFeatureModifiers(enriched) {
   if (!enriched) return null;
   const up = (v) => String(v || '').toUpperCase();
-  const pool = up(enriched.pool) === 'YES';
-  // A county screened-porch row with no pool is not a pool cage.
-  const poolCage = pool && up(enriched.poolCage) === 'YES';
+  const poolCage = up(enriched.poolCage) === 'YES';
   return {
     // 'POSSIBLE' (satellite sees a pool the county doesn't) stays unpriced —
     // it could be the neighbor's.
-    pool,
+    pool: up(enriched.pool) === 'YES',
     poolCage,
     ...(poolCage && enriched.poolCageSize
       ? { poolCageSize: String(enriched.poolCageSize).toLowerCase() }

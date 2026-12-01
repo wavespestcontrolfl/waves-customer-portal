@@ -167,8 +167,9 @@ describe('no-pool screened porch guard across channels', () => {
     expect(clientFallback).toEqual({ waterProximity: 'CANAL_ADJACENT', waterDistance: 'ADJACENT', hasDock: true });
   });
 
-  test('Call Draft lookupFeatureModifiers drops poolCage when pool is not YES', () => {
-    const porch = draftPrivate.lookupFeatureModifiers({
+  test('Call Draft agentDraftCageProfile drops poolCage when pool is not YES', () => {
+    const { agentDraftCageProfile } = require('../services/property-lookup/office-cage-start');
+    const shaped = agentDraftCageProfile({
       pool: 'NO',
       poolCage: 'YES',
       poolCageSize: 'MEDIUM',
@@ -176,6 +177,7 @@ describe('no-pool screened porch guard across channels', () => {
       landscapeComplexity: 'SIMPLE',
       nearWater: 'NONE',
     });
+    const porch = draftPrivate.lookupFeatureModifiers(shaped);
     expect(porch.pool).toBe(false);
     expect(porch.poolCage).toBe(false);
     expect(porch.poolCageSize).toBeUndefined();
