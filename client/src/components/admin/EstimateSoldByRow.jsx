@@ -2,6 +2,7 @@
 // 3b-1). The server sends `estimate.soldBy` only while the gate is on, so a card without it shows
 // nothing. It records who sold; it pays and sends nothing. Three states:
 //   - from a flag: the technician's GPS-checked field flag filled it in;
+//   - from a print piece: a business card, door hanger, or badge QR slot filled it in;
 //   - set by the office: an admin chose the technician;
 //   - no one: unset, or an admin cleared it.
 // An admin can pick an active W-2 technician or "No one" until the customer accepts.
@@ -40,6 +41,11 @@ export function soldByDetail(soldBy) {
   if (!soldBy?.source || !soldBy.technicianId) return "";
   if (soldBy.source === "office") return "set by the office";
   if (soldBy.source === "creator") return "made the estimate in the technician tool";
+  if (soldBy.source === "print") {
+    const slot = soldBy.printSlotLabel || soldBy.printSlot || "";
+    const piece = soldBy.printSource ? soldBy.printSource.toLowerCase() : "print code";
+    return slot ? `from ${slot} ${piece}` : `from ${piece}`;
+  }
   const who = soldBy.name || "the technician";
   const truck = Number.isFinite(soldBy.gpsDistanceM)
     ? `truck ${soldBy.gpsDistanceM} m away`
