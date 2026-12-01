@@ -421,9 +421,11 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
         return callIdx === 1
           ? [{ id: 'est-old-unsent', status: 'draft', customer_id: 'c-9', property_id: 'prop-1', customer_name: 'Pat StillWaiting', sent_at: null, archived_at: null, created_at: '2026-12-01T18:00:00Z' }]
           : [
-            { id: 'est-sent-other-prop', status: 'sent', customer_id: 'c-9', property_id: 'prop-2', sent_at: '2026-12-04T14:00:00Z', handed_off_at: '2026-12-04T14:00:00Z', created_at: '2026-12-01T12:00:00Z' },
+            { id: 'est-sent-other-prop', status: 'sent', customer_id: 'c-9', property_id: 'prop-2', sent_at: '2026-12-04T14:00:00Z', handed_off_at: '2026-12-04T14:00:00Z', created_at: '2026-12-02T12:00:00Z' },
             // Same property but suppressed send (no handed_off_at) -> still keeps bell open!
             { id: 'est-sent-suppressed', status: 'sent', customer_id: 'c-9', property_id: 'prop-1', sent_at: '2026-12-04T14:15:00Z', created_at: '2026-12-04T14:10:00Z' },
+            // Same property and real delivery, but OLDER quote (created BEFORE the replacement draft) resent later -> must NOT close bell!
+            { id: 'est-resent-older', status: 'sent', customer_id: 'c-9', property_id: 'prop-1', sent_at: '2026-12-04T14:30:00Z', handed_off_at: '2026-12-04T14:30:00Z', created_at: '2026-12-01T12:00:00Z' },
           ];
       },
     });
@@ -431,7 +433,7 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     expect(stayOpenRes).toEqual({ checked: 1, closed: 0 });
     expect(updatesStillOpen).toHaveLength(0);
 
-    // Once superseded by a newer REALLY DELIVERED estimate on the SAME property, it closes cleanly.
+    // Once superseded by a NEWER really delivered estimate (created after the draft) on the SAME property, it closes cleanly.
     const updatesClosed = [];
     callIdx = 0;
     const supersededConn = makeFakeConn({
@@ -444,7 +446,7 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
         callIdx += 1;
         return callIdx === 1
           ? [{ id: 'est-old-unsent', status: 'draft', customer_id: 'c-9', property_id: 'prop-1', customer_name: 'Pat StillWaiting', sent_at: null, archived_at: null, created_at: '2026-12-01T18:00:00Z' }]
-          : [{ id: 'est-sent-newer', status: 'sent', customer_id: 'c-9', property_id: 'prop-1', sent_at: '2026-12-04T14:00:00Z', handed_off_at: '2026-12-04T14:00:00Z', created_at: '2026-12-01T12:00:00Z' }];
+          : [{ id: 'est-sent-newer', status: 'sent', customer_id: 'c-9', property_id: 'prop-1', sent_at: '2026-12-04T14:00:00Z', handed_off_at: '2026-12-04T14:00:00Z', created_at: '2026-12-04T13:55:00Z' }];
       },
     });
     const closedRes = await settleUnsentDraftQuotesAlarm({ now, conn: supersededConn });

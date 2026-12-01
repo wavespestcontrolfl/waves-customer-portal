@@ -424,10 +424,12 @@ function buildSentByOwnerMap(laterSentEstimates) {
     // Require canonical real delivery or customer acceptance evidence (never bare sent_at,
     // which suppressed sends can stamp without reaching the customer).
     const handoffAt = latestHandoffAt(sent);
-    if (!handoffAt) continue;
+    const createdAtMs = asTime(sent.created_at);
+    if (!handoffAt || !Number.isFinite(createdAtMs)) continue;
     const sentAtMs = handoffAt.getTime();
     const entry = {
       id: sent.id ? String(sent.id) : null,
+      createdAtMs,
       sentAtMs,
       property_id: sent.property_id || null,
       address: sent.address || '',
@@ -448,7 +450,9 @@ function isSupersededBySamePropertySend(draft, createdMs, sentByKey) {
     if (!sends) continue;
     for (const sent of sends) {
       if (draftId && sent.id && draftId === sent.id) continue;
-      if (sent.sentAtMs <= createdMs) continue;
+      // Match estimate-draft-retire.js: only a NEWER quote (created after the draft)
+      // with a real delivery after the draft supersedes it — resending an older quote never does.
+      if (sent.createdAtMs <= createdMs || sent.sentAtMs <= createdMs) continue;
       if (sameProperty({
         draft_property_id: draft.property_id || null,
         draft_address: draft.address || '',
@@ -538,11 +542,12 @@ async function loadLaterSentEstimates(conn, since) {
   return handedOffWithin(
     conn('estimates')
       .whereNull('archived_at')
-      .whereIn('status', ['sent', 'viewed', 'accepted']),
+      .whereIn('status', ['sent', 'viewed', 'accepted'])
+      .where('created_at', '>', since),
     since,
   ).select(
     'estimates.customer_id', 'estimates.customer_phone', 'estimates.customer_email',
-    'estimates.property_id', 'estimates.address', 'estimates.archived_at',
+    'estimates.property_id', 'estimates.address', 'estimates.archived_at', 'estimates.created_at',
     ...HANDOFF_COLS(conn),
   );
 }
