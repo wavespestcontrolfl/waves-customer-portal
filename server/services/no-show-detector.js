@@ -2,6 +2,7 @@
 
 const { gateEnvValue } = require('../config/feature-gates');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 // Lazy, like this file's other write-path requires (./dispatch-alerts,
 // ./tech-visit-notifications): audit-log.js requires ../models/db at module
 // scope, and ops/agents/replay-no-show-detector.js imports THIS module for
@@ -1438,15 +1439,6 @@ function noticeStillCurrent({ live, visit, notice, recipientTech, held = false }
 // `office` is false for a stage-1 card with a recipient tech — the tech's own
 // notice is the whole treatment there, and any office row still open from an
 // earlier stage or recipient is superseded rather than kept.
-function scheduledDateParam(raw) {
-  if (!raw) return null;
-  if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
-  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
-    return `${raw.getUTCFullYear()}-${String(raw.getUTCMonth() + 1).padStart(2, '0')}-${String(raw.getUTCDate()).padStart(2, '0')}`;
-  }
-  return null;
-}
-
 // Pure bell title + deep link for an office tracking alert. Lazy require keeps
 // replay-no-show-detector.js's module-scope require chain database-free.
 function officeAlertBell(card, visit) {
@@ -1455,7 +1447,7 @@ function officeAlertBell(card, visit) {
   const title = who
     ? `Schedule — ${fitAction('Schedule', who, [(n) => `check ${n}'s arrival`, (n) => `check ${n}`])}`
     : 'A promised arrival needs attention';
-  const dateStr = scheduledDateParam(visit?.scheduled_date ?? card?.scheduled_date);
+  const dateStr = dateOnlyString(visit?.scheduled_date ?? card?.scheduled_date);
   const link = dateStr && card?.id
     ? `/admin/dispatch?tab=schedule&date=${encodeURIComponent(dateStr)}&appointment=${encodeURIComponent(card.id)}`
     : '/admin/dispatch';
