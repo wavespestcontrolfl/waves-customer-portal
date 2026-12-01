@@ -698,4 +698,276 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       jest.dontMock('../services/scheduling/departure-time');
     });
   });
+
+  describe('same-house co-visit inside a 2-stop shared hour (Arm 2 SLOT_TAKEN regression)', () => {
+    function makePremiseStop(id, start, opts = {}) {
+      const {
+        customerAddress = '100 Sample Way',
+        customerCity = 'Bradenton',
+        customerState = 'FL',
+        customerZip = '34205',
+        serviceAddress = null,
+        serviceCity = null,
+        serviceZip = null,
+        createdAt = new Date('2026-11-20T12:00:00Z'),
+        ...rest
+      } = opts;
+      return {
+        ...makeStop(id, start, rest),
+        created_at: createdAt,
+        service_address_line1: serviceAddress,
+        service_address_line2: null,
+        service_address_city: serviceCity,
+        service_address_zip: serviceZip,
+        customer_address_line1: customerAddress,
+        customer_address_line2: null,
+        customer_city: customerCity,
+        customer_state: customerState,
+        customer_zip: customerZip,
+      };
+    }
+
+    it('keeps a same-house co-visit adjacent to its partner inside a 2-stop shared hour and fails closed on 3rd stops or heavy pairs', () => {
+      const a1 = makePremiseStop('a1', '15:00', {
+        customerId: 'cust-a', lat: 27.4989, lng: -82.5748, est: 20, routeOrder: 1,
+      });
+      const b1 = makePremiseStop('b1', '15:00', {
+        customerId: 'cust-b', lat: 27.5010, lng: -82.5720, est: 25, routeOrder: 2, customerAddress: '200 Oak St',
+      });
+      const a2 = makePremiseStop('a2', '15:00', {
+        customerId: 'cust-a', lat: 27.4989, lng: -82.5748, est: 25, routeOrder: null,
+      });
+
+      const ok = routeFitsSharedHour({
+        stops: [a1, b1, a2],
+        origin: HQ,
+        departureMin: 8 * 60,
+        allowEqualHourPermutations: true,
+        candidateId: 'a2',
+      });
+      expect(ok.fits).toBe(true);
+      expect(ok.sharedHours).toEqual([15]);
+      expect(Math.abs(ok.order.indexOf('a1') - ok.order.indexOf('a2'))).toBe(1);
+
+      // Fail closed: same customer at a DIFFERENT stamped property is a 3rd physical stop.
+      const a2OtherHouse = makePremiseStop('a2-other', '15:00', {
+        customerId: 'cust-a', lat: 27.4989, lng: -82.5748, est: 25, routeOrder: null, serviceAddress: '999 Other Rd',
+      });
+      expect(routeFitsSharedHour({
+        stops: [a1, b1, a2OtherHouse], origin: HQ, departureMin: 8 * 60, allowEqualHourPermutations: true, candidateId: 'a2-other',
+      })).toMatchObject({ fits: false, reason: 'shared_hour_cap_exceeded' });
+
+      // Fail closed: a 3rd distinct customer at 15:00 still exceeds the 2-stop cap.
+      const c1 = makePremiseStop('c1', '15:00', {
+        customerId: 'cust-c', lat: 27.5020, lng: -82.5710, est: 25, routeOrder: null, customerAddress: '300 Pine St',
+      });
+      expect(routeFitsSharedHour({
+        stops: [a1, b1, c1], origin: HQ, departureMin: 8 * 60, allowEqualHourPermutations: true, candidateId: 'c1',
+      })).toMatchObject({ fits: false, reason: 'shared_hour_cap_exceeded' });
+
+      // Fail closed: same-house co-visit whose combined work exceeds 60 min (35 + 35 = 70) cannot share with Cust B.
+      const heavyA1 = { ...a1, est: 35, estimated_duration_minutes: 35, workMin: 35 };
+      const heavyA2 = { ...a2, est: 35, estimated_duration_minutes: 35, workMin: 35 };
+      expect(routeFitsSharedHour({
+        stops: [heavyA1, b1, heavyA2], origin: HQ, departureMin: 8 * 60, allowEqualHourPermutations: true, candidateId: 'a2',
+      })).toMatchObject({ fits: false, reason: 'exclusive_stop_overlap' });
+
+      // Fail closed: a numbered day that splits [a1, b1, a2] without candidateId still reports cap exceeded.
+      const splitNumberedA2 = { ...a2, route_order: 3 };
+      expect(routeFitsSharedHour({
+        stops: [a1, b1, splitNumberedA2], origin: HQ, departureMin: 8 * 60,
+      })).toMatchObject({ fits: false, reason: 'shared_hour_cap_exceeded' });
+    });
+
+    it('preserves actual retained order for probe-only checks while collapsing adjacent unnumbered co-visits', () => {
+      const a1 = makePremiseStop('a1', '15:00', {
+        customerId: 'cust-a', lat: 27.4989, lng: -82.5748, est: 20, routeOrder: null, createdAt: new Date('2026-11-01T12:00:00Z'),
+      });
+      const b1 = makePremiseStop('b1', '15:00', {
+        customerId: 'cust-b', lat: 27.5010, lng: -82.5720, est: 25, routeOrder: null, createdAt: new Date('2026-11-05T12:00:00Z'), customerAddress: '200 Oak St',
+      });
+      const a2 = makePremiseStop('a2', '15:00', {
+        customerId: 'cust-a', lat: 27.4989, lng: -82.5748, est: 25, routeOrder: null, createdAt: new Date('2026-11-10T12:00:00Z'),
+      });
+
+      // Probe-only check (no candidateId, no permutations): retained order [a1, b1, a2] must NOT be silently regrouped.
+      expect(routeFitsSharedHour({ stops: [a1, b1, a2], origin: HQ, departureMin: 8 * 60 })).toMatchObject({
+        fits: false,
+        reason: 'shared_hour_cap_exceeded',
+      });
+
+      // Persisting writers (candidateId set): places a2 right after a1 and returns the adjacent order to persist.
+      const persisting = routeFitsSharedHour({
+        stops: [a1, b1, a2], origin: HQ, departureMin: 8 * 60, allowEqualHourPermutations: true, candidateId: 'a2',
+      });
+      expect(persisting.fits).toBe(true);
+      expect(Math.abs(persisting.order.indexOf('a1') - persisting.order.indexOf('a2'))).toBe(1);
+
+      // Probe-only check when retained order ALREADY keeps [a1, a2] adjacent ([b1 (earlier), a1, a2]): passes cleanly.
+      const earlierB1 = { ...b1, created_at: new Date('2026-10-25T12:00:00Z') };
+      const adjacentProbe = routeFitsSharedHour({ stops: [earlierB1, a1, a2], origin: HQ, departureMin: 8 * 60 });
+      expect(adjacentProbe.fits).toBe(true);
+      expect(adjacentProbe.sharedHours).toEqual([15]);
+
+      // Numbered existing day probed without candidateId (plan-taken-hour): stays fail-closed.
+      const numberedExisting = routeFitsSharedHour({
+        stops: [{ ...a1, route_order: 1 }, { ...b1, route_order: 2 }, a2],
+        origin: HQ,
+        departureMin: 8 * 60,
+      });
+      expect(numberedExisting).toMatchObject({ fits: false, reason: 'shared_hour_cap_exceeded' });
+    });
+
+    it('loadServiceCoordsForSharedCheck returns guarded coords plus service and customer premise columns', async () => {
+      const { loadServiceCoordsForSharedCheck } = require('../services/scheduling/shared-arrival-windows');
+      const fakeConn = (table) => {
+        expect(table).toBe('scheduled_services');
+        return {
+          leftJoin: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          first: jest.fn().mockResolvedValue({
+            lat: '27.4989',
+            lng: '-82.5748',
+            service_address_line1: null,
+            service_address_line2: null,
+            service_address_city: null,
+            service_address_zip: null,
+            customer_address_line1: '100 Sample Way',
+            customer_address_line2: null,
+            customer_city: 'Bradenton',
+            customer_state: 'FL',
+            customer_zip: '34205',
+          }),
+        };
+      };
+      fakeConn.raw = (sql) => sql;
+      const loaded = await loadServiceCoordsForSharedCheck(fakeConn, 'svc-1');
+      expect(loaded).toEqual({
+        lat: 27.4989,
+        lng: -82.5748,
+        service_address_line1: null,
+        service_address_line2: null,
+        service_address_city: null,
+        service_address_zip: null,
+        customer_address_line1: '100 Sample Way',
+        customer_address_line2: null,
+        customer_city: 'Bradenton',
+        customer_state: 'FL',
+        customer_zip: '34205',
+      });
+
+      const noCoordsConn = () => ({
+        leftJoin: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        first: jest.fn().mockResolvedValue({ lat: null, lng: null, customer_address_line1: '100 Sample Way' }),
+      });
+      noCoordsConn.raw = (sql) => sql;
+      expect(await loadServiceCoordsForSharedCheck(noCoordsConn, 'svc-1')).toBeNull();
+    });
+
+    it('serializes loadTechDayForSharedCheck metadata reads when running inside a Knex transaction', async () => {
+      jest.resetModules();
+      let active = 0;
+      let maxActive = 0;
+      const track = (val) => new Promise((resolve) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        setTimeout(() => { active -= 1; resolve(val); }, 5);
+      });
+
+      jest.doMock('../services/scheduling/day-stops', () => ({
+        dayStopsQuery: () => ({ where: () => Promise.resolve([]) }),
+        guardedCoordSelects: () => [],
+      }));
+      jest.doMock('../services/scheduling/tech-start-point', () => ({
+        loadTechStartPoints: () => track(new Map()),
+        homeFromMap: () => HQ,
+      }));
+      jest.doMock('../services/scheduling/departure-time', () => ({
+        dayDepartureMinutes: () => track(8 * 60),
+      }));
+      jest.doMock('../services/scheduling/tech-ramp', () => ({
+        loadTechRampMinutes: () => track(0),
+        normalizeRampMinutes: (v) => Number(v) || 0,
+      }));
+      jest.doMock('../services/technician-eligibility', () => ({
+        loadTechShifts: () => track(() => null),
+      }));
+
+      const fakeTrx = (table) => ({
+        where: () => ({
+          whereNot: () => ({ where: () => ({ select: () => track([]) }) }),
+          first: () => track(table === 'technicians' ? { role: 'technician' } : null),
+        }),
+      });
+      fakeTrx.isTransaction = true;
+
+      const { loadTechDayForSharedCheck } = require('../services/scheduling/shared-arrival-windows');
+      await loadTechDayForSharedCheck(fakeTrx, { dateStr: '2026-12-07', techId: 'tech-1', loadShift: true });
+      expect(maxActive).toBe(1);
+
+      jest.dontMock('../services/scheduling/day-stops');
+      jest.dontMock('../services/scheduling/tech-start-point');
+      jest.dontMock('../services/scheduling/departure-time');
+      jest.dontMock('../services/scheduling/tech-ramp');
+      jest.dontMock('../services/technician-eligibility');
+    });
+
+    it('hydrates customer premise fields in plan-taken-hour for unstamped candidates even when coords are already present', async () => {
+      jest.resetModules();
+      process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+      jest.doMock('../services/scheduling/window-rules', () => ({
+        ...jest.requireActual('../services/scheduling/window-rules'),
+        seriesCandidateDateClashRows: jest.fn().mockResolvedValue([
+          { id: 'b1', technician_id: 'tech-1', customer_id: 'cust-b', window_start: '15:00:00', window_end: '16:00:00', estimated_duration_minutes: 25 },
+        ]),
+      }));
+      jest.doMock('../services/auto-dispatch/current-conflict', () => ({
+        isOtherStop: () => true,
+        samePlaceIdsAt: jest.fn().mockResolvedValue(new Set()),
+      }));
+      const sharedMod = require('../services/scheduling/shared-arrival-windows');
+      const verifySpy = jest.spyOn(sharedMod, 'verifyTechDaySharedHours').mockResolvedValue({ fits: true, sharedHours: [15] });
+      const { takenHourHandoff } = require('../services/scheduling/plan-taken-hour');
+
+      const conn = (table) => {
+        if (table === 'customers') {
+          return {
+            where: () => ({
+              first: () => Promise.resolve({
+                latitude: 27.4989, longitude: -82.5748, address_line1: '100 Sample Way', address_line2: null, city: 'Bradenton', state: 'FL', zip: '34205',
+              }),
+            }),
+          };
+        }
+        return { where: () => ({ first: () => Promise.resolve(null) }) };
+      };
+      const candidate = {
+        customer_id: 'cust-a',
+        technician_id: 'tech-1',
+        scheduled_date: '2026-12-20',
+        window_start: '15:00:00',
+        window_end: '16:00:00',
+        estimated_duration_minutes: 25,
+        lat: 27.4989,
+        lng: -82.5748,
+      };
+      expect(await takenHourHandoff(conn, candidate, { now: new Date('2026-11-29T12:00:00Z') })).toBe(false);
+      expect(verifySpy).toHaveBeenCalledWith(
+        conn,
+        expect.objectContaining({
+          candidateStop: expect.objectContaining({
+            visit_id: null,
+            service_address_line1: null,
+            customer_address_line1: '100 Sample Way',
+            customer_zip: '34205',
+          }),
+        }),
+      );
+
+      verifySpy.mockRestore();
+      jest.dontMock('../services/scheduling/window-rules');
+      jest.dontMock('../services/auto-dispatch/current-conflict');
+    });
+  });
 });

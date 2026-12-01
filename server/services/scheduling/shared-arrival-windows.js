@@ -331,11 +331,17 @@ function orderStopsForSharedCheck(stops, candidateId = null) {
   const candStart = parseHHMM(candidate.window_start);
   if (candStart == null) return [...existing, candidate];
   let insertAt = 0;
+  let coVisitAt = -1;
   for (let i = 0; i < existing.length; i += 1) {
     const sStart = parseHHMM(existing[i].window_start);
     if (sStart != null && sStart <= candStart) insertAt = i + 1;
+    if (!allocationKey(existing[i]) && !allocationKey(candidate)
+      && isCoVisitPair(effectiveWindowRange, existing[i], candidate)) {
+      coVisitAt = i + 1;
+    }
   }
-  return [...existing.slice(0, insertAt), candidate, ...existing.slice(insertAt)];
+  const at = coVisitAt >= 0 ? coVisitAt : insertAt;
+  return [...existing.slice(0, at), candidate, ...existing.slice(at)];
 }
 
 /**
@@ -445,15 +451,40 @@ async function loadLiveShiftForTechDay(conn, techId, dateStr, preloadedShift) {
   return shiftOf(techId, dateStr);
 }
 
+async function loadTechDayMeta(conn, { techId, dateStr, shift, loadShift }) {
+  const { loadTechStartPoints } = require('./tech-start-point');
+  const { dayDepartureMinutes } = require('./departure-time');
+  const { loadTechRampMinutes } = require('./tech-ramp');
+  const reads = [
+    () => loadTechStartPoints(conn, [techId]).catch(() => new Map()),
+    () => dayDepartureMinutes(conn).catch(() => 8 * 60),
+    () => conn('tech_schedule_blocks')
+      .where({ date: dateStr })
+      .whereNot('block_type', 'available')
+      .where((q) => q.where('technician_id', techId).orWhereNull('technician_id'))
+      .select('start_time', 'end_time')
+      .catch(() => []),
+    () => conn('technicians').where({ id: techId }).first('role').catch(() => null),
+    () => (loadShift ? loadLiveShiftForTechDay(conn, techId, dateStr, shift) : Promise.resolve(shift ?? null)),
+    () => loadTechRampMinutes(conn, techId).catch(() => 0),
+  ];
+  // Inside a Knex transaction, avoid overlapping queries / nested savepoints on one pg.Client.
+  if (conn && conn.isTransaction) {
+    const out = [];
+    for (const run of reads) out.push(await run());
+    return out;
+  }
+  return Promise.all(reads.map((run) => run()));
+}
+
 /**
  * Load one technician's live timed day stops, home point, departure time,
  * schedule blocks, role, and live shift for transactional/conflict checks.
  */
 async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuses, shift = undefined, loadShift = false }) {
   const { dayStopsQuery, guardedCoordSelects } = require('./day-stops');
-  const { loadTechStartPoints, homeFromMap } = require('./tech-start-point');
+  const { homeFromMap } = require('./tech-start-point');
   const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
-  const { dayDepartureMinutes } = require('./departure-time');
   const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
   const statuses = excludeStatuses || [...NOT_A_ROUTE_STOP_STATUSES, 'completed'];
   const stops = await dayStopsQuery(conn, {
@@ -476,20 +507,10 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
     ],
   }).where(bookedVisitOrLiveHold);
 
-  const { loadTechRampMinutes } = require('./tech-ramp');
-  const [techHomes, departureMin, blockRows, techRow, resolvedShift, rampExtraMinutes] = await Promise.all([
-    loadTechStartPoints(conn, [techId]).catch(() => new Map()),
-    dayDepartureMinutes(conn).catch(() => 8 * 60),
-    conn('tech_schedule_blocks')
-      .where({ date: dateStr })
-      .whereNot('block_type', 'available')
-      .where((q) => q.where('technician_id', techId).orWhereNull('technician_id'))
-      .select('start_time', 'end_time')
-      .catch(() => []),
-    conn('technicians').where({ id: techId }).first('role').catch(() => null),
-    loadShift ? loadLiveShiftForTechDay(conn, techId, dateStr, shift) : Promise.resolve(shift ?? null),
-    loadTechRampMinutes(conn, techId).catch(() => 0),
-  ]);
+  const [techHomes, departureMin, blockRows, techRow, resolvedShift, rampExtraMinutes] = await loadTechDayMeta(
+    conn,
+    { techId, dateStr, shift, loadShift },
+  );
   const blockedIntervals = (blockRows || [])
     .map((b) => ({ startMin: parseHHMM(b.start_time), endMin: parseHHMM(b.end_time) }))
     .filter((b) => Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.endMin > b.startMin);
@@ -557,8 +578,10 @@ async function verifyTechDaySharedHours(conn, {
 }
 
 /**
- * Resolve divergence-guarded coordinates for one scheduled service (independent
- * of GATE_SLOT_TRAVEL_GAP). Returns { lat, lng } or null when unusable.
+ * Resolve divergence-guarded coordinates AND effective premise columns for one
+ * scheduled service (independent of GATE_SLOT_TRAVEL_GAP). Premise columns let
+ * rebooker shared-hour checks match unstamped same-house co-visits identically
+ * to candidate-slots.js. Returns { lat, lng, ...premise } or null when unusable.
  */
 async function loadServiceCoordsForSharedCheck(conn, serviceId) {
   if (!conn || !serviceId) return null;
@@ -567,8 +590,32 @@ async function loadServiceCoordsForSharedCheck(conn, serviceId) {
     const row = await conn('scheduled_services')
       .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
       .where('scheduled_services.id', serviceId)
-      .first(...guardedCoordSelects(conn));
-    return hasUsableCoords(row) ? { lat: Number(row.lat), lng: Number(row.lng) } : null;
+      .first(
+        ...guardedCoordSelects(conn),
+        'scheduled_services.service_address_line1',
+        'scheduled_services.service_address_line2',
+        'scheduled_services.service_address_city',
+        'scheduled_services.service_address_zip',
+        'customers.address_line1 as customer_address_line1',
+        'customers.address_line2 as customer_address_line2',
+        'customers.city as customer_city',
+        'customers.state as customer_state',
+        'customers.zip as customer_zip',
+      );
+    if (!hasUsableCoords(row)) return null;
+    return {
+      lat: Number(row.lat),
+      lng: Number(row.lng),
+      service_address_line1: row.service_address_line1 ?? null,
+      service_address_line2: row.service_address_line2 ?? null,
+      service_address_city: row.service_address_city ?? null,
+      service_address_zip: row.service_address_zip ?? null,
+      customer_address_line1: row.customer_address_line1 ?? null,
+      customer_address_line2: row.customer_address_line2 ?? null,
+      customer_city: row.customer_city ?? null,
+      customer_state: row.customer_state ?? null,
+      customer_zip: row.customer_zip ?? null,
+    };
   } catch {
     return null;
   }

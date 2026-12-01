@@ -140,24 +140,50 @@ async function outsideShift(conn, row, day, { now = new Date(), shiftOf = null }
   return startMin < shift.startMin || endMin > shift.endMin;
 }
 
-async function hydrateCandidateForSharedCheck(conn, row) {
-  const { hasUsableCoords } = require('./shared-arrival-windows');
-  const createdAt = row.created_at || new Date();
-  if (hasUsableCoords(row)) return { ...row, id: row.id || '__plan_candidate__', route_order: null, created_at: createdAt };
-  if (!row.customer_id) return null;
-  const cust = await conn('customers').where({ id: row.customer_id }).first(
-    'latitude', 'longitude', 'address_line1', 'address_line2', 'city', 'state', 'zip',
-  );
-  if (!cust) return null;
+function customerPremiseSnapshot(cust) {
+  return {
+    customer_address_line1: cust.address_line1 ?? null,
+    customer_address_line2: cust.address_line2 ?? null,
+    customer_city: cust.city ?? null,
+    customer_state: cust.state ?? null,
+    customer_zip: cust.zip ?? null,
+  };
+}
+
+function stampedConflictsWithCustomer(base, cust) {
+  if (!base.service_address_line1) return false;
   const { premiseStampConflicts } = require('../stamped-address');
-  if (row.service_address_line1 && premiseStampConflicts(row, {
+  return premiseStampConflicts(base, {
     service_address_line1: cust.address_line1,
     service_address_line2: cust.address_line2,
     service_address_city: cust.city,
     service_address_zip: cust.zip,
-  })) return null;
+  });
+}
+
+async function hydrateCandidateForSharedCheck(conn, row) {
+  const { hasUsableCoords } = require('./shared-arrival-windows');
+  const base = {
+    ...row,
+    id: row.id || '__plan_candidate__',
+    visit_id: row.visit_id ?? null,
+    service_address_line1: row.service_address_line1 ?? null,
+    route_order: null,
+    created_at: row.created_at || new Date(),
+  };
+  const hasCoords = hasUsableCoords(base);
+  if (hasCoords && base.customer_address_line1 !== undefined) return base;
+  if (!row.customer_id || typeof conn !== 'function') return hasCoords ? base : null;
+  const cust = await conn('customers').where({ id: row.customer_id }).first(
+    'latitude', 'longitude', 'address_line1', 'address_line2', 'city', 'state', 'zip',
+  );
+  if (!cust) return hasCoords ? base : null;
+  if (!hasCoords && stampedConflictsWithCustomer(base, cust)) return null;
   const hydrated = {
-    ...row, id: row.id || '__plan_candidate__', lat: cust.latitude, lng: cust.longitude, route_order: null, created_at: createdAt,
+    ...base,
+    lat: hasCoords ? base.lat : cust.latitude,
+    lng: hasCoords ? base.lng : cust.longitude,
+    ...customerPremiseSnapshot(cust),
   };
   return hasUsableCoords(hydrated) ? hydrated : null;
 }
