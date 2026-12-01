@@ -129,6 +129,7 @@ describe('SIMPLE IRA', () => {
     fireEvent.change(view.getByLabelText(/Dollars from each check/), { target: { value: '25.50' } });
     fireEvent.click(view.getByLabelText('Takes part in the SIMPLE IRA'));
     expect(view.queryByLabelText(/Dollars from each check/)).toBeNull();
+    expect(view.getByRole('note')).toHaveTextContent(/required 2% contribution/i);
     fireEvent.click(view.getByRole('button', { name: 'Save SIMPLE IRA' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body).toEqual({ participant: false, signedOn: '2026-10-20', effectiveOn: '2027-01-11' });

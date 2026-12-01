@@ -90,7 +90,7 @@ const TRUCK_PHOTO_SYSTEM_PROMPT = [
   '- rear: clean; doors or tailgate close; hose reel and spray rig secured; no drip or stain under the tank or reel; the safety cone is on board.',
   '- cab: no trash, food waste or loose bottles; dash and seats clear; no pesticide container in the cab; phone mount and paperwork tidy.',
   '- cargo: equipment in its places and strapped or racked; sprayers and tanks upright with caps on; no spilled granules or liquid; spill kit and fire extinguisher visible; nothing piled on top of other gear.',
-  '- chemical_box: box closes and has a lock; containers upright, capped and in original labeled containers; no leaks, crust or residue; no unlabeled bottle; no food or drink stored with it.',
+  '- chemical_box: box closes and has a lock; containers upright, capped, and properly labeled (original manufacturer-labeled containers or properly labeled Florida FAC 5E-14.106(4) service containers / B&G sprayers); no leaks, crust or residue; no unlabeled bottle; no food or drink stored with it.',
   '',
   'You also receive last payday\'s photos, labeled previous_*. Use them for two things only:',
   '- Reuse. If a new photo is the same image as a previous one (same framing, shadows, objects in the same exact places), mark it reused. Do not guess: a truck parked in the same spot is normal.',

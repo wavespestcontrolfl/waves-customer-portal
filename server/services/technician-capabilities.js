@@ -29,6 +29,24 @@ const CAPABILITY_LEVELS = ['qualified', 'review_required'];
 const CAPABILITY_STATES = ['qualified', 'review_required', 'off'];
 const NEW_HIRE_LEVEL = 'review_required';
 const MAX_NOTES_LENGTH = 500;
+const PEST_ONLY_OFF_CATEGORIES = Object.freeze(['lawn', 'exclusion']);
+const PEST_TITLE_RE = /\bpest\b/i;
+const OWNER_LINE_TITLE_RE = /\b(lawn|turf|tree|shrub|exclusion|sealing)\b/i;
+
+/**
+ * Default capability categories to seed `off` for a new hire based on job title.
+ * Owner 2026-11-22 service-line split: a pest-only technician starts with lawn/T&S
+ * and rodent exclusion switched off so auto-dispatch never assigns owner-only lines.
+ * Blank or multi-line titles keep every category active (review_required).
+ */
+function defaultOffCategoriesForJobTitle(jobTitle) {
+  const title = typeof jobTitle === 'string' ? jobTitle.trim() : '';
+  if (!title) return [];
+  if (PEST_TITLE_RE.test(title) && !OWNER_LINE_TITLE_RE.test(title)) {
+    return [...PEST_ONLY_OFF_CATEGORIES];
+  }
+  return [];
+}
 
 const CATEGORY_LABELS = {
   general: 'General pest',
@@ -154,14 +172,19 @@ async function summarizeCapabilities(conn, technicianIds) {
 /**
  * Seed every category for a newly created technician at the new-hire
  * level. Runs on the creator's transaction; existing rows are left alone.
+ * Categories in `offCategories` (or derived from `jobTitle` for pest-only hires)
+ * are seeded with `active: false` (`off`) so auto-dispatch skips them until
+ * explicitly enabled.
  */
-async function seedNewHireCapabilities(conn, technicianId) {
+async function seedNewHireCapabilities(conn, technicianId, { offCategories = null, jobTitle = null } = {}) {
+  const resolvedOff = Array.isArray(offCategories) ? offCategories : defaultOffCategoriesForJobTitle(jobTitle);
+  const offSet = new Set(resolvedOff);
   const rows = CAPABILITY_CATEGORIES.map((category) => ({
     technician_id: technicianId,
     service_category: category,
     capability_level: NEW_HIRE_LEVEL,
     source: 'system_default',
-    active: true,
+    active: !offSet.has(category),
     notes: null,
     updated_at: conn.fn.now(),
   }));
@@ -312,6 +335,8 @@ module.exports = {
   CATEGORY_LABELS,
   NEW_HIRE_LEVEL,
   MAX_NOTES_LENGTH,
+  PEST_ONLY_OFF_CATEGORIES,
+  defaultOffCategoriesForJobTitle,
   stateOf,
   normalizeCapabilityEntries,
   listCapabilities,

@@ -47,6 +47,17 @@ describe('minimumWeekMinutes', () => {
   test('a minimum below 40 is used as set', () => {
     expect(minimumWeekMinutes({ minimumHours: '32.5', weekStart: WEEK, paidMinutes: 1800 }).added).toBe(150);
   });
+
+  test('uses the technician work_days when configured (e.g., Wed-Sun 5-day or Tue-Fri 4-day)', () => {
+    // Wed-Sun 5-day schedule [0,3,4,5,6], hired Friday 2026-06-05 -> Fri+Sat+Sun = 3 of 5 days = 24 h (1440 min).
+    expect(minimumWeekMinutes({
+      minimumHours: '40', weekStart: WEEK, hireDate: '2026-06-05', paidMinutes: 600, workDays: [0, 3, 4, 5, 6],
+    })).toEqual({ target: 1440, added: 840 });
+    // Tue-Fri 4-day schedule [2,3,4,5], last day Wed 2026-06-03 -> Tue+Wed = 2 of 4 days = 20 h (1200 min).
+    expect(minimumWeekMinutes({
+      minimumHours: '40', weekStart: WEEK, lastDay: '2026-06-03', paidMinutes: 600, workDays: [2, 3, 4, 5],
+    })).toEqual({ target: 1200, added: 600 });
+  });
 });
 
 describe('applyMinimum', () => {
@@ -127,5 +138,14 @@ describe('applyMinimum', () => {
       { start: WEEK, end: '2026-06-07' },
     );
     expect(clipped.rows[0]).toMatchObject({ minimum_week_target_minutes: 600, minimum_week_minutes: 240 });
+  });
+
+  test('applyMinimum forwards technicians.work_days to prorate partial weeks on custom schedules', async () => {
+    const out = await applyMinimum(
+      fakeConn([{ id: 'a', paid_week_minimum_hours: '40', hire_date: '2026-06-05', last_day: null, work_days: [0, 3, 4, 5, 6] }]),
+      [row('a', { regular_minutes: '600' })],
+      { start: WEEK, end: '2026-06-07' },
+    );
+    expect(out.rows[0]).toMatchObject({ minimum_week_target_minutes: 1440, minimum_week_minutes: 840 });
   });
 });

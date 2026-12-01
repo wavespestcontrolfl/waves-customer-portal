@@ -689,4 +689,10 @@ describe('Automated Payday Truck Photo Check (Scorecard v2 PR 4)', () => {
       status: 'scored', score: 33.33, passedChecks: 1, failedChecks: 2, pendingRetakeChecks: 0,
     });
   });
+
+  test('chemical_box prompt allows properly labeled Florida FAC 5E-14.106(4) service containers while still barring unlabeled bottles', () => {
+    expect(svc.TRUCK_PHOTO_SYSTEM_PROMPT).toMatch(/FAC 5E-14\.106\(4\)/);
+    expect(svc.TRUCK_PHOTO_SYSTEM_PROMPT).toMatch(/B&G sprayers/);
+    expect(svc.TRUCK_PHOTO_SYSTEM_PROMPT).toMatch(/no unlabeled bottle/);
+  });
 });

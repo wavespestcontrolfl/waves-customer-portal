@@ -31,6 +31,7 @@ const {
     confirmSwapOnRoads,
     diffLegMultiset,
     chainRoadLegs,
+    verifySwapDaysInTrx,
   },
 } = twoWaySwap;
 
@@ -261,6 +262,21 @@ describe('two-way cross-day swaps — pure eligibility & straight-line pre-filte
     // 7. Grouped visit rejected by eligibility
     const groupedA = makeEntry({ id: 'svc-G', customerId: 'cG', date: DAY_1, geo: SOUTH_1, visitId: 'visit-group-1' });
     expect(isEligibleEntry(groupedA.service, groupedA.evalResult, groupedA.ctx)).toBe(false);
+
+    // 8. Technician off-day / absence day blocks swapping a leg onto that date
+    expect(evaluateStraightLineSwap({
+      entryA: okA, entryB: okB, stopsD1, stopsD2, home: HQ,
+      absentDays: new Set([`tech-1:${DAY_2}`]),
+    })).toBeNull();
+
+    // 9. Technician shift bounds block swapping a leg outside their own shift window
+    const lateB = makeEntry({ id: 'svc-B', customerId: 'cB', date: DAY_2, start: '15:30', end: '16:30', geo: NORTH_2 });
+    const stopsD2Late = [stopRow('anchor-S', SOUTH_2, '09:00', '10:00', DAY_2), stopRow('svc-B', NORTH_2, '15:30', '16:30', DAY_2)];
+    const shortShiftOf = () => ({ startMin: 8 * 60, endMin: 15 * 60 }); // 08:00-15:00 shift
+    expect(evaluateStraightLineSwap({
+      entryA: okA, entryB: lateB, stopsD1, stopsD2: stopsD2Late, home: HQ,
+      shiftOf: shortShiftOf,
+    })).toBeNull();
   });
 
   test('rankSwapCandidates sorts by highest straight-line saving and caps at MAX_SWAP_CANDIDATES (5)', () => {
@@ -294,6 +310,7 @@ describe('two-way cross-day swaps — orchestrator pass, spend guard, proofreade
   let evalArrivalSpy;
   let incompatSpy;
   let loadShiftsSpy;
+  let absentDaysSpy;
   let canPlaceSpy;
 
   beforeEach(() => {
@@ -303,6 +320,7 @@ describe('two-way cross-day swaps — orchestrator pass, spend guard, proofreade
     homeForSpy = jest.spyOn(candidateSlots._internals, 'homeFor').mockReturnValue(HQ);
     ruleForSpy = jest.spyOn(southDayKept, 'ruleFor').mockResolvedValue(null);
     loadShiftsSpy = jest.spyOn(techEligibility, 'loadTechShifts').mockResolvedValue(() => null);
+    absentDaysSpy = jest.spyOn(techEligibility, 'absentTechDays').mockResolvedValue(new Set());
     incompatSpy = jest.spyOn(arrivalRoute, 'hasInsertionIncompatibleRow').mockReturnValue(false);
     canPlaceSpy = jest.spyOn(candidateSlots._internals, 'canPlaceInRoute').mockReturnValue(false);
     loadArrivalCtxSpy = jest.spyOn(arrivalRoute, 'loadArrivalRouteContext').mockImplementation(async ({ date }) => ({
@@ -324,6 +342,7 @@ describe('two-way cross-day swaps — orchestrator pass, spend guard, proofreade
     homeForSpy.mockRestore();
     ruleForSpy.mockRestore();
     loadShiftsSpy.mockRestore();
+    absentDaysSpy.mockRestore();
     incompatSpy.mockRestore();
     canPlaceSpy.mockRestore();
     loadArrivalCtxSpy.mockRestore();
@@ -532,6 +551,30 @@ describe('two-way cross-day swaps — orchestrator pass, spend guard, proofreade
     expect(roadTravel.preload).toHaveBeenCalledTimes(1);
     expect(helpers.checkProofreader).toHaveBeenCalledTimes(2);
     expect(helpers.commitAtomicSwap).toHaveBeenCalledTimes(1);
+  });
+
+  test('skips swap before road-check when technician is off/absent on either swap date, and re-checks inside trx', async () => {
+    const entryA = makeEntry({ id: 'svc-A', customerId: 'cA', date: DAY_1, geo: SOUTH_1 });
+    const entryB = makeEntry({ id: 'svc-B', customerId: 'cB', date: DAY_2, geo: NORTH_2 });
+    loadDayStopRowsSpy.mockResolvedValue([
+      stopRow('anchor-N', NORTH_1, '09:00', '10:00', DAY_1),
+      stopRow('svc-A', SOUTH_1, '10:00', '11:00', DAY_1),
+      stopRow('anchor-S', SOUTH_2, '09:00', '10:00', DAY_2),
+      stopRow('svc-B', NORTH_2, '10:00', '11:00', DAY_2),
+    ]);
+    absentDaysSpy.mockResolvedValue(new Set([`tech-1:${DAY_2}`]));
+    const roadTravel = { preload: jest.fn(), lookup: jest.fn() };
+    const run = makeRun([entryA, entryB], { config: { roadCheckEnabled: true }, roadTravel });
+    const helpers = makeHelpers();
+
+    const res = await runTwoWaySwapPass(run, helpers);
+    expect(res).toEqual({ candidates: 0, swapped: 0, savedMinutes: 0 });
+    expect(roadTravel.preload).not.toHaveBeenCalled();
+    expect(helpers.commitAtomicSwap).not.toHaveBeenCalled();
+
+    // Transaction-time verification also refuses if an off-day or absence lands before commit.
+    await expect(verifySwapDaysInTrx({}, { techId: 'tech-1', dateA: DAY_1, dateB: DAY_2, signatures: { d1: '', d2: '' } }))
+      .resolves.toBe(false);
   });
 });
 
