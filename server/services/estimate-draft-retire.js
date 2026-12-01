@@ -317,6 +317,7 @@ async function retireDrafts({ conn = db, limit = RETIRE_BATCH_LIMIT } = {}) {
 
 module.exports = {
   retireDraftsReplacedBySentEstimate,
+  sameProperty,
   DRAFT_ELIGIBLE_SQL,
   RETIRE_BATCH_LIMIT,
 };

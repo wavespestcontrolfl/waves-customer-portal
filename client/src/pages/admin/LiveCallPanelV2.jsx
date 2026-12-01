@@ -275,6 +275,135 @@ function CopilotSection({ copilot, hasAssistTimes }) {
   );
 }
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const WHOLE_HOUR_RE = /^([01]\d|2[0-3]):00$/;
+
+function resolveOpenEstimate(call) {
+  const copilot = Object(call && call.copilot);
+  const ctx = Object(copilot.action_context);
+  if (ctx.open_estimate_id) {
+    return { id: ctx.open_estimate_id, status: ctx.open_estimate_status || null };
+  }
+  const brief = Object(copilot.brief);
+  const list = Array.isArray(brief.open_estimates) ? brief.open_estimates : [];
+  return list.length ? Object(list[0]) : null;
+}
+
+export function buildQuoteActionUrl(call) {
+  const openEst = resolveOpenEstimate(call);
+  if (openEst && openEst.id) {
+    const param = openEst.status === "draft" ? "editEstimateId" : "estimateId";
+    return `/admin/estimates?${param}=${encodeURIComponent(openEst.id)}`;
+  }
+  const safeCall = Object(call);
+  const copilot = Object(safeCall.copilot);
+  const ctx = Object(copilot.action_context);
+  const brief = Object(copilot.brief);
+  const customer = Object(safeCall.customer);
+  const assist = Object(safeCall.assist);
+  const params = new URLSearchParams({ tab: "new" });
+  const pairs = [
+    ["customerId", ctx.customer_id || customer.id],
+    ["customerName", ctx.customer_name || customer.name],
+    ["customerPhone", ctx.customer_phone || safeCall.caller_phone],
+    ["customerEmail", ctx.customer_email],
+    ["address", ctx.address || brief.address],
+    ["serviceInterest", ctx.service_interest || assist.intent],
+  ];
+  for (const [key, val] of pairs) {
+    if (val) params.set(key, String(val));
+  }
+  return `/admin/estimates?${params.toString()}`;
+}
+
+export function buildBookActionUrl(call, slot = null) {
+  const params = new URLSearchParams({ tab: "schedule", book: "1" });
+  const safeCall = Object(call);
+  const ctx = Object(Object(safeCall.copilot).action_context);
+  const customerId = ctx.customer_id || Object(safeCall.customer).id;
+  if (customerId) params.set("customer", String(customerId));
+  if (slot && ISO_DATE_RE.test(String(slot.date || ""))) {
+    params.set("date", String(slot.date));
+  }
+  if (slot && WHOLE_HOUR_RE.test(String(slot.window_start || ""))) {
+    params.set("windowStart", String(slot.window_start));
+  }
+  return `/admin/dispatch?${params.toString()}`;
+}
+
+export function pickTwoSlotLabels(call) {
+  const copilot = Object(call && call.copilot);
+  const options = Array.isArray(copilot.route_slot_options)
+    ? copilot.route_slot_options.map((s) => s && s.label).filter(Boolean)
+    : [];
+  if (options.length >= 2) return options.slice(0, 2);
+  const assistTimes = typeof (call && call.assist && call.assist.times) === "string"
+    ? call.assist.times.split(";").map((s) => s.trim()).filter(Boolean)
+    : [];
+  if (assistTimes.length >= 2) return assistTimes.slice(0, 2);
+  const routeSlots = Array.isArray(copilot.route_slots) ? copilot.route_slots.filter(Boolean) : [];
+  return routeSlots.length >= 2 ? routeSlots.slice(0, 2) : [];
+}
+
+const BOOK_LINK_CLASS = "inline-flex items-center rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-13 font-medium text-zinc-900 no-underline hover:bg-zinc-100";
+
+function SlotBookLinks({ call, slotOptions }) {
+  if (!slotOptions.length) {
+    return (
+      <a href={buildBookActionUrl(call)} target="_blank" rel="noopener noreferrer" className={BOOK_LINK_CLASS}>
+        Book Slot
+      </a>
+    );
+  }
+  return slotOptions.map((slot) => (
+    <a
+      key={`${slot.date}-${slot.window_start}`}
+      href={buildBookActionUrl(call, slot)}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={BOOK_LINK_CLASS}
+    >
+      {`Book ${slot.label}`}
+    </a>
+  ));
+}
+
+function QuickActionsBar({ call }) {
+  const openEst = resolveOpenEstimate(call);
+  const quoteLabel = openEst && openEst.id
+    ? (openEst.status === "draft" ? "Open Draft Quote" : "Open Quote")
+    : "Create & Send Quote";
+  const copilot = Object(call && call.copilot);
+  const slotOptions = Array.isArray(copilot.route_slot_options) ? copilot.route_slot_options.slice(0, 2) : [];
+  const checklist = Array.isArray(copilot.checklist) ? copilot.checklist : [];
+  const timeDone = checklist.some((item) => item && item.key === "time_preference" && item.ok);
+  const twoSlots = timeDone ? [] : pickTwoSlotLabels(call);
+
+  return (
+    <div className="mt-3 space-y-2" data-testid="live-call-quick-actions">
+      <div className="flex flex-wrap items-center gap-2">
+        <a
+          href={buildQuoteActionUrl(call)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center rounded-md bg-zinc-900 px-3 py-1.5 text-13 font-medium text-white no-underline hover:bg-zinc-800"
+        >
+          {quoteLabel}
+        </a>
+        <SlotBookLinks call={call} slotOptions={slotOptions} />
+      </div>
+      {twoSlots.length === 2 && (
+        <div
+          className="rounded-md border border-sky-200 bg-sky-50 px-3 py-1.5 text-13 text-sky-900"
+          data-testid="live-call-two-time-prompt"
+        >
+          {`Offer 2 times: "Would ${twoSlots[0]} or ${twoSlots[1]} work better?"`}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Tailwind preflight is off in this app, so the links and the list set their own color, margin and padding.
 export default function LiveCallPanelV2() {
   const { calls, lastPollOkAt, refresh } = useLiveCalls();
@@ -303,6 +432,7 @@ export default function LiveCallPanelV2() {
             <span className="text-zinc-600 tabular-nums ml-auto">{elapsedLabel(call.started_at, now)}</span>
           </div>
           <HoldControl call={call} now={now} lastPollOkAt={lastPollOkAt} onHoldRequested={refresh} />
+          <QuickActionsBar call={call} />
           <CopilotSection copilot={call.copilot} hasAssistTimes={Boolean(call.assist?.times)} />
           <AssistRows assist={call.assist} />
           <ul className="mt-3 mb-0 list-none space-y-1 pl-0 text-14 text-zinc-900">

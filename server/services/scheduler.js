@@ -3466,6 +3466,34 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // 15-minute Speed-to-Lead internal SLA bell (website_quote, form, email leads)
+  // plus quiet auto-settle of any open 5:30 PM unsent-draft bell once cleared.
+  // Zero external APIs, zero customer comms.
+  cron.schedule('0 */5 8-20 * * *', async () => {
+    try {
+      await runExclusive('lead-speed-sla-alarm', async () => {
+        const { runLeadSpeedSlaAlarm, settleUnsentDraftQuotesAlarm } = require('./lead-quote-sla-alarms');
+        await runLeadSpeedSlaAlarm();
+        await settleUnsentDraftQuotesAlarm();
+      });
+    } catch (err) {
+      logger.error(`[lead-speed-sla] tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // 5:30 PM ET daily end-of-shift internal bell for recent unsent draft quotes.
+  // Zero external APIs, zero customer comms.
+  cron.schedule('0 30 17 * * *', async () => {
+    try {
+      await runExclusive('unsent-draft-quotes-alarm', async () => {
+        const { runUnsentDraftQuotesAlarm } = require('./lead-quote-sla-alarms');
+        await runUnsentDraftQuotesAlarm();
+      });
+    } catch (err) {
+      logger.error(`[unsent-draft-quotes] tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   cron.schedule('0 20 7 * * *', async () => {
     try {
       const { runCallCommitmentsWatchdog } = require('./call-commitments-watchdog');

@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import LiveCallPanelV2, { elapsedLabel } from "./LiveCallPanelV2";
+import LiveCallPanelV2, { elapsedLabel, buildQuoteActionUrl, buildBookActionUrl } from "./LiveCallPanelV2";
 
 const NOW = new Date("2026-11-17T15:02:05.000Z");
 const call = (lines) => ({
@@ -245,6 +245,79 @@ describe("LiveCallPanelV2", () => {
     expect(screen.getByTestId("live-call-checklist")).toHaveTextContent("○ Time Preference");
     // Transcript lines list remains cleanly isolated.
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("renders 1-tap Quote, slot booking links, and the 2-time coach prompt while keeping transcript listitems isolated", async () => {
+    const newCallerWithSlots = {
+      ...call(lines(2)),
+      customer: null,
+      copilot: {
+        action_context: {
+          customer_id: null,
+          customer_name: "Jordan Sample",
+          customer_phone: "+19415550101",
+          customer_email: "jordan@example.com",
+          address: "410 Oakwood Ln, Bradenton, 34202",
+          service_interest: "Quarterly Pest Control",
+          open_estimate_id: null,
+          open_estimate_status: null,
+        },
+        route_slot_options: [
+          { date: "2026-12-02", window_start: "09:00", label: "Wed Dec 2 at 9 AM" },
+          { date: "2026-12-03", window_start: "11:00", label: "Thu Dec 3 at 11 AM" },
+        ],
+        checklist: [{ key: "time_preference", label: "Time Preference", ok: false }],
+      },
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => answer([newCallerWithSlots])));
+    const { unmount } = render(<LiveCallPanelV2 />);
+    await flush();
+
+    const quoteLink = screen.getByRole("link", { name: "Create & Send Quote" });
+    expect(quoteLink).toHaveAttribute("target", "_blank");
+    expect(quoteLink.getAttribute("href")).toContain("/admin/estimates?tab=new");
+    expect(quoteLink.getAttribute("href")).toContain("customerName=Jordan+Sample");
+    expect(quoteLink.getAttribute("href")).toContain("serviceInterest=Quarterly+Pest+Control");
+
+    const slot1 = screen.getByRole("link", { name: "Book Wed Dec 2 at 9 AM" });
+    expect(slot1).toHaveAttribute("href", "/admin/dispatch?tab=schedule&book=1&date=2026-12-02&windowStart=09%3A00");
+    expect(screen.getByTestId("live-call-two-time-prompt")).toHaveTextContent(
+      'Offer 2 times: "Would Wed Dec 2 at 9 AM or Thu Dec 3 at 11 AM work better?"',
+    );
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    unmount();
+
+    // Existing draft quote switches button label to Open Draft Quote and hides 2-time prompt once time_preference is ok.
+    const existingDraft = {
+      ...call(lines(2)),
+      copilot: {
+        action_context: {
+          customer_id: "cust-1",
+          open_estimate_id: "est-draft-9",
+          open_estimate_status: "draft",
+        },
+        route_slot_options: [
+          { date: "2026-12-02", window_start: "09:00", label: "Wed Dec 2 at 9 AM" },
+          { date: "2026-12-03", window_start: "11:00", label: "Thu Dec 3 at 11 AM" },
+        ],
+        checklist: [{ key: "time_preference", label: "Time Preference", ok: true }],
+      },
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => answer([existingDraft])));
+    render(<LiveCallPanelV2 />);
+    await flush();
+    expect(screen.getByRole("link", { name: "Open Draft Quote" })).toHaveAttribute("href", "/admin/estimates?editEstimateId=est-draft-9");
+    expect(screen.getByRole("link", { name: "Book Wed Dec 2 at 9 AM" })).toHaveAttribute(
+      "href",
+      "/admin/dispatch?tab=schedule&book=1&customer=cust-1&date=2026-12-02&windowStart=09%3A00",
+    );
+    expect(screen.queryByTestId("live-call-two-time-prompt")).not.toBeInTheDocument();
+
+    // Sent open quote links to estimateId and fallback Book Slot routes to Schedule tab while omitting invalid date/window.
+    expect(buildQuoteActionUrl({ copilot: { action_context: { open_estimate_id: "est-sent-2", open_estimate_status: "sent" } } }))
+      .toBe("/admin/estimates?estimateId=est-sent-2");
+    expect(buildBookActionUrl({ customer: { id: "cust-1" } }, { date: "bad", window_start: "9:30" }))
+      .toBe("/admin/dispatch?tab=schedule&book=1&customer=cust-1");
   });
 
   it("formats the running time as m:ss", () => {

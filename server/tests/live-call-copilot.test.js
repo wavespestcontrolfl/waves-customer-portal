@@ -642,4 +642,78 @@ describe('buildLiveCallCopilot (Caller Brief, Route Slots, Zero Paid Lookups, Fu
       serviceLines: ['mosquito'],
     }));
   });
+
+  test('returns structured route_slot_options and action_context with open estimate id and outbound peer phone', async () => {
+    const fakeDb = makeFakeDb({
+      account: {
+        ...baseAccount,
+        email: 'casey@example.com',
+        phone: '+19415550199',
+      },
+      properties: [{ id: 'prop-1', address_line1: '123 Maplewood Rd', city: 'Bradenton', zip: '34202', latitude: 27.4989, longitude: -82.5748 }],
+      estimates: [
+        { id: 'est-draft-7', status: 'draft', service_interest: 'Mosquito Control', onetime_total: null, monthly_total: 85, annual_total: 1020 },
+      ],
+    });
+    const buildBookingAvailability = jest.fn().mockResolvedValue({
+      slots: [
+        { date: '2026-12-02', start_time: '09:00', start_label: '9:00 AM' },
+        { date: '2026-12-03', window_start: '13:00' },
+      ],
+    });
+
+    const result = await buildLiveCallCopilot({
+      call: { id: 'call-out-1', customer_id: 'cust-1', direction: 'outbound', from_phone: '+19412973334', to_phone: '+19415550188' },
+      customer: { id: 'cust-1', name: 'Casey Sample' },
+      meta: {},
+      lines: [{ speaker: 'caller', text: 'I need a wasp nest removed' }],
+      assist: { intent: 'Wasp nest removal', times: 'Wednesday December 2 at 9 AM; Thursday December 3 at 1 PM' },
+    }, {
+      db: fakeDb,
+      now: new Date('2026-11-30T15:00:00Z'),
+      isEnabled: () => true,
+      addressMatchesCustomer: () => true,
+      booking: {
+        loadBookingConfig: jest.fn().mockResolvedValue({ advance_days_min: 1, advance_days_max: 7, default_duration_minutes: 60 }),
+        buildBookingAvailability,
+      },
+    });
+
+    expect(result.brief.open_estimates[0].id).toBe('est-draft-7');
+    expect(result.route_slot_options).toEqual([
+      { date: '2026-12-02', window_start: '09:00', label: 'Wednesday December 2 at 9 AM' },
+      { date: '2026-12-03', window_start: '13:00', label: 'Thursday December 3 at 1 PM' },
+    ]);
+    expect(result.action_context).toEqual({
+      customer_id: 'cust-1',
+      customer_name: 'Casey Sample',
+      customer_phone: '+19415550188',
+      customer_email: 'casey@example.com',
+      address: '123 Maplewood Rd, Bradenton, 34202',
+      service_interest: 'Bee / Wasp Nest Removal',
+      open_estimate_id: 'est-draft-7',
+      open_estimate_status: 'draft',
+    });
+
+    // When caller asked for a different timing window (`facts.when` / different `assist.times`),
+    // mismatched default-range slot options are withheld so Book buttons never contradict live assist.
+    const constrained = await buildLiveCallCopilot({
+      call: { id: 'call-out-2', customer_id: 'cust-1', direction: 'inbound', from_phone: '+19415550188' },
+      customer: { id: 'cust-1', name: 'Casey Sample' },
+      meta: { live_transcription: { assist: { facts: { when: 'next Tuesday afternoon' } } } },
+      lines: [{ speaker: 'caller', text: 'I need a wasp nest removed next Tuesday afternoon' }],
+      assist: { intent: 'Wasp nest removal', times: 'Tuesday December 8 at 2 PM; Tuesday December 8 at 3 PM' },
+    }, {
+      db: fakeDb,
+      now: new Date('2026-11-30T15:00:00Z'),
+      isEnabled: () => true,
+      addressMatchesCustomer: () => true,
+      booking: {
+        loadBookingConfig: jest.fn().mockResolvedValue({ advance_days_min: 1, advance_days_max: 7, default_duration_minutes: 60 }),
+        buildBookingAvailability,
+      },
+    });
+    expect(constrained.route_slots).toEqual(['Tuesday December 8 at 2 PM', 'Tuesday December 8 at 3 PM']);
+    expect(constrained.route_slot_options).toEqual([]);
+  });
 });

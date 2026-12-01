@@ -27,7 +27,7 @@ const logger = require('./logger');
 const { scrubPans } = require('../utils/pan-scrub');
 const { redactAccessCodes } = require('./context-aggregator');
 const { etDateString, addETDays } = require('../utils/datetime-et');
-const { dateOnlyString } = require('../utils/date-only');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 const { loadBookableCallServices } = require('./call-booking-catalog');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
@@ -167,6 +167,7 @@ function formatEstimateBrief(row) {
   else if (monthly != null) parts.push(`$${monthly}/mo`);
   else if (annual != null) parts.push(`$${annual}/yr`);
   return {
+    id: row.id || null,
     service: cleanSnippet(row.service_interest, 80) || 'Estimate',
     status: String(row.status || 'open').trim().toLowerCase(),
     totals: { onetime, monthly, annual },
@@ -254,7 +255,7 @@ async function loadCustomerBundle(customerId, callId, conn, now) {
       .whereIn('status', OPEN_ESTIMATE_STATUSES)
       .orderBy('created_at', 'desc')
       .limit(2)
-      .select('status', 'service_interest', 'monthly_total', 'annual_total', 'onetime_total'), []),
+      .select('id', 'status', 'service_interest', 'monthly_total', 'annual_total', 'onetime_total'), []),
     safeRead('recent_calls', async () => {
       const q = whereNotSandboxCall(conn('call_log'))
         .where({ customer_id: customerId })
@@ -281,6 +282,7 @@ async function loadCustomerBundle(customerId, callId, conn, now) {
     account: account || null,
     properties,
     prefs: prefs || null,
+    openEstimates: Array.isArray(openEstimates) ? openEstimates : [],
     brief: buildBriefSummary(account, { nextVisit, lastVisit, openEstimates, recentCalls, recentTexts, prefs }),
   };
   if (account) setBounded(briefCache, key, { at: now.getTime(), bundle });
@@ -499,15 +501,118 @@ function resolveSinglePropertyPin(account, properties, assistFacts, callerSpeech
   return { lat: Number(target.latitude), lng: Number(target.longitude), cacheTarget: properties.length === 1 ? `prop:${target.id}` : `cust:${account.id}` };
 }
 
+function normalizeWholeHour(raw) {
+  const value = String(raw || '').trim();
+  const hhmm = value.match(/^(\d{1,2}):\d{2}(?::\d{2})?$/);
+  if (hhmm) {
+    const h = Number(hhmm[1]);
+    return Number.isInteger(h) && h >= 0 && h <= 23 ? `${String(h).padStart(2, '0')}:00` : null;
+  }
+  const ampm = value.match(/^(\d{1,2})(?::\d{2})?\s*(am|pm)$/i);
+  if (!ampm) return null;
+  let h = Number(ampm[1]);
+  const meridiem = ampm[2].toLowerCase();
+  if (h < 1 || h > 12) return null;
+  if (meridiem === 'pm' && h !== 12) h += 12;
+  if (meridiem === 'am' && h === 12) h = 0;
+  return `${String(h).padStart(2, '0')}:00`;
+}
+
+function formatHourLabel(hhmm) {
+  const m = String(hhmm || '').match(/^(\d{2}):00$/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 || 12;
+  return `${h12}:00 ${suffix}`;
+}
+
+function toSlotOption(slot, speakSlotFn) {
+  const s = Object(slot);
+  const date = validDateOnly(String(s.date || '')) ? String(s.date) : null;
+  const rawTime = s.start_time || s.window_start || s.start || s.start_label;
+  const windowStart = normalizeWholeHour(rawTime);
+  if (!date || !windowStart || typeof speakSlotFn !== 'function') return null;
+  const speakable = s.start_label || s.start
+    ? s
+    : { ...s, start_label: formatHourLabel(windowStart) || windowStart };
+  const label = speakSlotFn(speakable);
+  return label ? { date, window_start: windowStart, label } : null;
+}
+
+function extractSlotOptions(slots, speakSlotFn, max = MAX_ROUTE_SLOTS) {
+  if (!Array.isArray(slots) || !slots.length) return [];
+  const options = [];
+  for (const slot of slots) {
+    if (options.length >= max) break;
+    const option = toSlotOption(slot, speakSlotFn);
+    if (option) options.push(option);
+  }
+  return options;
+}
+
+function formatFactsAddress(facts) {
+  if (!facts || facts.place_withdrawn) return null;
+  const parts = [facts.address_line1, facts.city, facts.zip].map((s) => String(s || '').trim()).filter(Boolean);
+  return parts.length ? cleanSnippet(parts.join(', '), 140) : null;
+}
+
+function inferredServiceInterest(assist, assistFacts, serviceMatches) {
+  const firstCatalog = serviceMatches?.rows?.[0]?.row?.name;
+  if (firstCatalog) return cleanSnippet(firstCatalog, 80);
+  if (assistFacts?.service) return cleanSnippet(String(assistFacts.service).replace(/_/g, ' '), 80);
+  return cleanSnippet(assist?.intent, 80);
+}
+
+function pickActionAddress(account, assistFacts) {
+  const factsAddress = formatFactsAddress(assistFacts);
+  const withdrawn = Boolean(assistFacts && assistFacts.place_withdrawn);
+  const accountAddress = withdrawn ? null : formatAddressLine(account);
+  const hasExplicitFacts = Boolean(assistFacts && assistFacts.address_line1 && (assistFacts.city || assistFacts.zip));
+  if (hasExplicitFacts && factsAddress) return factsAddress;
+  return accountAddress || factsAddress || null;
+}
+
+function buildActionContext({ customer, account, callObj, assist, assistFacts, openEstimates, serviceMatches }) {
+  const acct = Object(account);
+  const cust = Object(customer);
+  const call = Object(callObj);
+  const firstOpen = Array.isArray(openEstimates) && openEstimates.length ? Object(openEstimates[0]) : {};
+  const accountName = [acct.first_name, acct.last_name].filter(Boolean).join(' ').trim();
+  const peerPhone = call.direction === 'outbound' ? call.to_phone : call.from_phone;
+  return {
+    customer_id: acct.id || cust.id || call.customer_id || null,
+    customer_name: cleanSnippet(cust.name || accountName, 80) || null,
+    customer_phone: cleanSnippet(peerPhone || acct.phone, 32) || null,
+    customer_email: cleanSnippet(acct.email, 120) || null,
+    address: pickActionAddress(account, assistFacts),
+    service_interest: inferredServiceInterest(assist, assistFacts, serviceMatches) || null,
+    open_estimate_id: firstOpen.id || null,
+    open_estimate_status: firstOpen.status ? String(firstOpen.status).trim().toLowerCase() : null,
+  };
+}
+
+function alignSlotOptionsWithAssist(fromAssist, assistFacts, computedOptions) {
+  const opts = Array.isArray(computedOptions) ? computedOptions : [];
+  if (fromAssist.length) {
+    const byLabel = new Map(opts.map((o) => [String(o.label || '').trim().toLowerCase(), o]));
+    return fromAssist
+      .map((label) => byLabel.get(String(label || '').trim().toLowerCase()))
+      .filter(Boolean);
+  }
+  // If caller stated a specific timing preference (`facts.when`) that live-assist has not matched
+  // yet, withhold unconstrained default-range Book buttons so they never contradict the caller.
+  if (assistFacts && assistFacts.when) return [];
+  return opts;
+}
+
 async function resolveRouteSlots({ account, properties, assist, assistFacts, callerSpeech, slotService, now, deps }) {
   const fromAssist = slotsFromAssist(assist);
-  if (fromAssist.length) return fromAssist;
-
   const isEnabled = deps.isEnabled || require('../config/feature-gates').isEnabled;
-  if (!isEnabled('selfBooking')) return [];
+  if (!isEnabled('selfBooking')) return { labels: fromAssist, options: [] };
 
   const pin = resolveSinglePropertyPin(account, properties, assistFacts, callerSpeech, deps.addressMatchesCustomer);
-  if (!pin) return [];
+  if (!pin) return { labels: fromAssist, options: [] };
 
   const todayDay = etDateString(now);
   const svc = slotService || { rawServiceKey: '', funnelKeys: [], serviceIdentity: null, serviceLines: undefined, rowDuration: 0, cacheKey: 'default' };
@@ -515,15 +620,20 @@ async function resolveRouteSlots({ account, properties, assist, assistFacts, cal
   const cacheKey = `${pin.cacheTarget}|${todayDay}|${svc.cacheKey}|${multiFlag}`;
   const hit = slotsCache.get(cacheKey);
   if (hit && now.getTime() - hit.at < SLOTS_TTL_MS && now.getTime() >= hit.at) {
-    return hit.slots;
+    return {
+      labels: fromAssist.length ? fromAssist : hit.slots,
+      options: alignSlotOptionsWithAssist(fromAssist, assistFacts, hit.options),
+    };
   }
 
-  const slots = await safeRead('route_slots', async () => {
+  const computed = await safeRead('route_slots', async () => {
     const booking = deps.booking || require('../routes/booking')._internals;
-    const formatSlots = deps.formatSlots || require('./voice-agent/relay-tools').formatSlots;
+    const relayTools = require('./voice-agent/relay-tools');
+    const formatSlots = deps.formatSlots || relayTools.formatSlots;
+    const speakSlot = deps.speakSlot || relayTools.speakSlot;
     const config = await booking.loadBookingConfig();
     const slotArgs = resolveRequestedSlotArgs(svc, config, booking, isEnabled);
-    if (!slotArgs) return [];
+    if (!slotArgs) return { labels: [], options: [] };
     const minDays = config.advance_days_min ?? 0;
     const maxDays = Math.min(config.advance_days_max ?? 14, 14);
     const availability = await booking.buildBookingAvailability({
@@ -544,11 +654,16 @@ async function resolveRouteSlots({ account, properties, assist, assistFacts, cal
       paidLookups: false,
     });
     const formatted = formatSlots(availability?.slots, MAX_ROUTE_SLOTS);
-    return formatted ? formatted.split(';').map((s) => s.trim()).filter(Boolean).slice(0, MAX_ROUTE_SLOTS) : [];
+    const labels = formatted ? formatted.split(';').map((s) => s.trim()).filter(Boolean).slice(0, MAX_ROUTE_SLOTS) : [];
+    const options = extractSlotOptions(availability?.slots, speakSlot, MAX_ROUTE_SLOTS);
+    return { labels, options };
   }, null);
 
-  if (slots !== null) setBounded(slotsCache, cacheKey, { at: now.getTime(), slots });
-  return slots || [];
+  if (computed !== null) setBounded(slotsCache, cacheKey, { at: now.getTime(), slots: computed.labels, options: computed.options });
+  return {
+    labels: fromAssist.length ? fromAssist : (computed?.labels || []),
+    options: alignSlotOptionsWithAssist(fromAssist, assistFacts, computed?.options),
+  };
 }
 
 // ── 4. Live Missing-Info Checklist ($0 pure deterministic across whole call) ─
@@ -650,7 +765,7 @@ async function buildLiveCallCopilot(input, deps) {
     const assistFacts = Object(Object(parseMeta(opts.meta).live_transcription).assist).facts || null;
     const callObj = Object(opts.call);
     const customerId = Object(opts.customer).id || callObj.customer_id || null;
-    const emptyBundle = { account: null, properties: null, prefs: null, brief: null };
+    const emptyBundle = { account: null, properties: null, prefs: null, openEstimates: [], brief: null };
     const [bundle, catalogRows, evidenceLines] = await Promise.all([
       customerId ? loadCustomerBundle(customerId, callObj.id || null, conn, now) : Promise.resolve(emptyBundle),
       loadCachedCatalog(conn, now),
@@ -668,7 +783,23 @@ async function buildLiveCallCopilot(input, deps) {
     const checklist = buildCallChecklist({
       customer: opts.customer, account: bundle.account, prefs: bundle.prefs, assist: opts.assist, assistFacts, lines: evidenceLines, catalogPrices,
     });
-    return { brief: bundle.brief, catalog_prices: catalogPrices, route_slots: routeSlots, checklist };
+    const actionContext = buildActionContext({
+      customer: opts.customer,
+      account: bundle.account,
+      callObj,
+      assist: opts.assist,
+      assistFacts,
+      openEstimates: bundle.openEstimates,
+      serviceMatches,
+    });
+    return {
+      brief: bundle.brief,
+      catalog_prices: catalogPrices,
+      route_slots: routeSlots.labels,
+      route_slot_options: routeSlots.options,
+      action_context: actionContext,
+      checklist,
+    };
   } catch (err) {
     logger.warn(`[live-call-copilot] build failed: ${Object(err).code || Object(err).name || 'error'}`);
     return null;
@@ -688,6 +819,9 @@ module.exports = {
     resolveSinglePropertyPin,
     formatPropertyNotes,
     slotsFromAssist,
+    normalizeWholeHour,
+    extractSlotOptions,
+    buildActionContext,
     stripNegatedAndHistorical,
     CATALOG_CUES,
   },
