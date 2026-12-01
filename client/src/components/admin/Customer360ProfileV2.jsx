@@ -8563,7 +8563,7 @@ function CustomerProfileCompliance({
                 || "—";
               return (
                 <TR key={r.id || i}>
-                  <TD>{fmtDate(r.applied_at || r.application_date)}</TD>
+                  <TD>{r.applied_at ? fmtDate(r.applied_at) : fmtDateOnly(r.application_date)}</TD>
                   <TD className="text-zinc-900">
                     {r.product_name || r.product_id}
                   </TD>

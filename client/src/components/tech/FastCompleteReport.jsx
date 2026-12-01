@@ -1199,10 +1199,14 @@ export function collectibleBill(result) {
 // Collect it on the spot via the role-scoped MobilePaymentSheet (owner ruling
 // 2026-11-04: technicians take cards only — Tap to Pay / Card on File — never
 // the public /pay/:token page which offers bank ACH transfer).
-export function CollectPayment({ result, service = null, onCollected = null }) {
+export function CollectPayment({ result, service = null, onCollected = null, onPaymentOpen = null }) {
   const bill = useMemo(() => collectibleBill(result), [result]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [collected, setCollected] = useState(false);
+  useEffect(() => {
+    onPaymentOpen?.(sheetOpen);
+    return () => { onPaymentOpen?.(false); };
+  }, [sheetOpen, onPaymentOpen]);
   if (!bill) return null;
   if (collected) {
     return (

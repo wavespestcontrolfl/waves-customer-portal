@@ -770,7 +770,7 @@ describe('complete and send', () => {
     expect(body.products.map((product) => product.applicationArea)).toEqual(['Outside', 'Outside', 'Outside']);
   });
 
-  test('a bill the pay link did not reach opens the card payment sheet on the tech\'s phone (never /pay/)', async () => {
+  test('a bill the pay link did not reach opens the card payment sheet with modal focus ownership (never /pay/)', async () => {
     const opened = vi.spyOn(window, 'open').mockImplementation(() => null);
     const request = makeRequest({
       complete: [{
@@ -784,6 +784,10 @@ describe('complete and send', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Take payment now ($95.00)' }));
     expect(opened).not.toHaveBeenCalled();
     expect(await screen.findByRole('button', { name: 'Tap to Pay on iPhone' })).toBeTruthy();
+    // Escape closes only the payment sheet while keeping the completion summary open.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Tap to Pay on iPhone' })).toBeNull();
+    expect(screen.getByTestId('fast-complete-sent')).toBeTruthy();
   });
 
   test.each([

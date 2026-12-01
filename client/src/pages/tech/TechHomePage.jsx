@@ -807,20 +807,22 @@ export default function TechHomePage({ section = 'today' }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      if (techId) setOfflineOnSiteIds(removeOfflineOnSite({ techId, date: today, serviceId }));
+      if (techId) setOfflineOnSiteIds(removeOfflineOnSite({ techId, date: today, serviceId }).ids);
       const msg = data.alreadyOnSite ? 'Already marked on site' : 'Marked on site';
       setOnSiteState({ pendingId: null, serviceId, message: msg, isError: false });
       fetchSchedule();
       clearBannerLater(() => setOnSiteState((s) => s.message === msg ? { pendingId: null, message: '', isError: false } : s), 3000);
     } catch (err) {
       if (techId && isOfflineNetworkError(err)) {
-        const nextIds = queueOfflineOnSite({ techId, date: today, serviceId });
-        setOfflineOnSiteIds(nextIds);
+        const queued = queueOfflineOnSite({ techId, date: today, serviceId });
+        setOfflineOnSiteIds(queued.ids);
         setOnSiteState({
           pendingId: null,
           serviceId,
-          message: 'Saved on site offline — will sync when signal returns',
-          isError: false,
+          message: queued.saved
+            ? 'Saved on site offline — will sync when signal returns'
+            : 'No connection and device storage is full or blocked — tap On site again when signal returns.',
+          isError: !queued.saved,
         });
         return;
       }
