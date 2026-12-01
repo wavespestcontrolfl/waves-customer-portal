@@ -3716,6 +3716,30 @@ router.get('/rodent-trapping-visits', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /nearby-property-visits?customerId=&propertyId=&date=&technicianId= —
+// 14-day booking-screen heads-up (owner ruling 2026-12-01): lists open upcoming
+// visits at the same property within ±14 days so staff can pair a new visit at
+// the partner's exact arrival start hour in one tap. Read-only and advisory.
+router.get('/nearby-property-visits', requireAdmin, async (req, res, next) => {
+  try {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const customerId = String(req.query.customerId || '').trim();
+    if (!uuid.test(customerId)) throw httpError(400, 'customerId must be a valid customer id');
+    const propertyId = req.query.propertyId == null ? '' : String(req.query.propertyId).trim();
+    if (propertyId && !uuid.test(propertyId)) throw httpError(400, 'propertyId must be a valid property id');
+    const technicianId = req.query.technicianId == null ? '' : String(req.query.technicianId).trim();
+    if (technicianId && !uuid.test(technicianId)) throw httpError(400, 'technicianId must be a valid technician id');
+    const date = req.query.date == null ? '' : String(req.query.date).trim();
+    if (date && !validDateOnly(date)) throw httpError(400, 'date must be a calendar date (YYYY-MM-DD)');
+    const { nearbyPropertyVisits } = require('../services/nearby-property-visits');
+    res.json(await nearbyPropertyVisits(db, customerId, {
+      propertyId: propertyId || null,
+      technicianId: technicianId || null,
+      date: date || null,
+    }));
+  } catch (err) { next(err); }
+});
+
 // Booking-time twin of the tier sync's evidence test (self-booking-plan-sync):
 // TRUE when the series being booked would itself count as WaveGuard plan
 // coverage — recurring, not a callback/re-service, not commercial or
