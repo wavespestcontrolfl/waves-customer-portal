@@ -56,19 +56,18 @@ const SHARED_ZIP_COUNTIES = new Map([...SHARED_SERVICE_AREA_ZIPS].map((zip) => [
 // two months earlier than Sarasota County's June 1 through September 30 window.
 const NORTH_PORT_ZIPS = new Set(['34286', '34287', '34288', '34289', '34290', '34291']);
 const LANDSCAPE_SERVICE_LINES = new Set(['tree_shrub', 'palm']);
+const SERVICE_CONTEXT_KEYS = ['serviceCategory', 'service_category_snapshot', 'serviceKey', 'service_key_snapshot', 'serviceType', 'service_type'];
 
 function resolveLimitServiceLine(opts = {}) {
-  const src = opts?.service && typeof opts.service === 'object' ? opts.service : null;
-  const explicit = String(opts?.serviceLine || src?.serviceLine || src?.service_line || '').trim().toLowerCase();
-  if (explicit) return explicit;
-  const contextText = [
-    opts?.serviceCategory, src?.serviceCategory, src?.service_category_snapshot,
-    opts?.serviceKey, src?.serviceKey, src?.service_key_snapshot,
-    opts?.serviceType, src?.serviceType, src?.service_type,
-  ].map((value) => String(value || '').replace(/_/g, ' ').trim())
-    .filter(Boolean)
-    .join(' ');
-  return contextText ? detectServiceLine(contextText) : null;
+  const sources = [opts, opts && opts.service].filter((s) => s && typeof s === 'object');
+  for (const s of sources) {
+    const explicit = String(s.serviceLine || s.service_line || '').trim().toLowerCase();
+    if (explicit) return explicit;
+  }
+  const parts = sources.flatMap((s) => SERVICE_CONTEXT_KEYS.map((key) => s[key]))
+    .map((value) => String(value || '').replace(/_/g, ' ').trim())
+    .filter(Boolean);
+  return parts.length ? detectServiceLine(parts.join(' ')) : null;
 }
 
 function isLandscapePlantService(opts = {}) {
