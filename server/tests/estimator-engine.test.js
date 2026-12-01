@@ -1392,7 +1392,7 @@ describe('Tree & Shrub palm count from the lookup (owner ruling 2026-10-05)', ()
   });
 
   test('a palm injection line prices identically with or without the lookup count', () => {
-    const inj = { treatmentType: 'combo', palmSize: 'medium' };
+    const inj = { treatmentType: 'insecticide', palmSize: 'medium' };
     // An injection line with no measured count must still demand one — the
     // lookup count never leaks to it through property.palmCount.
     expect(() => generateEstimate(build({ treeShrub: { tier: 'standard' }, palmInjection: inj }, { ...trusted, estimatedPalmCount: 8 })))

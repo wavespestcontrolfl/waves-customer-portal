@@ -741,10 +741,7 @@ function buildRows() {
     unit: 'per palm, per treatment',
     values: sweepValues(
       [
-        ...['small', 'medium', 'large'].flatMap((palmSize) => [
-          { treatmentType: 'insecticide', palmSize },
-          { treatmentType: 'combo', palmSize },
-        ]),
+        ...['small', 'medium', 'large'].map((palmSize) => ({ treatmentType: 'insecticide', palmSize })),
         { treatmentType: 'nutrition' },
         { treatmentType: 'treeAge', dbhInches: 8 },
         { treatmentType: 'treeAge', dbhInches: 16 },
@@ -753,7 +750,7 @@ function buildRows() {
       // Actually-charged per palm per treatment — the per-visit minimum
       // raises small palm counts above the raw catalog rate.
       (r, { palmCount }) => r.perVisit / palmCount),
-    notes: 'Nutrition, insecticide, combo, and TREE-age treatments. Larger or older palms and smaller palm counts price higher per palm. Fungal and lethal-bronzing work is diagnosed and quoted on site.',
+    notes: 'Nutrition, insecticide, and TREE-age treatments (quoted separately per product labels). Larger or older palms and smaller palm counts price higher per palm. Fungal and lethal-bronzing work is diagnosed and quoted on site.',
   }));
 
   return { rows, errors };

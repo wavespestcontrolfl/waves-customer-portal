@@ -325,7 +325,6 @@ const FLEA_EXTERIOR_ZONES = [
 const PALM_TREATMENT_OPTIONS = [
   { value: "nutrition", label: "Palm Nutrition Injection" },
   { value: "insecticide", label: "Preventive Palm Insecticide" },
-  { value: "combo", label: "Nutrition + Insecticide" },
   { value: "fungal", label: "Palm Fungal Treatment" },
   { value: "lethalBronzing", label: "Lethal Bronzing Preventive" },
   { value: "treeAge", label: "Tree-Age Specialty Injection" },
@@ -2111,7 +2110,7 @@ export default function EstimateToolViewV2({
     palmCount: "",
     largePalmCount: "",
     palmTreatmentCount: "",
-    palmTreatmentType: "combo",
+    palmTreatmentType: "insecticide",
     palmSize: "medium",
     palmAppsPerYear: "1",
     palmIntervalMonths: "",
@@ -5197,7 +5196,7 @@ export default function EstimateToolViewV2({
       if (form.svcInjection) {
         options.palmInjection = {
           selected: true,
-          treatmentType: form.palmTreatmentType || "combo",
+          treatmentType: form.palmTreatmentType || "insecticide",
           palmCount: palmTreatmentCount,
           measurements: { palmCount: palmTreatmentCount },
           palmSize: form.palmSize || "medium",
@@ -5215,7 +5214,7 @@ export default function EstimateToolViewV2({
             product: form.palmProduct || "Tree-Age G-4",
             licensedApplicator: !!form.palmLicensedApplicator,
           } : {}),
-          ...(form.palmTreatmentType === "insecticide" || form.palmTreatmentType === "combo" ? {
+          ...(form.palmTreatmentType === "insecticide" ? {
             highDose: !!form.palmHighDose,
             largeDiameter: !!form.palmLargeDiameter,
             nonstandardProduct: !!form.palmNonstandardProduct,
@@ -5805,7 +5804,7 @@ export default function EstimateToolViewV2({
       bedArea: "",
       palmCount: "",
       palmTreatmentCount: "",
-      palmTreatmentType: "combo",
+      palmTreatmentType: "insecticide",
       palmSize: "medium",
       palmAppsPerYear: "1",
       palmIntervalMonths: "",
@@ -6595,7 +6594,7 @@ export default function EstimateToolViewV2({
                       bedArea: "",
                       palmCount: "",
                       palmTreatmentCount: "",
-                      palmTreatmentType: "combo",
+                      palmTreatmentType: "insecticide",
                       palmSize: "medium",
                       palmAppsPerYear: "1",
                       palmIntervalMonths: "",
@@ -7671,7 +7670,7 @@ export default function EstimateToolViewV2({
                       <InputV2 k="palmTreatmentCount" type="number" placeholder={form.palmCount || "Required"} />
                     </Field>
                   </div>
-                  {(form.palmTreatmentType === "insecticide" || form.palmTreatmentType === "combo") && (
+                  {form.palmTreatmentType === "insecticide" && (
                     <>
                       <Field label="Palm size for this treatment" id="estimate-palmSize" className="mb-4">
                         <SelectV2 k="palmSize" options={PALM_SIZE_OPTIONS} />

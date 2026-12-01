@@ -197,6 +197,62 @@ describeDb('the county nitrogen blackout, through checkLimits', () => {
     expect(blackouts(await judge('Port Charlotte', '2026-07-15', '33948'))).toEqual([]);
   });
 
+  test('with North Port (Apr 1-Sep 30) and Charlotte County (Jun 1-Sep 30) warn-only rows seeded, blackouts warn cleanly without blocking or duplicating Sarasota', async () => {
+    const migration = require('../models/migrations/20261201170000_north_port_charlotte_blackouts');
+    await migration.up(knex);
+    try {
+      // Idempotent second run inserts nothing extra.
+      await migration.up(knex);
+      const seeded = await knex('product_limits').whereIn('jurisdiction', ['north_port', 'charlotte_county']);
+      expect(seeded).toHaveLength(2);
+
+      // North Port warns in April and May (two months earlier than Sarasota County) and stays allowed.
+      const npApr = await judge('North Port', '2026-04-15', '34286');
+      expect(npApr.allowed).toBe(true);
+      expect(npApr.blocks).toEqual([]);
+      expect(npApr.warnings.filter((w) => w.type === 'seasonal_blackout')).toHaveLength(1);
+      expect(npApr.warnings.find((w) => w.type === 'seasonal_blackout').message).toMatch(/north port restricts nitrogen 04\/01 — 09\/30/);
+
+      // North Port in July gets ONE warning (north_port suppresses duplicate sarasota_county blackout).
+      const npJul = await judge('North Port', '2026-07-15', '34286');
+      expect(npJul.allowed).toBe(true);
+      expect(npJul.warnings.filter((w) => w.type === 'seasonal_blackout')).toHaveLength(1);
+      expect(npJul.warnings.find((w) => w.type === 'seasonal_blackout').message).toMatch(/north port/);
+
+      // North Port landscape plants (tree_shrub) are outside North Port's Apr-May turf restriction.
+      const fTs = await fixture(knex);
+      await knex('customers').where({ id: fTs.customerId }).update({ city: 'North Port', zip: '34286' });
+      const npTsApr = await applicationLimits.checkLimits(fTs.customerId, fertilizer.id, new Date('2026-04-15T16:00:00Z'), knex, { serviceLine: 'tree_shrub' });
+      expect(npTsApr.warnings.filter((w) => w.type === 'seasonal_blackout')).toEqual([]);
+      expect(npTsApr.blocks.filter((b) => b.type === 'seasonal_blackout')).toEqual([]);
+
+      // North Port is clear outside the blackout (March 15, October 1), and gives a 14-day approaching info notice on March 31.
+      const npMidMar = await judge('North Port', '2026-03-15', '34286');
+      expect(npMidMar.warnings.filter((w) => w.type === 'seasonal_blackout')).toEqual([]);
+      const npMar31 = await judge('North Port', '2026-03-31', '34286');
+      expect(npMar31.warnings.filter((w) => w.type === 'seasonal_blackout' && w.severity === 'warning')).toEqual([]);
+      expect(npMar31.warnings.filter((w) => w.type === 'seasonal_blackout' && w.severity === 'info')).toHaveLength(1);
+      const npOct = await judge('North Port', '2026-10-01', '34286');
+      expect(npOct.warnings.filter((w) => w.type === 'seasonal_blackout')).toEqual([]);
+
+      // Charlotte County warns Jun 1-Sep 30 and stays allowed (clear May 15; approaching info on May 31).
+      const chJul = await judge('Port Charlotte', '2026-07-15', '33948');
+      expect(chJul.allowed).toBe(true);
+      expect(chJul.blocks).toEqual([]);
+      expect(chJul.warnings.filter((w) => w.type === 'seasonal_blackout')).toHaveLength(1);
+      expect(chJul.warnings.find((w) => w.type === 'seasonal_blackout').message).toMatch(/charlotte county restricts nitrogen 06\/01 — 09\/30/);
+      const chMidMay = await judge('Port Charlotte', '2026-05-15', '33948');
+      expect(chMidMay.warnings.filter((w) => w.type === 'seasonal_blackout')).toEqual([]);
+      const chMay31 = await judge('Port Charlotte', '2026-05-31', '33948');
+      expect(chMay31.warnings.filter((w) => w.type === 'seasonal_blackout' && w.severity === 'warning')).toEqual([]);
+      expect(chMay31.warnings.filter((w) => w.type === 'seasonal_blackout' && w.severity === 'info')).toHaveLength(1);
+    } finally {
+      await migration.down(knex);
+    }
+    const afterDown = await knex('product_limits').whereIn('jurisdiction', ['north_port', 'charlotte_county']);
+    expect(afterDown).toHaveLength(0);
+  });
+
   test('a city on no list (Tampa) is still judged by no county', async () => {
     expect(blackouts(await judge('Tampa', '2026-07-15', '33602'))).toEqual([]);
   });

@@ -7783,7 +7783,7 @@ describe('public estimate one-time breakdown', () => {
             pest: { frequency: 'quarterly' },
             lawn: { track: 'st_augustine', tier: 'enhanced' },
             mosquito: { tier: 'seasonal9' },
-            palm: { palmCount: 3, treatmentType: 'combo', palmSize: 'medium' },
+            palm: { palmCount: 3, treatmentType: 'insecticide', palmSize: 'medium' },
           },
         },
       },
@@ -7797,8 +7797,8 @@ describe('public estimate one-time breakdown', () => {
       expect.objectContaining({
         service: 'palm_injection',
         label: 'Palm Injection',
-        perTreatment: 210,
-        visitsPerYear: 2,
+        perTreatment: 135,
+        visitsPerYear: 1,
         waveGuardDiscountEligible: false,
       }),
     ]));

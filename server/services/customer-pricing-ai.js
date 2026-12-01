@@ -149,7 +149,7 @@ function optionServices(option, context) {
   if (option.serviceKey === 'palm') return {
     palm: {
       palmCount: positiveInteger(context.palmCount),
-      treatmentType: option.treatmentType || 'combo',
+      treatmentType: option.treatmentType || 'insecticide',
       palmSize: option.palmSize || 'medium',
     },
   };
@@ -257,7 +257,7 @@ function variantsForService(serviceKey, prompt = '', generic = false) {
     return [{ id: 'rodent-bait', serviceKey, label: 'Rodent monitoring stations', cadence: 'Quarterly station service' }];
   }
   if (serviceKey === 'palm') {
-    return [{ id: 'palm-combo', serviceKey, label: 'Palm nutrition + insect protection', treatmentType: 'combo', cadence: 'Annualized palm program' }];
+    return [{ id: 'palm-insecticide', serviceKey, label: 'Preventive palm insecticide', treatmentType: 'insecticide', cadence: 'Annual palm injection' }];
   }
   return [];
 }

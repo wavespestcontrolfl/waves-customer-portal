@@ -4328,10 +4328,9 @@ const LETHAL_BRONZING_CUSTOMER_NOTE = 'Each injection leaves a small permanent h
 
 const PALM_WARNING_TEXT = {
   nutrition: 'Corrective injection; not a replacement for full granular palm fertilization.',
-  combo: 'Do not model as tank mix; separate compatible application steps.',
   fungal: 'Diagnosis/product-driven treatment.',
   lethalBronzing: `Preventive program only; not a cure for symptomatic or positive palms. ${LETHAL_BRONZING_CUSTOMER_NOTE}`,
-  treeAge: 'Annual value is annualized from a 24-month interval; perVisit is the event price.',
+  treeAge: 'Priced at full per-visit charge (no 24-month residual promise on palms); schedule follow-up inspection by pest and site.',
 };
 
 function roundCurrency(value) {
@@ -4589,16 +4588,23 @@ function shouldIncludePalmInternalCostBasis(options) {
     && (options.internal === true || options.isInternal === true || options.admin === true || options.isAdmin === true);
 }
 
+function resolvePalmTreatment(treatmentType) {
+  if (!treatmentType) throw new Error('Palm treatmentType is required');
+  if (treatmentType === 'combo') {
+    throw new Error('Palm Nutrition + Insecticide combo is retired — quote nutrition and insecticide separately per product labels');
+  }
+  const treatment = PALM.treatments[treatmentType];
+  if (!treatment) throw new Error(`Unknown palm treatment: ${treatmentType}`);
+  return treatment;
+}
+
 function pricePalmInjection(property, options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new Error('Palm injection options are required');
   }
 
   const { treatmentType, customPricePerPalm } = options;
-  if (!treatmentType) throw new Error('Palm treatmentType is required');
-
-  const treatment = PALM.treatments[treatmentType];
-  if (!treatment) throw new Error(`Unknown palm treatment: ${treatmentType}`);
+  const treatment = resolvePalmTreatment(treatmentType);
 
   const palmCount = assertPositiveInteger(options.palmCount, 'palmCount');
   assertCustomPriceIfPresent(customPricePerPalm);

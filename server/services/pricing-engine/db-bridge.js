@@ -583,7 +583,7 @@ function validatePestPricingConfig(snapshot = constants) {
   if (palm.tierQualifier !== false) errors.push('PALM.tierQualifier must remain false');
   if (palm.excludeFromPctDiscount !== true) errors.push('PALM.excludeFromPctDiscount must remain true');
 
-  for (const key of ['nutrition', 'insecticide', 'combo', 'fungal', 'lethalBronzing', 'treeAge']) {
+  for (const key of ['nutrition', 'insecticide', 'fungal', 'lethalBronzing', 'treeAge']) {
     if (!palmTreatments[key]?.pricingType) errors.push(`PALM.treatments.${key}.pricingType is required`);
   }
   const nutrition = palmTreatments.nutrition || {};
@@ -592,7 +592,6 @@ function validatePestPricingConfig(snapshot = constants) {
     errors.push('PALM.treatments.nutrition.allowedAppsPerYear must include 1 and 2');
   }
   requirePalmTierSizes(errors, palmTreatments.insecticide, 'insecticide');
-  requirePalmTierSizes(errors, palmTreatments.combo, 'combo');
   const fungal = palmTreatments.fungal || {};
   if (!isPositiveNumber(fungal.floorPerPalm)) errors.push('PALM.treatments.fungal.floorPerPalm must be positive');
   if (!Array.isArray(fungal.products) || !fungal.products.includes('PHOSPHO-Jet') || !fungal.products.includes('Propizol')) {
@@ -611,8 +610,7 @@ function validatePestPricingConfig(snapshot = constants) {
   }
   const treeAge = palmTreatments.treeAge || {};
   if (!isPositiveNumber(treeAge.floorPerPalm)) errors.push('PALM.treatments.treeAge.floorPerPalm must be positive');
-  if (Number(treeAge.intervalMonths) !== 24) errors.push('PALM.treatments.treeAge.intervalMonths must be 24');
-  if (Number(treeAge.appsPerYear) !== 0.5) errors.push('PALM.treatments.treeAge.appsPerYear must be 0.5');
+  if (Number(treeAge.appsPerYear) !== 1) errors.push('PALM.treatments.treeAge.appsPerYear must be 1');
   const dbhMaxes = new Set((treeAge.tiers || []).map(t => t.dbhMax));
   for (const max of [10, 15, 20, null]) {
     if (!dbhMaxes.has(max)) errors.push(`PALM.treatments.treeAge.tiers must include DBH max ${max}`);
@@ -1911,9 +1909,7 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
       setTier(tt.insecticide, 'small', p.insecticide_small ?? p.preventive_insecticide_small);
       setTier(tt.insecticide, 'medium', p.insecticide_medium ?? p.preventive_insecticide_medium);
       setTier(tt.insecticide, 'large', p.insecticide_large ?? p.preventive_insecticide_large);
-      setTier(tt.combo, 'small', p.combo_small);
-      setTier(tt.combo, 'medium', p.combo_medium);
-      setTier(tt.combo, 'large', p.combo_large);
+      // Legacy combo_* DB keys are ignored now that Nutrition + Insecticide combo is retired.
       if (p.fungal_floor != null) tt.fungal.floorPerPalm = r(p.fungal_floor);
       if (p.lethal_bronzing_floor) tt.lethalBronzing.floorPerPalm = r(p.lethal_bronzing_floor);
       if (p.tree_age_floor) {
