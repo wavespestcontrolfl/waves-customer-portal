@@ -135,6 +135,43 @@ describe('runWdoReportAttentionSweep', () => {
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   });
 
+  test('internal test customers (Adam Martinez, App Review demo, Shakedown Test) are excluded from all buckets', async () => {
+    db.mockImplementation((table) => {
+      if (table === 'projects') {
+        return chain({
+          select: jest.fn().mockResolvedValue([
+            { id: 'p-adam', customer_id: 'c-adam', project_date: '2026-07-13', updated_at: '2026-07-16' },
+            { id: 'p-demo', customer_id: '3274944a-f509-413c-9dee-a8b0cdb16493', project_date: '2026-07-14', updated_at: '2026-07-16' },
+            { id: 'p-real', customer_id: 'c-real', project_date: '2026-07-15', updated_at: '2026-07-16' },
+          ]),
+        });
+      }
+      if (table === 'projects as dp') {
+        return chain({
+          select: jest.fn().mockResolvedValue([
+            { id: 'd-shakedown', customer_id: 'c-shake', scheduled_service_id: null, project_date: '2026-07-15', created_at: '2026-07-15' },
+          ]),
+        });
+      }
+      if (table === 'customers') {
+        return chain({
+          select: jest.fn().mockResolvedValue([
+            { id: 'c-adam', first_name: 'Adam', last_name: 'Martinez', email: 'test-internal@example.com', phone: '+19415550199' },
+            { id: 'c-shake', first_name: 'Shakedown', last_name: 'Test', email: 't@example.com', phone: '+19415550100' },
+            { id: 'c-real', first_name: 'Taylor', last_name: 'Brooks', email: 'taylor@example.com', phone: '+19415550101' },
+          ]),
+        });
+      }
+      if (table === 'notifications') return chain({ select: jest.fn().mockResolvedValue([]) });
+      return chain();
+    });
+    const r = await runWdoReportAttentionSweep();
+    expect(r.rang).toBe(true);
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+    const [, , , opts] = NotificationService.notifyAdmin.mock.calls[0];
+    expect(opts.metadata.item_ids).toEqual(['signed_unsent:p-real']);
+  });
+
   test('uncovered stall rings one bell with item metadata', async () => {
     db.mockImplementation((table) => {
       if (table === 'projects') {

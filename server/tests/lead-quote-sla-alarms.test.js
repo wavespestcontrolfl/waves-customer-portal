@@ -454,4 +454,70 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     expect(updatesClosed).toHaveLength(1);
     expect(updatesClosed[0].resolution.binds[0]).toBe('All listed draft quotes were sent or cleared');
   });
+
+  test('runLeadSpeedSlaAlarm credits customer-matched human call when judgeLeads skips a duplicate same-phone lead as shared_phone', async () => {
+    const now = new Date('2026-12-01T14:30:00Z'); // 9:30 AM ET
+    const leadRow = {
+      id: 'lead-dup-1',
+      first_name: 'Maya',
+      last_name: 'Patel',
+      phone: '+19415550199',
+      customer_id: 'cust-maya',
+      estimate_id: null,
+      twilio_call_sid: null,
+      status: 'new',
+      first_contact_channel: 'form',
+      first_contact_at: '2026-12-01T12:46:00Z',
+      created_at: '2026-12-01T12:46:00Z',
+      response_time_minutes: null,
+    };
+
+    // Case 1: Human call belongs to cust-maya after 12:46Z -> SLA clears!
+    const contactedConn = makeFakeConn({
+      leads: () => [leadRow],
+      estimates: (op) => (op === 'first' ? null : []),
+      notifications: () => null,
+      'call_log as cl': () => [{
+        id: 'call-1',
+        customer_id: 'cust-maya',
+        twilio_call_sid: 'CA-human-1',
+        at: '2026-12-01T12:50:17Z',
+        origin_lead_id: null,
+        relay_lead_id: null,
+      }],
+      'sms_log as os': () => [],
+    });
+    const resContacted = await runLeadSpeedSlaAlarm({
+      now,
+      conn: contactedConn,
+      calendar: OPEN_CAL,
+      judgeLeadsFn: jest.fn(async () => new Map([['lead-dup-1', { skip: 'shared_phone' }]])),
+    });
+    expect(resContacted).toMatchObject({ skipped: false, overdue: 0, alerted: 0 });
+    expect(raiseAdminAlert).not.toHaveBeenCalled();
+
+    // Case 2: Call belongs to a DIFFERENT customer on the shared phone -> MUST stay overdue!
+    const diffCustomerConn = makeFakeConn({
+      leads: () => [leadRow],
+      estimates: (op) => (op === 'first' ? null : []),
+      notifications: () => null,
+      'call_log as cl': () => [{
+        id: 'call-other',
+        customer_id: 'cust-someone-else',
+        twilio_call_sid: 'CA-other',
+        at: '2026-12-01T12:50:17Z',
+        origin_lead_id: null,
+        relay_lead_id: null,
+      }],
+      'sms_log as os': () => [],
+    });
+    raiseAdminAlert.mockResolvedValueOnce({ id: 'notif-still-due', suppressed: false });
+    const resStillDue = await runLeadSpeedSlaAlarm({
+      now,
+      conn: diffCustomerConn,
+      calendar: OPEN_CAL,
+      judgeLeadsFn: jest.fn(async () => new Map([['lead-dup-1', { skip: 'shared_phone' }]])),
+    });
+    expect(resStillDue).toMatchObject({ skipped: false, overdue: 1, alerted: 1 });
+  });
 });
