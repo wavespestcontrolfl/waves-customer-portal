@@ -51,7 +51,7 @@ const CHANNEL_LABEL = Object.freeze({
 const LEAD_SELECT_COLS = Object.freeze([
   'id', 'first_name', 'last_name', 'phone', 'email', 'customer_id', 'estimate_id',
   'twilio_call_sid', 'first_contact_channel', 'status', 'first_contact_at',
-  'created_at', 'last_follow_up_at', 'response_time_minutes', 'deleted_at', 'converted_at',
+  'created_at', 'response_time_minutes', 'deleted_at', 'converted_at',
 ]);
 
 function parseMeta(raw) {
@@ -79,8 +79,11 @@ function safeAlertName(raw, fallback) {
 function isWithinOfficeHoursET(now = new Date(), calendar = OPEN_CALENDAR) {
   const day = etDateString(now);
   if (calendar?.closed instanceof Set && calendar.closed.has(day)) return false;
-  const { hour } = etParts(now);
-  return hour >= 8 && hour < 20;
+  const { hour, minute } = etParts(now);
+  // Include the 20:00 closing tick (minute < 5 for scheduler jitter) so staffed deadlines
+  // landing in 19:55:01–20:00:00 ET are evaluated before closed nights/weekends; staffedDeadline
+  // never lands past 20:00:00, so after-hours leads stay deferred until 08:00 next open day.
+  return (hour >= 8 && hour < 20) || (hour === 20 && minute < 5);
 }
 
 async function loadOfficeCalendar(conn, from, now = new Date()) {
@@ -222,8 +225,7 @@ async function findContactedLeadIds(conn, candidates, { judgeLeadsFn = null } = 
   if (!candidates.length) return contacted;
   const remaining = [];
   for (const lead of candidates) {
-    const inboundMs = asTime(leadInboundAt(lead));
-    if (lead.response_time_minutes != null || asTime(lead.last_follow_up_at) > inboundMs) {
+    if (lead.response_time_minutes != null) {
       contacted.add(String(lead.id));
     } else {
       remaining.push({ ...lead, first_contact_at: leadInboundAt(lead) });

@@ -101,15 +101,17 @@ describe('lead-quote-sla-alarms pure selectors & copy rules', () => {
     expect(picked.map((r) => r.id)).toEqual(['l-overnight', 'l-email']);
   });
 
-  test('isWithinOfficeHoursET respects 8 AM–8 PM ET and holiday blackouts', () => {
+  test('isWithinOfficeHoursET respects 8 AM–8 PM ET (including 20:00 closing tick) and holiday blackouts', () => {
     // 07:59 ET = 12:59 UTC
     expect(isWithinOfficeHoursET(new Date('2026-12-01T12:59:00Z'), OPEN_CAL)).toBe(false);
     // 08:00 ET = 13:00 UTC
     expect(isWithinOfficeHoursET(new Date('2026-12-01T13:00:00Z'), OPEN_CAL)).toBe(true);
     // 19:59 ET = 00:59 UTC next day
     expect(isWithinOfficeHoursET(new Date('2026-12-02T00:59:00Z'), OPEN_CAL)).toBe(true);
-    // 20:00 ET = 01:00 UTC next day
-    expect(isWithinOfficeHoursET(new Date('2026-12-02T01:00:00Z'), OPEN_CAL)).toBe(false);
+    // 20:00 ET closing tick = 01:00 UTC next day (catches 19:55:01–20:00:00 ET deadlines)
+    expect(isWithinOfficeHoursET(new Date('2026-12-02T01:00:00Z'), OPEN_CAL)).toBe(true);
+    // 20:05 ET = 01:05 UTC next day (after hours)
+    expect(isWithinOfficeHoursET(new Date('2026-12-02T01:05:00Z'), OPEN_CAL)).toBe(false);
     // Holiday blackout
     expect(isWithinOfficeHoursET(new Date('2026-12-25T15:00:00Z'), { start: '08:00', end: '20:00', closed: new Set(['2026-12-25']) })).toBe(false);
   });
@@ -169,12 +171,13 @@ describe('lead-quote-sla-alarms pure selectors & copy rules', () => {
 });
 
 describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
-  test('runLeadSpeedSlaAlarm skips contacted leads, posts rolling bell for unworked ones, and closes truthfully when emptied', async () => {
+  test('runLeadSpeedSlaAlarm skips contacted leads, alerts leads with only a scheduled follow-up timestamp, and closes truthfully when emptied', async () => {
     const now = new Date('2026-12-01T15:00:00Z'); // 10:00 AM ET
     const leadRows = [
       { id: 'lead-open', first_name: 'Jordan', last_name: 'Mills', phone: '9415550111', email: 'jordan@example.com', status: 'new', first_contact_channel: 'website_quote', first_contact_at: '2026-12-01T14:30:00Z', created_at: '2026-12-01T14:30:00Z' },
       { id: 'lead-emailed', first_name: 'Morgan', last_name: 'Ray', phone: '9415550122', email: 'morgan@example.com', status: 'new', first_contact_channel: 'form', first_contact_at: '2026-12-01T14:25:00Z', created_at: '2026-12-01T14:25:00Z' },
-      { id: 'lead-followed', first_name: 'Casey', last_name: 'Lee', phone: '9415550133', status: 'new', first_contact_channel: 'email', first_contact_at: '2026-12-01T14:20:00Z', created_at: '2026-12-01T14:20:00Z', last_follow_up_at: '2026-12-01T14:25:00Z' },
+      // Scheduling a follow-up reminder stamps last_follow_up_at without contacting the lead -> must STILL alert!
+      { id: 'lead-scheduled-only', first_name: 'Casey', last_name: 'Lee', phone: '9415550133', status: 'new', first_contact_channel: 'email', first_contact_at: '2026-12-01T14:20:00Z', created_at: '2026-12-01T14:20:00Z', last_follow_up_at: '2026-12-01T14:25:00Z' },
     ];
     const updates = [];
     const conn = makeFakeConn({
@@ -191,19 +194,47 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     const judgeLeadsFn = jest.fn().mockResolvedValue(new Map([
       ['lead-open', { skip: 'no_contact_evidence' }],
       ['lead-emailed', { evidenceType: 'staff_email', evidenceId: 'em-1', at: new Date('2026-12-01T14:30:00Z') }],
+      ['lead-scheduled-only', { skip: 'no_contact_evidence' }],
     ]));
 
     const res = await runLeadSpeedSlaAlarm({ now, conn, calendar: OPEN_CAL, judgeLeadsFn });
-    expect(res).toMatchObject({ skipped: false, overdue: 1, alerted: 1, closed: 0 });
+    expect(res).toMatchObject({ skipped: false, overdue: 2, alerted: 2, closed: 0 });
     expect(raiseAdminAlert).toHaveBeenCalledWith(
       'alert',
-      expect.objectContaining({ area: 'Leads', doneWhen: 'count_zero', link: '/admin/leads?lead=lead-open' }),
+      expect.objectContaining({ area: 'Leads', doneWhen: 'count_zero', link: '/admin/leads' }),
       expect.objectContaining({
         dedupeKey: `${LEAD_SLA_ROLLING_KEY}:${now.toISOString()}`,
         bell: true,
-        metadata: { overdue_lead_ids: ['lead-open'] },
+        metadata: { overdue_lead_ids: ['lead-open', 'lead-scheduled-only'] },
       }),
     );
+
+    // 20:00 ET closing tick evaluates a Friday 19:42:30 ET lead due at 19:57:30 ET before closed weekend.
+    raiseAdminAlert.mockClear();
+    const closingTick = new Date('2026-12-05T01:00:00Z'); // Fri Dec 4 2026 20:00 ET
+    const fridayLateLead = {
+      id: 'lead-pre-close',
+      first_name: 'Devon',
+      last_name: 'Cole',
+      phone: '9415550166',
+      status: 'new',
+      first_contact_channel: 'website_quote',
+      first_contact_at: '2026-12-05T00:42:30Z', // 19:42:30 ET -> due 19:57:30 ET
+      created_at: '2026-12-05T00:42:30Z',
+    };
+    const connClose = makeFakeConn({
+      leads: () => [fridayLateLead],
+      notifications: (op) => (op === 'first' ? null : []),
+      estimates: () => [],
+    });
+    raiseAdminAlert.mockResolvedValueOnce({ id: 'notif-close', suppressed: false });
+    const closeRes = await runLeadSpeedSlaAlarm({
+      now: closingTick,
+      conn: connClose,
+      calendar: { start: '08:00', end: '20:00', closed: new Set(['2026-12-05', '2026-12-06']) },
+      judgeLeadsFn: jest.fn().mockResolvedValue(new Map([['lead-pre-close', { skip: 'no_contact_evidence' }]])),
+    });
+    expect(closeRes).toMatchObject({ skipped: false, overdue: 1, alerted: 1, closed: 0 });
 
     // Next tick: lead-open aged past 24h without contact -> closes with honest aged-past-24h reason (NOT "were contacted").
     const agedNow = new Date('2026-12-02T16:00:00Z');
