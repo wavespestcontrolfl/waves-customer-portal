@@ -288,17 +288,50 @@ function stopSummaryBase(stop) {
   };
 }
 
-async function classifyStops({ stops, block, conn, withCatalogKeysFn }) {
+async function defaultLoadStopAddons(conn, serviceIds) {
+  if (!Array.isArray(serviceIds) || !serviceIds.length) return [];
+  return conn('scheduled_service_addons')
+    .whereIn('scheduled_service_id', serviceIds)
+    .select('scheduled_service_id', 'service_name', 'service_key_snapshot');
+}
+
+async function classifyStops({ stops, block, conn, withCatalogKeysFn, loadStopAddonsFn = defaultLoadStopAddons }) {
   const keptIndoor = [];
   const keptOutsideBlock = [];
   const outdoorInBlock = [];
+  const allMemberIds = stops.flatMap((s) => s.memberIds);
+  let addonsByServiceId = new Map();
+  let addonsUnreadable = false;
+  if (allMemberIds.length) {
+    try {
+      const addonRows = await loadStopAddonsFn(conn, allMemberIds);
+      for (const a of addonRows || []) {
+        const sid = String(a.scheduled_service_id);
+        if (!addonsByServiceId.has(sid)) addonsByServiceId.set(sid, []);
+        addonsByServiceId.get(sid).push(a);
+      }
+    } catch (err) {
+      // Fail closed to outdoor (same rule as rain-fit.js outdoorStopRows) so an
+      // unreadable outdoor add-on never leaves a stop stranded in keptIndoor.
+      logger.warn(`[rain-out-batch] stop add-on lookup failed (treating stops as outdoor): ${err.message}`);
+      addonsUnreadable = true;
+    }
+  }
   for (const stop of stops) {
-    const items = stop.members.map((m) => ({ name: m.service_type, serviceKey: m.service_key_snapshot || null }));
-    const resolved = await withCatalogKeysFn(items, conn, { gate: null });
-    const fit = rainFitFor(resolved);
-    if (fit === 'prefer') {
-      keptIndoor.push({ ...stopSummaryBase(stop), reason: 'indoor_rain_ok' });
-      continue;
+    if (!addonsUnreadable) {
+      const items = [];
+      for (const m of stop.members) {
+        items.push({ name: m.service_type, serviceKey: m.service_key_snapshot || null });
+        for (const a of addonsByServiceId.get(String(m.id)) || []) {
+          items.push({ name: a.service_name, serviceKey: a.service_key_snapshot || null });
+        }
+      }
+      const resolved = await withCatalogKeysFn(items, conn, { gate: null });
+      const fit = rainFitFor(resolved);
+      if (fit === 'prefer') {
+        keptIndoor.push({ ...stopSummaryBase(stop), reason: 'indoor_rain_ok' });
+        continue;
+      }
     }
     if (stop.startMin < block.startMin || stop.startMin >= block.endMin) {
       keptOutsideBlock.push({ ...stopSummaryBase(stop), reason: 'outside_block' });
@@ -337,6 +370,7 @@ function resolvePreviewDeps(conn, deps) {
     readForecast: createForecastReader(deps.hourlyRain || getNwsHourlyRain),
     blackoutsFn: deps.blackoutDates || ((from, to) => getBlackoutDates(from, to, conn, { strict: false })),
     loadStopsFn: deps.loadDayStops || loadDayStops,
+    loadStopAddonsFn: deps.loadStopAddons || defaultLoadStopAddons,
     loadReminderOffIdsFn: deps.loadReminderOffIds || loadReminderOffIds,
     withCatalogKeysFn: deps.withCatalogKeys || withCatalogKeys,
     loadSeriesFn: deps.loadSeries || loadSeriesRows,
@@ -394,7 +428,7 @@ async function previewBatchRainOut({
   const d = resolvePreviewDeps(conn, deps);
   const stops = groupPhysicalStops(await d.loadStopsFn(conn, date, technicianId));
   const { keptIndoor, keptOutsideBlock, outdoorInBlock } = await classifyStops({
-    stops, block: resolvedBlock, conn, withCatalogKeysFn: d.withCatalogKeysFn,
+    stops, block: resolvedBlock, conn, withCatalogKeysFn: d.withCatalogKeysFn, loadStopAddonsFn: d.loadStopAddonsFn,
   });
 
   // Guard #2: pre-split reminders-off customers into the Office Call List BEFORE packing/writes.
@@ -744,36 +778,10 @@ async function executeImmediatePickLink({ job, reasonCode, actorUserId, rainOut 
   };
 }
 
-async function executePickLinkStop({ job, reasonCode, actorUserId, batchKey, notifyCustomer = true, now, conn, rainOut, onPickWritten }) {
-  if (notifyCustomer === false) {
-    return { ok: false, id: String(job.id), reason: 'pick_link_requires_notify' };
-  }
-  const offer = await rainOut.customerPickOffer(job, now);
-  if (!offer?.available) {
-    return { ok: false, id: String(job.id), reason: 'pick_link_ineligible', detail: offer?.unavailableReason || null };
-  }
-  if (isInsideBatchTextWindow(now)) {
-    return executeImmediatePickLink({ job, reasonCode, actorUserId, rainOut });
-  }
-  // Before 7:30 AM ET (or >= 8:00 PM ET): write hand-off now, hold text until 07:30 ET.
-  const { dueDate, pickBy } = rainOut.pickDates(now);
-  const prepared = await rainOut.preparePickText({ service: job, reasonCode, now, pickBy });
-  if (!prepared?.ok) return { ok: false, id: String(job.id), reason: prepared?.reason || 'pick_prepare_failed' };
-  const written = await rainOut.writeHandOff({
-    service: job, dueDate, pickBy, initiatedBy: 'admin', reasonCode, requireAssignedTechnicianId: null, now,
-  });
-  if (!written?.ok) return { ok: false, id: String(job.id), reason: written?.reason || 'state_changed' };
-  await rainOut.afterHandOffCommit({ written, dueDate, actorUserId, initiatedBy: 'admin', reasonCode });
-  const qualityDates = [dateOnlyString(job.scheduled_date), dueDate].filter(Boolean);
-  if (onPickWritten) {
-    await onPickWritten({ dueDate, pickBy, templateBody: prepared.templateBody, qualityDates });
-  }
-  const sms = await deliverDeferredOrImmediatePickText({
-    job, reasonCode, templateBody: prepared.templateBody, now, pickBy, dueDate, actorUserId, batchKey, conn, rainOut,
-  });
+function formatPickCommitOutcome(jobId, dueDate, sms, qualityDates) {
   return {
     ok: true,
-    id: String(job.id),
+    id: String(jobId),
     mode: 'pick_link',
     newDate: dueDate,
     newWindow: null,
@@ -783,6 +791,38 @@ async function executePickLinkStop({ job, reasonCode, actorUserId, batchKey, not
     smsReason: sms.sent ? null : (sms.deferred ? 'held_until_0730_et' : sms.reason),
     qualityDates,
   };
+}
+
+async function executePickLinkStop({ job, reasonCode, actorUserId, batchKey, notifyCustomer = true, now, getNow = null, conn, rainOut, onPickWritten }) {
+  if (notifyCustomer === false) {
+    return { ok: false, id: String(job.id), reason: 'pick_link_requires_notify' };
+  }
+  const readNow = typeof getNow === 'function' ? getNow : () => now;
+  const deliveryNow = readNow();
+  const offer = await rainOut.customerPickOffer(job, deliveryNow);
+  if (!offer?.available) {
+    return { ok: false, id: String(job.id), reason: 'pick_link_ineligible', detail: offer?.unavailableReason || null };
+  }
+  if (isInsideBatchTextWindow(deliveryNow)) {
+    return executeImmediatePickLink({ job, reasonCode, actorUserId, rainOut });
+  }
+  // Before 7:30 AM ET (or >= 8:00 PM ET): write hand-off now, hold text until 07:30 ET.
+  const { dueDate, pickBy } = rainOut.pickDates(deliveryNow);
+  const prepared = await rainOut.preparePickText({ service: job, reasonCode, now: deliveryNow, pickBy });
+  if (!prepared?.ok) return { ok: false, id: String(job.id), reason: prepared?.reason || 'pick_prepare_failed' };
+  const written = await rainOut.writeHandOff({
+    service: job, dueDate, pickBy, initiatedBy: 'admin', reasonCode, requireAssignedTechnicianId: null, now: deliveryNow,
+  });
+  if (!written?.ok) return { ok: false, id: String(job.id), reason: written?.reason || 'state_changed' };
+  await rainOut.afterHandOffCommit({ written, dueDate, actorUserId, initiatedBy: 'admin', reasonCode });
+  const qualityDates = [dateOnlyString(job.scheduled_date), dueDate].filter(Boolean);
+  if (onPickWritten) {
+    await onPickWritten({ dueDate, pickBy, templateBody: prepared.templateBody, qualityDates });
+  }
+  const sms = await deliverDeferredOrImmediatePickText({
+    job, reasonCode, templateBody: prepared.templateBody, now: readNow(), pickBy, dueDate, actorUserId, batchKey, conn, rainOut,
+  });
+  return formatPickCommitOutcome(job.id, dueDate, sms, qualityDates);
 }
 
 async function runSeriesEffectsSafely({ seriesRes, jobId, targetDateStr, newWindow, actorUserId, qualityDates, applySeriesEffectsFn }) {
@@ -889,8 +929,9 @@ async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, 
 }
 
 async function notifyMovedBatchStop({
-  job, target, sourceDate, reasonCode, actorUserId, batchKey, now, conn, rainOut, forecastHealth,
+  job, target, sourceDate, reasonCode, actorUserId, batchKey, now, getNow = null, conn, rainOut, forecastHealth,
 }) {
+  const deliveryNow = typeof getNow === 'function' ? getNow() : now;
   const customer = {
     id: job.customer_id,
     phone: job.phone,
@@ -903,7 +944,7 @@ async function notifyMovedBatchStop({
     date: dateOnlyString(target.date) || '',
     window: { start: String(target.window.start).slice(0, 5), end: String(target.window.end).slice(0, 5) },
   };
-  if (isInsideBatchTextWindow(now)) {
+  if (isInsideBatchTextWindow(deliveryNow)) {
     const sent = await rainOut.sendMovedSms({
       job,
       customer,
@@ -914,10 +955,11 @@ async function notifyMovedBatchStop({
       forecastHealth,
       operatorInitiated: true,
       sourceDate,
+      now: deliveryNow,
     });
     return { smsSent: sent?.sent === true, smsDeferred: false, smsReason: sent?.sent ? null : (sent?.reason || 'not_sent') };
   }
-  const releaseAt = nextBatchTextReleaseET(now);
+  const releaseAt = nextBatchTextReleaseET(deliveryNow);
   const rendered = await rainOut.sendMovedSms({
     job,
     customer,
@@ -947,7 +989,7 @@ async function notifyMovedBatchStop({
     chosenWindow: chosen.window,
     actorUserId,
     batchKey,
-    approvedAt: now,
+    approvedAt: deliveryNow,
     isPickLink: false,
     dayRungSendArgs: rendered.dayRungSendArgs || null,
     dayMeta: rendered.metadata || null,
@@ -1101,7 +1143,7 @@ async function syncReminderBeforeNotify({ serviceId, date, window, syncReminderF
 
 async function finishMovedStopNotification({ id, job, target, moved, claim, ctx, recovered = false }) {
   const {
-    date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now, conn, rainOut, forecastHealth, claimLeaseMs, qualityDates,
+    date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now, getNow, conn, rainOut, forecastHealth, claimLeaseMs, qualityDates,
     syncReminderFn,
   } = ctx;
   qualityDates.add(moved.newDate);
@@ -1112,7 +1154,7 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
   });
   const sms = await safeNotifyMovedStop({
     notifyCustomer, job, target, sourceDate: date, reasonCode, actorUserId,
-    batchKey: cleanBatchKey, now, conn, rainOut, forecastHealth,
+    batchKey: cleanBatchKey, now, getNow, conn, rainOut, forecastHealth,
   });
   if (notifyCustomer !== false && sms.smsReason === 'MOVE_HOLD') {
     // Keep the stop retryable (state 'moved' with expired lease) so a retry
@@ -1176,7 +1218,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
 
   if (pickSet.has(id)) {
     const pickRes = await executePickLinkStop({
-      job, reasonCode, actorUserId, batchKey: cleanBatchKey, notifyCustomer, now, conn, rainOut,
+      job, reasonCode, actorUserId, batchKey: cleanBatchKey, notifyCustomer, now, getNow: ctx.getNow, conn, rainOut,
       onPickWritten: async ({ dueDate, pickBy, templateBody, qualityDates: qDates }) => {
         const saved = await updateBatchStopRecord(conn, cleanBatchKey, id, {
           state: 'pick_moved', mode: 'pick_link', dueDate, pickBy, templateBody, qualityDates: qDates,
@@ -1277,11 +1319,12 @@ async function resumeMovedStop(id, claim, ex, ctx) {
 }
 
 async function resumePickMovedStop(id, claim, ex, ctx) {
-  const { conn, cleanBatchKey, reasonCode, actorUserId, now, rainOut, claimLeaseMs, loadStopByIdFn, qualityDates } = ctx;
+  const { conn, cleanBatchKey, reasonCode, actorUserId, now, getNow, rainOut, claimLeaseMs, loadStopByIdFn, qualityDates } = ctx;
+  const deliveryNow = typeof getNow === 'function' ? getNow() : now;
   const job = ex.jobSnapshot || await loadStopByIdFn(conn, id);
   const sms = job
     ? await deliverDeferredOrImmediatePickText({
-      job, reasonCode: ex.reasonCode || reasonCode, templateBody: ex.templateBody, now,
+      job, reasonCode: ex.reasonCode || reasonCode, templateBody: ex.templateBody, now: deliveryNow,
       pickBy: ex.pickBy, dueDate: ex.dueDate, actorUserId, batchKey: cleanBatchKey, conn, rainOut,
     })
     : { sent: false, deferred: false, reason: 'job_missing' };
@@ -1444,9 +1487,13 @@ async function commitBatchRainOut({
   date, technicianId = null, block = 'morning', reasonCode = 'weather_rain',
   batchKey, moves = [], sendPickLinkIds = [], notifyCustomer = true,
   pauseOutdoorSelfBook = false, actorUserId = null,
-  now = new Date(), conn = db, deps = {},
+  now = null, conn = db, deps = {},
 } = {}) {
-  const todayStr = etDateString(now);
+  const getNow = typeof deps.nowFn === 'function'
+    ? deps.nowFn
+    : (now ? () => now : () => new Date());
+  const startNow = getNow();
+  const todayStr = etDateString(startNow);
   const checked = validateCommitInput({ date, reasonCode, block, batchKey, notifyCustomer, sendPickLinkIds, todayStr });
   if (checked.error) return { ok: false, reason: checked.error };
   const { resolvedBlock, cleanBatchKey } = checked;
@@ -1466,7 +1513,7 @@ async function commitBatchRainOut({
   const qualityDates = new Set([date]);
   const stopCtx = {
     liveById, memberIdsByAnchor, reminderState, resolvedBlock, pickSet, moveById, callList, qualityDates,
-    date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now, conn,
+    date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now: startNow, getNow, conn,
     rainOut: d.rainOut, rebooker: d.rebooker, loadStopByIdFn: d.loadStopByIdFn,
     applySeriesEffectsFn: d.applySeriesEffectsFn, syncReminderFn: d.syncReminderFn, claimLeaseMs: d.claimLeaseMs,
     coveredIds: new Set(), partialStragglers: new Set(),

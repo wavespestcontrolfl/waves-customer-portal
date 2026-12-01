@@ -3329,7 +3329,7 @@ function verifiedWeatherServiceTypes({ callbackVisit, serviceKey }) {
   }));
 }
 
-async function selfBookingOutdoorWeatherRefusal({ slotDateStr, slotStart, slotEnd, durationMinutes, technicianId, callbackVisit, serviceKey }) {
+async function assertNotSelfBookingOutdoorHeld({ slotDateStr, slotStart, slotEnd, durationMinutes, technicianId, callbackVisit, serviceKey, conn }) {
   const { isCommitBlockedByOutdoorHold } = require('../services/scheduling/rain-outdoor-hold');
   const blocked = await isCommitBlockedByOutdoorHold({
     date: slotDateStr,
@@ -3338,11 +3338,15 @@ async function selfBookingOutdoorWeatherRefusal({ slotDateStr, slotStart, slotEn
     durationMinutes,
     technicianId,
     serviceTypes: verifiedWeatherServiceTypes({ callbackVisit, serviceKey }),
+    conn,
   });
   if (blocked) {
-    return { ok: false, status: 409, error: 'Those morning hours are paused for rain — please pick another time.' };
+    throw Object.assign(new Error('Those morning hours are paused for rain — please pick another time.'), {
+      statusCode: 409,
+      isOperational: true,
+      code: 'SLOT_UNAVAILABLE',
+    });
   }
-  return null;
 }
 
 async function createSelfBooking(payload = {}) {
@@ -3969,18 +3973,6 @@ async function createSelfBooking(payload = {}) {
     }
     const allowMakeRoomCommit = resolveMakeRoomCommitFlag(callbackVisit, signedMakeRoom);
     const callbackExpectedIdentity = callbackExpectedIdentityOf(callbackVisit);
-    // Redemption re-check for active outdoor rain-out weather holds using the
-    // signature-verified canonical service identity (never client quoted_service_label).
-    const weatherHoldRefusal = await selfBookingOutdoorWeatherRefusal({
-      slotDateStr,
-      slotStart: slot_start,
-      slotEnd: endTime,
-      durationMinutes: duration,
-      technicianId: technician_id || null,
-      callbackVisit,
-      serviceKey,
-    });
-    if (weatherHoldRefusal) return weatherHoldRefusal;
     // Online-booking arrival grace (GATE_BOOK_ARRIVAL_GRACE, owner-approved
     // 2026-09-29): the EXACT grace that justified this offer. A signed offer
     // carries it as an HMAC-bound field (`<exp>.<grace>.<sig>`, verified just
@@ -5068,6 +5060,21 @@ async function createSelfBooking(payload = {}) {
           code: 'SLOT_UNAVAILABLE',
         });
       }
+
+      // Active outdoor rain-out weather hold (GATE_RAINOUT_BATCH_MOVER):
+      // checked inside the booking transaction AFTER idempotent replay detection
+      // using the verified canonical service identity so retries of an already-
+      // committed booking replay cleanly while new outdoor bookings are refused.
+      await assertNotSelfBookingOutdoorHeld({
+        slotDateStr,
+        slotStart: slot_start,
+        slotEnd: endTime,
+        durationMinutes: duration,
+        technicianId: technician_id || null,
+        callbackVisit,
+        serviceKey,
+        conn: trx,
+      });
 
       if (callbackVisit && callbackVisit.dedupeLane !== false) {
         const { openCallbackExistsForLane, laneForCallbackRow } = require('../services/reservice-scheduler');

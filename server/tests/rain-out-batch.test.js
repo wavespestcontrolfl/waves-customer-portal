@@ -263,6 +263,7 @@ describe('previewBatchRainOut (today/tomorrow, $0 packer, pre-split reminders-of
       deps: {
         rainOut: rainOutMock,
         loadDayStops: async () => stops,
+        loadStopAddons: async () => [],
         loadReminderOffIds: async () => new Set(['svc-rem-off']),
         withCatalogKeys: async (items) => items,
         hourlyRain: async () => makeHourly({ '2026-12-01T08': 80, '2026-12-01T09': 85, '2026-12-01T10': 75 }),
@@ -501,6 +502,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
           customerPickOffer: async () => ({ available: false, unavailableReason: 'not_recurring_plan_visit' }),
         },
         loadDayStops: async () => stops,
+        loadStopAddons: async () => [],
         loadReminderOffIds: async () => new Set(),
         withCatalogKeys: async (items) => items,
         hourlyRain: async () => makeHourly({ '2026-12-01T08': 80, '2026-12-01T09': 80, '2026-12-01T10': 80, '2026-12-01T11': 80 }),
@@ -938,6 +940,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
             customerPickOffer: async () => ({ available: false, unavailableReason: 'not_recurring_plan_visit' }),
           },
           loadDayStops: async () => twoTechStops,
+          loadStopAddons: async () => [],
           loadReminderOffIds: async () => new Set(),
           withCatalogKeys: async (items) => items,
           hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
@@ -971,6 +974,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
           customerPickOffer: async () => ({ available: false, unavailableReason: 'grouped_stop' }),
         },
         loadDayStops: async () => [anchor, sibling],
+        loadStopAddons: async () => [],
         loadReminderOffIds: async () => new Set(),
         withCatalogKeys: async (items) => items,
         hourlyRain: async () => makeHourly({ '2026-12-01T08': 80, '2026-12-01T09': 80 }),
@@ -1023,5 +1027,99 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       conn: holdConn, todayEt: '2026-12-01', withCatalogKeysFn: catalogResolver,
     })).toBe(false);
     expect(catalogResolver).toHaveBeenCalledTimes(1);
+  });
+
+  test('Codex Round 6: classifies indoor primary + outdoor add-on as outdoor, rechecks live clock per stop across 8 PM ET, and filters ASAP estimate slots against outdoor holds', async () => {
+    // 1. Indoor primary service with an outdoor add-on must be treated as outdoor (NOT keptIndoor)
+    const indoorWithOutdoorAddon = makeStop({
+      id: 'svc-addon-mix',
+      service_type: 'Termite Inspection Service',
+      service_key_snapshot: 'termite_inspection',
+      window_start: '08:00:00',
+      window_end: '09:00:00',
+    });
+    const preview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: {
+        rainOut: {
+          loadOccupancy: async () => ({ byDate: {} }),
+          conflictsForTarget: () => [],
+          customerPickOffer: async () => ({ available: false, unavailableReason: 'not_recurring_plan_visit' }),
+        },
+        loadDayStops: async () => [indoorWithOutdoorAddon],
+        loadStopAddons: async () => [
+          { scheduled_service_id: 'svc-addon-mix', service_name: 'Mosquito Control Treatment', service_key_snapshot: 'mosquito_treatment' },
+        ],
+        loadReminderOffIds: async () => new Set(),
+        withCatalogKeys: async (items) => items,
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 85 }),
+        blackoutDates: async () => new Set(),
+        loadSeries: async () => new Map(),
+        loadActiveOutdoorHolds: async () => [],
+      },
+    });
+    expect(preview.keptIndoor).toEqual([]);
+    expect(preview.movable.map((m) => m.serviceId)).toEqual(['svc-addon-mix']);
+
+    // 2. Live clock crossing 20:00 ET mid-batch: stop 1 sends immediately (19:59:50 ET), stop 2 defers to 07:30 ET tomorrow (20:00:05 ET)
+    const clockTicks = [
+      new Date('2026-12-02T00:59:50Z'), // startNow: 19:59:50 ET Tue Dec 1
+      new Date('2026-12-02T00:59:55Z'), // stop 1 delivery: 19:59:55 ET (inside window -> immediate)
+      new Date('2026-12-02T01:00:05Z'), // stop 2 delivery: 20:00:05 ET (past 20:00 ET -> deferred!)
+    ];
+    let tickIdx = 0;
+    const nowFn = () => clockTicks[Math.min(tickIdx++, clockTicks.length - 1)];
+    const stop1 = makeStop({ id: 'svc-tick-1', scheduled_date: '2026-12-02', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
+    const stop2 = makeStop({ id: 'svc-tick-2', scheduled_date: '2026-12-02', window_start: '09:00:00', window_end: '10:00:00', is_recurring: false });
+    const tickConn = makeFakeConn();
+    const tickSendMock = jest.fn(async ({ renderOnly }) => (
+      renderOnly ? { sent: false, rendered: true, body: 'Deferred text', renderedKey: 'rain_out_moved_v2' } : { sent: true }
+    ));
+    const tickRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-02',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-clock-cross-1',
+      moves: [
+        { serviceId: 'svc-tick-1', target: { date: '2026-12-03', window: { start: '08:00', end: '09:00' } } },
+        { serviceId: 'svc-tick-2', target: { date: '2026-12-03', window: { start: '09:00', end: '10:00' } } },
+      ],
+      notifyCustomer: true,
+      conn: tickConn,
+      deps: {
+        nowFn,
+        rebooker: { reschedule: jest.fn(async () => ({ ok: true })) },
+        rainOut: { sendMovedSms: tickSendMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        syncRescheduleReminder: async () => true,
+        loadDayStops: async () => [stop1, stop2],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(tickRes.results.find((r) => r.id === 'svc-tick-1')).toMatchObject({ smsSent: true, smsDeferred: false });
+    expect(tickRes.results.find((r) => r.id === 'svc-tick-2')).toMatchObject({ smsSent: false, smsDeferred: true });
+
+    // 3. filterOutdoorHeldSlots drops held morning ASAP estimate slots for outdoor services while keeping indoor open
+    process.env.GATE_RAINOUT_BATCH_MOVER = 'true';
+    const holds = [{ date: '2026-12-01', startMin: 8 * 60, endMin: 13 * 60, technicianId: 'tech-1' }];
+    const asapSlots = [
+      { slotId: 'am', date: '2026-12-01', windowStart: '09:00', windowEnd: '10:00', techId: 'tech-1' },
+      { slotId: 'pm', date: '2026-12-01', windowStart: '14:00', windowEnd: '15:00', techId: 'tech-1' },
+    ];
+    const outdoorKept = await OutdoorHold.filterOutdoorHeldSlots(asapSlots, {
+      serviceTypes: [{ name: 'Quarterly Pest Control', serviceKey: 'pest_control' }],
+      holds,
+      todayEt: '2026-12-01',
+    });
+    expect(outdoorKept.map((s) => s.slotId)).toEqual(['pm']);
+    const indoorKept = await OutdoorHold.filterOutdoorHeldSlots(asapSlots, {
+      serviceTypes: [{ name: 'Termite Inspection', serviceKey: 'termite_inspection' }],
+      holds,
+      todayEt: '2026-12-01',
+    });
+    expect(indoorKept.map((s) => s.slotId)).toEqual(['am', 'pm']);
   });
 });

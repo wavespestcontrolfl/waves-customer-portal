@@ -1186,6 +1186,33 @@ code. Each route's 409 body, unchanged:
 - A signed proposal's first visit (`POST /api/estimates/:token/first-visit`):
   `{ error, code: 'slot_taken' }`.
 
+With default-off `GATE_RAINOUT_BATCH_MOVER` (owner 2026-12-01, strict `'true'`),
+when the office enables an outdoor-only morning rain-out hold
+(`system_settings` key `schedule.rain_outdoor_holds`), customer-facing OUTDOOR
+availability surfaces (`find-time` capacity and legacy modes, plus the estimate
+picker's ASAP and coordinate-fallback pools; estimate slot-availability cache
+keys include the active hold set) withhold slots overlapping an active hold for
+that date and technician (or an all-technician hold), while INDOOR / rain-OK
+services (`rainFitFor === 'prefer'` after catalog resolution via
+`withCatalogKeys`: assessments, WDO/termite inspections, termite
+monitoring/bait, rodent trapping/checks, interior-only pest) remain open. Every
+public commit/reservation surface rechecks the active outdoor hold at commit
+time using the verified canonical service identity (never client-submitted
+display labels) and returns its existing 409 unavailable body (no new status,
+field, or code):
+- `POST /api/booking/confirm` (and callback/re-service/inspection/assessment
+  commits via `createSelfBooking`, checked inside the booking transaction AFTER
+  idempotent replay detection so retries of an already-committed booking still
+  replay cleanly): `{ error: 'Those morning hours are paused for rain — please pick another time.', code: 'SLOT_TAKEN' }`.
+- `POST /api/public/estimates/:token/reserve` (`reserveSlot`, invalidating the
+  estimate slot cache): `{ error: 'slot no longer available', slotId, nextBest, availableSlots }`.
+- `POST /api/public/estimates/:token/reserve/:scheduledServiceId/extend` and
+  `PUT /api/estimates/:token/accept` (plus one-tap `reserve` / `confirm` via
+  `slot-reservation.js`): existing `409` `RESERVATION_EXPIRED` / `SLOT_UNAVAILABLE`
+  response so the customer picks another time.
+While `GATE_RAINOUT_BATCH_MOVER` is unset or not `'true'`, all hold checks are
+no-ops with zero DB reads and every public route is byte-identical.
+
 A self-booked plan's first visit is lengthened to the program's length only
 when the longer block fits the shift too; otherwise it keeps its signed end,
 as when the next time is taken.

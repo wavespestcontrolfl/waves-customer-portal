@@ -257,6 +257,54 @@ async function isCommitBlockedByOutdoorHold({
   return slotBlockedByOutdoorHold(holds, { date: dateStr, technicianId, startMin, endMin });
 }
 
+function slotWindowBoundsMin(slot, fallbackMinutes) {
+  const startMin = parseClockMin(slot?.windowStart || slot?.start_time || slot?.startTime);
+  if (startMin == null) return null;
+  const parsedEnd = parseClockMin(slot?.windowEnd || slot?.end_time || slot?.endTime);
+  const endMin = parsedEnd != null && parsedEnd > startMin ? parsedEnd : startMin + fallbackMinutes;
+  return { startMin, endMin };
+}
+
+function slotTechIdOf(slot) {
+  return slot?.techId ?? slot?.technicianId ?? slot?.technician_id ?? slot?.technician?.id ?? null;
+}
+
+/**
+ * Filter a list of candidate slots (find-time, estimate ASAP, or coordinate-fallback)
+ * against active outdoor weather holds for customer-facing outdoor services.
+ * Accepts optional preloaded `holds` to avoid duplicate DB reads when the caller
+ * already loaded them for cache keying.
+ */
+async function filterOutdoorHeldSlots(slots, {
+  serviceTypes = null, serviceType = null, serviceKey = null, durationMinutes = 60,
+  holds = null, conn = db, todayEt = etDateString(), withCatalogKeysFn = withCatalogKeys,
+} = {}) {
+  if (!Array.isArray(slots) || !slots.length || !isOutdoorHoldGateLive()) return slots;
+  const activeHolds = Array.isArray(holds) ? holds : await loadActiveOutdoorHolds({ conn, todayEt });
+  if (!activeHolds.length) return slots;
+  const outdoor = await isOutdoorSelfBookingResolved(
+    { customerFacing: true, serviceTypes, serviceType, serviceKey },
+    { conn, withCatalogKeysFn },
+  );
+  if (!outdoor) return slots;
+  const fallbackMinutes = Number(durationMinutes) > 0 ? Number(durationMinutes) : 60;
+  return slots.filter((slot) => {
+    const bounds = slotWindowBoundsMin(slot, fallbackMinutes);
+    if (!bounds) return true;
+    return !slotBlockedByOutdoorHold(activeHolds, {
+      date: slot?.date,
+      technicianId: slotTechIdOf(slot),
+      startMin: bounds.startMin,
+      endMin: bounds.endMin,
+    });
+  });
+}
+
+function outdoorHoldsCacheKey(holds) {
+  if (!Array.isArray(holds) || !holds.length) return 'rain-hold:none';
+  return `rain-hold:${holds.map((h) => `${h.date}:${h.technicianId || '*'}:${h.startMin}-${h.endMin}`).join(',')}`;
+}
+
 /**
  * Convert active outdoor holds into schedule-block rows for legacy findAvailableSlots.
  */
@@ -283,5 +331,7 @@ module.exports = {
   isOutdoorSelfBookingResolved,
   slotBlockedByOutdoorHold,
   isCommitBlockedByOutdoorHold,
+  filterOutdoorHeldSlots,
+  outdoorHoldsCacheKey,
   outdoorHoldsAsScheduleBlocks,
 };

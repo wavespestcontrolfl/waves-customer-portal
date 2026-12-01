@@ -31,6 +31,9 @@ const db = require('../models/db');
 const { applyAssignable, absentTechDays, loadTechShifts, shiftBounds } = require('./technician-eligibility');
 const logger = require('./logger');
 const { findAvailableSlots } = require('./scheduling/find-time');
+const {
+  isOutdoorHoldGateLive, loadActiveOutdoorHolds, filterOutdoorHeldSlots, outdoorHoldsCacheKey,
+} = require('./scheduling/rain-outdoor-hold');
 const { capacityEnabled, selfServeArrivalGraceMinutes } = require('./scheduling/policy');
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
 const { guardedCoordSelects } = require('./scheduling/day-stops');
@@ -1474,6 +1477,35 @@ function onePerHourOn() {
 }
 
 // GATE_TECH_SHIFT_HOURS, read the same way, as its part of the offer cache key (getAvailableSlots).
+function estimateWeatherServiceTypes(serviceProfile) {
+  const list = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
+  if (list.length) {
+    return list.map((s) => ({
+      name: s.label || String(s.service || '').replace(/_/g, ' '),
+      serviceKey: s.catalogServiceKey || s.resolvedServiceKey || null,
+    }));
+  }
+  const label = serviceProfile?.serviceLabel || null;
+  return label ? [{ name: label, serviceKey: null }] : [];
+}
+
+async function loadEstimateOutdoorHolds() {
+  if (!isOutdoorHoldGateLive()) return { holds: [], key: 'rain-hold:none', todayEt: null };
+  const todayEt = etDateString();
+  const holds = await loadActiveOutdoorHolds({ todayEt });
+  return { holds, key: outdoorHoldsCacheKey(holds), todayEt };
+}
+
+async function applyEstimateOutdoorHolds(slots, { serviceProfile, holds, todayEt }) {
+  if (!holds?.length || !Array.isArray(slots) || !slots.length) return slots;
+  return filterOutdoorHeldSlots(slots, {
+    serviceTypes: estimateWeatherServiceTypes(serviceProfile),
+    durationMinutes: serviceProfile?.durationMinutes || 60,
+    holds,
+    todayEt,
+  });
+}
+
 function shiftHoursKey() {
   return typeof featureGates.techShiftHoursLive === 'function' && featureGates.techShiftHoursLive() === true
     ? 'shift-hours:on' : 'shift-hours:off';
@@ -2605,6 +2637,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   const makeRoomMode = makeRoomModeFor(userOpts);
   const makeRoomOffer = makeRoomOffersOn(makeRoomMode);
   const moveInDate = await estimateMoveInDate(estimate);
+  const outdoorHoldState = await loadEstimateOutdoorHolds();
   const cacheKey = [
     estimateId,
     `move-in:${moveInDate || 'none'}`,
@@ -2661,6 +2694,8 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     // A flip of GATE_TECH_SHIFT_HOURS must not serve the other list for the TTL: filterCollidingSlots drops a window
     // outside its technician's shift only while the gate is on. A change of the hours themselves is TTL-bounded.
     shiftHoursKey(),
+    // Active outdoor rain-out holds (GATE_RAINOUT_BATCH_MOVER): saving or clearing a hold invalidates cached offers immediately.
+    outdoorHoldState.key,
   ].join(':');
   // opts.bypassCache (explicit, off by default): a caller that must act on
   // the CURRENT calendar — the texting AI's send-time recheck of a quoted
@@ -2783,9 +2818,12 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     const asapRaw = applyLineOfferRule(truckDays(asapLists.flat().filter((s) => !dateHasStop(stopDates, s))), lineRanking);
     const asap = await filterCollidingSlots(asapRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, ownEstimateId: estimateId });
     const filtered = applyOnePerHour(applyLineOfferRule(dedupeSlots(asap), lineRanking, { sameStart: true })).sort(compareCustomerFacingSlots);
-    const bookable = filterSeasonalSlots(
-      filterPastSlotsForToday(filtered, { minimumLeadMinutes: opts.minimumLeadMinutes }),
-      serviceProfile,
+    const bookable = await applyEstimateOutdoorHolds(
+      filterSeasonalSlots(
+        filterPastSlotsForToday(filtered, { minimumLeadMinutes: opts.minimumLeadMinutes }),
+        serviceProfile,
+      ),
+      { serviceProfile, holds: outdoorHoldState.holds, todayEt: outdoorHoldState.todayEt },
     );
     // Funnel AFTER the timeOfDay preference (a seed day must be chosen from
     // days that can actually satisfy the request — seeding a morning-only
@@ -2922,9 +2960,12 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   const mergedPool = dedupeSlots([...asap, ...classified]);
   const sortedPool = (lineRanking ? mergedPool : collapseStarts(mergedPool)).sort(compareCustomerFacingSlots);
   // Preserve the collision-checked windows while choosing the displayed options.
-  const bookable = filterSeasonalSlots(
-    filterPastSlotsForToday(sortedPool, { minimumLeadMinutes: opts.minimumLeadMinutes }),
-    serviceProfile,
+  const bookable = await applyEstimateOutdoorHolds(
+    filterSeasonalSlots(
+      filterPastSlotsForToday(sortedPool, { minimumLeadMinutes: opts.minimumLeadMinutes }),
+      serviceProfile,
+    ),
+    { serviceProfile, holds: outdoorHoldState.holds, todayEt: outdoorHoldState.todayEt },
   );
   // Funnel AFTER the timeOfDay preference (a seed day must come from days
   // that can satisfy the request — a morning-only seed day for an afternoon
@@ -2940,9 +2981,12 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // cutoff must not rank its date: a later ASAP window can keep that date
   // in the pool, and the funnel would seed it on a detour score belonging
   // to an unavailable window (codex #3473 r2+r3 P2s).
-  const seedRankedRoute = filterSeasonalSlots(
-    filterPastSlotsForToday(filterTimeOfDay(classified, opts.timeOfDay), { minimumLeadMinutes: opts.minimumLeadMinutes }),
-    serviceProfile,
+  const seedRankedRoute = await applyEstimateOutdoorHolds(
+    filterSeasonalSlots(
+      filterPastSlotsForToday(filterTimeOfDay(classified, opts.timeOfDay), { minimumLeadMinutes: opts.minimumLeadMinutes }),
+      serviceProfile,
+    ),
+    { serviceProfile, holds: outdoorHoldState.holds, todayEt: outdoorHoldState.todayEt },
   );
   let preferredSeedDates = [];
   for (const s of seedRankedRoute) {
