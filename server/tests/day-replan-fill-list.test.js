@@ -1184,17 +1184,34 @@ describe('fillList', () => {
     await expect(fillList(conn, [morning], NOW)).rejects.toThrow('db down');
   });
 
-  test('same-day open block fits eligible candidates after now+30m via actual-progress-aware analysis', async () => {
+  test('same-day open block loads completed stops for actual origin and fits eligible candidates after now+30m', async () => {
     const todayNow = new Date('2040-09-10T14:15:00Z'); // Mon 10:15 AM EDT
     const todayStr = '2040-09-10';
-    // dayStopsQuery excludes completed/cancelled in prod; remaining afternoon stop sits at 15:00
-    dayStops({ [todayStr]: [stop('late', '15:00', { window_end: '16:00' })] });
-    locations({ near: { lat: HQ.lat + 0.01, lng: HQ.lng } });
-    const { conn } = fakeConn({ estimates: [estimate('near')] });
+    // Completed morning stop south of HQ with completion timestamp + remaining afternoon stop at 15:00
+    const completedMorning = stop('done-south', '08:00', {
+      status: 'completed',
+      lat: HQ.lat - 0.12,
+      lng: HQ.lng,
+      completed_at: new Date('2040-09-10T13:30:00Z'),
+    });
+    dayStops({ [todayStr]: [completedMorning, stop('late', '15:00', { window_end: '16:00' })] });
+    locations({ nearSouth: { lat: HQ.lat - 0.11, lng: HQ.lng }, nearHq: { lat: HQ.lat + 0.01, lng: HQ.lng } });
+    const { conn } = fakeConn({ estimates: [estimate('nearHq'), estimate('nearSouth')] });
     const todayAfternoon = { day: todayStr, techId: TECH, start: 11 * 60, min: 4 * 60 };
     const out = await fillList(conn, [todayAfternoon], todayNow);
-    expect(out.byBlock[0]).toHaveLength(1);
-    expect(out.byBlock[0][0].id).toBe('near');
+    // Today's read includes completed stops and completion timestamps
+    expect(dayStopsQuery).toHaveBeenCalledWith(conn, expect.objectContaining({
+      dateStr: todayStr,
+      excludeStatuses: ['cancelled'],
+      select: expect.arrayContaining([
+        'scheduled_services.actual_end_time',
+        'scheduled_services.check_out_time',
+        'scheduled_services.completed_at',
+      ]),
+    }));
+    // Origin is the completed south stop, so nearSouth fits cleanly with low added drive
+    expect(out.byBlock[0].length).toBeGreaterThanOrEqual(1);
+    expect(out.byBlock[0][0].id).toBe('nearSouth');
     expect(out.byBlock[0][0].startMin).toBeGreaterThanOrEqual(11 * 60);
     // Existing callers without allowToday still keep the actual_progress_required guard
     const rawAnalyze = jest.requireActual('../services/scheduling/gap-candidates').analyzeGapCandidate;

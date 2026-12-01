@@ -448,10 +448,21 @@ const yieldToLoop = () => new Promise((resolve) => { setImmediate(resolve); });
  * saved route counts it (arrival-route.js loadSavedRouteContext, reservation-occupancy.js bookedVisitOrLiveHold): a
  * booked row that kept its hold timestamp is a booked stop.
  */
-async function readDays(conn, blocks) {
+const TODAY_COMPLETION_COLS = [
+  'scheduled_services.actual_end_time',
+  'scheduled_services.check_out_time',
+  'scheduled_services.completed_at',
+];
+
+async function readDays(conn, blocks, today = null) {
   const out = new Map();
   for (const day of new Set(blocks.map((b) => b.day))) {
-    const rows = await dayStopsQuery(conn, { dateStr: day, excludeStatuses: QUALITY_EXCLUDED_STATUSES, select: dayStopSelect(conn) })
+    const isToday = Boolean(today && day === today);
+    const excludeStatuses = isToday
+      ? QUALITY_EXCLUDED_STATUSES.filter((s) => s !== 'completed')
+      : QUALITY_EXCLUDED_STATUSES;
+    const select = isToday ? [...dayStopSelect(conn), ...TODAY_COMPLETION_COLS] : dayStopSelect(conn);
+    const rows = await dayStopsQuery(conn, { dateStr: day, excludeStatuses, select })
       .where(bookedVisitOrLiveHold);
     await annotateRowRamps(conn, rows);
     const stops = rows.map((row) => (row.customer_id != null && row.reservation_expires_at != null ? { ...row, reservation_expires_at: null } : row));
@@ -530,11 +541,11 @@ async function fillList(conn, blocks, now, { outlooks = null } = {}) {
   if (!blocks.length) return result;
   const candidates = await readCandidates(conn, blocks, now, estimates, result);
   if (!candidates.length) return result;
-  const days = await readDays(conn, blocks);
+  const today = etDateString(now);
+  const days = await readDays(conn, blocks, today);
   const homes = await loadTechStartPoints(conn, [...new Set(blocks.map((b) => b.techId))]);
   const rampMap = await loadTechRampMap(conn, [...new Set(blocks.map((b) => b.techId))]);
   const departure = await dayDepartureMinutes(conn);
-  const today = etDateString(now);
   // One ask per technician-day and candidate; each of that day's blocks takes its best fit.
   const techDays = new Map();
   blocks.forEach((block, i) => {

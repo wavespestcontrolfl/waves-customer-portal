@@ -167,6 +167,28 @@ async function deactivatedFor(conn, rows) {
   return conn('technician_capabilities').whereIn('service_category', categories).where('active', false).pluck('technician_id');
 }
 
+function hasValidCoords(row) {
+  return Number.isFinite(Number(row.lat)) && Number.isFinite(Number(row.lng)) && Boolean(row.lat) && Boolean(row.lng);
+}
+
+function hasValidDuration(row) {
+  return Number(row.estimated_duration_minutes) > 0
+    || (parseHHMM(row.window_start) != null && parseHHMM(row.window_end) > parseHHMM(row.window_start));
+}
+
+function pendingRowsRefusal(service, others, technicianId) {
+  // Completed stops stay in context.rows for resolvePlacementOrigin (today's
+  // actual last-stop origin), but are excluded from pending-work checks.
+  const pendingOthers = others.filter((row) => row.status !== 'completed');
+  const pendingAll = [service, ...pendingOthers];
+  if (pendingAll.some((row) => row.visit_id)) return 'grouped_work_requires_review';
+  if (pendingAll.some((row) => !hasValidCoords(row))) return 'missing_coordinates';
+  if (pendingAll.some((row) => !hasValidDuration(row))) return 'default_service_durations';
+  if (pendingOthers.some((row) => (row.technician_id !== technicianId || row.reservation_expires_at != null)
+    && parseHHMM(row.window_start) == null)) return 'untimed_unallocated_work';
+  return null;
+}
+
 function requiresActualProgress(date, today, allowToday) {
   if (date < today) return true;
   return date === today && allowToday !== true;
@@ -222,21 +244,8 @@ function analyzeGapCandidate(candidate, rows, {
   if (service.recurring_dispatch_due_date && (date < shiftDateStr(toDateStr(service.recurring_dispatch_due_date), -3)
     || date > shiftDateStr(toDateStr(service.recurring_dispatch_due_date), 3))) return { ...response, reason: 'outside_recurring_due_range' };
   const others = rows.filter(row => row.id !== service.id);
-  const all = [service, ...others];
-  if (all.some(row => row.visit_id)) return { ...response, reason: 'grouped_work_requires_review' };
-  if (all.some(row => !Number.isFinite(Number(row.lat)) || !Number.isFinite(Number(row.lng)) || !Number(row.lat) || !Number(row.lng))) {
-    return { ...response, reason: 'missing_coordinates' };
-  }
-  if (all.some(row => !(Number(row.estimated_duration_minutes) > 0)
-    && !(parseHHMM(row.window_start) != null && parseHHMM(row.window_end) > parseHHMM(row.window_start)))) {
-    return { ...response, reason: 'default_service_durations' };
-  }
-  // Fixed occupancy in the staff checker needs a concrete work-block start;
-  // a legacy "morning" band alone cannot certify where that work sits.
-  if (others.some(row => (row.technician_id !== technicianId || row.reservation_expires_at != null)
-    && parseHHMM(row.window_start) == null)) {
-    return { ...response, reason: 'untimed_unallocated_work' };
-  }
+  const rowRefusal = pendingRowsRefusal(service, others, technicianId);
+  if (rowRefusal) return { ...response, reason: rowRefusal };
   const configured = [departureMinutes, targetReturnMinutes, breakMinutes].every(Number.isFinite)
     && targetReturnMinutes > departureMinutes && breakMinutes >= 0;
   const departure = departureMinutes ?? modeledDepartureMinutes;
