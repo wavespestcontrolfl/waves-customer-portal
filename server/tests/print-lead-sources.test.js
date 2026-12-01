@@ -34,6 +34,9 @@ describe('print-lead-sources table', () => {
   test('a utm_source naming a piece decides, whatever the medium', () => {
     expect(findPrintSource('business_card', '').key).toBe('business_card');
     expect(findPrintSource('business_card', 'cpc').key).toBe('business_card');
+    expect(findPrintSource('door_hanger', '').key).toBe('door_hanger');
+    expect(findPrintSource('door_hanger', 'print').key).toBe('door_hanger');
+    expect(findPrintSource('tech_badge', '').key).toBe('tech_badge');
     expect(findPrintSource('yard_sign', 'print').key).toBe('yard_sign');
     expect(findPrintSource('new_home_postcard', 'print').key).toBe('new_home_postcard');
   });
@@ -50,8 +53,8 @@ describe('print-lead-sources table', () => {
 
   test('every piece has a unique key, source_type and name, and a funnel channel and label', () => {
     const all = [...PRINT_SOURCES, PRINT_OTHER];
-    expect(new Set(all.map((r) => r.key)).size).toBe(4);
-    expect(new Set(all.map((r) => r.sourceType)).size).toBe(4);
+    expect(new Set(all.map((r) => r.key)).size).toBe(6);
+    expect(new Set(all.map((r) => r.sourceType)).size).toBe(6);
     for (const row of all) {
       expect(printSourceByKey(row.key)).toBe(row);
       expect(attributionForSourceType(row.sourceType)).toEqual({ leadSource: row.key, isPaid: false });
@@ -333,7 +336,7 @@ describe('migration 20261124150000 — print lead_sources seed', () => {
       expect(table).toBe('lead_sources');
       expect(row).toMatchObject({ channel: 'offline', cost_type: 'free', monthly_cost: 0, is_active: true });
     }
-    for (const row of [...PRINT_SOURCES, PRINT_OTHER]) {
+    for (const row of [...PRINT_SOURCES, PRINT_OTHER].filter((r) => ['business_card', 'yard_sign', 'new_home_postcard', 'print_other'].includes(r.sourceType))) {
       const seeded = knex._inserted.find((i) => i.row.source_type === row.sourceType);
       expect(seeded.row.name).toBe(row.name);
     }

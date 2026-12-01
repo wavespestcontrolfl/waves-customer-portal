@@ -129,6 +129,7 @@ const payrollPayLines = require('../services/payroll-pay-lines');
 const payrollFamilyEmployee = require('../services/payroll-family-employee');
 const payrollMercury = require('../services/payroll-mercury');
 const productionShare = require('../services/production-share');
+const printTechSlots = require('../services/print-tech-slots');
 
 const router = express.Router();
 router.use(adminAuthenticate);
@@ -264,6 +265,27 @@ router.delete('/production-share/refund-take-back', requireFullAccess, async (re
   try {
     res.json({ cleared: await productionShare.clearRefundTakeBack({ ...req.query, ...(req.body || {}) }, req.technicianId) });
   } catch (err) { fail(res, 'clear the refund take-back', err); }
+});
+
+// Reusable print technician slots (owner 2026-12-01, "build slots"): maps reusable card/hanger
+// QR codes (tech2, tech3) to W-2 technicians by effective date. Writes seat mappings only; pays
+// nothing until GATE_COMMISSION_SOLD_BY and GATE_PAYROLL_COMMISSION_LEDGER are enabled.
+router.get('/print-slots', async (req, res) => {
+  try {
+    res.json(await printTechSlots.listSlots());
+  } catch (err) { fail(res, 'list print technician slots', err); }
+});
+
+router.put('/print-slots/:slotCode/assignments', requireFullAccess, async (req, res) => {
+  try {
+    res.json({ assignment: await printTechSlots.assignSlot(req.params.slotCode, req.body, req.technicianId) });
+  } catch (err) { fail(res, 'assign print technician slot', err); }
+});
+
+router.delete('/print-slots/assignments/:id', requireFullAccess, async (req, res) => {
+  try {
+    res.json(await printTechSlots.deleteSlotAssignment(req.params.id, req.technicianId));
+  } catch (err) { fail(res, 'remove print technician slot assignment', err); }
 });
 
 // A payout decides an employee's last wages (the handbook's two exceptions need the owner's judgment), so it

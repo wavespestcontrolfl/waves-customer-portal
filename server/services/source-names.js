@@ -24,8 +24,10 @@ const SOURCE_NAMES = {
   facebook_organic: 'Facebook (organic)',
   nextdoor: 'Nextdoor',
   van_wrap: 'Van Wrap',
-  // Printed pieces (print-lead-sources.js): QR / link on a card, sign or mailer.
+  // Printed pieces (print-lead-sources.js): QR / link on a card, hanger, badge, sign or mailer.
   business_card: 'Business Card',
+  door_hanger: 'Door Hanger',
+  tech_badge: 'Tech Badge',
   yard_sign: 'Yard Sign',
   new_home_postcard: 'New-Home Postcard',
   print_other: 'Print (other)',

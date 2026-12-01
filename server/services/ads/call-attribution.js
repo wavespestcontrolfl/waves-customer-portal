@@ -99,6 +99,8 @@ const SOURCE_TYPE_ATTRIBUTION = {
   // ./print-lead-sources.js. Without these entries a print-tagged quote would
   // resolve its source_type but get no ad_service_attribution funnel row.
   business_card:     { leadSource: 'business_card',     isPaid: false },
+  door_hanger:       { leadSource: 'door_hanger',       isPaid: false },
+  tech_badge:        { leadSource: 'tech_badge',        isPaid: false },
   yard_sign:         { leadSource: 'yard_sign',         isPaid: false },
   new_home_postcard: { leadSource: 'new_home_postcard', isPaid: false },
   print_other:       { leadSource: 'print_other',       isPaid: false },

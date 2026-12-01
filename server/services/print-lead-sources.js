@@ -31,14 +31,16 @@
  * office renames a row.
  */
 const PRINT_SOURCES = [
-  { key: 'business_card', utmSource: 'business_card', sourceType: 'business_card', name: 'Business card', label: 'Business card' },
-  { key: 'yard_sign', utmSource: 'yard_sign', sourceType: 'yard_sign', name: 'Yard sign', label: 'Yard sign' },
-  { key: 'new_home_postcard', utmSource: 'new_home_postcard', sourceType: 'new_home_postcard', name: 'New-home postcard', label: 'New-home postcard' },
+  { key: 'business_card', utmSource: 'business_card', sourceType: 'business_card', name: 'Business card', label: 'Business card', techCommissionEligible: true },
+  { key: 'door_hanger', utmSource: 'door_hanger', sourceType: 'door_hanger', name: 'Door hanger', label: 'Door hanger', techCommissionEligible: true },
+  { key: 'tech_badge', utmSource: 'tech_badge', sourceType: 'tech_badge', name: 'Tech badge', label: 'Tech badge', techCommissionEligible: true },
+  { key: 'yard_sign', utmSource: 'yard_sign', sourceType: 'yard_sign', name: 'Yard sign', label: 'Yard sign', techCommissionEligible: false },
+  { key: 'new_home_postcard', utmSource: 'new_home_postcard', sourceType: 'new_home_postcard', name: 'New-home postcard', label: 'New-home postcard', techCommissionEligible: false },
 ];
 
 // Unknown print source: utm_medium=print with a utm_source that names no piece.
 const PRINT_OTHER = {
-  key: 'print_other', utmSource: null, sourceType: 'print_other', name: 'Print — other', label: 'Print (other piece)',
+  key: 'print_other', utmSource: null, sourceType: 'print_other', name: 'Print — other', label: 'Print (other piece)', techCommissionEligible: false,
 };
 
 const PRINT_MEDIUM = 'print';

@@ -71,6 +71,25 @@ describe('EstimateSoldByRow', () => {
       .toBe('made the estimate in the technician tool');
   });
 
+  it('words a print slot credit across business card, door hanger, and fallback fields', () => {
+    expect(soldByDetail({
+      source: 'print', technicianId: 't1', name: 'Sample Alpha', printSlot: 'tech2', printSlotLabel: 'Tech 2', printSource: 'Business card',
+    })).toBe('from Tech 2 business card');
+    expect(soldByDetail({
+      source: 'print', technicianId: 't1', name: 'Sample Alpha', printSlot: 'tech3', printSlotLabel: 'Tech 3', printSource: 'Door hanger',
+    })).toBe('from Tech 3 door hanger');
+    expect(soldByDetail({
+      source: 'print', technicianId: 't1', name: 'Sample Alpha', printSlot: 'tech2', printSlotLabel: null, printSource: null,
+    })).toBe('from tech2 print code');
+    expect(soldByDetail({ source: 'print', technicianId: 't1', name: 'Sample Alpha' }))
+      .toBe('from print code');
+
+    render(<EstimateSoldByRow estimate={estimate({
+      ...BLANK, technicianId: 't1', name: 'Sample Alpha', source: 'print', printSlot: 'tech2', printSlotLabel: 'Tech 2', printSource: 'Business card',
+    })} />);
+    expect(screen.getByText('from Tech 2 business card')).toBeInTheDocument();
+  });
+
   it('formats late-UTC flag timestamps on their Eastern calendar day and invalidates options cache on token change', async () => {
     expect(soldByDetail({
       source: 'flag', technicianId: 't1', name: 'Sample Alpha', gpsDistanceM: 12, flaggedAt: '2026-10-21T02:30:00Z',
