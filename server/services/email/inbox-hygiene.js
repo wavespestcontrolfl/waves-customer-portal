@@ -35,6 +35,12 @@ const emailAuthStrictLive = () => typeof featureGates.emailAuthStrictLive === 'f
 const { isOperationalDomain, domainFromAddress, normalizeAddress } = require('./spam-blocker');
 
 const QUARANTINE_LABEL = 'Quarantine';
+const LEGACY_ARCHIVED_NEWSLETTER_RE = /^newsletter_(unsubscribed|unsub_attempted|archived|processing)/;
+
+function shouldRestoreInboxAfterCancel(classification, autoAction) {
+  if (classification !== 'marketing_newsletter') return true;
+  return !LEGACY_ARCHIVED_NEWSLETTER_RE.test(autoAction || '');
+}
 const QUARANTINE_HOURS = 24;
 const NUDGE_AFTER_DAYS = 3;
 const NUDGE_WINDOW_DAYS = 10;
@@ -259,7 +265,7 @@ async function sweepQuarantine(now = new Date()) {
           let restoreInbox = true;
           if (row.classification === 'marketing_newsletter') {
             const postAction = await db('emails').where({ id: row.id }).first();
-            restoreInbox = !/^newsletter_(unsubscribed|unsub_attempted|archived|processing)/.test(postAction?.auto_action || '');
+            restoreInbox = shouldRestoreInboxAfterCancel(row.classification, postAction?.auto_action);
           }
           await cancelQuarantine(row, { restoreInbox });
         } catch (e) {
@@ -316,11 +322,9 @@ async function sweepQuarantine(now = new Date()) {
             continue;
           }
         }
-        // Same handler-outcome rule as the live cancellation path: only
-        // legacy archived/unsubscribed newsletters stay out of INBOX.
-        const restoreInbox = row.classification !== 'marketing_newsletter'
-          || !/^newsletter_(unsubscribed|unsub_attempted|archived|processing)/.test(row.auto_action || '');
-        await cancelQuarantine(row, { restoreInbox });
+        await cancelQuarantine(row, {
+          restoreInbox: shouldRestoreInboxAfterCancel(row.classification, row.auto_action),
+        });
       } catch (e) {
         logger.warn(`[inbox-hygiene] stranded-cancel completion failed (email ${row.id}): ${e.message}`);
       }
