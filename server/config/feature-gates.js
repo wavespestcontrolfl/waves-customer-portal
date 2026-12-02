@@ -73,7 +73,6 @@
  *   GATE_NEWSLETTER_CLICK_BOUND=true (security audit run 2, 2026-10-22: the newsletter event link /api/public/newsletter/e/:token/:eventId redirects to the event's URL only when the token is a real delivery and the event is in that send's lineup (locked or alternate ids); any other pair goes to the homepage, so the portal host is not an open redirect; the target is the URL the send carried (newsletter_sends.event_url_snapshot, written at send time). Read at call time via newsletterClickBoundLive(), strict 'true', dark by default; off = redirect exactly as before. Sends nothing.)
  *   GATE_NEWSLETTER_AUTO_SEND=true (owner 2026-10-30, option A: the weekly issue sends itself Thursday at 6:00 AM ET once the automatic checks pass (day moved from Tuesday, owner 2026-11-26). The Wednesday proof step queues it and emails the owner an FYI copy; the first 3 weekly issues go only to readers who opened a Waves email in the last 90 days, then to every active reader; a HOLD reply or Cancel schedule in History skips that week. The inactive-reader check-in email also queues itself. Needs GATE_NEWSLETTER_PROOF_APPROVAL on. Read at call time via newsletterAutoSendLive(), strict 'true', dark by default; off = the issue waits for an APPROVED reply, as before. Emails the list.)
  *   GATE_PEST_INSIDER_AUTO_SEND=true (owner 2026-11-19 build go, Waves Pest Insider: an issue the planner built the Wednesday before its 1st- or 3rd-Thursday send date becomes a draft for its warm audience; the proof step emails the owner an FYI copy and queues it, and it sends itself Thursday at 7:00 AM ET (only until 10:00 AM ET). A HOLD reply or Cancel schedule in History skips that issue. Needs GATE_NEWSLETTER_PROOF_APPROVAL on and NEWSLETTER_PROOF_APPROVERS set. Read at call time via pestInsiderAutoSendLive(), strict 'true', dark by default; off = the planner only records a shadow row, and a queued issue stays unsent. Emails the list.)
- *   GATE_ESTIMATE_LAWN_LIMITS=true (owner 2026-10-22: a recurring lawn estimate says in writing what the program can and can't fix, and the office can flag other grasses (carpetgrass, bahiagrass, bermudagrass, torpedograss, dallisgrass) and suspected virus streaks on the lawn's turf profile; each flag adds one line to the estimate page, the estimate PDF and the pdfkit fallback. The tech sheet warns when Celsius WG is picked on a carpetgrass lawn. Read at call time via estimateLawnLimitsLive(), strict 'true', dark by default; off = every estimate, turf profile and tech sheet output exactly as before. Sends nothing and prints no prices.)
  *   GATE_CAGE_TWO_SIZES=true (owner 2026-11-19, reply "cage 1000": the pool cage size has two sizes, Medium for a cage up to 1,000 sq ft and Large above, in place of Small, Medium, Large and Oversized. The property lookup sizes a county-measured cage that way, the satellite answer maps Small, Medium and Large to Medium and Oversized to Large, and the estimate tool offers only Medium and Large. The 2,000 sq ft Medium office start no longer applies while this is on. Not changed: any saved estimate keeps its saved size and price; the price of each size; the satellite prompt; every automatic customer price (website quote, service-report offer card, restart offer) keeps today's manual-quote hold for a cage that today's four sizes call Large or Oversized. It has a gate because it changes a starting price. Read at call time via cageTwoSizesLive(), strict 'true', dark by default; off or unset = four sizes exactly as before.)
  *   GATE_PEST_PRICE_PHOTO_FACTS=true (owner 2026-11-21, reply "1, 2": an automatic pest price keeps the three photo facts it reads, shrubs, landscape complexity and near water, when the property lookup's only doubt is the lawn area. Today a lawn-area flag drops all three and the price uses "moderate, moderate, no water"; the estimate tool keeps them. Applies to every price from the customer price path: the plan offer after a one-time job, the plan card in the customer portal, the offer card on the service report, the plan start and the one-tap purchase. Pest only: mosquito, lawn, tree and shrub and termite lines keep today's facts. A one-time pest price shown beside the plan is the plan's quarterly rate times a multiplier, so it follows the plan price; a one-time job priced alone does not change. Still dropped: a weak photo (grade under 60 or no grade), a photo that conflicts with county records, a lookup with no lawn number from the photo, a lookup with any other flag (wrong address, a lot shared by a development, a doubted home size, a flag on a pool, shrub, tree or landscape read), and any one fact the AI providers disagreed on. Not changed: the estimate tool, the website quote, any saved estimate. It has a gate because it changes a price. Read at call time via pestPricePhotoFactsLive(), strict 'true', dark by default; off or unset = today's prices.)
  *   GATE_CARD_ON_FILE_REMINDER=shadow|true (owner 2026-11-24, "go with your recs": a customer whose last usable payment method was removed, or whose card expired, gets one "add a card" email 3 days later, only when they still have no usable payment method, still have an upcoming self-pay visit (not payer-billed, not commercial bill_by_invoice, and not covered by prepay), are active, are not paid up on an annual prepay for that visit, have no active email suppression, and were not sent this email in the last 30 days. Every one of these is checked again at send time. A customer who turned Auto Pay off on purpose and kept a card is never emailed. The email link opens the billing tab's Add card form in save-only mode: saving the card never turns Auto Pay on. Runs inside the daily 10:05 AM lifecycle email sweep. Values: shadow = decide and record who would get it (card_on_file_reminders rows with outcome shadow), send nothing; true = send. Strict: exactly 'shadow' or 'true' (trimmed, any case), read at call time via cardOnFileReminderMode(). Anything else = off, no query. Removal triggers read payment.method_removed email rows or autopay_log payment_method_removed events. Kill: unset)
@@ -5322,16 +5321,6 @@ function ibToolSearchLive() {
   return process.env.GATE_IB_TOOL_SEARCH === 'true';
 }
 
-// GATE_IB_FAST_MODE read at CALL time — strict `=== 'true'`, dark. SPEND GATE:
-// Opus fast mode bills at a premium rate. On, the Intelligence Bar's Anthropic
-// call asks for `speed: "fast"` (beta fast-mode-2026-02-01) when the served
-// model supports it (services/intelligence-bar/fast-mode.js), and retries once
-// at standard speed on a 429 or an unsupported-speed 400. Off = today's
-// request, byte for byte. Kill: unset.
-function ibFastModeLive() {
-  return process.env.GATE_IB_FAST_MODE === 'true';
-}
-
 // GATE_IB_BILLING_MODE_EDIT read at CALL time — strict `=== 'true'`, dark.
 // The Intelligence Bar's update_customer billing type + per-application fee
 // edit (services/intelligence-bar/billing-mode-change.js). Kill: unset.
@@ -5487,15 +5476,6 @@ function newsletterClickBoundLive() {
 // Off = the issue waits for an APPROVED reply. Emails the list.
 function newsletterAutoSendLive() {
   return process.env.GATE_NEWSLETTER_AUTO_SEND === 'true';
-}
-
-// GATE_ESTIMATE_LAWN_LIMITS read at CALL time — strict `=== 'true'`, dark by
-// default (owner 2026-10-22). services/estimate-lawn-limits.js: the "What we
-// can and can't fix" block on a recurring lawn estimate, the two turf profile
-// flags (other_grasses, virus_streaks_suspected) and the Celsius WG warning on
-// the lawn Fast Complete sheet. Off = every output is byte-identical to before.
-function estimateLawnLimitsLive() {
-  return process.env.GATE_ESTIMATE_LAWN_LIMITS === 'true';
 }
 
 // GATE_CAGE_TWO_SIZES read at CALL time — strict `=== 'true'`, dark by default
@@ -8188,8 +8168,6 @@ module.exports.ibGeneralReadLive = ibGeneralReadLive;
 module.exports.ibGeneralEditLive = ibGeneralEditLive;
 // GATE_IB_TOOL_SEARCH reader, on its own line so gate PRs never conflict.
 module.exports.ibToolSearchLive = ibToolSearchLive;
-// GATE_IB_FAST_MODE reader, on its own line so gate PRs never conflict.
-module.exports.ibFastModeLive = ibFastModeLive;
 // GATE_IB_BILLING_MODE_EDIT reader, on its own line so gate PRs never conflict.
 module.exports.ibBillingModeEditLive = ibBillingModeEditLive;
 // GATE_AIO_GAP_SWEEP_MONTHLY reader, on its own line so gate PRs never conflict.
@@ -8314,17 +8292,6 @@ module.exports.oneTapReportLive = oneTapReportLive;
 module.exports.awayWatchLive = awayWatchLive;
 // GATE_SMS_BARE_YES_REPLY reader, on its own line so gate PRs never conflict.
 module.exports.smsBareYesReplyLive = smsBareYesReplyLive;
-
-// GATE_ALERT_EXPLAINER read at CALL time, strict `=== 'true'`, dark in every environment (owner 2026-11-02: "I want the
-// show full text to be a brief description that I can understand ... if it's a customer, the customer needs to be
-// named"). On, the admin bell names the customer an alert is about and its "Show full text" becomes "What to do": a
-// plain-words summary (what happened, the steps, who fixes it) an AI writes the first time it is opened and saves on the
-// row (services/admin-alert-explainer.js). Off = the bell is as before and the explain route answers 404.
-function alertExplainerLive() {
-  return process.env.GATE_ALERT_EXPLAINER === 'true';
-}
-// GATE_ALERT_EXPLAINER reader, on its own line so gate PRs never conflict.
-module.exports.alertExplainerLive = alertExplainerLive;
 
 // GATE_ALERT_CATALOG reader, on its own line so gate PRs never conflict.
 module.exports.alertCatalogMode = alertCatalogMode;
@@ -8456,8 +8423,6 @@ module.exports.backlinkSignupUrlGuardLive = backlinkSignupUrlGuardLive;
 module.exports.newsletterClickBoundLive = newsletterClickBoundLive;
 // GATE_NEWSLETTER_AUTO_SEND reader, on its own line so gate PRs never conflict.
 module.exports.newsletterAutoSendLive = newsletterAutoSendLive;
-// GATE_ESTIMATE_LAWN_LIMITS reader, on its own line so gate PRs never conflict.
-module.exports.estimateLawnLimitsLive = estimateLawnLimitsLive;
 // GATE_CAGE_TWO_SIZES reader, on its own line so gate PRs never conflict.
 module.exports.cageTwoSizesLive = cageTwoSizesLive;
 // GATE_PEST_PRICE_PHOTO_FACTS reader, on its own line so gate PRs never conflict.

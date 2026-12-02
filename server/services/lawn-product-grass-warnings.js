@@ -15,7 +15,17 @@
 const logger = require('./logger');
 const { grassTypeLabel, normalizeGrassType, recordedGrassNamesBahia } = require('./lawn-grass-context');
 const { isLawnTreatmentServiceType } = require('./lawn-treatment-visit');
-const { normalizeOtherGrasses, profileAppliesToProperty } = require('./estimate-lawn-limits');
+const OTHER_GRASSES = Object.freeze(['carpetgrass', 'bahiagrass', 'bermudagrass', 'torpedograss', 'dallisgrass']);
+
+function normalizeOtherGrasses(value) {
+  const list = Array.isArray(value) ? value : [];
+  return OTHER_GRASSES.filter((name) => list.includes(name));
+}
+
+async function profileAppliesToProperty(knex, customerId, propertyId) {
+  const scope = await require('./lawn-bermuda-removal').profilePropertyScope(knex, customerId, propertyId || null, false);
+  return scope.ok === true || (scope.count === 0 && !propertyId);
+}
 
 const KNOWN_GRASS_TYPES = new Set(['st_augustine', 'bermuda', 'zoysia', 'bahia']);
 

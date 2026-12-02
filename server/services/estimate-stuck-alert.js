@@ -52,7 +52,7 @@ const NO_BOOKING_FLAGS = ['reviewBeforeBooking', 'commercialManualScheduling', '
 // its own alert. The page's "call the office" billing refusals are not here: the office has to act on those.
 // Statuses: 402 is the card, deposit and charge steps, 404 the generic not-found answer, 429 the rate limit.
 const ROUTINE_ACCEPT_CODES = new Set([
-  'TERMS_VERSION_STALE', 'CONSENT_VARIANT_STALE', 'CONSENT_VERSION_STALE', 'LAWN_LIMITS_STALE', 'ACCEPT_BILLING_CHANGED',
+  'TERMS_VERSION_STALE', 'CONSENT_VARIANT_STALE', 'CONSENT_VERSION_STALE', 'ACCEPT_BILLING_CHANGED',
   'PAYMENT_TIMING_REFRESH', 'SETUP_FEE_TERMS_REFRESH', 'PREPAY_QUOTE_STALE', 'consumer_notice_required',
   'ACCEPT_INVOICE_BUSY_RETRY', 'DEPOSIT_LEDGER_BUSY_RETRY',
   'SLOT_UNAVAILABLE', 'RESERVATION_EXPIRED', 'ACCEPT_NEEDS_OFFICE_REVIEW',

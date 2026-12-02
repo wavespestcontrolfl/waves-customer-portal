@@ -1,9 +1,9 @@
 'use strict';
 
 // Which customer an admin alert is about, by name (owner 2026-11-02: "if it's a customer, the customer
-// needs to be named"; docs/admin-notifications.md, "Say who and what"). Many alerts never put the name in
-// their own text (an accepted plan that needs a schedule review, an ops check), so the bell and the
-// plain-words explainer (admin-alert-explainer.js) read it here, from what the emitter already wrote.
+// needs to be named"; docs/admin-notifications.md). Many alerts never put the name in
+// their own text (an accepted plan that needs a schedule review, an ops check), so the bell reads it
+// here, from what the emitter already wrote.
 //
 // The record, most direct first: a customer id (the row's subject, top level, its trigger payload, the SMS
 // thread id, a customer page link), else the visit, estimate, invoice, lead or call the row is about, whose

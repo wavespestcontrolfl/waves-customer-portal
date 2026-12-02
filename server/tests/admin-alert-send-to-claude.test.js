@@ -46,11 +46,6 @@ const row = (over = {}) => ({
   ...over,
 });
 
-const gates = { GATE_ALERT_EXPLAINER: process.env.GATE_ALERT_EXPLAINER };
-afterAll(() => {
-  for (const [k, v] of Object.entries(gates)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-});
-
 beforeEach(() => {
   jest.clearAllMocks();
   NotificationService.getAdminNotificationForExplainer.mockResolvedValue(row());
@@ -266,8 +261,7 @@ describe('keepSentToClaude', () => {
 describe('the bell list marks a sendable row', () => {
   const listRows = () => [row(), row({ id: '00000000-0000-4000-8000-0000000000f2', category: 'inbound_sms' })];
 
-  test('only the rows the allow-list permits, with no explainer gate (owner 2026-11-03)', () => {
-    delete process.env.GATE_ALERT_EXPLAINER;
+  test('only the rows the allow-list permits', () => {
     expect(withSendToClaudeFields(listRows(), { role: 'admin', fullAccess: true }).map((r) => r.sendToClaude === true)).toEqual([true, false]);
   });
 
