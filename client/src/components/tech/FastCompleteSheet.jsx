@@ -85,8 +85,8 @@ import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import {
-  CollapsibleExtras, CollapsibleWrapUp, FastActivitySection, LastTechHandoffStrip, NoteStarterChips, StopClockBadge,
-  activityCompletionFields, activityObservationFields, applyActivityChoice, applyFindingChip, handoffFromContext, pestStarterNotes,
+  CollapsibleExtras, CollapsibleWrapUp, FastActivitySection, LastTechHandoffStrip, NoteStarterChips, PreviewGuardNotice, StagedSheetBody, StopClockBadge,
+  activityCompletionFields, activityObservationFields, applyActivityChoice, applyFindingChip, handoffFromContext, pestStarterNotes, undoSendFromContext,
 } from './FastCompleteSpeedParts';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
@@ -484,7 +484,8 @@ const stockAdvisoryOf = (data) => data?.stockAdvisory === true;
 // It runs on the plain pest report (a visit of a recurring series or a re-service: the server sends `oneTap` for no
 // other) that opens with the house mix on the sheet. A visit that starts with no products (an initial cleanout) keeps
 // the note's products read, and a lane or typed record keeps the sheet as it was.
-const oneTapOf = ({ ctx, mode }) => ctx.oneTap === true && ctx.houseMix === true && !mode;
+const isPreviewGuarded = (ctx) => Boolean(ctx?.undoSend?.enabled === true && ctx?.undoSend?.directAllowed === false);
+const oneTapOf = ({ ctx, mode }) => ctx.oneTap === true && ctx.houseMix === true && !mode && !isPreviewGuarded(ctx);
 // Typed feet count only as a whole number above 0.
 const wholeFeetOf = (text) => (/^\d+$/.test(String(text).trim()) && Number(text) > 0 ? Number(text) : null);
 
@@ -562,6 +563,7 @@ function useFastCompleteContext({
           oneTap: oneTapGateOf(data),
           stockAdvisory: stockAdvisoryOf(data),
           lastTechHandoff: handoffFromContext(data),
+          undoSend: undoSendFromContext(data),
           rating: {
             allowed: rates,
             scaleLabels: ratingContract?.scaleLabels || null,
@@ -638,7 +640,9 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
   });
   // Only the report flow renders the confirmable prompts (the edited-report
   // heads-up, a promise changed since the report was written).
-  const submission = useFastCompleteSubmit({ base, request, serviceId: service?.id, operatorId, confirmable: reportFlow, invoiceFields: completionInvoiceFields(service) });
+  const submission = useFastCompleteSubmit({
+    base, request, serviceId: service?.id, operatorId, confirmable: reportFlow, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'pest',
+  });
   const { submitting, done } = submission;
   const photoManager = usePhotoManager();
   // Another dialog a sheet opens over itself (the report flow's spray
@@ -679,7 +683,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
   }, [done, ctx.blockedReason, submission.failure, onClose, onCompleted]);
   const { requestClose: close, frameProps } = useFastCompleteCloseGuard({
     blocked: [submitting, voiceBusy, wrapChecking, tracing].some(Boolean),
-    skipWhen: [done, ctx.blockedReason, submission.failure, submission.restored],
+    skipWhen: [done, ctx.blockedReason, submission.failure, submission.restored, submission.staged],
     onClose: performClose,
   });
   closeRef.current = close;
@@ -730,9 +734,19 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
   const stop = ctx.loadError || ctx.blockedReason;
   if (stop) return <ActionFeedback error={!!ctx.loadError} className="tech-visit-feedback tech-visit-loading">{stop}</ActionFeedback>;
   if (reportFlow) {
-    return <ReportFlowForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} onOverlay={onOverlay} dictationPending={dictationPending} onDictationPending={onDictationPending} onPhotoBusy={onPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={onFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} onTracing={onTracing} onPaymentOpen={onPaymentOpen} />;
+    return (
+      <StagedSheetBody submission={submission}>
+        <PreviewGuardNotice ctx={ctx} />
+        <ReportFlowForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} onOverlay={onOverlay} dictationPending={dictationPending} onDictationPending={onDictationPending} onPhotoBusy={onPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={onFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} onTracing={onTracing} onPaymentOpen={onPaymentOpen} />
+      </StagedSheetBody>
+    );
   }
-  return <FastCompleteForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onVoiceBusy={onVoiceBusy} onWrapChecking={onWrapChecking} />;
+  return (
+    <StagedSheetBody submission={submission}>
+      <PreviewGuardNotice ctx={ctx} />
+      <FastCompleteForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onVoiceBusy={onVoiceBusy} onWrapChecking={onWrapChecking} />
+    </StagedSheetBody>
+  );
 }
 
 // The products on the sheet: the house mix it opened with, plus what the tech

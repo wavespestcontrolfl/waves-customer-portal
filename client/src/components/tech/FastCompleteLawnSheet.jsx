@@ -111,7 +111,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { CollapsibleExtras, CollapsibleWrapUp, LAWN_STARTER_NOTES, LastTechHandoffStrip, NoteStarterChips, StopClockBadge, handoffFromContext } from './FastCompleteSpeedParts';
+import { CollapsibleExtras, CollapsibleWrapUp, LAWN_STARTER_NOTES, LastTechHandoffStrip, NoteStarterChips, StagedSheetBody, StopClockBadge, handoffFromContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
@@ -373,6 +373,7 @@ const optionalContextFields = (data) => ({
   // The banner, the held lines and the rooted tick; null when the home has no hold today.
   newSod: newSodOf(data),
   lastTechHandoff: handoffFromContext(data),
+  undoSend: undoSendFromContext(data),
 });
 
 const sameText = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
@@ -1518,7 +1519,9 @@ export default function FastCompleteLawnSheet({ service, request, operatorId, ca
   const submitRequest = useMemo(() => plainErrors(request, reloadAreas, refreshPlaces), [request]);
   // `sheet` tags a saved attempt as this sheet's: its findings type matches the
   // lawn re-service sheet's, and Tech Home reopens this sheet by the tag.
-  const submission = useFastCompleteSubmit({ base, request: submitRequest, serviceId: service?.id, operatorId, sheet: 'lawn_visit', invoiceFields: completionInvoiceFields(service) });
+  const submission = useFastCompleteSubmit({
+    base, request: submitRequest, serviceId: service?.id, operatorId, sheet: 'lawn_visit', invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'lawn',
+  });
   const { submitting, done } = submission;
   // A recorded dictation clip is still being taken or transcribed. "+ Other
   // product" and Complete wait for it, so the words are not missed.
@@ -1556,7 +1559,7 @@ export default function FastCompleteLawnSheet({ service, request, operatorId, ca
   }, [done, ctx.blockedReason, submission.failure, onClose, onCompleted]);
   const { requestClose: close, frameProps } = useFastCompleteCloseGuard({
     blocked: submitting || wrapChecking,
-    skipWhen: [done, ctx.blockedReason, submission.failure, submission.restored],
+    skipWhen: [done, ctx.blockedReason, submission.failure, submission.restored, submission.staged],
     onClose: performClose,
   });
   closeRef.current = close;
@@ -1662,7 +1665,11 @@ function SheetBody({ service, request, catalog, catalogError, ctx, propertyAreas
     );
   }
   if (waiting) return waiting.framed ? <div className="tech-visit-body">{waiting.content}</div> : waiting.content;
-  return <LawnFastForm service={service} request={request} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces}  onWrapChecking={onWrapChecking} />;
+  return (
+    <StagedSheetBody submission={submission}>
+      <LawnFastForm service={service} request={request} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
+    </StagedSheetBody>
+  );
 }
 
 // The photo step's report of the confirmed assessment, plus the context's own
@@ -2085,7 +2092,8 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
   // the prompt stays, the server accepts Tetrino without it, and Complete is not held.
   const tetrinoWarnings = tetrinoWarningsOf({ scout: sheetCtx.tetrinoScout, decision: tetrinoScout, recorded: tetrinoRecorded, onSheet: tetrinoOnSheet, rows, lawnSqft });
   // While the rooted tick is saved and the holds are read again, the sheet waits (a released line is not yet back).
-  const missingReason = missingRequirement({ sodWait, tetrinoBusy: tetrinoScoutBusy, noProductOk: noProductOkOf(newSod) || tetrinoScoutOnly, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photos: progress.photos, assessed: progress.assessed, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow });
+  const previewGuard = usePreviewGuardCheck(ctx, locked);
+  const missingReason = previewGuard.missingReason(missingRequirement({ sodWait, tetrinoBusy: tetrinoScoutBusy, noProductOk: noProductOkOf(newSod) || tetrinoScoutOnly, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photos: progress.photos, assessed: progress.assessed, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }));
   const barAction = barActionFor({ missingReason, dictationPending, progress, block });
   const footerWarnings = [...limitWarningsOf(rows), ...heldPlaceWarningsOf(rows), ...tetrinoWarnings, ...missingAreaWarningsOf(rows, lawnSqft)];
   const buildBody = () => completionBody({ newSod, form, rows, ctx: sheetCtx, assessmentId, gaugeHeightIn, lawnSqft, propertyAreas: propertyAreas.data, explicitArea: propertyAreas.explicit, typed, tipsAvailable, guideCards: guideCardsOf(guide), guideChecks, chinchTap, tetrinoScout: sheetCtx.tetrinoScout && tetrinoRecorded ? tetrinoScout : null, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) });
@@ -2211,6 +2219,7 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
           <CollapsibleWrapUp wrapUp={wrapUp} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
+        {previewGuard.control}
       </div>
       <CompleteFooter
         submission={wrapUp.lock(submission)}

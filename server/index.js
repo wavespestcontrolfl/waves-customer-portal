@@ -1902,6 +1902,25 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
       require('./services/lawn-visit-delivery').scheduleRecovery(require('./utils/scheduled-cron'));
     }
 
+    // 60s Undo Send closeout sweep (GATE_FAST_COMPLETE_UNDO_SEND): drains due
+    // staged_service_completions every 5s even if the gate toggles off mid-window so
+    // an already-staged closeout never strands. No-op when table is empty/absent.
+    if (config.nodeEnv !== 'test') {
+      let stagedSweepRunning = false;
+      const stagedSweepTimer = setInterval(async () => {
+        if (stagedSweepRunning) return;
+        stagedSweepRunning = true;
+        try {
+          await require('./services/staged-service-completion').sweepDueStagedCompletions();
+        } catch (err) {
+          logger.error(`[staged-complete] sweep failed: ${err.message}`);
+        } finally {
+          stagedSweepRunning = false;
+        }
+      }, 5000);
+      if (typeof stagedSweepTimer.unref === 'function') stagedSweepTimer.unref();
+    }
+
     // Weekly: recompute all assessment analytics (product efficacy, protocol
     // performance, benchmarks, contradictions). Sunday 4 AM ET via node-cron —
     // the old setInterval(7 days) reset on every boot, and Railway redeploys

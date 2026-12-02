@@ -1,0 +1,321 @@
+// @vitest-environment jsdom
+// client/src/hooks/useUndoSendStage.test.jsx
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import useUndoSendStage, { computeSecondsLeft } from './useUndoSendStage';
+import useFastCompleteSubmit from './useFastCompleteSubmit';
+
+const attemptStore = vi.hoisted(() => new Map());
+
+vi.mock('../lib/completion-resume-store', () => ({
+  getFastCompletionAttempt: vi.fn(async (serviceId, operatorId) => {
+    const attempt = attemptStore.get(`${operatorId}:${serviceId}`) || null;
+    return { available: true, attempt };
+  }),
+  putFastCompletionAttempt: vi.fn(async (serviceId, operatorId, doc) => {
+    attemptStore.set(`${operatorId}:${serviceId}`, doc);
+    return true;
+  }),
+  deleteFastCompletionAttempt: vi.fn(async (serviceId, operatorId, expectedBody) => {
+    const key = `${operatorId}:${serviceId}`;
+    const cur = attemptStore.get(key);
+    if (!cur || JSON.stringify(cur.body) === JSON.stringify(expectedBody)) {
+      attemptStore.delete(key);
+    }
+    return true;
+  }),
+  hasFastCompletionMarker: vi.fn(() => false),
+}));
+
+describe('computeSecondsLeft', () => {
+  test('clamps countdown cleanly between 0 and 120 seconds', () => {
+    const now = Date.parse('2026-12-02T10:00:00.000Z');
+    expect(computeSecondsLeft('2026-12-02T10:00:45.000Z', now)).toBe(45);
+    expect(computeSecondsLeft('2026-12-02T09:59:50.000Z', now)).toBe(0);
+    expect(computeSecondsLeft(null, now)).toBe(0);
+  });
+});
+
+describe('useUndoSendStage', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('binds cancel and flush requests to stageId and returns flush result', async () => {
+    const request = vi.fn(async (url) => {
+      if (url.endsWith('/stage-complete')) {
+        return {
+          ok: true,
+          staged: {
+            id: 'stg-1',
+            status: 'pending',
+            sendAfter: '2026-12-02T10:01:00.000Z',
+          },
+        };
+      }
+      if (url.endsWith('/stage-complete/cancel')) {
+        return { ok: true, cancelled: true, staged: { id: 'stg-1', status: 'cancelled' } };
+      }
+      if (url.endsWith('/stage-complete/flush')) {
+        return { success: true, serviceRecordId: 'rec-99', invoiceId: 'inv-5', customerText: 'Sent!' };
+      }
+      return { ok: true, staged: null };
+    });
+
+    const onCommitted = vi.fn();
+    const onCancelled = vi.fn();
+    const { result } = renderHook(() => useUndoSendStage({
+      base: '/admin/dispatch/svc-1',
+      request,
+      serviceId: 'svc-1',
+      undoSend: { enabled: true, holdSeconds: 60, directAllowed: true, serviceLine: 'pest', pending: null },
+      serviceLine: 'pest',
+      onCommitted,
+      onCancelled,
+    }));
+
+    await act(async () => {
+      await result.current.stageSubmit({ body: { technicianNotes: 'Treated' }, summary: 'Done' });
+    });
+    expect(result.current.staged?.id).toBe('stg-1');
+
+    await act(async () => {
+      await result.current.cancelStaged();
+    });
+    expect(result.current.staged).toBeNull();
+    expect(request).toHaveBeenCalledWith(
+      '/admin/dispatch/svc-1/stage-complete/cancel',
+      { method: 'POST', body: JSON.stringify({ stageId: 'stg-1' }) },
+    );
+    expect(onCancelled).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await result.current.stageSubmit({ body: { technicianNotes: 'Updated' }, summary: 'Done v2' });
+    });
+    await act(async () => {
+      await result.current.flushStaged();
+    });
+    expect(request).toHaveBeenCalledWith(
+      '/admin/dispatch/svc-1/stage-complete/flush',
+      { method: 'POST', body: JSON.stringify({ stageId: 'stg-1' }) },
+    );
+    expect(onCommitted).toHaveBeenCalledWith(expect.objectContaining({
+      summary: 'Done v2',
+      customerText: 'Sent!',
+      response: expect.objectContaining({ serviceRecordId: 'rec-99', invoiceId: 'inv-5' }),
+    }));
+  });
+
+  test('polls at a steady 2s interval and preserves full completion result on automatic commit', async () => {
+    let polls = 0;
+    const request = vi.fn(async (url) => {
+      if (url.includes('/stage-complete/status')) {
+        polls += 1;
+        if (polls === 1) {
+          return { ok: true, staged: { id: 'stg-2', status: 'committing', sendAfter: '2026-12-02T10:00:05.000Z' } };
+        }
+        return {
+          ok: true,
+          staged: {
+            id: 'stg-2',
+            status: 'committed',
+            serviceRecordId: 'rec-22',
+            result: { success: true, serviceRecordId: 'rec-22', invoiceId: 'inv-22', customerText: 'Delivered' },
+          },
+        };
+      }
+      return {};
+    });
+    const onCommitted = vi.fn();
+
+    renderHook(() => useUndoSendStage({
+      base: '/admin/dispatch/svc-2',
+      request,
+      serviceId: 'svc-2',
+      undoSend: {
+        enabled: true,
+        holdSeconds: 60,
+        directAllowed: true,
+        pending: { id: 'stg-2', status: 'pending', sendAfter: '2026-12-02T10:00:05.000Z' },
+      },
+      onCommitted,
+    }));
+
+    // Countdown ends at 5.25s -> 1st poll returns committing
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5300);
+    });
+    expect(polls).toBe(1);
+    expect(request).toHaveBeenCalledWith('/admin/dispatch/svc-2/stage-complete/status?stageId=stg-2');
+    // Interval is strictly 2000ms, NOT 250ms
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(polls).toBe(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(polls).toBe(2);
+    expect(onCommitted).toHaveBeenCalledWith(expect.objectContaining({
+      customerText: 'Delivered',
+      response: expect.objectContaining({ serviceRecordId: 'rec-22', invoiceId: 'inv-22' }),
+    }));
+  });
+
+  test('hands off confirmable 409 prompts back to confirmation flow', async () => {
+    const request = vi.fn(async (url) => {
+      if (url.includes('/stage-complete/status')) {
+        return {
+          ok: true,
+          staged: {
+            id: 'stg-3',
+            status: 'failed',
+            resultStatus: 409,
+            result: { code: 'report_rules_review', message: 'Check report wording' },
+            submittedBody: { idempotencyKey: 'k3', technicianNotes: 'Edited report' },
+          },
+        };
+      }
+      if (url.endsWith('/stage-complete/cancel')) return { ok: true, cancelled: true };
+      return {};
+    });
+    const onConfirmPrompt = vi.fn();
+
+    renderHook(() => useUndoSendStage({
+      base: '/admin/dispatch/svc-3',
+      request,
+      serviceId: 'svc-3',
+      confirmable: true,
+      undoSend: {
+        enabled: true,
+        holdSeconds: 60,
+        directAllowed: true,
+        pending: { id: 'stg-3', status: 'committing', sendAfter: '2026-12-02T10:00:00.000Z' },
+      },
+      onConfirmPrompt,
+    }));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(onConfirmPrompt).toHaveBeenCalledWith({
+      code: 'report_rules_review',
+      message: 'Check report wording',
+      body: { idempotencyKey: 'k3', technicianNotes: 'Edited report' },
+      summary: '',
+    });
+    expect(request).toHaveBeenCalledWith(
+      '/admin/dispatch/svc-3/stage-complete/cancel',
+      { method: 'POST', body: JSON.stringify({ stageId: 'stg-3' }) },
+    );
+  });
+
+  test('discards late status responses after switching visits', async () => {
+    let resolveLatePoll;
+    const request = vi.fn(() => new Promise((resolve) => { resolveLatePoll = resolve; }));
+    const onCommitted = vi.fn();
+
+    const { rerender } = renderHook(
+      ({ serviceId }) => useUndoSendStage({
+        base: `/admin/dispatch/${serviceId}`,
+        request,
+        serviceId,
+        operatorId: 'op-1',
+        undoSend: {
+          enabled: true,
+          holdSeconds: 60,
+          pending: { id: `stg-${serviceId}`, status: 'committing', sendAfter: '2026-12-02T10:00:00.000Z' },
+        },
+        onCommitted,
+      }),
+      { initialProps: { serviceId: 'svc-a' } },
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(request).toHaveBeenCalledWith('/admin/dispatch/svc-a/stage-complete/status?stageId=stg-svc-a');
+
+    rerender({ serviceId: 'svc-b' });
+    await act(async () => {
+      resolveLatePoll({ ok: true, staged: { id: 'stg-svc-a', scheduledServiceId: 'svc-a', status: 'committed' } });
+    });
+    expect(onCommitted).not.toHaveBeenCalled();
+  });
+});
+
+describe('useFastCompleteSubmit staged reopen draft preservation', () => {
+  beforeEach(() => {
+    attemptStore.clear();
+  });
+
+  test('keeps attempt across staging, restores submittedBody before cancelling on reopen, and clears on commit', async () => {
+    const callOrder = [];
+    const stagedPayload = {
+      idempotencyKey: 'k-reopen',
+      technicianNotes: 'Custom treatment note',
+      chemicals: [{ productId: 'chem-1', amount: '2 oz' }],
+      photos: [{ key: 'p1.jpg' }],
+    };
+    const request = vi.fn(async (url) => {
+      if (url.endsWith('/stage-complete')) {
+        callOrder.push('stage');
+        return {
+          ok: true,
+          staged: {
+            id: 'stg-r1',
+            status: 'pending',
+            sendAfter: '2026-12-02T10:01:00.000Z',
+            submittedBody: stagedPayload,
+          },
+        };
+      }
+      if (url.endsWith('/stage-complete/cancel')) {
+        callOrder.push('cancel');
+        // Exact draft must already be persisted locally before server cancel fires.
+        expect(attemptStore.get('op-1:svc-reopen')?.body).toEqual(stagedPayload);
+        return { ok: true, cancelled: true, staged: { id: 'stg-r1', status: 'cancelled', submittedBody: stagedPayload } };
+      }
+      return {};
+    });
+
+    // Simulate reopening on a fresh instance (or cleared IDB) where server holds submittedBody
+    const { result } = renderHook(() => useFastCompleteSubmit({
+      base: '/admin/dispatch/svc-reopen',
+      request,
+      serviceId: 'svc-reopen',
+      operatorId: 'op-1',
+      undoSend: {
+        enabled: true,
+        acceptNew: true,
+        holdSeconds: 60,
+        pending: {
+          id: 'stg-r1',
+          status: 'pending',
+          idempotencyKey: 'k-reopen',
+          sendAfter: '2026-12-02T10:01:00.000Z',
+          submittedBody: stagedPayload,
+        },
+      },
+    }));
+
+    await act(async () => {});
+    expect(result.current.staged?.id).toBe('stg-r1');
+    expect(result.current.restored).toBe(false);
+
+    await act(async () => {
+      await result.current.cancelStaged();
+    });
+    expect(callOrder).toEqual(['cancel']);
+    expect(result.current.staged).toBeNull();
+    expect(result.current.restored).toBe(true);
+    expect(result.current.retryPending).toBe(true);
+    expect(result.current.hasPendingBody()).toBe(true);
+    expect(attemptStore.get('op-1:svc-reopen')?.body).toEqual(stagedPayload);
+  });
+});

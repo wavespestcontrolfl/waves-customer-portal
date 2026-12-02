@@ -793,7 +793,7 @@ export function CompleteFooter({ submission, missingReason, warn, warnings = [],
 // Nothing on a sheet is editable while it checks for a saved attempt, while
 // a save is in flight, or while an attempt is unresolved or refused for good.
 export function submissionHolds(submission) {
-  return submission.recovering || submission.submitting || submission.failure !== null;
+  return submission.recovering || submission.submitting || submission.stageBusy || !!submission.staged || submission.failure !== null;
 }
 
 // A refusal the server gave a recovered attempt stays on screen when the

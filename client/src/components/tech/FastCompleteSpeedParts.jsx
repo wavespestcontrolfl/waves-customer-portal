@@ -8,9 +8,10 @@
 // - quickAmountsForUnit: unit-appropriate 1-tap preset amounts (zero keypad typing)
 import React, { useEffect, useState } from 'react';
 import { formatETDateOnly } from '../../lib/timezone';
+import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
 import FastCompleteWrapUp from './FastCompleteWrapUp';
 import { Chip } from './FastCompleteParts';
-import { Button, cn } from '../ui';
+import { ActionFeedback, Button, cn } from '../ui';
 import '../../styles/tech-workflow.css';
 
 export const PEST_FINDING_CHIPS = ['Ants', 'Roaches', 'Wasps', 'Spiders', 'Silverfish', 'Fire ants'];
@@ -66,6 +67,114 @@ export function StopClockBadge({ since, service, standardMinutes }) {
 
 export function handoffFromContext(data) {
   return data?.lastTechHandoff && typeof data.lastTechHandoff === 'object' ? data.lastTechHandoff : null;
+}
+
+export function undoSendFromContext(data) {
+  return data?.undoSend && typeof data.undoSend === 'object' ? data.undoSend : null;
+}
+
+function undoBarState({ staged, secondsLeft, error }) {
+  const committing = staged.status === 'committing' || (staged.status === 'pending' && secondsLeft === 0);
+  const failed = staged.status === 'failed';
+  if (failed) {
+    return {
+      committing: false,
+      failed: true,
+      heading: 'Could not send held closeout',
+      detail: error || staged.lastError || 'Edit the closeout and try sending again.',
+    };
+  }
+  return {
+    committing,
+    failed: false,
+    heading: committing ? 'Sending report and finishing closeout…' : `Report and auto-billing held (${secondsLeft}s)`,
+    detail: 'You can go back to edit before the customer gets a text or charge.',
+  };
+}
+
+export function UndoSendCountdownBar({ staged, onCancel, onFlush, busy = false, error = '' }) {
+  const [secondsLeft, setSecondsLeft] = useState(() => computeSecondsLeft(staged?.sendAfter));
+  useEffect(() => {
+    setSecondsLeft(computeSecondsLeft(staged?.sendAfter));
+    if (!staged?.sendAfter || staged.status !== 'pending') return undefined;
+    const iv = setInterval(() => setSecondsLeft(computeSecondsLeft(staged.sendAfter)), 250);
+    return () => clearInterval(iv);
+  }, [staged?.sendAfter, staged?.status]);
+
+  if (!staged) return null;
+  const { committing, failed, heading, detail } = undoBarState({ staged, secondsLeft, error });
+  const locked = busy || committing;
+
+  return (
+    <section className={cn('tech-undo-bar', failed && 'tech-undo-bar--failed')} role="status" aria-label="Undo send countdown">
+      <div className="tech-undo-bar-head">
+        <strong className="tech-undo-bar-title">{heading}</strong>
+        {!failed && !committing && (
+          <span className="tech-undo-bar-timer" aria-live="polite">{`${secondsLeft}s`}</span>
+        )}
+      </div>
+      <p className="tech-visit-muted tech-undo-bar-detail">{detail}</p>
+      {error && !failed && <ActionFeedback error className="tech-visit-feedback">{error}</ActionFeedback>}
+      <div className="tech-undo-bar-actions">
+        <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={onCancel}>
+          {failed ? 'Back to edit' : 'Undo / Edit'}
+        </Button>
+        {!failed && (
+          <Button type="button" variant="primary" className="tech-visit-action" loading={locked} disabled={locked} onClick={onFlush}>
+            Send now
+          </Button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function StagedSheetBody({ submission, children }) {
+  const staged = submission?.staged || null;
+  return (
+    <>
+      {staged ? (
+        <UndoSendCountdownBar
+          staged={staged}
+          onCancel={submission.cancelStaged}
+          onFlush={submission.flushStaged}
+          busy={submission.submitting || submission.stageBusy}
+          error={submission.stageError || submission.error}
+        />
+      ) : null}
+      <div className={staged ? 'tech-visit-staged-hidden' : undefined} aria-hidden={staged ? 'true' : undefined}>
+        {children}
+      </div>
+    </>
+  );
+}
+
+export function PreviewGuardNotice({ ctx }) {
+  if (!(ctx?.undoSend?.enabled === true && ctx?.undoSend?.directAllowed === false)) return null;
+  return (
+    <div className="tech-preview-guard" role="note" aria-label="New technician preview guard">
+      New technician preview guard (first 30 days): full report preview stays required before sending.
+    </div>
+  );
+}
+
+export function usePreviewGuardCheck(ctx, locked = false) {
+  const required = ctx?.undoSend?.enabled === true && ctx?.undoSend?.directAllowed === false;
+  const [checked, setChecked] = useState(false);
+  const holdReason = required && !checked ? 'Confirm report details reviewed above before sending.' : '';
+  const missingReason = (baseReason) => baseReason || holdReason;
+  const control = required ? (
+    <label className="tech-preview-guard tech-preview-guard--check">
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={locked}
+        onChange={(e) => setChecked(e.target.checked)}
+      />
+      <span>First 30 days: I reviewed notes, products, and amounts for the customer report.</span>
+    </label>
+  ) : null;
+  return { required, checked, holdReason, missingReason, control };
 }
 
 export function LastTechHandoffStrip({ handoff }) {

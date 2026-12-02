@@ -4098,6 +4098,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
       ...ctx,
       ...(taurusYearly ? { taurusYearly } : {}),
       ...await require('../services/closeout-handoff').handoffContextField(db, ctx),
+      ...await require('../services/staged-service-completion').undoSendContextField(db, ctx, req, 'pest'),
       // The pest Fast Complete sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
       wrapUp: true,
       ...(gates.oneTapReportLive()
@@ -4186,6 +4187,103 @@ router.post('/:reportNoteServiceId/pest-recap/report-note', reportOwnNoteGate, r
     res.json({
       ok: true, text, source, ...(reason ? { reason } : {}),
     });
+  } catch (err) { next(err); }
+});
+
+// GATE_FAST_COMPLETE_UNDO_SEND: dark gate ahead of 60s server-held Undo Send routes.
+// Off = 404 { enabled: false } with zero DB queries. Uses :stageCompleteServiceId (not :serviceId)
+// so router.param('serviceId') never loads visits when gated off.
+const fastCompleteUndoSendGate = (_req, res, next) => (
+  require('../services/staged-service-completion').isUndoSendGateLive()
+    ? next()
+    : res.status(404).json({ enabled: false })
+);
+
+async function resolveStageCompleteService(req, res) {
+  const id = req.params.stageCompleteServiceId;
+  if (!require('../services/reservice-office-request').isUuid(id)) {
+    res.status(404).json({ error: 'Service not found', code: 'not_found' });
+    return null;
+  }
+  req.params.serviceId = id;
+  if (!(await assertRecapOwnership(req, res))) return null;
+  return id;
+}
+
+async function resolveExistingOrLiveStageService(req, res) {
+  const id = req.params.stageCompleteServiceId;
+  if (!require('../services/reservice-office-request').isUuid(id)) {
+    res.status(404).json({ error: 'Service not found', code: 'not_found' });
+    return null;
+  }
+  req.params.serviceId = id;
+  if (!(await assertRecapOwnership(req, res))) return null;
+  const stagedSvc = require('../services/staged-service-completion');
+  const gateLive = stagedSvc.isUndoSendGateLive();
+  if (!gateLive && !(await stagedSvc.hasAnyStagedRow({ scheduledServiceId: id }))) {
+    res.status(404).json({ enabled: false });
+    return null;
+  }
+  return id;
+}
+
+router.post('/:stageCompleteServiceId/stage-complete', fastCompleteUndoSendGate, async (req, res, next) => {
+  try {
+    const id = await resolveStageCompleteService(req, res);
+    if (!id) return;
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const { serviceLine = null, ...completionBody } = body;
+    const result = await require('../services/staged-service-completion').stageServiceCompletion({
+      scheduledServiceId: id,
+      actor: { techRole: req.techRole, technicianId: req.technicianId, technician: req.technician },
+      serviceLine: typeof serviceLine === 'string' && serviceLine.trim() ? serviceLine.trim() : null,
+      body: completionBody,
+      idempotencyKey: completionBody.idempotencyKey || req.get('Idempotency-Key') || null,
+    });
+    res.status(result.status).json(result.body);
+  } catch (err) { next(err); }
+});
+
+router.post('/:stageCompleteServiceId/stage-complete/cancel', async (req, res, next) => {
+  try {
+    const id = await resolveExistingOrLiveStageService(req, res);
+    if (!id) return;
+    const stageId = req.body?.stageId || null;
+    const result = await require('../services/staged-service-completion').cancelStagedCompletion({
+      scheduledServiceId: id,
+      stageId,
+    });
+    res.status(result.status).json(result.body);
+  } catch (err) { next(err); }
+});
+
+router.post('/:stageCompleteServiceId/stage-complete/flush', async (req, res, next) => {
+  try {
+    const id = await resolveExistingOrLiveStageService(req, res);
+    if (!id) return;
+    const stageId = req.body?.stageId || null;
+    const result = await require('../services/staged-service-completion').flushStagedCompletion({
+      scheduledServiceId: id,
+      stageId,
+    });
+    res.status(result.status).json(result.body);
+  } catch (err) { next(err); }
+});
+
+router.get('/:stageCompleteServiceId/stage-complete/status', async (req, res, next) => {
+  try {
+    const id = await resolveExistingOrLiveStageService(req, res);
+    if (!id) return;
+    const rawStageId = typeof req.query?.stageId === 'string' ? req.query.stageId.trim() : '';
+    if (rawStageId && !require('../services/reservice-office-request').isUuid(rawStageId)) {
+      res.json({ ok: true, staged: null });
+      return;
+    }
+    const staged = await require('../services/staged-service-completion').getStagedCompletionStatus({
+      scheduledServiceId: id,
+      stageId: rawStageId || null,
+    });
+    res.json({ ok: true, staged });
   } catch (err) { next(err); }
 });
 
@@ -5033,6 +5131,7 @@ router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
       enabled: true,
       ...body,
       ...await require('../services/closeout-handoff').handoffContextField(db, body, 'tree_shrub'),
+      ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'tree_shrub'),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
     });
   } catch (err) { next(err); }
@@ -5164,6 +5263,7 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
       enabled: true,
       ...body,
       ...await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn'),
+      ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'lawn'),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
     });
   } catch (err) { next(err); }

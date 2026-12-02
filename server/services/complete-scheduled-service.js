@@ -3531,6 +3531,11 @@ async function settleHoldAfterUnsuccessfulCloseout(svc, visitOutcome) {
 const payloadProductIds = (products) => (Array.isArray(products) ? products : []).map((p) => p?.productId).filter(Boolean);
 const payloadProductNames = (products) => (Array.isArray(products) ? products : []).map((p) => p?.name || p?.product_name).filter(Boolean);
 
+function resolveCompletionEndedAt(packetRecords, packetContext, completionInput) {
+  if (packetRecords) return finiteDate(packetContext.completionAt) || new Date();
+  return finiteDate(completionInput && completionInput.capturedCompletedAt) || new Date();
+}
+
 async function completeScheduledService(completionInput, packetContext = null) {
   // Internal packet context is supplied separately from the HTTP body. All
   // member writes share its OUTER transaction; no member starts post-commit
@@ -7715,9 +7720,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
               correctionPreservedMidFlight = true;
             }
           }
-          const completionEndedAt = packetRecords
-            ? (finiteDate(packetContext.completionAt) || new Date())
-            : new Date();
+          const completionEndedAt = resolveCompletionEndedAt(packetRecords, packetContext, completionInput);
           completionWallClockAt = completionEndedAt;
           // Backfill: the service happened on its scheduled day — stamp the
           // record (and everything keyed off it: activity-score dates, the

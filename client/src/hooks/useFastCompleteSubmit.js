@@ -36,6 +36,7 @@
 // keeps the in-memory submit above.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { shouldResetCompletionIdempotencyKey } from '../lib/completion-idempotency';
+import useUndoSendStage from './useUndoSendStage';
 import {
   deleteFastCompletionAttempt,
   getFastCompletionAttempt,
@@ -118,8 +119,40 @@ function sameScope(left, right) {
     && left.operatorId === right.operatorId;
 }
 
+function normalizeStagedDraft(rawDraft, staged, fallbackKey) {
+  if (!rawDraft || typeof rawDraft !== 'object') return null;
+  if (rawDraft.idempotencyKey) return rawDraft;
+  return { ...rawDraft, idempotencyKey: staged?.idempotencyKey || fallbackKey || genIdempotencyKey() };
+}
+
+async function persistReopenedDraftBeforeCancel({
+  scope,
+  draftBody,
+  expectedBody,
+  summary,
+  sheet,
+}) {
+  if (!scope.serviceId || !scope.operatorId) return { ok: true, draft: draftBody };
+  if (JSON.stringify(expectedBody) === JSON.stringify(draftBody)) return { ok: true, draft: draftBody };
+  const stored = await putFastCompletionAttempt(scope.serviceId, scope.operatorId, {
+    body: draftBody,
+    summary,
+    expectedBody,
+    sheet,
+  });
+  if (stored) return { ok: true, draft: draftBody };
+  const observed = await getFastCompletionAttempt(scope.serviceId, scope.operatorId);
+  if (observed.available && JSON.stringify(observed.attempt?.body) === JSON.stringify(draftBody)) {
+    return { ok: true, draft: draftBody };
+  }
+  return {
+    ok: false,
+    error: 'Could not save your held report back to this device before undoing. Wait for storage or tap Send now.',
+  };
+}
+
 export default function useFastCompleteSubmit({
-  base, request, serviceId, operatorId, confirmable = false, sheet = '', invoiceFields = null,
+  base, request, serviceId, operatorId, confirmable = false, sheet = '', invoiceFields = null, undoSend = null, serviceLine = null,
 }) {
   // The visit's invoice fields (lib/completion-invoice-fields.js), the same
   // ones the full form posts. Read when a NEW body is built; a held, retried
@@ -131,6 +164,8 @@ export default function useFastCompleteSubmit({
   const pendingSummaryRef = useRef('');
   const rejectedBodyRef = useRef(null);
   const persistedBodyRef = useRef(null);
+  const stagedStoredBodyRef = useRef(null);
+  const clearSettledRef = useRef(null);
   const inFlight = useRef(false);
   const scopeRef = useRef(scopeOf(serviceId, operatorId, 0));
   const storageWarningSeenRef = useRef(false);
@@ -154,6 +189,98 @@ export default function useFastCompleteSubmit({
   const [rejectedCopy, setRejectedCopy] = useState(false);
   // Bumped by Try again on an unreadable saved attempt: the read runs again.
   const [readTick, setReadTick] = useState(0);
+  const undoStage = useUndoSendStage({
+    base,
+    request,
+    serviceId,
+    operatorId,
+    confirmable,
+    undoSend,
+    serviceLine,
+    beforeCancel: async ({ staged, reopened }) => {
+      if (!reopened) return { ok: true };
+      const normalized = normalizeStagedDraft(
+        staged?.submittedBody || persistedBodyRef.current || pendingBodyRef.current,
+        staged,
+        keyRef.current,
+      );
+      if (!normalized) return { ok: true };
+      const saved = await persistReopenedDraftBeforeCancel({
+        scope: scopeRef.current,
+        draftBody: normalized,
+        expectedBody: persistedBodyRef.current,
+        summary: pendingSummaryRef.current || staged?.serviceLine || '',
+        sheet,
+      });
+      if (saved.ok) persistedBodyRef.current = saved.draft;
+      return saved;
+    },
+    onCommitted: ({ summary, customerText, response }) => {
+      const scope = scopeRef.current;
+      const storedToClear = stagedStoredBodyRef.current || persistedBodyRef.current;
+      stagedStoredBodyRef.current = null;
+      pendingBodyRef.current = null;
+      pendingSummaryRef.current = '';
+      setRestored(false);
+      setFailure(null);
+      setError('');
+      setErrorCode('');
+      setDone({ summary, customerText, response });
+      if (storedToClear && clearSettledRef.current) {
+        void clearSettledRef.current(scope, storedToClear).then((cleared) => {
+          if (!sameScope(scopeRef.current, scope)) return;
+          persistedBodyRef.current = null;
+          if (!cleared) setDone((prev) => (prev ? { ...prev, ...savedNotice(false) } : prev));
+        });
+      } else {
+        persistedBodyRef.current = null;
+      }
+    },
+    onCancelled: ({ staged, reopened } = {}) => {
+      if (!reopened) {
+        const scope = scopeRef.current;
+        const storedToClear = stagedStoredBodyRef.current || persistedBodyRef.current;
+        stagedStoredBodyRef.current = null;
+        pendingBodyRef.current = null;
+        pendingSummaryRef.current = '';
+        keyRef.current = genIdempotencyKey();
+        setRestored(false);
+        if (storedToClear && clearSettledRef.current) {
+          void clearSettledRef.current(scope, storedToClear).then(() => {
+            if (sameScope(scopeRef.current, scope)) persistedBodyRef.current = null;
+          });
+        } else {
+          persistedBodyRef.current = null;
+        }
+        return;
+      }
+      const restoredDraft = normalizeStagedDraft(
+        staged?.submittedBody || persistedBodyRef.current || pendingBodyRef.current,
+        staged,
+        keyRef.current,
+      );
+      if (!restoredDraft) {
+        keyRef.current = genIdempotencyKey();
+        return;
+      }
+      stagedStoredBodyRef.current = restoredDraft;
+      persistedBodyRef.current = restoredDraft;
+      pendingBodyRef.current = restoredDraft;
+      keyRef.current = restoredDraft.idempotencyKey;
+      setRestored(true);
+      setFailure('retry');
+      setError('Your held closeout was cancelled before sending. Tap Retry completion to send it again, or Discard saved retry to start over.');
+    },
+    onConfirmPrompt: ({ code, message, body, summary }) => {
+      pendingBodyRef.current = body;
+      pendingSummaryRef.current = summary || '';
+      if (body?.idempotencyKey) keyRef.current = body.idempotencyKey;
+      setFailure(null);
+      setError('');
+      setErrorCode('');
+      setPrompt({ code, message });
+    },
+  });
 
   // A scope change invalidates every late read and response from the previous
   // operator/visit. Its durable row remains available to that original scope.
@@ -163,6 +290,7 @@ export default function useFastCompleteSubmit({
     keyRef.current = genIdempotencyKey();
     rejectedBodyRef.current = null;
     persistedBodyRef.current = null;
+    stagedStoredBodyRef.current = null;
     pendingBodyRef.current = null;
     pendingSummaryRef.current = '';
     inFlight.current = false;
@@ -247,6 +375,7 @@ export default function useFastCompleteSubmit({
     if (await clearStored(scope, storedBody)) return true;
     return !(await stillStored());
   }, [clearStored]);
+  clearSettledRef.current = clearSettled;
 
   // A refused request whose copy would not delete is marked refused in place
   // (best effort: storage that refused the delete may refuse this too), so a
@@ -355,6 +484,27 @@ export default function useFastCompleteSubmit({
     setErrorCode(shown.code);
   }, [settleCopy, confirmable]);
 
+  const clearRejectedBeforeSend = useCallback(async (scope) => {
+    const rejectedBody = rejectedBodyRef.current;
+    if (!rejectedBody) return true;
+    const removed = await clearStored(scope, rejectedBody);
+    if (!sameScope(scopeRef.current, scope)) return false;
+    if (!removed) {
+      const current = await getFastCompletionAttempt(scope.serviceId, scope.operatorId);
+      if (!sameScope(scopeRef.current, scope)) return false;
+      if (!current.available || JSON.stringify(current.attempt?.body) === JSON.stringify(rejectedBody)) {
+        pendingBodyRef.current = null;
+        pendingSummaryRef.current = '';
+        setError('Could not clear the rejected completion on this device. Try sending again when device storage is available.');
+        return false;
+      }
+    }
+    rejectedBodyRef.current = null;
+    persistedBodyRef.current = null;
+    setRejectedCopy(false);
+    return true;
+  }, [clearStored]);
+
   const submit = useCallback(async (buildBody, summary) => {
     if (inFlight.current || recovering) return;
     const scope = scopeRef.current;
@@ -368,41 +518,30 @@ export default function useFastCompleteSubmit({
     setError('');
     setErrorCode('');
     setPrompt(null);
-    // The row this send stands on (none when nothing was persisted): fixed
-    // again once its body is persisted.
     let storedBody = persistedBodyRef.current;
 
     try {
-      if (rejectedBodyRef.current) {
-        const rejectedBody = rejectedBodyRef.current;
-        const removed = await clearStored(scope, rejectedBody);
-        if (!sameScope(scopeRef.current, scope)) return;
-        if (!removed) {
-          const current = await getFastCompletionAttempt(scope.serviceId, scope.operatorId);
-          if (!sameScope(scopeRef.current, scope)) return;
-          if (!current.available || JSON.stringify(current.attempt?.body) === JSON.stringify(rejectedBody)) {
-            pendingBodyRef.current = null;
-            pendingSummaryRef.current = '';
-            setError('Could not clear the rejected completion on this device. Try sending again when device storage is available.');
-            return;
-          }
-        }
-        rejectedBodyRef.current = null;
-        persistedBodyRef.current = null;
-        setRejectedCopy(false);
-      }
+      if (!(await clearRejectedBeforeSend(scope))) return;
       // Persist the exact held body, including photos, before network.
       const persistence = await persistPrepared(scope, body, heldSummary);
       if (persistence !== 'send') return;
       storedBody = persistedBodyRef.current;
+      if (undoStage.acceptNew) {
+        await undoStage.stageSubmit({ body, summary: heldSummary });
+        if (!sameScope(scopeRef.current, scope)) return;
+        stagedStoredBodyRef.current = storedBody;
+        pendingBodyRef.current = null;
+        pendingSummaryRef.current = '';
+        setRestored(false);
+        setFailure(null);
+        return;
+      }
       const result = await request(`${base}/complete`, { method: 'POST', body: JSON.stringify(body) });
       const cleared = await clearSettled(scope, storedBody);
       if (!sameScope(scopeRef.current, scope)) return;
       pendingBodyRef.current = null;
       pendingSummaryRef.current = '';
       setFailure(null);
-      // customerText: what the server says it sent the customer (the pest
-      // sheet's fixed re-service text), shown on the saved view.
       setDone({ summary: heldSummary, customerText: result?.customerText || null, response: result || null, ...savedNotice(cleared) });
     } catch (err) {
       await settleFailure(err, scope, body, heldSummary, storedBody);
@@ -412,7 +551,7 @@ export default function useFastCompleteSubmit({
         inFlight.current = false;
       }
     }
-  }, [base, request, recovering, clearStored, clearSettled, persistPrepared, settleFailure]);
+  }, [base, request, recovering, clearRejectedBeforeSend, clearSettled, persistPrepared, settleFailure, undoStage]);
 
   const retry = useCallback(() => {
     if (!pendingBodyRef.current) return;
@@ -476,7 +615,13 @@ export default function useFastCompleteSubmit({
   }, [clearStored, failure]);
 
   return {
-    recovering, restored, submitting, error, errorCode, failure, done, prompt, storageWarning, rejectedCopy,
+    recovering, submitting, error, errorCode, failure, done, prompt, storageWarning, rejectedCopy,
+    restored: restored && !undoStage.staged,
+    staged: undoStage.staged,
+    stageBusy: undoStage.stageBusy,
+    stageError: undoStage.stageError,
+    cancelStaged: undoStage.cancelStaged,
+    flushStaged: undoStage.flushStaged,
     submit, retry, confirm, discard, dismissPrompt: discard,
     recheck: () => setReadTick((tick) => tick + 1),
     pendingSummary: pendingSummaryRef.current,
