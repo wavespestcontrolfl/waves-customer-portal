@@ -244,8 +244,7 @@ CI against the migrated DB; warnings block):
   for every IB query (prod outage 2026-09-03, `search_ib_history` behind
   `GATE_IB_THREADS` — route suites mock the SDK, so only the
   `admin-intelligence-bar-tool-definitions` suite catches it).
-- **Response shape**: return a JSON-serializable, non-empty plain object —
-  never a bare Knex builder or scalar.
+- **Response shape & strict schemas**: return a JSON-serializable, non-empty plain object — never a bare Knex builder or scalar. Keep tool outputs bounded, and encode parameter constraints once in the JSON schema (`type`, `enum`, `required`, `additionalProperties: false`) instead of duplicating tool rules in system prompts or brittle few-shot examples.
 - Wrap uncertain tables/columns in try/catch and declare them
   `optionalTables` / `optionalColumns` — don't crash a tool module on one
   bad query (CLAUDE.md rule 6).
