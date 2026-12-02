@@ -23,6 +23,7 @@ client/public/__stub/
 
 # Task-local test credentials and browser artifacts
 .local/
+.pr-shots/
 .ui-verify/
 
 # Local synthetic UI verification fixtures and screenshots
