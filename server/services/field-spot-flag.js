@@ -92,13 +92,15 @@ async function writeSpotFlagLead(k, { completed, clean, actor }) {
   await k('lead_activities').insert({
     lead_id: leadId,
     activity_type: 'created',
-    description: `Field spot & flag by ${actorName}: ${clean.label}`,
+    description: clean.note
+      ? `Field spot & flag by ${actorName}: ${clean.label} - ${clean.note}`
+      : `Field spot & flag by ${actorName}: ${clean.label}`,
     performed_by: actorName,
     metadata: JSON.stringify({
       source: 'field_spot_flag',
       serviceId: completed.id || null,
       serviceKey: clean.serviceKey,
-      ...(clean.note ? { note: clean.note } : {}),
+      ...(clean.note ? { notes: clean.note } : {}),
     }),
   });
 
@@ -114,6 +116,69 @@ async function writeSpotFlagLead(k, { completed, clean, actor }) {
     service: clean.label,
     note: clean.note,
   };
+}
+
+function parseActivityMetadata(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Recover a spot-flag lead created during an earlier completion phase (e.g.
+ * grouped packet `records` -> `effects`) so post-commit notifications still fire.
+ * Fail-soft: returns null if no matching row exists or lookup fails.
+ */
+async function findSpotFlagForService(conn, serviceId) {
+  if (!conn || !serviceId) return null;
+  try {
+    const row = await conn('lead_activities as la')
+      .join('leads as l', 'l.id', 'la.lead_id')
+      .where('la.activity_type', 'created')
+      .where('l.lead_type', 'tech_spot_flag')
+      .whereNull('l.deleted_at')
+      .whereRaw("la.metadata->>'source' = 'field_spot_flag'")
+      .whereRaw("la.metadata->>'serviceId' = ?", [String(serviceId)])
+      .orderBy('la.created_at', 'desc')
+      .first(
+        'l.id as leadId',
+        'l.customer_id as customerId',
+        'l.first_name',
+        'l.last_name',
+        'l.phone',
+        'l.city',
+        'l.zip',
+        'l.service_interest as service',
+        'la.metadata',
+      );
+    if (!row || !row.leadId) return null;
+    const meta = parseActivityMetadata(row.metadata);
+    const note = typeof meta.notes === 'string' && meta.notes.trim()
+      ? meta.notes.trim()
+      : (typeof meta.note === 'string' && meta.note.trim() ? meta.note.trim() : null);
+    const customerName = [row.first_name, row.last_name]
+      .map((s) => String(s || '').trim())
+      .filter(Boolean)
+      .join(' ') || 'Customer';
+    return {
+      status: 'created',
+      leadId: row.leadId,
+      customerId: row.customerId,
+      customerName,
+      phone: row.phone || null,
+      area: row.city || null,
+      zip: row.zip || null,
+      service: row.service || 'Field Yard Observation',
+      note,
+    };
+  } catch (err) {
+    logger.warn(`[completion] field spot & flag lookup failed for service ${serviceId}: ${(err && (err.code || err.name)) || 'error'}`);
+    return null;
+  }
 }
 
 /**
@@ -137,4 +202,5 @@ module.exports = {
   DEDUPE_LOOKBACK_DAYS,
   cleanSpotFlag,
   recordFieldSpotFlag,
+  findSpotFlagForService,
 };

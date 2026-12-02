@@ -8,6 +8,7 @@ const {
   SPOT_FLAG_NOTE_MAX,
   cleanSpotFlag,
   recordFieldSpotFlag,
+  findSpotFlagForService,
 } = require('../services/field-spot-flag');
 
 function createFakeKnex({ customer = null, existingLead = null, insertError = null } = {}) {
@@ -115,9 +116,70 @@ describe('recordFieldSpotFlag', () => {
       row: {
         lead_id: 'lead-created-1',
         activity_type: 'created',
+        description: 'Field spot & flag by Jordan Lee: Pest Control - Ant mounds along patio edge',
         performed_by: 'Jordan Lee',
       },
     });
+    expect(JSON.parse(trx.inserts[1].row.metadata)).toEqual({
+      source: 'field_spot_flag',
+      serviceId: 'svc-1',
+      serviceKey: 'pest_control',
+      notes: 'Ant mounds along patio edge',
+    });
+  });
+
+  test('findSpotFlagForService recovers stored lead metadata and fails soft on errors', async () => {
+    const chain = {
+      join: jest.fn(() => chain),
+      where: jest.fn(() => chain),
+      whereNull: jest.fn(() => chain),
+      whereRaw: jest.fn(() => chain),
+      orderBy: jest.fn(() => chain),
+      first: jest.fn().mockResolvedValue({
+        leadId: 'lead-recovered-1',
+        customerId: 'cust-1',
+        first_name: 'Alex',
+        last_name: 'Rivera',
+        phone: '+19415550199',
+        city: 'Sarasota',
+        zip: '34231',
+        service: 'Lawn Care',
+        metadata: JSON.stringify({ notes: 'Patchy turf in back yard' }),
+      }),
+    };
+    const conn = jest.fn(() => chain);
+
+    expect(await findSpotFlagForService(conn, 'svc-1')).toEqual({
+      status: 'created',
+      leadId: 'lead-recovered-1',
+      customerId: 'cust-1',
+      customerName: 'Alex Rivera',
+      phone: '+19415550199',
+      area: 'Sarasota',
+      zip: '34231',
+      service: 'Lawn Care',
+      note: 'Patchy turf in back yard',
+    });
+
+    const brokenConn = jest.fn(() => { throw new Error('db offline'); });
+    expect(await findSpotFlagForService(brokenConn, 'svc-1')).toBeNull();
+  });
+
+  test('new_lead notification surfaces field spot-flag note without losing existing message behavior', () => {
+    const { TRIGGER_REGISTRY } = require('../services/notification-triggers');
+    const built = TRIGGER_REGISTRY.new_lead.build({
+      leadId: 'lead-1',
+      customerId: 'cust-1',
+      name: 'Alex Rivera',
+      source: 'Tech Spot & Flag',
+      area: 'Sarasota',
+      service: 'Pest Control',
+      note: 'Ant mounds along patio edge',
+      title: 'Field spot & flag',
+    });
+    expect(built.title).toBe('Field spot & flag');
+    expect(built.body).toContain('Ant mounds along patio edge');
+    expect(built.link).toBe('/admin/leads?lead=lead-1');
   });
 
   test('deduplicates open tech_spot_flag leads within 14 days', async () => {

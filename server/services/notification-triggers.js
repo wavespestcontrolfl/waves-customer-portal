@@ -269,6 +269,7 @@ const TRIGGER_REGISTRY = {
       // "wants it today".
       if (p.service && !(p.quizAnswers && p.quizNamesRequest)) bodyParts.push(`Wants ${p.service}`);
       if (p.quizAnswers) bodyParts.push(p.quizAnswers);
+      if (p.note) bodyParts.push(String(p.note).slice(0, 140));
       if (p.phone) bodyParts.push(`Phone: ${maskPhone(p.phone)}`);
       if (p.message) bodyParts.push(p.leadId ? 'Message included on lead record' : 'Message in the SMS inbox');
       return {

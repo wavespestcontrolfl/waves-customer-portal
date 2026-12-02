@@ -3,7 +3,7 @@ const Joi = require('joi');
 const db = require('../models/db');
 const { savepointRead, failSoftRead, savepointScope } = require('../utils/savepoint-read');
 const { storeNextVisitNote } = require('./next-visit-note');
-const { recordFieldSpotFlag } = require('./field-spot-flag');
+const { recordFieldSpotFlag, findSpotFlagForService } = require('./field-spot-flag');
 const smsTemplatesRouter = require('../routes/admin-sms-templates');
 const { sendLawnWateringSms } = require('../services/service-report/lawn-watering-sms');
 const { storeLawnWateringYieldNote } = require('../services/service-report/lawn-watering-yield-note');
@@ -17078,23 +17078,30 @@ async function completeScheduledService(completionInput, packetContext = null) {
         logger.error(`[dispatch] triggerNotification job_complete failed: ${e.message}`);
       }
 
-      if (spotFlagCreated?.status === 'created') {
+      const spotFlagToNotify = spotFlagCreated?.status === 'created'
+        ? spotFlagCreated
+        : ((packetEffects || resumingCommittedCompletion) && !isIncompleteVisit
+          ? await findSpotFlagForService(db, svc.id)
+          : null);
+      if (spotFlagToNotify?.status === 'created') {
         try {
           const { triggerNotification } = require('../services/notification-triggers');
           await triggerNotification('new_lead', {
-            leadId: spotFlagCreated.leadId,
-            customerId: spotFlagCreated.customerId,
-            name: spotFlagCreated.customerName,
+            leadId: spotFlagToNotify.leadId,
+            customerId: spotFlagToNotify.customerId,
+            name: spotFlagToNotify.customerName,
             source: 'Tech Spot & Flag',
-            area: spotFlagCreated.area,
-            zip: spotFlagCreated.zip,
-            service: spotFlagCreated.service,
-            phone: spotFlagCreated.phone,
-            message: spotFlagCreated.note || undefined,
+            area: spotFlagToNotify.area,
+            zip: spotFlagToNotify.zip,
+            service: spotFlagToNotify.service,
+            phone: spotFlagToNotify.phone,
+            note: spotFlagToNotify.note || undefined,
             title: 'Field spot & flag',
+          }, {
+            dedupeKey: `field_spot_flag:${spotFlagToNotify.leadId}`,
           });
         } catch (e) {
-          logger.warn(`[dispatch] triggerNotification new_lead failed for spot-flag ${spotFlagCreated.leadId}: ${e.message}`);
+          logger.warn(`[dispatch] triggerNotification new_lead failed for spot-flag ${spotFlagToNotify.leadId}: ${e.message}`);
         }
       }
     }
