@@ -9850,6 +9850,22 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // HOURLY (:15 ET) — Intraday runaway-loop AI spend check (same
+  // GATE_LLM_COST_TRACKING + GATE_LLM_CALL_LEDGER gates). Alerts within an hour
+  // when a lane spikes in calls and dollars today vs its 7-day average.
+  // =========================================================================
+  cron.schedule('15 * * * *', async () => {
+    try {
+      await runExclusive('llm-cost-intraday-check', async () => {
+        const { runIntradayLlmCostCheck } = require('./llm-cost');
+        const result = await runIntradayLlmCostCheck();
+        if (result.raised) logger.info(`[llm-cost] intraday runaway alert raised: ${result.spikes} lane(s)`);
+        if (result.reason === 'alert_not_persisted') throw new Error('intraday spend spike item was not persisted');
+      });
+    } catch (e) { logger.error(`[llm-cost] intraday spend check failed: ${e.message}`); }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // DAILY 8:05 AM ET — Typed-decisions review list (shadow lane, dark).
   // Raises ONE FYI row in Claude's queue, never the owner's bell (owner
   // 2026-11-02), listing the AI-test cases still ungraded (up to 8 where

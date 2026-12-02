@@ -210,7 +210,7 @@ describe('foldLaneCosts', () => {
     const out = llmCost.foldLaneCosts(rows, prices);
     expect(out.get('sms_draft').usd).toBeCloseTo(3, 9);
     expect(out.get('sms_draft').unpricedCalls).toBe(3);
-    expect(out.get('call_extraction')).toEqual({ usd: 0, unpricedCalls: 3 });
+    expect(out.get('call_extraction')).toEqual({ usd: 0, unpricedCalls: 3, calls: 3 });
   });
 
   test('a lane that sends audio prices every input token at the dearer audio rate; other lanes keep the text rate', () => {
@@ -248,7 +248,7 @@ describe('failed calls and unknown usage', () => {
   test('a provider with no rate (typesafe, cloudflare) stays unpriced: its calls are never priced as $0', () => {
     for (const provider of ['typesafe', 'cloudflare']) {
       const out = llmCost.foldLaneCosts([laneRow({ lane_id: 'decide', provider, model: 'jev', calls: 2, usage_unknown: 2, input_tokens: 0 })], prices);
-      expect(out.get('decide')).toEqual({ usd: 0, unpricedCalls: 2 });
+      expect(out.get('decide')).toEqual({ usd: 0, unpricedCalls: 2, calls: 2 });
     }
   });
 });
@@ -272,6 +272,30 @@ describe('findSpikes', () => {
     const day = new Map([['a', { usd: 12 }], ['b', { usd: 3 }], ['c', { usd: 20 }]]);
     const baseline = new Map([['a', { usd: 0, unpricedCalls: 2 }], ['b', { usd: 0, unpricedCalls: 5 }], ['c', { usd: 7, unpricedCalls: 0 }]]);
     expect(llmCost.findSkippedUnpriced(day, baseline, { minUsd: 5 })).toEqual([{ laneId: 'a', usd: 12, unpricedCalls: 2 }]);
+  });
+});
+
+describe('findIntradaySpikes', () => {
+  test('requires minCalls, minUsd, and multiplier over baseline daily average, skipping unpriced baselines', () => {
+    const today = new Map([
+      ['big_loop', { usd: 7.5, calls: 80, unpricedCalls: 0 }],
+      ['second_loop', { usd: 9.0, calls: 30, unpricedCalls: 0 }],
+      ['few_calls', { usd: 10.0, calls: 10, unpricedCalls: 0 }], // below minCalls=25
+      ['under_usd', { usd: 2.5, calls: 50, unpricedCalls: 0 }], // below minUsd=3
+      ['normal_busy', { usd: 5.0, calls: 40, unpricedCalls: 0 }], // 5 < 4 * 2/day
+      ['unpriced_base', { usd: 12.0, calls: 60, unpricedCalls: 0 }],
+    ]);
+    const baseline = new Map([
+      ['big_loop', { usd: 7.0, unpricedCalls: 0 }], // $1/day avg
+      ['second_loop', { usd: 0, unpricedCalls: 0 }], // new lane: clears minCalls + minUsd
+      ['normal_busy', { usd: 14.0, unpricedCalls: 0 }], // $2/day avg
+      ['unpriced_base', { usd: 0, unpricedCalls: 2 }], // fail-closed skip
+    ]);
+    const spikes = llmCost.findIntradaySpikes(today, baseline, { minUsd: 3, multiplier: 4, minCalls: 25, baselineDays: 7 });
+    expect(spikes).toEqual([
+      { laneId: 'second_loop', usd: 9.0, avgUsd: 0, calls: 30 },
+      { laneId: 'big_loop', usd: 7.5, avgUsd: 1, calls: 80 },
+    ]);
   });
 });
 
@@ -322,6 +346,60 @@ test('the spend check does nothing while the gate is off', async () => {
   await expect(llmCost.runLlmCostCheck({ conn: jest.fn(), fetchImpl })).resolves.toEqual({ ran: false, reason: 'gate_off' });
   expect(fetchImpl).not.toHaveBeenCalled();
   expect(mockRaise).not.toHaveBeenCalled();
+});
+
+test('the intraday runaway check respects gates, handles empty prices/rows, and raises a valid alert spec', async () => {
+  await expect(llmCost.runIntradayLlmCostCheck({ conn: jest.fn() })).resolves.toEqual({ ran: false, reason: 'gate_off' });
+  process.env.GATE_LLM_COST_TRACKING = 'true';
+  await expect(llmCost.runIntradayLlmCostCheck({ conn: jest.fn() })).resolves.toEqual({ ran: false, reason: 'ledger_off' });
+
+  process.env.GATE_LLM_CALL_LEDGER = 'true';
+  mockRaise.mockResolvedValue({ id: 42 });
+
+  const makeMockConn = ({ priceRows, todayRows, baselineRows }) => {
+    let ledgerCalls = 0;
+    const conn = jest.fn((table) => {
+      if (table === 'llm_model_prices') {
+        return { select: jest.fn(async () => priceRows) };
+      }
+      ledgerCalls += 1;
+      const rows = ledgerCalls === 1 ? todayRows : baselineRows;
+      const q = {
+        whereIn: () => q,
+        whereNotNull: () => q,
+        whereRaw: () => q,
+        where: () => q,
+        andWhere: () => q,
+        groupByRaw: () => q,
+        select: () => q,
+        then: (res, rej) => Promise.resolve(rows).then(res, rej),
+      };
+      return q;
+    });
+    conn.raw = (sql) => sql;
+    return conn;
+  };
+
+  const emptyPricesConn = makeMockConn({ priceRows: [], todayRows: [], baselineRows: [] });
+  await expect(llmCost.runIntradayLlmCostCheck({ now: new Date('2026-12-02T15:15:00Z'), conn: emptyPricesConn }))
+    .resolves.toEqual({ ran: true, raised: false, reason: 'no_prices' });
+
+  const spikeConn = makeMockConn({
+    priceRows: [{ model_key: 'claude-opus-5-5', input_per_mtok: '4', output_per_mtok: '20', cache_read_per_mtok: '0.2', cache_write_per_mtok: '8', pricing_tiers: null, fetched_at: new Date('2026-12-01T00:00:00Z') }],
+    todayRows: [{ lane_id: 'sms_draft', provider: 'anthropic', model: 'claude-opus-5-5', calls: 60, usage_unknown: 0, input_tokens: 1_500_000, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 50_000, reasoning_tokens: 0 }],
+    baselineRows: [{ lane_id: 'sms_draft', provider: 'anthropic', model: 'claude-opus-5-5', calls: 14, usage_unknown: 0, input_tokens: 350_000, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 10_000, reasoning_tokens: 0 }],
+  });
+  const res = await llmCost.runIntradayLlmCostCheck({ now: new Date('2026-12-02T15:15:00Z'), conn: spikeConn });
+  expect(res).toEqual({ ran: true, raised: true, spikes: 1, dedupeKey: 'llm-cost-intraday:2026-12-02' });
+  expect(mockRaise).toHaveBeenCalledTimes(1);
+  const [category, spec, opts] = mockRaise.mock.calls[0];
+  expect(category).toBe('llm_cost');
+  expect(spec).toMatchObject({ area: 'System', severity: 'needs-you', link: '/admin/agents', doneWhen: 'spend_reviewed', who: 'person' });
+  expect(opts.refreshOnDedupe).toBe(true);
+  expect(opts.dedupeOpenOnly).toBeUndefined();
+  expect(opts.metadata).toMatchObject({ lane: 'llm_cost', kind: 'intraday', day: '2026-12-02' });
+  const { composeAdminAlert } = jest.requireActual('../services/admin-alert-compose');
+  expect(() => composeAdminAlert(spec)).not.toThrow();
 });
 
 // ── Real PostgreSQL ───────────────────────────────────────────────────
@@ -532,7 +610,7 @@ postgres('llm cost (PostgreSQL)', () => {
     const jev = { provider: 'typesafe', lane_id: 'decide', requested_model: 'jev', served_model: 'jev', created_at: at, input_tokens: null };
     await app('llm_dispatch_log').insert([row(jev), row(jev)]);
     const res = await llmCost.laneCosts(atET('2026-09-30', '00'), atET('2026-10-01', '00'), { conn: app });
-    expect(res.byLane.get('decide')).toEqual({ usd: 0, unpricedCalls: 2 });
+    expect(res.byLane.get('decide')).toEqual({ usd: 0, unpricedCalls: 2, calls: 2 });
   });
 
   test('a cache-writing call on a model with no listed write rate leaves only that call unpriced', async () => {
@@ -652,6 +730,31 @@ postgres('llm cost (PostgreSQL)', () => {
     mockOpenMeta.mockRejectedValue(new Error('db down'));
     await llmCost.runLlmCostCheck({ now: NEXT, conn: app, fetchImpl });
     expect(mockCloseKeys).not.toHaveBeenCalled();
+  });
+
+  test('intraday runaway check raises on real PG rows and daily check retires prior-day intraday items', async () => {
+    process.env.GATE_LLM_COST_TRACKING = 'true';
+    process.env.GATE_LLM_CALL_LEDGER = 'true';
+    mockRaise.mockResolvedValue({ id: 99 });
+    const fetchImpl = okFetch(feed([{ id: 'anthropic/claude-sonnet-5', pricing: { prompt: '0.000003', completion: '0.000015' } }]));
+    await llmCost.pullPrices({ conn: app, fetchImpl, now: NOW });
+
+    // Baseline day 09-30: $1 total; today 10-01 at 11:40 ET: 30 calls totaling $6 (2M input tokens)
+    const todayRows = Array.from({ length: 30 }, () => row({ created_at: new Date('2026-10-01T14:00:00Z'), input_tokens: 66_667 }));
+    await app('llm_dispatch_log').insert([
+      row({ created_at: atET('2026-09-30'), input_tokens: 333_333 }),
+      ...todayRows,
+    ]);
+
+    const intra = await llmCost.runIntradayLlmCostCheck({ now: new Date('2026-10-01T15:15:00Z'), conn: app });
+    expect(intra).toEqual({ ran: true, raised: true, spikes: 1, dedupeKey: 'llm-cost-intraday:2026-10-01' });
+
+    // Next morning 10-02 07:40 ET: daily check retires prior-day intraday item while leaving daily items alone
+    mockOpenKeys.mockImplementation(async (_conn, prefix) => (
+      prefix === llmCost.INTRADAY_KEY_PREFIX ? ['llm-cost-intraday:2026-10-01', 'llm-cost-intraday:2026-10-02'] : []
+    ));
+    await llmCost.runLlmCostCheck({ now: new Date('2026-10-02T11:40:00Z'), conn: app, fetchImpl });
+    expect(mockCloseKeys).toHaveBeenCalledWith(app, ['llm-cost-intraday:2026-10-01'], 'superseded', expect.any(Object));
   });
 
   test('with no stored prices and a failing feed, the check fails loudly', async () => {

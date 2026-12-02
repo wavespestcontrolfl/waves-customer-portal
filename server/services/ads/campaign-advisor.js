@@ -634,6 +634,7 @@ Analyze BOTH paid ads and organic SEO performance. Recommend only what is real, 
       maxTokens: ADVISOR_MAX_TOKENS,
       jsonMode: true,
       timeoutMs: ADVISOR_TIMEOUT_MS,
+      cacheTtl: 'none',
       system,
       text,
     }, {

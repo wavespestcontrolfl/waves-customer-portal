@@ -33,9 +33,13 @@ function parseClaudeJson(text) {
  * "model unavailable" apart from "model answered garbage".
  */
 async function classifyEmailContent(email) {
-  // Get known vendor domains for context
+  // Get known vendor domains for context (sorted deterministically so the cached system prompt never churns)
   const vendors = await db('vendor_email_domains').select('domain', 'vendor_name');
-  const vendorList = vendors.map(v => `${v.domain} (${v.vendor_name})`).join(', ');
+  const sortedVendors = [...(vendors || [])].sort((a, b) => (
+    String(a.domain || '').localeCompare(String(b.domain || ''))
+    || String(a.vendor_name || '').localeCompare(String(b.vendor_name || ''))
+  ));
+  const vendorList = sortedVendors.map((v) => `${v.domain} (${v.vendor_name})`).join(', ');
   const senderDomain = email.from_address?.split('@')[1] || '';
 
   const bodyPreview = (email.body_text || email.snippet || '').substring(0, 2000);
@@ -44,17 +48,12 @@ async function classifyEmailContent(email) {
     laneId: 'email_classify',
     maxTokens: 512,
     jsonMode: true,
-    text: `You are an email classifier for Waves Pest Control, a family-owned pest control and lawn care company in Southwest Florida.
+    cacheTtl: '1h',
+    system: `You are an email classifier for Waves Pest Control, a family-owned pest control and lawn care company in Southwest Florida.
 
 Classify this email into exactly ONE category and extract relevant entities.
 
-FROM: ${email.from_name || ''} <${email.from_address}>
-SUBJECT: ${email.subject || '(no subject)'}
-BODY (first 2000 chars):
-${bodyPreview}
-
 KNOWN VENDOR DOMAINS: ${vendorList || 'none configured'}
-SENDER DOMAIN: ${senderDomain}
 
 Categories:
 - lead_inquiry: Someone asking about pest control, lawn care, mosquito, termite, or other services. They want a quote, estimate, or to schedule service. Includes local homeowner service-request alerts (such as Nextdoor alerts that a neighbor needs a pest control pro).
@@ -89,6 +88,11 @@ Respond ONLY in JSON, no markdown:
     "urgency_reason": "why this is urgent, if applicable"
   }
 }`,
+    text: `FROM: ${email.from_name || ''} <${email.from_address}>
+SUBJECT: ${email.subject || '(no subject)'}
+SENDER DOMAIN: ${senderDomain}
+BODY (first 2000 chars):
+${bodyPreview}`,
   });
   if (!response.ok) throw new Error(`classification providers unavailable: ${response.reason}`);
   const result = response.json || parseClaudeJson(response.text);
