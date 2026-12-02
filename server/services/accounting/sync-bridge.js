@@ -4161,18 +4161,54 @@ async function loadBankFlowCutovers(conn) {
   return cutovers;
 }
 
+async function loadCreditCardGlAccounts(conn) {
+  const rows = await conn('gl_accounts')
+    .where({ active: true, sub_type: 'credit_card' })
+    .orderBy('code', 'asc')
+    .select('id', 'code', 'name', 'sub_type', 'active', 'plaid_account_id');
+  const cards = rows.filter((a) => a.active !== false && a.sub_type === 'credit_card');
+  const plaidIds = [...new Set(cards.map((c) => c.plaid_account_id).filter(Boolean))];
+  if (!plaidIds.length || !(await conn.schema.hasTable('plaid_accounts'))) {
+    return cards;
+  }
+
+  const paRows = await conn('plaid_accounts')
+    .whereIn('id', plaidIds)
+    .select('id', 'account_label', 'name', 'mask', 'plaid_item_id');
+  const paById = new Map(paRows.map((p) => [String(p.id).toLowerCase(), p]));
+  const itemIds = [...new Set(paRows.map((p) => p.plaid_item_id).filter(Boolean))];
+  let itemById = new Map();
+  if (itemIds.length && (await conn.schema.hasTable('plaid_items'))) {
+    const itemRows = await conn('plaid_items').whereIn('id', itemIds).select('id', 'institution_name');
+    itemById = new Map(itemRows.map((it) => [String(it.id).toLowerCase(), it]));
+  }
+
+  return cards.map((c) => {
+    const pa = c.plaid_account_id ? paById.get(String(c.plaid_account_id).toLowerCase()) : null;
+    const item = pa?.plaid_item_id ? itemById.get(String(pa.plaid_item_id).toLowerCase()) : null;
+    return {
+      ...c,
+      plaid_account_label: pa?.account_label || null,
+      plaid_name: pa?.name || null,
+      plaid_mask: pa?.mask || null,
+      plaid_institution_name: item?.institution_name || null,
+    };
+  });
+}
+
 function cutoverForBankFlow(cutovers, bankAcct, cls, accountsByCode) {
   const bankId = (bankAcct.accountId || accountsByCode?.get(bankAcct.accountCode)?.id || '').toLowerCase();
   let cutover = bankId ? (cutovers.get(bankId) || null) : null;
   if (cls.kind === 'card_payoff') {
-    const cardId = (accountsByCode?.get(SYSTEM_CODES.CREDIT_CARD_PRIMARY)?.id || '').toLowerCase();
+    const cardCode = cls.debitAccountCode || SYSTEM_CODES.CREDIT_CARD_PRIMARY;
+    const cardId = (cls.debitAccountId || accountsByCode?.get(cardCode)?.id || '').toLowerCase();
     const cardCutover = cardId ? (cutovers.get(cardId) || null) : null;
     cutover = maxIsoDate(cutover, cardCutover);
   }
   return cutover;
 }
 
-async function reconcileRemovedBankFlows(conn, from, to, ctx) {
+async function reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts) {
   const booked = await conn('gl_journal_entries as e')
     .leftJoin('bank_transactions as bt', conn.raw("e.source_id = bt.id::text"))
     .leftJoin('expenses as ex', 'ex.id', 'bt.matched_expense_id')
@@ -4201,7 +4237,7 @@ async function reconcileRemovedBankFlows(conn, from, to, ctx) {
         amount: row.bt_amount,
         description: row.bt_description,
         suggestion: row.bt_suggestion,
-      }, { irs_line: row.irs_line })
+      }, { irs_line: row.irs_line }, { cardAccounts })
       : null;
     if (cls) continue;
     const entryDay = dateCellText(row.entry_date);
@@ -4213,7 +4249,10 @@ async function reconcileRemovedBankFlows(conn, from, to, ctx) {
 
 async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
   if (!bankCaps.hasBankTxns) return;
-  const cutovers = await loadBankFlowCutovers(conn);
+  const [cutovers, cardAccounts] = await Promise.all([
+    loadBankFlowCutovers(conn),
+    loadCreditCardGlAccounts(conn),
+  ]);
   const hasExpenses = await conn.schema.hasTable('expenses');
   const hasExpenseCats = hasExpenses && (await conn.schema.hasTable('expense_categories'));
 
@@ -4238,7 +4277,7 @@ async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
   const rows = await q.select(...cols);
 
   for (const bt of rows) {
-    const cls = plaidReconcile.classifyBankFlowRow(bt, { irs_line: bt.irs_line });
+    const cls = plaidReconcile.classifyBankFlowRow(bt, { irs_line: bt.irs_line }, { cardAccounts });
     if (!cls) continue;
     const txnDate = dateCellText(bt.txn_date);
     if (!txnDate) continue;
@@ -4271,7 +4310,7 @@ async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
     }
   }
 
-  await reconcileRemovedBankFlows(conn, from, to, ctx);
+  await reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts);
 }
 
 async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = false, actorId = null, requestMeta = {}, conn = db } = {}) {

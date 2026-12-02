@@ -47,7 +47,13 @@ describe('plaid-reconcile pure classifiers & entry builders', () => {
     expect(plaidReconcile.isInternalBankTransferDescription('Capital One Bank')).toBe(true);
     expect(plaidReconcile.isCardPayoffDescription('TRANSFER WITHDRAWAL To ....3098')).toBe(false);
     expect(plaidReconcile.isCardPayoffDescription('CAPITAL ONE')).toBe(true);
+    expect(plaidReconcile.isCardPayoffDescription('CAPITAL ONE AUTOPAY PYMT')).toBe(true);
+    expect(plaidReconcile.isCardPayoffDescription('CAPITAL ONE ONLINE PYMT')).toBe(true);
+    expect(plaidReconcile.isCardPayoffDescription('CAPITAL ONE MOBILE PYMT')).toBe(true);
+    expect(plaidReconcile.isCardPayoffDescription('CAPITAL ONE CRCARDPMT AUTH')).toBe(true);
+    expect(plaidReconcile.isCardPayoffDescription('CAPITAL ONE CRCARDPMT')).toBe(true);
     expect(plaidReconcile.isCardPayoffDescription('CAPITAL ONE CAFE')).toBe(false);
+    expect(plaidReconcile.isCardPayoffDescription('CAPITAL ONE MEMBER FEE')).toBe(false);
     expect(plaidReconcile.isCardPayoffDescription('AMEX EPAYMENT ACH PMT')).toBe(true);
 
     const cardPayoff = plaidReconcile.classifyBankFlowRow({
@@ -147,6 +153,52 @@ describe('plaid-reconcile pure classifiers & entry builders', () => {
       description: 'ANTHROPIC',
       suggestion: { ignore: true, reason: 'Already counted via email receipts' },
     })).toBeNull();
+
+    // Explicit transfer decision must override retained personal rule metadata
+    expect(plaidReconcile.classifyBankFlowRow({
+      id: 'bt-8',
+      status: 'ignored',
+      direction: 'debit',
+      account_type: 'bank',
+      amount: '250.00',
+      description: 'TRANSFER WITHDRAWAL To ....3098',
+      suggestion: { decision: 'transfer', ignore: true, rule: { kind: 'personal' } },
+    })).toBeNull();
+    expect(plaidReconcile.classifyBankFlowRow({
+      id: 'bt-9',
+      status: 'ignored',
+      direction: 'debit',
+      account_type: 'bank',
+      amount: '250.00',
+      description: 'CAPITAL ONE AUTOPAY PYMT',
+      suggestion: { decision: 'transfer', ignore: true, rule: { kind: 'personal' } },
+    })).toMatchObject({ kind: 'card_payoff', debitAccountCode: SYSTEM_CODES.CREDIT_CARD_PRIMARY });
+  });
+
+  test('resolveCardPayoffTarget routes dedicated card payoffs and skips ambiguous targets', () => {
+    const umbrellaOnly = [{ id: 'acc-2000', code: '2000', name: 'Business Credit Cards', plaid_account_id: null }];
+    expect(plaidReconcile.resolveCardPayoffTarget({ description: 'CAPITAL ONE AUTOPAY PYMT' }, umbrellaOnly))
+      .toEqual({ accountId: 'acc-2000', accountCode: '2000' });
+
+    const withDedicatedAmex = [
+      { id: 'acc-2000', code: '2000', name: 'Business Credit Cards', plaid_account_id: null },
+      { id: 'acc-2001', code: '2000-1', name: 'Amex Gold Card', plaid_account_id: 'pa-amex', plaid_account_label: 'amex-card-1005', plaid_mask: '1005', plaid_institution_name: 'American Express' },
+    ];
+    expect(plaidReconcile.resolveCardPayoffTarget({ description: 'AMEX EPAYMENT ACH PMT' }, withDedicatedAmex))
+      .toEqual({ accountId: 'acc-2001', accountCode: '2000-1' });
+    expect(plaidReconcile.resolveCardPayoffTarget({ description: 'CAPITAL ONE AUTOPAY PYMT' }, withDedicatedAmex))
+      .toEqual({ accountId: 'acc-2000', accountCode: '2000' });
+    expect(plaidReconcile.resolveCardPayoffTarget({ description: 'CREDIT CARD PAYMENT' }, withDedicatedAmex))
+      .toBeNull();
+
+    const twoCapOneCards = [
+      { id: 'acc-2001', code: '2000-1', name: 'Spark 6646', plaid_account_id: 'pa-1', plaid_account_label: 'capital-one-card-6646', plaid_mask: '6646' },
+      { id: 'acc-2002', code: '2000-2', name: 'Spark 9731', plaid_account_id: 'pa-2', plaid_account_label: 'capital-one-card-9731', plaid_mask: '9731' },
+    ];
+    expect(plaidReconcile.resolveCardPayoffTarget({ description: 'CAPITAL ONE 6646' }, twoCapOneCards))
+      .toEqual({ accountId: 'acc-2001', accountCode: '2000-1' });
+    expect(plaidReconcile.resolveCardPayoffTarget({ description: 'CAPITAL ONE AUTOPAY PYMT' }, twoCapOneCards))
+      .toBeNull();
   });
 
   test('buildBankFlowEntry builds balanced double-entry lines with bankTransactionId', () => {
@@ -227,6 +279,63 @@ describe('getPlaidReconciliationSnapshots', () => {
     expect(stripe.scope).toBe('unlinked');
   });
 
+  test('preserves null for missing Plaid balances and caps GL balances at as_of date', async () => {
+    const joinConds = [];
+    const glAccounts = [
+      { id: 'acc-1010', code: '1010', name: 'Operating Checking', account_type: 'asset', sub_type: 'checking', normal_balance: 'debit', plaid_account_id: null, plaid_account_label: null, total_debit_cents: '10000', total_credit_cents: '0' },
+      { id: 'acc-2000', code: '2000', name: 'Credit Card', account_type: 'liability', sub_type: 'credit_card', normal_balance: 'credit', plaid_account_id: null, plaid_account_label: null, total_debit_cents: '0', total_credit_cents: '5000' },
+    ];
+    const conn = (table) => {
+      const chain = {
+        leftJoin: (_tbl, fn) => {
+          if (typeof fn === 'function') {
+            const j = {
+              on: (...a) => { joinConds.push(['on', ...a]); return j; },
+              andOnVal: (...a) => { joinConds.push(['andOnVal', ...a]); return j; },
+            };
+            fn.call(j);
+          }
+          return chain;
+        },
+        where: () => chain,
+        whereIn: () => chain,
+        whereNotNull: () => chain,
+        groupBy: () => chain,
+        orderBy: () => chain,
+        distinct: () => Promise.resolve([]),
+        select: () => Promise.resolve(table === 'gl_accounts as a' ? glAccounts : []),
+      };
+      return chain;
+    };
+    conn.raw = (s) => s;
+    conn.schema = { hasTable: () => Promise.resolve(true) };
+
+    const snap = await plaidReconcile.getPlaidReconciliationSnapshots({
+      conn,
+      readCashBalancesFn: async () => ({
+        accounts: [
+          { name: 'Checking 1', mask: '3965', account_label: 'chk-1', account_type: 'bank', available: null, current: 100 },
+          { name: 'Checking 2', mask: '3098', account_label: 'chk-2', account_type: 'bank', available: null, current: null },
+        ],
+        cards: [
+          { name: 'Card 1', mask: '6646', account_label: 'card-1', account_type: 'card', available: null, current: null },
+        ],
+        unavailable: [],
+      }),
+    });
+
+    const checking = snap.accounts.find((a) => a.code === '1010');
+    expect(checking.plaid_balance_cents).toBeNull();
+    expect(checking.drift_cents).toBeNull();
+    expect(checking.matched).toBe(false);
+
+    const card = snap.accounts.find((a) => a.code === '2000');
+    expect(card.plaid_balance_cents).toBeNull();
+    expect(card.drift_cents).toBeNull();
+
+    expect(joinConds).toContainEqual(['andOnVal', 'e.entry_date', '<=', snap.as_of]);
+  });
+
   test('degrades cleanly if Plaid read fails', async () => {
     const conn = (table) => {
       const chain = {
@@ -255,18 +364,31 @@ describe('getPlaidReconciliationSnapshots', () => {
 
 describe('syncBankFlows cutover & reversal behavior', () => {
   test('skips rows on or before cutoverDate, previews post-cutover flows, and reverses removed flows', async () => {
+    const acc1010Id = '00000000-0000-4000-8000-000000001010';
+    const acc2000Id = '00000000-0000-4000-8000-000000002000';
+    const acc2001Id = '00000000-0000-4000-8000-000000002001';
+    const acc3100Id = '00000000-0000-4000-8000-000000003100';
+    const paAmexId = '00000000-0000-4000-8000-000000004001';
+    const piAmexId = '00000000-0000-4000-8000-000000005001';
     const accounts = [
-      { id: 'acc-1010', code: '1010', active: true },
-      { id: 'acc-2000', code: '2000', active: true },
-      { id: 'acc-3100', code: '3100', active: true },
+      { id: acc1010Id, code: '1010', name: 'Operating Checking', sub_type: 'checking', active: true, plaid_account_id: null },
+      { id: acc2000Id, code: '2000', name: 'Business Credit Cards', sub_type: 'credit_card', active: true, plaid_account_id: null },
+      { id: acc2001Id, code: '2000-1', name: 'Amex Gold Card', sub_type: 'credit_card', active: true, plaid_account_id: paAmexId },
+      { id: acc3100Id, code: '3100', name: 'Owner Draws', sub_type: 'equity', active: true, plaid_account_id: null },
     ];
     const btPreId = '00000000-0000-4000-8000-000000000201';
     const btPostId = '00000000-0000-4000-8000-000000000202';
     const btDrawId = '00000000-0000-4000-8000-000000000203';
+    const btAmexPostId = '00000000-0000-4000-8000-000000000205';
+    const btAmexPreId = '00000000-0000-4000-8000-000000000206';
+    const btAmbiguousId = '00000000-0000-4000-8000-000000000207';
     const btReclassId = '00000000-0000-4000-8000-000000000204';
     const bankRows = [
       { id: btPreId, txn_date: '2026-12-01', amount: '100.00', direction: 'debit', description: 'CAPITAL ONE', account_label: 'capital-one-checking-3965', account_type: 'bank', status: 'ignored', matched_expense_id: null, suggestion: {} },
-      { id: btPostId, txn_date: '2026-12-03', amount: '250.00', direction: 'debit', description: 'CAPITAL ONE', account_label: 'capital-one-checking-3965', account_type: 'bank', status: 'ignored', matched_expense_id: null, suggestion: {} },
+      { id: btPostId, txn_date: '2026-12-03', amount: '250.00', direction: 'debit', description: 'CAPITAL ONE AUTOPAY PYMT', account_label: 'capital-one-checking-3965', account_type: 'bank', status: 'ignored', matched_expense_id: null, suggestion: {} },
+      { id: btAmexPreId, txn_date: '2026-12-02', amount: '120.00', direction: 'debit', description: 'AMEX EPAYMENT ACH PMT', account_label: 'capital-one-checking-3965', account_type: 'bank', status: 'ignored', matched_expense_id: null, suggestion: {} },
+      { id: btAmexPostId, txn_date: '2026-12-04', amount: '180.00', direction: 'debit', description: 'AMEX EPAYMENT ACH PMT', account_label: 'capital-one-checking-3965', account_type: 'bank', status: 'ignored', matched_expense_id: null, suggestion: {} },
+      { id: btAmbiguousId, txn_date: '2026-12-04', amount: '90.00', direction: 'debit', description: 'CREDIT CARD PAYMENT', account_label: 'capital-one-checking-3965', account_type: 'bank', status: 'ignored', matched_expense_id: null, suggestion: {} },
       { id: btDrawId, txn_date: '2026-12-04', amount: '45.00', direction: 'debit', description: 'Publix', account_label: 'capital-one-card-6646', account_type: 'card', status: 'ignored', matched_expense_id: null, suggestion: { decision: 'personal' } },
     ];
     const bookedForReversal = [
@@ -294,7 +416,18 @@ describe('syncBankFlows cutover & reversal behavior', () => {
         orderBy: () => chain,
         select: () => {
           if (table === 'gl_accounts') return Promise.resolve(accounts);
-          if (table === 'gl_reconciliations') return Promise.resolve([{ account_id: 'acc-1010', cutover_date: '2026-12-01' }]);
+          if (table === 'plaid_accounts') {
+            return Promise.resolve([{ id: paAmexId, account_label: 'amex-card-1005', name: 'Amex Gold', mask: '1005', plaid_item_id: piAmexId }]);
+          }
+          if (table === 'plaid_items') {
+            return Promise.resolve([{ id: piAmexId, institution_name: 'American Express' }]);
+          }
+          if (table === 'gl_reconciliations') {
+            return Promise.resolve([
+              { account_id: acc1010Id, cutover_date: '2026-12-01' },
+              { account_id: acc2001Id, cutover_date: '2026-12-03' },
+            ]);
+          }
           if (table === 'bank_transactions as bt' && !state.hasJoin) return Promise.resolve([]);
           if (table === 'bank_transactions as bt' && state.hasJoin) return Promise.resolve(bankRows);
           if (table === 'gl_journal_entries as e' && state.whereObj?.['e.source_type'] === 'bank_flow') return Promise.resolve(bookedForReversal);
@@ -309,8 +442,8 @@ describe('syncBankFlows cutover & reversal behavior', () => {
     conn.schema = { hasTable: () => Promise.resolve(true), hasColumn: () => Promise.resolve(true) };
 
     const preview = await syncSubledgersToGl({ fromDate: '2026-12-01', toDate: '2026-12-05', dryRun: true, conn });
-    expect(preview.bank_flows.skipped).toBe(1);
-    expect(preview.bank_flows.would_post).toBe(2);
+    expect(preview.bank_flows.skipped).toBe(2);
+    expect(preview.bank_flows.would_post).toBe(3);
     expect(preview.bank_flows.would_reverse).toBe(1);
     expect(preview.bank_flows.errors).toEqual([]);
   });
@@ -345,6 +478,50 @@ describe('reconciliation plaid_backed marker and /reconciliations/plaid-balances
     expect(ws.lines[0].plaid_backed).toBe(true);
     expect(ws.lines[1].plaid_backed).toBe(true);
     expect(ws.lines[2].plaid_backed).toBe(false);
+  });
+
+  test('getReconciliationWorkspace pairs same-period reversals for Auto-Clear and excludes unpaired reversals', async () => {
+    const recId = '00000000-0000-4000-8000-000000000103';
+    const acctId = '00000000-0000-4000-8000-000000000104';
+    const wsLines = [
+      // Same-period reversed bank-backed draw (-$100) + its reversal (+$100) + replacement expense (-$100)
+      { id: 'l-orig', entry_id: 'e-orig', reversed_by_entry_id: 'e-rev', reverses_entry_id: null, entry_number: 10, entry_date: '2026-12-02', entry_type: 'transfer', source_type: 'bank_flow', entry_memo: 'Draw', reference: null, debit_cents: 0, credit_cents: 10000, bank_transaction_id: 'bt-10', reconciliation_id: null },
+      { id: 'l-rev', entry_id: 'e-rev', reversed_by_entry_id: null, reverses_entry_id: 'e-orig', entry_number: 11, entry_date: '2026-12-03', entry_type: 'reversal', source_type: 'reversal', entry_memo: 'Reversal of Draw', reference: null, debit_cents: 10000, credit_cents: 0, bank_transaction_id: null, reconciliation_id: null },
+      { id: 'l-repl', entry_id: 'e-repl', reversed_by_entry_id: null, reverses_entry_id: null, entry_number: 12, entry_date: '2026-12-02', entry_type: 'operational', source_type: 'expense', entry_memo: 'Expense', reference: null, debit_cents: 0, credit_cents: 10000, bank_transaction_id: 'bt-10', reconciliation_id: null },
+      // Cross-period reversed original whose reversal sits outside statement_end_date (unpaired -> false)
+      { id: 'l-cross', entry_id: 'e-cross', reversed_by_entry_id: 'e-later', reverses_entry_id: null, entry_number: 13, entry_date: '2026-12-04', entry_type: 'transfer', source_type: 'bank_flow', entry_memo: 'Cross period', reference: null, debit_cents: 0, credit_cents: 5000, bank_transaction_id: 'bt-11', reconciliation_id: null },
+      // Solo reversal whose original was already cleared earlier (unpaired -> false)
+      { id: 'l-solo-rev', entry_id: 'e-solo-rev', reversed_by_entry_id: null, reverses_entry_id: 'e-prior', entry_number: 14, entry_date: '2026-12-05', entry_type: 'reversal', source_type: 'reversal', entry_memo: 'Solo reversal', reference: null, debit_cents: 2500, credit_cents: 0, bank_transaction_id: null, reconciliation_id: null },
+    ];
+    const conn = (table) => {
+      const chain = {
+        join: () => chain,
+        leftJoin: () => chain,
+        where: () => chain,
+        orderBy: () => chain,
+        first: () => Promise.resolve(
+          table === 'gl_reconciliations'
+            ? { id: recId, account_id: acctId, status: 'in_progress', statement_start_date: '2026-12-01', statement_end_date: '2026-12-31', opening_balance_cents: 0, ending_balance_cents: -10000 }
+            : { id: acctId, code: '1010', name: 'Checking', account_type: 'asset', sub_type: 'checking', normal_balance: 'debit' },
+        ),
+        select: () => (table === 'gl_reconciliations' ? chain : Promise.resolve(wsLines)),
+      };
+      return chain;
+    };
+    conn.raw = (s) => s;
+
+    const ws = await reconciliation.getReconciliationWorkspace(recId, { conn });
+    const byId = new Map(ws.lines.map((l) => [l.id, l]));
+    expect(byId.get('l-orig').plaid_backed).toBe(true);
+    expect(byId.get('l-rev').plaid_backed).toBe(true);
+    expect(byId.get('l-repl').plaid_backed).toBe(true);
+    expect(byId.get('l-cross').plaid_backed).toBe(false);
+    expect(byId.get('l-solo-rev').plaid_backed).toBe(false);
+
+    const netAutoCleared = ws.lines
+      .filter((l) => l.plaid_backed)
+      .reduce((sum, l) => sum + l.delta_cents, 0);
+    expect(netAutoCleared).toBe(-10000);
   });
 
   test('GET /api/admin/accounting/reconciliations/plaid-balances obeys GATE_ACCOUNTING_GL dark gate', async () => {

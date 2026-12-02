@@ -23,7 +23,7 @@ const RECONCILABLE_SUB_TYPES = [
 ];
 
 const INTERNAL_BANK_TRANSFER_RE = /\b(TRANSFER WITHDRAWAL|ONLINE TRANSFER|INTERNAL TRANSFER|CAPITAL ONE BANK|TRANSFER (?:TO|FROM)|MERCURY)\b/i;
-const CARD_PAYOFF_PREFIX_RE = /^(?:CAPITAL ONE(?:\s+(?:AUTO\s*PAY|MOBILE\s+PYMT|PAYMENT|PMT|PYMT|CRCARDPMT|EPAYMENT))?$|AMEX\s+(?:EPAYMENT|PAYMENT|AUTOPAY)|AMERICAN EXPRESS\b|CHASE CARD\b|DISCOVER\s+(?:E-?PAYMENT|PAYMENT|CARD)|CITI CARD\b)/i;
+const CARD_PAYOFF_PREFIX_RE = /^(?:CAPITAL ONE(?:$|\s+(?:AUTO\s*PAY\b|AUTOPAY\b|(?:ONLINE|MOBILE)\s+(?:PMT|PYMT|PAYMENT)\b|CRCARDPMT\b|E-?PAYMENT\b|PAYMENT\b|PMT\b|PYMT\b))|AMEX\s+(?:E-?PAYMENT|PAYMENT|AUTOPAY)\b|AMERICAN EXPRESS\b|CHASE CARD\b|DISCOVER\s+(?:E-?PAYMENT|PAYMENT|CARD)\b|CITI CARD\b)/i;
 const CARD_PAYOFF_BODY_RE = /\b((?:CREDIT\s+)?CARD\s+(?:PMT|PYMT|PAYMENT)|EPAYMENT\s+CAPITAL\s+ONE)\b/i;
 
 function parseJsonObj(val) {
@@ -37,6 +37,7 @@ function parseJsonObj(val) {
 }
 
 function toCents(amount) {
+  if (amount === null || amount === undefined || amount === '') return null;
   const num = Number(amount);
   if (!Number.isFinite(num)) return null;
   return Math.round(num * 100);
@@ -63,9 +64,75 @@ function isCardPayoffDescription(description) {
 
 function isPersonalMarked(bt) {
   const sug = parseJsonObj(bt?.suggestion);
-  return sug.decision === 'personal'
-    || sug.personal === true
-    || sug.rule?.kind === 'personal';
+  if (sug.decision) return sug.decision === 'personal';
+  return sug.personal === true || sug.rule?.kind === 'personal';
+}
+
+const CARD_BRAND_RULES = [
+  ['capital_one', /\bcapital\s+one\b|\bspark\b/i],
+  ['amex', /\bamex\b|\bamerican\s+express\b/i],
+  ['chase', /\bchase\b/i],
+  ['discover', /\bdiscover\b/i],
+  ['citi', /\bciti\b|\bcitibank\b/i],
+];
+
+function cardBrandFromText(text) {
+  const s = String(text || '').trim();
+  if (!s) return null;
+  for (const [brand, re] of CARD_BRAND_RULES) {
+    if (re.test(s)) return brand;
+  }
+  return null;
+}
+
+function cardAccountHaystack(acct) {
+  return [acct?.name, acct?.plaid_account_label, acct?.plaid_name, acct?.plaid_institution_name]
+    .filter(Boolean)
+    .join(' ');
+}
+
+function findMaskMatches(desc, cardAccounts) {
+  return cardAccounts.filter((acct) => {
+    const mask = String(acct.plaid_mask || '').trim();
+    if (!/^\d{4}$/.test(mask)) return false;
+    return new RegExp(`(?<!\\d)${mask}(?!\\d)`).test(desc);
+  });
+}
+
+function toTargetRef(acct) {
+  return { accountId: acct.id || null, accountCode: acct.code };
+}
+
+/**
+ * Pure: resolve which active GL credit-card account receives a checking-side payoff.
+ * Returns null if ambiguous so the caller leaves the payment for review rather than
+ * debiting the wrong liability account.
+ */
+function resolveCardPayoffTarget(bt, cardAccounts) {
+  if (!Array.isArray(cardAccounts) || cardAccounts.length === 0) return null;
+  const desc = String(bt?.description || '').trim();
+
+  const maskMatches = findMaskMatches(desc, cardAccounts);
+  if (maskMatches.length === 1) return toTargetRef(maskMatches[0]);
+  if (maskMatches.length > 1) return null;
+
+  const descBrand = cardBrandFromText(desc);
+  if (cardAccounts.length === 1) {
+    const only = cardAccounts[0];
+    const onlyBrand = cardBrandFromText(cardAccountHaystack(only));
+    if (descBrand && onlyBrand && descBrand !== onlyBrand) return null;
+    return toTargetRef(only);
+  }
+
+  if (!descBrand) return null;
+  const brandMatches = cardAccounts.filter((a) => cardBrandFromText(cardAccountHaystack(a)) === descBrand);
+  if (brandMatches.length === 1) return toTargetRef(brandMatches[0]);
+  if (brandMatches.length > 1) return null;
+
+  const genericPrimary = cardAccounts.filter(
+    (a) => a.code === SYSTEM_CODES.CREDIT_CARD_PRIMARY && !a.plaid_account_id && !cardBrandFromText(cardAccountHaystack(a)),
+  );
+  return genericPrimary.length === 1 ? toTargetRef(genericPrimary[0]) : null;
 }
 
 function classifyPersonalIgnored(direction, amountCents) {
@@ -90,11 +157,35 @@ function classifyPersonalIgnored(direction, amountCents) {
   return null;
 }
 
+function isHomeOfficeExpense(status, direction, linkedExpense) {
+  if (direction !== 'debit') return false;
+  if (status !== 'created_expense' && status !== 'matched_expense') return false;
+  return String(linkedExpense?.irs_line || '') === '30';
+}
+
+function classifyCardPayoff(bt, amountCents, direction, cardAccounts) {
+  const isBankDebit = String(bt.account_type || '').toLowerCase() === 'bank' && direction === 'debit';
+  if (!isBankDebit || !isCardPayoffDescription(bt.description)) return null;
+  const target = Array.isArray(cardAccounts)
+    ? resolveCardPayoffTarget(bt, cardAccounts)
+    : { accountId: null, accountCode: SYSTEM_CODES.CREDIT_CARD_PRIMARY };
+  if (!target) return null;
+  const result = {
+    kind: 'card_payoff',
+    amountCents,
+    entryType: 'transfer',
+    debitAccountCode: target.accountCode,
+    creditBank: true,
+  };
+  if (target.accountId) result.debitAccountId = target.accountId;
+  return result;
+}
+
 /**
  * Pure: classify a non-operating bank_transactions row into its Balance Sheet
  * journal movement, or null if handled elsewhere (or still unmatched).
  */
-function classifyBankFlowRow(bt, linkedExpense = null) {
+function classifyBankFlowRow(bt, linkedExpense = null, { cardAccounts = null } = {}) {
   if (!bt) return null;
   const status = String(bt.status || '').toLowerCase();
   if (status === 'unmatched') return null;
@@ -103,10 +194,7 @@ function classifyBankFlowRow(bt, linkedExpense = null) {
   if (amountCents === null || amountCents <= 0) return null;
 
   const direction = String(bt.direction || '').toLowerCase();
-  const isHomeOffice = (status === 'created_expense' || status === 'matched_expense')
-    && direction === 'debit'
-    && String(linkedExpense?.irs_line || '') === '30';
-  if (isHomeOffice) {
+  if (isHomeOfficeExpense(status, direction, linkedExpense)) {
     return {
       kind: 'home_office_draw',
       amountCents,
@@ -118,19 +206,7 @@ function classifyBankFlowRow(bt, linkedExpense = null) {
 
   if (status !== 'ignored') return null;
   if (isPersonalMarked(bt)) return classifyPersonalIgnored(direction, amountCents);
-
-  const isBankDebit = String(bt.account_type || '').toLowerCase() === 'bank' && direction === 'debit';
-  if (isBankDebit && isCardPayoffDescription(bt.description)) {
-    return {
-      kind: 'card_payoff',
-      amountCents,
-      entryType: 'transfer',
-      debitAccountCode: SYSTEM_CODES.CREDIT_CARD_PRIMARY,
-      creditBank: true,
-    };
-  }
-
-  return null;
+  return classifyCardPayoff(bt, amountCents, direction, cardAccounts);
 }
 
 const BANK_FLOW_MEMO_PREFIX = {
@@ -159,9 +235,13 @@ function buildBankFlowEntry({
   const memo = `${prefix} — ${label}`.slice(0, 500);
   const amt = classification.amountCents;
 
+  const debitRef = classification.debitAccountId
+    ? { accountId: classification.debitAccountId }
+    : { accountCode: classification.debitAccountCode };
+
   const lines = classification.creditBank
     ? [
-      { accountCode: classification.debitAccountCode, debitCents: amt, creditCents: 0, memo },
+      { ...debitRef, debitCents: amt, creditCents: 0, memo },
       { ...bankLineRef, debitCents: 0, creditCents: amt, bankTransactionId: bt.id, memo },
     ]
     : [
@@ -182,12 +262,14 @@ function buildBankFlowEntry({
   };
 }
 
-async function loadReconcilableGlAccounts(conn) {
+async function loadReconcilableGlAccounts(conn, asOfDate) {
   const hasPlaidAccounts = await conn.schema.hasTable('plaid_accounts');
   let q = conn('gl_accounts as a')
     .leftJoin('gl_journal_lines as l', 'l.account_id', 'a.id')
     .leftJoin('gl_journal_entries as e', function joinPosted() {
-      this.on('e.id', '=', 'l.entry_id').andOnVal('e.status', '=', 'posted');
+      this.on('e.id', '=', 'l.entry_id')
+        .andOnVal('e.status', '=', 'posted')
+        .andOnVal('e.entry_date', '<=', asOfDate);
     })
     .where('a.active', true)
     .whereIn('a.sub_type', RECONCILABLE_SUB_TYPES);
@@ -284,7 +366,7 @@ async function getPlaidReconciliationSnapshots({ conn = db, readCashBalancesFn =
   }
 
   const [glAccounts, cashRes] = await Promise.all([
-    loadReconcilableGlAccounts(conn),
+    loadReconcilableGlAccounts(conn, today),
     Promise.resolve()
       .then(() => readCashBalancesFn())
       .catch(() => ({ accounts: [], cards: [], unavailable: [{ institution_name: null, reason: 'error' }] })),
@@ -344,6 +426,7 @@ module.exports = {
   RECONCILABLE_SUB_TYPES,
   isInternalBankTransferDescription,
   isCardPayoffDescription,
+  resolveCardPayoffTarget,
   classifyBankFlowRow,
   buildBankFlowEntry,
   getPlaidReconciliationSnapshots,
