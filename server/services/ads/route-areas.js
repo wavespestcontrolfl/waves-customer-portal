@@ -67,6 +67,9 @@ const JOB_MIN = 60;
 const ROUTE_CHECK_MAX_AGE_MIN = 150;
 // The two lines the ads follow: the record's name -> the service-line card's category.
 const LINES = Object.freeze({ pest: 'general', lawn: 'lawn' });
+// Core Corridor 32-ZIP service areas for Tech #2 pest route fill (owner 2026-11-29).
+const CORE_CORRIDOR_AREAS = Object.freeze(['bradenton_west', 'north_river', 'ranch', 'sarasota', 'university']);
+const DEFAULT_ROUTE_FILL_WORKDAYS = Object.freeze([1, 2, 3, 4]);
 
 // Weekday of an ET calendar-date string (0 = Sunday). Noon UTC keeps the date's own weekday whatever the zone or DST.
 const weekdayOf = (date) => new Date(`${date}T12:00:00Z`).getUTCDay();
@@ -99,7 +102,8 @@ const shiftOf = (input, techId, date) => (input.techShifts || {})[`${techId}:${d
 /** Minutes left in the shift: all of it for a later date, the part after now (and the start) for today. */
 function shiftMinutes(input, techId, date) {
   const { startMinutes, endMinutes } = shiftOf(input, techId, date);
-  if (date !== input.dates[0]) return Math.max(0, endMinutes - startMinutes);
+  const todayDate = input.today || input.dates[0];
+  if (date !== todayDate) return Math.max(0, endMinutes - startMinutes);
   return Math.max(0, endMinutes - Math.max(startMinutes, input.nowMin));
 }
 
@@ -186,7 +190,8 @@ function techDay(input, ctx, techId, date) {
   // made longer: its row's change time is after the route check's run) puts the day back on the minute total. Any
   // technician's stop that date counts: while the occupancy check is tech-blind, one booking holds its time for
   // every technician, so another technician's new stop can take this one's opening.
-  const seen = date === input.dates[0] ? undefined : ctx.routeDays.get(`${techId}:${date}`);
+  const todayDate = input.today || input.dates[0];
+  const seen = date === todayDate ? undefined : ctx.routeDays.get(`${techId}:${date}`);
   const changedSince = input.stops.some((s) => s.date === date && s.changedAt && s.changedAt > ctx.routeAt);
   // The route check measures inside the default working day. A technician with his own shift hours stays on the
   // minute total, which uses them: an opening after his day ends is not his room.
@@ -289,6 +294,99 @@ function areasOfZips(zips, maps) {
  * Pure: the record of one run from its inputs (no db, no clock). See the module header and the plan page for the
  * rules. Every technician in techIds gets an entry for both dates, in techIds order; an id is compared as a string.
  */
+function coreCorridorZips(territory) {
+  return uniqSorted((territory || [])
+    .filter((row) => row && row.zip && CORE_CORRIDOR_AREAS.includes(row.area))
+    .map((row) => String(row.zip)));
+}
+
+/** Next `count` scheduled ET workdays from `todayEt` matching `workDays` (defaults to Mon–Thu). */
+function nextLineWorkdays(todayEt, workDays = null, count = 4) {
+  const valid = Array.isArray(workDays)
+    ? workDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    : [];
+  const allowed = new Set(valid.length ? valid : DEFAULT_ROUTE_FILL_WORKDAYS);
+  const baseDate = new Date(`${todayEt}T12:00:00Z`);
+  const dates = [];
+  for (let offset = 0; offset < 28 && dates.length < count; offset += 1) {
+    const ymd = etDateString(addETDays(baseDate, offset));
+    if (allowed.has(weekdayOf(ymd))) dates.push(ymd);
+  }
+  return dates;
+}
+
+function reserveCallbackLimit(limit) {
+  return Math.max(0, Number(limit ?? 12) - 1);
+}
+
+function selectPestCountTechs(win) {
+  const lineOff = new Set(win.rule.line_off || []);
+  const eligible = win.technicians.filter((t) => !lineOff.has(`${t.id}:general`));
+  const card = win.rule.line_card?.general;
+  const homeId = idOf(card?.homeId);
+  if (!homeId) return eligible;
+  const home = eligible.filter((t) => t.id === homeId);
+  if (home.length) return home;
+  const gapId = idOf(card?.gapId);
+  return gapId ? eligible.filter((t) => t.id === gapId) : [];
+}
+
+/**
+ * Pure: 4-workday pest route-fill stop count and open-day ZIPs using real route capacity
+ * (`buildRouteAreas` shift/minutes/route-check openings + 1 callback slot/day reserve).
+ */
+function evaluatePestRouteFillWindow(input = {}) {
+  const limits = input.limits || {};
+  const adjustedInput = {
+    ...input,
+    limits: {
+      weekday_limit: reserveCallbackLimit(limits.weekday_limit),
+      saturday_limit: reserveCallbackLimit(limits.saturday_limit),
+      sunday_limit: reserveCallbackLimit(limits.sunday_limit),
+    },
+  };
+  const win = buildRouteAreas(adjustedInput);
+  const countTechs = selectPestCountTechs(win);
+  const dayStops = (date) => sum(countTechs, (t) => t.days.find((d) => d.date === date)?.stops || 0)
+    + (win.unassigned.find((u) => u.date === date)?.stops || 0);
+  const weeklyStops = sum(win.dates, dayStops);
+  const techDayMap = new Map();
+  for (const t of win.technicians) {
+    for (const d of t.days) techDayMap.set(`${t.id}:${d.date}`, d);
+  }
+  const hasOpenStaffedDay = win.lines.pest.days.some((d) => (
+    d.technician_ids.some((id) => techDayMap.get(`${id}:${d.date}`)?.room === true)
+  ));
+  const useLineZips = win.lines.pest.zips.length > 0;
+  const openZips = useLineZips
+    ? win.lines.pest.zips
+    : (hasOpenStaffedDay ? win.core_corridor_zips : []);
+  const openAreas = useLineZips
+    ? win.lines.pest.areas
+    : (hasOpenStaffedDay ? areasOfZips(win.core_corridor_zips, territoryMaps(input.territory)) : []);
+  return {
+    workdays: win.dates,
+    weekly_stops: weeklyStops,
+    has_open_staffed_day: hasOpenStaffedDay,
+    open_day_zips: openZips,
+    open_day_areas: openAreas,
+  };
+}
+
+/** Reads the 4-workday pest route-fill window used by two-phase Route Fill (route-fill.js). */
+async function loadPestRouteFillWindow(conn, now, record) {
+  const todayEt = record?.dates?.[0] || etDateString(now);
+  const homeId = idOf(record?.rule?.line_card?.general?.homeId);
+  let workDays = null;
+  if (homeId) {
+    const row = await conn('technicians').where({ id: homeId }).first('work_days');
+    if (Array.isArray(row?.work_days) && row.work_days.length) workDays = row.work_days;
+  }
+  const workdays = nextLineWorkdays(todayEt, workDays, 4);
+  const windowInput = await loadRouteAreasInput(conn, now, { dates: workdays, today: todayEt });
+  return evaluatePestRouteFillWindow(windowInput);
+}
+
 function buildRouteAreas(input) {
   const techIds = (input.techIds || []).map(String);
   const ctx = {
@@ -330,6 +428,7 @@ function buildRouteAreas(input) {
     technicians,
     lines,
     zips,
+    core_corridor_zips: coreCorridorZips(input.territory),
     areas: areasOfZips(zips, ctx.maps),
   };
 }
@@ -485,11 +584,14 @@ function territoryRoutingOn() {
 }
 
 /** The reads of one run: the input of buildRouteAreas. Plain reads, no snapshot. */
-async function loadRouteAreasInput(conn, now) {
+async function loadRouteAreasInput(conn, now, opts = {}) {
   const { normalizeGapSettings } = require('./budget-manager');
   const { SHIFT } = require('../scheduling/policy');
   const { SLOT_MIN } = require('../day-replan/close-gaps');
-  const dates = [etDateString(now), etDateString(addETDays(now, 1))];
+  const dates = Array.isArray(opts.dates) && opts.dates.length
+    ? opts.dates
+    : [etDateString(now), etDateString(addETDays(now, 1))];
+  const today = opts.today || null;
   const parts = etParts(now);
   const elig = await readEligibility(conn, dates);
   const territory = (await conn('territory_zips').select('zip', 'area', 'technician_id'))
@@ -498,6 +600,7 @@ async function loadRouteAreasInput(conn, now) {
   return {
     at: now.toISOString(),
     dates,
+    ...(today ? { today } : {}),
     nowMin: parts.hour * 60 + parts.minute,
     techIds: elig.techIds,
     absent: elig.absent,
@@ -506,7 +609,7 @@ async function loadRouteAreasInput(conn, now) {
     territory,
     lineCard: await readLineCard(conn),
     lineOff: await readLineOff(conn, elig.techIds),
-    routeCheck: await readRouteCheck(conn, now, dates[0]),
+    routeCheck: await readRouteCheck(conn, now, today || dates[0]),
     territoryLive: territoryRoutingOn(),
     limits: normalizeGapSettings(targets?.metadata),
     shift: { startMinutes: SHIFT.startMinutes, endMinutes: SHIFT.endMinutes },
@@ -615,6 +718,12 @@ module.exports = {
   HISTORY_KEY,
   HISTORY_MAX,
   LINES,
+  CORE_CORRIDOR_AREAS,
+  DEFAULT_ROUTE_FILL_WORKDAYS,
+  coreCorridorZips,
+  nextLineWorkdays,
+  evaluatePestRouteFillWindow,
+  loadPestRouteFillWindow,
   buildRouteAreas,
   loadRouteAreasInput,
   recordRouteAreas,
