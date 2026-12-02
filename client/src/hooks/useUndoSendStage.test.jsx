@@ -5,6 +5,7 @@ import { act, renderHook } from '@testing-library/react';
 import useUndoSendStage, { computeSecondsLeft } from './useUndoSendStage';
 import useFastCompleteSubmit from './useFastCompleteSubmit';
 import { shouldResetCompletionIdempotencyKey } from '../lib/completion-idempotency';
+import { putFastCompletionAttempt } from '../lib/completion-resume-store';
 
 const attemptStore = vi.hoisted(() => new Map());
 
@@ -785,5 +786,131 @@ describe('useFastCompleteSubmit staged reopen draft preservation', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test('persists recovered confirmation draft before cancelling hold and keeps hold visible if storage fails', async () => {
+    const recoveredBody = { idempotencyKey: 'k-confirm-save', technicianNotes: 'Confirm notes' };
+    const callOrder = [];
+    const request = vi.fn(async (url) => {
+      if (url.endsWith('/stage-complete/cancel')) {
+        callOrder.push('cancel');
+        expect(attemptStore.get('op-conf:svc-conf-save')?.body).toBeTruthy();
+        return { ok: true, cancelled: true, staged: { id: 'stg-conf-save', status: 'cancelled' } };
+      }
+      return {};
+    });
+
+    const { result } = renderHook(() => useFastCompleteSubmit({
+      base: '/admin/dispatch/svc-conf-save',
+      request,
+      serviceId: 'svc-conf-save',
+      operatorId: 'op-conf',
+      confirmable: true,
+      undoSend: {
+        enabled: true,
+        acceptNew: true,
+        holdSeconds: 60,
+        pending: {
+          id: 'stg-conf-save',
+          status: 'failed',
+          idempotencyKey: 'k-confirm-save',
+          resultStatus: 409,
+          result: { code: 'report_rules_review', error: 'Check wording' },
+          submittedBody: recoveredBody,
+        },
+      },
+    }));
+
+    await act(async () => {});
+    expect(callOrder).toEqual(['cancel']);
+    expect(result.current.prompt).toEqual({ code: 'report_rules_review', message: 'Check wording' });
+    const storedAfter = attemptStore.get('op-conf:svc-conf-save')?.body;
+    expect(storedAfter).toEqual({ ...recoveredBody, idempotencyKey: expect.any(String) });
+    expect(storedAfter.idempotencyKey).not.toBe('k-confirm-save');
+
+    putFastCompletionAttempt.mockResolvedValueOnce(false);
+    const blockedReq = vi.fn(async () => ({}));
+    const { result: blocked } = renderHook(() => useFastCompleteSubmit({
+      base: '/admin/dispatch/svc-conf-blocked',
+      request: blockedReq,
+      serviceId: 'svc-conf-blocked',
+      operatorId: 'op-conf',
+      confirmable: true,
+      undoSend: {
+        enabled: true,
+        acceptNew: true,
+        holdSeconds: 60,
+        pending: {
+          id: 'stg-conf-blocked',
+          status: 'failed',
+          idempotencyKey: 'k-confirm-blocked',
+          resultStatus: 409,
+          result: { code: 'report_rules_review', error: 'Check wording' },
+          submittedBody: { idempotencyKey: 'k-confirm-blocked', technicianNotes: 'Blocked confirm' },
+        },
+      },
+    }));
+
+    await act(async () => {});
+    expect(blockedReq).not.toHaveBeenCalled();
+    expect(blocked.current.staged?.id).toBe('stg-conf-blocked');
+    expect(blocked.current.prompt).toBeNull();
+  });
+
+  test('preserves recovered draft when undoing a hold started from Retry completion', async () => {
+    const savedRetryBody = {
+      idempotencyKey: 'k-retried',
+      technicianNotes: 'Recovered before retry',
+      chemicals: [{ productId: 'chem-r', amount: '1 oz' }],
+      photos: [{ key: 'r.jpg' }],
+    };
+    attemptStore.set('op-r:svc-retry-undo', { body: savedRetryBody, summary: 'Retry visit' });
+    const request = vi.fn(async (url) => {
+      if (url.endsWith('/stage-complete')) {
+        return {
+          ok: true,
+          staged: {
+            id: 'stg-retried',
+            status: 'pending',
+            idempotencyKey: 'k-retried',
+            sendAfter: '2026-12-02T10:01:00.000Z',
+            submittedBody: savedRetryBody,
+          },
+        };
+      }
+      if (url.endsWith('/stage-complete/cancel')) {
+        return { ok: true, cancelled: true, staged: { id: 'stg-retried', status: 'cancelled' } };
+      }
+      return {};
+    });
+
+    const { result } = renderHook(() => useFastCompleteSubmit({
+      base: '/admin/dispatch/svc-retry-undo',
+      request,
+      serviceId: 'svc-retry-undo',
+      operatorId: 'op-r',
+      undoSend: { enabled: true, acceptNew: true, holdSeconds: 60 },
+    }));
+
+    await act(async () => {});
+    expect(result.current.restored).toBe(true);
+
+    await act(async () => {
+      await result.current.retry();
+    });
+    expect(result.current.staged?.id).toBe('stg-retried');
+
+    await act(async () => {
+      await result.current.cancelStaged();
+    });
+    expect(result.current.staged).toBeNull();
+    expect(result.current.restored).toBe(true);
+    expect(result.current.retryPending).toBe(true);
+    const savedAfter = attemptStore.get('op-r:svc-retry-undo')?.body;
+    expect(savedAfter).toEqual({
+      ...savedRetryBody,
+      idempotencyKey: expect.any(String),
+    });
+    expect(savedAfter.idempotencyKey).not.toBe('k-retried');
   });
 });

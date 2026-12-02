@@ -80,6 +80,7 @@ async function applyPolledStage({
       code: next.result.code,
       message: readPollErrorMessage(next),
       body: next.submittedBody,
+      stagedRow: next,
     });
     if (handedOff) return;
   }
@@ -152,12 +153,34 @@ export default function useUndoSendStage({
     pollInFlightRef.current = false;
   }, [serviceId, operatorId]);
 
-  const handOffConfirmPrompt = useCallback(async ({ stageId, code, message, body }) => {
+  const showHydratedHold = useCallback((row) => {
+    setStaged((prev) => (prev && prev.id === row.id ? prev : row));
+    if (row.status === 'failed') {
+      const msg = row.lastError || readPollErrorMessage(row) || 'Held closeout failed to commit.';
+      setStageError((prev) => prev || msg);
+      onFailedRef.current?.({ staged: row, code: row.result?.code || '', message: msg });
+    }
+  }, []);
+
+  const persistBeforePromptCancel = useCallback(async ({ stageId, recoveredBody, stagedRow, target }) => {
+    if (!stageId || stagedInSessionRef.current || typeof beforeCancelRef.current !== 'function') return true;
+    const cancelTarget = stagedRow || stagedRowRef.current || { id: stageId, submittedBody: recoveredBody };
+    const prep = await beforeCancelRef.current({ staged: cancelTarget, reopened: true });
+    if (!isSameVisitScope(scopeRef, target)) return false;
+    if (prep && prep.ok === false) {
+      setStageError(prep.error || 'Could not restore your staged report before confirming.');
+      return false;
+    }
+    return true;
+  }, []);
+
+  const handOffConfirmPrompt = useCallback(async ({ stageId, code, message, body, stagedRow = null }) => {
     if (!confirmable || !CONFIRMABLE_CODES.has(code)) return false;
     const recoveredBody = body || stagedBodyRef.current;
     if (!recoveredBody) return false;
     const reopened = !stagedInSessionRef.current;
     const target = { serviceId: scopeRef.current.serviceId, operatorId: scopeRef.current.operatorId };
+    if (!(await persistBeforePromptCancel({ stageId, recoveredBody, stagedRow, target }))) return false;
     if (stageId) {
       dismissedIdsRef.current.add(stageId);
       await request(`${base}/stage-complete/cancel`, {
@@ -170,7 +193,7 @@ export default function useUndoSendStage({
     setStageBusy(false);
     setStageError('');
     stagedInSessionRef.current = false;
-    onConfirmPromptRef.current?.({
+    await onConfirmPromptRef.current?.({
       code,
       message: message || '',
       body: recoveredBody,
@@ -178,28 +201,28 @@ export default function useUndoSendStage({
       reopened,
     });
     return true;
-  }, [base, request, confirmable]);
+  }, [base, request, confirmable, persistBeforePromptCancel]);
 
   // Hydrate an active server-held staged closeout on sheet open/reload.
   useEffect(() => {
     if (!undoEnabled || !pendingStage?.id || dismissedIdsRef.current.has(pendingStage.id)) return;
     if (!['pending', 'committing', 'failed'].includes(pendingStage.status)) return;
-    if (pendingStage.status === 'failed' && CONFIRMABLE_CODES.has(pendingStage.result?.code)) {
+    if (stagedRowRef.current?.id === pendingStage.id && stagedRowRef.current?.status === pendingStage.status) return;
+    if (pendingStage.status === 'failed' && CONFIRMABLE_CODES.has(pendingStage.result?.code) && confirmable) {
+      const target = { serviceId: scopeRef.current.serviceId, operatorId: scopeRef.current.operatorId };
       void handOffConfirmPrompt({
         stageId: pendingStage.id,
         code: pendingStage.result.code,
         message: readPollErrorMessage(pendingStage),
         body: pendingStage.submittedBody,
+        stagedRow: pendingStage,
+      }).then((handedOff) => {
+        if (!handedOff && isSameVisitScope(scopeRef, target)) showHydratedHold(pendingStage);
       });
       return;
     }
-    setStaged((prev) => (prev && prev.id === pendingStage.id ? prev : pendingStage));
-    if (pendingStage.status === 'failed') {
-      const msg = pendingStage.lastError || readPollErrorMessage(pendingStage) || 'Held closeout failed to commit.';
-      setStageError(msg);
-      onFailedRef.current?.({ staged: pendingStage, code: pendingStage.result?.code || '', message: msg });
-    }
-  }, [undoEnabled, pendingStage, handOffConfirmPrompt]);
+    showHydratedHold(pendingStage);
+  }, [undoEnabled, pendingStage, confirmable, handOffConfirmPrompt, showHydratedHold]);
 
   const finishCommitted = useCallback((row, response = null) => {
     const mergedRow = row || stagedRowRef.current || null;
@@ -274,7 +297,7 @@ export default function useUndoSendStage({
     };
   }, [stagedId, isActiveHold, stagedSendAfter, pollStatus]);
 
-  const stageSubmit = useCallback(async ({ body, summary }) => {
+  const stageSubmit = useCallback(async ({ body, summary, fromRecovered = false }) => {
     const target = { serviceId: scopeRef.current.serviceId, operatorId: scopeRef.current.operatorId };
     const effectiveLine = serviceLine || contextLine;
     const payload = effectiveLine ? { ...body, serviceLine: effectiveLine } : body;
@@ -285,7 +308,7 @@ export default function useUndoSendStage({
     if (!isSameVisitScope(scopeRef, target)) return result;
     summaryRef.current = String(summary || '');
     stagedBodyRef.current = body;
-    stagedInSessionRef.current = true;
+    stagedInSessionRef.current = !fromRecovered;
     setStageError('');
     if (result?.staged?.status === 'committed') {
       finishCommitted(result.staged, result.staged.result || null);
@@ -361,6 +384,7 @@ function readStagedErrorBody(err) {
         code: err?.code,
         message: err?.message,
         body: readStagedErrorBody(err),
+        stagedRow: flushTarget,
       });
       if (handedOff || !isSamePollScope(scopeRef, target)) return;
       setStageError(err?.message || 'Could not send held closeout right now.');

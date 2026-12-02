@@ -186,6 +186,8 @@ export default function useFastCompleteSubmit({
   const reloadedRefusalRef = useRef(false);
   const [recovering, setRecovering] = useState(true);
   const [restored, setRestored] = useState(false);
+  const restoredRef = useRef(false);
+  restoredRef.current = restored;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   // The server's code for the last refusal (cleared as a send starts), for a sheet
@@ -321,7 +323,8 @@ export default function useFastCompleteSubmit({
       setErrorCode(code || '');
       if (message) setError(message);
     },
-    onConfirmPrompt: ({ code, message, body, summary, reopened }) => {
+    onConfirmPrompt: async ({ code, message, body, summary, reopened }) => {
+      const scope = scopeRef.current;
       const freshKey = genIdempotencyKey();
       const nextBody = body ? { ...body, idempotencyKey: freshKey } : body;
       pendingBodyRef.current = nextBody;
@@ -332,6 +335,19 @@ export default function useFastCompleteSubmit({
       setError('');
       setErrorCode('');
       setPrompt({ code, message });
+      if (reopened && nextBody && scope.serviceId && scope.operatorId
+        && !stageConflictsWithLocalDraft({ idempotencyKey: body?.idempotencyKey }, persistedBodyRef.current)) {
+        const wrote = await putFastCompletionAttempt(scope.serviceId, scope.operatorId, {
+          body: nextBody,
+          summary: summary || pendingSummaryRef.current || '',
+          expectedBody: persistedBodyRef.current,
+          sheet,
+        });
+        if (sameScope(scopeRef.current, scope) && wrote) {
+          persistedBodyRef.current = nextBody;
+          stagedStoredBodyRef.current = nextBody;
+        }
+      }
     },
   });
 
@@ -602,7 +618,8 @@ function hydrateStageConflict(err, scopeRef, scope, storedBody, body, refs, sett
       if (persistence !== 'send') return;
       storedBody = persistedBodyRef.current;
       if (undoStage.acceptNew) {
-        await undoStage.stageSubmit({ body, summary: heldSummary });
+        const fromRecovered = Boolean(held && restoredRef.current);
+        await undoStage.stageSubmit({ body, summary: heldSummary, fromRecovered });
         if (!sameScope(scopeRef.current, scope)) return;
         stagedStoredBodyRef.current = storedBody;
         pendingBodyRef.current = null;
