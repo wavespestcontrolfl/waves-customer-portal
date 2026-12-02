@@ -993,8 +993,8 @@ function buildPickLinkNeedsAttention({ job, smsReason, rawAttention = null }) {
   };
 }
 
-function pickAttentionPatch({ job, smsSent, smsDeferred, leaseLost, keepRetryable, smsReason, rawAttention = null }) {
-  if (smsSent || smsDeferred || leaseLost || keepRetryable) return {};
+function pickAttentionPatch({ job, smsSent, smsDeferred, leaseLost, keepRetryable, settled, smsReason, rawAttention = null }) {
+  if (smsSent || smsDeferred || leaseLost || keepRetryable || settled) return {};
   return { needsAttention: buildPickLinkNeedsAttention({ job, smsReason, rawAttention }) };
 }
 
@@ -1767,8 +1767,31 @@ async function loadPickTemplateBody(conn, rainOut) {
   }
 }
 
+async function revalidatePendingPickHandOff({ conn, serviceId, now, loadStopByIdFn }) {
+  let liveRow;
+  try {
+    liveRow = await loadStopByIdFn(conn, serviceId);
+  } catch (err) {
+    logger.warn(`[rain-out-batch] live pick hand-off lookup failed for ${serviceId} (fail closed): ${err.message}`);
+    return { outcome: 'recheck_failed' };
+  }
+  if (!liveRow) return { outcome: 'settled', reason: 'service_missing' };
+  if (!RainOut.MOVABLE_STATUSES.includes(String(liveRow.status || ''))) {
+    return { outcome: 'settled', reason: 'status_changed' };
+  }
+  if (liveRow.window_start != null || !liveRow.customer_pick_by) {
+    return { outcome: 'settled', reason: 'pick_handoff_settled' };
+  }
+  const pickByMs = Date.parse(liveRow.customer_pick_by);
+  if (!Number.isFinite(pickByMs) || pickByMs <= now.getTime()) {
+    return { outcome: 'settled', reason: 'pick_handoff_expired' };
+  }
+  return { outcome: 'pending', liveRow };
+}
+
 async function dispatchOrReconcilePickNotice({
-  conn, eventKey, job, ex, reasonCode, deliveryNow, actorUserId, cleanBatchKey, rainOut, claimCommit, sendSmsFn, buildLinkFn,
+  conn, id, eventKey, ex, reasonCode, deliveryNow, actorUserId, cleanBatchKey, rainOut, claimCommit,
+  loadStopByIdFn, sendSmsFn, buildLinkFn,
 }) {
   const prior = await reconcilePriorBatchNotice(conn, eventKey);
   if (prior.outcome === 'reconcile_failed') {
@@ -1783,11 +1806,20 @@ async function dispatchOrReconcilePickNotice({
       deduplicatedNotice: true,
     };
   }
-  if (!job) return { sent: false, deferred: false, reason: 'job_missing' };
+  const check = await revalidatePendingPickHandOff({ conn, serviceId: id, now: deliveryNow, loadStopByIdFn });
+  if (check.outcome === 'recheck_failed') {
+    return { sent: false, deferred: false, reason: 'pick_recheck_failed', keepRetryable: true };
+  }
+  if (check.outcome === 'settled') {
+    return { sent: false, deferred: false, settled: true, reason: check.reason };
+  }
+  const liveJob = check.liveRow;
+  const livePickBy = new Date(Date.parse(liveJob.customer_pick_by));
+  const liveDueDate = dateOnlyString(liveJob.scheduled_date) || ex.dueDate;
   const templateBody = ex.templateBody || await loadPickTemplateBody(conn, rainOut);
   return safeDeliverPickText({
-    job, reasonCode: ex.reasonCode || reasonCode, templateBody, now: deliveryNow,
-    pickBy: ex.pickBy, dueDate: ex.dueDate, actorUserId, batchKey: cleanBatchKey, conn, rainOut, claimCommit,
+    job: liveJob, reasonCode: ex.reasonCode || reasonCode, templateBody, now: deliveryNow,
+    pickBy: livePickBy, dueDate: liveDueDate, actorUserId, batchKey: cleanBatchKey, conn, rainOut, claimCommit,
     sendFn: sendSmsFn, buildLinkFn,
   });
 }
@@ -1799,7 +1831,6 @@ async function resumePickMovedStop(id, claim, ex, ctx) {
   } = ctx;
   const readNow = typeof getNow === 'function' ? getNow : () => now;
   const deliveryNow = readNow();
-  const job = ex.jobSnapshot || await loadStopByIdFn(conn, id);
   const claimCommit = {
     batchKey: cleanBatchKey,
     serviceId: id,
@@ -1807,14 +1838,14 @@ async function resumePickMovedStop(id, claim, ex, ctx) {
     casOpts: { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: deliveryNow, claimLeaseMs },
   };
   const sms = await dispatchOrReconcilePickNotice({
-    conn, eventKey: batchNotificationEventKey(cleanBatchKey, id, true), job, ex, reasonCode, deliveryNow, actorUserId,
-    cleanBatchKey, rainOut, claimCommit, sendSmsFn, buildLinkFn,
+    conn, id, eventKey: batchNotificationEventKey(cleanBatchKey, id, true), ex, reasonCode, deliveryNow, actorUserId,
+    cleanBatchKey, rainOut, claimCommit, loadStopByIdFn, sendSmsFn, buildLinkFn,
   });
   const smsSent = sms.sent === true;
   const smsDeferred = sms.deferred === true;
   const smsReason = smsSent ? null : (smsDeferred ? 'held_until_0730_et' : sms.reason);
   const attention = pickAttentionPatch({
-    job, smsSent, smsDeferred, leaseLost: sms.leaseLost, keepRetryable: sms.keepRetryable, smsReason,
+    job: ex.jobSnapshot, smsSent, smsDeferred, leaseLost: sms.leaseLost, keepRetryable: sms.keepRetryable, settled: sms.settled, smsReason,
   });
   for (const qd of ex.qualityDates || []) qualityDates.add(qd);
   if (sms.keepRetryable) {
@@ -1831,20 +1862,25 @@ async function resumePickMovedStop(id, claim, ex, ctx) {
     id, ok: true, mode: 'pick_link', recovered: true, newDate: ex.dueDate, newWindow: null,
     ...(sms.leaseLost ? { leaseLost: true } : {}),
     ...(sms.deduplicatedNotice ? { deduplicatedNotice: true } : {}),
+    ...(sms.settled ? { pickHandoffSettled: true } : {}),
     ...attention,
     smsSent, smsDeferred, smsQueuedFor: sms.scheduledFor || null,
     smsReason,
   };
 }
 
-function isWindowlessPickHandOffRow(row, sourceDate) {
-  if (!row || row.window_start != null) return false;
+function isWindowlessPickHandOffRow(row, sourceDate, now) {
+  if (!row || row.window_start != null || !row.customer_pick_by) return false;
+  if (!RainOut.MOVABLE_STATUSES.includes(String(row.status || ''))) return false;
+  const pickByMs = Date.parse(row.customer_pick_by);
+  if (!Number.isFinite(pickByMs) || pickByMs <= now.getTime()) return false;
   const rowDate = dateOnlyString(row.scheduled_date);
   return Boolean(rowDate && rowDate >= sourceDate);
 }
 
 async function resumeInProgressStop(id, claim, ctx) {
-  const { conn, cleanBatchKey, date, reasonCode, liveById, moveById, pickSet, loadStopByIdFn, rainOut, now, getNow } = ctx;
+  const { conn, cleanBatchKey, date, reasonCode, liveById, moveById, pickSet, loadStopByIdFn, now, getNow } = ctx;
+  const readNow = typeof getNow === 'function' ? getNow : () => now;
   const reqMove = moveById.get(id);
   const liveOnSource = liveById.get(id);
   const currentRow = liveOnSource || await loadStopByIdFn(conn, id).catch(() => null);
@@ -1861,12 +1897,10 @@ async function resumeInProgressStop(id, claim, ctx) {
     };
     return finishMovedStopNotification({ id, job: currentRow, target: reqMove.target, moved, claim, ctx, recovered: true });
   }
-  if (!liveOnSource && pickSet.has(id) && isWindowlessPickHandOffRow(currentRow, date)) {
-    const readNow = typeof getNow === 'function' ? getNow : () => now;
+  if (!liveOnSource && pickSet.has(id) && isWindowlessPickHandOffRow(currentRow, date, readNow())) {
     const dueDate = dateOnlyString(currentRow.scheduled_date);
-    const { pickBy } = rainOut.pickDates(readNow());
     return resumePickMovedStop(id, claim, {
-      dueDate, pickBy, templateBody: null, jobSnapshot: currentRow,
+      dueDate, pickBy: currentRow.customer_pick_by, templateBody: null, jobSnapshot: currentRow,
       qualityDates: [date, dueDate].filter(Boolean), reasonCode,
     }, ctx);
   }

@@ -1988,7 +1988,13 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       at: new Date(MID_MORNING_ET.getTime() - 60000).toISOString(),
     }));
     const gapSendSpy = jest.fn(async () => ({ sent: true, providerMessageId: 'SM9999999999' }));
-    const windowlessRow = { ...pickStop, scheduled_date: '2026-12-08', window_start: null, window_end: null };
+    const windowlessRow = {
+      ...pickStop,
+      scheduled_date: '2026-12-08',
+      window_start: null,
+      window_end: null,
+      customer_pick_by: '2026-12-04T23:59:00.000Z',
+    };
     const gapRes = await RainOutBatch.commitBatchRainOut({
       date: '2026-12-01',
       block: 'morning',
@@ -2014,5 +2020,128 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     expect(gapRes.sentSmsCount).toBe(1);
     expect(gapRes.results[0]).toMatchObject({ id: 'svc-r15-pick', mode: 'pick_link', recovered: true, smsSent: true });
     expect(JSON.parse(gapConn._settings.get(gapKey)).state).toBe('done');
+  });
+
+  test('Codex Round 16: revalidates live Pick-Link handoff before recovery and keeps unheld truck slots when collapsing shared starts', async () => {
+    const pickStop = makeStop({ id: 'svc-r16-settled', first_name: 'Karen', last_name: 'Rossi', is_recurring: true });
+    const expiredPickMoved = JSON.stringify({
+      state: 'pick_moved',
+      mode: 'pick_link',
+      dueDate: '2026-12-08',
+      pickBy: '2026-12-04T23:59:00.000Z',
+      templateBody: 'Pick a day: {{link}}',
+      qualityDates: ['2026-12-01', '2026-12-08'],
+      reasonCode: 'weather_rain',
+      jobSnapshot: pickStop,
+      leaseToken: 'crashed-worker',
+      leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 1000).toISOString(),
+      at: new Date(MID_MORNING_ET.getTime() - 60000).toISOString(),
+    });
+    const baseRainOut = {
+      MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+      PICK_TEMPLATE_KEY: 'rain_out_pick_v1',
+      renderPickBody: async ({ url }) => `Pick a day: ${url}`,
+      fitPickBody: (b) => b,
+    };
+
+    // 1. Office already booked the visit before retry (window_start set, customer_pick_by cleared) -> skip obsolete invite, mark done, no false needsAttention
+    const settledConn = makeFakeConn();
+    const settledKey = RainOutBatch.stopClaimKey('batch-r16-settled', 'svc-r16-settled');
+    settledConn._settings.set(settledKey, expiredPickMoved);
+    const sendSmsSpy = jest.fn(async () => ({ sent: true, providerMessageId: 'SM1' }));
+    const settledRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r16-settled',
+      moves: [],
+      sendPickLinkIds: ['svc-r16-settled'],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: settledConn,
+      deps: {
+        rainOut: baseRainOut,
+        sendSms: sendSmsSpy,
+        loadDayStops: async () => [],
+        loadStopById: async () => ({ ...pickStop, scheduled_date: '2026-12-03', window_start: '10:00:00', customer_pick_by: null }),
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(sendSmsSpy).not.toHaveBeenCalled();
+    expect(settledRes.needsAttentionCount).toBe(0);
+    expect(settledRes.results[0]).toMatchObject({
+      id: 'svc-r16-settled', recovered: true, pickHandoffSettled: true, smsSent: false, smsReason: 'pick_handoff_settled',
+    });
+    expect(JSON.parse(settledConn._settings.get(settledKey)).state).toBe('done');
+
+    // 2. Expired deadline (customer_pick_by <= now) also skips obsolete invite without false attention
+    const expConn = makeFakeConn();
+    const expKey = RainOutBatch.stopClaimKey('batch-r16-exp', 'svc-r16-settled');
+    expConn._settings.set(expKey, expiredPickMoved);
+    const expRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r16-exp',
+      moves: [],
+      sendPickLinkIds: ['svc-r16-settled'],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: expConn,
+      deps: {
+        rainOut: baseRainOut,
+        sendSms: sendSmsSpy,
+        loadDayStops: async () => [],
+        loadStopById: async () => ({ ...pickStop, scheduled_date: '2026-12-08', window_start: null, customer_pick_by: '2026-12-01T14:00:00.000Z' }),
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(sendSmsSpy).not.toHaveBeenCalled();
+    expect(expRes.needsAttentionCount).toBe(0);
+    expect(expRes.results[0]).toMatchObject({ pickHandoffSettled: true, smsReason: 'pick_handoff_expired' });
+
+    // 3. Live DB recheck error fails closed (no send, keeps pick_moved retryable)
+    const errConn = makeFakeConn();
+    const errKey = RainOutBatch.stopClaimKey('batch-r16-err', 'svc-r16-settled');
+    errConn._settings.set(errKey, expiredPickMoved);
+    const errRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r16-err',
+      moves: [],
+      sendPickLinkIds: ['svc-r16-settled'],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: errConn,
+      deps: {
+        rainOut: baseRainOut,
+        sendSms: sendSmsSpy,
+        loadDayStops: async () => [],
+        loadStopById: async () => { throw new Error('db blip'); },
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(sendSmsSpy).not.toHaveBeenCalled();
+    expect(errRes.needsAttentionCount).toBe(0);
+    expect(errRes.results[0]).toMatchObject({ smsSent: false, smsReason: 'pick_recheck_failed' });
+    expect(JSON.parse(errConn._settings.get(errKey)).state).toBe('pick_moved');
+
+    // 4. Filtering weather-held tech A before collapsing shared 09:00 start preserves unheld tech B
+    process.env.GATE_RAINOUT_BATCH_MOVER = 'true';
+    const holds = [{ date: '2026-12-01', technicianId: 'tech-a', startMin: 8 * 60, endMin: 13 * 60 }];
+    const sharedStartSlots = [
+      { slotId: '2026-12-01_09-00_tech-a', date: '2026-12-01', windowStart: '09:00', windowEnd: '10:00', techId: 'tech-a' },
+      { slotId: '2026-12-01_09-00_tech-b', date: '2026-12-01', windowStart: '09:00', windowEnd: '10:00', techId: 'tech-b' },
+    ];
+    const remaining = await OutdoorHold.filterOutdoorHeldSlots(sharedStartSlots, {
+      serviceTypes: [{ name: 'Quarterly Pest Control', serviceKey: 'pest_control' }],
+      holds,
+      todayEt: '2026-12-01',
+    });
+    expect(remaining.map((s) => s.techId)).toEqual(['tech-b']);
   });
 });

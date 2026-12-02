@@ -2833,14 +2833,14 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
       stopDatesInRange(dateFrom, dateTo, estimateId),
     ]);
     const asapRaw = applyLineOfferRule(truckDays(asapLists.flat().filter((s) => !dateHasStop(stopDates, s))), lineRanking);
-    const asap = await filterCollidingSlots(asapRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, ownEstimateId: estimateId });
-    const filtered = applyOnePerHour(applyLineOfferRule(dedupeSlots(asap), lineRanking, { sameStart: true })).sort(compareCustomerFacingSlots);
-    const bookable = await applyEstimateOutdoorHolds(
-      filterSeasonalSlots(
-        filterPastSlotsForToday(filtered, { minimumLeadMinutes: opts.minimumLeadMinutes }),
-        serviceProfile,
-      ),
+    const asap = await applyEstimateOutdoorHolds(
+      await filterCollidingSlots(asapRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, ownEstimateId: estimateId }),
       { serviceProfile, holds: outdoorHoldState.applicableHolds, todayEt: outdoorHoldState.todayEt },
+    );
+    const filtered = applyOnePerHour(applyLineOfferRule(dedupeSlots(asap), lineRanking, { sameStart: true })).sort(compareCustomerFacingSlots);
+    const bookable = filterSeasonalSlots(
+      filterPastSlotsForToday(filtered, { minimumLeadMinutes: opts.minimumLeadMinutes }),
+      serviceProfile,
     );
     // Funnel AFTER the timeOfDay preference (a seed day must be chosen from
     // days that can actually satisfy the request — seeding a morning-only
@@ -2963,12 +2963,21 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     .map((s) => classifySlot(s, opts.proximityDriveMinutes, serviceProfile.durationMinutes))), lineRanking);
   // Drop candidates whose rounded display window collides with a real
   // existing booking on the same tech/date — see filterCollidingSlots.
-  const classified = await filterCollidingSlots(classifiedRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, ownEstimateId: estimateId });
+  // Apply technician-scoped outdoor weather holds BEFORE dedupe/applyOnePerHour
+  // so pausing one truck never hides another truck's open slot at the same start.
+  const holdOpts = { serviceProfile, holds: outdoorHoldState.applicableHolds, todayEt: outdoorHoldState.todayEt };
+  const classified = await applyEstimateOutdoorHolds(
+    await filterCollidingSlots(classifiedRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, ownEstimateId: estimateId }),
+    holdOpts,
+  );
 
   // Target: always show the soonest upcoming customer-facing windows first,
   // even when those windows are not route-optimal. Route-optimality remains
   // a per-slot badge/copy signal, not a reason to bury sooner dates.
-  const asap = await filterCollidingSlots(asapRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, ownEstimateId: estimateId });
+  const asap = await applyEstimateOutdoorHolds(
+    await filterCollidingSlots(asapRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, ownEstimateId: estimateId }),
+    holdOpts,
+  );
   // LIVE line map: with a ranked list, the home-first choice at one start and the
   // one-per-hour collapse wait for the customer route check below, so a home slot that
   // check rejects leaves the gap technician's slot at that start. No ranking: today's
@@ -2977,12 +2986,9 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   const mergedPool = dedupeSlots([...asap, ...classified]);
   const sortedPool = (lineRanking ? mergedPool : collapseStarts(mergedPool)).sort(compareCustomerFacingSlots);
   // Preserve the collision-checked windows while choosing the displayed options.
-  const bookable = await applyEstimateOutdoorHolds(
-    filterSeasonalSlots(
-      filterPastSlotsForToday(sortedPool, { minimumLeadMinutes: opts.minimumLeadMinutes }),
-      serviceProfile,
-    ),
-    { serviceProfile, holds: outdoorHoldState.applicableHolds, todayEt: outdoorHoldState.todayEt },
+  const bookable = filterSeasonalSlots(
+    filterPastSlotsForToday(sortedPool, { minimumLeadMinutes: opts.minimumLeadMinutes }),
+    serviceProfile,
   );
   // Funnel AFTER the timeOfDay preference (a seed day must come from days
   // that can satisfy the request — a morning-only seed day for an afternoon
@@ -2998,12 +3004,9 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // cutoff must not rank its date: a later ASAP window can keep that date
   // in the pool, and the funnel would seed it on a detour score belonging
   // to an unavailable window (codex #3473 r2+r3 P2s).
-  const seedRankedRoute = await applyEstimateOutdoorHolds(
-    filterSeasonalSlots(
-      filterPastSlotsForToday(filterTimeOfDay(classified, opts.timeOfDay), { minimumLeadMinutes: opts.minimumLeadMinutes }),
-      serviceProfile,
-    ),
-    { serviceProfile, holds: outdoorHoldState.applicableHolds, todayEt: outdoorHoldState.todayEt },
+  const seedRankedRoute = filterSeasonalSlots(
+    filterPastSlotsForToday(filterTimeOfDay(classified, opts.timeOfDay), { minimumLeadMinutes: opts.minimumLeadMinutes }),
+    serviceProfile,
   );
   let preferredSeedDates = [];
   for (const s of seedRankedRoute) {
