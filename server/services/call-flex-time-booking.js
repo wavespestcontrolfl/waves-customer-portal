@@ -3,12 +3,11 @@
 /**
  * Flexible-Time Call Auto-Dispatch Booking (GATE_CALL_FLEX_TIME_AUTO_BOOK, owner ruling 2026-12-01).
  *
- * When staff and caller agree on an appointment day (or short date range <= 7 days) with a
- * flexible time window ("all day", "morning", "afternoon") and staff commits to booking it,
- * picks the best route slot inside that exact agreed window via auto-dispatch rules
- * (`findAvailableSlots` + active technician capabilities + 60-minute same-day buffer).
- * Conditional callbacks (e.g. "he'll call you if he feels like he's got a solution") and
- * Marin transcript-only calls are never auto-booked.
+ * When staff and caller agree on an appointment day (or short date range <= 7 days) with an
+ * explicit flexible time window ("all day", "morning", "afternoon") and staff commits to booking it,
+ * picks the best route slot inside that agreed window via auto-dispatch rules (`findAvailableSlots`
+ * + active technician capabilities + 60-minute same-day ET buffer).
+ * Conditional callbacks, missing time windows, caller-only questions, and Marin calls fail closed.
  */
 
 const db = require('../models/db');
@@ -22,7 +21,7 @@ const {
 const MAX_FLEX_RANGE_DAYS = 7;
 const SAME_DAY_BUFFER_MS = 60 * 60 * 1000;
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
-const WHOLE_HOUR_RE = /^(\d{2}):00(?::00)?$/;
+const TIME_HHMM_RE = /^(\d{2}):(\d{2})(?::\d{2})?$/;
 
 const TIME_OF_DAY_WINDOWS = Object.freeze({
   morning: Object.freeze({ dayStartHour: 8, dayEndHour: 12, label: 'morning' }),
@@ -34,15 +33,27 @@ const TIME_OF_DAY_WINDOWS = Object.freeze({
 // Conditional or tentative callback phrases that must hold for human triage instead of auto-booking.
 const CONDITIONAL_CALLBACK_RE = /\bif\s+(?:he|she|they)\s+feels?\s+like\b|\bcall\s+(?:you\s+)?back\s+if\b|\blet\s+me\s+check\s+(?:with|if|whether)\b|\bnot\s+sure\s+if\s+(?:we|he|she)\b|\bno\s+appointment\b|\bwithout\s+(?:a\s+)?book(?:ing)?\b/i;
 
-// Affirmative agent commitment to book/assign a time and confirm.
+// Affirmative staff commitment phrases (checked on Agent turns, scheduling notes, or call summary; never raw Caller turns).
 const AFFIRMATIVE_BOOKING_RE = /\b(?:find\s+a\s+time|get\s+(?:a\s+tech(?:nician)?|someone)\s+out|send\s+(?:an?\s+)?(?:sms|text|email)?\s*confirmation|confirm(?:ation)?\s+within|book\s+(?:you|it|that|the)|schedule\s+(?:you|it|that|the)|put\s+you\s+on\s+(?:the\s+)?schedule|fit\s+you\s+in)\b/i;
+const QUESTION_LEADING_RE = /\b(?:can\s+you|could\s+you|would\s+you|will\s+you|do\s+you)\b[^.?]*\?/i;
 
-/** Map V2 `preferred_time_of_day` into strict hourly ET search bounds; unrecognized values fail closed. */
+/** Map explicit `preferred_time_of_day` into strict hourly ET search bounds; missing/blank/unrecognized fails closed. */
 function timeOfDayBounds(preferredTimeOfDay) {
-  if (preferredTimeOfDay == null) return TIME_OF_DAY_WINDOWS.any;
+  if (preferredTimeOfDay == null) return null;
   const key = String(preferredTimeOfDay).trim().toLowerCase();
-  if (!key) return TIME_OF_DAY_WINDOWS.any;
+  if (!key) return null;
   return TIME_OF_DAY_WINDOWS[key] || null;
+}
+
+function inferBoundsFromScheduling(scheduling) {
+  const direct = timeOfDayBounds(scheduling && scheduling.preferred_time_of_day);
+  if (direct) return direct;
+  const notes = String((scheduling && scheduling.scheduling_notes_raw) || '');
+  if (!notes) return null;
+  if (/\b(?:all\s+day|any\s*time|whenever|open\s+schedule|flexible)\b/i.test(notes)) return TIME_OF_DAY_WINDOWS.any;
+  if (/\bmorning\b/i.test(notes)) return TIME_OF_DAY_WINDOWS.morning;
+  if (/\bafternoon\b/i.test(notes)) return TIME_OF_DAY_WINDOWS.afternoon;
+  return null;
 }
 
 function dateDiffDays(dateFrom, dateTo) {
@@ -66,17 +77,28 @@ function hasWeekendInRange(dateFrom, dateTo) {
   return false;
 }
 
-/** Verify the transcript/notes reflect an affirmative commitment to book rather than a conditional callback. */
+function extractAgentTurnsText(transcription) {
+  const lines = String(transcription || '').split(/\r?\n/);
+  const agentLines = [];
+  for (const line of lines) {
+    const m = line.match(/^\s*Agent:\s*(.+)$/i);
+    if (m) agentLines.push(m[1]);
+  }
+  return agentLines.join(' ');
+}
+
+/** Verify Agent turns / notes reflect affirmative staff booking commitment rather than a caller question or conditional callback. */
 function hasAgentCommitmentToBook(extraction, transcription) {
-  const scheduling = extraction?.scheduling || {};
-  const texts = [
-    String(scheduling.scheduling_notes_raw || ''),
-    String(extraction?.meta?.call_summary || ''),
-    String(transcription || ''),
-  ];
-  if (texts.some((t) => CONDITIONAL_CALLBACK_RE.test(t))) return false;
+  const scheduling = (extraction && extraction.scheduling) || {};
+  if (scheduling.agent_committed_booking === false) return false;
+  const notesRaw = String(scheduling.scheduling_notes_raw || '');
+  const summaryRaw = String((extraction && extraction.meta && extraction.meta.call_summary) || '');
+  const transcriptText = String(transcription || '');
+  if ([notesRaw, summaryRaw, transcriptText].some((t) => CONDITIONAL_CALLBACK_RE.test(t))) return false;
   if (scheduling.status === 'confirmed' || scheduling.agent_committed_booking === true) return true;
-  return texts.some((t) => AFFIRMATIVE_BOOKING_RE.test(t));
+  const agentSpeech = extractAgentTurnsText(transcriptText);
+  const staffSources = [notesRaw, summaryRaw, agentSpeech].filter((t) => t && !QUESTION_LEADING_RE.test(t));
+  return staffSources.some((t) => AFFIRMATIVE_BOOKING_RE.test(t));
 }
 
 function isWaivedFlexFlag(flag, { aniPresent, confidenceTrusted, onFileTrust }) {
@@ -98,25 +120,25 @@ function blockingFlagsClearedForFlex(flags, ctx) {
 }
 
 function hasPositiveAv(addressValidation) {
-  const status = String(addressValidation?.status || '');
+  const status = String((addressValidation && addressValidation.status) || '');
   return Boolean(addressValidation && (status === 'validated_accept' || status === 'corrected') && addressValidation.inServiceArea === true);
 }
 
 function validateFlexRoutingStatus(extraction, routingResult) {
-  const reason = routingResult?.reason;
-  const isRequested = reason === 'not_confirmed' && routingResult?.schedulingStatus === 'requested';
+  const reason = routingResult && routingResult.reason;
+  const isRequested = reason === 'not_confirmed' && routingResult.schedulingStatus === 'requested';
   const isConfirmedNoTime = reason === 'confirmed_without_start_time';
   if (!isRequested && !isConfirmedNoTime && reason !== 'triage_flags') {
     return { ok: false, reason: 'routing_reason_ineligible' };
   }
-  const scheduling = extraction?.scheduling || {};
+  const scheduling = (extraction && extraction.scheduling) || {};
   if (scheduling.status !== 'requested' && scheduling.status !== 'confirmed') {
     return { ok: false, reason: 'scheduling_status_ineligible' };
   }
   if (scheduling.status === 'confirmed' && scheduling.confirmed_start_at) {
     return { ok: false, reason: 'has_specific_start' };
   }
-  if (extraction?.consent?.do_not_contact_request === true) {
+  if (extraction && extraction.consent && extraction.consent.do_not_contact_request === true) {
     return { ok: false, reason: 'do_not_contact' };
   }
   return { ok: true, reason, scheduling };
@@ -124,13 +146,13 @@ function validateFlexRoutingStatus(extraction, routingResult) {
 
 function validateFlexTrustAndFlags(opts) {
   const { extraction, routingResult, addressValidation, canonicalRecord, knownCustomer, failOpen, contactPhone } = opts;
-  const remaining = blockingFlagsClearedForFlex(routingResult?.appointmentBlockingFlags, {
+  const remaining = blockingFlagsClearedForFlex(routingResult && routingResult.appointmentBlockingFlags, {
     extraction, addressValidation, canonicalRecord, knownCustomer, failOpen, contactPhone,
   });
   if (remaining.length > 0) return { ok: false, reason: 'blocking_flags_present' };
   const threshold = opts.confidenceThreshold || DEFAULT_CONFIDENCE_THRESHOLD;
   const confidenceTrusted = Boolean(failOpen && knownCustomer && !knownCustomer.addressOnly);
-  const overall = extraction?.confidence?.overall;
+  const overall = extraction && extraction.confidence && extraction.confidence.overall;
   if (!confidenceTrusted && (typeof overall !== 'number' || overall < threshold)) {
     return { ok: false, reason: 'low_confidence' };
   }
@@ -150,7 +172,7 @@ function validateFlexDateWindow(scheduling, callDateET) {
   if (callDateET && DATE_ONLY_RE.test(callDateET) && dateFrom < callDateET) {
     return { ok: false, reason: 'past_date_range' };
   }
-  const bounds = timeOfDayBounds(scheduling.preferred_time_of_day);
+  const bounds = inferBoundsFromScheduling(scheduling);
   if (!bounds) return { ok: false, reason: 'unsupported_time_of_day' };
   return { ok: true, dateFrom, dateTo, bounds };
 }
@@ -182,12 +204,17 @@ function isFlexTimeCallEligible(opts = {}) {
 }
 
 function normalizeHourWindowStart(raw) {
-  const m = String(raw || '').trim().match(WHOLE_HOUR_RE);
+  const m = String(raw || '').trim().match(/^(\d{2}):00(?::00)?$/);
   return m ? `${m[1]}:00` : null;
 }
 
+function normalizeTimeHHMM(raw) {
+  const m = String(raw || '').trim().match(TIME_HHMM_RE);
+  return m ? `${m[1]}:${m[2]}` : null;
+}
+
 function hourEndFromStart(windowStart, rawEnd) {
-  const endNorm = normalizeHourWindowStart(rawEnd);
+  const endNorm = normalizeTimeHHMM(rawEnd);
   if (endNorm) return endNorm;
   const startH = Number(windowStart.slice(0, 2));
   const endH = Math.min(23, startH + 1);
@@ -202,9 +229,9 @@ async function resolveFlexServiceCategory(serviceType, catalogRow, capabilityCat
     const { categoriesForServices } = require('./technician-capabilities');
     const [category] = await categoriesForServices(db, [{
       service_type: serviceType,
-      service_id: catalogRow?.id || null,
-      service_key: catalogRow?.service_key || null,
-      name: catalogRow?.name || serviceType || '',
+      service_id: catalogRow ? catalogRow.id : null,
+      service_key: catalogRow ? catalogRow.service_key : null,
+      name: (catalogRow && catalogRow.name) || serviceType || '',
     }]);
     return category || null;
   } catch {
@@ -237,7 +264,7 @@ function slotTechId(candidate) {
 function evaluateCandidateSlot(candidate, ctx) {
   if (!candidate) return null;
   const slotDate = String(candidate.date || '').slice(0, 10);
-  if (!DATE_ONLY_RE.test(slotDate) || slotDate < ctx.dateFrom || slotDate > ctx.dateTo) return null;
+  if (!DATE_ONLY_RE.test(slotDate) || slotDate < ctx.searchDateFrom || slotDate > ctx.dateTo) return null;
   const windowStart = normalizeHourWindowStart(candidate.window_start || candidate.start_time);
   if (!windowStart) return null;
   const startHour = Number(windowStart.slice(0, 2));
@@ -258,23 +285,35 @@ function evaluateCandidateSlot(candidate, ctx) {
   };
 }
 
-function validateSelectSlotInputs(opts) {
-  const numLat = Number(opts.lat);
-  const numLng = Number(opts.lng);
-  if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return { error: 'missing_coordinates' };
-  const bounds = timeOfDayBounds(opts.preferredTimeOfDay ?? 'any');
+function parseValidCoordinate(raw) {
+  if (raw == null || typeof raw === 'boolean') return null;
+  if (typeof raw === 'string' && raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+function validateSelectSlotInputs(opts, todayET) {
+  const numLat = parseValidCoordinate(opts.lat);
+  const numLng = parseValidCoordinate(opts.lng);
+  if (numLat == null || numLng == null || (numLat === 0 && numLng === 0)) return { error: 'missing_coordinates' };
+  const bounds = timeOfDayBounds(opts.preferredTimeOfDay);
   if (!bounds) return { error: 'unsupported_time_of_day' };
   const diff = dateDiffDays(opts.dateFrom, opts.dateTo);
   if (diff == null || diff < 0 || diff > MAX_FLEX_RANGE_DAYS) return { error: 'invalid_date_range' };
-  return { numLat, numLng, bounds };
+  const searchDateFrom = opts.dateFrom < todayET ? todayET : opts.dateFrom;
+  if (searchDateFrom > opts.dateTo) return { error: 'window_elapsed' };
+  return { numLat, numLng, bounds, searchDateFrom };
 }
 
 /**
  * Pick the highest-ranked auto-dispatch slot inside `[dateFrom, dateTo]` and `preferredTimeOfDay` bounds,
- * enforcing whole-hour boundaries, 60-minute same-day ET buffer, and active technician capabilities.
+ * clamping past ranges to today ET, enforcing whole-hour starts, preserving full service duration ends,
+ * respecting a 60-minute same-day ET buffer, and filtering deactivated technician capabilities.
  */
 async function selectAutoDispatchSlotForFlexCall(opts = {}) {
-  const valid = validateSelectSlotInputs(opts);
+  const now = opts.now || new Date();
+  const todayET = etDateString(now);
+  const valid = validateSelectSlotInputs(opts, todayET);
   if (valid.error) return { slot: null, reason: valid.error };
 
   const capabilityFn = await loadCapabilityChecker(opts.loadCapabilityMapFn, opts.makeCapabilityFnImpl);
@@ -287,22 +326,22 @@ async function selectAutoDispatchSlotForFlexCall(opts = {}) {
     lat: valid.numLat,
     lng: valid.numLng,
     durationMinutes: duration,
-    dateFrom: opts.dateFrom,
+    dateFrom: valid.searchDateFrom,
     dateTo: opts.dateTo,
-    topN: 10,
+    topN: 500,
     dayStartHour: valid.bounds.dayStartHour,
     dayEndHour: valid.bounds.dayEndHour,
-    includeWeekends: hasWeekendInRange(opts.dateFrom, opts.dateTo),
+    includeWeekends: hasWeekendInRange(valid.searchDateFrom, opts.dateTo),
     serviceType: opts.serviceType || undefined,
     serviceKey: opts.catalogRow ? opts.catalogRow.service_key : undefined,
   });
 
-  const now = opts.now || new Date();
   const evalCtx = {
     dateFrom: opts.dateFrom,
+    searchDateFrom: valid.searchDateFrom,
     dateTo: opts.dateTo,
     bounds: valid.bounds,
-    todayET: etDateString(now),
+    todayET,
     minSameDayMs: now.getTime() + SAME_DAY_BUFFER_MS,
     category,
     capabilityFn,
@@ -350,7 +389,7 @@ async function resolveFlexCoordinates(conn, customerId, resolveLinkage) {
   if (typeof resolveLinkage === 'function') {
     try {
       const linkage = await resolveLinkage();
-      if (linkage?.lat != null && linkage?.lng != null) {
+      if (linkage && linkage.lat != null && linkage.lng != null) {
         return { lat: linkage.lat, lng: linkage.lng };
       }
     } catch {
@@ -359,7 +398,7 @@ async function resolveFlexCoordinates(conn, customerId, resolveLinkage) {
   }
   if (!customerId) return { lat: null, lng: null };
   const custGeo = await conn('customers').where({ id: customerId }).first('latitude', 'longitude');
-  return { lat: custGeo?.latitude ?? null, lng: custGeo?.longitude ?? null };
+  return { lat: custGeo ? custGeo.latitude : null, lng: custGeo ? custGeo.longitude : null };
 }
 
 function formatReusedFlexSlot(existing, candidate) {
@@ -374,9 +413,10 @@ function formatReusedFlexSlot(existing, candidate) {
 }
 
 function flexTimeOfDayPreference(extraction, candidate) {
-  const sched = extraction && extraction.scheduling;
   const bounds = candidate && candidate.bounds;
-  return (sched && sched.preferred_time_of_day) || (bounds && bounds.label) || 'any';
+  if (bounds && bounds.label) return bounds.label;
+  const inferred = inferBoundsFromScheduling(extraction && extraction.scheduling);
+  return inferred ? inferred.label : null;
 }
 
 /**

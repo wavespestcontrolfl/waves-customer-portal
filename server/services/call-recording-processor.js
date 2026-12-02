@@ -21347,6 +21347,9 @@ const CallRecordingProcessor = {
                 const displayH = hh % 12 || 12;
                 windowDisplay = `${displayH}:${String(mm).padStart(2, '0')} ${ampm}`;
               }
+              if (flexBookedSlot && flexBookedSlot.windowEnd) {
+                windowEnd = flexBookedSlot.windowEnd;
+              }
               // Follow-up visit plan — when the call specifically discussed
               // a second/follow-up treatment (transcript-driven), or the
               // booked service is a two-treatment package (cockroach / flea /

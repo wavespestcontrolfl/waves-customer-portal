@@ -15,7 +15,7 @@ const {
 } = require('../services/call-flex-time-booking');
 const { callFlexTimeAutoBookLive } = require('../config/feature-gates');
 
-function makeMouseCallExtraction(overrides = {}) {
+function makeFlexExtraction(overrides = {}) {
   return {
     confidence: { overall: 0.9 },
     consent: { do_not_contact_request: false },
@@ -31,12 +31,12 @@ function makeMouseCallExtraction(overrides = {}) {
       requested_date_range_end: '2026-12-02',
       agent_committed_booking: null,
       scheduling_notes_raw:
-        'Caller said any time today or tomorrow was good. Agent said he would find a time for a technician either today or tomorrow and send an SMS confirmation within 30 minutes; no specific time was offered or agreed.',
+        'Caller said any time today or tomorrow works. Agent said he would find a time for a technician either today or tomorrow and send an SMS confirmation within 30 minutes; no specific time was offered or agreed.',
       ...overrides.scheduling,
     },
     property: overrides.property ?? null,
     meta: {
-      call_summary: 'Customer wants mouse service today or tomorrow; agent agreed to schedule and text confirmation.',
+      call_summary: 'Caller requested mouse assessment today or tomorrow; agent agreed to schedule and text confirmation.',
       ...overrides.meta,
     },
     ...overrides.top,
@@ -63,35 +63,34 @@ describe('GATE_CALL_FLEX_TIME_AUTO_BOOK gate', () => {
 });
 
 describe('timeOfDayBounds & hasWeekendInRange', () => {
-  test('maps morning, afternoon, any/flexible cleanly and fails closed on unknown values', () => {
+  test('maps explicit preferences and fails closed on missing, blank, or unknown values', () => {
     expect(timeOfDayBounds('morning')).toEqual({ dayStartHour: 8, dayEndHour: 12, label: 'morning' });
     expect(timeOfDayBounds('afternoon')).toEqual({ dayStartHour: 12, dayEndHour: 17, label: 'afternoon' });
     expect(timeOfDayBounds('any')).toEqual({ dayStartHour: 8, dayEndHour: 17, label: 'any' });
     expect(timeOfDayBounds('flexible')).toEqual({ dayStartHour: 8, dayEndHour: 17, label: 'any' });
-    expect(timeOfDayBounds(null)).toEqual({ dayStartHour: 8, dayEndHour: 17, label: 'any' });
-    expect(timeOfDayBounds('')).toEqual({ dayStartHour: 8, dayEndHour: 17, label: 'any' });
+    expect(timeOfDayBounds(null)).toBeNull();
+    expect(timeOfDayBounds('')).toBeNull();
     expect(timeOfDayBounds('late_evening')).toBeNull();
   });
 
   test('detects weekend inclusion across range', () => {
-    // 2026-12-01 is Tuesday, 2026-12-02 is Wednesday; 2026-12-05 is Saturday
     expect(hasWeekendInRange('2026-12-01', '2026-12-02')).toBe(false);
     expect(hasWeekendInRange('2026-12-04', '2026-12-07')).toBe(true);
   });
 });
 
 describe('hasAgentCommitmentToBook & isFlexTimeCallEligible', () => {
-  const knownCustomer = {
-    id: 'cust-1',
+  const syntheticCustomer = {
+    id: 'cust-synth-1',
     hasAddress: true,
-    addressLine1: '12537 Ryegrass Loop',
-    addressCity: 'Parrish',
+    addressLine1: '100 Palm Test Blvd',
+    addressCity: 'Bradenton',
     addressState: 'FL',
-    addressZip: '34219',
+    addressZip: '34205',
   };
 
-  test('admits Rodolpho mouse-call shape with known-customer on-file address', () => {
-    const extraction = makeMouseCallExtraction();
+  test('admits requested flex range call with known-customer on-file address and affirmative agent commitment', () => {
+    const extraction = makeFlexExtraction();
     const res = isFlexTimeCallEligible({
       extraction,
       routingResult: {
@@ -103,9 +102,9 @@ describe('hasAgentCommitmentToBook & isFlexTimeCallEligible', () => {
       transcription: 'Agent: We will find a time today or tomorrow and text you confirmation.',
       isMarin: false,
       callDateET: '2026-12-01',
-      knownCustomer,
+      knownCustomer: syntheticCustomer,
       failOpen: true,
-      contactPhone: '+18352102833',
+      contactPhone: '+19415550101',
     });
     expect(res).toMatchObject({
       eligible: true,
@@ -117,8 +116,43 @@ describe('hasAgentCommitmentToBook & isFlexTimeCallEligible', () => {
     });
   });
 
-  test('rejects Eric Ramon conditional callback phrase', () => {
-    const extraction = makeMouseCallExtraction({
+  test('rejects caller-only question and missing time preference', () => {
+    const callerOnlyQuestion = makeFlexExtraction({
+      scheduling: {
+        status: 'requested',
+        preferred_time_of_day: 'any',
+        requested_date_range_start: '2026-12-01',
+        requested_date_range_end: '2026-12-02',
+        agent_committed_booking: false,
+        scheduling_notes_raw: 'Caller asked if tech could come today or tomorrow.',
+      },
+      meta: { call_summary: 'Caller asked for a window; agent took message.' },
+    });
+    expect(hasAgentCommitmentToBook(
+      callerOnlyQuestion,
+      'Caller: Can you find a time tomorrow?\nAgent: I will pass the message along.',
+    )).toBe(false);
+
+    const noTimeWindow = makeFlexExtraction({
+      scheduling: {
+        status: 'requested',
+        preferred_time_of_day: null,
+        requested_date_range_start: '2026-12-02',
+        requested_date_range_end: '2026-12-02',
+        scheduling_notes_raw: 'Caller asked about service on Wednesday.',
+      },
+    });
+    expect(isFlexTimeCallEligible({
+      extraction: noTimeWindow,
+      routingResult: { allowed: false, reason: 'not_confirmed', schedulingStatus: 'requested' },
+      transcription: 'Agent: Let us look at Wednesday.',
+      callDateET: '2026-12-01',
+      addressValidation: { status: 'validated_accept', inServiceArea: true },
+    })).toEqual({ eligible: false, reason: 'unsupported_time_of_day' });
+  });
+
+  test('rejects conditional tech callback without booking agreement', () => {
+    const extraction = makeFlexExtraction({
       scheduling: {
         status: 'requested',
         preferred_time_of_day: 'any',
@@ -134,15 +168,15 @@ describe('hasAgentCommitmentToBook & isFlexTimeCallEligible', () => {
     const res = isFlexTimeCallEligible({
       extraction,
       routingResult: { allowed: false, reason: 'not_confirmed', schedulingStatus: 'requested' },
-      transcription: "He'll call you if he feels like he's got a solution.",
+      transcription: "Agent: He'll call you if he feels like he's got a solution.",
       callDateET: '2026-12-01',
       addressValidation: { status: 'validated_accept', inServiceArea: true },
     });
     expect(res).toEqual({ eligible: false, reason: 'no_agent_booking_commitment' });
   });
 
-  test('rejects low-confidence extraction even when rescued from triage_flags without known customer', () => {
-    const extraction = makeMouseCallExtraction({
+  test('rejects low-confidence extraction rescued from triage_flags without known customer', () => {
+    const extraction = makeFlexExtraction({
       top: { confidence: { overall: 0.45 } },
     });
     const res = isFlexTimeCallEligible({
@@ -159,7 +193,7 @@ describe('hasAgentCommitmentToBook & isFlexTimeCallEligible', () => {
     const routing = { allowed: false, reason: 'confirmed_without_start_time' };
 
     expect(isFlexTimeCallEligible({
-      extraction: makeMouseCallExtraction(),
+      extraction: makeFlexExtraction(),
       routingResult: routing,
       isMarin: true,
       callDateET: '2026-12-01',
@@ -167,7 +201,7 @@ describe('hasAgentCommitmentToBook & isFlexTimeCallEligible', () => {
     })).toEqual({ eligible: false, reason: 'marin_call' });
 
     expect(isFlexTimeCallEligible({
-      extraction: makeMouseCallExtraction({
+      extraction: makeFlexExtraction({
         scheduling: { requested_date_range_start: '2026-02-31', requested_date_range_end: '2026-03-02' },
       }),
       routingResult: routing,
@@ -176,7 +210,7 @@ describe('hasAgentCommitmentToBook & isFlexTimeCallEligible', () => {
     })).toEqual({ eligible: false, reason: 'invalid_or_wide_date_range' });
 
     expect(isFlexTimeCallEligible({
-      extraction: makeMouseCallExtraction({
+      extraction: makeFlexExtraction({
         scheduling: { requested_date_range_start: '2026-12-01', requested_date_range_end: '2026-12-15' },
       }),
       routingResult: routing,
@@ -185,7 +219,7 @@ describe('hasAgentCommitmentToBook & isFlexTimeCallEligible', () => {
     })).toEqual({ eligible: false, reason: 'invalid_or_wide_date_range' });
 
     expect(isFlexTimeCallEligible({
-      extraction: makeMouseCallExtraction({
+      extraction: makeFlexExtraction({
         scheduling: { requested_date_range_start: '2026-11-30', requested_date_range_end: '2026-12-01' },
       }),
       routingResult: routing,
@@ -196,20 +230,28 @@ describe('hasAgentCommitmentToBook & isFlexTimeCallEligible', () => {
 });
 
 describe('selectAutoDispatchSlotForFlexCall', () => {
-  test('selects first eligible slot honoring morning/afternoon bounds, 60m same-day buffer, and active capabilities', async () => {
-    // 2026-12-01 at 12:50 PM ET -> 17:50 UTC
-    const now = new Date('2026-12-01T17:50:00.000Z');
+  test('selects eligible slot beyond rank 10, preserves 90-min end, enforces buffer & active capabilities', async () => {
+    const now = new Date('2026-12-01T17:50:00.000Z'); // 12:50 PM ET
     const findCalls = [];
     const capMap = new Map([
       ['tech-deactivated:rodent', { level: 'qualified', active: false }],
-      ['tech-adam:rodent', { level: 'qualified', active: true }],
+      ['tech-active:rodent', { level: 'qualified', active: true }],
     ]);
+    const blockedTen = Array.from({ length: 10 }, (_, idx) => ({
+      rank: idx + 1,
+      date: '2026-12-01',
+      start_time: '15:00',
+      end_time: '16:30',
+      technician: { id: 'tech-deactivated' },
+      score: idx + 1,
+    }));
+
     const res = await selectAutoDispatchSlotForFlexCall({
-      lat: 27.5532416,
-      lng: -82.4166095,
-      durationMinutes: 60,
-      serviceType: 'Waves Assessment',
-      dateFrom: '2026-12-01',
+      lat: 27.49,
+      lng: -82.55,
+      durationMinutes: 90,
+      serviceType: 'Rodent Assessment',
+      dateFrom: '2026-11-30', // delayed retry spanning yesterday -> must clamp to 2026-12-01
       dateTo: '2026-12-02',
       preferredTimeOfDay: 'any',
       now,
@@ -224,14 +266,16 @@ describe('selectAutoDispatchSlotForFlexCall', () => {
         findCalls.push(opts);
         return {
           slots: [
-            // Too soon (< 60 min from 12:50 PM ET -> 13:00 is only 10 min away)
-            { rank: 1, date: '2026-12-01', start_time: '13:00', end_time: '14:00', technician: { id: 'tech-adam' }, score: 1 },
-            // Off-hour window (must skip)
-            { rank: 2, date: '2026-12-01', start_time: '14:30', end_time: '15:30', technician: { id: 'tech-adam' }, score: 2 },
-            // Deactivated tech for rodent (must skip)
-            { rank: 3, date: '2026-12-01', start_time: '15:00', end_time: '16:00', technician: { id: 'tech-deactivated' }, score: 3 },
-            // Valid afternoon opening on Dec 2 for qualified tech
-            { rank: 4, date: '2026-12-02', start_time: '16:00', end_time: '17:00', technician: { id: 'tech-adam' }, score: 4.5 },
+            // Past date (must reject)
+            { rank: 0, date: '2026-11-30', start_time: '10:00', end_time: '11:30', technician: { id: 'tech-active' } },
+            // Too soon (< 60m from 12:50 PM ET)
+            { rank: 0, date: '2026-12-01', start_time: '13:00', end_time: '14:30', technician: { id: 'tech-active' } },
+            // Off-hour start (must skip)
+            { rank: 0, date: '2026-12-01', start_time: '14:30', end_time: '16:00', technician: { id: 'tech-active' } },
+            // 10 deactivated-tech slots
+            ...blockedTen,
+            // 11th+ valid slot preserving 90-min end_time
+            { rank: 14, date: '2026-12-02', start_time: '15:00', end_time: '16:30', technician: { id: 'tech-active' }, score: 4.5 },
           ],
         };
       },
@@ -242,39 +286,46 @@ describe('selectAutoDispatchSlotForFlexCall', () => {
       dateTo: '2026-12-02',
       dayStartHour: 8,
       dayEndHour: 17,
-      includeWeekends: false,
+      topN: 500,
     });
     expect(res).toEqual({
       reason: 'selected',
       slot: {
         date: '2026-12-02',
-        windowStart: '16:00',
-        windowEnd: '17:00',
-        technicianId: 'tech-adam',
-        rank: 4,
+        windowStart: '15:00',
+        windowEnd: '16:30',
+        technicianId: 'tech-active',
+        rank: 14,
         score: 4.5,
-        dateFrom: '2026-12-01',
+        dateFrom: '2026-11-30',
         dateTo: '2026-12-02',
         preferredTimeOfDay: 'any',
       },
     });
   });
 
-  test('fails closed when capability map fails to load or no slots fit bounds', async () => {
-    const failedCap = await selectAutoDispatchSlotForFlexCall({
-      lat: 27.55,
-      lng: -82.41,
+  test('rejects null/blank coordinates, missing time preference, capability failures, or out-of-window slots', async () => {
+    expect(await selectAutoDispatchSlotForFlexCall({
+      lat: null, lng: '', dateFrom: '2026-12-02', dateTo: '2026-12-02', preferredTimeOfDay: 'any',
+    })).toEqual({ slot: null, reason: 'missing_coordinates' });
+
+    expect(await selectAutoDispatchSlotForFlexCall({
+      lat: 27.49, lng: -82.55, dateFrom: '2026-12-02', dateTo: '2026-12-02', preferredTimeOfDay: null,
+    })).toEqual({ slot: null, reason: 'unsupported_time_of_day' });
+
+    expect(await selectAutoDispatchSlotForFlexCall({
+      lat: 27.49,
+      lng: -82.55,
       dateFrom: '2026-12-02',
       dateTo: '2026-12-02',
       preferredTimeOfDay: 'morning',
       loadCapabilityMapFn: async () => { throw new Error('db down'); },
       makeCapabilityFnImpl: () => () => 'qualified',
-    });
-    expect(failedCap).toEqual({ slot: null, reason: 'capability_load_failed' });
+    })).toEqual({ slot: null, reason: 'capability_load_failed' });
 
-    const outOfWindow = await selectAutoDispatchSlotForFlexCall({
-      lat: 27.55,
-      lng: -82.41,
+    expect(await selectAutoDispatchSlotForFlexCall({
+      lat: 27.49,
+      lng: -82.55,
       dateFrom: '2026-12-02',
       dateTo: '2026-12-02',
       preferredTimeOfDay: 'morning',
@@ -285,8 +336,7 @@ describe('selectAutoDispatchSlotForFlexCall', () => {
       findAvailableSlotsFn: async () => ({
         slots: [{ rank: 1, date: '2026-12-02', start_time: '13:00', end_time: '14:00', technician: { id: 't1' } }],
       }),
-    });
-    expect(outOfWindow).toEqual({ slot: null, reason: 'no_eligible_slot' });
+    })).toEqual({ slot: null, reason: 'no_eligible_slot' });
   });
 
   test('formats buildFlexTimeNote cleanly', () => {
@@ -302,12 +352,12 @@ describe('selectAutoDispatchSlotForFlexCall', () => {
 });
 
 describe('call-recording-processor wiring contracts', () => {
-  test('wires GATE_CALL_FLEX_TIME_AUTO_BOOK and preserves customer_asked_time assessment distinction', () => {
+  test('wires GATE_CALL_FLEX_TIME_AUTO_BOOK, preserves windowEnd duration, and sets customer_asked_time', () => {
     const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
     expect(src).toContain('callFlexTimeAutoBookLive');
     expect(src).toContain('prepareFlexBookingForCall');
+    expect(src).toContain('windowEnd = flexBookedSlot.windowEnd');
     expect(src).toContain('customer_asked_time: isAssessmentServiceRow(callBookingCatalogRow)');
-    // Verify call-makeup-move contract anchor remains intact
     expect(src).toContain('} else if (extracted.appointment_confirmed && extracted.preferred_date_time && customerId && hasSpecificTime && canCreateAppointmentFromCall) {\n      // Declared OUTSIDE the try');
   });
 });
