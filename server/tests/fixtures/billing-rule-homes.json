@@ -41,7 +41,6 @@
     "routes/admin-tax.js": 1,
     "routes/appointment-public.js": 1,
     "routes/auth.js": 1,
-    "routes/badges.js": 1,
     "routes/booking.js": 6,
     "routes/estimate-public.js": 2,
     "routes/reschedule-public.js": 7,
