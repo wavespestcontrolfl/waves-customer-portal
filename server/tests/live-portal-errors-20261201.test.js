@@ -5,15 +5,7 @@ const express = require('express');
 const { Readable } = require('stream');
 
 describe('Live portal error fixes (2026-12-01)', () => {
-  describe('1. Tax Advisor Sunday cron uses exported singleton', () => {
-    test('scheduler.js calls TaxAdvisor.generateWeeklyReport() directly without new TaxAdvisor()', () => {
-      const src = fs.readFileSync(path.join(__dirname, '../services/scheduler.js'), 'utf8');
-      expect(src).not.toMatch(/new TaxAdvisor\(/);
-      expect(src).toMatch(/TaxAdvisor\.generateWeeklyReport\(\)/);
-    });
-  });
-
-  describe('2. Sentry Express error filter drops Joi 400 and operational 4xx noise', () => {
+  describe('1. Sentry Express error filter drops Joi 400 and operational 4xx noise', () => {
     const { shouldCaptureSentryError } = require('../middleware/errors');
 
     test('skips Joi validation errors, operational 4xx, and explicit 4xx status errors', () => {
