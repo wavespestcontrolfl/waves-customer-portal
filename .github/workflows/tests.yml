@@ -124,18 +124,20 @@ jobs:
               if [ -z "$outside_mobile" ] && [ -z "$manifest_hit" ] && [ -z "$hit" ]; then mobile=false; fi
             fi
 
-            # Client tests import server/services/*, server/config/*, and migrations.
-            safe_client='^(server/tests|docs|\.claude|ops|video|wiki|scripts/mobile)/|^[^/]+\.md$'
+            # Client and browser QA skip only for server tests, mobile scripts, or non-executable markdown docs.
+            safe_client='^(server/tests/.*|docs/.*\.md|\.claude/.*\.md|scripts/mobile/.*|[^/]+\.md)$'
             outside_client=$(printf '%s\n' "$files" | grep -vE "$safe_client" || true)
             if [ -z "$outside_client" ] && [ -z "$manifest_hit" ]; then client=false; fi
 
-            # Server tests cross-check client/ and scripts/mobile/bootstrap-ios.sh.
-            safe_server='^(docs|\.claude|ops|video|wiki)/|^[^/]+\.md$'
+            # Server tests stay enabled for ops/, wiki/, non-markdown docs/ (e.g. docs/hermes/*.py),
+            # and docs/public-route-contracts.md (read directly by server contract tests).
+            safe_server='^(docs/.*\.md|\.claude/.*\.md|[^/]+\.md)$'
             outside_server=$(printf '%s\n' "$files" | grep -vE "$safe_server" || true)
-            if [ -z "$outside_server" ] && [ -z "$manifest_hit" ]; then server=false; fi
+            server_doc_hit=$(printf '%s\n' "$files" | grep -xF 'docs/public-route-contracts.md' || true)
+            if [ -z "$outside_server" ] && [ -z "$manifest_hit" ] && [ -z "$server_doc_hit" ]; then server=false; fi
 
-            # Browser QA runs against the built client + server (never server/tests or docs).
-            safe_browser='^(server/tests|docs|\.claude|ops|video|wiki|scripts/mobile)/|^[^/]+\.md$'
+            # Browser QA runs against the built client + server (never server/tests, mobile scripts, or markdown docs).
+            safe_browser='^(server/tests/.*|docs/.*\.md|\.claude/.*\.md|scripts/mobile/.*|[^/]+\.md)$'
             outside_browser=$(printf '%s\n' "$files" | grep -vE "$safe_browser" || true)
             if [ -z "$outside_browser" ] && [ -z "$manifest_hit" ]; then browser=false; fi
           fi
