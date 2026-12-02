@@ -62,11 +62,11 @@ const PHASE_RUNNERS = {
   integrity_phase3: async ({ runId, dryRun, counts }) => {
     const phaseCounts = await require('./integrity-phase3').runIntegrityPhase3Scan({ runId, dryRun });
     counts.scanned.scheduled_services += phaseCounts.scanned || 0;
+    counts.duplicates += phaseCounts.duplicates || 0;
     if (dryRun) {
       counts.would_create += phaseCounts.would_create || 0;
     } else {
       counts.created += phaseCounts.created || 0;
-      counts.duplicates += phaseCounts.duplicates || 0;
     }
     counts.errors += phaseCounts.errors || 0;
   },

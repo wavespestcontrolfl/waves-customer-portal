@@ -31,6 +31,7 @@ jest.mock('../services/audit-log', () => ({
 const mockUpsertProposal = jest.fn(async () => ({ inserted: true, id: 'prop-new' }));
 jest.mock('../services/data-hygiene/proposal-store', () => ({
   upsertProposal: (...args) => mockUpsertProposal(...args),
+  buildIdempotencyKey: (...args) => jest.requireActual('../services/data-hygiene/proposal-store').buildIdempotencyKey(...args),
 }));
 
 const mockFindBillingCoveredVisits = jest.fn(async () => new Map());
@@ -2804,6 +2805,253 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(srcLockedRes.outcome).toBe('skipped');
       expect(srcLocked.visitUpdate).not.toHaveBeenCalled();
       expect(srcLocked.proposalUpdate).not.toHaveBeenCalled();
+    });
+
+    it('stops at a newer matching paid invoice with inconclusive pricing and allows fallback past unrelated invoices', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      const targetVisit = {
+        id: 'v-inv-stop',
+        customer_id: 'c16',
+        property_id: 'prop-16',
+        service_id: 'svc-1',
+        service_key: 'pest_control_quarterly',
+        service_key_snapshot: 'pest_control_quarterly',
+        service_type: 'Pest Control',
+        source_estimate_id: null,
+        is_recurring: true,
+        recurring_pattern: 'quarterly',
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: 85,
+        billing_mode: 'per_visit',
+      };
+      const newerDiscountedMatchingInv = {
+        id: 'inv-new-disc',
+        customer_id: 'c16',
+        property_id: 'prop-16',
+        scheduled_service_id: 'v-inv-new-src',
+        status: 'paid',
+        archived_at: null,
+        discount_amount: 15,
+        subtotal: 100,
+        total: 85,
+        src_service_key: 'pest_control_quarterly',
+        src_service_type: 'Pest Control',
+        src_recurring_pattern: 'quarterly',
+        src_is_recurring: true,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 100 }],
+      };
+      const olderCleanInv = {
+        id: 'inv-old-clean',
+        customer_id: 'c16',
+        property_id: 'prop-16',
+        scheduled_service_id: 'v-inv-old-src',
+        status: 'paid',
+        archived_at: null,
+        discount_amount: 0,
+        subtotal: 100,
+        total: 100,
+        src_service_key: 'pest_control_quarterly',
+        src_service_type: 'Pest Control',
+        src_recurring_pattern: 'quarterly',
+        src_is_recurring: true,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 100 }],
+      };
+      const newerUnrelatedDiscountedInv = {
+        id: 'inv-new-lawn-disc',
+        customer_id: 'c16',
+        property_id: 'prop-16',
+        scheduled_service_id: 'v-inv-lawn-src',
+        status: 'paid',
+        archived_at: null,
+        discount_amount: 20,
+        subtotal: 140,
+        total: 120,
+        src_service_key: 'lawn_care_6w',
+        src_service_type: 'Lawn Care',
+        src_recurring_pattern: 'every_6_weeks',
+        src_is_recurring: true,
+        line_items: [{ description: 'Lawn Care Program', amount: 140 }],
+      };
+      const catalog = [{
+        id: 'svc-1', service_key: 'pest_control_quarterly', name: 'Quarterly Pest Control',
+        short_name: 'Quarterly Pest', category: 'pest_control', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4,
+      }];
+
+      mockUpsertProposal.mockClear();
+      const blockedScanDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([targetVisit]);
+        if (table === 'invoices as pi') return makeChain([newerDiscountedMatchingInv, olderCleanInv]);
+        if (table === 'services') return makeChain(catalog);
+        return makeChain([]);
+      });
+      const blockedScan = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-inv-stop',
+        database: blockedScanDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(blockedScan.created).toBe(0);
+      expect(mockUpsertProposal).not.toHaveBeenCalled();
+
+      const visitUpdate = jest.fn(async () => 1);
+      const blockedApplyTrx = Object.assign(
+        jest.fn((table) => {
+          if (table === 'scheduled_services') {
+            return {
+              where: jest.fn(() => ({
+                forUpdate: jest.fn(() => ({ noWait: jest.fn(() => ({ first: jest.fn(async () => targetVisit) })) })),
+                update: visitUpdate,
+              })),
+            };
+          }
+          if (table === 'customers') return makeChain([], { id: 'c16', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+          if (table === 'invoices as inv' || table === 'scheduled_service_addons' || table === 'estimates') return makeChain([], null);
+          if (table === 'invoices as pi') return makeChain([newerDiscountedMatchingInv, olderCleanInv]);
+          if (table === 'services') return makeChain(catalog);
+          if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p-inv-stop', status: 'stale' }]);
+          return makeChain([]);
+        }),
+        { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(blockedApplyTrx) },
+      );
+      const blockedApply = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: blockedApplyTrx,
+        proposal: {
+          id: 'p-inv-stop',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-inv-stop',
+          scope_id: 'c16',
+          current_value: 85,
+          proposed_value: 100,
+          evidence: { proof_source: 'prior_paid_invoice', proof_id: 'inv-old-clean', property_id: 'prop-16' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(blockedApply.outcome).toBe('stale');
+      expect(visitUpdate).not.toHaveBeenCalled();
+
+      mockUpsertProposal.mockClear();
+      const unrelatedFirstDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([targetVisit]);
+        if (table === 'invoices as pi') return makeChain([newerUnrelatedDiscountedInv, olderCleanInv]);
+        if (table === 'services') return makeChain(catalog);
+        return makeChain([]);
+      });
+      const unrelatedFirstScan = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-inv-unrelated',
+        database: unrelatedFirstDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(unrelatedFirstScan.created).toBe(1);
+    });
+
+    it('excludes existing proposals from dryRun would_create counts in scanner and runScan', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      const visit = {
+        id: 'v-dry-dup',
+        customer_id: 'c17',
+        property_id: 'prop-17',
+        service_id: 'svc-1',
+        service_key: 'pest_control_quarterly',
+        service_key_snapshot: 'pest_control_quarterly',
+        service_type: 'Pest Control',
+        source_estimate_id: null,
+        is_recurring: true,
+        recurring_pattern: 'quarterly',
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: null,
+        billing_mode: 'per_visit',
+      };
+      const cleanInv = {
+        id: 'inv-dry-dup',
+        customer_id: 'c17',
+        property_id: 'prop-17',
+        status: 'paid',
+        discount_amount: 0,
+        subtotal: 95,
+        total: 95,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 95 }],
+      };
+      const catalog = [{
+        id: 'svc-1', service_key: 'pest_control_quarterly', name: 'Quarterly Pest Control',
+        short_name: 'Quarterly Pest', category: 'pest_control', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4,
+      }];
+
+      const seenIdempotencyKeys = [];
+      const dryDupDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([visit]);
+        if (table === 'invoices as pi') return makeChain([cleanInv]);
+        if (table === 'services') return makeChain(catalog);
+        if (table === 'data_hygiene_proposals') {
+          return {
+            where: jest.fn((cond) => {
+              if (cond?.idempotency_key) seenIdempotencyKeys.push(cond.idempotency_key);
+              return { first: jest.fn(async () => ({ id: 'existing-prop-1' })) };
+            }),
+          };
+        }
+        return makeChain([]);
+      });
+      const dryDupRes = await integrityPhase3.scanBasePriceFixProposals({
+        dryRun: true,
+        database: dryDupDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(seenIdempotencyKeys).toHaveLength(1);
+      expect(dryDupRes).toMatchObject({ created: 0, would_create: 0, duplicates: 1, scanned: 1 });
+
+      const updates = [];
+      db.mockImplementation((table) => {
+        if (table === 'data_hygiene_runs') {
+          return {
+            where: jest.fn(() => ({
+              where: jest.fn(() => ({
+                update: jest.fn(() => ({ returning: jest.fn(async () => []) })),
+              })),
+              update: jest.fn(async (payload) => {
+                updates.push(payload);
+                return 1;
+              }),
+            })),
+            insert: jest.fn(() => ({ returning: jest.fn(async () => [{ id: 'run-dry-dup' }]) })),
+          };
+        }
+        if (table === 'scheduled_services as s') return makeChain([visit]);
+        if (table === 'invoices as pi') return makeChain([cleanInv]);
+        if (table === 'services') return makeChain(catalog);
+        if (table === 'data_hygiene_proposals') {
+          return {
+            where: jest.fn(() => ({ first: jest.fn(async () => ({ id: 'existing-prop-1' })) })),
+          };
+        }
+        if (table === 'notifications') {
+          const chain = makeChain([]);
+          chain.first = jest.fn(async () => ({ count: 0 }));
+          return chain;
+        }
+        return makeChain([]);
+      });
+      try {
+        await dataHygiene.runScan({ mode: 'dry_run', phases: ['integrity_phase3'] });
+      } finally {
+        db.mockReset();
+      }
+      expect(updates).toHaveLength(1);
+      const savedCounts = JSON.parse(updates[0].counts);
+      expect(savedCounts.would_create).toBe(0);
+      expect(savedCounts.duplicates).toBe(1);
+    });
+
+    it('invokes data-hygiene runScan in cron mode for daily 3:28 AM Phase 3 schedule', () => {
+      const fs = require('fs');
+      const path = require('path');
+      const schedulerSrc = fs.readFileSync(path.join(__dirname, '../services/scheduler.js'), 'utf8');
+      const match = schedulerSrc.match(/cron\.schedule\('28 3 \* \* \*'[\s\S]*?\}, \{ timezone: 'America\/New_York' \}\);/);
+      expect(match).not.toBeNull();
+      expect(match[0]).toContain("runExclusive('integrity-phase3-scan'");
+      expect(match[0]).toContain("mode: 'cron'");
+      expect(match[0]).toContain("phases: ['integrity_phase3']");
     });
   });
 });

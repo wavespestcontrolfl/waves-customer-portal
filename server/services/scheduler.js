@@ -1712,9 +1712,12 @@ function initScheduledJobs() {
     const integrity = require('./data-hygiene/integrity-phase3');
     if (!integrity.live()) return;
     try {
-      const result = await runExclusive('integrity-phase3-scan', () => integrity.runIntegrityPhase3Scan());
-      if (result && !result.skipped) {
-        logger.info(`[integrity-phase3] daily scan: created=${result.created}, duplicates=${result.duplicates}, errors=${result.errors}`);
+      const result = await runExclusive('integrity-phase3-scan', () => require('./data-hygiene').runScan({
+        mode: 'cron',
+        phases: ['integrity_phase3'],
+      }));
+      if (result && !result.lock_busy) {
+        logger.info(`[integrity-phase3] scheduled scan finished with status=${result.status}, run_id=${result.run_id}`);
       }
     } catch (err) {
       logger.error(`Integrity Phase 3 scan failed: ${err.message}`);

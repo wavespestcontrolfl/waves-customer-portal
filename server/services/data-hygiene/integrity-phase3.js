@@ -11,7 +11,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString } = require('../../utils/datetime-et');
 const { auditHygieneProposalApply } = require('../audit-log');
-const { upsertProposal } = require('./proposal-store');
+const { upsertProposal, buildIdempotencyKey } = require('./proposal-store');
 const { hasAuthoritativeZeroPrice, resolveBillingLane } = require('../billing-lane');
 const {
   visitPriceDecisionRecorded,
@@ -507,30 +507,70 @@ function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById,
   return null;
 }
 
-function extractInvoiceProof(inv, visit, serviceIndex = null) {
+function buildInvoiceTargetAndContext(inv, visit, serviceIndex = null) {
   const serviceKey = visit.service_key || visit.service_key_snapshot;
   const visitFamily = serviceFamilyOf(serviceKey, visit.service_type);
   const visitCadence = cadenceOf(`${serviceKey || ''} ${visit.service_type || ''}`, visit.recurring_pattern, visit.is_recurring);
-  const requireExactServiceKey = catalogFamilyHasMultipleProducts(serviceIndex?.rows, visitFamily, visitCadence);
-  return extractProvenBasePrice({
-    invoiceLineItems: parseJson(inv.line_items, []),
-    serviceKey,
-    serviceType: visit.service_type,
-    recurringPattern: visit.recurring_pattern,
-    isRecurring: visit.is_recurring,
-    requireExactServiceKey,
-    invoiceSourceContext: {
-      serviceKey: inv.src_service_key || inv.src_catalog_service_key || null,
-      serviceType: inv.src_service_type || null,
-      recurringPattern: inv.src_recurring_pattern || null,
-      isRecurring: inv.src_is_recurring ?? null,
-    },
-    invoiceMeta: {
+  const target = !visitFamily || !visitCadence || visitCadence === 'custom'
+    ? null
+    : {
+      family: visitFamily,
+      cadence: visitCadence,
+      serviceKey: serviceKey ? String(serviceKey).trim().toLowerCase() : null,
+      requireExactServiceKey: Boolean(
+        catalogFamilyHasMultipleProducts(serviceIndex?.rows, visitFamily, visitCadence)
+        || MULTI_PRODUCT_FAMILIES.has(visitFamily),
+      ),
+    };
+  const invoiceSourceContext = {
+    serviceKey: inv.src_service_key || inv.src_catalog_service_key || null,
+    serviceType: inv.src_service_type || null,
+    recurringPattern: inv.src_recurring_pattern || null,
+    isRecurring: inv.src_is_recurring ?? null,
+  };
+  return { target, invoiceSourceContext };
+}
+
+function invoiceSourceIdentifiesTarget(invoiceSourceContext, target) {
+  if (!invoiceSourceContext.serviceKey && !invoiceSourceContext.serviceType) return 'unknown';
+  const srcIdentity = lineIdentity({
+    serviceKey: invoiceSourceContext.serviceKey,
+    serviceType: invoiceSourceContext.serviceType,
+    recurringPattern: invoiceSourceContext.recurringPattern,
+    is_recurring: invoiceSourceContext.isRecurring,
+  });
+  if (identityMatchesTarget(srcIdentity, target)) return 'match';
+  if (srcIdentity.family && srcIdentity.family !== target.family) return 'mismatch';
+  if (srcIdentity.cadence && srcIdentity.cadence !== target.cadence) return 'mismatch';
+  return 'unknown';
+}
+
+function invoiceMatchesTargetService(inv, target, invoiceSourceContext) {
+  if (!target) return false;
+  const srcStatus = invoiceSourceIdentifiesTarget(invoiceSourceContext, target);
+  if (srcStatus === 'match') return true;
+  if (srcStatus === 'mismatch') return false;
+  for (const item of parseJson(inv.line_items, [])) {
+    if (!item || typeof item !== 'object') continue;
+    if (isFeeOrAdjustmentLine(item).skip || isAddonInvoiceLine(item)) continue;
+    if (identityMatchesTarget(lineIdentity(item, invoiceSourceContext), target)) return true;
+  }
+  return false;
+}
+
+function extractInvoiceProof(inv, visit, serviceIndex = null) {
+  const { target, invoiceSourceContext } = buildInvoiceTargetAndContext(inv, visit, serviceIndex);
+  if (!target) return null;
+  return extractBasePriceFromInvoice(
+    parseJson(inv.line_items, []),
+    target,
+    invoiceSourceContext,
+    {
       discountAmount: inv.discount_amount,
       subtotal: inv.subtotal,
       total: inv.total,
     },
-  });
+  );
 }
 
 function resolveInvoiceProofForVisit(visit, custInvoices, addr, serviceIndex = null) {
@@ -538,6 +578,8 @@ function resolveInvoiceProofForVisit(visit, custInvoices, addr, serviceIndex = n
     if (!invoiceMatchesVisitProperty(visit, inv, addr)) continue;
     const proof = extractInvoiceProof(inv, visit, serviceIndex);
     if (proof) return { proof, proofId: inv.id };
+    const { target, invoiceSourceContext } = buildInvoiceTargetAndContext(inv, visit, serviceIndex);
+    if (invoiceMatchesTargetService(inv, target, invoiceSourceContext)) return null;
   }
   return null;
 }
@@ -565,9 +607,8 @@ async function processVisitPriceFix(visit, { estByCust, invByCust, serviceIndex,
   if (!resolved || !(resolved.proof.amount > 0)) return 'skip';
   const currentPrice = money(visit.estimated_price);
   if (currentPrice != null && Math.round(currentPrice * 100) === Math.round(resolved.proof.amount * 100)) return 'skip';
-  if (dryRun) return 'would_create';
 
-  const res = await upsertProposal({
+  const proposalInput = {
     rule_id: RULE_PRICE_FIX,
     rule_version: RULE_VERSION,
     resource_type: 'scheduled_service',
@@ -592,7 +633,16 @@ async function processVisitPriceFix(visit, { estByCust, invByCust, serviceIndex,
       scheduled_date: dateYmd(visit.scheduled_date),
       auto_apply_eligible: false,
     },
-  }, { trx: database, run_id: runId });
+  };
+
+  if (dryRun) {
+    const existing = await database('data_hygiene_proposals')
+      .where({ idempotency_key: buildIdempotencyKey(proposalInput) })
+      .first('id');
+    return existing ? 'duplicate' : 'would_create';
+  }
+
+  const res = await upsertProposal(proposalInput, { trx: database, run_id: runId });
 
   return res.inserted ? 'created' : 'duplicate';
 }
