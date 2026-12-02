@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_CALL_MARIN_POST_PROCESS=true (owner 2026-12-01 "go fixes": admits completed non-sandbox GPT-Live Marin AI calls [answered_by='ai_agent', transcription_provider='conversation_relay', no recording_url, gpt_live.close_reason set, duration_seconds > 10, created_at within last 48h] into call-recording-processor.js's 5-min sweep after a 10-min settle window so V2 extraction, estimator draft creation, episode reconciliation, and Call-to-Truck briefs run using the already-scrubbed Marin transcript [$0 transcription, ~$0.15/call extraction]. Reuses metadata.relay_lead_id, skips Step 4 auto-booking [marin_live_handles_booking] to avoid double-booking, and sends zero customer SMS or emails [GATE_VOICE_POST_CALL_SMS_WRAPUP stays permanently OFF]. Has a gate because enabling it adds AI extraction spend on AI-answered calls and provides an instant kill switch. Read at call time via callMarinPostProcessLive(), strict 'true', dark by default. Off = Marin calls remain untouched by the sweep byte-identically to before. Kill = unset.)
  *   GATE_COMMERCIAL_REPORT_MODE=true (owner 2026-11-27 "go all, optional photo, capa ready", Phase 3: enables Commercial Partner Mode on live commercial service reports — audit header with FDACS #JB351547, EPA/SDS web packet from products_catalog, business-only copy with zero pet/homeowner/cross-sell/referral wording, exceptions-first facility station map, read-only CAPA tracker, and revocable read-only health-inspector link via POST /api/reports/:token/inspector-link + GET /api/reports/inspector/:inspectorToken/data. Has a gate because it exposes new public tokenized inspector routes and changes live commercial report views. Simple emailed PDF and legal WDO/pre-slab documents stay untouched. Read at call time via commercialReportModeLive(), strict 'true', dark by default. Off = commercial reports render identically to before and inspector routes return uniform 404. Kill = unset.)
  *   GATE_ESTIMATOR_NEW_SERVICES_V1=true (owner 2026-11-28 "ok do all": enables standalone Fire Ant Yard Treatment, priced Tick Control yard spray, Commercial/Restaurant German Roach auto-pricing, and the Pre-Drywall 2-ft Borate preset in the Admin Estimator. Has a gate because it introduces new priced services in the estimator. Off = services hidden and commercial German Roach stays manual quote. Read at call time via estimatorNewServicesV1Live(), strict 'true', dark by default. Kill = unset.)
  *   GATE_ADS_ROUTE_FILL_LIVE=true (owner 2026-11-29: enables once-daily deterministic Google Ads Route Fill ZIP target and budget pushes from server/services/ads/route-fill.js for active route-marked Google Search campaigns; Meta Ads stays strictly read-only. Requires GATE_ADS_BUDGET_LIVE_PUSH=true too so disabling live ad pushes kills this as well. Enforces active-only, max 1 push per ET calendar day per campaign via system_settings ads.route_fill.last_push_date, Search + PRESENCE pre-flight checks, no-op suppression, fail-closed ZIP sync before raising budget, and 1% stop floor without emptying locations. Has a gate because it mutates live Google Ads spend and geo targets. Read at call time via adsRouteFillLive(), strict 'true', dark by default. Off = 100% byte-identical shadow record-only with zero Google Ads writes. Kill = unset.)
@@ -2265,6 +2266,8 @@ const gates = {
   callProcessingStallWatchdog: process.env.GATE_CALL_PROCESSING_STALL_WATCHDOG === 'true',
   // GATE_SHORT_CALL_RECORDING_SWEEP: read at CALL time via shortCallRecordingSweepLive(); this entry is for logGateStatus.
   shortCallRecordingSweep: process.env.GATE_SHORT_CALL_RECORDING_SWEEP === 'true',
+  // GATE_CALL_MARIN_POST_PROCESS: read at CALL time via callMarinPostProcessLive(); this entry is for logGateStatus.
+  callMarinPostProcess: process.env.GATE_CALL_MARIN_POST_PROCESS === 'true',
   // Call commitments: every processed call records what Waves promised and
   // what the caller agreed to as evidence-linked rows (call_commitments),
   // seeded from the V2 extraction plus one bounded model pass over the
@@ -9240,3 +9243,14 @@ function autoDispatchFullDayRepackLive() {
 // GATE_AUTO_DISPATCH_FULL_DAY_REPACK readers, on their own lines so gate PRs never conflict.
 module.exports.autoDispatchFullDayRepackMode = autoDispatchFullDayRepackMode;
 module.exports.autoDispatchFullDayRepackLive = autoDispatchFullDayRepackLive;
+
+// GATE_CALL_MARIN_POST_PROCESS read at CALL time (owner 2026-12-01 "go fixes"): strict 'true', dark by default.
+// Admits completed non-sandbox GPT-Live Marin AI calls (answered_by='ai_agent', transcription_provider='voice_relay',
+// no recording_url, gpt_live.close_reason set, duration_seconds > 10) into call-recording-processor.js's 5-min sweep
+// using the already-scrubbed transcript ($0 audio transcription) with zero customer SMS or emails.
+// Off = Marin calls stay out of the sweep byte-identically to before. Kill = unset (no redeploy).
+function callMarinPostProcessLive() {
+  return process.env.GATE_CALL_MARIN_POST_PROCESS === 'true';
+}
+// GATE_CALL_MARIN_POST_PROCESS reader, on its own line so gate PRs never conflict.
+module.exports.callMarinPostProcessLive = callMarinPostProcessLive;

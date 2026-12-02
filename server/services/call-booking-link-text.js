@@ -712,6 +712,7 @@ const STAGING_CHECKS = [
   (call, extraction, leadId) => (!leadId ? 'no_lead_linkage' : null),
   (call, extraction, leadId, reach) => (!reach && customerPredatesThisCall(call) ? 'existing_customer' : null),
   (call, extraction) => (!extraction ? 'no_extraction' : null),
+  (call) => (call.answered_by === 'ai_agent' && !call.recording_url ? 'ai_agent_call' : null),
   (call, extraction) => (extraction.meta?.is_voicemail || extraction.meta?.is_spam ? 'voicemail_or_spam' : null),
   (call, extraction) => (extraction.call_nature !== 'new_lead' ? 'not_new_lead_call' : null),
   // conversationSeconds, not callDurationSeconds (codex r1 P1 — see its own
@@ -909,7 +910,7 @@ async function stage(conn = db, { now = new Date() } = {}) {
     // carried through so claimMetadata can re-check them at UPDATE time
     // (see its own doc comment) instead of trusting they still hold after
     // every async await stageOne makes in between.
-    .select('id', 'customer_id', 'direction', 'source', 'from_phone', 'to_phone', 'bridged_at', 'duration_seconds', 'recording_duration_seconds', 'created_at', 'metadata', 'twilio_call_sid', 'ai_extraction_enriched', 'ai_address_validation', 'transcription', 'processing_token', 'updated_at', 'v2_extraction_status');
+    .select('id', 'customer_id', 'direction', 'source', 'answered_by', 'recording_url', 'from_phone', 'to_phone', 'bridged_at', 'duration_seconds', 'recording_duration_seconds', 'created_at', 'metadata', 'twilio_call_sid', 'ai_extraction_enriched', 'ai_address_validation', 'transcription', 'processing_token', 'updated_at', 'v2_extraction_status');
   let staged = 0;
   let ineligible = 0;
   for (const call of calls) {

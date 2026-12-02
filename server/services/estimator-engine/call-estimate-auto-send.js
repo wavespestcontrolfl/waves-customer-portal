@@ -43,6 +43,7 @@ const {
 } = require('../lead-estimate-auto-send');
 const { staleCallLinkageReason } = require('../admin-estimate-persistence');
 const { staleAiRowSql } = require('../call-commitments');
+const { TRANSCRIPTION_PROVIDER: RELAY_TRANSCRIPTION_PROVIDER } = require('../voice-agent/relay-transcript');
 
 const DEFAULT_DELAY_MINUTES = 240; // minimum 4-hour staff edit/stop window
 const DEFAULT_LIMIT = 10;
@@ -263,6 +264,11 @@ function callExtractionBlocksSend(callRow) {
   if (['spam_discarded', 'wrong_number_closed'].includes(String(callRow.disposition || ''))) {
     return 'call_closed_spam_or_wrong_number';
   }
+  if (callRow.answered_by === 'ai_agent'
+    && !callRow.recording_url
+    && callRow.transcription_provider === RELAY_TRANSCRIPTION_PROVIDER) {
+    return 'marin_ai_post_process_no_comms';
+  }
   // Honor recorded opt-outs from ANY stored extraction, valid or schema_failed
   // (matches server/utils/call-dnc.js: an unrelated schema error must never
   // bypass a recorded do-not-contact veto).
@@ -411,6 +417,7 @@ async function verifyCallPromiseAndCompetingInTx(trx, estimate, now) {
   if (typeof callQuery.forShare === 'function') callQuery.forShare();
   const callRow = await callQuery.first(
     'id', 'created_at', 'direction', 'from_phone', 'to_phone', 'twilio_call_sid', 'metadata',
+    'answered_by', 'recording_url', 'transcription_provider',
     'customer_id', 'disposition', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status',
   );
   const callBlock = callExtractionBlocksSend(callRow);
@@ -746,6 +753,7 @@ module.exports = {
   DEFAULT_SEND_METHOD,
   callEstimateAutoSendConfigFromEnv,
   callEstimateAutoSendEligibility,
+  callExtractionBlocksSend,
   evaluateCallQuotePromise,
   acquireEstimateSendScopeLocks,
   candidateCallEstimateAutoSends,
