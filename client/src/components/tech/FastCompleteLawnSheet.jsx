@@ -111,7 +111,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { CollapsibleExtras, CollapsibleWrapUp, LAWN_STARTER_NOTES, NoteStarterChips, StopClockBadge } from './FastCompleteSpeedParts';
+import { CollapsibleExtras, CollapsibleWrapUp, LAWN_STARTER_NOTES, LastTechHandoffStrip, NoteStarterChips, StopClockBadge, handoffFromContext } from './FastCompleteSpeedParts';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
@@ -372,6 +372,7 @@ const optionalContextFields = (data) => ({
   group11HeldProductIds: Array.isArray(data?.plannedProducts?.group11HeldProductIds) ? data.plannedProducts.group11HeldProductIds : [],
   // The banner, the held lines and the rooted tick; null when the home has no hold today.
   newSod: newSodOf(data),
+  lastTechHandoff: handoffFromContext(data),
 });
 
 const sameText = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
@@ -2125,6 +2126,7 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
         </div>
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
         <fieldset className="tech-visit-form" disabled={locked}>
+          <LastTechHandoffStrip handoff={ctx.lastTechHandoff} />
           <NoteStarterChips chips={LAWN_STARTER_NOTES} note={form.note} locked={locked} onChange={(value) => setField('note', value)} />
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <section className="tech-visit-choice-section">

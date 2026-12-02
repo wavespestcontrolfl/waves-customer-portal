@@ -17346,6 +17346,21 @@ async function completeScheduledService(completionInput, packetContext = null) {
       logger.error(`[dispatch] recurring series maintenance failed (non-blocking): ${seriesErr.message}`);
     }
 
+    await require('../services/closeout-handoff').flagShortDwellIfNeeded({
+      svc,
+      record,
+      completionEndedAt: completionWallClockAt
+        || finiteDate(svc.actual_end_time)
+        || finiteDate(svc.check_out_time)
+        || finiteDate(svc.completed_at)
+        || finiteDate(record?.created_at)
+        || null,
+      effectiveTimeOnSite,
+      isBackfill: isBackfillCompletion,
+      isIncomplete: isIncompleteVisit,
+      completionProfile,
+    });
+
     const responsePayload = {
       success: true,
       serviceRecordId: record.id,

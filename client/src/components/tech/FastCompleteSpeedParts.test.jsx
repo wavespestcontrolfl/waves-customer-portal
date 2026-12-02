@@ -7,6 +7,7 @@ import {
   CollapsibleExtras,
   CollapsibleWrapUp,
   FastActivitySection,
+  LastTechHandoffStrip,
   NoteStarterChips,
   StopClockBadge,
   activityCompletionFields,
@@ -213,5 +214,20 @@ describe('quickAmountsForUnit & AmountEntry chips', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: '2 gal' }));
     expect(onChange).toHaveBeenCalledWith({ totalAmount: '2' });
+  });
+});
+
+describe('LastTechHandoffStrip', () => {
+  test('renders nothing without a summary and displays 1-line prior note when present', () => {
+    const { container, rerender } = render(<LastTechHandoffStrip handoff={null} />);
+    expect(container.firstChild).toBeNull();
+
+    rerender(
+      <LastTechHandoffStrip
+        handoff={{ date: 'Nov 18', techName: 'Adam', summary: 'Watched ants near back lanai slider.' }}
+      />,
+    );
+    const note = screen.getByRole('note', { name: 'Last technician note' });
+    expect(note.textContent).toBe('Last visit (Nov 18 · Adam): Watched ants near back lanai slider.');
   });
 });
