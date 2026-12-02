@@ -182,35 +182,48 @@ function buildIntentMap({ rows, seenIntents, outcomeRollup, suggestMode }) {
   return byIntent;
 }
 
+function resolveScoreboardReadiness(locked, mode, verdict) {
+  if (mode === 'auto_send') {
+    const activeHealth = verdict?.autoSendHealth || null;
+    const blockers = activeHealth?.blockers || (activeHealth ? [] : ['Auto-send health unavailable.']);
+    return { ready: Boolean(!locked && activeHealth?.sendReady), autoSendHealth: activeHealth, blockers };
+  }
+  return {
+    ready: Boolean(!locked && verdict?.eligible),
+    autoSendHealth: null,
+    blockers: verdict?.blockers || [],
+  };
+}
+
+function formatScoreboardEntry(b, verdict, workflow, targetConfig) {
+  const accepted = b.cohort.accepted || 0;
+  const corrected = b.cohort.corrected || 0;
+  const ignored = b.cohort.ignored || 0;
+  const reviewed = accepted + corrected + ignored;
+  const approvalPct = reviewed > 0 ? Math.round((accepted / reviewed) * 1000) / 10 : null;
+  const status = resolveScoreboardReadiness(b.locked, b.mode, verdict);
+  return {
+    workflow,
+    intent: b.intent,
+    mode: b.mode,
+    locked: b.locked,
+    accepted,
+    corrected,
+    ignored,
+    reviewed,
+    targetReviews: targetConfig.minDecided,
+    approvalPct,
+    targetApprovalPct: Math.round(targetConfig.minAcceptedRate * 100),
+    nextRung: verdict?.nextRung || null,
+    eligibleFor: verdict?.eligibleFor || null,
+    ...status,
+  };
+}
+
 function formatScoreboardEntries(byIntent, readiness, workflow) {
   const t = THRESHOLDS.suggestToAutosend;
   return [...byIntent.values()]
-    .map((b) => {
-      const verdict = readiness.get(b.intent) || null;
-      const accepted = b.cohort.accepted || 0;
-      const corrected = b.cohort.corrected || 0;
-      const ignored = b.cohort.ignored || 0;
-      const reviewed = accepted + corrected + ignored;
-      const approvalPct = reviewed > 0 ? Math.round((accepted / reviewed) * 1000) / 10 : null;
-      const ready = Boolean(!b.locked && verdict?.eligible);
-      return {
-        workflow,
-        intent: b.intent,
-        mode: b.mode,
-        locked: b.locked,
-        accepted,
-        corrected,
-        ignored,
-        reviewed,
-        targetReviews: t.minDecided,
-        approvalPct,
-        targetApprovalPct: Math.round(t.minAcceptedRate * 100),
-        nextRung: verdict?.nextRung || null,
-        eligibleFor: verdict?.eligibleFor || null,
-        ready,
-        blockers: verdict?.blockers || [],
-      };
-    })
+    .map((b) => formatScoreboardEntry(b, readiness.get(b.intent) || null, workflow, t))
     .sort((a, b) => b.reviewed - a.reviewed || a.intent.localeCompare(b.intent));
 }
 

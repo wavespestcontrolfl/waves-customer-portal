@@ -94,16 +94,20 @@ describe('ceo-brief service and route', () => {
           return makeChain([
             { intent: 'THANK_YOU', mode: 'suggest' },
             { intent: 'JUDGE_BLOCKED', mode: 'suggest' },
+            { intent: 'AUTO_BLOCKED', mode: 'auto_send' },
+            { intent: 'AUTO_HEALTHY', mode: 'auto_send' },
           ]);
         }
         if (key === 'message_drafts') {
-          return makeChain(['THANK_YOU', 'JUDGE_BLOCKED']);
+          return makeChain(['THANK_YOU', 'JUDGE_BLOCKED', 'AUTO_BLOCKED', 'AUTO_HEALTHY']);
         }
         if (key === 'agent_decisions') {
           return makeChain([
             { intent: 'THANK_YOU', status: 'accepted', prompt_version: 'v11', voice_profile_version: '3', count: 55 },
             // 55 accepted on JUDGE_BLOCKED passes volume count but must still stay ready:false when judge backstop fails
             { intent: 'JUDGE_BLOCKED', status: 'accepted', prompt_version: 'v11', voice_profile_version: '3', count: 55 },
+            { intent: 'AUTO_BLOCKED', status: 'accepted', prompt_version: 'v11', voice_profile_version: '3', count: 5 },
+            { intent: 'AUTO_HEALTHY', status: 'accepted', prompt_version: 'v11', voice_profile_version: '3', count: 55 },
           ]);
         }
         if (key === 'notifications') {
@@ -130,6 +134,22 @@ describe('ceo-brief service and route', () => {
         for (const item of intents) {
           if (item.intent === 'THANK_YOU') {
             m.set(item.intent, { eligible: true, nextRung: 'auto_send', eligibleFor: 'auto_send', blockers: [] });
+          } else if (item.intent === 'AUTO_BLOCKED') {
+            m.set(item.intent, {
+              eligible: true,
+              nextRung: null,
+              eligibleFor: null,
+              blockers: [],
+              autoSendHealth: { sendReady: false, blockers: ['Prompt cohort reset — rebuild judge samples.'] },
+            });
+          } else if (item.intent === 'AUTO_HEALTHY') {
+            m.set(item.intent, {
+              eligible: true,
+              nextRung: null,
+              eligibleFor: null,
+              blockers: [],
+              autoSendHealth: { sendReady: true, blockers: [] },
+            });
           } else {
             m.set(item.intent, { eligible: false, nextRung: 'auto_send', eligibleFor: null, blockers: ['Needs 30 live judge-scored drafts before auto_send.'] });
           }
@@ -158,8 +178,17 @@ describe('ceo-brief service and route', () => {
 
     const thankYou = brief.graduationScoreboard.find((g) => g.intent === 'THANK_YOU');
     const judgeBlocked = brief.graduationScoreboard.find((g) => g.intent === 'JUDGE_BLOCKED');
+    const autoBlocked = brief.graduationScoreboard.find((g) => g.intent === 'AUTO_BLOCKED');
+    const autoHealthy = brief.graduationScoreboard.find((g) => g.intent === 'AUTO_HEALTHY');
     expect(thankYou).toMatchObject({ reviewed: 55, approvalPct: 100, ready: true, eligibleFor: 'auto_send' });
     expect(judgeBlocked).toMatchObject({ reviewed: 55, approvalPct: 100, ready: false, eligibleFor: null });
+    expect(autoBlocked).toMatchObject({
+      mode: 'auto_send',
+      ready: false,
+      blockers: ['Prompt cohort reset — rebuild judge samples.'],
+    });
+    expect(autoHealthy).toMatchObject({ mode: 'auto_send', ready: true, blockers: [] });
+    expect(brief.detailText).toContain('Graduation scoreboard: 2/4 intents meet readiness checks.');
 
     expect(brief.exceptions).toHaveLength(5);
     expect(brief.exceptions[1].detail).toBe('Check billing body');
