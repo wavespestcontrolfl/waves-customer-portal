@@ -682,5 +682,66 @@ describe('gatherInputs and fileYear (database mocked)', () => {
       expect(taxYears.ensureRow).not.toHaveBeenCalled();
       expect(taxYears.markFiled).not.toHaveBeenCalled();
     });
+
+    test('outside sales, line 6 other income, fees, startup amortization, and prior MACRS feed the return and entry sheet', async () => {
+      state.pnl = { revenue: { total: 50000 }, operatingExpenses: { categories: [] }, coverage: { complete: true } };
+      state.rows.expenses = [{ line: '22', n: 2, total: '5000.00' }];
+      state.rows.equipment_register = [];
+      state.rows.tax_home_office = {
+        tax_year: 2026, method: 'actual', sq_ft: 200, home_sq_ft: 1000, months: 12,
+        rent: 12000, utilities: 1200, insurance: 300, other: 500,
+      };
+      state.detail = {
+        year: 2026,
+        exists: true,
+        row: {
+          tax_year: 2026, filing_status: 'single', status: 'draft', filed_on: null,
+          other_income: 0, estimates_paid: 0,
+          outside_gross_receipts: 10000, outside_processing_fees: 250,
+          other_schedule_c_income: 300, startup_amortization: 200, prior_macrs_other: 100,
+          filed_snapshot: null, version: 'v1',
+        },
+        carry_in: { nol: { value: 0 }, qbi_loss: { value: 0 }, sec179: { value: 0 }, home_office: { value: 1000 } },
+        prior_version: null,
+      };
+      const r = await engine.computeYear(2026);
+      expect(r.lines.gross_receipts).toBe(60000);
+      expect(r.lines.other_schedule_c_income).toBe(300);
+      expect(r.lines.regular_depreciation).toBe(100);
+      // 20% of (12000 + 1200 + 300 + 500) = 2800 + 1000 carry-in = 3800
+      expect(r.lines.home_office_deduction).toBe(3800);
+      expect(r.schedule_c).toContainEqual({ line: '6', label: 'Other income', amount: 300 });
+      expect(r.schedule_c).toContainEqual({ line: '10', label: 'Commissions and fees', amount: 250 });
+      expect(r.schedule_c).toContainEqual({ line: '27a', label: 'Other expenses', amount: 200 });
+      expect(r.entry_sheet.schedule_c).toMatchObject({
+        books_gross_receipts: 50000,
+        outside_gross_receipts: 10000,
+        other_schedule_c_income: 300,
+      });
+      expect(r.entry_sheet.form_8829).toMatchObject({
+        method: 'actual', sq_ft: 200, home_sq_ft: 1000, business_pct: 20, current_year_full: 2800, carry_in: 1000, allowed: 3800,
+      });
+      expect(r.entry_sheet.form_4562).toMatchObject({
+        prior_macrs_other: 100, regular_depreciation_total: 100, startup_amortization: 200, startup_amortization_line: '27b',
+      });
+      // 2025+ Schedule C maps Other expenses (Part V) onto line 27b in the FreeTaxUSA entry sheet.
+      expect(r.entry_sheet.schedule_c.lines).toContainEqual({ line: '27b', label: 'Other expenses (Part V)', amount: 200 });
+      // Expense rows assigned to income line 6 are treated as unknown and warned, never silently hidden.
+      const misassigned = computeReturn(inputs({ year: 2026, gross_receipts: 5000, expense_lines: [{ line: '6', amount: 120 }] }));
+      expect(misassigned.warnings.some((w) => w.code === 'unknown_line')).toBe(true);
+      expect(misassigned.entry_sheet.schedule_c.lines).toContainEqual({ line: '27b', label: 'Other expenses (Part V)', amount: 120 });
+      // Shifting amounts between home-office rent and utilities changes the return fingerprint.
+      const rShift = computeReturn(inputs({
+        year: 2026, gross_receipts: 50000,
+        home_office: { method: 'actual', deduction: 2800 },
+        home_office_detail: { method: 'actual', sq_ft: 200, home_sq_ft: 1000, months: 12, rent: 11000, utilities: 2200, insurance: 300, other: 500 },
+      }));
+      const rOrig = computeReturn(inputs({
+        year: 2026, gross_receipts: 50000,
+        home_office: { method: 'actual', deduction: 2800 },
+        home_office_detail: { method: 'actual', sq_ft: 200, home_sq_ft: 1000, months: 12, rent: 12000, utilities: 1200, insurance: 300, other: 500 },
+      }));
+      expect(rShift.fingerprint).not.toBe(rOrig.fingerprint);
+    });
   });
 });

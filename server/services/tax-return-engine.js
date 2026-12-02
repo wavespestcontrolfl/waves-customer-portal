@@ -77,6 +77,7 @@ const STRIPE_FEES_CATEGORY = 'Stripe Processing Fees (synced)'; // name in pnl-r
 
 const SCHEDULE_C_LABELS = {
   1: 'Gross receipts',
+  6: 'Other income',
   8: 'Advertising',
   9: 'Car and truck expenses',
   10: 'Commissions and fees',
@@ -101,12 +102,17 @@ const SCHEDULE_C_LABELS = {
   31: 'Net profit or (loss)',
 };
 // object keys that look like numbers sort first, so the printed order is explicit
-const LINE_ORDER = ['1', '8', '9', '10', '11', '13', '15', '16a', '16b', '17', '18', '20a', '20b', '21', '22', '23', '24a', '24b', '25', '26', '27a', '30', '31'];
+const LINE_ORDER = ['1', '6', '8', '9', '10', '11', '13', '15', '16a', '16b', '17', '18', '20a', '20b', '21', '22', '23', '24a', '24b', '25', '26', '27a', '30', '31'];
 const FALLBACK_LINE = '27a';
 // computed below from their own sources, never summed from expense rows
 const COMPUTED_LINES = ['13', '30'];
 // gross receipts and net profit: totals, never an expense line, always printed
 const TOTAL_LINES = ['1', '31'];
+// income and total lines that expense rows must never classify onto
+const NON_EXPENSE_LINES = ['1', '6', '31'];
+// IRS moved Schedule C "Other expenses" from line 27a (2024) to line 27b (2025+,
+// when line 27a became the Form 7205 energy-efficient commercial buildings line).
+const otherExpensesEntryLine = (year) => (Number(year) >= 2025 ? '27b' : '27a');
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const num = (v) => Number(v) || 0;
@@ -215,16 +221,103 @@ function returnFingerprint(result) {
   return crypto.createHash('sha256').update(JSON.stringify(figures)).digest('hex').slice(0, 32);
 }
 
+function buildEntrySheet({
+  year, filing, gross, otherBusinessIncome, grossIncome, booksGross, adjustments,
+  scheduleC, totalExpensesBeforeHo, tentativeProfit, ho, hoDetail, regularDep,
+  equipmentRegularDep, elected, allowed179, carryIn, carryOut, profit, otherIncome,
+  seTax, halfSe, addlMedicare, nolUsed, agi, standard, qbiDeduction, taxable,
+  incomeTax, totalTax, estimatesPaid, owed,
+}) {
+  const otherLine = otherExpensesEntryLine(year);
+  const incomeLines = scheduleC.filter((l) => l.line === '1' || l.line === '6');
+  const expenseItems = scheduleC
+    .filter((l) => !['1', '6', '30', '31'].includes(l.line))
+    .map((l) => (l.line === '27a'
+      ? { line: otherLine, label: otherLine === '27b' ? 'Other expenses (Part V)' : l.label, amount: l.amount }
+      : l));
+  const scheduleCLines = [
+    ...incomeLines,
+    { line: '7', label: 'Gross income', amount: grossIncome },
+    ...expenseItems,
+    { line: '28', label: 'Total expenses before business use of home', amount: totalExpensesBeforeHo },
+    { line: '29', label: 'Tentative profit or (loss)', amount: tentativeProfit },
+    { line: '30', label: SCHEDULE_C_LABELS[30], amount: ho.allowed },
+    { line: '31', label: SCHEDULE_C_LABELS[31], amount: profit },
+  ];
+  const businessPct = hoDetail && hoDetail.method === 'actual' && Number(hoDetail.home_sq_ft) > 0
+    ? round2((Number(hoDetail.sq_ft) / Number(hoDetail.home_sq_ft)) * 100)
+    : null;
+  return {
+    tax_year: year,
+    filing_status: filing,
+    other_expenses_line: otherLine,
+    schedule_c: {
+      lines: scheduleCLines,
+      books_gross_receipts: booksGross,
+      outside_gross_receipts: adjustments.outside_gross_receipts,
+      other_schedule_c_income: otherBusinessIncome,
+      outside_processing_fees: adjustments.outside_processing_fees,
+      startup_amortization: adjustments.startup_amortization,
+      other_expenses_line: otherLine,
+    },
+    form_8829: ho.summary ? {
+      method: ho.summary.method,
+      sq_ft: hoDetail ? Number(hoDetail.sq_ft) || 0 : null,
+      home_sq_ft: hoDetail && hoDetail.home_sq_ft != null ? Number(hoDetail.home_sq_ft) : null,
+      months: hoDetail && hoDetail.months != null ? Number(hoDetail.months) : null,
+      business_pct: businessPct,
+      rent: hoDetail ? round2(hoDetail.rent) : 0,
+      utilities: hoDetail ? round2(hoDetail.utilities) : 0,
+      insurance: hoDetail ? round2(hoDetail.insurance) : 0,
+      other: hoDetail ? round2(hoDetail.other) : 0,
+      current_year_full: ho.summary.full_amount,
+      carry_in: ho.summary.carry_in,
+      allowed: ho.summary.allowed,
+      carry_out: ho.carryOut,
+    } : null,
+    form_4562: {
+      equipment_regular_depreciation: equipmentRegularDep,
+      prior_macrs_other: adjustments.prior_macrs_other,
+      regular_depreciation_total: regularDep,
+      sec179_elected: elected,
+      sec179_carry_in: carryIn.sec179,
+      sec179_allowed: allowed179,
+      sec179_carry_out: carryOut.sec179,
+      startup_amortization: adjustments.startup_amortization,
+      startup_amortization_line: otherLine,
+    },
+    form_1040: {
+      schedule_c_net_profit: profit,
+      other_income: otherIncome,
+      half_se_deduction: halfSe,
+      nol_deduction: nolUsed,
+      agi,
+      standard_deduction: standard,
+      qbi_deduction: qbiDeduction,
+      taxable_income: taxable,
+      income_tax: incomeTax,
+      se_tax: seTax,
+      additional_medicare_tax: addlMedicare,
+      total_tax: totalTax,
+      estimates_paid: estimatesPaid,
+      balance_due: owed > 0 ? owed : 0,
+      refund: owed < 0 ? round2(-owed) : 0,
+    },
+    carryovers_out: carryOut,
+  };
+}
+
 // Schedule C lines 8 to 27a from the expense rows. Lines 13 and 30 are
 // computed from their own sources, so their rows are skipped; a line the engine
-// does not know (or a total line) goes to 27a and is counted for a warning.
+// does not know (or an income/total line like 1, 6, 31) goes to 27a and is
+// counted for a warning.
 function classifyExpenses(expenseLines) {
   const byLine = new Map();
   let unknownTotal = 0;
   for (const e of expenseLines || []) {
     const given = String(e.line ?? '').trim().toLowerCase();
     if (COMPUTED_LINES.includes(given)) continue;
-    const known = Boolean(SCHEDULE_C_LABELS[given]) && !TOTAL_LINES.includes(given);
+    const known = Boolean(SCHEDULE_C_LABELS[given]) && !NON_EXPENSE_LINES.includes(given);
     if (!known) unknownTotal += num(e.amount);
     const line = known ? given : FALLBACK_LINE;
     byLine.set(line, round2((byLine.get(line) || 0) + num(e.amount)));
@@ -340,8 +433,17 @@ function computeReturn(inputs = {}) {
   };
   const dep = inputs.depreciation || {};
   const gross = round2(inputs.gross_receipts);
+  const otherBusinessIncome = round2(inputs.other_schedule_c_income);
+  const grossIncome = round2(gross + otherBusinessIncome);
   const otherIncome = round2(inputs.other_income);
   const estimatesPaid = round2(inputs.estimates_paid);
+  const adjustments = {
+    outside_gross_receipts: round2(inputs.adjustments?.outside_gross_receipts),
+    outside_processing_fees: round2(inputs.adjustments?.outside_processing_fees),
+    other_schedule_c_income: otherBusinessIncome,
+    startup_amortization: round2(inputs.adjustments?.startup_amortization),
+    prior_macrs_other: round2(inputs.adjustments?.prior_macrs_other),
+  };
 
   // 1. expense lines (13 and 30 come from their own sources)
   const { byLine, unknownTotal } = classifyExpenses(inputs.expense_lines);
@@ -349,9 +451,9 @@ function computeReturn(inputs = {}) {
   const expenseTotal = round2([...byLine.values()].reduce((s, v) => s + v, 0));
   const otherExpenses = round2(expenseTotal + regularDep);
   // income before section 179 and the home office
-  const room = Math.max(round2(gross - otherExpenses), 0);
+  const room = Math.max(round2(grossIncome - otherExpenses), 0);
 
-  // 2. section 179 comes first: its business-income limit is gross receipts
+  // 2. section 179 comes first: its business-income limit is gross income
   // less every other expense, and it does NOT count the home office. Form 8829
   // line 8 starts from Schedule C line 29, which is AFTER line 13, so the home
   // office is limited by what section 179 leaves (3 below).
@@ -369,7 +471,9 @@ function computeReturn(inputs = {}) {
   const ho = homeOfficeLimit(inputs.home_office, carryIn.home_office, Math.max(round2(room - allowed179), 0));
 
   // 4. profit, Schedule SE, AGI
-  const profit = round2(gross - otherExpenses - ho.allowed - allowed179);
+  const totalExpensesBeforeHo = round2(otherExpenses + allowed179);
+  const tentativeProfit = round2(grossIncome - totalExpensesBeforeHo);
+  const profit = round2(tentativeProfit - ho.allowed);
   const seBase = Math.max(round2(profit * K.se_factor), 0);
   const owesSe = seBase >= K.se_min_earnings;
   const seTax = owesSe ? round2(Math.min(seBase, K.ss_wage_base) * K.ss_rate + seBase * K.medicare_rate) : 0;
@@ -416,6 +520,7 @@ function computeReturn(inputs = {}) {
   // Schedule C as printed: the form's order, lines 1 and 31 always, the rest when not zero
   const computedLines = {
     1: [[SCHEDULE_C_LABELS[1], gross]],
+    6: [[SCHEDULE_C_LABELS[6], otherBusinessIncome]],
     13: [['Depreciation', regularDep], ['Section 179 deduction', allowed179]],
     30: [[SCHEDULE_C_LABELS[30], ho.allowed]],
     31: [[SCHEDULE_C_LABELS[31], profit]],
@@ -423,6 +528,22 @@ function computeReturn(inputs = {}) {
   const scheduleC = LINE_ORDER.flatMap((line) => (computedLines[line] || [[SCHEDULE_C_LABELS[line], byLine.get(line)]])
     .filter(([, amount]) => amount || TOTAL_LINES.includes(line))
     .map(([label, amount]) => ({ line, label, amount })));
+
+  const carryOut = {
+    nol: nolOut,
+    qbi_loss: round2(Math.max(-qbiNet, 0)),
+    sec179: round2(pool179 - allowed179),
+    home_office: ho.carryOut,
+  };
+  const booksGross = inputs.books_gross_receipts != null ? round2(inputs.books_gross_receipts) : gross;
+  const equipmentRegularDep = round2(Math.max(0, regularDep - adjustments.prior_macrs_other));
+  const entrySheet = buildEntrySheet({
+    year, filing, gross, otherBusinessIncome, grossIncome, booksGross, adjustments,
+    scheduleC, totalExpensesBeforeHo, tentativeProfit, ho, hoDetail: inputs.home_office_detail || null,
+    regularDep, equipmentRegularDep, elected, allowed179, carryIn, carryOut, profit, otherIncome,
+    seTax, halfSe, addlMedicare, nolUsed, agi, standard, qbiDeduction, taxable,
+    incomeTax, totalTax, estimatesPaid, owed,
+  });
 
   const result = {
     year,
@@ -432,10 +553,11 @@ function computeReturn(inputs = {}) {
     status: inputs.status || 'draft',
     lines: {
       gross_receipts: gross,
+      other_schedule_c_income: otherBusinessIncome,
       regular_depreciation: regularDep,
       home_office_deduction: ho.allowed,
       sec179_allowed: allowed179,
-      total_expenses: round2(gross - profit),
+      total_expenses: round2(grossIncome - profit),
       net_profit: profit,
       other_income: otherIncome,
       standard_deduction: standard,
@@ -458,9 +580,10 @@ function computeReturn(inputs = {}) {
     home_office: ho.summary,
     sec179: { elected, carry_in: carryIn.sec179, pool: pool179, income_limit: room, allowed: allowed179 },
     carry_in: carryIn,
-    carry_out: { nol: nolOut, qbi_loss: round2(Math.max(-qbiNet, 0)), sec179: round2(pool179 - allowed179), home_office: ho.carryOut },
+    carry_out: carryOut,
     estimates,
     reserve: reserve({ year, today, balance: owed }),
+    entry_sheet: entrySheet,
     warnings: [],
   };
   result.fingerprint = returnFingerprint(result);
@@ -491,6 +614,38 @@ function splitDepreciation(assets, start, end) {
   return { regular: round2(regular), sec179_elected: round2(sec179) };
 }
 
+function collectBookExpenseLines(expenseRows, warnings) {
+  const lines = [];
+  for (const r of expenseRows) {
+    const line = r.line == null ? '' : String(r.line).trim().toLowerCase();
+    const amount = round2(r.total);
+    if (COMPUTED_LINES.includes(line)) {
+      if (amount) warnings.push(warn('computed_line_expenses', `${r.n} expense row(s) on Schedule C line ${line} (${fmt(amount)}) are left out: ${line === '13' ? 'depreciation comes from the equipment register' : 'the home office comes from the home office box'}.`));
+      continue;
+    }
+    if (!line && amount) warnings.push(warn('uncategorized', `${r.n} expense row(s) with no category (${fmt(amount)}) are shown on line 27a.`));
+    lines.push({ line: line || FALLBACK_LINE, amount });
+  }
+  return lines;
+}
+
+function homeOfficeInputsFromRow(homeRow) {
+  if (!homeRow) return { home_office: null, home_office_detail: null };
+  return {
+    home_office: { method: homeRow.method, deduction: sharedBills.homeOfficeDeduction(homeRow) },
+    home_office_detail: {
+      method: homeRow.method,
+      sq_ft: homeRow.sq_ft,
+      home_sq_ft: homeRow.home_sq_ft,
+      months: homeRow.months,
+      rent: homeRow.rent,
+      utilities: homeRow.utilities,
+      insurance: homeRow.insurance,
+      other: homeRow.other,
+    },
+  };
+}
+
 async function gatherInputs(year) {
   const y = sharedBills.parseYear(year);
   getYearConstants(y); // 400 before any query for a year that is not loaded
@@ -519,17 +674,7 @@ async function gatherInputs(year) {
   ]);
 
   const warnings = [];
-  const expense_lines = [];
-  for (const r of expenseRows) {
-    const line = r.line == null ? '' : String(r.line).trim().toLowerCase();
-    const amount = round2(r.total);
-    if (COMPUTED_LINES.includes(line)) {
-      if (amount) warnings.push(warn('computed_line_expenses', `${r.n} expense row(s) on Schedule C line ${line} (${fmt(amount)}) are left out: ${line === '13' ? 'depreciation comes from the equipment register' : 'the home office comes from the home office box'}.`));
-      continue;
-    }
-    if (!line && amount) warnings.push(warn('uncategorized', `${r.n} expense row(s) with no category (${fmt(amount)}) are shown on line 27a.`));
-    expense_lines.push({ line: line || FALLBACK_LINE, amount });
-  }
+  const expense_lines = collectBookExpenseLines(expenseRows, warnings);
   if (payRunWages) {
     const payRun = await payRunTotals(db, start, end);
     for (const [line, key] of [['26', 'wages'], ['23', 'employerTaxes'], ['14', 'employeeBenefits'], ['19', 'retirementContributions']]) {
@@ -548,16 +693,34 @@ async function gatherInputs(year) {
   const carry_in = {};
   for (const [key, c] of Object.entries(detail.carry_in)) carry_in[key] = c.value;
 
+  const adjustments = {
+    outside_gross_receipts: round2(detail.row.outside_gross_receipts),
+    outside_processing_fees: round2(detail.row.outside_processing_fees),
+    other_schedule_c_income: round2(detail.row.other_schedule_c_income),
+    startup_amortization: round2(detail.row.startup_amortization),
+    prior_macrs_other: round2(detail.row.prior_macrs_other),
+  };
+  for (const [line, amt] of [['10', adjustments.outside_processing_fees], ['27a', adjustments.startup_amortization]]) {
+    if (amt > 0) expense_lines.push({ line, amount: amt });
+  }
+  const booksGross = round2(num(pnl.revenue?.total));
+
   return {
     year: y,
     filing_status: detail.row.filing_status,
     other_income: detail.row.other_income,
     estimates_paid: detail.row.estimates_paid,
     carry_in,
-    gross_receipts: num(pnl.revenue?.total),
+    books_gross_receipts: booksGross,
+    gross_receipts: round2(booksGross + adjustments.outside_gross_receipts),
+    other_schedule_c_income: adjustments.other_schedule_c_income,
+    adjustments,
     expense_lines,
-    depreciation,
-    home_office: homeRow ? { method: homeRow.method, deduction: sharedBills.homeOfficeDeduction(homeRow) } : null,
+    depreciation: {
+      regular: round2(depreciation.regular + adjustments.prior_macrs_other),
+      sec179_elected: depreciation.sec179_elected,
+    },
+    ...homeOfficeInputsFromRow(homeRow),
     status: detail.row.status,
     filed_on: detail.row.filed_on,
     filed_snapshot: detail.row.filed_snapshot,

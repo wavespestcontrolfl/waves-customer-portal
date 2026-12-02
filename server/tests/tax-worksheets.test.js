@@ -284,6 +284,45 @@ describe('1099 list', () => {
     expect(r.threshold).toBe(600);
     expect(r.payees[0].needs_1099).toBe(true);
   });
+
+  test('splits 1099-MISC Box 1 rent (line 20b), catches non-card/ACH line 8/21 services, separates P2P app review, and distinguishes attorney vs CPA on line 17', () => {
+    const r = ws.build1099List(2026, [
+      row({ expense_id: 'r1', amount: 2500, vendor_name: 'Zelle money sent to Jordan Landlord', bank_text: 'Zelle money sent to Jordan Landlord', line: '20b', category: 'Rent' }),
+      row({ expense_id: 'a1', amount: 3000, vendor_name: 'Zelle money sent to Acme Studio LLC', bank_text: 'Zelle money sent to Acme Studio LLC', line: '8', category: 'Advertising' }),
+      row({ expense_id: 'a2', amount: 9000, payment_method: 'card', vendor_name: 'Search Ads Network', bank_text: 'Search Ads Network', line: '8', category: 'Advertising' }),
+      // Vendor-only ACH on line 8 stays in review rather than being dropped.
+      row({ expense_id: 'a3', amount: 2200, payment_method: 'ach', vendor_name: 'Bay Print Co', bank_text: 'Bay Print Co', line: '8', category: 'Advertising' }),
+      // Venmo payment on line 21 flags for settlement review instead of auto-counting as needs_1099.
+      row({ expense_id: 'v1', amount: 2400, payment_method: 'ach', vendor_name: 'Venmo to Sam Repair', bank_text: 'Venmo to Sam Repair', line: '21', category: 'Repairs' }),
+      // Law firm on line 17 is never corp-exempt; CPA firm on line 17 can be corp-exempt.
+      row({ expense_id: 'l1', amount: 2500, vendor_name: 'Zelle money sent to River Law PC', bank_text: 'Zelle money sent to River Law PC', line: '17', category: 'Legal' }),
+      row({ expense_id: 'c1', amount: 2600, vendor_name: 'Zelle money sent to Harbor CPA PC', bank_text: 'Zelle money sent to Harbor CPA PC', line: '17', category: 'Accounting & CPA' }),
+    ], [
+      { form_type: '1099-NEC', payee_key: 'acme studio llc', entity_type: 's_corp', w9_status: 'exempt_corp', display_name: 'Acme Studio Inc.' },
+      { form_type: '1099-NEC', payee_key: 'river law pc', entity_type: 's_corp', w9_status: 'received' },
+      { form_type: '1099-NEC', payee_key: 'harbor cpa pc', entity_type: 's_corp', w9_status: 'exempt_corp' },
+      { form_type: '1099-MISC', payee_key: 'jordan landlord', entity_type: 'individual', w9_status: 'requested' },
+    ]);
+    expect(r.misc_payees).toHaveLength(1);
+    expect(r.misc_payees[0]).toMatchObject({
+      form_type: '1099-MISC',
+      box: 'Box 1 (Rents)',
+      name: 'Jordan Landlord',
+      total: 2500,
+      needs_1099: true,
+      filing_required: true,
+      tracking: expect.objectContaining({ entity_type: 'individual', w9_status: 'requested' }),
+    });
+    const byName = Object.fromEntries(r.payees.map((p) => [p.name, p]));
+    expect(byName['Acme Studio LLC']).toMatchObject({ total: 3000, exempt_corp: true, filing_required: false });
+    expect(byName['River Law PC']).toMatchObject({ total: 2500, exempt_corp: false, filing_required: true });
+    expect(byName['Harbor CPA PC']).toMatchObject({ total: 2600, exempt_corp: true, filing_required: false });
+    expect(byName['Bay Print Co']).toMatchObject({ total: 2200, needs_1099: true, unclear_method: true });
+    expect(byName['Sam Repair']).toMatchObject({ total: 2400, direct_total: 0, app_review_total: 2400, needs_settlement_review: true, needs_1099: false });
+    expect(byName['Search Ads Network']).toBeUndefined();
+    // Card advertising (line 8) stays out completely without polluting payees or left_out.
+    expect(r.left_out).toEqual({ count: 0, total: 0, by_channel: {} });
+  });
 });
 
 describe('salesTaxSheet', () => {

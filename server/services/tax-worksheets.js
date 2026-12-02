@@ -194,7 +194,28 @@ const necThreshold = form1099ThresholdDollars; // one shared rule: services/form
 const necDueDate = (year) => nextBusinessDay(isoDate(year + 1, 1, 31));
 
 const SCHEDULE_C_1099_LINES = ['11', '17'];
+// Non-card service payments on Advertising (line 8) and Repairs & maintenance
+// (line 21) are also reportable on 1099-NEC when paid via Zelle/check/ACH/P2P
+// (cards/platforms stay excluded so Google/Meta/software charges never appear).
+const SCHEDULE_C_1099_EXTRA_SERVICE_LINES = ['8', '21'];
+const SCHEDULE_C_1099_RENT_LINE = '20b';
+const SCHEDULE_C_1099_QUERY_LINES = [
+  ...SCHEDULE_C_1099_LINES,
+  ...SCHEDULE_C_1099_EXTRA_SERVICE_LINES,
+  SCHEDULE_C_1099_RENT_LINE,
+];
 const LEFT_OUT_CHANNELS = new Set(['card', 'debit_card', 'platform']);
+const DIRECT_NONCARD_CHANNELS = new Set(['zelle', 'wise', 'check', 'cash', 'bank_transfer']);
+const THIRD_PARTY_APP_CHANNELS = new Set(['venmo', 'cash_app', 'paypal']);
+const ATTORNEY_LEGAL_RE = /\b(?:attorney|lawyer|law\s+(?:firm|office|group|pc|pllc|llp)|esquire|esq\.?|counsel|litigation|legal\s+(?:fee|service|counsel|representation))\b/i;
+const ACCOUNTING_CPA_RE = /\b(?:account(?:ing|ant)|cpa|bookkeep(?:ing|er)?|tax\s+(?:prep|return|advis|filing))\b/i;
+
+const VALID_1099_FORM_TYPES = ['1099-NEC', '1099-MISC'];
+const VALID_ENTITY_TYPES = ['unknown', 'individual', 'llc_disregarded', 'partnership', 's_corp', 'c_corp'];
+const VALID_W9_STATUSES = ['needed', 'requested', 'received', 'exempt_corp'];
+const PAYEE_KEY_MAX = 160;
+const DISPLAY_NAME_MAX = 160;
+const TRACKING_NOTES_MAX = 500;
 
 // How a payment left the business: the expense's payment method first, then
 // the bank text, first match wins. Fiverr and Upwork come first because they
@@ -271,35 +292,209 @@ function payeeOfRow(r) {
   return own.identified ? own : (zelleRecipientOf(r.bank_original) || own);
 }
 
+function normalizeTrackingRow(row) {
+  if (!row) {
+    return {
+      display_name: null,
+      entity_type: 'unknown',
+      w9_status: 'needed',
+      w9_received_on: null,
+      filed_on: null,
+      notes: null,
+    };
+  }
+  return {
+    display_name: row.display_name || null,
+    entity_type: row.entity_type || 'unknown',
+    w9_status: row.w9_status || 'needed',
+    w9_received_on: row.w9_received_on ? dateCellStr(row.w9_received_on) : null,
+    filed_on: row.filed_on ? dateCellStr(row.filed_on) : null,
+    notes: row.notes || null,
+  };
+}
+
+function recordLeftOut(leftOut, channel, amount) {
+  const c = leftOut.by_channel[channel] || (leftOut.by_channel[channel] = { count: 0, total: 0 });
+  c.count += 1;
+  c.total = round2(c.total + amount);
+  leftOut.count += 1;
+  leftOut.total = round2(leftOut.total + amount);
+}
+
+function accumulatePayee(bucket, r, amount, channel, text) {
+  const { name, identified } = payeeOfRow(r);
+  const key = identified ? payeeKey(name) : `unresolved:${r.expense_id}`;
+  const p = bucket.get(key) || { key, name, unresolved: !identified, total: 0, count: 0, channels: [], lines: [], payments: [] };
+  p.total = round2(p.total + amount);
+  p.count += 1;
+  if (!p.channels.includes(channel)) p.channels.push(channel);
+  if (!p.lines.includes(r.line)) p.lines.push(r.line);
+  p.payments.push({ expense_id: r.expense_id, date: r.date, amount, channel, line: r.line, category: r.category, text });
+  bucket.set(key, p);
+}
+
+function classifyLine17Service(payments) {
+  let hasAttorney = false;
+  let hasAmbiguous = false;
+  for (const p of payments) {
+    if (p.line !== '17') continue;
+    const sample = `${p.category || ''} ${p.text || ''}`;
+    const isAcct = ACCOUNTING_CPA_RE.test(sample);
+    const isAttorney = ATTORNEY_LEGAL_RE.test(sample) && !isAcct;
+    if (isAttorney) hasAttorney = true;
+    else if (!isAcct) hasAmbiguous = true;
+  }
+  return { hasAttorney, hasAmbiguous };
+}
+
+function finalizePayees(bucket, { formType, box, threshold, trackingByKey }) {
+  return [...bucket.values()]
+    .map((p) => {
+      const tracking = normalizeTrackingRow(trackingByKey.get(`${formType}:${p.key}`));
+      const directTotal = round2(p.payments
+        .filter((item) => !THIRD_PARTY_APP_CHANNELS.has(item.channel))
+        .reduce((sum, item) => sum + item.amount, 0));
+      const appReviewTotal = round2(p.total - directTotal);
+      const onlyExtraServiceLines = formType === '1099-NEC'
+        && p.lines.every((line) => SCHEDULE_C_1099_EXTRA_SERVICE_LINES.includes(line));
+      const reportableTotal = onlyExtraServiceLines ? directTotal : p.total;
+      const line17 = formType === '1099-NEC' ? classifyLine17Service(p.payments) : { hasAttorney: false, hasAmbiguous: false };
+      const corpFlagged = tracking.w9_status === 'exempt_corp' || ['s_corp', 'c_corp'].includes(tracking.entity_type);
+      // Attorneys / legal services on line 17 are never corp-exempt; incorporated
+      // accountants/CPAs on line 17 can be marked corp-exempt, and generic line 17
+      // payments flag for review so legal fees are never accidentally skipped.
+      const exemptCorp = corpFlagged && !line17.hasAttorney;
+      const needs1099 = reportableTotal >= threshold;
+      return {
+        ...p,
+        form_type: formType,
+        ...(box ? { box } : {}),
+        direct_total: directTotal,
+        app_review_total: appReviewTotal,
+        needs_settlement_review: appReviewTotal > 0,
+        needs_attorney_review: line17.hasAmbiguous && (needs1099 || corpFlagged),
+        needs_1099: needs1099,
+        exempt_corp: exemptCorp,
+        filing_required: needs1099 && !exemptCorp,
+        unclear_method: p.channels.includes('unknown'),
+        tracking,
+      };
+    })
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+}
+
+function shouldIncludeExtraServiceRow(paymentMethod, channel) {
+  if (LEFT_OUT_CHANNELS.has(channel)) return false;
+  if (DIRECT_NONCARD_CHANNELS.has(channel) || THIRD_PARTY_APP_CHANNELS.has(channel)) return true;
+  // Bank-imported checking debits store payment_method='ach' even when the bank
+  // description names only the vendor; keep those in review instead of dropping them.
+  return channel === 'unknown' && String(paymentMethod || '').toLowerCase() === 'ach';
+}
+
 // rows: { expense_id, date, amount, payment_method, vendor_name, description, bank_text, bank_original, line, category }
-function build1099List(year, rows) {
+function build1099List(year, rows, trackingRows = []) {
   const threshold = necThreshold(year);
-  const payees = new Map();
+  const necPayees = new Map();
+  const miscPayees = new Map();
   const leftOut = { count: 0, total: 0, by_channel: {} };
   for (const r of rows) {
+    const line = String(r.line || '').trim().toLowerCase();
     const amount = round2(r.amount);
     const text = r.bank_text || r.vendor_name || r.description || '';
     const channel = paymentChannel(r.payment_method, text);
-    if (LEFT_OUT_CHANNELS.has(channel)) {
-      const c = leftOut.by_channel[channel] || (leftOut.by_channel[channel] = { count: 0, total: 0 });
-      c.count += 1; c.total = round2(c.total + amount);
-      leftOut.count += 1; leftOut.total = round2(leftOut.total + amount);
+    if (SCHEDULE_C_1099_EXTRA_SERVICE_LINES.includes(line)) {
+      if (!shouldIncludeExtraServiceRow(r.payment_method, channel)) continue;
+      accumulatePayee(necPayees, { ...r, line }, amount, channel, text);
       continue;
     }
-    const { name, identified } = payeeOfRow(r);
-    const key = identified ? payeeKey(name) : `unresolved:${r.expense_id}`;
-    const p = payees.get(key) || { key, name, unresolved: !identified, total: 0, count: 0, channels: [], lines: [], payments: [] };
-    p.total = round2(p.total + amount);
-    p.count += 1;
-    if (!p.channels.includes(channel)) p.channels.push(channel);
-    if (!p.lines.includes(r.line)) p.lines.push(r.line);
-    p.payments.push({ expense_id: r.expense_id, date: r.date, amount, channel, line: r.line, category: r.category, text });
-    payees.set(key, p);
+    if (LEFT_OUT_CHANNELS.has(channel)) {
+      recordLeftOut(leftOut, channel, amount);
+      continue;
+    }
+    const target = line === SCHEDULE_C_1099_RENT_LINE ? miscPayees : necPayees;
+    accumulatePayee(target, { ...r, line: line || r.line }, amount, channel, text);
   }
-  const list = [...payees.values()]
-    .map((p) => ({ ...p, needs_1099: p.total >= threshold, unclear_method: p.channels.includes('unknown') }))
-    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
-  return { year, threshold, due_date: necDueDate(year), payees: list, left_out: leftOut };
+  const trackingByKey = new Map();
+  for (const tr of Array.isArray(trackingRows) ? trackingRows : []) {
+    if (tr && tr.form_type && tr.payee_key) trackingByKey.set(`${tr.form_type}:${tr.payee_key}`, tr);
+  }
+  return {
+    year,
+    threshold,
+    due_date: necDueDate(year),
+    payees: finalizePayees(necPayees, { formType: '1099-NEC', threshold, trackingByKey }),
+    misc_payees: finalizePayees(miscPayees, { formType: '1099-MISC', box: 'Box 1 (Rents)', threshold, trackingByKey }),
+    left_out: leftOut,
+  };
+}
+
+async function load1099TrackingRows(year) {
+  try {
+    const rows = await db('tax_1099_payees').where({ tax_year: year });
+    return Array.isArray(rows) ? rows : [];
+  } catch (err) {
+    if (err && err.code === '42P01') return [];
+    throw err;
+  }
+}
+
+function parseOptionalIsoDate(value, fieldName) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw sharedBills.httpError(400, `${fieldName} must be a date like 2027-01-15`);
+  }
+  const d = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value) {
+    throw sharedBills.httpError(400, `${fieldName} is not a real date`);
+  }
+  return value;
+}
+
+function parseOptionalText(value, fieldName, maxLen) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || value.length > maxLen) {
+    throw sharedBills.httpError(400, `${fieldName} must be text of ${maxLen} characters or less`);
+  }
+  return value.trim() || null;
+}
+
+async function upsert1099PayeeStatus(year, input = {}) {
+  const y = sharedBills.parseYear(year);
+  const formType = String(input.form_type || '').trim();
+  if (!VALID_1099_FORM_TYPES.includes(formType)) {
+    throw sharedBills.httpError(400, `form_type must be one of ${VALID_1099_FORM_TYPES.join(', ')}`);
+  }
+  const key = typeof input.payee_key === 'string' ? input.payee_key.trim() : '';
+  if (!key || key.length > PAYEE_KEY_MAX) {
+    throw sharedBills.httpError(400, `payee_key is required (${PAYEE_KEY_MAX} characters or less)`);
+  }
+  const entityType = input.entity_type === undefined ? 'unknown' : String(input.entity_type).trim();
+  if (!VALID_ENTITY_TYPES.includes(entityType)) {
+    throw sharedBills.httpError(400, `entity_type must be one of ${VALID_ENTITY_TYPES.join(', ')}`);
+  }
+  const w9Status = input.w9_status === undefined ? 'needed' : String(input.w9_status).trim();
+  if (!VALID_W9_STATUSES.includes(w9Status)) {
+    throw sharedBills.httpError(400, `w9_status must be one of ${VALID_W9_STATUSES.join(', ')}`);
+  }
+  const patch = {
+    display_name: parseOptionalText(input.display_name, 'display_name', DISPLAY_NAME_MAX),
+    entity_type: entityType,
+    w9_status: w9Status,
+    w9_received_on: parseOptionalIsoDate(input.w9_received_on, 'w9_received_on'),
+    filed_on: parseOptionalIsoDate(input.filed_on, 'filed_on'),
+    notes: parseOptionalText(input.notes, 'notes', TRACKING_NOTES_MAX),
+  };
+  const [saved] = await db('tax_1099_payees')
+    .insert({ tax_year: y, form_type: formType, payee_key: key, ...patch })
+    .onConflict(['tax_year', 'form_type', 'payee_key'])
+    .merge({ ...patch, updated_at: db.fn.now() })
+    .returning('*');
+  return {
+    tax_year: y,
+    form_type: formType,
+    payee_key: key,
+    tracking: normalizeTrackingRow(saved || patch),
+  };
 }
 
 // No "?" in raw SQL: knex reads it as a binding. The bank's original wording
@@ -310,10 +505,10 @@ async function form1099List(year) {
   const y = sharedBills.parseYear(year);
   const start = `${y}-01-01`;
   const end = `${y}-12-31`;
-  const [rows, inbox] = await Promise.all([
+  const [rows, inbox, trackingRows] = await Promise.all([
     db('expenses as e')
       .join('expense_categories as c', 'c.id', 'e.category_id')
-      .whereRaw('trim(c.irs_line) in (?, ?)', SCHEDULE_C_1099_LINES)
+      .whereRaw('lower(trim(c.irs_line)) = ANY(?)', [SCHEDULE_C_1099_QUERY_LINES])
       .whereBetween('e.expense_date', [start, end])
       .orderBy([{ column: 'e.expense_date' }, { column: 'e.id' }])
       .select(
@@ -329,15 +524,16 @@ async function form1099List(year) {
       .whereRaw(P2P_TEXT_SQL)
       .select(db.raw('COUNT(*)::int as count'), db.raw("COALESCE(SUM(amount), 0)::text as total"))
       .first(),
+    load1099TrackingRows(y),
   ]);
-  const list = build1099List(y, rows.map((r) => ({ ...r, date: dateCellStr(r.expense_date) })));
+  const list = build1099List(y, rows.map((r) => ({ ...r, date: dateCellStr(r.expense_date) })), trackingRows);
   return {
     ...list,
     inbox_pending: { count: Number(inbox?.count) || 0, total: round2(inbox?.total) },
     notes: [
       'Venmo, Cash App and PayPal: a payment sent as a business (goods and services) payment is reported by the app on a 1099-K and needs no 1099-NEC.',
-      'Names come from the bank text. A check or a Wise transfer does not name the person paid, so it stays on its own line until you know who it was. W-9 requests and name corrections come with the filing step.',
-      'Rent paid to a person goes on a 1099-MISC and is not in this list.',
+      'Rent paid to a non-corporate landlord (Schedule C line 20b) goes on 1099-MISC Box 1 (shown below). Non-card Zelle, check, ACH or P2P payments for advertising (line 8) and repairs (line 21) are also checked for 1099-NEC.',
+      'Payments to S-corps and C-corps are generally exempt from 1099-NEC and 1099-MISC except legal services (line 17). Collect a signed Form W-9 to confirm entity type and TIN before filing.',
       ...(y >= 2027 ? ['The $2,000 threshold is indexed for inflation from 2027; check the IRS figure for this year.'] : []),
     ],
   };
@@ -346,6 +542,7 @@ async function form1099List(year) {
 module.exports = {
   salesTaxSheet,
   form1099List,
+  upsert1099PayeeStatus,
   // pure, for tests
   periodFor,
   dr15DueDate,
