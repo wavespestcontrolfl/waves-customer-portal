@@ -348,7 +348,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(custUpdate).toHaveBeenCalledTimes(1);
       const written = custUpdate.mock.calls[0][0];
       expect(written.waveguard_tier).toBe('Bronze');
-      expect(written.waveguard_tier_source).toBe('manual');
+      expect(written.waveguard_tier_source).toBe('auto');
       expect(written.monthly_rate).toBeUndefined();
       expect(written.estimated_price).toBeUndefined();
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
@@ -3597,6 +3597,190 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(busyRes.outcome).toBe('skipped');
       expect(busyParent.visitUpdate).not.toHaveBeenCalled();
       expect(busyParent.proposalUpdate).not.toHaveBeenCalled();
+    });
+
+    it('rejects persisted add-on lines identified by client_id on extract and apply', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      expect(integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [
+          { client_id: 'scheduled_v-prev_addon_a1', description: 'Quarterly Pest Control', amount: 75 },
+        ],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'quarterly',
+      })).toBeNull();
+
+      const visit = {
+        id: 'v-client-addon',
+        customer_id: 'c22',
+        property_id: 'prop-22',
+        service_id: 'svc-1',
+        service_key_snapshot: 'pest_control_quarterly',
+        service_type: 'Pest Control',
+        recurring_pattern: 'quarterly',
+        is_recurring: true,
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: null,
+        is_callback: false,
+        followup_included: false,
+        prepaid_at: null,
+        prepaid_amount: 0,
+        annual_prepay_term_id: null,
+      };
+      const addonInv = {
+        id: 'inv-client-addon',
+        customer_id: 'c22',
+        property_id: 'prop-22',
+        scheduled_service_id: 'v-prev-22',
+        status: 'paid',
+        archived_at: null,
+        discount_amount: 0,
+        subtotal: 75,
+        total: 75,
+        line_items: [{ client_id: 'scheduled_v-prev-22_addon_9', description: 'Quarterly Pest Control', amount: 75 }],
+      };
+      const visitUpdate = jest.fn(async () => 1);
+      const applyTrx = Object.assign(
+        jest.fn((table) => {
+          if (table === 'scheduled_services') {
+            return {
+              where: jest.fn(() => ({
+                forUpdate: jest.fn(() => ({ noWait: jest.fn(() => ({ first: jest.fn(async () => visit) })) })),
+                update: visitUpdate,
+              })),
+            };
+          }
+          if (table === 'customers') return makeChain([], { id: 'c22', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+          if (table === 'invoices as inv' || table === 'scheduled_service_addons' || table === 'estimates') return makeChain([], null);
+          if (table === 'invoices as pi' || table === 'invoices') return makeChain([addonInv]);
+          if (table === 'services') return makeChain([]);
+          if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p-client-addon', status: 'stale' }]);
+          return makeChain([]);
+        }),
+        { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(applyTrx) },
+      );
+
+      const res = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: applyTrx,
+        proposal: {
+          id: 'p-client-addon',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-client-addon',
+          scope_id: 'c22',
+          current_value: null,
+          proposed_value: 75,
+          evidence: { proof_source: 'prior_paid_invoice', proof_id: 'inv-client-addon', property_id: 'prop-22' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(res.outcome).toBe('stale');
+      expect(visitUpdate).not.toHaveBeenCalled();
+    });
+
+    it('requires invoice lines and stripped fees to reconcile with recorded subtotal and total in cents', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      expect(integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [{ description: 'Quarterly Pest Control', amount: 100 }],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'quarterly',
+        invoiceMeta: { discountAmount: 0, subtotal: 85, total: 85 },
+      })).toBeNull();
+
+      expect(integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [{ description: 'Quarterly Pest Control', amount: 100 }],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'quarterly',
+        invoiceMeta: { discountAmount: 0, subtotal: null, total: 85 },
+      })).toBeNull();
+
+      expect(integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [
+          { description: 'Quarterly Pest Control', amount: 95 },
+          { description: 'WaveGuard Setup Fee', amount: 99 },
+          { description: 'Credit card processing fee (2.9%)', amount: 5.63 },
+        ],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'quarterly',
+        invoiceMeta: { discountAmount: 0, subtotal: 194, total: 199.63 },
+      })).toEqual({
+        amount: 95,
+        proof_source: 'prior_paid_invoice',
+        stripped_setup_fee: true,
+        stripped_card_fee: true,
+      });
+
+      const visit = {
+        id: 'v-reconcile',
+        customer_id: 'c23',
+        property_id: 'prop-23',
+        service_id: 'svc-1',
+        service_key_snapshot: 'pest_control_quarterly',
+        service_type: 'Pest Control',
+        recurring_pattern: 'quarterly',
+        is_recurring: true,
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: null,
+        is_callback: false,
+        followup_included: false,
+        prepaid_at: null,
+        prepaid_amount: 0,
+        annual_prepay_term_id: null,
+      };
+      const mismatchedInv = {
+        id: 'inv-mismatch-sub',
+        customer_id: 'c23',
+        property_id: 'prop-23',
+        scheduled_service_id: 'v-prev-23',
+        status: 'paid',
+        archived_at: null,
+        discount_amount: 0,
+        subtotal: 85,
+        total: 85,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 100 }],
+      };
+      const visitUpdate = jest.fn(async () => 1);
+      const applyTrx = Object.assign(
+        jest.fn((table) => {
+          if (table === 'scheduled_services') {
+            return {
+              where: jest.fn(() => ({
+                forUpdate: jest.fn(() => ({ noWait: jest.fn(() => ({ first: jest.fn(async () => visit) })) })),
+                update: visitUpdate,
+              })),
+            };
+          }
+          if (table === 'customers') return makeChain([], { id: 'c23', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+          if (table === 'invoices as inv' || table === 'scheduled_service_addons' || table === 'estimates') return makeChain([], null);
+          if (table === 'invoices as pi' || table === 'invoices') return makeChain([mismatchedInv]);
+          if (table === 'services') return makeChain([]);
+          if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p-reconcile', status: 'stale' }]);
+          return makeChain([]);
+        }),
+        { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(applyTrx) },
+      );
+
+      const res = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: applyTrx,
+        proposal: {
+          id: 'p-reconcile',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-reconcile',
+          scope_id: 'c23',
+          current_value: null,
+          proposed_value: 100,
+          evidence: { proof_source: 'prior_paid_invoice', proof_id: 'inv-mismatch-sub', property_id: 'prop-23' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(res.outcome).toBe('stale');
+      expect(visitUpdate).not.toHaveBeenCalled();
     });
   });
 });

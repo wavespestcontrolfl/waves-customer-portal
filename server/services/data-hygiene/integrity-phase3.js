@@ -236,7 +236,7 @@ function parseNullableCents(...values) {
   return null;
 }
 
-function invoiceLineAmount(item = {}) {
+function lineItemCents(item = {}, { allowZero = false } = {}) {
   if (item.quantity != null && item.quantity !== '') {
     const qty = Number(item.quantity);
     if (!Number.isFinite(qty) || qty !== 1) return null;
@@ -246,7 +246,14 @@ function invoiceLineAmount(item = {}) {
   if (Number.isNaN(unitCents) || Number.isNaN(lineCents)) return null;
   if (unitCents !== null && lineCents !== null && unitCents !== lineCents) return null;
   const cents = lineCents !== null ? lineCents : unitCents;
-  return cents !== null && cents > 0 ? cents / 100 : null;
+  if (cents === null) return null;
+  if (allowZero) return cents >= 0 ? cents : null;
+  return cents > 0 ? cents : null;
+}
+
+function invoiceLineAmount(item = {}) {
+  const cents = lineItemCents(item, { allowZero: false });
+  return cents !== null ? cents / 100 : null;
 }
 
 function lineHasDiscountOrCredit(item, flags) {
@@ -268,12 +275,19 @@ function hasInvoiceLevelDiscount(invoiceMeta) {
 
 function isAddonInvoiceLine(item = {}) {
   const kind = String(item.type || item.kind || '').trim().toLowerCase();
-  return kind === 'addon' || item.is_addon === true || item.isAddon === true || item.addon_id != null;
+  const clientId = String(item.client_id || item.clientId || '').trim().toLowerCase();
+  return kind === 'addon'
+    || item.is_addon === true
+    || item.isAddon === true
+    || item.addon_id != null
+    || /^scheduled_.+_addon_/i.test(clientId);
 }
 
 function collectCleanInvoiceEntries(invoiceLineItems) {
   let strippedSetupFee = false;
   let strippedCardFee = false;
+  let setupFeeCents = 0;
+  let cardFeeCents = 0;
   const remaining = [];
   for (const item of invoiceLineItems) {
     if (!item || typeof item !== 'object') continue;
@@ -281,10 +295,32 @@ function collectCleanInvoiceEntries(invoiceLineItems) {
     if (lineHasDiscountOrCredit(item, flags) || isAddonInvoiceLine(item)) return null;
     strippedSetupFee = strippedSetupFee || flags.isSetup;
     strippedCardFee = strippedCardFee || flags.isCardFee;
-    if (flags.skip) continue;
+    if (flags.skip) {
+      const feeCents = lineItemCents(item, { allowZero: true });
+      if (feeCents === null) return null;
+      if (flags.isSetup) setupFeeCents += feeCents;
+      if (flags.isCardFee) cardFeeCents += feeCents;
+      continue;
+    }
     remaining.push({ item, amount: invoiceLineAmount(item) });
   }
-  return { remaining, strippedSetupFee, strippedCardFee };
+  return { remaining, strippedSetupFee, strippedCardFee, setupFeeCents, cardFeeCents };
+}
+
+function invoiceLinesReconcileMeta({ matchedCents, setupFeeCents, cardFeeCents }, invoiceMeta) {
+  if (!invoiceMeta || typeof invoiceMeta !== 'object') return true;
+  const subCents = parseNullableCents(invoiceMeta.subtotal);
+  const totCents = parseNullableCents(invoiceMeta.total);
+  if (Number.isNaN(subCents) || Number.isNaN(totCents)) return false;
+  if (subCents === null && totCents === null) return true;
+  const allLinesCents = matchedCents + setupFeeCents + cardFeeCents;
+  const preCardCents = matchedCents + setupFeeCents;
+  if (subCents !== null) {
+    const subMatches = subCents === allLinesCents || (cardFeeCents > 0 && subCents === preCardCents);
+    if (!subMatches) return false;
+    return totCents === null || totCents >= allLinesCents;
+  }
+  return totCents === allLinesCents;
 }
 
 function invoiceSourceMatchesTarget(invoiceSourceContext, target) {
@@ -315,6 +351,11 @@ function extractBasePriceFromInvoice(invoiceLineItems = [], target, invoiceSourc
   if (matched.length !== 1) return null;
   const matchedAmt = money(matched[0].amount);
   if (matched[0].amount == null || !(matchedAmt > 0)) return null;
+  if (!invoiceLinesReconcileMeta({
+    matchedCents: Math.round(matchedAmt * 100),
+    setupFeeCents: parsed.setupFeeCents,
+    cardFeeCents: parsed.cardFeeCents,
+  }, invoiceMeta)) return null;
   return {
     amount: matchedAmt,
     proof_source: 'prior_paid_invoice',
