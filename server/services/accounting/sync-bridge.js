@@ -145,10 +145,27 @@ function resolvePaymentMethod(pay, linkedInv = null, auditMarker = null) {
   return 'check';
 }
 
+const OWNER_PAID_EXPENSE_METHODS = new Set([
+  'owner_paid',
+  'personal',
+  'personal_card',
+  'owner',
+  'owner_contribution',
+]);
+
 function paymentAccountCodeForExpense(paymentMethod) {
-  const m = String(paymentMethod || '').toLowerCase();
+  const m = String(paymentMethod || '').trim().toLowerCase();
+  if (OWNER_PAID_EXPENSE_METHODS.has(m)) return SYSTEM_CODES.OWNER_EQUITY;
   if (m === 'card' || m === 'credit_card' || m === 'credit') return SYSTEM_CODES.CREDIT_CARD_PRIMARY;
   return SYSTEM_CODES.CHECKING_PRIMARY;
+}
+
+function refundFallbackAccountCode(bankTxn) {
+  const acctType = String(bankTxn?.account_type || '').trim().toLowerCase();
+  if (acctType === 'card') return SYSTEM_CODES.CREDIT_CARD_PRIMARY;
+  if (acctType === 'bank') return SYSTEM_CODES.CHECKING_PRIMARY;
+  const methodCode = paymentAccountCodeForExpense(bankTxn?.payment_method);
+  return methodCode === SYSTEM_CODES.OWNER_EQUITY ? SYSTEM_CODES.CHECKING_PRIMARY : methodCode;
 }
 
 function normalizeVendorName(name) {
@@ -3466,7 +3483,7 @@ async function syncSingleMerchantRefundRow(row, mapped, matchedVendor, matchedEx
   );
   if (isLiabilitySettlement) return;
 
-  const fallbackPayCode = paymentAccountCodeForExpense(row.payment_method);
+  const fallbackPayCode = refundFallbackAccountCode(row);
   const resolvedPayment = resolveBankTxnGlAccount(row, plaidGlLookup, fallbackPayCode);
   const expLike = {
     id: row.exp_id,
@@ -4587,6 +4604,8 @@ module.exports = {
   recoverGrossExpenseCents,
   buildMerchantRefundDeltaEntry,
   buildExpenseSplits,
+  paymentAccountCodeForExpense,
+  refundFallbackAccountCode,
   buildInvoiceGlPayload,
   buildRefundedDepositRestorePayload,
   buildInvoiceDeltaEntry,

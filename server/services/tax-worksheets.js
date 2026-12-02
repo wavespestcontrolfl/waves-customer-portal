@@ -236,8 +236,9 @@ const CHANNEL_RULES = [
 ];
 
 function paymentChannel(paymentMethod, text) {
-  const method = String(paymentMethod || '').toLowerCase();
-  if (['card', 'cash', 'check'].includes(method)) return method;
+  const method = String(paymentMethod || '').trim().toLowerCase();
+  if (['card', 'credit', 'credit_card', 'personal_card'].includes(method)) return 'card';
+  if (['cash', 'check'].includes(method)) return method;
   const hit = CHANNEL_RULES.find(([, re]) => re.test(String(text || '')));
   return hit ? hit[0] : 'unknown';
 }

@@ -97,6 +97,8 @@ const {
   isRefundCreditRestorationRow,
   extractStripeDisputeTokens,
   buildExpenseSplits,
+  paymentAccountCodeForExpense,
+  refundFallbackAccountCode,
   buildInvoiceGlPayload,
   buildRefundedDepositRestorePayload,
   buildInvoiceDeltaEntry,
@@ -995,6 +997,483 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
       { accountId: 'acc-5200', accountCode: null, amountCents: 6000, scheduledServiceId: undefined },
       { accountCode: SYSTEM_CODES.OWNER_DRAWS, amountCents: 4000, memo: 'Shared bill personal share' },
     ]);
+  });
+
+  test('owner_paid and personal_card expenses credit 3000 Owner Contributions instead of 1010 Checking or 2000 Cards', () => {
+    expect(paymentAccountCodeForExpense('owner_paid')).toBe(SYSTEM_CODES.OWNER_EQUITY);
+    expect(paymentAccountCodeForExpense('personal_card')).toBe(SYSTEM_CODES.OWNER_EQUITY);
+    expect(paymentAccountCodeForExpense('personal')).toBe(SYSTEM_CODES.OWNER_EQUITY);
+    expect(paymentAccountCodeForExpense('owner_contribution')).toBe(SYSTEM_CODES.OWNER_EQUITY);
+    expect(paymentAccountCodeForExpense(' OWNER_PAID ')).toBe(SYSTEM_CODES.OWNER_EQUITY);
+    expect(paymentAccountCodeForExpense('card')).toBe(SYSTEM_CODES.CREDIT_CARD_PRIMARY);
+    expect(paymentAccountCodeForExpense('credit_card')).toBe(SYSTEM_CODES.CREDIT_CARD_PRIMARY);
+    expect(paymentAccountCodeForExpense('ach')).toBe(SYSTEM_CODES.CHECKING_PRIMARY);
+    expect(paymentAccountCodeForExpense('check')).toBe(SYSTEM_CODES.CHECKING_PRIMARY);
+    expect(paymentAccountCodeForExpense(null)).toBe(SYSTEM_CODES.CHECKING_PRIMARY);
+
+    const je = rules.buildExpenseEntry({
+      sourceId: 'exp-costco-monitor',
+      entryDate: '2026-10-22',
+      paymentAccountCode: paymentAccountCodeForExpense('owner_paid'),
+      paymentMethod: 'owner_paid',
+      splits: [{ accountCode: SYSTEM_CODES.OPEX_OFFICE_EXPENSES, amountCents: 24999 }],
+      memo: 'Costco — Home office monitor',
+    });
+    expect(je.lines).toEqual([
+      expect.objectContaining({ accountCode: SYSTEM_CODES.OPEX_OFFICE_EXPENSES, debitCents: 24999, creditCents: 0 }),
+      expect.objectContaining({ accountCode: SYSTEM_CODES.OWNER_EQUITY, debitCents: 0, creditCents: 24999 }),
+    ]);
+
+    const personalCard1099 = summarize1099VendorLines([
+      {
+        vendor_id: 'v-1',
+        entry_id: 'je-pc-1',
+        display_name: 'Contractor One',
+        legal_name: 'Contractor One',
+        entity_type: 'individual',
+        debit_cents: 250000,
+        credit_cents: 0,
+        payment_method: 'personal_card',
+        paid_by_credit_card: false,
+      },
+      {
+        vendor_id: 'v-2',
+        entry_id: 'je-op-1',
+        display_name: 'Contractor Two',
+        legal_name: 'Contractor Two',
+        entity_type: 'individual',
+        debit_cents: 250000,
+        credit_cents: 0,
+        payment_method: 'owner_paid',
+        paid_by_credit_card: false,
+      },
+    ], [], 200000);
+    const byId = Object.fromEntries(personalCard1099.vendors.map((v) => [v.id, v]));
+    expect(byId['v-1'].total_paid_cents).toBe(0);
+    expect(byId['v-1'].excluded_1099k_cents).toBe(250000);
+    expect(byId['v-1'].filing_required).toBe(false);
+    expect(byId['v-2'].total_paid_cents).toBe(250000);
+    expect(byId['v-2'].filing_required).toBe(true);
+
+    // Live linked expense payment_method wins when corrected between owner_paid <-> personal_card
+    // (both post to 3000 Owner Equity so sync writes no balance delta)
+    const correctedMethod1099 = summarize1099VendorLines([
+      {
+        vendor_id: 'v-corr-1',
+        entry_id: 'je-corr-1',
+        display_name: 'Owner Paid Corrected To Card',
+        legal_name: 'Owner Paid Corrected To Card',
+        entity_type: 'individual',
+        debit_cents: 250000,
+        credit_cents: 0,
+        payment_method: 'owner_paid',
+        expense_payment_method: 'personal_card',
+        paid_by_credit_card: false,
+      },
+      {
+        vendor_id: 'v-corr-2',
+        entry_id: 'je-corr-2',
+        display_name: 'Card Corrected To Owner Paid',
+        legal_name: 'Card Corrected To Owner Paid',
+        entity_type: 'individual',
+        debit_cents: 250000,
+        credit_cents: 0,
+        payment_method: 'personal_card',
+        expense_payment_method: 'owner_paid',
+        paid_by_credit_card: false,
+      },
+    ], [], 200000);
+    const corrById = Object.fromEntries(correctedMethod1099.vendors.map((v) => [v.id, v]));
+    expect(corrById['v-corr-1'].total_paid_cents).toBe(0);
+    expect(corrById['v-corr-1'].excluded_1099k_cents).toBe(250000);
+    expect(corrById['v-corr-1'].filing_required).toBe(false);
+    expect(corrById['v-corr-2'].total_paid_cents).toBe(250000);
+    expect(corrById['v-corr-2'].excluded_1099k_cents).toBe(0);
+    expect(corrById['v-corr-2'].filing_required).toBe(true);
+  });
+
+  test('get1099VendorSummary joins close_orig before referencing it inside src_exp join in both SQL queries', async () => {
+    const knex = require('knex');
+    const pgBuilder = knex({ client: 'pg' });
+    const capturedSql = [];
+    const fakeConn = (table) => {
+      const qb = pgBuilder(table);
+      qb.then = (resolve, reject) => {
+        capturedSql.push(qb.toSQL().sql);
+        return Promise.resolve([]).then(resolve, reject);
+      };
+      return qb;
+    };
+    fakeConn.raw = (...args) => pgBuilder.raw(...args);
+
+    await get1099VendorSummary({ year: 2026, conn: fakeConn });
+    expect(capturedSql).toHaveLength(2);
+    for (const sql of capturedSql) {
+      const closeIdx = sql.indexOf('as "close_orig"');
+      const expIdx = sql.indexOf('as "src_exp"');
+      expect(closeIdx).toBeGreaterThan(-1);
+      expect(expIdx).toBeGreaterThan(closeIdx);
+    }
+    await pgBuilder.destroy();
+  });
+
+  test('merchant refund of an owner_paid purchase into unmapped business checking debits 1010 Checking, never 3000 Owner Equity', async () => {
+    const emptyLookup = { byPlaidExternalId: new Map(), byAccountLabel: new Map() };
+    expect(resolveBankTxnGlAccount(
+      { plaid_account_id: null, account_label: 'Unmapped Checking', account_type: 'bank', payment_method: 'owner_paid' },
+      emptyLookup,
+      refundFallbackAccountCode({ account_type: 'bank', payment_method: 'owner_paid' }),
+    )).toEqual({ accountId: null, accountCode: SYSTEM_CODES.CHECKING_PRIMARY });
+    expect(resolveBankTxnGlAccount(
+      { plaid_account_id: null, account_label: 'Unmapped Legacy Bank', account_type: null, payment_method: 'personal_card' },
+      emptyLookup,
+      refundFallbackAccountCode({ account_type: null, payment_method: 'personal_card' }),
+    )).toEqual({ accountId: null, accountCode: SYSTEM_CODES.CHECKING_PRIMARY });
+    expect(resolveBankTxnGlAccount(
+      { plaid_account_id: null, account_label: 'Unmapped Checking', account_type: 'bank', payment_method: 'card' },
+      emptyLookup,
+      refundFallbackAccountCode({ account_type: 'bank', payment_method: 'card' }),
+    )).toEqual({ accountId: null, accountCode: SYSTEM_CODES.CHECKING_PRIMARY });
+    expect(resolveBankTxnGlAccount(
+      { plaid_account_id: null, account_label: 'Unmapped Biz Card', account_type: 'card', payment_method: 'owner_paid' },
+      emptyLookup,
+      refundFallbackAccountCode({ account_type: 'card', payment_method: 'owner_paid' }),
+    )).toEqual({ accountId: null, accountCode: SYSTEM_CODES.CREDIT_CARD_PRIMARY });
+
+    // End-to-end syncSubledgersToGl verification through syncSingleMerchantRefundRow:
+    // An owner_paid office expense refunded into an unmapped checking account must match
+    // an already-booked DR 1010 Checking / CR 6300 Office refund entry (0 adjustments).
+    const accounts = makeSyntheticAccounts();
+    const officeCatId = '00000000-0000-4000-8000-00000000c630';
+    const glAccountsWithCat = accounts.map((a) => (
+      a.code === SYSTEM_CODES.OPEX_OFFICE_EXPENSES
+        ? { ...a, expense_category_id: officeCatId }
+        : a
+    ));
+    const btRefId = '00000000-0000-4000-8000-00000000b630';
+    const expId = '00000000-0000-4000-8000-00000000e630';
+    const refConn = (table) => {
+      const state = { hasJoinExpenses: false, sourceType: null };
+      const chain = {
+        leftJoin: () => chain,
+        join: (t) => {
+          if (t === 'expenses as e') state.hasJoinExpenses = true;
+          return chain;
+        },
+        where: (arg) => {
+          if (arg && typeof arg === 'object' && arg['e.source_type']) state.sourceType = arg['e.source_type'];
+          return chain;
+        },
+        whereIn: () => chain,
+        whereNotIn: () => chain,
+        whereNull: () => chain,
+        whereNotNull: () => chain,
+        whereBetween: () => chain,
+        whereRaw: () => chain,
+        whereNot: () => chain,
+        whereExists: () => chain,
+        whereNotExists: () => chain,
+        orWhere: () => chain,
+        orWhereIn: () => chain,
+        orWhereRaw: () => chain,
+        orderBy: () => chain,
+        select: () => {
+          if (table === 'gl_accounts') return Promise.resolve(glAccountsWithCat);
+          if (table === 'bank_transactions as bt' && state.hasJoinExpenses) {
+            return Promise.resolve([{
+              id: btRefId,
+              status: 'refund_applied',
+              amount: '50.00',
+              txn_date: '2026-10-28',
+              plaid_account_id: null,
+              account_type: 'bank',
+              account_label: 'Unmapped Business Checking',
+              description: 'COSTCO REFUND',
+              suggestion: { refundAppliedTo: expId, refundAmount: 50 },
+              matched_at: '2026-10-28T12:00:00Z',
+              updated_at: '2026-10-28T12:00:00Z',
+              exp_id: expId,
+              category_id: officeCatId,
+              exp_description: 'Costco monitor',
+              exp_notes: null,
+              vendor_name: 'Costco',
+              payment_method: 'owner_paid',
+              scheduled_service_id: null,
+              exp_updated_at: '2026-10-28T12:00:00Z',
+            }]);
+          }
+          if (table === 'gl_journal_lines as l' && state.sourceType === 'expense_refund') {
+            return Promise.resolve([
+              { entry_id: 'je-ref-owner', reversed_by_entry_id: null, code: SYSTEM_CODES.CHECKING_PRIMARY, debit_cents: 5000, credit_cents: 0 },
+              { entry_id: 'je-ref-owner', reversed_by_entry_id: null, code: SYSTEM_CODES.OPEX_OFFICE_EXPENSES, debit_cents: 0, credit_cents: 5000 },
+            ]);
+          }
+          return Promise.resolve([]);
+        },
+        first: () => Promise.resolve(null),
+      };
+      return chain;
+    };
+    refConn.raw = (sql) => sql;
+    refConn.schema = { hasTable: () => Promise.resolve(true), hasColumn: () => Promise.resolve(true) };
+
+    const preview = await syncSubledgersToGl({ fromDate: '2026-10-01', toDate: '2026-10-31', dryRun: true, conn: refConn });
+    expect(preview.expenses.would_post).toBe(0);
+    expect(preview.expenses.would_adjust).toBe(0);
+    expect(preview.expenses.errors).toEqual([]);
+  });
+
+  test('Statement of Cash Flows excludes owner-paid contributed expenses from operating and financing cash flows per ASC 230', () => {
+    const accounts = makeSyntheticAccounts();
+    const byCode = new Map(accounts.map((a) => [a.code, a]));
+    const officeId = byCode.get(SYSTEM_CODES.OPEX_OFFICE_EXPENSES).id;
+    const utilId = byCode.get(SYSTEM_CODES.OPEX_UTILITIES).id;
+    const equityId = byCode.get(SYSTEM_CODES.OWNER_EQUITY).id;
+    const drawsId = byCode.get(SYSTEM_CODES.OWNER_DRAWS).id;
+    const checkingId = byCode.get(SYSTEM_CODES.CHECKING_PRIMARY).id;
+
+    // 1. Pure owner-paid $249.99 office expense (DR 6300 / CR 3000): $0 operating, $0 financing, 1 disclosure
+    const ownerPaidEntry = [
+      { entry_id: 'je-op-1', entry_date: '2026-10-22', memo: 'Costco monitor', account_id: officeId, debit_cents: 24999, credit_cents: 0 },
+      { entry_id: 'je-op-1', entry_date: '2026-10-22', memo: 'Costco monitor', account_id: equityId, debit_cents: 0, credit_cents: 24999 },
+    ];
+    const ownerPaidSums = new Map([
+      [officeId, { debitCents: 24999, creditCents: 0 }],
+      [equityId, { debitCents: 0, creditCents: 24999 }],
+    ]);
+    const opCf = computeCashFlowStatement(accounts, ownerPaidSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: ownerPaidEntry,
+    });
+    expect(opCf.operating.net_income_cents).toBe(-24999);
+    expect(opCf.operating.owner_contributed_expense_adjustment_cents).toBe(24999);
+    expect(opCf.operating.total_cents).toBe(0);
+    expect(opCf.financing.items).toEqual([]);
+    expect(opCf.financing.total_cents).toBe(0);
+    expect(opCf.non_cash_investing_financing).toEqual([
+      expect.objectContaining({ entry_id: 'je-op-1', amount_cents: 24999 }),
+    ]);
+    expect(opCf.summary.net_cash_change_cents).toBe(0);
+    expect(opCf.summary.reconciles_to_cash).toBe(true);
+
+    // 2. Shared-bill owner-paid expense (DR 6500 $60 / DR 3100 $40 / CR 3000 $100): $0 operating, $0 financing
+    const sharedOwnerEntry = [
+      { entry_id: 'je-op-2', entry_date: '2026-10-23', memo: 'Shared bill personal card', account_id: utilId, debit_cents: 6000, credit_cents: 0 },
+      { entry_id: 'je-op-2', entry_date: '2026-10-23', memo: 'Shared bill personal card', account_id: drawsId, debit_cents: 4000, credit_cents: 0 },
+      { entry_id: 'je-op-2', entry_date: '2026-10-23', memo: 'Shared bill personal card', account_id: equityId, debit_cents: 0, credit_cents: 10000 },
+    ];
+    const sharedOwnerSums = new Map([
+      [utilId, { debitCents: 6000, creditCents: 0 }],
+      [drawsId, { debitCents: 4000, creditCents: 0 }],
+      [equityId, { debitCents: 0, creditCents: 10000 }],
+    ]);
+    const sharedOwnerCf = computeCashFlowStatement(accounts, sharedOwnerSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: sharedOwnerEntry,
+    });
+    expect(sharedOwnerCf.operating.total_cents).toBe(0);
+    expect(sharedOwnerCf.financing.items).toEqual([]);
+    expect(sharedOwnerCf.financing.total_cents).toBe(0);
+    expect(sharedOwnerCf.summary.reconciles_to_cash).toBe(true);
+
+    // 3. Bank-paid shared bill (DR 6500 $60 / DR 3100 $40 / CR 1010 Checking $100) stays true cash flow: -$60 operating, -$40 financing
+    const bankSharedEntry = [
+      { entry_id: 'je-bank-1', entry_date: '2026-10-24', memo: 'Verizon shared bill', account_id: utilId, debit_cents: 6000, credit_cents: 0 },
+      { entry_id: 'je-bank-1', entry_date: '2026-10-24', memo: 'Verizon shared bill', account_id: drawsId, debit_cents: 4000, credit_cents: 0 },
+      { entry_id: 'je-bank-1', entry_date: '2026-10-24', memo: 'Verizon shared bill', account_id: checkingId, debit_cents: 0, credit_cents: 10000 },
+    ];
+    const bankSharedSums = new Map([
+      [utilId, { debitCents: 6000, creditCents: 0 }],
+      [drawsId, { debitCents: 4000, creditCents: 0 }],
+      [checkingId, { debitCents: 0, creditCents: 10000 }],
+    ]);
+    const bankSharedCf = computeCashFlowStatement(accounts, bankSharedSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: bankSharedEntry,
+    });
+    expect(bankSharedCf.operating.owner_contributed_expense_adjustment_cents).toBe(0);
+    expect(bankSharedCf.operating.total_cents).toBe(-6000);
+    expect(bankSharedCf.financing.total_cents).toBe(-4000);
+    expect(bankSharedCf.summary.net_cash_change_cents).toBe(-10000);
+    expect(bankSharedCf.summary.reconciles_to_cash).toBe(true);
+
+    // 4. Mixed cash + owner-paid expense (DR 6300 $100 / CR 1010 $40 / CR 3000 $60): -$40 operating, $0 financing
+    const mixedEntry = [
+      { entry_id: 'je-mix-1', entry_date: '2026-10-25', memo: 'Split cash + owner', account_id: officeId, debit_cents: 10000, credit_cents: 0 },
+      { entry_id: 'je-mix-1', entry_date: '2026-10-25', memo: 'Split cash + owner', account_id: checkingId, debit_cents: 0, credit_cents: 4000 },
+      { entry_id: 'je-mix-1', entry_date: '2026-10-25', memo: 'Split cash + owner', account_id: equityId, debit_cents: 0, credit_cents: 6000 },
+    ];
+    const mixedSums = new Map([
+      [officeId, { debitCents: 10000, creditCents: 0 }],
+      [checkingId, { debitCents: 0, creditCents: 4000 }],
+      [equityId, { debitCents: 0, creditCents: 6000 }],
+    ]);
+    const mixedCf = computeCashFlowStatement(accounts, mixedSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: mixedEntry,
+    });
+    expect(mixedCf.operating.owner_contributed_expense_adjustment_cents).toBe(6000);
+    expect(mixedCf.operating.total_cents).toBe(-4000);
+    expect(mixedCf.financing.total_cents).toBe(0);
+    expect(mixedCf.summary.net_cash_change_cents).toBe(-4000);
+    expect(mixedCf.summary.reconciles_to_cash).toBe(true);
+
+    // 5. Reversal of owner-paid expense cancels out to $0 operating and $0 financing
+    const revEntry = [
+      ...ownerPaidEntry,
+      { entry_id: 'je-op-rev', entry_date: '2026-10-26', memo: 'Reversal Costco monitor', account_id: equityId, debit_cents: 24999, credit_cents: 0 },
+      { entry_id: 'je-op-rev', entry_date: '2026-10-26', memo: 'Reversal Costco monitor', account_id: officeId, debit_cents: 0, credit_cents: 24999 },
+    ];
+    const revSums = new Map([
+      [officeId, { debitCents: 24999, creditCents: 24999 }],
+      [equityId, { debitCents: 24999, creditCents: 24999 }],
+    ]);
+    const revCf = computeCashFlowStatement(accounts, revSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: revEntry,
+    });
+    expect(revCf.operating.owner_contributed_expense_adjustment_cents).toBe(0);
+    expect(revCf.operating.total_cents).toBe(0);
+    expect(revCf.financing.total_cents).toBe(0);
+    expect(revCf.summary.reconciles_to_cash).toBe(true);
+
+    // 6. Previously synced expense (DR 6300 $100 / CR 1010 $100) + same-period sync delta
+    //    correction (DR 1010 $100 / CR 3000 $100) grouped by source_type='expense' + source_id
+    //    produces $0 operating, $0 financing, $100 noncash disclosure
+    const correctedLines = [
+      { entry_id: 'je-orig', source_type: 'expense', source_id: 'exp-reclass-1', entry_date: '2026-10-10', memo: 'Original expense', account_id: officeId, debit_cents: 10000, credit_cents: 0 },
+      { entry_id: 'je-orig', source_type: 'expense', source_id: 'exp-reclass-1', entry_date: '2026-10-10', memo: 'Original expense', account_id: checkingId, debit_cents: 0, credit_cents: 10000 },
+      { entry_id: 'je-adj', source_type: 'expense', source_id: 'exp-reclass-1', entry_date: '2026-10-15', memo: 'Reclass to owner_paid', account_id: checkingId, debit_cents: 10000, credit_cents: 0 },
+      { entry_id: 'je-adj', source_type: 'expense', source_id: 'exp-reclass-1', entry_date: '2026-10-15', memo: 'Reclass to owner_paid', account_id: equityId, debit_cents: 0, credit_cents: 10000 },
+    ];
+    const correctedSums = new Map([
+      [officeId, { debitCents: 10000, creditCents: 0 }],
+      [checkingId, { debitCents: 10000, creditCents: 10000 }],
+      [equityId, { debitCents: 0, creditCents: 10000 }],
+    ]);
+    const correctedCf = computeCashFlowStatement(accounts, correctedSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: correctedLines,
+    });
+    expect(correctedCf.operating.net_income_cents).toBe(-10000);
+    expect(correctedCf.operating.owner_contributed_expense_adjustment_cents).toBe(10000);
+    expect(correctedCf.operating.total_cents).toBe(0);
+    expect(correctedCf.financing.items).toEqual([]);
+    expect(correctedCf.financing.total_cents).toBe(0);
+    expect(correctedCf.non_cash_investing_financing).toEqual([
+      expect.objectContaining({ amount_cents: 10000 }),
+    ]);
+    expect(correctedCf.summary.reconciles_to_cash).toBe(true);
+
+    // 7. Split owner-paid purchase combining fixed asset ($900 equipment) and expense ($100 supplies)
+    //    against $1,000 owner equity: $0 operating, $0 investing, $0 financing, $1,000 disclosure
+    const equipId = byCode.get(SYSTEM_CODES.FIXED_ASSETS_EQUIPMENT).id;
+    const suppliesId = byCode.get(SYSTEM_CODES.COGS_CHEMICALS_SUPPLIES).id;
+    const splitOwnerEntry = [
+      { entry_id: 'je-split-1', entry_date: '2026-10-27', memo: 'Owner-paid equipment + supplies', account_id: equipId, debit_cents: 90000, credit_cents: 0 },
+      { entry_id: 'je-split-1', entry_date: '2026-10-27', memo: 'Owner-paid equipment + supplies', account_id: suppliesId, debit_cents: 10000, credit_cents: 0 },
+      { entry_id: 'je-split-1', entry_date: '2026-10-27', memo: 'Owner-paid equipment + supplies', account_id: equityId, debit_cents: 0, credit_cents: 100000 },
+    ];
+    const splitOwnerSums = new Map([
+      [equipId, { debitCents: 90000, creditCents: 0 }],
+      [suppliesId, { debitCents: 10000, creditCents: 0 }],
+      [equityId, { debitCents: 0, creditCents: 100000 }],
+    ]);
+    const splitOwnerCf = computeCashFlowStatement(accounts, splitOwnerSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: splitOwnerEntry,
+    });
+    expect(splitOwnerCf.operating.net_income_cents).toBe(-10000);
+    expect(splitOwnerCf.operating.owner_contributed_expense_adjustment_cents).toBe(10000);
+    expect(splitOwnerCf.operating.total_cents).toBe(0);
+    expect(splitOwnerCf.investing.items).toEqual([]);
+    expect(splitOwnerCf.investing.total_cents).toBe(0);
+    expect(splitOwnerCf.financing.items).toEqual([]);
+    expect(splitOwnerCf.financing.total_cents).toBe(0);
+    expect(splitOwnerCf.non_cash_investing_financing).toEqual([
+      expect.objectContaining({ entry_id: 'je-split-1', amount_cents: 100000 }),
+    ]);
+    expect(splitOwnerCf.summary.reconciles_to_cash).toBe(true);
+
+    // 8. Equity-only owner-paid split (0% business shared bill: DR 3100 Owner Draws $100 / CR 3000 Owner Equity $100)
+    //    must produce empty financing items and $0 cash flows (no fictitious $100 inflow + $100 outflow)
+    const equityOnlyEntry = [
+      { entry_id: 'je-eq-only', source_type: 'expense', source_id: 'exp-0pct', entry_date: '2026-10-28', memo: '0% business owner-paid bill', account_id: drawsId, debit_cents: 10000, credit_cents: 0 },
+      { entry_id: 'je-eq-only', source_type: 'expense', source_id: 'exp-0pct', entry_date: '2026-10-28', memo: '0% business owner-paid bill', account_id: equityId, debit_cents: 0, credit_cents: 10000 },
+    ];
+    const equityOnlySums = new Map([
+      [drawsId, { debitCents: 10000, creditCents: 0 }],
+      [equityId, { debitCents: 0, creditCents: 10000 }],
+    ]);
+    const equityOnlyCf = computeCashFlowStatement(accounts, equityOnlySums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: equityOnlyEntry,
+    });
+    expect(equityOnlyCf.operating.total_cents).toBe(0);
+    expect(equityOnlyCf.financing.items).toEqual([]);
+    expect(equityOnlyCf.financing.total_cents).toBe(0);
+    expect(equityOnlyCf.summary.reconciles_to_cash).toBe(true);
+
+    // 9. Owner personally paying off $1,000 business credit card (DR 2000 Card / CR 3000 Equity):
+    //    $0 operating, $0 investing, $0 financing, $1,000 noncash disclosure
+    const cardId = byCode.get(SYSTEM_CODES.CREDIT_CARD_PRIMARY).id;
+    const ownerCardPayoffEntry = [
+      { entry_id: 'je-card-eq', entry_date: '2026-10-29', memo: 'Owner personal card payoff', account_id: cardId, debit_cents: 100000, credit_cents: 0 },
+      { entry_id: 'je-card-eq', entry_date: '2026-10-29', memo: 'Owner personal card payoff', account_id: equityId, debit_cents: 0, credit_cents: 100000 },
+    ];
+    const ownerCardPayoffSums = new Map([
+      [cardId, { debitCents: 100000, creditCents: 0 }],
+      [equityId, { debitCents: 0, creditCents: 100000 }],
+    ]);
+    const ownerCardPayoffCf = computeCashFlowStatement(accounts, ownerCardPayoffSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: ownerCardPayoffEntry,
+    });
+    expect(ownerCardPayoffCf.operating.working_capital).toEqual([]);
+    expect(ownerCardPayoffCf.operating.total_cents).toBe(0);
+    expect(ownerCardPayoffCf.investing.total_cents).toBe(0);
+    expect(ownerCardPayoffCf.financing.items).toEqual([]);
+    expect(ownerCardPayoffCf.financing.total_cents).toBe(0);
+    expect(ownerCardPayoffCf.non_cash_investing_financing).toEqual([
+      expect.objectContaining({ entry_id: 'je-card-eq', amount_cents: 100000 }),
+    ]);
+    expect(ownerCardPayoffCf.summary.reconciles_to_cash).toBe(true);
+
+    // 10. Mixed business-cash ($500) + owner-equity ($1,000) credit card payoff ($1,500):
+    //     -$500 operating, $0 investing, $0 financing, $1,000 noncash disclosure
+    const mixedCardPayoffEntry = [
+      { entry_id: 'je-card-mix', entry_date: '2026-10-30', memo: 'Mixed card payoff', account_id: cardId, debit_cents: 150000, credit_cents: 0 },
+      { entry_id: 'je-card-mix', entry_date: '2026-10-30', memo: 'Mixed card payoff', account_id: checkingId, debit_cents: 0, credit_cents: 50000 },
+      { entry_id: 'je-card-mix', entry_date: '2026-10-30', memo: 'Mixed card payoff', account_id: equityId, debit_cents: 0, credit_cents: 100000 },
+    ];
+    const mixedCardPayoffSums = new Map([
+      [cardId, { debitCents: 150000, creditCents: 0 }],
+      [checkingId, { debitCents: 0, creditCents: 50000 }],
+      [equityId, { debitCents: 0, creditCents: 100000 }],
+    ]);
+    const mixedCardPayoffCf = computeCashFlowStatement(accounts, mixedCardPayoffSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: mixedCardPayoffEntry,
+    });
+    expect(mixedCardPayoffCf.operating.total_cents).toBe(-50000);
+    expect(mixedCardPayoffCf.investing.total_cents).toBe(0);
+    expect(mixedCardPayoffCf.financing.items).toEqual([]);
+    expect(mixedCardPayoffCf.financing.total_cents).toBe(0);
+    expect(mixedCardPayoffCf.non_cash_investing_financing).toEqual([
+      expect.objectContaining({ entry_id: 'je-card-mix', amount_cents: 100000 }),
+    ]);
+    expect(mixedCardPayoffCf.summary.net_cash_change_cents).toBe(-50000);
+    expect(mixedCardPayoffCf.summary.reconciles_to_cash).toBe(true);
   });
 
   test('payer statement receipts allocate A/R across child invoices and unused deposit refunds clear 2300 without P&L hit', () => {
