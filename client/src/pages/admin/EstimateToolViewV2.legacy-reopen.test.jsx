@@ -230,3 +230,48 @@ describe('the trenching label check', () => {
     expect(reviewAndSend()).toBeEnabled();
   });
 });
+
+describe('pre-slab large-slab advisory banner and warranty label in UI', () => {
+  it('renders non-blocking >5,000 sf advisory, Taurus substitute text, and flat +$170 label off-gate (never +$200)', async () => {
+    reopen({
+      svcPreslab: true,
+      preslabSqft: '13500',
+      preslabProductKey: 'taurus_sc',
+      preslabWarranty: 'EXTENDED',
+      preslabLabelConfirmed: true,
+      homeSqFt: '2400',
+      lotSqFt: '9000',
+      stories: '2',
+    }, HOUSE);
+    expect(await screen.findByText(/Large slab \(>5,000 sq ft\): verify footings, penetrations, pour count, final exterior perimeter, and commercial warranty terms before sending\./)).toBeInTheDocument();
+    expect(reviewAndSend()).toBeEnabled();
+    const warrantySelect = document.getElementById('estimate-preslabWarranty');
+    expect(warrantySelect.textContent).toContain('Extended 5-yr (+$170)');
+    expect(warrantySelect.textContent).not.toContain('+$200');
+    const productSelect = document.getElementById('estimate-preslabProductKey');
+    expect(productSelect.textContent).toContain('Taurus SC (or Navigator SC)');
+  });
+
+  it('scales Extended 5-yr option label to +$720 at 13,500 sf when lawn_pricing_v2 reports preSlabLargeRules: true', async () => {
+    const baseImpl = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((url, opts) => {
+      if (String(url).includes('/admin/pricing-config/lawn_pricing_v2')) {
+        return Promise.resolve(jsonResponse({ preSlabLargeRules: true }));
+      }
+      return baseImpl(url, opts);
+    });
+    reopen({
+      svcPreslab: true,
+      preslabSqft: '13500',
+      preslabProductKey: 'taurus_sc',
+      preslabWarranty: 'EXTENDED',
+      preslabLabelConfirmed: true,
+      homeSqFt: '2400',
+      lotSqFt: '9000',
+      stories: '2',
+    }, HOUSE);
+    await waitFor(() => {
+      expect(document.getElementById('estimate-preslabWarranty')?.textContent).toContain('Extended 5-yr (+$720)');
+    });
+  });
+});

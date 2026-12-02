@@ -352,15 +352,19 @@ function serviceOptions(value) {
 // the server replay paths from estimate-tree-shrub-knob-replay), for the product that row quoted only, on either pricer: the
 // legacy wrapper (services.preSlabTermidor) resolves its product as a legacy payload, as pricePreSlabTermidor does. A cost set
 // on the service itself still wins.
-function withPreSlabReplayCost(options, knobs, legacyWrapper = false) {
-  if (!knobs || typeof knobs !== 'object') return options;
+function withPreSlabReplayCost(options, knobs, legacyWrapper = false, preSlabLargeRulesReplay = undefined) {
+  const { preSlabLargeRules: _discardClientRule, ...cleanOptions } = options && typeof options === 'object' ? options : {};
+  let out = typeof preSlabLargeRulesReplay === 'boolean'
+    ? { ...cleanOptions, preSlabLargeRules: preSlabLargeRulesReplay }
+    : cleanOptions;
+  if (!knobs || typeof knobs !== 'object') return out;
   const { productKey } = legacyWrapper
-    ? normalizePreSlabTermiticideProduct(options.productKey || 'termidor_sc', { legacyPayload: true })
-    : normalizePreSlabTermiticideProduct(options.productKey, { legacyPayload: !!options.legacyPayload });
-  if (productKey !== knobs.productKey) return options;
-  const replayed = { ...options };
-  if (!(Number(options.customContainerCost) > 0)) replayed.customContainerCost = knobs.containerCost;
-  if (!(Number(options.customContainerOz) > 0)) replayed.customContainerOz = knobs.containerOz;
+    ? normalizePreSlabTermiticideProduct(out.productKey || 'termidor_sc', { legacyPayload: true })
+    : normalizePreSlabTermiticideProduct(out.productKey, { legacyPayload: !!out.legacyPayload });
+  if (productKey !== knobs.productKey) return out;
+  const replayed = { ...out };
+  if (!(Number(out.customContainerCost) > 0)) replayed.customContainerCost = knobs.containerCost;
+  if (!(Number(out.customContainerOz) > 0)) replayed.customContainerOz = knobs.containerOz;
   return replayed;
 }
 
@@ -2655,7 +2659,12 @@ function generateEstimate(input) {
   const preSlabService = canonicalPreSlabService || legacyPreSlabService;
   if (preSlabService && !useCommercialManualQuote(preSlabService, 'pest_control', { scopedOneTime: true })) {
     const legacyWrapper = Boolean(legacyPreSlabService && !canonicalPreSlabService);
-    const preSlabOptions = withPreSlabReplayCost(serviceOptions(preSlabService), input.preSlabTermiticidePricingKnobs, legacyWrapper);
+    const preSlabOptions = withPreSlabReplayCost(
+      serviceOptions(preSlabService),
+      input.preSlabTermiticidePricingKnobs,
+      legacyWrapper,
+      input.preSlabLargeRulesReplay,
+    );
     const result = legacyWrapper
       ? pricePreSlabTermidor(property, preSlabOptions)
       : pricePreSlabTermiticide(property, preSlabOptions);

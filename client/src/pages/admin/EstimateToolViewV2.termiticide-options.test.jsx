@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { BIFENTHRIN_LABEL_BOTTLE, canonicalTermiticideFields, clearPriorBottleLabelChecks, termiticideProductOptions } from "./EstimateToolViewV2";
+import {
+  BIFENTHRIN_LABEL_BOTTLE,
+  canonicalTermiticideFields,
+  clearPriorBottleLabelChecks,
+  preSlabExtendedWarrantyOptionLabel,
+  termiticideProductOptions,
+} from "./EstimateToolViewV2";
 
 // bifen_it is the same bottle as talstar_p (owner 2026-10-25; LESCO Crosscheck Plus since 2026-11-18), so the
 // pre-slab and trenching dropdowns list the bottle once (LESCO Crosscheck Plus since 2026-11-18); a saved bifen_it selection keeps a match.
@@ -13,6 +19,18 @@ describe("termiticide product options", () => {
       const crosscheck = termiticideProductOptions(kind, "talstar_p").filter((o) => o.label.startsWith("Crosscheck Plus"));
       expect(crosscheck).toHaveLength(1);
     }
+    const taurusPreslab = termiticideProductOptions("preslab", "taurus_sc").find((o) => o.value === "taurus_sc");
+    expect(taurusPreslab?.label).toMatch(/^Taurus SC \(or Navigator SC\)/);
+  });
+
+  it("formats extended warranty label dynamically (+$170 flat off-gate or <=2,500 sf, scaled >2,500 sf on-gate)", () => {
+    expect(preSlabExtendedWarrantyOptionLabel(13500, false)).toBe("Extended 5-yr (+$170)");
+    expect(preSlabExtendedWarrantyOptionLabel("", false)).toBe("Extended 5-yr (+$170)");
+    expect(preSlabExtendedWarrantyOptionLabel(2500, true)).toBe("Extended 5-yr (+$170)");
+    expect(preSlabExtendedWarrantyOptionLabel(2501, true)).toBe("Extended 5-yr (+$220)");
+    expect(preSlabExtendedWarrantyOptionLabel(5000, true)).toBe("Extended 5-yr (+$320)");
+    expect(preSlabExtendedWarrantyOptionLabel(13500, true)).toBe("Extended 5-yr (+$720)");
+    expect(preSlabExtendedWarrantyOptionLabel("", true)).toBe("Extended 5-yr (+$170, scales >2,500 sf)");
   });
 
   it("keeps one matching Crosscheck Plus entry for a saved bifen_it selection", () => {

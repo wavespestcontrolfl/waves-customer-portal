@@ -8100,6 +8100,56 @@ function priceBoraCare(input, options = {}) {
   };
 }
 
+const DEFAULT_PRE_SLAB_LARGE_RULES = Object.freeze({
+  thresholdSqFt: 5000,
+  rigSqFtPerHourAboveThreshold: 2200,
+  maxHours: 16,
+  minRatePerSqFtAboveThreshold: 0.12,
+  warrantyBaseSqFt: 2500,
+  warrantyExtraPer1000SqFt: 50,
+});
+
+function computePreSlabLaborHours(sqFt, laborCfg, largeCfg, preSlabLargeRules) {
+  const minHours = laborCfg.minHours || 1;
+  const baseHours = laborCfg.baseHours || 0.5;
+  const perSqFt = laborCfg.hoursPerSqFt || (1 / 1500);
+  if (preSlabLargeRules && sqFt > largeCfg.thresholdSqFt) {
+    const hrsAtThreshold = baseHours + largeCfg.thresholdSqFt * perSqFt;
+    const raw = hrsAtThreshold + (sqFt - largeCfg.thresholdSqFt) / largeCfg.rigSqFtPerHourAboveThreshold;
+    return Math.min(largeCfg.maxHours, Math.max(minHours, raw));
+  }
+  return Math.min(laborCfg.maxHours || 5, Math.max(minHours, baseHours + sqFt * perSqFt));
+}
+
+function resolvePreSlabExtendedWarrantyPrice(selected, sqFt, cfg, largeCfg, preSlabLargeRules) {
+  if (!selected) return 0;
+  if (!preSlabLargeRules || sqFt === null || sqFt <= largeCfg.warrantyBaseSqFt) {
+    return cfg.warrantyExtended;
+  }
+  return cfg.warrantyExtended + Math.ceil((sqFt - largeCfg.warrantyBaseSqFt) / 1000) * largeCfg.warrantyExtraPer1000SqFt;
+}
+
+function computePreSlabLargeFloors(slabSqFt, largeCfg, preSlabLargeRules, options, volumeDiscountMultiplier) {
+  if (!preSlabLargeRules || slabSqFt <= largeCfg.thresholdSqFt) {
+    return { beforeVolume: 0, afterVolume: 0 };
+  }
+  const baseFloor = Math.round(slabSqFt * largeCfg.minRatePerSqFtAboveThreshold);
+  return {
+    beforeVolume: hasValue(options.customFloorBeforeVolumeDiscount) ? 0 : baseFloor,
+    afterVolume: hasValue(options.customFloorAfterVolumeDiscount) ? 0 : Math.round(baseFloor * volumeDiscountMultiplier),
+  };
+}
+
+function resolvePreSlabLargeRulesMeta(options, measurement, largeCfg) {
+  const preSlabLargeRules = typeof options.preSlabLargeRules === 'boolean'
+    ? options.preSlabLargeRules
+    : Boolean(require('../../config/feature-gates').preSlabLargeRulesLive?.());
+  const largeSlabAdvisory = measurement.value !== null && measurement.value > largeCfg.thresholdSqFt
+    ? ['Large slab (>5,000 sq ft): verify footings, penetrations, pour count, final exterior perimeter, and commercial warranty terms.']
+    : [];
+  return { preSlabLargeRules, largeSlabAdvisory };
+}
+
 function pricePreSlabTermiticide(input, options = {}) {
   if (options && typeof options !== 'object') {
     options = { volumeDiscount: options };
@@ -8123,6 +8173,8 @@ function pricePreSlabTermiticide(input, options = {}) {
   const containerCost = optionPositiveNumber(options, 'customContainerCost', product.containerCost);
   const containerOz = optionPositiveNumber(options, 'customContainerOz', product.containerOz);
   const laborCfg = cfg.labor || {};
+  const largeCfg = Object.assign({}, DEFAULT_PRE_SLAB_LARGE_RULES, cfg.largeSlabRules);
+  const { preSlabLargeRules, largeSlabAdvisory } = resolvePreSlabLargeRulesMeta(options, measurement, largeCfg);
   const warrantyExtendedSelected = !!(
     options.includeWarrantyExtended ||
     options.warrantyExtended ||
@@ -8135,7 +8187,13 @@ function pricePreSlabTermiticide(input, options = {}) {
       warrantyLabel: 'Extended 5-yr warranty',
     };
   }
-  const warrantyExtendedPrice = warrantyExtendedSelected ? cfg.warrantyExtended : 0;
+  const warrantyExtendedPrice = resolvePreSlabExtendedWarrantyPrice(
+    warrantyExtendedSelected,
+    measurement.value,
+    cfg,
+    largeCfg,
+    preSlabLargeRules,
+  );
   const warrantyAdder = warrantyExtendedPrice;
   const labelConfirmed = labelCheckCounts(options, productResolution.productKey, product);
   const requiresLabelConfirmation = product.requiresLabelConfirmation === true;
@@ -8149,6 +8207,7 @@ function pricePreSlabTermiticide(input, options = {}) {
     ...productResolution.warnings,
     ...warrantyResolution.warnings,
     ...jobContextResolution.warnings,
+    ...largeSlabAdvisory,
   ]);
   const manualReviewReasons = uniqueList([
     ...measurement.manualReviewReasons,
@@ -8218,6 +8277,8 @@ function pricePreSlabTermiticide(input, options = {}) {
     contextualMinimumBasis: contextualMinimum.basis,
     floorBeforeVolumeDiscount,
     floorAfterVolumeDiscount,
+    preSlabLargeRules: !!preSlabLargeRules,
+    largeSlabFloorApplied: false,
     priceBeforeVolumeDiscount: null,
     volumeDiscount: volumeResolution.volumeDiscount,
     requestedVolumeDiscount: volumeResolution.requestedVolumeDiscount,
@@ -8282,10 +8343,7 @@ function pricePreSlabTermiticide(input, options = {}) {
   // bucket, so the step can never drift from the real formula.
   const costPlusAt = (sqFt) => {
     const oz = sqFt / 10 * productOzPer10SqFt;
-    const hrs = Math.min(
-      laborCfg.maxHours || 5,
-      Math.max(laborCfg.minHours || 1, (laborCfg.baseHours || 0.5) + sqFt * (laborCfg.hoursPerSqFt || (1 / 1500))),
-    );
+    const hrs = computePreSlabLaborHours(sqFt, laborCfg, largeCfg, preSlabLargeRules);
     const drive = includeDriveCost ? GLOBAL.LABOR_RATE * GLOBAL.DRIVE_TIME / 60 : 0;
     const totalCost = oz * chemicalCostPerOz + hrs * GLOBAL.LABOR_RATE + cfg.equipCost + complianceAdminCost + drive;
     return { oz, hrs, drive, totalCost, price: Math.round(totalCost / product.marginDivisor) };
@@ -8312,11 +8370,15 @@ function pricePreSlabTermiticide(input, options = {}) {
   const usageStepPrice = usageStepPricedSqFt !== null && usageStepPricedSqFt !== slabSqFt
     ? costPlusAt(usageStepPricedSqFt).price
     : rawPrice;
-  const priceBeforeVolumeDiscount = Math.max(rawPrice, usageStepPrice, floorBeforeVolumeDiscount);
+  const largeFloors = computePreSlabLargeFloors(slabSqFt, largeCfg, preSlabLargeRules, options, volumeDiscountMultiplier);
+  const preVolMax = Math.max(rawPrice, usageStepPrice, floorBeforeVolumeDiscount);
+  const priceBeforeVolumeDiscount = Math.max(preVolMax, largeFloors.beforeVolume);
   const priceAfterVolumeDiscount = Math.max(
     Math.round(priceBeforeVolumeDiscount * volumeDiscountMultiplier),
     floorAfterVolumeDiscount,
+    largeFloors.afterVolume,
   );
+  const largeSlabFloorApplied = largeFloors.beforeVolume > preVolMax;
   const price = priceAfterVolumeDiscount + warrantyExtendedPrice;
 
   return {
@@ -8339,6 +8401,7 @@ function pricePreSlabTermiticide(input, options = {}) {
     usageStepSqFt,
     usageStepPricedSqFt,
     usageStepPrice,
+    largeSlabFloorApplied,
     priceBeforeVolumeDiscount,
     priceAfterVolumeDiscount,
     treatmentPrice: priceAfterVolumeDiscount,
@@ -11838,6 +11901,9 @@ module.exports = {
   resolveBoraCareSurfaceSqFt,
   resolvePreSlabSqFt,
   normalizePreSlabTermiticideProduct,
+  normalizePreSlabVolumeDiscount,
+  normalizePreSlabWarranty,
+  normalizePreSlabJobContext,
   BIFENTHRIN_LABEL_BOTTLE,
   normalizePestFrequency,
   normalizePestPricingVersion,
