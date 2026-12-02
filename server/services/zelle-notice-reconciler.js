@@ -75,7 +75,7 @@ const logger = require('./logger');
 const { gateEnvValue } = require('../config/feature-gates');
 const {
   memoInvoiceNumbers,
-  bankZelleText, isZelleBankCredit, parseZelleBankPayer,
+  isZelleBankCredit, parseBareNameAccounts, parseBankZellePayer,
 } = require('./zelle-notice');
 const { normalizeNamePart, payerNameCorroborates } = require('../utils/name-match');
 const { openSelfPayInvoicesByAmountDue, rowIsSelfPayDue, MAX_AMOUNT_CANDIDATES } = require('./open-balance');
@@ -101,6 +101,10 @@ const BANK_CHANGE_NONE_SQL = "bt.suggestion->'plaidModified' IS NULL AND bt.sugg
 
 function isZelleBankReconcileEnabled(env = process.env) {
   return require('../config/feature-gates').zelleBankReconcileLive(env);
+}
+
+function bareNameAccountsFromEnv(env = process.env) {
+  return parseBareNameAccounts(env.ZELLE_BARE_NAME_ACCOUNTS);
 }
 
 function customerName(row) {
@@ -707,17 +711,17 @@ function amountCentsOf(amount) {
 // a credit still open in Bank Import (`unmatched`: not ignored as personal,
 // not linked as something else) with no bank change pending or dismissed (a
 // dismissal keeps the row's old values while the bank reports otherwise).
-const BANK_EVIDENCE_COLUMNS = ['amount', 'direction', 'status', 'description', 'original_description', 'suggestion'];
-function bankEvidenceOf(row) {
+const BANK_EVIDENCE_COLUMNS = ['account_label', 'amount', 'direction', 'status', 'description', 'original_description', 'suggestion'];
+function bankEvidenceOf(row, opts = { bareNameAccounts: bareNameAccountsFromEnv() }) {
   const { hasUnresolvedBankChange } = require('./bank-import');
   return {
     day: String(row.txn_date || '').slice(0, 10),
     cents: amountCentsOf(row.amount),
-    payer: parseZelleBankPayer(bankZelleText(row)),
+    payer: parseBankZellePayer(row, opts),
     // what the bank reports: a Zelle payment credit (an accepted correction
     // to "Zelle money returned…" keeps cents, day and an unnamed payer), no
     // change pending or dismissed
-    reported: row.direction === 'credit' && isZelleBankCredit(row)
+    reported: row.direction === 'credit' && isZelleBankCredit(row, opts)
       && !hasUnresolvedBankChange(row) && !row.suggestion?.plaidDismissed,
     open: row.status === 'unmatched',
   };
@@ -759,6 +763,7 @@ function nextDay(day) {
 // before the account was linked (the first sync's history is not live money).
 function bankRowsToDecide(nowMs) {
   const floor = etDateString(addETDays(new Date(nowMs), -BANK_LOOKBACK_DAYS));
+  const bareLabels = [...bareNameAccountsFromEnv()];
   return db('bank_transactions as bt')
     .join('plaid_accounts as pa', 'pa.account_id', 'bt.plaid_account_id')
     .where('bt.source', 'plaid')
@@ -769,7 +774,10 @@ function bankRowsToDecide(nowMs) {
     .where('bt.status', 'unmatched')
     .whereRaw(BANK_CHANGE_NONE_SQL)
     .whereNotNull('bt.plaid_transaction_id')
-    .where((q) => q.where('bt.original_description', 'ilike', '%zelle%').orWhere('bt.description', 'ilike', '%zelle%'))
+    .where((q) => {
+      q.where('bt.original_description', 'ilike', '%zelle%').orWhere('bt.description', 'ilike', '%zelle%');
+      if (bareLabels.length) q.orWhereIn(db.raw('lower(bt.account_label)'), bareLabels);
+    })
     .where('bt.txn_date', '>=', floor)
     .whereRaw("bt.txn_date >= (timezone('America/New_York', pa.created_at))::date - ?::int", [BANK_LINK_GRACE_DAYS])
     .whereNotExists(function noNoticeYet() {
@@ -829,16 +837,16 @@ async function alertChangedSettlements() {
     .whereIn('n.status', ['auto_applied', 'applied'])
     .where('n.applied_at', '>', since)
     .select('n.id', 'n.source', 'n.payer_name', 'n.amount_cents', 'n.received_at', 'n.matched_invoice_id', 'bt.id as bank_row_id',
-      db.raw('bt.txn_date::text as txn_date'), 'bt.amount', 'bt.direction', 'bt.description', 'bt.original_description', 'bt.suggestion');
+      'bt.account_label', db.raw('bt.txn_date::text as txn_date'), 'bt.amount', 'bt.direction', 'bt.description', 'bt.original_description', 'bt.suggestion');
   const changed = rows.filter((r) => !bankReportsNotice(r.bank_row_id ? r : null, r));
   for (const notice of changed) await raise(bankChangedAlert(notice), notice.id);
   return changed.length;
 }
 
-async function decideBankRow(row, nowMs) {
+async function decideBankRow(row, nowMs, opts = { bareNameAccounts: bareNameAccountsFromEnv() }) {
   const amountCents = amountCentsOf(row.amount);
   if (!amountCents) return 'skipped';
-  const payerName = parseZelleBankPayer(bankZelleText(row));
+  const payerName = parseBankZellePayer(row, opts);
   const notice = await claimBankNotice(row, { payerName, amountCents });
   if (!notice) return 'owned';
   if (!payerName) {
@@ -872,12 +880,13 @@ async function reconcileZelleBankFeed({ now = Date.now() } = {}) {
   // Money already recorded is checked against the bank whatever the gate says.
   await alertChangedSettlements().catch((err) => logger.warn(`[zelle-notice] changed-settlement check failed: ${err.message}`));
   if (!isZelleBankReconcileEnabled()) return { skipped: 'gate_off' };
+  const opts = { bareNameAccounts: bareNameAccountsFromEnv() };
   const rows = await bankRowsToDecide(now);
   const counts = { read: rows.length, decided: 0, owned: 0, skipped: 0, failed: 0 };
   for (const row of rows) {
-    if (!isZelleBankCredit(row)) { counts.skipped += 1; continue; }
+    if (!isZelleBankCredit(row, opts)) { counts.skipped += 1; continue; }
     try {
-      counts[await decideBankRow(row, now)] += 1;
+      counts[await decideBankRow(row, now, opts)] += 1;
     } catch (err) {
       counts.failed += 1;
       logger.error(`[zelle-notice] bank transaction ${row.plaid_transaction_id} failed: ${err.message}`);

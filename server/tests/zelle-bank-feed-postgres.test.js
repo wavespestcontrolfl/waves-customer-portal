@@ -52,6 +52,7 @@ postgres('Zelle payments from the bank feed against migrated PostgreSQL', () => 
   beforeEach(async () => {
     jest.clearAllMocks();
     delete process.env.GATE_ZELLE_BANK_RECONCILE;
+    delete process.env.ZELLE_BARE_NAME_ACCOUNTS;
     trx = await database.transaction();
     require('../models/db').connection = trx;
   });
@@ -270,5 +271,50 @@ postgres('Zelle payments from the bank feed against migrated PostgreSQL', () => 
     expect(await trx.schema.hasColumn('inbound_payment_notices', 'plaid_transaction_id')).toBe(true);
     expect(await trx.schema.hasColumn('bank_transactions', 'original_description')).toBe(true);
     expect(await nullable()).toBe('YES');
+  });
+
+  test('ZELLE_BARE_NAME_ACCOUNTS picks up bare person-name credits only on configured accounts, settles end to end, and alerts on later bank edits', async () => {
+    const [item] = await trx('plaid_items').insert({ item_id: `item-${randomUUID()}`, institution_name: 'Capital One', status: 'active' }).returning('id');
+    const configuredAcct = `acct-cfg-${randomUUID()}`;
+    const otherAcct = `acct-oth-${randomUUID()}`;
+    const configuredLabel = `synthetic-checking-cfg-${configuredAcct.slice(-6)}`;
+    const otherLabel = `synthetic-checking-oth-${otherAcct.slice(-6)}`;
+    const linkedAt = new Date(Date.now() - 24 * HOUR);
+    await trx('plaid_accounts').insert([
+      { plaid_item_id: item.id, account_id: configuredAcct, mask: '0003', account_label: configuredLabel, account_type: 'bank', sync_from: '2026-01-01', enabled: true, created_at: linkedAt },
+      { plaid_item_id: item.id, account_id: otherAcct, mask: '0004', account_label: otherLabel, account_type: 'bank', sync_from: '2026-01-01', enabled: true, created_at: linkedAt },
+    ]);
+
+    const bareRow = await bankRow(configuredAcct, { account_label: configuredLabel, description: 'QUENTIN BAREFEEDTEST', original_description: 'QUENTIN BAREFEEDTEST' });
+    await bankRow(configuredAcct, { account_label: configuredLabel, description: 'STRIPE', original_description: 'STRIPE', amount: '950.00' });
+    await bankRow(configuredAcct, { account_label: configuredLabel, description: 'Mobile Deposit', original_description: 'Mobile Deposit', amount: '200.00' });
+    await bankRow(otherAcct, { account_label: otherLabel, description: 'QUENTIN BAREFEEDTEST', original_description: 'QUENTIN BAREFEEDTEST' });
+
+    process.env.ZELLE_BARE_NAME_ACCOUNTS = configuredLabel;
+    const scanned = await reconciler._private.bankRowsToDecide(Date.now());
+    expect(scanned.map((r) => r.plaid_transaction_id)).toHaveLength(3);
+
+    const customerId = randomUUID();
+    await trx('customers').insert({
+      id: customerId, first_name: 'Quentin', last_name: 'Barefeedtest', email: `${customerId}@example.invalid`,
+      phone: `fixture-${customerId.slice(0, 8)}`, address_line1: '100 Test Lane', city: 'Test City', zip: '00000', active: true,
+    });
+    const invoiceId = randomUUID();
+    await trx('invoices').insert({
+      id: invoiceId, customer_id: customerId, status: 'sent', subtotal: 173.29, total: 173.29, line_items: '[]',
+      invoice_number: `TEST-${invoiceId.slice(0, 8)}`, token: randomUUID(), created_at: new Date(Date.now() - 48 * HOUR),
+    });
+    recordManualPayment.mockImplementation(async (id) => ({ invoice: { id, invoice_number: `TEST-${invoiceId.slice(0, 8)}`, customer_id: customerId, status: 'paid' }, receipt: { queued: true } }));
+
+    expect(await reconciler.reconcileZelleBankFeed()).toMatchObject({ read: 3, decided: 1, skipped: 2, failed: 0 });
+    const notice = await trx('inbound_payment_notices').where({ plaid_transaction_id: bareRow.plaid_transaction_id }).first();
+    expect(notice).toMatchObject({ status: 'auto_applied', match_method: 'amount_name', matched_invoice_id: invoiceId, payer_name: 'Quentin Barefeedtest' });
+    expect(await reconciler.bankEvidenceHolds(trx, notice)).toBe(true);
+
+    await trx('bank_transactions').where({ id: bareRow.id }).update({ original_description: 'SAM ROE', description: 'SAM ROE' });
+    expect(await reconciler.bankEvidenceHolds(trx, notice)).toBe(false);
+    expect(await reconciler._private.alertChangedSettlements()).toBe(1);
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledWith('payment', expect.stringContaining('check the bank change'),
+      expect.any(String), expect.objectContaining({ dedupeKey: `zelle-notice:${notice.id}:bank-changed` }));
   });
 });
