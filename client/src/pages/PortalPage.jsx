@@ -10798,7 +10798,7 @@ const buildArticles = ({ celsiusMaxPerYear = null } = {}) => [
     id: 3, icon: 'bug', category: 'Pests',
     title: 'Mosquito Season in SWFL',
     summary: 'In Southwest Florida, mosquito season runs nearly year-round but peaks June through October. Standing water after rain is their #1 breeding ground.',
-    tips: ['Empty saucers, bird baths, and any standing water weekly', 'Keep gutters clear and draining properly', 'Our barrier treatments last 21-30 days per application', 'WaveGuard Gold and Platinum include monthly mosquito service'],
+    tips: ['Empty saucers, bird baths, and any standing water weekly', 'Keep gutters clear and draining properly', 'Our barrier treatments last 21-30 days per application', 'Recurring mosquito barrier plans can be added to any WaveGuard membership'],
   },
   {
     id: 4, icon: 'palm', category: 'Lawn Care',
@@ -11783,8 +11783,8 @@ const SERVICE_CATALOG = [
     // cadence misstates someone's; variant-neutral until the panel reads
     // the matched service's real cadence.
     frequencies: ['Recurring tree & shrub program'],
-    basePrice: 50, description: 'Deep root feeding, insect & disease treatment, palm injections (Arborjet)',
-    products: ['Merit 75 WP', 'Keel Fungicide', 'Arborjet TREE-age'],
+    basePrice: 50, description: 'Deep root feeding, insect & disease treatment, seasonal shrub and ornamental care',
+    products: ['Merit 75 WP', 'Keel Fungicide'],
   },
   {
     id: 'termite', name: 'Termite Bait Monitoring', icon: 'shield',
@@ -11845,7 +11845,7 @@ const SERVICE_COVERAGE = {
   pest_control: { summary: 'Unlimited callbacks within 30 days. Interior re-treatment included.', details: ['Interior + exterior perimeter treatment', 'Granular bait band around foundation', 'Bait station monitoring', 'Cobweb sweep on all eaves', 'Free callback if pests return within 30 days'] },
   lawn_care: { summary: 'Fertilization, weed control, fungicide. Callbacks for breakthrough weeds.', details: ['Custom fertilization for your turf type', 'Pre-emergent and post-emergent weed control', 'Fungicide treatments as needed', 'Thatch monitoring, plus soil testing when a lawn is not responding (any other soil test is an added fee)', 'Callback for breakthrough weeds between visits'] },
   mosquito: { summary: 'Barrier treatments Apr-Oct. Re-spray within 14 days of heavy rain.', details: ['Monthly perimeter barrier spray (Apr-Oct)', 'Standing water treatment with larvicide', 'Foliage and shrub line application', 'Free re-spray within 14 days of heavy rain', 'Event spray available on request'] },
-  tree_shrub: { summary: 'Deep root feeding, insect & disease treatment, palm injections.', details: ['Deep root fertilization', 'Insect and disease treatment', 'Palm trunk injections (Arborjet)', 'Seasonal monitoring and reporting'] },
+  tree_shrub: { summary: 'Deep root feeding, insect & disease treatment, and ornamental care.', details: ['Deep root fertilization', 'Insect and disease treatment', 'Ornamental shrub and tree care', 'Seasonal monitoring and reporting'] },
   termite: { summary: 'Bait station installation and monitoring. Coverage follows your signed termite agreement.', details: ['Bait station installation around perimeter', 'Quarterly monitoring inspections', 'Coverage follows your signed termite agreement', 'Annual re-certification report'] },
   rodent_bait: { summary: 'Exterior bait stations inspected and replenished on every visit.', details: ['Exterior rodent bait station inspection', 'Bait replenishment and rotation', 'Exclusion check around entry points'] },
 };
@@ -11871,9 +11871,6 @@ const SERVICE_SCHEDULE_MONTHS = {
 };
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-// Hidden badge types (engagement-tracking ones we don't show)
-const HIDDEN_BADGE_TYPES = ['portal_regular', 'document_downloader', 'doc_downloader', 'responsive', 'early_adopter', 'feedback_hero', 'portal_explorer', 'feedback_champion'];
 
 // The pricing card's primary action: today's "Request This", or "See my price and book" when the
 // server offers a first plan (GATE_PORTAL_PLAN_START). One button, so both look and behave alike.
@@ -20129,4 +20126,4 @@ export default function PortalPage() {
 
 // Focused exports keep partial-failure behavior directly testable without
 // mounting the entire authenticated shell.
-export { buildArticles, useLearnArticles, ScoreRing, LawnHealthCard, ChatWidget, LocalConditionsSlot, WeatherPestWidget, ScheduleTab, BillingTab, LearnTab, PropertyScopeSelect, MyPlanTab, MyRequestsCard, PropertyTab, DocumentSection, DashboardTab, ReferTab, ServiceTracker, ServicesTab, VisitsTab, ReportIssueOverlay, PortalGlassContext };
+export { buildArticles, useLearnArticles, SERVICE_CATALOG, SERVICE_COVERAGE, ScoreRing, LawnHealthCard, ChatWidget, LocalConditionsSlot, WeatherPestWidget, ScheduleTab, BillingTab, LearnTab, PropertyScopeSelect, MyPlanTab, MyRequestsCard, PropertyTab, DocumentSection, DashboardTab, ReferTab, ServiceTracker, ServicesTab, VisitsTab, ReportIssueOverlay, PortalGlassContext };

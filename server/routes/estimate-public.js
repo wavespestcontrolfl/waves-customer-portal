@@ -9787,8 +9787,10 @@ async function handleEstimateView(req, res, next) {
           .evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: 'recurring' }).multiHourOfficeSchedule;
       })()
       && await (async () => {
+        const viewMembership = buildEstimateMembershipContext(estimate);
         const viewPolicy = await RecurringCards.resolveRecurringCardPolicyForEstimate({
           estimate,
+          membership: viewMembership,
           treatAsOneTime: false,
           billByInvoice: effectiveInvoiceMode,
           paymentMethodPreference: null,
