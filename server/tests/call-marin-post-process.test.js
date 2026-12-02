@@ -124,4 +124,139 @@ describe('Zero-comms & no-double-booking boundary for Marin AI calls', () => {
     expect(src).toContain("beehiivResult = { skipped: 'marin_post_process_no_comms' }");
     expect(src).toContain('if (!isMarinTranscriptOnlyCall && !newsletterCandidate');
   });
+
+  test('callAutoSendShadowVerdict holds transcript-only Marin calls while keeping transferred recorded AI calls eligible', () => {
+    const { callAutoSendShadowVerdict } = require('../services/estimator-engine/call-auto-send-shadow');
+    const baseInput = {
+      origin: { channel: 'call' },
+      intent: {
+        decision: 'draft',
+        services: { pest: { frequency: 'quarterly' } },
+        is_commercial: false,
+        category: 'RESIDENTIAL',
+        confidence: 'medium',
+        constraint_flags: [],
+        customer_phone: '+19415550100',
+      },
+      propertyFacts: { home: { value: 1850, source: 'county_roll' } },
+      context: {
+        phone: '+19415550100',
+        extraction: { quote_promised: true },
+        call: {
+          answered_by: 'ai_agent',
+          recording_url: null,
+          transcription_provider: 'conversation_relay',
+        },
+      },
+      priorQualifyingServices: [],
+      draftPhone: '+19415550100',
+      homeSizeDrivesPrice: true,
+      laneReasons: [],
+    };
+    const marinShadow = callAutoSendShadowVerdict(baseInput);
+    expect(marinShadow.verdict).toBe('would_hold');
+    expect(marinShadow.reasons).toContain('marin_ai_no_comms_hold');
+
+    const transferredShadow = callAutoSendShadowVerdict({
+      ...baseInput,
+      context: {
+        ...baseInput.context,
+        call: {
+          answered_by: 'ai_agent',
+          recording_url: 'https://api.twilio.com/rec/RE123',
+          transcription_provider: 'conversation_relay',
+        },
+      },
+    });
+    expect(transferredShadow.verdict).toBe('would_send');
+    expect(transferredShadow.reasons).toEqual([]);
+  });
+
+  test('call-estimate-auto-send blocks transcript-only Marin calls in verifyAndClaimCallEstimate and callExtractionBlocksSend', async () => {
+    const {
+      callExtractionBlocksSend,
+      verifyAndClaimCallEstimate,
+    } = require('../services/estimator-engine/call-estimate-auto-send');
+
+    expect(callExtractionBlocksSend({
+      disposition: 'completed',
+      answered_by: 'ai_agent',
+      recording_url: null,
+      transcription_provider: 'conversation_relay',
+    })).toBe('marin_ai_post_process_no_comms');
+
+    expect(callExtractionBlocksSend({
+      disposition: 'completed',
+      answered_by: 'ai_agent',
+      recording_url: 'https://api.twilio.com/rec/RE123',
+      transcription_provider: 'conversation_relay',
+    })).toBeNull();
+
+    const firstCalls = [];
+    const trx = (table) => {
+      expect(table).toBe('call_log');
+      return {
+        where: () => ({
+          forShare() { return this; },
+          first: async (...cols) => {
+            firstCalls.push(cols);
+            return {
+              id: 'call-marin-1',
+              disposition: 'completed',
+              answered_by: 'ai_agent',
+              recording_url: null,
+              transcription_provider: 'conversation_relay',
+            };
+          },
+        }),
+      };
+    };
+    trx.raw = async () => {};
+
+    const res = await verifyAndClaimCallEstimate(trx, {
+      id: 'est-1',
+      status: 'draft',
+      estimate_data: { estimatorEngine: { callLogId: 'call-marin-1' } },
+    });
+    expect(res).toEqual({ claimed: null, blockReason: 'marin_ai_post_process_no_comms' });
+    expect(firstCalls[0]).toEqual(expect.arrayContaining(['answered_by', 'recording_url', 'transcription_provider']));
+  });
+
+  test('call-promise-auto-fulfill and reschedule-link-promises exclude transcript-only Marin calls while keeping recorded transfers', () => {
+    const { commitmentRowEligible } = require('../services/call-promise-auto-fulfill');
+    const createdAfter = new Date('2026-12-01T00:00:00Z');
+    const now = new Date('2026-12-01T12:00:00Z');
+    const basePromise = {
+      party: 'waves',
+      status: 'open',
+      human_state: null,
+      kind: 'send_appointment_confirmation',
+      channel: 'email',
+      customer_id: 'cust-1',
+      call_log_id: 'call-1',
+      created_at: '2026-12-01T06:00:00Z',
+      evidence: [{ quote: 'I will send you a confirmation email.', speaker: 'agent' }],
+    };
+
+    expect(commitmentRowEligible({
+      ...basePromise,
+      call_answered_by: 'ai_agent',
+      call_recording_url: null,
+      call_transcription_provider: 'conversation_relay',
+    }, createdAfter, now)).toEqual({ eligible: false, reason: 'marin_ai_post_process_no_comms' });
+
+    expect(commitmentRowEligible({
+      ...basePromise,
+      call_answered_by: 'ai_agent',
+      call_recording_url: 'https://api.twilio.com/rec/RE123',
+      call_transcription_provider: 'conversation_relay',
+    }, createdAfter, now)).toEqual({ eligible: true, reason: null });
+
+    const fulfillSrc = fs.readFileSync(require.resolve('../services/call-promise-auto-fulfill'), 'utf8');
+    expect(fulfillSrc).toContain("NOT (cl.answered_by = 'ai_agent' AND COALESCE(cl.recording_url, '') = '' AND cl.transcription_provider = ?)");
+
+    const reschedSrc = fs.readFileSync(require.resolve('../services/reschedule-link-promises'), 'utf8');
+    expect(reschedSrc).toContain("NOT (cl.answered_by = 'ai_agent' AND COALESCE(cl.recording_url, '') = '' AND cl.transcription_provider = 'conversation_relay')");
+    expect(reschedSrc).toContain("return { reason: 'marin_ai_post_process_no_comms' }");
+  });
 });

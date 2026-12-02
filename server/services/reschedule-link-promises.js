@@ -569,6 +569,9 @@ async function contextFor(conn, commitmentId, now) {
   if (!commitment?.call_log_id || commitment.status !== 'open' || humanStateBlocksPromise(commitment.human_state)) return { reason: 'promise_closed' };
   const call = await conn('call_log').where({ id: commitment.call_log_id }).first();
   if (!call || (commitment.source === 'ai' && Number(commitment.last_seen_generation) !== Number(call.processing_generation))) return { reason: 'stale_extraction' };
+  if (call.answered_by === 'ai_agent' && !call.recording_url && call.transcription_provider === 'conversation_relay') {
+    return { reason: 'marin_ai_post_process_no_comms' };
+  }
   const customer = call.customer_id ? await conn('customers').where({ id: call.customer_id }).whereNull('deleted_at').first() : null;
   if (require('./internal-test-customers').isInternalTestCustomerId(customer?.id)) return { reason: 'internal_test_customer' };
   const candidates = customer ? await conn('scheduled_services as s').leftJoin('customer_properties as p', 'p.id', 's.property_id')
@@ -1128,6 +1131,7 @@ async function stagePromises(conn) {
   if (mode() === 'off') return 0;
   const rows = await conn('call_commitments as cc').join('call_log as cl', 'cl.id', 'cc.call_log_id')
     .where({ 'cc.kind': KIND, 'cc.party': 'waves', 'cc.status': 'open' })
+    .whereRaw("NOT (cl.answered_by = 'ai_agent' AND COALESCE(cl.recording_url, '') = '' AND cl.transcription_provider = 'conversation_relay')")
     // A staff Confirm ('confirmed') is an affirmative review, not a claim
     // on the row — it must stay eligible for staging exactly like a
     // never-touched (NULL) commitment; only a genuinely terminal
