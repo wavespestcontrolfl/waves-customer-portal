@@ -257,7 +257,7 @@ function mergeEmailFallbackDates(noticeEvents, fallbacks) {
   const bySend = new Map();
   for (const fb of fallbacks) {
     const at = instant(fb.communicated_at);
-    if (fb.visit_id && Number.isFinite(at) && (fb.promised_date || fb.tier)) {
+    if (fb.visit_id && Number.isFinite(at) && (fb.promised_date || fb.tier || fb.level)) {
       bySend.set(`${fb.visit_id}:${at}`, fb);
     }
   }
@@ -266,10 +266,13 @@ function mergeEmailFallbackDates(noticeEvents, fallbacks) {
     if (e.source !== 'email') return e;
     const match = bySend.get(`${e.visit_id}:${instant(e.communicated_at)}`);
     if (!match) return e;
+    const dayLevel = e.start_at == null && !e.level && match.level === 'day' ? { level: 'day' } : {};
+    const effectiveDay = e.start_at == null && (e.level === 'day' || match.level === 'day');
     return {
       ...e,
       ...(!e.tier && match.tier ? { tier: match.tier } : {}),
-      ...(e.level === 'day' && !e.promised_date && match.promised_date ? { promised_date: match.promised_date } : {}),
+      ...dayLevel,
+      ...(effectiveDay && !e.promised_date && match.promised_date ? { promised_date: match.promised_date } : {}),
     };
   });
 }
@@ -713,9 +716,11 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(String(metadata.promised_date || ''))) {
       return { promised_date: metadata.promised_date };
     }
-    const guard = Number(metadata.guard_slot_ms);
-    if (metadata.guard_slot_ms != null && Number.isFinite(guard)) {
-      const day = etDateString(new Date(guard));
+    const rawGuard = metadata.guard_slot_ms;
+    const guard = rawGuard === '' || rawGuard == null ? NaN : Number(rawGuard);
+    if (Number.isFinite(guard) && guard > 0) {
+      const guardAt = new Date(guard);
+      const day = Number.isNaN(guardAt.getTime()) ? null : etDateString(guardAt);
       if (day) return { promised_date: day };
     }
     const fromKey = promisedDateFromEmailKey(emKey);
