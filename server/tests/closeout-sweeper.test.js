@@ -63,7 +63,8 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     expect(isUnbilledNonPrepayVisit({ ...base, is_callback: true })).toBe(false);
     expect(isUnbilledNonPrepayVisit({ ...base, followup_included: true })).toBe(false);
     expect(isUnbilledNonPrepayVisit({ ...base, held_at: '2026-12-01T12:00:00Z' })).toBe(false);
-    expect(isUnbilledNonPrepayVisit({ ...base, service_type: 'Free Waves Assessment' })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, service_type: 'Free Waves Assessment', estimated_price: 0 })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, service_type: 'Waves Assessment', estimated_price: '75.00' })).toBe(true);
     expect(isUnbilledNonPrepayVisit({ ...base, customer_id: INTERNAL_TEST_CUSTOMER_IDS[0] })).toBe(false);
   });
 
@@ -208,12 +209,12 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     }));
   });
 
-  test('excludes recurring monthly_membership visits covered by collected dues', async () => {
+  test('excludes recurring monthly_membership visits covered by collected dues for the visit scheduled month', async () => {
     const coveredRecurringRow = {
       id: 'v-member-1',
       customer_id: 'cust-member-1',
       technician_id: 'tech-1',
-      scheduled_date: '2026-12-01',
+      scheduled_date: '2026-11-30',
       status: 'completed',
       service_type: 'Quarterly Pest Control',
       estimated_price: '125.00',
@@ -231,6 +232,7 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
       customer_monthly_rate: '59.00',
     };
     let ssQueryIndex = 0;
+    const paymentWhereRawCalls = [];
     const conn = Object.assign(
       jest.fn((table) => {
         const t = String(table);
@@ -252,7 +254,10 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
           whereNull: jest.fn(() => chain),
           whereNotNull: jest.fn(() => chain),
           orWhereNotNull: jest.fn(() => chain),
-          whereRaw: jest.fn(() => chain),
+          whereRaw: jest.fn((...args) => {
+            if (t === 'payments') paymentWhereRawCalls.push(args);
+            return chain;
+          }),
           update: jest.fn(async () => 0),
           select: jest.fn(async () => {
             if (t.startsWith('scheduled_services')) {
@@ -270,6 +275,7 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
 
     const res = await runCloseoutSweep({ now: new Date('2026-12-01T23:05:00Z'), conn });
     expect(res).toMatchObject({ skipped: false, stuckCount: 0, unbilledCount: 0, alerted: false });
+    expect(paymentWhereRawCalls).toContainEqual(["metadata->>'billed_month' = ?", ['2026-11']]);
     expect(mockRaiseAdminAlert).not.toHaveBeenCalled();
   });
 });

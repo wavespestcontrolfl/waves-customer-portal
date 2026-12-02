@@ -19,7 +19,7 @@ const NotificationService = require('./notification-service');
 const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
-const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
+const { isAlwaysFreeServiceType } = require('./no-cost-visit-types');
 const { isAssignable } = require('./technician-eligibility');
 const { INVOICE_BACKED_DISPOSITIONS, deadInvoiceStatuses } = require('./billing-recovery-bill');
 const { autopayActivePredicate } = require('./autopay-eligibility');
@@ -91,7 +91,7 @@ function isUnbilledNonPrepayVisit(row) {
   if (row.annual_prepay_term_id || row.prepaid_at || row.prepaid_method || Number(row.prepaid_amount || 0) > 0) return false;
   if (row.is_callback === true || row.followup_included === true) return false;
   if (row.held_at && !row.hold_released_at) return false;
-  if (isAlwaysFreeServiceType(row.service_type) || isConsultationServiceType(row.service_type)) return false;
+  if (isAlwaysFreeServiceType(row.service_type)) return false;
   return !isVisitCoveredByMembershipDues(row, {
     autopayActive: Boolean(row.autopay_active),
     duesCollected: Boolean(row.dues_collected_this_month),
@@ -181,14 +181,18 @@ async function loadUnbilledCompletedVisits(conn, today, now = new Date()) {
   const unbilled = [];
   for (const row of candidates) {
     if (isMonthlyDuesCoveredCandidate(row) && row.customer_id) {
-      let duesCollected = duesCache.get(row.customer_id);
+      const schedDate = String(row.scheduled_date || '').slice(0, 10);
+      const visitDate = /^\d{4}-\d{2}-\d{2}$/.test(schedDate) ? new Date(`${schedDate}T12:00:00Z`) : now;
+      const monthKey = etDateString(visitDate).slice(0, 7);
+      const cacheKey = `${row.customer_id}:${monthKey}`;
+      let duesCollected = duesCache.get(cacheKey);
       if (duesCollected === undefined) {
         try {
-          duesCollected = await monthlyDuesCollected(conn, row.customer_id, now);
+          duesCollected = await monthlyDuesCollected(conn, row.customer_id, visitDate);
         } catch {
           duesCollected = false;
         }
-        duesCache.set(row.customer_id, duesCollected);
+        duesCache.set(cacheKey, duesCollected);
       }
       if (isVisitCoveredByMembershipDues(row, { duesCollected, autopayActive: false })) continue;
     }
