@@ -5140,7 +5140,7 @@
       "module": "DocumentTemplatesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/DocumentTemplatesPage.jsx",
-        "line": 574,
+        "line": 649,
         "handler": "runPreview"
       },
       "operation": {
@@ -5149,10 +5149,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "3jzL70jU5FIlLBI5T206fbjRMJ79UYDF29r-_UzviVM",
+      "reviewedFingerprint": "sI1vWX-dfjWtvorWiI58t2agXw7Vgwo1HdJ63LWGfmU",
       "exception": {
-        "review": "Contracts audit fixes 2026-10-30 (branch fix/contracts-audit-templates-20261030); DocumentTemplatesPage.issue-bulk + admin-document-templates-preview-draft tests",
-        "reason": "Read-only render: the request now also carries the editor draft (title and body) so Preview shows the text being edited, unsaved edits included. The route renders it with the sample context and writes nothing. No Intelligence Bar parity is claimed."
+        "review": "Contracts audit fixes 2026-10-30 (branch fix/contracts-audit-templates-20261030) + big-job treatment outlines 2026-12-02 (PR #9106); DocumentTemplatesPage.issue-bulk + DocumentTemplatesPage.outline-category + admin-document-templates-preview-draft tests",
+        "reason": "Read-only render: the request now carries the editor draft (title, body, and signerDisclosure) so Preview renders and validates the text being edited, unsaved edits included. The route writes nothing. No Intelligence Bar parity is claimed."
       }
     },
     {
