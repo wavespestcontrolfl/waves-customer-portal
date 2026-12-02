@@ -11,10 +11,12 @@
 
 const db = require('../../models/db');
 const logger = require('../logger');
-const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
+const { etDateString, addETDays, parseETDateTime, etParts } = require('../../utils/datetime-et');
 const { auditHygieneProposalApply } = require('../audit-log');
 const { upsertProposal } = require('./proposal-store');
 const { hasAuthoritativeZeroPrice, resolveBillingLane } = require('../billing-lane');
+const { visitPriceDecisionRecorded } = require('../completion-pricing');
+const { isCommercialAccount } = require('../self-booking-plan-sync');
 
 const RULE_PRICE_FIX = 'integrity.visit_base_price_fix';
 const RULE_RECURRING_SLOT = 'integrity.recurring_slot_book';
@@ -98,17 +100,62 @@ function isFeeOrAdjustmentLine(item = {}) {
   return { isSetup, isCardFee, isDiscount, skip: isSetup || isCardFee || isDiscount };
 }
 
-function lineMatchesFamily(item = {}, targetFamily) {
-  if (!targetFamily) return false;
-  const fam = serviceFamilyOf(
-    item.service_key || item.serviceKey || item.service,
-    item.service_type || item.serviceType || item.name || item.displayName || item.label || item.description,
-  );
-  return fam === targetFamily;
+const CADENCE_RULES = [
+  [/monthly_nth_weekday|\bmonthly\b|every\s*month|12x/i, 'monthly'],
+  [/\bbi[-\s_]?monthly\b|every\s*other\s*month|every\s*(?:2|two)\s*months|6x/i, 'bimonthly'],
+  [/\bquarterly\b|every\s*quarter|every\s*(?:3|three)\s*months|4x/i, 'quarterly'],
+  [/\btri[-\s_]?annual\b|3x/i, 'triannual'],
+  [/\bsemi[-\s_]?annual\b|\bbi[-\s_]?annual\b|every\s*6\s*months|twice\s*yearly|2x/i, 'semiannual'],
+  [/\bannual\b|\byearly\b|1x/i, 'annual'],
+  [/\bbi[-\s_]?weekly\b|every\s*(?:2|two)\s*weeks/i, 'biweekly'],
+  [/\bweekly\b|every\s*week/i, 'weekly'],
+  [/every[_\s]*6[_\s]*weeks|lawn[_\s]*rounds|9x/i, 'every_6_weeks'],
+  [/seasonal[_\s]*feb[_\s]*oct|feb.*oct/i, 'seasonal_feb_oct'],
+  [/one[\s_-]?time|\bsingle\b/i, 'one_time'],
+  [/\bcustom\b/i, 'custom'],
+];
+
+function cadenceOf(text, pattern, isRecurring) {
+  const explicit = [pattern, text].filter(Boolean).join(' ').replace(/_/g, ' ');
+  for (const [re, canonical] of CADENCE_RULES) {
+    if (re.test(explicit)) return canonical;
+  }
+  if (isRecurring === false) return 'one_time';
+  return null;
 }
 
-function extractBasePriceFromEstimate(estimateItems = [], targetFamily) {
-  if (!Array.isArray(estimateItems) || !estimateItems.length || !targetFamily) return null;
+function fallbackCadence(fallbackSource, family) {
+  if (!fallbackSource) return null;
+  const srcFam = serviceFamilyOf(fallbackSource.serviceKey, fallbackSource.serviceType);
+  if (srcFam && srcFam !== family) return null;
+  return cadenceOf(
+    `${fallbackSource.serviceKey || ''} ${fallbackSource.serviceType || ''}`,
+    fallbackSource.recurringPattern,
+    fallbackSource.isRecurring,
+  );
+}
+
+function lineIdentity(item = {}, fallbackSource = null) {
+  const sKey = firstPresent(item, ['service_key', 'serviceKey', 'service']);
+  const label = firstPresent(item, ['service_type', 'serviceType', 'name', 'displayName', 'label', 'description']) || '';
+  const family = serviceFamilyOf(sKey, label);
+  const pat = firstPresent(item, ['recurring_pattern', 'recurringPattern', 'frequency', 'frequencyKey', 'frequency_key', 'interval']);
+  const cadence = cadenceOf(`${sKey || ''} ${label}`, pat, item.is_recurring) || fallbackCadence(fallbackSource, family);
+  return { family, cadence, serviceKey: sKey ? String(sKey).trim().toLowerCase() : null };
+}
+
+function identityMatchesTarget(candidate, target) {
+  if (!target?.family || !target?.cadence) return false;
+  if (candidate.family !== target.family) return false;
+  if (!candidate.cadence || candidate.cadence !== target.cadence) return false;
+  if (target.serviceKey && candidate.serviceKey && target.serviceKey !== candidate.serviceKey) {
+    return false;
+  }
+  return true;
+}
+
+function extractBasePriceFromEstimate(estimateItems = [], target) {
+  if (!Array.isArray(estimateItems) || !estimateItems.length || !target?.family || !target?.cadence) return null;
   let strippedSetupFee = false;
   let strippedCardFee = false;
   const matches = [];
@@ -118,7 +165,7 @@ function extractBasePriceFromEstimate(estimateItems = [], targetFamily) {
     if (flags.isSetup) strippedSetupFee = true;
     if (flags.isCardFee) strippedCardFee = true;
     if (flags.skip) continue;
-    if (!lineMatchesFamily(item, targetFamily)) continue;
+    if (!identityMatchesTarget(lineIdentity(item), target)) continue;
     const price = firstPositiveNumber(
       item.perTreatment,
       item.perVisit,
@@ -159,8 +206,8 @@ function invoiceLineAmount(item = {}) {
   return lineAmt ?? unitAmt ?? null;
 }
 
-function extractBasePriceFromInvoice(invoiceLineItems = [], targetFamily) {
-  if (!Array.isArray(invoiceLineItems) || !invoiceLineItems.length || !targetFamily) return null;
+function extractBasePriceFromInvoice(invoiceLineItems = [], target, invoiceSourceContext = null) {
+  if (!Array.isArray(invoiceLineItems) || !invoiceLineItems.length || !target?.family || !target?.cadence) return null;
   let strippedSetupFee = false;
   let strippedCardFee = false;
   const remaining = [];
@@ -173,7 +220,7 @@ function extractBasePriceFromInvoice(invoiceLineItems = [], targetFamily) {
     const lineAmt = invoiceLineAmount(item);
     if (lineAmt != null) remaining.push({ item, amount: money(lineAmt) });
   }
-  const matched = remaining.filter((entry) => lineMatchesFamily(entry.item, targetFamily));
+  const matched = remaining.filter((entry) => identityMatchesTarget(lineIdentity(entry.item, invoiceSourceContext), target));
   if (matched.length !== 1 || !(matched[0].amount > 0)) return null;
   return {
     amount: matched[0].amount,
@@ -183,12 +230,26 @@ function extractBasePriceFromInvoice(invoiceLineItems = [], targetFamily) {
   };
 }
 
-function extractProvenBasePrice({ estimateItems = null, invoiceLineItems = null, serviceKey = null, serviceType = null } = {}) {
+function extractProvenBasePrice({
+  estimateItems = null,
+  invoiceLineItems = null,
+  serviceKey = null,
+  serviceType = null,
+  recurringPattern = null,
+  isRecurring = null,
+  invoiceSourceContext = null,
+} = {}) {
   const family = serviceFamilyOf(serviceKey, serviceType);
-  if (!family) return null;
-  const fromEstimate = extractBasePriceFromEstimate(estimateItems, family);
+  const cadence = cadenceOf(`${serviceKey || ''} ${serviceType || ''}`, recurringPattern, isRecurring);
+  if (!family || !cadence) return null;
+  const target = {
+    family,
+    cadence,
+    serviceKey: serviceKey ? String(serviceKey).trim().toLowerCase() : null,
+  };
+  const fromEstimate = extractBasePriceFromEstimate(estimateItems, target);
   if (fromEstimate) return fromEstimate;
-  return extractBasePriceFromInvoice(invoiceLineItems, family);
+  return extractBasePriceFromInvoice(invoiceLineItems, target, invoiceSourceContext);
 }
 
 function getEstimateItems(estimate) {
@@ -244,6 +305,8 @@ function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new M
       estimateItems: getEstimateItems(est),
       serviceKey,
       serviceType: visit.service_type,
+      recurringPattern: visit.recurring_pattern,
+      isRecurring: visit.is_recurring,
     });
     if (estProof) return { proof: estProof, proofId: est.id };
   }
@@ -254,6 +317,14 @@ function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new M
       invoiceLineItems: parseJson(inv.line_items, []),
       serviceKey,
       serviceType: visit.service_type,
+      recurringPattern: visit.recurring_pattern,
+      isRecurring: visit.is_recurring,
+      invoiceSourceContext: {
+        serviceKey: inv.src_service_key || null,
+        serviceType: inv.src_service_type || null,
+        recurringPattern: inv.src_recurring_pattern || null,
+        isRecurring: inv.src_is_recurring ?? null,
+      },
     });
     if (proof) return { proof, proofId: inv.id };
   }
@@ -267,6 +338,7 @@ function isVisitMonthlyLane(row) {
 }
 
 async function processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, database, runId }) {
+  if (visitPriceDecisionRecorded(visit)) return 'skip';
   if (hasAuthoritativeZeroPrice(visit.estimated_price, visit.primary_line_price)) return 'skip';
   if (isVisitMonthlyLane(visit)) return 'skip';
   const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust);
@@ -346,8 +418,20 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       's.service_type',
       's.service_key_snapshot',
       's.source_estimate_id',
+      's.is_recurring',
+      's.recurring_pattern',
       's.estimated_price',
       's.primary_line_price',
+      's.line_discount_id',
+      's.line_discount_type',
+      's.line_discount_name',
+      's.line_discount_amount',
+      's.line_discount_dollars',
+      's.discount_id',
+      's.discount_type',
+      's.discount_name',
+      's.discount_amount',
+      's.discount_dollars',
       'svc.service_key',
       'c.billing_mode',
       'c.waveguard_tier',
@@ -374,7 +458,14 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       .whereNull('pi.archived_at')
       .orderBy('pi.paid_at', 'desc')
       .orderBy('pi.created_at', 'desc')
-      .select('pi.id', 'pi.customer_id', 'pi.line_items', 'pss.property_id as property_id'),
+      .select(
+        'pi.id', 'pi.customer_id', 'pi.line_items',
+        'pss.property_id as property_id',
+        'pss.service_key_snapshot as src_service_key',
+        'pss.service_type as src_service_type',
+        'pss.recurring_pattern as src_recurring_pattern',
+        'pss.is_recurring as src_is_recurring',
+      ),
     database('customer_properties')
       .whereIn('customer_id', custIds)
       .where({ active: true })
@@ -408,6 +499,24 @@ function resolvePlacedPattern(raw, seeder) {
   if (!clean) return null;
   const pattern = seeder.schedulerPlacesPattern(clean) ? clean : seeder.normalizeRecurringPattern(clean);
   return pattern && seeder.schedulerPlacesPattern(pattern) ? pattern : null;
+}
+
+function isWeekendDate(dateStr) {
+  const safe = dateYmd(dateStr);
+  if (!safe) return false;
+  const d = parseETDateTime(`${safe}T12:00`);
+  if (Number.isNaN(d.getTime())) return false;
+  const { dayOfWeek } = etParts(d);
+  return dayOfWeek === 0 || dayOfWeek === 6;
+}
+
+function parseValidCoords(rawLat, rawLng) {
+  if (rawLat == null || rawLat === '' || rawLng == null || rawLng === '') return null;
+  const lat = Number(rawLat);
+  const lng = Number(rawLng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat === 0 && lng === 0) return null;
+  return { lat, lng };
 }
 
 function isDateInSeason(dateStr) {
@@ -447,10 +556,14 @@ function nextTargetDate(anchor, head, today) {
 
   let target = seeder.nextRecurringDate(anchorDate, pattern, 1, rOpts);
   if (!target) return null;
-  if (head.skip_weekends || anchor.skip_weekends) {
-    target = seeder.shiftPastWeekend(target, true, head.weekend_shift || anchor.weekend_shift || 'forward');
+  const skipWeekends = Boolean(head.skip_weekends || anchor.skip_weekends);
+  if (target < tomorrow) {
+    return skipWeekends ? seeder.shiftPastWeekend(tomorrow, true, 'forward') : tomorrow;
   }
-  return target < tomorrow ? tomorrow : target;
+  if (skipWeekends) {
+    return seeder.shiftPastWeekend(target, true, head.weekend_shift || anchor.weekend_shift || 'forward');
+  }
+  return target;
 }
 
 function isLiveSeriesRow(row) {
@@ -518,12 +631,13 @@ function normalizeCandidateFields(cand) {
   };
 }
 
-async function firstConflictFreeCandidate(slots, database, { durationMinutes, serviceKey, seasonal = false }) {
+async function firstConflictFreeCandidate(slots, database, { durationMinutes, serviceKey, seasonal = false, skipWeekends = false }) {
   const { probeMoveConflicts } = require('../rebooker');
   for (const rawCand of Array.isArray(slots) ? slots : []) {
     const cand = normalizeCandidateFields(rawCand);
     if (!cand) continue;
     if (seasonal && !isDateInSeason(cand.date)) continue;
+    if (skipWeekends && isWeekendDate(cand.date)) continue;
     const conflict = await probeMoveConflicts({
       conn: database,
       target: { id: null, date: cand.date, windowStart: cand.windowStart, windowEnd: cand.windowEnd, technicianId: cand.technicianId },
@@ -545,9 +659,8 @@ async function firstConflictFreeCandidate(slots, database, { durationMinutes, se
 }
 
 async function pickVerifiedSlot({ anchor, head, customer, targetStart, database }) {
-  const lat = Number(anchor.property_lat ?? customer.lat);
-  const lng = Number(anchor.property_lng ?? customer.lng);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const coords = parseValidCoords(anchor.property_lat ?? customer.lat, anchor.property_lng ?? customer.lng);
+  if (!coords) return null;
 
   const { findAvailableSlots } = require('../scheduling/find-time');
   const dateTo = etDateString(addETDays(parseETDateTime(`${targetStart}T12:00`), 14));
@@ -555,8 +668,8 @@ async function pickVerifiedSlot({ anchor, head, customer, targetStart, database 
   const serviceKey = anchor.service_key || anchor.service_key_snapshot || null;
 
   const avail = await findAvailableSlots({
-    lat,
-    lng,
+    lat: coords.lat,
+    lng: coords.lng,
     durationMinutes,
     dateFrom: targetStart,
     dateTo,
@@ -572,6 +685,7 @@ async function pickVerifiedSlot({ anchor, head, customer, targetStart, database 
     durationMinutes,
     serviceKey,
     seasonal: head?.recurring_pattern === 'seasonal_feb_oct',
+    skipWeekends: Boolean(head?.skip_weekends ?? anchor?.skip_weekends),
   });
 }
 
@@ -740,7 +854,10 @@ async function lockVisitNoWait(trx, visitId) {
       .noWait()
       .first(
         'id', 'customer_id', 'property_id', 'service_id', 'service_type', 'service_key_snapshot',
-        'source_estimate_id', 'scheduled_date', 'status', 'estimated_price', 'primary_line_price',
+        'source_estimate_id', 'is_recurring', 'recurring_pattern', 'scheduled_date', 'status',
+        'estimated_price', 'primary_line_price',
+        'line_discount_id', 'line_discount_type', 'line_discount_name', 'line_discount_amount', 'line_discount_dollars',
+        'discount_id', 'discount_type', 'discount_name', 'discount_amount', 'discount_dollars',
         'is_callback', 'followup_included', 'prepaid_at', 'prepaid_amount', 'annual_prepay_term_id',
       );
     return typeof trx.transaction === 'function'
@@ -769,6 +886,7 @@ async function markProposalOutcome(trx, { proposal, status, reviewerId }) {
 function isVisitBasicEligible(visit, proposal, expectedCurrent, today) {
   if (!visit || String(visit.customer_id) !== String(proposal.scope_id)) return false;
   if (visit.is_callback || visit.followup_included) return false;
+  if (visitPriceDecisionRecorded(visit)) return false;
   if (hasAuthoritativeZeroPrice(visit.estimated_price, visit.primary_line_price)) return false;
   const scheduled = dateYmd(visit.scheduled_date);
   if (!scheduled || scheduled < today) return false;
@@ -813,7 +931,14 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
       .whereNull('pi.archived_at')
       .orderBy('pi.paid_at', 'desc')
       .orderBy('pi.created_at', 'desc')
-      .select('pi.id', 'pi.customer_id', 'pi.line_items', 'pss.property_id as property_id'),
+      .select(
+        'pi.id', 'pi.customer_id', 'pi.line_items',
+        'pss.property_id as property_id',
+        'pss.service_key_snapshot as src_service_key',
+        'pss.service_type as src_service_type',
+        'pss.recurring_pattern as src_recurring_pattern',
+        'pss.is_recurring as src_is_recurring',
+      ),
     trx('customer_properties')
       .where({ customer_id: visit.customer_id, active: true })
       .select('id', 'customer_id'),
@@ -909,15 +1034,13 @@ async function applyIntegrityPriceFixProposal({ trx, proposal, reviewerId, now =
 }
 
 function isCustomerEligibleForSlot(customer) {
-  return Boolean(
-    customer
-    && customer.active !== false
-    && !customer.deleted_at
-    && !customer.churned_at
-    && !customer.service_paused_at
-    && customer.sms_enabled !== false
-    && !INACTIVE_STAGES.has(String(customer.pipeline_stage || '').toLowerCase()),
-  );
+  if (!customer || customer.active === false || customer.deleted_at || customer.churned_at) return false;
+  if (customer.service_paused_at || customer.sms_enabled === false) return false;
+  if (INACTIVE_STAGES.has(String(customer.pipeline_stage || '').toLowerCase())) return false;
+  if (String(customer.first_name || '').toLowerCase().startsWith('shakedown')) return false;
+  if (String(customer.property_type || '').toLowerCase() === 'commercial') return false;
+  if (String(customer.waveguard_tier || '').trim().toLowerCase() === 'commercial') return false;
+  return !isCommercialAccount(customer);
 }
 
 async function hasSeriesEndedOrFutureVisit(trx, proposal, slot, today) {
@@ -1010,9 +1133,9 @@ async function resolveSlotCoordinates(trx, slot, customer) {
   const propRow = slot.property_id
     ? await trx('customer_properties').where({ id: slot.property_id }).first('lat', 'lng')
     : null;
-  const lat = Number(propRow?.lat ?? customer?.lat);
-  const lng = Number(propRow?.lng ?? customer?.lng);
-  return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  const rawLat = propRow?.lat !== undefined && propRow?.lat !== null ? propRow.lat : customer?.lat;
+  const rawLng = propRow?.lng !== undefined && propRow?.lng !== null ? propRow.lng : customer?.lng;
+  return parseValidCoords(rawLat, rawLng);
 }
 
 async function bookVerifiedRecurringSlot(trx, proposal, slot, customer) {
@@ -1066,6 +1189,14 @@ async function bookVerifiedRecurringSlot(trx, proposal, slot, customer) {
   });
 }
 
+function isSlotCandidateValid(slot, now) {
+  if (!slot?.scheduled_date || !slot?.window_start || !slot?.window_end || !slot?.service_type) return false;
+  if (isElapsedSlot(slot, now)) return false;
+  if (slot.recurring_pattern === 'seasonal_feb_oct' && !isDateInSeason(slot.scheduled_date)) return false;
+  if (Boolean(slot.skip_weekends) && isWeekendDate(slot.scheduled_date)) return false;
+  return true;
+}
+
 async function applyIntegrityRecurringSlotProposal({ trx, proposal, reviewerId, now = new Date() }) {
   if (!live()) {
     const err = new Error('Integrity Phase 3 proposals are turned off');
@@ -1073,11 +1204,7 @@ async function applyIntegrityRecurringSlotProposal({ trx, proposal, reviewerId, 
     throw err;
   }
   const slot = parseJson(proposal.proposed_value, {});
-  const seasonalMismatch = slot?.recurring_pattern === 'seasonal_feb_oct' && !isDateInSeason(slot.scheduled_date);
-  const validSlot = Boolean(
-    slot?.scheduled_date && slot?.window_start && slot?.window_end && slot?.service_type && !isElapsedSlot(slot, now) && !seasonalMismatch,
-  );
-  if (!validSlot) {
+  if (!isSlotCandidateValid(slot, now)) {
     const [staleRow] = await markProposalOutcome(trx, { proposal, status: 'stale', reviewerId });
     return { outcome: 'stale', proposal: staleRow };
   }
@@ -1090,7 +1217,8 @@ async function applyIntegrityRecurringSlotProposal({ trx, proposal, reviewerId, 
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [seriesLockKey]);
 
   const customer = await trx('customers').where({ id: proposal.scope_id }).first(
-    'id', 'active', 'deleted_at', 'churned_at', 'service_paused_at', 'sms_enabled', 'pipeline_stage', 'lat', 'lng',
+    'id', 'first_name', 'active', 'deleted_at', 'churned_at', 'service_paused_at',
+    'sms_enabled', 'pipeline_stage', 'property_type', 'waveguard_tier', 'lat', 'lng',
   );
   if (!isCustomerEligibleForSlot(customer) || await hasBlockingSeriesState(trx, proposal, slot, etDateString(now))) {
     const [staleRow] = await markProposalOutcome(trx, { proposal, status: 'stale', reviewerId });

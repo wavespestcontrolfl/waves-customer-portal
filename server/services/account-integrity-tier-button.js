@@ -74,6 +74,30 @@ function tierSyncPreservesBillingLane(customer, targetTier) {
   return resolveBillingLane(customer).mode === resolveBillingLane({ ...customer, waveguard_tier: targetTier }).mode;
 }
 
+async function loadWaveguardTierDiscounts(conn, { forShare = false } = {}) {
+  const query = conn('pricing_config').where({ config_key: 'waveguard_tiers' });
+  const row = await (forShare ? query.forShare().first() : query.first());
+  const raw = row?.data;
+  const rates = raw && typeof raw === 'object' ? raw : parseMeta({ metadata: raw });
+  const available = Boolean(row && rates && typeof rates === 'object' && Object.keys(rates).length > 0);
+  return { available, rates: rates || {} };
+}
+
+function tierDiscountRate(tierName, rates = {}) {
+  const norm = normalizeTierName(tierName);
+  if (!norm) return 0;
+  const rate = rates[norm.toLowerCase()]?.discount;
+  return typeof rate === 'number' && rate >= 0 && rate <= 1 ? rate : null;
+}
+
+function tierSyncPreservesPricing(customer, targetTier, discountConfig) {
+  if (!tierSyncPreservesBillingLane(customer, targetTier)) return false;
+  if (!discountConfig?.available) return false;
+  const beforeRate = tierDiscountRate(customer.waveguard_tier, discountConfig.rates);
+  const afterRate = tierDiscountRate(targetTier, discountConfig.rates);
+  return beforeRate !== null && afterRate !== null && Math.abs(beforeRate - afterRate) < 1e-9;
+}
+
 function evaluateCustomerTierDrift(customer, serviceRows = [], today = etDateString()) {
   if (!isActiveResidentialCustomer(customer)) return null;
   const detectedPlanKeys = collectUpcomingPlanKeys(serviceRows, today);
@@ -135,12 +159,17 @@ async function findDriftedTierCustomers({ database = db, now = new Date(), limit
     byCust.get(k).push(row);
   }
 
+  const discountConfig = await loadWaveguardTierDiscounts(database);
   const out = [];
   for (const customer of customers) {
     if (String(customer.first_name || '').toLowerCase().startsWith('shakedown')) continue;
     const drift = evaluateCustomerTierDrift(customer, byCust.get(String(customer.id)) || [], today);
     if (!drift) continue;
-    out.push({ customer, drift });
+    out.push({
+      customer,
+      drift,
+      canQuickSync: tierSyncPreservesPricing(customer, drift.targetTier, discountConfig),
+    });
     if (out.length >= limit) break;
   }
   return out;
@@ -177,13 +206,16 @@ async function raiseTierBadgeBells({ database = db, now = new Date() } = {}) {
   const { fitAction, tidyName } = require('./admin-alert-names');
 
   let raised = 0;
-  for (const { customer, drift } of candidates) {
+  for (const { customer, drift, canQuickSync } of candidates) {
     if (raised >= remaining) break;
     if (alreadyOpen.has(drift.customerId)) continue;
 
     const name = tidyName([customer.first_name, customer.last_name].filter(Boolean).join(' ')) || 'Customer';
     const fromLabel = drift.currentTier || 'No Plan';
     const countLabel = `${drift.families.length} active recurring service${drift.families.length === 1 ? '' : 's'}`;
+    const whyText = canQuickSync
+      ? `${fromLabel} badge differs from ${countLabel} (${drift.targetTier} applies, 0% discount change).`
+      : `${fromLabel} badge differs from ${countLabel} (${drift.targetTier} changes discount pricing — review profile).`;
     const result = await raiseAdminAlert('customer', {
       area: 'Customers',
       action: fitAction('Customers', name, [
@@ -191,13 +223,13 @@ async function raiseTierBadgeBells({ database = db, now = new Date() } = {}) {
         (who) => `sync ${who}'s tier badge`,
         () => 'sync loyalty tier badge',
       ]),
-      why: `${fromLabel} badge differs from ${countLabel} (${drift.targetTier} applies, label only).`,
+      why: whyText,
       severity: 'needs-you',
       link: `/admin/customers?customerId=${drift.customerId}`,
       subject: { type: 'customer', id: drift.customerId },
       doneWhen: DONE_WHEN,
       who: 'person',
-      buttons: tierBadgeButtons(drift.targetTier),
+      ...(canQuickSync ? { buttons: tierBadgeButtons(drift.targetTier) } : {}),
     }, {
       dedupeKey: `${DEDUPE_PREFIX}${drift.customerId}:${drift.targetTier}`,
       dedupeOpenOnly: true,
@@ -260,12 +292,13 @@ async function runSyncTierBadgeButton({ row, technicianId, claimedVersion, datab
       };
     }
 
-    if (!tierSyncPreservesBillingLane(customer, expectedTarget)) {
+    const discountConfig = await loadWaveguardTierDiscounts(trx, { forShare: true });
+    if (!tierSyncPreservesPricing(customer, expectedTarget, discountConfig)) {
       return {
         ok: false,
-        code: 'billing_lane_would_change',
-        message: 'Changing this badge would alter the customer billing lane; review billing settings on the profile.',
-        close: 'Billing lane guard',
+        code: 'tier_discount_would_change',
+        message: 'Updating this tier changes WaveGuard discount pricing; review on the customer profile.',
+        close: 'Tier discount guard',
       };
     }
 
