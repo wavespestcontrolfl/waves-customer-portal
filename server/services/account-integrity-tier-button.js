@@ -406,7 +406,7 @@ const buttonHandler = {
 
     const today = etDateString();
     const customerIds = [...new Set(entries.map((e) => e.customerId))];
-    const [customers, services] = await Promise.all([
+    const [customers, services, discountConfig] = await Promise.all([
       database('customers')
         .whereIn('id', customerIds)
         .select('id', 'waveguard_tier', 'pipeline_stage', 'active', 'deleted_at', 'churned_at', 'billing_mode', 'monthly_rate', 'property_type'),
@@ -416,14 +416,20 @@ const buttonHandler = {
         .where('s.scheduled_date', '>=', today)
         .where((q) => q.whereNull('s.status').orWhereNotIn('s.status', TERMINAL_STATUSES))
         .select('s.*', 'svc.service_key', 'svc.name as service_name', 'svc.billing_type as catalog_billing_type'),
+      loadWaveguardTierDiscounts(database),
     ]);
 
     const custMap = new Map((customers || []).map((c) => [String(c.id), c]));
     const svcMap = indexByCustomerId(services);
 
     for (const { rowId, customerId, meta } of entries) {
-      const drift = evaluateCustomerTierDrift(custMap.get(customerId), svcMap.get(customerId) || [], today);
-      allowed.set(rowId, matchesMetaDrift(drift, meta) ? ['sync_tier_badge', 'skip_tier_badge'] : ['skip_tier_badge']);
+      const cust = custMap.get(customerId);
+      const drift = evaluateCustomerTierDrift(cust, svcMap.get(customerId) || [], today);
+      const canSync = Boolean(
+        matchesMetaDrift(drift, meta)
+        && tierSyncPreservesPricing(cust, drift.targetTier, discountConfig)
+      );
+      allowed.set(rowId, canSync ? ['sync_tier_badge', 'skip_tier_badge'] : ['skip_tier_badge']);
     }
     return allowed;
   },

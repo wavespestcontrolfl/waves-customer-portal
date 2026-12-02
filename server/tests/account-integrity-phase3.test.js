@@ -3904,5 +3904,239 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(applyEstChain.orderByRaw).toHaveBeenCalledWith('COALESCE(accepted_at, created_at) DESC NULLS LAST');
       expect(applyInvChain.orderByRaw).toHaveBeenCalledWith('COALESCE(pi.paid_at, pi.created_at) DESC NULLS LAST');
     });
+
+    it('lets newer unlinked paid invoice or newer inconclusive invoice override older unlinked estimate in scan and apply', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      mockFindBillingCoveredVisits.mockResolvedValue(new Map());
+      mockFindCompletingCardRequestVisitId.mockResolvedValue(null);
+      mockFindEstimateScopedCommitment.mockResolvedValue(null);
+      mockUpsertProposal.mockClear();
+
+      const unlinkedVisit = {
+        id: 'v-unlinked-newer-inv',
+        customer_id: 'c-unlinked-inv',
+        property_id: 'prop-unlinked',
+        service_id: 'svc-1',
+        service_key: 'pest_control_quarterly',
+        service_key_snapshot: 'pest_control_quarterly',
+        service_type: 'Pest Control',
+        source_estimate_id: null,
+        is_recurring: true,
+        recurring_pattern: 'quarterly',
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: 85,
+        is_callback: false,
+        followup_included: false,
+        prepaid_at: null,
+        prepaid_amount: 0,
+        annual_prepay_term_id: null,
+        billing_mode: 'per_visit',
+      };
+      const olderEst = {
+        id: 'est-unlinked-old',
+        customer_id: 'c-unlinked-inv',
+        property_id: 'prop-unlinked',
+        status: 'accepted',
+        accepted_at: '2026-06-01T12:00:00Z',
+        created_at: '2026-05-30T12:00:00Z',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'pest_control_quarterly', name: 'Quarterly Pest Control', visitsPerYear: 4,
+                perApp: 100, annualBeforeDiscount: 400, annualAfterDiscount: 400, frequency: 'quarterly',
+              }],
+            },
+          },
+        },
+      };
+      const newerCleanPaidInv = {
+        id: 'inv-newer-clean',
+        customer_id: 'c-unlinked-inv',
+        property_id: 'prop-unlinked',
+        scheduled_service_id: 'v-prev-unlinked',
+        status: 'paid',
+        archived_at: null,
+        paid_at: '2026-10-01T12:00:00Z',
+        created_at: '2026-09-30T12:00:00Z',
+        discount_amount: 0,
+        subtotal: 85,
+        total: 85,
+        src_service_key: 'pest_control_quarterly',
+        src_service_type: 'Pest Control',
+        src_recurring_pattern: 'quarterly',
+        src_is_recurring: true,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 85 }],
+      };
+      const newerInconclusiveInv = {
+        ...newerCleanPaidInv,
+        id: 'inv-newer-disc',
+        discount_amount: 15,
+        subtotal: 100,
+        total: 85,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 100 }],
+      };
+      const catalog = [{
+        id: 'svc-1', service_key: 'pest_control_quarterly', name: 'Quarterly Pest Control',
+        short_name: 'Quarterly Pest', category: 'pest_control', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4,
+      }];
+
+      for (const paidInv of [newerCleanPaidInv, newerInconclusiveInv]) {
+        mockUpsertProposal.mockClear();
+        const scanDb = jest.fn((table) => {
+          if (table === 'scheduled_services as s') return makeChain([unlinkedVisit]);
+          if (table === 'estimates') return makeChain([olderEst]);
+          if (table === 'invoices as pi') return makeChain([paidInv]);
+          if (table === 'services') return makeChain(catalog);
+          return makeChain([]);
+        });
+        const scanRes = await integrityPhase3.scanBasePriceFixProposals({
+          runId: `run-${paidInv.id}`,
+          database: scanDb,
+          now: new Date('2026-12-02T14:00:00Z'),
+        });
+        expect(scanRes).toMatchObject({ created: 0, errors: 0, scanned: 1 });
+        expect(mockUpsertProposal).not.toHaveBeenCalled();
+
+        const visitUpdate = jest.fn(async () => 1);
+        const applyTrx = Object.assign(
+          jest.fn((table) => {
+            if (table === 'scheduled_services') {
+              return {
+                where: jest.fn(() => ({
+                  forUpdate: jest.fn(() => ({ noWait: jest.fn(() => ({ first: jest.fn(async () => unlinkedVisit) })) })),
+                  update: visitUpdate,
+                })),
+              };
+            }
+            if (table === 'customers') return makeChain([], { id: 'c-unlinked-inv', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+            if (table === 'invoices as inv' || table === 'scheduled_service_addons') return makeChain([], null);
+            if (table === 'estimates') return makeChain([olderEst]);
+            if (table === 'invoices as pi' || table === 'invoices') return makeChain([paidInv]);
+            if (table === 'services') return makeChain(catalog);
+            if (table === 'data_hygiene_proposals') return makeChain([{ id: `p-${paidInv.id}`, status: 'stale' }]);
+            return makeChain([]);
+          }),
+          { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(applyTrx) },
+        );
+
+        const applyRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+          trx: applyTrx,
+          proposal: {
+            id: `p-${paidInv.id}`,
+            rule_id: integrityPhase3.RULE_PRICE_FIX,
+            resource_id: 'v-unlinked-newer-inv',
+            scope_id: 'c-unlinked-inv',
+            current_value: 85,
+            proposed_value: 100,
+            evidence: { proof_source: 'accepted_estimate', proof_id: 'est-unlinked-old', property_id: 'prop-unlinked' },
+          },
+          reviewerId: 'admin-1',
+          now: new Date('2026-12-02T14:00:00Z'),
+        });
+        expect(applyRes.outcome).toBe('stale');
+        expect(visitUpdate).not.toHaveBeenCalled();
+      }
+    });
+
+    it('blocks price-fix undo when a completion pricing decision or priced add-on exists', async () => {
+      mockFindBillingCoveredVisits.mockResolvedValue(new Map());
+      mockFindCompletingCardRequestVisitId.mockResolvedValue(null);
+      mockFindEstimateScopedCommitment.mockResolvedValue(null);
+
+      const proposal = {
+        resource_id: 'v-revert-guard',
+        scope_id: 'c-revert-guard',
+        field: 'estimated_price',
+        current_value: 85,
+        proposed_value: 95,
+      };
+      const baseVisit = {
+        id: 'v-revert-guard',
+        customer_id: 'c-revert-guard',
+        status: 'pending',
+        estimated_price: 95,
+      };
+
+      const discountVisitUpdate = jest.fn(async () => 1);
+      const discountTrx = jest.fn((table) => {
+        if (table === 'scheduled_services') {
+          const chain = makeChain([], { ...baseVisit, primary_line_price: 100, line_discount_dollars: 5 });
+          chain.update = discountVisitUpdate;
+          return chain;
+        }
+        return makeChain([], null);
+      });
+      await expect(adminDataHygiene._test.revertScheduledServiceTarget({
+        trx: discountTrx,
+        proposal,
+      })).rejects.toMatchObject({ status: 409 });
+      expect(discountVisitUpdate).not.toHaveBeenCalled();
+
+      const addonVisitUpdate = jest.fn(async () => 1);
+      const addonTrx = jest.fn((table) => {
+        if (table === 'scheduled_services') {
+          const chain = makeChain([], baseVisit);
+          chain.update = addonVisitUpdate;
+          return chain;
+        }
+        if (table === 'scheduled_service_addons') return makeChain([], { id: 'addon-1' });
+        return makeChain([], null);
+      });
+      await expect(adminDataHygiene._test.revertScheduledServiceTarget({
+        trx: addonTrx,
+        proposal,
+      })).rejects.toMatchObject({ status: 409 });
+      expect(addonVisitUpdate).not.toHaveBeenCalled();
+    });
+
+    it('enforces tierSyncPreservesPricing inside tier-badge visibleItems', async () => {
+      const cust = {
+        id: 'c-vis-tier',
+        active: true,
+        deleted_at: null,
+        churned_at: null,
+        pipeline_stage: 'active_customer',
+        waveguard_tier: 'Bronze',
+        billing_mode: 'per_visit',
+        property_type: 'residential',
+      };
+      const svcs = [
+        { customer_id: 'c-vis-tier', scheduled_date: '2099-12-10', status: 'pending', is_recurring: true, service_key: 'pest_control_quarterly' },
+        { customer_id: 'c-vis-tier', scheduled_date: '2099-12-11', status: 'pending', is_recurring: true, service_key: 'lawn_care_6week' },
+      ];
+      const buildVisDb = (discounts) => jest.fn((table) => {
+        if (table === 'customers') return makeChain([cust]);
+        if (table.startsWith('scheduled_services')) return makeChain(svcs);
+        if (table === 'pricing_config') return makeChain([], { data: discounts });
+        return makeChain([]);
+      });
+
+      const matchingVis = await tierButton.buttonHandler.visibleItems(
+        [{ id: 'notif-vis-same', metadata: { customerId: 'c-vis-tier', expectedFromTier: 'Bronze', targetTier: 'Silver' } }],
+        { database: buildVisDb({ bronze: { discount: 0 }, silver: { discount: 0 } }) },
+      );
+      expect(matchingVis.get('notif-vis-same')).toEqual(['sync_tier_badge', 'skip_tier_badge']);
+
+      const divergedVis = await tierButton.buttonHandler.visibleItems(
+        [{ id: 'notif-vis-diff', metadata: { customerId: 'c-vis-tier', expectedFromTier: 'Bronze', targetTier: 'Silver' } }],
+        { database: buildVisDb({ bronze: { discount: 0 }, silver: { discount: 0.05 } }) },
+      );
+      expect(divergedVis.get('notif-vis-diff')).toEqual(['skip_tier_badge']);
+
+      const enrollCust = { ...cust, id: 'c-vis-enroll', waveguard_tier: null };
+      const enrollVisDb = jest.fn((table) => {
+        if (table === 'customers') return makeChain([enrollCust]);
+        if (table.startsWith('scheduled_services')) return makeChain([{ ...svcs[0], customer_id: 'c-vis-enroll' }]);
+        if (table === 'pricing_config') return makeChain([], { data: { bronze: { discount: 0 }, silver: { discount: 0 } } });
+        return makeChain([]);
+      });
+      const enrollVis = await tierButton.buttonHandler.visibleItems(
+        [{ id: 'notif-vis-enroll', metadata: { customerId: 'c-vis-enroll', expectedFromTier: null, targetTier: 'Bronze' } }],
+        { database: enrollVisDb },
+      );
+      expect(enrollVis.get('notif-vis-enroll')).toEqual(['skip_tier_badge']);
+    });
   });
 });

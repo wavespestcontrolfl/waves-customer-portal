@@ -567,21 +567,37 @@ async function findCommittedEstimateIds(conn, estimateIds = []) {
   return committed;
 }
 
+function parseTimestampMs(raw) {
+  if (raw == null || raw === '') return null;
+  const ms = raw instanceof Date ? raw.getTime() : Date.parse(String(raw));
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function proofTimestampMs(primary, fallback = null) {
+  return parseTimestampMs(primary) ?? parseTimestampMs(fallback);
+}
+
 function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById, addr) {
   const linkedEstId = resolveLinkedEstimateId(visit, parentById);
   if (linkedEstId) {
     const linked = custEsts.find((e) => String(e.id) === linkedEstId && propertyMatches(visit, e, addr));
-    if (!linked) return { blocked: true };
+    if (!linked) return { blocked: true, linked: true };
     const estProof = acceptedEstimateProof(linked, visit, serviceIndex);
-    if (!estProof || estProof.blocked) return { blocked: true };
-    return { proof: estProof, proofId: linked.id };
+    if (!estProof || estProof.blocked) return { blocked: true, linked: true };
+    return {
+      proof: estProof,
+      proofId: linked.id,
+      linked: true,
+      proofAt: proofTimestampMs(linked.accepted_at, linked.created_at),
+    };
   }
 
   const estPool = custEsts.filter((e) => propertyMatches(visit, e, addr));
   for (const est of estPool) {
     const estProof = acceptedEstimateProof(est, visit, serviceIndex);
-    if (estProof?.blocked) return { blocked: true };
-    if (estProof) return { proof: estProof, proofId: est.id };
+    const proofAt = proofTimestampMs(est.accepted_at, est.created_at);
+    if (estProof?.blocked) return { blocked: true, linked: false, proofAt };
+    if (estProof) return { proof: estProof, proofId: est.id, linked: false, proofAt };
   }
   return null;
 }
@@ -655,21 +671,37 @@ function extractInvoiceProof(inv, visit, serviceIndex = null) {
 function resolveInvoiceProofForVisit(visit, custInvoices, addr, serviceIndex = null) {
   for (const inv of custInvoices) {
     if (!invoiceMatchesVisitProperty(visit, inv, addr)) continue;
+    const proofAt = proofTimestampMs(inv.paid_at, inv.created_at);
     const proof = extractInvoiceProof(inv, visit, serviceIndex);
-    if (proof) return { proof, proofId: inv.id };
+    if (proof) return { proof, proofId: inv.id, proofAt };
     const { target, invoiceSourceContext } = buildInvoiceTargetAndContext(inv, visit, serviceIndex);
-    if (invoiceMatchesTargetService(inv, target, invoiceSourceContext)) return null;
+    if (invoiceMatchesTargetService(inv, target, invoiceSourceContext)) {
+      return { blocked: true, proofAt };
+    }
   }
   return null;
+}
+
+function pickUnlinkedProof(estMatch, invMatch) {
+  if (!estMatch && !invMatch) return null;
+  if (!estMatch) return invMatch.blocked ? null : invMatch;
+  if (!invMatch) return estMatch.blocked ? null : estMatch;
+  if (estMatch.proofAt != null && invMatch.proofAt != null && estMatch.proofAt !== invMatch.proofAt) {
+    const newer = estMatch.proofAt > invMatch.proofAt ? estMatch : invMatch;
+    return newer.blocked ? null : newer;
+  }
+  if (estMatch.blocked || invMatch.blocked) return null;
+  if (Math.round(estMatch.proof.amount * 100) !== Math.round(invMatch.proof.amount * 100)) return null;
+  return estMatch;
 }
 
 function resolveVisitPriceProof(visit, estByCust, invByCust, serviceIndex = null, { parentById = null, customerAddr = null } = {}) {
   const custKey = String(visit.customer_id);
   const addr = customerAddr || customerAddressForVisit(visit);
   const estMatch = resolveEstimateProofForVisit(visit, estByCust.get(custKey) || [], serviceIndex, parentById, addr);
-  if (estMatch?.blocked) return null;
-  if (estMatch) return estMatch;
-  return resolveInvoiceProofForVisit(visit, invByCust.get(custKey) || [], addr, serviceIndex);
+  if (estMatch?.linked) return estMatch.blocked ? null : estMatch;
+  const invMatch = resolveInvoiceProofForVisit(visit, invByCust.get(custKey) || [], addr, serviceIndex);
+  return pickUnlinkedProof(estMatch, invMatch);
 }
 
 function isVisitMonthlyLane(row) {
@@ -826,7 +858,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       .orderByRaw('COALESCE(accepted_at, created_at) DESC NULLS LAST')
       .orderByRaw('created_at DESC NULLS LAST')
       .orderBy('id', 'desc')
-      .select('id', 'customer_id', 'property_id', 'address', 'estimate_data', 'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier'),
+      .select('id', 'customer_id', 'property_id', 'address', 'estimate_data', 'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier', 'accepted_at', 'created_at'),
     database('invoices as pi')
       .leftJoin('service_records as psr', 'psr.id', 'pi.service_record_id')
       .leftJoin('scheduled_services as pss', function joinSourceVisit() {
@@ -841,6 +873,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       .orderBy('pi.id', 'desc')
       .select(
         'pi.id', 'pi.customer_id', 'pi.line_items', 'pi.discount_amount', 'pi.subtotal', 'pi.total',
+        'pi.paid_at', 'pi.created_at',
         'pss.property_id as property_id',
         'pss.service_address_line1 as src_address_line1',
         'pss.service_address_line2 as src_address_line2',
@@ -1113,7 +1146,7 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
       .orderByRaw('COALESCE(accepted_at, created_at) DESC NULLS LAST')
       .orderByRaw('created_at DESC NULLS LAST')
       .orderBy('id', 'desc')
-      .select('id', 'customer_id', 'property_id', 'address', 'estimate_data', 'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier'),
+      .select('id', 'customer_id', 'property_id', 'address', 'estimate_data', 'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier', 'accepted_at', 'created_at'),
     trx('invoices as pi')
       .leftJoin('service_records as psr', 'psr.id', 'pi.service_record_id')
       .leftJoin('scheduled_services as pss', function joinPaidSourceVisit() {
@@ -1127,6 +1160,7 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
       .orderBy('pi.id', 'desc')
       .select(
         'pi.id', 'pi.customer_id', 'pi.line_items', 'pi.discount_amount', 'pi.subtotal', 'pi.total',
+        'pi.paid_at', 'pi.created_at',
         'pss.property_id as property_id',
         'pss.service_address_line1 as src_address_line1',
         'pss.service_address_line2 as src_address_line2',

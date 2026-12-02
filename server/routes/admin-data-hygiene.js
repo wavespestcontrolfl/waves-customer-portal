@@ -573,6 +573,9 @@ async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
         'id', 'customer_id', 'status', 'scheduled_date', 'window_start', 'service_type', 'service_id',
         'service_key_snapshot', 'is_recurring', 'recurring_pattern', 'recurring_parent_id', 'property_id',
         'is_callback', 'prepaid_method', 'source_estimate_id', 'annual_prepay_term_id', 'prepaid_amount',
+        'estimated_price', 'primary_line_price',
+        'line_discount_id', 'line_discount_type', 'line_discount_name', 'line_discount_amount', 'line_discount_dollars',
+        'discount_id', 'discount_type', 'discount_name', 'discount_amount', 'discount_dollars',
         'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
       );
   } catch (lockErr) {
@@ -584,6 +587,12 @@ async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
     err.status = 404;
     throw err;
   }
+  const { visitPriceDecisionRecorded } = require('../services/completion-pricing');
+  if (visitPriceDecisionRecorded(locked)) {
+    const err = new Error('Cannot revert; visit pricing or discount was modified after apply');
+    err.status = 409;
+    throw err;
+  }
   const { estimateId: linkedEstimateId, locked: parentLocked } = await integrityPhase3().lockLinkedParentEstimateId(trx, locked);
   if (parentLocked) throw visitBusyRetryError();
   const {
@@ -593,10 +602,15 @@ async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
   } = require('./admin-schedule');
   let covered;
   let estCommitment;
+  let paidAddon;
   try {
-    [covered, estCommitment] = await Promise.all([
+    [covered, estCommitment, paidAddon] = await Promise.all([
       findBillingCoveredVisits(trx, [locked], { liveInvoice: true }),
       findEstimateScopedCommitment(trx, linkedEstimateId),
+      trx('scheduled_service_addons')
+        .where({ scheduled_service_id: locked.id })
+        .whereRaw('(COALESCE(estimated_price, 0) > 0 OR COALESCE(base_price, 0) > 0)')
+        .first('id'),
     ]);
   } catch (busyErr) {
     if (busyErr?.code === 'VISIT_BUSY_RETRY') {
@@ -604,8 +618,8 @@ async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
     }
     throw busyErr;
   }
-  if (covered.size > 0 || estCommitment) {
-    const err = new Error('Cannot revert; visit changed, completed, gained prepayment, or was invoiced after apply');
+  if (covered.size > 0 || estCommitment || paidAddon) {
+    const err = new Error('Cannot revert; visit changed, completed, gained prepayment, priced add-ons, or was invoiced after apply');
     err.status = 409;
     throw err;
   }
