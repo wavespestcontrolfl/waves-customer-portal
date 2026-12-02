@@ -59,7 +59,7 @@ const settingsStore = {
 
 const DEFAULT_STALE_MINUTES = 45;
 const OPS_KEY = 'outside-watchdog-silent';
-const QUEUE_LINK = '/admin/agents?tab=queue';
+const QUEUE_LINK = '/admin/agents?tab=activity';
 
 function staleMinutes() {
   const n = Number(process.env.HERMES_WATCHDOG_STALE_MINUTES);
