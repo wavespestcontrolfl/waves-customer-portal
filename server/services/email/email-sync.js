@@ -105,6 +105,13 @@ async function syncEmails(options = {}) {
       // operator on the same cadence (every run), not only when the next
       // bank-feed notice happens to arrive.
       await require('../zelle-notice-reconciler').sweepStaleClaims().catch((err) => logger.warn(`[email-sync] Zelle stale-claim sweep failed: ${err.message}`));
+      // Durable retry for regulatory owner alerts whose initial trigger
+      // transiently failed (or whose pod crashed before executeAutoAction ran).
+      const emailActions = require('./email-actions');
+      if (typeof emailActions.sweepPendingRegulatoryAlerts === 'function') {
+        await emailActions.sweepPendingRegulatoryAlerts()
+          .catch((err) => logger.warn(`[email-sync] regulatory alert sweep failed: ${err.message}`));
+      }
 
       if (state?.last_history_id) {
         return incrementalSync(state);

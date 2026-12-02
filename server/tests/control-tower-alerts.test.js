@@ -46,7 +46,7 @@ const NotificationService = require('../services/notification-service');
 const PushService = require('../services/push-notifications');
 const notificationTriggers = require('../services/notification-triggers');
 const { triggerNotification, TRIGGER_REGISTRY } = notificationTriggers;
-const { executeAutoAction } = require('../services/email/email-actions');
+const { executeAutoAction, sweepPendingRegulatoryAlerts } = require('../services/email/email-actions');
 const pushRouter = require('../routes/admin-push');
 const emailRouter = require('../routes/admin-email');
 
@@ -262,24 +262,107 @@ describe('Control Tower regulatory email alerts', () => {
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   });
 
-  test('executeAutoAction leaves auto_action unset and returns ok:false if regulatory alert is retryable', async () => {
-    const updateSpy = jest.fn(async () => 1);
+  test('executeAutoAction persists regulatory_alert_pending on retryable failure, respects spam_* claims, and settles suppressed', async () => {
+    const updates = [];
     db.mockImplementation((table) => {
-      if (table === 'emails') return { where: jest.fn(() => ({ update: updateSpy })) };
+      if (table === 'emails') {
+        const q = {
+          where: jest.fn(() => q),
+          whereRaw: jest.fn(() => q),
+          update: jest.fn(async (patch) => {
+            updates.push(patch);
+            return 1;
+          }),
+        };
+        return q;
+      }
       return { where: jest.fn(async () => []) };
     });
-    const trigSpy = jest.spyOn(notificationTriggers, 'triggerNotification').mockResolvedValueOnce({
-      bellWritten: false,
-      push: null,
-      retryable: true,
-    });
+    const trigSpy = jest.spyOn(notificationTriggers, 'triggerNotification')
+      .mockResolvedValueOnce({ bellWritten: false, push: null, retryable: true })
+      .mockResolvedValueOnce({ bellWritten: false, push: null, retryable: true })
+      .mockResolvedValueOnce({ bellWritten: false, push: null, suppressed: true });
     try {
       const res = await executeAutoAction(
         { id: 'em-reg-retry', from_address: 'notice@irs.gov', subject: 'Notice', auto_action: null },
         { category: 'regulatory', summary: 'Tax notice.' },
       );
       expect(res.ok).toBe(false);
-      expect(updateSpy).not.toHaveBeenCalled();
+      expect(updates).toHaveLength(1);
+      expect(updates[0].auto_action).toBe('regulatory_alert_pending');
+
+      // Active spam_* reclassify claim is never overwritten by regulatory_alert_pending
+      updates.length = 0;
+      const spamRes = await executeAutoAction(
+        { id: 'em-reg-spam', from_address: 'notice@irs.gov', subject: 'Notice', auto_action: 'spam_reclassifying' },
+        { category: 'regulatory', summary: 'Tax notice.' },
+      );
+      expect(spamRes.ok).toBe(false);
+      expect(updates).toHaveLength(0);
+
+      // Deliberate preference/policy suppression settles terminally so sweep won't loop
+      const supRes = await executeAutoAction(
+        { id: 'em-reg-muted', from_address: 'notice@irs.gov', subject: 'Notice', auto_action: 'regulatory_alert_pending' },
+        { category: 'regulatory', summary: 'Tax notice.' },
+      );
+      expect(supRes).toEqual({ ok: true });
+      expect(updates).toHaveLength(1);
+      expect(updates[0].auto_action).toBe('regulatory_alert_suppressed');
+    } finally {
+      trigSpy.mockRestore();
+    }
+  });
+
+  test('sweepPendingRegulatoryAlerts replays pending rows and settles delivered ones without bumping failed rows', async () => {
+    const pendingRows = [
+      {
+        id: 'em-sweep-1',
+        from_name: 'FDACS',
+        from_address: 'notices@fdacs.gov',
+        subject: 'Inspection notice',
+        auto_action: 'regulatory_alert_pending',
+        extracted_data: JSON.stringify({ category: 'regulatory', summary: 'Inspection scheduled.' }),
+      },
+      {
+        id: 'em-sweep-2',
+        from_name: 'IRS',
+        from_address: 'notices@irs.gov',
+        subject: 'Filing reminder',
+        auto_action: 'regulatory_alert_pending',
+        extracted_data: { category: 'regulatory', summary: 'Quarterly filing.' },
+      },
+    ];
+    const updatedById = [];
+    const fakeDb = jest.fn(() => {
+      let targetId = null;
+      const q = {
+        where(a) {
+          if (a && typeof a === 'object' && a.id) targetId = a.id;
+          return q;
+        },
+        whereRaw: jest.fn(() => q),
+        orderBy: jest.fn(() => q),
+        limit: jest.fn(() => q),
+        select: jest.fn(async () => pendingRows),
+        update: jest.fn(async (patch) => {
+          updatedById.push({ id: targetId, auto_action: patch.auto_action });
+          return 1;
+        }),
+      };
+      return q;
+    });
+
+    const trigSpy = jest.spyOn(notificationTriggers, 'triggerNotification')
+      .mockResolvedValueOnce({ bellWritten: true, push: { sent: 1 } })
+      .mockResolvedValueOnce({ bellWritten: false, push: null, retryable: true });
+    try {
+      const stats = await sweepPendingRegulatoryAlerts({
+        database: fakeDb,
+        now: new Date('2026-12-02T03:00:00Z'),
+      });
+      expect(stats).toEqual({ scanned: 2, succeeded: 1, failed: 1 });
+      // Row 1 settled to regulatory_alerted; row 2 stayed untouched (preserving its updated_at window)
+      expect(updatedById).toEqual([{ id: 'em-sweep-1', auto_action: 'regulatory_alerted' }]);
     } finally {
       trigSpy.mockRestore();
     }

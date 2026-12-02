@@ -42,9 +42,9 @@ export function autoActionNote(email) {
   if (classification === "marketing_newsletter") return newsletterActionNote(action);
   if (classification === "spam") return spamActionNote(action);
   if (classification === "regulatory") {
-    return action === "regulatory_alerted"
-      ? { text: "Owner alerted", needsReview: false }
-      : null;
+    if (action === "regulatory_alerted") return { text: "Owner alerted", needsReview: false };
+    if (action === "regulatory_alert_pending") return { text: "Alert retrying", needsReview: true };
+    return null;
   }
   const label = AUTO_ACTION_LABELS[classification];
   if (!label) return null;
