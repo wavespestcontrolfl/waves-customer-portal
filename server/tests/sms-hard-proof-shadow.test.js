@@ -73,10 +73,26 @@ describe('sms-hard-proof-shadow (Opus change-only guard + 2-week hard DB proof)'
       { ...baseCommitment, sms_context: { ...baseCommitment.sms_context, property_id: 'prop-2' } },
       firstOpen,
     );
+    const sigBookkeeping = witnessChangeSignature(
+      {
+        ...baseCommitment,
+        sms_context: {
+          ...baseCommitment.sms_context,
+          fulfillment_check: { verdict: 'open', retry_after: '2026-12-01T19:00:00Z' },
+          thread_check: { verdict: 'open' },
+          event_seen_at: '2026-12-01T17:00:00Z',
+          event_seen_customer_id: 'cust-1',
+          event_attempted_at: '2026-12-01T17:05:00Z',
+          event_attempted_through: '2026-12-01T17:05:00Z',
+        },
+      },
+      repeatOpen,
+    );
     expect(sigDescChanged).not.toBe(sig1);
     expect(sigEvidChanged).not.toBe(sig1);
     expect(sigPropChanged).not.toBe(sig1);
     expect(sigCtxChanged).not.toBe(sig1);
+    expect(sigBookkeeping).toBe(sig1);
   });
 
   test('evaluateHardDbProof matches deterministic witnesses by commitment kind', () => {

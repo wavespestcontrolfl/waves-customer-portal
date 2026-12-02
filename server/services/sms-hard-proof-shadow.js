@@ -74,11 +74,20 @@ function stableRecordForSignature(record) {
   });
 }
 
+const OMIT_CONTEXT_BOOKKEEPING_KEYS = new Set([
+  'fulfillment_check',
+  'thread_check',
+  'event_seen_at',
+  'event_seen_customer_id',
+  'event_attempted_at',
+  'event_attempted_through',
+]);
+
 function canonicalCommitmentContext(smsContext) {
   const ctx = smsContext && typeof smsContext === 'object' ? smsContext : {};
   const out = {};
   for (const key of Object.keys(ctx)) {
-    if (key !== 'fulfillment_check') out[key] = ctx[key];
+    if (!OMIT_CONTEXT_BOOKKEEPING_KEYS.has(key)) out[key] = ctx[key];
   }
   return canonicalizeValue(out);
 }
