@@ -121,7 +121,7 @@ function asksForNoTexts(body) {
 }
 
 const WRONG_NUMBER_SELF_ACTION = /\b(?:called|dialed|dialled|rang|texted|messaged|gave|entered|put|typed)\s+(?:the\s+|a\s+|you\s+the\s+|in\s+the\s+)?wrong\s+number\b/i;
-const WRONG_NUMBER_ADDRESSED_TO_US = /\b(?:you(?:'ve|\s+have|\s+got)?|u)\s+(?:called|dialed|dialled|rang|texted|messaged|have|got)\s+(?:the\s+|a\s+)?wrong\s+number\b/i;
+const WRONG_NUMBER_ADDRESSED_TO_US = /\b(?:you(?:'ve|'re|\s+(?:guys|folks|all|have|had|got|are|(?:must|may|might|could|would)(?:'ve|\s+have)))?|u)(?:\s+(?:just|still|already|actually|probably|clearly|obviously|accidentally|mistakenly|keep|kept))*\s+(?:called|dialed|dialled|rang|texted|texting|messaged|messaging|have|had|got)\s+(?:the\s+|a\s+)?wrong\s+number\b/i;
 
 const WRONG_NUMBER_PATTERNS = [
   /\bnot\s+(my|the)\s+number\b/i,

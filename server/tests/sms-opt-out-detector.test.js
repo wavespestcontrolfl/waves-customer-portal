@@ -148,6 +148,8 @@ describe('SMS opt-out detector', () => {
     'Sorry, you have the wrong number.',
     'You have the wrong person',
     'You called the wrong number',
+    'You just texted the wrong number',
+    'You guys accidentally dialed the wrong number',
     "You've got the wrong number",
     'Stop texting',
     'Stop texting me',
