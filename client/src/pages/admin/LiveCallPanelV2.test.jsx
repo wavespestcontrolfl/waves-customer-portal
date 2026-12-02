@@ -481,6 +481,74 @@ describe("LiveCallPanelV2", () => {
     expect(screen.queryByRole("button", { name: "Send Quote Now" })).not.toBeInTheDocument();
   });
 
+  it("retains pending flex attempt key across network error + reopen and invalidates open panel on poll target drift", async () => {
+    const baseCall = {
+      ...call(lines(2)),
+      copilot: {
+        actions_enabled: true,
+        action_context: {
+          customer_id: "cust-1",
+          property_id: "prop-1",
+          service_id: "svc-1",
+          service_type: "One-Time Pest Control Service",
+        },
+        route_slot_options: [{ date: "2026-12-02", window_start: "09:00", label: "Wed Dec 2 at 9 AM" }],
+        checklist: [],
+      },
+    };
+    const relinkedCall = {
+      ...baseCall,
+      copilot: {
+        ...baseCall.copilot,
+        action_context: { ...baseCall.copilot.action_context, customer_id: "cust-2", property_id: "prop-2" },
+      },
+    };
+    let livePoll = 0;
+    let bookAttempt = 0;
+    const flexKeys = [];
+    const fetchMock = vi.fn(async (url, opts) => {
+      if (String(url).endsWith("/live")) {
+        livePoll += 1;
+        return answer([livePoll >= 3 ? relinkedCall : baseCall]);
+      }
+      if (String(url).endsWith("/book")) {
+        bookAttempt += 1;
+        flexKeys.push(JSON.parse(opts.body).idempotencyKey);
+        if (bookAttempt === 1) throw new Error("timeout");
+        return { ok: true, status: 201, json: async () => ({ id: "svc-replayed", booked_slot: { date: "2026-12-02", window_start: "14:00" } }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<LiveCallPanelV2 />);
+    await flush();
+
+    // Open Flex Book, fail with network error, Cancel, reopen -> must reuse identical idempotencyKey
+    fireEvent.click(screen.getByTestId("live-call-flex-book-toggle"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Find & Book Best Slot" }));
+    });
+    await flush();
+    expect(screen.getByTestId("live-call-book-error")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByTestId("live-call-flex-book-toggle"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Find & Book Best Slot" }));
+    });
+    await flush();
+    expect(flexKeys).toHaveLength(2);
+    expect(flexKeys[0]).toBe(flexKeys[1]);
+
+    // Open Inline Book panel while cust-1 is active, then advance poll -> customer relinks -> open panel closes automatically
+    fireEvent.click(screen.getByRole("button", { name: "Book Wed Dec 2 at 9 AM" }));
+    expect(screen.getByTestId("live-call-inline-book")).toBeInTheDocument();
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    await flush();
+    expect(screen.queryByTestId("live-call-inline-book")).not.toBeInTheDocument();
+  });
+
   it("formats the running time as m:ss", () => {
     expect(elapsedLabel("2026-11-17T15:00:00.000Z", Date.parse("2026-11-17T15:57:05.000Z"))).toBe("57:05");
     expect(elapsedLabel("2026-11-17T15:03:00.000Z", NOW.getTime())).toBe("0:00");

@@ -237,7 +237,7 @@ async function loadCustomerBundle(customerId, callId, conn, now) {
     safeRead('properties', () => conn('customer_properties')
       .where({ customer_id: customerId, active: true })
       .limit(2)
-      .select('id', 'address_line1', 'address_line2', 'city', 'zip', 'latitude', 'longitude'), null),
+      .select('id', 'property_type', 'address_line1', 'address_line2', 'city', 'zip', 'latitude', 'longitude'), null),
     safeRead('next_visit', () => excludeHeld(conn('scheduled_services')
       .where({ customer_id: customerId })
       .whereIn('status', LIVE_VISIT_STATUSES)
@@ -674,11 +674,13 @@ function buildPrimaryCatalogFields(serviceMatches, recurringIntent = false) {
   };
 }
 
-function isAccountCommercial(account, primaryRow) {
+function isAccountCommercial(account, primaryRow, properties = null) {
   if (!account) return false;
   const { normalizePropertyType } = require('./pricing-engine/commercial-helpers');
   if (normalizePropertyType(account.property_type) === 'commercial') return true;
   if (normalizePropertyType(account.waveguard_tier) === 'commercial') return true;
+  const singleProp = Array.isArray(properties) && properties.length === 1 ? properties[0] : null;
+  if (normalizePropertyType(singleProp?.property_type) === 'commercial') return true;
   return /^commercial_/.test(String(primaryRow?.service_key || ''));
 }
 
@@ -689,7 +691,7 @@ function buildServiceContextFields({ serviceMatches, assist, assistFacts, caller
   return {
     property_id: pin?.propertyId || null,
     property_ambiguous: Boolean(account && (!pin || multiProps)),
-    is_commercial: isAccountCommercial(account, resolvePrimaryServiceRow(serviceMatches)),
+    is_commercial: isAccountCommercial(account, resolvePrimaryServiceRow(serviceMatches), properties),
     service_interest: inferredServiceInterest(assist, assistFacts, serviceMatches) || null,
     ...catalogFields,
     open_estimate_id: firstOpen?.id || null,

@@ -455,18 +455,19 @@ function extractCommittedSlot(json, fallbackDate = "", fallbackWindowStart = "")
   };
 }
 
-function InlineBookPanel({ callId, ctx, slot, onClose, onBooked }) {
+function InlineBookPanel({
+  callId, ctx, slot, getAttemptKey, clearAttemptKey, onClose, onBooked,
+}) {
   const [sendConfirm, setSendConfirm] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const serviceLabel = ctx.service_type || ctx.service_interest;
   const slotScope = `${slot.date}-${slot.window_start}-${slot.technician_id || "any"}-${ctx.service_id || ""}`;
-  const attemptKeyRef = useRef(makeAttemptKey(callId, slotScope));
-  useEffect(() => { attemptKeyRef.current = makeAttemptKey(callId, slotScope); }, [callId, slotScope]);
 
   const confirm = async () => {
     setSubmitting(true);
     setError(null);
+    const idempotencyKey = getAttemptKey(slotScope);
     try {
       const res = await postLiveBook(callId, {
         date: slot.date,
@@ -477,14 +478,16 @@ function InlineBookPanel({ callId, ctx, slot, onClose, onBooked }) {
         serviceType: serviceLabel,
         expectedCustomerId: ctx.customer_id || null,
         expectedPropertyId: ctx.property_id || null,
-        idempotencyKey: attemptKeyRef.current,
+        idempotencyKey,
         sendConfirmation: sendConfirm,
         sendConfirmationSms: sendConfirm,
       });
       if (!res.ok) {
+        if (res.status < 500) clearAttemptKey(slotScope);
         setError(res.json?.error || `Booking failed (HTTP ${res.status})`);
         return;
       }
+      clearAttemptKey(slotScope);
       onBooked(extractCommittedSlot(res.json, slot.date, slot.window_start));
     } catch {
       setError("Network error while booking slot.");
@@ -514,7 +517,9 @@ function InlineBookPanel({ callId, ctx, slot, onClose, onBooked }) {
   );
 }
 
-function FlexBookPanel({ callId, ctx, onClose, onBooked }) {
+function FlexBookPanel({
+  callId, ctx, getAttemptKey, clearAttemptKey, onClose, onBooked,
+}) {
   const [rangePreset, setRangePreset] = useState("today_tomorrow");
   const [daypart, setDaypart] = useState("any");
   const [sendConfirm, setSendConfirm] = useState(true);
@@ -522,14 +527,13 @@ function FlexBookPanel({ callId, ctx, onClose, onBooked }) {
   const [error, setError] = useState(null);
   const serviceLabel = ctx.service_type || ctx.service_interest;
   const flexScope = `flex-${rangePreset}-${daypart}-${ctx.service_id || ""}`;
-  const attemptKeyRef = useRef(makeAttemptKey(callId, flexScope));
-  useEffect(() => { attemptKeyRef.current = makeAttemptKey(callId, flexScope); }, [callId, flexScope]);
 
   const submitFlex = async () => {
     setSubmitting(true);
     setError(null);
     const today = etDateOffset(0);
     const dateTo = rangePreset === "today" ? today : etDateOffset(rangePreset === "next_3_days" ? 2 : 1);
+    const idempotencyKey = getAttemptKey(flexScope);
     try {
       const res = await postLiveBook(callId, {
         flexMode: true,
@@ -540,14 +544,16 @@ function FlexBookPanel({ callId, ctx, onClose, onBooked }) {
         serviceType: serviceLabel,
         expectedCustomerId: ctx.customer_id || null,
         expectedPropertyId: ctx.property_id || null,
-        idempotencyKey: attemptKeyRef.current,
+        idempotencyKey,
         sendConfirmation: sendConfirm,
         sendConfirmationSms: sendConfirm,
       });
       if (!res.ok) {
+        if (res.status < 500) clearAttemptKey(flexScope);
         setError(res.json?.error || `Flex booking failed (HTTP ${res.status})`);
         return;
       }
+      clearAttemptKey(flexScope);
       onBooked(extractCommittedSlot(res.json));
     } catch {
       setError("Network error during flex booking.");
@@ -791,21 +797,47 @@ function draftStillEligibleForPreview(call, previewId) {
   return openList.some((e) => e?.id === previewId && e?.status === "draft");
 }
 
+function bookingTargetChanged(snapCtx, liveState) {
+  if (!liveState.canInlineBook) return true;
+  return snapCtx.customer_id !== liveState.ctx.customer_id
+    || (snapCtx.property_id || null) !== (liveState.ctx.property_id || null)
+    || (snapCtx.service_id || null) !== (liveState.ctx.service_id || null);
+}
+
 function QuickActionsBar({ call, onActionComplete }) {
-  const [selectedSlot, setSelectedSlot] = useState(null);
-  const [flexOpen, setFlexOpen] = useState(false);
+  const [selectedBooking, setSelectedBooking] = useState(null);
+  const [flexBooking, setFlexBooking] = useState(null);
   const [bookedInfo, setBookedInfo] = useState(null);
   const [quotePreview, setQuotePreview] = useState(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState(null);
   const [quoteOutcome, setQuoteOutcome] = useState(null);
+  const pendingAttemptKeysRef = useRef({});
   const state = deriveQuickActionsState(call);
+
+  const getAttemptKey = useCallback((scope) => {
+    const mapKey = `${call.id}:${scope}`;
+    if (!pendingAttemptKeysRef.current[mapKey]) {
+      pendingAttemptKeysRef.current[mapKey] = makeAttemptKey(call.id, scope);
+    }
+    return pendingAttemptKeysRef.current[mapKey];
+  }, [call.id]);
+
+  const clearAttemptKey = useCallback((scope) => {
+    delete pendingAttemptKeysRef.current[`${call.id}:${scope}`];
+  }, [call.id]);
 
   useEffect(() => {
     if (quotePreview && !draftStillEligibleForPreview(call, quotePreview.id)) {
       setQuotePreview(null);
     }
-  }, [call, quotePreview]);
+    if (selectedBooking && bookingTargetChanged(selectedBooking.ctx, state)) {
+      setSelectedBooking(null);
+    }
+    if (flexBooking && bookingTargetChanged(flexBooking.ctx, state)) {
+      setFlexBooking(null);
+    }
+  }, [call, quotePreview, selectedBooking, flexBooking, state]);
 
   const openDraftPreview = async () => {
     setQuoteLoading(true);
@@ -837,8 +869,8 @@ function QuickActionsBar({ call, onActionComplete }) {
         quoteSent={Boolean(quoteOutcome && !quoteOutcome.partial)}
         quoteLoading={quoteLoading}
         onOpenDraftPreview={openDraftPreview}
-        onSelectSlot={(slot) => { setFlexOpen(false); setSelectedSlot(slot); }}
-        onToggleFlex={() => { setSelectedSlot(null); setFlexOpen((prev) => !prev); }}
+        onSelectSlot={(slot) => { setFlexBooking(null); setSelectedBooking({ slot, ctx: { ...state.ctx } }); }}
+        onToggleFlex={() => { setSelectedBooking(null); setFlexBooking((prev) => (prev ? null : { ctx: { ...state.ctx } })); }}
       />
       {bookedInfo && (
         <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-13 text-emerald-900 space-y-1" data-testid="live-call-book-success">
@@ -848,21 +880,25 @@ function QuickActionsBar({ call, onActionComplete }) {
           )}
         </div>
       )}
-      {selectedSlot && (
+      {selectedBooking && (
         <InlineBookPanel
           callId={call.id}
-          ctx={state.ctx}
-          slot={selectedSlot}
-          onClose={() => setSelectedSlot(null)}
-          onBooked={(info) => { setSelectedSlot(null); setBookedInfo(info); onActionComplete?.(); }}
+          ctx={selectedBooking.ctx}
+          slot={selectedBooking.slot}
+          getAttemptKey={getAttemptKey}
+          clearAttemptKey={clearAttemptKey}
+          onClose={() => setSelectedBooking(null)}
+          onBooked={(info) => { setSelectedBooking(null); setBookedInfo(info); onActionComplete?.(); }}
         />
       )}
-      {flexOpen && (
+      {flexBooking && (
         <FlexBookPanel
           callId={call.id}
-          ctx={state.ctx}
-          onClose={() => setFlexOpen(false)}
-          onBooked={(info) => { setFlexOpen(false); setBookedInfo(info); onActionComplete?.(); }}
+          ctx={flexBooking.ctx}
+          getAttemptKey={getAttemptKey}
+          clearAttemptKey={clearAttemptKey}
+          onClose={() => setFlexBooking(null)}
+          onBooked={(info) => { setFlexBooking(null); setBookedInfo(info); onActionComplete?.(); }}
         />
       )}
       {quoteError && <div className="text-12 text-red-700" data-testid="live-call-quote-error">{quoteError}</div>}

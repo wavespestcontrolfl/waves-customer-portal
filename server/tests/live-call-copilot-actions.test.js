@@ -282,6 +282,16 @@ describe('bookLiveCallSlot', () => {
     });
     expect(commercialRes.status).toBe(400);
 
+    const commercialPropRes = await bookLiveCallSlot({
+      callId: CALL_ID,
+      conn: makeFakeConn({
+        properties: [{ id: PROP_ID, property_type: 'commercial', address_line1: '500 Plaza Pkwy', city: 'Bradenton', zip: '34202', latitude: 27.49, longitude: -82.57 }],
+      }),
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service', expectedCustomerId: CUST_ID, expectedPropertyId: PROP_ID, idempotencyKey: 'k-comm-prop' },
+      deps: baseDeps,
+    });
+    expect(commercialPropRes.status).toBe(400);
+
     const multiPropRes = await bookLiveCallSlot({
       callId: CALL_ID,
       conn: makeFakeConn({

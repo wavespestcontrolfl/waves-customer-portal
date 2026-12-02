@@ -94,10 +94,11 @@ function isCallActiveLiveWindow(call, now) {
   return true;
 }
 
-function isCommercialAccount(customer, serviceKey = null) {
+function isCommercialAccount(customer, serviceKey = null, property = null) {
   if (!customer) return false;
   if (normalizePropertyType(customer.property_type) === 'commercial') return true;
   if (normalizePropertyType(customer.waveguard_tier) === 'commercial') return true;
+  if (normalizePropertyType(property?.property_type) === 'commercial') return true;
   return /^commercial_/.test(String(serviceKey || ''));
 }
 
@@ -132,14 +133,14 @@ async function resolveLiveCallCustomerContext(callId, conn, deps) {
   const properties = await conn('customer_properties')
     .where({ customer_id: customer.id, active: true })
     .limit(2)
-    .select('id', 'address_line1', 'city', 'zip', 'latitude', 'longitude');
+    .select('id', 'property_type', 'address_line1', 'city', 'zip', 'latitude', 'longitude');
   const safeProps = Array.isArray(properties) ? properties : [];
   const singleProperty = safeProps.length === 1 ? safeProps[0] : null;
   let propertyAmbiguous = safeProps.length > 1;
   if (!propertyAmbiguous && !deps?.skipSpeechAddressFence) {
     propertyAmbiguous = await speechIndicatesOtherProperty(call, singleProperty || customer, conn);
   }
-  const isCommercial = isCommercialAccount(customer);
+  const isCommercial = isCommercialAccount(customer, null, singleProperty);
   return { call, customer, properties: safeProps, singleProperty, propertyAmbiguous, isCommercial };
 }
 
