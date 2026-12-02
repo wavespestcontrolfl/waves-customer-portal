@@ -652,6 +652,73 @@ describe('syncBankFlows cutover & reversal behavior', () => {
     expect(readyPreview.bank_flows.would_reverse).toBe(1);
     expect(readyPreview.bank_flows.skipped).toBe(0);
   });
+
+  test('dates replacement Line 30 draw to match its cross-month operating reversal even when original month is unlocked', async () => {
+    const acc1010Id = '00000000-0000-4000-8000-000000001010';
+    const acc3100Id = '00000000-0000-4000-8000-000000003100';
+    const expId = '00000000-0000-4000-8000-000000000950';
+    const btId = '00000000-0000-4000-8000-000000000951';
+    const accounts = [
+      { id: acc1010Id, code: '1010', name: 'Checking', sub_type: 'checking', active: true, plaid_account_id: null },
+      { id: acc3100Id, code: '3100', name: 'Owner Draws', sub_type: 'equity', active: true, plaid_account_id: null },
+    ];
+    const bankRows = [
+      {
+        id: btId,
+        txn_date: '2026-12-03',
+        amount: '100.00',
+        direction: 'debit',
+        description: 'HOME INTERNET',
+        account_label: 'capital-one-checking-3965',
+        account_type: 'bank',
+        status: 'matched_expense',
+        matched_expense_id: expId,
+        suggestion: {},
+        irs_line: '30',
+        exp_updated_at: '2027-01-05T12:00:00Z',
+      },
+    ];
+    const makeBuilder = (table) => {
+      const state = { hasJoin: false };
+      const base = {
+        leftJoin: () => { state.hasJoin = true; return chain; },
+        join: () => { state.hasJoin = true; return chain; },
+        where: (a) => { if (typeof a === 'function') a.call(chain, chain); return chain; },
+        select: () => {
+          if (table === 'gl_accounts') return Promise.resolve(accounts);
+          if (table === 'gl_reconciliations') return Promise.resolve([{ account_id: acc1010Id, cutover_date: '2026-12-01' }]);
+          if (table === 'bank_transactions as bt' && state.hasJoin) return Promise.resolve(bankRows);
+          return Promise.resolve([]);
+        },
+        first: () => {
+          if (table === 'gl_journal_entries as orig' && state.hasJoin) {
+            return Promise.resolve({ rev_date: '2027-01-05' });
+          }
+          return Promise.resolve(null);
+        },
+      };
+      const chain = new Proxy(base, {
+        get(target, prop) {
+          if (prop === 'then') return undefined;
+          return prop in target ? target[prop] : () => chain;
+        },
+      });
+      return chain;
+    };
+    const conn = (t) => makeBuilder(t);
+    conn.raw = (s) => s;
+    conn.schema = { hasTable: () => Promise.resolve(true), hasColumn: () => Promise.resolve(true) };
+
+    const spy = jest.spyOn(plaidReconcile, 'buildBankFlowEntry');
+    try {
+      const preview = await syncSubledgersToGl({ fromDate: '2026-12-01', toDate: '2027-01-10', dryRun: true, conn });
+      expect(preview.bank_flows.would_post).toBe(1);
+      expect(preview.bank_flows.errors).toEqual([]);
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ entryDate: '2027-01-05' }));
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('reconciliation plaid_backed marker and /reconciliations/plaid-balances route', () => {

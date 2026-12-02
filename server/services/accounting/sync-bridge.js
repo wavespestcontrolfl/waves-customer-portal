@@ -3239,10 +3239,8 @@ async function syncSingleExpenseRow(exp, mapped, matchedVendor, matchedBankTxn, 
     const { bookedByCode, totalEntryCount } = await loadBookedExpenseState(trx, exp.id);
     if (totalEntryCount === 0) {
       if (!desired) return;
-      const lockedMonths = ctx.caches?.lockedMonths;
-      if (lockedMonths?.has(desired.entryDate.slice(0, 7)) && matchedBankTxn?.id
-        && await hasActiveGlEntry(trx, 'bank_flow', matchedBankTxn.id, ctx)) {
-        desired.entryDate = openOrToday(adjDate, lockedMonths, etDateString(new Date()));
+      if (matchedBankTxn?.id && await hasActiveGlEntry(trx, 'bank_flow', matchedBankTxn.id, ctx)) {
+        desired.entryDate = openOrToday(adjDate, ctx.caches?.lockedMonths, etDateString(new Date()));
       }
       await postOrPreview(desired, ctx, 'expenses', { connOverride: trx });
       return;
@@ -3499,10 +3497,8 @@ async function syncSingleMerchantRefundRow(row, mapped, matchedVendor, matchedEx
     const { bookedByCode, activeEntryCount, totalEntryCount } = await loadBookedExpenseRefundState(trx, row.id);
     if (activeEntryCount === 0) {
       const revKey = totalEntryCount === 0 ? keyBase : `${keyBase}:rev-${totalEntryCount}`;
-      const lockedMonths = ctx.caches?.lockedMonths;
-      const entryDateOverride = lockedMonths?.has(entryDate.slice(0, 7))
-        && await hasActiveGlEntry(trx, 'bank_flow', row.id, ctx)
-        ? openOrToday(adjDate, lockedMonths, etDateString(new Date()))
+      const entryDateOverride = await hasActiveGlEntry(trx, 'bank_flow', row.id, ctx)
+        ? openOrToday(adjDate, ctx.caches?.lockedMonths, etDateString(new Date()))
         : null;
       await postOrPreview(buildDesired(revKey, entryDateOverride), ctx, 'expenses', { connOverride: trx });
       return;
@@ -4300,28 +4296,34 @@ function resolveBankFlowDates(txnDate, bt, ctx, minOpenDate = null) {
   };
 }
 
-async function findPostCutoverReversedExpenseDate(conn, bt, cls, cutover, ctx = null) {
+async function dryRunPreviewReversalDate(conn, sourceType, sourceId, bt, cutover, requirePostCutover, ctx) {
+  if (!ctx?.dryRun) return null;
+  const activeId = await findActiveGlEntryId(conn, sourceType, sourceId);
+  if (!activeId || !ctx.caches?.seenPreviewKeys?.has(`reversal:${activeId}`)) return null;
+  const txnDate = dateCellText(bt.txn_date) || etDateString(new Date());
+  const rawDay = latestAdjustmentDate(txnDate, [bt.updated_at, bt.exp_updated_at]);
+  const revDate = openOrToday(rawDay, ctx.caches?.lockedMonths);
+  if (requirePostCutover && cutover && (!revDate || revDate <= cutover)) return null;
+  return revDate;
+}
+
+async function findReversedOperatingEntryDate(
+  conn, bt, cls, cutover, ctx = null, { requirePostCutover = false } = {},
+) {
   if (cls.kind !== 'home_office_draw' && cls.kind !== 'home_office_refund') return null;
-  const expDay = timestampToEtDate(bt.exp_updated_at);
-  if (!expDay || expDay <= cutover) return null;
   const sourceType = cls.kind === 'home_office_draw' ? 'expense' : 'expense_refund';
   const sourceId = cls.kind === 'home_office_draw' ? bt.matched_expense_id : bt.id;
   if (!sourceId) return null;
 
-  const row = await conn('gl_journal_entries as orig')
+  let q = conn('gl_journal_entries as orig')
     .join('gl_journal_entries as rev', 'rev.id', 'orig.reversed_by_entry_id')
-    .where({ 'orig.source_type': sourceType, 'orig.source_id': String(sourceId), 'rev.status': 'posted' })
-    .where('rev.entry_date', '>', cutover)
-    .orderBy('rev.entry_date', 'desc')
-    .first(conn.raw('rev.entry_date::text as rev_date'));
-  if (row?.rev_date) return dateCellText(row.rev_date);
-  if (ctx?.dryRun) {
-    const activeId = await findActiveGlEntryId(conn, sourceType, sourceId);
-    if (activeId && ctx.caches?.seenPreviewKeys?.has(`reversal:${activeId}`)) {
-      return expDay;
-    }
+    .where({ 'orig.source_type': sourceType, 'orig.source_id': String(sourceId), 'rev.status': 'posted' });
+  if (requirePostCutover && cutover) {
+    q = q.where('rev.entry_date', '>', cutover);
   }
-  return null;
+  const row = await q.orderBy('rev.entry_date', 'desc').first(conn.raw('rev.entry_date::text as rev_date'));
+  if (row?.rev_date) return dateCellText(row.rev_date);
+  return dryRunPreviewReversalDate(conn, sourceType, sourceId, bt, cutover, requirePostCutover, ctx);
 }
 
 async function hasBlockingOperatingEntry(conn, bt, cls, ctx) {
@@ -4456,13 +4458,13 @@ async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
       : SYSTEM_CODES.CHECKING_PRIMARY;
     const bankAcct = resolveBankTxnGlAccount(bt, plaidGlLookup, fallbackCode);
     const cutover = cutoverForBankFlow(cutovers, bankAcct, cls, ctx.caches?.accountsByCode);
-    let minOpenDate = null;
-    if (cutover && txnDate <= cutover) {
-      minOpenDate = await findPostCutoverReversedExpenseDate(conn, bt, cls, cutover, ctx);
-      if (!minOpenDate) {
-        ctx.stats.bank_flows.skipped += 1;
-        continue;
-      }
+    const isBeforeCutover = Boolean(cutover && txnDate <= cutover);
+    const minOpenDate = await findReversedOperatingEntryDate(
+      conn, bt, cls, cutover, ctx, { requirePostCutover: isBeforeCutover },
+    );
+    if (isBeforeCutover && !minOpenDate) {
+      ctx.stats.bank_flows.skipped += 1;
+      continue;
     }
     if (await hasBlockingOperatingEntry(conn, bt, cls, ctx)) {
       ctx.stats.bank_flows.skipped += 1;
