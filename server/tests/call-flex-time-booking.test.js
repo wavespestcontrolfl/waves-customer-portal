@@ -11,6 +11,7 @@ const {
   hasAgentCommitmentToBook,
   isFlexTimeCallEligible,
   selectAutoDispatchSlotForFlexCall,
+  prepareFlexBookingForCall,
   buildFlexTimeNote,
 } = require('../services/call-flex-time-booking');
 const { callFlexTimeAutoBookLive } = require('../config/feature-gates');
@@ -145,6 +146,18 @@ describe('hasAgentCommitmentToBook & isFlexTimeCallEligible', () => {
       meta: { call_summary: 'Caller asked Waves to find a time.' },
     });
     expect(hasAgentCommitmentToBook(callerAskedSummary, 'Caller: Can you find a time?')).toBe(false);
+
+    const definiteFalse = makeFlexExtraction({
+      scheduling: {
+        status: 'requested',
+        preferred_time_of_day: 'any',
+        requested_date_range_start: '2026-12-01',
+        requested_date_range_end: '2026-12-02',
+        definite_commitment: false,
+        scheduling_notes_raw: 'Agent said he would find a time.',
+      },
+    });
+    expect(hasAgentCommitmentToBook(definiteFalse, 'Agent: We will find a time.')).toBe(false);
 
     const afternoonSubPhrase = makeFlexExtraction({
       scheduling: {
@@ -333,6 +346,8 @@ describe('selectAutoDispatchSlotForFlexCall', () => {
       dateTo: '2026-12-02',
       dayStartHour: 8,
       dayEndHour: 17,
+      slotStepMinutes: 60,
+      everyStepStart: true,
       topN: 500,
     });
     expect(res).toEqual({
@@ -397,15 +412,121 @@ describe('selectAutoDispatchSlotForFlexCall', () => {
     })).toBe('[AI auto-booked flex window: agreed 2026-12-01..2026-12-02 (any); auto-dispatch picked 2026-12-02 16:00.]');
     expect(buildFlexTimeNote(null)).toBeNull();
   });
+
+  test('honors service-line map (filters unmapped techs and fails closed on line-map errors)', async () => {
+    const baseOpts = {
+      lat: 27.49,
+      lng: -82.55,
+      dateFrom: '2026-12-02',
+      dateTo: '2026-12-02',
+      preferredTimeOfDay: 'any',
+      now: new Date('2026-12-01T17:00:00.000Z'),
+      capabilityCategoryFn: () => 'pest',
+      loadCapabilityMapFn: async () => new Map(),
+      makeCapabilityFnImpl: () => () => 'qualified',
+      findAvailableSlotsFn: async () => ({
+        slots: [
+          { rank: 1, date: '2026-12-02', start_time: '09:00', end_time: '10:00', technician: { id: 'tech-other' } },
+          { rank: 2, date: '2026-12-02', start_time: '11:00', end_time: '12:00', technician: { id: 'tech-mapped' } },
+        ],
+      }),
+    };
+    const picked = await selectAutoDispatchSlotForFlexCall({
+      ...baseOpts,
+      lineTechnicianFn: async () => ({ mapped: true, line: 'pest', technicianId: 'tech-mapped' }),
+    });
+    expect(picked).toMatchObject({
+      reason: 'selected',
+      slot: { date: '2026-12-02', windowStart: '11:00', technicianId: 'tech-mapped' },
+    });
+
+    const noneMapped = await selectAutoDispatchSlotForFlexCall({
+      ...baseOpts,
+      lineTechnicianFn: async () => ({ mapped: true, line: 'pest', technicianId: null }),
+    });
+    expect(noneMapped).toEqual({ slot: null, reason: 'no_eligible_slot' });
+
+    const lineErr = await selectAutoDispatchSlotForFlexCall({
+      ...baseOpts,
+      lineTechnicianFn: async () => { throw new Error('line map down'); },
+    });
+    expect(lineErr).toEqual({ slot: null, reason: 'line_map_failed' });
+  });
+
+  test('restricts primary coordinate fallback when booked address differs from customer primary address', async () => {
+    const mockDb = (table) => {
+      if (table === 'scheduled_services') {
+        return {
+          where: () => ({ whereNot: () => ({ orderBy: () => ({ first: async () => null }) }) }),
+        };
+      }
+      if (table === 'customers') {
+        return {
+          where: () => ({
+            first: async () => ({
+              latitude: 27.49,
+              longitude: -82.55,
+              address_line1: '100 Palm Test Blvd',
+              address_line2: null,
+              city: 'Bradenton',
+              zip: '34205',
+            }),
+          }),
+        };
+      }
+      return { where: () => ({ first: async () => null }) };
+    };
+    const calls = [];
+    const differentPropertyOutcome = await prepareFlexBookingForCall({
+      conn: mockDb,
+      callId: 'call-diff-prop',
+      customerId: 'cust-1',
+      candidate: { dateFrom: '2026-12-02', dateTo: '2026-12-02', bounds: { label: 'any' } },
+      extraction: makeFlexExtraction(),
+      resolveLinkage: async () => ({
+        propertyId: null,
+        lat: null,
+        lng: null,
+        address: { line1: '200 Other Sample Ave', city: 'Sarasota', zip: '34232' },
+      }),
+      selectSlotFn: async (opts) => {
+        calls.push(opts);
+        return opts.lat == null ? { slot: null, reason: 'missing_coordinates' } : { slot: { date: '2026-12-02', windowStart: '10:00' } };
+      },
+    });
+    expect(differentPropertyOutcome).toEqual({ ok: false, reason: 'missing_coordinates' });
+    expect(calls[0].lat).toBeNull();
+
+    const matchingPrimaryOutcome = await prepareFlexBookingForCall({
+      conn: mockDb,
+      callId: 'call-same-prop',
+      customerId: 'cust-1',
+      candidate: { dateFrom: '2026-12-02', dateTo: '2026-12-02', bounds: { label: 'any' } },
+      extraction: makeFlexExtraction(),
+      resolveLinkage: async () => ({
+        propertyId: null,
+        lat: null,
+        lng: null,
+        address: { line1: '100 Palm Test Blvd', city: 'Bradenton', zip: '34205' },
+      }),
+      selectSlotFn: async () => ({ slot: { date: '2026-12-02', windowStart: '10:00', technicianId: null } }),
+    });
+    expect(matchingPrimaryOutcome).toMatchObject({ ok: true, flexSlot: { date: '2026-12-02', windowStart: '10:00' } });
+  });
 });
 
 describe('call-recording-processor wiring contracts', () => {
-  test('wires GATE_CALL_FLEX_TIME_AUTO_BOOK, preserves windowEnd duration, and sets customer_asked_time', () => {
+  test('wires GATE_CALL_FLEX_TIME_AUTO_BOOK, preserves windowEnd duration, passes leadId, places fallback outside confirmed block, and sets customer_asked_time', () => {
     const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
     expect(src).toContain('callFlexTimeAutoBookLive');
     expect(src).toContain('prepareFlexBookingForCall');
     expect(src).toContain('windowEnd = flexBookedSlot.windowEnd');
     expect(src).toContain('customer_asked_time: isAssessmentServiceRow(callBookingCatalogRow)');
+    expect(src).toContain('leadId,\n        candidate: v2FlexTimeCandidate');
+    const confirmedIdx = src.indexOf('if (CALL_EXTRACTION_V2_DRIVES_ROUTING && v2ApprovedExtraction && extracted.appointment_confirmed)');
+    const fallbackIdx = src.indexOf('if (v2FlexTimeCandidate) {\n      const flexBookedId = appointmentResult?.scheduledServiceId');
+    expect(confirmedIdx).toBeGreaterThan(-1);
+    expect(fallbackIdx).toBeGreaterThan(confirmedIdx);
     expect(src).toContain('} else if (extracted.appointment_confirmed && extracted.preferred_date_time && customerId && hasSpecificTime && canCreateAppointmentFromCall) {\n      // Declared OUTSIDE the try');
   });
 });

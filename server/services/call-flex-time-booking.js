@@ -95,7 +95,7 @@ function extractAgentTurnsText(transcription) {
 /** Verify Agent turns / staff-attributed notes reflect affirmative staff commitment rather than a caller request or conditional callback. */
 function hasAgentCommitmentToBook(extraction, transcription) {
   const scheduling = (extraction && extraction.scheduling) || {};
-  if (scheduling.agent_committed_booking === false) return false;
+  if (scheduling.agent_committed_booking === false || scheduling.definite_commitment === false) return false;
   const notesRaw = String(scheduling.scheduling_notes_raw || '');
   const summaryRaw = String((extraction && extraction.meta && extraction.meta.call_summary) || '');
   const transcriptText = String(transcription || '');
@@ -310,10 +310,43 @@ function validateSelectSlotInputs(opts, todayET) {
   return { numLat, numLng, bounds, searchDateFrom };
 }
 
+async function candidateMatchesLineMap(slot, opts) {
+  let picker = opts.lineTechnicianFn || null;
+  if (!picker) {
+    const lineTech = require('./scheduling/line-technician');
+    if (!lineTech.lineMapLive()) return { ok: true };
+    picker = (visit) => lineTech.pickLineTechnician(opts.conn || db, visit);
+  }
+  let pick;
+  try {
+    pick = await picker({
+      serviceId: opts.catalogRow ? opts.catalogRow.id : null,
+      serviceKey: opts.catalogRow ? opts.catalogRow.service_key : null,
+      serviceType: opts.serviceType || null,
+      customerId: opts.customerId || null,
+      leadId: opts.leadId || null,
+      date: slot.date,
+      windowStart: slot.windowStart,
+      windowEnd: slot.windowEnd,
+      durationMinutes: opts.duration,
+      lat: opts.lat,
+      lng: opts.lng,
+      zip: opts.zip || null,
+      excludeCustomerId: opts.customerId || null,
+      checkFree: true,
+    });
+  } catch {
+    return { ok: false, fatal: true, reason: 'line_map_failed' };
+  }
+  if (!pick || !pick.mapped) return { ok: true };
+  if (!pick.technicianId || !slot.technicianId) return { ok: false };
+  return { ok: String(pick.technicianId) === String(slot.technicianId) };
+}
+
 /**
  * Pick the highest-ranked auto-dispatch slot inside `[dateFrom, dateTo]` and `preferredTimeOfDay` bounds,
- * clamping past ranges to today ET, enforcing whole-hour starts, preserving full service duration ends,
- * respecting a 60-minute same-day ET buffer, and filtering deactivated technician capabilities.
+ * clamping past ranges to today ET, emitting hourly candidates, preserving full service duration ends,
+ * honoring service-line/territory mapping, enforcing a 60-minute same-day ET buffer, and filtering deactivated techs.
  */
 async function selectAutoDispatchSlotForFlexCall(opts = {}) {
   const now = opts.now || new Date();
@@ -336,6 +369,8 @@ async function selectAutoDispatchSlotForFlexCall(opts = {}) {
     topN: 500,
     dayStartHour: valid.bounds.dayStartHour,
     dayEndHour: valid.bounds.dayEndHour,
+    slotStepMinutes: 60,
+    everyStepStart: true,
     includeWeekends: hasWeekendInRange(valid.searchDateFrom, opts.dateTo),
     serviceType: opts.serviceType || undefined,
     serviceKey: opts.catalogRow ? opts.catalogRow.service_key : undefined,
@@ -351,10 +386,14 @@ async function selectAutoDispatchSlotForFlexCall(opts = {}) {
     category,
     capabilityFn,
   };
+  const lineCtx = { ...opts, lat: valid.numLat, lng: valid.numLng, duration };
   const candidates = Array.isArray(result && result.slots) ? result.slots : [];
   for (const candidate of candidates) {
     const picked = evaluateCandidateSlot(candidate, evalCtx);
-    if (picked) return { slot: picked, reason: 'selected' };
+    if (!picked) continue;
+    const lineCheck = await candidateMatchesLineMap(picked, lineCtx);
+    if (lineCheck.fatal) return { slot: null, reason: lineCheck.reason };
+    if (lineCheck.ok) return { slot: picked, reason: 'selected' };
   }
   return { slot: null, reason: 'no_eligible_slot' };
 }
@@ -390,20 +429,43 @@ function buildFlexTimeNote(flexSlot) {
   return `[AI auto-booked flex window: agreed ${range} (${flexSlot.preferredTimeOfDay}); auto-dispatch picked ${flexSlot.date} ${flexSlot.windowStart}.]`;
 }
 
-async function resolveFlexCoordinates(conn, customerId, resolveLinkage) {
-  if (typeof resolveLinkage === 'function') {
-    try {
-      const linkage = await resolveLinkage();
-      if (linkage && linkage.lat != null && linkage.lng != null) {
-        return { lat: linkage.lat, lng: linkage.lng };
-      }
-    } catch {
-      // Fall through to on-file customer coordinates.
-    }
+function linkageMatchesPrimary(linkageAddress, custGeo) {
+  if (!linkageAddress || !linkageAddress.line1) return true;
+  const { addressKey } = require('./customer-properties');
+  const targetKey = addressKey({
+    address_line1: linkageAddress.line1,
+    address_line2: linkageAddress.line2 || null,
+    city: linkageAddress.city || null,
+    zip: linkageAddress.zip || null,
+  });
+  return Boolean(targetKey && targetKey === addressKey(custGeo));
+}
+
+async function resolveLinkageSnapshot(resolveLinkage) {
+  if (typeof resolveLinkage !== 'function') return null;
+  try {
+    return await resolveLinkage();
+  } catch {
+    return null;
   }
-  if (!customerId) return { lat: null, lng: null };
-  const custGeo = await conn('customers').where({ id: customerId }).first('latitude', 'longitude');
-  return { lat: custGeo ? custGeo.latitude : null, lng: custGeo ? custGeo.longitude : null };
+}
+
+async function resolveFlexCoordinates(conn, customerId, resolveLinkage) {
+  const linkage = await resolveLinkageSnapshot(resolveLinkage);
+  if (linkage && linkage.holdReason) return { lat: null, lng: null, zip: null };
+  const linkageZip = (linkage && linkage.address && linkage.address.zip) || null;
+  if (linkage && linkage.lat != null && linkage.lng != null) {
+    return { lat: linkage.lat, lng: linkage.lng, zip: linkageZip };
+  }
+  if (!customerId) return { lat: null, lng: null, zip: linkageZip };
+  const custGeo = await conn('customers').where({ id: customerId })
+    .first('latitude', 'longitude', 'address_line1', 'address_line2', 'city', 'zip');
+  const hasCustCoords = custGeo && custGeo.latitude != null && custGeo.longitude != null;
+  const zip = linkageZip || (custGeo && custGeo.zip) || null;
+  if (!hasCustCoords || !linkageMatchesPrimary(linkage && linkage.address, custGeo)) {
+    return { lat: null, lng: null, zip: hasCustCoords ? linkageZip : zip };
+  }
+  return { lat: custGeo.latitude, lng: custGeo.longitude, zip };
 }
 
 function formatReusedFlexSlot(existing, candidate) {
@@ -432,12 +494,16 @@ async function prepareFlexBookingForCall(opts = {}) {
   const conn = opts.conn || db;
   const existing = await resolveExistingFlexVisit(conn, opts.callId);
   if (existing) return { ok: true, flexSlot: formatReusedFlexSlot(existing, opts.candidate) };
-  const { lat, lng } = await resolveFlexCoordinates(conn, opts.customerId, opts.resolveLinkage);
+  const { lat, lng, zip } = await resolveFlexCoordinates(conn, opts.customerId, opts.resolveLinkage);
   const catalog = opts.catalogRow || null;
   const candidate = opts.candidate || {};
   const picked = await (opts.selectSlotFn || selectAutoDispatchSlotForFlexCall)({
+    conn,
     lat,
     lng,
+    zip,
+    customerId: opts.customerId || null,
+    leadId: opts.leadId || null,
     durationMinutes: (catalog && catalog.default_duration_minutes) || opts.defaultDurationMinutes || 60,
     serviceType: opts.serviceType,
     catalogRow: catalog,

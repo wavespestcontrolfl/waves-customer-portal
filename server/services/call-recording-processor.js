@@ -20654,6 +20654,7 @@ const CallRecordingProcessor = {
         conn: db,
         callId: call.id,
         customerId,
+        leadId,
         candidate: v2FlexTimeCandidate,
         extraction: v2ApprovedExtraction || v2CanonicalExtraction,
         serviceType: callBookingCatalogRow?.name || serviceResolution.service || extracted.matched_service || null,
@@ -25160,10 +25161,13 @@ const CallRecordingProcessor = {
       } catch (rdErr) {
         logger.warn(`[call-proc] route_decisions outcome update failed for ${maskSid(callSid)}: ${rdErr.message}`);
       }
-      if (v2FlexTimeCandidate && bookedServiceId) {
+    }
+    if (v2FlexTimeCandidate) {
+      const flexBookedId = appointmentResult?.scheduledServiceId || null;
+      if (flexBookedId) {
         await demoteOpenTriageCards(db, call.id, ['not_confirmed', 'confirmed_without_start_time'], procToken)
           .catch((e) => logger.warn(`[call-proc] flex triage demotion failed for ${maskSid(callSid)}: ${e.code || e.name || 'db_error'}`));
-      } else if (v2FlexTimeCandidate && !bookedServiceId && !flexFallbackCardFiled) {
+      } else if (!flexFallbackCardFiled) {
         const snap = v2FlexTimeCandidate.triageSnapshot;
         if (!snap?.unneededCards?.has(v2FlexTimeCandidate.originalReason)) {
           await db('triage_items').insert(buildTriageItem({
