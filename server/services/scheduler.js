@@ -2244,6 +2244,21 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY 7:10 AM ET — Morning CEO Brief + Graduation Scoreboard. Internal
+  // admin bell only (never texts/emails customers; $0 DB read).
+  // =========================================================================
+  cron.schedule('10 7 * * *', async () => {
+    try {
+      await runExclusive('ceo-brief-morning', async () => {
+        const { postMorningCeoBrief } = require('./ceo-brief');
+        await postMorningCeoBrief();
+      });
+    } catch (err) {
+      logger.error(`[ceo-brief] morning cron failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // DAILY 4:20AM — Schedule quality alert reconciliation.
   // The legacy nightly Route-Tiers intra-day reorder pass (days 1-6) was
   // retired: the 4:40 AM Day Re-Plan owns intra-day ordering across days 1-14
@@ -4907,8 +4922,10 @@ function initScheduledJobs() {
   cron.schedule('0 5 * * *', async () => {
     logger.info('Running: Newsletter event normalization');
     try {
+      // runExclusive: a deploy-overlap instance would normalize the same
+      // batch again and double the Claude spend.
       const EventNormalizer = require('./event-normalizer');
-      await EventNormalizer.normalizeBatch();
+      await runExclusive('event-normalizer', () => EventNormalizer.normalizeBatch());
     } catch (err) {
       logger.error(`Event normalization failed: ${err.message}`);
     }
@@ -5950,7 +5967,8 @@ function initScheduledJobs() {
   // every estimate send path. Reads a handful of rows; off the :00 / :05
   // minutes the heavier jobs use.
   // =========================================================================
-  cron.schedule('4-59/10 * * * *', async () => {
+  // An explicit list: node-cron 3 reads `4-59/10` as minutes divisible by 10.
+  cron.schedule('4,14,24,34,44,54 * * * *', async () => {
     try {
       await runExclusive('assessment-estimate-closeout', async () => {
         const sweep = await require('./assessment-estimate-closeout').closeAssessmentsWithSentEstimates();
@@ -6297,7 +6315,8 @@ function initScheduledJobs() {
   // that would overlap this instance's still-running sweep.
   // =========================================================================
   let gratitudeSweepRunning = false;
-  cron.schedule('1-59/5 * * * *', async () => {
+  // An explicit list: node-cron 3 reads `1-59/5` as minutes divisible by 5.
+  cron.schedule('1,6,11,16,21,26,31,36,41,46,51,56 * * * *', async () => {
     if (!isEnabled('smsGratitudeReplies') || gratitudeSweepRunning) return;
     gratitudeSweepRunning = true;
     try {
@@ -6320,7 +6339,8 @@ function initScheduledJobs() {
   // that would overlap this instance's still-running sweep.
   // =========================================================================
   let unansweredSweepRunning = false;
-  cron.schedule('3-59/5 * * * *', async () => {
+  // An explicit list: node-cron 3 reads `3-59/5` as minutes divisible by 5.
+  cron.schedule('3,8,13,18,23,28,33,38,43,48,53,58 * * * *', async () => {
     const unanswered = require('./sms-unanswered-reply');
     // Runs while the variable is present at all: after a rollback to false it
     // still repairs answered-card labels, and sends nothing.
@@ -6350,7 +6370,8 @@ function initScheduledJobs() {
   // nothing with a message the first took; the in-process guard only skips an overlapping tick.
   // =========================================================================
   let portalDayAiRunning = false;
-  cron.schedule('4-59/5 * * * *', async () => {
+  // An explicit list: node-cron 3 reads `4-59/5` as minutes divisible by 5.
+  cron.schedule('4,9,14,19,24,29,34,39,44,49,54,59 * * * *', async () => {
     if (!require('../config/feature-gates').portalMessagesDayAiLive?.() || portalDayAiRunning) return;
     portalDayAiRunning = true;
     try {
@@ -7712,7 +7733,8 @@ function initScheduledJobs() {
   // =========================================================================
   // Saved visit packets outlive their creation gate. Resume through the
   // canonical member and effect claims after a process restart.
-  cron.schedule('2-57/5 * * * *', async () => {
+  // An explicit list: node-cron 3 reads `2-57/5` as minutes divisible by 5.
+  cron.schedule('2,7,12,17,22,27,32,37,42,47,52,57 * * * *', async () => {
     try {
       await runExclusive('visit-closeout-resume', () => require('./visit-completion-packets').resumePendingVisitCompletions());
     } catch (err) {
@@ -7777,13 +7799,14 @@ function initScheduledJobs() {
 
   // =========================================================================
   // PROPERTY ALERTS SWEEP (GATE_PROPERTY_ALERTS; off = shadow-log only)
-  // Daily 10:05 AM ET — bell + native push advisories (rain/skip-irrigation,
+  // Daily 10:06 AM ET — bell + native push advisories (rain/skip-irrigation,
   // clean-inspection reassurance). MUST stay mid-morning ET: notifyCustomer's
   // push path has no send-window fence of its own, so this schedule IS the
   // quiet-hours guarantee. Runs after the 4:40 weather sync so the rain
-  // window reads today's refreshed observed data.
+  // window reads today's refreshed observed data. 10:06, not 10:05: the
+  // pre-visit balance reminder owns 10:05.
   // =========================================================================
-  cron.schedule('5 10 * * *', async () => {
+  cron.schedule('6 10 * * *', async () => {
     try {
       // runExclusive: customer-facing bell/push sends — a deploy overlap
       // must not double-sweep (the ledger's unique dedupe key is the second

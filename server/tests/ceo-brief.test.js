@@ -1,0 +1,249 @@
+'use strict';
+
+const http = require('http');
+const express = require('express');
+const { INTERNAL_TEST_CUSTOMER_IDS } = require('../services/internal-test-customers');
+
+function makeChain(rows, spyLog = null) {
+  const chain = {
+    select: jest.fn(() => chain),
+    leftJoin: jest.fn(() => chain),
+    where: jest.fn(() => chain),
+    whereNotNull: jest.fn(() => chain),
+    whereNotIn: jest.fn((...args) => {
+      if (spyLog) spyLog.whereNotIn.push(args);
+      return chain;
+    }),
+    whereIn: jest.fn(() => chain),
+    whereNull: jest.fn((...args) => {
+      if (spyLog) spyLog.whereNull.push(args);
+      return chain;
+    }),
+    whereRaw: jest.fn((...args) => {
+      if (spyLog) spyLog.whereRaw.push(args);
+      return chain;
+    }),
+    distinct: jest.fn(() => chain),
+    pluck: jest.fn(async () => rows),
+    count: jest.fn(() => chain),
+    groupBy: jest.fn(() => chain),
+    orderBy: jest.fn(() => chain),
+    limit: jest.fn(() => chain),
+    then: (resolve, reject) => Promise.resolve(rows).then(resolve, reject),
+  };
+  return chain;
+}
+
+describe('ceo-brief service and route', () => {
+  beforeEach(() => {
+    jest.resetModules();
+  });
+
+  it('computes Mon-Thu range for mid-week dates cleanly', () => {
+    const { monThuRangeForDate } = require('../services/ceo-brief');
+    expect(monThuRangeForDate('2026-12-01')).toEqual({
+      startDate: '2026-11-30',
+      endDate: '2026-12-03',
+    });
+  });
+
+  it('resolves Tech #2 explicitly and never falls back to admin or arbitrary UUIDs', () => {
+    const { pickTechNumber2 } = require('../services/ceo-brief');
+    const admin = { id: 'admin-1', name: 'Adam', role: 'admin' };
+    const techA = { id: 'tech-a', name: 'Alex', role: 'technician' };
+    const techB = { id: 'tech-b', name: 'Blake', role: 'technician' };
+
+    expect(pickTechNumber2([admin], {})).toEqual({ tech: null, seatStatus: 'unassigned' });
+    expect(pickTechNumber2([admin, techA], {})).toEqual({ tech: techA, seatStatus: 'assigned' });
+    expect(pickTechNumber2([admin, techA, techB], {})).toEqual({ tech: null, seatStatus: 'ambiguous' });
+    expect(pickTechNumber2([admin, techA, techB], { CEO_BRIEF_TECH2_ID: 'tech-b' })).toEqual({ tech: techB, seatStatus: 'assigned' });
+    expect(pickTechNumber2([admin, techA], { CEO_BRIEF_TECH2_ID: 'tech-b' })).toEqual({ tech: null, seatStatus: 'unassigned' });
+  });
+
+  it('counts Tech #2 pest stops, delegates graduation to sms-graduation, filters Activity alerts, and opts FYI bell in', async () => {
+    const ssSpy = { whereNotIn: [], whereNull: [], whereRaw: [] };
+    const notifSpy = { whereNotIn: [], whereNull: [], whereRaw: [] };
+    const fakeDb = Object.assign(
+      jest.fn((table) => {
+        const key = typeof table === 'object' ? Object.values(table)[0] : String(table);
+        if (key === 'technicians') {
+          return makeChain([
+            { id: 1, name: 'Adam', role: 'admin', employment_status: 'active', field_dispatchable: true },
+            { id: 2, name: 'Tech Two', role: 'technician', employment_status: 'active', field_dispatchable: true },
+          ]);
+        }
+        if (key === 'scheduled_services') {
+          return makeChain([
+            { id: 10, visit_id: 'v1', customer_id: 'cust-1', service_type: 'Quarterly Pest Control', scheduled_date: '2026-11-30', estimated_price: 117 },
+            { id: 11, visit_id: 'v1', customer_id: 'cust-1', service_type: 'Pest & Rodent Control', scheduled_date: '2026-11-30', estimated_price: 117 }, // same visit_id -> 1 stop
+            { id: 12, visit_id: 'v2', customer_id: 'cust-2', service_type: 'Mosquito Barrier Treatment', scheduled_date: '2026-12-01', estimated_price: 99 },
+            { id: 13, visit_id: 'v3', customer_id: 'cust-3', service_type: 'Monthly Lawn Care Service', scheduled_date: '2026-12-02', estimated_price: 90 }, // excluded lawn
+            { id: 14, visit_id: 'v4', customer_id: 'cust-4', service_type: 'Pest Control Re-Service', scheduled_date: '2026-12-02', estimated_price: 0 }, // excluded always free
+            { id: 16, visit_id: 'v6', customer_id: 'cust-6', service_type: 'Waves Assessment', scheduled_date: '2026-12-02', estimated_price: 0 }, // excluded unpriced consultation
+            { id: 15, visit_id: 'v5', customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-03', estimated_price: 120 }, // excluded test
+          ], ssSpy);
+        }
+        if (key === 'agent_runs') {
+          return makeChain([
+            { workflow_id: 'draft_invoice_auto_send', result: 'succeeded', source_run_id: '1' },
+            { workflow_id: 'draft_invoice_auto_send', result: 'succeeded', source_run_id: '2' },
+            { workflow_id: 'call_estimate_auto_send', result: 'errored', error_message: 'SMTP 500', link: '/admin/estimates', source_run_id: '3', started_at: '2026-11-30T14:00:00Z' },
+          ]);
+        }
+        if (key === 'sms_intent_modes') {
+          return makeChain([
+            { intent: 'THANK_YOU', mode: 'suggest' },
+            { intent: 'JUDGE_BLOCKED', mode: 'suggest' },
+            { intent: 'AUTO_BLOCKED', mode: 'auto_send' },
+            { intent: 'AUTO_HEALTHY', mode: 'auto_send' },
+          ]);
+        }
+        if (key === 'message_drafts') {
+          return makeChain(['THANK_YOU', 'JUDGE_BLOCKED', 'AUTO_BLOCKED', 'AUTO_HEALTHY']);
+        }
+        if (key === 'agent_decisions') {
+          return makeChain([
+            { intent: 'THANK_YOU', status: 'accepted', prompt_version: 'v11', voice_profile_version: '3', count: 55 },
+            // 55 accepted on JUDGE_BLOCKED passes volume count but must still stay ready:false when judge backstop fails
+            { intent: 'JUDGE_BLOCKED', status: 'accepted', prompt_version: 'v11', voice_profile_version: '3', count: 55 },
+            { intent: 'AUTO_BLOCKED', status: 'accepted', prompt_version: 'v11', voice_profile_version: '3', count: 5 },
+            { intent: 'AUTO_HEALTHY', status: 'accepted', prompt_version: 'v11', voice_profile_version: '3', count: 55 },
+          ]);
+        }
+        if (key === 'notifications') {
+          return makeChain([
+            { id: 1, title: 'Alert A', body: 'Check billing body', link: '/admin/billing', metadata: { severity: 'broken' }, created_at: '2026-12-01T10:00:00Z' },
+            { id: 2, title: 'Alert B', body: 'Check route', link: '/admin/schedule', metadata: { severity: 'needs-you' }, created_at: '2026-12-01T09:00:00Z' },
+            { id: 3, title: 'Alert C', body: 'Check lead', link: '/admin/leads', metadata: { severity: 'needs-you' }, created_at: '2026-12-01T08:00:00Z' },
+            { id: 4, title: 'Alert D', body: 'Check estimate', link: '/admin/estimates', metadata: { severity: 'needs-you' }, created_at: '2026-12-01T07:00:00Z' },
+            { id: 5, title: 'Alert E', body: 'Extra alert', link: '/admin/invoices', metadata: { severity: 'needs-you' }, created_at: '2026-12-01T06:00:00Z' },
+          ], notifSpy);
+        }
+        return makeChain([]);
+      }),
+      { raw: jest.fn((sql) => sql) },
+    );
+
+    const realGraduation = jest.requireActual('../services/sms-graduation');
+    jest.doMock('../services/sms-graduation', () => ({
+      ...realGraduation,
+      resolveCohortVersions: jest.fn(() => ['v11']),
+      resolveVoiceProfilePin: jest.fn(async () => 3),
+      computeReadiness: jest.fn(async ({ intents }) => {
+        const m = new Map();
+        for (const item of intents) {
+          if (item.intent === 'THANK_YOU') {
+            m.set(item.intent, { eligible: true, nextRung: 'auto_send', eligibleFor: 'auto_send', blockers: [] });
+          } else if (item.intent === 'AUTO_BLOCKED') {
+            m.set(item.intent, {
+              eligible: true,
+              nextRung: null,
+              eligibleFor: null,
+              blockers: [],
+              autoSendHealth: { sendReady: false, blockers: ['Prompt cohort reset — rebuild judge samples.'] },
+            });
+          } else if (item.intent === 'AUTO_HEALTHY') {
+            m.set(item.intent, {
+              eligible: true,
+              nextRung: null,
+              eligibleFor: null,
+              blockers: [],
+              autoSendHealth: { sendReady: true, blockers: [] },
+            });
+          } else {
+            m.set(item.intent, { eligible: false, nextRung: 'auto_send', eligibleFor: null, blockers: ['Needs 30 live judge-scored drafts before auto_send.'] });
+          }
+        }
+        return m;
+      }),
+    }));
+
+    const realNotifications = jest.requireActual('../services/notification-service');
+    const notifyAdmin = jest.fn(async () => ({ id: 901 }));
+    jest.doMock('../services/notification-service', () => ({
+      _private: { excludeActivityOnlyFromBell: realNotifications._private.excludeActivityOnlyFromBell },
+      notifyAdmin,
+    }));
+
+    const { buildCeoBrief, postMorningCeoBrief } = require('../services/ceo-brief');
+    const now = new Date('2026-12-01T12:10:00Z');
+    const brief = await buildCeoBrief({ database: fakeDb, now });
+
+    expect(ssSpy.whereNotIn).toContainEqual(['status', ['cancelled', 'canceled', 'rescheduled', 'skipped']]);
+    expect(notifSpy.whereNull).toContainEqual(['done_at']);
+    expect(notifSpy.whereRaw).toContainEqual(["COALESCE(metadata->>'feed', '') <> 'activity'"]);
+
+    expect(brief.techNumber2.monThuPestStops).toBe(2);
+    expect(brief.techNumber2.gapToTarget).toBe(46);
+
+    const thankYou = brief.graduationScoreboard.find((g) => g.intent === 'THANK_YOU');
+    const judgeBlocked = brief.graduationScoreboard.find((g) => g.intent === 'JUDGE_BLOCKED');
+    const autoBlocked = brief.graduationScoreboard.find((g) => g.intent === 'AUTO_BLOCKED');
+    const autoHealthy = brief.graduationScoreboard.find((g) => g.intent === 'AUTO_HEALTHY');
+    expect(thankYou).toMatchObject({ reviewed: 55, approvalPct: 100, ready: true, eligibleFor: 'auto_send' });
+    expect(judgeBlocked).toMatchObject({ reviewed: 55, approvalPct: 100, ready: false, eligibleFor: null });
+    expect(autoBlocked).toMatchObject({
+      mode: 'auto_send',
+      ready: false,
+      blockers: ['Prompt cohort reset — rebuild judge samples.'],
+    });
+    expect(autoHealthy).toMatchObject({ mode: 'auto_send', ready: true, blockers: [] });
+    expect(brief.detailText).toContain('Graduation scoreboard: 2/4 intents meet readiness checks.');
+
+    expect(brief.exceptions).toHaveLength(5);
+    expect(brief.exceptions[1].detail).toBe('Check billing body');
+
+    const posted = await postMorningCeoBrief({ database: fakeDb, now });
+    expect(notifyAdmin).toHaveBeenCalledTimes(1);
+    const [cat, headline, why, opts] = notifyAdmin.mock.calls[0];
+    expect(cat).toBe('system');
+    expect(headline).toContain('System');
+    expect(why).toContain('Tech #2');
+    expect(opts.dedupeKey).toBe('ceo-brief:2026-12-01');
+    expect(posted.alert.id).toBe(901);
+  });
+
+  it('serves GET /api/admin/agents/ceo-brief with date validation via express + http', async () => {
+    const pass = (_req, _res, next) => next();
+    const buildCeoBrief = jest.fn(async ({ now }) => ({
+      briefDate: now.toISOString().slice(0, 10),
+      techNumber2: { monThuPestStops: 19, target: 48 },
+    }));
+
+    jest.doMock('../middleware/admin-auth', () => ({
+      adminAuthenticate: pass,
+      requireTechOrAdmin: pass,
+      requireAdmin: pass,
+    }));
+    jest.doMock('../services/lead-statuses', () => ({ scopeToProspects: jest.fn() }));
+    jest.doMock('../services/lead-attribution', () => ({}));
+    jest.doMock('../services/agent-activity', () => ({}));
+    jest.doMock('../services/model-switchboard', () => ({}));
+    jest.doMock('../services/agent-control/hub-read', () => ({}));
+    jest.doMock('../services/agent-control/run-index', () => ({}));
+    jest.doMock('../services/model-discovery', () => ({}));
+    jest.doMock('../services/intelligence-bar/ib-access', () => ({ ibFullAccess: jest.fn() }));
+    jest.doMock('../services/ceo-brief', () => ({ buildCeoBrief }));
+
+    const app = express();
+    app.use('/api/admin/agents', require('../routes/admin-agents'));
+    const server = await new Promise((resolve) => {
+      const s = http.createServer(app);
+      s.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const { port } = server.address();
+      const badRes = await fetch(`http://127.0.0.1:${port}/api/admin/agents/ceo-brief?date=not-a-date`);
+      expect(badRes.status).toBe(400);
+
+      const okRes = await fetch(`http://127.0.0.1:${port}/api/admin/agents/ceo-brief?date=2026-12-01`);
+      expect(okRes.status).toBe(200);
+      const body = await okRes.json();
+      expect(body.techNumber2).toEqual({ monThuPestStops: 19, target: 48 });
+      expect(buildCeoBrief).toHaveBeenCalledTimes(1);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});

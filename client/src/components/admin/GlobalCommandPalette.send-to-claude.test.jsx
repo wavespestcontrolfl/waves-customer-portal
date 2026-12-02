@@ -420,7 +420,7 @@ describe.each([['desktop', false], ['phone sheet', true]])('Send to Claude under
     const before = fetchMock.mock.calls.length;
     const baseFetch = fetchMock.getMockImplementation();
     fetchMock.mockImplementation((url, init) => (String(url).includes(`/tasks/${TASK}`) ? Promise.resolve(reply(200, task)) : baseFetch(url, init)));
-    fireEvent.click(screen.getByRole('button', { name: /Refresh/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Refresh/ }));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(before));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes(`/tasks/${TASK}?`))).toBe(true));
     expect(screen.getByText('Sent to Claude.')).toBeInTheDocument();

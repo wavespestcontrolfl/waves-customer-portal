@@ -230,10 +230,11 @@ it("keeps a reopened estimate booking draft while a cancelled booking refreshes"
   mount(1440);
   await screen.findByText("Synthetic Active");
   fireEvent.click(screen.getByRole("button", { name: "Schedule", exact: true }));
+  await waitFor(() => expect(appointmentModalState.props).not.toBeNull());
   const firstOnChange = appointmentModalState.props.onChange;
   act(() => appointmentModalState.props.onClose());
   fireEvent.click(screen.getByRole("button", { name: "Schedule", exact: true }));
-  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
 
   loadActive.mockReturnValueOnce(refresh.promise);
   act(() => firstOnChange({ id: "appointment-1" }, { background: true }));

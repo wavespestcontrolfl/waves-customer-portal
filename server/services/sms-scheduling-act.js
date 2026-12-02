@@ -402,9 +402,27 @@ async function moveVisit({ dbh, decisionId, offer, slot, visit, inboundSmsLogId,
  * → { executed: true, status: 'moved', date, start, end }
  *   or { executed: false, status?, reason }. Never throws.
  */
+function recordSchedulingMoveRun({ decisionId, visit, slot }) {
+  return require('./agent-control/auto-run-recorder').recordAutonomousRun({
+    workflowId: 'sms_scheduling_act_move',
+    sourceRunId: `sms-move:${decisionId}`,
+    idempotencyKey: `sms-move:${decisionId}`,
+    summary: `Moved visit ${visit.id} to ${slot.date} ${slot.start}`,
+    link: '/admin/schedule',
+    disposition: 'applied',
+  });
+}
+
+function hasValidMoveInput({ decisionId, offer, slot, visit, inboundSmsLogId }) {
+  return Boolean(
+    decisionId && offer?.kind === 'move_visit' && offer.scheduled_service_id
+    && slot?.date && slot?.start && visit && inboundSmsLogId,
+  );
+}
+
 async function executeMove({ decisionId, offer, slot, visit, inboundSmsLogId, repliedAt, liveWebhook, fromPhone, accountHolderPhone, now = new Date(), dbh = db, deps = {} } = {}) {
   if (!actMoveLive()) return { executed: false, reason: 'gate_off' };
-  if (!decisionId || offer?.kind !== 'move_visit' || !offer.scheduled_service_id || !slot?.date || !slot?.start || !visit || !inboundSmsLogId) {
+  if (!hasValidMoveInput({ decisionId, offer, slot, visit, inboundSmsLogId })) {
     return { executed: false, reason: 'missing_input' };
   }
   let claimed = false;
@@ -414,6 +432,7 @@ async function executeMove({ decisionId, offer, slot, visit, inboundSmsLogId, re
     const outcome = await moveVisit({ dbh, decisionId, offer, slot, visit, inboundSmsLogId, repliedAt, liveWebhook, fromPhone, accountHolderPhone, now, deps });
     if (!outcome.executed) await closeClaim(dbh, decisionId, 'refused', { reason: outcome.reason, detail: outcome.detail || null });
     logger.info(`[sms-scheduling-act] decision ${decisionId} → ${outcome.executed ? 'moved' : `refused (${outcome.reason})`}`);
+    if (outcome.executed) await recordSchedulingMoveRun({ decisionId, visit, slot });
     return outcome;
   } catch (err) {
     const code = errorCode(err);

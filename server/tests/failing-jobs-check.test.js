@@ -184,9 +184,10 @@ describe('runFailingJobsCheck', () => {
   });
 });
 
-// The fixed or hourly crons (a plain minute list: no wildcard, no step) in
-// scheduler.js that fire at hour:minute. Day fields are ignored, so a monthly
-// job at that time counts too.
+// The fixed or hourly crons (a plain minute list — excluding sub-hourly
+// polling lists of 6+ minutes across every hour written out for node-cron 3)
+// in scheduler.js that fire at hour:minute. Day fields are ignored, so a
+// monthly job at that time counts too.
 function fixedCronsAt(src, hour, minute) {
   const has = (field, value, max) => field.split(',').some((part) => {
     const [range, stepText] = part.split('/');
@@ -199,7 +200,9 @@ function fixedCronsAt(src, hour, minute) {
   return [...src.matchAll(/cron\.schedule\('([^']+)'/g)].map((m) => m[1]).filter((expr) => {
     const f = expr.trim().split(/\s+/);
     const [m, h] = f.length === 6 ? [f[1], f[2]] : [f[0], f[1]];
-    return /^[\d,]+$/.test(m) && has(m, minute, 59) && has(h, hour, 23);
+    if (!/^[\d,]+$/.test(m)) return false;
+    if (h === '*' && m.split(',').length >= 6) return false;
+    return has(m, minute, 59) && has(h, hour, 23);
   });
 }
 

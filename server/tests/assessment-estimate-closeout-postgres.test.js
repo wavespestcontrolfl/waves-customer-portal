@@ -129,7 +129,7 @@ describe('source contracts', () => {
   const path = require('path');
   test('the sweep runs every ten minutes under its own lock, and is called from exactly one place', () => {
     const scheduler = fs.readFileSync(path.join(__dirname, '../services/scheduler.js'), 'utf8');
-    expect(scheduler).toMatch(/cron\.schedule\('4-59\/10 \* \* \* \*', async \(\) => \{\s*try \{\s*await runExclusive\('assessment-estimate-closeout', async \(\) => \{\s*const sweep = await require\('\.\/assessment-estimate-closeout'\)\.closeAssessmentsWithSentEstimates\(\);/);
+    expect(scheduler).toMatch(/cron\.schedule\('4,14,24,34,44,54 \* \* \* \*', async \(\) => \{\s*try \{\s*await runExclusive\('assessment-estimate-closeout', async \(\) => \{\s*const sweep = await require\('\.\/assessment-estimate-closeout'\)\.closeAssessmentsWithSentEstimates\(\);/);
     expect(scheduler.match(/closeAssessmentsWithSentEstimates\(/g)).toHaveLength(1);
   });
   test('the close always asks for the backfill posture — one constant request per visit, time on site unknown', () => {

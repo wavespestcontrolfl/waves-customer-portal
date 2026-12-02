@@ -42,9 +42,9 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminUser } from "../../lib/adminAuth";
 import { adminFetch } from "../../lib/adminFetch";
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
-import DispatchBoardPage from "./DispatchBoardPage";
-import DayScorecardPanel from "../../components/dispatch/DayScorecardPanel";
 
+const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
+const DayScorecardPanel = lazyPanel(() => import("../../components/dispatch/DayScorecardPanel"));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
 
 const TAB_KEY = "tab";
@@ -193,12 +193,6 @@ export default function AdminDispatchPage() {
           <div role="status" className="text-14 text-ink-tertiary p-10 text-center">
             Loading schedule…
           </div>
-        ) : tab === TABS.BOARD ? (
-          <DispatchBoardPage />
-        ) : tab === TABS.SCORECARD ? (
-          <div className="p-4">
-            <DayScorecardPanel />
-          </div>
         ) : (
           <Suspense
             fallback={
@@ -207,11 +201,18 @@ export default function AdminDispatchPage() {
               </div>
             }
           >
-            {" "}
-            <DispatchPageV2
-              activeTab={innerActiveTabFor(tab)}
-              setOpenCreateHandler={setOpenCreateHandler}
-            />{" "}
+            {tab === TABS.BOARD ? (
+              <DispatchBoardPage />
+            ) : tab === TABS.SCORECARD ? (
+              <div className="p-4">
+                <DayScorecardPanel />
+              </div>
+            ) : (
+              <DispatchPageV2
+                activeTab={innerActiveTabFor(tab)}
+                setOpenCreateHandler={setOpenCreateHandler}
+              />
+            )}
           </Suspense>
         )}
       </div>{" "}

@@ -28,6 +28,7 @@ const STAGES = new Set([
 const TIERS = new Set(["all", "Platinum", "Gold", "Silver", "Bronze", "One-Time", "none"]);
 const LAST_VISITED = new Set(["all", "30", "90", "180", "never"]);
 const CARDS = new Set(["all", "has", "none"]);
+const HOME_NOTES = new Set(["all", "missing", "has"]);
 const SORTS = new Set([
   "name",
   "lastName",
@@ -87,6 +88,7 @@ export const CUSTOMER_TABLE_VIEW_DEFAULTS = {
   filterHasBalance: false,
   filterLastVisited: "all",
   filterCards: "all",
+  filterHomeNotes: "all",
   pageSize: 100,
   visibleColumns: ALL_CUSTOMER_TABLE_COLUMNS,
   page: 1,
@@ -105,6 +107,7 @@ export function normalizeCustomerTableViewState(value) {
     filterHasBalance: candidate.filterHasBalance === true,
     filterLastVisited: fromSet(candidate.filterLastVisited, LAST_VISITED, "all"),
     filterCards: fromSet(candidate.filterCards, CARDS, "all"),
+    filterHomeNotes: fromSet(candidate.filterHomeNotes, HOME_NOTES, "all"),
     pageSize: PAGE_SIZES.has(Number(candidate.pageSize)) ? Number(candidate.pageSize) : 100,
     visibleColumns: normalizeTableColumns(candidate.visibleColumns, CUSTOMER_TABLE_COLUMNS),
   };

@@ -34,30 +34,85 @@ const BANK_NOT_A_PAYMENT_RE = /\b(?:return(?:ed)?|revers(?:al|ed)|refund(?:ed)?|
 const BANK_RECEIVED_RE = /^zelle\s+(?:money\s+)?(?:received|payment|transfer)\s+from\s+(.+)$/i;
 // A trailing reference some banks append ("… Conf# AB12CD", "…; Ref 123").
 const BANK_TRAILER_RE = /\s*(?:[;|].*|\s(?:conf(?:irmation)?|ref(?:erence)?)\b.*)$/i;
+// Words that appear in bank, transfer, merchant, or business credit lines on
+// checking accounts whose Plaid FDX feed drops the "Zelle" prefix and emits
+// bare strings (e.g. "Capital One Bank", "Monthly Interest Paid", "Home Depot").
+const BANK_NON_PERSON_RE = /\b(?:interest|paypal|venmo|cash\s*app|cash\s*added|check|deposit|mobile|transfer|ach|direct\s*dep(?:osit)?|payroll|dividend|rewards?|bonus|rebate|adjustment|credit|debit|stripe|square|atm|wire|fee|bank|capital\s*one|chase|wells\s*fargo|bofa|citibank|navy\s*federal|usaa|truist|pnc|regions|suntrust|fcu|credit\s*union|treasury|irs|ssa|tax|unemployment|insurance|mortgage|loan|escrow|settlement|payout|withdrawal|online|payment|billing|autopay|auto\s*pay|merchant|pos|purchase|store|market|pharmacy|grocery|amazon|walmart|target|costco|home\s*depot|lowes|lowe's|apple|google|uber|lyft|doordash|instacart|llc|inc|corp|ltd|co|company|enterprises|services|solutions|holdings|group|partners|associates|properties|management|pest|control|lawn)\b/i;
+const BARE_PERSON_CHARS_RE = /^[A-Za-zÀ-ÖØ-öø-ÿ.' -]+$/;
+
+const tidyBankText = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+
+function parseBareNameAccounts(raw) {
+  if (raw instanceof Set) {
+    return new Set([...raw].map((v) => String(v || '').trim().toLowerCase()).filter(Boolean));
+  }
+  return new Set(String(raw || '').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean));
+}
+
+function isBareNameAccount(row, bareNameAccounts) {
+  if (!(bareNameAccounts instanceof Set) || bareNameAccounts.size === 0) return false;
+  const label = String(row?.account_label || '').trim().toLowerCase();
+  return !!label && bareNameAccounts.has(label);
+}
+
+function isBareNameAllowed(row, { bareNameAccounts, allowBareName } = {}) {
+  return allowBareName === true || isBareNameAccount(row, bareNameAccounts);
+}
+
+// A bare person-name string emitted by Plaid FDX on configured checking
+// accounts ("PAT DOE", "Mary Ann Jones", "José Nuñez"), rejecting single-word
+// tokens, digits, and bank/merchant/corporate wording.
+function parseBarePersonName(text) {
+  const t = tidyBankText(text);
+  if (!t || t.length > 80 || /\d/.test(t) || !BARE_PERSON_CHARS_RE.test(t)) return null;
+  if (BANK_ZELLE_RE.test(t) || BANK_NOT_A_PAYMENT_RE.test(t) || BANK_NON_PERSON_RE.test(t)) return null;
+  const words = t.split(/\s+/).filter(Boolean);
+  if (words.length < 2 || words.length > 5) return null;
+  const substantial = words.filter((w) => w.replace(/[.'-]/g, '').length >= 2);
+  if (substantial.length < 2) return null;
+  return properCase(t);
+}
 
 // The line that names the Zelle transfer, or null when neither field does.
-function bankZelleText({ original_description: original, description } = {}) {
-  const tidy = (v) => String(v || '').replace(/\s+/g, ' ').trim();
-  for (const text of [tidy(original), tidy(description)]) {
+// On configured bare-name accounts (ZELLE_BARE_NAME_ACCOUNTS) or historical
+// bare-name notices (allowBareName), a line with no explicit "Zelle" wording
+// that parses as a person name is also accepted.
+function bankZelleText(row = {}, opts = {}) {
+  const { original_description: original, description } = row || {};
+  for (const text of [tidyBankText(original), tidyBankText(description)]) {
     if (BANK_ZELLE_RE.test(text)) return text;
   }
-  return null;
+  if (!isBareNameAllowed(row, opts)) return null;
+  const candidate = tidyBankText(original) || tidyBankText(description);
+  return parseBarePersonName(candidate) ? candidate : null;
 }
 
 // A staged credit that reads as a Zelle payment someone sent us.
-function isZelleBankCredit(row = {}) {
-  const text = bankZelleText(row);
+function isZelleBankCredit(row = {}, opts = {}) {
+  const text = bankZelleText(row, opts);
   return !!text && !BANK_NOT_A_PAYMENT_RE.test(text);
 }
 
 // The payer on a "Zelle money received from …" line, or null when the line
 // does not name one in that shape.
 function parseZelleBankPayer(text) {
-  const m = String(text || '').replace(/\s+/g, ' ').trim().match(BANK_RECEIVED_RE);
+  const m = tidyBankText(text).match(BANK_RECEIVED_RE);
   if (!m) return null;
   const name = m[1].replace(BANK_TRAILER_RE, '').trim().slice(0, PAYER_MAX);
   if (!name) return null;
   return name.includes('@') ? name.toLowerCase() : properCase(name);
+}
+
+// Payer extraction for a bank row: explicit Zelle wording takes priority (and
+// never falls back to bare-name parsing if a line literally mentions "Zelle"),
+// then bare person names on configured bare-name accounts or historical
+// bare-name notices.
+function parseBankZellePayer(row = {}, opts = {}) {
+  const explicit = bankZelleText(row);
+  if (explicit) return parseZelleBankPayer(explicit);
+  if (!isBareNameAllowed(row, opts)) return null;
+  const candidate = tidyBankText(row?.original_description) || tidyBankText(row?.description);
+  return parseBarePersonName(candidate);
 }
 
 // Authentication-Results header parsing (RFC 8601), shared with inbox hygiene:
@@ -108,4 +163,7 @@ module.exports = {
   bankZelleText,
   isZelleBankCredit,
   parseZelleBankPayer,
+  parseBareNameAccounts,
+  parseBarePersonName,
+  parseBankZellePayer,
 };

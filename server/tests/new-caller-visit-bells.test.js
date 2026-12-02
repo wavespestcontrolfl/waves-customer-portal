@@ -189,9 +189,12 @@ describe('the sweep', () => {
 
   test('the scheduler runs it every 10 minutes under its own lock, checking the gate each tick', () => {
     const src = fs.readFileSync(path.join(__dirname, '../services/scheduler.js'), 'utf8');
-    const at = src.indexOf("cron.schedule('4,14,24,34,44,54 * * * *'");
+    const lockAt = src.indexOf("runExclusive('new-caller-visit-bells'");
+    expect(lockAt).toBeGreaterThan(-1);
+    const at = src.lastIndexOf("cron.schedule('", lockAt);
     expect(at).toBeGreaterThan(-1);
     const job = src.slice(at, src.indexOf('}, { timezone', at));
+    expect(job).toContain("cron.schedule('4,14,24,34,44,54 * * * *'");
     expect(job).toContain("isEnabled('newCallerBooking')");
     expect(job).toContain("runExclusive('new-caller-visit-bells'");
     expect(job).toContain("require('./booking/new-caller-visit-bells').runNewCallerVisitBells()");

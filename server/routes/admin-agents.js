@@ -13,6 +13,7 @@ const modelDiscovery = require('../services/model-discovery');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { addETDays, etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
+const { validDateOnly } = require('../utils/date-only');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -2137,6 +2138,33 @@ router.post('/pathology/proposals/:id/review', requireAdmin, async (req, res, ne
     res.json({ status: result.status });
   } catch (err) {
     next(err);
+  }
+});
+
+// GET /ceo-brief — 7 AM executive brief payload (Tech #2 Mon-Thu pest stops
+// vs 48/wk, yesterday's agent_runs wins, 30d Graduation Scoreboard, <=5 exceptions).
+router.get('/ceo-brief', async (req, res, next) => {
+  try {
+    let targetNow = new Date();
+    if (req.query.date != null && String(req.query.date).trim() !== '') {
+      const dateStr = String(req.query.date).trim();
+      if (!validDateOnly(dateStr)) {
+        return res.status(400).json({ error: 'date must be YYYY-MM-DD' });
+      }
+      const parsed = parseETDateTime(`${dateStr}T12:00:00`);
+      if (!Number.isFinite(parsed.getTime()) || etDateString(parsed) !== dateStr) {
+        return res.status(400).json({ error: 'invalid calendar date' });
+      }
+      targetNow = parsed;
+    }
+    const { buildCeoBrief } = require('../services/ceo-brief');
+    const brief = await buildCeoBrief({ now: targetNow });
+    return res.json({
+      generatedAt: new Date().toISOString(),
+      ...brief,
+    });
+  } catch (err) {
+    return next(err);
   }
 });
 

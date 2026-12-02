@@ -1,0 +1,90 @@
+// node-cron 3 reads a stepped range such as '4-59/10' as "values in the range
+// divisible by the step" (10,20,30,40,50), not "start at 4, every 10". Five
+// offset sweeps were written that way and all fired on :05/:10/... instead of
+// their offset minutes. They are explicit minute lists now; this suite checks
+// each one against node-cron's own matcher and keeps the stepped form out.
+jest.mock('../utils/scheduled-cron', () => ({
+  schedule: jest.fn(), scheduleTimeout: jest.fn(), scheduleInterval: jest.fn(),
+}));
+jest.mock('../models/db', () => {
+  const db = jest.fn(() => ({ where() { return this; }, del: jest.fn().mockResolvedValue(0) }));
+  db.raw = jest.fn().mockResolvedValue({ rows: [] });
+  db.fn = { now: jest.fn() };
+  return db;
+});
+jest.mock('../services/twilio', () => ({}));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(), gateEnvValue: jest.fn(() => false), logGateStatus: jest.fn() }));
+jest.mock('../utils/cron-lock', () => ({ runExclusive: jest.fn(async (_key, task) => task()), settleDeadRunningJobs: jest.fn(async () => []) }));
+jest.mock('../services/auto-dispatch', () => ({ runAutoDispatch: jest.fn() }));
+jest.mock('../services/auto-dispatch/audit', () => ({ flagUnplacedVisits: jest.fn() }));
+jest.mock('../services/time-tracking-crons', () => ({ initTimeTrackingCrons: jest.fn() }));
+jest.mock('../services/equipment-crons', () => ({ initEquipmentCrons: jest.fn() }));
+jest.mock('../services/bouncie-mileage-crons', () => ({ initBouncieMileageCrons: jest.fn() }));
+jest.mock('../services/analytics/ga4-crons', () => ({ initGA4Crons: jest.fn() }));
+jest.mock('../services/event-normalizer', () => ({ normalizeBatch: jest.fn().mockResolvedValue({}) }));
+
+const TimeMatcher = require('node-cron/src/time-matcher');
+const cron = require('../utils/scheduled-cron');
+const { isEnabled } = require('../config/feature-gates');
+const { runExclusive } = require('../utils/cron-lock');
+const { initScheduledJobs } = require('../services/scheduler');
+
+function firingMinutes(expression) {
+  const matcher = new TimeMatcher(expression);
+  const minutes = [];
+  for (let minute = 0; minute < 60; minute += 1) {
+    if (matcher.match(new Date(2026, 0, 6, 10, minute, 0))) minutes.push(minute);
+  }
+  return minutes;
+}
+
+function registrationFor(marker) {
+  const matches = cron.schedule.mock.calls.filter(([, callback]) => callback.toString().includes(marker));
+  expect(matches).toHaveLength(1);
+  return matches[0];
+}
+
+const offsets = (start, step) => Array.from({ length: Math.ceil((60 - start) / step) }, (_, i) => start + i * step);
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  isEnabled.mockImplementation((name) => name === 'cronJobs');
+  initScheduledJobs();
+});
+
+test.each([
+  ['assessment-estimate-closeout', offsets(4, 10)],
+  ['processGratitudeAutoSendCandidates', offsets(1, 5)],
+  ['sms-unanswered-reply', offsets(3, 5)],
+  ['portal-messages-day-ai', offsets(4, 5)],
+  ['resumePendingVisitCompletions', offsets(2, 5)],
+])('the %s sweep fires on exactly its offset minutes', (marker, minutes) => {
+  const [expression] = registrationFor(marker);
+  expect(firingMinutes(expression)).toEqual(minutes);
+});
+
+test('no registered schedule uses a stepped range node-cron 3 misreads', () => {
+  const misread = cron.schedule.mock.calls.map(([expression]) => expression).filter((expression) =>
+    expression.split(/\s+/).some((field) => field.split(',').some((part) => {
+      const ranged = /^(\d+)-(\d+)\/(\d+)$/.exec(part);
+      if (ranged) return Number(ranged[1]) % Number(ranged[3]) !== 0;
+      return /^\d+\/\d+$/.test(part);
+    })));
+  expect(misread).toEqual([]);
+});
+
+test('the property alerts sweep no longer shares 10:05 with the pre-visit balance reminder', () => {
+  expect(registrationFor('PrevisitBalanceReminder')[0]).toBe('5 10 * * *');
+  expect(registrationFor('runPropertyAlertsSweep')[0]).toBe('6 10 * * *');
+  const dailyAt1006 = cron.schedule.mock.calls.filter(([expression]) => expression === '6 10 * * *');
+  expect(dailyAt1006).toHaveLength(1);
+});
+
+test('the 5 AM event normalizer runs under its own cron lease', async () => {
+  const [expression, callback] = registrationFor('normalizeBatch');
+  expect(expression).toBe('0 5 * * *');
+  await callback();
+  expect(runExclusive).toHaveBeenCalledWith('event-normalizer', expect.any(Function));
+  expect(require('../services/event-normalizer').normalizeBatch).toHaveBeenCalledTimes(1);
+});

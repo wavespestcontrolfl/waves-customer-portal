@@ -8222,7 +8222,11 @@ days ahead so it never goes stale; cached 1 day).
 `track_view_token` is the ONLY gate (`TOKEN_RE` format) plus a 120 req/min
 rate limit. In ANY state it returns the customer property block — first name,
 service address (line1/line2), lat/lng — and a top-level `prepToken`,
-independent of tracker state. It uses the newest linked project's token
+independent of tracker state. For the holder's token only (never for
+`scope: 'visit_recipient'`), `tech` also carries an additive fail-closed
+`isNewTechForCustomer` boolean (`true` only on a recurring visit when the
+customer's prior completed visit had a different technician and the assigned
+technician has no prior completed visit at that account). It uses the newest linked project's token
 among projects with both `prep_token` and `prep_sent_at`; otherwise it uses
 the visit's `prep_token` only when the visit has `prep_sent_at`, or null.
 A non-null token fans out to `/prep/:token`. `en_route` additionally returns live tech coords + ETA
@@ -8345,8 +8349,11 @@ unset kill switch is a PRODUCTION statement) telling the page to render
 the "look for this van" scene under the header card; it carries no visit
 data and no other field changes with it) plus
 decorations that are each individually fail-open: assigned tech first name
-+ TTL-presigned photo, a same-tech-as-last-visit flag, and the day's NWS
-rain chance. **NO customer name, and the page greets nobody** —
++ TTL-presigned photo, a same-tech-as-last-visit flag (`tech.sameAsLastVisit`),
+a fail-closed first-time-with-this-tech flag (`tech.isNewTechForCustomer`,
+recurring-only, true only when a different tech completed the last visit and
+the assigned tech has zero prior completed visits for that customer), and the
+day's NWS rain chance. **NO customer name, and the page greets nobody** —
 `loadByToken` deliberately does not select `c.first_name`. The token is
 per-VISIT, not per-recipient: appointment notifications fan out to a
 spouse, tenant, buyer or other service contact, each text personalized to

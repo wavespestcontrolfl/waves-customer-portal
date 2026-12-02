@@ -359,7 +359,7 @@ export default function AdminLayoutV2() {
         >
           {/* No menu button: on a phone the Settings tab is the one full menu
               (owner 2026-10-29), so the top bar keeps search, Ask and the bell. */}
-          <img src="/waves-logo.png" alt="Waves" style={{ height: 24, marginLeft: 8 }} />
+          <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 24, marginLeft: 8 }} />
           <div style={{ flex: 1 }} />
           <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="!px-3"><Search size={20} aria-hidden /></Button>
           <button

@@ -103,7 +103,15 @@ function pickTooltip(stop, notifyCustomer) {
   return stop.pickLinkUnavailableReason || 'Not eligible for Pick Link';
 }
 
-function StopSlotBadge({ stop, usePick, notifyCustomer, commitOutcome = null }) {
+function targetDayLabel(target, todayDate, tomorrowDate) {
+  if (!target?.date) return '';
+  if (!target.isSameDay) return target.date;
+  if (todayDate && target.date === todayDate) return 'Later today';
+  if (tomorrowDate && target.date === tomorrowDate) return 'Later tomorrow';
+  return target.date;
+}
+
+function StopSlotBadge({ stop, usePick, notifyCustomer, todayDate = '', tomorrowDate = '', commitOutcome = null }) {
   if (commitOutcome && commitOutcome.ok === false && !commitOutcome.skippedCallList) {
     const detail = commitOutcome.error || commitOutcome.reason || 'move_failed';
     return (
@@ -119,7 +127,7 @@ function StopSlotBadge({ stop, usePick, notifyCustomer, commitOutcome = null }) 
       </span>
     );
   }
-  const dayLabel = stop.target?.isSameDay ? 'Later today' : stop.target?.date;
+  const dayLabel = targetDayLabel(stop.target, todayDate, tomorrowDate);
   const rainSuffix = stop.target?.rainChance != null ? ` (${stop.target.rainChance}%)` : '';
   return (
     <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
@@ -128,7 +136,7 @@ function StopSlotBadge({ stop, usePick, notifyCustomer, commitOutcome = null }) 
   );
 }
 
-function MovableStopRow({ stop, checked, usePick, notifyCustomer, disabled = false, commitOutcome = null, onToggleSelect, onTogglePick }) {
+function MovableStopRow({ stop, checked, usePick, notifyCustomer, todayDate = '', tomorrowDate = '', disabled = false, commitOutcome = null, onToggleSelect, onTogglePick }) {
   const pickDisabled = disabled || !stop.pickLinkEligible || !checked || !notifyCustomer;
   const pickTitle = pickTooltip(stop, notifyCustomer);
   return (
@@ -141,7 +149,7 @@ function MovableStopRow({ stop, checked, usePick, notifyCustomer, disabled = fal
         </span>
       </label>
       <div className="flex items-center gap-2">
-        <StopSlotBadge stop={stop} usePick={usePick} notifyCustomer={notifyCustomer} commitOutcome={commitOutcome} />
+        <StopSlotBadge stop={stop} usePick={usePick} notifyCustomer={notifyCustomer} todayDate={todayDate} tomorrowDate={tomorrowDate} commitOutcome={commitOutcome} />
         <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600">
           {stop.planMoves === 'whole_plan' ? 'Whole plan' : 'This visit'}
         </span>
@@ -278,7 +286,7 @@ function CommitResultBox({ result, preview }) {
   );
 }
 
-function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyCustomer, setPauseOutdoorSelfBook, selectedIds, pickLinkIds, setSelectedIds, setPickLinkIds, result, submitting = false }) {
+function PreviewBody({ preview, todayDate = '', tomorrowDate = '', notifyCustomer, pauseOutdoorSelfBook, setNotifyCustomer, setPauseOutdoorSelfBook, selectedIds, pickLinkIds, setSelectedIds, setPickLinkIds, result, submitting = false }) {
   const toggleSelect = (id, val) => setSelectedIds((prev) => ({ ...prev, [id]: val }));
   const togglePick = (id, val) => setPickLinkIds((prev) => ({ ...prev, [id]: val }));
   const movable = preview.movable || [];
@@ -286,6 +294,7 @@ function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyC
   const outsideCount = preview.keptOutsideBlock?.length || 0;
   const mergedCallList = mergeCallLists(preview.callList, result?.callList);
   const resultById = new Map((result?.results || []).map((r) => [String(r.id), r]));
+  const effectiveToday = preview.today || todayDate;
   return (
     <div className="space-y-4">
       <SafetyBanners preview={preview} notifyCustomer={notifyCustomer} />
@@ -302,6 +311,8 @@ function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyC
                 checked={Boolean(selectedIds[stop.serviceId])}
                 usePick={Boolean(pickLinkIds[stop.serviceId])}
                 notifyCustomer={notifyCustomer}
+                todayDate={effectiveToday}
+                tomorrowDate={tomorrowDate}
                 disabled={submitting}
                 commitOutcome={resultById.get(String(stop.serviceId)) || null}
                 onToggleSelect={toggleSelect}
@@ -379,7 +390,10 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
   const mountedRef = useRef(true);
   const dialogRef = useModalFocus(true, onClose);
 
-  useEffect(() => () => { mountedRef.current = false; }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -481,7 +495,8 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
         {!loading && previewMatchesControls && (
           <>
             <PreviewBody
-              preview={preview} notifyCustomer={notifyCustomer} pauseOutdoorSelfBook={pauseOutdoorSelfBook}
+              preview={preview} todayDate={todayDate} tomorrowDate={tomorrowDate}
+              notifyCustomer={notifyCustomer} pauseOutdoorSelfBook={pauseOutdoorSelfBook}
               setNotifyCustomer={setNotifyCustomer} setPauseOutdoorSelfBook={setPauseOutdoorSelfBook}
               selectedIds={selectedIds} pickLinkIds={pickLinkIds} setSelectedIds={setSelectedIds} setPickLinkIds={setPickLinkIds}
               result={result} submitting={submitting}

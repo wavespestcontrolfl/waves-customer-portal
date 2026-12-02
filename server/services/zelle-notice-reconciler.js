@@ -75,7 +75,7 @@ const logger = require('./logger');
 const { gateEnvValue } = require('../config/feature-gates');
 const {
   memoInvoiceNumbers,
-  bankZelleText, isZelleBankCredit, parseZelleBankPayer,
+  isZelleBankCredit, parseBareNameAccounts, parseBankZellePayer,
 } = require('./zelle-notice');
 const { normalizeNamePart, payerNameCorroborates } = require('../utils/name-match');
 const { openSelfPayInvoicesByAmountDue, rowIsSelfPayDue, MAX_AMOUNT_CANDIDATES } = require('./open-balance');
@@ -92,15 +92,20 @@ const NEAR_AMOUNT_TOLERANCE_CENTS = 500;
 const BANK_STALE_MS = 72 * 60 * 60 * 1000;
 const BANK_LOOKBACK_DAYS = 14;
 const BANK_LINK_GRACE_DAYS = 2;
-// Rows one hourly pass reads (Zelle credits in the 14-day window): a bound,
-// not a budget — a quiet business sees a handful.
+// Rows one hourly page reads (Zelle credits in the 14-day window); keyset
+// pagination advances past rejected non-person credits up to MAX_SCAN_PAGES.
 const BANK_SCAN_LIMIT = 500;
+const MAX_SCAN_PAGES = 20;
 const BANK_CHANGED_ERROR = 'The bank changed or withdrew this transaction, or Bank Import set it aside, after it was read — check the bank account before applying it';
 // No bank change pending (plaidModified / plaidRemoved) or dismissed (plaidDismissed) on bank_transactions as bt.
 const BANK_CHANGE_NONE_SQL = "bt.suggestion->'plaidModified' IS NULL AND bt.suggestion->'plaidRemoved' IS NULL AND bt.suggestion->'plaidDismissed' IS NULL";
 
 function isZelleBankReconcileEnabled(env = process.env) {
   return require('../config/feature-gates').zelleBankReconcileLive(env);
+}
+
+function bareNameAccountsFromEnv(env = process.env) {
+  return parseBareNameAccounts(env.ZELLE_BARE_NAME_ACCOUNTS);
 }
 
 function customerName(row) {
@@ -347,6 +352,14 @@ async function finishApplied(notice, email, invoice, matchMethod, receipt) {
     const legs = receipt?.queued ? 'queued on the receipt queue' : ([receipt?.email?.ok && 'email', receipt?.sms?.ok && 'sms'].filter(Boolean).join(' + ') || 'no receipt delivered');
     logger.info(`[zelle-notice] notice ${notice.id} → ${invoice.invoice_number} (${matchMethod}; receipt: ${legs})`);
   }
+  await require('./agent-control/auto-run-recorder').recordAutonomousRun({
+    workflowId: 'zelle_bank_reconcile',
+    sourceRunId: `zelle:${notice.id}`,
+    idempotencyKey: `zelle:${notice.id}`,
+    summary: `Auto-applied Zelle notice to ${invoice.invoice_number} (${matchMethod})`,
+    link: `/admin/invoices?invoice=${invoice.id}`,
+    disposition: 'applied',
+  });
   return { status: 'auto_applied', invoiceNumber: invoice.invoice_number };
 }
 
@@ -707,17 +720,17 @@ function amountCentsOf(amount) {
 // a credit still open in Bank Import (`unmatched`: not ignored as personal,
 // not linked as something else) with no bank change pending or dismissed (a
 // dismissal keeps the row's old values while the bank reports otherwise).
-const BANK_EVIDENCE_COLUMNS = ['amount', 'direction', 'status', 'description', 'original_description', 'suggestion'];
-function bankEvidenceOf(row) {
+const BANK_EVIDENCE_COLUMNS = ['account_label', 'amount', 'direction', 'status', 'description', 'original_description', 'suggestion'];
+function bankEvidenceOf(row, opts = { bareNameAccounts: bareNameAccountsFromEnv() }) {
   const { hasUnresolvedBankChange } = require('./bank-import');
   return {
     day: String(row.txn_date || '').slice(0, 10),
     cents: amountCentsOf(row.amount),
-    payer: parseZelleBankPayer(bankZelleText(row)),
+    payer: parseBankZellePayer(row, opts),
     // what the bank reports: a Zelle payment credit (an accepted correction
     // to "Zelle money returned…" keeps cents, day and an unnamed payer), no
     // change pending or dismissed
-    reported: row.direction === 'credit' && isZelleBankCredit(row)
+    reported: row.direction === 'credit' && isZelleBankCredit(row, opts)
       && !hasUnresolvedBankChange(row) && !row.suggestion?.plaidDismissed,
     open: row.status === 'unmatched',
   };
@@ -725,10 +738,12 @@ function bankEvidenceOf(row) {
 
 // The bank still reports exactly the credit the notice recorded (cents,
 // posting day, payer). Bank Import's own filing of the row (its status) is
-// not part of it: that matters before settling, not after.
+// not part of it: that matters before settling, not after. Historical notices
+// preserve their bare-name provenance when a payer was recorded so changing
+// ZELLE_BARE_NAME_ACCOUNTS later never invalidates past settlements.
 function bankReportsNotice(row, notice) {
   if (!row) return false;
-  const now = bankEvidenceOf(row);
+  const now = bankEvidenceOf(row, { allowBareName: Boolean(notice?.payer_name) });
   return now.reported && now.cents === notice.amount_cents && (now.payer || null) === (notice.payer_name || null)
     && etDayStartMs(now.day) === new Date(notice.received_at).getTime();
 }
@@ -744,7 +759,7 @@ async function bankEvidenceHolds(conn, notice, { lock = false } = {}) {
   const q = conn('bank_transactions').where({ plaid_transaction_id: notice.plaid_transaction_id });
   if (lock) q.forShare();
   const row = await q.first(conn.raw('txn_date::text as txn_date'), ...BANK_EVIDENCE_COLUMNS);
-  return bankReportsNotice(row, notice) && bankEvidenceOf(row).open;
+  return bankReportsNotice(row, notice) && row.status === 'unmatched';
 }
 
 const etDayStartMs = (day) => parseETDateTime(`${day}T00:00`).getTime();
@@ -754,12 +769,14 @@ function nextDay(day) {
 }
 
 // The Zelle credits a pass decides: Plaid rows on a bank account that read
-// "zelle" (the precise test is isZelleBankCredit), not ignored, with no notice
-// yet, dated inside the lookback window and no earlier than LINK_GRACE days
-// before the account was linked (the first sync's history is not live money).
-function bankRowsToDecide(nowMs) {
+// "zelle" (the precise test is isZelleBankCredit), or on accounts opted into
+// bare person-name matching, not ignored, with no notice yet, dated inside
+// the lookback window and no earlier than LINK_GRACE days before the account
+// was linked (the first sync's history is not live money).
+function bankRowsToDecide(nowMs, { after = null, limit = BANK_SCAN_LIMIT } = {}) {
   const floor = etDateString(addETDays(new Date(nowMs), -BANK_LOOKBACK_DAYS));
-  return db('bank_transactions as bt')
+  const bareLabels = [...bareNameAccountsFromEnv()];
+  const query = db('bank_transactions as bt')
     .join('plaid_accounts as pa', 'pa.account_id', 'bt.plaid_account_id')
     .where('bt.source', 'plaid')
     .where('bt.direction', 'credit')
@@ -769,15 +786,24 @@ function bankRowsToDecide(nowMs) {
     .where('bt.status', 'unmatched')
     .whereRaw(BANK_CHANGE_NONE_SQL)
     .whereNotNull('bt.plaid_transaction_id')
-    .where((q) => q.where('bt.original_description', 'ilike', '%zelle%').orWhere('bt.description', 'ilike', '%zelle%'))
+    .where((q) => {
+      q.where('bt.original_description', 'ilike', '%zelle%').orWhere('bt.description', 'ilike', '%zelle%');
+      if (bareLabels.length) q.orWhereIn(db.raw('lower(bt.account_label)'), bareLabels);
+    })
     .where('bt.txn_date', '>=', floor)
     .whereRaw("bt.txn_date >= (timezone('America/New_York', pa.created_at))::date - ?::int", [BANK_LINK_GRACE_DAYS])
     .whereNotExists(function noNoticeYet() {
       this.select(db.raw('1')).from('inbound_payment_notices as n').whereRaw('n.plaid_transaction_id = bt.plaid_transaction_id');
-    })
-    .orderBy([{ column: 'bt.txn_date', order: 'asc' }, { column: 'bt.created_at', order: 'asc' }])
-    .limit(BANK_SCAN_LIMIT)
-    .select('bt.plaid_transaction_id', 'bt.account_label', db.raw('bt.txn_date::text as txn_date'), 'bt.amount', 'bt.description', 'bt.original_description', 'bt.created_at');
+    });
+  if (after) {
+    query.whereRaw('(bt.txn_date, bt.created_at, bt.id) > (?::date, ?::timestamptz, ?::uuid)', [
+      after.txn_date, after.created_at, after.id,
+    ]);
+  }
+  return query
+    .orderBy([{ column: 'bt.txn_date', order: 'asc' }, { column: 'bt.created_at', order: 'asc' }, { column: 'bt.id', order: 'asc' }])
+    .limit(limit)
+    .select('bt.id', 'bt.plaid_transaction_id', 'bt.account_label', db.raw('bt.txn_date::text as txn_date'), 'bt.amount', 'bt.description', 'bt.original_description', 'bt.created_at', db.raw('bt.created_at::text as cursor_created_at'));
 }
 
 // Claim the notice row for this transaction, under the bank row's lock:
@@ -829,16 +855,16 @@ async function alertChangedSettlements() {
     .whereIn('n.status', ['auto_applied', 'applied'])
     .where('n.applied_at', '>', since)
     .select('n.id', 'n.source', 'n.payer_name', 'n.amount_cents', 'n.received_at', 'n.matched_invoice_id', 'bt.id as bank_row_id',
-      db.raw('bt.txn_date::text as txn_date'), 'bt.amount', 'bt.direction', 'bt.description', 'bt.original_description', 'bt.suggestion');
+      'bt.account_label', db.raw('bt.txn_date::text as txn_date'), 'bt.amount', 'bt.direction', 'bt.description', 'bt.original_description', 'bt.suggestion');
   const changed = rows.filter((r) => !bankReportsNotice(r.bank_row_id ? r : null, r));
   for (const notice of changed) await raise(bankChangedAlert(notice), notice.id);
   return changed.length;
 }
 
-async function decideBankRow(row, nowMs) {
+async function decideBankRow(row, nowMs, opts = { bareNameAccounts: bareNameAccountsFromEnv() }) {
   const amountCents = amountCentsOf(row.amount);
   if (!amountCents) return 'skipped';
-  const payerName = parseZelleBankPayer(bankZelleText(row));
+  const payerName = parseBankZellePayer(row, opts);
   const notice = await claimBankNotice(row, { payerName, amountCents });
   if (!notice) return 'owned';
   if (!payerName) {
@@ -862,26 +888,46 @@ async function decideBankRow(row, nowMs) {
   return 'decided';
 }
 
-// Hourly entry point, after the Plaid sync stages the hour's rows
-// (services/scheduler.js). Stale-claim recovery runs even with the gate off,
-// as in sweepStaleClaims. One row's failure never stops the next: a row whose
-// claim never landed is read again next hour; a claim left `processing` is
-// parked by the sweep.
-async function reconcileZelleBankFeed({ now = Date.now() } = {}) {
-  await recoverStaleClaims().catch((err) => logger.warn(`[zelle-notice] stale-claim recovery failed: ${err.message}`));
-  // Money already recorded is checked against the bank whatever the gate says.
-  await alertChangedSettlements().catch((err) => logger.warn(`[zelle-notice] changed-settlement check failed: ${err.message}`));
-  if (!isZelleBankReconcileEnabled()) return { skipped: 'gate_off' };
-  const rows = await bankRowsToDecide(now);
-  const counts = { read: rows.length, decided: 0, owned: 0, skipped: 0, failed: 0 };
+async function processBankFeedPage(rows, now, opts, counts) {
   for (const row of rows) {
-    if (!isZelleBankCredit(row)) { counts.skipped += 1; continue; }
+    if (!isZelleBankCredit(row, opts)) { counts.skipped += 1; continue; }
     try {
-      counts[await decideBankRow(row, now)] += 1;
+      counts[await decideBankRow(row, now, opts)] += 1;
     } catch (err) {
       counts.failed += 1;
       logger.error(`[zelle-notice] bank transaction ${row.plaid_transaction_id} failed: ${err.message}`);
     }
+  }
+}
+
+function nextScanCursor(rows, pageSize) {
+  if (rows.length < pageSize) return null;
+  const last = rows[rows.length - 1];
+  const createdAt = last?.cursor_created_at || last?.created_at;
+  if (!last?.id || !last?.txn_date || !createdAt) return null;
+  return { txn_date: last.txn_date, created_at: createdAt, id: last.id };
+}
+
+// Hourly entry point, after the Plaid sync stages the hour's rows
+// (services/scheduler.js). Stale-claim recovery runs even with the gate off,
+// as in sweepStaleClaims. One row's failure never stops the next: a row whose
+// claim never landed is read again next hour; a claim left `processing` is
+// parked by the sweep. Keyset pagination advances past rejected non-person
+// credits so they cannot starve eligible payments.
+async function reconcileZelleBankFeed({ now = Date.now(), pageSize = BANK_SCAN_LIMIT } = {}) {
+  await recoverStaleClaims().catch((err) => logger.warn(`[zelle-notice] stale-claim recovery failed: ${err.message}`));
+  // Money already recorded is checked against the bank whatever the gate says.
+  await alertChangedSettlements().catch((err) => logger.warn(`[zelle-notice] changed-settlement check failed: ${err.message}`));
+  if (!isZelleBankReconcileEnabled()) return { skipped: 'gate_off' };
+  const opts = { bareNameAccounts: bareNameAccountsFromEnv() };
+  const counts = { read: 0, decided: 0, owned: 0, skipped: 0, failed: 0 };
+  let after = null;
+  for (let page = 0; page < MAX_SCAN_PAGES && counts.decided < BANK_SCAN_LIMIT; page += 1) {
+    const rows = await bankRowsToDecide(now, { after, limit: pageSize });
+    counts.read += rows.length;
+    await processBankFeedPage(rows, now, opts, counts);
+    after = nextScanCursor(rows, pageSize);
+    if (!after) break;
   }
   if (counts.decided || counts.failed) logger.info(`[zelle-notice] bank feed pass: ${JSON.stringify(counts)}`);
   return counts;

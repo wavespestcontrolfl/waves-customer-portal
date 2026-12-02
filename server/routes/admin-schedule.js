@@ -10179,7 +10179,7 @@ async function scheduleCreateHandler(req, res, next) {
     // Auto-assign tech if requested
     let resolvedTechId = technicianId || null;
     // GATE_UNASSIGNED_VISIT_GUARD: Auto resolves a real technician (or says it could not).
-    // Gate off keeps the old branch below untouched. `autoAssign` is undefined unless it ran.
+    // Gate off: Auto saves the visit unassigned, as it always did. `autoAssign` is undefined unless it ran.
     let autoAssign;
     // (read off the module at call time: a partial feature-gates mock reads as gate off)
     if (assignmentMode === 'auto' && require('../config/feature-gates').unassignedVisitGuardLive?.()) {
@@ -10197,12 +10197,6 @@ async function scheduleCreateHandler(req, res, next) {
           ? { result: 'assigned', reason: auto.reason, technicianId: auto.technicianId }
           : { result: 'unassigned', reason: auto.reason };
       }
-    } else if (assignmentMode === 'auto') {
-      try {
-        const TechMatcher = require('../services/tech-matcher');
-        const match = await TechMatcher.findBestTech({ customerId, date: scheduledDate, serviceType, zone });
-        if (match?.technicianId) resolvedTechId = match.technicianId;
-      } catch (e) { logger.warn(`[schedule] Auto-assign failed, leaving unassigned: ${e.message}`); }
     } else if (assignmentMode === 'unassigned') {
       resolvedTechId = null;
     }

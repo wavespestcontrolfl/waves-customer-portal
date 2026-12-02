@@ -110,7 +110,6 @@ const customerPricingAiRoutes = require('./routes/customer-pricing-ai');
 const referralRoutes = require('./routes/referrals-v2');
 const promotionRoutes = require('./routes/promotions');
 const documentRoutes = require('./routes/documents');
-const badgeRoutes = require('./routes/badges');
 const trackingRoutes = require('./routes/tracking');
 const adminAuthRoutes = require('./routes/admin-auth');
 const adminPushRoutes = require('./routes/admin-push');
@@ -936,7 +935,6 @@ app.use('/api/card', require('./routes/card-public'));
 app.use('/.well-known', require('./routes/well-known'));
 app.use('/api/promotions', promotionRoutes);
 app.use('/api/documents', documentRoutes);
-app.use('/api/badges', badgeRoutes);
 app.use('/api/client-errors', require('./routes/client-errors'));
 app.use('/api/push', require('./routes/push'));
 // Customer activity beacons — authenticated, writes analytics rows only.

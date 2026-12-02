@@ -158,7 +158,8 @@ import {
 } from "./ChurnReasonPicker";
 import RemovePaymentMethodDialog from "./RemovePaymentMethodDialog";
 import { CONTACT_ROLE_OPTIONS, contactRoleLabel, contactRoleTitle } from "../../lib/contact-roles";
-import { ZoneMarkingStep, StationMarkingStep } from "../../pages/admin/SchedulePage";
+const ZoneMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage").then((module) => ({ default: module.ZoneMarkingStep })));
+const StationMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage").then((module) => ({ default: module.StationMarkingStep })));
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
 import { describeAutopaySetupLinkResult } from "../schedule/cardLinkStatus";
 import {
@@ -2926,14 +2927,16 @@ function PropertyZonesPanel({ customerId }) {
                   .
                 </div>
               )}
-              <ZoneMarkingStep
-                map={map}
-                areas={areas}
-                marks={displayMarks}
-                onSetMark={setZoneMark}
-                onClearMark={clearZoneMark}
-                disabled={saving}
-              />
+              <Suspense fallback={<div className="py-4 text-ui-label text-ink-secondary">Loading map tools…</div>}>
+                <ZoneMarkingStep
+                  map={map}
+                  areas={areas}
+                  marks={displayMarks}
+                  onSetMark={setZoneMark}
+                  onClearMark={clearZoneMark}
+                  disabled={saving}
+                />
+              </Suspense>
               <div className="flex items-center gap-3 mt-2">
                 <Button size="sm" onClick={save} disabled={!saveable || saving}>
                   {saving
@@ -3238,19 +3241,21 @@ function TermiteStationsPanel({ customerId }) {
                   </button>
                 ))}
               </div>
-              <StationMarkingStep
-                map={map}
-                stations={display}
-                statuses={{}}
-                onAddStation={addPin}
-                onMoveStation={movePin}
-                onSetStatus={() => {}}
-                onRemoveStation={removePin}
-                showStatuses={false}
-                maxStations={Number(map?.stationCap) || 80}
-                program={program}
-                disabled={saving}
-              />
+              <Suspense fallback={<div className="py-4 text-ui-label text-ink-secondary">Loading map tools…</div>}>
+                <StationMarkingStep
+                  map={map}
+                  stations={display}
+                  statuses={{}}
+                  onAddStation={addPin}
+                  onMoveStation={movePin}
+                  onSetStatus={() => {}}
+                  onRemoveStation={removePin}
+                  showStatuses={false}
+                  maxStations={Number(map?.stationCap) || 80}
+                  program={program}
+                  disabled={saving}
+                />
+              </Suspense>
               <div className="flex items-center gap-3 mt-2">
                 <Button size="sm" onClick={save} disabled={!dirtyCount || saving}>
                   {saving ? "Saving…" : "Save stations"}

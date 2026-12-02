@@ -1,4 +1,4 @@
-import { fmtMoney, fmtMoneyCompact } from "../../../components/dashboard/charts";
+import { fmtMoney, fmtMoneyCompact } from "../../../components/dashboard/chartPrimitives";
 import DashboardFeed from "./DashboardFeed";
 import FormulaNote from "./FormulaNote";
 import { KpiGrid, KpiTile } from "./KpiTile";

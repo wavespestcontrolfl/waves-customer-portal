@@ -186,6 +186,54 @@ describe('CustomersPageV2 workflow state', () => {
     expect(dialog.getByText('Cards on file')).toBeInTheDocument();
     expect(dialog.getByText('Status')).toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Has Balance' })).toBeInTheDocument();
+    expect(dialog.getByText('House notes')).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Missing note' }));
+    await waitFor(() => {
+      const urls = fetch.mock.calls.map(([u]) => String(u));
+      expect(urls.some((u) => u.includes('/admin/customers?') && u.includes('homeNotes=missing'))).toBe(true);
+    });
+    const beforeClear = fetch.mock.calls.length;
+    fireEvent.click(dialog.getByRole('button', { name: 'Clear all' }));
+    await waitFor(() => {
+      const laterUrls = fetch.mock.calls.slice(beforeClear).map(([u]) => String(u));
+      expect(laterUrls.some((u) => u.includes('/admin/customers?') && !u.includes('homeNotes='))).toBe(true);
+    });
+  });
+
+  it('synchronizes the house-notes filter when URL navigation adds or removes ?homeNotes=', async () => {
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    function NavHarness() {
+      const navigate = useNavigate();
+      return (
+        <>
+          <button type="button" onClick={() => navigate('/admin/customers')}>Bare customers</button>
+          <CustomersPageV2 />
+        </>
+      );
+    }
+    render(<MemoryRouter initialEntries={['/admin/customers?homeNotes=missing']}><NavHarness /></MemoryRouter>);
+    await waitFor(() => {
+      const urls = fetch.mock.calls.map(([u]) => String(u));
+      expect(urls.some((u) => u.includes('/admin/customers?') && u.includes('homeNotes=missing'))).toBe(true);
+    });
+    const beforeNav = fetch.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Bare customers' }));
+    await waitFor(() => {
+      const laterUrls = fetch.mock.calls.slice(beforeNav).map(([u]) => String(u));
+      expect(laterUrls.some((u) => u.includes('/admin/customers?') && !u.includes('homeNotes='))).toBe(true);
+    });
+  });
+
+  it('hides House notes filter from technicians and ignores ?homeNotes= URL params for technicians', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    render(<MemoryRouter initialEntries={['/admin/customers?homeNotes=missing']}><CustomersPageV2 /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
+    fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
+    expect(dialog.queryByText('House notes')).not.toBeInTheDocument();
+    const urls = fetch.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.includes('homeNotes='))).toBe(false);
   });
 
   // A search can match one of a customer's other homes; the server then sends it as matchedHomeAddress.

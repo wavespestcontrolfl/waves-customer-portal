@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Badge, Card, CardBody, CardHeader, CardTitle, UiSurface, cn } from "../../../components/ui";
 import { ArrowRight, CheckCircle2, ChevronDown, ChevronRight } from "lucide-react";
 import { RowLink } from "./RowLink";
-import { fmtMoneyCompact } from "../../../components/dashboard/charts";
+import { fmtMoneyCompact } from "../../../components/dashboard/chartPrimitives";
 
 // Rank: what to do first. Critical before warn; within a severity, do-this-now
 // actions before watch-state alarms (kind comes from the server generators).
