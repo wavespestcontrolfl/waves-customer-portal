@@ -927,6 +927,9 @@ export default function DispatchPageV2({
         setData(scheduleData);
         if (loadedProducts) setProducts(loadedProducts);
         setOfflineSnapshotAt(snapshotAt);
+        // Cached snapshots are single-day payloads; multi-day views fetch
+        // /admin/schedule/week independently and would fail offline.
+        if (snapshotAt) setViewMode("day");
         setError((current) => current === scheduleLoadErrorRef.current ? null : current);
         setLoading(false);
       }
