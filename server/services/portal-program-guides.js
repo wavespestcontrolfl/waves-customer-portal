@@ -154,13 +154,24 @@ function firstValue(sources, key, fallback = null) {
   return fallback;
 }
 
+function sameAddress(a, b) {
+  if (!a || !b) return false;
+  const streetA = normalizeAddrPart(a.address_line1);
+  const streetB = normalizeAddrPart(b.address_line1);
+  if (!streetA || streetA !== streetB) return false;
+  const cityA = normalizeAddrPart(a.city);
+  const cityB = normalizeAddrPart(b.city);
+  return !cityA || !cityB || cityA === cityB;
+}
+
 function buildPropertyEstimateBase(customer, property) {
-  const sources = [property, customer];
+  const sources = property ? [property] : [customer];
+  const reuseCustomerCounty = !property || sameAddress(property, customer);
   const addressLine = firstValue(sources, 'address_line1', '');
   const city = firstValue(sources, 'city');
   const state = firstValue(sources, 'state', 'FL');
   const zip = firstValue(sources, 'zip');
-  const county = firstValue(sources, 'county');
+  const county = firstValue([property, ...(reuseCustomerCounty ? [customer] : [])], 'county');
   const formattedAddress = [addressLine, city, state, zip].filter(Boolean).join(', ');
   const propertyFields = { municipality: city, city, county, state, zip, formattedAddress };
 
@@ -210,14 +221,21 @@ function sanitizeGuideContent(content, serviceLine) {
   };
 }
 
+function propertyLawnType(customer, property) {
+  if (property?.lawn_type) return property.lawn_type;
+  if (!property || sameAddress(property, customer)) return customer?.lawn_type || null;
+  return null;
+}
+
 const GUIDE_BUILDERS = {
-  lawn_care: ({ db, customer, matchedEstimate, cleanData, estimateBase, propertyFields, now }) => {
-    const lawnTurfHint = matchedEstimate ? null : (customer?.lawn_type || null);
+  lawn_care: ({ db, customer, property, matchedEstimate, cleanData, estimateBase, propertyFields, now }) => {
+    const lawnType = propertyLawnType(customer, property);
+    const lawnTurfHint = matchedEstimate ? null : lawnType;
     return buildOutline({
       db,
       estimate: {
         ...estimateBase,
-        turf_type: customer?.lawn_type || matchedEstimate?.turf_type || null,
+        turf_type: lawnType || matchedEstimate?.turf_type || null,
         estimate_data: { ...cleanData, property: { ...(cleanData.property || {}), ...propertyFields } },
       },
       input: { includeProductCards: false, ...(lawnTurfHint ? { turfType: lawnTurfHint } : {}) },
@@ -286,6 +304,7 @@ async function buildPortalProgramGuide({ db, customer, serviceLine, propertyId =
   const packet = await buildGuide({
     db,
     customer,
+    property,
     estimates,
     matchedEstimate,
     cleanData,

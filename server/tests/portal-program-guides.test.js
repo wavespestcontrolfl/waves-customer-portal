@@ -339,4 +339,97 @@ describe('GET /api/program-guides/:serviceLine', () => {
     expect(lawn.available).toBe(true);
     expect(lawn.content.localRule.jurisdictionId).toBe('north_port_fl');
   });
+
+  test('resolves county from selected property address and uses property lawn_type over customer fallback', async () => {
+    const PROP_MANATEE_BAHIA = '55555555-5555-4555-8555-555555555555';
+    const PROP_MANATEE_STAUG = '66666666-6666-4666-8666-666666666666';
+    setupDb({
+      properties: [
+        {
+          id: PROP_PRIMARY_ID,
+          customer_id: mockAuthState.customer.id,
+          active: true,
+          is_primary: true,
+          property_type: 'residential',
+          occupancy_type: 'owner_occupied',
+          address_line1: '100 Palm Way',
+          city: 'Sarasota',
+          state: 'FL',
+          zip: '34240',
+          lawn_type: 'St. Augustine',
+        },
+        {
+          id: PROP_MANATEE_BAHIA,
+          customer_id: mockAuthState.customer.id,
+          active: true,
+          is_primary: false,
+          property_type: 'residential',
+          occupancy_type: 'owner_occupied',
+          address_line1: '200 Bay Rd',
+          city: 'Parrish',
+          state: 'FL',
+          zip: '34219',
+          lawn_type: 'Bahia',
+        },
+        {
+          id: PROP_MANATEE_STAUG,
+          customer_id: mockAuthState.customer.id,
+          active: true,
+          is_primary: false,
+          property_type: 'residential',
+          occupancy_type: 'owner_occupied',
+          address_line1: '300 Creek Ct',
+          city: 'Parrish',
+          state: 'FL',
+          zip: '34219',
+          lawn_type: 'St. Augustine',
+        },
+      ],
+      rule: {
+        jurisdiction_id: 'manatee_county_fl',
+        jurisdiction_name: 'Manatee County, FL',
+        version: '2026-05-30',
+        public_summary: 'Manatee summer fertilizer rules.',
+        restricted_start_month: 6,
+        restricted_start_day: 1,
+        restricted_end_month: 9,
+        restricted_end_day: 30,
+      },
+    });
+
+    const capturedJurisdictions = [];
+    const baseImpl = db.getMockImplementation();
+    db.mockImplementation((table) => {
+      const chain = baseImpl(table);
+      if (table === 'jurisdiction_fertilizer_rules') {
+        const origWhere = chain.where;
+        chain.where = jest.fn((arg1, arg2) => {
+          if (typeof arg1 === 'object' && arg1?.jurisdiction_id) {
+            capturedJurisdictions.push(arg1.jurisdiction_id);
+          }
+          return origWhere(arg1, arg2);
+        });
+      }
+      return chain;
+    });
+
+    const bahiaSecondary = await buildPortalProgramGuide({
+      db,
+      customer: mockAuthState.customer,
+      serviceLine: 'lawn_care',
+      propertyId: PROP_MANATEE_BAHIA,
+    });
+    expect(bahiaSecondary).toEqual({ available: false, reason: 'unavailable_for_property' });
+
+    mockAuthState.customer.lawn_type = 'Bahia';
+    const stAugSecondary = await buildPortalProgramGuide({
+      db,
+      customer: mockAuthState.customer,
+      serviceLine: 'lawn_care',
+      propertyId: PROP_MANATEE_STAUG,
+    });
+    expect(stAugSecondary.available).toBe(true);
+    expect(capturedJurisdictions).toContain('manatee_county_fl');
+    expect(capturedJurisdictions).not.toContain('sarasota_county_fl');
+  });
 });
