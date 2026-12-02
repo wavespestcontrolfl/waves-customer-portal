@@ -13,7 +13,7 @@ import {
   subscribeAdminTokenRefresh,
   tokenExpiresWithin,
 } from "../lib/adminAuth";
-import { isFieldPath } from "../lib/adminBookmarkMeta";
+import { isFieldPath, isOfflineCorePath } from "../lib/adminBookmarkMeta";
 import { installStaffSessionGuard } from "../lib/staffSessionGuard";
 import { adminFetch, adminLoginUrl } from "../utils/admin-fetch";
 import { signInReturnLocation } from "../lib/fieldView";
@@ -45,7 +45,8 @@ export default function useStaffSession() {
   sessionRef.current = session;
   const verifiedTokenRef = useRef(null);
   const onField = isFieldPath(location.pathname);
-  const wasOnField = useRef(onField);
+  const onOfflineCore = isOfflineCorePath(location.pathname);
+  const wasOnOfflineCore = useRef(onOfflineCore);
 
   const patch = (next) => setSession((current) => ({ ...current, ...next }));
   const restart = (next) => { patch(next); setVerifyRun((n) => n + 1); };
@@ -67,13 +68,12 @@ export default function useStaffSession() {
       navigate(adminLoginUrl(signInReturnLocation(location)), { replace: true });
       return undefined;
     }
-    // The field workspace (/admin/today) must open with no signal, so only
-    // there is the check bounded and allowed to fall back to the offline pass
-    // a previous successful check left for THIS token. Every other admin
-    // page keeps the plain check and its error state.
-    const field = onField;
+    // Offline Core routes (/admin/today, Schedule, Quotes, Menu) must open
+    // with no signal from the same-day 12h offline pass a verified check left
+    // for THIS token. Every other admin page keeps the plain online-only check.
+    const offlineAllowed = onOfflineCore;
     let cancelled = false;
-    const abort = field && typeof AbortController === "function" ? new AbortController() : null;
+    const abort = offlineAllowed && typeof AbortController === "function" ? new AbortController() : null;
     const timer = abort && setTimeout(() => abort.abort(), AUTH_CHECK_TIMEOUT_MS);
     // An answer for a token that is no longer the stored one (another tab
     // signed in) is dropped and the check reruns for the new login.
@@ -95,9 +95,9 @@ export default function useStaffSession() {
         endSession(adminLoginUrl(signInReturnLocation(location)));
         return;
       }
-      // Judged on the path NOW: navigating off Today while the check was
-      // pending must not open another admin page from the pass.
-      const stored = field && isFieldPath(locationRef.current.pathname) && err?.status === undefined
+      // Judged on the path NOW: navigating off Offline Core routes while the
+      // check was pending must not open an online-only admin page from the pass.
+      const stored = offlineAllowed && isOfflineCorePath(locationRef.current.pathname) && err?.status === undefined
         ? loadStaffOfflinePass(token)
         : null;
       patch(stored ? { user: stored, offline: true, status: "ready" } : { status: "error" });
@@ -210,24 +210,24 @@ export default function useStaffSession() {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  // One rule for moving between Today and the rest of the app (Codex #5573
-  // r9, r10, r12, r21): a real move across that boundary with a check that is
-  // not ready re-runs it as the destination's check (bounded on Today,
-  // unbounded elsewhere). A direct load already started the right one.
+  // One rule for moving between Offline Core routes and online-only admin
+  // pages (Codex #5573 r9, r10, r12, r21): a real move across that boundary
+  // with a check that is not ready re-runs it as the destination's check
+  // (bounded on Offline Core, unbounded elsewhere).
   useEffect(() => {
-    const moved = onField !== wasOnField.current;
-    wasOnField.current = onField;
+    const moved = onOfflineCore !== wasOnOfflineCore.current;
+    wasOnOfflineCore.current = onOfflineCore;
     if (moved && session.status !== "ready") {
       restart({ status: "checking" });
     }
-  }, [onField]);
+  }, [onOfflineCore]);
 
-  // An offline-pass session is ready for the field workspace only: leaving
-  // Today re-runs the online check before any other admin page mounts (Codex
-  // #5573 r8).
+  // An offline-pass session is ready for Offline Core routes only: leaving
+  // Offline Core re-runs the online check before any online-only admin page
+  // mounts (Codex #5573 r8).
   useEffect(() => {
-    if (session.offline && !onField) restart({ user: null, offline: false, status: "checking" });
-  }, [session.offline, onField]);
+    if (session.offline && !onOfflineCore) restart({ user: null, offline: false, status: "checking" });
+  }, [session.offline, onOfflineCore]);
 
   // GATE_ADMIN_MFA_ENFORCE switched on under an open session answers staff
   // calls 403 MFA_ENROLLMENT_REQUIRED: the token stays for the setup page;
@@ -258,37 +258,32 @@ export default function useStaffSession() {
     };
   }, [session.status, session.offline]);
 
-  // Field workspace only: a 401 from ANY staff API call for the current token
-  // ends the session here, so an offline reopen cannot unlock from a session
-  // the server already refused. A layout effect, so it is installed before
-  // Today's children run their first requests (passive effects) when moving
-  // in from another admin page (Codex #5573 r16).
+  // Offline Core routes: a 401 from ANY staff API call for the current token
+  // ends the session here and clears all device caches, so an offline reopen
+  // cannot unlock from a session the server already refused (Codex #5573 r16).
   useLayoutEffect(() => {
-    if (!onField) return undefined;
+    if (!onOfflineCore) return undefined;
     return installStaffSessionGuard({
       getToken: getAdminAuthToken,
       onRejected: () => endSession(adminLoginUrl(signInReturnLocation(locationRef.current))),
       onEnrollmentRequired: toTwoStep,
       onExpired: handleExpiredStaffToken,
     });
-  }, [navigate, onField]);
+  }, [navigate, onOfflineCore]);
 
   // Every other admin page: only the enrollment hold.
   useLayoutEffect(() => {
-    if (onField) return undefined;
+    if (onOfflineCore) return undefined;
     return installStaffSessionGuard({
       getToken: getAdminAuthToken,
       onRejected: () => {},
       onEnrollmentRequired: toTwoStep,
     });
-  }, [navigate, onField]);
+  }, [navigate, onOfflineCore]);
 
-  // On the field workspace a ready session needs a verified identity, an id
-  // and a role, however it got ready: verified on Today or on another page
-  // before navigating in (Codex #5573 r18, r19). Any staff role is allowed:
-  // /admin/today is the landing for every non-admin role, CSR included.
-  // Other admin pages keep their existing check.
-  const fieldIdentityInvalid = onField && session.status === "ready" && !(session.user?.id && session.user?.role);
+  // On Offline Core routes a ready session needs a verified identity, an id
+  // and a role, however it got ready (Codex #5573 r18, r19).
+  const fieldIdentityInvalid = onOfflineCore && session.status === "ready" && !(session.user?.id && session.user?.role);
   const authStatus = fieldIdentityInvalid ? "error" : session.status;
   return {
     user: session.user,
@@ -297,9 +292,10 @@ export default function useStaffSession() {
     authStatus,
     // Whether the page is the field workspace (/admin/today).
     onField,
-    // Off Today the offline pass is not ready in this very render, before the
-    // re-verify effect runs, so no other admin page mounts on it for a frame
-    // (pre-push P1).
-    sessionReady: authStatus === "ready" && (onField || !session.offline),
+    // Whether the page runs under the bounded offline pass.
+    onOfflineCore,
+    // Off Offline Core routes the offline pass is not ready in this very
+    // render, before the re-verify effect runs (pre-push P1).
+    sessionReady: authStatus === "ready" && (onOfflineCore || !session.offline),
   };
 }

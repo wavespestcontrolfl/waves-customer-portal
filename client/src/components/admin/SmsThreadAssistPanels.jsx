@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { formatArrivalWindow2h } from '../../lib/arrivalWindowDisplay';
+import { isBrowserOffline, offlineBlockMessage } from '../../lib/adminOfflineCore';
 
 export const EMPTY_THREAD_ASSIST = Object.freeze({ context: null, drafts: [] });
 
@@ -264,6 +265,10 @@ export function SmsInlinePendingDrafts({
   };
 
   const handleApprove = (draft) => {
+    if (isBrowserOffline()) {
+      setError(offlineBlockMessage('sms'));
+      return;
+    }
     const to = draft.recipientPhone || 'the customer';
     const prompt = draft.intent === 'estimate_clarify'
       ? `Send this clarify ask to ${to}? If the customer already answered part of it, only the still-missing questions are sent.`
@@ -277,6 +282,10 @@ export function SmsInlinePendingDrafts({
   };
 
   const handleRevise = (draft, revisedResponse) => {
+    if (isBrowserOffline()) {
+      setError(offlineBlockMessage('sms'));
+      return;
+    }
     const to = draft.recipientPhone || 'the customer';
     if (!window.confirm(`Send the revised text to ${to}?`)) return;
     const payload = fromNumber ? { revisedResponse, fromNumber } : { revisedResponse };

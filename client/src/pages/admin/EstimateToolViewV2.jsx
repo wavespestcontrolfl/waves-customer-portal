@@ -1,4 +1,5 @@
 import { useCustomerSms, openEstimateMessages } from "../../components/admin/customer360/CustomerSmsPanel";
+import OfflineQuoteNotesBar from "../../components/admin/OfflineQuoteNotesBar";
 // Canonical admin estimate builder. Create and revise share service inputs
 // and the server pricing path; preview uses the persisted customer renderer.
 import React, {
@@ -6516,6 +6517,12 @@ export default function EstimateToolViewV2({
             <section tabIndex={-1} id="estimate-customer" className="estimate-workflow-section space-y-4" aria-label="Customer and property">
             <h2 className="text-18 font-bold">Customer & property</h2>
             <RestoredQuoteDraftNotice restoredAt={restoredAt} onDiscard={discardSavedDraft} />
+            <OfflineQuoteNotesBar
+              editEstimateId={editEstimateId}
+              form={form}
+              setForm={setForm}
+              pendingAutoLookupRef={pendingAutoLookupRef}
+            />
             {/* Customer Lookup */}
             <div>
               {" "}

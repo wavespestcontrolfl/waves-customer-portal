@@ -23,18 +23,30 @@ export const STAFF_OFFLINE_PASS_KEY = 'waves_tech_offline_pass';
 // by the time a session ends, so every login's prompts go, by key prefix.
 // Pinned prompts are deliberate saves kept per login (ib.pinned.<staff id>.*)
 // and stay; the older pinned lists shared by every login (ib.favorites.*) go.
+// Today + tomorrow cached schedule stops & per-stop gate codes only
+// (adminOfflineCore.js), wiped on every sign-out / 401 / MFA hold.
+export const ADMIN_OFFLINE_SCHEDULE_CACHE_KEY = 'waves_admin_offline_schedule';
+// Capture-only offline New Quote notes queue (per staff id, zero offline price
+// math), wiped on every sign-out / 401 / MFA hold.
+export const ADMIN_OFFLINE_QUOTE_NOTES_PREFIX = 'waves_admin_offline_quote_notes:';
 export const ASK_RECENTS_KEY = 'admin_ib_recents';
 const STAFF_DEVICE_KEY_PREFIXES = [
   ASK_RECENTS_KEY,
   'ib.recents.',
   'ib.favorites.',
   'waves_quote_draft:',
+  ADMIN_OFFLINE_QUOTE_NOTES_PREFIX,
 ];
 
 export function clearStaffDeviceData() {
   // Waves Admin (the iOS staff app): this iPhone stops getting staff alerts.
   void releaseInAppPush();
-  for (const key of [TECH_ROUTE_SNAPSHOT_KEY, TECH_OFFLINE_ONSITE_KEY, STAFF_OFFLINE_PASS_KEY]) {
+  for (const key of [
+    TECH_ROUTE_SNAPSHOT_KEY,
+    TECH_OFFLINE_ONSITE_KEY,
+    STAFF_OFFLINE_PASS_KEY,
+    ADMIN_OFFLINE_SCHEDULE_CACHE_KEY,
+  ]) {
     try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
   }
   try {
@@ -100,24 +112,51 @@ export function tokenExpiresWithin(token, windowMs, now = Date.now()) {
   return expMs !== null && expMs <= now + windowMs;
 }
 
-// Pass format version. 2 = written by a build that checks the two-step
-// sign-in policy (GATE_ADMIN_MFA) on the profile it verified; a pass from an
-// older build (no version) never unlocks Today — the next online check
-// writes a new one.
-export const STAFF_OFFLINE_PASS_VERSION = 2;
+// Pass format version. 3 = adds verifiedAt (12-hour hard cap) and
+// verifiedEtDate (same-day America/New_York online check) alongside the
+// two-step sign-in policy (GATE_ADMIN_MFA). Passes from older builds fail
+// closed until the next online /admin/auth/me writes a v3 pass.
+export const STAFF_OFFLINE_PASS_VERSION = 3;
+export const STAFF_OFFLINE_PASS_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+const STAFF_OFFLINE_PASS_SKEW_MS = 5 * 60 * 1000;
 
-export function saveStaffOfflinePass(token, profile) {
+export function etDateString(now = Date.now()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(now));
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+export function saveStaffOfflinePass(token, profile, now = Date.now()) {
   const binding = tokenBinding(token);
   try {
     if (!binding || profile?.mustChangePassword || profile?.twoStep?.enrollmentRequired) throw new Error('not eligible');
-    localStorage.setItem(STAFF_OFFLINE_PASS_KEY, JSON.stringify({ v: STAFF_OFFLINE_PASS_VERSION, binding, profile }));
+    localStorage.setItem(STAFF_OFFLINE_PASS_KEY, JSON.stringify({
+      v: STAFF_OFFLINE_PASS_VERSION,
+      binding,
+      profile,
+      verifiedAt: now,
+      verifiedEtDate: etDateString(now),
+    }));
   } catch {
     try { localStorage.removeItem(STAFF_OFFLINE_PASS_KEY); } catch { /* storage unavailable */ }
   }
 }
 
+function offlinePassFreshToday(pass, now) {
+  if (typeof pass?.verifiedAt !== 'number' || !Number.isFinite(pass.verifiedAt)) return false;
+  const age = now - pass.verifiedAt;
+  if (age < -STAFF_OFFLINE_PASS_SKEW_MS || age > STAFF_OFFLINE_PASS_MAX_AGE_MS) return false;
+  return pass.verifiedEtDate === etDateString(now);
+}
+
 // The verified profile for THIS token, or null: no pass, another token's
-// pass, an expired or malformed token, a non-staff role or a forced reset.
+// pass, an expired or malformed token, a pass older than 12 hours or from a
+// prior ET day, a non-staff role or a forced reset.
 export function loadStaffOfflinePass(token, now = Date.now()) {
   try {
     const binding = tokenBinding(token);
@@ -125,6 +164,7 @@ export function loadStaffOfflinePass(token, now = Date.now()) {
     const profile = pass?.profile;
     if (pass?.v !== STAFF_OFFLINE_PASS_VERSION) return null;
     if (!binding || pass?.binding !== binding || !tokenUnexpired(token, now)) return null;
+    if (!offlinePassFreshToday(pass, now)) return null;
     if (!profile?.id || !['admin', 'technician'].includes(profile.role) || profile.mustChangePassword) return null;
     if (profile.twoStep?.enrollmentRequired) return null;
     return profile;

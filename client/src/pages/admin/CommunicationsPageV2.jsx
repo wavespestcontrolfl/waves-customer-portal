@@ -61,6 +61,7 @@ import {
   extractThreadAssist,
   useThreadAssistRefresh,
 } from "../../components/admin/SmsThreadAssistPanels";
+import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
 import { isAcceptedSms, unansweredSmsReply } from "../../utils/sms-delivery";
 import React, {
   Suspense,
@@ -1243,6 +1244,14 @@ function AnalyzePhotosAction({ active, isAdmin, activeThread, customerMessages, 
 // With a customer, render the same composer used by Messages, locked to that
 // profile. The caller keys it by customer id/phone to discard another person's
 // draft, attachments, and minted links when the selected record changes.
+function preSendSmsBlockReason({ customer, selectedCustomerId }) {
+  if (isBrowserOffline()) return offlineBlockMessage("sms");
+  if (customer && selectedCustomerId !== customer.id) {
+    return "This saved draft belongs to a different customer. Reopen the correct customer before sending.";
+  }
+  return null;
+}
+
 export function SmsTab({
   active,
   customer = null,
@@ -2120,8 +2129,9 @@ export function SmsTab({
   };
 
   const handleSend = async () => {
-    if (customer && selectedCustomerId !== customer.id) {
-      setSendResult({ ok: false, text: "This saved draft belongs to a different customer. Reopen the correct customer before sending." });
+    const preSendBlock = preSendSmsBlockReason({ customer, selectedCustomerId });
+    if (preSendBlock) {
+      setSendResult({ ok: false, text: preSendBlock });
       return;
     }
     // The inbox row this send answers — only when the retained "Text back"

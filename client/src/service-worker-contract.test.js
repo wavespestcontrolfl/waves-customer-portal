@@ -2525,3 +2525,85 @@ describe('service-worker saved-first customer copy', () => {
     expect(claimIds(await cache.match('/assets/Portal-NEW.js'))).toContain(worker.buildIdOf(NEW));
   });
 });
+
+describe('admin isolated shell slow-network fallback', () => {
+  const ADMIN_SHELL_URL = '/__waves/admin-shell';
+  const CUSTOMER_SHELL_URL = '/__waves/customer-shell';
+
+  it('stores /admin/* shell under ADMIN_SHELL_URL without overwriting CUSTOMER_SHELL_URL and excludes /admin/login', async () => {
+    const cache = fakeCache();
+    const customerHtml = `<html><head><title>Customer</title><script src="/assets/index-CUST.js"></script></head></html>`;
+    const adminHtml = `<html><head><title>Waves Admin</title><script src="/assets/index-ADMIN.js"></script></head></html>`;
+    await cache.put(CUSTOMER_SHELL_URL, fakeResponse(customerHtml));
+    await cache.put('/', fakeResponse(customerHtml));
+    const worker = loadWorker(cache);
+    worker.setFetch(async (request) => {
+      if (request.mode === 'navigate') return fakeResponse(adminHtml);
+      return fakeResponse(`asset:${request.url}`);
+    });
+
+    await worker.dispatchFetch('/admin/login', { mode: 'navigate' });
+    expect(await cache.match(ADMIN_SHELL_URL)).toBeUndefined();
+
+    await worker.dispatchFetch('/admin/schedule', { mode: 'navigate' });
+    expect(await (await cache.match(ADMIN_SHELL_URL)).text()).toBe(adminHtml);
+    expect(await (await cache.match(CUSTOMER_SHELL_URL)).text()).toBe(customerHtml);
+  });
+
+  it('serves network-first for fast /admin/* loads, falls back to ADMIN_SHELL_URL past 3 s, and respects waves-network=1', async () => {
+    vi.useFakeTimers();
+    try {
+      const cache = fakeCache();
+      const cachedAdminHtml = `<html><head><title>Admin Old</title><script src="/assets/index-OLD.js"></script></head></html>`;
+      const freshAdminHtml = `<html><head><title>Admin New</title><script src="/assets/index-NEW.js"></script></head></html>`;
+      await cache.put(ADMIN_SHELL_URL, fakeResponse(cachedAdminHtml));
+      const worker = loadWorker(cache);
+
+      // Fast network wins (network-first, never saved-first).
+      worker.setFetch(async (request) => (request.mode === 'navigate' ? fakeResponse(freshAdminHtml) : fakeResponse('asset')));
+      const fast = await worker.dispatchFetch('/admin/schedule', { mode: 'navigate' });
+      expect(await fast.response.text()).toBe(freshAdminHtml);
+
+      // Slow network (>3 s) falls back to ADMIN_SHELL_URL.
+      await cache.put(ADMIN_SHELL_URL, fakeResponse(cachedAdminHtml));
+      let releaseSlow;
+      worker.setFetch(async (request) => {
+        if (request.mode === 'navigate') return new Promise((resolve) => { releaseSlow = () => resolve(fakeResponse(freshAdminHtml)); });
+        return fakeResponse('asset');
+      });
+      const slowNav = worker.dispatchFetch('/admin/quotes', { mode: 'navigate', settle: false });
+      await vi.advanceTimersByTimeAsync(3005);
+      const { response: slowRes, settled } = await slowNav;
+      expect(await slowRes.text()).toBe(cachedAdminHtml);
+      releaseSlow();
+      await settled();
+
+      // ?waves-network=1 skips ADMIN_SHELL_URL even when offline.
+      worker.setFetch(async () => { throw new TypeError('offline'); });
+      const heal = await worker.dispatchFetch('/admin/schedule?waves-network=1', { mode: 'navigate' });
+      expect(await heal.response.text()).toContain('Reconnecting');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('retains ADMIN_SHELL_URL build assets during pruneStaleAssets', async () => {
+    const cache = fakeCache();
+    const adminHtml = shellHtml(['/assets/index-ADMIN.js']);
+    const worker = loadWorker(cache);
+    const adminBuild = worker.buildIdOf(['/assets/index-ADMIN.js']);
+    await cache.put(ADMIN_SHELL_URL, fakeResponse(adminHtml));
+    await cache.put('/assets/index-ADMIN.js', new FakeResponse('admin-entry', {
+      status: 200,
+      headers: { 'x-waves-build': adminBuild },
+    }));
+    await cache.put('/assets/stale-OTHER.js', new FakeResponse('stale', {
+      status: 200,
+      headers: { 'x-waves-build': 'oldbuild' },
+    }));
+
+    await worker.pruneStaleAssets(cache, ['currentbuild']);
+    expect(await cache.match('/assets/index-ADMIN.js')).toBeTruthy();
+    expect(await cache.match('/assets/stale-OTHER.js')).toBeUndefined();
+  });
+});

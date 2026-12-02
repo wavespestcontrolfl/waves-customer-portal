@@ -28,6 +28,7 @@ vi.mock("./admin/GlobalCommandPalette", async () => {
 
 import AdminLayoutV2 from "./AdminLayoutV2";
 import { AUTH_CHECK_TIMEOUT_MS } from "../hooks/useStaffSession";
+import { STAFF_OFFLINE_PASS_VERSION, etDateString } from "../lib/adminAuth";
 import TechNavigationLock from "./tech/TechNavigationLock";
 
 function LoginProbe() {
@@ -42,6 +43,9 @@ function renderAt(initialPath = "/admin/today?visit=row%3Atwo") {
         <Routes>
           <Route element={<AdminLayoutV2 />}>
             <Route path="/admin/today" element={<div>Saved route content</div>} />
+            <Route path="/admin/schedule" element={<div>Schedule content</div>} />
+            <Route path="/admin/quotes" element={<div>Quotes content</div>} />
+            <Route path="/admin/more" element={<div>Menu content</div>} />
             <Route path="/admin/dashboard" element={<div>Admin dashboard content</div>} />
           </Route>
           <Route path="/admin/login" element={<LoginProbe />} />
@@ -61,8 +65,14 @@ function staffJwt(exp = Math.floor(Date.now() / 1000) + 3600, sig = "fixture-sig
 }
 const LIVE_TOKEN = staffJwt();
 const TECH = { id: "tech-1", name: "River Tech", role: "technician" };
-function seedOfflinePass(token, profile = TECH) {
-  localStorage.setItem("waves_tech_offline_pass", JSON.stringify({ v: 2, binding: token.split(".")[2], profile }));
+function seedOfflinePass(token, profile = TECH, now = Date.now()) {
+  localStorage.setItem("waves_tech_offline_pass", JSON.stringify({
+    v: STAFF_OFFLINE_PASS_VERSION,
+    binding: token.split(".")[2],
+    profile,
+    verifiedAt: now,
+    verifiedEtDate: etDateString(now),
+  }));
 }
 const offline = () => vi.fn(async () => { throw new TypeError("Failed to fetch"); });
 
@@ -150,49 +160,49 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
     expect(await screen.findByText("Today as Newer Tech")).toBeInTheDocument();
   });
 
-  it("leaving Today after an offline open re-runs the online check before another admin page mounts (Codex #5573 r8)", async () => {
+  it("leaving Offline Core after an offline open re-runs the online check before an online-only admin page mounts (Codex #5573 r8)", async () => {
     localStorage.setItem("waves_admin_token", LIVE_TOKEN);
     seedOfflinePass(LIVE_TOKEN);
     const fetchMock = offline();
     vi.stubGlobal("fetch", fetchMock);
-    function Today() { const go = useNavigate(); return <button type="button" onClick={() => go("/admin/schedule")}>to schedule</button>; }
+    function Today() { const go = useNavigate(); return <button type="button" onClick={() => go("/admin/dashboard")}>to dashboard</button>; }
     render(
       <TechNavigationLock>
         <MemoryRouter initialEntries={["/admin/today"]}>
           <Routes>
             <Route element={<AdminLayoutV2 />}>
               <Route path="/admin/today" element={<Today />} />
-              <Route path="/admin/schedule" element={<div>Schedule content</div>} />
+              <Route path="/admin/dashboard" element={<div>Dashboard content</div>} />
             </Route>
           </Routes>
         </MemoryRouter>
       </TechNavigationLock>,
     );
-    await screen.findByRole("button", { name: "to schedule" });
+    await screen.findByRole("button", { name: "to dashboard" });
     const before = fetchMock.mock.calls.length;
-    let scheduleEverMounted = false;
-    const observer = new MutationObserver(() => { if (document.body.textContent.includes("Schedule content")) scheduleEverMounted = true; });
+    let dashboardEverMounted = false;
+    const observer = new MutationObserver(() => { if (document.body.textContent.includes("Dashboard content")) dashboardEverMounted = true; });
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-    await act(async () => { screen.getByRole("button", { name: "to schedule" }).click(); });
+    await act(async () => { screen.getByRole("button", { name: "to dashboard" }).click(); });
     observer.disconnect();
-    expect(scheduleEverMounted).toBe(false);
+    expect(dashboardEverMounted).toBe(false);
     await act(async () => {});
     expect(fetchMock.mock.calls.length).toBeGreaterThan(before);
-    expect(screen.queryByText("Schedule content")).not.toBeInTheDocument();
+    expect(screen.queryByText("Dashboard content")).not.toBeInTheDocument();
   });
 
-  it("entering Today after a failed check on another page re-runs it and opens from the pass (Codex #5573 r9)", async () => {
+  it("entering Today after a failed check on an online-only page re-runs it and opens from the pass (Codex #5573 r9)", async () => {
     localStorage.setItem("waves_admin_token", LIVE_TOKEN);
     seedOfflinePass(LIVE_TOKEN);
     vi.stubGlobal("fetch", offline());
     function Go() { const go = useNavigate(); return <button type="button" onClick={() => go("/admin/today")}>to today</button>; }
     render(
       <TechNavigationLock>
-        <MemoryRouter initialEntries={["/admin/schedule"]}>
+        <MemoryRouter initialEntries={["/admin/dashboard"]}>
           <Go />
           <Routes>
             <Route element={<AdminLayoutV2 />}>
-              <Route path="/admin/schedule" element={<div>Schedule content</div>} />
+              <Route path="/admin/dashboard" element={<div>Dashboard content</div>} />
               <Route path="/admin/today" element={<div>Saved route content</div>} />
             </Route>
           </Routes>
@@ -204,7 +214,7 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
     expect(await screen.findByText("Saved route content")).toBeInTheDocument();
   });
 
-  it("entering Today while another page's check still hangs restarts it as the bounded field check (pre-push P1)", async () => {
+  it("entering Today while an online-only page's check still hangs restarts it as the bounded offline check (pre-push P1)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     localStorage.setItem("waves_admin_token", LIVE_TOKEN);
     seedOfflinePass(LIVE_TOKEN);
@@ -214,11 +224,11 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
     function Go() { const go = useNavigate(); return <button type="button" onClick={() => go("/admin/today")}>to today</button>; }
     render(
       <TechNavigationLock>
-        <MemoryRouter initialEntries={["/admin/schedule"]}>
+        <MemoryRouter initialEntries={["/admin/dashboard"]}>
           <Go />
           <Routes>
             <Route element={<AdminLayoutV2 />}>
-              <Route path="/admin/schedule" element={<div>Schedule content</div>} />
+              <Route path="/admin/dashboard" element={<div>Dashboard content</div>} />
               <Route path="/admin/today" element={<div>Saved route content</div>} />
             </Route>
           </Routes>
@@ -347,7 +357,7 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
     expect(localStorage.getItem("waves_tech_offline_pass")).toBeNull();
   });
 
-  it("leaving Today while its bounded check is pending restarts it unbounded, so a slow answer still verifies (Codex #5573 r12)", async () => {
+  it("leaving Offline Core while its bounded check is pending restarts it unbounded, so a slow answer still verifies (Codex #5573 r12)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     localStorage.setItem("waves_admin_token", LIVE_TOKEN);
     const pending = [];
@@ -355,8 +365,8 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
       pending.push({ resolve, signal: options.signal });
       options.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
     })));
-    function Today() { const go = useNavigate(); return <button type="button" onClick={() => go("/admin/schedule")}>to schedule</button>; }
-    function Go() { const go = useNavigate(); return <button type="button" onClick={() => go("/admin/schedule")}>leave</button>; }
+    function Today() { const go = useNavigate(); return <button type="button" onClick={() => go("/admin/communications")}>to messages</button>; }
+    function Go() { const go = useNavigate(); return <button type="button" onClick={() => go("/admin/communications")}>leave</button>; }
     render(
       <TechNavigationLock>
         <MemoryRouter initialEntries={["/admin/today"]}>
@@ -364,7 +374,7 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
           <Routes>
             <Route element={<AdminLayoutV2 />}>
               <Route path="/admin/today" element={<Today />} />
-              <Route path="/admin/schedule" element={<div>Schedule content</div>} />
+              <Route path="/admin/communications" element={<div>Messages content</div>} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -375,7 +385,7 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
     expect(unbounded.signal).toBeUndefined();
     await act(async () => { await vi.advanceTimersByTimeAsync(AUTH_CHECK_TIMEOUT_MS + 100); });
     await act(async () => { unbounded.resolve(response(200, TECH)); });
-    expect(await screen.findByText("Schedule content")).toBeInTheDocument();
+    expect(await screen.findByText("Messages content")).toBeInTheDocument();
   });
 
   it("on a non-Today page too, an old login's late 401 neither redirects nor signs out the newer login (Codex #5573 r14)", async () => {
@@ -411,11 +421,11 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
     function Go() { const go = useNavigate(); return <button type="button" onClick={() => go("/admin/today")}>to today</button>; }
     render(
       <TechNavigationLock>
-        <MemoryRouter initialEntries={["/admin/schedule"]}>
+        <MemoryRouter initialEntries={["/admin/communications"]}>
           <Go />
           <Routes>
             <Route element={<AdminLayoutV2 />}>
-              <Route path="/admin/schedule" element={<div>Schedule content</div>} />
+              <Route path="/admin/communications" element={<div>Messages content</div>} />
               <Route path="/admin/today" element={<TodayChild />} />
             </Route>
             <Route path="/admin/login" element={<LoginProbe />} />
@@ -423,7 +433,7 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
         </MemoryRouter>
       </TechNavigationLock>,
     );
-    await screen.findByText("Schedule content");
+    await screen.findByText("Messages content");
     revoked = true;
     await act(async () => { screen.getByRole("button", { name: "to today" }).click(); });
     await waitFor(() => expect(localStorage.getItem("waves_admin_token")).toBeNull());
@@ -440,34 +450,34 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
     expect(screen.queryByText("Saved route content")).not.toBeInTheDocument();
   });
 
-  it("a malformed profile verified on another page cannot open Today by navigating in (Codex #5573 r19)", async () => {
+  it("a malformed profile verified on an online-only page cannot open Today by navigating in (Codex #5573 r19)", async () => {
     localStorage.setItem("waves_admin_token", LIVE_TOKEN);
     vi.stubGlobal("fetch", vi.fn(async () => response(200, { name: "No Id", role: "technician" })));
     function Go() { const go = useNavigate(); return <button type="button" onClick={() => go("/admin/today")}>to today</button>; }
     render(
       <TechNavigationLock>
-        <MemoryRouter initialEntries={["/admin/schedule"]}>
+        <MemoryRouter initialEntries={["/admin/communications"]}>
           <Go />
           <Routes>
             <Route element={<AdminLayoutV2 />}>
-              <Route path="/admin/schedule" element={<div>Schedule content</div>} />
+              <Route path="/admin/communications" element={<div>Messages content</div>} />
               <Route path="/admin/today" element={<div>Saved route content</div>} />
             </Route>
           </Routes>
         </MemoryRouter>
       </TechNavigationLock>,
     );
-    await screen.findByText("Schedule content");
+    await screen.findByText("Messages content");
     await act(async () => { screen.getByRole("button", { name: "to today" }).click(); });
     expect(await screen.findByText(/Unable to verify staff access/i)).toBeInTheDocument();
     expect(screen.queryByText("Saved route content")).not.toBeInTheDocument();
   });
 
-  it("leaving Today after its check failed re-runs the check for the destination (Codex #5573 r21)", async () => {
+  it("leaving Offline Core after its check failed re-runs the check for an online-only destination (Codex #5573 r21)", async () => {
     localStorage.setItem("waves_admin_token", LIVE_TOKEN);
     let fail = true;
     vi.stubGlobal("fetch", vi.fn(async () => (fail ? response(503, { error: "unavailable" }) : response(200, TECH))));
-    function Go() { const go = useNavigate(); return <button type="button" onClick={() => go("/admin/schedule")}>leave</button>; }
+    function Go() { const go = useNavigate(); return <button type="button" onClick={() => go("/admin/communications")}>leave</button>; }
     render(
       <TechNavigationLock>
         <MemoryRouter initialEntries={["/admin/today"]}>
@@ -475,7 +485,7 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
           <Routes>
             <Route element={<AdminLayoutV2 />}>
               <Route path="/admin/today" element={<div>Saved route content</div>} />
-              <Route path="/admin/schedule" element={<div>Schedule content</div>} />
+              <Route path="/admin/communications" element={<div>Messages content</div>} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -484,7 +494,7 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
     expect(await screen.findByText(/Unable to verify staff access/i)).toBeInTheDocument();
     fail = false;
     await act(async () => { screen.getByRole("button", { name: "leave" }).click(); });
-    expect(await screen.findByText("Schedule content")).toBeInTheDocument();
+    expect(await screen.findByText("Messages content")).toBeInTheDocument();
   });
 
   it("treats a 2xx whose body cannot be read as weak signal", async () => {
@@ -524,13 +534,25 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
     expect(localStorage.getItem("waves_admin_token")).toBe(LIVE_TOKEN);
   });
 
-  it("does not open a non-field admin path from the pass", async () => {
+  it("does not open an online-only admin path from the pass", async () => {
     localStorage.setItem("waves_admin_token", LIVE_TOKEN);
     seedOfflinePass(LIVE_TOKEN, { id: "admin-1", name: "Owner", role: "admin" });
     vi.stubGlobal("fetch", offline());
     renderAt("/admin/dashboard");
     expect(await screen.findByRole("alert")).toHaveTextContent("Unable to verify staff access");
     expect(screen.queryByText("Admin dashboard content")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["/admin/schedule", "Schedule content"],
+    ["/admin/quotes", "Quotes content"],
+    ["/admin/more", "Menu content"],
+  ])("opens Offline Core route %s from a same-day v3 pass when offline", async (path, content) => {
+    localStorage.setItem("waves_admin_token", LIVE_TOKEN);
+    seedOfflinePass(LIVE_TOKEN, { id: "admin-1", name: "Owner", role: "admin" });
+    vi.stubGlobal("fetch", offline());
+    renderAt(path);
+    expect(await screen.findByText(content)).toBeInTheDocument();
   });
 
   it.each([
@@ -542,7 +564,7 @@ describe("AdminLayoutV2 field workspace offline fallback", () => {
     renderAt(path);
     expect(await screen.findByText(content)).toBeInTheDocument();
     const pass = JSON.parse(localStorage.getItem("waves_tech_offline_pass"));
-    expect(pass).toMatchObject({ v: 2, binding: "fixture-signature", profile: { id: profile.id } });
+    expect(pass).toMatchObject({ v: STAFF_OFFLINE_PASS_VERSION, binding: "fixture-signature", profile: { id: profile.id } });
     expect(JSON.parse(localStorage.getItem("waves_admin_user"))).toMatchObject({ id: profile.id });
   });
 

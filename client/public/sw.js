@@ -361,8 +361,8 @@ const shellRefreshChain = { promise: Promise.resolve() };
 function withShellRefresh(fn) {
   return serializeOn(SHELL_REFRESH_LOCK, shellRefreshChain, fn);
 }
-async function cacheCompleteShellResponse(shellResponse, enqueuedSeq = navigationSeq, { supersedable = true, startedAt = Date.now(), customerShell = false, advanceLive = true } = {}) {
-  const warm = await withShellRefresh(() => replaceCompleteShell(shellResponse, enqueuedSeq, supersedable, startedAt, { customerShell, advanceLive }));
+async function cacheCompleteShellResponse(shellResponse, enqueuedSeq = navigationSeq, { supersedable = true, startedAt = Date.now(), customerShell = false, adminShell = false, advanceLive = true } = {}) {
+  const warm = await withShellRefresh(() => replaceCompleteShell(shellResponse, enqueuedSeq, supersedable, startedAt, { customerShell, adminShell, advanceLive }));
   // The optional chunk warm runs after the lock is released: a stalled
   // fetch there must never queue a later refresh or an install. The caller's
   // event.waitUntil still covers it, since this promise settles after it.
@@ -377,6 +377,11 @@ async function cacheCompleteShellResponse(shellResponse, enqueuedSeq = navigatio
 // customer page even after a report or staff page moved '/'. Its build is
 // always retained (pruneStaleAssets), so its assets stay with it.
 const CUSTOMER_SHELL_URL = '/__waves/customer-shell';
+// Isolated staff admin shell copy, kept apart from both '/' and
+// CUSTOMER_SHELL_URL so admin and customer shells never overwrite each other.
+// Only an /admin/* staff screen (isAdminShellPath) writes or reads this key,
+// network-first bounded by SLOW_NAV_MS.
+const ADMIN_SHELL_URL = '/__waves/admin-shell';
 // What the customer copy records about itself, in the same write that stores
 // it (customerCopy): when it was saved, and every file its build needs to run
 // a customer screen (its own entry files plus the chunks the home page loads,
@@ -409,6 +414,23 @@ async function customerShellKeep(cache) {
   const paths = new Set([...assets, ...copyFilesOf(shell)]);
   for (const owned of (await ownedAssetsOf(cache, buildId)) || []) paths.add(owned);
   return { buildId, paths };
+}
+
+async function adminShellKeep(cache) {
+  const shell = await cache.match(ADMIN_SHELL_URL);
+  if (!shell) return null;
+  const assets = shellAssetUrls(await shell.text());
+  if (!assets.length) return null;
+  const buildId = buildIdOf(assets);
+  const paths = new Set(assets);
+  for (const owned of (await ownedAssetsOf(cache, buildId)) || []) paths.add(owned);
+  return { buildId, paths };
+}
+
+function resolveAuxShellSpec({ customerShell, adminShell, customerFiles }) {
+  if (customerShell) return { key: CUSTOMER_SHELL_URL, build: (res) => customerCopy(res, customerFiles) };
+  if (adminShell) return { key: ADMIN_SHELL_URL, build: (res) => withoutUrl(res) };
+  return null;
 }
 
 // The customer copy as the commit stores it: the shell's own bytes, rebuilt
@@ -450,7 +472,7 @@ async function freshCompleteCopy() {
 // saved build (it was served the saved copy on a slow network), so this
 // commit must not make the new build the live one; the next navigation that
 // really runs the new build advances it.
-async function replaceCompleteShell(shellResponse, enqueuedSeq, supersedable, startedAt = Date.now(), { customerShell = false, advanceLive = true } = {}) {
+async function replaceCompleteShell(shellResponse, enqueuedSeq, supersedable, startedAt = Date.now(), { customerShell = false, adminShell = false, advanceLive = true } = {}) {
   const cache = await caches.open(CACHE_NAME);
   // Superseded by a newer navigation of this worker, or by an installing
   // worker whose precache began after this request did.
@@ -542,12 +564,13 @@ async function replaceCompleteShell(shellResponse, enqueuedSeq, supersedable, st
     // navigation free to overwrite the shell it just stored, so it fails
     // (quota retries below; the previous worker keeps serving otherwise).
     const previousShell = await cache.match(OFFLINE_URL);
-    // The customer copy is part of the same commit: a rollback puts the
-    // previous one back (or removes the key when there was none), so it
-    // never names a build whose new assets the rollback deletes.
-    const previousCustomerShell = customerShell ? await cache.match(CUSTOMER_SHELL_URL) : null;
+    // The customer or admin shell copy is part of the same commit: a rollback
+    // puts the previous one back (or removes the key when there was none), so
+    // it never names a build whose new assets the rollback deletes.
+    const auxShell = resolveAuxShellSpec({ customerShell, adminShell, customerFiles });
+    const previousAuxShell = auxShell ? await cache.match(auxShell.key) : null;
     // The install's marker too: a later failure of the same commit (the
-    // customer copy) must not leave a marker for an install that did not
+    // auxiliary copy) must not leave a marker for an install that did not
     // commit, or the active worker would drop valid refreshes behind it.
     const previousMark = supersedable ? null : await cache.match(INSTALL_MARK_URL);
     const restorePreviousShell = async () => {
@@ -557,9 +580,9 @@ async function replaceCompleteShell(shellResponse, enqueuedSeq, supersedable, st
       }
       if (previousShell) await putShell(cache, previousShell.clone(), previousBuildId).catch(() => {});
       else await dropShell(cache).catch(() => {});
-      if (!customerShell) return;
-      if (previousCustomerShell) await cache.put(CUSTOMER_SHELL_URL, previousCustomerShell.clone()).catch(() => {});
-      else await cache.delete(CUSTOMER_SHELL_URL).catch(() => {});
+      if (!auxShell) return;
+      if (previousAuxShell) await cache.put(auxShell.key, previousAuxShell.clone()).catch(() => {});
+      else await cache.delete(auxShell.key).catch(() => {});
     };
     try {
       await putShell(cache, withoutUrl(shellResponse.clone()), buildId);
@@ -579,13 +602,13 @@ async function replaceCompleteShell(shellResponse, enqueuedSeq, supersedable, st
       await withAssetWrites(rollBackCreated);
       throw new Error('Shell refresh superseded by a newer navigation');
     }
-    // The customer copy goes last, once nothing else can roll the
-    // generation back: a slow customer load reads it at once (savedShell),
+    // The auxiliary shell copy (customer or admin) goes last, once nothing else
+    // can roll the generation back: a slow load reads it at once (savedShell),
     // so it must never name assets a rollback may still delete. Its own
     // failure (quota) rolls back and takes the quota retry, like the '/' write.
-    if (customerShell) {
+    if (auxShell) {
       try {
-        await cache.put(CUSTOMER_SHELL_URL, customerCopy(shellResponse.clone(), customerFiles));
+        await cache.put(auxShell.key, auxShell.build(shellResponse.clone()));
       } catch (err) {
         await restorePreviousShell();
         await withAssetWrites(rollBackCreated);
@@ -750,13 +773,25 @@ async function cacheCustomerFiles(buildId, files) {
 // (or with no tag at all). Runs only when the shell's build changed (a deploy),
 // never on a plain navigation, so page chunks cached on use stay with their
 // build until it is two deploys old.
+async function retainedShellEntries(cache) {
+  const keeps = (await Promise.all([
+    customerShellKeep(cache).catch(() => null),
+    adminShellKeep(cache).catch(() => null),
+  ])).filter(Boolean);
+  const buildIds = keeps.map(k => k.buildId);
+  const paths = new Set(servedCopyPaths);
+  for (const keep of keeps) {
+    for (const p of keep.paths) paths.add(p);
+  }
+  return { buildIds, paths };
+}
+
 function pruneStaleAssets(cache, retainedBuildIds, { firmOnly = false } = {}) {
   const retained = new Set(retainedBuildIds.filter(Boolean).map(claimIdOf));
   return withAssetWrites(async () => {
-    // The customer app's saved copy keeps its build in every prune.
-    const customerKeep = await customerShellKeep(cache).catch(() => null);
-    if (customerKeep) retained.add(customerKeep.buildId);
-    const keptPaths = new Set([...(customerKeep ? customerKeep.paths : []), ...servedCopyPaths]);
+    // Both the customer and admin saved shell copies keep their builds in every prune.
+    const { buildIds, paths: keptPaths } = await retainedShellEntries(cache);
+    for (const id of buildIds) retained.add(id);
     const requests = await cache.keys();
     await Promise.all(requests.map(async request => {
       const pathname = new URL(request.url).pathname;
@@ -943,6 +978,26 @@ function isSavedCopyPath(pathname) {
   return pathname === '/' || pathname === '/login' || pathname === '/login/';
 }
 
+const ADMIN_AUTH_PATHS = new Set([
+  '/admin/login',
+  '/admin/forgot-password',
+  '/admin/reset-password',
+  '/admin/change-password',
+  '/admin/two-step',
+]);
+
+// Staff admin app routes that share ADMIN_SHELL_URL for slow/offline fallback.
+// Excludes authentication flows so sign-in/reset/MFA always hit the network.
+function isAdminShellPath(pathname) {
+  let decoded = String(pathname || '');
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch { /* keep raw */ }
+  const lower = decoded.toLowerCase().replace(/\/+$/, '') || '/';
+  if (lower !== '/admin' && !lower.startsWith('/admin/')) return false;
+  return !ADMIN_AUTH_PATHS.has(lower);
+}
+
 
 // The network's answer to a page load. It never rejects: a failed fetch is
 // { response: null }. `copy` is cloned the moment the response lands, before
@@ -965,10 +1020,10 @@ async function noteServedCopy(shell, navSeq) {
   } catch { /* the build tags still hold its files */ }
 }
 
-async function savedShell() {
+async function savedShell(key = CUSTOMER_SHELL_URL) {
   try {
     const cache = await caches.open(CACHE_NAME);
-    return (await cache.match(CUSTOMER_SHELL_URL)) || null;
+    return (await cache.match(key)) || null;
   } catch {
     return null;
   }
@@ -977,11 +1032,64 @@ async function savedShell() {
 // The network failed: the saved copy, or a page that retries by itself. A
 // bare Response always, never undefined, so iOS standalone PWAs never render
 // a blank screen on flaky cellular.
-async function offlineNavigationResponse(request) {
+async function offlineNavigationResponse(request, { admin = false } = {}) {
   const currentCache = await caches.open(CACHE_NAME);
+  if (admin) {
+    const adminCached = await currentCache.match(ADMIN_SHELL_URL);
+    if (adminCached) return adminCached;
+  }
   const cached = (await currentCache.match(OFFLINE_URL)) || (await currentCache.match(request));
   if (cached) return cached;
   return reconnectPage();
+}
+
+function readBufferedNavigation(attempt) {
+  return attempt.then(async outcome => {
+    if (!outcome.copy) return outcome;
+    try {
+      await outcome.copy.clone().text();
+      return outcome;
+    } catch {
+      return { ...outcome, bodyFailed: true };
+    }
+  });
+}
+
+// Network-first bounded by SLOW_NAV_MS for /admin/* staff navigations:
+// always prefers a live network HTML document, and falls back to the isolated
+// ADMIN_SHELL_URL copy if the network stalls past SLOW_NAV_MS, breaks mid-body,
+// or fails offline. Respects NETWORK_ONLY_PARAM (stale-chunk heal reloads).
+async function answerAdminNavigation(request, attempt, { networkOnly }, decide, navSeq) {
+  let timer;
+  try {
+    if (networkOnly) {
+      const outcome = await readBufferedNavigation(attempt);
+      if (outcome.response && !outcome.bodyFailed) return outcome.response;
+      return reconnectPage();
+    }
+    const cachedShell = await savedShell(ADMIN_SHELL_URL);
+    if (!cachedShell) {
+      const { response } = await attempt;
+      return response || await offlineNavigationResponse(request, { admin: true });
+    }
+    const bodyReady = readBufferedNavigation(attempt);
+    const slow = new Promise(resolve => { timer = setTimeout(resolve, SLOW_NAV_MS, 'slow'); });
+    const first = await Promise.race([bodyReady, slow]);
+    if (first === 'slow' || first.bodyFailed || !first.response) {
+      decide('saved');
+      await noteServedCopy(cachedShell, navSeq);
+      return cachedShell;
+    }
+    return first.response;
+  } finally {
+    clearTimeout(timer);
+    decide('network');
+  }
+}
+
+function routeNavigationResponse(request, attempt, opts, decide, navSeq) {
+  if (opts.admin) return answerAdminNavigation(request, attempt, opts, decide, navSeq);
+  return answerNavigation(request, attempt, opts, decide, navSeq);
 }
 
 function reconnectPage() {
@@ -1076,7 +1184,7 @@ async function answerNavigation(request, attempt, { customer, networkOnly }, dec
 // tagged with its own build. When the page got the SAVED copy it runs the
 // saved build, not this response's, so the live build stays where it was.
 // A shell without assets is not a build.
-function refreshShellAfterNavigation(attempt, choice, navSeq, startedAt, customerShell) {
+function refreshShellAfterNavigation(attempt, choice, navSeq, startedAt, { customerShell = false, adminShell = false } = {}) {
   return Promise.all([attempt, choice]).then(async ([{ copy }, chosen]) => {
     if (!copy) return undefined;
     // The whole body first, outside the shell-refresh lock: a body that
@@ -1092,7 +1200,7 @@ function refreshShellAfterNavigation(attempt, choice, navSeq, startedAt, custome
     });
     return Promise.all([
       advance.catch(() => {}),
-      cacheCompleteShellResponse(copy, navSeq, { startedAt, customerShell, advanceLive: chosen !== 'saved' }).catch(() => {}),
+      cacheCompleteShellResponse(copy, navSeq, { startedAt, customerShell, adminShell, advanceLive: chosen !== 'saved' }).catch(() => {}),
     ]);
   }).catch(() => {});
 }
@@ -1129,15 +1237,16 @@ self.addEventListener('fetch', event => {
     // Any other page load (a form POST, a link page, a staff page) keeps the
     // plain network-first rule.
     const customer = event.request.method === 'GET' && isSavedCopyPath(url.pathname);
-    const networkOnly = customer && url.searchParams.has(NETWORK_ONLY_PARAM);
+    const admin = event.request.method === 'GET' && isAdminShellPath(url.pathname);
+    const networkOnly = (customer || admin) && url.searchParams.has(NETWORK_ONLY_PARAM);
     const attempt = startNavigationFetch(event.request);
     let decide;
     const choice = new Promise(resolve => { decide = resolve; });
     // Registered here, in the handler's own turn: the background work must
     // outlive a response sent before the network answers, and waitUntil can
     // throw once respondWith has settled.
-    event.waitUntil(refreshShellAfterNavigation(attempt, choice, navSeq, startedAt, customer));
-    event.respondWith(answerNavigation(event.request, attempt, { customer, networkOnly }, decide, navSeq));
+    event.waitUntil(refreshShellAfterNavigation(attempt, choice, navSeq, startedAt, { customerShell: customer, adminShell: admin }));
+    event.respondWith(routeNavigationResponse(event.request, attempt, { customer, admin, networkOnly }, decide, navSeq));
     return;
   }
 
