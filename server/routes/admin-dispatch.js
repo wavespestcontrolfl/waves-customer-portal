@@ -4097,6 +4097,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     res.json({
       ...ctx,
       ...(taurusYearly ? { taurusYearly } : {}),
+      ...await require('../services/closeout-handoff').handoffContextField(db, ctx.service),
       // The pest Fast Complete sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
       wrapUp: true,
       ...(gates.oneTapReportLive()
@@ -5028,7 +5029,12 @@ router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
     const { ok, ...body } = ctx;
     // /complete takes a tree & shrub visit's stock below zero instead of refusing (the same rule), so the sheet lets a
     // 0-in-stock product through. The key exists only on a lawn or tree & shrub visit.
-    res.json({ enabled: true, ...body, ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}) });
+    res.json({
+      enabled: true,
+      ...body,
+      ...await require('../services/closeout-handoff').handoffContextField(db, body, 'tree_shrub'),
+      ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
+    });
   } catch (err) { next(err); }
 });
 
@@ -5154,7 +5160,12 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
     const { ok, ...body } = ctx;
     // /complete takes a lawn visit's stock below zero instead of refusing (the same rule), so the sheet lets a
     // 0-in-stock product through. The key exists only on a lawn or tree & shrub visit.
-    res.json({ enabled: true, ...body, ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}) });
+    res.json({
+      enabled: true,
+      ...body,
+      ...await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn'),
+      ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
+    });
   } catch (err) { next(err); }
 });
 

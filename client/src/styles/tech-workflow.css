@@ -639,3 +639,17 @@
   min-height: 44px;
   min-width: 48px;
 }
+.tech-handoff-strip {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--tech-border);
+  border-left: 3px solid var(--tech-border-strong);
+  border-radius: 6px;
+  background: var(--tech-subtle);
+  color: var(--tech-text);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.tech-handoff-strip-meta {
+  font-weight: 600;
+}
