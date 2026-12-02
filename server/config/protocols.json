@@ -863,7 +863,8 @@
       "After a freeze: no extra palm feeding and no foliar micronutrient spray. Leave brown fronds until the cold season ends. Tug each spear leaf. Spear pulls out: photo, note and call the office; do not drench the bud, because no copper label for a palm bud drench is verified yet. Spear firm: no treatment. Tell the customer the result shows in 4 to 7 months.",
       "Account that also has mosquito service: check for scale, sooty mold and mites at every visit; photo any find.",
       "LESCO 13-0-13 bed fertilizer: On the Feb, Mar, Apr, May, Oct, Nov and Dec cards, only when a documented plant or site need supports feeding and the history rule says it is due. Timing alone is not a need. Spring and late fall only, at most twice in 12 months, at least 5 months apart, never June 1 to Sept. 30. Beds 0.75 lb per 100 sq ft; trees and large shrubs ½ lb per inch of trunk diameter, never more than 0.75 lb per 100 sq ft of the area under the canopy. The bag allows 1 to 1½ lb per 100 sq ft, but that is over the county 1 lb nitrogen per 1,000 sq ft limit, so do not raise the rate. Sequestar 6% Fe EDDHA is for iron chlorosis only. Label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear.",
-      "NutriRoot is a 2-2-3 liquid fertilizer, not a nutrient-free root stimulant; its nitrogen is all water-soluble. It is not a routine program recommendation. Sarasota/Venice and North Port require at least 50% slow-release nitrogen. In Manatee/Parrish it may be recorded outside June 1-Sept. 30 only when a filed soil test documents phosphorus-deficient soil. An already-applied exception stays on the application record and is routed to the office for review."
+      "NutriRoot is a 2-2-3 liquid fertilizer, not a nutrient-free root stimulant; its nitrogen is all water-soluble. It is not a routine program recommendation. Sarasota/Venice and North Port require at least 50% slow-release nitrogen. In Manatee/Parrish it may be recorded outside June 1-Sept. 30 only when a filed soil test documents phosphorus-deficient soil. An already-applied exception stays on the application record and is routed to the office for review.",
+      "Approved same-active generics on the truck (log under the catalog name): Acelepryn Insecticide (or Atticus Asenra SC), Distance IGR (or Atticus Defiance 0.86 EC), Merit 2F (or LESCO Bandit 2F — T&O only), Reliant Systemic Fungicide (or Verdesian Fungi-Phite), TriTek (or SuffOil-X), Avid (or Quali-Pro Abamectin 0.15 EC)."
     ],
     "safety_rules": [
       "CRM ordinance zone required before fertilizer",
@@ -1834,7 +1835,8 @@
     "notes": [
       "These cards are the service SOPs. Product quantities come from Inventory service-product usage.",
       "Callback with live activity after the control window: rotate the active ingredient class.",
-      "Do not spray repellents on active ant or German roach trails when baiting."
+      "Do not spray repellents on active ant or German roach trails when baiting.",
+      "Approved same-active generics on the truck (log under the catalog name): Taurus SC (or Navigator SC), LESCO 90/10 Nonionic Surfactant (or Surf-AC 910), Atticus Antapex WSG (formerly Alpine WSG)."
     ],
     "visits": [
       {
@@ -1914,6 +1916,7 @@
           },
           {
             "product": "Taurus SC",
+            "generic": "Navigator SC",
             "where": "Outside: foundation band, 1 ft up and 1 ft out; 1-in pin stream at openings",
             "perGallon": {
               "amount": 0.4,
@@ -1929,6 +1932,7 @@
           },
           {
             "product": "LESCO 90/10 Nonionic Surfactant",
+            "generic": "Surf-AC 910",
             "where": "Same tank as the outside mix",
             "perGallon": {
               "amount": 0.0625,
@@ -1942,6 +1946,7 @@
           },
           {
             "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
             "where": "Inside: cracks and crevices where ants are active",
             "perGallon": {
               "amount": 10,
@@ -1994,6 +1999,7 @@
         "mixRates": [
           {
             "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
             "where": "Ant trails and entry points, inside or outside",
             "perGallon": {
               "amount": 10,
@@ -2114,7 +2120,7 @@
       "Inspection first: find and photograph the entry points. Traps and bait show where rats come from; exclusion ends it. Only a fully excluded home gets a guarantee.",
       "Trapping: attic only, 8 traps at most, spread apart, never bunched. The catching traps point to the entry side (owner 2026-11-23).",
       "Trap checks only on the customer's report of a sound or a dead-rat smell (owner 2026-11-23). After trapping, the exclusion-only visit is the last check: every trap comes out. Exclusion-and-trapping seals first, traps after; its last check removes every trap.",
-      "Homes: Tomcat Bromethalin in a locked EVO station. Contrac Blox (second-generation; kills owls and pets that eat the rats): commercial sites only. No glue boards.",
+      "Homes: Tomcat Bromethalin in a locked EVO station. Contrac Blox (or JT Eaton Bait Block 2G — second-generation; kills owls and pets that eat the rats): commercial sites only. No glue boards.",
       "Refer wildlife out (raccoons, opossums, squirrels, bats). Waves does the seal-up after the animal is gone."
     ],
     "safety_rules": [
@@ -3107,7 +3113,8 @@
     "notes": [
       "Species-specific. German roach: bait, IGR, sanitation, follow-up. Exterior palmetto bug: perimeter and exclusion.",
       "Do not contaminate bait placements with repellent sprays.",
-      "Document sanitation, moisture, harborage and prep issues."
+      "Document sanitation, moisture, harborage and prep issues.",
+      "Approved same-active generics on the truck (log under the catalog name): Atticus Antapex WSG (formerly Alpine WSG), Advion Evolution Cockroach Gel Bait (or Atticus Savitri Cockroach Gel Bait)."
     ],
     "safety_rules": [
       "Confirm interior re-entry and ventilation instructions when interior products are applied.",
@@ -3171,6 +3178,7 @@
         "mixRates": [
           {
             "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
             "where": "Inside: cracks and crevices",
             "perGallon": {
               "amount": 10,
@@ -3201,6 +3209,7 @@
           },
           {
             "product": "Advion Evolution Cockroach Gel Bait",
+            "generic": "Atticus Savitri Cockroach Gel Bait",
             "where": "Hinges, appliance motors, cabinet corners",
             "dose": "0.5 g per spot; 1 to 3 spots per 10 linear ft, 3 to 5 when heavy",
             "epa": "100-1484"
@@ -3343,6 +3352,7 @@
         "mixRates": [
           {
             "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
             "where": "Vehicle: cracks and seams, light application",
             "perGallon": {
               "amount": 10,
@@ -3373,6 +3383,7 @@
           },
           {
             "product": "Advion Evolution Cockroach Gel Bait",
+            "generic": "Atticus Savitri Cockroach Gel Bait",
             "where": "Vehicle: out of reach of children and pets",
             "dose": "0.5 g per spot",
             "epa": "100-1484"
@@ -3467,6 +3478,7 @@
           },
           {
             "product": "Advion Evolution Cockroach Gel Bait",
+            "generic": "Atticus Savitri Cockroach Gel Bait",
             "where": "Vehicle: out of reach of children and pets",
             "dose": "0.5 g per spot",
             "epa": "100-1484"
@@ -3550,6 +3562,7 @@
         "mixRates": [
           {
             "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
             "where": "Inside floors, rugs and pet areas; shaded pet zones outside",
             "perGallon": {
               "amount": 10,
@@ -3712,6 +3725,7 @@
           },
           {
             "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
             "where": "Baseboards and off-bed cracks, never on a mattress",
             "perGallon": {
               "amount": 20,
@@ -3786,6 +3800,7 @@
           },
           {
             "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
             "where": "Bugs found off the bed, never on a mattress",
             "perGallon": {
               "amount": 20,
@@ -3817,7 +3832,8 @@
       "Treat every feral honey bee colony in SW Florida as Africanized until proven otherwise. A hanging swarm with no comb usually moves on in 1–3 days; offer to wait.",
       "Label limits: never apply Delta Dust to overhead nests; never apply Antapex WSG to honey bees (not on label); never use Taurus SC as a wasp or hornet nest knockdown; never seal an active entrance.",
       "Equipment: vented bee suit and veil, bee gloves, bellows or bulb duster with 12–24 in extension, B&G sprayer, FlowZone, pole scraper, contractor bags, 6 ft step ladder; comb-out adds pry bar, saw, insulation, sealant. PT Wasp-Freeze II (EPA 499-550) is on the buy list — confirm stocked before use.",
-      "Tell the customer: stay inside with pets during treatment and clear of the nest area for 48 hours; returning wasps hover for 1–2 days; never seal the hole; call if steady traffic remains after 48 hours (1 free re-treat within 14 days for ground or void nests). For honey bee colonies, confirm the 48 h+ comb-removal return."
+      "Tell the customer: stay inside with pets during treatment and clear of the nest area for 48 hours; returning wasps hover for 1–2 days; never seal the hole; call if steady traffic remains after 48 hours (1 free re-treat within 14 days for ground or void nests). For honey bee colonies, confirm the 48 h+ comb-removal return.",
+      "Approved same-active generics on the truck (log under the catalog name): Delta Dust (or D-Fense Dust), Taurus SC (or Navigator SC), Atticus Antapex WSG (formerly Alpine WSG)."
     ],
     "safety_rules": [
       "No technician with a known sting allergy performs yellowjacket, bald-faced hornet, or honey bee work.",
@@ -3936,6 +3952,7 @@
         "mixRates": [
           {
             "product": "Delta Dust",
+            "generic": "D-Fense Dust",
             "where": "Ground yellowjacket nests, chest-height wall voids, carpenter bee galleries, or chest-height honey bee entries — never overhead nests",
             "dose": "4–6 puffs into entrance and surrounding soil (about 2–3 g per sq yd)",
             "limit": "Label prohibits overhead nests; no rain within 24 h outdoors; extremely toxic to fish",
@@ -3943,6 +3960,7 @@
           },
           {
             "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
             "where": "Overhead yellowjacket or paper wasp voids (soffits, eaves)",
             "perGallon": {
               "amount": 30,
@@ -3972,6 +3990,7 @@
           },
           {
             "product": "Taurus SC",
+            "generic": "Navigator SC",
             "where": "Carpenter bees in localized structural wood only",
             "perGallon": {
               "amount": 0.8,
@@ -4084,6 +4103,7 @@
           },
           {
             "product": "Delta Dust",
+            "generic": "D-Fense Dust",
             "where": "Ground nest or chest-height void re-treat if steady traffic persists after 48 h — never overhead",
             "dose": "4–6 puffs into entrance",
             "limit": "Label prohibits overhead nests; no rain within 24 h outdoors",
@@ -4091,6 +4111,7 @@
           },
           {
             "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
             "where": "Overhead yellowjacket void re-treat if steady traffic persists after 48 h",
             "perGallon": {
               "amount": 30,
@@ -4112,7 +4133,8 @@
     "notes": [
       "Compliance-sensitive. The card sets workflow and product; the application follows the label, the graph and state documentation rules.",
       "Keep bait, liquid, foam and wood scopes separate: cost, warranty and follow-up differ.",
-      "Inventory service-product usage shows COGS; do not tie live estimate prices to inventory quantity."
+      "Inventory service-product usage shows COGS; do not tie live estimate prices to inventory quantity.",
+      "Approved same-active generics on the truck (log under the catalog name): Taurus SC (or Navigator SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs)."
     ],
     "safety_rules": [
       "Obtain and verify the signed Florida consumer notice (FDACS-13692) and required customer disclosures before work begins; post any required treatment notice on site.",
@@ -4184,6 +4206,7 @@
           },
           {
             "product": "Taurus SC",
+            "generic": "Navigator SC",
             "where": "Same use, only when the work order names Taurus",
             "perGallon": {
               "amount": 0.8,
@@ -4293,6 +4316,7 @@
           },
           {
             "product": "Taurus SC",
+            "generic": "Navigator SC",
             "where": "Pre-slab soil pretreatment only when the work order names Taurus SC",
             "perGallon": {
               "amount": 0.8,

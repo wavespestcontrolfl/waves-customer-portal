@@ -3,6 +3,7 @@ import { Button, Badge, Card, Input, ScanStrip, Select } from "../../components/
 import { cn } from "../../components/ui/cn";
 import ProtocolTankSheet, { directionLines, itemMixWarnings, mixOrderWarnings, sheetTanks } from "./ProtocolTankSheet";
 import ProtocolMixTable from "../../components/admin/ProtocolMixTable";
+import { formatGenericTag, genericForProduct } from "../../lib/approved-product-generics";
 import TreeShrubFieldGuide from "../../components/admin/TreeShrubFieldGuide";
 import { EPA_REG_PATTERN, productLabelLink } from "../../lib/product-label";
 import { tankCoverageLines, tankFillLines } from "./protocolTankOptions";
@@ -290,6 +291,9 @@ function ProductLineRow({ line, muted }) {
             </span>
           )}
           <span className="font-medium">{line.name}</span>
+          {genericForProduct(line.name) && (
+            <span className="font-normal text-ink-secondary">{formatGenericTag(genericForProduct(line.name))}</span>
+          )}
         </div>
         {line.detail && (
           <div className="text-12 text-ink-tertiary leading-normal">

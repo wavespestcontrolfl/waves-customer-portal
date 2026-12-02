@@ -246,6 +246,7 @@
       "source": "Syngenta · EPA 100-1489 · label accepted 01-11-24 · section 7.2.1",
       "url": "https://www3.epa.gov/pesticides/chem_search/ppls/000100-01489-20240111.pdf",
       "name": "Acelepryn Insecticide",
+      "generic": "Atticus Asenra SC",
       "equipment": [
         "bg",
         "flowzone",
@@ -306,6 +307,7 @@
       "source": "Valent · EPA 59639-96 · label accepted 11-08-23 · Table 1",
       "url": "https://www3.epa.gov/pesticides/chem_search/ppls/059639-00096-20231108.pdf",
       "name": "Distance IGR",
+      "generic": "Atticus Defiance 0.86 EC",
       "equipment": [
         "bg",
         "flowzone",
@@ -457,6 +459,7 @@
       "source": "BRANDT · EPA 48813-1 · 2011-02 · p. 6",
       "url": "https://brandt.co/media/3204/15034brn100_brandt_tritek-lbl_2011-02_25g_booklet.pdf",
       "name": "TriTek 1%",
+      "generic": "SuffOil-X",
       "equipment": [
         "bg",
         "flowzone",
@@ -561,6 +564,7 @@
       "source": "Envu · Merit 2F · 2025 specimen · pp. 12–13",
       "url": "https://www.domyown.com/msds/Envu_Merit_2F_Insecticide_Label_2025.pdf",
       "name": "Merit 2F",
+      "generic": "LESCO Bandit 2F",
       "summary": "Dose by plant size",
       "mixRates": [
         {
@@ -596,6 +600,7 @@
       "source": "Quest Products · EPA 83416-1 · label accepted 10-25-24 · residential Ornamental Applications, pp. 63–64",
       "url": "https://www3.epa.gov/pesticides/chem_search/ppls/083416-00001-20241025.pdf",
       "name": "Reliant Systemic Fungicide",
+      "generic": "Verdesian Fungi-Phite",
       "equipment": [
         "bg",
         "flowzone",
@@ -816,6 +821,7 @@
       "source": "BRANDT · EPA 48813-1 · 2011-02 · p. 6",
       "url": "https://brandt.co/media/3204/15034brn100_brandt_tritek-lbl_2011-02_25g_booklet.pdf",
       "name": "TriTek 1.5%",
+      "generic": "SuffOil-X",
       "equipment": [
         "bg",
         "flowzone",
