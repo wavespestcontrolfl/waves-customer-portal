@@ -45,7 +45,7 @@ function classifyVoicemail(row) {
     .join(' ');
 
   if (disp === 'spam' || cls === 'spam' || meta.is_spam === true || SPAM_RE.test(text)) return 'spam';
-  if (cls === 'vendor' || disp === 'vendor' || VENDOR_RE.test(text)) return 'vendor';
+  if (cls === 'vendor' || disp === 'vendor' || disp === 'vendor_logged' || VENDOR_RE.test(text)) return 'vendor';
   if (row.customer_id) {
     const stage = String(row.customer_pipeline_stage || '').trim().toLowerCase();
     return PRE_CUSTOMER_PIPELINE_STAGES.has(stage) ? 'lead' : 'customer';
@@ -57,11 +57,11 @@ function extractServiceInterest(row) {
   const enriched = parseObj(row.ai_extraction_enriched);
   const legacy = parseObj(row.ai_extraction);
   const intent = enriched.intent || {};
-  return intent.service_requested
-    || enriched.service_interest
-    || legacy.service_interest
-    || row.lead_service_interest
-    || null;
+  const fromEnriched = enriched.service_request?.primary_service_category
+    || intent.service_requested
+    || enriched.service_interest;
+  const fromLegacy = legacy.requested_service || legacy.service_interest;
+  return fromEnriched || fromLegacy || row.lead_service_interest || null;
 }
 
 function priorityRankForItem(item) {
@@ -209,7 +209,7 @@ function buildVoicemailActions(row, est) {
   return {
     call_tel: digits ? `tel:+1${digits}` : null,
     open_draft_url: est?.id ? `/admin/estimates?estimateId=${est.id}` : null,
-    open_call_url: `/admin/communications?tab=calls&callId=${row.id}`,
+    open_call_url: `/admin/communications#tab=calls&call=${row.id}`,
   };
 }
 

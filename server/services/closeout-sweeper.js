@@ -27,6 +27,19 @@ const CLOSEOUT_DEDUPE_PREFIX = 'closeout-sweeper';
 const ARRIVAL_WINDOW_MINUTES = 120;
 const STUCK_STATUSES = Object.freeze(['on_site', 'confirmed']);
 
+// Mirrors Billing Recovery's invoice-or-packet predicate (aliases: `sr`, `ss`)
+// so shared combined-visit invoices and service-record invoices never count as leaks.
+const HAS_INVOICE_SQL = `(EXISTS (
+  SELECT 1 FROM invoices i
+  WHERE (i.service_record_id = sr.id OR i.scheduled_service_id = ss.id)
+    AND LOWER(COALESCE(i.status, '')) <> 'void'
+) OR EXISTS (
+  SELECT 1 FROM visit_completion_packet_items pi
+  JOIN visit_completion_packets p ON p.id = pi.packet_id
+  WHERE p.visit_id = ss.visit_id AND pi.scheduled_service_id = ss.id
+    AND pi.service_record_id = sr.id
+))`;
+
 function visitWindowEnd(row) {
   const day = String(row?.scheduled_date || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
@@ -89,6 +102,7 @@ async function loadUnbilledCompletedVisits(conn, today) {
   const lookbackStart = etDateString(addETDays(new Date(`${today}T12:00:00Z`), -7));
   const rows = await conn('scheduled_services as ss')
     .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+    .leftJoin({ sr: 'service_records' }, 'sr.scheduled_service_id', 'ss.id')
     .leftJoin({ d: 'visit_billing_dispositions' }, 'd.scheduled_service_id', 'ss.id')
     .leftJoin({ di: 'invoices' }, 'di.id', 'd.invoice_id')
     .where('ss.status', 'completed')
@@ -109,12 +123,7 @@ async function loadUnbilledCompletedVisits(conn, today) {
           .where(function deadInvoice() { this.whereNull('di.id').orWhereIn('di.status', deadInvoiceStatuses()); });
       });
     })
-    .whereNotExists(function hasActiveInvoice() {
-      this.select(1)
-        .from('invoices as i')
-        .whereRaw('i.scheduled_service_id = ss.id')
-        .whereRaw("LOWER(COALESCE(i.status, '')) <> 'void'");
-    })
+    .whereRaw(`NOT ${HAS_INVOICE_SQL}`)
     .select(
       'ss.id',
       'ss.customer_id',

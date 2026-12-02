@@ -20,6 +20,7 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
     expect(classifyVoicemail({ disposition: 'spam', transcription: 'Hi' })).toBe('spam');
     expect(classifyVoicemail({ transcription: 'Hello we offer SEO services for Google listing' })).toBe('spam');
     expect(classifyVoicemail({ transcription: 'SiteOne Landscape Supply calling about your delivery driver' })).toBe('vendor');
+    expect(classifyVoicemail({ disposition: 'vendor_logged', transcription: 'Following up on order status' })).toBe('vendor');
     expect(classifyVoicemail({ customer_id: 'cust-1', customer_pipeline_stage: 'active_customer', transcription: 'Need to move Friday spray' })).toBe('customer');
     expect(classifyVoicemail({ customer_id: 'cust-lead-1', customer_pipeline_stage: 'new_lead', transcription: 'Called about pest quote' })).toBe('lead');
     expect(classifyVoicemail({ customer_id: null, transcription: 'Hi looking for ant control price in Bradenton' })).toBe('lead');
@@ -44,6 +45,7 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
         created_at: '2026-12-01T18:00:00Z', // 1 PM EST
         duration_seconds: 25,
         transcription: 'Checking when my tech comes',
+        ai_extraction_enriched: { service_request: { primary_service_category: 'mosquito' } },
         customer_first_name: 'Pat',
         customer_last_name: 'Test',
       },
@@ -55,6 +57,7 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
         created_at: '2026-12-01T14:30:00Z',
         duration_seconds: 19,
         transcription: 'Want quote for ants',
+        ai_extraction: { requested_service: 'Ant Control' },
       },
       {
         id: 'call-lead',
@@ -145,10 +148,13 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
       actions: {
         call_tel: 'tel:+19415550103',
         open_draft_url: '/admin/estimates?estimateId=est-draft-1',
+        open_call_url: '/admin/communications#tab=calls&call=call-lead',
       },
     });
     expect(desk.items[1].category).toBe('lead');
+    expect(desk.items[1].service_interest).toBe('Ant Control');
     expect(desk.items[2].category).toBe('customer');
+    expect(desk.items[2].service_interest).toBe('mosquito');
     expect(desk.items[3].category).toBe('spam');
     expect(desk.byHourET[9]).toMatchObject({ hour_et: 9, total: 2, lead: 2 });
     expect(desk.byHourET[10]).toMatchObject({ hour_et: 10, total: 1, spam: 1 });

@@ -183,9 +183,17 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     expect(techInserts[0].type).toBe('closeout_reminder');
     expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
     expect(unbilledQueryChain.leftJoin).toHaveBeenCalledWith(
+      { sr: 'service_records' },
+      'sr.scheduled_service_id',
+      'ss.id',
+    );
+    expect(unbilledQueryChain.leftJoin).toHaveBeenCalledWith(
       { d: 'visit_billing_dispositions' },
       'd.scheduled_service_id',
       'ss.id',
+    );
+    expect(unbilledQueryChain.whereRaw).toHaveBeenCalledWith(
+      expect.stringContaining('visit_completion_packet_items'),
     );
     expect(notifUpdates).toHaveLength(1);
     expect(mockNotifyDoneColumns).toHaveBeenCalledWith(expect.objectContaining({
