@@ -1806,6 +1806,30 @@ async function checkLeadOpenForFirstTouch(effectiveLeadId, email) {
   }
 }
 
+async function hasNewLeadDripAlreadySent({ effectiveLeadId, leadCustomerId, email }) {
+  const fromEmail = normalizeAddress(email?.from_address);
+  if (!effectiveLeadId && !leadCustomerId && !fromEmail) return { hit: false };
+  try {
+    const row = await db('automation_enrollments')
+      .where({ template_key: 'new_lead' })
+      .where((q) => {
+        q.where('current_step', '>', 0)
+          .orWhereNotNull('last_sent_at')
+          .orWhere('status', 'completed');
+      })
+      .where((who) => {
+        if (effectiveLeadId) who.orWhereRaw("metadata->>'lead_id' = ?", [String(effectiveLeadId)]);
+        if (leadCustomerId) who.orWhere({ customer_id: leadCustomerId });
+        if (fromEmail) who.orWhereRaw('LOWER(email) = ?', [fromEmail]);
+      })
+      .first('id');
+    return { hit: Boolean(row) };
+  } catch (err) {
+    logger.warn(`[email-actions] new_lead drip dedupe check failed for email ${email?.id} — downgrading to draft: ${err.message}`);
+    return { error: true };
+  }
+}
+
 async function resolveLeadAutoSendPermission({ email, tone, extracted, classification, automatedSender, effectiveLeadId }) {
   if (tone !== 'lead' || !email) return { eligible: false, reason: 'not_lead' };
   if (require('../../config/feature-gates').leadEmailInquiryAutoReplyLive() !== true) {
@@ -1818,9 +1842,15 @@ async function resolveLeadAutoSendPermission({ email, tone, extracted, classific
   });
   if (!base.eligible) return base;
   const leadCheck = await checkLeadOpenForFirstTouch(effectiveLeadId, email);
-  return leadCheck.ok
-    ? { ...base, leadCustomerId: leadCheck.customerId }
-    : { eligible: false, reason: leadCheck.reason };
+  if (!leadCheck.ok) return { eligible: false, reason: leadCheck.reason };
+  const dripCheck = await hasNewLeadDripAlreadySent({
+    effectiveLeadId,
+    leadCustomerId: leadCheck.customerId,
+    email,
+  });
+  if (dripCheck.error) return { eligible: false, reason: 'lead_drip_lookup_failed' };
+  if (dripCheck.hit) return { eligible: false, reason: 'lead_drip_already_sent' };
+  return { ...base, leadCustomerId: leadCheck.customerId };
 }
 
 function threadDowngradesAutoSend(recheckMsgs, email, inboundAt) {

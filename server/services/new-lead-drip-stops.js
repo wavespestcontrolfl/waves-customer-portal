@@ -217,10 +217,27 @@ async function lastManualEmailAt({ who, emails }, nowMs) {
   return null;
 }
 
+async function lastAutoReplyEmailAt({ who, leadId, emails }, nowMs) {
+  if (!emails.length && !leadId) return null;
+  const since = breatherCutoff(who.enrolled_at, nowMs);
+  const row = await db('emails')
+    .where('updated_at', '>=', since)
+    .whereRaw("draft_gmail_id LIKE 'auto_sent:%'")
+    .where((match) => {
+      if (leadId) match.orWhere('lead_id', leadId);
+      if (emails.length) match.orWhereRaw('LOWER(from_address) = ANY(?)', [emails]);
+    })
+    .orderBy('updated_at', 'desc')
+    .first('updated_at');
+  const ms = row?.updated_at ? new Date(row.updated_at).getTime() : NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
 async function manualOutreachBreather(context, nowMs = Date.now()) {
   const smsMs = await lastManualSmsAt(context, nowMs);
   const emailMs = await lastManualEmailAt(context, nowMs);
-  const latestMs = Math.max(smsMs || 0, emailMs || 0);
+  const autoEmailMs = await lastAutoReplyEmailAt(context, nowMs);
+  const latestMs = Math.max(smsMs || 0, emailMs || 0, autoEmailMs || 0);
   if (!latestMs) return null;
   const resumeMs = latestMs + MANUAL_BREATHER_MS;
   if (resumeMs <= nowMs) return null;
