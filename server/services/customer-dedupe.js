@@ -57,7 +57,6 @@ const {
   CONTROLLER_TIMER_FIELDS, clearedControllerTimer, controllerTimerOf, hasControllerTimer, settleKeptControllerTimer,
 } = require('./controller-timer');
 const { dateOnlyString } = require('../utils/datetime-et');
-const { dedupeNoUnverifiedBackfillLive } = require('../config/feature-gates');
 
 // ---------------------------------------------------------------------------
 // Normalization
@@ -2930,14 +2929,13 @@ function isUnverifiedIntakeShell(row) {
     || !isEmptyValue(row.form_id);
 }
 
-// GATE_DEDUPE_NO_UNVERIFIED_BACKFILL: the AUTOMATIC merge must not merge an
-// untouched anonymous intake row whose typed email would fill or differ from
-// the kept customer's email. Invoice and report mail go to customers.email, and
-// the visitor typed it unverified. Left for the office: the pair stays on the
-// Duplicates page for a manual merge. Returns the skip reason or null.
+// The AUTOMATIC merge must not merge an untouched anonymous intake row whose
+// typed email would fill or differ from the kept customer's email. Invoice and
+// report mail go to customers.email, and the visitor typed it unverified. Left
+// for the office: the pair stays on the Duplicates page for a manual merge.
+// Returns the skip reason or null.
 const UNVERIFIED_INTAKE_EMAIL_REASON = 'unverified_intake_email';
 function unverifiedIntakeEmailSkip(winner, loser) {
-  if (!dedupeNoUnverifiedBackfillLive()) return null;
   const sameEmail = String(winner.email || '').trim().toLowerCase()
     === String(loser.email || '').trim().toLowerCase();
   // Loser shell: its email would fill or differ from the kept customer's.
@@ -5262,7 +5260,7 @@ async function runAutoMergeSweep({ performedBy = 'auto:dedupe-cron', onlyPair = 
       } catch (e) {
         // A failed green merge means the row changed under us — leave it for
         // the next sweep / the review queue rather than retrying in-loop.
-        // GATE_DEDUPE_NO_UNVERIFIED_BACKFILL: an intentional skip, not a failure.
+        // Intentional skip (unverified_intake_email, etc.), not a failure.
         // Ids only in the log; the pair stays on the Duplicates page.
         if (e.skipReason) {
           logger.info(`[customer-dedupe] auto-merge ${candidate.loser.id} -> ${group.winner.id} left for the office: ${e.skipReason}`);

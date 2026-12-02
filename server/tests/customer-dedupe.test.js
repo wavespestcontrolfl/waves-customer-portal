@@ -4714,13 +4714,7 @@ describe('duplicateWinnerFor', () => {
   });
 });
 
-describe('GATE_DEDUPE_NO_UNVERIFIED_BACKFILL: auto sweep leaves intake rows with an unverified email for the office', () => {
-  const OLD_GATE = process.env.GATE_DEDUPE_NO_UNVERIFIED_BACKFILL;
-  afterEach(() => {
-    if (OLD_GATE === undefined) delete process.env.GATE_DEDUPE_NO_UNVERIFIED_BACKFILL;
-    else process.env.GATE_DEDUPE_NO_UNVERIFIED_BACKFILL = OLD_GATE;
-  });
-
+describe('auto sweep leaves intake rows with an unverified email for the office', () => {
   const WINNER_ID = 'dddddddd-0000-0000-0000-000000000001';
   const LOSER_ID = 'dddddddd-0000-0000-0000-000000000002';
   const winnerRow = {
@@ -4761,8 +4755,7 @@ describe('GATE_DEDUPE_NO_UNVERIFIED_BACKFILL: auto sweep leaves intake rows with
     return { results, state };
   }
 
-  it('gate on: a public-quote shell with an email is not auto-merged, and the pair stays listed for a manual merge', async () => {
-    process.env.GATE_DEDUPE_NO_UNVERIFIED_BACKFILL = 'true';
+  it('a public-quote shell with an email is not auto-merged, and the pair stays listed for a manual merge', async () => {
     const { results } = await sweep(shellRow());
     expect(results.merged).toEqual([]);
     expect(results.skipped).toEqual([{ loserId: LOSER_ID, winnerId: WINNER_ID, tier: 'green', reasons: ['unverified_intake_email'] }]);
@@ -4773,21 +4766,18 @@ describe('GATE_DEDUPE_NO_UNVERIFIED_BACKFILL: auto sweep leaves intake rows with
     expect(groups[0].candidates.map((c) => c.loser.id)).toEqual([LOSER_ID]);
   });
 
-  it('gate on: a shell without an email is still auto-merged', async () => {
-    process.env.GATE_DEDUPE_NO_UNVERIFIED_BACKFILL = 'true';
+  it('a shell without an email is still auto-merged', async () => {
     const { results } = await sweep(shellRow({ email: null }));
     expect(results.merged).toHaveLength(1);
     expect(results.skipped).toEqual([]);
   });
 
-  it('gate on: a shell whose email matches the kept customer is still auto-merged', async () => {
-    process.env.GATE_DEDUPE_NO_UNVERIFIED_BACKFILL = 'true';
+  it('a shell whose email matches the kept customer is still auto-merged', async () => {
     installDb(() => []);
     expect(dedupe.unverifiedIntakeEmailSkip({ email: 'Same@Example.test' }, shellRow({ email: ' same@example.test ' }))).toBeNull();
   });
 
-  it('gate on: an intake shell kept as the WINNER with its own email also blocks the auto-merge', async () => {
-    process.env.GATE_DEDUPE_NO_UNVERIFIED_BACKFILL = 'true';
+  it('an intake shell kept as the WINNER with its own email also blocks the auto-merge', async () => {
     installDb(() => []);
     const realLoser = { email: 'office-entered@example.test', pipeline_stage: 'new_lead', lead_source: 'referral', last_contact_type: 'call' };
     expect(dedupe.unverifiedIntakeEmailSkip(shellRow(), realLoser)).toBe('unverified_intake_email');
@@ -4795,23 +4785,13 @@ describe('GATE_DEDUPE_NO_UNVERIFIED_BACKFILL: auto sweep leaves intake rows with
     expect(dedupe.unverifiedIntakeEmailSkip(shellRow({ email: null }), realLoser)).toBeNull();
   });
 
-  it('gate on: a loser that is not an intake shell (staff-entered lead) is still auto-merged and backfilled', async () => {
-    process.env.GATE_DEDUPE_NO_UNVERIFIED_BACKFILL = 'true';
+  it('a loser that is not an intake shell (staff-entered lead) is still auto-merged and backfilled', async () => {
     const { results, state } = await sweep(shellRow({ lead_source: 'referral', last_contact_type: 'call' }));
     expect(results.merged).toHaveLength(1);
     expect(state.backfilled.email).toBe('typed-by-visitor@example.test');
   });
 
-  it('gate off: the same shell is merged and its email backfilled as before', async () => {
-    delete process.env.GATE_DEDUPE_NO_UNVERIFIED_BACKFILL;
-    const { results, state } = await sweep(shellRow());
-    expect(results.merged).toHaveLength(1);
-    expect(results.skipped).toEqual([]);
-    expect(state.backfilled.email).toBe('typed-by-visitor@example.test');
-  });
-
-  it('gate on: a MANUAL merge of the same shell is unchanged', async () => {
-    process.env.GATE_DEDUPE_NO_UNVERIFIED_BACKFILL = 'true';
+  it('a MANUAL merge of the same shell is unchanged', async () => {
     const loserRow = shellRow();
     const state = { backfilled: null };
     const trx = jest.fn((table) => makeChain(table, (q) => {

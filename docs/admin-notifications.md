@@ -857,7 +857,7 @@ check at checkout; the dispatch check and cash tender sheets recorded it with `s
 it until the customer texted. It rings ONE bell per invoice that is `paid`, has no `receipt_sent_at` and no `receipt_sms_sent_at` (an accepted receipt text), is not archived, has a total above 0,
 is not a payer statement child or payer-billed (stamped, or right now through `invoicePayerOwnership`: a payer assigned through
 the visit or the customer default after the invoice was minted; an owner that cannot be verified fails that row closed), links to a visit (directly, or through its service record) whose `scheduled_date` is the Eastern day of `paid_at`, was paid
-between 7 days and 2 hours ago, is not owned by today's closeout item (with `GATE_CLOSEOUT_MONEY_COMMS_ALERTS` on, a completed visit
+between 7 days and 2 hours ago, is not owned by today's closeout item (a completed visit
 scheduled today already shows its `paid_receipt_not_sent` gap in `closeout_gaps_today`; that item covers today only, so this bell
 takes over the next day), and whose customer is not an internal test customer and has not turned `payment_receipt` off in
 `notification_prefs`. An accepted receipt email (`email_messages` with `trigger_event_id` `invoice_receipt:<id>`, or

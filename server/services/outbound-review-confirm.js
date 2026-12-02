@@ -743,12 +743,10 @@ async function fileOwedFollowUpForStreetLevelHold(trx, svc, knownCard) {
  * lead_response_flow_triggered (reason appointment_pending_office_review); the
  * confirm stamps 'booked'. Compare-and-swap on that exact value, so a human's
  * own disposition tag or a later reprocess is never overwritten. No-op unless
- * the disposition gate is live and the card is a street-level hold for this
- * visit. Runs before the review card is resolved.
+ * the card is a street-level hold for this visit. Runs before the review card
+ * is resolved.
  */
 async function stampBookedDispositionForStreetLevelHold(trx, svc, knownCard) {
-  const { isEnabled } = require('../config/feature-gates');
-  if (!isEnabled('callDispositionV1')) return false;
   if (!(knownCard || await findStreetLevelHoldCard(trx, { callLogId: svc.source_call_log_id, visitId: svc.id }))) return false;
   const stamped = await trx('call_log')
     .where({ id: svc.source_call_log_id, disposition: 'lead_response_flow_triggered' })

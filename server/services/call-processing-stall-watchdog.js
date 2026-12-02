@@ -40,8 +40,8 @@
  * precisely because the bell is per-day rather than permanent: a false
  * positive costs one bell that stops on its own.
  *
- * Dark behind GATE_CALL_PROCESSING_STALL_WATCHDOG. Read-only except admin
- * notifications.
+ * Always on (GATE_CALL_PROCESSING_STALL_WATCHDOG retired). Read-only except
+ * admin notifications.
  */
 
 const crypto = require('crypto');
@@ -220,10 +220,6 @@ function excludeSettledSids(builder, today) {
 }
 
 async function runCallProcessingStallWatchdog({ now = new Date() } = {}) {
-  const { isEnabled } = require('../config/feature-gates');
-  if (!isEnabled('callProcessingStallWatchdog')) {
-    return { skipped: true, reason: 'gated_off' };
-  }
   const { runExclusive } = require('../utils/cron-lock');
   return runExclusive('call-processing-stall-watchdog', () => runInner({ now }));
 }

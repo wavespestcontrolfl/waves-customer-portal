@@ -20,11 +20,11 @@ let mockPg;
 jest.setTimeout(60000);
 
 describe('estimate draft retire — wiring', () => {
-  test('the gate is strict and read at call time, and the cron checks it each tick', () => {
+  test('the cron runs unconditionally under runExclusive and the retired gate helper is gone', () => {
     const gates = fs.readFileSync(path.join(__dirname, '../config/feature-gates.js'), 'utf8');
-    expect(gates).toMatch(/function estimateDraftRetireOnSendLive\(\) \{\s*return process\.env\.GATE_ESTIMATE_DRAFT_RETIRE_ON_SEND === 'true';\s*\}/);
+    expect(gates).not.toMatch(/estimateDraftRetireOnSendLive|GATE_ESTIMATE_DRAFT_RETIRE_ON_SEND/);
     const scheduler = fs.readFileSync(path.join(__dirname, '../services/scheduler.js'), 'utf8');
-    expect(scheduler).toMatch(/if \(!require\('\.\.\/config\/feature-gates'\)\.estimateDraftRetireOnSendLive\(\)\) return;\s*try \{\s*await runExclusive\('estimate-draft-retire'/);
+    expect(scheduler).toMatch(/cron\.schedule\('7,22,37,52 \* \* \* \*', async \(\) => \{\s*try \{\s*await runExclusive\('estimate-draft-retire'/);
   });
 });
 

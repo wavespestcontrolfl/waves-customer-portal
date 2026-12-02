@@ -25,8 +25,8 @@
  * (ingest actually down) collapses into ONE aggregate bell instead of a
  * flood.
  *
- * Dark by default behind GATE_CALL_INGEST_WATCHDOG. Read-only against
- * Twilio; writes nothing but admin notifications.
+ * Always on (GATE_CALL_INGEST_WATCHDOG retired). Read-only against Twilio;
+ * writes nothing but admin notifications.
  */
 
 const db = require('../models/db');
@@ -124,10 +124,6 @@ async function sidAlreadyAlerted(sid) {
 }
 
 async function runCallIngestWatchdog({ now = new Date() } = {}) {
-  const { isEnabled } = require('../config/feature-gates');
-  if (!isEnabled('callIngestWatchdog')) {
-    return { skipped: true, reason: 'gated_off' };
-  }
   if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN) {
     logger.warn('[call-ingest-watchdog] Twilio credentials missing; skipping');
     return { skipped: true, reason: 'no_twilio_creds' };

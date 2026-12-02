@@ -10,9 +10,8 @@
  * `not_spam` or `insufficient_signals` — both of which simply let the call
  * flow through today's pipeline unchanged.
  *
- * Dark by default: GATE_CALL_SPAM_CLASSIFIER records verdicts to
- * call_spam_verdicts for live-accuracy accrual. Acting on a verdict (the
- * discard path) is gated SEPARATELY by the disposition layer's caller.
+ * Records verdicts to call_spam_verdicts for live-accuracy accrual. Acting
+ * on a verdict (the discard path) is handled by the disposition layer's caller.
  */
 
 const db = require('../models/db');

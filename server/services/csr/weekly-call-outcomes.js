@@ -14,8 +14,8 @@
  * was sent) when the outcome is 'estimate_send' or a valid extraction's service_request flags say so
  * (call-disposition.js step 5 reads the same flags; a quote can come with another outcome, e.g.
  * callback_task_created on an out-of-area hold). A caller is counted once per week, however many times they rang, so
- * the counts are callers, not calls. AI dispositions are written only while GATE_CALL_DISPOSITION_V1 is
- * on, so a caller can have no outcome on record: the booked share is taken over callers with a known
+ * the counts are callers, not calls. Older historical calls can have no
+ * outcome on record: the booked share is taken over callers with a known
  * outcome, and is null when none has one.
  * Read-only: one aggregate query. No recipient, no send.
  */

@@ -64,7 +64,7 @@ function primeDb({ wavesPromise = false, disposition = 1, updateFails = false } 
 
 beforeEach(() => {
   jest.clearAllMocks();
-  isEnabled.mockImplementation((k) => k === 'callCommitments' || k === 'callDispositionV1');
+  isEnabled.mockImplementation((k) => k === 'callCommitments');
   primeDb();
 });
 
@@ -203,14 +203,6 @@ describe('keepOutOfAreaHoldRecords', () => {
     await keepOutOfAreaHoldRecords(args());
     expect(new Set(tables)).toEqual(new Set(['call_log', 'call_commitments']));
     expect(writes.every((w) => w.table === 'call_log' && Object.keys(w.u).sort().join() === 'disposition,updated_at')).toBe(true);
-  });
-
-  test('disposition switch off: no label written, commitments and the alert still happen', async () => {
-    isEnabled.mockImplementation((k) => k === 'callCommitments');
-    await keepOutOfAreaHoldRecords(args());
-    expect(writes).toEqual([]);
-    expect(recordCallCommitments).toHaveBeenCalledTimes(1);
-    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
   });
 
   test('each record step stands alone: a failed label write or commitments pass still raises the alert', async () => {

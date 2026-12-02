@@ -2,15 +2,13 @@
 // voicemail that arrived minutes before its customer record existed and
 // stayed customer_id NULL for two weeks. These tests pin the pure contact-
 // phone/lookup-key helpers (which must stay in lockstep with webhook intake's
-// customerPhoneLookupKey) and the gate-off no-op. All fixture numbers are
-// synthetic (555 range).
+// customerPhoneLookupKey). All fixture numbers are synthetic (555 range).
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../config/twilio-numbers', () => ({ isInternalNumber: jest.fn(() => false) }));
 jest.mock('../services/conversations', () => ({ syncVoiceMessageForCall: jest.fn(async () => null) }));
 
 const {
-  runCallLogRelink,
   relinkUnattributedCalls,
   pickContactPhone,
   phoneLookupKey,
@@ -122,19 +120,5 @@ describe('relinkUnattributedCalls — an operator\'s explicit unlink is never wr
     // A bake-off (sandbox) row never becomes a customer's call — both legs (codex #3852 gh-r4 P1).
     expect(rawSqls(scan)).toContain("COALESCE(??, '') <> ?");
     expect(rawSqls(write)).toContain("COALESCE(??, '') <> ?");
-  });
-});
-
-describe('runCallLogRelink — gate', () => {
-  const OLD_GATE = process.env.GATE_CALL_LOG_RELINK;
-  afterEach(() => {
-    if (OLD_GATE === undefined) delete process.env.GATE_CALL_LOG_RELINK;
-    else process.env.GATE_CALL_LOG_RELINK = OLD_GATE;
-  });
-
-  test('gated off (default) → no-op, no DB access', async () => {
-    delete process.env.GATE_CALL_LOG_RELINK;
-    const result = await runCallLogRelink();
-    expect(result).toEqual({ skipped: true, reason: 'gated_off' });
   });
 });
