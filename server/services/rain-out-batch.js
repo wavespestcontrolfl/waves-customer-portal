@@ -231,10 +231,11 @@ function spanRainVerdict(hourly, date, startMin, endMin) {
 }
 
 function findDryTargetForStop(stop, hourly, ctx) {
-  const { date, block, todayStr, nowMin, lookaheadDates, occupancy, taken, rainOut } = ctx;
+  const { date, block, todayStr, nowMin, lookaheadDates, occupancy, taken, rainOut, sourceDateClosed = false } = ctx;
   const dur = stop.durationMin;
   // Step A: later dry open hour on the SAME date (owner 2026-11-26: later same day first)
-  if (block.key !== 'full_day') {
+  // Skip same-day packing when the source date itself is an owner blackout or Sunday.
+  if (block.key !== 'full_day' && !sourceDateClosed) {
     const earliestSameDay = Math.max(
       Math.ceil(block.endMin / 60) * 60,
       stop.startMin + 60,
@@ -410,7 +411,9 @@ function resolvePreviewDeps(conn, deps) {
   };
 }
 
-async function packMovableStops({ reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, seriesMap, callList, readForecast, rainOut }) {
+async function packMovableStops({
+  reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, seriesMap, callList, readForecast, rainOut, sourceDateClosed = false,
+}) {
   const parts = etParts(now);
   const nowMin = parts.hour * 60 + parts.minute;
   const isTomorrow = date > todayStr;
@@ -419,7 +422,7 @@ async function packMovableStops({ reminderOn, date, resolvedBlock, todayStr, now
   for (const stop of reminderOn) {
     const hourly = await readForecast(stop.point);
     const target = findDryTargetForStop(stop, hourly, {
-      date, block: resolvedBlock, todayStr, nowMin, lookaheadDates, occupancy, taken, rainOut,
+      date, block: resolvedBlock, todayStr, nowMin, lookaheadDates, occupancy, taken, rainOut, sourceDateClosed,
     });
     const pick = await resolvePickEligibility(stop, { isFutureDate: isTomorrow, now, rainOut });
     if (!target) {
@@ -472,7 +475,8 @@ async function previewBatchRainOut({
   });
 
   const scanEnd = addDateOnlyDays(date, MAX_LOOKAHEAD_DAYS);
-  const closed = await d.blackoutsFn(addDateOnlyDays(date, 1), scanEnd);
+  const closed = await d.blackoutsFn(date, scanEnd);
+  const sourceDateClosed = closed.has(date) || dateOnlyWeekday(date) === 0;
   const lookaheadDates = Array.from({ length: MAX_LOOKAHEAD_DAYS }, (_, i) => addDateOnlyDays(date, i + 1))
     .filter((day) => dateOnlyWeekday(day) !== 0 && !closed.has(day));
   const occupancy = await d.rainOut.loadOccupancy({ dateFrom: date, dateTo: scanEnd, nameScope: { mode: 'all' } });
@@ -480,7 +484,7 @@ async function previewBatchRainOut({
 
   const movable = await packMovableStops({
     reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, seriesMap, callList,
-    readForecast: d.readForecast, rainOut: d.rainOut,
+    readForecast: d.readForecast, rainOut: d.rainOut, sourceDateClosed,
   });
   const immediateText = isInsideBatchTextWindow(now);
   const activeOutdoorHolds = (await d.loadHoldsFn({ conn, todayEt: todayStr })).filter((h) => h.date === date);
@@ -966,37 +970,62 @@ async function deliverDeferredOrImmediatePickText({
   });
 }
 
+function buildPickLinkNeedsAttention({ job, smsReason, rawAttention = null }) {
+  const first = Array.isArray(rawAttention) && rawAttention.length ? rawAttention[0] : null;
+  const who = job ? customerDisplayName(job) : null;
+  const prefix = who && who !== 'Customer' ? `${who}: ` : '';
+  const baseMsg = first?.message || 'Pick-Link hand-off committed, but customer was not texted — follow up manually.';
+  const reason = first?.reason || smsReason || 'not_sent';
+  return {
+    code: first?.code || 'CUSTOMER_NOT_TEXTED',
+    message: `${prefix}${baseMsg}${reason ? ` (${reason})` : ''}`,
+    reason,
+  };
+}
+
+function pickAttentionPatch({ job, smsSent, smsDeferred, leaseLost, keepRetryable, smsReason, rawAttention = null }) {
+  if (smsSent || smsDeferred || leaseLost || keepRetryable) return {};
+  return { needsAttention: buildPickLinkNeedsAttention({ job, smsReason, rawAttention }) };
+}
+
 async function executeImmediatePickLink({ job, reasonCode, actorUserId, rainOut }) {
   const res = await rainOut.handOffToCustomer({
     serviceId: job.id, reasonCode, initiatedBy: 'admin', actorUserId, operatorInitiated: true,
   });
   if (!res?.ok) return { ok: false, id: String(job.id), reason: res?.reason || 'pick_handoff_failed' };
+  const smsSent = res.textSent === true;
+  const smsReason = smsSent ? null : (res.results?.[0]?.smsReason || res.needsAttention?.[0]?.reason || 'not_sent');
   return {
     ok: true,
     id: String(job.id),
     mode: 'pick_link',
     newDate: res.dueDate,
     newWindow: null,
-    smsSent: res.textSent === true,
+    smsSent,
     smsDeferred: false,
-    smsReason: res.textSent ? null : (res.results?.[0]?.smsReason || 'not_sent'),
+    smsReason,
+    ...pickAttentionPatch({ job, smsSent, smsDeferred: false, smsReason, rawAttention: res.needsAttention }),
     qualityDates: res.qualityDates || [],
   };
 }
 
-function formatPickCommitOutcome(jobId, dueDate, sms, qualityDates) {
+function formatPickCommitOutcome(job, dueDate, sms, qualityDates) {
+  const smsSent = sms.sent === true;
+  const smsDeferred = sms.deferred === true;
+  const smsReason = smsSent ? null : (smsDeferred ? 'held_until_0730_et' : sms.reason);
   return {
     ok: true,
-    id: String(jobId),
+    id: String(job.id),
     mode: 'pick_link',
     ...(sms.leaseLost ? { leaseLost: true } : {}),
     ...(sms.claimDoneCommitted ? { _claimDoneCommitted: true } : {}),
     newDate: dueDate,
     newWindow: null,
-    smsSent: sms.sent === true,
-    smsDeferred: sms.deferred === true,
+    smsSent,
+    smsDeferred,
     smsQueuedFor: sms.scheduledFor || null,
-    smsReason: sms.sent ? null : (sms.deferred ? 'held_until_0730_et' : sms.reason),
+    smsReason,
+    ...pickAttentionPatch({ job, smsSent, smsDeferred, leaseLost: sms.leaseLost, smsReason }),
     qualityDates,
   };
 }
@@ -1006,6 +1035,15 @@ function formatDeferredPickLeaseLost(jobId, dueDate, qualityDates) {
     ok: true, id: String(jobId), mode: 'pick_link', leaseLost: true, newDate: dueDate, newWindow: null,
     smsSent: false, smsDeferred: false, smsReason: 'lease_lost', qualityDates,
   };
+}
+
+async function safeDeliverPickText(args) {
+  try {
+    return await deliverDeferredOrImmediatePickText(args);
+  } catch (err) {
+    logger.warn(`[rain-out-batch] deferred Pick-Link delivery failed after hand-off for ${args.job?.id}: ${err.message}`);
+    return { sent: false, deferred: false, reason: 'pick_text_failed' };
+  }
 }
 
 async function executeDeferredPickLink({
@@ -1023,11 +1061,11 @@ async function executeDeferredPickLink({
   if (onPickWritten && await onPickWritten({ dueDate, pickBy, templateBody: prepared.templateBody, qualityDates }) === false) {
     return formatDeferredPickLeaseLost(job.id, dueDate, qualityDates);
   }
-  const sms = await deliverDeferredOrImmediatePickText({
+  const sms = await safeDeliverPickText({
     job, reasonCode, templateBody: prepared.templateBody, now: readNow(), pickBy, dueDate, actorUserId, batchKey, conn, rainOut,
     claimCommit: typeof getClaimCommit === 'function' ? getClaimCommit(dueDate) : null,
   });
-  return formatPickCommitOutcome(job.id, dueDate, sms, qualityDates);
+  return formatPickCommitOutcome(job, dueDate, sms, qualityDates);
 }
 
 async function executePickLinkStop({
@@ -1591,7 +1629,12 @@ async function tryCommitPickLinkStop(id, job, leaseState, ctx) {
     for (const qd of pickRes.qualityDates || []) qualityDates.add(qd);
     if (!pickRes.leaseLost && !pickRes._claimDoneCommitted) {
       await updateBatchStopRecord(conn, cleanBatchKey, id, {
-        state: 'done', mode: 'pick_link', newDate: pickRes.newDate, smsSent: pickRes.smsSent, smsDeferred: pickRes.smsDeferred,
+        state: 'done',
+        mode: 'pick_link',
+        newDate: pickRes.newDate,
+        smsSent: pickRes.smsSent,
+        smsDeferred: pickRes.smsDeferred,
+        ...(pickRes.needsAttention ? { needsAttention: pickRes.needsAttention } : {}),
       }, { expectedRaw: leaseState.raw, leaseToken: leaseState.leaseToken, now: readNow(), claimLeaseMs });
     }
     return { handled: true, result: publicSmsOutcome(pickRes) };
@@ -1733,7 +1776,7 @@ async function dispatchOrReconcilePickNotice({ conn, eventKey, job, ex, reasonCo
     };
   }
   if (!job) return { sent: false, deferred: false, reason: 'job_missing' };
-  return deliverDeferredOrImmediatePickText({
+  return safeDeliverPickText({
     job, reasonCode: ex.reasonCode || reasonCode, templateBody: ex.templateBody, now: deliveryNow,
     pickBy: ex.pickBy, dueDate: ex.dueDate, actorUserId, batchKey: cleanBatchKey, conn, rainOut, claimCommit,
   });
@@ -1753,6 +1796,12 @@ async function resumePickMovedStop(id, claim, ex, ctx) {
   const sms = await dispatchOrReconcilePickNotice({
     conn, eventKey: batchNotificationEventKey(cleanBatchKey, id, true), job, ex, reasonCode, deliveryNow, actorUserId, cleanBatchKey, rainOut, claimCommit,
   });
+  const smsSent = sms.sent === true;
+  const smsDeferred = sms.deferred === true;
+  const smsReason = smsSent ? null : (smsDeferred ? 'held_until_0730_et' : sms.reason);
+  const attention = pickAttentionPatch({
+    job, smsSent, smsDeferred, leaseLost: sms.leaseLost, keepRetryable: sms.keepRetryable, smsReason,
+  });
   for (const qd of ex.qualityDates || []) qualityDates.add(qd);
   if (sms.keepRetryable) {
     await updateBatchStopRecord(conn, cleanBatchKey, id, {
@@ -1761,15 +1810,16 @@ async function resumePickMovedStop(id, claim, ex, ctx) {
     }, { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: readNow(), claimLeaseMs: 0 });
   } else if (!sms.claimDoneCommitted && !sms.leaseLost) {
     await updateBatchStopRecord(conn, cleanBatchKey, id, {
-      state: 'done', mode: 'pick_link', newDate: ex.dueDate, smsSent: sms.sent === true, smsDeferred: sms.deferred === true,
+      state: 'done', mode: 'pick_link', newDate: ex.dueDate, smsSent, smsDeferred, ...attention,
     }, { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: readNow(), claimLeaseMs });
   }
   return {
     id, ok: true, mode: 'pick_link', recovered: true, newDate: ex.dueDate, newWindow: null,
     ...(sms.leaseLost ? { leaseLost: true } : {}),
     ...(sms.deduplicatedNotice ? { deduplicatedNotice: true } : {}),
-    smsSent: sms.sent === true, smsDeferred: sms.deferred === true, smsQueuedFor: sms.scheduledFor || null,
-    smsReason: sms.sent ? null : (sms.deferred ? 'held_until_0730_et' : sms.reason),
+    ...attention,
+    smsSent, smsDeferred, smsQueuedFor: sms.scheduledFor || null,
+    smsReason,
   };
 }
 

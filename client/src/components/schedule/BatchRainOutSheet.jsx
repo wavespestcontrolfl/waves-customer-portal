@@ -219,9 +219,9 @@ function CommitResultBox({ result }) {
       )}
       {attention.length > 0 && (
         <div className="p-3 rounded bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
-          <div className="font-semibold">Needs Office Review ({attention.length} incomplete grouped stop{attention.length === 1 ? '' : 's'} — customer not texted):</div>
+          <div className="font-semibold">Needs Office Review ({attention.length} stop{attention.length === 1 ? '' : 's'} — follow up manually):</div>
           {attention.map((item) => (
-            <div key={item.id}>{item.needsAttention?.message || 'Incomplete grouped-stop move — check Dispatch.'}</div>
+            <div key={item.id}>{item.needsAttention?.message || 'Stop needs manual office review — check Dispatch.'}</div>
           ))}
         </div>
       )}
@@ -293,8 +293,9 @@ function summarizeCommitToast(data) {
   const moved = data.movedCount || 0;
   const pickPart = data.pickHandoffCount ? `, ${data.pickHandoffCount} Pick-Link` : '';
   const deferPart = data.deferredSmsCount ? ` (${data.deferredSmsCount} texts held until 7:30 AM ET)` : '';
+  const reviewPart = data.needsAttentionCount ? ` — ${data.needsAttentionCount} need office follow-up` : '';
   const warnPart = data.warningCount ? ` — ${data.warningCount} schedule warning${data.warningCount === 1 ? '' : 's'}` : '';
-  return `Rain-out moved ${moved} stop${moved === 1 ? '' : 's'}${pickPart}${deferPart}${warnPart}`;
+  return `Rain-out moved ${moved} stop${moved === 1 ? '' : 's'}${pickPart}${deferPart}${reviewPart}${warnPart}`;
 }
 
 export default function BatchRainOutSheet({ initialDate, todayDate, technicians = [], onClose, onDone }) {

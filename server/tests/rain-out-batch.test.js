@@ -1710,4 +1710,127 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     expect(errRes.results[0]).toMatchObject({ smsSent: false, smsReason: 'notice_reconcile_failed', moveHoldPending: true });
     expect(JSON.parse(failConn._settings.get(failKey)).state).toBe('moved');
   });
+
+  test('Codex Round 13: skips same-day packing on source-date blackouts and surfaces unsuccessful Pick-Link texts in needsAttention', async () => {
+    // 1. Source-date blackout excludes same-day afternoon slots and packs onto the next open dry day
+    const stop = makeStop({ id: 'svc-r13-blk', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
+    const blackoutsSpy = jest.fn(async () => new Set(['2026-12-01']));
+    const preview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      now: EARLY_MORNING_ET,
+      deps: {
+        loadDayStops: async () => [stop],
+        loadStopAddons: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+        blackoutDates: blackoutsSpy,
+        rainOut: {
+          loadOccupancy: async () => ({ byDate: {} }),
+          conflictsForTarget: () => [],
+          customerPickOffer: async () => ({ available: false, unavailableReason: 'not_recurring_plan_visit' }),
+          MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+        },
+        withCatalogKeys: async (items) => items,
+        loadSeries: async () => new Map(),
+        loadActiveOutdoorHolds: async () => [],
+      },
+    });
+    expect(blackoutsSpy).toHaveBeenCalledWith('2026-12-01', '2026-12-08');
+    expect(preview.movable[0].target).toMatchObject({ date: '2026-12-02', isSameDay: false, window: { start: '08:00', end: '09:00' } });
+
+    // 2. Daytime Pick-Link whose text fails preserves CUSTOMER_NOT_TEXTED in needsAttention (and across idempotent retry)
+    const pickStop = makeStop({ id: 'svc-r13-pick-day', first_name: 'Amy', last_name: 'Weinfurtner', is_recurring: true });
+    const dayConn = makeFakeConn();
+    const dayPickRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r13-pick-day',
+      moves: [],
+      sendPickLinkIds: ['svc-r13-pick-day'],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: dayConn,
+      deps: {
+        rainOut: {
+          MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+          customerPickOffer: async () => ({ available: true }),
+          handOffToCustomer: async () => ({
+            ok: true,
+            dueDate: '2026-12-08',
+            textSent: false,
+            qualityDates: ['2026-12-01', '2026-12-08'],
+            needsAttention: [{ id: 'svc-r13-pick-day', code: 'CUSTOMER_NOT_TEXTED', message: 'Customer not texted — follow up manually', reason: 'send_failed' }],
+            results: [{ id: 'svc-r13-pick-day', ok: true, smsSent: false, smsReason: 'send_failed' }],
+          }),
+        },
+        loadDayStops: async () => [pickStop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(dayPickRes.pickHandoffCount).toBe(1);
+    expect(dayPickRes.needsAttentionCount).toBe(1);
+    expect(dayPickRes.results[0].needsAttention).toMatchObject({
+      code: 'CUSTOMER_NOT_TEXTED',
+      reason: 'send_failed',
+    });
+    expect(dayPickRes.results[0].needsAttention.message).toContain('Amy Weinfurtner');
+
+    // Idempotent retry also surfaces the persisted CUSTOMER_NOT_TEXTED attention entry
+    const dayPickRetry = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r13-pick-day',
+      moves: [],
+      sendPickLinkIds: ['svc-r13-pick-day'],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: dayConn,
+      deps: {
+        loadDayStops: async () => [],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(dayPickRetry.needsAttentionCount).toBe(1);
+    expect(dayPickRetry.results[0].needsAttention).toMatchObject({ code: 'CUSTOMER_NOT_TEXTED', reason: 'send_failed' });
+
+    // 3. Early-morning deferred Pick-Link whose text build/queue fails ALSO surfaces CUSTOMER_NOT_TEXTED in needsAttention
+    const earlyStop = makeStop({ id: 'svc-r13-pick-am', first_name: 'Omar', last_name: 'Cruz', phone: null, is_recurring: true });
+    earlyStop.phone = null;
+    const earlyConn = makeFakeConn();
+    const earlyPickRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r13-pick-am',
+      moves: [],
+      sendPickLinkIds: ['svc-r13-pick-am'],
+      notifyCustomer: true,
+      now: EARLY_MORNING_ET,
+      conn: earlyConn,
+      deps: {
+        rainOut: {
+          MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+          PICK_TEMPLATE_KEY: 'rain_out_pick_v1',
+          customerPickOffer: async () => ({ available: true }),
+          pickDates: () => ({ dueDate: '2026-12-08', pickBy: new Date('2026-12-04T23:59:00Z') }),
+          preparePickText: async () => ({ ok: true, templateBody: 'Pick a day: {{link}}' }),
+          writeHandOff: async () => ({ ok: true, locked: earlyStop }),
+          afterHandOffCommit: async () => {},
+        },
+        loadDayStops: async () => [earlyStop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(earlyPickRes.pickHandoffCount).toBe(1);
+    expect(earlyPickRes.needsAttentionCount).toBe(1);
+    expect(earlyPickRes.results[0].needsAttention).toMatchObject({ code: 'CUSTOMER_NOT_TEXTED' });
+    expect(earlyPickRes.results[0].needsAttention.message).toContain('Omar Cruz');
+  });
 });
