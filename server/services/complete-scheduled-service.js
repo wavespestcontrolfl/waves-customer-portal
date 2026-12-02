@@ -7229,7 +7229,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             }
             const ScheduledInvoiceMint = require('../services/scheduled-invoice-mint');
             await ScheduledInvoiceMint.acquireScheduledInvoiceMintLock(trx, svc.id);
-            const issuedNow = await trx('invoices').where({ id: issuedInvoiceCloseout.invoiceId }).forUpdate().first('id', 'status', 'scheduled_service_id', 'payer_statement_id', 'paid_at', 'sent_at', 'sms_sent_at', 'email_sent_at');
+            const issuedNow = await trx('invoices').where({ id: issuedInvoiceCloseout.invoiceId }).forUpdate().first('id', 'status', 'scheduled_service_id', 'payer_statement_id', 'paid_at', 'sent_at', 'sms_sent_at', 'email_sent_at', 'payment_method', 'collected_via', 'stripe_payment_intent_id', 'reconciled_at', 'stripe_charge_id');
             const InvoiceServiceForIssued = require('../services/invoice');
             if (!issuedNow || InvoiceServiceForIssued.CANCELLED_SERVICE_RESOLVED_STATUSES.includes(String(issuedNow.status))
               || String(issuedNow.scheduled_service_id) !== String(svc.id)) {
@@ -7400,7 +7400,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           // invoice re-resolves it on its new day.
           if (issuedInvoiceCloseout) {
             const lockedDay = serviceDateOnly(lockedSvcRow?.scheduled_date);
-            const { issuedCloseoutVisitRefusal, issuedDayForInvoice, visitJobTimerRunning, approvedVisitChanged, reportAfterPayHold, heldOnOtherInvoice, paymentReversed } = require('../services/invoice-issued-closeout');
+            const { issuedCloseoutVisitRefusal, issuedDayForInvoice, tapToPayProofForInvoice, visitJobTimerRunning, approvedVisitChanged, reportAfterPayHold, heldOnOtherInvoice, paymentReversed } = require('../services/invoice-issued-closeout');
             // A closeout approved on a card (record_payment) carries the visit's facts as the card showed them: the LOCKED row must still
             // match (service type, scheduled date, status, edit time), or the visit is left open for a person (the payment stays recorded).
             if (issuedInvoiceCloseout.expectedVisit && approvedVisitChanged(lockedSvcRow, issuedInvoiceCloseout.expectedVisit)) {
@@ -7409,6 +7409,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // The prepayment proof, from the invoice row LOCKED above (and its
             // statement's delivery stamp, for a statement child).
             const lockedIssuedDay = await issuedDayForInvoice(trx, lockedIssuedInvoice, issuedInvoiceCloseout.trigger);
+            const lockedTapProof = await tapToPayProofForInvoice(trx, lockedIssuedInvoice, issuedInvoiceCloseout.trigger);
             // ONE rule for status and day, re-derived on the LOCKED row — the
             // same function the wrapper's unlocked resolver used (Codex round
             // 16 P2 #4131: a NULL status is live in both). An arrived
@@ -7445,6 +7446,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
                 // locked visit, so no reschedule between any earlier read
                 // and this lock can complete a prepaid, unworked visit.
                 issuedDay: lockedIssuedDay,
+                tapToPay: lockedTapProof.tapToPay,
+                tapCollectionDay: lockedTapProof.collectionDay,
               });
             // A refusal of the DAY (moved, now in the future, a day the
             // trigger does not close, or a day the invoice does not prove)
