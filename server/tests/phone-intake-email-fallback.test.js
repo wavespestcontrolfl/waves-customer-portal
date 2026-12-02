@@ -335,18 +335,41 @@ describe('findAccountByContact country-aware phone matching', () => {
 
     await findAccountByContact(trx, { phone: '+442079460958', exactUsPhone: true });
     expect(whereRaws[0]).toEqual([
-      "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ?",
+      "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ? AND TRIM(COALESCE(phone, '')) LIKE '+%' AND TRIM(COALESCE(phone, '')) NOT LIKE '+1%'",
       ['442079460958'],
     ]);
 
     await findAccountByContact(trx, { phone: '07700900123', exactUsPhone: true });
     expect(whereRaws[1]).toEqual([
-      "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ?",
+      "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ? AND TRIM(COALESCE(phone, '')) LIKE '0%'",
       ['07700900123'],
     ]);
 
     await findAccountByContact(trx, { phone: '+12079460958', exactUsPhone: true });
     expect(whereRaws[2][0]).toContain("IN (?, ?) AND (TRIM(COALESCE(phone, '')) NOT LIKE '+%' OR TRIM(COALESCE(phone, '')) LIKE '+1%')");
     expect(whereRaws[2][1]).toEqual(['2079460958', '12079460958']);
+  });
+
+  test('10-digit international failure phone enforces international SQL predicate and never matches domestic bare 10-digit', async () => {
+    const custRaws = [];
+    const leadRaws = [];
+    db.mockImplementation((table) => {
+      const q = {
+        where: jest.fn((fn) => { if (typeof fn === 'function') fn.call(q); return q; }),
+        whereIn: jest.fn().mockReturnThis(),
+        whereNull: jest.fn().mockReturnThis(),
+        orWhereRaw: jest.fn((sql, bindings) => { custRaws.push([sql, bindings]); return q; }),
+        whereRaw: jest.fn((sql, bindings) => { leadRaws.push([sql, bindings]); return q; }),
+        orderBy: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockResolvedValue([]),
+      };
+      return q;
+    });
+
+    await alertTest.resolveRemoteParty('outbound', '+19415550100', '+4312345678');
+    expect(custRaws[0][0]).toContain("LIKE '+%' AND TRIM(COALESCE(phone, '')) NOT LIKE '+1%'");
+    expect(custRaws[0][1]).toEqual([['4312345678']]);
+    expect(leadRaws[0][0]).toContain("LIKE '+%' AND TRIM(COALESCE(phone, '')) NOT LIKE '+1%'");
+    expect(leadRaws[0][1]).toEqual([['4312345678']]);
   });
 });

@@ -2140,8 +2140,13 @@ function accountPhoneMatchClause(phone, exactUsPhone) {
   const rawDigits = trimmed.replace(/\D/g, '');
   if (!rawDigits) return null;
   if (isNonNanpAccountPhone(trimmed)) {
+    const prefixGuard = trimmed.startsWith('+')
+      ? " AND TRIM(COALESCE(phone, '')) LIKE '+%' AND TRIM(COALESCE(phone, '')) NOT LIKE '+1%'"
+      : (/^0\d{9,14}$/.test(rawDigits)
+        ? " AND TRIM(COALESCE(phone, '')) LIKE '0%'"
+        : " AND (TRIM(COALESCE(phone, '')) NOT LIKE '+1%' AND TRIM(COALESCE(phone, '')) NOT LIKE '0%')");
     return {
-      sql: "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ?",
+      sql: `regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ?${prefixGuard}`,
       bindings: [rawDigits],
     };
   }

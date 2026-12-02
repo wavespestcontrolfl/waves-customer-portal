@@ -63,28 +63,41 @@ function cleanFallbackEmail(value) {
 
 function parseAlertPhoneDigits(raw) {
   const trimmed = String(raw || '').trim();
-  if (!trimmed) return { matchDigits: [], partyKey: null };
   const digits = trimmed.replace(/\D/g, '');
-  if (!digits) return { matchDigits: [], partyKey: null };
+  if (!digits) return { matchDigits: [], partyKey: null, kind: null };
   if (trimmed.startsWith('+')) {
     const e164 = toE164(trimmed);
-    if (!e164 || !isLikelyE164(e164)) return { matchDigits: [], partyKey: null };
-    return { matchDigits: phoneMatchDigits(e164), partyKey: e164.slice(1) };
+    if (!e164 || !isLikelyE164(e164)) return { matchDigits: [], partyKey: null, kind: null };
+    const isNanp = /^\+1\d{10}$/.test(e164);
+    return { matchDigits: phoneMatchDigits(e164), partyKey: e164.slice(1), kind: isNanp ? 'nanp' : 'international' };
   }
-  // International exit prefix "00" (e.g. "0044 7700 900123")
   if (trimmed.startsWith('00') && /^00[1-9]\d{7,14}$/.test(digits)) {
-    const e164 = `+${digits.slice(2)}`;
-    return { matchDigits: phoneMatchDigits(e164), partyKey: digits.slice(2) };
+    const intlDigits = digits.slice(2);
+    const e164 = `+${intlDigits}`;
+    const isNanp = /^1\d{10}$/.test(intlDigits);
+    return { matchDigits: phoneMatchDigits(e164), partyKey: intlDigits, kind: isNanp ? 'nanp' : 'international' };
   }
-  // Trunk-zero national (e.g. UK "07700 900123", AU "0412 345 678"),
-  // bare country-coded non-US (11..15 digits starting 2-9, e.g. "44 7700 900123"),
-  // or overlong 1-prefixed (12..15 digits): never slice last 10 or force "+1".
-  if (/^0\d{9,14}$/.test(digits) || (digits.length >= 11 && digits.length <= 15 && /^[2-9]/.test(digits)) || (digits.length >= 12 && digits.length <= 15 && digits[0] === '1')) {
-    return { matchDigits: [digits], partyKey: digits };
+  if (/^0\d{9,14}$/.test(digits)) {
+    return { matchDigits: [digits], partyKey: digits, kind: 'trunk_zero' };
+  }
+  if ((digits.length >= 11 && digits.length <= 15 && /^[2-9]/.test(digits)) || (digits.length >= 12 && digits.length <= 15 && digits[0] === '1')) {
+    return { matchDigits: [digits], partyKey: digits, kind: 'international' };
   }
   const e164 = toE164(trimmed);
-  if (!e164 || !isLikelyE164(e164)) return { matchDigits: [], partyKey: null };
-  return { matchDigits: phoneMatchDigits(e164), partyKey: e164.slice(1) };
+  if (!e164 || !isLikelyE164(e164)) return { matchDigits: [], partyKey: null, kind: null };
+  return { matchDigits: phoneMatchDigits(e164), partyKey: e164.slice(1), kind: 'nanp' };
+}
+
+function phoneColumnMatchSql(col, kind) {
+  const digitsExpr = `regexp_replace(COALESCE(${col}, ''), '[^0-9]', '', 'g')`;
+  const trimExpr = `TRIM(COALESCE(${col}, ''))`;
+  if (kind === 'nanp') {
+    return `${digitsExpr} = ANY(?) AND (${trimExpr} NOT LIKE '+%' OR ${trimExpr} LIKE '+1%') AND ${trimExpr} NOT LIKE '0%'`;
+  }
+  if (kind === 'trunk_zero') {
+    return `${digitsExpr} = ANY(?) AND ${trimExpr} LIKE '0%'`;
+  }
+  return `${digitsExpr} = ANY(?) AND ((${trimExpr} LIKE '+%' AND ${trimExpr} NOT LIKE '+1%') OR ${trimExpr} LIKE '00%' OR (length(${digitsExpr}) >= 11 AND ${trimExpr} NOT LIKE '+1%' AND ${trimExpr} NOT LIKE '0%'))`;
 }
 
 function lookupMatchDigits(raw) {
@@ -114,12 +127,12 @@ const CUSTOMER_PHONE_COLS = [
   'service_contact3_phone',
 ];
 
-async function findSingleLiveCustomerByDigits(matchDigits) {
+async function findSingleLiveCustomerByDigits(parsed) {
   const { whereLiveCustomer } = require('./customer-stages');
   const matches = await whereLiveCustomer(db('customers'))
     .where(function anyContactSlot() {
       for (const col of CUSTOMER_PHONE_COLS) {
-        this.orWhereRaw(`regexp_replace(COALESCE(${col}, ''), '[^0-9]', '', 'g') = ANY(?)`, [matchDigits]);
+        this.orWhereRaw(phoneColumnMatchSql(col, parsed.kind), [parsed.matchDigits]);
       }
     })
     .orderBy('updated_at', 'desc')
@@ -129,10 +142,10 @@ async function findSingleLiveCustomerByDigits(matchDigits) {
   if (matches.length === 0) return { status: 'none' };
   const row = matches[0];
   // Offer the account's primary email ONLY when the failed SMS targeted the
-  // account's primary phone — a failure on a secondary/service-contact phone
-  // (e.g. a tenant) must not direct staff to email the property owner.
-  const primaryDigits = String(row.phone || '').replace(/\D/g, '');
-  const primaryMatched = Boolean(primaryDigits && matchDigits.includes(primaryDigits));
+  // account's primary phone (same country identity and digits) — a failure on a
+  // secondary/service-contact phone (e.g. a tenant) must not email the owner.
+  const primaryParsed = parseAlertPhoneDigits(row.phone);
+  const primaryMatched = Boolean(primaryParsed.partyKey && primaryParsed.kind === parsed.kind && primaryParsed.partyKey === parsed.partyKey);
   return {
     status: 'matched',
     party: {
@@ -144,12 +157,12 @@ async function findSingleLiveCustomerByDigits(matchDigits) {
   };
 }
 
-async function findSingleOpenLeadByDigits(matchDigits) {
+async function findSingleOpenLeadByDigits(parsed) {
   const matches = await db('leads')
     .whereNull('deleted_at')
     .whereNull('converted_at')
     .whereIn('status', OPEN_LEAD_STATUSES)
-    .whereRaw("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ANY(?)", [matchDigits])
+    .whereRaw(phoneColumnMatchSql('phone', parsed.kind), [parsed.matchDigits])
     .orderBy('updated_at', 'desc')
     .limit(2);
   if (!Array.isArray(matches) || matches.length !== 1) return null;
@@ -166,18 +179,19 @@ async function findSingleOpenLeadByDigits(matchDigits) {
 // 2026-07-30): the admin bell must show the real number and, when the phone
 // maps to exactly one live customer (or, failing that, one unambiguous open
 // lead), their name, record id, and email fallback when SMS cannot reach the
-// number. Full digit-set matching prevents international numbers from
-// suffix-colliding with unrelated NANP accounts. Any lookup error degrades to
-// a nameless alert, never a suppressed or misdirected one.
+// number. Full digit-set + country-identity matching prevents international
+// numbers (including 10-digit foreign numbers) from colliding with domestic
+// accounts. Any lookup error degrades to a nameless alert, never a suppressed
+// or misdirected one.
 async function resolveRemoteParty(direction, from, to) {
   const empty = { name: null, customerId: null, leadId: null, email: null };
   const dir = String(direction || '').toLowerCase();
   if (dir !== 'inbound' && dir !== 'outbound') return empty;
   const raw = dir === 'inbound' ? from : to;
-  const matchDigits = lookupMatchDigits(raw);
-  if (!matchDigits.length) return empty;
+  const parsed = parseAlertPhoneDigits(raw);
+  if (!parsed.matchDigits.length) return empty;
   try {
-    const customerHit = await findSingleLiveCustomerByDigits(matchDigits);
+    const customerHit = await findSingleLiveCustomerByDigits(parsed);
     if (customerHit.status === 'matched') return customerHit.party;
     if (customerHit.status === 'ambiguous') return empty;
   } catch (err) {
@@ -187,7 +201,7 @@ async function resolveRemoteParty(direction, from, to) {
     return empty;
   }
   try {
-    const leadParty = await findSingleOpenLeadByDigits(matchDigits);
+    const leadParty = await findSingleOpenLeadByDigits(parsed);
     if (leadParty) return leadParty;
   } catch (err) {
     logger.warn(`[twilio-alerts] remote-party lead lookup failed: ${err.message}`);
