@@ -332,7 +332,7 @@ describe('calculateJobCost — durable backfill labor guard (Codex P1)', () => {
     const res = await calculateJobCost('svc-1', db);
     expect(res.laborHours).toBe(1.5);
     expect(res.labor_cost).toBe(52.5);
-    expect(res.drive_cost).toBe(11.67); // the Average Drive Time (20 min) at the $35 labor rate
+    expect(res.drive_cost).toBe(7); // 12-min fallback at the $35 labor rate
   });
 
   test.each([
@@ -388,12 +388,12 @@ describe('calculateJobCost — durable backfill labor guard (Codex P1)', () => {
 
     const res = await calculateJobCost('svc-1', db);
 
-    expect(res.drive_cost).toBe(11.67);
-    expect(res.total_cost).toBe(64.17);
-    expect(db.writes.currentJobCost).toMatchObject({ drive_cost: 11.67, total_cost: 64.17 });
+    expect(res.drive_cost).toBe(7);
+    expect(res.total_cost).toBe(59.5);
+    expect(db.writes.currentJobCost).toMatchObject({ drive_cost: 7, total_cost: 59.5 });
     expect(db.writes.serviceRecordUpdates[0]).toMatchObject({
-      drive_cost: 11.67,
-      total_job_cost: 64.17,
+      drive_cost: 7,
+      total_job_cost: 59.5,
     });
   });
 
@@ -584,9 +584,9 @@ describe('calculateJobCost — durable backfill labor guard (Codex P1)', () => {
     ];
 
     test.each([
-      { label: 'before the new row', date: '2026-10-31', labor: 52.5, drive: 11.67 },
-      { label: 'on the new row date', date: '2026-11-01', labor: 45, drive: 10 }, // 20 drive minutes at the row's labor rate
-      { label: 'before every row (oldest row)', date: '2025-12-15', labor: 52.5, drive: 11.67 },
+      { label: 'before the new row', date: '2026-10-31', labor: 52.5, drive: 7 },
+      { label: 'on the new row date', date: '2026-11-01', labor: 45, drive: 6 }, // 12-min fallback at the row's labor rate
+      { label: 'before every row (oldest row)', date: '2025-12-15', labor: 52.5, drive: 7 },
     ])('a visit $label ($date) is costed at the row in effect that day', async ({ date, labor, drive }) => {
       const db = fakeCostingDb({
         svc: { ...NORMAL_SVC, scheduled_date: date },

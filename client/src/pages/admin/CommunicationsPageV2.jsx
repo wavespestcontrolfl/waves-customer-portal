@@ -53,6 +53,14 @@
 //   from arbitrary inbound numbers without rate-limiting.
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import GreetingNameNote, { useGreetingNameCheck } from "../../components/admin/GreetingNameCheck";
+import {
+  EMPTY_THREAD_ASSIST,
+  SmsCustomerContextStrip,
+  SmsInlinePendingDrafts,
+  applyInlineDraftOutcome,
+  extractThreadAssist,
+  useThreadAssistRefresh,
+} from "../../components/admin/SmsThreadAssistPanels";
 import { isAcceptedSms, unansweredSmsReply } from "../../utils/sms-delivery";
 import React, {
   Suspense,
@@ -1321,8 +1329,15 @@ export function SmsTab({
   // Inbox assist for a text in another language: its English translation and the
   // checked reply in the customer's language (null when off or nothing to show).
   const [translationAssist, setTranslationAssist] = useState(null);
+  const [threadAssist, setThreadAssist] = useState(EMPTY_THREAD_ASSIST);
   const translationRecipientRef = useRef("");
   const [assistRetry, setAssistRetry] = useState(0);
+  useThreadAssistRefresh({
+    active,
+    toNumber,
+    selectedCustomerId,
+    onRefresh: () => setAssistRetry((n) => n + 1),
+  });
   // Changes whenever the loaded thread does (a new text in, a reply out), so the
   // translation card is re-read and never outlives the text it answers.
   const threadMessages = customer ? customerMessages : messages;
@@ -1881,6 +1896,7 @@ export function SmsTab({
       setAgentDraftLoading(false);
       setSelectedAgentDraft(null);
       setTranslationAssist(null);
+      setThreadAssist(EMPTY_THREAD_ASSIST);
       return;
     }
 
@@ -1888,7 +1904,10 @@ export function SmsTab({
     // Use Reply) must not stay on screen while the new one loads. A message
     // refresh for the same recipient re-reads it in place.
     const assistRecipient = `${selectedCustomerId || ""}|${phoneKey(phone)}`;
-    if (translationRecipientRef.current !== assistRecipient) setTranslationAssist(null);
+    if (translationRecipientRef.current !== assistRecipient) {
+      setTranslationAssist(null);
+      setThreadAssist(EMPTY_THREAD_ASSIST);
+    }
     translationRecipientRef.current = assistRecipient;
     let cancelled = false;
     let retry = null;
@@ -1901,6 +1920,7 @@ export function SmsTab({
         .then((d) => {
           if (!cancelled) {
             setAgentDraft(d?.draft || null);
+            setThreadAssist(extractThreadAssist(d));
             // (a translation card's Use Reply anchor has no decisionId: it stays with the draft and is re-checked at send)
             setSelectedAgentDraft((current) => current?.translationTrialId || current?.decisionId === d?.draft?.decisionId ? current : null);
             // only for the customer it was read for (a phone-only lookup carries none)
@@ -1916,6 +1936,10 @@ export function SmsTab({
             setAgentDraft(null);
             setSelectedAgentDraft((current) => current?.translationTrialId ? current : null);
             setTranslationAssist(null);
+            // Keep the last loaded threadAssist for the same recipient so a
+            // transient background refresh error does not unmount inline draft
+            // cards and wipe an in-progress revision. Recipient switches and
+            // cleared recipients already reset threadAssist above.
           }
         })
         .finally(() => {
@@ -3749,10 +3773,25 @@ export function SmsTab({
           })()}
         </>}
         <fieldset disabled={!toNumber.trim()} className="m-0 min-w-0 border-0 p-0">
+        <SmsCustomerContextStrip threadContext={threadAssist.context} />
+        <SmsInlinePendingDrafts
+          drafts={threadAssist.drafts}
+          loadedMessageDraft={loadedMessageDraft}
+          fromNumber={fromNumber}
+          recipientKey={[selectedCustomerId, phoneKey(toNumber)].join("|")}
+          onActioned={(draftId, outcome) => applyInlineDraftOutcome(draftId, outcome, {
+            setThreadAssist,
+            setAssistRetry,
+            customer,
+            onSent,
+            loadData,
+            search: smsSearch,
+          })}
+        />
         {translationAssist && (
           <div className="mb-3 px-3 py-2.5 bg-white border-hairline border-zinc-300 rounded-sm" data-testid="translation-assist">
             <div className="flex items-center gap-2 mb-2">
-              <span className="flex items-center justify-center h-7 w-7 rounded-full bg-zinc-100 text-zinc-900">
+              <span className="flex items-center justify-center h-7 w-7 rounded-sm bg-zinc-100 text-zinc-900">
                 <Bot size={15} strokeWidth={2} />
               </span>
               <div className="flex-1 min-w-0">
@@ -3810,7 +3849,7 @@ export function SmsTab({
         {(agentDraft || agentDraftLoading) && (
           <div className="mb-3 px-3 py-2.5 bg-white border-hairline border-zinc-300 rounded-sm">
             <div className="flex items-center gap-2 mb-2">
-              <span className="flex items-center justify-center h-7 w-7 rounded-full bg-zinc-100 text-zinc-900">
+              <span className="flex items-center justify-center h-7 w-7 rounded-sm bg-zinc-100 text-zinc-900">
                 <Bot size={15} strokeWidth={2} />
               </span>
               <div className="flex-1 min-w-0">
@@ -4049,7 +4088,7 @@ export function SmsTab({
                   type="button"
                   onClick={() => removeAttachment(i)}
                   aria-label={`Remove ${a.fileName}`}
-                  className="absolute -top-1.5 -right-1.5 flex items-center justify-center rounded-full bg-zinc-900 text-white u-focus-ring"
+                  className="absolute -top-1.5 -right-1.5 flex items-center justify-center rounded-sm bg-zinc-900 text-white u-focus-ring"
                   style={{ width: 28, height: 28, fontSize: 16, lineHeight: 1 }}
                 >
                   ×
@@ -4058,7 +4097,7 @@ export function SmsTab({
             ))}
           </div>
         )}
-        <div className="flex items-center justify-between text-ui-body md:text-ui-caption font-mono text-ink-tertiary u-nums mt-1 mb-3">
+        <div className="flex items-center justify-between text-ui-body md:text-ui-caption text-ink-tertiary u-nums mt-1 mb-3">
           {" "}
           <span>
             {attachments.length > 0
@@ -4407,7 +4446,7 @@ export function SmsTab({
                   >
                     {" "}
                     <div
-                      className="flex-shrink-0 flex items-center justify-center h-10 w-10 rounded-full bg-zinc-100 text-zinc-700 text-13 font-medium tracking-tight u-nums"
+                      className="flex-shrink-0 flex items-center justify-center h-10 w-10 rounded-sm bg-zinc-100 text-zinc-900 text-14 font-bold u-nums"
                       aria-hidden
                     >
                       {initials}
