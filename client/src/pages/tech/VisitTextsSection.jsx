@@ -13,6 +13,8 @@ const COLORS = {
   muted: 'var(--tfx-muted, #57534e)',
 };
 const labelStyle = { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: COLORS.text, margin: '16px 0 6px', fontFamily: "var(--tfx-font, 'Roboto', system-ui, sans-serif)" };
+const framedLabelStyle = { ...labelStyle, margin: '0 0 6px' };
+const framedBoxStyle = { border: `1px solid ${COLORS.border}`, borderRadius: 2, padding: '10px 12px', margin: '0 0 14px', fontSize: 14, lineHeight: 1.5 };
 const mutedStyle = { fontSize: 14, color: COLORS.muted, margin: '3px 0 0' };
 
 function whenLabel(iso) {
@@ -101,23 +103,17 @@ function visitIdentity(service) {
   return { key: [service.id, customerId, scheduledDate].join('|'), query };
 }
 
-export default function VisitTextsSection({ service, byService, request }) {
-  const serviceId = service.id;
-  const { key, query } = visitIdentity(service);
-  const enabled = byService?.[serviceId]?.brief?.visitTexts === true && Boolean(query);
-  const state = useVisitTexts(serviceId, query, key, enabled, request);
+function wrapVisitTextsFrame(framed, node) {
+  return framed ? <div style={framedBoxStyle}>{node}</div> : node;
+}
 
-  if (!enabled || state.key !== key) return null;
-  if (state.failed) return <p style={{ ...mutedStyle, marginTop: 10 }}>Couldn't load texts</p>;
-  const data = state.data;
-  if (!data?.enabled) return null;
-  if (data.unavailable) return <p style={{ ...mutedStyle, marginTop: 10 }}>Texts are not available right now. Ask the office.</p>;
+function VisitTextsContent({ data, framed }) {
   const texts = data.texts || [];
   const hidden = Number(data.hidden) || 0;
   if (!texts.length && !hidden) return null;
   return (
-    <div data-testid="visit-texts">
-      <div style={labelStyle}>Customer texts · {sinceLabel(data.since)}</div>
+    <div data-testid="visit-texts" style={framed ? framedBoxStyle : undefined}>
+      <div style={framed ? framedLabelStyle : labelStyle}>Customer texts · {sinceLabel(data.since)}</div>
       {texts.map((t) => (
         <div key={t.id} style={{ marginBottom: 8 }}>
           <p style={mutedStyle}>{t.direction === 'inbound' ? 'Customer' : 'Office'} · {whenLabel(t.at)}</p>
@@ -129,4 +125,22 @@ export default function VisitTextsSection({ service, byService, request }) {
       {hidden > 0 && <p style={mutedStyle}>{hidden} {hidden === 1 ? 'text is' : 'texts are'} hidden. Ask the office.</p>}
     </div>
   );
+}
+
+export default function VisitTextsSection({ service, byService, request, framed = false }) {
+  const serviceId = service.id;
+  const { key, query } = visitIdentity(service);
+  const enabled = byService?.[serviceId]?.brief?.visitTexts === true && Boolean(query);
+  const state = useVisitTexts(serviceId, query, key, enabled, request);
+
+  if (!enabled || state.key !== key) return null;
+  if (state.failed) {
+    return wrapVisitTextsFrame(framed, <p style={{ ...mutedStyle, marginTop: framed ? 0 : 10 }}>Couldn't load texts</p>);
+  }
+  const data = state.data;
+  if (!data?.enabled) return null;
+  if (data.unavailable) {
+    return wrapVisitTextsFrame(framed, <p style={{ ...mutedStyle, marginTop: framed ? 0 : 10 }}>Texts are not available right now. Ask the office.</p>);
+  }
+  return <VisitTextsContent data={data} framed={framed} />;
 }

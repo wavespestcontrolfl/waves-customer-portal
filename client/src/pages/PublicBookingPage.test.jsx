@@ -692,3 +692,107 @@ describe('PublicBookingPage ?service= names', () => {
     expect(screen.queryByRole('button', { name: /^Choose 1:00 PM on Saturday, September 5/ })).not.toBeInTheDocument();
   });
 });
+
+describe('PublicBookingPage member saved-address auto-fill', () => {
+  it('auto-fills a signed-in member address and sends it on availability without re-typing', async () => {
+    authState.isAuthenticated = true;
+    authState.customer = {
+      id: 'member-1',
+      firstName: 'Jordan',
+      lastName: 'Sample',
+      phone: '9415550199',
+      email: 'jordan@example.com',
+      address: {
+        line1: '450 Palm Way',
+        line2: 'Unit 2B',
+        city: 'Sarasota',
+        state: 'FL',
+        zip: '34236',
+      },
+    };
+    stubFetch({ config: { enabled: true, customers_only: true } });
+
+    render(<MemoryRouter initialEntries={['/book?service=rodent']}><PublicBookingPage /></MemoryRouter>);
+
+    expect(await screen.findByDisplayValue('450 Palm Way')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Unit 2B')).toBeInTheDocument();
+    expect(screen.getByText(/Using your saved address/)).toBeInTheDocument();
+
+    const next = screen.getByRole('button', { name: /Find my best times/ });
+    expect(next).toBeEnabled();
+    fireEvent.click(next);
+    await screen.findByRole('button', { name: /^Choose 9:00 AM/ });
+
+    const availCall = apiMock.fetchRaw.mock.calls.find(([url]) => String(url).includes('/booking/availability'));
+    expect(availCall).toBeTruthy();
+    const parsed = new URL(String(availCall[0]), 'https://portal.test');
+    expect(parsed.searchParams.get('service_type')).toBe('rodent');
+    expect(parsed.searchParams.get('address')).toBe('450 Palm Way');
+    expect(parsed.searchParams.get('unit')).toBe('Unit 2B');
+    expect(parsed.searchParams.get('city')).toBe('Sarasota');
+    expect(parsed.searchParams.get('state')).toBe('FL');
+    expect(parsed.searchParams.get('zip')).toBe('34236');
+  });
+
+  it('allows editing or clearing the auto-filled street without snapping back or leaking old city/zip', async () => {
+    authState.isAuthenticated = true;
+    authState.customer = {
+      id: 'member-1',
+      firstName: 'Jordan',
+      lastName: 'Sample',
+      phone: '9415550199',
+      email: 'jordan@example.com',
+      address: {
+        line1: '450 Palm Way',
+        line2: 'Unit 2B',
+        city: 'Sarasota',
+        state: 'FL',
+        zip: '34236',
+      },
+    };
+    stubFetch({ config: { enabled: true, customers_only: true } });
+
+    render(<MemoryRouter initialEntries={['/book']}><PublicBookingPage /></MemoryRouter>);
+    const streetInput = await screen.findByLabelText('Service address');
+    expect(streetInput).toHaveValue('450 Palm Way');
+
+    fireEvent.change(streetInput, { target: { value: '' } });
+    expect(streetInput).toHaveValue('');
+    expect(screen.queryByText(/Using your saved address/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Find my best times/ })).toBeDisabled();
+
+    fireEvent.change(streetInput, { target: { value: '900 Oak St' } });
+    fireEvent.click(screen.getByRole('button', { name: /Find my best times/ }));
+    await screen.findByRole('button', { name: /^Choose 9:00 AM/ });
+
+    const availCall = apiMock.fetchRaw.mock.calls.find(([url]) => String(url).includes('/booking/availability'));
+    const parsed = new URL(String(availCall[0]), 'https://portal.test');
+    expect(parsed.searchParams.get('address')).toBe('900 Oak St');
+    expect(parsed.searchParams.get('city')).toBeNull();
+    expect(parsed.searchParams.get('zip')).toBeNull();
+    expect(parsed.searchParams.get('unit')).toBeNull();
+  });
+
+  it('never auto-fills an ambient signed-in member address on a token-entry booking link', async () => {
+    authState.isAuthenticated = true;
+    authState.customer = {
+      id: 'member-ambient',
+      firstName: 'Alex',
+      lastName: 'Ambient',
+      phone: '9415559999',
+      address: { line1: '450 Palm Way', city: 'Sarasota', state: 'FL', zip: '34236' },
+    };
+    stubFetch({ config: { enabled: true, customers_only: true } });
+
+    render(
+      <MemoryRouter initialEntries={['/book?service=rodent&estimate_id=est-1&estimate_token=tok-1']}>
+        <PublicBookingPage />
+      </MemoryRouter>,
+    );
+
+    const streetInput = await screen.findByLabelText('Service address');
+    expect(streetInput).toHaveValue('');
+    expect(screen.queryByText(/Using your saved address/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Find my best times/ })).toBeDisabled();
+  });
+});

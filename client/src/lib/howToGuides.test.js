@@ -120,4 +120,24 @@ describe("static link duplicate check", () => {
     expect(staticLinkPresent(`Sign in at ${login.url}.`, login)).toBe(true);
     expect(staticLinkPresent(`Sign in at ${login.url} today`, login)).toBe(true);
   });
+
+  it("includes member self-booking links in booking category and keeps /book distinct from /book?service=rodent", () => {
+    const bookingLinks = STATIC_COMPOSER_LINKS.filter((link) => link.category === "booking");
+    expect(bookingLinks.map((link) => link.key)).toEqual([
+      "member_book",
+      "member_book_rodent",
+      "member_book_pest",
+      "member_book_lawn",
+      "member_book_mosquito",
+      "member_book_termite",
+    ]);
+    const allBook = bookingLinks.find((link) => link.key === "member_book");
+    const rodentBook = bookingLinks.find((link) => link.key === "member_book_rodent");
+    const withAll = appendStaticLinkClause("", { url: allBook.url, clause: libraryLinkClause(allBook) });
+    expect(staticLinkPresent(withAll, rodentBook)).toBe(false);
+    const withBoth = appendStaticLinkClause(withAll, { url: rodentBook.url, clause: libraryLinkClause(rodentBook) });
+    expect(withBoth).toContain(allBook.url);
+    expect(withBoth).toContain(rodentBook.url);
+    expect(appendStaticLinkClause(withBoth, { url: rodentBook.url, clause: libraryLinkClause(rodentBook) })).toBe(withBoth);
+  });
 });

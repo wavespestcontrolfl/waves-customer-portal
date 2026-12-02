@@ -5,14 +5,14 @@
 // nothing recorded renders nothing.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { JobCardCustomerRequest, JobCardCustomerTexts, JobCardPrepPhotos } from './SchedulePage';
+import { JobCardCustomerRequest, JobCardCustomerTexts, JobCardPrepPhotos, JobCardTab } from './SchedulePage';
 
 vi.mock('../../hooks/useFeatureFlag', () => ({
   useFeatureFlagReady: () => ({ enabled: false, ready: true }),
 }));
 
 const D = { text: '#111', muted: '#666', border: '#ccc' };
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('JobCardCustomerRequest', () => {
   it('quotes words the customer typed and lists the pests picked', () => {
@@ -100,5 +100,67 @@ describe('JobCardPrepPhotos', () => {
     const none = vi.fn();
     expect(render(<JobCardPrepPhotos D={D} serviceId="svc-1" submissions={null} request={none} />).container.textContent).toBe('');
     expect(none).not.toHaveBeenCalled();
+  });
+});
+
+describe('JobCardTab customer-texted MMS photos', () => {
+  const baseCard = {
+    enabled: true,
+    serviceId: 'svc-9',
+    customerId: 'cust-9',
+    scheduledDate: '2026-11-29',
+    strip: { name: 'Pat Sample', program: 'Quarterly Pest', phone: null, access: { codes: [] } },
+    paragraph: { text: 'First visit on record.', source: 'template' },
+    notes: { customerTexts: [{ date: '2026-11-28', text: 'Fallback 14d text' }] },
+    sprayCheck: { windowHours: 4, forecast: null, window: 'not_today', coordsSource: 'property' },
+    tank: { calibrated: true, rigs: [] },
+    products: [],
+  };
+
+  it('fetches /visit-texts and renders MMS photo thumbnails when visitTexts is enabled without duplicating customerTexts', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ note: null, editable: false, customerId: 'cust-9' }),
+    });
+    const visitTextsRequest = vi.fn(async () => ({
+      enabled: true,
+      hidden: 1,
+      since: '2026-11-22',
+      texts: [
+        {
+          id: 'sms-1',
+          direction: 'inbound',
+          at: '2026-11-28T15:00:00.000Z',
+          body: 'Bug by the pool screen',
+          photos: [{ url: 'https://signed.example/mms-9.jpg', contentType: 'image/jpeg' }],
+          photoCount: 1,
+        },
+      ],
+    }));
+
+    render(<JobCardTab card={{ ...baseCard, visitTexts: true }} loading={false} error={false} D={D} visitTextsRequest={visitTextsRequest} />);
+
+    expect(await screen.findByText('Customer texts · since Nov 22')).toBeTruthy();
+    expect(visitTextsRequest).toHaveBeenCalledWith('/admin/schedule/svc-9/visit-texts?customerId=cust-9&scheduledDate=2026-11-29');
+    expect(screen.getByText('Bug by the pool screen')).toBeTruthy();
+    expect(screen.getByAltText('Customer-sent photo').getAttribute('src')).toBe('https://signed.example/mms-9.jpg');
+    expect(screen.getByText('1 text is hidden. Ask the office.')).toBeTruthy();
+    expect(screen.queryByText('Customer texts (last 14 days)')).toBeNull();
+  });
+
+  it('falls back to JobCardCustomerTexts without calling /visit-texts when visitTexts is off', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ note: null, editable: false, customerId: 'cust-9' }),
+    });
+    const visitTextsRequest = vi.fn();
+
+    render(<JobCardTab card={baseCard} loading={false} error={false} D={D} visitTextsRequest={visitTextsRequest} />);
+
+    expect(screen.getByText('Customer texts (last 14 days)')).toBeTruthy();
+    expect(screen.getByText('“Fallback 14d text”')).toBeTruthy();
+    expect(visitTextsRequest).not.toHaveBeenCalled();
   });
 });

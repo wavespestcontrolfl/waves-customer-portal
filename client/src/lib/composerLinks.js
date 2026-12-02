@@ -19,7 +19,57 @@ export const STATIC_COMPOSER_LINKS = [
     clause: "You can review or cancel your plan from your account here",
     keywords: "cancel cancellation stop plan end service quit",
   },
-].map((link) => ({ ...link, category: "customer" }));
+  // Member self-booking links (kept in sync with customer-link-tools.js
+  // PORTAL_LINKS; grouped under "Booking & quotes" in Quick Links).
+  {
+    key: "member_book",
+    name: "Member self-booking (all services)",
+    url: "portal.wavespestcontrol.com/book",
+    clause: "Pick a date and time for your visit here",
+    keywords: "book booking schedule member existing customer waveguard self-book visit",
+    category: "booking",
+  },
+  {
+    key: "member_book_rodent",
+    name: "Member book — Rodent",
+    url: "portal.wavespestcontrol.com/book?service=rodent",
+    clause: "Pick a time for your rodent visit here",
+    keywords: "book booking schedule member rodent mice mouse rat trap exclusion",
+    category: "booking",
+  },
+  {
+    key: "member_book_pest",
+    name: "Member book — Pest Control",
+    url: "portal.wavespestcontrol.com/book?service=pest_control",
+    clause: "Pick a time for your pest control visit here",
+    keywords: "book booking schedule member pest control ant roach bug spider",
+    category: "booking",
+  },
+  {
+    key: "member_book_lawn",
+    name: "Member book — Lawn Care",
+    url: "portal.wavespestcontrol.com/book?service=lawn_care",
+    clause: "Pick a time for your lawn care visit here",
+    keywords: "book booking schedule member lawn turf grass weed fertilizer",
+    category: "booking",
+  },
+  {
+    key: "member_book_mosquito",
+    name: "Member book — Mosquito",
+    url: "portal.wavespestcontrol.com/book?service=mosquito",
+    clause: "Pick a time for your mosquito visit here",
+    keywords: "book booking schedule member mosquito barrier yard",
+    category: "booking",
+  },
+  {
+    key: "member_book_termite",
+    name: "Member book — Termite",
+    url: "portal.wavespestcontrol.com/book?service=termite",
+    clause: "Pick a time for your termite inspection here",
+    keywords: "book booking schedule member termite inspection wdo bait",
+    category: "booking",
+  },
+].map((link) => ({ category: "customer", ...link }));
 
 // Append a static link clause to the composer body (empty body gets the
 // clause alone). Returns the body unchanged when the URL is already present

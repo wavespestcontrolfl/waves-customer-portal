@@ -1802,6 +1802,36 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
     expect(jobCard).not.toHaveProperty('validateParagraph');
   });
 
+  test('buildJobCard exposes scheduledDate and visitTexts flag only when GATE_TECH_VISIT_TEXTS is on', async () => {
+    const baseDb = factsDb({
+      'scheduled_services as ss': { ...visit(false), scheduled_date: '2026-09-04' },
+      property_preferences: prefs,
+    });
+    const prev = process.env.GATE_TECH_VISIT_TEXTS;
+    try {
+      delete process.env.GATE_TECH_VISIT_TEXTS;
+      const offCard = await jobCard.buildJobCard('svc1', {
+        dbh: baseDb,
+        deps: { getRecentCalls: async () => [], getHourly: async () => null, protocols: { programs: [] } },
+        now: new Date('2026-09-04T12:00:00Z'),
+      });
+      expect(offCard.scheduledDate).toBe('2026-09-04');
+      expect(offCard).not.toHaveProperty('visitTexts');
+
+      process.env.GATE_TECH_VISIT_TEXTS = 'true';
+      const onCard = await jobCard.buildJobCard('svc1', {
+        dbh: baseDb,
+        deps: { getRecentCalls: async () => [], getHourly: async () => null, protocols: { programs: [] } },
+        now: new Date('2026-09-04T12:00:00Z'),
+      });
+      expect(onCard.scheduledDate).toBe('2026-09-04');
+      expect(onCard.visitTexts).toBe(true);
+    } finally {
+      if (prev === undefined) delete process.env.GATE_TECH_VISIT_TEXTS;
+      else process.env.GATE_TECH_VISIT_TEXTS = prev;
+    }
+  });
+
   test('schedule readiness uses the resolver without building a paragraph, or returning private facts', async () => {
     const update = jest.fn();
     const base = factsDb({ 'scheduled_services as ss': visit(false), property_preferences: prefs });

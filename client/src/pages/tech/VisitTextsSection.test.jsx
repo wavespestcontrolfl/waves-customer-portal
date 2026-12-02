@@ -206,4 +206,23 @@ describe('in the Visit Brief', () => {
     expect(request).not.toHaveBeenCalledWith(expect.stringContaining('/visit-texts'));
     expect(screen.queryByText('Customer texts · last 7 days')).toBeNull();
   });
+
+  it('renders a framed card for texts with photos and nothing when empty', async () => {
+    const withPhoto = vi.fn(async () => ({
+      enabled: true,
+      hidden: 0,
+      since: '2026-11-19',
+      texts: [{ id: 't1', direction: 'inbound', at: '2026-11-20T15:00:00.000Z', body: 'Ants on patio', photos: [{ url: 'https://signed.example/mms-1', contentType: 'image/jpeg' }] }],
+    }));
+    const { unmount } = render(<VisitTextsSection service={SVC1} byService={ON} request={withPhoto} framed />);
+    const box = await screen.findByTestId('visit-texts');
+    expect(box.style.border).toContain('1px solid');
+    expect(screen.getByRole('button', { name: 'Open customer photo' })).toBeInTheDocument();
+    unmount();
+
+    const emptyReq = vi.fn(async () => ({ enabled: true, hidden: 0, texts: [] }));
+    const empty = render(<VisitTextsSection service={SVC1} byService={ON} request={emptyReq} framed />);
+    await wait();
+    expect(empty.container).toBeEmptyDOMElement();
+  });
 });
