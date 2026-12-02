@@ -14,7 +14,7 @@
 const RouteOptimizer = require('../route-optimizer');
 const { isInternalTestContact } = require('../internal-test-customers');
 const { CUSTOMER_STAGES } = require('../customer-stages');
-const { hasMembership } = require('../membership-state');
+const { NON_MEMBERSHIP_TIER_KEYS, hasMembership } = require('../membership-state');
 const { dayStopsQuery, guardedCoordSelects } = require('../scheduling/day-stops');
 const { QUALITY_EXCLUDED_STATUSES } = require('../scheduling/day-quality');
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
@@ -157,52 +157,83 @@ async function loadViewedExpiredQuotes(conn, now) {
 async function loadLapsedOneTimeCustomers(conn, now, excludeCustomerIds = new Set()) {
   const oldest = new Date(now.getTime() - LAPSED_MAX_DAYS * 86400000);
   const cutoff = new Date(now.getTime() - LAPSED_MIN_DAYS * 86400000);
-  const rows = await conn('scheduled_services as ss')
-    .join('customers as c', 'c.id', 'ss.customer_id')
-    .where('ss.status', 'completed')
-    .where('ss.scheduled_date', '>=', oldest)
-    .where('ss.scheduled_date', '<=', cutoff)
-    .whereNull('c.deleted_at')
-    .whereNotNull('c.latitude')
-    .whereNotNull('c.longitude')
-    .orderBy('ss.scheduled_date', 'desc')
-    .limit(MAX_POOL * 3)
-    .select(
-      'ss.id as service_id', 'ss.customer_id', 'ss.service_type', 'ss.scheduled_date',
-      'c.first_name', 'c.last_name', 'c.email', 'c.phone', 'c.city', 'c.latitude', 'c.longitude',
-      'c.active', 'c.pipeline_stage', 'c.waveguard_tier', 'c.monthly_rate',
-    );
+  const nonMembershipSqlList = [...NON_MEMBERSHIP_TIER_KEYS].map((k) => `'${k}'`).join(', ');
+  const pageSize = MAX_POOL * 3;
+  const maxPages = 5;
+  const excludeList = excludeCustomerIds?.size ? [...excludeCustomerIds] : [];
 
   const unique = [];
   const seen = new Set();
-  for (const row of rows) {
-    const cid = String(row.customer_id);
-    if (seen.has(cid) || excludeCustomerIds.has(cid)) continue;
-    seen.add(cid);
-    const coords = toCoords(row);
-    if (!coords) continue;
-    if (isInternalTestContact({
-      customerId: row.customer_id,
-      firstName: row.first_name,
-      lastName: row.last_name,
-      email: row.email,
-      phone: row.phone,
-    })) {
-      continue;
+  for (let page = 0; page < maxPages && unique.length < MAX_POOL; page += 1) {
+    let query = conn('scheduled_services as ss')
+      .join('customers as c', 'c.id', 'ss.customer_id')
+      .where('ss.status', 'completed')
+      .where('ss.scheduled_date', '>=', oldest)
+      .where('ss.scheduled_date', '<=', cutoff)
+      .whereNull('c.deleted_at')
+      .whereNotNull('c.latitude')
+      .whereNotNull('c.longitude')
+      // Filter active recurring members in SQL before LIMIT so active routes do not starve one-time/lapsed leads.
+      .whereRaw(
+        `NOT (
+          c.active IS TRUE
+          AND c.pipeline_stage IN (${CUSTOMER_STAGES.map(() => '?').join(', ')})
+          AND (
+            (
+              NULLIF(regexp_replace(lower(trim(coalesce(c.waveguard_tier, ''))), '[^a-z0-9]+', '', 'g'), '') IS NOT NULL
+              AND regexp_replace(lower(trim(coalesce(c.waveguard_tier, ''))), '[^a-z0-9]+', '', 'g') NOT IN (${nonMembershipSqlList})
+            )
+            OR (
+              NULLIF(regexp_replace(lower(trim(coalesce(c.waveguard_tier, ''))), '[^a-z0-9]+', '', 'g'), '') IS NULL
+              AND COALESCE(c.monthly_rate, 0) > 0
+            )
+          )
+        )`,
+        CUSTOMER_STAGES,
+      );
+    if (excludeList.length) {
+      query = query.whereNotIn('ss.customer_id', excludeList);
     }
-    const liveMember = row.active === true
-      && CUSTOMER_STAGES.includes(row.pipeline_stage)
-      && hasMembership(row);
-    if (liveMember) continue;
-    unique.push({ ...row, ...coords });
-    if (unique.length >= MAX_POOL) break;
+    const rows = await query
+      .orderBy('ss.scheduled_date', 'desc')
+      .limit(pageSize)
+      .offset(page * pageSize)
+      .select(
+        'ss.id as service_id', 'ss.customer_id', 'ss.service_type', 'ss.scheduled_date',
+        'c.first_name', 'c.last_name', 'c.email', 'c.phone', 'c.city', 'c.latitude', 'c.longitude',
+        'c.active', 'c.pipeline_stage', 'c.waveguard_tier', 'c.monthly_rate',
+      );
+
+    for (const row of rows) {
+      const cid = String(row.customer_id);
+      if (seen.has(cid) || excludeCustomerIds.has(cid)) continue;
+      seen.add(cid);
+      const coords = toCoords(row);
+      if (!coords) continue;
+      if (isInternalTestContact({
+        customerId: row.customer_id,
+        firstName: row.first_name,
+        lastName: row.last_name,
+        email: row.email,
+        phone: row.phone,
+      })) {
+        continue;
+      }
+      const liveMember = row.active === true
+        && CUSTOMER_STAGES.includes(row.pipeline_stage)
+        && hasMembership(row);
+      if (liveMember) continue;
+      unique.push({ ...row, ...coords });
+      if (unique.length >= MAX_POOL) break;
+    }
+    if (rows.length < pageSize) break;
   }
   if (!unique.length) return [];
 
   const customerIds = unique.map((r) => r.customer_id);
   const [recentOrUpcomingVisits, openQuotes] = await Promise.all([
     conn('scheduled_services').whereIn('customer_id', customerIds)
-      .where((q) => q.whereIn('status', ['pending', 'confirmed', 'in_progress'])
+      .where((q) => q.whereIn('status', ['pending', 'confirmed', 'en_route', 'on_site'])
         .orWhere((done) => done.where('status', 'completed').where('scheduled_date', '>', cutoff)))
       .select('customer_id'),
     conn('estimates').whereIn('customer_id', customerIds)

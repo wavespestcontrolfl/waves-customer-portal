@@ -35,6 +35,7 @@ function makeChain(rows = []) {
     whereRaw: jest.fn(() => c),
     orderBy: jest.fn(() => c),
     limit: jest.fn(() => c),
+    offset: jest.fn(() => c),
     select: jest.fn(() => Promise.resolve(rows)),
     then: (resolve, reject) => Promise.resolve(rows).then(resolve, reject),
   };
@@ -197,6 +198,19 @@ describe('fill-winback-candidates', () => {
       id: 'cust-lapsed',
       label: 'One-Time Pest Control',
     });
+
+    const lapsedQuery = conn.mock.results[0].value;
+    expect(lapsedQuery.whereRaw).toHaveBeenCalledWith(expect.stringContaining('c.active IS TRUE'), expect.any(Array));
+    expect(lapsedQuery.whereNotIn).toHaveBeenCalledWith('ss.customer_id', ['cust-skip']);
+    const upcomingQuery = conn.mock.results[1].value;
+    const statusWhereCalls = [];
+    const subQueryCapture = {
+      whereIn: jest.fn((col, vals) => { statusWhereCalls.push([col, vals]); return subQueryCapture; }),
+      orWhere: jest.fn(() => subQueryCapture),
+    };
+    const wherePredicate = upcomingQuery.where.mock.calls[0][0];
+    wherePredicate(subQueryCapture);
+    expect(statusWhereCalls).toContainEqual(['status', ['pending', 'confirmed', 'en_route', 'on_site']]);
   });
 
   test('matchWinbackToBlocks filters to nearby <= 20 min candidates using day stops', async () => {
