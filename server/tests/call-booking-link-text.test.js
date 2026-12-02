@@ -3320,4 +3320,34 @@ describe('recordDecision keeps staged_at', () => {
     expect(written[1].call_booking_link_text.staged_at).toBe('2026-10-05T12:20:00.000Z');
     expect(written[1].call_booking_link_text.decided_at).toBeUndefined();
   });
+
+  test('retired reach marker survives pending rewrites and retires before deferrals', async () => {
+    const { conn, written } = capture();
+    const reachCall = {
+      id: 'c-reach',
+      processing_status: 'processing',
+      v2_extraction_status: 'pending',
+      metadata: {
+        call_booking_link_text: {
+          status: 'claimed',
+          lead_id: 'l-1',
+          staged_at: '2026-10-05T12:20:00.000Z',
+          send_at: '2026-10-05T14:20:00.000Z',
+          reach: 'quote_promised',
+        },
+      },
+    };
+    await recordDecision(conn, reachCall, { status: 'pending', lead_id: 'l-1', send_at: '2026-10-05T15:00:00.000Z' }, { logActivity: false });
+    expect(written[0].call_booking_link_text.reach).toBe('quote_promised');
+
+    const res = await _private.dispatchClaimedCall(
+      conn,
+      reachCall,
+      new Date('2026-10-06T03:00:00.000Z'), // quiet hours + processing wait
+    );
+    expect(res).toEqual({ sent: false, skipped: 'reach_retired' });
+    expect(written[1].call_booking_link_text.status).toBe('skipped');
+    expect(written[1].call_booking_link_text.reason).toBe('reach_retired');
+    expect(written[1].call_booking_link_text.reach).toBe('quote_promised');
+  });
 });

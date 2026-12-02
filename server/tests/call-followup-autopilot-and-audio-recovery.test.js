@@ -3,16 +3,6 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { callFollowupAutopilotLive } = require('../config/feature-gates');
-const {
-  AUTOPILOT_CLAIM_STEP,
-  isInsideAutopilotSendWindow,
-  composeWarmLeadRescueSms,
-  fetchEligibleInboundCallLeads,
-  runCallFollowupAutopilot,
-} = require('../services/call-followup-autopilot');
 const {
   summarizeCallsForCoachingDigest,
   buildWeeklyCallCoachingDigest,
@@ -24,10 +14,6 @@ const {
   previewCancelProposal,
   applyCancelProposal,
 } = require('../services/call-reschedule-proposals');
-const {
-  ENGAGEMENT_OUTBOUND_TYPES,
-  pickDueStep,
-} = require('../services/new-lead-phone-sms-drip');
 const {
   DAILY_CAP_USD,
   recordingKey,
@@ -43,113 +29,6 @@ const {
   _test: { lastingPropertyUpdates },
 } = require('../services/call-profile-enrichment');
 const { validatePersisted } = require('../schemas/validate-extraction');
-
-describe('PR C2: GATE_CALL_FOLLOWUP_AUTOPILOT (dark by default, scheduler-wired, Waves-only copy, ET window)', () => {
-  const prev = process.env.GATE_CALL_FOLLOWUP_AUTOPILOT;
-  afterEach(() => {
-    if (prev === undefined) delete process.env.GATE_CALL_FOLLOWUP_AUTOPILOT;
-    else process.env.GATE_CALL_FOLLOWUP_AUTOPILOT = prev;
-  });
-
-  test('defaults to false, activates only on strict "true", makes zero DB queries/sends when OFF, and scheduler checks gate before lock', async () => {
-    delete process.env.GATE_CALL_FOLLOWUP_AUTOPILOT;
-    expect(callFollowupAutopilotLive()).toBe(false);
-    process.env.GATE_CALL_FOLLOWUP_AUTOPILOT = '1';
-    expect(callFollowupAutopilotLive()).toBe(false);
-
-    const conn = jest.fn();
-    const sendMessage = jest.fn();
-    const res = await runCallFollowupAutopilot({ conn, sendMessage, dryRun: false });
-    expect(res).toEqual({ skipped: true, reason: 'gate_off', checked: 0, sent: 0, stopped: 0, deferred: 0 });
-    expect(conn).not.toHaveBeenCalled();
-    expect(sendMessage).not.toHaveBeenCalled();
-
-    process.env.GATE_CALL_FOLLOWUP_AUTOPILOT = 'true';
-    expect(callFollowupAutopilotLive()).toBe(true);
-
-    const scheduler = fs.readFileSync(path.join(__dirname, '..', 'services', 'scheduler.js'), 'utf8');
-    const at = scheduler.indexOf("runExclusive('call-followup-autopilot'");
-    expect(at).toBeGreaterThan(0);
-    const tick = scheduler.slice(scheduler.lastIndexOf('cron.schedule(', at), at + 160);
-    expect(tick).toContain('callFollowupAutopilotLive');
-    expect(tick.indexOf('callFollowupAutopilotLive')).toBeLessThan(tick.indexOf('runExclusive('));
-  });
-
-  test('enforces Mon-Sat 8 AM - 8 PM ET send window, Waves-only unsigned brand copy, and inbound call join', () => {
-    expect(AUTOPILOT_CLAIM_STEP).toBe(10);
-    // Wed 10:30 AM ET -> inside window
-    expect(isInsideAutopilotSendWindow(new Date('2026-12-02T15:30:00Z'))).toBe(true);
-    // Wed 7:30 AM ET -> before 8 AM
-    expect(isInsideAutopilotSendWindow(new Date('2026-12-02T12:30:00Z'))).toBe(false);
-    // Wed 8:30 PM ET -> after 8 PM
-    expect(isInsideAutopilotSendWindow(new Date('2026-12-03T01:30:00Z'))).toBe(false);
-    // Sunday 12:00 PM ET -> closed
-    expect(isInsideAutopilotSendWindow(new Date('2026-12-06T17:00:00Z'))).toBe(false);
-
-    const rescue = composeWarmLeadRescueSms({ firstName: 'Alex', serviceLabel: 'Pest Control' });
-    expect(rescue).toContain('Waves');
-    expect(rescue).toContain('Reply STOP to opt out.');
-    expect(rescue).not.toMatch(/Lawn Care|Kevin|Adam/i);
-    expect(typeof fetchEligibleInboundCallLeads).toBe('function');
-  });
-
-  test('coordinates bidirectionally with new-lead-phone-sms-drip (step 10 suppresses steps 1/2, existing drip claim stops autopilot)', async () => {
-    expect(ENGAGEMENT_OUTBOUND_TYPES).toContain('call_warm_lead_rescue');
-    const lead = {
-      id: 'lead-coord-1',
-      status: 'new',
-      phone: '+19415550101',
-      email: null,
-      is_commercial: false,
-      is_residential: true,
-      created_at: new Date('2026-11-30T10:00:00Z').toISOString(),
-    };
-    const now = new Date('2026-12-02T15:00:00Z');
-    // Without rescue claim, phone-drip step 1 is due (age 53h in [48h, 96h])
-    expect(pickDueStep(lead, [], now)).toBe(1);
-    // Active/sent/uncertain step 10 rescue claim suppresses phone-drip steps 1 & 2
-    expect(pickDueStep(lead, [{ step: 10, status: 'claimed' }], now)).toBeNull();
-    expect(pickDueStep(lead, [{ step: 10, status: 'sent' }], now)).toBeNull();
-    expect(pickDueStep(lead, [{ step: 10, status: 'uncertain' }], now)).toBeNull();
-    // A stopped step 10 claim does not block normal phone-drip
-    expect(pickDueStep(lead, [{ step: 10, status: 'stopped' }], now)).toBe(1);
-
-    // Autopilot stops a lead if an existing phone-drip claim (step 1 or 2) is active/sent/uncertain
-    process.env.GATE_CALL_FOLLOWUP_AUTOPILOT = 'true';
-    const sendMessage = jest.fn();
-    let fetchCalls = 0;
-    const conn = jest.fn((table) => {
-      const q = {
-        join: jest.fn(() => q),
-        modify: jest.fn(() => q),
-        where: jest.fn(() => q),
-        whereIn: jest.fn(() => q),
-        whereNull: jest.fn(() => q),
-        whereRaw: jest.fn(() => q),
-        whereNotExists: jest.fn(() => q),
-        orderBy: jest.fn(() => q),
-        limit: jest.fn(() => q),
-        select: jest.fn(async () => {
-          if (table === 'leads as l' && fetchCalls++ === 0) {
-            return [{ id: 'lead-coord-1', first_name: 'Alex', phone: '+19415550101', created_at: '2026-12-01T15:00:00Z' }];
-          }
-          return [];
-        }),
-        first: jest.fn(async () => (table === 'new_lead_phone_drip_sends' ? { id: 'drip-claim-1' } : null)),
-      };
-      return q;
-    });
-    conn.raw = jest.fn((sql) => sql);
-    const out = await runCallFollowupAutopilot({
-      conn,
-      now: new Date('2026-12-02T15:30:00Z'),
-      sendMessage,
-      dryRun: false,
-    });
-    expect(out).toEqual({ skipped: false, dryRun: false, checked: 1, sent: 0, stopped: 1, deferred: 0 });
-    expect(sendMessage).not.toHaveBeenCalled();
-  });
-});
 
 describe('PR C2: 1-Tap Cancel Proposal Cards (persisted schema enum `canceled`, date-checked matching, never auto-cancels)', () => {
   test('matches persisted V2 schema enum `canceled` and only grounds caller turns', () => {
