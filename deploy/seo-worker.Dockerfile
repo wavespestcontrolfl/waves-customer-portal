@@ -4,11 +4,11 @@
 # build log 2026-11-06). That release is older than the October 21, 2026
 # security release 24.22.1 (CVE-2026-111497, a Brotli decoder out-of-bounds
 # write), and the worker fetches outside pages. This image uses the same
-# moving node:24-bookworm base and the same Node floor check as
+# moving node:26-bookworm base and the same Node floor check as
 # deploy/portal.Dockerfile.
 #
 # The Nixpacks plan it replaces (build log 2026-11-06):
-#   setup    nodejs_24, npm-9_x, ffmpeg   -> node:24-bookworm, apt ffmpeg
+#   setup    nodejs_24, npm-9_x, ffmpeg   -> node:26-bookworm, apt ffmpeg
 #   install  npm ci                       -> npm ci --include=dev, as the portal
 #   build    npm run build                -> left out
 #   start    node server/scripts/run-seo-pipeline-worker.js -> CMD, same command
@@ -29,7 +29,7 @@
 # seo-pipeline-worker service only; the service's Nixpacks build command is
 # then unused, as on the portal. Rollback: delete that variable; the next
 # deploy builds with Nixpacks again.
-FROM node:24-bookworm
+FROM node:26-bookworm
 
 ENV NODE_ENV=production \
     NPM_CONFIG_UPDATE_NOTIFIER=false \
@@ -58,8 +58,8 @@ COPY packages/irrigation-runtime/package.json ./packages/irrigation-runtime/pack
 COPY packages/lawn-cost-floor/package.json ./packages/lawn-cost-floor/package.json
 COPY packages/report-redaction/package.json ./packages/report-redaction/package.json
 
-# Node floor: node:24-bookworm is a moving tag, so a stale cached base image
-# could hold a Node 24 release older than 24.22.1. scripts/dev/runtime.js holds
+# Node floor: node:26-bookworm is a moving tag, so a stale cached base image
+# could hold a Node 26 release older than 26.14.0. scripts/dev/runtime.js holds
 # the floor and .nvmrc the major; the build stops here, before npm ci.
 RUN node -e "console.log('node', require('./scripts/dev/runtime').checkRuntime('/app'))"
 
