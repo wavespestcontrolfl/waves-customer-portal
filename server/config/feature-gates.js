@@ -7009,6 +7009,16 @@ function logGateStatus() {
       : '  ↳ Lock Screen visit card allowlist configured but has no valid ids → nobody');
     if (cardAllow.invalidCount) console.log(`  ↳ Lock Screen visit card allowlist ignored ${cardAllow.invalidCount} malformed entr${cardAllow.invalidCount === 1 ? 'y' : 'ies'}`);
   }
+  const envAudit = auditGateEnv();
+  if (envAudit.unknown.length) {
+    console.warn(`[feature-gates] WARN unknown/retired GATE_* env var(s): ${envAudit.unknown.join(', ')}`);
+  }
+  if (envAudit.blank.length) {
+    console.warn(`[feature-gates] WARN blank GATE_* env var(s): ${envAudit.blank.join(', ')}`);
+  }
+  if (envAudit.invalid.length) {
+    console.warn(`[feature-gates] WARN invalid GATE_* value(s): ${envAudit.invalid.join(', ')}`);
+  }
 }
 
 // Known GATE_* Railway variable names, for the Intelligence Bar's
@@ -7098,6 +7108,78 @@ function knownGateCatalog() {
   }
   gateCatalogCache = catalog;
   return catalog;
+}
+
+const NON_TRUE_MODE_GATES = Object.freeze({
+  GATE_TRUCK_CLOCK_IN: new Set(['off', 'shadow', 'start']),
+  GATE_ALERT_CATALOG: new Set(['off', 'watch']),
+  GATE_ONETIME_PLAN_OFFER: new Set(['off', 'shadow', 'live']),
+  GATE_REVIEW_AUTO_REPLY: new Set(['off', 'shadow', 'auto']),
+  GATE_VISIT_ACCESS_FLAGS: new Set(['off', 'shadow', 'on']),
+  GATE_ASK_WAVES_JEV_CHECK: new Set(['off', 'shadow', 'enforce']),
+  GATE_CALL_CONFERENCE_PATH: new Set(['off', 'test', 'true']),
+  GATE_SCHEDULING_CAPACITY: new Set(['false', 'plan', 'true', '1', 'on', 'off', '0']),
+});
+const BOOLEAN_VALID_VALUES = new Set(['true', 'false', '1', '0', 'on', 'off']);
+let indexGateSetCache = null;
+
+function knownIndexGateSet() {
+  if (indexGateSetCache) return indexGateSetCache;
+  const set = new Set();
+  try {
+    const indexPath = require('path').resolve(__dirname, '../../docs/gate-index.md');
+    const doc = require('fs').readFileSync(indexPath, 'utf8');
+    for (const m of doc.matchAll(/^- `(GATE_[A-Z0-9_]+)`/gm)) {
+      if (!RETIRED.has(m[1])) set.add(m[1]);
+    }
+  } catch {
+    // Fallback gracefully if docs/gate-index.md is absent in a stripped runtime.
+  }
+  indexGateSetCache = set;
+  return set;
+}
+
+// Read-only startup/env audit: flags unknown or retired GATE_* variables,
+// blank values (e.g. `GATE_X=`), and invalid values for boolean or mode-only
+// gates (for example `GATE_TRUCK_CLOCK_IN=true`, which silently turns it off).
+function auditGateEnv(env = process.env, extraKnownGates = null) {
+  const catalog = knownGateCatalog();
+  const known = new Set([...catalog.keys(), ...knownIndexGateSet()]);
+  if (extraKnownGates) {
+    for (const name of extraKnownGates) {
+      if (!RETIRED.has(name)) known.add(name);
+    }
+  }
+  const unknown = [];
+  const blank = [];
+  const invalid = [];
+
+  for (const name of Object.keys(env || {}).sort()) {
+    if (!name.startsWith('GATE_')) continue;
+    const raw = env[name];
+    if (raw === undefined) continue;
+    const trimmed = String(raw).trim();
+    if (trimmed === '') {
+      blank.push(name);
+      continue;
+    }
+    if (RETIRED.has(name) || !known.has(name)) {
+      unknown.push(name);
+      continue;
+    }
+    const lower = trimmed.toLowerCase();
+    const allowedModes = NON_TRUE_MODE_GATES[name];
+    if (allowedModes) {
+      if (!allowedModes.has(lower)) invalid.push(`${name}=${trimmed}`);
+      continue;
+    }
+    const entry = catalog.get(name);
+    if (entry && entry.boolean && !BOOLEAN_VALID_VALUES.has(lower)) {
+      invalid.push(`${name}=${trimmed}`);
+    }
+  }
+
+  return { unknown, blank, invalid };
 }
 
 // GATE_OUTLINK_TRACKING read at CALL time — strict `=== 'true'`, same
@@ -9235,3 +9317,4 @@ function callLiveCopilotActionsLive() {
   return process.env.GATE_CALL_LIVE_COPILOT_ACTIONS === 'true';
 }
 module.exports.callLiveCopilotActionsLive = callLiveCopilotActionsLive;
+module.exports.auditGateEnv = auditGateEnv;
