@@ -56,7 +56,7 @@ describe('readCampaignGeoTargets', () => {
     });
     expect(oneLine(mockCustomer.query.mock.calls[0][0])).toBe(
       'SELECT campaign.id, campaign.advertising_channel_type, campaign.geo_target_type_setting.positive_geo_target_type, '
-      + 'campaign.bidding_strategy_type, campaign.target_spend.cpc_bid_ceiling_micros FROM campaign WHERE campaign.id = 9000000001',
+      + 'campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_spend.cpc_bid_ceiling_micros FROM campaign WHERE campaign.id = 9000000001',
     );
     expect(oneLine(mockCustomer.query.mock.calls[1][0])).toBe(
       'SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.type, campaign_criterion.location.geo_target_constant FROM campaign_criterion '
@@ -131,6 +131,32 @@ describe('readCampaignGeoTargets', () => {
       biddingStrategyType: 'TARGET_SPEND',
       cpcBidCeilingDollars: null,
     });
+  });
+
+  test('reads portfolio Maximize Clicks CPC cap from referenced bidding_strategy when campaign target_spend is unset', async () => {
+    mockCustomer.query
+      .mockResolvedValueOnce([{
+        campaign: {
+          id: 9000000001,
+          advertising_channel_type: SEARCH,
+          geo_target_type_setting: { positive_geo_target_type: enums.PositiveGeoTargetType.PRESENCE },
+          bidding_strategy_type: enums.BiddingStrategyType.TARGET_SPEND,
+          bidding_strategy: 'customers/1234567890/biddingStrategies/777',
+          target_spend: {},
+        },
+      }])
+      .mockResolvedValueOnce([{ bidding_strategy: { id: 777, target_spend: { cpc_bid_ceiling_micros: 15000000 } } }])
+      .mockResolvedValueOnce([]);
+    expect(await GoogleAds.readCampaignGeoTargets('9000000001')).toEqual({
+      search: true,
+      presenceOnly: true,
+      targets: [],
+      biddingStrategyType: 'TARGET_SPEND',
+      cpcBidCeilingDollars: 15,
+    });
+    expect(oneLine(mockCustomer.query.mock.calls[1][0])).toBe(
+      'SELECT bidding_strategy.id, bidding_strategy.target_spend.cpc_bid_ceiling_micros FROM bidding_strategy WHERE bidding_strategy.id = 777',
+    );
   });
 
   test.each([

@@ -798,32 +798,87 @@ describe('two-phase pest Route Fill helpers', () => {
       { zip: '34231', area: 'sarasota', technicianId: null },
     ];
     const workdays = ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'];
-    // Day 1 has 11 stops (full under 12-1=11 callback reserve -> its area sarasota excluded)
-    // Day 2 has 10 stops in ranch (still has room -> ranch ZIPs included)
+    const baseLimits = { weekday_limit: 12, saturday_limit: 12, sunday_limit: 12 };
+    const card = { general: { homeId: T1, gapId: null }, lawn: null };
+    // Short 25m jobs leave shift-minute room, so Day 1 hits only the 11-stop callback-reserved limit (sarasota excluded)
+    // while Days 2-4 keep room in ranch.
     const stops = [
-      ...Array.from({ length: 11 }, () => ({ technicianId: T1, date: '2026-11-23', zip: '34231' })),
-      ...Array.from({ length: 10 }, () => ({ technicianId: T1, date: '2026-11-24', zip: '34202' })),
-      ...Array.from({ length: 9 }, () => ({ technicianId: T1, date: '2026-11-25', zip: '34202' })),
-      ...Array.from({ length: 10 }, () => ({ technicianId: T1, date: '2026-11-26', zip: '34211' })),
+      ...Array.from({ length: 11 }, () => stop({ technicianId: T1, date: '2026-11-23', zip: '34231', minutes: 25 })),
+      ...Array.from({ length: 10 }, () => stop({ technicianId: T1, date: '2026-11-24', zip: '34202', minutes: 25 })),
+      ...Array.from({ length: 9 }, () => stop({ technicianId: T1, date: '2026-11-25', zip: '34202', minutes: 25 })),
+      ...Array.from({ length: 10 }, () => stop({ technicianId: T1, date: '2026-11-26', zip: '34211', minutes: 25 })),
     ];
-    const win = evaluatePestRouteFillWindow({
-      workdays, stops, territory, homeTechId: T1, weekdayLimit: 12,
-    });
+    const win = evaluatePestRouteFillWindow(input({
+      dates: workdays, today: '2026-11-22', nowMin: 480, stops, territory, lineCard: card, limits: baseLimits,
+    }));
     expect(win.weekly_stops).toBe(40);
     expect(win.has_open_staffed_day).toBe(true);
     expect(win.open_day_areas).toEqual(['ranch']);
     expect(win.open_day_zips).toEqual(['34202', '34211']);
 
-    const allBlackout = evaluatePestRouteFillWindow({
-      workdays, stops: [], territory, homeTechId: T1, weekdayLimit: 12, blackout: new Set(workdays),
-    });
+    const allBlackout = evaluatePestRouteFillWindow(input({
+      dates: workdays, today: '2026-11-22', nowMin: 480, stops: [], territory, lineCard: card, limits: baseLimits,
+      blackout: new Set(workdays),
+    }));
     expect(allBlackout.has_open_staffed_day).toBe(false);
     expect(allBlackout.open_day_zips).toEqual([]);
 
-    const ineligible = evaluatePestRouteFillWindow({
-      workdays, stops: [], territory, homeTechId: T1, eligible: false, weekdayLimit: 12,
-    });
+    const ineligible = evaluatePestRouteFillWindow(input({
+      dates: workdays, today: '2026-11-22', nowMin: 480, stops: [], territory, lineCard: card, limits: baseLimits,
+      lineOff: [`${T1}:general`],
+    }));
     expect(ineligible.has_open_staffed_day).toBe(false);
     expect(ineligible.open_day_zips).toEqual([]);
+  });
+
+  test('evaluatePestRouteFillWindow treats time-full 4-day schedules (32 stops, 0 open minutes) as closed', () => {
+    const territory = [
+      { zip: '34202', area: 'ranch', technicianId: null },
+      { zip: '34231', area: 'sarasota', technicianId: null },
+    ];
+    const workdays = ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'];
+    // 8 x 60m stops + 20m drive = 640m > 600m shift on each day -> 0 open minutes despite < 11 stops/day
+    const fullStops = workdays.flatMap((date) => (
+      Array.from({ length: 8 }, () => stop({ technicianId: T1, date, zip: '34202', minutes: 60 }))
+    ));
+    const win = evaluatePestRouteFillWindow(input({
+      dates: workdays,
+      today: '2026-11-22',
+      nowMin: 480,
+      stops: fullStops,
+      territory,
+      lineCard: { general: { homeId: T1, gapId: null }, lawn: null },
+      limits: { weekday_limit: 12, saturday_limit: 12, sunday_limit: 12 },
+    }));
+    expect(win.weekly_stops).toBe(32);
+    expect(win.has_open_staffed_day).toBe(false);
+    expect(win.open_day_zips).toEqual([]);
+    expect(win.open_day_areas).toEqual([]);
+  });
+
+  test('evaluatePestRouteFillWindow excludes pest-ineligible technicians from stops when no home tech is mapped', () => {
+    const territory = [
+      { zip: '34202', area: 'ranch', technicianId: null },
+      { zip: '34231', area: 'sarasota', technicianId: null },
+    ];
+    const workdays = ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'];
+    // Lawn-only technician T2 has 44 stops; eligible pest technician T1 has 0 stops.
+    const lawnStops = workdays.flatMap((date) => (
+      Array.from({ length: 11 }, () => stop({ technicianId: T2, date, zip: '34231', minutes: 25 }))
+    ));
+    const win = evaluatePestRouteFillWindow(input({
+      dates: workdays,
+      today: '2026-11-22',
+      nowMin: 480,
+      techIds: [T1, T2],
+      stops: lawnStops,
+      territory,
+      lineCard: { general: null, lawn: null },
+      lineOff: [`${T2}:general`],
+      limits: { weekday_limit: 12, saturday_limit: 12, sunday_limit: 12 },
+    }));
+    expect(win.weekly_stops).toBe(0);
+    expect(win.has_open_staffed_day).toBe(true);
+    expect(win.open_day_zips).toEqual(['34202', '34231']);
   });
 });

@@ -102,7 +102,8 @@ const shiftOf = (input, techId, date) => (input.techShifts || {})[`${techId}:${d
 /** Minutes left in the shift: all of it for a later date, the part after now (and the start) for today. */
 function shiftMinutes(input, techId, date) {
   const { startMinutes, endMinutes } = shiftOf(input, techId, date);
-  if (date !== input.dates[0]) return Math.max(0, endMinutes - startMinutes);
+  const todayDate = input.today || input.dates[0];
+  if (date !== todayDate) return Math.max(0, endMinutes - startMinutes);
   return Math.max(0, endMinutes - Math.max(startMinutes, input.nowMin));
 }
 
@@ -189,7 +190,8 @@ function techDay(input, ctx, techId, date) {
   // made longer: its row's change time is after the route check's run) puts the day back on the minute total. Any
   // technician's stop that date counts: while the occupancy check is tech-blind, one booking holds its time for
   // every technician, so another technician's new stop can take this one's opening.
-  const seen = date === input.dates[0] ? undefined : ctx.routeDays.get(`${techId}:${date}`);
+  const todayDate = input.today || input.dates[0];
+  const seen = date === todayDate ? undefined : ctx.routeDays.get(`${techId}:${date}`);
   const changedSince = input.stops.some((s) => s.date === date && s.changedAt && s.changedAt > ctx.routeAt);
   // The route check measures inside the default working day. A technician with his own shift hours stays on the
   // minute total, which uses them: an opening after his day ends is not his room.
@@ -313,126 +315,76 @@ function nextLineWorkdays(todayEt, workDays = null, count = 4) {
   return dates;
 }
 
-function stopsForLineDay(stops, date, home) {
-  return stops.filter((s) => s.date === date
-    && (home == null || idOf(s.technicianId) === home || idOf(s.technicianId) === null));
+function reserveCallbackLimit(limit) {
+  return Math.max(0, Number(limit ?? 12) - 1);
 }
 
-function addDayOpenAreas(dayStops, maps, openAreas, openZips) {
-  for (const entry of areasOfStops(dayStops, maps.areaOfZip).areas) {
-    openAreas.add(entry.area);
-    for (const zip of maps.zipsOfArea.get(entry.area) || []) openZips.add(zip);
-  }
+function selectPestCountTechs(win) {
+  const lineOff = new Set(win.rule.line_off || []);
+  const eligible = win.technicians.filter((t) => !lineOff.has(`${t.id}:general`));
+  const card = win.rule.line_card?.general;
+  const homeId = idOf(card?.homeId);
+  if (!homeId) return eligible;
+  const home = eligible.filter((t) => t.id === homeId);
+  if (home.length) return home;
+  const gapId = idOf(card?.gapId);
+  return gapId ? eligible.filter((t) => t.id === gapId) : [];
 }
 
-function fallbackCoreCorridor(territory, maps, openAreas, openZips) {
-  for (const zip of coreCorridorZips(territory)) openZips.add(zip);
-  for (const area of CORE_CORRIDOR_AREAS) {
-    if ((maps.zipsOfArea.get(area) || []).length) openAreas.add(area);
-  }
-}
-
-function isWindowDayStaffed(date, { home, eligible, staffedDates, absent, blackout }) {
-  if (!eligible || blackout.has(date)) return false;
-  if (staffedDates) return staffedDates.has(date);
-  return !home || !absent.has(`${home}:${date}`);
-}
-
-/** Pure: 4-workday pest route-fill stop count and open-day ZIPs (reserving 1 callback slot/day). */
-function evaluatePestRouteFillWindow({
-  workdays = [],
-  stops = [],
-  territory = [],
-  homeTechId = null,
-  eligible = true,
-  staffedDates = null,
-  weekdayLimit = 12,
-  absent = new Set(),
-  blackout = new Set(),
-} = {}) {
-  const maps = territoryMaps(territory);
-  const home = idOf(homeTechId);
-  const dailyFillCap = Math.max(0, Number(weekdayLimit || 0) - 1);
-  let weeklyStops = 0;
-  let hasStaffedOpenDay = false;
-  const openZips = new Set();
-  const openAreas = new Set();
-  for (const date of workdays) {
-    const dayStops = stopsForLineDay(stops, date, home);
-    weeklyStops += dayStops.length;
-    if (!isWindowDayStaffed(date, { home, eligible, staffedDates, absent, blackout })) continue;
-    if (dayStops.length >= dailyFillCap) continue;
-    hasStaffedOpenDay = true;
-    addDayOpenAreas(dayStops, maps, openAreas, openZips);
-  }
-  if (!openZips.size && hasStaffedOpenDay) {
-    fallbackCoreCorridor(territory, maps, openAreas, openZips);
-  }
-  return {
-    workdays,
-    weekly_stops: weeklyStops,
-    has_open_staffed_day: hasStaffedOpenDay,
-    open_day_zips: [...openZips].sort(),
-    open_day_areas: [...openAreas].sort(),
+/**
+ * Pure: 4-workday pest route-fill stop count and open-day ZIPs using real route capacity
+ * (`buildRouteAreas` shift/minutes/route-check openings + 1 callback slot/day reserve).
+ */
+function evaluatePestRouteFillWindow(input = {}) {
+  const limits = input.limits || {};
+  const adjustedInput = {
+    ...input,
+    limits: {
+      weekday_limit: reserveCallbackLimit(limits.weekday_limit),
+      saturday_limit: reserveCallbackLimit(limits.saturday_limit),
+      sunday_limit: reserveCallbackLimit(limits.sunday_limit),
+    },
   };
-}
-
-async function loadEligibleGeneralTechs(conn, homeId, lineOff) {
-  const { applyAssignable, isAssignable } = require('../technician-eligibility');
-  const { stateOf } = require('../technician-capabilities');
-  if (homeId) {
-    const row = await conn('technicians').where({ id: homeId }).first('id', 'employment_status', 'field_dispatchable', 'work_days');
-    const cap = await conn('technician_capabilities').where({ technician_id: homeId, service_category: 'general' })
-      .first('capability_level', 'active');
-    if (!isAssignable(row) || stateOf(cap || null) === 'off' || lineOff.has(`${homeId}:general`)) {
-      return { eligibleTechs: [], workDays: null };
-    }
-    const workDays = Array.isArray(row.work_days) && row.work_days.length ? row.work_days : null;
-    return { eligibleTechs: [row], workDays };
+  const win = buildRouteAreas(adjustedInput);
+  const countTechs = selectPestCountTechs(win);
+  const dayStops = (date) => sum(countTechs, (t) => t.days.find((d) => d.date === date)?.stops || 0)
+    + (win.unassigned.find((u) => u.date === date)?.stops || 0);
+  const weeklyStops = sum(win.dates, dayStops);
+  const techDayMap = new Map();
+  for (const t of win.technicians) {
+    for (const d of t.days) techDayMap.set(`${t.id}:${d.date}`, d);
   }
-  const allAssignable = await applyAssignable(conn('technicians'))
-    .select('technicians.id', 'technicians.employment_status', 'technicians.field_dispatchable', 'technicians.work_days');
-  const caps = allAssignable.length
-    ? await conn('technician_capabilities').whereIn('technician_id', allAssignable.map((t) => t.id))
-      .where({ service_category: 'general' }).select('technician_id', 'capability_level', 'active')
-    : [];
-  const capOff = new Set(caps.filter((c) => stateOf(c) === 'off').map((c) => String(c.technician_id)));
-  const eligibleTechs = allAssignable.filter((t) => !capOff.has(String(t.id)) && !lineOff.has(`${t.id}:general`));
-  return { eligibleTechs, workDays: null };
+  const hasOpenStaffedDay = win.lines.pest.days.some((d) => (
+    d.technician_ids.some((id) => techDayMap.get(`${id}:${d.date}`)?.room === true)
+  ));
+  const useLineZips = win.lines.pest.zips.length > 0;
+  const openZips = useLineZips
+    ? win.lines.pest.zips
+    : (hasOpenStaffedDay ? win.core_corridor_zips : []);
+  const openAreas = useLineZips
+    ? win.lines.pest.areas
+    : (hasOpenStaffedDay ? areasOfZips(win.core_corridor_zips, territoryMaps(input.territory)) : []);
+  return {
+    workdays: win.dates,
+    weekly_stops: weeklyStops,
+    has_open_staffed_day: hasOpenStaffedDay,
+    open_day_zips: openZips,
+    open_day_areas: openAreas,
+  };
 }
 
 /** Reads the 4-workday pest route-fill window used by two-phase Route Fill (route-fill.js). */
 async function loadPestRouteFillWindow(conn, now, record) {
-  const { getBlackoutDates } = require('../scheduling/blackout-dates');
-  const { isOffDay, absentTechDays } = require('../technician-eligibility');
-  const homeId = idOf(record?.rule?.line_card?.general?.homeId);
-  const lineOff = new Set(record?.rule?.line_off || []);
-  const { eligibleTechs, workDays } = await loadEligibleGeneralTechs(conn, homeId, lineOff);
   const todayEt = record?.dates?.[0] || etDateString(now);
+  const homeId = idOf(record?.rule?.line_card?.general?.homeId);
+  let workDays = null;
+  if (homeId) {
+    const row = await conn('technicians').where({ id: homeId }).first('work_days');
+    if (Array.isArray(row?.work_days) && row.work_days.length) workDays = row.work_days;
+  }
   const workdays = nextLineWorkdays(todayEt, workDays, 4);
-  const from = workdays[0];
-  const to = workdays[workdays.length - 1];
-  const blackout = await getBlackoutDates(from, to, conn, { strict: true });
-  const eligibleIds = eligibleTechs.map((t) => String(t.id));
-  const absent = eligibleIds.length
-    ? await absentTechDays(conn, { dateFrom: from, dateTo: to, technicianIds: eligibleIds })
-    : new Set();
-  const staffedDates = new Set(workdays.filter((date) => eligibleTechs.some((t) => !absent.has(`${t.id}:${date}`) && !isOffDay(t, date))));
-  const stops = await readStops(conn, [from, to]);
-  const territory = (await conn('territory_zips').select('zip', 'area', 'technician_id'))
-    .map((r) => ({ zip: r.zip, area: r.area, technicianId: idOf(r.technician_id) }));
-  const weekdayLimit = record?.rule?.limits?.weekday_limit ?? 12;
-  return evaluatePestRouteFillWindow({
-    workdays,
-    stops,
-    territory,
-    homeTechId: homeId,
-    eligible: eligibleTechs.length > 0,
-    staffedDates,
-    weekdayLimit,
-    absent,
-    blackout,
-  });
+  const windowInput = await loadRouteAreasInput(conn, now, { dates: workdays, today: todayEt });
+  return evaluatePestRouteFillWindow(windowInput);
 }
 
 function buildRouteAreas(input) {
@@ -632,11 +584,14 @@ function territoryRoutingOn() {
 }
 
 /** The reads of one run: the input of buildRouteAreas. Plain reads, no snapshot. */
-async function loadRouteAreasInput(conn, now) {
+async function loadRouteAreasInput(conn, now, opts = {}) {
   const { normalizeGapSettings } = require('./budget-manager');
   const { SHIFT } = require('../scheduling/policy');
   const { SLOT_MIN } = require('../day-replan/close-gaps');
-  const dates = [etDateString(now), etDateString(addETDays(now, 1))];
+  const dates = Array.isArray(opts.dates) && opts.dates.length
+    ? opts.dates
+    : [etDateString(now), etDateString(addETDays(now, 1))];
+  const today = opts.today || null;
   const parts = etParts(now);
   const elig = await readEligibility(conn, dates);
   const territory = (await conn('territory_zips').select('zip', 'area', 'technician_id'))
@@ -645,6 +600,7 @@ async function loadRouteAreasInput(conn, now) {
   return {
     at: now.toISOString(),
     dates,
+    ...(today ? { today } : {}),
     nowMin: parts.hour * 60 + parts.minute,
     techIds: elig.techIds,
     absent: elig.absent,
@@ -653,7 +609,7 @@ async function loadRouteAreasInput(conn, now) {
     territory,
     lineCard: await readLineCard(conn),
     lineOff: await readLineOff(conn, elig.techIds),
-    routeCheck: await readRouteCheck(conn, now, dates[0]),
+    routeCheck: await readRouteCheck(conn, now, today || dates[0]),
     territoryLive: territoryRoutingOn(),
     limits: normalizeGapSettings(targets?.metadata),
     shift: { startMinutes: SHIFT.startMinutes, endMinutes: SHIFT.endMinutes },
