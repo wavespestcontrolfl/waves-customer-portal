@@ -256,37 +256,38 @@ describe('standard job costing', () => {
 
   describe('drive', () => {
 
-    test('the drive owner books the Average Drive Time at the labor rate, other members book 0', async () => {
+    test('the drive owner books the 12-minute fallback when GPS timestamps are missing, other members book 0', async () => {
       const owner = await cost(fakeDb());
-      expect(owner.drive_cost).toBe(11.67); // 20/60 x 35
+      expect(owner.drive_cost).toBe(7); // 12/60 x 35
       const marker = (ownerServiceId) => withRecord({
         structured_notes: { visitDriveCostAllocation: { version: 1, packetId: 'p-1', ownerServiceId } },
       });
-      expect((await cost(fakeDb(marker('svc-1')))).drive_cost).toBe(11.67);
+      expect((await cost(fakeDb(marker('svc-1')))).drive_cost).toBe(7);
       expect((await cost(fakeDb(marker('svc-2')))).drive_cost).toBe(0);
     });
 
-    test('the Average Drive Time is read when the visit is costed', async () => {
+    test('completed visits use real GPS drive minutes (en_route_at -> arrived_at) when within [1, 120] minutes', async () => {
+      const db = fakeDb(withSvc({
+        en_route_at: '2026-10-20T13:51:00Z',
+        arrived_at: '2026-10-20T14:00:00Z', // 9 minutes
+      }));
+      expect((await cost(db)).drive_cost).toBe(5.25); // 9/60 x 35
+    });
+
+    test.each([
+      ['under 1 minute', '2026-10-20T13:59:30Z', '2026-10-20T14:00:00Z', 'completed'],
+      ['over 120 minutes', '2026-10-20T11:30:00Z', '2026-10-20T14:00:00Z', 'completed'],
+      ['reversed timestamps', '2026-10-20T14:10:00Z', '2026-10-20T14:00:00Z', 'completed'],
+      ['non-completed visit', '2026-10-20T13:51:00Z', '2026-10-20T14:00:00Z', 'scheduled'],
+    ])('GPS drive %s falls back to 12 minutes ($7.00)', async (_label, enRouteAt, arrivedAt, status) => {
+      const db = fakeDb(withSvc({ en_route_at: enRouteAt, arrived_at: arrivedAt, status }));
+      expect((await cost(db)).drive_cost).toBe(7);
+    });
+
+    test('mutating GLOBAL.DRIVE_TIME does not change job_costs.drive_cost', async () => {
       GLOBAL.DRIVE_TIME = 30;
-      expect((await cost(fakeDb())).drive_cost).toBe(17.5);
-    });
-
-    test('the Average Drive Time is refreshed from pricing_config before it is read, when the sync is due', async () => {
-      const db = fakeDb();
-      pricingEngine.needsSync.mockReturnValueOnce(true);
-      pricingEngine.syncConstantsFromDB.mockImplementationOnce(async () => { GLOBAL.DRIVE_TIME = 30; return true; });
-      expect((await cost(db)).drive_cost).toBe(17.5); // the 30 minutes another worker saved, not this worker's 20
-      expect(pricingEngine.syncConstantsFromDB).toHaveBeenCalledTimes(1);
-      expect(pricingEngine.syncConstantsFromDB).toHaveBeenCalledWith(db);
-    });
-
-    test('no refresh runs while the sync is not due, and a failed refresh never stops the costing', async () => {
-      await cost(fakeDb());
+      expect((await cost(fakeDb())).drive_cost).toBe(7);
       expect(pricingEngine.syncConstantsFromDB).not.toHaveBeenCalled();
-      pricingEngine.needsSync.mockReturnValueOnce(true);
-      pricingEngine.syncConstantsFromDB.mockRejectedValueOnce(new Error('pricing read down'));
-      expect((await cost(fakeDb())).drive_cost).toBe(11.67);
-      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('drive time refresh failed'));
     });
 
     test('a cost card keeps its own drive path but charges the same on-job minutes', async () => {
@@ -502,10 +503,10 @@ describe('standard job costing', () => {
     test('the rolled-up row carries the standard figures through to job_costs and service_records', async () => {
       const db = fakeDb(withRecord({ revenue: 0 }));
       const res = await cost(db, KEEP);
-      expect(res.total_cost).toBe(23.34); // 11.67 labor + 11.67 drive
-      expect(res.gross_profit).toBe(65.66);
-      expect(db.writes.jobCosts[0]).toMatchObject({ labor_cost: 11.67, drive_cost: 11.67, revenue: 89 });
-      expect(db.writes.serviceRecordUpdates[0]).toMatchObject({ labor_cost: 11.67, drive_cost: 11.67, labor_hours: 0.33 });
+      expect(res.total_cost).toBe(18.67); // 11.67 labor + 7.00 drive (12-min fallback)
+      expect(res.gross_profit).toBe(70.33);
+      expect(db.writes.jobCosts[0]).toMatchObject({ labor_cost: 11.67, drive_cost: 7, revenue: 89 });
+      expect(db.writes.serviceRecordUpdates[0]).toMatchObject({ labor_cost: 11.67, drive_cost: 7, labor_hours: 0.33 });
     });
   });
 

@@ -224,15 +224,15 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
     };
     const num = (v) => Number(v);
 
-    it('gate off: $35 x 1 h labor and the standard stop cost (20 drive minutes at $35), even with cards on file', async () => {
+    it('gate off: $35 x 1 h labor and the 12-min fallback drive, even with cards on file', async () => {
       await addTechCard();
       await addVehicleCard();
       const res = await jobCosting.calculateJobCost(visitId, trx);
       expect(res.labor_cost).toBe(35);
-      expect(res.drive_cost).toBe(11.67);
+      expect(res.drive_cost).toBe(7);
       expect(res.costRates).toBeNull();
       expect(num((await costRow()).labor_cost)).toBe(35);
-      expect(num((await costRow()).drive_cost)).toBe(11.67);
+      expect(num((await costRow()).drive_cost)).toBe(7);
     });
 
     it('gate on, no card: the same rows as gate off', async () => {
@@ -315,7 +315,7 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       process.env[GATE] = 'true';
       const res = await jobCosting.calculateJobCost(visitId, trx);
       expect(res.labor_cost).toBe(35);
-      expect(res.drive_cost).toBe(11.67);
+      expect(res.drive_cost).toBe(7);
     });
 
     it('cards are dated: the visit date picks the card, a later card does not re-price an earlier visit', async () => {
@@ -342,7 +342,7 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       await jobCosting.calculateJobCost(visitId, trx);
       const without = await trx('service_records').where({ id: recordId }).first();
       expect(without.vehicle_fixed_cost).toBeNull();
-      expect(Number(without.drive_cost)).toBe(11.67);
+      expect(Number(without.drive_cost)).toBe(7);
     });
 
     it('a raise after the card does not re-cost a visit the card covers (the card keeps its wage)', async () => {

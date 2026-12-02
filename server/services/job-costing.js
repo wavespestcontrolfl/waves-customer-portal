@@ -24,10 +24,12 @@
  *                   property_application_history fallback costs priced by the
  *                   same per-unit rule as the inventory deduction
  *                   (inventory-cost.js)
- *   drive_cost    — the Average Drive Time at the loaded labor rate of the
+ *   drive_cost    — real GPS drive minutes (en_route_at → arrived_at, 1–120 min)
+ *                   on completed visits, with a 12-minute fallback when GPS is
+ *                   missing or out of bounds, at the loaded_labor_rate of the
  *                   company_financials row in effect on the visit's scheduled
- *                   date (once per physical stop when a combined-closeout
- *                   allocation marker is present)
+ *                   date (owner ruling 2026-12-02; once per physical stop when
+ *                   a combined-closeout allocation marker is present)
  *   expenses      — expenses WHERE scheduled_service_id=?
  *
  * GATE_TECH_COST_RATES (L11a) on, AND a cost card in effect for the visit's
@@ -76,6 +78,11 @@ const DEFAULT_DRIVE_MINUTES_PER_STOP = 24;
 const DEFAULT_DRIVE_MILES_PER_STOP = 11;
 // The largest margin percent a decimal(5,2) column holds.
 const MARGIN_PCT_LIMIT = 999.99;
+// Real-GPS drive bounds for profit tracking (owner ruling 2026-12-02):
+// use measured en_route_at -> arrived_at minutes when in [1, 120], else 12 min.
+const REPORTING_DRIVE_MINUTES_FALLBACK = 12;
+const GPS_DRIVE_MIN_MINUTES = 1;
+const GPS_DRIVE_MAX_MINUTES = 120;
 
 // Standard minutes. Owner ruling 2026-10-31: measured check-in-to-report spans are inflated
 // by on-site conversation and by writing the report in the van, and one lawn visit closed weeks after
@@ -255,6 +262,35 @@ function standardDriveMinutes() {
   } catch {
     return JOB_COST_STANDARD.defaultDriveMinutes;
   }
+}
+
+/**
+ * Measured GPS drive minutes (en_route_at -> arrived_at) for a completed visit.
+ * Returns null unless the visit is completed and the span is within [1, 120] min.
+ */
+function measuredGpsDriveMinutes(svc) {
+  if (!svc || svc.status !== 'completed') return null;
+  if (!svc.en_route_at || !svc.arrived_at) return null;
+  const startMs = new Date(svc.en_route_at).getTime();
+  const endMs = new Date(svc.arrived_at).getTime();
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
+  const minutes = (endMs - startMs) / 60000;
+  if (!Number.isFinite(minutes) || minutes < GPS_DRIVE_MIN_MINUTES || minutes > GPS_DRIVE_MAX_MINUTES) {
+    return null;
+  }
+  return minutes;
+}
+
+/**
+ * Resolve profit-tracking drive minutes for a visit: real GPS drive when
+ * measured on a completed visit, else the 12-minute fallback (owner 2026-12-02).
+ */
+function reportingDriveMinutesForVisit(svc) {
+  const gpsMinutes = measuredGpsDriveMinutes(svc);
+  if (gpsMinutes != null) {
+    return { minutes: gpsMinutes, source: 'gps_en_route' };
+  }
+  return { minutes: REPORTING_DRIVE_MINUTES_FALLBACK, source: 'fallback_12m' };
 }
 
 // visit_gps_legs is created by the trip-link change and may not exist yet. The
@@ -974,9 +1010,9 @@ async function calculateJobCost(scheduledServiceId, db, {
   const marked = driveAllocation?.version === 1;
   const ownsDriveCost = marked ? svc.id === driveAllocation.ownerServiceId : true;
   let laborCost = baseLaborCost;
-  // The stop's drive is the Average Drive Time at the loaded labor rate (owner ruling 2026-10-31).
-  await refreshDriveTimeSetting(db);
-  const stopDriveCost = (standardDriveMinutes() / 60) * laborRate;
+  // Real GPS drive (en_route_at -> arrived_at) on completed visits, else 12-minute fallback (owner ruling 2026-12-02).
+  const { minutes: reportingDriveMin } = reportingDriveMinutesForVisit(svc);
+  const stopDriveCost = (reportingDriveMin / 60) * laborRate;
   let driveCost = ownsDriveCost ? stopDriveCost : 0;
   let costRatesApplied = null;
   // The vehicle fixed cost inside drive_cost (NULL = no cost card applied).
@@ -1240,6 +1276,9 @@ module.exports = {
   standardLaborMinutesFor,
   refreshDriveTimeSetting,
   standardDriveMinutes,
+  REPORTING_DRIVE_MINUTES_FALLBACK,
+  measuredGpsDriveMinutes,
+  reportingDriveMinutesForVisit,
   DEFAULT_DRIVE_MINUTES_PER_STOP,
   DEFAULT_DRIVE_MILES_PER_STOP,
   _resetVisitGpsLegsCache: () => { visitGpsLegsTableKnown = false; visitGpsLegsMissingAt = 0; },
