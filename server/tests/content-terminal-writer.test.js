@@ -738,6 +738,24 @@ describe("owner 2026-11-02: the daily item is Claude's; the owner's bell is a li
       delete process.env.AUTONOMOUS_CONTENT_TERMINAL_DUE_QUIET;
     }
   });
+
+  test('paused: AUTONOMOUS_CONTENT_TERMINAL_PAUSED=true closes standing due/stalled items and raises nothing', async () => {
+    process.env.AUTONOMOUS_CONTENT_TERMINAL_PAUSED = 'true';
+    try {
+      const d = deps([row(OLD, 60)], ['content-terminal-due:2026-11-03', 'content-terminal-stalled:2026-11-03']);
+      const out = await tw.raiseTerminalDue({ now, deps: d });
+      expect(out).toEqual({ due: 0, written: 0, rebrief: 0, delivered: false, paused: true });
+      expect(d.episodes.raiseAdminAlertWithReopen).not.toHaveBeenCalled();
+      expect(d.episodes.closeAdminAlertKeys).toHaveBeenCalledWith(
+        d.db,
+        ['content-terminal-due:2026-11-03', 'content-terminal-stalled:2026-11-03'],
+        'blog_run_paused',
+        expect.objectContaining({ resolution: 'Cleared: blog-run is paused' }),
+      );
+    } finally {
+      delete process.env.AUTONOMOUS_CONTENT_TERMINAL_PAUSED;
+    }
+  });
 });
 
 describe('the gate as a kill switch, and the 1pm catch-up', () => {
