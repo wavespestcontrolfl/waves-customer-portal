@@ -9569,6 +9569,12 @@ async function assertNoDuplicateAttemptMarker(trx, customerId, marker) {
   throw err;
 }
 
+function stampCallLogSource(insertData, cols, sourceCallLogId) {
+  if (cols.source_call_log_id && sourceCallLogId && !insertData.source_call_log_id) {
+    insertData.source_call_log_id = sourceCallLogId;
+  }
+}
+
 async function scheduleCreateHandler(req, res, next) {
   try {
     const {
@@ -10789,6 +10795,7 @@ async function scheduleCreateHandler(req, res, next) {
       if (cols.primary_line_price && pricing.primaryBase != null) insertData.primary_line_price = pricing.primaryBase;
       if (cols.urgency) insertData.urgency = urgency || 'routine';
       if (cols.internal_notes && internalNotes) insertData.internal_notes = internalNotes;
+      stampCallLogSource(insertData, cols, req.sourceCallLogId);
       if (cols.is_callback) insertData.is_callback = resolvedIsCallback || false;
       Object.assign(insertData, askedTimeStamp(cols, customerAskedTime));
       if (officeCustomerRequest && cols.customer_request && cols.customer_request_source) {
@@ -11885,7 +11892,9 @@ async function scheduleCreateHandler(req, res, next) {
 // prime (as router.use above does, failures ignored), then the handler with
 // the only request fields it reads, and resolves the reply it would send:
 // { status, json }. An error the handler passes to next() rejects.
-async function createScheduleBooking({ body, actor, approvedBooking = null, rejectOnConflict = false, attemptIdempotencyMarker = null }) {
+async function createScheduleBooking({
+  body, actor, approvedBooking = null, rejectOnConflict = false, attemptIdempotencyMarker = null, sourceCallLogId = null,
+}) {
   await primePercentDiscountExclusions().catch(() => {});
   const req = {
     body,
@@ -11894,6 +11903,7 @@ async function createScheduleBooking({ body, actor, approvedBooking = null, reje
     ...(approvedBooking ? { approvedBooking } : {}),
     ...(rejectOnConflict ? { rejectOnConflict: true } : {}),
     attemptIdempotencyMarker,
+    sourceCallLogId,
   };
   return new Promise((resolve, reject) => {
     const res = {

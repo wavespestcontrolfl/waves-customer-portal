@@ -119,6 +119,7 @@ describe('bookLiveCallSlot', () => {
       actor: { technicianId: 'tech-admin', technicianName: 'Office Admin' },
       rejectOnConflict: true,
       attemptIdempotencyMarker: '[live-call-ref:livecall-11111111-exact-1]',
+      sourceCallLogId: CALL_ID,
       body: {
         customerId: CUST_ID,
         propertyId: PROP_ID,
@@ -173,8 +174,10 @@ describe('bookLiveCallSlot', () => {
       },
     });
     expect(routineRes.status).toBe(201);
+    expect(selectFlexSlotFn).toHaveBeenCalledWith(expect.objectContaining({ respectCommitOccupancy: true }));
     expect(createScheduleBookingFn).toHaveBeenLastCalledWith(expect.objectContaining({
       attemptIdempotencyMarker: '[live-call-ref:livecall-11111111-flex-1]',
+      sourceCallLogId: CALL_ID,
       body: expect.objectContaining({
         scheduledDate: '2026-12-03',
         windowStart: '14:00',

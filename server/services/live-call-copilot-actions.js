@@ -202,6 +202,8 @@ async function resolveFlexSlot({ body, ctx, catalogRow, durationMinutes, todayET
     dateFrom,
     dateTo,
     preferredTimeOfDay: bounds.label,
+    respectCommitOccupancy: true,
+    ...(deps?.findConflictingVisitsFn ? { findConflictingVisitsFn: deps.findConflictingVisitsFn } : {}),
     now,
   });
   if (!picked?.slot) {
@@ -423,6 +425,7 @@ async function bookLiveCallSlot({ callId, body = {}, actor = {}, conn = defaultD
     body: buildScheduleBookingPayload({ ctx, catalogRow, slot, body, attemptMarker }),
     rejectOnConflict: true,
     attemptIdempotencyMarker: attemptMarker,
+    sourceCallLogId: callId,
   });
   return handleBookingCreateResult(result, conn, ctx.customer.id, attemptKey.key, slot);
 }

@@ -31,6 +31,7 @@ const { verifyLeadPrefillToken, mintLeadAttachToken, ATTACH_TTL_SECONDS } = requ
 const { noStore } = require('../middleware/no-store');
 const { OPEN_LEAD_STATUSES } = require('../services/lead-statuses');
 const { cleanEmail, cleanText } = require('../utils/intake-normalize');
+const { isValidNanpNumber, phoneMatchDigits, phoneIdentityKey } = require('../utils/phone');
 const { properCase } = require('../utils/name-case');
 const { verifyTurnstileToken } = require('../utils/turnstile');
 const { isHoneypotTripped, resolveSubmitHost, isHoldableTokenlessPost } = require('../utils/lead-abuse');
@@ -138,8 +139,9 @@ const leadWebhookIpLimiter = rateLimit({
 function leadSubmittedPhoneKey(req) {
   try {
     const { rawPhone } = buildLeadWebhookIntake(req.body || {});
-    const digits = String(rawPhone || '').replace(/\D/g, '');
-    return digits.length >= 10 ? digits.slice(-10) : '';
+    const normalized = normalizeLeadWebhookPhone(rawPhone);
+    if (!normalized) return '';
+    return phoneIdentityKey(normalized.phoneFormatted) || '';
   } catch (_err) {
     return '';
   }
@@ -440,11 +442,13 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       || leadSource.area
       || '';
 
-    const phone = cleanPhone(rawPhone);
-    if (!phone || phone.length < 10) {
+    const normalizedPhone = normalizeLeadWebhookPhone(rawPhone);
+    if (!normalizedPhone) {
       return res.status(400).json({ error: 'Valid phone number required' });
     }
-    const phoneFormatted = '+1' + phone.slice(-10);
+    const { phoneFormatted, isSmsEligible, isInternational } = normalizedPhone;
+    const smsUnavailableNote = buildSmsUnavailableNote({ isSmsEligible, isInternational, email });
+    const smsUnavailableSentence = formatSmsUnavailableSentence(smsUnavailableNote);
     let estimateAutomationReadiness = null;
 
     const baseLeadSourceId = await resolveLeadSourceId(leadSource, utmContent);
@@ -544,6 +548,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
         lastName,
         phone: phoneFormatted,
         email: email || null,
+        exactUsPhone: true,
       });
       const [newCust] = await db('customers').insert({
         account_id: account.accountId,
@@ -703,7 +708,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       // sends nothing more.
       if (!isDuplicateSubmission) {
         await ringRepeatFormAlert(customer, attachedLead?.id || null);
-        await answerCustomerQuoteForm({ customer, phoneFormatted, location, leadSource, serviceInterest });
+        await answerCustomerQuoteForm({ customer, phoneFormatted, location, leadSource, serviceInterest, isSmsEligible });
       }
       return res.json({
         success: true,
@@ -721,6 +726,8 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     // down) only when the agent's run does NOT end in an actual send. When
     // the agent isn't configured, behavior is unchanged: the standard reply
     // goes out immediately, exactly as before this ruling.
+    // Non-US or invalid NANP phones skip automated SMS altogether (email +
+    // admin alert fallback still run) so US 10DLC lines never fire doomed 21211 sends.
     let leadAgentConfigured = false;
     try {
       leadAgentConfigured = require('../services/lead-response-agent').isLeadAgentConfigured();
@@ -757,7 +764,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     const leadFallbackDeadline = leadAgentConfigured
       // Counted from the request's arrival, so awaited work before this point
       // (the owner alert's provider calls) cannot stretch the lead's minute.
-      ? createLeadFallbackDeadline(sendFallbackAutoReply, Math.max(0, LEAD_AGENT_FALLBACK_AFTER_MS - (Date.now() - leadReceivedAt.getTime())))
+      ? createLeadFallbackDeadline(sendFallbackAutoReply, Math.max(0, LEAD_AGENT_FALLBACK_AFTER_MS - (Date.now() - leadReceivedAt.getTime())), { smsEligible: isSmsEligible })
       : null;
     // Push + bell notification for admins fires AFTER the lead row is
     // created (below) so the bell can deep-link the real lead id —
@@ -1120,6 +1127,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
         zip: customer.zip,
         service: serviceInterest || null,
         ...(quizAnswers ? { quizAnswers, quizNamesRequest: quizNamesRequest(quiz, timeline) } : {}),
+        note: smsUnavailableNote,
         leadId: leadRecord?.id || customer.id,
         // The bell's Call (alert-call-button.js) dials the lead row's number, or this customer's when the lead row
         // failed and leadId above is the customer id.
@@ -1150,7 +1158,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
             ? `/admin/leads?lead=${encodeURIComponent(leadId)}`
             : `/admin/customers?customerId=${encodeURIComponent(customer.id)}`,
           subject: leadId ? { type: 'lead', id: String(leadId) } : { type: 'customer', id: String(customer.id) },
-          text: `New lead: ${name}. Phone: ${phoneFormatted}. Address: ${fullAddress || 'No address'}.${additionalPropertiesNote ? ` ${additionalPropertiesNote}` : ''} Source: ${leadSource.detail || leadSource.source}.${utmCampaign ? ` Campaign: ${utmCampaign}.` : ''}`,
+          text: `New lead: ${name}. Phone: ${phoneFormatted}.${smsUnavailableSentence} Address: ${fullAddress || 'No address'}.${additionalPropertiesNote ? ` ${additionalPropertiesNote}` : ''} Source: ${leadSource.detail || leadSource.source}.${utmCampaign ? ` Campaign: ${utmCampaign}.` : ''}`,
           dedupeKey: `owner-alert:web-lead:${leadId || customer.id}`,
           itemKeys: [String(leadId || customer.id)],
           metadata: { customerId: customer.id },
@@ -1323,6 +1331,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       });
       void settleLeadResponseAgentRun({
         agentConfigured: leadAgentConfigured,
+        smsEligible: isSmsEligible,
         processLead,
         sendFallback: sendFallbackAutoReply,
         ...(leadFallbackDeadline ? { deadline: leadFallbackDeadline.takeOver() } : {}),
@@ -1586,11 +1595,13 @@ async function applyLeadAttachUpdate(leadId, fields, webhookStage, extraWhere) {
 // typed values: a bare main-site form must not blank out a name/email the
 // call extraction already captured.
 async function attachOpenCallLeadByPhone({ phoneFormatted, typedFirstName, resolvedCustomerFirstName, fields, webhookStage }) {
-  const digits = String(phoneFormatted || '').replace(/\D/g, '').slice(-10);
-  if (digits.length !== 10) return null;
+  // Full domestic/1-prefixed digit matching only — never suffix-10 match, so
+  // neither submitted nor stored international numbers can attach across countries.
+  if (!isValidNanpNumber(phoneFormatted)) return null;
+  const matchDigits = phoneMatchDigits(phoneFormatted);
   try {
     const candidates = await db('leads')
-      .whereRaw("RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits])
+      .whereRaw("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ANY(?)", [matchDigits])
       .where({ first_contact_channel: 'call' })
       .whereIn('status', OPEN_LEAD_STATUSES)
       .whereNull('converted_at')
@@ -1609,7 +1620,7 @@ async function attachOpenCallLeadByPhone({ phoneFormatted, typedFirstName, resol
     }
 
     const phoneCustomers = await db('customers')
-      .whereRaw("RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits])
+      .whereRaw("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ANY(?)", [matchDigits])
       .whereNull('deleted_at')
       .limit(2);
     if (phoneCustomers.length > 1) {
@@ -1640,7 +1651,7 @@ async function attachOpenCallLeadByPhone({ phoneFormatted, typedFirstName, resol
     if (typedFirstName === 'Unknown') delete merged.first_name;
 
     const attached = await applyLeadAttachUpdate(candidate.id, merged, webhookStage, (query) => {
-      query.whereRaw("RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits]);
+      query.whereRaw("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ANY(?)", [matchDigits]);
       query.where({ first_contact_channel: 'call' });
       query.whereIn('status', OPEN_LEAD_STATUSES);
       query.whereNull('deleted_at');
@@ -2254,7 +2265,8 @@ async function seedLeadIntakeState(customerId) {
 // then on). Until settleLeadResponseAgentRun takes it over, the deadline
 // sends the fallback itself (the agent was never started) and drops the
 // registration; after takeOver it only signals, so there is one timer.
-function createLeadFallbackDeadline(sendFallback, ms) {
+function createLeadFallbackDeadline(sendFallback, ms, { smsEligible = true } = {}) {
+  if (!smsEligible) return null;
   pendingLeadFallbacks.set(sendFallback, null);
   let owned = false;
   let fired = false;
@@ -2282,7 +2294,12 @@ function createLeadFallbackDeadline(sendFallback, ms) {
   };
 }
 
-async function settleLeadResponseAgentRun({ agentConfigured, processLead, sendFallback, onError, deadline = null, fallbackAfterMs = LEAD_AGENT_FALLBACK_AFTER_MS }) {
+async function settleLeadResponseAgentRun({ agentConfigured, smsEligible = true, processLead, sendFallback, onError, deadline = null, fallbackAfterMs = LEAD_AGENT_FALLBACK_AFTER_MS }) {
+  if (smsEligible === false) {
+    deadline?.cancel();
+    if (pendingLeadFallbacks.get(sendFallback) === null) pendingLeadFallbacks.delete(sendFallback);
+    return null;
+  }
   if (!agentConfigured) {
     return processLead().catch(err => onError(err));
   }
@@ -2338,9 +2355,82 @@ async function settleLeadResponseAgentRun({ agentConfigured, processLead, sendFa
 // Agent's personalized SMS can share the same once-per-phone claim
 // (claimLeadFirstTouch, owner ruling 2026-09-26 — see lead-response-tools.js).
 
-function cleanPhone(value) {
-  if (!value) return '';
-  return String(value).replace(/\D/g, '').replace(/^1(\d{10})$/, '$1');
+// Normalize a website lead phone without blindly forcing non-US numbers into
+// "+1". Overseas vacation-home owners submit numbers in "+44 7700 900123",
+// "0044 7700 900123", "44 7700 900123", or trunk-zero ("07700 900123") form.
+// Taking the last 10 digits and prepending "+1" turns those into impossible US
+// numbers that fail Twilio with 21211. Store them cleanly, accept the lead,
+// and set isSmsEligible=false so US 10DLC automation skips SMS and falls back
+// to email + admin alert.
+function normalizeLeadWebhookPhone(rawValue) {
+  const trimmed = String(rawValue || '').trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) return null;
+
+  if (trimmed.startsWith('+')) {
+    if (digits.length < 8 || digits.length > 15) return null;
+    const phoneFormatted = `+${digits}`;
+    const isUsNanp = /^1\d{10}$/.test(digits);
+    return {
+      phoneFormatted,
+      isSmsEligible: isUsNanp && isValidNanpNumber(phoneFormatted),
+      isInternational: !isUsNanp,
+    };
+  }
+
+  if (trimmed.startsWith('00') && /^00[1-9]\d{7,14}$/.test(digits)) {
+    const intlDigits = digits.slice(2);
+    const phoneFormatted = `+${intlDigits}`;
+    const isUsNanp = /^1\d{10}$/.test(intlDigits);
+    return {
+      phoneFormatted,
+      isSmsEligible: isUsNanp && isValidNanpNumber(phoneFormatted),
+      isInternational: !isUsNanp,
+    };
+  }
+
+  if (digits.length === 10 && digits[0] !== '0') {
+    const phoneFormatted = `+1${digits}`;
+    return {
+      phoneFormatted,
+      isSmsEligible: isValidNanpNumber(phoneFormatted),
+      isInternational: false,
+    };
+  }
+  if (digits.length === 11 && digits[0] === '1') {
+    const phoneFormatted = `+${digits}`;
+    return {
+      phoneFormatted,
+      isSmsEligible: isValidNanpNumber(phoneFormatted),
+      isInternational: false,
+    };
+  }
+  if (digits.length >= 11 && digits.length <= 15 && /^[2-9]/.test(digits)) {
+    return {
+      phoneFormatted: `+${digits}`,
+      isSmsEligible: false,
+      isInternational: true,
+    };
+  }
+  if (digits.length >= 10 && digits.length <= 15) {
+    return {
+      phoneFormatted: digits,
+      isSmsEligible: false,
+      isInternational: digits[0] === '0',
+    };
+  }
+  return null;
+}
+
+function buildSmsUnavailableNote({ isSmsEligible, isInternational, email }) {
+  if (isSmsEligible) return null;
+  const reason = isInternational ? 'Non-US phone (SMS skipped)' : 'Invalid US phone for SMS (SMS skipped)';
+  const action = email ? 'follow up by email on lead record' : 'check phone on lead record';
+  return `${reason} — ${action}`;
+}
+
+function formatSmsUnavailableSentence(note) {
+  return note ? ` ${note}.` : '';
 }
 
 // determineLeadSource lives in services/lead-source-classify.js (extracted
@@ -2438,15 +2528,24 @@ async function ringRepeatFormAlert(customer, attachedLeadId = null) {
 // CUSTOMER_STAGES and FORMER_CUSTOMER_STAGES. A lead row keeps its own rules
 // (ringRepeatFormAlert) and any other stage is unchanged. Never throws: the form is already saved, and the
 // text and the alert each run on their own.
-async function answerCustomerQuoteForm({ customer, phoneFormatted, location, leadSource, serviceInterest }) {
+async function answerCustomerQuoteForm({
+  customer,
+  phoneFormatted,
+  location,
+  leadSource,
+  serviceInterest,
+  isSmsEligible = isValidNanpNumber(phoneFormatted),
+}) {
   if (!isEnabled('currentCustomerQuoteText')) return;
   const { CUSTOMER_STAGES, FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
   const current = CUSTOMER_STAGES.includes(customer?.pipeline_stage);
   if (!current && !FORMER_CUSTOMER_STAGES.includes(customer?.pipeline_stage)) return;
-  try {
-    await sendCurrentCustomerQuoteText({ customer, phoneFormatted, location, leadSource });
-  } catch (e) {
-    logger.error(`[lead-webhook] current-customer quote text failed for customer ${customer.id}: ${e.code || e.name || 'error'}`);
+  if (isSmsEligible) {
+    try {
+      await sendCurrentCustomerQuoteText({ customer, phoneFormatted, location, leadSource });
+    } catch (e) {
+      logger.error(`[lead-webhook] current-customer quote text failed for customer ${customer.id}: ${e.code || e.name || 'error'}`);
+    }
   }
   await ringCustomerQuoteFormAlert(customer, { current, serviceInterest });
 }
@@ -2532,4 +2631,6 @@ module.exports._test = {
   enrollNewLeadAutomation,
   sanitizeHeardAbout,
   sanitizeHeardAboutPrompt,
+  normalizeLeadWebhookPhone,
+  buildSmsUnavailableNote,
 };

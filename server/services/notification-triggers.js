@@ -175,6 +175,49 @@ function bundleRequestAlert(p) {
   return { alert: { requestId: String(p.requestId), customerId: String(p.customerId) } };
 }
 
+const UNREACHABLE_SMS_ERROR_CODES = new Set(['21211', '21610', '21614', '30005', '30006']);
+const UNREACHABLE_SMS_MSG_RE = /\b(21211|21610|21614|30005|30006)\b|invalid\s+['"]?to['"]?\s+phone|not a valid phone|not a valid mobile|landline|unsubscribed recipient/i;
+
+function isUnreachableSmsFailure(p) {
+  if (String(p?.channel || '').toLowerCase() !== 'sms') return false;
+  const code = p?.errorCode ? String(p.errorCode).trim() : '';
+  if (code && UNREACHABLE_SMS_ERROR_CODES.has(code)) return true;
+  return UNREACHABLE_SMS_MSG_RE.test(String(p?.errorMessage || ''));
+}
+
+function twilioFailureRemoteWho(p, from, to) {
+  if (p.remoteName) return p.remoteName;
+  const remote = p.direction === 'outbound' ? to : (p.direction === 'inbound' ? from : null);
+  return remote && remote !== 'unknown' ? remote : null;
+}
+
+function twilioFailureLink(p) {
+  if (p.customerId) return `/admin/customers?customerId=${p.customerId}`;
+  if (p.leadId) return `/admin/leads?lead=${encodeURIComponent(p.leadId)}`;
+  return p.link || '/admin/communications';
+}
+
+function buildTwilioFailureAlert(p) {
+  const channel = String(p.channel || 'message').toUpperCase();
+  const direction = p.direction ? `${p.direction} ` : '';
+  const phase = p.phase ? ` (${p.phase})` : '';
+  const status = p.status || 'failed';
+  const code = p.errorCode ? ` error ${p.errorCode}` : '';
+  const from = p.fromPhone || p.fromMasked || 'unknown';
+  const to = p.toPhone || p.toMasked || 'unknown';
+  const who = twilioFailureRemoteWho(p, from, to);
+  const emailFallback = p.fallbackEmail && isUnreachableSmsFailure(p)
+    ? ` — Email fallback: ${p.fallbackEmail} (SMS cannot reach this number)`
+    : '';
+  const errTail = p.errorMessage ? ` — ${p.errorMessage}` : '';
+  const sidTail = p.sidMasked ? ` — ${p.sidMasked}` : '';
+  return {
+    title: `${who ? `${who} — ` : ''}${channel} ${status}`,
+    body: `${direction}${channel}${phase}${code}: from ${from} to ${to}${errTail}${emailFallback}${sidTail}`,
+    link: twilioFailureLink(p),
+  };
+}
+
 // priority: 'urgent' (red, double vibrate), 'high' (amber), 'normal' (teal), 'low' (gray)
 const TRIGGER_REGISTRY = {
   // Fired by server/services/property-lookup-canary.js when a golden parcel
@@ -951,32 +994,7 @@ const TRIGGER_REGISTRY = {
     // payload field is built by twilio-failure-alerts.js, which still
     // sanitizes provider error text before it gets here.
     allowContactDetails: true,
-    build: (p) => {
-      const channel = String(p.channel || 'message').toUpperCase();
-      const direction = p.direction ? `${p.direction} ` : '';
-      const phase = p.phase ? ` (${p.phase})` : '';
-      const status = p.status || 'failed';
-      const code = p.errorCode ? ` error ${p.errorCode}` : '';
-      const from = p.fromPhone || p.fromMasked || 'unknown';
-      const to = p.toPhone || p.toMasked || 'unknown';
-      // Banner-first title: iOS/Android banners truncate, so the WHO leads
-      // (owner ruling 2026-07-30 — "the alert should immediately tell me").
-      // Only an EXPLICIT direction identifies the remote side — the voice
-      // call-status exception path passes direction 'unknown', and guessing
-      // `from` there banners Waves' own originating number as the customer.
-      const remote = p.direction === 'outbound' ? to : (p.direction === 'inbound' ? from : null);
-      const who = p.remoteName || (remote && remote !== 'unknown' ? remote : null);
-      return {
-        title: `${who ? `${who} — ` : ''}${channel} ${status}`,
-        // sidMasked stays in the body — with several events on one number it
-        // is the only handle correlating this alert to the masked provider
-        // SID in the logs.
-        body: `${direction}${channel}${phase}${code}: from ${from} to ${to}${p.errorMessage ? ` — ${p.errorMessage}` : ''}${p.sidMasked ? ` — ${p.sidMasked}` : ''}`,
-        // CustomersPageV2 opens a record via the customerId query param — the
-        // SPA has no /admin/customers/<id> route.
-        link: p.customerId ? `/admin/customers?customerId=${p.customerId}` : (p.link || '/admin/communications'),
-      };
-    },
+    build: buildTwilioFailureAlert,
   },
   // Owner ruling 2026-12-01 ("build all", Waves Admin Control Tower):
   // Owner-only business card spend alerts (Plaid-staged Spark 6646 + Business Debit 3965)

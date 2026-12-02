@@ -53,7 +53,11 @@ jest.mock('../services/bank-import', () => ({
   resetDanglingLinks: jest.fn(() => Promise.resolve(0)),
 }));
 // The service has its own suite; here the gate, the wiring and the error mapping.
-jest.mock('../services/tax-worksheets', () => ({ salesTaxSheet: jest.fn(), form1099List: jest.fn() }));
+jest.mock('../services/tax-worksheets', () => ({
+  salesTaxSheet: jest.fn(),
+  form1099List: jest.fn(),
+  upsert1099PayeeStatus: jest.fn(),
+}));
 const ws = require('../services/tax-worksheets');
 
 const express = require('express');
@@ -77,21 +81,29 @@ beforeEach(() => {
   mockDb.mockClear();
   ws.salesTaxSheet.mockReset();
   ws.form1099List.mockReset();
+  ws.upsert1099PayeeStatus.mockReset();
   process.env.GATE_BANK_IMPORT = 'true';
 });
 afterAll(() => { delete process.env.GATE_BANK_IMPORT; });
 
 describe('bank import off', () => {
-  test('both screens are 404s that touch nothing', async () => {
+  test('both screens and payee status write are 404s that touch nothing', async () => {
     delete process.env.GATE_BANK_IMPORT;
     for (const path of ['/worksheets/sales-tax?kind=month&year=2026&index=9', '/worksheets/1099?year=2025']) {
       const res = await get(`${P}${path}`);
       expect([path, res.status]).toEqual([path, 404]);
       expect(await res.json()).toEqual({ error: 'not found' });
     }
+    const putRes = await fetch(`${baseUrl}${P}/worksheets/1099/payee`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tax_year: 2026, form_type: '1099-NEC', payee_key: 'pat example' }),
+    });
+    expect(putRes.status).toBe(404);
     expect(mockDb).not.toHaveBeenCalled();
     expect(ws.salesTaxSheet).not.toHaveBeenCalled();
     expect(ws.form1099List).not.toHaveBeenCalled();
+    expect(ws.upsert1099PayeeStatus).not.toHaveBeenCalled();
   });
 });
 
@@ -111,6 +123,23 @@ describe('bank import on', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ year: 2025, payees: [] });
     expect(ws.form1099List).toHaveBeenCalledWith('2025');
+  });
+
+  test('PUT /worksheets/1099/payee saves W-9 and filing status', async () => {
+    ws.upsert1099PayeeStatus.mockResolvedValue({
+      tax_year: 2026,
+      form_type: '1099-MISC',
+      payee_key: 'jordan landlord',
+      tracking: { w9_status: 'received', entity_type: 'individual' },
+    });
+    const res = await fetch(`${baseUrl}${P}/worksheets/1099/payee`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tax_year: 2026, form_type: '1099-MISC', payee_key: 'jordan landlord', w9_status: 'received', entity_type: 'individual' }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ form_type: '1099-MISC', payee_key: 'jordan landlord' });
+    expect(ws.upsert1099PayeeStatus).toHaveBeenCalledWith(2026, expect.objectContaining({ form_type: '1099-MISC', payee_key: 'jordan landlord' }));
   });
 
   test('a service error keeps its status and message; anything else is a 500', async () => {

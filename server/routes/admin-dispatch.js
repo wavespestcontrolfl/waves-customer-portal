@@ -4097,6 +4097,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     res.json({
       ...ctx,
       ...(taurusYearly ? { taurusYearly } : {}),
+      ...await require('../services/closeout-handoff').handoffContextField(db, ctx),
       // The pest Fast Complete sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
       wrapUp: true,
       ...(gates.oneTapReportLive()
@@ -5028,7 +5029,12 @@ router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
     const { ok, ...body } = ctx;
     // /complete takes a tree & shrub visit's stock below zero instead of refusing (the same rule), so the sheet lets a
     // 0-in-stock product through. The key exists only on a lawn or tree & shrub visit.
-    res.json({ enabled: true, ...body, ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}) });
+    res.json({
+      enabled: true,
+      ...body,
+      ...await require('../services/closeout-handoff').handoffContextField(db, body, 'tree_shrub'),
+      ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
+    });
   } catch (err) { next(err); }
 });
 
@@ -5154,7 +5160,12 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
     const { ok, ...body } = ctx;
     // /complete takes a lawn visit's stock below zero instead of refusing (the same rule), so the sheet lets a
     // 0-in-stock product through. The key exists only on a lawn or tree & shrub visit.
-    res.json({ enabled: true, ...body, ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}) });
+    res.json({
+      enabled: true,
+      ...body,
+      ...await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn'),
+      ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
+    });
   } catch (err) { next(err); }
 });
 
@@ -8137,7 +8148,6 @@ router.get('/:serviceId/recap-video', async (req, res, next) => {
     }
     const recap = await recapPipeline.getRecap(req.params.serviceId);
     if (!recap) return res.json({ exists: false, status: 'none' });
-    const gates = require('../config/feature-gates');
     return res.json({
       exists: true,
       status: recap.status,
@@ -8146,9 +8156,6 @@ router.get('/:serviceId/recap-video', async (req, res, next) => {
       sent: Boolean(recap.sent_at),
       durationMs: recap.duration_ms || null,
       error: recap.last_error || null,
-      // GATE_RECAP_GLASSES_CLIPS: the card offers late clips (an add or a removal re-renders the
-      // recap) only while the server re-renders for them.
-      lateClips: typeof gates.recapGlassesClipsLive === 'function' && gates.recapGlassesClipsLive(),
     });
   } catch (err) { return next(err); }
 });
@@ -8237,11 +8244,9 @@ router.post('/:serviceId/recap-media/:mediaId/confirm', async (req, res, next) =
     if (!(await recapOwnerOk(req, res))) return undefined;
     // Size/duration verified server-side (authoritative S3 size) in confirmUpload;
     // oversized/missing objects are dropped + rejected so they never hit the renderer.
-    // The recap's late-clip mark commits with the clip (GATE_RECAP_GLASSES_CLIPS; a no-op when off).
     const result = await recapMedia.confirmUpload(req.params.mediaId, {
       scheduledServiceId: req.params.serviceId,
       durationMs: req.body?.durationMs,
-      onChange: (row, trx) => recapPipeline.markRecapClipsChanged(req.params.serviceId, row, { knex: trx }),
     });
     if (!result.ok) {
       const failure = recapMedia.confirmFailure(result.reason);
@@ -8264,7 +8269,6 @@ router.delete('/:serviceId/recap-media/:mediaId', async (req, res, next) => {
     if (!(await recapOwnerOk(req, res))) return undefined;
     const removed = await recapMedia.deleteMedia(req.params.mediaId, {
       scheduledServiceId: req.params.serviceId,
-      onChange: (row, trx) => recapPipeline.markRecapClipsChanged(req.params.serviceId, row, { knex: trx }),
     });
     return res.json({ ok: Boolean(removed) });
   } catch (err) { return next(err); }

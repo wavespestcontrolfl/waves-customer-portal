@@ -71,7 +71,7 @@ import {
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { CollapsibleExtras, CollapsibleWrapUp, StopClockBadge } from './FastCompleteSpeedParts';
+import { CollapsibleExtras, CollapsibleWrapUp, LastTechHandoffStrip, StopClockBadge, handoffFromContext } from './FastCompleteSpeedParts';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
@@ -403,6 +403,7 @@ function contextFrom(data, service) {
     products,
     rows: monthRows(data, products, lastVisit),
     lastVisit,
+    lastTechHandoff: handoffFromContext(data),
     lastPalms: lastPalmsFrom(data),
     lastVisitPhotos: lastPhotosFrom(data?.lastVisitPhotos),
     warnings: normalizedContextWarnings(data),
@@ -869,6 +870,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           </div>
         )}
         <fieldset className="tech-visit-form" disabled={locked}>
+          <LastTechHandoffStrip handoff={ctx.lastTechHandoff} />
           {ctx.reminders.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} />

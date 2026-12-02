@@ -26,11 +26,20 @@ const NOTES_MAX = 500;
 const AMOUNT_MAX = 1000000000;
 const CARRY_FIELDS = { nol: 'nol_in', qbi_loss: 'qbi_loss_in', sec179: 'sec179_carry_in', home_office: 'home_office_carry_in' };
 const CARRY_COLUMNS = Object.values(CARRY_FIELDS); // nullable: NULL = the default
-const MONEY_FIELDS = ['other_income', 'estimates_paid'];
+const ADJUSTMENT_MONEY_FIELDS = [
+  'outside_gross_receipts',
+  'outside_processing_fees',
+  'other_schedule_c_income',
+  'startup_amortization',
+  'prior_macrs_other',
+];
+const MONEY_FIELDS = ['other_income', 'estimates_paid', ...ADJUSTMENT_MONEY_FIELDS];
 const EDITABLE = ['filing_status', 'notes', ...MONEY_FIELDS, ...CARRY_COLUMNS];
 
 const DEFAULTS = {
   filing_status: 'single', status: 'draft', filed_on: null, other_income: 0, estimates_paid: 0,
+  outside_gross_receipts: 0, outside_processing_fees: 0, other_schedule_c_income: 0,
+  startup_amortization: 0, prior_macrs_other: 0,
   nol_in: null, qbi_loss_in: null, sec179_carry_in: null, home_office_carry_in: null, filed_snapshot: null, notes: null,
 };
 

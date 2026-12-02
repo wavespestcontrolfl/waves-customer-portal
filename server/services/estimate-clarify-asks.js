@@ -736,10 +736,8 @@ async function parkClarifyAsk({
     // non-US lengths must not queue a draft that fails at Twilio after the
     // owner already approved it. toPhone derives from THESE digits, never a
     // normalizer's unvalidated passthrough.
-    const allDigits = String(phone || '').replace(/\D/g, '');
-    const digits = allDigits.length === 10
-      ? allDigits
-      : (allDigits.length === 11 && allDigits.startsWith('1') ? allDigits.slice(1) : null);
+    const { isValidNanpNumber, nanpNationalDigits } = require('../utils/phone');
+    const digits = isValidNanpNumber(phone) ? nanpNationalDigits(phone) : null;
     if (!digits) return { parked: false, skipped: 'no_usable_phone' };
 
     const sourceRef = `clarify:${digits}`;

@@ -8,7 +8,8 @@
  * looked at a visit that was already booked when rain entered its forecast.
  * This pass is that look: every hour of the working day it reads every live visit on the next
  * RAIN_DAYS dates, keeps the outdoor ones (rain-fit's classification, by
- * catalog identity) whose hourly chance of rain reaches MOVE_PCT from the
+ * catalog identity) whose hourly chance of rain reaches the seasonal move
+ * threshold (`movePctForDate`: 70% wet season Jun–Oct, 60% dry season Nov–May) from the
  * start of the work through RAIN_AFTER_HOURS after its end, and looks for a
  * dry, open hour on the same date.
  *
@@ -17,8 +18,10 @@
  * chance and the dry hour it found; the link opens the visit, where a person
  * moves it with Quick Move. Nothing is moved and no customer is texted.
  *
- * Noise limits: outdoor work only; MOVE_PCT is above the booking ranking's
- * RAIN_PCT (in the wet season most afternoons read 60%); one notice per
+ * Noise limits: outdoor work only; wet season (Jun–Oct) keeps MOVE_PCT (70%) above
+ * the booking ranking's RAIN_PCT (in summer most afternoons read 60%), while dry
+ * season (Nov–May) lowers non-thunder alerts to DRY_SEASON_MOVE_PCT (60%) to catch
+ * winter rain without lightning; one notice per
  * visit at a given date and start (dedupeKey), so a forecast that goes back
  * and forth never rings twice while the notice stands; every run closes the
  * notices whose visit is no longer wet at that slot; at most MAX_NOTICES_PER_DAY new notices a day; a visit that starts within LEAD_MINUTES is
@@ -30,13 +33,16 @@ const {
   RAIN_AFTER_HOURS, RAIN_DAYS,
 } = require('../scheduling/rain-fit');
 const { fetchHourlyObs, liveRainAt } = require('../scheduling/work-hour-rain');
-const { etParts, etDateString, addETDays, parseETDateTime, formatETTime, dateOnlyString } = require('../../utils/datetime-et');
+const { etParts, etDateString, addETDays, parseETDateTime, formatETTime, dateOnlyString, etCalendarDayOf } = require('../../utils/datetime-et');
 
 const GATE = 'GATE_AUTO_DISPATCH_RAIN_PASS';
 const KEY_PREFIX = 'rain-pass:';
-// A visit is wet at this chance; a target hour is dry below DRY_PCT.
+// A visit is wet at MOVE_PCT (70%) in Florida wet season (Jun–Oct) and DRY_SEASON_MOVE_PCT (60%) in dry season
+// (Nov–May, owner 2026-12-02); a target hour is dry below DRY_PCT.
 // Thunder/lightning triggers a move at THUNDER_MOVE_PCT (50%) and disqualifies candidate dry slots at THUNDER_DRY_PCT (40%).
 const MOVE_PCT = 70;
+const DRY_SEASON_MOVE_PCT = 60;
+const WET_SEASON_MONTHS = new Set([6, 7, 8, 9, 10]);
 const DRY_PCT = 40;
 const THUNDER_MOVE_PCT = 50;
 const THUNDER_DRY_PCT = 40;
@@ -113,6 +119,16 @@ function nwsOnlyReader(read, backup) {
 // A DATE column arrives as a Date at UTC midnight: its calendar date, not its ET day.
 const dateOnly = (value) => String(dateOnlyString(value) || '');
 
+// Florida wet season (Jun–Oct) keeps MOVE_PCT (70%) so routine summer afternoons do not spam alerts;
+// dry season (Nov–May) lowers non-thunder alerts to DRY_SEASON_MOVE_PCT (60%) to catch winter rain without lightning.
+function movePctForDate(date) {
+  if (!date || (date instanceof Date && Number.isNaN(Number(date)))) return MOVE_PCT;
+  const iso = date instanceof Date ? etCalendarDayOf(date) : dateOnly(date);
+  const match = /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.exec(iso);
+  if (!match) return MOVE_PCT;
+  return WET_SEASON_MONTHS.has(Number(match[1])) ? MOVE_PCT : DRY_SEASON_MOVE_PCT;
+}
+
 // The chance for every hour from `startMin` through RAIN_AFTER_HOURS after
 // `endMin`: { peak, complete }. `complete` is false when any hour has no
 // reading, so a caller never takes an unread hour for a dry one.
@@ -131,7 +147,7 @@ function spanRain(hourly, date, startMin, endMin) {
 }
 
 // Companion storm/hazard check over the same span (owner ruling 2026-11-26):
-//   - Move triggers: rain >= MOVE_PCT (checked by caller), thunder/lightning (hasThunder && PoP >= thunderMinPct),
+//   - Move triggers: rain >= movePctForDate(date) (checked by caller), thunder/lightning (hasThunder && PoP >= thunderMinPct),
 //     or an active NWS Tropical Storm / Hurricane / Severe Thunderstorm / Tornado / Flash Flood alert overlapping the span.
 //   - Alert-only: Heat / Wind advisories are returned in `advisories` and NEVER set `wetByStorm`.
 function spanStorm(hourly, date, startMin, endMin, alerts = null, { thunderMinPct = THUNDER_MOVE_PCT } = {}) {
@@ -325,7 +341,7 @@ function groupStops(rows, addOns = []) {
   return stops;
 }
 
-function buildWetStopVerdict({ storm, liveObs, peak, work, proposal, advisoryFields }) {
+function buildWetStopVerdict({ storm, liveObs, peak, movePct = MOVE_PCT, work, proposal, advisoryFields }) {
   const wetByObserved = Boolean(liveObs && liveObs.wet === true);
   const observedLabel = wetByObserved
     ? (liveObs.thunder
@@ -340,9 +356,9 @@ function buildWetStopVerdict({ storm, liveObs, peak, work, proposal, advisoryFie
     ['observedInches', wetByObserved ? liveObs.inches : null],
     ['observedStation', wetByObserved ? liveObs.station : null],
   ].filter(([, v]) => Boolean(v)));
-  const wetReason = wetByObserved && !storm.wetByStorm && !(peak >= MOVE_PCT)
+  const wetReason = wetByObserved && !storm.wetByStorm && !(peak >= movePct)
     ? 'observed_rain'
-    : (storm.wetByStorm && !(peak >= MOVE_PCT) ? 'storm' : 'wet');
+    : (storm.wetByStorm && !(peak >= movePct) ? 'storm' : 'wet');
   return {
     wet: true,
     reason: wetReason,
@@ -391,10 +407,11 @@ async function judgeStop(visit, ctx) {
   const storm = spanStorm(hourly, date, reach.startMin, reach.endMin, alerts);
   const { peak, complete } = storm;
   const advisoryFields = storm.advisories.length ? { advisories: storm.advisories.map((a) => ({ event: a.event, category: a.category })) } : {};
+  const movePct = movePctForDate(date);
   const liveObs = observedRainForStop(date, today, reach, nowMin, ctx, point);
   if (!storm.wetByStorm && !(liveObs && liveObs.wet === true)) {
     if (peak == null) return { wet: false, reason: 'no_forecast', ...advisoryFields };
-    if (peak < MOVE_PCT) return { wet: false, reason: 'not_wet', peak, dry: complete, ...advisoryFields };
+    if (peak < movePct) return { wet: false, reason: 'not_wet', peak, dry: complete, ...advisoryFields };
   }
   const isFree = (startMin, endMin) => !occupancy.conflicts(visit, date, startMin, endMin);
   const proposal = dryStart({
@@ -402,7 +419,7 @@ async function judgeStop(visit, ctx) {
     earliestMin: proposalFloorForStop(earliestMin, nowMin, liveObs),
     dayStartMin: day.startMin, dayEndMin: day.endMin,
   });
-  return buildWetStopVerdict({ storm, liveObs, peak, work, proposal, advisoryFields });
+  return buildWetStopVerdict({ storm, liveObs, peak, movePct, work, proposal, advisoryFields });
 }
 
 // The technician's other stops, from Rain Out's own occupancy probe (the one
@@ -792,4 +809,4 @@ async function runRainPass({ now = new Date(), db = require('../../models/db'), 
 }
 
 // loadStops, loadPoints, spanRain, spanStorm, dryStart and serviceDay are read-only; the schedule rain record (scheduling/rain-schedule-record.js) reuses them.
-module.exports = { runRainPass, planRainPass, loadStops, loadPoints, spanRain, spanStorm, dryStart, candidateStarts, serviceDay, GATE, KEY_PREFIX, MOVE_PCT, DRY_PCT, THUNDER_MOVE_PCT, THUNDER_DRY_PCT, MAX_NOTICES_PER_DAY, CONSOLIDATED_TODAY_LEAD_MINUTES, FIRST_STOP_LEAD_MINUTES, _test: { spanRain, spanStorm, dryStart, groupStops, pickPoint, VISIT_COLUMNS, techNoticeKey, groupWetByTechDay } };
+module.exports = { runRainPass, planRainPass, loadStops, loadPoints, spanRain, spanStorm, dryStart, candidateStarts, serviceDay, movePctForDate, GATE, KEY_PREFIX, MOVE_PCT, DRY_SEASON_MOVE_PCT, DRY_PCT, THUNDER_MOVE_PCT, THUNDER_DRY_PCT, MAX_NOTICES_PER_DAY, CONSOLIDATED_TODAY_LEAD_MINUTES, FIRST_STOP_LEAD_MINUTES, _test: { spanRain, spanStorm, dryStart, groupStops, pickPoint, VISIT_COLUMNS, techNoticeKey, groupWetByTechDay, movePctForDate } };

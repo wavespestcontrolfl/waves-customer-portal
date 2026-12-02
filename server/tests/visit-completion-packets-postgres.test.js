@@ -5394,15 +5394,15 @@ postgres('visit completion packet records on PostgreSQL', () => {
         subtotal: '240.00', discount_amount: '0.00', total: '240.00' });
       expect(invoice.line_items.map((line) => Number(line.amount))).toEqual([120, 120]);
       const financials = await trx('company_financials').orderBy('effective_date', 'desc').first();
-      // Standard job costing (owner ruling 2026-10-31): each member books its service type's standard on-site
-      // minutes, not its share of the closeout, and the stop's drive is the Average Drive Time at the loaded
-      // labor rate, charged once (to the drive-owning member).
+      // Standard job costing (owner ruling 2026-10-31; drive fallback 12 min per 2026-12-02): each member books
+      // its service type's standard on-site minutes, not its share of the closeout, and the stop's drive uses the
+      // 12-minute fallback when GPS en_route_at -> arrived_at is absent, charged once (to the drive-owning member).
       const rate = Number(financials.loaded_labor_rate);
       const cents = (value) => Math.round(value * 100) / 100;
       const memberTypes = await trx('scheduled_services').whereIn('id', fixture.serviceIds).pluck('service_type');
       expect(memberTypes.map((type) => require('../services/job-costing').standardLaborMinutesFor(type)).sort())
         .toEqual([20, 25]);
-      const driveMinutes = Number(require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME);
+      const driveMinutes = require('../services/job-costing').REPORTING_DRIVE_MINUTES_FALLBACK;
       expect(costs.filter((row) => Number(row.drive_cost) > 0)).toHaveLength(1);
       expect(costs.reduce((sum, row) => sum + Number(row.drive_cost), 0)).toBeCloseTo(cents((driveMinutes / 60) * rate), 2);
       expect(costs.reduce((sum, row) => sum + Number(row.labor_cost), 0))

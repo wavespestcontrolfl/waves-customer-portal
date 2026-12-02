@@ -952,10 +952,8 @@ function residualDefinitiveClaim(text) {
 // days") in its summary. Drop only the sentences that state result timing,
 // using the P15 detector (lawnResultTimingViolation, fail closed: a sentence
 // with a count is dropped even if a current row carries that number). Text
-// with no timing passes through untouched; null when nothing usable remains.
-// `alsoDrop(sentence)` (optional) drops further sentences by the same rule: the
-// store-time Jev timing check (GATE_LAWN_JEV_TIMING_CHECK=enforce) passes the
-// sentences Jev flagged, so both checks share one splitter and one empty result.
+// Text with no timing passes through untouched; null when nothing usable remains.
+// `alsoDrop(sentence)` (optional) drops further sentences by the same rule.
 function withoutResultTimingSentences(text, alsoDrop = null) {
   const sentences = String(text).split(/(?<=[.!?])\s+/);
   // No care-plan exemption here: a timeline phrased around watering or mowing
