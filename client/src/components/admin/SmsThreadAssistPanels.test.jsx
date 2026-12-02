@@ -135,4 +135,31 @@ describe('SmsInlinePendingDrafts', () => {
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/drafts/d-dismiss/reject', { method: 'PUT' }));
     expect(onActioned).toHaveBeenCalledWith('d-dismiss', 'rejected');
   });
+
+  it('requests a live refresh instead of dropping the card on a 409 repriced conflict and keeps the alert visible', async () => {
+    const conflictErr = Object.assign(new Error('Pricing updated. Review the refreshed draft and approve again.'), {
+      status: 409,
+    });
+    adminFetch.mockRejectedValueOnce(conflictErr);
+    const onActioned = vi.fn();
+    render(
+      <SmsInlinePendingDrafts
+        drafts={[
+          {
+            id: 'd-reprice',
+            intent: 'photo_triage',
+            draftResponse: 'Old price draft',
+            recipientPhone: '+19415550104',
+            flags: { gauge_version: 'v1' },
+          },
+        ]}
+        onActioned={onActioned}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve & send' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Pricing updated.');
+    expect(onActioned).toHaveBeenCalledWith('d-reprice', 'refresh');
+    expect(screen.getByTestId('sms-inline-draft')).toBeInTheDocument();
+  });
 });

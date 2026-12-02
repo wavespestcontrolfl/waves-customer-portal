@@ -1,5 +1,8 @@
 const INLINE_PENDING_DRAFT_INTENTS = ['photo_triage', 'estimate_clarify'];
 const OPEN_QUOTE_STATUSES = ['draft', 'sent', 'viewed', 'scheduled'];
+// Only live upcoming visits (matches appointment-public / card-request callers);
+// 'rescheduled' rows are pending_rebook placeholders carrying stale dates.
+const LIVE_UPCOMING_VISIT_STATUSES = ['pending', 'confirmed'];
 
 function parseFlags(raw) {
   if (!raw) return {};
@@ -10,6 +13,11 @@ function parseFlags(raw) {
   } catch {
     return {};
   }
+}
+
+function phoneLast10Of(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : '';
 }
 
 function formatOpenQuote(row) {
@@ -34,6 +42,14 @@ function formatNextVisit(svc) {
   };
 }
 
+// Mirrors resolveDraftRecipient() precedence in server/routes/admin-drafts.js:
+// 1. inbound sms_log.from_phone when anchored to an inbound text
+// 2. explicit metadata phone (toPhone / phone / leadPhone)
+// 3. linked customer.phone
+function resolvedDraftRecipientPhone(row, flags) {
+  return row.sms_from_phone || flags.toPhone || flags.phone || flags.leadPhone || row.customer_phone || null;
+}
+
 function formatInlinePendingDraft(row) {
   if (!row || !row.id || !row.draft_response) return null;
   const flags = parseFlags(row.flags);
@@ -43,7 +59,7 @@ function formatInlinePendingDraft(row) {
     draftResponse: row.draft_response,
     inboundMessage: row.inbound_message || null,
     contextSummary: row.context_summary || null,
-    recipientPhone: row.sms_from_phone || flags.phone || flags.toPhone || flags.leadPhone || row.customer_phone || null,
+    recipientPhone: resolvedDraftRecipientPhone(row, flags),
     flags: {
       gauge_version: flags.gauge_version || null,
       assessment_type: flags.assessment_type || null,
@@ -59,7 +75,7 @@ async function loadThreadContext({ db, customerId, isTechnician, soonestUpcoming
   const nextVisitPromise = (async () => {
     try {
       if (typeof soonestUpcomingVisit !== 'function') return null;
-      const svc = await soonestUpcomingVisit([customerId]);
+      const svc = await soonestUpcomingVisit([customerId], { statuses: LIVE_UPCOMING_VISIT_STATUSES });
       return formatNextVisit(svc);
     } catch (err) {
       logger?.warn?.(`[communications] next-visit context skipped: ${err?.code || err?.name || 'error'}`);
@@ -109,12 +125,13 @@ async function loadInlinePendingDrafts({ db, customerId, phoneLast10, isTechnici
       .whereRaw("NULLIF(TRIM(md.draft_response), '') IS NOT NULL");
 
     if (customerId && phoneLast10) {
-      q = q.andWhere(function matchCustomerOrUnlinkedPhone() {
-        this.where('md.customer_id', customerId).orWhere(function unlinkedPhoneMatch() {
-          this.whereNull('md.customer_id').andWhere(function byPhone() {
-            applyPhoneLast10Filter(this, phoneLast10);
-          });
-        });
+      // Scope both customer-linked and unlinked drafts to the active thread's
+      // phone so a customer with multiple contact numbers never surfaces a
+      // draft whose send recipient is a different number.
+      q = q.andWhere(function matchCustomerOrUnlinked() {
+        this.where('md.customer_id', customerId).orWhereNull('md.customer_id');
+      }).andWhere(function matchActivePhone() {
+        applyPhoneLast10Filter(this, phoneLast10);
       });
     } else if (customerId) {
       q = q.andWhere('md.customer_id', customerId);
@@ -127,7 +144,7 @@ async function loadInlinePendingDrafts({ db, customerId, phoneLast10, isTechnici
     const rows = await q
       .orderBy('md.created_at', 'desc')
       .orderBy('md.id', 'desc')
-      .limit(3)
+      .limit(10)
       .select(
         'md.id',
         'md.intent',
@@ -140,7 +157,11 @@ async function loadInlinePendingDrafts({ db, customerId, phoneLast10, isTechnici
         'c.phone as customer_phone',
       );
     if (!Array.isArray(rows)) return [];
-    return rows.map(formatInlinePendingDraft).filter(Boolean);
+    const formatted = rows.map(formatInlinePendingDraft).filter(Boolean);
+    const scoped = phoneLast10
+      ? formatted.filter((draft) => phoneLast10Of(draft.recipientPhone) === phoneLast10)
+      : formatted;
+    return scoped.slice(0, 3);
   } catch (err) {
     logger?.warn?.(`[communications] inline pending drafts skipped: ${err?.code || err?.name || 'error'}`);
     return [];
@@ -164,6 +185,7 @@ async function loadComposerThreadSupplement({
 
 module.exports = {
   INLINE_PENDING_DRAFT_INTENTS,
+  LIVE_UPCOMING_VISIT_STATUSES,
   OPEN_QUOTE_STATUSES,
   loadThreadContext,
   loadInlinePendingDrafts,

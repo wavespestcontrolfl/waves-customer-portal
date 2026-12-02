@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
+import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 
 export const EMPTY_THREAD_ASSIST = Object.freeze({ context: null, drafts: [] });
 
@@ -32,11 +33,30 @@ export function dropActionedDraft(current, draftId) {
   };
 }
 
-export function applyInlineDraftOutcome(draftId, outcome, { setThreadAssist, customer, onSent, loadData, search }) {
+export function applyInlineDraftOutcome(
+  draftId,
+  outcome,
+  { setThreadAssist, setAssistRetry, customer, onSent, loadData, search },
+) {
+  if (outcome === 'refresh') {
+    setAssistRetry?.((n) => n + 1);
+    return;
+  }
   setThreadAssist((prev) => dropActionedDraft(prev, draftId));
   if (outcome !== 'sent') return;
   if (customer) void onSent?.();
   else void loadData?.(String(search || '').trim(), { refresh: true });
+}
+
+// Periodically refreshes the thread supplement while the conversation is open
+// and visible so asynchronously generated photo_triage / estimate_clarify
+// drafts appear without reopening the thread.
+export function useThreadAssistRefresh({ active, toNumber, selectedCustomerId, onRefresh }) {
+  const hasRecipient = Boolean(String(toNumber || '').trim() || selectedCustomerId);
+  useVisiblePageRefresh(onRefresh, {
+    intervalMs: 30_000,
+    enabled: Boolean(active && hasRecipient),
+  });
 }
 
 function formatShortDate(dateStr) {
@@ -208,11 +228,16 @@ function InlinePendingDraftCard({ draft, busy, onApprove, onRevise, onDismiss })
   );
 }
 
-export function SmsInlinePendingDrafts({ drafts, onActioned }) {
+export function SmsInlinePendingDrafts({ drafts, recipientKey = '', onActioned }) {
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState('');
 
-  if (!Array.isArray(drafts) || drafts.length === 0) return null;
+  useEffect(() => {
+    setError('');
+  }, [recipientKey]);
+
+  const list = Array.isArray(drafts) ? drafts : [];
+  if (list.length === 0 && !error) return null;
 
   const runAction = async (draft, outcome, run) => {
     setBusyId(draft.id);
@@ -222,8 +247,12 @@ export function SmsInlinePendingDrafts({ drafts, onActioned }) {
       onActioned?.(draft.id, outcome);
     } catch (err) {
       setError(err?.message || 'Draft action failed');
+      // 409/422 can either mean a repriced/updated photo_triage draft released
+      // back to pending (PHOTO_TRIAGE_REPRICED / PHOTO_TRIAGE_OFFER_STALE) or
+      // a draft already actioned elsewhere. Refresh live server state instead
+      // of blindly removing the card.
       if (err?.status === 409 || err?.status === 422) {
-        onActioned?.(draft.id, 'stale');
+        onActioned?.(draft.id, 'refresh');
       }
     } finally {
       setBusyId(null);
@@ -264,7 +293,7 @@ export function SmsInlinePendingDrafts({ drafts, onActioned }) {
           {error}
         </div>
       )}
-      {drafts.map((draft) => (
+      {list.map((draft) => (
         <InlinePendingDraftCard
           key={draft.id}
           draft={draft}

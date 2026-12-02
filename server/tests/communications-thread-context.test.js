@@ -1,4 +1,5 @@
 const {
+  LIVE_UPCOMING_VISIT_STATUSES,
   loadComposerThreadSupplement,
   loadInlinePendingDrafts,
   loadThreadContext,
@@ -13,6 +14,7 @@ function makeQueryBuilder(result) {
     whereIn: jest.fn(() => builder),
     whereRaw: jest.fn(() => builder),
     orWhere: jest.fn((fn) => { if (typeof fn === 'function') fn.call(builder); return builder; }),
+    orWhereNull: jest.fn(() => builder),
     orWhereRaw: jest.fn(() => builder),
     andWhere: jest.fn((arg) => { if (typeof arg === 'function') arg.call(builder); return builder; }),
     orderBy: jest.fn(() => builder),
@@ -24,7 +26,7 @@ function makeQueryBuilder(result) {
 }
 
 describe('communications-thread-context', () => {
-  test('returns next visit and open quote for admin, and redacts open quote and pending drafts for technicians', async () => {
+  test('returns live upcoming visit and open quote for admin, scopes drafts to active phone, and redacts for technicians', async () => {
     const soonestUpcomingVisit = jest.fn(async () => ({
       id: 'svc-10',
       scheduled_date: '2026-12-04',
@@ -55,6 +57,17 @@ describe('communications-thread-context', () => {
             sms_from_phone: '+19415550111',
             customer_phone: '+19415550111',
           },
+          {
+            id: 'draft-other-phone',
+            intent: 'estimate_clarify',
+            draft_response: 'Draft intended for spouse secondary phone.',
+            inbound_message: null,
+            context_summary: null,
+            flags: JSON.stringify({ toPhone: '+19415550999' }),
+            created_at: '2026-12-01T15:30:00Z',
+            sms_from_phone: null,
+            customer_phone: '+19415550111',
+          },
         ]);
       }
       return makeQueryBuilder([]);
@@ -67,6 +80,10 @@ describe('communications-thread-context', () => {
       isTechnician: false,
       soonestUpcomingVisit,
     });
+    expect(soonestUpcomingVisit).toHaveBeenCalledWith(['cust-1'], {
+      statuses: LIVE_UPCOMING_VISIT_STATUSES,
+    });
+    expect(LIVE_UPCOMING_VISIT_STATUSES).toEqual(['pending', 'confirmed']);
     expect(adminResult.threadContext).toEqual({
       nextVisit: {
         id: 'svc-10',

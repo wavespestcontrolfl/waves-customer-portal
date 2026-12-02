@@ -59,6 +59,7 @@ import {
   SmsInlinePendingDrafts,
   applyInlineDraftOutcome,
   extractThreadAssist,
+  useThreadAssistRefresh,
 } from "../../components/admin/SmsThreadAssistPanels";
 import { isAcceptedSms, unansweredSmsReply } from "../../utils/sms-delivery";
 import React, {
@@ -1331,6 +1332,12 @@ export function SmsTab({
   const [threadAssist, setThreadAssist] = useState(EMPTY_THREAD_ASSIST);
   const translationRecipientRef = useRef("");
   const [assistRetry, setAssistRetry] = useState(0);
+  useThreadAssistRefresh({
+    active,
+    toNumber,
+    selectedCustomerId,
+    onRefresh: () => setAssistRetry((n) => n + 1),
+  });
   // Changes whenever the loaded thread does (a new text in, a reply out), so the
   // translation card is re-read and never outlives the text it answers.
   const threadMessages = customer ? customerMessages : messages;
@@ -3765,8 +3772,10 @@ export function SmsTab({
         <SmsCustomerContextStrip threadContext={threadAssist.context} />
         <SmsInlinePendingDrafts
           drafts={threadAssist.drafts}
+          recipientKey={[selectedCustomerId, phoneKey(toNumber)].join("|")}
           onActioned={(draftId, outcome) => applyInlineDraftOutcome(draftId, outcome, {
             setThreadAssist,
+            setAssistRetry,
             customer,
             onSent,
             loadData,
