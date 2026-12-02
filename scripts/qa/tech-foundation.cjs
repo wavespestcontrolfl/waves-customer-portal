@@ -76,6 +76,8 @@ async function main() {
           '/api/admin/feature-flags': { flags: {} },
           '/api/tech/staff-documents/availability': { available: false },
           '/api/admin/schedule': { services: rows },
+          '/api/admin/schedule/reminders': { reminders: [] },
+          '/api/admin/schedule/reminders/teammates': { teammates: [] },
           '/api/tech/notifications': { notifications: [] },
           '/api/tech/line': { line: null },
           '/api/admin/intelligence-bar/quick-actions': { actions: [] },

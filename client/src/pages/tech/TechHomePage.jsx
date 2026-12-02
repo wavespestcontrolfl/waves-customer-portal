@@ -49,6 +49,7 @@ import { navigateToCustomerMessages } from '../../components/schedule/customerMe
 import TechFieldHome from './TechFieldHome';
 import TechHeldVisits from './TechHeldVisits';
 import TechScheduleChanges, { HandoffCards } from './TechScheduleChanges';
+import CalendarRemindersStrip from '../../components/schedule/CalendarRemindersStrip';
 import TechFieldVisit from './TechFieldVisit';
 import TechIntelligenceBar from '../../components/tech/TechIntelligenceBar';
 import TechNoticeFeed from '../../components/tech/TechNoticeFeed';
@@ -453,6 +454,7 @@ export default function TechHomePage({ section = 'today' }) {
   const visitSearch = selectedVisitKey ? `?visit=${encodeURIComponent(selectedVisitKey)}` : '';
   const [recapRecoveryStore] = useState(() => ({ failedDrafts: new Map(), latestAttempts: new Map(), inFlightAttempts: new Map(), discardedMedia: new Set(), refreshServices: new Set(), nextAttempt: 0 }));
   const [recapRecoveryRevision, setRecapRecoveryRevision] = useState(0);
+  const [remindersRefreshKey, setRemindersRefreshKey] = useState(0);
   const notifyRecapRecoveryChange = useCallback(() => setRecapRecoveryRevision((revision) => revision + 1), []);
   // Failed recap clips stay here while the visit sheet is closed: they hold
   // the reload of an out-of-date tab for as long as this page lives.
@@ -700,7 +702,7 @@ export default function TechHomePage({ section = 'today' }) {
   }, [fetchTechLine]);
   // A route refresh (the button, or a dispatch job update) re-reads the
   // truck kit too, so a stop added mid-day shows its missing-tool line.
-  const refreshRoute = useCallback(() => { fetchSchedule(); truckKit.reload(); }, [fetchSchedule, truckKit.reload]);
+  const refreshRoute = useCallback(() => { fetchSchedule(); truckKit.reload(); setRemindersRefreshKey((k) => k + 1); }, [fetchSchedule, truckKit.reload]);
 
   // Office and customer moves send no socket event, so re-read the route
   // every minute while the page is visible, and on resume. Starts after the
@@ -1199,6 +1201,7 @@ export default function TechHomePage({ section = 'today' }) {
           followThrough={<TechFollowThroughCards />}
           handoffCards={handoffs.length > 0 ? <HandoffCards cards={handoffs} onDismiss={(id) => setHandoffs((prev) => prev.filter((h) => h.id !== id))} /> : null}
           scheduleChanges={<TechScheduleChanges canOpenDispatch={techRole === 'admin'} onReady={setScheduleFeedReady} />}
+          reminders={<CalendarRemindersStrip date={etDateString()} role={techRole} staff={staff} refreshKey={remindersRefreshKey} request={sheetRequest} />}
           heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
           timeClock={<><TechTimeTrackingCard nextStop={fieldNextStop?.primary} /><TechMyHoursCard /></>}
           truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />}

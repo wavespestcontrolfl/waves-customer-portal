@@ -268,6 +268,10 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/schedule/list` | admin-schedule |
 | GET | `/api/admin/schedule/month` | admin-schedule |
 | GET | `/api/admin/schedule/next-visit` | admin-schedule |
+| GET | `/api/admin/schedule/reminders` | admin-calendar-reminders |
+| POST | `/api/admin/schedule/reminders` | admin-calendar-reminders |
+| PATCH | `/api/admin/schedule/reminders/:id` | admin-calendar-reminders |
+| GET | `/api/admin/schedule/reminders/teammates` | admin-calendar-reminders |
 | GET | `/api/admin/schedule/services-dropdown` | admin-schedule |
 | GET | `/api/admin/schedule/vehicle-location` | admin-schedule |
 | GET | `/api/admin/schedule/week` | admin-schedule |
