@@ -11,7 +11,7 @@
  *      booked visit. Updates quietly as leads are worked; auto-closes when 0
  *      remain (truthfully distinguishing contacted vs aged past 24h).
  *   2. 5:30 PM ET Unsent-Draft Quotes: one daily internal admin bell when any
- *      recent non-archived draft quote (15 min–48h old, unsuperseded) sits
+ *      recent non-archived draft quote (15 min–7d old, unsuperseded) sits
  *      unsent at end of shift. Auto-closes once every listed draft is genuinely
  *      sent, archived, or superseded by a newer sent/accepted quote.
  */
@@ -35,7 +35,7 @@ const LEAD_WINDOW_MS = 24 * 60 * 60 * 1000;
 const CLOSED_SPAN_DAYS = 60;
 const LEAD_LOOKBACK_MS = LEAD_WINDOW_MS + CLOSED_SPAN_DAYS * 24 * 60 * 60 * 1000;
 const DRAFT_MIN_AGE_MS = 15 * 60 * 1000;
-const DRAFT_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const DAY_OPEN = '08:00';
 const DAY_CLOSE = '20:00';
 const OPEN_CALENDAR = Object.freeze({ start: DAY_OPEN, end: DAY_CLOSE, closed: new Set() });
@@ -606,7 +606,7 @@ function composeUnsentDraftsAlert(drafts) {
     : `Unsent draft quotes waiting to go out: ${listWords(summaryParts, extra)}`;
   const link = count === 1
     ? `/admin/estimates?editEstimateId=${encodeURIComponent(drafts[0].id)}`
-    : '/admin/estimates';
+    : '/admin/estimates?filter=drafts';
   const spec = {
     area: 'Estimates',
     action: cutAtWord(action, 48),

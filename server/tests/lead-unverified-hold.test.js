@@ -167,4 +167,19 @@ describe('holdUnverifiedLead', () => {
     const out = await holdUnverifiedLead({ intake: intakeFor(BODY) });
     expect(out).toMatchObject({ held: true, leadId: 'lead-1' });
   });
+
+  test('preserves walkup technician credit on held leads without creating a customer', async () => {
+    const walkupTech = { id: '11111111-2222-3333-4444-555555555555', name: 'Jordan Lee' };
+    const out = await holdUnverifiedLead({
+      intake: intakeFor({ ...BODY, walkup_tech_id: walkupTech.id }),
+      leadSourceId: 'ls-field-obs',
+      walkupTech,
+    });
+    expect(out).toEqual({ held: true, leadId: 'lead-1', deduped: false });
+    const lead = mockState.inserts[0].row;
+    expect(lead.assigned_to).toBe(walkupTech.id);
+    expect(lead).not.toHaveProperty('customer_id');
+    expect(JSON.parse(lead.extracted_data).walkup_tech).toEqual(walkupTech);
+    expect(mockState.inserts[1].row.description).toContain('Walk-up QR scanned on site with Jordan Lee.');
+  });
 });

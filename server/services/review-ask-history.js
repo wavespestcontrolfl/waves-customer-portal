@@ -4,7 +4,12 @@ const { ASK_TOUCH_SQL } = require('./review-outreach-templates');
 
 const ASK_SPACING_MS = 72 * 3600000;
 const REVIEW_LINK_RE = /g\.page\/(?:r\/)?[^\s/]+\/review\b|writereview|writeareview|facebook\.com\/[^\s/]+\/reviews\b/i;
-const REVIEW_INTENT_RE = /\b(?:leave|write|post|submit|share|give|add|update|edit|(?:mind|consider|how\s+about)\s+(?:leaving|writing|posting|submitting|sharing|giving|adding|updating|editing))\s+(?:(?:us|me)\s+)?(?:(?:a|an|your|the)\s+)?(?:(?:quick|short|honest|online|public|five[- ]star|5[- ]star|google|yelp|facebook)\s+)*review\b|\breview\s+us\b|\bshare\s+your\s+experience\s+in\s+a\s+review\b/i;
+const REVIEW_INTENT_RE = /\b(?:leave|write|post|submit|share|give|add|update|edit|drop|(?:mind|consider|how\s+about)\s+(?:leaving|writing|posting|submitting|sharing|giving|adding|updating|editing|dropping))\s+(?:(?:us|me)\s+)?(?:(?:a|an|your|the)\s+)?(?:(?:quick|short|honest|online|public|five[- ]star|5[- ]star|google|yelp|facebook)\s+)*review\b|\breview\s+us\b|\bshare\s+your\s+experience\s+in\s+a\s+review\b/i;
+
+// Creative non-"Google review" review-ask closings (owner ruling 2026-12-01):
+// unmistakable invitation phrases used by Waves outreach templates and creative
+// tech-voice asks, scoped tightly so routine operational texts never match.
+const REVIEW_CREATIVE_ASK_RE = /\b(?:mind|consider|how\s+about)\s+(?:sharing|dropping|leaving|telling)\s+(?:how\s+(?:it\s+went|we\s+did|we['’]ve\s+done)|your\s+(?:take|experience)|(?:a\s+)?(?:quick\s+)?(?:review|note))\b|\b(?:got\s+a\s+sec\s+to\s+share|share\s+(?:how\s+(?:it\s+went|we\s+did|we['’]ve\s+done)|your\s+(?:take|experience)\s+here)|tell\s+(?:folks|others)\s+how\s+(?:it\s+went|we\s+did)|drop\s+(?:a\s+few\s+words|a\s+(?:quick\s+)?note)\s+here|link\s+to\s+share\s+your\s+take)\b/i;
 
 // Conditional requests put the verb in the past tense ("if you left us a
 // Google review"). Gating on the "if you" clause keeps acknowledgments
@@ -39,7 +44,7 @@ function looksLikeReviewAsk(body) {
   // document preposition ("share your review comments on the attached
   // estimate") — tolerate up to two such words so the carve-out still fires.
   const intentText = text.replace(/\breview\s+(?:\w+\s+){0,2}(?:of|on|for)\s+(?:(?:the|your|our|my|attached|updated)\s+)*(?:estimate|invoice|agreement|contract|report|document|proposal)\b/gi, 'document assessment');
-  return portalRate || REVIEW_LINK_RE.test(text) || REVIEW_INTENT_RE.test(intentText) || REVIEW_INVITATION_RE.test(intentText) || REVIEW_CONDITIONAL_RE.test(intentText)
+  return portalRate || REVIEW_LINK_RE.test(text) || REVIEW_INTENT_RE.test(intentText) || REVIEW_CREATIVE_ASK_RE.test(intentText) || REVIEW_INVITATION_RE.test(intentText) || REVIEW_CONDITIONAL_RE.test(intentText)
     || /\b(?:could|can|may)\s+(?:i|we)\s+ask\s+(?:you\s+)?for\s+(?:(?:a|an|your)\s+)?(?:(?:quick|short|honest|online|public|five[- ]star|5[- ]star|google|yelp|facebook)\s+)*review\b/i.test(intentText)
     || (/maps\.app\.goo\.gl\/|goo\.gl\/maps|maps\.google\.[a-z.]+\//i.test(text)
       && /\b(?:share|leave|give)\s+(?:(?:us|me)\s+)?(?:(?:your|some)\s+)?feedback\b/i.test(text))

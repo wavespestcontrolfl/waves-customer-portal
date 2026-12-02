@@ -257,3 +257,142 @@ it("globally sorts named mobile cards before paging and searching", async () => 
   ).toBeInTheDocument();
   expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
 });
+
+it("opens ?filter=drafts directly on Drafts with a summary banner and 1-tap Send and Delete buttons on desktop", async () => {
+  const drafts = [
+    {
+      ...ESTIMATES[0],
+      id: "draft-1",
+      status: "draft",
+      customerName: "Draft One",
+      monthlyTotal: 50,
+      annualTotal: 600,
+    },
+    {
+      ...ESTIMATES[1],
+      id: "draft-2",
+      status: "draft",
+      customerName: "Draft Two",
+      monthlyTotal: 0,
+      onetimeTotal: 250,
+    },
+  ];
+  const sentRow = {
+    ...ESTIMATES[2],
+    id: "sent-1",
+    status: "sent",
+    customerName: "Already Sent Row",
+  };
+  const deletedIds = [];
+  fetch.mockImplementation(async (url, opts = {}) => {
+    const parsed = new URL(String(url), "http://fixture.invalid");
+    if (parsed.pathname === "/api/admin/estimates" && (!opts.method || opts.method === "GET")) {
+      if (parsed.searchParams.get("sentOnly") === "1") {
+        return response({ estimates: [sentRow], truncated: false });
+      }
+      if (parsed.searchParams.get("status") === "draft") {
+        return response({
+          estimates: drafts.filter((d) => !deletedIds.includes(d.id)),
+          truncated: false,
+        });
+      }
+      return response({ estimates: [], truncated: false });
+    }
+    if (parsed.pathname === "/api/admin/estimates/draft-1" && opts.method === "DELETE") {
+      deletedIds.push("draft-1");
+      return response({ ok: true });
+    }
+    return response({ resolved: 0, drafted: 0, sources: [] });
+  });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+
+  renderPage("/admin/pipeline?tab=estimates&filter=drafts", 1440);
+  await screen.findByText("Draft One");
+  expect(screen.queryByText("Already Sent Row")).not.toBeInTheDocument();
+
+  const banner = screen.getByTestId("drafts-triage-banner");
+  expect(banner).toHaveTextContent("2 unsent drafts · $850 waiting. Send or delete to clear.");
+  expect(banner.textContent).not.toContain("—");
+
+  expect(screen.getAllByRole("button", { name: "Send" })).toHaveLength(2);
+  const deleteButtons = screen.getAllByRole("button", { name: "Delete" });
+  expect(deleteButtons).toHaveLength(2);
+
+  fireEvent.click(deleteButtons[0]);
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/admin/estimates/draft-1",
+      expect.objectContaining({ method: "DELETE" }),
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.queryByText("Draft One")).not.toBeInTheDocument(),
+  );
+  expect(screen.getByTestId("drafts-triage-banner")).toHaveTextContent(
+    "1 unsent draft · $250 waiting. Send or delete to clear.",
+  );
+});
+
+it("opens ?filter=drafts directly on Drafts with banner and neutral Send and Delete buttons on mobile", async () => {
+  const draftRow = {
+    ...ESTIMATES[0],
+    id: "draft-m-1",
+    status: "draft",
+    customerName: "Mobile Draft Customer",
+    monthlyTotal: 45,
+  };
+  const sentRow = {
+    ...ESTIMATES[1],
+    id: "sent-m-1",
+    status: "sent",
+    customerName: "Mobile Sent Customer",
+  };
+  fetch.mockImplementation(async (url, opts = {}) => {
+    const parsed = new URL(String(url), "http://fixture.invalid");
+    if (parsed.pathname === "/api/admin/estimates" && (!opts.method || opts.method === "GET")) {
+      if (parsed.searchParams.get("sentOnly") === "1") {
+        return response({ estimates: [sentRow], truncated: false });
+      }
+      if (parsed.searchParams.get("status") === "draft") {
+        return response({ estimates: [draftRow], truncated: false });
+      }
+      return response({ estimates: [], truncated: false });
+    }
+    return response({ resolved: 0, drafted: 0, sources: [] });
+  });
+
+  renderPage("/admin/pipeline?tab=estimates&filter=drafts", 375);
+  await screen.findByText("Mobile Draft Customer");
+  expect(screen.queryByText("Mobile Sent Customer")).not.toBeInTheDocument();
+  expect(screen.getByTestId("drafts-triage-banner")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  const deleteBtn = screen.getByRole("button", { name: "Delete" });
+  expect(deleteBtn).toBeEnabled();
+  expect(deleteBtn).not.toHaveClass("text-alert-fg");
+});
+
+it("ignores unsupported ?filter= values such as ?filter=won and falls back to all", async () => {
+  const acceptedRow = {
+    ...ESTIMATES[0],
+    id: "accepted-u-1",
+    status: "accepted",
+    customerName: "Accepted Fallback Customer",
+  };
+  const sentRow = {
+    ...ESTIMATES[1],
+    id: "sent-u-1",
+    status: "sent",
+    customerName: "Sent Fallback Customer",
+  };
+  fetch.mockImplementation(async (url, opts = {}) => {
+    const parsed = new URL(String(url), "http://fixture.invalid");
+    if (parsed.pathname === "/api/admin/estimates" && (!opts.method || opts.method === "GET")) {
+      return response({ estimates: [acceptedRow, sentRow], truncated: false });
+    }
+    return response({ resolved: 0, drafted: 0, sources: [] });
+  });
+
+  renderPage("/admin/pipeline?tab=estimates&filter=won", 375);
+  await screen.findByText("Accepted Fallback Customer");
+  expect(screen.getByText("Sent Fallback Customer")).toBeInTheDocument();
+});

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Link, Navigate, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Activity,
   Building2,
@@ -20,7 +20,6 @@ import {
   ToggleLeft,
   X,
 } from "lucide-react";
-import useIsMobile from "../../hooks/useIsMobile";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import IntegrationHealthSection from "../../components/admin/IntegrationHealthSection";
 import PortalUsageTab from "../../components/admin/PortalUsageTab";
@@ -229,7 +228,6 @@ const OWNER_ONLY_SETTINGS_LEAVES = [
 ];
 
 export default function SettingsPage() {
-  const isMobile = useIsMobile();
   const [searchParams] = useSearchParams();
   const [health, setHealth] = useState(null);
   const [user, setUser] = useState(null);
@@ -278,11 +276,8 @@ export default function SettingsPage() {
   // layout's effect (child first), so the authoritative pending beacon
   // blocks the raw one. The query-less MOBILE index renders no leaf and is
   // skipped. Codex #2961 r4+r6.
-  // Re-run only for REAL query changes: isMobile is read here (mobile-index
-  // skip), but a breakpoint crossing must not resync state from a stale URL
-  // param — after a state-only selectTab, the URL can still say ?tab=general
-  // while Portal Usage is rendered, and a resize would eject the user and
-  // record the stale leaf (Codex #2961 r9).
+  // Re-run only for REAL query changes so state-only selectTab switches stay
+  // intact while back/forward and deep-link query changes sync cleanly.
   const prevSearchRef = useRef(null);
   useEffect(() => {
     const searchStr = searchParams.toString();
@@ -301,13 +296,12 @@ export default function SettingsPage() {
       setTab("general");
       tabRef.current = "general";
     }
-    if (isMobile && !qp) return;
     trackAdminPageView({
       pathname: "/admin/settings",
       search: `?tab=${tabRef.current}`,
       authoritative: true,
     });
-  }, [searchParams, isMobile]);
+  }, [searchParams]);
 
   useEffect(() => {
     // Account identity must survive a separate health-service outage. Each
@@ -328,14 +322,6 @@ export default function SettingsPage() {
     }
     // selectTab is stable; errors-only lint config has no exhaustive-deps.
   }, [user, tab]);
-
-  // On mobile — and when NOT deep-linked into a specific tab — render the
-  // Square-style section index instead of the desktop tab panel.
-  // Mobile has ONE settings surface: the Settings tab (/admin/more), which
-  // lists these leaves inline. A tab-less /admin/settings on mobile used to
-  // render a second index (the since-removed MobileSettingsPage) — send it there instead.
-  // Deep links with ?tab= still render the leaf below.
-  if (isMobile && !searchParams.get("tab")) return <Navigate to="/admin/more" replace />;
 
   if (loading) {
     return (

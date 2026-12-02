@@ -158,13 +158,22 @@
 }
 
 /* Field Tech Hub persistent Mix + SOS strip and drawers (owner 2026-11-28) */
-.tf-top-strip { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 1200px; margin: 0 auto; border-bottom: 1px solid var(--tf-line); }
-.tf-top-strip .tf-tabs { margin: 0; border-bottom: 0; flex: 1; }
-.tf-quick-pills { display: flex; align-items: center; gap: 6px; padding: 4px 0; }
-.tf-pill-btn { min-height: 36px; min-width: 44px; padding: 6px 12px; border: 1px solid var(--tf-line-strong); border-radius: 6px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.tf-top-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; max-width: 1200px; margin: 0 auto; border-bottom: 1px solid var(--tf-line); }
+.tf-top-strip .tf-tabs { margin: 0; border-bottom: 0; flex: 1 1 auto; min-width: 0; }
+.tf-quick-pills { display: flex; align-items: center; gap: 6px; padding: 4px 0; flex-shrink: 0; }
+.tf-pill-btn { min-height: 36px; min-width: 44px; padding: 6px 10px; border: 1px solid var(--tf-line-strong); border-radius: 6px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
 .tf-pill-btn:hover { background: var(--tf-subtle); }
+.tf-pill-qr { border-color: #009cde; background: #f0f9ff; color: #04395e; }
+.tf-pill-qr:hover { background: #e0f2fe; }
 .tf-pill-sos { background: var(--tfx-red, #a32d2d); border-color: var(--tfx-red, #a32d2d); color: #ffffff; }
 .tf-pill-sos:hover { opacity: 0.92; background: var(--tfx-red, #a32d2d); }
+.tf-qr-card { display: flex; justify-content: center; padding: 16px; background: #ffffff; border: 1px solid var(--tf-line); border-radius: 10px; }
+.tf-qr-img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.tf-qr-badge { margin: 0; font-size: 13px; font-weight: 500; color: var(--tf-muted); text-align: center; }
+@media (max-width: 480px) {
+  .tf-top-strip { gap: 4px 8px; }
+  .tf-pill-btn { padding: 6px 8px; font-size: 12px; }
+}
 .tf-drawer-backdrop { position: fixed; inset: 0; z-index: 120; background: rgba(28, 25, 23, 0.55); display: flex; justify-content: center; align-items: flex-end; padding: 12px; }
 .tf-drawer { width: 100%; max-width: 640px; max-height: 88vh; overflow: hidden; display: flex; flex-direction: column; background: var(--tf-surface); border: 1px solid var(--tf-line); border-radius: 10px; }
 .tf-drawer-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--tf-line); }

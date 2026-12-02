@@ -68,6 +68,81 @@ describe('Production share preview', () => {
     expect(screen.getByText('Share (estimate)')).toBeInTheDocument();
   });
 
+  it('loads Tech I Waterfall defaults and submits all 6 Waterfall fields', async () => {
+    const call = vi.fn(async (path) => (path.startsWith('/production-share/preview') ? answerFor(path, { settings: null, configured: false }) : {}));
+    render(<ProductionSharePanel call={call} technicians={TECHS} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
+    fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
+    await screen.findByLabelText('Week summary');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load Tech I Waterfall defaults' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save numbers' }));
+    await waitFor(() => expect(call).toHaveBeenCalledWith('/production-share/settings', expect.objectContaining({ method: 'PUT' })));
+    const put = call.mock.calls.find(([path]) => path === '/production-share/settings')[1];
+    expect(put.body).toEqual({
+      technicianId: 'tech-a',
+      rateBps: 2200,
+      barType: 'per_shift',
+      barCents: 104545,
+      callbackStopValueCents: 13975,
+      tier1CapCents: 125000,
+      tier2RateBps: 1500,
+      tier2CapCents: 162500,
+      tier3RateBps: 1000,
+      singleStopCapCents: 45000,
+      singleStopExcessRateBps: 1000,
+    });
+  });
+
+  it('renders existing Waterfall settings, shows breakdown, refuses incomplete pairs, and clears with explicit null', async () => {
+    const waterfallPreview = {
+      settings: {
+        id: 2, technicianId: 'tech-a', fromWeek: '2027-01-04', rateBps: 2200, barType: 'per_shift', barCents: 104545,
+        callbackStopValueCents: 13975, tier1CapCents: 125000, tier2RateBps: 1500, tier2CapCents: 162500, tier3RateBps: 1000,
+        singleStopCapCents: 45000, singleStopExcessRateBps: 1000,
+      },
+      tier1CapCents: 500000, tier1ShareCents: 18000, tier2Cents: 150000, tier2ShareCents: 22500,
+      tier2CapCents: 650000, tier3Cents: 30000, tier3ShareCents: 3000,
+      singleStopCapCents: 45000, singleStopExcessCents: 20000, singleStopExcessShareCents: 2000,
+    };
+    const call = vi.fn(async (path) => (path.startsWith('/production-share/preview') ? answerFor(path, waterfallPreview) : {}));
+    render(<ProductionSharePanel call={call} technicians={TECHS} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
+    fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
+    await screen.findByLabelText('Waterfall share breakdown');
+    expect(screen.getByLabelText('Waterfall share breakdown')).toHaveTextContent('Tier 1 (22%): $180.00 · Tier 2 (15%): $225.00 · Tier 3 (10%): $30.00 · Over $450.00/stop (10%): $20.00');
+
+    // Incomplete pair blocks save
+    fireEvent.change(screen.getByLabelText('Tier 2 rate (%)'), { target: { value: '' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter both the Tier 1 cap and the Tier 2 rate');
+    expect(screen.getByRole('button', { name: 'Save numbers' })).toBeDisabled();
+
+    // Clearing all 6 fields sends explicit null so server clears Waterfall back to flat pay
+    fireEvent.change(screen.getByLabelText('Tier 1 cap per shift ($)'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Tier 2 cap per shift ($)'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Tier 3 rate (%)'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Single-stop ticket cap ($)'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Over-cap stop rate (%)'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save numbers' }));
+    await waitFor(() => expect(call).toHaveBeenCalledWith('/production-share/settings', expect.objectContaining({ method: 'PUT' })));
+    const put = call.mock.calls.find(([path]) => path === '/production-share/settings')[1];
+    expect(put.body).toEqual({
+      technicianId: 'tech-a',
+      rateBps: 2200,
+      barType: 'per_shift',
+      barCents: 104545,
+      callbackStopValueCents: 13975,
+      tier1CapCents: null,
+      tier2RateBps: null,
+      tier2CapCents: null,
+      tier3RateBps: null,
+      singleStopCapCents: null,
+      singleStopExcessRateBps: null,
+    });
+  });
+
   it('shows refunds on shared invoices that could not be split', async () => {
     const call = vi.fn(async (path) => answerFor(path, { unallocatedRefundCents: 1200 }));
     render(<ProductionSharePanel call={call} technicians={TECHS} />);

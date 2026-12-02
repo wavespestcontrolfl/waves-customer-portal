@@ -1,16 +1,26 @@
 import { Navigate, useOutletContext } from 'react-router-dom';
 import useAdminNavigation from '../hooks/useAdminNavigation';
+import useIsMobile from '../hooks/useIsMobile';
 import { FIELD_VIEW_LANDING_STATE } from '../lib/fieldView';
+import { readLastAdminRoute } from '../lib/lastAdminRoute';
 
-// /admin lands technicians on their field workspace; everyone else on the
-// dashboard (a requireAdmin page that would be a wall of 403s for a technician).
-// An admin with Field view on (saved on this phone) lands on Today as well,
-// marked as a Field view landing: a sign-in after it returns to /admin, so
-// the login that signs in next lands by its own switch.
+// /admin lands:
+// - technicians on Today (a dashboard route would 403)
+// - admins with Field view on -> Today (marked as Field view landing)
+// - admins on a phone -> their last active route (within 4h) or Schedule
+// - admins on desktop (or other roles) -> Dashboard
 export default function AdminIndexRedirect() {
-  const role = useOutletContext()?.user?.role;
+  const user = useOutletContext()?.user;
+  const role = user?.role;
   const fieldView = useAdminNavigation()?.fieldView === true;
+  const isMobile = useIsMobile();
+
   if (role === 'technician') return <Navigate to="today" replace />;
   if (fieldView) return <Navigate to="today" replace state={FIELD_VIEW_LANDING_STATE} />;
+  if (role === 'admin' && isMobile) {
+    const restored = readLastAdminRoute(user?.id, role);
+    if (restored) return <Navigate to={restored} replace />;
+    return <Navigate to="schedule" replace />;
+  }
   return <Navigate to="dashboard" replace />;
 }

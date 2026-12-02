@@ -44,7 +44,7 @@ const { execFile } = require('child_process');
 const DEFAULT_PORTAL_URL = 'https://portal.wavespestcontrol.com';
 const OPS_INBOX = 'contact@wavespestcontrol.com';
 const CHECK_ID = 'outside-watchdog';
-const QUEUE_LINK = '/admin/agents?tab=queue';
+const QUEUE_LINK = '/admin/agents?tab=activity';
 const KEYS = { down: 'outside-watchdog-down', runner: 'outside-watchdog-runner', setup: 'outside-watchdog-setup', lease: 'outside-watchdog-lease' };
 // The one snapshot reason no portal check reports on its own (Codex r8): the link
 // worker holds a lease past its time. The other non-runner reasons have their own

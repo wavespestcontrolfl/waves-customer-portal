@@ -139,7 +139,7 @@ describe('lead-quote-sla-alarms pure selectors & copy rules', () => {
     expect(multi.stored.body).toContain('Pat R');
   });
 
-  test('selectUnsentRecentDrafts enforces 15m–48h window, requires same-property match for supersession, and sorts by highest dollar value', () => {
+  test('selectUnsentRecentDrafts enforces 15m–7d window, requires same-property match for supersession, and sorts by highest dollar value', () => {
     const now = new Date('2026-12-01T22:30:00Z'); // 5:30 PM ET
     const drafts = [
       // Too fresh (5m old) -> excluded
@@ -148,12 +148,14 @@ describe('lead-quote-sla-alarms pure selectors & copy rules', () => {
       { id: 'd-small', status: 'draft', customer_id: 'c-2', property_id: 'prop-a', address: '100 Maple Rd, Bradenton, FL 34202', customer_name: 'Pat R.', onetime_total: 250, created_at: '2026-12-01T18:00:00Z' },
       // Valid larger draft (monthly * 12 = 1020)
       { id: 'd-big', status: 'draft', customer_id: 'c-3', property_id: 'prop-c', customer_name: 'Sam T.', monthly_total: 85, created_at: '2026-12-01T19:00:00Z' },
+      // 5-day-old website-lead draft inside 7d window -> included
+      { id: 'd-weekend', status: 'draft', source: 'lead_webhook', customer_id: 'c-6', property_id: 'prop-wk', customer_name: 'Maya L.', annual_total: 420, created_at: '2026-11-26T18:00:00Z' },
       // Superseded by a later REALLY DELIVERED quote for same phone AND same address
       { id: 'd-superseded', status: 'draft', customer_id: null, customer_phone: '941-555-0144', address: '410 Oakwood Ln, Bradenton, FL 34202', customer_name: 'Already Sent', annual_total: 900, created_at: '2026-12-01T16:00:00Z' },
       // Same owner + same property, but later quote was a SUPPRESSED send (sent_at only, no delivery handoff) -> MUST stay unsent!
       { id: 'd-suppressed-later', status: 'draft', customer_id: 'c-5', property_id: 'prop-sup', customer_name: 'Suppressed Send', onetime_total: 150, created_at: '2026-12-01T16:30:00Z' },
-      // Older than 48h -> excluded
-      { id: 'd-old', status: 'draft', customer_id: 'c-4', customer_name: 'Old Draft', annual_total: 500, created_at: '2026-11-29T20:00:00Z' },
+      // Older than 7d -> excluded
+      { id: 'd-old', status: 'draft', customer_id: 'c-4', customer_name: 'Old Draft', annual_total: 500, created_at: '2026-11-23T20:00:00Z' },
     ];
     const laterSent = [
       // Same address (St/Lane normalization) with real delivery handoff -> supersedes d-superseded
@@ -164,7 +166,7 @@ describe('lead-quote-sla-alarms pure selectors & copy rules', () => {
       { id: 's-3', status: 'sent', customer_id: 'c-5', property_id: 'prop-sup', sent_at: '2026-12-01T19:00:00Z', created_at: '2026-12-01T18:55:00Z' },
     ];
     const picked = selectUnsentRecentDrafts(drafts, laterSent, { now });
-    expect(picked.map((d) => d.id)).toEqual(['d-big', 'd-small', 'd-suppressed-later']);
+    expect(picked.map((d) => d.id)).toEqual(['d-big', 'd-weekend', 'd-small', 'd-suppressed-later']);
 
     const oneAlert = composeUnsentDraftsAlert([picked[0]]);
     expect(oneAlert.spec.link).toBe('/admin/estimates?editEstimateId=d-big');
@@ -172,8 +174,8 @@ describe('lead-quote-sla-alarms pure selectors & copy rules', () => {
     expect(oneAlert.total).toBe(1020);
 
     const twoAlert = composeUnsentDraftsAlert(picked);
-    expect(twoAlert.spec.link).toBe('/admin/estimates');
-    expect(twoAlert.total).toBe(1420);
+    expect(twoAlert.spec.link).toBe('/admin/estimates?filter=drafts');
+    expect(twoAlert.total).toBe(1840);
   });
 });
 

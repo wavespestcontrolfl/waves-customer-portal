@@ -5,6 +5,7 @@ import { useTechNavigationLock } from './TechNavigationLock';
 import { useTechBasePath } from './techBasePath';
 import TechEmergencySosDrawer from './TechEmergencySosDrawer';
 import TechMixCalcDrawer from './TechMixCalcDrawer';
+import TechWalkupQrDrawer from './TechWalkupQrDrawer';
 import './tech-field.css';
 
 // Mounted only after the admin shell verifies the staff profile. Child routes
@@ -17,6 +18,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
   const { pathname, search } = useLocation();
   const [mixOpen, setMixOpen] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   // The page scrolls in the admin main area (.admin-main), which stays mounted
   // across child routes. AdminLayoutV2 snaps it to the top when the path
   // changes; opening or closing a visit changes only ?visit=, so reset then
@@ -48,6 +50,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
           ))}
         </nav>
         <div className="tf-quick-pills" aria-label="Field quick tools">
+          <button type="button" className="tf-pill-btn tf-pill-qr" onClick={() => setQrOpen(true)}>Quote QR</button>
           <button type="button" className="tf-pill-btn" onClick={() => setMixOpen(true)}>Mix</button>
           <button type="button" className="tf-pill-btn tf-pill-sos" onClick={() => setSosOpen(true)}>SOS</button>
         </div>
@@ -61,6 +64,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
             : <Outlet context={{ techRole, staffProfile, documentsAvailable, setNavigationBusy }} />}
         </div>
       </div>
+      <TechWalkupQrDrawer open={qrOpen} onClose={() => setQrOpen(false)} staffProfile={staffProfile} />
       <TechMixCalcDrawer open={mixOpen} onClose={() => setMixOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />
       <TechEmergencySosDrawer open={sosOpen} onClose={() => setSosOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />
     </div>

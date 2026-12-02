@@ -106,4 +106,29 @@ describe("AdminCommandHeader heading hierarchy", () => {
     expect(container.querySelectorAll(".rounded-md.border-hairline")).toHaveLength(0);
   });
 
+  it("renders overflow sections outside the scrolling nav strip so the menu is never clipped", () => {
+    const onSelect = vi.fn();
+    render(
+      <AdminCommandHeader
+        title="Communications"
+        sections={[{ key: "sms", label: "SMS" }, { key: "calls", label: "Calls" }]}
+        overflowSections={[{ key: "promises", label: "Promises" }, { key: "portal", label: "Portal (2)" }]}
+        activeKey="portal"
+        onSectionChange={onSelect}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "More (Portal (2))" });
+    expect(trigger).toHaveAttribute("aria-current", "page");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger.closest("nav")).toBe(screen.getByRole("navigation", { name: "Communications section" }));
+
+    fireEvent.click(trigger);
+    const menu = screen.getByRole("menu", { name: "More" });
+    expect(menu.closest("nav")).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Promises" }));
+    expect(onSelect).toHaveBeenCalledWith("promises");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
 });

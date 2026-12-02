@@ -1020,9 +1020,8 @@ router.get('/:token', async (req, res, next) => {
       // collectible, when it requires a saved method, or when account credit
       // covers it — see the manualPayOptions comment above.
       ...(manualPayOptions ? { manualPayOptions } : {}),
-      // FAQ accordion under the Pay button (GATE_PAY_PAGE_FAQ). Absent when
-      // the gate is off so the gate-off payload stays byte-identical.
-      ...(require('../config/feature-gates').gates.payPageFaq ? { payFaq: true } : {}),
+      // FAQ accordion under the Pay button (always on; switch retired).
+      payFaq: true,
       // Promo code (GATE_PAY_PROMO_CODE): the field while a code can be
       // entered on this invoice, and the code already on it. Absent with the
       // gate off, so the gate-off payload stays byte-identical. A read only.

@@ -3,7 +3,7 @@
 // the count of threads waiting for an answer, from the one-time summary read, in its label.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -53,36 +53,44 @@ function mount(role, entry = "/admin/communications") {
 
 const summaryCalls = () => fetch.mock.calls.filter(([url]) => String(url).includes("/admin/messenger/summary"));
 
+const openMore = () => fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+
 describe("Communications Messenger tab", () => {
-  it("shows with no count when the summary cannot be read", async () => {
+  it("shows inside More with no count when the summary cannot be read", async () => {
     messengerSummary = null;
     mount("admin");
     await screen.findByText("Synthetic customer text");
     await waitFor(() => expect(summaryCalls()).toHaveLength(1));
-    expect(await screen.findByRole("button", { name: "Messenger" })).toBeInTheDocument();
+    openMore();
+    expect(await screen.findByRole("menuitem", { name: "Messenger" })).toBeInTheDocument();
   });
 
-  it("shows with the waiting count in its label, right after the Portal tab", async () => {
+  it("shows inside More with the waiting count in its label, right after Portal", async () => {
     mount("admin");
-    const tab = await screen.findByRole("button", { name: "Messenger (3)" });
-    await waitFor(() => expect(tab.previousElementSibling).toHaveTextContent("Portal (5)"));
+    await screen.findByText("Synthetic customer text");
+    await waitFor(() => expect(summaryCalls()).toHaveLength(1));
+    openMore();
+    const item = await screen.findByRole("menuitem", { name: "Messenger (3)" });
+    await waitFor(() => expect(item.previousElementSibling).toHaveTextContent("Portal (5)"));
     expect(summaryCalls()).toHaveLength(1);
   });
 
   it("drops the count from the label when nothing waits", async () => {
     messengerSummary = { enabled: true, unanswered: 0 };
     mount("admin");
-    expect(await screen.findByRole("button", { name: "Messenger" })).toBeInTheDocument();
+    await screen.findByText("Synthetic customer text");
+    openMore();
+    expect(await screen.findByRole("menuitem", { name: "Messenger" })).toBeInTheDocument();
   });
 
-  it("shows for a technician too, right after SMS", async () => {
+  it("shows for a technician too inside More", async () => {
     mount("technician");
-    const tab = await screen.findByRole("button", { name: "Messenger (3)" });
-    expect(tab.previousElementSibling).toHaveTextContent("SMS");
+    await screen.findByText("Synthetic customer text");
+    openMore();
+    expect(await screen.findByRole("menuitem", { name: "Messenger (3)" })).toBeInTheDocument();
   });
 
   it("lands on the Messenger tab from a #tab=messenger deep link", async () => {
-    // MemoryRouter does not write window.location, which the page's hash sync reads.
     window.location.hash = "#tab=messenger";
     mount("admin", "/admin/communications#tab=messenger");
     expect(await screen.findByText("No Facebook messages yet.")).toBeInTheDocument();

@@ -89,7 +89,7 @@ describe('runFailingJobsCheck', () => {
       key: OPS_KEY,
       dedupeKey: OPS_KEY,
       refreshOnDedupe: true,
-      link: '/admin/agents?tab=queue',
+      link: '/admin/agents?tab=activity',
       count: 3,
       itemKeys: ['inbox-hygiene', 'property-enrich-backfill', 'seo-sweep'],
       subject: 'FIX: 3 scheduled jobs failing',
@@ -103,7 +103,7 @@ describe('runFailingJobsCheck', () => {
     expect(text).toContain('- inbox-hygiene: the last run failed. Last good run: Wed, Nov 4, 6:50 AM ET.');
     expect(text).toContain('- property-enrich-backfill: a deploy restart killed the last run (2 in a row). Last good run: Tue, Nov 3, 3:55 AM ET.');
     expect(text).toContain('- seo-sweep: the run that started Thu, Nov 5, 8:00 PM ET has not ended. Last good run: Wed, Nov 4, 8:05 PM ET.');
-    expect(text).toContain('Agents → Queue shows the last error of each job.');
+    expect(text).toContain('Agents → Runs shows the last error of each job.');
     expect(text).toContain('A run that a deploy restart killed did not finish its work.');
     // The stored error can hold customer data: it stays on the Queue tab.
     expect(args.text).not.toContain('Timeout acquiring');
