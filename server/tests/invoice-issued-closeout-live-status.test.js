@@ -55,17 +55,27 @@ describe('isReportAfterPayHoldSkippedService (owner 2026-12-02 close quick calls
     }
   });
 
-  test('skips quick-call serviceKeys (bee/wasp, mud dauber, web sweep) on profile or visit snapshot', () => {
-    for (const key of ['bee_wasp_removal', 'mud_dauber_removal', 'area_addon_web_sweep']) {
-      expect(isReportAfterPayHoldSkippedService({ serviceKey: key })).toBe(true);
-      expect(isReportAfterPayHoldSkippedService({ serviceKey: null }, { service_key_snapshot: key })).toBe(true);
+  test('skips quick-call serviceKeys (bee/wasp, mud dauber, web sweep, trapping/exclusion/sanitation) even when findingsType is null', () => {
+    for (const key of [
+      'bee_wasp_removal',
+      'mud_dauber_removal',
+      'area_addon_web_sweep',
+      'rodent_trapping',
+      'wildlife_trapping',
+      'rodent_exclusion_only',
+      'rodent_sanitation_standard',
+      'trap_only_retainer_monthly',
+    ]) {
+      expect(isReportAfterPayHoldSkippedService({ serviceKey: key, findingsType: null })).toBe(true);
+      expect(isReportAfterPayHoldSkippedService({ serviceKey: null, findingsType: null }, { service_key_snapshot: key })).toBe(true);
     }
   });
 
-  test('falls back to service_type name only when no serviceKey exists', () => {
+  test('falls back to complete quick-call service_type labels only when no serviceKey exists', () => {
     expect(isReportAfterPayHoldSkippedService({}, { service_type: 'Bee / Wasp Nest Removal Service' })).toBe(true);
     expect(isReportAfterPayHoldSkippedService({}, { service_type: 'Mud Dauber Nest Removal Service' })).toBe(true);
     expect(isReportAfterPayHoldSkippedService({}, { service_type: 'Web Sweep' })).toBe(true);
+    expect(isReportAfterPayHoldSkippedService({}, { service_type: 'Web Sweep + Quarterly Pest' })).toBe(false);
     expect(isReportAfterPayHoldSkippedService({ serviceKey: 'pest_one_time' }, { service_type: 'Web Sweep' })).toBe(false);
   });
 

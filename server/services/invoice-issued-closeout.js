@@ -306,8 +306,26 @@ const REPORT_AFTER_PAY_SKIP_SERVICE_KEYS = new Set([
   'bee_wasp_removal',
   'mud_dauber_removal',
   'area_addon_web_sweep',
+  'rodent_trapping',
+  'rodent_trapping_followup',
+  'rodent_trapping_exclusion',
+  'rodent_trapping_sanitation',
+  'rodent_trapping_exclusion_sanitation',
+  'rodent_exclusion',
+  'rodent_exclusion_only',
+  'rodent_wire_mesh',
+  'rodent_bird_box',
+  'rodent_dead_animal_removal',
+  'rodent_sanitation_light',
+  'rodent_sanitation_standard',
+  'rodent_sanitation_heavy',
+  'rodent_trap_check_additional',
+  'trap_only_retainer_monthly',
+  'trap_only_retainer_plus',
+  'trap_only_retainer_standard',
+  'wildlife_trapping',
 ]);
-const REPORT_AFTER_PAY_SKIP_NAME_RE = /^(?:bee\s*\/\s*wasp\s+nest\s+removal|mud\s+dauber\s+nest\s+removal|web\s+sweep)\b/i;
+const REPORT_AFTER_PAY_SKIP_NAME_RE = /^(?:bee\s*\/\s*wasp\s+nest\s+removal|mud\s+dauber\s+nest\s+removal|web\s+sweep)(?:\s+service)?$/i;
 
 function isReportAfterPayHoldSkippedService(profile, visit = null) {
   if (profile?.findingsType && REPORT_AFTER_PAY_SKIP_FINDINGS_TYPES.has(String(profile.findingsType))) return true;
