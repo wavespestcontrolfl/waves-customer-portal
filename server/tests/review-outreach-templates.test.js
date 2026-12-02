@@ -3,6 +3,7 @@ const {
   DEFAULT_SEQUENCE_PLAN,
   RECURRING_SEQUENCE_PLAN,
   MULTI_TREATMENT_FIRST_PLAN,
+  YEARLY_SEQUENCE_PLAN,
   NO_LINK_TEMPLATE_KEYS,
   CAP_EXEMPT_TEMPLATE_KEYS,
   ASK_TOUCH_SQL,
@@ -140,6 +141,7 @@ describe('review outreach templates', () => {
     expect(isDay0ControlledAsk({ sequenceStep: 0, channel: 'sms', templateId: 'friendly_ask' })).toBe(true);
     expect(isDay0ControlledAsk({ sequenceStep: 0, channel: 'sms', templateId: null })).toBe(true);
     expect(isDay0ControlledAsk({ sequenceStep: 0, channel: 'sms', templateId: 'first_treatment_ask' })).toBe(false);
+    expect(isDay0ControlledAsk({ sequenceStep: 0, channel: 'sms', templateId: 'yearly_ask' })).toBe(false);
     expect(isDay0ControlledAsk({ sequenceStep: 1, channel: 'sms', templateId: 'friendly_ask' })).toBe(false);
     expect(isDay0ControlledAsk({ sequenceStep: 0, channel: 'email', templateId: 'friendly_ask' })).toBe(false);
     // Any other link-bearing ask an admin's custom plan names at step 0 is
@@ -170,5 +172,19 @@ describe('review outreach templates', () => {
   test('issue templates carry no review link', () => {
     const resolution = getOutreachTemplate('resolution_check');
     expect(resolution.body).not.toContain('{review_url}');
+  });
+
+  test('yearly loyal-customer plan uses yearly_ask (not cap-exempt) and no outreach template mentions "Google review" (owner ruling 2026-12-01)', () => {
+    expect(YEARLY_SEQUENCE_PLAN).toHaveLength(1);
+    expect(YEARLY_SEQUENCE_PLAN[0]).toMatchObject({ day: 0, channel: 'sms', templateKey: 'yearly_ask' });
+    const yearly = getOutreachTemplate('yearly_ask');
+    expect(yearly).not.toBeNull();
+    expect(yearly.body).toContain('Another year with Waves');
+    expect(yearly.body).toContain('{review_url}');
+    expect(CAP_EXEMPT_TEMPLATE_KEYS).not.toContain('yearly_ask');
+    expect(NO_LINK_TEMPLATE_KEYS).not.toContain('yearly_ask');
+    for (const t of OUTREACH_TEMPLATES) {
+      expect(t.body).not.toMatch(/google\s+review/i);
+    }
   });
 });

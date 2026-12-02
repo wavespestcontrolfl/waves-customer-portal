@@ -39,7 +39,7 @@ const OPS_KEY = 'failing-jobs-check';
 const RECENT_RUN_DAYS = 8;
 const RECENT_RUN_MS = RECENT_RUN_DAYS * 24 * 60 * 60 * 1000;
 const NO_GOOD_RUN_MS = 2 * 60 * 60 * 1000;
-const QUEUE_LINK = '/admin/agents?tab=queue';
+const QUEUE_LINK = '/admin/agents?tab=activity';
 const OPS_INBOX = 'contact@wavespestcontrol.com';
 const fromEmail = () => process.env.SENDGRID_FROM_EMAIL || OPS_INBOX;
 const FROM_NAME = process.env.SENDGRID_FROM_NAME || 'Waves Pest Control';
@@ -102,7 +102,7 @@ function composeDigest(items) {
   const n = items.length;
   const jobs = `scheduled job${n === 1 ? '' : 's'}`;
   const url = `${adminPortalUrl()}${QUEUE_LINK}`;
-  const notes = ['Agents → Queue shows the last error of each job.'];
+  const notes = ['Agents → Runs shows the last error of each job.'];
   if (items.some((i) => i.kind === 'killed')) {
     notes.push('A run that a deploy restart killed did not finish its work. The job runs again at its next scheduled time.');
   }
@@ -124,7 +124,7 @@ function composeDigest(items) {
       `<p>${esc(intro)}</p>`,
       `<ul style="margin:0 0 12px 18px;padding:0;">${items.map((i) => `<li style="margin:0 0 6px 0;"><strong>${esc(i.job)}</strong>: ${esc(describeJob(i))}</li>`).join('')}</ul>`,
       `<p>${esc(notes.join(' '))}</p>`,
-      `<p><a href="${esc(url)}">Open Agents → Queue</a></p>`,
+      `<p><a href="${esc(url)}">Open Agents → Runs</a></p>`,
     ].join('\n'),
   };
 }

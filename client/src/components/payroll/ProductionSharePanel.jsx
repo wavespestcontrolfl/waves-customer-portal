@@ -33,6 +33,62 @@ export function percentToBps(text) {
 }
 const bpsToPercent = bps => String(Number(bps) / 100);
 const centsToPlain = cents => (Number(cents) / 100).toFixed(2);
+const initCents = (current, key) => (current?.[key] != null ? centsToPlain(current[key]) : '');
+const initPercent = (current, key) => (current?.[key] != null ? bpsToPercent(current[key]) : '');
+
+const TECH1_WATERFALL_DEFAULTS = {
+  rate: '22',
+  barType: 'per_shift',
+  bar: '1045.45',
+  tier1Cap: '1250.00',
+  tier2Rate: '15',
+  tier2Cap: '1625.00',
+  tier3Rate: '10',
+  singleStopCap: '450.00',
+  singleStopExcessRate: '10',
+  callbackValue: '139.75',
+};
+
+function parseOptionalField(text, hadCurrent, parser, maxValue = Infinity) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return { ok: true, value: hadCurrent ? null : undefined };
+  const parsed = parser(trimmed);
+  if (parsed == null || parsed > maxValue) return { ok: false, value: null };
+  return { ok: true, value: parsed };
+}
+
+function validateWaterfallRules(resolved, barCents) {
+  const checks = [
+    [(resolved.tier1CapCents == null) !== (resolved.tier2RateBps == null), 'Enter both the Tier 1 cap and the Tier 2 rate, or leave both empty.'],
+    [(resolved.tier2CapCents == null) !== (resolved.tier3RateBps == null), 'Enter both the Tier 2 cap and the Tier 3 rate, or leave both empty.'],
+    [resolved.tier2CapCents != null && resolved.tier1CapCents == null, 'Set Tier 1 cap and Tier 2 rate before setting Tier 2 cap and Tier 3 rate.'],
+    [resolved.tier1CapCents != null && barCents != null && resolved.tier1CapCents < barCents, 'The Tier 1 cap cannot be less than the bar.'],
+    [resolved.tier2CapCents != null && resolved.tier1CapCents != null && resolved.tier2CapCents < resolved.tier1CapCents, 'The Tier 2 cap cannot be less than the Tier 1 cap.'],
+    [(resolved.singleStopCapCents == null) !== (resolved.singleStopExcessRateBps == null), 'Enter both the single-stop cap and its excess rate, or leave both empty.'],
+  ];
+  const failed = checks.find(([bad]) => bad);
+  return failed ? failed[1] : null;
+}
+
+function resolveWaterfallPayload(fields, current, barCents) {
+  const specs = [
+    ['tier1CapCents', fields.tier1Cap, dollarsToCents, Infinity, 'Tier 1 cap must be a dollar amount.'],
+    ['tier2RateBps', fields.tier2Rate, percentToBps, 10000, 'Tier 2 rate must be a percentage up to 100%.'],
+    ['tier2CapCents', fields.tier2Cap, dollarsToCents, Infinity, 'Tier 2 cap must be a dollar amount.'],
+    ['tier3RateBps', fields.tier3Rate, percentToBps, 10000, 'Tier 3 rate must be a percentage up to 100%.'],
+    ['singleStopCapCents', fields.singleStopCap, dollarsToCents, Infinity, 'Single-stop cap must be a dollar amount.'],
+    ['singleStopExcessRateBps', fields.singleStopExcessRate, percentToBps, 10000, 'Single-stop excess rate must be a percentage up to 100%.'],
+  ];
+  const patch = {};
+  const resolved = {};
+  for (const [key, raw, parser, maxValue, invalidMessage] of specs) {
+    const parsed = parseOptionalField(raw, current?.[key] != null, parser, maxValue);
+    if (!parsed.ok) return { error: invalidMessage, patch: {} };
+    if (parsed.value !== undefined) patch[key] = parsed.value;
+    resolved[key] = parsed.value === undefined ? null : parsed.value;
+  }
+  return { error: validateWaterfallRules(resolved, barCents), patch };
+}
 
 function SettingsForm({ call, technicians, technicianId, weekStart, current, generation, onSaved }) {
   const [scope, setScope] = useState('technician');
@@ -40,6 +96,12 @@ function SettingsForm({ call, technicians, technicianId, weekStart, current, gen
   const [barType, setBarType] = useState(current ? current.barType : 'per_shift');
   const [bar, setBar] = useState(current ? centsToPlain(current.barCents) : '');
   const [callbackValue, setCallbackValue] = useState(current ? centsToPlain(current.callbackStopValueCents) : '');
+  const [tier1Cap, setTier1Cap] = useState(() => initCents(current, 'tier1CapCents'));
+  const [tier2Rate, setTier2Rate] = useState(() => initPercent(current, 'tier2RateBps'));
+  const [tier2Cap, setTier2Cap] = useState(() => initCents(current, 'tier2CapCents'));
+  const [tier3Rate, setTier3Rate] = useState(() => initPercent(current, 'tier3RateBps'));
+  const [singleStopCap, setSingleStopCap] = useState(() => initCents(current, 'singleStopCapCents'));
+  const [singleStopExcessRate, setSingleStopExcessRate] = useState(() => initPercent(current, 'singleStopExcessRateBps'));
   const [fromWeek, setFromWeek] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -47,8 +109,28 @@ function SettingsForm({ call, technicians, technicianId, weekStart, current, gen
   const rateBps = percentToBps(rate);
   const barCents = dollarsToCents(bar);
   const callbackCents = dollarsToCents(callbackValue);
-  const ready = rateBps != null && rateBps <= 10000 && barCents != null && callbackCents != null;
+  const waterfall = resolveWaterfallPayload(
+    { tier1Cap, tier2Rate, tier2Cap, tier3Rate, singleStopCap, singleStopExcessRate },
+    current,
+    barCents,
+  );
+  const ready = rateBps != null && rateBps <= 10000 && barCents != null && callbackCents != null && !waterfall.error;
   const who = (technicians || []).find(tech => tech.id === technicianId);
+
+  function loadTech1Defaults() {
+    setRate(TECH1_WATERFALL_DEFAULTS.rate);
+    setBarType(TECH1_WATERFALL_DEFAULTS.barType);
+    setBar(TECH1_WATERFALL_DEFAULTS.bar);
+    setTier1Cap(TECH1_WATERFALL_DEFAULTS.tier1Cap);
+    setTier2Rate(TECH1_WATERFALL_DEFAULTS.tier2Rate);
+    setTier2Cap(TECH1_WATERFALL_DEFAULTS.tier2Cap);
+    setTier3Rate(TECH1_WATERFALL_DEFAULTS.tier3Rate);
+    setSingleStopCap(TECH1_WATERFALL_DEFAULTS.singleStopCap);
+    setSingleStopExcessRate(TECH1_WATERFALL_DEFAULTS.singleStopExcessRate);
+    if (!String(callbackValue || '').trim()) setCallbackValue(TECH1_WATERFALL_DEFAULTS.callbackValue);
+    setError('');
+    setMessage('');
+  }
 
   async function save(event) {
     event.preventDefault();
@@ -62,6 +144,7 @@ function SettingsForm({ call, technicians, technicianId, weekStart, current, gen
           technicianId: scope === 'default' ? null : technicianId,
           ...(fromWeek ? { fromWeek } : {}),
           rateBps, barType, barCents, callbackStopValueCents: callbackCents,
+          ...waterfall.patch,
         },
       });
       setMessage('Saved. A pay run uses these numbers for the weeks they apply to, when the production share is turned on for pay runs.');
@@ -102,9 +185,29 @@ function SettingsForm({ call, technicians, technicianId, weekStart, current, gen
       <Field label="From the week of (a Monday, empty = this week)">
         <Input type="date" value={fromWeek} onChange={event => setFromWeek(event.target.value)} />
       </Field>
+      <Field label={barType === 'per_shift' ? 'Tier 1 cap per shift ($)' : 'Tier 1 cap for the week ($)'}>
+        <Input inputMode="decimal" autoComplete="off" value={tier1Cap} onChange={event => setTier1Cap(event.target.value)} />
+      </Field>
+      <Field label="Tier 2 rate (%)">
+        <Input inputMode="decimal" autoComplete="off" value={tier2Rate} onChange={event => setTier2Rate(event.target.value)} />
+      </Field>
+      <Field label={barType === 'per_shift' ? 'Tier 2 cap per shift ($)' : 'Tier 2 cap for the week ($)'}>
+        <Input inputMode="decimal" autoComplete="off" value={tier2Cap} onChange={event => setTier2Cap(event.target.value)} />
+      </Field>
+      <Field label="Tier 3 rate (%)">
+        <Input inputMode="decimal" autoComplete="off" value={tier3Rate} onChange={event => setTier3Rate(event.target.value)} />
+      </Field>
+      <Field label="Single-stop ticket cap ($)">
+        <Input inputMode="decimal" autoComplete="off" value={singleStopCap} onChange={event => setSingleStopCap(event.target.value)} />
+      </Field>
+      <Field label="Over-cap stop rate (%)">
+        <Input inputMode="decimal" autoComplete="off" value={singleStopExcessRate} onChange={event => setSingleStopExcessRate(event.target.value)} />
+      </Field>
     </div>
+    {waterfall.error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{waterfall.error}</p>}
     <div className="flex flex-wrap items-center gap-2">
       <Button type="submit" disabled={busy || !ready}>Save numbers</Button>
+      <Button type="button" variant="secondary" disabled={busy} onClick={loadTech1Defaults}>Load Tech I Waterfall defaults</Button>
       {message && <span role="status" className="text-ui-caption text-zinc-900">{message}</span>}
       {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
     </div>
@@ -281,8 +384,33 @@ function RefundTakeBacks({ call, preview, generation, onChanged }) {
   </div>;
 }
 
+function WaterfallBreakdown({ preview }) {
+  const hasTiers = preview.tier1CapCents != null;
+  const hasExcess = preview.singleStopCapCents != null && Number(preview.singleStopExcessCents) > 0;
+  if (!hasTiers && !hasExcess) return null;
+  const s = preview.settings || {};
+  const parts = [];
+  if (hasTiers) {
+    parts.push(`Tier 1 (${bpsToPercent(s.rateBps || 0)}%): ${centsToDollars(preview.tier1ShareCents || 0)}`);
+    if (Number(preview.tier2Cents) > 0 && s.tier2RateBps != null) {
+      parts.push(`Tier 2 (${bpsToPercent(s.tier2RateBps)}%): ${centsToDollars(preview.tier2ShareCents || 0)}`);
+    }
+    if (preview.tier2CapCents != null && Number(preview.tier3Cents) > 0 && s.tier3RateBps != null) {
+      parts.push(`Tier 3 (${bpsToPercent(s.tier3RateBps)}%): ${centsToDollars(preview.tier3ShareCents || 0)}`);
+    }
+  }
+  if (hasExcess && s.singleStopExcessRateBps != null) {
+    parts.push(`Over ${centsToDollars(preview.singleStopCapCents)}/stop (${bpsToPercent(s.singleStopExcessRateBps)}%): ${centsToDollars(preview.singleStopExcessShareCents || 0)}`);
+  }
+  if (!parts.length) return null;
+  return <p className="m-0 text-ui-caption text-ink-secondary" aria-label="Waterfall share breakdown">
+    {parts.join(' · ')}
+  </p>;
+}
+
 function PreviewNotes({ preview }) {
   return <>
+        <WaterfallBreakdown preview={preview} />
         {preview.recordedNoProductionShare && <p role="status" className="m-0 text-ui-caption text-ink-secondary">
           A final pay check covers this week, and it recorded no production share. Nothing is worked out here for the week.
         </p>}

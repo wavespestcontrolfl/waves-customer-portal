@@ -1000,11 +1000,14 @@ const VIEWS = [
 
 const ADMIN_ONLY_VIEWS = new Set(["intelligence", "map"]);
 
+// Map and Opportunities stay openable by ?view=map / ?view=intelligence
+// bookmarks, but hidden from the visible Customers header (owner 2026-12-01).
+const HIDDEN_CUSTOMER_VIEWS = new Set(["map", "intelligence"]);
+
 function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin }) {
   const density = useUiDensity();
-  // The Map plots stored coordinates, which the server withholds from a technician: its Map is always empty.
-  const views = VIEWS.filter((v) => isAdmin || !ADMIN_ONLY_VIEWS.has(v.key));
-  const activeConfig = views.find((v) => v.key === view) || views[0];
+  const views = VIEWS.filter((v) => !HIDDEN_CUSTOMER_VIEWS.has(v.key) && (isAdmin || !ADMIN_ONLY_VIEWS.has(v.key)));
+  const activeConfig = VIEWS.find((v) => v.key === view) || views[0];
 
   return (
     <AdminCommandHeader

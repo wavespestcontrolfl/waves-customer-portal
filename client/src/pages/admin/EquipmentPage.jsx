@@ -159,6 +159,9 @@ function normalizeEquipmentTab(value) {
 // owner-only under the 2026-08-25 role lockdown. Techs keep assets,
 // maintenance, calibrations, and tank mixes.
 const OWNER_ONLY_EQUIPMENT_TABS = new Set(["job-costs", "analytics"]);
+// Hidden from the visible tab strip (owner 2026-12-01); direct ?tab= bookmarks
+// still open Mixes, Jobs, and Analytics for authorized logins.
+const HIDDEN_EQUIPMENT_GROUPS = new Set(["tank-mixes", "costs"]);
 export default function EquipmentPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   // Server-verified role from the shell's Outlet context (never localStorage).
@@ -168,7 +171,9 @@ export default function EquipmentPage() {
     const normalized = normalizeEquipmentTab(value);
     return !isAdminRole && OWNER_ONLY_EQUIPMENT_TABS.has(normalized) ? "assets" : normalized;
   };
-  const visibleGroups = EQUIPMENT_TAB_GROUPS.filter(g => isAdminRole || !g.tabs.every(t => OWNER_ONLY_EQUIPMENT_TABS.has(t)));
+  const visibleGroups = EQUIPMENT_TAB_GROUPS.filter(
+    g => !HIDDEN_EQUIPMENT_GROUPS.has(g.key) && (isAdminRole || !g.tabs.every(t => OWNER_ONLY_EQUIPMENT_TABS.has(t))),
+  );
   const [tab, setTab] = useState(() => normalizeForRole(searchParams.get("tab")));
   const [toast, setToast] = useState("");
   const [editing, setEditing] = useState(null);

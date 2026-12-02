@@ -66,10 +66,8 @@ import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
 import { STATIC_COMPOSER_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause } from "../../lib/composerLinks";
 import {
-  Bell,
   Bot,
   FileText,
-  Headphones,
   Inbox,
   Loader2,
   Link2,
@@ -89,8 +87,7 @@ import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
-import { SmsTemplatesTabV2, CSRCoachTabV2 } from "./CommunicationsTabsV2";
-import PushSettingsV2 from "../../components/admin/PushSettingsV2";
+import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
 
@@ -325,35 +322,22 @@ function findKnownWavesNumber(value) {
 }
 
 const TABS = [
-  // Automations and Triage are owner-only (technician allow-list, 2026-10-02):
-  // their notification-events / triage routes are admin-only server-side.
-  {
-    key: "events",
-    label: "Automations",
-    Icon: Zap,
-    adminOnly: true,
-  },
+  // Primary tabs first so the top bar stays on Texts (SMS), Calls, Email + More.
   { key: "sms", label: "SMS", Icon: MessageSquare },
-  { key: "email", label: "Email", Icon: Mail, adminOnly: true },
   // Calls are owner-only (2026-10-02): a technician login gets no customer
   // calls — no call list, audio or transcript. The server refuses the reads.
   { key: "calls", label: "Calls", Icon: PhoneCall, adminOnly: true },
-  { key: "triage", label: "Triage", Icon: Inbox, adminOnly: true },
+  { key: "email", label: "Email", Icon: Mail, adminOnly: true },
   // Open promises across calls (call_commitments) — staff-wide.
   { key: "owed", label: "Promises", Icon: ClipboardList },
-  // Management tabs below are owner-only (2026-08-25 role lockdown):
-  // template/routing/notification CONFIG and staff-performance scoring are
-  // not day-to-day comms work. SMS and Promises stay staff-wide.
+  // Triage stays routable via #tab=triage for future office staff & alerts,
+  // but hidden from the visible menu strip (owner 2026-12-01).
+  { key: "triage", label: "Triage", Icon: Inbox, adminOnly: true, hiddenFromNav: true },
+  // Management tabs below are owner-only (2026-08-25 role lockdown).
   {
     key: "templates",
     label: "Templates",
     Icon: FileText,
-    adminOnly: true,
-  },
-  {
-    key: "csr",
-    label: "Coach",
-    Icon: Headphones,
     adminOnly: true,
   },
   {
@@ -363,12 +347,13 @@ const TABS = [
     adminOnly: true,
   },
   {
-    key: "notifications",
-    label: "Notifications",
-    Icon: Bell,
+    key: "events",
+    label: "Automations",
+    Icon: Zap,
     adminOnly: true,
   },
 ];
+const PRIMARY_TAB_KEYS = new Set(["sms", "calls", "email"]);
 // The Portal and Messenger tabs. Each summary endpoint's count rides in the tab label. Listed in
 // nav-insertion order: `after` names the anchor tabs, the first one present wins.
 //  - Portal: what customers asked for inside the customer portal and nobody answered.
@@ -4713,10 +4698,29 @@ export default function CommunicationsPageV2() {
   // raw hash links from NotificationEventsTabV2 that bypass router navigation.
   useRenderedTabBeacon("/admin/communications", usageLeafFor(activeTab, templateKind));
 
+  const visibleNavSections = useMemo(
+    () => navSections.filter((t) => !t.hiddenFromNav),
+    [navSections],
+  );
+  const primaryNavSections = useMemo(
+    () => visibleNavSections.filter((t) => PRIMARY_TAB_KEYS.has(t.key)),
+    [visibleNavSections],
+  );
+  const overflowNavSections = useMemo(
+    () => visibleNavSections.filter((t) => !PRIMARY_TAB_KEYS.has(t.key)),
+    [visibleNavSections],
+  );
+
   const navigation = {
-    title: "Communications", icon: MessageSquare, sections: navSections,
-    activeKey: activeTab, onSectionChange: selectTab,
-    ariaLabel: "Communications section", navGridClassName: "grid-cols-2 md:grid-cols-7",
+    title: "Communications",
+    icon: MessageSquare,
+    sections: primaryNavSections,
+    overflowSections: overflowNavSections,
+    overflowLabel: "More",
+    activeKey: activeTab,
+    onSectionChange: selectTab,
+    ariaLabel: "Communications section",
+    navGridClassName: "grid-cols-2 md:grid-cols-4",
   };
 
   return (
@@ -4752,9 +4756,7 @@ export default function CommunicationsPageV2() {
             )}
           </>
         )}
-        {activeTab === "csr" && <CSRCoachTabV2 />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
-        {activeTab === "notifications" && <PushSettingsV2 />}
       </Suspense>
     </div>
   );

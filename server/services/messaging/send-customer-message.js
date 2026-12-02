@@ -504,8 +504,18 @@ async function recheckVerifiedSuppression(sendInput, policy, dbh) {
     const state = await loadSuppressionState(sendInput, {}, dbh);
     return await checkSuppression(sendInput, policy, state);
   } catch (err) {
-    return { ok: false, code: 'SUPPRESSION_LOOKUP_FAILED', reason: `Suppression state could not be re-read: ${err.message}`,
-      retryable: true, deliveryOutcome: 'not_sent' };
+    const schedulable = Boolean(sendInput.metadata?.billingDeliveryLeg || policy.requireVerifiedSuppressionForNoPrefs);
+    return {
+      ok: false,
+      code: 'SUPPRESSION_LOOKUP_FAILED',
+      reason: `Suppression state could not be re-read: ${err.message}`,
+      retryable: true,
+      deliveryOutcome: 'not_sent',
+      ...(schedulable ? {
+        deferred: true,
+        nextAllowedAt: new Date(Date.now() + DEFAULT_PROVIDER_RETRY_DELAY_MS).toISOString(),
+      } : {}),
+    };
   }
 }
 
@@ -897,6 +907,9 @@ async function sendCustomerMessageCore(input) {
     : sendInput;
   contactState = await loadSuppressionState(suppressionInput, contactState);
   if (!suppressionInput.to && sendInput.metadata?.billingDeliveryLeg) contactState.suppressionLoaded = true;
+  if (sendInput.channel === 'sms' && Boolean(sendInput.to) && !contactState?.prefs && ['customer', 'lead', 'applicant'].includes(sendInput.audience)) {
+    policy = { ...policy, requireVerifiedSuppression: true, requireVerifiedSuppressionForNoPrefs: true };
+  }
   const BillingRouting = require('./billing-channel-routing');
   const { explicitBillingChannels } = require('../billing-delivery-channels');
   const billingCategory = BillingRouting.billingDeliveryCategory(sendInput);

@@ -159,40 +159,33 @@ describe('PR B1: Call-to-Truck Brief (structured-only, report-safe & ANI-verifie
     expect(brief.length).toBeLessThanOrEqual(MAX_BRIEF_CHARS);
   });
 
-  test('enforces GATE_CALL_ENRICH_CODES_REQUIRE_ANI synchronously using pre-loaded customerPrimaryPhone (zero DB query inside booking trx)', () => {
-    const priorGate = process.env.GATE_CALL_ENRICH_CODES_REQUIRE_ANI;
-    process.env.GATE_CALL_ENRICH_CODES_REQUIRE_ANI = 'true';
-    try {
-      const baseInput = {
-        customerPrimaryPhone: '+19415550100',
-        v2Extraction: {
-          service_request: { pests_observed: [{ pest_type: 'ghost_ants', location_on_property: 'kitchen' }] },
-        },
-        catalogServiceName: 'One-Time Pest Control Service',
-        isAssessmentBooking: false,
-        isReService: false,
-      };
+  test('enforces caller-ANI primary-phone verification synchronously using pre-loaded customerPrimaryPhone (zero DB query inside booking trx)', () => {
+    const baseInput = {
+      customerPrimaryPhone: '+19415550100',
+      v2Extraction: {
+        service_request: { pests_observed: [{ pest_type: 'ghost_ants', location_on_property: 'kitchen' }] },
+      },
+      catalogServiceName: 'One-Time Pest Control Service',
+      isAssessmentBooking: false,
+      isReService: false,
+    };
 
-      const unverified = resolveCallToTruckBriefForBooking({ ...baseInput, callerAni: '+19415559999' });
-      expect(unverified).toBe('Pests: ghost ants');
-      expect(unverified).not.toContain('kitchen');
+    const unverified = resolveCallToTruckBriefForBooking({ ...baseInput, callerAni: '+19415559999' });
+    expect(unverified).toBe('Pests: ghost ants');
+    expect(unverified).not.toContain('kitchen');
 
-      const unverifiedNoPests = resolveCallToTruckBriefForBooking({
-        customerPrimaryPhone: '+19415550100',
-        callerAni: '+19415559999',
-        v2Extraction: {},
-        catalogServiceName: 'One-Time Pest Control Service',
-        isAssessmentBooking: false,
-        isReService: false,
-      });
-      expect(unverifiedNoPests).toBe('Requested: One-Time Pest Control Service');
+    const unverifiedNoPests = resolveCallToTruckBriefForBooking({
+      customerPrimaryPhone: '+19415550100',
+      callerAni: '+19415559999',
+      v2Extraction: {},
+      catalogServiceName: 'One-Time Pest Control Service',
+      isAssessmentBooking: false,
+      isReService: false,
+    });
+    expect(unverifiedNoPests).toBe('Requested: One-Time Pest Control Service');
 
-      const verified = resolveCallToTruckBriefForBooking({ ...baseInput, callerAni: '(941) 555-0100' });
-      expect(verified).toBe('Pests: ghost ants (kitchen)');
-    } finally {
-      if (priorGate === undefined) delete process.env.GATE_CALL_ENRICH_CODES_REQUIRE_ANI;
-      else process.env.GATE_CALL_ENRICH_CODES_REQUIRE_ANI = priorGate;
-    }
+    const verified = resolveCallToTruckBriefForBooking({ ...baseInput, callerAni: '(941) 555-0100' });
+    expect(verified).toBe('Pests: ghost ants (kitchen)');
   });
 
   test('Assessment booking keeps structured pests without leaking catalog fallback; re-service omits generic Requested fallback', () => {

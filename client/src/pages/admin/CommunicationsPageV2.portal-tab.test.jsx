@@ -48,21 +48,23 @@ function mount(role, entry = "/admin/communications") {
 
 const summaryCalls = () => fetch.mock.calls.filter(([url]) => String(url).includes("/admin/portal-inbox/summary"));
 
+const openMore = () => fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+
 describe("Communications Portal tab", () => {
-  it("shows with the open count in its label, right after Triage", async () => {
+  it("shows inside More with the open count in its label", async () => {
     mount("admin");
-    const tab = await screen.findByRole("button", { name: "Portal (5)" });
-    expect(tab.previousElementSibling).toHaveTextContent("Triage");
+    await screen.findByText("Synthetic customer text");
+    await waitFor(() => expect(summaryCalls()).toHaveLength(1));
+    openMore();
+    expect(await screen.findByRole("menuitem", { name: "Portal (5)" })).toBeInTheDocument();
     expect(summaryCalls()).toHaveLength(1);
   });
 
   it("lands on the Portal tab from a #tab=portal deep link, and the label follows the list", async () => {
-    // MemoryRouter does not write window.location, which the page's hash sync reads.
     window.location.hash = "#tab=portal";
     mount("admin", "/admin/communications#tab=portal");
     expect(await screen.findByText(/Nothing open/)).toBeInTheDocument();
-    // The list holds no open items, so the label count follows it down to zero.
-    expect(await screen.findByRole("button", { name: "Portal" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "More (Portal)" })).toBeInTheDocument();
     window.location.hash = "";
   });
 
@@ -91,7 +93,7 @@ describe("Communications Portal tab", () => {
     expect(screen.queryByRole("button", { name: /^Portal/ })).not.toBeInTheDocument();
   });
 
-  it("shows with no count when the summary cannot be read", async () => {
+  it("shows inside More with no count when the summary cannot be read", async () => {
     fetch.mockImplementation(async (url) => {
       const path = new URL(String(url), "http://localhost").pathname;
       if (path.endsWith("/admin/portal-inbox/summary")) return new Response("{}", { status: 500 });
@@ -99,7 +101,8 @@ describe("Communications Portal tab", () => {
     });
     mount("admin");
     await waitFor(() => expect(summaryCalls()).toHaveLength(1));
-    expect(await screen.findByRole("button", { name: "Portal" })).toBeInTheDocument();
+    openMore();
+    expect(await screen.findByRole("menuitem", { name: "Portal" })).toBeInTheDocument();
   });
 
   it("refreshes tab badges when a mutation happens in PortalInboxTabV2", async () => {

@@ -497,14 +497,19 @@ function handoffWait(row) {
  * The gate is off (the kill switch): the agent drafts again and no terminal
  * work is asked for, so every open terminal item is closed. No GitHub read.
  */
-async function closeTerminalItems({ now = new Date(), deps = {} } = {}) {
+async function closeTerminalItems({
+  now = new Date(),
+  deps = {},
+  reason = 'terminal_writer_off',
+  resolution = 'Cleared: the portal writes these drafts itself again',
+} = {}) {
   const episodes = deps.episodes || require('../admin-alert-episodes');
   const conn = deps.db || db;
   const open = new Set();
   for (const prefix of [ALERT_KEY_PREFIX, STALL_KEY_PREFIX]) {
     for (const key of await episodes.openAdminAlertKeys(conn, prefix)) open.add(key);
   }
-  return episodes.closeAdminAlertKeys(conn, [...open], 'terminal_writer_off', { now, resolution: 'Cleared: the portal writes these drafts itself again' });
+  return episodes.closeAdminAlertKeys(conn, [...open], reason, { now, resolution });
 }
 
 /**
@@ -576,6 +581,15 @@ function dueItemQuiet() {
 }
 
 /**
+ * Owner 2026-12-01: when the Mac blog-run job is intentionally paused, tie
+ * both the daily terminal-due item and the 2-day stalled owner bell to the
+ * pause switch so paused blog-run queues stop ringing the owner's bell.
+ */
+function terminalWriterPaused() {
+  return /^(1|true|yes|on)$/i.test(String(process.env.AUTONOMOUS_CONTENT_TERMINAL_PAUSED ?? '').trim());
+}
+
+/**
  * The owner's bell for a list the terminal stopped handling: rows that waited
  * STALL_MS on the same brief with no usable draft (two 9:15 AM runs went by,
  * so the Mac job is down or passes the rows over). One item keyed by ET date,
@@ -626,6 +640,10 @@ async function raiseTerminalStalled({ due, now, conn, episodes }) {
  * item goes to Claude's queue and the owner's bell is raiseTerminalStalled.
  */
 async function raiseTerminalDue({ now = new Date(), deps = {} } = {}) {
+  if (terminalWriterPaused()) {
+    await closeTerminalItems({ now, deps, reason: 'blog_run_paused', resolution: 'Cleared: blog-run is paused' });
+    return { due: 0, written: 0, rebrief: 0, delivered: false, paused: true };
+  }
   const { due, written, rebrief } = await awaitingTerminalDrafts({ now, deps });
   const n = due.length;
   const quiet = dueItemQuiet();
@@ -777,7 +795,7 @@ async function syncHoldQuestions({ now = new Date(), deps = {} } = {}) {
 }
 
 module.exports = {
-  terminalWriterLive, editorialReviewOnMac, runningOnMac, editorialPlanRequired, needsEditorialPlan, writesInTerminal, waitingBriefId, fetchTerminalDraft, retireTerminalDraft, draftSourceFor, cleanupConsumedDrafts, awaitingTerminalDrafts, raiseTerminalDue, closeTerminalItems, blogDraftRequested, macHoldsBlogDraft,
+  terminalWriterLive, terminalWriterPaused, editorialReviewOnMac, runningOnMac, editorialPlanRequired, needsEditorialPlan, writesInTerminal, waitingBriefId, fetchTerminalDraft, retireTerminalDraft, draftSourceFor, cleanupConsumedDrafts, awaitingTerminalDrafts, raiseTerminalDue, closeTerminalItems, blogDraftRequested, macHoldsBlogDraft,
   raiseHoldQuestion, syncHoldQuestions, holdSkipReason,
   branchFor, draftPathFor, draftProblem, holdProblem,
   AWAITS_MAC, PLAN_UNAVAILABLE, REVIEW_UNAVAILABLE, MAX_PLAN_MISSING, MAC_BRIEF_MISSING, MAC_NO_AGENT, macNoAgentSource, MAC_RECHECK_MS, recheckMs, MAC_MODEL_LANES, maxPlanAdapterCovers,

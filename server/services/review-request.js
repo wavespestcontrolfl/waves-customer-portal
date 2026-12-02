@@ -5224,7 +5224,7 @@ const ReviewService = {
     // A null draft (gate off, no grounding, model down, failed verification,
     // or a recipient who isn't the account holder) falls through to the
     // template.
-    if (actualChannel === "sms" && !persistedBody && !noLinkSend && sequenceId != null && !day0Controlled) {
+    if (actualChannel === "sms" && !persistedBody && !noLinkSend && sequenceId != null && !day0Controlled && templateId !== "yearly_ask") {
       // Identity guard (Codex P1, r1): the SMS goes to the RESOLVED service
       // contact. The account's call/SMS history only belongs to the account
       // holder — when the recipient is someone else (tenant, buyer, realtor),

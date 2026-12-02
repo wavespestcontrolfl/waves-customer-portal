@@ -397,7 +397,8 @@ describe('review sequences — cadence engine', () => {
     expect(out.ok).toBe(true);
     expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
     // Body is the friendly-ask copy, not an empty/no_template failure.
-    expect(mockSendCustomerMessage.mock.calls[0][0].body).toMatch(/quick Google review/i);
+    expect(mockSendCustomerMessage.mock.calls[0][0].body).toMatch(/share how it went/i);
+    expect(mockSendCustomerMessage.mock.calls[0][0].body).not.toMatch(/google review/i);
     expect(mock.__state.rows.review_requests[0].template_key).toBe('friendly_ask');
   });
 
@@ -4833,7 +4834,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     expect(touch.custom_body == null).toBe(true);
     expect(touch.template_key).toBe('soft_reminder');
     const sentBody = mockSendCustomerMessage.mock.calls[0][0].body;
-    expect(sentBody).toContain('quick nudge from Waves'); // soft_reminder template copy
+    expect(sentBody).toContain('Quick nudge from Waves'); // soft_reminder template copy
   });
 
   describe('controlled Day-0 composition (owner decision 2026-09-07)', () => {
@@ -4856,7 +4857,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(touch.template_key).toBe('day0_ask');
       expect(touch.custom_body == null).toBe(true);
       const sentBody = mockSendCustomerMessage.mock.calls[0][0].body;
-      expect(sentBody).toBe(`Hi Christopher2! Christopher with Waves. A Google review means a lot: https://portal.test/rate/${touch.token}`);
+      expect(sentBody).toBe(`Hi Christopher2! Christopher with Waves. Mind dropping a quick review? https://portal.test/rate/${touch.token}`);
       expect(sentBody).not.toMatch(/\btoday\b|\btonight\b|\bthis morning\b/i);
       // As sent: scheme stripped at the Twilio boundary, GSM-normalized.
       const seg = countSegments(normalizeGsmPunctuation(stripSmsUrlScheme(sentBody.replace(`https://portal.test/rate/${touch.token}`, 'https://portal.wavespestcontrol.com/l/abcde'))));
@@ -4926,7 +4927,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(result.started).toBe(true);
       const sent = mockSendCustomerMessage.mock.calls[0][0].body;
       expect(sent).not.toContain('waiting on me this morning');
-      expect(sent).toContain('A Google review means a lot');
+      expect(sent).toContain('Mind dropping a quick review?');
       const touch = mock.__state.rows.review_requests[0];
       expect(touch.template_key).toBe('day0_ask');
       expect(touch.custom_body == null).toBe(true);
@@ -4949,7 +4950,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(out.ok).toBe(true);
       const sent = mockSendCustomerMessage.mock.calls[0][0].body;
       expect(sent).not.toContain('waiting on me this morning');
-      expect(sent).toContain('A quick Google review would help us a lot');
+      expect(sent).toContain('Got a sec to share how it went?');
       expect(mock.__state.rows.review_requests[0].template_key).toBe('friendly_ask');
       // #5682 r6: the review page is told this request carried the fixed text, not the draft
       const fixed = mock.__state.rows.review_requests[0];
@@ -5161,7 +5162,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       expect(mockDraftTechVoice).toHaveBeenCalledTimes(1);
       const touch = mock.__state.rows.review_requests[0];
       expect(touch.template_key).toBe('day0_ask');
-      expect(mockSendCustomerMessage.mock.calls[0][0].body).toContain('A Google review means a lot');
+      expect(mockSendCustomerMessage.mock.calls[0][0].body).toContain('Mind dropping a quick review?');
     });
 
     test('no technician on the record → the company signs, never "Your tech with Waves"', async () => {
@@ -5174,7 +5175,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
       expect(result.started).toBe(true);
       const sentBody = mockSendCustomerMessage.mock.calls[0][0].body;
-      expect(sentBody).toContain("Hi Mae! It's Waves. A Google review means a lot");
+      expect(sentBody).toContain("Hi Mae! It's Waves. Mind dropping a quick review?");
       expect(sentBody).not.toContain('Your tech');
     });
 
@@ -5240,7 +5241,36 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
       expect(out.sent).toBe(1);
       expect(mock.__state.rows.review_requests[0].template_key).toBe('first_treatment_ask');
-      expect(mockSendCustomerMessage.mock.calls[0][0].body).toContain("First treatment's done");
+      expect(mockSendCustomerMessage.mock.calls[0][0].body).toContain('First visit done');
+    });
+
+    test('yearly_ask keeps its anniversary template and never invokes the AI drafter (owner ruling 2026-12-01)', async () => {
+      mockGates.reviewAskPersonalized = true;
+      mockGates.reviewAskTechVoice = false;
+      mockDraftAskBody.mockResolvedValue('SHOULD NOT BE USED {review_url}');
+      const mock = makeMock({
+        customers: [{ id: 'yr-1', first_name: 'Sam', last_name: 'R', phone: '+19410000099', nearest_location_id: 'venice' }],
+        review_sequences: [{
+          id: 'seq-yr1', customer_id: 'yr-1', status: 'active', current_step: 0, touches_sent: 0, started_by: 'yearly',
+          plan: JSON.stringify([{ day: 0, channel: 'sms', templateKey: 'yearly_ask', notAfter: new Date(Date.now() + 86400000).toISOString() }]),
+          started_at: new Date(Date.now() - 3600000), next_run_at: new Date(Date.now() - 60000),
+        }],
+      });
+      db.mockImplementation(mock);
+      const prevYearly = mockGates.reviewYearlyAsk;
+      mockGates.reviewYearlyAsk = true;
+      try {
+        const out = await ReviewService.processReviewSequences();
+        expect(out.sent).toBe(1);
+        expect(mockDraftAskBody).not.toHaveBeenCalled();
+        expect(mockDraftTechVoice).not.toHaveBeenCalled();
+        expect(mock.__state.rows.review_requests[0].template_key).toBe('yearly_ask');
+        const body = mockSendCustomerMessage.mock.calls[0][0].body;
+        expect(body).toContain("Hi Sam! Another year with Waves - thanks for sticking with us! Mind sharing how we've done?");
+        expect(body).not.toMatch(/google review/i);
+      } finally {
+        mockGates.reviewYearlyAsk = prevYearly;
+      }
     });
 
     test('a quiet-hours retry through sendSMS signs the Day-0 ask the same way: first name with Waves, else the company (codex #4139 r1)', async () => {
@@ -5560,7 +5590,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
   });
 
   test('a retried reminder step reuses the previously persisted draft instead of re-drafting', async () => {
-    const priorDraft = 'Hi Stan, hope the ants stayed gone. A quick Google review: {review_url}';
+    const priorDraft = 'Hi Stan, hope the ants stayed gone. Drop a quick review: {review_url}';
     const mock = makeMock(reminderStepFixture('seq-rt', { id: 'rt-1', first_name: 'Stan', last_name: 'P', phone: '+19410000061', nearest_location_id: 'bradenton' }, {
       // A prior attempt already drafted + persisted for this step (send deferred).
       review_requests: [{ id: 'rr-rt', sequence_id: 'seq-rt', sequence_step: 1, customer_id: 'rt-1', channel: 'sms', custom_body: priorDraft, status: 'deferred', created_at: new Date(Date.now() - 1800000) }],
@@ -5691,7 +5721,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     expect(retry.custom_body == null).toBe(true);
     const sentBody = mockSendCustomerMessage.mock.calls[0][0].body;
     expect(sentBody).not.toContain('hope the ants stayed gone');
-    expect(sentBody).toContain('quick nudge from Waves'); // soft_reminder template
+    expect(sentBody).toContain('Quick nudge from Waves'); // soft_reminder template
   });
 
   test('a scheduled-but-never-sent review-looking SMS does not trigger the manual-ask standdown', async () => {
@@ -6060,7 +6090,7 @@ describe('codex #3235 r9 — canonical liveness + late-booked follow-up', () => 
     expect(JSON.parse(seq.plan)).toHaveLength(1);
     expect(JSON.parse(seq.plan)[0].templateKey).toBe('first_treatment_ask');
     const body = mockSendCustomerMessage.mock.calls[0][0].body;
-    expect(body).toMatch(/First treatment's done/);
+    expect(body).toMatch(/First visit done/);
   });
 });
 
@@ -6582,7 +6612,7 @@ describe('shared ask history foundation', () => {
     // is a structural template-design limit, not a classifier bug, so they
     // are pinned here as known link-dependent rather than silently ignored.
     const templates = require('../services/review-outreach-templates');
-    const LINK_DEPENDENT_ONLY = new Set(['recovery_review']);
+    const LINK_DEPENDENT_ONLY = new Set();
     for (const t of templates.OUTREACH_TEMPLATES) {
       if (!templates.isAskTemplate(t.id)) continue; // no-link check-ins are not asks
       const bodyWithoutUrl = templates.renderOutreachBody(t.body, {

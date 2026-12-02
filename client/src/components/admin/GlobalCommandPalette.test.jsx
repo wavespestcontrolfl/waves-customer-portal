@@ -324,7 +324,7 @@ describe('local page search', () => {
   test('pins up to three pages, frees slots on unpin, and isolates accounts on reload', () => {
     const view = fixture();
     act(() => view.ref.current.openNavigation());
-    for (const label of ['Invoices', 'Pipeline', 'Taxes']) {
+    for (const label of ['Invoices', 'Quotes', 'Taxes']) {
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: label } });
       fireEvent.click(screen.getByRole('button', { name: `Pin ${label}`, exact: true }));
     }

@@ -243,6 +243,17 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   // Suggested reorder limits: the read and the save (PUT /:id) are owner-only.
   "limits",
 ]);
+// Hidden from the visible tab bar (owner 2026-12-01); bookmarks and direct
+// ?tab= links still render the exact editor/panel unchanged.
+const HIDDEN_INVENTORY_TABS = new Set([
+  "limits",
+  "margins",
+  "lawnFacts",
+  "lawnContent",
+  "scrape",
+  "unit-review",
+  "registry",
+]);
 export default function InventoryPage() {
   const { lastMutation } = useIntelligenceBarActions();
   const inventoryRefresh =
@@ -257,7 +268,7 @@ export default function InventoryPage() {
   const visibleGroups = TAB_GROUPS.map((g) => ({
     ...g,
     tabs: g.tabs.filter(
-      (t) => isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(t),
+      (t) => !HIDDEN_INVENTORY_TABS.has(t) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(t)),
     ),
   })).filter((g) => g.tabs.length > 0);
   const requestedTab = searchParams.get("tab");
