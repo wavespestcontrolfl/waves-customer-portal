@@ -18,6 +18,7 @@ const logger = require('./logger');
 const NotificationService = require('./notification-service');
 const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { validDateOnly, dateOnlyString } = require('../utils/date-only');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType } = require('./no-cost-visit-types');
 const { INVOICE_BACKED_DISPOSITIONS, deadInvoiceStatuses } = require('./billing-recovery-bill');
@@ -43,8 +44,8 @@ const HAS_INVOICE_SQL = `(EXISTS (
 ))`;
 
 function visitWindowEnd(row) {
-  const day = String(row?.scheduled_date || '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const day = dateOnlyString(row?.scheduled_date);
+  if (!validDateOnly(day)) return null;
   const endClock = /^\d{2}:\d{2}/.test(String(row.window_end || '')) ? String(row.window_end).slice(0, 5) : null;
   if (endClock) return parseETDateTime(`${day}T${endClock}`);
   const startClock = /^\d{2}:\d{2}/.test(String(row.window_start || '')) ? String(row.window_start).slice(0, 5) : null;
@@ -188,8 +189,8 @@ async function loadUnbilledCompletedVisits(conn, today, now = new Date()) {
   const unbilled = [];
   for (const row of candidates) {
     if (isMonthlyDuesCoveredCandidate(row) && row.customer_id) {
-      const schedDate = String(row.scheduled_date || '').slice(0, 10);
-      const visitDate = /^\d{4}-\d{2}-\d{2}$/.test(schedDate) ? new Date(`${schedDate}T12:00:00Z`) : now;
+      const schedDate = dateOnlyString(row.scheduled_date);
+      const visitDate = validDateOnly(schedDate) ? new Date(`${schedDate}T12:00:00Z`) : now;
       const monthKey = etDateString(visitDate).slice(0, 7);
       const cacheKey = `${row.customer_id}:${monthKey}`;
       let duesCollected = duesCache.get(cacheKey);
