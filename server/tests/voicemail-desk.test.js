@@ -75,6 +75,15 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
 
     const leads = [
       {
+        id: 'lead-old-lost',
+        twilio_call_sid: null,
+        customer_id: 'cust-lead-2',
+        status: 'lost',
+        converted_at: null,
+        service_interest: 'Old Termite Inquiry',
+        estimate_id: null,
+      },
+      {
         id: 'lead-1',
         twilio_call_sid: 'CA_LEAD_1',
         customer_id: null,
@@ -105,6 +114,7 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
           return chain;
         }),
         whereIn: jest.fn(() => chain),
+        whereNotIn: jest.fn(() => chain),
         orWhere: jest.fn((arg) => {
           if (typeof arg === 'function') arg(chain);
           return chain;
@@ -155,6 +165,7 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
       },
     });
     expect(desk.items[1].category).toBe('lead');
+    expect(desk.items[1].lead_id).toBeNull();
     expect(desk.items[1].service_interest).toBe('Ant Control');
     expect(desk.items[2].category).toBe('customer');
     expect(desk.items[2].service_interest).toBe('mosquito');
@@ -187,6 +198,7 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
           return chain;
         }),
         whereIn: jest.fn(() => chain),
+        whereNotIn: jest.fn(() => chain),
         orWhere: jest.fn((arg) => {
           if (typeof arg === 'function') arg(chain);
           return chain;

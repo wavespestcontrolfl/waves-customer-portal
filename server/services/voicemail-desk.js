@@ -19,6 +19,8 @@ const SPAM_RE = /\b(seo|google\s+listing|search\s+engine|extended\s+warranty|mer
 const VENDOR_RE = /\b(siteone|veseris|univar|syngenta|basf|bayer|supply\s+house|accounts\s+payable|vendor\s+invoice|delivery\s+driver|freight|wholesale)\b/i;
 const CATEGORY_ORDER = Object.freeze({ lead: 0, customer: 1, vendor: 2, spam: 3 });
 const MAX_WINDOW_CALLS = 2000;
+const TERMINAL_LEAD_STATUSES = Object.freeze(['won', 'lost', 'disqualified', 'duplicate', 'handled']);
+const TERMINAL_LEAD_STATUS_SET = new Set(TERMINAL_LEAD_STATUSES);
 
 function parseObj(raw) {
   if (!raw) return {};
@@ -159,17 +161,20 @@ async function loadVoicemailLinks(conn, visibleCalls) {
   const leads = (sids.length || customerIds.length)
     ? await conn('leads')
       .whereNull('deleted_at')
+      .whereNull('converted_at')
+      .whereNotIn('status', TERMINAL_LEAD_STATUSES)
       .where((q) => {
         if (sids.length) q.orWhereIn('twilio_call_sid', sids);
         if (customerIds.length) q.orWhereIn('customer_id', customerIds);
       })
       .orderBy('created_at', 'desc')
-      .select('id', 'twilio_call_sid', 'customer_id', 'status', 'service_interest', 'estimate_id')
+      .select('id', 'twilio_call_sid', 'customer_id', 'status', 'converted_at', 'service_interest', 'estimate_id')
     : [];
 
   const leadBySid = new Map();
   const leadByCustomer = new Map();
   for (const l of leads || []) {
+    if (l.converted_at || TERMINAL_LEAD_STATUS_SET.has(String(l.status || '').toLowerCase())) continue;
     if (l.twilio_call_sid && !leadBySid.has(l.twilio_call_sid)) leadBySid.set(l.twilio_call_sid, l);
     if (l.customer_id && !leadByCustomer.has(l.customer_id)) leadByCustomer.set(l.customer_id, l);
   }
