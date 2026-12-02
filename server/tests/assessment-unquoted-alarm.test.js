@@ -17,6 +17,7 @@ const {
   ALERT_DONE_WHEN,
   isAssessmentVisit,
   dedupeKeyForDate,
+  effectiveQuoteSentMs,
   runAssessmentUnquotedAlarm,
 } = require('../services/assessment-unquoted-alarm');
 const { INTERNAL_TEST_CUSTOMER_IDS } = require('../services/internal-test-customers');
@@ -49,37 +50,90 @@ describe('assessment-unquoted-alarm', () => {
     closeAdminAlertKeys.mockResolvedValue(1);
   });
 
-  test('detects free Waves Assessment visits via service_type or service_key_snapshot', () => {
-    expect(isAssessmentVisit({ service_type: 'Free Waves Assessment', service_key_snapshot: '' })).toBe(true);
-    expect(isAssessmentVisit({ service_type: 'Inspection', service_key_snapshot: 'lawn_inspection' })).toBe(true);
-    expect(isAssessmentVisit({ service_type: 'Pest Control', service_key_snapshot: 'pest_control' })).toBe(false);
+  test('detects free Waves Assessment visits with catalog identity overriding stale labels', () => {
+    expect(isAssessmentVisit({ service_type: 'Waves Assessment' })).toBe(true);
+    expect(isAssessmentVisit({ service_type: 'Renamed Label', catalog_service_key: 'lawn_inspection' })).toBe(true);
+    expect(isAssessmentVisit({ service_type: 'Waves Assessment', catalog_service_key: 'pest_control' })).toBe(false);
+    expect(isAssessmentVisit({ service_type: 'Pest Control', catalog_service_key: 'pest_control' })).toBe(false);
   });
 
-  test('raises alert for unquoted finished assessments and ignores undelivered self-serve stamps', async () => {
+  test('effectiveQuoteSentMs enforces durable delivery evidence and legacy fallback boundaries', () => {
+    // Suppressed modern staff send: sent_at + deliveryState without firstDeliveredAt must return null.
+    expect(effectiveQuoteSentMs({
+      source: 'manual',
+      created_at: '2026-12-01T18:00:00.000Z',
+      sent_at: '2026-12-01T19:00:00.000Z',
+      estimate_data: { deliveryState: { suppressed: true } },
+    })).toBeNull();
+
+    // Unreadable firstDeliveredAt fails closed even if viewed_at is set.
+    expect(effectiveQuoteSentMs({
+      source: 'manual',
+      created_at: '2026-12-01T18:00:00.000Z',
+      viewed_at: '2026-12-01T20:00:00.000Z',
+      estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-01 12:00:00' } },
+    })).toBeNull();
+
+    // Website link text delivery, view, and acceptance count as durable delivery evidence.
+    expect(effectiveQuoteSentMs({
+      source: 'manual',
+      created_at: '2026-12-01T18:00:00.000Z',
+      estimate_data: { websiteLinkText: { at: '2026-12-01T19:15:00.000Z' } },
+    })).toBe(Date.parse('2026-12-01T19:15:00.000Z'));
+
+    expect(effectiveQuoteSentMs({
+      source: 'manual',
+      created_at: '2026-12-01T18:00:00.000Z',
+      viewed_at: '2026-12-01T19:30:00.000Z',
+      estimate_data: {},
+    })).toBe(Date.parse('2026-12-01T19:30:00.000Z'));
+
+    expect(effectiveQuoteSentMs({
+      source: 'manual',
+      created_at: '2026-12-01T18:00:00.000Z',
+      accepted_at: '2026-12-01T19:45:00.000Z',
+      estimate_data: {},
+    })).toBe(Date.parse('2026-12-01T19:45:00.000Z'));
+
+    // Legacy pre-2026-08-15 quote with no deliveryState falls back to sent_at.
+    expect(effectiveQuoteSentMs({
+      source: 'manual',
+      created_at: '2026-07-01T12:00:00.000Z',
+      sent_at: '2026-07-01T15:00:00.000Z',
+      estimate_data: {},
+    })).toBe(Date.parse('2026-07-01T15:00:00.000Z'));
+  });
+
+  test('raises alert for unquoted finished assessments and ignores suppressed/undelivered quotes', async () => {
     const now = new Date('2026-12-01T23:05:00.000Z'); // 6:05 PM ET
     const database = fakeDb({
       scheduled: [
-        { id: 'v1', customer_id: 'cust-1', scheduled_date: new Date('2026-12-01T00:00:00.000Z'), service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Pat', last_name: 'Lee' },
-        { id: 'v2', customer_id: 'cust-2', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Sam', last_name: 'Ray' },
-        { id: 'v3', customer_id: 'cust-3', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Quoted', last_name: 'One' },
-        { id: 'v4', customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Test', last_name: 'Acct' },
-        { id: 'v5', customer_id: 'cust-5', scheduled_date: '2026-12-01', service_type: 'Quarterly Pest Control', service_key_snapshot: 'pest_control', first_name: 'Regular', last_name: 'Visit' },
+        { id: 'v1', customer_id: 'cust-1', scheduled_date: new Date('2026-12-01T00:00:00.000Z'), service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Pat', last_name: 'Lee' },
+        { id: 'v2', customer_id: 'cust-2', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Sam', last_name: 'Ray' },
+        { id: 'v3', customer_id: 'cust-3', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Quoted', last_name: 'One' },
+        { id: 'v4', customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Test', last_name: 'Acct' },
+        // Repointed visit: stale service_type says Waves Assessment, but catalog_service_key is pest_control -> excluded.
+        { id: 'v5', customer_id: 'cust-5', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'pest_control', catalog_service_name: 'Pest Control', first_name: 'Repointed', last_name: 'Visit' },
+        // Suppressed modern staff quote must keep cust-6 unquoted.
+        { id: 'v6', customer_id: 'cust-6', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Blocked', last_name: 'Send' },
       ],
       estimates: [
-        // Prior quote sent days BEFORE the assessment date must not suppress today's assessment alert.
-        { customer_id: 'cust-1', status: 'sent', source: 'manual', sent_at: '2026-11-28T15:00:00.000Z', estimate_data: {} },
-        { customer_id: 'cust-1', status: 'draft', source: 'manual', sent_at: null, estimate_data: {} },
+        // Prior delivered quote sent days BEFORE the assessment date must not suppress today's assessment alert.
+        { customer_id: 'cust-1', status: 'sent', source: 'manual', created_at: '2026-11-28T14:00:00.000Z', sent_at: '2026-11-28T15:00:00.000Z', estimate_data: { deliveryState: { firstDeliveredAt: '2026-11-28T15:00:00.000Z' } } },
+        { customer_id: 'cust-1', status: 'draft', source: 'manual', created_at: '2026-12-01T18:00:00.000Z', sent_at: null, estimate_data: {} },
         // Undelivered self-serve row has sent status/sent_at on mint without deliveryState.firstDeliveredAt -> must NOT suppress alert!
-        { customer_id: 'cust-2', status: 'sent', source: 'plan_restart', sent_at: '2026-12-01T19:00:00.000Z', estimate_data: {} },
-        { customer_id: 'cust-3', status: 'sent', source: 'manual', sent_at: '2026-12-01T19:00:00.000Z', estimate_data: {} },
+        { customer_id: 'cust-2', status: 'sent', source: 'plan_restart', created_at: '2026-12-01T18:00:00.000Z', sent_at: '2026-12-01T19:00:00.000Z', estimate_data: {} },
+        { customer_id: 'cust-3', status: 'sent', source: 'manual', created_at: '2026-12-01T18:30:00.000Z', sent_at: '2026-12-01T19:00:00.000Z', estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-01T19:00:00.000Z' } } },
+        // Suppressed modern staff send: sent_at + deliveryState without firstDeliveredAt -> must NOT suppress alert!
+        { customer_id: 'cust-6', status: 'sent', source: 'manual', created_at: '2026-12-01T18:00:00.000Z', sent_at: '2026-12-01T19:00:00.000Z', estimate_data: { deliveryState: { suppressed: true } } },
       ],
     });
 
     const res = await runAssessmentUnquotedAlarm({ now, database });
     expect(res).toMatchObject({
       dateEt: '2026-12-01',
-      totalCompleted: 3,
-      unquotedCount: 2,
+      totalCompleted: 4,
+      unquotedCount: 3,
       draftCount: 1,
       raised: true,
       closed: 0,
@@ -94,12 +148,14 @@ describe('assessment-unquoted-alarm', () => {
     expect(opts.dedupeKey).toBe(dedupeKeyForDate('2026-12-01'));
     expect(opts.dedupeOpenOnly).toBe(true);
     expect(opts.refreshOnDedupe).toBe(true);
-    expect(opts.metadata.customerIds).toEqual(['cust-1', 'cust-2']);
-    expect(opts.ringOnRefresh(null, { customerIds: ['cust-1', 'cust-2'] })).toBe(false);
+    expect(opts.metadata.customerIds).toEqual(['cust-1', 'cust-2', 'cust-6']);
+    expect(opts.ringOnRefresh(null, { customerIds: ['cust-1', 'cust-2', 'cust-6'] })).toBe(false);
     expect(opts.ringOnRefresh(null, { customerIds: ['cust-1'] })).toBe(true);
     expect(opts.detail).toContain('Pat L. (unsent draft on file)');
     expect(opts.detail).toContain('Sam R. (no estimate created)');
+    expect(opts.detail).toContain('Blocked S. (no estimate created)');
     expect(opts.detail).not.toContain('Quoted');
+    expect(opts.detail).not.toContain('Repointed');
     expect(opts.detail).not.toContain('Test A.');
   });
 
@@ -109,18 +165,26 @@ describe('assessment-unquoted-alarm', () => {
 
     const database = fakeDb({
       scheduled: [
-        { id: 'v0', customer_id: 'cust-0', scheduled_date: '2026-11-30', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Old', last_name: 'Case' },
-        { id: 'v1', customer_id: 'cust-1', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Pat', last_name: 'Lee' },
+        { id: 'v0', customer_id: 'cust-0', scheduled_date: '2026-11-30', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Old', last_name: 'Case' },
+        { id: 'v1', customer_id: 'cust-1', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Pat', last_name: 'Lee' },
       ],
       estimates: [
         {
           customer_id: 'cust-0',
           status: 'sent',
           source: 'plan_restart',
+          created_at: '2026-11-30T22:00:00.000Z',
           sent_at: '2026-11-30T23:30:00.000Z',
           estimate_data: { deliveryState: { firstDeliveredAt: '2026-11-30T23:30:00.000Z' } },
         },
-        { customer_id: 'cust-1', status: 'sent', source: 'manual', sent_at: '2026-12-01T22:50:00.000Z', estimate_data: {} },
+        {
+          customer_id: 'cust-1',
+          status: 'sent',
+          source: 'manual',
+          created_at: '2026-12-01T22:00:00.000Z',
+          sent_at: '2026-12-01T22:50:00.000Z',
+          estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-01T22:50:00.000Z' } },
+        },
       ],
     });
 

@@ -13,6 +13,7 @@
 const defaultDb = require('../models/db');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
+const { isAssessmentVisit } = require('./assessment-booking');
 const { SELF_SERVE_ESTIMATE_SOURCES, isUndeliveredSelfServe, firstDeliveredAtMs } = require('./self-serve-estimates');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 const { closeAdminAlertKeys, openAdminAlertKeys } = require('./admin-alert-episodes');
@@ -20,12 +21,8 @@ const { closeAdminAlertKeys, openAdminAlertKeys } = require('./admin-alert-episo
 const DEDUPE_PREFIX = 'assessment-unquoted-eod:';
 const ALERT_CATEGORY = 'lead';
 const ALERT_DONE_WHEN = 'assessment_quoted';
-
-function isAssessmentVisit(row) {
-  const type = String(row?.service_type || '').toLowerCase();
-  const key = String(row?.service_key_snapshot || '').toLowerCase();
-  return type.includes('waves assessment') || key === 'lawn_inspection';
-}
+const FIRST_DELIVERY_STAMP_SINCE_MS = Date.parse('2026-08-15T00:00:00-04:00');
+const ZONED_TIMESTAMP_RE = /^(19|20)(\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[T ]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)? ?(Z|[+-]\d{2}(:?\d{2})?)$/;
 
 function dedupeKeyForDate(dateEt) {
   return `${DEDUPE_PREFIX}${dateEt}`;
@@ -42,19 +39,70 @@ function normalizeDateEt(value) {
   return String(value).slice(0, 10);
 }
 
+function parseZonedTimestampMs(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  const match = ZONED_TIMESTAMP_RE.exec(trimmed);
+  if (!match) return null;
+  const year = Number(`${match[1]}${match[2]}`);
+  const month = Number(match[3]);
+  const day = Number(match[4]);
+  if (new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) return null;
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function parseColumnTimestampMs(value) {
+  if (!value) return null;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+function legacyStaffSentMs(row) {
+  const hasDeliveryState = Boolean(row.estimate_data && Object.prototype.hasOwnProperty.call(row.estimate_data, 'deliveryState'));
+  if (hasDeliveryState) return null;
+  const createdMs = parseColumnTimestampMs(row.created_at);
+  if (createdMs == null || createdMs >= FIRST_DELIVERY_STAMP_SINCE_MS) return null;
+  return parseColumnTimestampMs(row.sent_at);
+}
+
+function staffQuoteSentMs(row) {
+  const rawFirstDelivered = row.estimate_data?.deliveryState?.firstDeliveredAt;
+  const stampPresent = rawFirstDelivered !== undefined && rawFirstDelivered !== null && rawFirstDelivered !== '';
+  const staffStampMs = stampPresent ? parseZonedTimestampMs(rawFirstDelivered) : null;
+  // Mirror self-serve-estimates.js firstDeliveryEvidenceSql: fail closed when firstDeliveredAt is present but unreadable.
+  if (stampPresent && staffStampMs == null) return null;
+
+  const candidates = [
+    staffStampMs,
+    parseZonedTimestampMs(row.estimate_data?.websiteLinkText?.at),
+    parseColumnTimestampMs(row.viewed_at),
+    parseColumnTimestampMs(row.accepted_at),
+    legacyStaffSentMs(row),
+  ].filter((ms) => ms != null);
+
+  return candidates.length ? Math.min(...candidates) : null;
+}
+
 function effectiveQuoteSentMs(row) {
   if (!row || row.archived_at || isUndeliveredSelfServe(row.source, row.estimate_data)) return null;
-  if (SELF_SERVE_ESTIMATE_SOURCES.includes(row.source)) {
+  if (SELF_SERVE_ESTIMATE_SOURCES.includes(String(row.source || ''))) {
     return firstDeliveredAtMs(row.estimate_data);
   }
-  if (!row.sent_at) return null;
-  const ms = Date.parse(row.sent_at);
-  return Number.isFinite(ms) ? ms : null;
+  return staffQuoteSentMs(row);
 }
 
 async function loadAssessmentsInRange(database, fromDateEt, toDateEt) {
   const rows = await database('scheduled_services as s')
     .leftJoin('customers as c', 'c.id', 's.customer_id')
+    .leftJoin('services as svc', 'svc.id', 's.service_id')
     .where('s.scheduled_date', '>=', fromDateEt)
     .where('s.scheduled_date', '<=', toDateEt)
     .where('s.status', 'completed')
@@ -64,7 +112,8 @@ async function loadAssessmentsInRange(database, fromDateEt, toDateEt) {
       's.customer_id',
       's.scheduled_date',
       's.service_type',
-      's.service_key_snapshot',
+      'svc.service_key as catalog_service_key',
+      'svc.name as catalog_service_name',
       'c.first_name',
       'c.last_name',
     );
@@ -76,7 +125,7 @@ async function loadCustomerEstimates(database, customerIds) {
   return database('estimates')
     .whereIn('customer_id', customerIds)
     .whereNull('archived_at')
-    .select('customer_id', 'status', 'source', 'sent_at', 'estimate_data');
+    .select('customer_id', 'status', 'source', 'created_at', 'sent_at', 'viewed_at', 'accepted_at', 'estimate_data');
 }
 
 function buildQuoteSetsForDate(dateEt, estimates, now) {
