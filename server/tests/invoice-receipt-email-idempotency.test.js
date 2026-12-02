@@ -347,6 +347,7 @@ describe('sendReceiptEmail idempotency', () => {
           email: 'customer@example.com',
           active: true,
           monthly_rate: '45.00',
+          waveguard_tier: 'Bronze',
           autopay_enabled: false,
           autopay_paused_until: null,
           billing_mode: 'per_visit',
@@ -388,10 +389,20 @@ describe('sendReceiptEmail idempotency', () => {
       await sendReceiptEmail('inv-1');
       expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend).toBeUndefined();
 
-      withCustomer({ monthly_rate: '0' });
+      withCustomer({ monthly_rate: '0', waveguard_tier: null });
       EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true, message: { provider_message_id: 'sg-1x' } });
       await sendReceiptEmail('inv-1');
       expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend).toBeUndefined();
+
+      withCustomer({ billing_mode: 'one_time', monthly_rate: '45.00', waveguard_tier: 'Bronze' });
+      EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true, message: { provider_message_id: 'sg-onetime' } });
+      await sendReceiptEmail('inv-1');
+      expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend).toBeUndefined();
+
+      withCustomer({ billing_mode: 'monthly_membership', monthly_rate: '0', waveguard_tier: 'Silver' });
+      EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true, message: { provider_message_id: 'sg-tier' } });
+      await sendReceiptEmail('inv-1');
+      expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend.text).toContain('$0-fee bank Auto Pay');
 
       withCustomer({ billing_mode: 'annual_prepay' });
       EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true, message: { provider_message_id: 'sg-annual' } });

@@ -2260,5 +2260,13 @@ describe('runMonthlyRateReview', () => {
     expect(out).toMatchObject({ sent: true, quietLogged: true, channel: 'log' });
     expect(out.subject).toMatch(/^OK: Rate review — December 2026 batch: below \$250\/yr threshold/);
     expect(mailer.sendOne).not.toHaveBeenCalled();
+
+    const opsDigest = require('../services/ops-digest');
+    opsDigest.inAppEnabled = jest.fn(() => true);
+    opsDigest.deliverOpsDigest.mockResolvedValueOnce({ channel: 'email' });
+    const retryable = await rateReview.sendBatchEmail({ batchKey: '2026-12', mailer });
+    expect(retryable).toMatchObject({ sent: false, skipped: 'in_app_failed' });
+    expect(scripted.writes.batchUpdates).toHaveLength(1);
+    delete opsDigest.inAppEnabled;
   });
 });

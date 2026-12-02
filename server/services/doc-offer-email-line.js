@@ -110,8 +110,9 @@ function isAutopayNudgeAccount({ invoice, customer, recipientEmail }) {
   const rec = normEmail(recipientEmail);
   if (!rec || rec !== normEmail(customer?.email)) return false;
   if (!invoice?.customer_id || invoice?.payer_id) return false;
-  if (customer?.active !== true || !(Number(customer?.monthly_rate) > 0)) return false;
-  return customer?.autopay_enabled !== true && customer?.billing_mode !== 'annual_prepay';
+  if (customer?.active !== true || customer?.autopay_enabled === true) return false;
+  if (customer?.billing_mode === 'annual_prepay' || customer?.billing_mode === 'one_time') return false;
+  return require('./waveguard-existing-services').isMembershipCustomerRow(customer);
 }
 
 async function resolveAutopayReceiptLine({ invoice, customer, recipientEmail, domain, database }) {
