@@ -37,8 +37,8 @@ function shouldPollContinue(next) {
 }
 
 function pickStagedRestoreRow(next, stagedSnapshot, targetId) {
-  if (next?.submittedBody) return next;
-  return stagedSnapshot || next || { id: targetId };
+  if (!next) return stagedSnapshot || { id: targetId };
+  return stagedSnapshot ? { ...stagedSnapshot, ...next } : next;
 }
 
 function notifyPolledFailure(next, { setStaged, setStageError, onFailed }) {
@@ -202,8 +202,9 @@ export default function useUndoSendStage({
   }, [undoEnabled, pendingStage, handOffConfirmPrompt]);
 
   const finishCommitted = useCallback((row, response = null) => {
-    if (row?.id) dismissedIdsRef.current.add(row.id);
-    const fullResponse = response || row?.result || { success: true, serviceRecordId: row?.serviceRecordId || null };
+    const mergedRow = row || stagedRowRef.current || null;
+    if (mergedRow?.id) dismissedIdsRef.current.add(mergedRow.id);
+    const fullResponse = response || mergedRow?.result || { success: true, serviceRecordId: mergedRow?.serviceRecordId || null };
     setStaged(null);
     setStageBusy(false);
     setStageError('');
@@ -211,6 +212,7 @@ export default function useUndoSendStage({
       summary: summaryRef.current || 'Closeout saved',
       customerText: fullResponse?.customerText || null,
       response: fullResponse,
+      staged: mergedRow,
     });
   }, []);
 
@@ -325,7 +327,7 @@ export default function useUndoSendStage({
       if (res?.staged?.id) dismissedIdsRef.current.add(res.staged.id);
       setStaged(null);
       stagedInSessionRef.current = false;
-      onCancelledRef.current?.({ staged: res?.staged || cancelTarget, reopened });
+      onCancelledRef.current?.({ staged: { ...cancelTarget, ...(res?.staged || {}) }, reopened });
     } catch (err) {
       if (!isSamePollScope(scopeRef, target)) return;
       if (err?.code === 'already_committed') await pollStatus();

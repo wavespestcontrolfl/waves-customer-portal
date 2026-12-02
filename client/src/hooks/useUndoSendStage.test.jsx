@@ -686,4 +686,104 @@ describe('useFastCompleteSubmit staged reopen draft preservation', () => {
     expect(result.current.restored).toBe(true);
     expect(result.current.hasPendingBody()).toBe(true);
   });
+
+  test('preserves distinct local saved draft when undoing a context-hydrated hold from another device', async () => {
+    const localDraftB = { idempotencyKey: 'k-local-b', technicianNotes: 'Local draft B', photos: [{ key: 'b.jpg' }] };
+    attemptStore.set('op-hy:svc-hy-undo', { body: localDraftB, summary: 'Local B' });
+    const remoteHoldA = {
+      id: 'stg-remote-a',
+      status: 'pending',
+      idempotencyKey: 'k-remote-a',
+      sendAfter: '2026-12-02T10:01:00.000Z',
+      submittedBody: { idempotencyKey: 'k-remote-a', technicianNotes: 'Remote hold A' },
+    };
+    const request = vi.fn(async (url) => {
+      if (url.endsWith('/stage-complete/cancel')) {
+        return { ok: true, cancelled: true, staged: { ...remoteHoldA, status: 'cancelled' } };
+      }
+      return {};
+    });
+
+    const { result } = renderHook(() => useFastCompleteSubmit({
+      base: '/admin/dispatch/svc-hy-undo',
+      request,
+      serviceId: 'svc-hy-undo',
+      operatorId: 'op-hy',
+      undoSend: {
+        enabled: true,
+        acceptNew: true,
+        holdSeconds: 60,
+        pending: remoteHoldA,
+      },
+    }));
+
+    await act(async () => {});
+    expect(result.current.staged?.id).toBe('stg-remote-a');
+
+    await act(async () => {
+      await result.current.cancelStaged();
+    });
+    expect(request).toHaveBeenCalledWith(
+      '/admin/dispatch/svc-hy-undo/stage-complete/cancel',
+      { method: 'POST', body: JSON.stringify({ stageId: 'stg-remote-a' }) },
+    );
+    expect(attemptStore.get('op-hy:svc-hy-undo')?.body).toEqual(localDraftB);
+    expect(result.current.restored).toBe(true);
+    expect(result.current.retryPending).toBe(true);
+    expect(result.current.hasPendingBody()).toBe(true);
+  });
+
+  test('preserves distinct local saved draft when a context-hydrated hold from another device commits', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+    try {
+      const localDraftB = { idempotencyKey: 'k-local-b', technicianNotes: 'Local draft B', photos: [{ key: 'b.jpg' }] };
+      attemptStore.set('op-hy:svc-hy-commit', { body: localDraftB, summary: 'Local B' });
+      const remoteHoldA = {
+        id: 'stg-remote-commit',
+        status: 'pending',
+        idempotencyKey: 'k-remote-a',
+        sendAfter: '2026-12-02T10:00:05.000Z',
+        submittedBody: { idempotencyKey: 'k-remote-a', technicianNotes: 'Remote hold A' },
+      };
+      const request = vi.fn(async (url) => {
+        if (url.includes('/stage-complete/status')) {
+          return {
+            ok: true,
+            staged: {
+              ...remoteHoldA,
+              status: 'committed',
+              serviceRecordId: 'rec-a',
+              result: { success: true, serviceRecordId: 'rec-a' },
+            },
+          };
+        }
+        return {};
+      });
+
+      const { result } = renderHook(() => useFastCompleteSubmit({
+        base: '/admin/dispatch/svc-hy-commit',
+        request,
+        serviceId: 'svc-hy-commit',
+        operatorId: 'op-hy',
+        undoSend: {
+          enabled: true,
+          acceptNew: true,
+          holdSeconds: 60,
+          pending: remoteHoldA,
+        },
+      }));
+
+      await act(async () => {});
+      expect(result.current.staged?.id).toBe('stg-remote-commit');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5300);
+      });
+      expect(result.current.done?.response).toEqual(expect.objectContaining({ serviceRecordId: 'rec-a' }));
+      expect(attemptStore.get('op-hy:svc-hy-commit')?.body).toEqual(localDraftB);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
