@@ -176,6 +176,7 @@ async function askWriter(said, repair, timeoutMs) {
     result = await dispatchWithFallback(MODELS.TEXT_POLICIES.customerCopy, {
       laneId: 'report_own_note',
       promptVersion: REPORT_OWN_NOTE_VERSION,
+      cacheTtl: 'none',
       system: REPORT_OWN_NOTE_PROMPT,
       text: `TECHNICIAN NOTE:\n${said}${repair}`,
       jsonMode: false,

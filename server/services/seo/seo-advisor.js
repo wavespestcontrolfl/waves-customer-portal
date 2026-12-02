@@ -163,6 +163,7 @@ class SEOAdvisor {
         maxTokens: 8000,
         jsonMode: true,
         timeoutMs: ADVISOR_TIMEOUT_MS,
+        cacheTtl: 'none',
         system: `You are an SEO analyst specializing in local service businesses (pest control, lawn care) in Southwest Florida. You review Google Search Console, Google Business Profile, and web performance data weekly and provide specific, actionable SEO recommendations.
 
 BUSINESS CONTEXT:

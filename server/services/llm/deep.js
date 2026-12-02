@@ -52,7 +52,7 @@ function stripThinkingBlocks(response) {
 // pinned MODEL_ANTHROPIC_EFFORT exactly as before; a caller's own explicit
 // output_config still wins (unchanged). The OpenAI backup leg has no effort
 // concept and ignores it.
-async function createDeepMessage(client, { laneId, effort, ...params } = {}, options = {}) {
+async function createDeepMessage(client, { laneId, effort, cacheTtl, ...params } = {}, options = {}) {
   if (options.jsonSchema) {
     const basePolicy = MODELS.TEXT_POLICIES.deepAnalysis;
     const policy = params.model
@@ -72,9 +72,10 @@ async function createDeepMessage(client, { laneId, effort, ...params } = {}, opt
       timeoutMs: options.timeoutMs ?? client?.timeout,
       promptVersion: options.promptVersion,
       temperature: params.temperature,
+      ...(cacheTtl === undefined ? {} : { cacheTtl }),
     }, { validate });
   }
-  const run = () => agentContext.withChain(() => createDeepMessageInChain(client, params, effort));
+  const run = () => agentContext.withChain(() => createDeepMessageInChain(client, params, effort, cacheTtl));
   return laneId ? agentContext.runInLane(laneId, run) : run();
 }
 
@@ -85,17 +86,20 @@ async function createDeepMessage(client, { laneId, effort, ...params } = {}, opt
 // adapter (call.js) — which the jsonSchema path above uses — cached every
 // one. This mirrors the adapter: the system prompt becomes one text block
 // with an ephemeral breakpoint; a caller that placed its own cache_control
-// is left alone. Prompts under the model's cacheable minimum (1024 tokens on
-// Opus 4.8, 512 on Opus 5.5) are silently not cached — harmless. Batch lanes
-// that reuse one prompt within five minutes read it back at ~0.1x.
-function withSystemCache(params) {
+// or opted out with `cacheTtl: 'none'` is left alone. Prompts under the model's
+// cacheable minimum (1024 tokens on Opus 4.8, 512 on Opus 5.5) are silently not
+// cached — harmless. Batch lanes that reuse one prompt within five minutes
+// read it back at ~0.1x.
+function withSystemCache(params, cacheTtl) {
+  if (cacheTtl === 'none') return params;
+  const cacheControl = cacheTtl === '1h' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
   const { system } = params;
   if (typeof system === 'string' && system) {
-    return { ...params, system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] };
+    return { ...params, system: [{ type: 'text', text: system, cache_control: cacheControl }] };
   }
   if (Array.isArray(system) && system.length && !system.some((b) => b?.cache_control)) {
     const last = system.length - 1;
-    return { ...params, system: system.map((b, i) => (i === last && b?.type === 'text' ? { ...b, cache_control: { type: 'ephemeral' } } : b)) };
+    return { ...params, system: system.map((b, i) => (i === last && b?.type === 'text' ? { ...b, cache_control: cacheControl } : b)) };
   }
   return params;
 }
@@ -106,8 +110,8 @@ function withSystemCache(params) {
 // `requestedEffort` (the createDeepMessage `effort` option) wins over the
 // pin when the served model accepts that exact level; a caller's own
 // output_config.effort still wins over both (spread last, unchanged).
-function wireParams(params, model, requestedEffort) {
-  const rest = withSystemCache(params);
+function wireParams(params, model, requestedEffort, cacheTtl) {
+  const rest = withSystemCache(params, cacheTtl);
   const maxTokens = anthropicMaxTokens(model, rest.max_tokens);
   const req = { ...rest, model, ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }) };
   const effort = anthropicEffortFor(model, requestedEffort);
@@ -115,12 +119,12 @@ function wireParams(params, model, requestedEffort) {
   return req;
 }
 
-async function createDeepMessageInChain(client, params, effort) {
+async function createDeepMessageInChain(client, params, effort, cacheTtl) {
   const model = params.model || MODELS.DEEP;
   const startedAt = Date.now();
   let response;
   try {
-    response = await ledgerCall('anthropic', model, () => client.messages.create(wireParams(params, model, effort)));
+    response = await ledgerCall('anthropic', model, () => client.messages.create(wireParams(params, model, effort, cacheTtl)));
   } catch (err) {
     // Same remaining-budget guard as the refusal path below. Without it, an
     // Anthropic request that THROWS after consuming its budget (e.g. its own

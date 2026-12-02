@@ -6764,6 +6764,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
           model: verifier.VERIFIER_MODEL,
           max_tokens: 4096, // DEEP: thinking spends from max_tokens — keep headroom for the verdict JSON
           effort: 'medium', // a yes/no supported-check needs no high-effort reasoning; caps Opus 5.5 spend on a short verdict
+          cacheTtl: 'none',
           system: verifier.buildVerifierSystemPrompt({ realAnswers: realAnswersApplied }),
           messages: [{ role: 'user', content: verifier.buildVerifierUserPrompt(factsBlock, inboundMessage, parsed.reply, parsed.offered_times) }],
         });

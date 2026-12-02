@@ -242,6 +242,18 @@ describe('callAnthropic prompt caching', () => {
     expect(mockAnthropicCreate.mock.calls[1][0].system[0].cache_control).toEqual({ type: 'ephemeral' });
   });
 
+  test('cacheTtl none sends system as a plain uncached string directly and through dispatchWithFallback', async () => {
+    mockAnthropicCreate.mockResolvedValue({ content: [{ type: 'text', text: '{"ok":true}' }] });
+    await callAnthropic({ model: FLAGSHIP, system: 'Uncached rules.', text: 'hi', cacheTtl: 'none' });
+    expect(mockAnthropicCreate.mock.calls[0][0].system).toBe('Uncached rules.');
+    const r = await dispatchWithFallback(
+      { primary: { provider: 'anthropic', model: FLAGSHIP } },
+      { system: 'Uncached rules.', text: 'hi', cacheTtl: 'none', maxTokens: 256 },
+    );
+    expect(r.ok).toBe(true);
+    expect(mockAnthropicCreate.mock.calls[1][0].system).toBe('Uncached rules.');
+  });
+
   test('cacheTtl reaches the Anthropic leg through the fallback router, and the OpenAI leg ignores it', async () => {
     const savedOpenAI = process.env.OPENAI_API_KEY;
     const originalFetch = global.fetch;

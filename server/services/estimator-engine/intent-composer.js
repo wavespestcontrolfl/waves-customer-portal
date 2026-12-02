@@ -222,6 +222,7 @@ async function composeIntent(context, propertyFacts) {
       laneId: 'intent_composer',
       model: process.env.ESTIMATOR_ENGINE_MODEL || MODELS.DEEP,
       max_tokens: MAX_TOKENS,
+      cacheTtl: 'none',
       system: buildSystemPrompt(),
       messages,
     });
