@@ -87,3 +87,21 @@ test('gratitude runs on its own locked cron, not inside the scheduled-SMS sweep'
   expect(processGratitudeAutoSendCandidates).toHaveBeenCalledTimes(2);
   expect(runExclusive).not.toHaveBeenCalledWith('sms-gratitude-replies', expect.anything());
 });
+
+test('Sunday 7AM Tax Advisor cron calls generateWeeklyReport on the exported singleton', async () => {
+  const TaxAdvisor = require('../services/tax-advisor');
+  const spy = jest.spyOn(TaxAdvisor, 'generateWeeklyReport').mockResolvedValue({});
+  try {
+    initScheduledJobs();
+    const registration = cron.schedule.mock.calls.find(([expression, callback]) =>
+      expression === '0 7 * * 0' && callback.toString().includes('tax-advisor'));
+    expect(registration).toBeDefined();
+    expect(registration[2]).toEqual({ timezone: 'America/New_York' });
+
+    await registration[1]();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(logger.error).not.toHaveBeenCalled();
+  } finally {
+    spy.mockRestore();
+  }
+});
