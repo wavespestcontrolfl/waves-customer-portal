@@ -9,6 +9,7 @@
 // warm the remaining daily bottom-tab chunks so tab taps render immediately.
 import { getAdminAuthToken } from './adminAuth';
 import { routerPath } from './adminBookmarkMeta';
+import { trackStaffImport } from './staleChunkReload';
 
 const LOADERS = {
   schedule: [
@@ -35,11 +36,10 @@ function runLoaders(key, loaders = LOADERS) {
   if (!fns?.length) return false;
   preloaded.add(key);
   for (const fn of fns) {
-    try {
-      Promise.resolve(fn()).catch(() => {});
-    } catch {
-      // Best-effort preload; the actual route Suspense handles any real error.
-    }
+    // Track every speculative staff chunk load so an in-flight prefetch that
+    // fails after navigating back to a customer route never triggers the
+    // global vite:preloadError reload on that customer page.
+    trackStaffImport(() => fn()).catch(() => {});
   }
   return true;
 }

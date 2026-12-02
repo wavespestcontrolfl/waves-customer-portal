@@ -6,10 +6,15 @@ import {
   routePreloadKeyForPath,
   scheduleDailyAdminPrefetch,
 } from './adminRoutePreload';
+import {
+  handleVitePreloadError,
+  resetStaleChunkReloadForTests,
+} from './staleChunkReload';
 
 describe('adminRoutePreload', () => {
   beforeEach(() => {
     resetAdminRoutePreloadForTests();
+    resetStaleChunkReloadForTests();
   });
 
   it('maps daily admin routes and aliases to their preload keys', () => {
@@ -72,5 +77,45 @@ describe('adminRoutePreload', () => {
     for (const [fn] of Object.values(loaders)) expect(fn).toHaveBeenCalledTimes(1);
     cancel();
     expect(cancelIdle).toHaveBeenCalledWith(42);
+  });
+
+  it('tracks speculative imports via trackStaffImport so a failed prefetch does not reload a customer page', async () => {
+    let rejectPrefetch;
+    const pendingLoader = vi.fn(() => new Promise((_, reject) => { rejectPrefetch = reject; }));
+    const prevWindow = globalThis.window;
+    const prevStorage = globalThis.sessionStorage;
+    const store = new Map();
+    vi.stubGlobal('window', { location: { pathname: '/', href: 'https://portal.wavespestcontrol.com/' } });
+    vi.stubGlobal('sessionStorage', {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    });
+
+    try {
+      preloadAdminRouteForPath('/admin/dispatch', {
+        hasToken: () => true,
+        loaders: { schedule: [pendingLoader] },
+      });
+      await Promise.resolve();
+      expect(pendingLoader).toHaveBeenCalledTimes(1);
+
+      const reload = vi.fn();
+      const preventDefault = vi.fn();
+      handleVitePreloadError({ preventDefault }, reload);
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(reload).not.toHaveBeenCalled();
+
+      rejectPrefetch(new Error('Failed to fetch dynamically imported module'));
+      await new Promise((r) => setTimeout(r, 0));
+
+      // Once settled, staff import tracking clears so real customer preload errors still reload.
+      handleVitePreloadError({ preventDefault }, reload);
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.stubGlobal('window', prevWindow);
+      vi.stubGlobal('sessionStorage', prevStorage);
+    }
   });
 });
