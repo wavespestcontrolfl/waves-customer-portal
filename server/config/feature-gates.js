@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_FAST_COMPLETE_UNDO_SEND=true (hold fast-complete send and auto-billing 60s for Undo / Edit)
  *   GATE_PRESLAB_LARGE_RULES=true (owner 2026-12-02 "do the whole fix, lets get it accuarte": enables large-slab accuracy rules on NEW pre-slab termiticide quotes — rig-paced labor curve above 5,000 sq ft [2,200 sf/hr, 16h cap instead of 5h cap], $0.12/sf treatment floor above 5,000 sq ft [scaled proportionally by 5+/10+ builder volume discounts], and extended 5-yr warranty scaling above 2,500 sq ft [$170 + $50 per 1,000 sq ft rounded up]. Always non-blocking: large slabs never trigger manual-review locks. Read at call time via preSlabLargeRulesLive(), strict 'true', dark by default; [$0 extra spend]. Off = existing flat 5h cap and flat $170 extended warranty. Pre-gate saved/sent quotes replay byte-identically via stamped preSlabLargeRules / sendSnapshot.preSlabLargeRulesReplay. Kill = unset.)
  *   GATE_CALL_LIVE_COPILOT_ACTIONS=true (owner 2026-12-02 "go moonshot 2": enables inline 1-click route slot booking, flexible-time range booking, and inline draft quote preview/send directly inside the Admin Live Call Co-Pilot panel via canonical schedule & estimate handlers, [$0 extra AI spend]. Has a gate because CSR clicks can create confirmed visits and send booking/estimate confirmations. Read at call time via callLiveCopilotActionsLive(), strict 'true', dark by default. Off = existing new-tab links and endpoints return 409. Kill = unset.)
  *   GATE_CALL_FLEX_TIME_AUTO_BOOK=true (owner 2026-12-01 mouse call ruling: auto-books confirmed/agreed phone appointments that set a day or date range plus a flexible time window like "all day", "morning", or "afternoon" via findAvailableSlots + auto-dispatch capability rules inside the agreed window, stamping customer_asked_time=false for routine visits and true for Waves Assessments, while failing closed to office triage on conditional callbacks or missing slots. Has a gate because it creates scheduled visits and triggers confirmation texts. Read at call time via callFlexTimeAutoBookLive(), strict 'true', dark by default. Off = flex-time calls remain in not_confirmed/confirmed_without_start_time triage byte-identically to before. Kill = unset.)
@@ -7813,6 +7814,11 @@ module.exports.wateringCatchupLive = wateringCatchupLive;
 // Exported on its own line (not in the shared list above) so concurrent gate
 // PRs appending to that one-line list never conflict with this one.
 module.exports.smsLinkWrapLive = smsLinkWrapLive;
+// GATE_FAST_COMPLETE_UNDO_SEND read at CALL time (so a flip needs no redeploy). Strict `=== 'true'`, dark by default.
+function fastCompleteUndoSendLive() {
+  return process.env.GATE_FAST_COMPLETE_UNDO_SEND === 'true';
+}
+module.exports.fastCompleteUndoSendLive = fastCompleteUndoSendLive;
 module.exports.emailAppLinksLive = emailAppLinksLive;
 module.exports.homeLineLive = homeLineLive;
 module.exports.smsVoiceProfilePinVersion = smsVoiceProfilePinVersion;

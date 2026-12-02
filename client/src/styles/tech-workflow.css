@@ -653,3 +653,60 @@
 .tech-handoff-strip-meta {
   font-weight: 600;
 }
+.tech-visit-staged-hidden {
+  display: none;
+}
+.tech-undo-bar {
+  margin: 0 0 14px;
+  padding: 14px;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 8px;
+  background: var(--tech-subtle);
+}
+.tech-undo-bar--failed {
+  border-color: var(--tech-danger, #b91c1c);
+}
+.tech-undo-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.tech-undo-bar-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.tech-undo-bar-timer {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.tech-undo-bar-detail {
+  margin: 0 0 12px;
+}
+.tech-undo-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tech-preview-guard {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--tech-border-strong);
+  border-radius: 6px;
+  background: var(--tech-subtle);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.tech-preview-guard--check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.tech-preview-guard--check input {
+  margin-top: 3px;
+  min-width: 18px;
+  min-height: 18px;
+}

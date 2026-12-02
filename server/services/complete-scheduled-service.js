@@ -3531,6 +3531,63 @@ async function settleHoldAfterUnsuccessfulCloseout(svc, visitOutcome) {
 const payloadProductIds = (products) => (Array.isArray(products) ? products : []).map((p) => p?.productId).filter(Boolean);
 const payloadProductNames = (products) => (Array.isArray(products) ? products : []).map((p) => p?.name || p?.product_name).filter(Boolean);
 
+async function refuseIfActiveStagedHold(lockTrx, serviceId, completionInput) {
+  const stagedSvc = require('./staged-service-completion');
+  const stagedCommit = completionInput?.stagedCommit;
+  if (stagedCommit?.stageId) {
+    const leased = await stagedSvc.verifyCommittingStageLease({
+      knex: lockTrx,
+      scheduledServiceId: serviceId,
+      stageId: stagedCommit.stageId,
+      leaseToken: stagedCommit.leaseToken || null,
+    });
+    if (leased) return null;
+    return {
+      action: 'conflict',
+      status: 409,
+      payload: {
+        error: 'This held closeout is no longer active.',
+        code: 'lease_lost',
+      },
+    };
+  }
+  const activeHold = await stagedSvc.findActiveHoldForService({ knex: lockTrx, scheduledServiceId: serviceId });
+  if (!activeHold) {
+    const rawKey = completionInput?.idempotencyKey ?? completionInput?.body?.idempotencyKey;
+    const key = typeof rawKey === 'string' ? rawKey.trim().slice(0, 120) : '';
+    if (!key) return null;
+    const cancelledStage = await stagedSvc.findCancelledStageByKey({
+      knex: lockTrx,
+      scheduledServiceId: serviceId,
+      idempotencyKey: key,
+    });
+    if (!cancelledStage) return null;
+    return {
+      action: 'conflict',
+      status: 409,
+      payload: {
+        error: 'This held closeout was already cancelled.',
+        code: 'stage_cancelled',
+        staged: stagedSvc.serializeStagedRow(cancelledStage),
+      },
+    };
+  }
+  return {
+    action: 'conflict',
+    status: 409,
+    payload: {
+      error: 'This closeout is currently held before sending. Reload to Undo or Send now.',
+      code: 'completion_already_staged',
+      staged: stagedSvc.serializeStagedRow(activeHold),
+    },
+  };
+}
+
+function resolveCompletionEndedAt(packetRecords, packetContext, completionInput) {
+  if (packetRecords) return finiteDate(packetContext.completionAt) || new Date();
+  return finiteDate(completionInput && completionInput.capturedCompletedAt) || new Date();
+}
+
 async function completeScheduledService(completionInput, packetContext = null) {
   // Internal packet context is supplied separately from the HTTP body. All
   // member writes share its OUTER transaction; no member starts post-commit
@@ -5357,6 +5414,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
             } };
           }
           ownedPacketVisitId = ownedItem ? member.visit_id : null;
+          const holdConflict = await refuseIfActiveStagedHold(lockTrx, svc.id, completionInput);
+          if (holdConflict) return holdConflict;
           const attemptClaim = await CompletionAttempts.claimCompletionAttempt({
             serviceId: svc.id,
             idempotencyKey,
@@ -7719,8 +7778,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
             }
           }
           const completionEndedAt = packetRecords
-            ? (finiteDate(packetContext.completionAt) || new Date())
-            : new Date();
+            ? resolveCompletionEndedAt(packetRecords, packetContext, completionInput)
+            : resolveCompletionEndedAt(null, packetContext, completionInput);
           completionWallClockAt = completionEndedAt;
           // Backfill: the service happened on its scheduled day — stamp the
           // record (and everything keyed off it: activity-score dates, the
