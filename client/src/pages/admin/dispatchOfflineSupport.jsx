@@ -1,5 +1,11 @@
 import { useEffect } from 'react';
-import { getAdminAuthToken, getAdminUser, getStaffDeviceDataEpoch } from '../../lib/adminAuth';
+import {
+  etDateString,
+  getAdminAuthToken,
+  getAdminUser,
+  getStaffDeviceDataEpoch,
+  isSameStaffSessionRenewal,
+} from '../../lib/adminAuth';
 import {
   SCHEDULE_FETCH_TIMEOUT_MS,
   formatOfflineSnapshotTime,
@@ -26,7 +32,10 @@ export function resolveDispatchStaff(outlet) {
 }
 
 function overlayQueuedOnSite(scheduleData, { staffId, date }) {
-  if (!scheduleData || !staffId || !date) return scheduleData;
+  // offlineOnSite.js deletes its stored queue when read with a mismatched date;
+  // only read/overlay on today's ET date so viewing tomorrow never wipes today's
+  // queued arrivals.
+  if (!scheduleData || !staffId || !date || date !== etDateString()) return scheduleData;
   const queuedIds = loadOfflineOnSiteIds({ techId: staffId, date });
   if (!queuedIds.length) return scheduleData;
   const services = applyOfflineOnSite(scheduleData.services, queuedIds);
@@ -41,11 +50,13 @@ function overlayQueuedOnSite(scheduleData, { staffId, date }) {
 
 function isSameActiveStaffSession({ startToken, startEpoch, staffId, role }) {
   if (!startToken || getStaffDeviceDataEpoch() !== startEpoch) return false;
-  if (getAdminAuthToken() !== startToken) return false;
+  const liveToken = getAdminAuthToken();
+  if (!liveToken) return false;
   const currentUser = getAdminUser();
   if (!currentUser?.id || String(currentUser.id) !== String(staffId)) return false;
   if (role && currentUser.role && currentUser.role !== role) return false;
-  return true;
+  if (liveToken === startToken) return true;
+  return isSameStaffSessionRenewal(startToken, liveToken, currentUser);
 }
 
 // Wraps Schedule's live load with a bounded timeout so dead-zone cellular never
@@ -109,8 +120,9 @@ export function blockOfflineEnRoute() {
   return true;
 }
 
-// Replays any queued Today/Schedule "On site" arrival taps as soon as signal
-// returns and silently refreshes the displayed Schedule day.
+// Replays today's queued Today/Schedule "On site" arrival taps as soon as
+// signal returns and silently refreshes the displayed Schedule day. Always uses
+// today's ET date so viewing tomorrow never wipes today's queued arrivals.
 export function useDispatchOnlineReplay({ staffId, date, onReplayed }) {
   useEffect(() => {
     if (typeof window === 'undefined' || !staffId || !date) return undefined;
@@ -120,7 +132,8 @@ export function useDispatchOnlineReplay({ staffId, date, onReplayed }) {
       const token = getAdminAuthToken();
       if (!token) return;
       const apiBase = API_BASE.replace(/\/api\/?$/, '');
-      const { synced } = await replayOfflineOnSite({ apiBase, token, techId: staffId, date });
+      const todayEt = etDateString();
+      const { synced } = await replayOfflineOnSite({ apiBase, token, techId: staffId, date: todayEt });
       if (active && synced > 0) onReplayed?.();
     };
     const onOnline = () => {

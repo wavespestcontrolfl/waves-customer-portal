@@ -5,8 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import OfflineQuoteNotesBar from './OfflineQuoteNotesBar';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { blockOfflineEnRoute, fetchScheduleWithOfflineFallback } from '../../pages/admin/dispatchOfflineSupport';
-import { ADMIN_OFFLINE_SCHEDULE_CACHE_KEY, clearStaffDeviceData, etDateString } from '../../lib/adminAuth';
-import { saveOfflineScheduleSnapshot } from '../../lib/adminOfflineCore';
+import {
+  ADMIN_OFFLINE_SCHEDULE_CACHE_KEY,
+  TECH_OFFLINE_ONSITE_KEY,
+  clearStaffDeviceData,
+  etDateString,
+} from '../../lib/adminAuth';
+import { allowedOfflineScheduleDates, saveOfflineScheduleSnapshot } from '../../lib/adminOfflineCore';
+import { queueOfflineOnSite } from '../../pages/tech/offlineOnSite';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { adminFetch } from '../../utils/admin-fetch';
 
@@ -166,5 +172,59 @@ describe('Offline Core Mode hard blocks and schedule snapshot fallback', () => {
     const res = await run;
     expect(res.sessionEnded).toBe(true);
     expect(localStorage.getItem(ADMIN_OFFLINE_SCHEDULE_CACHE_KEY)).toBeNull();
+  });
+
+  it('preserves today queued offline On site arrivals when viewing tomorrow on Schedule', async () => {
+    const [today, tomorrow] = allowedOfflineScheduleDates(Date.now());
+    queueOfflineOnSite({ techId: 'admin-1', date: today, serviceId: 'svc-today-1' });
+
+    await fetchScheduleWithOfflineFallback({
+      date: tomorrow,
+      staffId: 'admin-1',
+      role: 'admin',
+      loadLive: async () => [
+        { date: tomorrow, services: [{ id: 'svc-tomorrow-1', status: 'pending' }], techSummary: [] },
+        { products: [] },
+      ],
+    });
+
+    expect(localStorage.getItem(TECH_OFFLINE_ONSITE_KEY)).toContain('svc-today-1');
+  });
+
+  it('accepts a silent same-session JWT renewal while a schedule load is in flight', async () => {
+    const makeJwt = (sig) => {
+      const enc = (v) => btoa(JSON.stringify(v)).replace(/=+$/, '');
+      return `${enc({ alg: 'HS256', typ: 'JWT' })}.${enc({
+        technicianId: 'admin-1',
+        role: 'admin',
+        type: 'access',
+        tokenVersion: 1,
+        mfa: true,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })}.${sig}`;
+    };
+    const today = etDateString(Date.now());
+    localStorage.setItem('waves_admin_token', makeJwt('sig-old'));
+    let release;
+    const pending = new Promise((resolve) => { release = resolve; });
+
+    const run = fetchScheduleWithOfflineFallback({
+      date: today,
+      staffId: 'admin-1',
+      role: 'admin',
+      loadLive: () => pending,
+    });
+
+    // Silent token renewal for the exact same staff session while request is pending.
+    localStorage.setItem('waves_admin_token', makeJwt('sig-renewed'));
+    release([
+      { date: today, services: [{ id: 'stop-renewed', status: 'pending' }], techSummary: [] },
+      { products: [] },
+    ]);
+
+    const res = await run;
+    expect(res.sessionEnded).toBe(false);
+    expect(res.scheduleData.services[0].id).toBe('stop-renewed');
+    expect(localStorage.getItem(ADMIN_OFFLINE_SCHEDULE_CACHE_KEY)).toContain('stop-renewed');
   });
 });
