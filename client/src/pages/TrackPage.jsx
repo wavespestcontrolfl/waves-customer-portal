@@ -356,7 +356,7 @@ function FirstVisitNote({ tech, marginTop = 2 }) {
   if (!tech?.isNewTechForCustomer || !tech?.firstName) return null;
   return (
     <div style={{ fontSize: 14, color: TRACK_SURFACE.body, marginTop }}>
-      First visit with {tech.firstName}. Your home notes are on file.
+      First visit with {tech.firstName}. Glad to care for your home.
     </div>
   );
 }

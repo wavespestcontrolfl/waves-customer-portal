@@ -1914,6 +1914,7 @@ function CustomerFiltersDialog({
               (current) => {
                 const next = new URLSearchParams(current);
                 next.delete("healthRisk");
+                next.delete("homeNotes");
                 return next;
               },
               { replace: true },
@@ -1922,6 +1923,7 @@ function CustomerFiltersDialog({
             setFilterStage("all");
             setFilterLastVisited("all");
             setFilterCards("all");
+            setFilterHomeNotes("all");
             setFilterHasBalance(false);
           }}
         >
@@ -2584,6 +2586,22 @@ export default function CustomersPageV2() {
       scrollTop: 0,
     }));
   }, [explicitHealthRisk, setTableState, tableState.healthFilters.healthRisk]);
+
+  const activeUrlHomeNotes = isAdmin ? explicitHomeNotes : null;
+  const explicitHomeNotesRef = useRef(activeUrlHomeNotes);
+  useEffect(() => {
+    const previous = explicitHomeNotesRef.current;
+    explicitHomeNotesRef.current = activeUrlHomeNotes;
+    if (activeUrlHomeNotes === previous) return;
+    const nextHomeNotes = activeUrlHomeNotes || "all";
+    if (tableState.filterHomeNotes === nextHomeNotes) return;
+    setTableState((current) => ({
+      ...current,
+      filterHomeNotes: nextHomeNotes,
+      page: 1,
+      scrollTop: 0,
+    }));
+  }, [activeUrlHomeNotes, setTableState, tableState.filterHomeNotes]);
 
   // The shared controller normalizes every write into fresh object/array
   // identities. Only request-bearing values belong in this stable key, so a

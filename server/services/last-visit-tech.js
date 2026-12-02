@@ -52,12 +52,6 @@ async function lastVisitTechRelation(svc, conn = db) {
   }
 }
 
-async function sameTechAsLastVisit(svc, conn = db) {
-  const relation = await lastVisitTechRelation(svc, conn);
-  return relation.sameAsLastVisit;
-}
-
 module.exports = {
   lastVisitTechRelation,
-  sameTechAsLastVisit,
 };

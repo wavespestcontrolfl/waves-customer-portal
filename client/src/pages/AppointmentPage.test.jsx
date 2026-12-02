@@ -167,7 +167,7 @@ describe('AppointmentPage upcoming visit', () => {
     renderPage();
 
     expect(await screen.findByText('Jordan is your technician')).toBeInTheDocument();
-    expect(screen.getByText('First visit with Jordan. Your home notes and preferences are on file.')).toBeInTheDocument();
+    expect(screen.getByText('First visit with Jordan. Glad to care for your home.')).toBeInTheDocument();
     expect(screen.queryByText('The same technician as your last visit.')).not.toBeInTheDocument();
 
     cleanup();

@@ -132,14 +132,14 @@ describe('TrackPage changed-visit recovery', () => {
       tech: { firstName: 'Jordan', photoUrl: null, isNewTechForCustomer: true },
     }));
     expect(await screen.findByText('Jordan')).toBeInTheDocument();
-    expect(screen.getByText('First visit with Jordan. Your home notes are on file.')).toBeInTheDocument();
+    expect(screen.getByText('First visit with Jordan. Glad to care for your home.')).toBeInTheDocument();
 
     cleanup();
     renderTrack(payload('scheduled', {
       tech: { firstName: 'Jordan', photoUrl: null, isNewTechForCustomer: true },
     }));
     expect(await screen.findByText(/as soon as Jordan is on the way/i)).toBeInTheDocument();
-    expect(screen.getByText('First visit with Jordan. Your home notes are on file.')).toBeInTheDocument();
+    expect(screen.getByText('First visit with Jordan. Glad to care for your home.')).toBeInTheDocument();
 
     cleanup();
     renderTrack(payload('en_route', {

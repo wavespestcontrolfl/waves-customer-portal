@@ -2,7 +2,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ warn: jest.fn(), info: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const logger = require('../services/logger');
-const { lastVisitTechRelation, sameTechAsLastVisit } = require('../services/last-visit-tech');
+const { lastVisitTechRelation } = require('../services/last-visit-tech');
 
 function makeFakeConn({ lastRow = null, priorWithSameTechRow = null, throwError = null } = {}) {
   const calls = [];
@@ -43,10 +43,6 @@ describe('lastVisitTechRelation', () => {
     );
     expect(result).toEqual({ sameAsLastVisit: true, isNewTechForCustomer: false });
     expect(conn.calls).toHaveLength(1);
-    expect(await sameTechAsLastVisit(
-      { id: 'svc-3', customer_id: 'cust-1', technician_id: 'tech-2', is_recurring: true },
-      conn,
-    )).toBe(true);
   });
 
   test('returns isNewTechForCustomer=true only on a recurring handoff when assigned tech has no prior completed visit', async () => {
