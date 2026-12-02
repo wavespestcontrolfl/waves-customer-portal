@@ -265,6 +265,49 @@ describe('sms-hard-proof-shadow (Opus change-only guard + 2-week hard DB proof)'
       record_type: 'email_delivery',
       record_id: 'del-confirm',
     });
+
+    const callbackPromise = {
+      ...baseCommitment,
+      kind: 'callback',
+      sms_context: { ...baseCommitment.sms_context, basis: 'promise' },
+    };
+    const withCallback = evaluateHardDbProof(callbackPromise, {
+      records: [{
+        ref: 'call:call-120',
+        type: 'call',
+        id: 'call-120',
+        direction: 'outbound',
+        status: 'completed',
+        duration_seconds: 120,
+        created_at: '2026-12-01T14:20:00Z',
+      }],
+      failures: [],
+    });
+    expect(withCallback).toMatchObject({
+      verdict: 'fulfilled',
+      basis: 'hard_db_witness',
+      record_type: 'call',
+      record_id: 'call-120',
+    });
+
+    const moneyPromise = {
+      ...baseCommitment,
+      kind: 'other',
+      sms_context: { ...baseCommitment.sms_context, basis: 'promise', money_answerable: true, fulfillment_policy: 'promise_records' },
+    };
+    const unpaidInvoice = evaluateHardDbProof(moneyPromise, {
+      records: [{
+        ref: 'invoice:inv-sent',
+        type: 'invoice',
+        id: 'inv-sent',
+        status: 'sent',
+        sent_at: '2026-12-01T14:25:00Z',
+        created_at: '2026-12-01T14:25:00Z',
+        property_id: 'prop-1',
+      }],
+      failures: [],
+    });
+    expect(unpaidInvoice.verdict).toBe('open');
   });
 
   test('recordHardProofShadow writes one deduped audit_log row <= 96 chars and never throws', async () => {

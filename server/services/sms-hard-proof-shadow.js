@@ -139,6 +139,10 @@ const KIND_PROOF_MATCHERS = {
   send_estimate: (_c, r) => ESTIMATE_RECORD_TYPES.has(r.type),
   schedule_visit: (_c, r) => r.type === 'visit' && !NON_LIVE_VISIT.has(String(r.status || '').toLowerCase()),
   reschedule: (_c, r) => r.type === 'visit' && !NON_LIVE_VISIT.has(String(r.status || '').toLowerCase()),
+  callback: (_c, r) => (
+    r.type === 'call' || r.type === 'sms' || r.type === 'email_reply'
+    || (r.type === 'visit' && !NON_LIVE_VISIT.has(String(r.status || '').toLowerCase()))
+  ),
   send_appointment_confirmation: (c, r, records) => {
     if (!CONFIRM_RECORD_TYPES.has(r.type)) return false;
     return r.type === 'email_delivery' ? isConfirmationEmailDelivery(c, r, records) : true;
@@ -152,7 +156,7 @@ function recordMatchesHardKindProof(commitment, record, records = []) {
   const matcher = KIND_PROOF_MATCHERS[kind];
   if (matcher) return matcher(commitment, record, records);
   if (PAYMENT_WITNESS_KINDS.includes(kind) && commitment?.sms_context?.money_answerable === true) {
-    return record.type === 'payment' || record.type === 'invoice';
+    return record.type === 'payment';
   }
   return false;
 }
