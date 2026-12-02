@@ -2,10 +2,8 @@
 // property_preferences + internal_notes, admin-edit-preserving.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(), callEnrichCodesRequireAniLive: jest.fn(() => false) }));
 
 const db = require('../models/db');
-const { isEnabled, callEnrichCodesRequireAniLive } = require('../config/feature-gates');
 const { enrichFromCall, _test } = require('../services/call-profile-enrichment');
 const { extractCodes, appendWithProvenance } = _test;
 // The preference write runs under the customer advisory lock inside a
@@ -42,15 +40,7 @@ describe('appendWithProvenance', () => {
 });
 
 describe('enrichFromCall', () => {
-  test('gate off → no writes, no reads', async () => {
-    isEnabled.mockReturnValue(false);
-    const res = await enrichFromCall({ customerId: 'c1', extraction: { property: { access_notes: 'gate code is 4545' } } });
-    expect(res.skipped).toBe('gate_off');
-    expect(db).not.toHaveBeenCalled();
-  });
-
   test('fills only empty structured fields; admin values survive', async () => {
-    isEnabled.mockReturnValue(true);
     const updates = [];
     db.mockImplementation((table) => {
       const builder = {
@@ -58,7 +48,7 @@ describe('enrichFromCall', () => {
         forUpdate: () => builder,
         first: async () => (table === 'property_preferences'
           ? { customer_id: 'c1', property_gate_code: '9999', lockbox_code: null, access_notes: null, pet_details: null }
-          : { internal_notes: null }),
+          : { internal_notes: null, phone: '+19415550100' }),
         update: async (u) => { updates.push({ table, u }); return 1; },
         insert: async () => {},
       };
@@ -66,6 +56,7 @@ describe('enrichFromCall', () => {
     });
     await enrichFromCall({
       customerId: 'c1',
+      callerPhone: '+19415550100',
       extraction: { property: { access_notes: 'front gate code is 4545 and lockbox 6214' } },
       callCreatedAt: '2026-07-10T01:00:00Z',
     });
@@ -76,13 +67,12 @@ describe('enrichFromCall', () => {
   });
 
   test('creates the preferences row when none exists', async () => {
-    isEnabled.mockReturnValue(true);
     const inserts = [];
     db.mockImplementation((table) => {
       const builder = {
         where: () => builder,
         forUpdate: () => builder,
-        first: async () => null,
+        first: async () => (table === 'customers' ? { id: 'c1', phone: '+19415550100' } : null),
         insert: async (row) => { inserts.push({ table, row }); },
         update: async () => 1,
       };
@@ -90,6 +80,7 @@ describe('enrichFromCall', () => {
     });
     const res = await enrichFromCall({
       customerId: 'c1',
+      callerPhone: '+19415550100',
       extraction: { property: { access_notes: 'garage code is 1122', pets_on_property: { details: 'two dogs in yard' } } },
     });
     expect(res.applied).toContain('property_preferences_created');
@@ -98,18 +89,16 @@ describe('enrichFromCall', () => {
   });
 
   test('a write failure never throws out of the call path', async () => {
-    isEnabled.mockReturnValue(true);
     db.mockImplementation(() => ({ where() { return this; }, forUpdate() { return this; }, first: async () => { throw new Error('boom'); } }));
-    const res = await enrichFromCall({ customerId: 'c1', extraction: { property: { access_notes: 'gate code is 4545' } } });
+    const res = await enrichFromCall({ customerId: 'c1', callerPhone: '+19415550100', extraction: { property: { access_notes: 'gate code is 4545' } } });
     expect(res.applied).toEqual([]);
   });
 });
 
-describe('GATE_CALL_ENRICH_CODES_REQUIRE_ANI', () => {
+describe('caller-ID primary-phone verification', () => {
   // A customer resolved from a SPOKEN callback number: the account's phones are
   // given by `phones`; the property_preferences row is empty.
   function setup(phones = {}) {
-    isEnabled.mockReturnValue(true);
     const writes = [];
     db.mockImplementation((table) => {
       const builder = {
@@ -127,10 +116,7 @@ describe('GATE_CALL_ENRICH_CODES_REQUIRE_ANI', () => {
   }
   const extraction = { property: { access_notes: 'front gate code is 4545', pets_on_property: { details: 'two dogs' } } };
 
-  afterEach(() => callEnrichCodesRequireAniLive.mockReturnValue(false));
-
-  test('gate on, caller ID not on file: no code and no access notes; pets still written', async () => {
-    callEnrichCodesRequireAniLive.mockReturnValue(true);
+  test('caller ID not on file: no code and no access notes; pets still written', async () => {
     const writes = setup();
     const res = await enrichFromCall({ customerId: 'c1', extraction, callerPhone: '+19415559999' });
     const pref = writes.find((w) => w.table === 'property_preferences');
@@ -140,15 +126,13 @@ describe('GATE_CALL_ENRICH_CODES_REQUIRE_ANI', () => {
     expect(res.applied).not.toContain('property_gate_code');
   });
 
-  test('gate on, no caller ID at all (withheld): codes and notes skipped', async () => {
-    callEnrichCodesRequireAniLive.mockReturnValue(true);
+  test('no caller ID at all (withheld): codes and notes skipped', async () => {
     const writes = setup();
     await enrichFromCall({ customerId: 'c1', extraction: { property: { access_notes: 'front gate code is 4545' } }, callerPhone: null });
     expect(writes).toEqual([]);
   });
 
-  test('gate on, caller ID is the primary phone (any format): codes and notes written', async () => {
-    callEnrichCodesRequireAniLive.mockReturnValue(true);
+  test('caller ID is the primary phone (any format): codes and notes written', async () => {
     const writes = setup();
     await enrichFromCall({ customerId: 'c1', extraction, callerPhone: '(941) 555-0100' });
     const pref = writes.find((w) => w.table === 'property_preferences');
@@ -156,27 +140,16 @@ describe('GATE_CALL_ENRICH_CODES_REQUIRE_ANI', () => {
     expect(pref.u.access_notes).toContain('front gate code is 4545');
   });
 
-  test('gate on, caller ID is only a service-contact phone (maybe filed by this same call): skipped', async () => {
-    callEnrichCodesRequireAniLive.mockReturnValue(true);
+  test('caller ID is only a service-contact phone (maybe filed by this same call): skipped', async () => {
     const writes = setup({ service_contact_phone: '+19415550177' });
     await enrichFromCall({ customerId: 'c1', extraction: { property: { access_notes: 'front gate code is 4545' } }, callerPhone: '+19415550177' });
     expect(writes).toEqual([]);
-  });
-
-  test('gate off: written with no caller ID check, as before', async () => {
-    callEnrichCodesRequireAniLive.mockReturnValue(false);
-    const writes = setup();
-    await enrichFromCall({ customerId: 'c1', extraction, callerPhone: '+19415559999' });
-    const pref = writes.find((w) => w.table === 'property_preferences');
-    expect(pref.u.property_gate_code).toBe('4545');
-    expect(pref.u.access_notes).toContain('front gate code is 4545');
   });
 });
 
 describe('provider note on internal_notes', () => {
   // Runs enrichFromCall against a customer with empty notes; returns the note written, or null.
   async function noteFor({ extraction, legacy = null, existing = null }) {
-    isEnabled.mockReturnValue(true);
     const updates = [];
     db.mockImplementation((table) => {
       const builder = {
@@ -301,8 +274,7 @@ describe('household safety facts', () => {
   const { safetyFactsFrom, safetyUpdates } = _test;
   const DAY = '2026-11-02T15:00:00Z';
 
-  function setupRow(row, { phone = null } = {}) {
-    isEnabled.mockReturnValue(true);
+  function setupRow(row, { phone = '+19415550100' } = {}) {
     const writes = [];
     db.mockImplementation((table) => {
       const builder = {
@@ -336,6 +308,7 @@ describe('household safety facts', () => {
     const writes = setupRow(null);
     const res = await enrichFromCall({
       customerId: 'c1',
+      callerPhone: '+19415550100',
       callCreatedAt: DAY,
       extraction: { property: {
         household_children_or_elderly: 'two toddlers live here',
@@ -359,6 +332,7 @@ describe('household safety facts', () => {
     });
     await enrichFromCall({
       customerId: 'c1',
+      callerPhone: '+19415550100',
       callCreatedAt: DAY,
       extraction: { property: { no_spray_areas: 'koi pond', chemical_sensitivity_note: 'husband is asthmatic' } },
     });
@@ -377,6 +351,7 @@ describe('household safety facts', () => {
     });
     const res = await enrichFromCall({
       customerId: 'c1',
+      callerPhone: '+19415550100',
       callCreatedAt: DAY,
       extraction: { property: { no_spray_areas: 'koi pond', chemical_sensitivity_note: 'husband is asthmatic' } },
     });
@@ -386,54 +361,45 @@ describe('household safety facts', () => {
 
   test('a call with no safety facts leaves special instructions and the sensitivity alone', async () => {
     const writes = setupRow({ customer_id: 'c1', special_instructions: 'Staff note', chemical_sensitivities: false, chemical_sensitivity_details: null, pet_details: null });
-    await enrichFromCall({ customerId: 'c1', callCreatedAt: DAY, extraction: { property: { pets_on_property: { details: 'one cat' } } } });
+    await enrichFromCall({ customerId: 'c1', callerPhone: '+19415550100', callCreatedAt: DAY, extraction: { property: { pets_on_property: { details: 'one cat' } } } });
     const u = writes.find((w) => w.op === 'update').u;
     expect(u.pet_details).toContain('one cat');
     expect(u).not.toHaveProperty('special_instructions');
     expect(u).not.toHaveProperty('chemical_sensitivities');
   });
 
-  test('with the caller ID gate on, a caller whose number is not on file files no safety facts (Codex security #7529)', async () => {
-    callEnrichCodesRequireAniLive.mockReturnValue(true);
+  test('a caller whose number is not on file files no safety facts (Codex security #7529)', async () => {
     const writes = setupRow(null, { phone: '+19415550100' });
-    try {
-      await enrichFromCall({
-        customerId: 'c1',
-        callCreatedAt: DAY,
-        callerPhone: '+19415559999',
-        extraction: { property: { access_notes: 'gate code is 4545', no_spray_areas: 'herb garden', chemical_sensitivity_note: 'asthma, reacts to sprays', household_children_or_elderly: 'two toddlers' } },
-      });
-    } finally { callEnrichCodesRequireAniLive.mockReturnValue(false); }
+    await enrichFromCall({
+      customerId: 'c1',
+      callCreatedAt: DAY,
+      callerPhone: '+19415559999',
+      extraction: { property: { access_notes: 'gate code is 4545', no_spray_areas: 'herb garden', chemical_sensitivity_note: 'asthma, reacts to sprays', household_children_or_elderly: 'two toddlers' } },
+    });
     expect(writes).toEqual([]);
   });
 
-  test('with the caller ID gate on, the primary phone calling files the safety facts', async () => {
-    callEnrichCodesRequireAniLive.mockReturnValue(true);
+  test('the primary phone calling files the safety facts', async () => {
     const writes = setupRow(null, { phone: '+19415550100' });
-    try {
-      await enrichFromCall({
-        customerId: 'c1',
-        callCreatedAt: DAY,
-        callerPhone: '(941) 555-0100',
-        extraction: { property: { no_spray_areas: 'herb garden', chemical_sensitivity_note: 'asthma, reacts to sprays' } },
-      });
-    } finally { callEnrichCodesRequireAniLive.mockReturnValue(false); }
+    await enrichFromCall({
+      customerId: 'c1',
+      callCreatedAt: DAY,
+      callerPhone: '(941) 555-0100',
+      extraction: { property: { no_spray_areas: 'herb garden', chemical_sensitivity_note: 'asthma, reacts to sprays' } },
+    });
     const row = writes.find((w) => w.op === 'insert').u;
     expect(row.special_instructions).toContain('Do not spray: herb garden');
     expect(row.chemical_sensitivities).toBe(true);
   });
 
-  test('a pet fact still files when the caller ID gate withholds the safety facts', async () => {
-    callEnrichCodesRequireAniLive.mockReturnValue(true);
-    const writes = setupRow(null);
-    try {
-      await enrichFromCall({
-        customerId: 'c1',
-        callCreatedAt: DAY,
-        callerPhone: '+19415559999',
-        extraction: { property: { no_spray_areas: 'herb garden', pets_on_property: { details: 'one cat' } } },
-      });
-    } finally { callEnrichCodesRequireAniLive.mockReturnValue(false); }
+  test('a pet fact still files when caller-ID verification withholds the safety facts', async () => {
+    const writes = setupRow(null, { phone: '+19415550100' });
+    await enrichFromCall({
+      customerId: 'c1',
+      callCreatedAt: DAY,
+      callerPhone: '+19415559999',
+      extraction: { property: { no_spray_areas: 'herb garden', pets_on_property: { details: 'one cat' } } },
+    });
     const row = writes.find((w) => w.op === 'insert').u;
     expect(row.pet_details).toContain('one cat');
     expect(row).not.toHaveProperty('special_instructions');

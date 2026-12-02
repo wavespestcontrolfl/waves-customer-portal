@@ -44,13 +44,16 @@ function mount(role, entry = "/admin/communications") {
 }
 
 describe("Communications tabs by role", () => {
-  it("hides Automations and Triage from a technician, who keeps SMS and Promises", async () => {
+  it("hides Automations and Triage from a technician, who keeps SMS and Promises inside More", async () => {
     mount("technician");
     await screen.findByText("Synthetic customer text");
-    expect(screen.queryByRole("button", { name: /Automations/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Triage/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^SMS/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Promises/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Calls/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Email/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+    expect(screen.queryByRole("menuitem", { name: /Automations/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Triage/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Promises/ })).toBeInTheDocument();
   });
 
   it("resolves a technician's #tab=events / #tab=triage deep link to SMS without fetching either route", async () => {
@@ -64,11 +67,18 @@ describe("Communications tabs by role", () => {
     expect(urls.some((url) => url.includes("/admin/notification-events"))).toBe(false);
   });
 
-  it("keeps Automations and Triage for an admin", async () => {
+  it("shows SMS, Calls, Email + More for an admin, hiding Triage and removing Coach and Notifications", async () => {
     mount("admin");
     await screen.findByText("Synthetic customer text");
-    expect(screen.getByRole("button", { name: /Automations/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Triage/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^SMS/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Calls/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Email/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^More/ }));
+    expect(screen.getByRole("menuitem", { name: /Automations/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Promises/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Triage/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Coach/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Notifications/ })).not.toBeInTheDocument();
   });
 });
 

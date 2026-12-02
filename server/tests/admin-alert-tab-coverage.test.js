@@ -1,0 +1,89 @@
+/**
+ * Every server-built /admin/<page>?tab=<key> or /admin/<page>#tab=<key> link
+ * must resolve to a tab accepted by that admin page. admin-link-route-coverage
+ * checks only the path; without this guard, deleting or renaming a tab leaves
+ * live notifications silently falling back to the page's default tab.
+ */
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..', '..');
+const SERVER = path.join(ROOT, 'server');
+const SKIP_DIRS = new Set(['tests', '__tests__', 'node_modules', 'migrations']);
+
+// Canonical accepted URL/hash tab keys per admin page (includes hidden-from-nav
+// tabs that still render via bookmark/alert links, and Customer 360 sub-tabs on
+// /admin/customers?customerId=...&tab=comms).
+const ACCEPTED_PAGE_TABS = {
+  accounting: new Set(['reports', 'coa', 'journal', 'reconcile', 'close']),
+  agents: new Set(['overview', 'activity', 'dispatch', 'typed', 'drafts', 'shadow', 'hygiene', 'models', 'queue']),
+  banking: new Set(['payouts', 'cashflow', 'reconciliation', 'exports', 'forecast']),
+  bids: new Set(['desk', 'kit', 'builders', 'restaurants', 'mail']),
+  blog: new Set(['posts', 'calendar', 'audit', 'autopilot', 'published', 'drafts', 'queued', 'ideas']),
+  communications: new Set(['sms', 'calls', 'email', 'owed', 'triage', 'portal', 'messenger', 'templates', 'email_templates', 'call_routing', 'events']),
+  compliance: new Set(['dashboard', 'log', 'limits', 'licenses', 'credentials']),
+  contracts: new Set(['templates', 'requests']),
+  customers: new Set(['directory', 'map', 'intelligence', 'comms']),
+  dispatch: new Set(['board', 'schedule', 'protocols', 'revenue', 'scorecard']),
+  equipment: new Set(['assets', 'maintenance', 'analytics', 'tank-mixes', 'job-costs', 'calibrations', 'equipment', 'fleet', 'vehicles', 'mileage', 'truck-photos']),
+  inventory: new Set(['products', 'price-sync', 'approvals', 'vendors', 'scrape', 'forecast', 'limits', 'unit-review', 'restock', 'registry', 'lawnFacts', 'lawnContent', 'protocols', 'margins']),
+  knowledge: new Set(['articles', 'company-facts', 'health']),
+  'lawn-assessments': new Set(['funnel', 'field']),
+  newsletter: new Set(['dashboard', 'history', 'subscribers', 'events', 'automations']),
+  pipeline: new Set(['leads', 'estimates', 'new']),
+  ppc: new Set(['ppc-dashboard', 'overview', 'call-bridge', 'service-lines', 'advisor', 'capacity']),
+  'pricing-logic': new Set(['logic', 'margins', 'calibration', 'specs', 'notices', 'rate-review']),
+  referrals: new Set(['dashboard', 'queue', 'promoters', 'payouts', 'analytics', 'settings']),
+  reviews: new Set(['reviews', 'gbp', 'outreach', 'incentives', 'drafts']),
+  'service-library': new Set(['catalog', 'protocols', 'discounts']),
+  settings: new Set(['general', 'integrations', 'gates', 'link-library', 'service-reports', 'blackout-days', 'day-start', 'kpi-targets', 'operating-costs', 'system', 'usage']),
+  tax: new Set(['overview', 'rates', 'services', 'exemptions', 'equipment', 'expenses', 'bankimport', 'ledger', 'return', 'salestax', 'form1099', 'mileage', 'revenue', 'pnl', 'filings', 'advisor', 'exports', 'ar']),
+  timetracking: new Set(['dashboard', 'timesheet', 'approvals', 'entries', 'analytics', 'team', 'documents', 'protocol-audit', 'payroll', 'pay-stubs', 'scoreboard', 'scoreboard-preview']),
+};
+
+// Tabs permanently deleted from the UI must never be emitted by server code.
+const RETIRED_PAGE_TABS = new Set([
+  'pipeline:pricing',
+  'communications:csr',
+  'communications:notifications',
+]);
+
+const TAB_LINK_RE = /[`'"](?:https?:\/\/[^/\s`'"]+)?\/admin\/([a-z0-9-]+)(?:[^`'"\s]*?)(?:[?#&])tab=([a-z0-9_-]+)/gi;
+const NOT_A_LINK = /\b(router|app)\.(get|post|put|patch|delete|use|all)\(|\bendpoint\b/;
+
+function serverSources(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (SKIP_DIRS.has(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) serverSources(full, out);
+    else if (entry.name.endsWith('.js') && !entry.name.endsWith('.test.js')) out.push(full);
+  }
+  return out;
+}
+
+test('every server-built /admin tab link resolves to an accepted tab on its target page', () => {
+  const broken = [];
+  const retired = [];
+  for (const file of serverSources(SERVER)) {
+    const rel = path.relative(ROOT, file);
+    fs.readFileSync(file, 'utf8').split('\n').forEach((line, index) => {
+      const code = line.trim();
+      if (/^(\/\/|\/\*|\*)/.test(code) || NOT_A_LINK.test(code)) return;
+      for (const match of code.matchAll(TAB_LINK_RE)) {
+        const page = match[1].toLowerCase();
+        const tab = match[2];
+        const key = `${page}:${tab}`;
+        if (RETIRED_PAGE_TABS.has(key)) {
+          retired.push(`${rel}:${index + 1} /admin/${page} tab=${tab}`);
+          continue;
+        }
+        const allowed = ACCEPTED_PAGE_TABS[page];
+        if (!allowed || !allowed.has(tab)) {
+          broken.push(`${rel}:${index + 1} /admin/${page} tab=${tab}`);
+        }
+      }
+    });
+  }
+  expect(retired).toEqual([]);
+  expect(broken).toEqual([]);
+});
