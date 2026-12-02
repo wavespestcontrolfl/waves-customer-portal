@@ -21,6 +21,7 @@ const { classifyServiceCategory } = require('./auto-dispatch/service-category');
 const { THRESHOLDS } = require('./sms-graduation');
 const { CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('./customer-stages');
 const { MEMBERSHIP_TIER_SQL } = require('./billing-lane');
+const { SELF_SERVE_ESTIMATE_SOURCES, isUndeliveredSelfServe, firstDeliveredAtMs } = require('./self-serve-estimates');
 const { VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE, whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const NotificationService = require('./notification-service');
 
@@ -349,12 +350,16 @@ function summarizeInboundCalls7d(rows) {
 
 function summarizeSameDayQuotes7d(rows) {
   const eligible = (rows || []).filter(
-    (r) => !isInternalTestCustomerId(r.customer_id) && r.source !== 'plan_start',
+    (r) => !isInternalTestCustomerId(r.customer_id) && !isUndeliveredSelfServe(r.source, r.estimate_data),
   );
   let sentSameDay = 0;
   for (const row of eligible) {
-    if (!row.sent_at || !row.created_at) continue;
-    if (etDateString(new Date(row.sent_at)) === etDateString(new Date(row.created_at))) {
+    if (!row.created_at) continue;
+    const sendMs = SELF_SERVE_ESTIMATE_SOURCES.includes(row.source)
+      ? firstDeliveredAtMs(row.estimate_data)
+      : (row.sent_at ? Date.parse(row.sent_at) : null);
+    if (!Number.isFinite(sendMs)) continue;
+    if (etDateString(new Date(sendMs)) === etDateString(new Date(row.created_at))) {
       sentSameDay += 1;
     }
   }
@@ -372,9 +377,11 @@ function summarizeSameDayStops7d(rows) {
   );
   let closedSameDay = 0;
   for (const row of eligible) {
-    if (String(row.status).toLowerCase() !== 'completed') continue;
-    const sched = String(row.scheduled_date || '').slice(0, 10);
-    if (!row.completed_at || !sched || etDateString(new Date(row.completed_at)) <= sched) {
+    if (String(row.status).toLowerCase() !== 'completed' || !row.completed_at) continue;
+    const sched = row.scheduled_date instanceof Date
+      ? etDateString(row.scheduled_date)
+      : String(row.scheduled_date || '').slice(0, 10);
+    if (sched && etDateString(new Date(row.completed_at)) === sched) {
       closedSameDay += 1;
     }
   }
@@ -419,6 +426,7 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
   const thirtyDaysAgoEt = etDateString(addETDays(noon, -FUNNEL_LONG_DAYS));
   const since7d = parseETDateTime(`${sevenDaysAgoEt}T00:00:00`);
   const since30d = parseETDateTime(`${thirtyDaysAgoEt}T00:00:00`);
+  const todayStartEt = parseETDateTime(`${todayEt}T00:00:00`);
 
   const [callRows, quoteRows, stop7dRows, addedRows, churnedRows, stop30dRows, techRows] = await Promise.all([
     whereNotSandboxCall(database('call_log'))
@@ -430,15 +438,13 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
       .whereNull('archived_at')
       .where('created_at', '>=', since7d)
       .where('created_at', '<', now)
-      .select('id', 'customer_id', 'source', 'created_at', 'sent_at'),
+      .select('id', 'customer_id', 'source', 'created_at', 'sent_at', 'estimate_data'),
     database('scheduled_services')
       .where('scheduled_date', '>=', sevenDaysAgoEt)
       .where('scheduled_date', '<=', yesterdayEt)
       .select('id', 'customer_id', 'status', 'scheduled_date', 'completed_at'),
     database('customers')
-      .where('active', true)
-      .whereNull('deleted_at')
-      .whereIn('pipeline_stage', CUSTOMER_STAGES)
+      .whereIn('pipeline_stage', [...CUSTOMER_STAGES, 'churned', 'dormant'])
       .where('monthly_rate', '>', 0)
       .whereRaw(MEMBERSHIP_TIER_SQL)
       .whereRaw(`${CONVERSION_DATE_SQL} >= ? AND ${CONVERSION_DATE_SQL} < ?`, [thirtyDaysAgoEt, todayEt])
@@ -448,7 +454,7 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
       .where('monthly_rate', '>', 0)
       .whereRaw(MEMBERSHIP_TIER_SQL)
       .where('pipeline_stage_changed_at', '>=', since30d)
-      .where('pipeline_stage_changed_at', '<', now)
+      .where('pipeline_stage_changed_at', '<', todayStartEt)
       .select('id', 'monthly_rate', 'pipeline_stage_changed_at'),
     database('scheduled_services')
       .where('scheduled_date', '>=', thirtyDaysAgoEt)

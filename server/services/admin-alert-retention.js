@@ -186,8 +186,6 @@ const RERING = [
     decision: 'expire: one bell per closed WDO with visible evidence (permanent per-project dedupe); closes early once a termite quote is handed off' },
   { emitter: 'assessment-unquoted-eod', files: ['services/assessment-unquoted-alarm.js'], prefixes: ['assessment-unquoted-eod:'], kind: 'periodic',
     decision: 'expire, capped: end-of-day alarm per ET date for completed Waves Assessments missing a sent quote; closes early once all are quoted' },
-  { emitter: 'tech-handoff-checkin', files: ['services/tech-handoff-checkin.js'], prefixes: ['tech-handoff-checkin:'], kind: 'event',
-    decision: 'expire: one office follow-up alert per visit after a recurring customer completes their first visit with a new technician' },
 ];
 
 const parseMeta = (metadata) => {

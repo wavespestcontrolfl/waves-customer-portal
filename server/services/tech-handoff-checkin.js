@@ -3,27 +3,42 @@
 /**
  * Post-First-New-Tech Visit Internal Check-In ($0/mo, zero customer messages).
  *
- * Reuses lastVisitTechRelation() (server/services/last-visit-tech.js) after
- * today's completed recurring visits assigned to a non-admin technician. When
- * a recurring customer just had their first visit with a different technician,
- * raises one internal office follow-up alert so staff can check in within 48h.
+ * Scans completed recurring visits assigned to a non-admin technician over a
+ * rolling 2-day ET window (catching visits marked completed after the 6:15 PM
+ * sweep). Compares strictly against prior completed visits so same-day repeat
+ * visits still trigger once on the first visit, and deduplicates permanently by
+ * visit ID so handled check-ins never re-open on retries.
  */
 
 const defaultDb = require('../models/db');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
-const { lastVisitTechRelation } = require('./last-visit-tech');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 
 const DEDUPE_PREFIX = 'tech-handoff-checkin:';
 const ALERT_CATEGORY = 'service';
 const ALERT_DONE_WHEN = 'handoff_checked_in';
+const ROLLING_WINDOW_DAYS = 1;
 
-async function loadTodayNonAdminRecurringVisits(database, todayEt) {
+function visitOrderTuple(v) {
+  const dateStr = v?.scheduled_date instanceof Date
+    ? etDateString(v.scheduled_date)
+    : String(v?.scheduled_date || '').slice(0, 10);
+  const completedStr = v?.completed_at ? new Date(v.completed_at).toISOString() : '';
+  return `${dateStr}|${String(v?.window_start || '')}|${completedStr}|${String(v?.id || '')}`;
+}
+
+function isStrictlyEarlierVisit(candidatePrior, visit) {
+  if (!candidatePrior || String(candidatePrior.id) === String(visit.id)) return false;
+  return visitOrderTuple(candidatePrior) < visitOrderTuple(visit);
+}
+
+async function loadRecentNonAdminRecurringVisits(database, sinceDateEt, todayEt) {
   const rows = await database('scheduled_services as s')
     .join('technicians as t', 't.id', 's.technician_id')
     .leftJoin('customers as c', 'c.id', 's.customer_id')
-    .where('s.scheduled_date', todayEt)
+    .where('s.scheduled_date', '>=', sinceDateEt)
+    .where('s.scheduled_date', '<=', todayEt)
     .where('s.status', 'completed')
     .where('s.is_recurring', true)
     .whereNotNull('s.customer_id')
@@ -33,13 +48,35 @@ async function loadTodayNonAdminRecurringVisits(database, todayEt) {
       's.id',
       's.customer_id',
       's.technician_id',
+      's.scheduled_date',
+      's.window_start',
+      's.completed_at',
       's.is_recurring',
       's.service_type',
       't.name as technician_name',
       'c.first_name',
       'c.last_name',
     );
-  return rows.filter((row) => !isInternalTestCustomerId(row.customer_id));
+  return rows
+    .filter((row) => !isInternalTestCustomerId(row.customer_id))
+    .sort((a, b) => (visitOrderTuple(a) < visitOrderTuple(b) ? -1 : 1));
+}
+
+async function loadCompletedHistoryByCustomer(database, customerIds) {
+  if (!customerIds.length) return new Map();
+  const rows = await database('scheduled_services')
+    .whereIn('customer_id', customerIds)
+    .where('status', 'completed')
+    .whereNotNull('technician_id')
+    .select('id', 'customer_id', 'technician_id', 'scheduled_date', 'window_start', 'completed_at');
+
+  const map = new Map();
+  for (const row of rows || []) {
+    const cid = String(row.customer_id);
+    if (!map.has(cid)) map.set(cid, []);
+    map.get(cid).push(row);
+  }
+  return map;
 }
 
 function shortCustomerLabel(row) {
@@ -55,29 +92,41 @@ function shortTechFirstName(row) {
 
 async function runTechHandoffCheckin({ now = new Date(), database = defaultDb } = {}) {
   const todayEt = etDateString(now);
-  const visits = await loadTodayNonAdminRecurringVisits(database, todayEt);
+  const sinceDateEt = etDateString(addETDays(parseETDateTime(`${todayEt}T12:00:00`), -ROLLING_WINDOW_DAYS));
+  const visits = await loadRecentNonAdminRecurringVisits(database, sinceDateEt, todayEt);
+  const customerIds = [...new Set(visits.map((v) => String(v.customer_id)))];
+  const historyByCustomer = await loadCompletedHistoryByCustomer(database, customerIds);
 
   let flagged = 0;
   let skipped = 0;
+  const alertedPairs = new Set();
+
   for (const visit of visits) {
-    const relation = await lastVisitTechRelation(visit, database);
-    if (!relation?.isNewTechForCustomer) {
+    const cid = String(visit.customer_id);
+    const tid = String(visit.technician_id);
+    const pairKey = `${cid}:${tid}`;
+    const priorVisits = (historyByCustomer.get(cid) || []).filter((p) => isStrictlyEarlierVisit(p, visit));
+    const hadAnyPriorCompleted = priorVisits.length > 0;
+    const hadSameTechPrior = priorVisits.some((p) => String(p.technician_id) === tid);
+
+    if (!hadAnyPriorCompleted || hadSameTechPrior || alertedPairs.has(pairKey)) {
       skipped += 1;
       continue;
     }
 
+    alertedPairs.add(pairKey);
     const custLabel = shortCustomerLabel(visit);
     const techFirst = shortTechFirstName(visit);
     const dedupeKey = `${DEDUPE_PREFIX}${visit.id}`;
     const detail = [
-      `${custLabel} completed their first recurring visit with ${techFirst} today (${visit.service_type || 'Recurring service'}).`,
+      `${custLabel} completed their first recurring visit with ${techFirst} (${visit.service_type || 'Recurring service'}).`,
       'Call or text within 48 hours to confirm everything went smoothly.',
     ].join('\n');
 
     await raiseAdminAlert(ALERT_CATEGORY, {
       area: 'Customers',
       action: 'Check in after first visit with new technician',
-      why: `${custLabel} finished their first recurring visit with ${techFirst} today.`,
+      why: `${custLabel} finished their first recurring visit with ${techFirst}.`,
       severity: 'fyi',
       link: `/admin/customers?customerId=${encodeURIComponent(visit.customer_id)}`,
       subject: { type: 'visit', id: String(visit.id) },
@@ -85,14 +134,14 @@ async function runTechHandoffCheckin({ now = new Date(), database = defaultDb } 
       who: 'person',
     }, {
       dedupeKey,
-      dedupeOpenOnly: true,
+      dedupeOpenOnly: false,
       bellDefault: true,
       detail,
       metadata: {
         source: 'tech-handoff-checkin',
         visitId: String(visit.id),
-        customerId: String(visit.customer_id),
-        technicianId: String(visit.technician_id),
+        customerId: cid,
+        technicianId: tid,
         dateEt: todayEt,
       },
     });

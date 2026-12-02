@@ -13,7 +13,7 @@ Roll out Tech #2 switches in three stages instead of flipping everything on one 
 
 ## Stage B — Jan 1 (Tech #2 Start Day, `$0/mo`)
 Flip routing, capacity, and multi-tech conflict switches together in one Railway update outside production blackout windows (`3:50–4:20 AM ET`, `8:40–9:40 AM ET`, Mon `6:40–7:15 AM ET`):
-- `GATE_SERVICE_LINE_MAP=true` (routes Pest/Termite/Mosquito to Tech #2 Mon–Thu first; keeps Lawn/T&S/Exclusion/1st Rodent/Palm with the owner / lawn technician).
+- `GATE_SERVICE_LINE_MAP=live` (routes Pest/Termite/Mosquito to Tech #2 Mon–Thu first; keeps Lawn/T&S/Exclusion/1st Rodent/Palm with the owner / lawn technician).
 - `GATE_MULTI_TECH_CONFIRM=true` (allows two techs to hold overlapping hours cleanly).
 - `GATE_MULTI_TECH_TEXT_TIMES=true` (route-aware open booking slots per tech).
 - `GATE_ESTIMATE_SLOT_ONE_PER_HOUR=true` (shows one clean slot per hour instead of duplicate slots per tech).

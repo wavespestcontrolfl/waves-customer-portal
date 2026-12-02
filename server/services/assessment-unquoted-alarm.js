@@ -3,15 +3,17 @@
 /**
  * 6:05 PM ET Unquoted Waves Assessment alarm ($0/mo, zero customer messages).
  *
- * Finds today's completed free Waves Assessments that still have no non-archived
- * sent estimate on file (neither drafted-and-sent nor quoted in the last 7 days)
- * and raises one deduped internal office alert linking to Draft Quotes.
- * Auto-closes if all of today's completed assessments now have a sent quote.
+ * Scans completed free Waves Assessments over a rolling window (yesterday + today,
+ * plus any older open EOD assessment keys) and raises one deduped internal office
+ * alert per date when completed assessments still have no delivered sent estimate
+ * on file. Auto-closes any open date once every assessment from that date has a
+ * delivered quote.
  */
 
 const defaultDb = require('../models/db');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
+const { SELF_SERVE_ESTIMATE_SOURCES, isUndeliveredSelfServe, firstDeliveredAtMs } = require('./self-serve-estimates');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 const { closeAdminAlertKeys, openAdminAlertKeys } = require('./admin-alert-episodes');
 
@@ -30,15 +32,38 @@ function dedupeKeyForDate(dateEt) {
   return `${DEDUPE_PREFIX}${dateEt}`;
 }
 
-async function loadTodayCompletedAssessments(database, todayEt) {
+function dateFromKey(key) {
+  const raw = String(key || '').startsWith(DEDUPE_PREFIX) ? String(key).slice(DEDUPE_PREFIX.length) : '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
+}
+
+function normalizeDateEt(value) {
+  if (!value) return '';
+  if (value instanceof Date) return etDateString(value);
+  return String(value).slice(0, 10);
+}
+
+function effectiveQuoteSentMs(row) {
+  if (!row || row.archived_at || isUndeliveredSelfServe(row.source, row.estimate_data)) return null;
+  if (SELF_SERVE_ESTIMATE_SOURCES.includes(row.source)) {
+    return firstDeliveredAtMs(row.estimate_data);
+  }
+  if (!row.sent_at) return null;
+  const ms = Date.parse(row.sent_at);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+async function loadAssessmentsInRange(database, fromDateEt, toDateEt) {
   const rows = await database('scheduled_services as s')
     .leftJoin('customers as c', 'c.id', 's.customer_id')
-    .where('s.scheduled_date', todayEt)
+    .where('s.scheduled_date', '>=', fromDateEt)
+    .where('s.scheduled_date', '<=', toDateEt)
     .where('s.status', 'completed')
     .whereNotNull('s.customer_id')
     .select(
       's.id',
       's.customer_id',
+      's.scheduled_date',
       's.service_type',
       's.service_key_snapshot',
       'c.first_name',
@@ -47,24 +72,29 @@ async function loadTodayCompletedAssessments(database, todayEt) {
   return rows.filter((row) => isAssessmentVisit(row) && !isInternalTestCustomerId(row.customer_id));
 }
 
-async function loadQuoteStateByCustomer(database, customerIds, { todayEt, now }) {
-  if (!customerIds.length) return { sentSet: new Set(), draftSet: new Set() };
-  const sinceDate = etDateString(addETDays(parseETDateTime(`${todayEt}T12:00:00`), -LOOKBACK_DAYS));
-  const since = parseETDateTime(`${sinceDate}T00:00:00`);
-  const rows = await database('estimates')
+async function loadCustomerEstimates(database, customerIds) {
+  if (!customerIds.length) return [];
+  return database('estimates')
     .whereIn('customer_id', customerIds)
     .whereNull('archived_at')
-    .where('created_at', '>=', since)
-    .where('created_at', '<=', now)
-    .select('customer_id', 'status', 'sent_at');
+    .select('customer_id', 'status', 'source', 'sent_at', 'estimate_data');
+}
 
-  const QUOTED_ESTIMATE_STATUSES = new Set(['sent', 'viewed', 'accepted', 'declined', 'expired', 'scheduled']);
+function buildQuoteSetsForDate(dateEt, estimates, now) {
+  const sinceDate = etDateString(addETDays(parseETDateTime(`${dateEt}T12:00:00`), -LOOKBACK_DAYS));
+  const sinceMs = parseETDateTime(`${sinceDate}T00:00:00`).getTime();
+  const nowMs = now.getTime();
   const sentSet = new Set();
   const draftSet = new Set();
-  for (const row of rows) {
+
+  for (const row of estimates || []) {
     const cid = String(row.customer_id);
-    if (row.sent_at || QUOTED_ESTIMATE_STATUSES.has(row.status)) sentSet.add(cid);
-    else if (row.status === 'draft') draftSet.add(cid);
+    const deliveredMs = effectiveQuoteSentMs(row);
+    if (deliveredMs != null && deliveredMs >= sinceMs && deliveredMs <= nowMs) {
+      sentSet.add(cid);
+    } else if (row.status === 'draft' && !isUndeliveredSelfServe(row.source, row.estimate_data)) {
+      draftSet.add(cid);
+    }
   }
   return { sentSet, draftSet };
 }
@@ -77,16 +107,13 @@ function formatMissingLine(visit, draftSet) {
   return `- ${label} (${tag})`;
 }
 
-async function runAssessmentUnquotedAlarm({ now = new Date(), database = defaultDb } = {}) {
-  const todayEt = etDateString(now);
-  const key = dedupeKeyForDate(todayEt);
-  const assessments = await loadTodayCompletedAssessments(database, todayEt);
-  const customerIds = [...new Set(assessments.map((r) => String(r.customer_id)))];
-  const { sentSet, draftSet } = await loadQuoteStateByCustomer(database, customerIds, { todayEt, now });
+async function reconcileDate({ dateEt, assessmentsForDate, estimates, openKeySet, database, now }) {
+  const key = dedupeKeyForDate(dateEt);
+  const { sentSet, draftSet } = buildQuoteSetsForDate(dateEt, estimates, now);
 
   const unquoted = [];
   const seenCustomers = new Set();
-  for (const row of assessments) {
+  for (const row of assessmentsForDate) {
     const cid = String(row.customer_id);
     if (seenCustomers.has(cid) || sentSet.has(cid)) continue;
     seenCustomers.add(cid);
@@ -94,20 +121,19 @@ async function runAssessmentUnquotedAlarm({ now = new Date(), database = default
   }
 
   if (!unquoted.length) {
-    const open = await openAdminAlertKeys(database, key);
-    const closed = open.length
+    const closed = openKeySet.has(key)
       ? await closeAdminAlertKeys(database, [key], ALERT_DONE_WHEN, {
         now,
-        resolution: 'Every completed Waves Assessment today now has a sent quote.',
+        resolution: `Every completed Waves Assessment for ${dateEt} now has a delivered quote.`,
       })
       : 0;
-    return { dateEt: todayEt, totalCompleted: assessments.length, unquotedCount: 0, raised: false, closed };
+    return { dateEt, totalCompleted: assessmentsForDate.length, unquotedCount: 0, draftCount: 0, raised: false, closed };
   }
 
   const draftCount = unquoted.filter((r) => draftSet.has(String(r.customer_id))).length;
   const count = unquoted.length;
   const detail = [
-    `${count} completed Waves Assessment${count === 1 ? '' : 's'} finished today with no sent quote (${draftCount} in unsent draft, ${count - draftCount} with no quote started).`,
+    `${count} completed Waves Assessment${count === 1 ? '' : 's'} on ${dateEt} finished with no delivered quote (${draftCount} in unsent draft, ${count - draftCount} with no quote started).`,
     ...unquoted.map((row) => formatMissingLine(row, draftSet)),
   ].join('\n');
 
@@ -127,19 +153,69 @@ async function runAssessmentUnquotedAlarm({ now = new Date(), database = default
     detail,
     metadata: {
       source: 'assessment-unquoted-alarm',
-      dateEt: todayEt,
+      dateEt,
       unquotedCount: count,
       draftCount,
     },
   });
 
   return {
-    dateEt: todayEt,
-    totalCompleted: assessments.length,
+    dateEt,
+    totalCompleted: assessmentsForDate.length,
     unquotedCount: count,
     draftCount,
     raised: Boolean(alert && !alert.suppressed),
     closed: 0,
+  };
+}
+
+async function runAssessmentUnquotedAlarm({ now = new Date(), database = defaultDb } = {}) {
+  const todayEt = etDateString(now);
+  const yesterdayEt = etDateString(addETDays(parseETDateTime(`${todayEt}T12:00:00`), -1));
+  const openKeys = await openAdminAlertKeys(database, DEDUPE_PREFIX);
+  const openKeySet = new Set(openKeys || []);
+
+  const datesSet = new Set([yesterdayEt, todayEt]);
+  for (const k of openKeySet) {
+    const parsed = dateFromKey(k);
+    if (parsed && parsed <= todayEt) datesSet.add(parsed);
+  }
+  const dates = [...datesSet].sort();
+
+  const assessments = await loadAssessmentsInRange(database, dates[0], todayEt);
+  const customerIds = [...new Set(assessments.map((r) => String(r.customer_id)))];
+  const estimates = await loadCustomerEstimates(database, customerIds);
+
+  const byDate = new Map();
+  for (const row of assessments) {
+    const d = normalizeDateEt(row.scheduled_date) || todayEt;
+    if (!byDate.has(d)) byDate.set(d, []);
+    byDate.get(d).push(row);
+  }
+
+  let todayResult = { dateEt: todayEt, totalCompleted: 0, unquotedCount: 0, draftCount: 0, raised: false, closed: 0 };
+  let totalClosed = 0;
+  let totalRaised = 0;
+
+  for (const dateEt of dates) {
+    const result = await reconcileDate({
+      dateEt,
+      assessmentsForDate: byDate.get(dateEt) || [],
+      estimates,
+      openKeySet,
+      database,
+      now,
+    });
+    totalClosed += result.closed;
+    if (result.raised) totalRaised += 1;
+    if (dateEt === todayEt) todayResult = result;
+  }
+
+  return {
+    ...todayResult,
+    closed: totalClosed,
+    raisedDates: totalRaised,
+    datesChecked: dates,
   };
 }
 
@@ -149,5 +225,6 @@ module.exports = {
   ALERT_DONE_WHEN,
   isAssessmentVisit,
   dedupeKeyForDate,
+  effectiveQuoteSentMs,
   runAssessmentUnquotedAlarm,
 };

@@ -55,24 +55,26 @@ describe('assessment-unquoted-alarm', () => {
     expect(isAssessmentVisit({ service_type: 'Pest Control', service_key_snapshot: 'pest_control' })).toBe(false);
   });
 
-  test('raises one deduped internal alert listing unquoted finished assessments (draft vs no estimate)', async () => {
+  test('raises alert for unquoted finished assessments and ignores undelivered self-serve stamps', async () => {
     const now = new Date('2026-12-01T23:05:00.000Z'); // 6:05 PM ET
     const database = fakeDb({
       scheduled: [
-        { id: 'v1', customer_id: 'cust-1', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Pat', last_name: 'Lee' },
-        { id: 'v2', customer_id: 'cust-2', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Sam', last_name: 'Ray' },
-        { id: 'v3', customer_id: 'cust-3', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Quoted', last_name: 'One' },
-        { id: 'v4', customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Test', last_name: 'Acct' },
-        { id: 'v5', customer_id: 'cust-5', service_type: 'Quarterly Pest Control', service_key_snapshot: 'pest_control', first_name: 'Regular', last_name: 'Visit' },
+        { id: 'v1', customer_id: 'cust-1', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Pat', last_name: 'Lee' },
+        { id: 'v2', customer_id: 'cust-2', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Sam', last_name: 'Ray' },
+        { id: 'v3', customer_id: 'cust-3', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Quoted', last_name: 'One' },
+        { id: 'v4', customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Test', last_name: 'Acct' },
+        { id: 'v5', customer_id: 'cust-5', scheduled_date: '2026-12-01', service_type: 'Quarterly Pest Control', service_key_snapshot: 'pest_control', first_name: 'Regular', last_name: 'Visit' },
       ],
       estimates: [
-        { customer_id: 'cust-1', status: 'draft', sent_at: null },
-        { customer_id: 'cust-3', status: 'scheduled', sent_at: null },
+        { customer_id: 'cust-1', status: 'draft', source: 'manual', sent_at: null, estimate_data: {} },
+        // Undelivered self-serve row has sent status/sent_at on mint without deliveryState.firstDeliveredAt -> must NOT suppress alert!
+        { customer_id: 'cust-2', status: 'sent', source: 'plan_restart', sent_at: '2026-12-01T19:00:00.000Z', estimate_data: {} },
+        { customer_id: 'cust-3', status: 'sent', source: 'manual', sent_at: '2026-12-01T19:00:00.000Z', estimate_data: {} },
       ],
     });
 
     const res = await runAssessmentUnquotedAlarm({ now, database });
-    expect(res).toEqual({
+    expect(res).toMatchObject({
       dateEt: '2026-12-01',
       totalCompleted: 3,
       unquotedCount: 2,
@@ -95,28 +97,42 @@ describe('assessment-unquoted-alarm', () => {
     expect(opts.detail).not.toContain('Test A.');
   });
 
-  test('auto-closes an open EOD assessment alert once every finished assessment has a sent quote', async () => {
+  test('auto-closes open EOD assessment alerts from today or earlier dates once every assessment has a delivered quote', async () => {
     const now = new Date('2026-12-01T23:05:00.000Z');
-    openAdminAlertKeys.mockResolvedValue([`${DEDUPE_PREFIX}2026-12-01`]);
+    openAdminAlertKeys.mockResolvedValue([`${DEDUPE_PREFIX}2026-11-30`, `${DEDUPE_PREFIX}2026-12-01`]);
 
     const database = fakeDb({
       scheduled: [
-        { id: 'v1', customer_id: 'cust-1', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Pat', last_name: 'Lee' },
+        { id: 'v0', customer_id: 'cust-0', scheduled_date: '2026-11-30', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Old', last_name: 'Case' },
+        { id: 'v1', customer_id: 'cust-1', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Pat', last_name: 'Lee' },
       ],
       estimates: [
-        { customer_id: 'cust-1', status: 'sent', sent_at: '2026-12-01T22:50:00.000Z' },
+        {
+          customer_id: 'cust-0',
+          status: 'sent',
+          source: 'plan_restart',
+          sent_at: '2026-11-30T23:30:00.000Z',
+          estimate_data: { deliveryState: { firstDeliveredAt: '2026-11-30T23:30:00.000Z' } },
+        },
+        { customer_id: 'cust-1', status: 'sent', source: 'manual', sent_at: '2026-12-01T22:50:00.000Z', estimate_data: {} },
       ],
     });
 
     const res = await runAssessmentUnquotedAlarm({ now, database });
-    expect(res).toEqual({
+    expect(res).toMatchObject({
       dateEt: '2026-12-01',
       totalCompleted: 1,
       unquotedCount: 0,
       raised: false,
-      closed: 1,
+      closed: 2,
     });
     expect(raiseAdminAlert).not.toHaveBeenCalled();
+    expect(closeAdminAlertKeys).toHaveBeenCalledWith(
+      database,
+      ['assessment-unquoted-eod:2026-11-30'],
+      ALERT_DONE_WHEN,
+      expect.objectContaining({ now }),
+    );
     expect(closeAdminAlertKeys).toHaveBeenCalledWith(
       database,
       ['assessment-unquoted-eod:2026-12-01'],
