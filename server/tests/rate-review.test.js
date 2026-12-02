@@ -1914,13 +1914,27 @@ describe('buildBatch over the synthetic December book', () => {
     expect(ids).toHaveLength(6);
   });
 
-  test('the ops email: ACT subject with the counts, every row named, nothing customer-facing', () => {
+  test('the ops email: ACT subject when lift clears threshold, OK quiet log when below $250/yr, every row named', () => {
     const rows = scripted.writes.snapshotInserts.map((r) => ({ ...r, flags: JSON.parse(r.flags), customer_name: `Fixture ${r.customer_id.slice(-1)}` }));
-    const composed = rateReview.composeBatchEmail({ batchKey: '2026-12', rows, summary: P.summarizeRows(rows) });
+    // Default $250/yr threshold: decemberBook (~$162/yr total lift) downgrades to OK quiet log
+    const lowLift = rateReview.composeBatchEmail({ batchKey: '2026-12', rows, summary: P.summarizeRows(rows) });
+    expect(lowLift.quietLowImpact).toBe(true);
+    expect(lowLift.decide).toBe(0);
+    expect(lowLift.subject).toMatch(/^OK: Rate review — December 2026 batch: below \$250\/yr threshold \(\+\$[\d,.]+\/yr, logged only\)$/);
+
+    // Above threshold (e.g., $260/yr lift or threshold=0): emits ACT:
+    const highRows = rows.map((r, i) => (i === 0 ? { ...r, status: 'green', annual_delta_cents: 26000 } : r));
+    const composed = rateReview.composeBatchEmail({ batchKey: '2026-12', rows: highRows, summary: P.summarizeRows(highRows) });
+    expect(composed.quietLowImpact).toBe(false);
     expect(composed.subject).toMatch(/^ACT: Rate review — December 2026 batch · \d+ green · \d+ exceptions? · \+\$[\d,]+\/yr$/);
     // with the batch row the subject names the review window
-    const windowed = rateReview.composeBatchEmail({ batchKey: '2026-11', rows, summary: P.summarizeRows(rows), batch: { window_from: '2026-12-06', window_to: '2027-01-05' } });
+    const windowed = rateReview.composeBatchEmail({ batchKey: '2026-11', rows: highRows, summary: P.summarizeRows(highRows), batch: { window_from: '2026-12-06', window_to: '2027-01-05' } });
     expect(windowed.subject).toMatch(/^ACT: Rate review — November 2026 batch \(anniversaries Dec 6 – Jan 5\) · /);
+    // Approved rows still emit ACT: even if remaining lift is below $250/yr
+    const approvedRows = rows.map((r, i) => (i === 0 ? { ...r, status: 'approved', annual_delta_cents: 4000 } : r));
+    const withApproved = rateReview.composeBatchEmail({ batchKey: '2026-12', rows: approvedRows, summary: P.summarizeRows(approvedRows) });
+    expect(withApproved.quietLowImpact).toBe(false);
+    expect(withApproved.subject).toMatch(/^ACT: Rate review — December 2026 batch/);
     // every row carries its review date at the source
     for (const r of scripted.writes.snapshotInserts) expect(r.review_date).toMatch(/^2026-12-\d{2}$/);
     expect(composed.text).toContain('Nothing has been sent to a customer and no rate has changed');
@@ -2216,5 +2230,43 @@ describe('runMonthlyRateReview', () => {
     } finally {
       delete process.env.RATE_REVIEW_DIGEST_EMAIL;
     }
+  });
+
+  test('quiet low-impact batch logs without sending an email in email mode', async () => {
+    const lowLiftRow = {
+      id: 'snap-1',
+      batch_key: '2026-12',
+      customer_id: 'cust-1',
+      customer_name: 'Pat Example',
+      family_key: 'pest_control',
+      cadence: 'quarterly',
+      rate_unit: 'application',
+      status: 'green',
+      current_rate_cents: 10000,
+      proposed_rate_cents: 11200,
+      delta_cents: 1200,
+      annual_delta_cents: 4800,
+      list_rate_cents: 12000,
+      list_rate_source: 'engine',
+      flags: [],
+    };
+    const scripted = fixture.scriptedDb({
+      priorReviews: [lowLiftRow],
+      batchRow: { batch_key: '2026-12', computed_at: new Date('2026-12-01T12:00:00Z') },
+    });
+    db.mockImplementation((table) => scripted(table));
+    const mailer = { isConfigured: () => true, sendOne: jest.fn() };
+    const out = await rateReview.sendBatchEmail({ batchKey: '2026-12', mailer });
+    expect(out).toMatchObject({ sent: true, quietLogged: true, channel: 'log' });
+    expect(out.subject).toMatch(/^OK: Rate review — December 2026 batch: below \$250\/yr threshold/);
+    expect(mailer.sendOne).not.toHaveBeenCalled();
+
+    const opsDigest = require('../services/ops-digest');
+    opsDigest.inAppEnabled = jest.fn(() => true);
+    opsDigest.deliverOpsDigest.mockResolvedValueOnce({ channel: 'email' });
+    const retryable = await rateReview.sendBatchEmail({ batchKey: '2026-12', mailer });
+    expect(retryable).toMatchObject({ sent: false, skipped: 'in_app_failed' });
+    expect(scripted.writes.batchUpdates).toHaveLength(1);
+    delete opsDigest.inAppEnabled;
   });
 });

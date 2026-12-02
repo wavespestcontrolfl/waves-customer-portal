@@ -401,6 +401,44 @@ elif command -v node >/dev/null 2>&1 && [ -f scripts/run-related-tests.js ] && g
   done
 fi
 
+# ── Public route contract touch check (deterministic, no LLM) ────────────
+# Blocks when an allowlisted public route or direct dependency changes
+# GATE_*/error code/status/payload keys without updating docs/public-route-contracts.md.
+#   SKIP_PUBLIC_CONTRACT_CHECK=1 git push   — skip this check
+if [ "${SKIP_PUBLIC_CONTRACT_CHECK:-0}" = "1" ]; then
+  echo "[public-contract] SKIP_PUBLIC_CONTRACT_CHECK=1 set — skipping contract touch check." >&2
+elif command -v node >/dev/null 2>&1 && [ -f scripts/check-public-contract-touch.js ] && git rev-parse --verify "$BASE" >/dev/null 2>&1; then
+  PC_SEEN=" "
+  for pc_sha in "${GUARD_SHAS[@]}"; do
+    case "$PC_SEEN" in *" $pc_sha "*) continue ;; esac
+    PC_SEEN="$PC_SEEN$pc_sha "
+    node scripts/check-public-contract-touch.js --base "$BASE" --head "$pc_sha" >&2
+    pc_rc=$?
+    if [ "$pc_rc" -ne 0 ]; then
+      exit 1
+    fi
+  done
+fi
+
+# ── SQL identifier check (deterministic, no LLM) ─────────────────────────
+# Checks literal Knex tables and alias.col refs in changed server/ JS files
+# against Postgres information_schema.columns (fail-open if DB unavailable).
+#   SKIP_SQL_IDENTIFIER_CHECK=1 git push   — skip this check
+if [ "${SKIP_SQL_IDENTIFIER_CHECK:-0}" = "1" ]; then
+  echo "[sql-identifiers] SKIP_SQL_IDENTIFIER_CHECK=1 set — skipping SQL identifier check." >&2
+elif command -v node >/dev/null 2>&1 && [ -f scripts/check-sql-identifiers.js ] && git rev-parse --verify "$BASE" >/dev/null 2>&1; then
+  SI_SEEN=" "
+  for si_sha in "${GUARD_SHAS[@]}"; do
+    case "$SI_SEEN" in *" $si_sha "*) continue ;; esac
+    SI_SEEN="$SI_SEEN$si_sha "
+    node scripts/check-sql-identifiers.js --base "$BASE" --head "$si_sha" >&2
+    si_rc=$?
+    if [ "$si_rc" -ne 0 ]; then
+      exit 1
+    fi
+  done
+fi
+
 # ── Round log ────────────────────────────────────────────────────────────
 # One line for each pushed commit, in the clone's COMMON git dir, so every
 # worktree of this clone appends to the same files:
