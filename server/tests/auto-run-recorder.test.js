@@ -112,4 +112,34 @@ describe('agent-control auto-run-recorder', () => {
     });
     expect(safeOut).toEqual({ recorded: false, reason: 'ledger_error' });
   });
+
+  it('preserves explicit legacy sourceSystem and unprefixed sourceRunId when requested', async () => {
+    const mockFinish = jest.fn(async () => true);
+    const mockStartRun = jest.fn(async () => ({ inert: false, id: 'run-uuid-3', finish: mockFinish }));
+    const mockDb = Object.assign(jest.fn(), { transaction: jest.fn(), client: {} });
+
+    jest.doMock('../models/db', () => mockDb);
+    jest.doMock('../services/agent-control/runs', () => ({ startRun: mockStartRun }));
+    jest.doMock('../services/agent-control/context', () => ({
+      isKnownLane: (id) => id === 'sms_draft',
+    }));
+
+    const rec = require('../services/agent-control/auto-run-recorder');
+    const out = await rec.recordAutonomousRun({
+      workflowId: 'sms_gratitude_replies',
+      laneId: 'sms_draft',
+      sourceSystem: 'agent_decisions',
+      sourceRunId: 'decision-uuid-123',
+      idempotencyKey: 'agent_decisions:decision-uuid-123',
+      summary: 'Auto-sent gratitude SMS',
+      disposition: 'applied',
+    });
+    expect(out).toEqual({ recorded: true, runId: 'run-uuid-3' });
+    expect(mockStartRun).toHaveBeenCalledWith(expect.objectContaining({
+      sourceSystem: 'agent_decisions',
+      sourceRunId: 'decision-uuid-123',
+      idempotencyKey: 'agent_decisions:decision-uuid-123',
+      laneId: 'sms_draft',
+    }));
+  });
 });

@@ -15,12 +15,13 @@ const logger = require('./logger');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { applyAssignable } = require('./technician-eligibility');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
-const { isAlwaysFreeServiceType } = require('./no-cost-visit-types');
+const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { classifyServiceCategory } = require('./auto-dispatch/service-category');
+const { THRESHOLDS } = require('./sms-graduation');
 
 const WEEKLY_TECH2_PEST_TARGET = 48;
-const GRADUATION_TARGET_REVIEWS = 50;
-const GRADUATION_MIN_APPROVAL_PCT = 95;
+const GRADUATION_TARGET_REVIEWS = THRESHOLDS.suggestToAutosend.minDecided;
+const GRADUATION_MIN_APPROVAL_PCT = Math.round(THRESHOLDS.suggestToAutosend.minAcceptedRate * 100);
 const MAX_EXCEPTIONS = 5;
 
 const EXCLUDED_VISIT_STATUSES = Object.freeze(['cancelled', 'canceled', 'rescheduled', 'skipped']);
@@ -55,6 +56,7 @@ function pickTechNumber2(rows) {
 function isBillablePestStop(row) {
   if (!row || isInternalTestCustomerId(row.customer_id)) return false;
   if (isAlwaysFreeServiceType(row.service_type)) return false;
+  if (isConsultationServiceType(row.service_type) && !(Number(row.estimated_price) > 0)) return false;
   return classifyServiceCategory(row.service_type) !== 'lawn';
 }
 
@@ -89,7 +91,7 @@ async function loadTech2MonThuPest(database, weekRange) {
     .where('scheduled_date', '>=', weekRange.startDate)
     .where('scheduled_date', '<=', weekRange.endDate)
     .whereNotIn('status', EXCLUDED_VISIT_STATUSES)
-    .select('id', 'visit_id', 'customer_id', 'service_type', 'scheduled_date');
+    .select('id', 'visit_id', 'customer_id', 'service_type', 'scheduled_date', 'estimated_price');
   const monThuPestStops = countDistinctPestStops(rows);
   return {
     technicianId: tech2.id,
@@ -139,31 +141,36 @@ async function loadYesterdayAgentWins(database, yesterdayEt) {
 }
 
 function summarizeGraduationDecisions(rows) {
+  const t = THRESHOLDS.suggestToAutosend;
   const buckets = new Map();
   for (const row of rows || []) {
     const wf = row.workflow || 'unknown';
     const intent = row.detected_intent || 'all';
     const key = `${wf}::${intent}`;
-    const entry = buckets.get(key) || { workflow: wf, intent, accepted: 0, corrected: 0 };
+    const entry = buckets.get(key) || { workflow: wf, intent, accepted: 0, corrected: 0, ignored: 0 };
     if (row.status === 'accepted') entry.accepted += 1;
     else if (row.status === 'corrected') entry.corrected += 1;
+    else if (row.status === 'ignored') entry.ignored += 1;
     buckets.set(key, entry);
   }
 
   return [...buckets.values()]
     .map((b) => {
-      const reviewed = b.accepted + b.corrected;
-      const rawApprovalPct = reviewed > 0 ? (b.accepted / reviewed) * 100 : null;
-      const approvalPct = rawApprovalPct !== null ? Math.round(rawApprovalPct * 10) / 10 : null;
+      const reviewed = b.accepted + b.corrected + b.ignored;
+      const acceptedRate = reviewed > 0 ? b.accepted / reviewed : null;
+      const correctedRate = reviewed > 0 ? b.corrected / reviewed : null;
+      const approvalPct = acceptedRate !== null ? Math.round(acceptedRate * 1000) / 10 : null;
       return {
         ...b,
         reviewed,
-        targetReviews: GRADUATION_TARGET_REVIEWS,
+        targetReviews: t.minDecided,
         approvalPct,
-        targetApprovalPct: GRADUATION_MIN_APPROVAL_PCT,
-        ready: reviewed >= GRADUATION_TARGET_REVIEWS
-          && rawApprovalPct !== null
-          && rawApprovalPct >= GRADUATION_MIN_APPROVAL_PCT,
+        targetApprovalPct: Math.round(t.minAcceptedRate * 100),
+        ready: reviewed >= t.minDecided
+          && acceptedRate !== null
+          && acceptedRate >= t.minAcceptedRate
+          && correctedRate !== null
+          && correctedRate <= t.maxCorrectedRate,
       };
     })
     .sort((a, b) => b.reviewed - a.reviewed);
@@ -173,7 +180,7 @@ async function loadGraduationScoreboard(database, now) {
   const since = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
   const rows = await database('agent_decisions')
     .where('created_at', '>=', since)
-    .whereIn('status', ['accepted', 'corrected'])
+    .whereIn('status', ['accepted', 'corrected', 'ignored'])
     .select('workflow', 'detected_intent', 'status');
   return summarizeGraduationDecisions(rows);
 }

@@ -55,9 +55,10 @@ describe('ceo-brief service and route', () => {
           { id: 10, visit_id: 'v1', customer_id: 'cust-1', service_type: 'Quarterly Pest Control', scheduled_date: '2026-11-30' },
           { id: 11, visit_id: 'v1', customer_id: 'cust-1', service_type: 'Pest & Rodent Control', scheduled_date: '2026-11-30' }, // same visit_id -> 1 stop
           { id: 12, visit_id: 'v2', customer_id: 'cust-2', service_type: 'Mosquito Barrier Treatment', scheduled_date: '2026-12-01' },
-          { id: 13, visit_id: 'v3', customer_id: 'cust-3', service_type: 'Monthly Lawn Care Service', scheduled_date: '2026-12-02' }, // excluded lawn
-          { id: 14, visit_id: 'v4', customer_id: 'cust-4', service_type: 'Pest Control Re-Service', scheduled_date: '2026-12-02' }, // excluded always free
-          { id: 15, visit_id: 'v5', customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-03' }, // excluded test
+          { id: 13, visit_id: 'v3', customer_id: 'cust-3', service_type: 'Monthly Lawn Care Service', scheduled_date: '2026-12-02', estimated_price: 90 }, // excluded lawn
+          { id: 14, visit_id: 'v4', customer_id: 'cust-4', service_type: 'Pest Control Re-Service', scheduled_date: '2026-12-02', estimated_price: 0 }, // excluded always free
+          { id: 16, visit_id: 'v6', customer_id: 'cust-6', service_type: 'Waves Assessment', scheduled_date: '2026-12-02', estimated_price: 0 }, // excluded unpriced consultation
+          { id: 15, visit_id: 'v5', customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], service_type: 'Quarterly Pest Control', scheduled_date: '2026-12-03', estimated_price: 120 }, // excluded test
         ], ssSpy);
       }
       if (table === 'agent_runs') {
@@ -70,6 +71,8 @@ describe('ceo-brief service and route', () => {
       if (table === 'agent_decisions') {
         const rows = [];
         for (let i = 0; i < 50; i += 1) rows.push({ workflow: 'sms_suggest', detected_intent: 'THANK_YOU', status: 'accepted' }); // 50/50 = 100%
+        for (let i = 0; i < 50; i += 1) rows.push({ workflow: 'sms_suggest', detected_intent: 'IGNORED_HEAVY', status: 'accepted' });
+        for (let i = 0; i < 50; i += 1) rows.push({ workflow: 'sms_suggest', detected_intent: 'IGNORED_HEAVY', status: 'ignored' }); // 50/100 = 50%
         for (let i = 0; i < 113; i += 1) rows.push({ workflow: 'sms_suggest', detected_intent: 'BILLING_CHECK', status: 'accepted' });
         for (let i = 0; i < 6; i += 1) rows.push({ workflow: 'sms_suggest', detected_intent: 'BILLING_CHECK', status: 'corrected' }); // 113/119 = 94.95798% (rounds to 95 but NOT >=95%)
         rows.push({ workflow: 'sms_suggest', detected_intent: 'RESCHEDULE', status: 'accepted' });
@@ -110,11 +113,15 @@ describe('ceo-brief service and route', () => {
     expect(brief.yesterdayWins.totalErrored).toBe(1);
 
     const gratitude = brief.graduationScoreboard.find((g) => g.intent === 'THANK_YOU');
+    const ignoredHeavy = brief.graduationScoreboard.find((g) => g.intent === 'IGNORED_HEAVY');
     const nearMiss = brief.graduationScoreboard.find((g) => g.intent === 'BILLING_CHECK');
     const reschedule = brief.graduationScoreboard.find((g) => g.intent === 'RESCHEDULE');
     expect(gratitude.reviewed).toBe(50);
     expect(gratitude.approvalPct).toBe(100);
     expect(gratitude.ready).toBe(true);
+    expect(ignoredHeavy.reviewed).toBe(100);
+    expect(ignoredHeavy.approvalPct).toBe(50);
+    expect(ignoredHeavy.ready).toBe(false);
     expect(nearMiss.approvalPct).toBe(95);
     expect(nearMiss.ready).toBe(false);
     expect(reschedule.ready).toBe(false);

@@ -1226,13 +1226,14 @@ async function dispatchClaimedSend({
   return settleAutoSendOutcome({ claim, gratitudeLane, result, draftId, intent, customerId, reopenParked });
 }
 
-/** Record a confirmed autonomous SMS reply onto `agent_runs` (fail-open). */
+/** Record a confirmed autonomous SMS reply onto `agent_runs` (preserving agent_decisions mirror identity). */
 async function recordSmsAutoSendRun({ decisionId, gratitudeLane, intent, customerId }) {
   return require('./agent-control/auto-run-recorder').recordAutonomousRun({
     workflowId: gratitudeLane ? 'sms_gratitude_replies' : 'sms_auto_send',
     laneId: 'sms_draft',
-    sourceRunId: `sms-auto:${decisionId}`,
-    idempotencyKey: `sms-auto:${decisionId}`,
+    sourceSystem: 'agent_decisions',
+    sourceRunId: String(decisionId),
+    idempotencyKey: `agent_decisions:${decisionId}`,
     summary: `Auto-sent ${gratitudeLane ? 'gratitude ' : ''}SMS reply (${intent || 'general'})`,
     link: customerId ? `/admin/customers/${customerId}` : '/admin/agents',
     disposition: 'applied',

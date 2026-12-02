@@ -72,12 +72,12 @@ function hasLiveDb() {
   return Boolean(db && typeof db.transaction === 'function' && db.client);
 }
 
-function resolveStartArgs({ workflowId, laneId, sourceRunId, idempotencyKey, summaryObj, link }) {
+function resolveStartArgs({ workflowId, laneId, sourceSystem, sourceRunId, idempotencyKey, summaryObj, link }) {
   const knownLane = laneId && context.isKnownLane(laneId) ? laneId : null;
   return {
     workflowId,
     ...(knownLane ? { laneId: knownLane } : {}),
-    sourceSystem: 'portal-auto-mode',
+    sourceSystem: sourceSystem ? String(sourceSystem) : 'portal-auto-mode',
     sourceRunId: String(sourceRunId),
     idempotencyKey: idempotencyKey ? String(idempotencyKey) : null,
     summary: summaryObj,
