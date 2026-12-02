@@ -5,7 +5,8 @@
  * Compares per-handler public-route contract signals (GATE_* reads, `code: '...'`
  * literals, `.status(4xx|5xx)` responses, and dotted `.json({ ... })` response
  * key paths) between merge-base and pushed head across both revisions' allowlisted
- * public routers and their direct relative `require` modules.
+ * public routers, their direct relative `require` modules, and allowlisted public
+ * mount guards in `server/index.js`.
  *
  * Bypass: SKIP_PUBLIC_CONTRACT_CHECK=1 git push
  */
@@ -18,6 +19,7 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const ALLOWLIST_REL = 'server/config/public-route-allowlist.json';
 const CONTRACTS_DOC = 'docs/public-route-contracts.md';
 const GATE_RE = /^GATE_[A-Z0-9_]+$/;
+const SERVER_JS_RE = /^server\/.*\.(?:js|cjs|mjs)$/;
 const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all', 'use']);
 
 function parseArgs(argv) {
@@ -47,10 +49,23 @@ function extractRelativeRequires(sourceText) {
   return specs;
 }
 
+function extractIndexAllowlistPrefixes(allowlist) {
+  const prefixes = new Set();
+  for (const m of (allowlist && allowlist.mounts) || []) {
+    if (m.mount && m.mount !== '/') prefixes.add(m.mount);
+    if (m.router !== 'server/index.js') continue;
+    for (const r of m.routes || []) {
+      const match = /^(?:USE|GET|POST|PUT|PATCH|DELETE|ALL)\s+(\/\S*)/.exec(String(r || ''));
+      if (match && match[1] !== '/') prefixes.add(match[1]);
+    }
+  }
+  return [...prefixes].sort();
+}
+
 /**
- * Build Map<watchedRelPath, Set<owningRouterRelPath>> from public-route-allowlist.json.
- * Excludes server/index.js from direct-require expansion so admin routes mounted
- * in server/index.js are not misclassified as public route dependencies.
+ * Build { watched: Map<relPath, Set<owner>>, indexPrefixes: string[] }.
+ * Includes server/index.js (filtered by allowlisted mount prefixes) without
+ * expanding its require() list onto unrelated admin routes.
  */
 function buildPublicSurfaceMap(allowlist, readFileFn, existsFn) {
   const routers = [...new Set((allowlist && allowlist.mounts || []).map((m) => m.router).filter(Boolean))];
@@ -61,8 +76,8 @@ function buildPublicSurfaceMap(allowlist, readFileFn, existsFn) {
   };
 
   for (const router of routers) {
-    if (router === 'server/index.js') continue;
     add(router, router);
+    if (router === 'server/index.js') continue;
     const text = readFileFn(router);
     if (!text) continue;
     for (const spec of extractRelativeRequires(text)) {
@@ -184,11 +199,23 @@ function walkScopedAst(node, scope, counts, byScope) {
   }
 }
 
-function extractScopedSnapshots(sourceText) {
+function matchesAllowlistedPrefix(scope, prefixes) {
+  const m = /^(?:USE|GET|POST|PUT|PATCH|DELETE|ALL)\s+(\/\S*?)#\d+$/.exec(scope);
+  if (!m) return false;
+  const routePath = m[1];
+  return prefixes.some((p) => routePath === p || routePath.startsWith(`${p}/`) || p.startsWith(`${routePath}/`));
+}
+
+function extractScopedSnapshots(sourceText, fileRel = '', indexPrefixes = []) {
   const byScope = new Map();
   if (!sourceText) return byScope;
   const ast = parseScriptAst(sourceText);
   walkScopedAst(ast, '(module)', new Map(), byScope);
+  if (fileRel === 'server/index.js') {
+    for (const scope of [...byScope.keys()]) {
+      if (!matchesAllowlistedPrefix(scope, indexPrefixes)) byScope.delete(scope);
+    }
+  }
   return byScope;
 }
 
@@ -227,7 +254,7 @@ function diffScopedSnapshots(baseMap, headMap) {
   return notes;
 }
 
-function findContractTouchViolations(changedFiles, readBaseFn, readHeadFn, watchedMap) {
+function findContractTouchViolations(changedFiles, readBaseFn, readHeadFn, watchedMap, indexPrefixes = []) {
   if ((changedFiles || []).includes(CONTRACTS_DOC)) return [];
   const violations = [];
   for (const file of changedFiles || []) {
@@ -235,8 +262,8 @@ function findContractTouchViolations(changedFiles, readBaseFn, readHeadFn, watch
     if (!owners) continue;
     try {
       const notes = diffScopedSnapshots(
-        extractScopedSnapshots(readBaseFn(file)),
-        extractScopedSnapshots(readHeadFn(file)),
+        extractScopedSnapshots(readBaseFn(file), file, indexPrefixes),
+        extractScopedSnapshots(readHeadFn(file), file, indexPrefixes),
       );
       if (notes.length > 0) {
         violations.push({ file, owners: [...owners].sort(), sample: notes.slice(0, 3).join('; ') });
@@ -258,21 +285,24 @@ function gitShow(rev, file) {
   }
 }
 
-function gitFileExists(rev, file) {
+function gitBlobSet(rev) {
   try {
-    const kind = execFileSync('git', ['cat-file', '-t', `${rev}:${file}`], {
-      cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    return kind === 'blob';
+    const out = execFileSync('git', ['ls-tree', '-r', '--full-tree', '--name-only', rev, 'server/'], {
+      cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return new Set(out.split('\n').map((s) => s.trim()).filter(Boolean));
   } catch {
-    return false;
+    return new Set();
   }
 }
 
 function surfaceForRev(rev) {
   const raw = gitShow(rev, ALLOWLIST_REL);
-  if (!raw) return new Map();
-  return buildPublicSurfaceMap(JSON.parse(raw), (rel) => gitShow(rev, rel), (rel) => gitFileExists(rev, rel));
+  if (!raw) return { map: new Map(), prefixes: [] };
+  const allowlist = JSON.parse(raw);
+  const blobs = gitBlobSet(rev);
+  const map = buildPublicSurfaceMap(allowlist, (rel) => gitShow(rev, rel), (rel) => blobs.has(rel));
+  return { map, prefixes: extractIndexAllowlistPrefixes(allowlist) };
 }
 
 function main() {
@@ -302,12 +332,21 @@ function main() {
     return 0;
   }
 
-  const watched = mergeSurfaceMaps(surfaceForRev(mergeBase), surfaceForRev(opts.head));
+  if (changed.includes(CONTRACTS_DOC) || !changed.some((f) => SERVER_JS_RE.test(f))) {
+    console.error('[public-contract] OK: no undocumented public-route contract touches.');
+    return 0;
+  }
+
+  const baseInfo = surfaceForRev(mergeBase);
+  const headInfo = surfaceForRev(opts.head);
+  const watched = mergeSurfaceMaps(baseInfo.map, headInfo.map);
+  const prefixes = [...new Set([...baseInfo.prefixes, ...headInfo.prefixes])];
   const violations = findContractTouchViolations(
     changed,
     (rel) => gitShow(mergeBase, rel),
     (rel) => gitShow(opts.head, rel),
     watched,
+    prefixes,
   );
   if (violations.length === 0) {
     console.error('[public-contract] OK: no undocumented public-route contract touches.');
@@ -329,6 +368,7 @@ if (require.main === module) {
 module.exports = {
   CONTRACTS_DOC,
   buildPublicSurfaceMap,
+  extractIndexAllowlistPrefixes,
   mergeSurfaceMaps,
   extractScopedSnapshots,
   diffScopedSnapshots,

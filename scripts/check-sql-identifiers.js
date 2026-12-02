@@ -117,6 +117,7 @@ function collectStringLiterals(node, out = []) {
 }
 
 function bindChainTables(calls, tables, aliasTables, ctes) {
+  let hasDynamicTable = false;
   const bind = (table, alias) => {
     if (!aliasTables.has(alias)) aliasTables.set(alias, new Set());
     aliasTables.get(alias).add(table);
@@ -124,7 +125,9 @@ function bindChainTables(calls, tables, aliasTables, ctes) {
   for (const c of calls) {
     const line = c.loc ? c.loc.start.line : 1;
     if (c.callee.type === 'Identifier' && KNEX_ROOTS.has(c.callee.name)) {
-      const spec = parseTableSpec(stringLiteral(c.arguments[0]));
+      const arg0 = stringLiteral(c.arguments[0]);
+      if (arg0 === null) { hasDynamicTable = true; continue; }
+      const spec = parseTableSpec(arg0);
       if (spec) {
         tables.push({ table: spec.table, alias: spec.alias, line });
         bind(spec.table, spec.alias);
@@ -137,13 +140,16 @@ function bindChainTables(calls, tables, aliasTables, ctes) {
       const cte = stringLiteral(c.arguments[0]);
       if (cte) ctes.add(cte);
     } else if (JOIN_METHODS.has(method)) {
-      const spec = parseTableSpec(stringLiteral(c.arguments[0]));
+      const arg0 = stringLiteral(c.arguments[0]);
+      if (arg0 === null) { hasDynamicTable = true; continue; }
+      const spec = parseTableSpec(arg0);
       if (spec) {
         tables.push({ table: spec.table, alias: spec.alias, line });
         bind(spec.table, spec.alias);
       }
     }
   }
+  return hasDynamicTable;
 }
 
 function columnArgNodes(method, args) {
@@ -176,7 +182,7 @@ function validateChain(chain, schemaMap, file) {
   const ctes = new Set();
   const tables = [];
   const aliasTables = new Map();
-  bindChainTables(chain.calls, tables, aliasTables, ctes);
+  const hasDynamicTable = bindChainTables(chain.calls, tables, aliasTables, ctes);
 
   const findings = [];
   for (const t of tables) {
@@ -186,7 +192,17 @@ function validateChain(chain, schemaMap, file) {
   }
   for (const r of collectChainColumns(chain.calls)) {
     const bound = aliasTables.get(r.alias);
-    if (!bound || bound.size === 0) continue;
+    if (!bound || bound.size === 0) {
+      if (!hasDynamicTable && tables.length > 0 && !ctes.has(r.alias)) {
+        findings.push({
+          file,
+          line: r.line,
+          kind: 'unknown-qualifier',
+          message: `unknown qualifier '${r.alias}.${r.col}' (bound aliases: ${[...aliasTables.keys()].join(', ')})`,
+        });
+      }
+      continue;
+    }
     const known = [...bound].filter((tbl) => schemaMap.has(tbl));
     if (known.length > 0 && !known.some((tbl) => schemaMap.get(tbl).has(r.col))) {
       findings.push({

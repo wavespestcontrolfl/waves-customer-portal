@@ -1,6 +1,7 @@
 const {
   CONTRACTS_DOC,
   buildPublicSurfaceMap,
+  extractIndexAllowlistPrefixes,
   mergeSurfaceMaps,
   findContractTouchViolations,
 } = require('../../scripts/check-public-contract-touch');
@@ -8,9 +9,9 @@ const {
 describe('check-public-contract-touch', () => {
   const allowlist = {
     mounts: [
-      { router: 'server/index.js' },
-      { router: 'server/routes/estimate-public.js' },
-      { router: 'server/routes/receipt-v2.js' },
+      { router: 'server/index.js', mount: '/', routes: ['USE /api/estimates (darkEstimateRoutePreGuard#1)'] },
+      { router: 'server/routes/estimate-public.js', mount: '/api/estimates' },
+      { router: 'server/routes/receipt-v2.js', mount: '/api/receipt' },
     ],
   };
   const files = {
@@ -26,14 +27,34 @@ describe('check-public-contract-touch', () => {
     (p) => files[p] || '',
     (p) => Object.prototype.hasOwnProperty.call(files, p),
   );
+  const prefixes = extractIndexAllowlistPrefixes(allowlist);
 
-  test('tracks public routes and their direct requires (including directory/index.js) while excluding server/index.js', () => {
-    expect(watched.has('server/index.js')).toBe(false);
+  test('tracks allowlisted routes, directory/index.js requires, and only allowlisted public guards in server/index.js', () => {
+    expect(watched.has('server/index.js')).toBe(true);
     expect(watched.has('server/routes/estimate-public.js')).toBe(true);
     expect(watched.has('server/services/estimate-helper.js')).toBe(true);
     expect(watched.has('server/services/pricing-engine/index.js')).toBe(true);
     expect(watched.has('server/services/pricing-engine')).toBe(false);
     expect(watched.has('server/routes/admin-only.js')).toBe(false);
+
+    const adminMount = findContractTouchViolations(
+      ['server/index.js'],
+      () => 'app.use("/api/estimates", guard);',
+      () => 'app.use("/api/estimates", guard);\napp.use("/api/admin/new-tab", adminAuth, handler);',
+      watched,
+      prefixes,
+    );
+    expect(adminMount).toEqual([]);
+
+    const publicGuard = findContractTouchViolations(
+      ['server/index.js'],
+      () => 'app.use("/api/estimates", (req, res) => { if (!GATE_A) return res.status(404).json({ ok: false }); });',
+      () => 'app.use("/api/estimates", (req, res) => { if (!GATE_B) return res.status(404).json({ ok: false }); });',
+      watched,
+      prefixes,
+    );
+    expect(publicGuard).toHaveLength(1);
+    expect(publicGuard[0].sample).toContain('USE /api/estimates#1');
   });
 
   test('ignores req.get("Origin") header reads while detecting actual Express route registrations', () => {

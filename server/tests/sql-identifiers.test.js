@@ -36,6 +36,12 @@ describe('check-sql-identifiers', () => {
         kind: 'unknown-table',
         message: "unknown table 'nonexistent_tbl'",
       },
+      {
+        file: 'server/services/foo.js',
+        line: 5,
+        kind: 'unknown-qualifier',
+        message: "unknown qualifier 'x.id' (bound aliases: nonexistent_tbl)",
+      },
     ]);
   });
 
@@ -47,7 +53,7 @@ describe('check-sql-identifiers', () => {
       "await db('recent_visits as rv').select('rv.*');",
       "await db('customers as c').where('c.first_name', 'c.jones').select('c.id');",
       "await db.with('owed', owed).from('owed').select('owed.id');",
-      "await db.withMaterialized('ranked', fn).leftJoin('ranked as rk', 'rk.id', 'c.id');",
+      "await db('customers as c').withMaterialized('ranked', fn).leftJoin('ranked as rk', 'rk.id', 'c.id');",
       "await db('customers as c2').select('c2.bogus_col');",
     ].join('\n');
     expect(checkSqlIdentifiersInSource('server/services/ok.js', src, schema)).toEqual([
@@ -81,6 +87,7 @@ describe('check-sql-identifiers', () => {
     const invalid = [
       "async function a() { return db('customers as c').select('c.email'); }",
       "async function b() { return db('invoices as c').select('c.email'); }",
+      "async function c() { return db('customers as c').select('cc.email'); }",
     ].join('\n');
     expect(checkSqlIdentifiersInSource('server/services/multi.js', invalid, schema)).toEqual([
       {
@@ -88,6 +95,12 @@ describe('check-sql-identifiers', () => {
         line: 2,
         kind: 'unknown-column',
         message: "unknown column 'c.email' (bound table(s): invoices)",
+      },
+      {
+        file: 'server/services/multi.js',
+        line: 3,
+        kind: 'unknown-qualifier',
+        message: "unknown qualifier 'cc.email' (bound aliases: c)",
       },
     ]);
   });
