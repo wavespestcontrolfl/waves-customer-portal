@@ -1705,7 +1705,7 @@ function initScheduledJobs() {
 
   // =========================================================================
   // DAILY 3:28AM — Account Integrity Phase 3 scan (GATE_INTEGRITY_PROPOSAL_BUTTONS,
-  // dark by default, $0/mo, zero customer comms)
+  // dark by default, $0/mo, zero immediate customer messages; booked slots use sendConfirmation: false)
   // =========================================================================
   cron.schedule('28 3 * * *', async () => {
     if (!isEnabled('dataHygieneScanner')) return;

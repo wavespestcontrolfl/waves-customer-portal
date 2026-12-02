@@ -1,18 +1,20 @@
 'use strict';
 
 // Account Integrity Phase 3 — portal-native proposal scanner and guarded appliers
-// (GATE_INTEGRITY_PROPOSAL_BUTTONS, $0/mo, zero customer texts/emails).
+// (GATE_INTEGRITY_PROPOSAL_BUTTONS, $0/mo, zero immediate customer messages).
 //   1. RULE_PRICE_FIX: explicit-dollar base-price fix on unbilled upcoming visits
 //      from saved accepted estimates or prior paid invoice subtotals (stripping $99
 //      setup fees and 2.9% card surcharges; never net/(1-rate) division).
-//   2. RULE_RECURRING_SLOT: drive-checked silent recurring slot booking
-//      (sendConfirmation: false; excludes stopped/paused/held/churned/no-SMS plans).
+//   2. RULE_RECURRING_SLOT: drive-checked recurring slot booking with no booking
+//      confirmation text (sendConfirmation: false; booked visits keep standard
+//      72h/24h reminders per 2026-08-17 ruling; excludes paused/held/stopped/no-SMS plans).
 
 const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 const { auditHygieneProposalApply } = require('../audit-log');
 const { upsertProposal } = require('./proposal-store');
+const { hasAuthoritativeZeroPrice, resolveBillingLane } = require('../billing-lane');
 
 const RULE_PRICE_FIX = 'integrity.visit_base_price_fix';
 const RULE_RECURRING_SLOT = 'integrity.recurring_slot_book';
@@ -145,12 +147,16 @@ function extractBasePriceFromEstimate(estimateItems = [], targetFamily) {
 }
 
 function invoiceLineAmount(item = {}) {
-  const qty = Number(item.quantity);
-  const unitAmt = Number(item.unitPrice ?? item.unit_price);
-  const unitTotal = Number.isFinite(unitAmt) && unitAmt > 0
-    ? unitAmt * (Number.isFinite(qty) && qty > 0 ? qty : 1)
-    : null;
-  return firstPositiveNumber(item.amount, unitTotal, item.price);
+  if (item.quantity != null && item.quantity !== '') {
+    const qty = Number(item.quantity);
+    if (!Number.isFinite(qty) || qty !== 1) return null;
+  }
+  const unitAmt = firstPositiveNumber(item.unitPrice, item.unit_price);
+  const lineAmt = firstPositiveNumber(item.amount, item.price);
+  if (unitAmt != null && lineAmt != null && Math.abs(unitAmt - lineAmt) >= 0.01) {
+    return null;
+  }
+  return lineAmt ?? unitAmt ?? null;
 }
 
 function extractBasePriceFromInvoice(invoiceLineItems = [], targetFamily) {
@@ -254,7 +260,15 @@ function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new M
   return null;
 }
 
+function isVisitMonthlyLane(row) {
+  if (!row) return true;
+  if (String(row.billing_mode || '').toLowerCase() === 'monthly') return true;
+  return resolveBillingLane(row).mode === 'monthly_membership';
+}
+
 async function processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, database, runId }) {
+  if (hasAuthoritativeZeroPrice(visit.estimated_price, visit.primary_line_price)) return 'skip';
+  if (isVisitMonthlyLane(visit)) return 'skip';
   const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust);
   if (!resolved || !(resolved.proof.amount > 0)) return 'skip';
   const currentPrice = money(visit.estimated_price);
@@ -333,7 +347,11 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       's.service_key_snapshot',
       's.source_estimate_id',
       's.estimated_price',
+      's.primary_line_price',
       'svc.service_key',
+      'c.billing_mode',
+      'c.waveguard_tier',
+      'c.monthly_rate',
     );
 
   if (!Array.isArray(visits) || !visits.length) return { created: 0, duplicates: 0, errors: 0, scanned: 0 };
@@ -392,6 +410,23 @@ function resolvePlacedPattern(raw, seeder) {
   return pattern && seeder.schedulerPlacesPattern(pattern) ? pattern : null;
 }
 
+function isDateInSeason(dateStr) {
+  const m = Number(String(dateStr || '').slice(5, 7));
+  return m >= 2 && m <= 10;
+}
+
+function advanceSeasonalTarget({ anchorDate, rOpts, head, anchor, tomorrow, seeder }) {
+  for (let i = 1; i <= 24; i += 1) {
+    let candidate = seeder.nextRecurringDate(anchorDate, seeder.SEASONAL_FEB_OCT, i, rOpts);
+    if (!candidate) return null;
+    if (head.skip_weekends || anchor.skip_weekends) {
+      candidate = seeder.shiftPastWeekend(candidate, true, head.weekend_shift || anchor.weekend_shift || 'forward');
+    }
+    if (isDateInSeason(candidate) && candidate >= tomorrow) return candidate;
+  }
+  return null;
+}
+
 function nextTargetDate(anchor, head, today) {
   const anchorDate = dateYmd(anchor?.scheduled_date);
   if (!anchorDate || !head) return null;
@@ -405,15 +440,16 @@ function nextTargetDate(anchor, head, today) {
     intervalDays: head.recurring_interval_days ?? anchor.recurring_interval_days,
     roundAnchor: head.recurring_round_anchor_date || anchor.recurring_round_anchor_date || anchorDate,
   });
+  const tomorrow = etDateString(addETDays(parseETDateTime(`${today}T12:00`), 1));
+  if (pattern === seeder.SEASONAL_FEB_OCT) {
+    return advanceSeasonalTarget({ anchorDate, rOpts, head, anchor, tomorrow, seeder });
+  }
+
   let target = seeder.nextRecurringDate(anchorDate, pattern, 1, rOpts);
   if (!target) return null;
   if (head.skip_weekends || anchor.skip_weekends) {
     target = seeder.shiftPastWeekend(target, true, head.weekend_shift || anchor.weekend_shift || 'forward');
   }
-  if (pattern === seeder.SEASONAL_FEB_OCT && [11, 12, 1].includes(Number(target.slice(5, 7)))) {
-    return null;
-  }
-  const tomorrow = etDateString(addETDays(parseETDateTime(`${today}T12:00`), 1));
   return target < tomorrow ? tomorrow : target;
 }
 
@@ -482,11 +518,12 @@ function normalizeCandidateFields(cand) {
   };
 }
 
-async function firstConflictFreeCandidate(slots, database, { durationMinutes, serviceKey }) {
+async function firstConflictFreeCandidate(slots, database, { durationMinutes, serviceKey, seasonal = false }) {
   const { probeMoveConflicts } = require('../rebooker');
   for (const rawCand of Array.isArray(slots) ? slots : []) {
     const cand = normalizeCandidateFields(rawCand);
     if (!cand) continue;
+    if (seasonal && !isDateInSeason(cand.date)) continue;
     const conflict = await probeMoveConflicts({
       conn: database,
       target: { id: null, date: cand.date, windowStart: cand.windowStart, windowEnd: cand.windowEnd, technicianId: cand.technicianId },
@@ -507,7 +544,7 @@ async function firstConflictFreeCandidate(slots, database, { durationMinutes, se
   return null;
 }
 
-async function pickVerifiedSlot({ anchor, customer, targetStart, database }) {
+async function pickVerifiedSlot({ anchor, head, customer, targetStart, database }) {
   const lat = Number(anchor.property_lat ?? customer.lat);
   const lng = Number(anchor.property_lng ?? customer.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
@@ -531,7 +568,11 @@ async function pickVerifiedSlot({ anchor, customer, targetStart, database }) {
     topN: 5,
   });
 
-  return firstConflictFreeCandidate(avail?.slots, database, { durationMinutes, serviceKey });
+  return firstConflictFreeCandidate(avail?.slots, database, {
+    durationMinutes,
+    serviceKey,
+    seasonal: head?.recurring_pattern === 'seasonal_feb_oct',
+  });
 }
 
 async function processSeriesSlotProposal({ custId, rootId, srows, customer, stoppedRoots, database, runId, today }) {
@@ -549,7 +590,7 @@ async function processSeriesSlotProposal({ custId, rootId, srows, customer, stop
     rule_id: RULE_RECURRING_SLOT,
     rule_version: RULE_VERSION,
     resource_type: 'scheduled_service',
-    resource_id: null,
+    resource_id: rootId,
     scope_type: 'customer',
     scope_id: custId,
     field: '_book_recurring_slot',
@@ -699,7 +740,7 @@ async function lockVisitNoWait(trx, visitId) {
       .noWait()
       .first(
         'id', 'customer_id', 'property_id', 'service_id', 'service_type', 'service_key_snapshot',
-        'source_estimate_id', 'scheduled_date', 'status', 'estimated_price',
+        'source_estimate_id', 'scheduled_date', 'status', 'estimated_price', 'primary_line_price',
         'is_callback', 'followup_included', 'prepaid_at', 'prepaid_amount', 'annual_prepay_term_id',
       );
     return typeof trx.transaction === 'function'
@@ -728,6 +769,7 @@ async function markProposalOutcome(trx, { proposal, status, reviewerId }) {
 function isVisitBasicEligible(visit, proposal, expectedCurrent, today) {
   if (!visit || String(visit.customer_id) !== String(proposal.scope_id)) return false;
   if (visit.is_callback || visit.followup_included) return false;
+  if (hasAuthoritativeZeroPrice(visit.estimated_price, visit.primary_line_price)) return false;
   const scheduled = dateYmd(visit.scheduled_date);
   if (!scheduled || scheduled < today) return false;
   if (TERMINAL_VISIT_STATUSES.includes(String(visit.status || '').toLowerCase())) return false;
@@ -738,8 +780,7 @@ function isVisitBasicEligible(visit, proposal, expectedCurrent, today) {
 
 function isCustomerEligibleForPriceFix(customer) {
   if (!customer || customer.active === false || customer.deleted_at || customer.churned_at) return false;
-  const billingMode = String(customer.billing_mode || '').toLowerCase();
-  return billingMode !== 'monthly' && billingMode !== 'monthly_membership';
+  return !isVisitMonthlyLane(customer);
 }
 
 function isRecordedProofStillLive(evidence, estimates, invoices) {
@@ -783,7 +824,9 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
 async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurrent, targetPrice, today) {
   if (!isVisitBasicEligible(visit, proposal, expectedCurrent, today)) return false;
   const [customer, existingInvoice, paidAddon] = await Promise.all([
-    trx('customers').where({ id: visit.customer_id }).first('id', 'active', 'deleted_at', 'churned_at', 'billing_mode'),
+    trx('customers').where({ id: visit.customer_id }).first(
+      'id', 'active', 'deleted_at', 'churned_at', 'billing_mode', 'waveguard_tier', 'monthly_rate',
+    ),
     trx('invoices as inv')
       .leftJoin('service_records as sr', 'sr.id', 'inv.service_record_id')
       .whereRaw('COALESCE(inv.scheduled_service_id, sr.scheduled_service_id) = ?', [visit.id])
@@ -877,8 +920,29 @@ function isCustomerEligibleForSlot(customer) {
   );
 }
 
+async function hasSeriesEndedOrFutureVisit(trx, proposal, slot, today) {
+  if (!slot.recurring_parent_id) {
+    const existingFuture = await trx('scheduled_services')
+      .where({ customer_id: proposal.scope_id, service_type: slot.service_type })
+      .where('scheduled_date', '>=', today)
+      .whereRaw("COALESCE(status, 'pending') NOT IN ('cancelled','canceled','skipped','no_show','rescheduled','completed')")
+      .first('id');
+    return Boolean(existingFuture);
+  }
+  const srows = await trx('scheduled_services')
+    .where({ customer_id: proposal.scope_id })
+    .where((q) => q.where('recurring_parent_id', slot.recurring_parent_id).orWhere('id', slot.recurring_parent_id))
+    .select('id', 'status', 'scheduled_date', 'is_recurring', 'recurring_ongoing', 'held_at', 'cancellation_reason');
+  if (!Array.isArray(srows) || !srows.some((r) => r.is_recurring && r.recurring_ongoing)) return true;
+  if (srows.some((r) => r.held_at != null || isPauseCancelledFuture(r, today))) return true;
+  return srows.some((r) => {
+    const d = dateYmd(r.scheduled_date);
+    return d && d >= today && r.status !== 'completed' && isLiveSeriesRow(r);
+  });
+}
+
 async function hasBlockingSeriesState(trx, proposal, slot, today) {
-  const [activeHold, stoppedAlert, seriesHold, existingFuture] = await Promise.all([
+  const [activeHold, stoppedAlert, seriesBlocked] = await Promise.all([
     trx('plan_holds')
       .where({ customer_id: proposal.scope_id })
       .whereNot('status', 'cancelled')
@@ -890,27 +954,9 @@ async function hasBlockingSeriesState(trx, proposal, slot, today) {
         .whereIn('resolved_action', ['let_lapse', 'cancel_series'])
         .first('id')
       : null,
-    slot.recurring_parent_id
-      ? trx('scheduled_services')
-        .where({ customer_id: proposal.scope_id })
-        .whereNotNull('held_at')
-        .where((q) => q.where('recurring_parent_id', slot.recurring_parent_id).orWhere('id', slot.recurring_parent_id))
-        .first('id')
-      : null,
-    trx('scheduled_services')
-      .where({ customer_id: proposal.scope_id })
-      .where('scheduled_date', '>=', today)
-      .whereRaw("COALESCE(status, 'pending') NOT IN ('cancelled','canceled','skipped','no_show','rescheduled','completed')")
-      .modify((q) => {
-        if (slot.recurring_parent_id) {
-          q.where((sub) => sub.where('recurring_parent_id', slot.recurring_parent_id).orWhere('id', slot.recurring_parent_id));
-        } else {
-          q.where('service_type', slot.service_type);
-        }
-      })
-      .first('id'),
+    hasSeriesEndedOrFutureVisit(trx, proposal, slot, today),
   ]);
-  return Boolean(activeHold || stoppedAlert || seriesHold || existingFuture);
+  return Boolean(activeHold || stoppedAlert || seriesBlocked);
 }
 
 function buildRecurringVisitPayload(customerId, slot) {
@@ -1027,7 +1073,10 @@ async function applyIntegrityRecurringSlotProposal({ trx, proposal, reviewerId, 
     throw err;
   }
   const slot = parseJson(proposal.proposed_value, {});
-  const validSlot = Boolean(slot?.scheduled_date && slot?.window_start && slot?.window_end && slot?.service_type && !isElapsedSlot(slot, now));
+  const seasonalMismatch = slot?.recurring_pattern === 'seasonal_feb_oct' && !isDateInSeason(slot.scheduled_date);
+  const validSlot = Boolean(
+    slot?.scheduled_date && slot?.window_start && slot?.window_end && slot?.service_type && !isElapsedSlot(slot, now) && !seasonalMismatch,
+  );
   if (!validSlot) {
     const [staleRow] = await markProposalOutcome(trx, { proposal, status: 'stale', reviewerId });
     return { outcome: 'stale', proposal: staleRow };

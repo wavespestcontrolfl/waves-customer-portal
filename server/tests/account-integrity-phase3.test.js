@@ -116,15 +116,19 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(mockDb).not.toHaveBeenCalled();
     });
 
-    it('attaches unbilled_arrived_amount and closeout_url only for matching on-site unbilled visits when gate is on', async () => {
+    it('attaches unbilled_arrived_amount and closeout_url only for matching non-monthly on-site unbilled visits when gate is on', async () => {
       process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
-      const chain = makeChain([{ id: 'v1', estimated_price: '145.00', scheduled_date: '2026-11-28' }]);
+      const chain = makeChain([
+        { id: 'v1', estimated_price: '145.00', scheduled_date: '2026-11-28', billing_mode: 'per_visit', waveguard_tier: null, monthly_rate: 0 },
+        { id: 'v3', estimated_price: '95.00', scheduled_date: '2026-11-28', billing_mode: null, waveguard_tier: 'Gold', monthly_rate: 95 },
+      ]);
       const mockDb = jest.fn(() => chain);
 
       const input = [
         { id: 'a1', type: 'visit_not_closed_out', job_id: 'v1', scheduled_date: '2026-11-28' },
         { id: 'a2', type: 'visit_not_closed_out', job_id: 'v2', scheduled_date: '2026-11-28' },
         { id: 'a3', type: 'tech_late', job_id: 'v1', scheduled_date: '2026-11-28' },
+        { id: 'a4', type: 'visit_not_closed_out', job_id: 'v3', scheduled_date: '2026-11-28' },
       ];
       const out = await enrichUnbilledArrivedAlerts(input, { database: mockDb });
 
@@ -135,6 +139,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       });
       expect(out[1].unbilled_arrived_amount).toBeUndefined();
       expect(out[2].unbilled_arrived_amount).toBeUndefined();
+      expect(out[3].unbilled_arrived_amount).toBeUndefined();
       expect(buildCloseoutUrl('v1', '2026-11-28')).toBe('/admin/dispatch?tab=schedule&date=2026-11-28&completeService=v1');
     });
   });
@@ -343,6 +348,13 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         serviceType: 'Pest Control',
       });
       expect(mismatchedFamily).toBeNull();
+
+      const multiUnit = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [{ description: 'Quarterly Pest Control', quantity: 2, unitPrice: 95, amount: 190 }],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+      });
+      expect(multiUnit).toBeNull();
     });
 
     it('refuses price-fix apply when gate is off and applies cleanly when gate is on and unbilled', async () => {
@@ -477,6 +489,31 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         now: new Date('2026-12-02T14:00:00Z'),
       });
       expect(voidedProofStale.outcome).toBe('stale');
+
+      const freeZeroStale = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: buildTrx({
+          visitRow: {
+            id: 'v1', customer_id: 'c1', property_id: 'prop-1', service_type: 'Pest Control', service_key_snapshot: 'pest_control_quarterly',
+            scheduled_date: '2099-12-15', status: 'pending', estimated_price: 0, primary_line_price: 95,
+            is_callback: false, followup_included: false,
+            prepaid_at: null, prepaid_amount: 0, annual_prepay_term_id: null,
+          },
+        }),
+        proposal: { ...baseProposal, current_value: 0 },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(freeZeroStale.outcome).toBe('stale');
+
+      const inferredMonthlyStale = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: buildTrx({
+          customerRow: { id: 'c1', active: true, deleted_at: null, churned_at: null, billing_mode: null, waveguard_tier: 'Silver', monthly_rate: 95 },
+        }),
+        proposal: baseProposal,
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(inferredMonthlyStale.outcome).toBe('stale');
     });
 
     it('marks price-fix proposal stale if an invoice exists at approve time', async () => {
@@ -533,9 +570,16 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         { recurring_pattern: 'monthly_nth_weekday', recurring_nth: 2, recurring_weekday: 2 },
         '2026-01-15',
       )).toBe('2026-02-10');
+
+      const seasonalFeb = integrityPhase3.nextTargetDate(
+        { scheduled_date: '2026-10-15' },
+        { recurring_pattern: 'seasonal_feb_oct' },
+        '2026-12-02',
+      );
+      expect(seasonalFeb).toMatch(/^2027-02-/);
     });
 
-    it('proposes drive-checked slots using findAvailableSlots shape and books pending silently under series lock', async () => {
+    it('proposes drive-checked slots with non-null resource_id and verifies ongoing series + travel under lock', async () => {
       process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
       mockFindAvailableSlots.mockResolvedValue({
         slots: [{
@@ -575,6 +619,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(mockUpsertProposal).toHaveBeenCalledWith(
         expect.objectContaining({
           rule_id: integrityPhase3.RULE_RECURRING_SLOT,
+          resource_id: 'v-done',
           proposed_value: expect.objectContaining({
             scheduled_date: '2099-12-15',
             window_start: '09:00:00',
@@ -589,25 +634,32 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       mockCreateScheduledService.mockResolvedValue({
         id: 'visit-booked-1', scheduled_date: '2099-12-15', window_start: '09:00:00', window_end: '10:00:00', technician_id: 'tech-1',
       });
-      const trxRaw = jest.fn(async () => ({ rows: [] }));
-      const trx = Object.assign(
-        jest.fn((table) => {
-          if (table === 'customers') {
-            return makeChain([], {
-              id: 'c1', active: true, deleted_at: null, churned_at: null, service_paused_at: null,
-              sms_enabled: true, pipeline_stage: 'active_customer', lat: 27.49, lng: -82.57,
-            });
-          }
-          if (table === 'customer_properties') return makeChain([], { lat: 27.49, lng: -82.57 });
-          if (table === 'plan_holds' || table === 'recurring_plan_alerts' || table === 'scheduled_services') {
-            return makeChain([], null);
-          }
-          if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p2', status: 'approved', resource_id: 'visit-booked-1' }]);
-          return makeChain([]);
-        }),
-        { fn: { now: jest.fn(() => 'NOW()') }, raw: trxRaw },
-      );
+      const buildSlotTrx = ({ ongoing = true } = {}) => {
+        const trxRaw = jest.fn(async () => ({ rows: [] }));
+        const trx = Object.assign(
+          jest.fn((table) => {
+            if (table === 'customers') {
+              return makeChain([], {
+                id: 'c1', active: true, deleted_at: null, churned_at: null, service_paused_at: null,
+                sms_enabled: true, pipeline_stage: 'active_customer', lat: 27.49, lng: -82.57,
+              });
+            }
+            if (table === 'customer_properties') return makeChain([], { lat: 27.49, lng: -82.57 });
+            if (table === 'scheduled_services') {
+              return makeChain([
+                { id: 'v-done', status: 'completed', scheduled_date: '2026-09-01', is_recurring: true, recurring_ongoing: ongoing },
+              ], null);
+            }
+            if (table === 'plan_holds' || table === 'recurring_plan_alerts') return makeChain([], null);
+            if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p2', status: 'approved', resource_id: 'visit-booked-1' }]);
+            return makeChain([]);
+          }),
+          { fn: { now: jest.fn(() => 'NOW()') }, raw: trxRaw },
+        );
+        return { trx, trxRaw };
+      };
 
+      const { trx, trxRaw } = buildSlotTrx({ ongoing: true });
       const applyRes = await integrityPhase3.applyIntegrityRecurringSlotProposal({
         trx,
         proposal: {
@@ -617,6 +669,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
           source: 'cross-record-backfill',
           field: '_book_recurring_slot',
           resource_type: 'scheduled_service',
+          resource_id: 'v-done',
           scope_type: 'customer',
           scope_id: 'c1',
           proposed_value: {
@@ -647,6 +700,45 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         source: { sourceAction: 'integrity_phase3' },
         idempotencyKey: 'integrity-phase3-slot:p2',
       }));
+
+      const endedSeriesRes = await integrityPhase3.applyIntegrityRecurringSlotProposal({
+        trx: buildSlotTrx({ ongoing: false }).trx,
+        proposal: {
+          id: 'p-ended',
+          rule_id: integrityPhase3.RULE_RECURRING_SLOT,
+          scope_id: 'c1',
+          proposed_value: {
+            scheduled_date: '2099-12-15',
+            window_start: '09:00:00',
+            window_end: '10:00:00',
+            technician_id: 'tech-1',
+            service_type: 'Pest Control',
+            recurring_parent_id: 'v-done',
+          },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(endedSeriesRes.outcome).toBe('stale');
+
+      const offSeasonRes = await integrityPhase3.applyIntegrityRecurringSlotProposal({
+        trx,
+        proposal: {
+          id: 'p-offseason',
+          rule_id: integrityPhase3.RULE_RECURRING_SLOT,
+          scope_id: 'c1',
+          proposed_value: {
+            scheduled_date: '2099-12-15',
+            window_start: '09:00:00',
+            window_end: '10:00:00',
+            service_type: 'Mosquito Control',
+            recurring_pattern: 'seasonal_feb_oct',
+          },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(offSeasonRes.outcome).toBe('stale');
 
       mockFindAvailableSlots.mockResolvedValueOnce({ slots: [] });
       const travelInfeasibleRes = await integrityPhase3.applyIntegrityRecurringSlotProposal({

@@ -603,10 +603,16 @@ async function enrichUnbilledArrivedAlerts(alerts, { database = db } = {}) {
           AND i.archived_at IS NULL
       )`,
     )
-    .select('s.id', 's.estimated_price', 's.scheduled_date');
+    .select('s.id', 's.estimated_price', 's.scheduled_date', 'c.billing_mode', 'c.waveguard_tier', 'c.monthly_rate');
 
   if (!Array.isArray(rows) || !rows.length) return alerts;
-  const byJobId = new Map(rows.map((r) => [String(r.id), r]));
+  const { resolveBillingLane } = require('./billing-lane');
+  const eligibleRows = rows.filter(
+    (r) => String(r.billing_mode || '').toLowerCase() !== 'monthly'
+      && resolveBillingLane(r).mode !== 'monthly_membership',
+  );
+  if (!eligibleRows.length) return alerts;
+  const byJobId = new Map(eligibleRows.map((r) => [String(r.id), r]));
   return alerts.map((alert) => {
     if (!alert || alert.type !== ALERT_TYPE || !alert.job_id) return alert;
     const match = byJobId.get(String(alert.job_id));

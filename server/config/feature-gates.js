@@ -9226,11 +9226,11 @@ function callFlexTimeAutoBookLive() {
 }
 module.exports.callFlexTimeAutoBookLive = callFlexTimeAutoBookLive;
 
-// GATE_INTEGRITY_PROPOSAL_BUTTONS read at CALL time (owner 2026-11-29 + 2026-12-02 Option A rescope, $0/mo, zero customer texts):
+// GATE_INTEGRITY_PROPOSAL_BUTTONS read at CALL time (owner 2026-11-29 + 2026-12-02 Option A rescope, $0/mo, zero immediate customer texts):
 // strict 'true', dark by default. Enables Account Integrity Phase 3 across Option A Dispatch Action Queue unbilled-arrived
 // callout + "Open closeout" link, Morning Bell 1-tap loyalty tier-badge sync (max 6/day, label only), and Data Hygiene API
-// explicit-dollar visit base-price fix (with 1-click Undo) & silent recurring slot booking (sendConfirmation: false).
-// Off = Action Queue unchanged, zero bells raised, Phase 3 apply/scan disabled. Kill = unset (no redeploy).
+// explicit-dollar visit base-price fix (with 1-click Undo) & recurring slot booking (sendConfirmation: false; standard 72h/24h
+// reminders keep running per 2026-08-17 ruling). Off = Action Queue unchanged, zero bells raised, Phase 3 apply/scan disabled. Kill = unset (no redeploy).
 function integrityProposalButtonsLive() {
   return process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS === 'true';
 }
