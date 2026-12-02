@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_PRESLAB_LARGE_RULES=true (owner 2026-12-02 "do the whole fix, lets get it accuarte": enables large-slab accuracy rules on NEW pre-slab termiticide quotes — rig-paced labor curve above 5,000 sq ft [2,200 sf/hr, 16h cap instead of 5h cap], $0.12/sf treatment floor above 5,000 sq ft [scaled proportionally by 5+/10+ builder volume discounts], and extended 5-yr warranty scaling above 2,500 sq ft [$170 + $50 per 1,000 sq ft rounded up]. Always non-blocking: large slabs never trigger manual-review locks. Read at call time via preSlabLargeRulesLive(), strict 'true', dark by default; [$0 extra spend]. Off = existing flat 5h cap and flat $170 extended warranty. Pre-gate saved/sent quotes replay byte-identically via stamped preSlabLargeRules / sendSnapshot.preSlabLargeRulesReplay. Kill = unset.)
  *   GATE_CALL_LIVE_COPILOT_ACTIONS=true (owner 2026-12-02 "go moonshot 2": enables inline 1-click route slot booking, flexible-time range booking, and inline draft quote preview/send directly inside the Admin Live Call Co-Pilot panel via canonical schedule & estimate handlers, [$0 extra AI spend]. Has a gate because CSR clicks can create confirmed visits and send booking/estimate confirmations. Read at call time via callLiveCopilotActionsLive(), strict 'true', dark by default. Off = existing new-tab links and endpoints return 409. Kill = unset.)
  *   GATE_CALL_FLEX_TIME_AUTO_BOOK=true (owner 2026-12-01 mouse call ruling: auto-books confirmed/agreed phone appointments that set a day or date range plus a flexible time window like "all day", "morning", or "afternoon" via findAvailableSlots + auto-dispatch capability rules inside the agreed window, stamping customer_asked_time=false for routine visits and true for Waves Assessments, while failing closed to office triage on conditional callbacks or missing slots. Has a gate because it creates scheduled visits and triggers confirmation texts. Read at call time via callFlexTimeAutoBookLive(), strict 'true', dark by default. Off = flex-time calls remain in not_confirmed/confirmed_without_start_time triage byte-identically to before. Kill = unset.)
  *   GATE_CALL_MARIN_POST_PROCESS=true (owner 2026-12-01 "go fixes": admits completed non-sandbox GPT-Live Marin AI calls [answered_by='ai_agent', transcription_provider='conversation_relay', no recording_url, gpt_live.close_reason set, duration_seconds > 10, created_at within last 48h] into call-recording-processor.js's 5-min sweep after a 10-min settle window so V2 extraction, estimator draft creation, episode reconciliation, and Call-to-Truck briefs run using the already-scrubbed Marin transcript [$0 transcription, ~$0.15/call extraction]. Reuses metadata.relay_lead_id, skips Step 4 auto-booking [marin_live_handles_booking] to avoid double-booking, and sends zero customer SMS or emails [post-call wrap-up SMS stays permanently OFF]. Has a gate because enabling it adds AI extraction spend on AI-answered calls and provides an instant kill switch. Read at call time via callMarinPostProcessLive(), strict 'true', dark by default. Off = Marin calls remain untouched by the sweep byte-identically to before. Kill = unset.)
@@ -9288,4 +9289,25 @@ function callLiveCopilotActionsLive() {
   return process.env.GATE_CALL_LIVE_COPILOT_ACTIONS === 'true';
 }
 module.exports.callLiveCopilotActionsLive = callLiveCopilotActionsLive;
+
+// GATE_PRESLAB_LARGE_RULES read at CALL time (owner 2026-12-02 "do the whole fix, lets get it accuarte"): strict 'true', dark by default.
+// Enables accurate large-slab pre-slab pricing rules: rig-paced labor curve above 5,000 sq ft (2,200 sf/hr up to 16h cap),
+// $0.12/sq ft minimum rate floor above 5,000 sq ft (scaled by builder volume discount), and size-scaled 5-year extended warranty
+// (+$50 per 1,000 sq ft above 2,500 sq ft). Has a gate because it changes prices on >2,500 sf extended warranties and >5,000 sf slabs;
+// saved quotes keep their quote-time rule via preSlabLargeRulesReplay. Off = legacy 5h labor cap, $170 flat warranty, and $510 floor. Kill = unset.
+function preSlabLargeRulesLive() {
+  return process.env.GATE_PRESLAB_LARGE_RULES === 'true';
+}
+module.exports.preSlabLargeRulesLive = preSlabLargeRulesLive;
+
+// Shared estimator/config flag bundle for the lawn_pricing_v2 startup config row and /calculate-estimate response.
+function lawnV2FeatureFlags() {
+  return {
+    ...(cageTwoSizesLive() === true ? { poolCageTwoSizes: true } : {}),
+    ...(boraCareAtticV2Live() === true ? { boraCareAtticV2: true } : {}),
+    ...(preSlabLargeRulesLive() === true ? { preSlabLargeRules: true } : {}),
+    ...(estimatorNewServicesV1Live() === true ? { estimatorNewServicesV1: true } : {}),
+  };
+}
+module.exports.lawnV2FeatureFlags = lawnV2FeatureFlags;
 module.exports.auditGateEnv = auditGateEnv;
