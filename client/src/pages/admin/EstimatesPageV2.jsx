@@ -19,12 +19,14 @@ import {
 //            primitive, danger variant on Mark-as-Lost)
 // Leads / Pricing Logic tabs still render V1 panels.
 import React, {
+  Suspense,
   useState,
   useEffect,
   useCallback,
   useMemo,
   useRef,
 } from "react";
+import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
@@ -39,7 +41,7 @@ import {
 } from "./EstimatePage";
 import { LeadsSection } from "./LeadsTabs";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import EstimateToolViewV2 from "./EstimateToolViewV2";
+const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
 import {
   EstimateSendProvider,
   useEstimateSend,
@@ -114,7 +116,10 @@ import {
   DollarSign,
   Pencil,
 } from "lucide-react";
-import CreateAppointmentModal from "../../components/schedule/CreateAppointmentModal";
+const CreateAppointmentModal = lazyPanel(
+  () => import("../../components/schedule/CreateAppointmentModal"),
+  { dialog: "New appointment" },
+);
 import EstimateSoldByRow from "../../components/admin/EstimateSoldByRow";
 import EstimateSecondLookPanel from "../../components/admin/EstimateSecondLookPanel";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -2781,26 +2786,28 @@ function EstimatePipelineViewV2({
       )}
 
       {scheduleEstimate && (
-        <CreateAppointmentModal
-          open
-          onClose={() => setScheduleEstimate(null)}
-          onChange={(appointment, outcome = {}) => {
-            if (!outcome.background) setScheduleEstimate(null);
-            refreshEstimates({ silent: !!outcome.background });
-          }}
-          defaultCustomer={{
-            id: scheduleEstimate.customerId,
-            first_name:
-              (scheduleEstimate.customerName || "").split(" ")[0],
-            last_name: (scheduleEstimate.customerName || "")
-              .split(" ")
-              .slice(1)
-              .join(" "),
-            phone: scheduleEstimate.customerPhone || "",
-            email: scheduleEstimate.customerEmail || "",
-          }}
-          defaultEstimateId={scheduleEstimate.id}
-        />
+        <Suspense fallback={null}>
+          <CreateAppointmentModal
+            open
+            onClose={() => setScheduleEstimate(null)}
+            onChange={(appointment, outcome = {}) => {
+              if (!outcome.background) setScheduleEstimate(null);
+              refreshEstimates({ silent: !!outcome.background });
+            }}
+            defaultCustomer={{
+              id: scheduleEstimate.customerId,
+              first_name:
+                (scheduleEstimate.customerName || "").split(" ")[0],
+              last_name: (scheduleEstimate.customerName || "")
+                .split(" ")
+                .slice(1)
+                .join(" "),
+              phone: scheduleEstimate.customerPhone || "",
+              email: scheduleEstimate.customerEmail || "",
+            }}
+            defaultEstimateId={scheduleEstimate.id}
+          />
+        </Suspense>
       )}
 
       <div className="grid gap-4 items-start grid-cols-1">
@@ -5529,31 +5536,33 @@ function EstimatesWorkspace() {
           />
         ))}
       {activeTab === "new" && (
-        <EstimateToolViewV2
-          initialLeadId={prefill.leadId}
-          initialCustomerId={prefill.customerId}
-          initialAddress={prefill.address}
-          initialCustomerName={prefill.customerName}
-          initialCustomerPhone={prefill.customerPhone}
-          initialCustomerEmail={prefill.customerEmail}
-          initialServiceInterest={prefill.serviceInterest}
-          editEstimateId={prefill.editEstimateId}
-          moveId={prefill.moveId}
-          onBack={() => selectTab("leads")}
-          onStartNew={() => {
-            setPrefill(readLeadPrefill(new URLSearchParams()));
-            selectTab("new");
-          }}
-          onDraftSaved={(id) => {
-            const next = new URLSearchParams(searchParams);
-            PREFILL_PARAM_KEYS.forEach((key) => next.delete(key));
-            next.set("tab", "new");
-            next.set("editEstimateId", id);
-            setSearchParams(next, {
-              replace: true,
-            });
-          }}
-        />
+        <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading estimator…</div>}>
+          <EstimateToolViewV2
+            initialLeadId={prefill.leadId}
+            initialCustomerId={prefill.customerId}
+            initialAddress={prefill.address}
+            initialCustomerName={prefill.customerName}
+            initialCustomerPhone={prefill.customerPhone}
+            initialCustomerEmail={prefill.customerEmail}
+            initialServiceInterest={prefill.serviceInterest}
+            editEstimateId={prefill.editEstimateId}
+            moveId={prefill.moveId}
+            onBack={() => selectTab("leads")}
+            onStartNew={() => {
+              setPrefill(readLeadPrefill(new URLSearchParams()));
+              selectTab("new");
+            }}
+            onDraftSaved={(id) => {
+              const next = new URLSearchParams(searchParams);
+              PREFILL_PARAM_KEYS.forEach((key) => next.delete(key));
+              next.set("tab", "new");
+              next.set("editEstimateId", id);
+              setSearchParams(next, {
+                replace: true,
+              });
+            }}
+          />
+        </Suspense>
       )}
     </UiSurface>
   );

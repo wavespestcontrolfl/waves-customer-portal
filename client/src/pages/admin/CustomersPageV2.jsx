@@ -35,12 +35,12 @@ import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 // - Quick-add (POST /admin/customers) — phone duplicate check returns
 //   409. Confirm the modal surfaces the conflict cleanly with a
 //   "merge with existing?" path or a clear error.
-import { useState, useEffect, useRef, useId } from "react";
+import { Suspense, useState, useEffect, useRef, useId } from "react";
 import { useLocation, useSearchParams, useNavigate } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
-import { MissingPanelCode } from "../../components/LazyPanel";
+import { MissingPanelCode, lazyPanel } from "../../components/LazyPanel";
 import { isChunkError, trackStaffImport } from "../../lib/staleChunkReload";
 import {
   Filter,
@@ -53,14 +53,30 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import Customer360Profile from "../../components/admin/Customer360ProfileV2";
 import Customer360Workspace from "../../components/admin/Customer360Workspace";
 import CustomerDirectoryTable from "../../components/admin/CustomerDirectoryTable";
 import CustomerGeocodeReviewPanel, { confirmDiscardDraft } from "../../components/admin/CustomerGeocodeReviewPanel";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import MobileNewCustomerSheet from "../../components/admin/MobileNewCustomerSheet";
 import AddressAutocomplete from "../../components/AddressAutocomplete";
+
+const Customer360Profile = lazyPanel(
+  () => import("../../components/admin/Customer360ProfileV2"),
+  { dialog: "Customer profile" },
+);
+const MobileNewCustomerSheetLazy = lazyPanel(
+  () => import("../../components/admin/MobileNewCustomerSheet"),
+  { dialog: "New customer" },
+);
+
+function MobileNewCustomerSheet({ open, ...props }) {
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <MobileNewCustomerSheetLazy open {...props} />
+    </Suspense>
+  );
+}
 import useIsMobile from "../../hooks/useIsMobile";
 import useCustomerEditor from "./useCustomerEditor";
 import {
@@ -1965,16 +1981,18 @@ function CustomersOverlayPage({
       {children}
       {overlays}
       {selectedId && (
-        <Customer360Profile
-          key={`${selectedId}:${tabKey}`}
-          initialTab={initialTab}
-          customerId={selectedId}
-          onSelectCustomer={onSelect}
-          onClose={onClose}
-          onCustomerMutation={onCustomerMutation}
-          onDraftActiveChange={onDraftActiveChange}
-          feedbackEnabled={feedbackEnabled}
-        />
+        <Suspense fallback={null}>
+          <Customer360Profile
+            key={`${selectedId}:${tabKey}`}
+            initialTab={initialTab}
+            customerId={selectedId}
+            onSelectCustomer={onSelect}
+            onClose={onClose}
+            onCustomerMutation={onCustomerMutation}
+            onDraftActiveChange={onDraftActiveChange}
+            feedbackEnabled={feedbackEnabled}
+          />
+        </Suspense>
       )}
     </UiSurface>
   );

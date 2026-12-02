@@ -1,5 +1,5 @@
 import { UiSurface } from "../../../components/ui";
-import { EmptyState, fmtInt } from "../../../components/dashboard/charts";
+import { EmptyState, fmtInt } from "../../../components/dashboard/chartPrimitives";
 
 // Weekly Ops Scoreboard — surfaces the read-only operational metrics already
 // computed by /api/admin/dashboard/ops-scoreboard: voicemail / missed-call

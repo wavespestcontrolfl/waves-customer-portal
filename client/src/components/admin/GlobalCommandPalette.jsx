@@ -14,6 +14,7 @@ import { useIntelligenceBarPageData, useIntelligenceBarActions } from '../../hoo
  */
 
 import {
+  Suspense,
   useState,
   useEffect,
   useRef,
@@ -21,6 +22,7 @@ import {
   useImperativeHandle,
   forwardRef,
 } from "react";
+import { lazyPanel } from "../LazyPanel";
 import { useLocation } from "react-router-dom";
 import useIsMobile from "../../hooks/useIsMobile";
 import useModalFocus from "../../hooks/useModalFocus";
@@ -28,8 +30,26 @@ import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import DictationButton from "../tech/DictationButton";
 import useDictationPending from "../../hooks/dictationPending";
 import { useSendToClaudeIdea, SendToClaudeButton, SendToClaudeNote, SendToClaudeRow, SendAnswerToClaude, useSendAnswerToClaude, pickIds } from "./SendToClaudeIdea";
-import PendingActionsCard from "./PendingActionsCard";
-import IntelligenceTaskCard from "./IntelligenceTaskCard";
+const PendingActionsCardLazy = lazyPanel(() => import("./PendingActionsCard"));
+const IntelligenceTaskCardLazy = lazyPanel(() => import("./IntelligenceTaskCard"));
+
+function PendingActionsCard(props) {
+  if (!props.actions?.length) return null;
+  return (
+    <Suspense fallback={null}>
+      <PendingActionsCardLazy {...props} />
+    </Suspense>
+  );
+}
+
+function IntelligenceTaskCard(props) {
+  if (!props.task) return null;
+  return (
+    <Suspense fallback={null}>
+      <IntelligenceTaskCardLazy {...props} />
+    </Suspense>
+  );
+}
 import { createRequestIdentity, definitiveFailure, ibSessionId } from "../../utils/ibSession";
 import { retainTaskReceipt } from "../../utils/ibTaskReceipts";
 import ToolActivityList from "./ToolActivityList";
@@ -1022,7 +1042,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   const answerSend = useSendAnswerToClaude({ exchange: answerClaude?.exchange });
   const taskCard = <IntelligenceTaskCard task={activeTask}
     onSelectTarget={candidate => refreshTask(activeTask?.taskId, 'select-target', candidate)}
-    onRefresh={() => refreshTask()} onContinue={() => refreshTask(activeTask?.taskId, 'resume')} onResolved={onActionResolved}  variant="dark" />;
+    onRefresh={() => refreshTask()} onContinue={() => refreshTask(activeTask?.taskId, 'resume')} onResolved={onActionResolved} variant="dark" />;
   const taskHistory = savedTasks.length > 0 && <div style={{ marginBottom: 12 }}>
     <div style={{ fontSize: 14, marginBottom: 8 }}>Saved requests — clearing a chat does not cancel actions</div>
     {savedTasks.map(task => <button key={task.id} type="button" onClick={() => refreshTask(task.id)}
