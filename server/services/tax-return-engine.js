@@ -221,14 +221,7 @@ function returnFingerprint(result) {
   return crypto.createHash('sha256').update(JSON.stringify(figures)).digest('hex').slice(0, 32);
 }
 
-function buildEntrySheet({
-  year, filing, gross, otherBusinessIncome, grossIncome, booksGross, adjustments,
-  scheduleC, totalExpensesBeforeHo, tentativeProfit, ho, hoDetail, regularDep,
-  equipmentRegularDep, elected, allowed179, carryIn, carryOut, profit, otherIncome,
-  seTax, halfSe, addlMedicare, nolUsed, agi, standard, qbiDeduction, taxable,
-  incomeTax, totalTax, estimatesPaid, owed,
-}) {
-  const otherLine = otherExpensesEntryLine(year);
+function buildEntryScheduleCLines({ scheduleC, otherLine, regularDep, allowed179, grossIncome, totalExpensesBeforeHo, tentativeProfit, hoAllowed, profit }) {
   const incomeLines = scheduleC.filter((l) => l.line === '1' || l.line === '6');
   const combinedLine13 = round2(regularDep + allowed179);
   const expenseItems = [];
@@ -246,18 +239,50 @@ function buildEntrySheet({
       ? { line: otherLine, label: otherLine === '27b' ? 'Other expenses (Part V)' : l.label, amount: l.amount }
       : l);
   }
-  const scheduleCLines = [
+  return [
     ...incomeLines,
     { line: '7', label: 'Gross income', amount: grossIncome },
     ...expenseItems,
     { line: '28', label: 'Total expenses before business use of home', amount: totalExpensesBeforeHo },
     { line: '29', label: 'Tentative profit or (loss)', amount: tentativeProfit },
-    { line: '30', label: SCHEDULE_C_LABELS[30], amount: ho.allowed },
+    { line: '30', label: SCHEDULE_C_LABELS[30], amount: hoAllowed },
     { line: '31', label: SCHEDULE_C_LABELS[31], amount: profit },
   ];
+}
+
+function buildForm8829Sheet(ho, hoDetail) {
+  if (!ho.summary) return null;
   const businessPct = hoDetail && hoDetail.method === 'actual' && Number(hoDetail.home_sq_ft) > 0
     ? round2((Number(hoDetail.sq_ft) / Number(hoDetail.home_sq_ft)) * 100)
     : null;
+  return {
+    method: ho.summary.method,
+    sq_ft: hoDetail ? Number(hoDetail.sq_ft) || 0 : null,
+    home_sq_ft: hoDetail && hoDetail.home_sq_ft != null ? Number(hoDetail.home_sq_ft) : null,
+    months: hoDetail && hoDetail.months != null ? Number(hoDetail.months) : null,
+    business_pct: businessPct,
+    rent: hoDetail ? round2(hoDetail.rent) : 0,
+    utilities: hoDetail ? round2(hoDetail.utilities) : 0,
+    insurance: hoDetail ? round2(hoDetail.insurance) : 0,
+    other: hoDetail ? round2(hoDetail.other) : 0,
+    current_year_full: ho.summary.full_amount,
+    carry_in: ho.summary.carry_in,
+    allowed: ho.summary.allowed,
+    carry_out: ho.carryOut,
+  };
+}
+
+function buildEntrySheet({
+  year, filing, otherBusinessIncome, grossIncome, booksGross, adjustments,
+  scheduleC, totalExpensesBeforeHo, tentativeProfit, ho, hoDetail, regularDep,
+  equipmentRegularDep, elected, allowed179, carryIn, carryOut, profit, otherIncome,
+  seTax, halfSe, addlMedicare, nolUsed, agi, standard, qbiDeduction, taxable,
+  incomeTax, totalTax, estimatesPaid, owed,
+}) {
+  const otherLine = otherExpensesEntryLine(year);
+  const scheduleCLines = buildEntryScheduleCLines({
+    scheduleC, otherLine, regularDep, allowed179, grossIncome, totalExpensesBeforeHo, tentativeProfit, hoAllowed: ho.allowed, profit,
+  });
   return {
     tax_year: year,
     filing_status: filing,
@@ -271,21 +296,7 @@ function buildEntrySheet({
       startup_amortization: adjustments.startup_amortization,
       other_expenses_line: otherLine,
     },
-    form_8829: ho.summary ? {
-      method: ho.summary.method,
-      sq_ft: hoDetail ? Number(hoDetail.sq_ft) || 0 : null,
-      home_sq_ft: hoDetail && hoDetail.home_sq_ft != null ? Number(hoDetail.home_sq_ft) : null,
-      months: hoDetail && hoDetail.months != null ? Number(hoDetail.months) : null,
-      business_pct: businessPct,
-      rent: hoDetail ? round2(hoDetail.rent) : 0,
-      utilities: hoDetail ? round2(hoDetail.utilities) : 0,
-      insurance: hoDetail ? round2(hoDetail.insurance) : 0,
-      other: hoDetail ? round2(hoDetail.other) : 0,
-      current_year_full: ho.summary.full_amount,
-      carry_in: ho.summary.carry_in,
-      allowed: ho.summary.allowed,
-      carry_out: ho.carryOut,
-    } : null,
+    form_8829: buildForm8829Sheet(ho, hoDetail),
     form_4562: {
       equipment_regular_depreciation: equipmentRegularDep,
       prior_macrs_other: adjustments.prior_macrs_other,
