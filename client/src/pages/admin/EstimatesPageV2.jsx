@@ -3347,7 +3347,7 @@ function EstimatePipelineViewV2({
                           <Button
                             size="sm"
                             variant="secondary"
-                            className="w-full sm:w-auto whitespace-nowrap text-alert-fg"
+                            className="w-full sm:w-auto whitespace-nowrap"
                             disabled={actionLocks.isBusy(`delete:${e.id}`)}
                             onClick={() => deleteDraftDesktop(e)}
                           >
@@ -4641,7 +4641,7 @@ export function MobileEstimateRow({
                 type="button"
                 size="sm"
                 variant="secondary"
-                className="flex-1 whitespace-nowrap text-alert-fg"
+                className="flex-1 whitespace-nowrap"
                 onClick={(evt) => {
                   evt.stopPropagation();
                   onDeleteDraft(estimate);

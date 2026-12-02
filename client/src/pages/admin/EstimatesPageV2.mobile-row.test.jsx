@@ -291,7 +291,9 @@ describe("MobileEstimateRow send and booking-link actions", () => {
     const onDeleteDraft = vi.fn();
     renderRow({ estimate: { ...ESTIMATE, status: "draft", archivedAt: null }, onDeleteDraft });
     expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const deleteBtn = screen.getByRole("button", { name: "Delete" });
+    expect(deleteBtn).not.toHaveClass("text-alert-fg");
+    fireEvent.click(deleteBtn);
     expect(onDeleteDraft).toHaveBeenCalledWith(expect.objectContaining({ id: "estimate-1" }));
 
     cleanup();
