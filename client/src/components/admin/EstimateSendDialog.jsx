@@ -4,6 +4,7 @@ import { ActionFeedback, Button, Checkbox, Field, Input, Radio, UiSurface } from
 import useModalFocus from "../../hooks/useModalFocus";
 import { etDatetimeLocalToISO } from "../../lib/timezone";
 import { adminLoginUrl } from "../../utils/admin-fetch";
+import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const SendContext = createContext(null);
@@ -190,6 +191,10 @@ export default function EstimateSendDialog({ request, onClose }) {
 
   async function send() {
     if (inFlight.current || !preview || !method || outcome) return;
+    if (isBrowserOffline()) {
+      setError(offlineBlockMessage("quote_send"));
+      return;
+    }
     const isRetry = Boolean(attempt.current);
     const validated = validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt: isRetry, method, ccInput });
     if (validated.error) { setError(validated.error); return; }

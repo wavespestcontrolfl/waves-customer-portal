@@ -44,6 +44,13 @@ import {
 import { lazyPanel } from "../../components/LazyPanel";
 import { createPortal } from "react-dom";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
+import {
+  DispatchOfflineBanner,
+  blockOfflineEnRoute,
+  fetchScheduleWithOfflineFallback,
+  resolveDispatchStaff,
+  useDispatchOnlineReplay,
+} from "./dispatchOfflineSupport";
 import { Plus } from "lucide-react";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
@@ -613,6 +620,10 @@ export default function DispatchPageV2({
   // station visit also opens the sheet, which carries the station checks.
   const stationSheetOn = stationMapKnownOn(stationMap);
   const outlet = useOutletContext();
+  const dispatchStaff = resolveDispatchStaff(outlet);
+  const dispatchStaffRef = useRef(dispatchStaff);
+  dispatchStaffRef.current = dispatchStaff;
+  const [offlineSnapshotAt, setOfflineSnapshotAt] = useState(null);
   const fastCompleteOperatorId = fastCompleteOperatorOf(outlet);
   // The role AdminLayout verified; the stored copy only as a fallback (a failed
   // cache write can leave it missing or stale), as fastCompleteOperatorOf reads.
@@ -903,13 +914,23 @@ export default function DispatchPageV2({
       setError(null);
     }
     try {
-      const [scheduleData, catalogData] = await Promise.all([
-        adminFetch(`/admin/schedule?date=${d}`),
-        adminFetch("/admin/dispatch/products/catalog"),
-      ]);
+      const { scheduleData, products: loadedProducts, offlineSnapshotAt: snapshotAt, sessionEnded } = await fetchScheduleWithOfflineFallback({
+        date: d,
+        staffId: dispatchStaffRef.current.staffId,
+        role: dispatchStaffRef.current.role,
+        loadLive: () => Promise.all([
+          adminFetch(`/admin/schedule?date=${d}`),
+          adminFetch("/admin/dispatch/products/catalog"),
+        ]),
+      });
+      if (sessionEnded) return null;
       if (isCurrent()) {
         setData(scheduleData);
-        setProducts(catalogData.products || []);
+        if (loadedProducts) setProducts(loadedProducts);
+        setOfflineSnapshotAt(snapshotAt);
+        // Cached snapshots are single-day payloads; multi-day views fetch
+        // /admin/schedule/week independently and would fail offline.
+        if (snapshotAt) setViewMode("day");
         setError((current) => current === scheduleLoadErrorRef.current ? null : current);
         setLoading(false);
       }
@@ -917,6 +938,7 @@ export default function DispatchPageV2({
     } catch (e) {
       if (isCurrent() && request.foreground) {
         scheduleLoadErrorRef.current = e;
+        setOfflineSnapshotAt(null);
         setError(e);
         setLoading(false);
       }
@@ -929,6 +951,16 @@ export default function DispatchPageV2({
   useEffect(() => {
     fetchSchedule(date);
   }, [date, fetchSchedule]);
+
+  const refreshScheduleSilently = useCallback(() => {
+    void fetchSchedule(displayedDateRef.current, { silent: true });
+  }, [fetchSchedule]);
+
+  useDispatchOnlineReplay({
+    staffId: dispatchStaff.staffId,
+    date,
+    onReplayed: refreshScheduleSilently,
+  });
 
   // "From calls, not on the calendar" strip (GATE_CALL_HELD_VISIT). Fail-soft:
   // any error or an off gate leaves the list empty and the page unchanged.
@@ -1272,6 +1304,7 @@ export default function DispatchPageV2({
 
   const handleEnRoute = useCallback(
     async (service) => {
+      if (blockOfflineEnRoute()) return false;
       try {
         await adminFetch(`/admin/schedule/${service.id}/status`, {
           method: "PUT",
@@ -1573,6 +1606,7 @@ export default function DispatchPageV2({
 
   return (
     <div className="min-h-full bg-surface-page font-sans text-zinc-900 [&_button]:appearance-none">
+      <DispatchOfflineBanner savedAt={offlineSnapshotAt} />
       {/* "↻ Sync AI Data" — right-aligned, only visible on non-board sub-tabs,
           and only to an admin (POST /dispatch/sync is owner-only).
           The Schedule h1 + "+ Add Appointment" pill that used to share this

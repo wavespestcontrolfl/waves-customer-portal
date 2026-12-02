@@ -39,6 +39,7 @@ import { useEffect, useRef, useState } from 'react';
 import { launchTapToPay } from '../../lib/tapToPay';
 import { getAdminUser } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
+import { isBrowserOffline, offlineBlockMessage, useOfflineStatus } from '../../lib/adminOfflineCore';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import useModalFocus from '../../hooks/useModalFocus';
 import MobileManualCardSheet from './MobileManualCardSheet';
@@ -52,6 +53,7 @@ function buildPaymentSheetMethods({
   techCardOnFile,
   hideInvoiceTender,
   sendingInvoice,
+  offline,
   onCash,
   onCheck,
   onManualCard,
@@ -66,19 +68,59 @@ function buildPaymentSheetMethods({
     // Manual card entry uses the public /pay/:token flow, which stays admin-only
     // so permanent public payment bearer links are never handed to technicians.
     ...(invoiceToken
-      ? [{ key: 'manual_cc', label: 'Manual Credit Card Entry', onClick: onManualCard }]
+      ? [{ key: 'manual_cc', label: 'Manual Credit Card Entry', onClick: onManualCard, disabled: offline }]
       : []),
     ...(isAdmin || techCardOnFile
-      ? [{ key: 'card_on_file', label: 'Card on File', onClick: onCardOnFile }]
+      ? [{ key: 'card_on_file', label: 'Card on File', onClick: onCardOnFile, disabled: offline }]
       : []),
     ...(hideInvoiceTender || !isAdmin ? [] : [{
       key: 'invoice',
       label: 'Invoice',
-      subtitle: sendingInvoice ? 'Sending…' : 'Send SMS + email',
+      subtitle: sendingInvoice ? 'Sending…' : offline ? 'Requires connection' : 'Send SMS + email',
       onClick: onInvoice,
-      disabled: sendingInvoice,
+      disabled: sendingInvoice || offline,
     }]),
   ];
+}
+
+function TapToPaySection({ offline, charging, onTapToPay }) {
+  const disabled = charging || offline;
+  return (
+    <>
+      {offline && (
+        <div
+          role="alert"
+          data-testid="payment-offline-block"
+          className="mt-4 rounded-sm border border-hairline border-[#C8312F] bg-white px-3 py-2 text-14 text-[#C8312F]"
+        >
+          {offlineBlockMessage('charge')}
+        </div>
+      )}
+      <div
+        className="mt-5 rounded-md border-hairline border-zinc-200 bg-white"
+        style={{
+          padding: '20px 16px 16px',
+          boxShadow: '0 1px 3px rgba(0,0,0,0.04), 0 4px 10px rgba(0,0,0,0.04)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={onTapToPay}
+          disabled={disabled}
+          className="w-full bg-zinc-900 text-white font-medium rounded-full u-focus-ring"
+          style={{ padding: '16px 20px', fontSize: 16, opacity: disabled ? 0.6 : 1 }}
+        >
+          {charging ? 'Opening Tap to Pay…' : 'Tap to Pay on iPhone'}
+        </button>
+        <div
+          className="text-center text-ink-tertiary"
+          style={{ fontSize: 13, marginTop: 10 }}
+        >
+          Powered by Stripe Terminal
+        </div>
+      </div>
+    </>
+  );
 }
 
 export default function MobilePaymentSheet({
@@ -110,6 +152,7 @@ export default function MobilePaymentSheet({
   // Missing or unknown role fails closed to the technician's card-only list:
   // the server refuses the office tenders to anyone but an admin.
   const isAdmin = useIsStaffAdmin();
+  const offline = useOfflineStatus();
   const subSheetOpen = showManualCard || showCash || showCheck || showCardOnFile;
   const dialogRef = useModalFocus(
     Boolean(service && invoiceId),
@@ -165,6 +208,10 @@ export default function MobilePaymentSheet({
 
   async function handleSendInvoice() {
     if (sendingInvoiceRef.current || sendingInvoice) return;
+    if (isBrowserOffline()) {
+      setError(offlineBlockMessage('invoice_send'));
+      return;
+    }
     sendingInvoiceRef.current = true;
     setSendingInvoice(true);
     setError(null);
@@ -208,6 +255,10 @@ export default function MobilePaymentSheet({
 
   async function handleTapToPay() {
     if (chargingRef.current || charging) return;
+    if (isBrowserOffline()) {
+      setError(offlineBlockMessage('charge'));
+      return;
+    }
     chargingRef.current = true;
     setCharging(true);
     setAwaitingSafariReturn(false);
@@ -247,6 +298,7 @@ export default function MobilePaymentSheet({
     techCardOnFile,
     hideInvoiceTender,
     sendingInvoice,
+    offline,
     onCash: () => setShowCash(true),
     onCheck: () => setShowCheck(true),
     onManualCard: () => setShowManualCard(true),
@@ -296,29 +348,7 @@ export default function MobilePaymentSheet({
           </div>
 
           {/* Tap to Pay card */}
-          <div
-            className="mt-5 rounded-md border-hairline border-zinc-200 bg-white"
-            style={{
-              padding: '20px 16px 16px',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.04), 0 4px 10px rgba(0,0,0,0.04)',
-            }}
-          >
-            <button
-              type="button"
-              onClick={handleTapToPay}
-              disabled={charging}
-              className="w-full bg-zinc-900 text-white font-medium rounded-full u-focus-ring"
-              style={{ padding: '16px 20px', fontSize: 16, opacity: charging ? 0.6 : 1 }}
-            >
-              {charging ? 'Opening Tap to Pay…' : 'Tap to Pay on iPhone'}
-            </button>
-            <div
-              className="text-center text-ink-tertiary"
-              style={{ fontSize: 13, marginTop: 10 }}
-            >
-              Powered by Stripe Terminal
-            </div>
-          </div>
+          <TapToPaySection offline={offline} charging={charging} onTapToPay={handleTapToPay} />
           {error && (
             <div
               className="text-alert-fg text-center"
