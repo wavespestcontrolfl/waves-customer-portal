@@ -1224,5 +1224,20 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
     expect(foam.durationLaborReport.estimatedDirectCost).toBe(
       Math.round((foam.durationLaborReport.estimatedLaborCost + foam.durationLaborReport.estimatedDriveCost + foam.materialCost) * 100) / 100,
     );
+
+    const discounted = generateEstimate({
+      homeSqFt: 2200,
+      footprint: 2200,
+      lotSqFt: 8000,
+      stories: 1,
+      serviceZone: 'A',
+      services: { foam: { points: 10 } },
+      manualDiscount: { type: 'PERCENT', value: 50 },
+    });
+    const dFoam = discounted.lineItems.find((li) => li.service === 'foam_drill');
+    expect(dFoam.manualFinalOneTime).toBeLessThan(dFoam.price);
+    expect(dFoam.durationLaborReport.estimatedGrossMargin).toBe(
+      Math.round(((dFoam.manualFinalOneTime - dFoam.durationLaborReport.estimatedDirectCost) / dFoam.manualFinalOneTime) * 1000) / 1000,
+    );
   });
 });

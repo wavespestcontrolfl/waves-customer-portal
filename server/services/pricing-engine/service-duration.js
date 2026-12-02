@@ -1142,7 +1142,7 @@ function lineEffectiveMaterialCost(item = {}) {
 }
 
 function lineEffectivePrice(item = {}) {
-  return nonNegativeNumber(item.priceAfterDiscount ?? item.price ?? item.total);
+  return nonNegativeNumber(item.manualFinalOneTime ?? item.priceAfterDiscount ?? item.price ?? item.total);
 }
 
 function resolveReportingDriveMinutes(driveMinutes) {
