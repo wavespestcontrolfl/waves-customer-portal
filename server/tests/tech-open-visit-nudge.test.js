@@ -14,7 +14,7 @@ const TwilioService = require('../services/twilio');
 const PushService = require('../services/push-notifications');
 const logger = require('../services/logger');
 const { triggerNotification } = require('../services/notification-triggers');
-const { runTechOpenVisitNudge, _test } = require('../services/tech-open-visit-nudge');
+const { runTechOpenVisitNudge, runFreeOpenVisitNudge, _test } = require('../services/tech-open-visit-nudge');
 
 const GATE = 'GATE_TECH_OPEN_VISIT_NUDGE';
 
@@ -1028,5 +1028,23 @@ describe('owner banner', () => {
     expect(_test.headlineText([], carry)).toBe('1 re-service from earlier days is still open');
     expect(_test.headlineText([], [...carry, ...carry])).toBe('2 re-services from earlier days are still open');
     expect(_test.headlineText([{ ids: ['v'] }, { ids: ['w'] }], carry)).toBe('2 visits from today are still open');
+  });
+
+  test('runFreeOpenVisitNudge sends free banner/card even with SMS gate off and releases claim when banner unaccepted (no SMS)', async () => {
+    delete process.env[GATE];
+    triggerNotification.mockResolvedValue({ push: { sent: 0 } });
+    seed({ owner: true });
+    const skipped = await runFreeOpenVisitNudge({ now: NOW });
+    expect(skipped).toMatchObject({ status: 'ok', sent: 0, skipped: 1 });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+    expect(released()).toBe(true);
+
+    jest.clearAllMocks();
+    triggerNotification.mockResolvedValue({ push: { sent: 1 } });
+    seed({ owner: true });
+    const sent = await runFreeOpenVisitNudge({ now: NOW });
+    expect(sent).toMatchObject({ status: 'ok', sent: 1, skipped: 0 });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+    expect(released()).toBe(false);
   });
 });

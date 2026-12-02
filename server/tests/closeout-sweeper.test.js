@@ -63,6 +63,8 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     expect(isUnbilledNonPrepayVisit({ ...base, is_callback: true })).toBe(false);
     expect(isUnbilledNonPrepayVisit({ ...base, followup_included: true })).toBe(false);
     expect(isUnbilledNonPrepayVisit({ ...base, held_at: '2026-12-01T12:00:00Z' })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, service_record_status: 'incomplete' })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, service_record_status: 'completed' })).toBe(true);
     expect(isUnbilledNonPrepayVisit({ ...base, service_type: 'Free Waves Assessment', estimated_price: 0 })).toBe(false);
     expect(isUnbilledNonPrepayVisit({ ...base, service_type: 'Waves Assessment', estimated_price: '75.00' })).toBe(true);
     expect(isUnbilledNonPrepayVisit({ ...base, customer_id: INTERNAL_TEST_CUSTOMER_IDS[0] })).toBe(false);
@@ -84,8 +86,8 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     expect(composed.why).toBe(why);
   });
 
-  test('runCloseoutSweep notifies assigned assignable techs and raises one admin bell', async () => {
-    const techInserts = [];
+  test('runCloseoutSweep triggers shared free open-visit nudge and raises one admin bell', async () => {
+    const nudgeRunner = jest.fn(async () => ({ status: 'ok', sent: 1, skipped: 0 }));
     const stuckRow = {
       id: 'v-stuck-1',
       customer_id: 'cust-1',
@@ -156,16 +158,13 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
             if (t === 'technicians') return { id: 'tech-1', employment_status: 'active', field_dispatchable: true };
             return null;
           }),
-          insert: jest.fn((row) => {
-            techInserts.push(row);
-            return {
-              onConflict: () => ({
-                ignore: () => ({
-                  returning: async () => [{ id: 'tn-1' }],
-                }),
+          insert: jest.fn(() => ({
+            onConflict: () => ({
+              ignore: () => ({
+                returning: async () => [{ id: 'tn-1' }],
               }),
-            };
-          }),
+            }),
+          })),
         };
         if (t.startsWith('scheduled_services') && ssQueryIndex === 1) unbilledQueryChain = chain;
         return chain;
@@ -173,7 +172,7 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
       { raw: jest.fn((sql) => sql) },
     );
 
-    const res = await runCloseoutSweep({ now: new Date('2026-12-01T23:05:00Z'), conn });
+    const res = await runCloseoutSweep({ now: new Date('2026-12-01T23:05:00Z'), conn, nudgeRunner });
     expect(res).toMatchObject({
       skipped: false,
       stuckCount: 1,
@@ -182,10 +181,11 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
       techNotified: 1,
       alerted: true,
     });
-    expect(techInserts).toHaveLength(1);
-    expect(techInserts[0].type).toBe('tech_open_visit_nudge');
-    expect(techInserts[0].dedupe_key).toBe('tech_open_visit_nudge:tech-1:2026-12-01');
+    expect(nudgeRunner).toHaveBeenCalledWith({ now: new Date('2026-12-01T23:05:00Z') });
     expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(unbilledQueryChain.whereRaw).toHaveBeenCalledWith(
+      "(sr.status = 'completed' OR (sr.id IS NULL AND ss.status = 'completed'))",
+    );
     expect(unbilledQueryChain.leftJoin).toHaveBeenCalledWith(
       { sr: 'service_records' },
       'sr.scheduled_service_id',

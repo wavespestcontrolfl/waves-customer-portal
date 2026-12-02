@@ -36,6 +36,17 @@ function phoneLast10(phone) {
   return digits.length >= 10 ? digits.slice(-10) : '';
 }
 
+function isCanonicalSpamCall(row, enriched, meta, disp, cls) {
+  const legacy = parseObj(row.ai_extraction);
+  const spamVerdict = String(enriched.spam_verdict?.verdict || '').toLowerCase();
+  return disp === 'spam'
+    || disp === 'spam_discarded'
+    || cls === 'spam'
+    || meta.is_spam === true
+    || legacy.is_spam === true
+    || spamVerdict === 'spam';
+}
+
 function classifyVoicemail(row) {
   const enriched = parseObj(row.ai_extraction_enriched);
   const meta = parseObj(enriched.meta);
@@ -45,7 +56,7 @@ function classifyVoicemail(row) {
     .filter(Boolean)
     .join(' ');
 
-  if (disp === 'spam' || cls === 'spam' || meta.is_spam === true || SPAM_RE.test(text)) return 'spam';
+  if (isCanonicalSpamCall(row, enriched, meta, disp, cls) || SPAM_RE.test(text)) return 'spam';
   if (cls === 'vendor' || disp === 'vendor' || disp === 'vendor_logged' || VENDOR_RE.test(text)) return 'vendor';
   if (row.customer_id) {
     const stage = String(row.customer_pipeline_stage || '').trim().toLowerCase();

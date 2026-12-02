@@ -512,7 +512,7 @@ async function readLiveStops(techId, now) {
 // assigned for redistribution) after the sweep read must not be listed or
 // sent. Nothing to nudge gives the slot back. Both today's stops and the
 // carry-over stops are re-read.
-async function deliverNudge(techId, etDate, now) {
+async function deliverNudge(techId, etDate, now, { allowSms = true } = {}) {
   let live;
   let absent;
   try {
@@ -536,6 +536,10 @@ async function deliverNudge(techId, etDate, now) {
   if (!cell) return cardNudge(live.tech, live.visits, etDate, live.carryovers);
   // The banner first; the text only when no device took it. Never both.
   if (await bannerNudge(live.tech, live.visits, live.carryovers || [], etDate)) return true;
+  if (!allowSms) {
+    await releaseClaim(techId, etDate);
+    return false;
+  }
   // Paid SMS fallback stays strictly scoped to today's open visits + re-service
   // carryovers ($0 new SMS spend); ordinary stuck carryover visits are surfaced
   // via the free push banner and Action Queue only.
@@ -559,17 +563,7 @@ function mergeGroups(todayGroups, carryGroups) {
   return [...byId.values()];
 }
 
-/**
- * Runs the whole sweep once: gate check, today's open visits grouped by
- * technician, eligibility + phone filtering, per-technician dedupe claim,
- * then one SMS or banner (owner) or tech-home card + push (everyone else) per technician that claimed a
- * slot. Never throws — a
- * per-technician send failure is logged and counted as skipped; the sweep
- * keeps going for the rest.
- */
-async function runTechOpenVisitNudge({ now = new Date() } = {}) {
-  if (!enabled()) return { status: 'gate_off' };
-
+async function runNudgeSweep({ now = new Date(), allowSms = true } = {}) {
   const etDate = etDateString(now);
   const rows = await findOpenVisitsToday(now);
   const carryRows = await findCarryoverVisits(now);
@@ -599,11 +593,34 @@ async function runTechOpenVisitNudge({ now = new Date() } = {}) {
       continue;
     }
 
-    if (await deliverNudge(tech.id, etDate, now)) sent += 1;
+    if (await deliverNudge(tech.id, etDate, now, { allowSms })) sent += 1;
     else skipped += 1;
   }
 
   return { status: 'ok', techs: groups.length, sent, skipped, visits: rows.length, carryover: carryRows.length };
+}
+
+/**
+ * Runs the whole sweep once: gate check, today's open visits grouped by
+ * technician, eligibility + phone filtering, per-technician dedupe claim,
+ * then one SMS or banner (owner) or tech-home card + push (everyone else) per technician that claimed a
+ * slot. Never throws — a
+ * per-technician send failure is logged and counted as skipped; the sweep
+ * keeps going for the rest.
+ */
+async function runTechOpenVisitNudge({ now = new Date() } = {}) {
+  if (!enabled()) return { status: 'gate_off' };
+  return runNudgeSweep({ now, allowSms: true });
+}
+
+/**
+ * Free internal-only variant ($0 spend, no SMS fallback): delivers the full
+ * open-visit + carryover nudge via push banner (owner) or tech-home card +
+ * push (field techs) and releases the shared daily claim if free delivery
+ * is not accepted so the gated 7 PM fallback can still run.
+ */
+async function runFreeOpenVisitNudge({ now = new Date() } = {}) {
+  return runNudgeSweep({ now, allowSms: false });
 }
 
 module.exports = {
@@ -611,6 +628,7 @@ module.exports = {
   NOTIFICATION_TYPE,
   dedupeKeyFor,
   runTechOpenVisitNudge,
+  runFreeOpenVisitNudge,
   isEnabled: enabled,
   _test: {
     findOpenVisitsToday,

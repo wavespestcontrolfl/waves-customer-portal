@@ -18,6 +18,9 @@ const {
 describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)', () => {
   test('classifyVoicemail separates spam, vendor, customer, and lead cleanly', () => {
     expect(classifyVoicemail({ disposition: 'spam', transcription: 'Hi' })).toBe('spam');
+    expect(classifyVoicemail({ disposition: 'spam_discarded', transcription: 'Please call me back' })).toBe('spam');
+    expect(classifyVoicemail({ ai_extraction: { is_spam: true }, transcription: 'Hi' })).toBe('spam');
+    expect(classifyVoicemail({ ai_extraction_enriched: { spam_verdict: { verdict: 'spam' } }, transcription: 'Hi' })).toBe('spam');
     expect(classifyVoicemail({ transcription: 'Hello we offer SEO services for Google listing' })).toBe('spam');
     expect(classifyVoicemail({ transcription: 'SiteOne Landscape Supply calling about your delivery driver' })).toBe('vendor');
     expect(classifyVoicemail({ disposition: 'vendor_logged', transcription: 'Following up on order status' })).toBe('vendor');
