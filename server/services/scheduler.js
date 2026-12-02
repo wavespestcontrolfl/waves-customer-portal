@@ -7168,6 +7168,7 @@ function initScheduledJobs() {
             ...claimMeta,
             scheduled_sms_log_id: msg.id,
             customer_id: msg.customer_id,
+            resolved_to_phone: toPhone,
           };
           const replayRegistry = require('./messaging/deferred-replay-registry');
           const replayHandoffMeta = { ...claimMeta,

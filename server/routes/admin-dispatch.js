@@ -5754,6 +5754,157 @@ router.post('/:serviceId/customer-pick', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ── 1-tap Post-Rain Route Mover (GATE_RAINOUT_BATCH_MOVER, admin-only) ─────
+const rainoutBatchMoverGate = (req, res, next) => (
+  require('../services/scheduling/rain-outdoor-hold').isOutdoorHoldGateLive()
+    ? next()
+    : res.status(404).json({ enabled: false })
+);
+
+// POST /api/admin/dispatch/rain-out/batch-preview
+// Zero Google Maps spend: previews movable outdoor stops, kept indoor/afternoon
+// stops, pre-split reminders-off Office Call List, and per-stop Pick-Link eligibility.
+router.post('/rain-out/batch-preview', requireAdmin, rainoutBatchMoverGate, async (req, res, next) => {
+  try {
+    const { date, technicianId, block, reasonCode } = req.body || {};
+    const RainOutBatch = require('../services/rain-out-batch');
+    const result = await RainOutBatch.previewBatchRainOut({
+      date,
+      technicianId: technicianId || null,
+      block: block || 'morning',
+      reasonCode: reasonCode || 'weather_rain',
+    });
+    if (!result.ok) {
+      return res.status(400).json({ error: result.reason, code: result.reason });
+    }
+    return res.json({ enabled: true, ...result });
+  } catch (err) { next(err); }
+});
+
+const BATCH_COMMIT_BAD_REASONS = new Set([
+  'bad_date', 'past_date', 'date_too_far', 'bad_reason', 'bad_block', 'batch_key_required', 'pick_link_requires_notify',
+]);
+
+const BATCH_SKIP_REMINDER_REASONS = new Set([
+  'slot_changed',
+  'status_changed',
+  'service_missing',
+  'recipient_recheck_failed',
+  'notice_reconcile_failed',
+  'lease_lost',
+]);
+
+function batchItemExpectSchedule(item) {
+  const cleanDate = dateOnlyString(item?.newDate);
+  if (!cleanDate) return null;
+  const start = item?.newWindow?.start ? String(item.newWindow.start).slice(0, 5) : null;
+  return { date: cleanDate, windowStart: start };
+}
+
+function shouldSkipBatchReminderEffects(item) {
+  return item.skipReminderEffects === true
+    || item.deduplicatedNotice === true
+    || item.leaseLost === true
+    || BATCH_SKIP_REMINDER_REASONS.has(item.smsReason);
+}
+
+async function syncBatchMovedItemReminders(item, { syncReminder, markNotified }) {
+  const expectSchedule = batchItemExpectSchedule(item);
+  const guardOpt = expectSchedule ? { expectSchedule } : {};
+  if (item.incomplete) {
+    await syncReminder(item.id, item.newDate, item.newWindow, {
+      willNotify: false, preserveMoveHold: true, ...guardOpt,
+    });
+    return;
+  }
+  let syncOutcome = item.reminderSynced === true ? true : null;
+  if (syncOutcome !== true) {
+    syncOutcome = await syncReminder(item.id, item.newDate, item.newWindow, {
+      willNotify: item.smsSent === true,
+      ...guardOpt,
+    });
+  }
+  if (item.smsSent === true && syncOutcome !== 'stale') {
+    await markNotified(item.id, guardOpt);
+  }
+}
+
+async function broadcastBatchItemUpdates(item, { actorId, qualityDates, emitUpdate }) {
+  const ids = [...new Set([item.id, ...(Array.isArray(item.carriedIds) ? item.carriedIds : [])].filter(Boolean))];
+  for (const jobId of ids) {
+    try {
+      await emitUpdate({ jobId, actorId, qualityDates });
+    } catch (err) {
+      logger.error(`[dispatch] batch rain-out board broadcast failed for ${jobId}: ${err.message}`);
+    }
+  }
+}
+
+async function applyBatchRainOutSideEffects(req, result, deps = {}) {
+  const syncReminder = deps.syncRescheduleReminder || syncRescheduleReminder;
+  const markNotified = deps.markRescheduleReminderNotified || markRescheduleReminderNotified;
+  const emitUpdate = deps.emitDispatchJobUpdate || emitDispatchJobUpdate;
+  const flushQuality = deps.flushDispatchQualityDates || flushDispatchQualityDates;
+  const qualityDates = new Set(result.qualityDates || []);
+  for (const item of result.results || []) {
+    if (!item.ok || item.skippedIdempotent || item.alreadyMoved || shouldSkipBatchReminderEffects(item)) continue;
+    if (item.mode === 'moved' && item.newDate && item.newWindow) {
+      await syncBatchMovedItemReminders(item, { syncReminder, markNotified });
+    }
+    if (item.boardBroadcastBySeriesEffects === true) continue;
+    await broadcastBatchItemUpdates(item, { actorId: req.technicianId, qualityDates, emitUpdate });
+  }
+  try {
+    await flushQuality(qualityDates);
+  } catch (err) {
+    logger.error(`[dispatch] batch rain-out route quality refresh failed: ${err.message}`);
+  }
+}
+
+// POST /api/admin/dispatch/rain-out/batch-commit
+// Commits approved batch moves with strict non-overlap, pre-split reminders-off
+// Call List, 07:30 ET text hold, idempotent batchKey, and optional outdoor self-book hold.
+router.post('/rain-out/batch-commit', requireAdmin, rainoutBatchMoverGate, async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const RainOutBatch = require('../services/rain-out-batch');
+    const result = await RainOutBatch.commitBatchRainOut({
+      date: body.date,
+      technicianId: body.technicianId || null,
+      block: body.block || 'morning',
+      reasonCode: body.reasonCode || 'weather_rain',
+      batchKey: body.batchKey,
+      moves: Array.isArray(body.moves) ? body.moves : [],
+      sendPickLinkIds: Array.isArray(body.sendPickLinkIds) ? body.sendPickLinkIds : [],
+      notifyCustomer: body.notifyCustomer !== false,
+      pauseOutdoorSelfBook: body.pauseOutdoorSelfBook === true,
+      actorUserId: req.technicianId || null,
+    });
+    if (!result.ok && BATCH_COMMIT_BAD_REASONS.has(result.reason)) {
+      return res.status(400).json({ error: result.reason, code: result.reason });
+    }
+    await applyBatchRainOutSideEffects(req, result);
+    logger.info(
+      `[admin-dispatch] rain-out-batch date=${body.date} actor=${req.technicianId} batch=${body.batchKey} ` +
+      `moved=${result.movedCount} pick=${result.pickHandoffCount} deferredSms=${result.deferredSmsCount} callList=${result.callListCount}`
+    );
+    return res.json({ enabled: true, ...result });
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin/dispatch/rain-out/outdoor-hold/clear
+router.post('/rain-out/outdoor-hold/clear', requireAdmin, rainoutBatchMoverGate, async (req, res, next) => {
+  try {
+    const { date, technicianId, batchKey } = req.body || {};
+    if (date && !require('../utils/date-only').validDateOnly(String(date))) {
+      return res.status(400).json({ error: 'bad_date', code: 'bad_date' });
+    }
+    const { clearOutdoorHold } = require('../services/scheduling/rain-outdoor-hold');
+    const cleared = await clearOutdoorHold({ date: date || null, technicianId: technicianId || null, batchKey: batchKey || null });
+    return res.json({ enabled: true, ...cleared });
+  } catch (err) { next(err); }
+});
+
 // Post-commit effects of a COMMITTED series move, shared by every staff
 // surface that lands one (dispatch drag, edit modal, a choke-point delegation
 // from a single-visit call): the schedule_conflict card for occurrences that
@@ -6382,10 +6533,10 @@ async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, n
 // effects of every such row from the operation's own recorded result —
 // only for surfaces whose effects run through applySeriesMoveEffects (the
 // customer web page and Quick Move keep their own effect paths).
-const RECONCILE_SURFACES = ['dispatch_board', 'edit_modal', 'sms_reply', 'customer_web', 'quick_move', 'call_reschedule', 'call_makeup', 'intelligence_bar'];
+const RECONCILE_SURFACES = ['dispatch_board', 'edit_modal', 'sms_reply', 'customer_web', 'quick_move', 'rain_out_batch', 'call_reschedule', 'call_makeup', 'intelligence_bar'];
 // Surfaces whose series text is an authenticated staff action (quiet-hours
 // exempt); every customer-driven surface stays inside the send window.
-const STAFF_SERIES_SURFACES = new Set(['dispatch_board', 'edit_modal', 'quick_move']);
+const STAFF_SERIES_SURFACES = new Set(['dispatch_board', 'edit_modal', 'quick_move', 'rain_out_batch']);
 // Which series_moves rows a reconcile pass selects by surface and age. Default
 // (gate off): every reconcile surface older than `olderThanMs`, exactly as
 // before. `heldTexts` (GATE_SERIES_MOVE_TEXT_COALESCE) adds staff moves whose
@@ -8127,6 +8278,7 @@ module.exports.captureReminderGuards = captureReminderGuards;
 module.exports.mergeCardHoldPreviews = mergeCardHoldPreviews;
 module.exports.cancelServiceFromBar = cancelServiceFromBar;
 module.exports.applySeriesMoveEffects = applySeriesMoveEffects;
+module.exports.syncRescheduleReminder = syncRescheduleReminder;
 module.exports.reconcileSeriesMoveEffects = reconcileSeriesMoveEffects;
 module.exports.rearmRescheduleReminderWindows = rearmRescheduleReminderWindows;
 // Test surface for the reminder-time normalization (series-move incident).
@@ -8144,4 +8296,5 @@ module.exports._test = {
   captureReminderGuards,
   seriesNoticeDayOnly,
   renderSeriesDayBody,
+  applyBatchRainOutSideEffects,
 };

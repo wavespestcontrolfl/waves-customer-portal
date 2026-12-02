@@ -31,6 +31,10 @@ const db = require('../models/db');
 const { applyAssignable, absentTechDays, loadTechShifts, shiftBounds } = require('./technician-eligibility');
 const logger = require('./logger');
 const { findAvailableSlots } = require('./scheduling/find-time');
+const {
+  isOutdoorHoldGateLive, loadActiveOutdoorHolds, isOutdoorSelfBookingResolved,
+  slotBlockedByOutdoorHold, filterOutdoorHeldSlots, outdoorHoldsCacheKey,
+} = require('./scheduling/rain-outdoor-hold');
 const { capacityEnabled, selfServeArrivalGraceMinutes } = require('./scheduling/policy');
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
 const { guardedCoordSelects } = require('./scheduling/day-stops');
@@ -1474,6 +1478,45 @@ function onePerHourOn() {
 }
 
 // GATE_TECH_SHIFT_HOURS, read the same way, as its part of the offer cache key (getAvailableSlots).
+function estimateWeatherServiceTypes(serviceProfile) {
+  const list = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
+  if (list.length) {
+    return list.map((s) => ({
+      name: s.label || String(s.service || '').replace(/_/g, ' '),
+      serviceKey: s.catalogServiceKey || s.resolvedServiceKey || null,
+    }));
+  }
+  const label = serviceProfile?.serviceLabel || null;
+  return label ? [{ name: label, serviceKey: null }] : [];
+}
+
+async function loadEstimateOutdoorHolds(serviceProfile) {
+  if (!isOutdoorHoldGateLive()) return { holds: [], applicableHolds: [], key: 'rain-hold:none', todayEt: null };
+  const todayEt = etDateString();
+  const holds = await loadActiveOutdoorHolds({ todayEt });
+  if (!holds.length) return { holds: [], applicableHolds: [], key: 'rain-hold:none', todayEt };
+  const outdoor = await isOutdoorSelfBookingResolved({
+    customerFacing: true,
+    serviceTypes: estimateWeatherServiceTypes(serviceProfile),
+  });
+  return {
+    holds,
+    applicableHolds: outdoor ? holds : [],
+    key: outdoorHoldsCacheKey(holds),
+    todayEt,
+  };
+}
+
+async function applyEstimateOutdoorHolds(slots, { serviceProfile, holds, todayEt }) {
+  if (!holds?.length || !Array.isArray(slots) || !slots.length) return slots;
+  return filterOutdoorHeldSlots(slots, {
+    serviceTypes: estimateWeatherServiceTypes(serviceProfile),
+    durationMinutes: serviceProfile?.durationMinutes || 60,
+    holds,
+    todayEt,
+  });
+}
+
 function shiftHoursKey() {
   return typeof featureGates.techShiftHoursLive === 'function' && featureGates.techShiftHoursLive() === true
     ? 'shift-hours:on' : 'shift-hours:off';
@@ -2372,12 +2415,18 @@ function funnelAllows(funnelDays, funnel, slot, techDays = null) {
 
 // This page's own offer rules for one window the make-room check tries: the request's dates and weekends, the
 // customer grid and close, the zone days, the time of day, the notice and the season.
-function makeRoomAdmit({ opts, serviceProfile, dateFrom, dateTo, funnelDays, funnelTechDays = null, funnel = null }) {
+function makeRoomAdmit({ opts, serviceProfile, dateFrom, dateTo, funnelDays, funnelTechDays = null, funnel = null, outdoorHolds = [] }) {
   return (slot) => {
     if (!slot?.date || slot.date < dateFrom || slot.date > dateTo) return false;
     if (!enumerateETDateStrings(slot.date, slot.date, { includeWeekends: opts.includeWeekends }).length) return false;
     if (!slotWindowFitsDay(slot.windowStart, slot.windowEnd)) return false;
     if (!funnelAllows(funnelDays, funnel, slot, funnelTechDays)) return false;
+    if (outdoorHolds.length && slotBlockedByOutdoorHold(outdoorHolds, {
+      date: slot.date,
+      technicianId: slot.techId ?? null,
+      startMin: timeToMinutes(slot.windowStart),
+      endMin: timeToMinutes(slot.windowEnd),
+    })) return false;
     const kept = filterPastSlotsForToday(filterTimeOfDay([slot], opts.timeOfDay), { minimumLeadMinutes: opts.minimumLeadMinutes });
     return filterSeasonalSlots(kept, serviceProfile).length === 1;
   };
@@ -2605,6 +2654,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   const makeRoomMode = makeRoomModeFor(userOpts);
   const makeRoomOffer = makeRoomOffersOn(makeRoomMode);
   const moveInDate = await estimateMoveInDate(estimate);
+  const outdoorHoldState = await loadEstimateOutdoorHolds(serviceProfile);
   const cacheKey = [
     estimateId,
     `move-in:${moveInDate || 'none'}`,
@@ -2661,6 +2711,8 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     // A flip of GATE_TECH_SHIFT_HOURS must not serve the other list for the TTL: filterCollidingSlots drops a window
     // outside its technician's shift only while the gate is on. A change of the hours themselves is TTL-bounded.
     shiftHoursKey(),
+    // Active outdoor rain-out holds (GATE_RAINOUT_BATCH_MOVER): saving or clearing a hold invalidates cached offers immediately.
+    outdoorHoldState.key,
   ].join(':');
   // opts.bypassCache (explicit, off by default): a caller that must act on
   // the CURRENT calendar — the texting AI's send-time recheck of a quoted
@@ -2781,7 +2833,10 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
       stopDatesInRange(dateFrom, dateTo, estimateId),
     ]);
     const asapRaw = applyLineOfferRule(truckDays(asapLists.flat().filter((s) => !dateHasStop(stopDates, s))), lineRanking);
-    const asap = await filterCollidingSlots(asapRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, ownEstimateId: estimateId });
+    const asap = await applyEstimateOutdoorHolds(
+      await filterCollidingSlots(asapRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, ownEstimateId: estimateId }),
+      { serviceProfile, holds: outdoorHoldState.applicableHolds, todayEt: outdoorHoldState.todayEt },
+    );
     const filtered = applyOnePerHour(applyLineOfferRule(dedupeSlots(asap), lineRanking, { sameStart: true })).sort(compareCustomerFacingSlots);
     const bookable = filterSeasonalSlots(
       filterPastSlotsForToday(filtered, { minimumLeadMinutes: opts.minimumLeadMinutes }),
@@ -2908,12 +2963,21 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     .map((s) => classifySlot(s, opts.proximityDriveMinutes, serviceProfile.durationMinutes))), lineRanking);
   // Drop candidates whose rounded display window collides with a real
   // existing booking on the same tech/date — see filterCollidingSlots.
-  const classified = await filterCollidingSlots(classifiedRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, ownEstimateId: estimateId });
+  // Apply technician-scoped outdoor weather holds BEFORE dedupe/applyOnePerHour
+  // so pausing one truck never hides another truck's open slot at the same start.
+  const holdOpts = { serviceProfile, holds: outdoorHoldState.applicableHolds, todayEt: outdoorHoldState.todayEt };
+  const classified = await applyEstimateOutdoorHolds(
+    await filterCollidingSlots(classifiedRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, ownEstimateId: estimateId }),
+    holdOpts,
+  );
 
   // Target: always show the soonest upcoming customer-facing windows first,
   // even when those windows are not route-optimal. Route-optimality remains
   // a per-slot badge/copy signal, not a reason to bury sooner dates.
-  const asap = await filterCollidingSlots(asapRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, ownEstimateId: estimateId });
+  const asap = await applyEstimateOutdoorHolds(
+    await filterCollidingSlots(asapRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, ownEstimateId: estimateId }),
+    holdOpts,
+  );
   // LIVE line map: with a ranked list, the home-first choice at one start and the
   // one-per-hour collapse wait for the customer route check below, so a home slot that
   // check rejects leaves the gap technician's slot at that start. No ranking: today's
@@ -2974,7 +3038,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     capabilityRows: serviceProfile.reservationServiceMix ? capabilityRowsFor(serviceProfile.reservationServiceMix) : null,
     // The zone the page passes find-time, for the self-serve drive cap's route-day lift.
     zoneSlug: routeDaySlug,
-    admit: makeRoomAdmit({ opts, serviceProfile, dateFrom, dateTo, funnelDays, funnelTechDays, funnel }),
+    admit: makeRoomAdmit({ opts, serviceProfile, dateFrom, dateTo, funnelDays, funnelTechDays, funnel, outdoorHolds: outdoorHoldState.applicableHolds }),
     placement: makeRoomPlacement({ estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, estimateId, lineRanking }),
   };
   // Mode on: the earliest passing make-room hour joins the list below (the free list when none does). Shadow, and
