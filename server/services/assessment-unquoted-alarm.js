@@ -21,6 +21,7 @@ const { closeAdminAlertKeys, openAdminAlertKeys } = require('./admin-alert-episo
 const DEDUPE_PREFIX = 'assessment-unquoted-eod:';
 const ALERT_CATEGORY = 'lead';
 const ALERT_DONE_WHEN = 'assessment_quoted';
+const DEAD_ASSESSMENT_STATUSES = Object.freeze(['cancelled', 'canceled', 'no_show', 'rescheduled', 'skipped']);
 
 function dedupeKeyForDate(dateEt) {
   return `${DEDUPE_PREFIX}${dateEt}`;
@@ -50,16 +51,18 @@ function linkedVisitIdOf(row) {
 }
 
 async function loadAssessmentsInRange(database, fromDateEt, toDateEt) {
+  const deadList = DEAD_ASSESSMENT_STATUSES.map((s) => `'${s}'`).join(', ');
   const rows = await database('scheduled_services as s')
     .leftJoin('customers as c', 'c.id', 's.customer_id')
     .leftJoin('services as svc', 'svc.id', 's.service_id')
     .where('s.scheduled_date', '>=', fromDateEt)
     .where('s.scheduled_date', '<=', toDateEt)
-    .where('s.status', 'completed')
+    .whereRaw(`COALESCE(LOWER(s.status), '') NOT IN (${deadList})`)
     .whereNotNull('s.customer_id')
     .select(
       's.id',
       's.customer_id',
+      's.status',
       's.scheduled_date',
       's.window_start',
       's.arrived_at',
@@ -71,7 +74,11 @@ async function loadAssessmentsInRange(database, fromDateEt, toDateEt) {
       'c.first_name',
       'c.last_name',
     );
-  return rows.filter((row) => isAssessmentVisit(row) && !isInternalTestCustomerId(row.customer_id));
+  return rows.filter(
+    (row) => !DEAD_ASSESSMENT_STATUSES.includes(String(row.status || '').toLowerCase())
+      && isAssessmentVisit(row)
+      && !isInternalTestCustomerId(row.customer_id),
+  );
 }
 
 async function loadCustomerEstimates(database, customerIds) {
@@ -278,6 +285,7 @@ async function runAssessmentUnquotedAlarm({ now = new Date(), database = default
 
   const byDate = new Map();
   for (const row of assessments) {
+    if (String(row.status || '').toLowerCase() !== 'completed') continue;
     const d = normalizeDateEt(row.scheduled_date) || todayEt;
     if (!byDate.has(d)) byDate.set(d, []);
     byDate.get(d).push(row);

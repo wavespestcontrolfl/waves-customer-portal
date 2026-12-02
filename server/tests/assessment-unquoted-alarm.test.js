@@ -29,6 +29,7 @@ function makeChain(rows = []) {
     whereIn: jest.fn(() => c),
     whereNull: jest.fn(() => c),
     whereNotNull: jest.fn(() => c),
+    whereRaw: jest.fn(() => c),
     select: jest.fn(() => c),
     then: (res, rej) => Promise.resolve(rows).then(res, rej),
   };
@@ -36,8 +37,9 @@ function makeChain(rows = []) {
 }
 
 function fakeDb({ scheduled = [], estimates = [] } = {}) {
+  const scheduledRows = scheduled.map((r) => ({ status: 'completed', ...r }));
   return jest.fn((table) => {
-    if (String(table).startsWith('scheduled_services')) return makeChain(scheduled);
+    if (String(table).startsWith('scheduled_services')) return makeChain(scheduledRows);
     if (String(table).startsWith('estimates')) return makeChain(estimates);
     return makeChain([]);
   });
@@ -283,5 +285,32 @@ describe('assessment-unquoted-alarm', () => {
     });
     expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
     expect(raiseAdminAlert.mock.calls[0][2].metadata.visitIds).toEqual(['v-pm', 'v-tie-1', 'v-tie-2']);
+  });
+
+  test('does not let an unlinked quote for today ongoing assessment close yesterday completed alert', async () => {
+    const now = new Date('2026-12-01T23:05:00.000Z'); // 6:05 PM ET
+    const database = fakeDb({
+      scheduled: [
+        { id: 'v-yest', status: 'completed', customer_id: 'cust-1', scheduled_date: '2026-11-30', arrived_at: '2026-11-30T15:00:00.000Z', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Open', last_name: 'Yest' },
+        { id: 'v-live', status: 'in_progress', customer_id: 'cust-1', scheduled_date: '2026-12-01', arrived_at: '2026-12-01T18:00:00.000Z', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Open', last_name: 'Yest' },
+      ],
+      estimates: [
+        // Unlinked quote delivered during today's ongoing visit belongs to v-live, NOT yesterday's v-yest.
+        { customer_id: 'cust-1', status: 'sent', source: 'manual', created_at: '2026-12-01T18:10:00.000Z', estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-01T18:30:00.000Z' } } },
+      ],
+    });
+
+    const res = await runAssessmentUnquotedAlarm({ now, database });
+    expect(res).toMatchObject({
+      dateEt: '2026-12-01',
+      totalCompleted: 0,
+      unquotedCount: 0,
+      raisedDates: 1,
+    });
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(raiseAdminAlert.mock.calls[0][2].metadata).toMatchObject({
+      dateEt: '2026-11-30',
+      visitIds: ['v-yest'],
+    });
   });
 });

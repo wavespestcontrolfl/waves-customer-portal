@@ -320,6 +320,9 @@ describe('ceo-brief service and route', () => {
           { customer_id: 'cust-restart', scope: [], snapshot: JSON.stringify({ tier_before: 'Bronze', monthly_rate_before: 55 }), updated_at: '2026-11-10T16:00:00.000Z' },
           // Scoped partial cancellation still leaving Bronze -> NOT counted as whole-account churn!
           { customer_id: 'cust-partial', scope: ['lawn_care'], snapshot: { monthly_rate: 95, waveguard_tier: 'Silver', outcome: { tierBefore: 'Silver', tierAfter: 'Bronze' } }, updated_at: '2026-11-12T16:00:00.000Z' },
+          // Nonmember zero-rate cancellations ('N/A' or 'One Time') -> NOT counted as recurring churn!
+          { customer_id: 'cust-na', scope: [], snapshot: { tier_before: 'N/A', monthly_rate_before: 0 }, updated_at: '2026-11-13T16:00:00.000Z' },
+          { customer_id: 'cust-onetime-cancel', scope: [], snapshot: { tier_before: 'One Time', monthly_rate_before: 0 }, updated_at: '2026-11-14T16:00:00.000Z' },
         ]);
       }
       return makeChain([]);
@@ -344,7 +347,7 @@ describe('ceo-brief service and route', () => {
   test('credits callbacks to the originating technician via callbackCreditByTechnician when GATE_CALLBACK_SOURCE_TECH=true', async () => {
     const prevGate = process.env.GATE_CALLBACK_SOURCE_TECH;
     process.env.GATE_CALLBACK_SOURCE_TECH = 'true';
-    const mockCredit = jest.fn(async () => new Map([['t2', 1], ['t1', 0]]));
+    const mockCredit = jest.fn(async () => new Map([['t2', 1], ['t3', 1], ['t1', 0]]));
     try {
       jest.dontMock('../services/ceo-brief');
       jest.resetModules();
@@ -356,6 +359,7 @@ describe('ceo-brief service and route', () => {
           return makeChain([
             { id: 't1', name: 'Adam', role: 'admin', is_assignable: true },
             { id: 't2', name: 'Jordan Lee', role: 'technician', is_assignable: true },
+            { id: 't3', name: 'Tech Three', role: 'technician', is_assignable: true },
           ]);
         }
         if (table === 'scheduled_services') {
@@ -378,13 +382,41 @@ describe('ceo-brief service and route', () => {
         excludeInternalTests: true,
       }));
       expect(brief.funnelMetrics.callbackRateByTech30d).toEqual([
+        { technicianId: 't3', name: 'Tech Three', callbacks: 1, completed: 0, pct: null },
         { technicianId: 't2', name: 'Jordan Lee', callbacks: 1, completed: 2, pct: 50 },
         { technicianId: 't1', name: 'Adam', callbacks: 0, completed: 2, pct: 0 },
       ]);
+      expect(brief.detailText).toContain('Callback rate by tech (30d): Tech Three n/a (1/0), Jordan Lee 50% (1/2), Adam 0% (0/2).');
     } finally {
       jest.dontMock('../services/callback-credit');
       if (prevGate === undefined) delete process.env.GATE_CALLBACK_SOURCE_TECH;
       else process.env.GATE_CALLBACK_SOURCE_TECH = prevGate;
     }
+  });
+
+  test('marks only a failing funnel metric unavailable while preserving healthy metrics', async () => {
+    jest.dontMock('../services/ceo-brief');
+    jest.resetModules();
+    const { buildCeoBrief } = require('../services/ceo-brief');
+    const now = new Date('2026-12-01T12:10:00.000Z');
+    const database = jest.fn((table) => {
+      if (table === 'call_log') {
+        const failChain = makeChain([]);
+        failChain.then = (_res, rej) => Promise.reject(new Error('call_log timeout')).catch(rej);
+        return failChain;
+      }
+      if (table === 'estimates') {
+        return makeChain([
+          { id: 'e1', customer_id: 'cust-1', source: 'manual', created_at: '2026-11-30T15:00:00.000Z', estimate_data: { deliveryState: { firstDeliveredAt: '2026-11-30T19:00:00.000Z' } } },
+        ]);
+      }
+      return makeChain([]);
+    });
+
+    const brief = await buildCeoBrief({ database, now });
+    expect(brief.funnelMetrics.liveAnswerPct7d).toEqual({ unavailable: true });
+    expect(brief.funnelMetrics.sameDayQuoteSendPct7d).toEqual({ sentSameDay: 1, total: 1, pct: 100 });
+    expect(brief.detailText).toContain('Live answer (7d): unavailable.');
+    expect(brief.detailText).toContain('Same-day quotes sent (7d): 100% (1/1).');
   });
 });

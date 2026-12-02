@@ -20,7 +20,7 @@ const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cos
 const { classifyServiceCategory } = require('./auto-dispatch/service-category');
 const { THRESHOLDS } = require('./sms-graduation');
 const { CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('./customer-stages');
-const { MEMBERSHIP_TIER_SQL } = require('./billing-lane');
+const { MEMBERSHIP_TIER_SQL, isMembershipTier } = require('./billing-lane');
 const { isUndeliveredSelfServe, firstDeliveryEvidenceMs } = require('./self-serve-estimates');
 const { VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE, whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const NotificationService = require('./notification-service');
@@ -322,12 +322,21 @@ async function safeSection(label, fn, fallback) {
 
 function defaultFunnelMetrics() {
   return {
-    liveAnswerPct7d: { answered: 0, total: 0, marinHandled: 0, pct: null },
-    sameDayQuoteSendPct7d: { sentSameDay: 0, total: 0, pct: null },
-    sameDayStopClosePct7d: { closedSameDay: 0, total: 0, pct: null },
-    netRecurringAdds30d: { added: 0, churned: 0, net: 0 },
-    callbackRateByTech30d: [],
+    liveAnswerPct7d: { unavailable: true },
+    sameDayQuoteSendPct7d: { unavailable: true },
+    sameDayStopClosePct7d: { unavailable: true },
+    netRecurringAdds30d: { unavailable: true },
+    callbackRateByTech30d: null,
   };
+}
+
+async function safeFunnelMetric(label, fn, fallback) {
+  try {
+    return await fn();
+  } catch (err) {
+    logger.warn(`[ceo-brief] funnel metric ${label} failed: ${err?.code || err?.message}`);
+    return fallback;
+  }
 }
 
 function summarizeInboundCalls7d(rows) {
@@ -413,6 +422,11 @@ function applyCreditedCallbacks(buckets, creditedCallbacks, techNames) {
   }
 }
 
+function callbackSortRank(entry) {
+  if (entry.pct != null) return entry.pct;
+  return entry.callbacks > 0 ? 101 : -1;
+}
+
 function summarizeCallbacksByTech(rows, techs, creditedCallbacks = null) {
   const techNames = new Map((techs || []).map((t) => [String(t.id), t.name || `Tech ${t.id}`]));
   const buckets = new Map();
@@ -438,9 +452,9 @@ function summarizeCallbacksByTech(rows, techs, creditedCallbacks = null) {
   return Array.from(buckets.values())
     .map((entry) => ({
       ...entry,
-      pct: entry.completed > 0 ? Math.round((entry.callbacks / entry.completed) * 1000) / 10 : 0,
+      pct: entry.completed > 0 ? Math.round((entry.callbacks / entry.completed) * 1000) / 10 : null,
     }))
-    .sort((a, b) => (b.pct - a.pct) || (b.completed - a.completed));
+    .sort((a, b) => (callbackSortRank(b) - callbackSortRank(a)) || (b.callbacks - a.callbacks) || (b.completed - a.completed));
 }
 
 function isRecurringRateRow(c) {
@@ -472,16 +486,14 @@ function isDurableRecurringStartEvent(row) {
 function snapshotHadRecurringPlan(snap) {
   const tierBefore = snap?.outcome?.tierBefore ?? snap?.tier_before ?? snap?.waveguard_tier ?? null;
   const rateBefore = Number(snap?.monthly_rate_before ?? snap?.monthly_rate ?? 0);
-  const tierLower = tierBefore ? String(tierBefore).toLowerCase() : '';
-  return rateBefore > 0 || Boolean(tierBefore && !['one-time', 'commercial', 'none'].includes(tierLower));
+  return rateBefore > 0 || isMembershipTier(tierBefore);
 }
 
 function isDurableWholeAccountChurnCase(row) {
   const snap = parseActivityMetadata(row?.snapshot);
   if (!snapshotHadRecurringPlan(snap)) return false;
   if (snap?.outcome && Object.prototype.hasOwnProperty.call(snap.outcome, 'tierAfter')) {
-    const after = snap.outcome.tierAfter;
-    return after == null || String(after).toLowerCase() === 'one-time';
+    return !isMembershipTier(snap.outcome.tierAfter);
   }
   const scope = Array.isArray(row?.scope) ? row.scope : parseActivityMetadata(row?.scope);
   return !Array.isArray(scope) || scope.length === 0;
@@ -508,30 +520,8 @@ function summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedR
   return { added: addedIds.size, churned: churnedIds.size, net: addedIds.size - churnedIds.size };
 }
 
-async function loadFunnelMetrics(database, { todayEt, now }) {
-  const noon = parseETDateTime(`${todayEt}T12:00:00`);
-  const yesterdayEt = etDateString(addETDays(noon, -1));
-  const sevenDaysAgoEt = etDateString(addETDays(noon, -FUNNEL_SHORT_DAYS));
-  const thirtyDaysAgoEt = etDateString(addETDays(noon, -FUNNEL_LONG_DAYS));
-  const since7d = parseETDateTime(`${sevenDaysAgoEt}T00:00:00`);
-  const since30d = parseETDateTime(`${thirtyDaysAgoEt}T00:00:00`);
-  const todayStartEt = parseETDateTime(`${todayEt}T00:00:00`);
-
-  const [callRows, quoteRows, stop7dRows, conversionRows, startEventRows, churnedRows, committedCancelRows, stop30dRows, techRows, creditedCallbacks] = await Promise.all([
-    whereNotSandboxCall(database('call_log'))
-      .where('direction', 'inbound')
-      .where('created_at', '>=', since7d)
-      .where('created_at', '<', todayStartEt)
-      .select('id', 'answered_by', 'answer_seconds', 'call_outcome', 'source'),
-    database('estimates')
-      .whereNull('archived_at')
-      .where('created_at', '>=', since7d)
-      .where('created_at', '<', todayStartEt)
-      .select('id', 'customer_id', 'source', 'created_at', 'sent_at', 'viewed_at', 'accepted_at', 'estimate_data'),
-    database('scheduled_services')
-      .where('scheduled_date', '>=', sevenDaysAgoEt)
-      .where('scheduled_date', '<=', yesterdayEt)
-      .select('id', 'customer_id', 'status', 'scheduled_date', 'completed_at'),
+async function loadNetRecurringAdds30d(database, { thirtyDaysAgoEt, todayEt, since30d, todayStartEt }) {
+  const [conversionRows, startEventRows, churnedRows, committedCancelRows] = await Promise.all([
     database('customers')
       .whereIn('pipeline_stage', [...CUSTOMER_STAGES, 'churned', 'dormant'])
       .whereRaw(`(COALESCE(churn_mrr, 0) > 0 OR (${MEMBERSHIP_TIER_SQL} AND COALESCE(monthly_rate, 0) > 0))`)
@@ -556,6 +546,12 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
       .where('updated_at', '<', todayStartEt)
       .whereNotNull('customer_id')
       .select('customer_id', 'scope', 'snapshot', 'updated_at'),
+  ]);
+  return summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedRows, committedCancelRows });
+}
+
+async function loadCallbacksByTech30d(database, { thirtyDaysAgoEt, yesterdayEt }) {
+  const [stop30dRows, techRows, creditedCallbacks] = await Promise.all([
     database('scheduled_services')
       .where('scheduled_date', '>=', thirtyDaysAgoEt)
       .where('scheduled_date', '<=', yesterdayEt)
@@ -572,28 +568,81 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
       })
       : Promise.resolve(null),
   ]);
+  return summarizeCallbacksByTech(stop30dRows, techRows, creditedCallbacks);
+}
+
+async function loadFunnelMetrics(database, { todayEt }) {
+  const noon = parseETDateTime(`${todayEt}T12:00:00`);
+  const yesterdayEt = etDateString(addETDays(noon, -1));
+  const sevenDaysAgoEt = etDateString(addETDays(noon, -FUNNEL_SHORT_DAYS));
+  const thirtyDaysAgoEt = etDateString(addETDays(noon, -FUNNEL_LONG_DAYS));
+  const since7d = parseETDateTime(`${sevenDaysAgoEt}T00:00:00`);
+  const since30d = parseETDateTime(`${thirtyDaysAgoEt}T00:00:00`);
+  const todayStartEt = parseETDateTime(`${todayEt}T00:00:00`);
+  const fallback = defaultFunnelMetrics();
+
+  const [liveAnswerPct7d, sameDayQuoteSendPct7d, sameDayStopClosePct7d, netRecurringAdds30d, callbackRateByTech30d] = await Promise.all([
+    safeFunnelMetric('live-answer-7d', async () => {
+      const rows = await whereNotSandboxCall(database('call_log'))
+        .where('direction', 'inbound')
+        .where('created_at', '>=', since7d)
+        .where('created_at', '<', todayStartEt)
+        .select('id', 'answered_by', 'answer_seconds', 'call_outcome', 'source');
+      return summarizeInboundCalls7d(rows);
+    }, fallback.liveAnswerPct7d),
+    safeFunnelMetric('same-day-quotes-7d', async () => {
+      const rows = await database('estimates')
+        .whereNull('archived_at')
+        .where('created_at', '>=', since7d)
+        .where('created_at', '<', todayStartEt)
+        .select('id', 'customer_id', 'source', 'created_at', 'sent_at', 'viewed_at', 'accepted_at', 'estimate_data');
+      return summarizeSameDayQuotes7d(rows);
+    }, fallback.sameDayQuoteSendPct7d),
+    safeFunnelMetric('same-day-stops-7d', async () => {
+      const rows = await database('scheduled_services')
+        .where('scheduled_date', '>=', sevenDaysAgoEt)
+        .where('scheduled_date', '<=', yesterdayEt)
+        .select('id', 'customer_id', 'status', 'scheduled_date', 'completed_at');
+      return summarizeSameDayStops7d(rows);
+    }, fallback.sameDayStopClosePct7d),
+    safeFunnelMetric('net-recurring-adds-30d', () => loadNetRecurringAdds30d(database, {
+      thirtyDaysAgoEt, todayEt, since30d, todayStartEt,
+    }), fallback.netRecurringAdds30d),
+    safeFunnelMetric('callbacks-by-tech-30d', () => loadCallbacksByTech30d(database, {
+      thirtyDaysAgoEt, yesterdayEt,
+    }), fallback.callbackRateByTech30d),
+  ]);
 
   return {
-    liveAnswerPct7d: summarizeInboundCalls7d(callRows),
-    sameDayQuoteSendPct7d: summarizeSameDayQuotes7d(quoteRows),
-    sameDayStopClosePct7d: summarizeSameDayStops7d(stop7dRows),
-    netRecurringAdds30d: summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedRows, committedCancelRows }),
-    callbackRateByTech30d: summarizeCallbacksByTech(stop30dRows, techRows, creditedCallbacks),
+    liveAnswerPct7d,
+    sameDayQuoteSendPct7d,
+    sameDayStopClosePct7d,
+    netRecurringAdds30d,
+    callbackRateByTech30d,
   };
 }
 
 function formatRatioLine(label, metric, numeratorKey, emptyUnit, suffix = '') {
-  if (!metric || metric.pct == null) return `${label}: n/a (0 ${emptyUnit})${suffix}.`;
+  if (!metric || metric.unavailable) return `${label}: unavailable.`;
+  if (metric.pct == null) return `${label}: n/a (0 ${emptyUnit})${suffix}.`;
   return `${label}: ${metric.pct}% (${metric[numeratorKey]}/${metric.total})${suffix}.`;
+}
+
+function formatCallbacksLine(callbackRateByTech30d) {
+  if (!Array.isArray(callbackRateByTech30d)) return 'Callback rate by tech (30d): unavailable.';
+  if (!callbackRateByTech30d.length) return 'Callback rate by tech (30d): none.';
+  const formatted = callbackRateByTech30d
+    .map((t) => `${t.name} ${t.pct == null ? 'n/a' : `${t.pct}%`} (${t.callbacks}/${t.completed})`)
+    .join(', ');
+  return `Callback rate by tech (30d): ${formatted}.`;
 }
 
 function buildFunnelLines(funnel) {
   const f = funnel || defaultFunnelMetrics();
-  const net = f.netRecurringAdds30d || { added: 0, churned: 0, net: 0 };
-  const netPrefix = net.net > 0 ? '+' : '';
-  const callbacks = Array.isArray(f.callbackRateByTech30d) && f.callbackRateByTech30d.length
-    ? f.callbackRateByTech30d.map((t) => `${t.name} ${t.pct}% (${t.callbacks}/${t.completed})`).join(', ')
-    : 'none';
+  const net = f.netRecurringAdds30d;
+  const netLine = !net || net.unavailable
+    ? 'Net recurring adds (30d): unavailable.'
+    : `Net recurring adds (30d): ${net.net > 0 ? '+' : ''}${net.net} (+${net.added} added, -${net.churned} churned).`;
   return [
     formatRatioLine(
       'Live answer (7d)',
@@ -604,8 +653,8 @@ function buildFunnelLines(funnel) {
     ),
     formatRatioLine('Same-day quotes sent (7d)', f.sameDayQuoteSendPct7d, 'sentSameDay', 'quotes'),
     formatRatioLine('Same-day stops closed (7d)', f.sameDayStopClosePct7d, 'closedSameDay', 'stops'),
-    `Net recurring adds (30d): ${netPrefix}${net.net} (+${net.added} added, -${net.churned} churned).`,
-    `Callback rate by tech (30d): ${callbacks}.`,
+    netLine,
+    formatCallbacksLine(f.callbackRateByTech30d),
   ];
 }
 
