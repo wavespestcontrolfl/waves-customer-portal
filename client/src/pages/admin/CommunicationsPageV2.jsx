@@ -55,12 +55,14 @@ import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import GreetingNameNote, { useGreetingNameCheck } from "../../components/admin/GreetingNameCheck";
 import { isAcceptedSms, unansweredSmsReply } from "../../utils/sms-delivery";
 import React, {
+  Suspense,
   useState,
   useEffect,
   useCallback,
   useMemo,
   useRef,
 } from "react";
+import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
 import { STATIC_COMPOSER_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause } from "../../lib/composerLinks";
 import {
@@ -84,23 +86,29 @@ import {
   ClipboardList,
 } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
-import EmailPage from "./EmailPage";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
-import CallLogTabV2 from "./CallLogTabV2";
 import LiveCallPanelV2 from "./LiveCallPanelV2";
-import TriageInboxTabV2 from "./TriageInboxTabV2";
-import PortalInboxTabV2 from "./PortalInboxTabV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
-import MessengerTabV2 from "./MessengerTabV2";
-import OwedTabV2 from "./OwedTabV2";
 import { SmsTemplatesTabV2, CSRCoachTabV2 } from "./CommunicationsTabsV2";
-import EmailTemplatesPanelV2 from "./EmailTemplatesPanelV2";
-import NotificationEventsTabV2 from "./NotificationEventsTabV2";
 import PushSettingsV2 from "../../components/admin/PushSettingsV2";
-import CallRoutingSettingsV2 from "../../components/admin/CallRoutingSettingsV2";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
-import Customer360ProfileV2 from "../../components/admin/Customer360ProfileV2";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
+
+// Secondary channel tabs and the Customer 360 sheet stay out of the initial
+// SMS bundle so texting opens without loading Email, Calls, or Customer 360.
+const EmailPage = lazyPanel(() => import("./EmailPage"));
+const CallLogTabV2 = lazyPanel(() => import("./CallLogTabV2"));
+const TriageInboxTabV2 = lazyPanel(() => import("./TriageInboxTabV2"));
+const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
+const MessengerTabV2 = lazyPanel(() => import("./MessengerTabV2"));
+const OwedTabV2 = lazyPanel(() => import("./OwedTabV2"));
+const EmailTemplatesPanelV2 = lazyPanel(() => import("./EmailTemplatesPanelV2"));
+const NotificationEventsTabV2 = lazyPanel(() => import("./NotificationEventsTabV2"));
+const CallRoutingSettingsV2 = lazyPanel(() => import("../../components/admin/CallRoutingSettingsV2"));
+const Customer360ProfileV2 = lazyPanel(
+  () => import("../../components/admin/Customer360ProfileV2"),
+  { dialog: "Customer profile" },
+);
 import { HOW_TO_CAPTION, HOW_TO_GUIDE_LINKS } from "../../lib/howToGuides";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
@@ -4560,11 +4568,13 @@ export function SmsTab({
       )}
 
       {active && selected360Id && (
-        <Customer360ProfileV2
-          customerId={selected360Id}
-          feedbackEnabled={feedbackEnabled}
-          onClose={() => setSelected360Id(null)}
-        />
+        <Suspense fallback={null}>
+          <Customer360ProfileV2
+            customerId={selected360Id}
+            feedbackEnabled={feedbackEnabled}
+            onClose={() => setSelected360Id(null)}
+          />
+        </Suspense>
       )}
       </>}
     </div>
@@ -4714,7 +4724,9 @@ export default function CommunicationsPageV2() {
       {" "}
       {isAdminRole && <LiveCallPanelV2 />}
       {isAdminRole && emailVisited && <div hidden={activeTab !== "email"}>
-        <EmailPage key={outletContext.user.id} active={activeTab === "email"} navigation={navigation} />
+        <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading email…</div>}>
+          <EmailPage key={outletContext.user.id} active={activeTab === "email"} navigation={navigation} />
+        </Suspense>
       </div>}
       {activeTab !== "email" && <AdminCommandHeader
         {...navigation}
@@ -4724,24 +4736,26 @@ export default function CommunicationsPageV2() {
         secondaryAriaLabel="Template kind"
         secondaryNavGridClassName="grid-cols-2"
       />}
-      {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
-      {smsVisited && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} feedbackEnabled={feedbackEnabled} /></div>}
-      {activeTab === "calls" && <CallLogTabV2 />}
-      {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
-      {inboxTab && <inboxTab.Component onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
-      {activeTab === "owed" && <OwedTabV2 />}
-      {activeTab === "templates" && (
-        <>
-          {templateKind === "sms" ? (
-            <SmsTemplatesTabV2 />
-          ) : (
-            <EmailTemplatesPanelV2 />
-          )}
-        </>
-      )}
-      {activeTab === "csr" && <CSRCoachTabV2 />}
-      {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
-      {activeTab === "notifications" && <PushSettingsV2 />}
+      <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
+        {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
+        {smsVisited && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} feedbackEnabled={feedbackEnabled} /></div>}
+        {activeTab === "calls" && <CallLogTabV2 />}
+        {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
+        {inboxTab && <inboxTab.Component onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
+        {activeTab === "owed" && <OwedTabV2 />}
+        {activeTab === "templates" && (
+          <>
+            {templateKind === "sms" ? (
+              <SmsTemplatesTabV2 />
+            ) : (
+              <EmailTemplatesPanelV2 />
+            )}
+          </>
+        )}
+        {activeTab === "csr" && <CSRCoachTabV2 />}
+        {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
+        {activeTab === "notifications" && <PushSettingsV2 />}
+      </Suspense>
     </div>
   );
 }
