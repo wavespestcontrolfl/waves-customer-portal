@@ -151,11 +151,14 @@ function fallbackCadence(fallbackSource, family) {
 }
 
 function lineIdentity(item = {}, fallbackSource = null) {
-  const sKey = firstPresent(item, ['service_key', 'serviceKey', 'service']);
+  const rawKey = firstPresent(item, ['service_key', 'serviceKey', 'service']);
   const label = firstPresent(item, ['service_type', 'serviceType', 'name', 'displayName', 'label', 'description']) || '';
-  const family = serviceFamilyOf(sKey, label);
+  const family = serviceFamilyOf(rawKey, label);
   const pat = firstPresent(item, ['recurring_pattern', 'recurringPattern', 'frequency', 'frequencyKey', 'frequency_key', 'interval']);
-  const cadence = cadenceOf(`${sKey || ''} ${label}`, pat, item.is_recurring) || fallbackCadence(fallbackSource, family);
+  const cadence = cadenceOf(`${rawKey || ''} ${label}`, pat, item.is_recurring) || fallbackCadence(fallbackSource, family);
+  const srcFam = fallbackSource ? serviceFamilyOf(fallbackSource.serviceKey, fallbackSource.serviceType) : null;
+  const fallbackKey = fallbackSource?.serviceKey && (!srcFam || !family || srcFam === family) ? fallbackSource.serviceKey : null;
+  const sKey = rawKey || fallbackKey;
   return { family, cadence, serviceKey: sKey ? String(sKey).trim().toLowerCase() : null };
 }
 
@@ -246,8 +249,7 @@ function collectCleanInvoiceEntries(invoiceLineItems) {
     strippedSetupFee = strippedSetupFee || flags.isSetup;
     strippedCardFee = strippedCardFee || flags.isCardFee;
     if (flags.skip) continue;
-    const lineAmt = invoiceLineAmount(item);
-    if (lineAmt != null) remaining.push({ item, amount: money(lineAmt) });
+    remaining.push({ item, amount: invoiceLineAmount(item) });
   }
   return { remaining, strippedSetupFee, strippedCardFee };
 }
@@ -258,9 +260,11 @@ function extractBasePriceFromInvoice(invoiceLineItems = [], target, invoiceSourc
   const parsed = collectCleanInvoiceEntries(invoiceLineItems);
   if (!parsed) return null;
   const matched = parsed.remaining.filter((entry) => identityMatchesTarget(lineIdentity(entry.item, invoiceSourceContext), target));
-  if (matched.length !== 1 || !(matched[0].amount > 0)) return null;
+  if (matched.length !== 1) return null;
+  const matchedAmt = money(matched[0].amount);
+  if (matched[0].amount == null || !(matchedAmt > 0)) return null;
   return {
-    amount: matched[0].amount,
+    amount: matchedAmt,
     proof_source: 'prior_paid_invoice',
     stripped_setup_fee: parsed.strippedSetupFee,
     stripped_card_fee: parsed.strippedCardFee,
@@ -329,6 +333,8 @@ function acceptedEstimateProof(est, visit, serviceIndex) {
   );
   if (match.status !== 'matched' || !match.line) return null;
   const quote = acceptedPricing(match.line, estimateDiscountContext(est));
+  const unitMatches = visit.is_recurring === true ? quote?.unit === 'application' : quote?.unit === 'one_time';
+  if (unitMatches && money(quote?.amount) === 0) return { explicitZero: true };
   if (!isQuoteUnitAllowed(quote, match.line, visit.is_recurring)) return null;
   const feeFlags = estimateFeeFlags(est);
   return {
@@ -380,6 +386,7 @@ function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new M
 
   for (const est of estPool) {
     const estProof = acceptedEstimateProof(est, visit, serviceIndex);
+    if (estProof?.explicitZero) return null;
     if (estProof) return { proof: estProof, proofId: est.id };
   }
 
@@ -392,7 +399,7 @@ function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new M
       recurringPattern: visit.recurring_pattern,
       isRecurring: visit.is_recurring,
       invoiceSourceContext: {
-        serviceKey: inv.src_service_key || null,
+        serviceKey: inv.src_service_key || inv.src_catalog_service_key || null,
         serviceType: inv.src_service_type || null,
         recurringPattern: inv.src_recurring_pattern || null,
         isRecurring: inv.src_is_recurring ?? null,
@@ -531,6 +538,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       .leftJoin('scheduled_services as pss', function joinSourceVisit() {
         this.on('pss.id', '=', database.raw('COALESCE(pi.scheduled_service_id, psr.scheduled_service_id)'));
       })
+      .leftJoin('services as psvc', 'psvc.id', 'pss.service_id')
       .whereIn('pi.customer_id', custIds)
       .where('pi.status', 'paid')
       .whereNull('pi.archived_at')
@@ -540,6 +548,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
         'pi.id', 'pi.customer_id', 'pi.line_items', 'pi.discount_amount', 'pi.subtotal', 'pi.total',
         'pss.property_id as property_id',
         'pss.service_key_snapshot as src_service_key',
+        'psvc.service_key as src_catalog_service_key',
         'pss.service_type as src_service_type',
         'pss.recurring_pattern as src_recurring_pattern',
         'pss.is_recurring as src_is_recurring',
@@ -682,6 +691,7 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
       .leftJoin('scheduled_services as pss', function joinPaidSourceVisit() {
         this.on('pss.id', '=', trx.raw('COALESCE(pi.scheduled_service_id, psr.scheduled_service_id)'));
       })
+      .leftJoin('services as psvc', 'psvc.id', 'pss.service_id')
       .where({ 'pi.customer_id': visit.customer_id, 'pi.status': 'paid' })
       .whereNull('pi.archived_at')
       .orderBy('pi.paid_at', 'desc')
@@ -690,6 +700,7 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
         'pi.id', 'pi.customer_id', 'pi.line_items', 'pi.discount_amount', 'pi.subtotal', 'pi.total',
         'pss.property_id as property_id',
         'pss.service_key_snapshot as src_service_key',
+        'psvc.service_key as src_catalog_service_key',
         'pss.service_type as src_service_type',
         'pss.recurring_pattern as src_recurring_pattern',
         'pss.is_recurring as src_is_recurring',

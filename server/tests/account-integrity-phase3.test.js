@@ -174,21 +174,32 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       const tierPricingConfig = {
         data: { bronze: { discount: 0 }, silver: { discount: 0.05 }, gold: { discount: 0.1 }, platinum: { discount: 0.15 } },
       };
-      const mockDb = jest.fn((table) => {
-        if (table === 'notifications') {
-          notifCalls += 1;
-          if (notifCalls === 1) return makeChain([], { count: '4' }); // 4 emitted today -> cap allows 2 more
+      const mockRaw = jest.fn(async () => ({ rows: [] }));
+      const mockDb = Object.assign(
+        jest.fn((table) => {
+          if (table === 'notifications') {
+            notifCalls += 1;
+            if (notifCalls === 1) return makeChain([], { count: '4' }); // 4 emitted today -> cap allows 2 more
+            return makeChain([]);
+          }
+          if (table === 'pricing_config') return makeChain([], tierPricingConfig);
+          if (table === 'customers') return makeChain(customers);
+          if (table.startsWith('scheduled_services')) return makeChain(services);
           return makeChain([]);
-        }
-        if (table === 'pricing_config') return makeChain([], tierPricingConfig);
-        if (table === 'customers') return makeChain(customers);
-        if (table.startsWith('scheduled_services')) return makeChain(services);
-        return makeChain([]);
-      });
+        }),
+        {
+          raw: mockRaw,
+          transaction: async (cb) => cb(mockDb),
+        },
+      );
       mockNotifyAdmin.mockResolvedValue({ id: 'bell-1' });
 
       const result = await tierButton.raiseTierBadgeBells({ database: mockDb, now: new Date('2026-12-02T14:00:00Z') });
       expect(result).toEqual({ raised: 2, emittedToday: 6, cap: 6 });
+      expect(mockRaw).toHaveBeenCalledWith(
+        'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))',
+        ['integrity-tier-badge-bells', '2026-12-02'],
+      );
       expect(mockNotifyAdmin).toHaveBeenCalledTimes(2);
       const firstOpts = mockNotifyAdmin.mock.calls[0][3];
       expect(firstOpts.metadata.customerId).toBe('c1');
@@ -446,6 +457,30 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         stripped_setup_fee: false,
         stripped_card_fee: false,
       });
+
+      const conflictingSourceKey = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [{ description: 'Monthly Rodent Service', amount: 120 }],
+        serviceKey: 'rodent_bait_monthly',
+        serviceType: 'Rodent Service',
+        recurringPattern: 'monthly',
+        invoiceSourceContext: {
+          serviceKey: 'rodent_trapping_monthly',
+          serviceType: 'Rodent Service',
+          recurringPattern: 'monthly',
+        },
+      });
+      expect(conflictingSourceKey).toBeNull();
+
+      const partialPlusMultiUnit = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [
+          { description: 'Quarterly Pest Control', quantity: 2, unitPrice: 95, amount: 190 },
+          { description: 'Quarterly Pest Control', amount: 45 },
+        ],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'quarterly',
+      });
+      expect(partialPlusMultiUnit).toBeNull();
     });
 
     it('uses canonical accepted net pricing from estimates, rejects invoice-level discounts on scan/apply, and previews dryRun without writes', async () => {
@@ -698,6 +733,98 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         now: new Date('2026-12-02T14:00:00Z'),
       });
       expect(estNetAccepted.outcome).toBe('applied');
+
+      const zeroLinkedEstimate = {
+        id: 'est-zero-1',
+        customer_id: 'c3',
+        property_id: 'prop-3',
+        waveguard_tier: 'Bronze',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [
+                {
+                  service: 'pest_control_quarterly',
+                  name: 'Quarterly Pest Control',
+                  visitsPerYear: 4,
+                  perApp: 95,
+                  manualFinalAnnual: 0,
+                  priceAfterDiscount: 0,
+                  frequency: 'quarterly',
+                },
+              ],
+            },
+          },
+        },
+      };
+      const olderPositiveInv = {
+        id: 'inv-old-95',
+        customer_id: 'c3',
+        property_id: 'prop-3',
+        discount_amount: 0,
+        subtotal: 95,
+        total: 95,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 95 }],
+      };
+      const zeroVisit = {
+        ...visit1,
+        id: 'v-zero-linked',
+        customer_id: 'c3',
+        property_id: 'prop-3',
+        source_estimate_id: 'est-zero-1',
+      };
+      const zeroScanDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([zeroVisit]);
+        if (table === 'estimates') return makeChain([zeroLinkedEstimate]);
+        if (table === 'invoices as pi') return makeChain([olderPositiveInv]);
+        if (table === 'customer_properties') return makeChain([{ id: 'prop-3', customer_id: 'c3' }]);
+        if (table === 'services') return makeChain(catalog);
+        return makeChain([]);
+      });
+      const zeroScanRes = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-zero',
+        database: zeroScanDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(zeroScanRes.created).toBe(0);
+
+      const zeroApplyTrx = Object.assign(
+        jest.fn((table) => {
+          if (table === 'scheduled_services') {
+            return {
+              where: jest.fn(() => ({
+                forUpdate: jest.fn(() => ({
+                  noWait: jest.fn(() => ({ first: jest.fn(async () => zeroVisit) })),
+                })),
+              })),
+            };
+          }
+          if (table === 'customers') return makeChain([], { id: 'c3', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+          if (table === 'invoices as inv' || table === 'scheduled_service_addons') return makeChain([], null);
+          if (table === 'invoices as pi') return makeChain([olderPositiveInv]);
+          if (table === 'estimates') return makeChain([zeroLinkedEstimate]);
+          if (table === 'customer_properties') return makeChain([{ id: 'prop-3', customer_id: 'c3' }]);
+          if (table === 'services') return makeChain(catalog);
+          if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p-zero-stale', status: 'stale' }]);
+          return makeChain([]);
+        }),
+        { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(zeroApplyTrx) },
+      );
+      const zeroApplyRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: zeroApplyTrx,
+        proposal: {
+          id: 'p-zero-stale',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-zero-linked',
+          scope_id: 'c3',
+          current_value: null,
+          proposed_value: 95,
+          evidence: { proof_source: 'prior_paid_invoice', proof_id: 'inv-old-95', property_id: 'prop-3' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(zeroApplyRes.outcome).toBe('stale');
     });
 
     it('refuses price-fix apply when gate is off and applies cleanly when gate is on and unbilled', async () => {

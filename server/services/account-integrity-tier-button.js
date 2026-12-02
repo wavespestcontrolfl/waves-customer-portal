@@ -238,12 +238,11 @@ async function dispatchSingleTierBell({ customer, drift, canQuickSync }) {
   return Boolean(result && !result.deduped && !result.suppressed);
 }
 
-async function raiseTierBadgeBells({ database = db, now = new Date(), dryRun = false } = {}) {
-  const dryMeta = dryRun ? { wouldRaise: 0, dryRun: true } : {};
-  if (!live()) return { raised: 0, ...dryMeta, skipped: 'gate_off' };
-
+async function runTierBellDispatchLoop({ database, now, dryRun }) {
   const { emittedToday, remaining, alreadyOpen, candidates } = await loadTierBellState(database, now);
-  if (remaining <= 0) return { raised: 0, ...dryMeta, capReached: true, emittedToday };
+  if (remaining <= 0) {
+    return { raised: 0, ...(dryRun ? { wouldRaise: 0, dryRun: true } : {}), capReached: true, emittedToday };
+  }
 
   let raised = 0;
   let wouldRaise = 0;
@@ -261,6 +260,21 @@ async function raiseTierBadgeBells({ database = db, now = new Date(), dryRun = f
   return dryRun
     ? { raised: 0, wouldRaise, emittedToday, cap: DAILY_BELL_CAP, dryRun: true }
     : { raised, emittedToday: emittedToday + raised, cap: DAILY_BELL_CAP };
+}
+
+async function raiseTierBadgeBells({ database = db, now = new Date(), dryRun = false } = {}) {
+  const dryMeta = dryRun ? { wouldRaise: 0, dryRun: true } : {};
+  if (!live()) return { raised: 0, ...dryMeta, skipped: 'gate_off' };
+  if (dryRun) return runTierBellDispatchLoop({ database, now, dryRun: true });
+
+  const today = etDateString(now);
+  return database.transaction(async (trx) => {
+    await trx.raw(
+      'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))',
+      ['integrity-tier-badge-bells', today],
+    );
+    return runTierBellDispatchLoop({ database: trx, now, dryRun: false });
+  });
 }
 
 async function runSkipButton({ row, technicianId, claimedVersion }) {
