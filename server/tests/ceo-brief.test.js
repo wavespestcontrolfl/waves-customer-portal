@@ -269,11 +269,15 @@ describe('ceo-brief service and route', () => {
       }
       if (table === 'estimates') {
         return makeChain([
-          { id: 'e1', customer_id: 'cust-1', source: 'manual', created_at: '2026-11-30T15:00:00.000Z', sent_at: '2026-11-30T19:00:00.000Z', estimate_data: {} },
+          { id: 'e1', customer_id: 'cust-1', source: 'manual', created_at: '2026-11-30T15:00:00.000Z', sent_at: '2026-11-30T19:00:00.000Z', estimate_data: { deliveryState: { firstDeliveredAt: '2026-11-30T19:00:00.000Z' } } },
           { id: 'e2', customer_id: 'cust-2', source: 'manual', created_at: '2026-11-29T15:00:00.000Z', sent_at: null, estimate_data: {} },
           { id: 'e3', customer_id: 'cust-3', source: 'plan_start', created_at: '2026-11-30T15:00:00.000Z', sent_at: '2026-11-30T15:05:00.000Z', estimate_data: { deliveryState: { firstDeliveredAt: '2026-11-30T15:05:00.000Z' } } },
           // Staff quote delivered same-day then resent next day stays same-day via deliveryState.firstDeliveredAt.
           { id: 'e5', customer_id: 'cust-5', source: 'manual', created_at: '2026-11-29T15:00:00.000Z', sent_at: '2026-11-30T15:00:00.000Z', estimate_data: { deliveryState: { firstDeliveredAt: '2026-11-29T19:00:00.000Z' } } },
+          // Website quote texted same day via websiteLinkText.at counts as same-day delivery.
+          { id: 'e6', customer_id: 'cust-6', source: 'manual', created_at: '2026-11-30T14:00:00.000Z', sent_at: null, estimate_data: { websiteLinkText: { at: '2026-11-30T14:15:00.000Z' } } },
+          // Suppressed modern staff send: sent_at + deliveryState without firstDeliveredAt must NOT count as same-day sent.
+          { id: 'e7', customer_id: 'cust-7', source: 'manual', created_at: '2026-11-30T15:00:00.000Z', sent_at: '2026-11-30T15:10:00.000Z', estimate_data: { deliveryState: { suppressed: true } } },
           // Undelivered self-serve quote must be ignored in same-day quotes.
           { id: 'e4', customer_id: 'cust-4', source: 'plan_restart', created_at: '2026-11-30T15:00:00.000Z', sent_at: '2026-11-30T15:05:00.000Z', estimate_data: {} },
         ]);
@@ -294,21 +298,35 @@ describe('ceo-brief service and route', () => {
           { id: 'cust-b', monthly_rate: '0', churn_mrr: '55.00', member_since: '2026-11-20' },
         ]);
       }
+      if (String(table).startsWith('customer_plan_rates')) {
+        return makeChain([
+          // Longtime one-time customer (member_since years ago) starting recurring plan yesterday -> counted!
+          { customer_id: 'cust-upgrade', source: 'estimate_accept', created_at: '2026-11-30T16:00:00.000Z', effective_at: '2026-11-30T16:00:00.000Z' },
+          // Churned customer restarting plan in 30d -> counted!
+          { customer_id: 'cust-restart', source: 'estimate_accept', created_at: '2026-11-28T16:00:00.000Z', effective_at: '2026-11-28T16:00:00.000Z' },
+          // Existing multi-plan member adding a second family (already has prior 2025 row) -> NOT counted again!
+          { customer_id: 'cust-existing', source: 'estimate_accept', created_at: '2025-05-01T16:00:00.000Z', effective_at: '2025-05-01T16:00:00.000Z' },
+          { customer_id: 'cust-existing', source: 'estimate_accept', created_at: '2026-11-30T16:00:00.000Z', effective_at: '2026-11-30T16:00:00.000Z' },
+          // Rate review on an existing member -> NOT a new recurring start!
+          { customer_id: 'cust-rate-bump', source: 'rate_review', created_at: '2026-11-30T16:00:00.000Z', effective_at: '2026-11-30T16:00:00.000Z' },
+        ]);
+      }
       return makeChain([]);
     });
 
     const brief = await buildCeoBrief({ database, now });
     expect(brief.funnelMetrics.liveAnswerPct7d).toEqual({ answered: 1, total: 3, marinHandled: 1, pct: 33 });
-    expect(brief.funnelMetrics.sameDayQuoteSendPct7d).toEqual({ sentSameDay: 3, total: 4, pct: 75 });
+    expect(brief.funnelMetrics.sameDayQuoteSendPct7d).toEqual({ sentSameDay: 4, total: 6, pct: 67 });
     expect(brief.funnelMetrics.sameDayStopClosePct7d).toEqual({ closedSameDay: 2, total: 4, pct: 50 });
-    expect(brief.funnelMetrics.netRecurringAdds30d).toEqual({ added: 2, churned: 2, net: 0 });
+    expect(brief.funnelMetrics.netRecurringAdds30d).toEqual({ added: 4, churned: 2, net: 2 });
     expect(brief.funnelMetrics.callbackRateByTech30d).toEqual([
       { technicianId: 't2', name: 'Jordan Lee', callbacks: 1, completed: 2, pct: 50 },
       { technicianId: 't1', name: 'Adam', callbacks: 0, completed: 1, pct: 0 },
     ]);
     expect(brief.detailText).toContain('Live answer (7d): 33% (1/3) (1 Marin handled).');
-    expect(brief.detailText).toContain('Same-day quotes sent (7d): 75% (3/4).');
+    expect(brief.detailText).toContain('Same-day quotes sent (7d): 67% (4/6).');
     expect(brief.detailText).toContain('Same-day stops closed (7d): 50% (2/4).');
+    expect(brief.detailText).toContain('Net recurring adds (30d): +2 (+4 added, -2 churned).');
     expect(brief.detailText).toContain('Callback rate by tech (30d): Jordan Lee 50% (1/2), Adam 0% (0/1).');
   });
 });

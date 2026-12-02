@@ -170,6 +170,68 @@ function firstDeliveryEvidenceSql(alias) {
     `CASE WHEN ${unreadableStaffStamp} THEN NULL ELSE LEAST(${staffStamp}, ${websiteLinkTextAtSql(alias)}, ${legacySentAt}, ${alias}.viewed_at, ${alias}.accepted_at) END`);
 }
 
+const FIRST_DELIVERY_STAMP_SINCE_MS = Date.parse(FIRST_DELIVERY_STAMP_SINCE);
+const ZONED_INSTANT_RE = new RegExp(`^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]${ZONED_STAMP_PATTERN}`);
+
+function parseEstimateData(estimateData) {
+  if (!estimateData) return null;
+  if (typeof estimateData === 'string') {
+    try { return JSON.parse(estimateData); } catch { return null; }
+  }
+  return typeof estimateData === 'object' ? estimateData : null;
+}
+
+function parseZonedDeliveryMs(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!ZONED_INSTANT_RE.test(trimmed)) return null;
+  const [year, month, day] = trimmed.slice(0, 10).split('-').map(Number);
+  if (new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) return null;
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function parseColumnInstantMs(value) {
+  if (!value) return null;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+function legacySentEvidenceMs(row, estimateData) {
+  if (estimateData && Object.prototype.hasOwnProperty.call(estimateData, 'deliveryState')) return null;
+  const createdMs = parseColumnInstantMs(row.created_at);
+  if (createdMs == null || createdMs >= FIRST_DELIVERY_STAMP_SINCE_MS) return null;
+  return parseColumnInstantMs(row.sent_at);
+}
+
+// JS twin of firstDeliveryEvidenceSql(alias) for readers inspecting loaded estimate rows.
+function firstDeliveryEvidenceMs(row) {
+  if (!row || row.archived_at) return null;
+  const data = parseEstimateData(row.estimate_data);
+  if (isUndeliveredSelfServe(row.source, data)) return null;
+  if (SELF_SERVE_ESTIMATE_SOURCES.includes(String(row.source || ''))) {
+    return firstDeliveredAtMs(data);
+  }
+  const stampPresent = hasDeliveryStamp(data);
+  const staffStampMs = stampPresent ? parseZonedDeliveryMs(data?.deliveryState?.firstDeliveredAt) : null;
+  if (stampPresent && staffStampMs == null) return null;
+  const candidates = [
+    staffStampMs,
+    parseZonedDeliveryMs(data?.websiteLinkText?.at),
+    parseColumnInstantMs(row.viewed_at),
+    parseColumnInstantMs(row.accepted_at),
+    legacySentEvidenceMs(row, data),
+  ].filter((ms) => ms != null);
+  return candidates.length ? Math.min(...candidates) : null;
+}
+
 // A delivery stamp is present (firstDeliveredAt, not empty or JSON null): the
 // row WAS delivered even when the stamp is unreadable in SQL.
 const deliveryStampPresentSql = (alias) => `(${presentStampSql(alias)} IS NOT NULL)`;
@@ -194,6 +256,6 @@ function countableViewAtSql(alias) {
 
 
 module.exports = {
-  SELF_SERVE_ESTIMATE_SOURCES, firstDeliveryEvidenceSql, deliveryStampPresentSql, whereNotUndeliveredSelfServe, isUndeliveredSelfServe, undeliveredSelfServeSql,
+  SELF_SERVE_ESTIMATE_SOURCES, firstDeliveryEvidenceSql, firstDeliveryEvidenceMs, deliveryStampPresentSql, whereNotUndeliveredSelfServe, isUndeliveredSelfServe, undeliveredSelfServeSql,
   sentAtSql, countableViewAtSql, isoInstantSql, deliveryInstantSql, firstDeliveredAtMs,
 };

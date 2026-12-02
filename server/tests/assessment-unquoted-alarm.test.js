@@ -210,4 +210,48 @@ describe('assessment-unquoted-alarm', () => {
       expect.objectContaining({ now }),
     );
   });
+
+  test('matches quotes and drafts to individual assessments via scheduled_service_id and unambiguous fallback', async () => {
+    const now = new Date('2026-12-01T23:05:00.000Z'); // 6:05 PM ET
+    const database = fakeDb({
+      scheduled: [
+        // Customer has two assessments: v1 earlier on Nov 30, v2 on Dec 1.
+        { id: 'v1', customer_id: 'cust-1', scheduled_date: '2026-11-30', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Multi', last_name: 'Visit' },
+        { id: 'v2', customer_id: 'cust-1', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Multi', last_name: 'Visit' },
+        // Same-customer same-day second assessment with explicit visit-linked quote on v3 but NOT v4.
+        { id: 'v3', customer_id: 'cust-2', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Two', last_name: 'Same' },
+        { id: 'v4', customer_id: 'cust-2', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Two', last_name: 'Same' },
+      ],
+      estimates: [
+        // Unlinked delivered quote on Dec 1 attributes cleanly to newest visit v2, leaving v1 unquoted.
+        { customer_id: 'cust-1', status: 'sent', source: 'manual', created_at: '2026-12-01T18:00:00.000Z', estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-01T18:10:00.000Z' } } },
+        // Explicit link to v3 clears v3 only and draft linked to v3 does NOT mark v4 as having an unsent draft.
+        { customer_id: 'cust-2', status: 'sent', source: 'manual', created_at: '2026-12-01T18:00:00.000Z', estimate_data: { scheduled_service_id: 'v3', deliveryState: { firstDeliveredAt: '2026-12-01T18:20:00.000Z' } } },
+        { customer_id: 'cust-2', status: 'draft', source: 'manual', created_at: '2026-12-01T18:05:00.000Z', estimate_data: { scheduled_service_id: 'v3' } },
+      ],
+    });
+
+    const res = await runAssessmentUnquotedAlarm({ now, database });
+    expect(res).toMatchObject({
+      dateEt: '2026-12-01',
+      totalCompleted: 3,
+      unquotedCount: 1,
+      draftCount: 0,
+      raisedDates: 2,
+    });
+
+    // First call = Nov 30 (v1 unquoted), second call = Dec 1 (v4 unquoted, no draft misattributed from v3).
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(2);
+    expect(raiseAdminAlert.mock.calls[0][2].metadata).toMatchObject({
+      dateEt: '2026-11-30',
+      visitIds: ['v1'],
+      customerIds: ['cust-1'],
+    });
+    expect(raiseAdminAlert.mock.calls[1][2].metadata).toMatchObject({
+      dateEt: '2026-12-01',
+      visitIds: ['v4'],
+      customerIds: ['cust-2'],
+    });
+    expect(raiseAdminAlert.mock.calls[1][2].detail).toContain('Two S. (no estimate created)');
+  });
 });

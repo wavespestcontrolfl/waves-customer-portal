@@ -289,5 +289,12 @@ describe('resolver — data-backed selection', () => {
 
     const { isAcceptableAction } = require('../services/cancellation-resolution/actions');
     expect(isAcceptableAction(cleared.card.action)).toBe(true);
+
+    // Empty owned families must never offer price_cadence_or_pause without an identified plan.
+    const emptyScopePrice = resolveCancellation({
+      facts: baseFacts({ savings12mo: 0, tenureDays: 60, families: [] }),
+      reasonCode: 'price',
+    });
+    expect(emptyScopePrice.card?.templateId).not.toBe('price_cadence_or_pause');
   });
 });

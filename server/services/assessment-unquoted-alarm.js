@@ -14,15 +14,13 @@ const defaultDb = require('../models/db');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isAssessmentVisit } = require('./assessment-booking');
-const { SELF_SERVE_ESTIMATE_SOURCES, isUndeliveredSelfServe, firstDeliveredAtMs } = require('./self-serve-estimates');
+const { isUndeliveredSelfServe, firstDeliveryEvidenceMs } = require('./self-serve-estimates');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 const { closeAdminAlertKeys, openAdminAlertKeys } = require('./admin-alert-episodes');
 
 const DEDUPE_PREFIX = 'assessment-unquoted-eod:';
 const ALERT_CATEGORY = 'lead';
 const ALERT_DONE_WHEN = 'assessment_quoted';
-const FIRST_DELIVERY_STAMP_SINCE_MS = Date.parse('2026-08-15T00:00:00-04:00');
-const ZONED_TIMESTAMP_RE = /^(19|20)(\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[T ]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)? ?(Z|[+-]\d{2}(:?\d{2})?)$/;
 
 function dedupeKeyForDate(dateEt) {
   return `${DEDUPE_PREFIX}${dateEt}`;
@@ -39,64 +37,16 @@ function normalizeDateEt(value) {
   return String(value).slice(0, 10);
 }
 
-function parseZonedTimestampMs(value) {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  const match = ZONED_TIMESTAMP_RE.exec(trimmed);
-  if (!match) return null;
-  const year = Number(`${match[1]}${match[2]}`);
-  const month = Number(match[3]);
-  const day = Number(match[4]);
-  if (new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) return null;
-  const ms = Date.parse(trimmed);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-function parseColumnTimestampMs(value) {
-  if (!value) return null;
-  if (value instanceof Date) {
-    const ms = value.getTime();
-    return Number.isFinite(ms) ? ms : null;
-  }
-  if (typeof value === 'string' && value.trim()) {
-    const ms = Date.parse(value);
-    return Number.isFinite(ms) ? ms : null;
-  }
-  return null;
-}
-
-function legacyStaffSentMs(row) {
-  const hasDeliveryState = Boolean(row.estimate_data && Object.prototype.hasOwnProperty.call(row.estimate_data, 'deliveryState'));
-  if (hasDeliveryState) return null;
-  const createdMs = parseColumnTimestampMs(row.created_at);
-  if (createdMs == null || createdMs >= FIRST_DELIVERY_STAMP_SINCE_MS) return null;
-  return parseColumnTimestampMs(row.sent_at);
-}
-
-function staffQuoteSentMs(row) {
-  const rawFirstDelivered = row.estimate_data?.deliveryState?.firstDeliveredAt;
-  const stampPresent = rawFirstDelivered !== undefined && rawFirstDelivered !== null && rawFirstDelivered !== '';
-  const staffStampMs = stampPresent ? parseZonedTimestampMs(rawFirstDelivered) : null;
-  // Mirror self-serve-estimates.js firstDeliveryEvidenceSql: fail closed when firstDeliveredAt is present but unreadable.
-  if (stampPresent && staffStampMs == null) return null;
-
-  const candidates = [
-    staffStampMs,
-    parseZonedTimestampMs(row.estimate_data?.websiteLinkText?.at),
-    parseColumnTimestampMs(row.viewed_at),
-    parseColumnTimestampMs(row.accepted_at),
-    legacyStaffSentMs(row),
-  ].filter((ms) => ms != null);
-
-  return candidates.length ? Math.min(...candidates) : null;
-}
-
 function effectiveQuoteSentMs(row) {
-  if (!row || row.archived_at || isUndeliveredSelfServe(row.source, row.estimate_data)) return null;
-  if (SELF_SERVE_ESTIMATE_SOURCES.includes(String(row.source || ''))) {
-    return firstDeliveredAtMs(row.estimate_data);
+  return firstDeliveryEvidenceMs(row);
+}
+
+function linkedVisitIdOf(row) {
+  let data = row?.estimate_data;
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data); } catch { data = null; }
   }
-  return staffQuoteSentMs(row);
+  return data && data.scheduled_service_id ? String(data.scheduled_service_id) : null;
 }
 
 async function loadAssessmentsInRange(database, fromDateEt, toDateEt) {
@@ -128,46 +78,91 @@ async function loadCustomerEstimates(database, customerIds) {
     .select('customer_id', 'status', 'source', 'created_at', 'sent_at', 'viewed_at', 'accepted_at', 'estimate_data');
 }
 
-function buildQuoteSetsForDate(dateEt, estimates, now) {
-  const visitStartMs = parseETDateTime(`${dateEt}T00:00:00`).getTime();
-  const nowMs = now.getTime();
-  const sentSet = new Set();
-  const draftSet = new Set();
-
-  for (const row of estimates || []) {
-    const cid = String(row.customer_id);
-    const deliveredMs = effectiveQuoteSentMs(row);
-    // Require quote delivery on or after the assessment's ET date so an
-    // unrelated earlier quote does not hide today's unquoted assessment.
-    if (deliveredMs != null && deliveredMs >= visitStartMs && deliveredMs <= nowMs) {
-      sentSet.add(cid);
-    } else if (row.status === 'draft' && !isUndeliveredSelfServe(row.source, row.estimate_data)) {
-      draftSet.add(cid);
-    }
-  }
-  return { sentSet, draftSet };
+function visitStartMsOf(visit) {
+  return parseETDateTime(`${normalizeDateEt(visit.scheduled_date)}T00:00:00`).getTime();
 }
 
-function formatMissingLine(visit, draftSet) {
+function newestAssessmentOnOrBefore(customerAssessments, targetDateEt) {
+  let best = null;
+  let bestDate = '';
+  let bestId = '';
+  for (const visit of customerAssessments || []) {
+    const d = normalizeDateEt(visit.scheduled_date);
+    if (!d || d > targetDateEt) continue;
+    const vid = String(visit.id);
+    if (!best || d > bestDate || (d === bestDate && vid > bestId)) {
+      best = visit;
+      bestDate = d;
+      bestId = vid;
+    }
+  }
+  return best;
+}
+
+function attributeDeliveredEstimate(row, deliveredMs, custVisits, nowMs, quotedVisitIds) {
+  if (deliveredMs == null || deliveredMs > nowMs) return false;
+  const linkedId = linkedVisitIdOf(row);
+  if (linkedId) {
+    const target = custVisits.find((v) => String(v.id) === linkedId);
+    if (target && deliveredMs >= visitStartMsOf(target)) quotedVisitIds.add(linkedId);
+    return true;
+  }
+  const target = newestAssessmentOnOrBefore(custVisits, etDateString(new Date(deliveredMs)));
+  if (target && deliveredMs >= visitStartMsOf(target)) {
+    quotedVisitIds.add(String(target.id));
+  }
+  return true;
+}
+
+function attributeDraftEstimate(row, custVisits, now, draftVisitIds) {
+  if (row.status !== 'draft' || isUndeliveredSelfServe(row.source, row.estimate_data)) return;
+  const linkedId = linkedVisitIdOf(row);
+  if (linkedId) {
+    if (custVisits.some((v) => String(v.id) === linkedId)) draftVisitIds.add(linkedId);
+    return;
+  }
+  const parsedCreated = row.created_at ? Date.parse(row.created_at) : NaN;
+  const draftDateEt = Number.isFinite(parsedCreated) ? etDateString(new Date(parsedCreated)) : etDateString(now);
+  const target = newestAssessmentOnOrBefore(custVisits, draftDateEt);
+  if (!target) return;
+  if (!row.created_at || (Number.isFinite(parsedCreated) && parsedCreated >= visitStartMsOf(target))) {
+    draftVisitIds.add(String(target.id));
+  }
+}
+
+function buildQuoteSetsForAssessments(allAssessments, estimates, now) {
+  const byCustomer = new Map();
+  for (const visit of allAssessments || []) {
+    const cid = String(visit.customer_id);
+    if (!byCustomer.has(cid)) byCustomer.set(cid, []);
+    byCustomer.get(cid).push(visit);
+  }
+  const nowMs = now.getTime();
+  const quotedVisitIds = new Set();
+  const draftVisitIds = new Set();
+
+  for (const row of estimates || []) {
+    if (row.archived_at) continue;
+    const custVisits = byCustomer.get(String(row.customer_id)) || [];
+    if (!custVisits.length) continue;
+    const deliveredMs = effectiveQuoteSentMs(row);
+    if (attributeDeliveredEstimate(row, deliveredMs, custVisits, nowMs, quotedVisitIds)) continue;
+    attributeDraftEstimate(row, custVisits, now, draftVisitIds);
+  }
+  return { quotedVisitIds, draftVisitIds };
+}
+
+function formatMissingLine(visit, draftVisitIds) {
   const first = String(visit.first_name || '').trim() || 'Customer';
   const lastInitial = String(visit.last_name || '').trim().slice(0, 1).toUpperCase();
   const label = lastInitial ? `${first} ${lastInitial}.` : first;
-  const tag = draftSet.has(String(visit.customer_id)) ? 'unsent draft on file' : 'no estimate created';
+  const tag = draftVisitIds.has(String(visit.id)) ? 'unsent draft on file' : 'no estimate created';
   return `- ${label} (${tag})`;
 }
 
-async function reconcileDate({ dateEt, assessmentsForDate, estimates, openKeySet, database, now }) {
+async function reconcileDate({ dateEt, assessmentsForDate, quotedVisitIds, draftVisitIds, openKeySet, database, now }) {
   const key = dedupeKeyForDate(dateEt);
-  const { sentSet, draftSet } = buildQuoteSetsForDate(dateEt, estimates, now);
-
-  const unquoted = [];
-  const seenCustomers = new Set();
-  for (const row of assessmentsForDate) {
-    const cid = String(row.customer_id);
-    if (seenCustomers.has(cid) || sentSet.has(cid)) continue;
-    seenCustomers.add(cid);
-    unquoted.push(row);
-  }
+  const unquoted = assessmentsForDate.filter((row) => !quotedVisitIds.has(String(row.id)));
 
   if (!unquoted.length) {
     const closed = openKeySet.has(key)
@@ -179,12 +174,13 @@ async function reconcileDate({ dateEt, assessmentsForDate, estimates, openKeySet
     return { dateEt, totalCompleted: assessmentsForDate.length, unquotedCount: 0, draftCount: 0, raised: false, closed };
   }
 
-  const draftCount = unquoted.filter((r) => draftSet.has(String(r.customer_id))).length;
+  const draftCount = unquoted.filter((r) => draftVisitIds.has(String(r.id))).length;
   const count = unquoted.length;
-  const customerIds = unquoted.map((r) => String(r.customer_id)).sort();
+  const visitIds = unquoted.map((r) => String(r.id)).sort();
+  const customerIds = [...new Set(unquoted.map((r) => String(r.customer_id)))].sort();
   const detail = [
     `${count} completed Waves Assessment${count === 1 ? '' : 's'} on ${dateEt} finished with no delivered quote (${draftCount} in unsent draft, ${count - draftCount} with no quote started).`,
-    ...unquoted.map((row) => formatMissingLine(row, draftSet)),
+    ...unquoted.map((row) => formatMissingLine(row, draftVisitIds)),
   ].join('\n');
 
   const alert = await raiseAdminAlert(ALERT_CATEGORY, {
@@ -201,6 +197,10 @@ async function reconcileDate({ dateEt, assessmentsForDate, estimates, openKeySet
     dedupeOpenOnly: true,
     refreshOnDedupe: true,
     ringOnRefresh: (_existing, existingMeta) => {
+      if (Array.isArray(existingMeta?.visitIds)) {
+        const priorVisits = new Set(existingMeta.visitIds.map(String));
+        return visitIds.some((id) => !priorVisits.has(id));
+      }
       const prior = new Set(Array.isArray(existingMeta?.customerIds) ? existingMeta.customerIds.map(String) : []);
       return customerIds.some((id) => !prior.has(id));
     },
@@ -211,6 +211,7 @@ async function reconcileDate({ dateEt, assessmentsForDate, estimates, openKeySet
       dateEt,
       unquotedCount: count,
       draftCount,
+      visitIds,
       customerIds,
     },
   });
@@ -241,6 +242,7 @@ async function runAssessmentUnquotedAlarm({ now = new Date(), database = default
   const assessments = await loadAssessmentsInRange(database, dates[0], todayEt);
   const customerIds = [...new Set(assessments.map((r) => String(r.customer_id)))];
   const estimates = await loadCustomerEstimates(database, customerIds);
+  const { quotedVisitIds, draftVisitIds } = buildQuoteSetsForAssessments(assessments, estimates, now);
 
   const byDate = new Map();
   for (const row of assessments) {
@@ -257,7 +259,8 @@ async function runAssessmentUnquotedAlarm({ now = new Date(), database = default
     const result = await reconcileDate({
       dateEt,
       assessmentsForDate: byDate.get(dateEt) || [],
-      estimates,
+      quotedVisitIds,
+      draftVisitIds,
       openKeySet,
       database,
       now,

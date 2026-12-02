@@ -21,7 +21,7 @@ const { classifyServiceCategory } = require('./auto-dispatch/service-category');
 const { THRESHOLDS } = require('./sms-graduation');
 const { CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('./customer-stages');
 const { MEMBERSHIP_TIER_SQL } = require('./billing-lane');
-const { SELF_SERVE_ESTIMATE_SOURCES, isUndeliveredSelfServe, firstDeliveredAtMs } = require('./self-serve-estimates');
+const { isUndeliveredSelfServe, firstDeliveryEvidenceMs } = require('./self-serve-estimates');
 const { VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE, whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const NotificationService = require('./notification-service');
 
@@ -32,6 +32,14 @@ const MAX_EXCEPTIONS = 5;
 const FUNNEL_SHORT_DAYS = 7;
 const FUNNEL_LONG_DAYS = 30;
 const CALLBACK_SERVICE_PATTERN = /re-?service|reservice|callback/i;
+const PLAN_START_LEDGER_SOURCES = new Set([
+  'estimate_accept',
+  'unsliced_accept',
+  'grouped_accept',
+  'gate_off_divergence',
+  'plan_sync',
+  'admin_create',
+]);
 
 const EXCLUDED_VISIT_STATUSES = Object.freeze(['cancelled', 'canceled', 'rescheduled', 'skipped']);
 
@@ -355,10 +363,7 @@ function summarizeSameDayQuotes7d(rows) {
   let sentSameDay = 0;
   for (const row of eligible) {
     if (!row.created_at) continue;
-    const deliveredMs = firstDeliveredAtMs(row.estimate_data);
-    const sendMs = SELF_SERVE_ESTIMATE_SOURCES.includes(row.source)
-      ? deliveredMs
-      : (deliveredMs ?? (row.sent_at ? Date.parse(row.sent_at) : null));
+    const sendMs = firstDeliveryEvidenceMs(row);
     if (!Number.isFinite(sendMs)) continue;
     if (etDateString(new Date(sendMs)) === etDateString(new Date(row.created_at))) {
       sentSameDay += 1;
@@ -420,15 +425,59 @@ function summarizeCallbacksByTech(rows, techs) {
     .sort((a, b) => (b.pct - a.pct) || (b.completed - a.completed));
 }
 
+function isRecurringRateRow(c) {
+  return !isInternalTestCustomerId(c.id) && (Number(c.churn_mrr) > 0 || Number(c.monthly_rate) > 0);
+}
+
+function isLedgerRecurringStart(rows, sinceMs, todayStartMs) {
+  if (rows.some((r) => String(r.source || '') === 'legacy_scalar')) return false;
+  if (!rows.some((r) => PLAN_START_LEDGER_SOURCES.has(String(r.source || '')))) return false;
+  let earliestMs = Infinity;
+  for (const r of rows) {
+    const ms = Date.parse(r.created_at || r.effective_at);
+    if (Number.isFinite(ms) && ms < earliestMs) earliestMs = ms;
+  }
+  return Number.isFinite(earliestMs) && earliestMs >= sinceMs && earliestMs < todayStartMs;
+}
+
+function summarizeNetRecurringAdds30d({ conversionRows, planRateRows, churnedRows, since30d, todayStartEt }) {
+  const sinceMs = since30d.getTime();
+  const todayStartMs = todayStartEt.getTime();
+  const addedIds = new Set();
+  for (const c of conversionRows || []) {
+    if (isRecurringRateRow(c)) addedIds.add(String(c.id));
+  }
+
+  const byCustomer = new Map();
+  for (const row of planRateRows || []) {
+    if (!row || isInternalTestCustomerId(row.customer_id)) continue;
+    const cid = String(row.customer_id);
+    if (!byCustomer.has(cid)) byCustomer.set(cid, []);
+    byCustomer.get(cid).push(row);
+  }
+  for (const [cid, rows] of byCustomer.entries()) {
+    if (!addedIds.has(cid) && isLedgerRecurringStart(rows, sinceMs, todayStartMs)) {
+      addedIds.add(cid);
+    }
+  }
+
+  const churnedIds = new Set();
+  for (const c of churnedRows || []) {
+    if (isRecurringRateRow(c)) churnedIds.add(String(c.id));
+  }
+  return { added: addedIds.size, churned: churnedIds.size, net: addedIds.size - churnedIds.size };
+}
+
 async function loadFunnelMetrics(database, { todayEt, now }) {
   const noon = parseETDateTime(`${todayEt}T12:00:00`);
   const yesterdayEt = etDateString(addETDays(noon, -1));
   const sevenDaysAgoEt = etDateString(addETDays(noon, -FUNNEL_SHORT_DAYS));
   const thirtyDaysAgoEt = etDateString(addETDays(noon, -FUNNEL_LONG_DAYS));
   const since7d = parseETDateTime(`${sevenDaysAgoEt}T00:00:00`);
+  const since30d = parseETDateTime(`${thirtyDaysAgoEt}T00:00:00`);
   const todayStartEt = parseETDateTime(`${todayEt}T00:00:00`);
 
-  const [callRows, quoteRows, stop7dRows, addedRows, churnedRows, stop30dRows, techRows] = await Promise.all([
+  const [callRows, quoteRows, stop7dRows, conversionRows, planRateRows, churnedRows, stop30dRows, techRows] = await Promise.all([
     whereNotSandboxCall(database('call_log'))
       .where('direction', 'inbound')
       .where('created_at', '>=', since7d)
@@ -438,7 +487,7 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
       .whereNull('archived_at')
       .where('created_at', '>=', since7d)
       .where('created_at', '<', todayStartEt)
-      .select('id', 'customer_id', 'source', 'created_at', 'sent_at', 'estimate_data'),
+      .select('id', 'customer_id', 'source', 'created_at', 'sent_at', 'viewed_at', 'accepted_at', 'estimate_data'),
     database('scheduled_services')
       .where('scheduled_date', '>=', sevenDaysAgoEt)
       .where('scheduled_date', '<=', yesterdayEt)
@@ -448,6 +497,12 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
       .whereRaw(`(COALESCE(churn_mrr, 0) > 0 OR (${MEMBERSHIP_TIER_SQL} AND COALESCE(monthly_rate, 0) > 0))`)
       .whereRaw(`${CONVERSION_DATE_SQL} >= ? AND ${CONVERSION_DATE_SQL} < ?`, [thirtyDaysAgoEt, todayEt])
       .select('id', 'monthly_rate', 'churn_mrr', 'member_since'),
+    database('customer_plan_rates as cpr')
+      .leftJoin('customers as c', 'c.id', 'cpr.customer_id')
+      .whereIn('c.pipeline_stage', CUSTOMER_STAGES)
+      .whereRaw(`${MEMBERSHIP_TIER_SQL} AND COALESCE(c.monthly_rate, 0) > 0`)
+      .where('cpr.monthly_rate', '>', 0)
+      .select('cpr.customer_id', 'cpr.source', 'cpr.created_at', 'cpr.effective_at'),
     database('customers')
       .whereIn('pipeline_stage', ['churned', 'dormant'])
       .whereNotNull('churned_at')
@@ -464,14 +519,11 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
     database('technicians').select('id', 'name'),
   ]);
 
-  const isRecurringRate = (c) => !isInternalTestCustomerId(c.id) && (Number(c.churn_mrr) > 0 || Number(c.monthly_rate) > 0);
-  const added = (addedRows || []).filter(isRecurringRate).length;
-  const churned = (churnedRows || []).filter(isRecurringRate).length;
   return {
     liveAnswerPct7d: summarizeInboundCalls7d(callRows),
     sameDayQuoteSendPct7d: summarizeSameDayQuotes7d(quoteRows),
     sameDayStopClosePct7d: summarizeSameDayStops7d(stop7dRows),
-    netRecurringAdds30d: { added, churned, net: added - churned },
+    netRecurringAdds30d: summarizeNetRecurringAdds30d({ conversionRows, planRateRows, churnedRows, since30d, todayStartEt }),
     callbackRateByTech30d: summarizeCallbacksByTech(stop30dRows, techRows),
   };
 }

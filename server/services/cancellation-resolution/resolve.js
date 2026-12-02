@@ -75,6 +75,13 @@ function noLongerNeededCandidates(facts, scope) {
   ];
 }
 
+function priceFallbackCandidates(facts, scope) {
+  return [
+    { id: 'price_receipt', values: receiptValues(facts) },
+    scope.length > 0 ? { id: 'price_cadence_or_pause' } : null,
+  ];
+}
+
 function resolveCancellation({ facts = {}, reasonCode = null, families = [], context = {}, now = new Date() } = {}) {
   const normalized = scopeFamilies(facts, families);
   const scope = normalized.scope;
@@ -108,7 +115,7 @@ function resolveCancellation({ facts = {}, reasonCode = null, families = [], con
           { id: 'price_receipt_offer', values: { ...receiptValues(facts), ...offerValues }, action: offerAction },
           { id: 'price_offer', values: offerValues, action: offerAction },
         ]
-        : [{ id: 'price_receipt', values: receiptValues(facts) }, { id: 'price_cadence_or_pause' }];
+        : priceFallbackCandidates(facts, scope);
       break;
 
     case 'diy':
