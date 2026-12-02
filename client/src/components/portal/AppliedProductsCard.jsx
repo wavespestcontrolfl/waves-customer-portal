@@ -92,7 +92,7 @@ export default function AppliedProductsCard({
                   gap: 12,
                 }}
               >
-                <div style={{ minWidth: 0, flex: '1 1 220px' }}>
+                <div style={{ minWidth: 0, flex: compact ? '1 1 auto' : '1 1 220px' }}>
                   <div style={{ fontSize: 16, fontWeight: 700, color: B.glassNavy }}>{item.name}</div>
                   <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>{details}</div>
                 </div>

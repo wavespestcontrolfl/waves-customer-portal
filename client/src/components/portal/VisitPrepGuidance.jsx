@@ -20,12 +20,12 @@ export const VISIT_PREP_COPY = {
     default: [
       'Unlock yard gates and clear toys, bowls, or hoses from the turf before arrival.',
       'Keep everyone off treated grass until sprays have dried per the product label.',
-      'Hold off mowing for 48 hours and follow your service report for watering timing.',
+      'Follow your service report after the visit for product-specific mowing and watering timing.',
     ],
     commercial: [
       'Unlock turf access gates and clear cones, hoses, or equipment from landscaped grounds.',
       'Keep staff and guests off treated turf until sprays have dried per the product label.',
-      'Hold off mowing for 48 hours and follow your service report for irrigation timing.',
+      'Follow your service report after the visit for product-specific mowing and irrigation timing.',
     ],
   },
   mosquito: {

@@ -66,4 +66,16 @@ describe('AppliedProductsCard', () => {
     expect(screen.queryByRole('link', { name: /SDS Sheet/i })).not.toBeInTheDocument();
     expect(screen.getByText('On file with Waves Pest Control')).toBeInTheDocument();
   });
+
+  it('uses auto flex-basis in compact column layout so product rows do not gain 220px vertical gaps', () => {
+    render(
+      <AppliedProductsCard
+        {...baseProps}
+        compact
+        items={[{ key: 'id:1', name: 'Taurus SC', epaReg: '53883-279', labelUrl: 'https://example.com/label.pdf' }]}
+      />,
+    );
+    const title = screen.getByText('Taurus SC');
+    expect(title.parentElement).toHaveStyle({ flex: '1 1 auto' });
+  });
 });
