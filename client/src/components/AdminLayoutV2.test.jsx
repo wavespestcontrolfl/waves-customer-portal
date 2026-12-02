@@ -138,24 +138,24 @@ describe("AdminLayoutV2", () => {
     expect(document.getElementById("admin-sidebar")).toBeNull();
     expect(screen.getByRole("button", { name: "Search pages" })).toBeInTheDocument();
     const tabs = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link").map((link) => link.textContent);
-    expect(tabs).toEqual(["Today", "Schedule", "Customers", "Messages", "Settings"]);
+    expect(tabs).toEqual(["Today", "Schedule", "Messages", "Customers", "Menu"]);
     const padding = document.getElementById("admin-main").style;
     expect(padding.paddingTop).toMatch(/68px/);
     expect(padding.paddingBottom).toMatch(/72px/);
     expect(padding.paddingLeft).toBe("16px");
   });
 
-  it("keeps Dashboard (not Today) in the mobile tab bar for an admin", async () => {
+  it("shows Schedule, Messages, Quotes, Customers, Menu in the mobile tab bar for an admin", async () => {
     viewport.mobile = true;
     render(<MemoryRouter initialEntries={["/admin/schedule"]}><Routes><Route element={<AdminLayoutV2 />}>
       <Route path="/admin/schedule" element={<div>Schedule content</div>} />
     </Route></Routes></MemoryRouter>);
     await screen.findByText("Schedule content");
     const tabs = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link").map((link) => link.textContent);
-    expect(tabs).toEqual(["Dashboard", "Schedule", "Customers", "Messages", "Settings"]);
+    expect(tabs).toEqual(["Schedule", "Messages", "Quotes", "Customers", "Menu"]);
   });
 
-  it("puts Today in Dashboard's tab slot for an admin whose Field view is on", async () => {
+  it("puts Today in Quotes' slot for an admin whose Field view is on", async () => {
     viewport.mobile = true;
     localStorage.setItem("waves_admin_navigation:1", JSON.stringify({ version: 2, fieldView: true }));
     render(<MemoryRouter initialEntries={["/admin/schedule"]}><Routes><Route element={<AdminLayoutV2 />}>
@@ -163,7 +163,7 @@ describe("AdminLayoutV2", () => {
     </Route></Routes></MemoryRouter>);
     await screen.findByText("Schedule content");
     const tabs = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link").map((link) => link.textContent);
-    expect(tabs).toEqual(["Today", "Schedule", "Customers", "Messages", "Settings"]);
+    expect(tabs).toEqual(["Today", "Schedule", "Messages", "Customers", "Menu"]);
   });
 
   // A top-level menu row is a link (workspace with a default page) or a
@@ -171,7 +171,7 @@ describe("AdminLayoutV2", () => {
   const hasMenuRow = (root, name) =>
     within(root).queryAllByRole("link", { name }).length + within(root).queryAllByRole("button", { name }).length > 0;
 
-  it("gives a technician login the grouped menu with only technician pages (no flat sidebar)", async () => {
+  it("gives a technician login the 5-group menu with only technician pages", async () => {
     adminFetch.mockResolvedValue({ id: 2, name: "Fixture technician", role: "technician" });
     render(<MemoryRouter initialEntries={["/admin/customers"]}><Routes><Route element={<AdminLayoutV2 />}>
       <Route path="/admin/customers" element={<div>Customers content</div>} />
@@ -181,15 +181,15 @@ describe("AdminLayoutV2", () => {
     const sidebar = document.getElementById("admin-sidebar");
     expect(within(sidebar).getByRole("navigation", { name: "Admin workspaces" })).toBeInTheDocument();
     expect(within(sidebar).getByRole("button", { name: "Search pages" })).toBeInTheDocument();
-    for (const name of ["Schedule", "Customers", "Communications", "Operations", "Team", "Settings"]) {
+    for (const name of ["Today", "Schedule", "Messages", "Customers", "Field Ops", "Team & System"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(true);
     }
-    for (const name of ["Dashboard", "Sales", "Billing", "Marketing", "Accounting", "Agents"]) {
+    for (const name of ["Dashboard", "Quotes", "Money", "Growth"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(false);
     }
   });
 
-  it("gives an admin login the same grouped menu, with every workspace", async () => {
+  it("gives an admin login the consolidated 5-group sidebar menu", async () => {
     render(<MemoryRouter initialEntries={["/admin/customers"]}><Routes><Route element={<AdminLayoutV2 />}>
       <Route path="/admin/customers" element={<div>Customers content</div>} />
     </Route></Routes></MemoryRouter>);
@@ -197,7 +197,7 @@ describe("AdminLayoutV2", () => {
     expect(screen.queryByRole("navigation", { name: "Admin sections" })).not.toBeInTheDocument();
     const sidebar = document.getElementById("admin-sidebar");
     expect(within(sidebar).getByRole("navigation", { name: "Admin workspaces" })).toBeInTheDocument();
-    for (const name of ["Dashboard", "Schedule", "Customers", "Sales", "Communications", "Billing", "Operations", "Marketing", "Team", "Accounting", "Agents", "Settings"]) {
+    for (const name of ["Today", "Schedule", "Messages", "Quotes", "Customers", "Dashboard", "Money", "Field Ops", "Growth", "Team & System"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(true);
     }
   });
