@@ -422,6 +422,14 @@ describe('loadPromiseFacts', () => {
       const rebooked = groupedMembers.map((m) => ({ ...m, scheduled_date: '2026-12-04' }));
       expect([...await loadToldVisitIds(fakeConn({ groupedEmails: [groupedRow], members: rebooked }), ['s1', 's2'], decNow, { anyPromise: false })]).toEqual([]);
     });
+
+    test('email interaction lacking promised_date merges exact date from matching email key at same send time', async () => {
+      const sentAt = '2026-11-30T13:45:00Z';
+      const ciRow = { id: 30, metadata: { scheduled_service_id: 's1', event_type: 'appointment.reminder_72h', promise_level: 'day' }, created_at: sentAt };
+      const emRow = { id: 'em3', sent_at: sentAt, visit_id: 's1', slot_ms: 'day-2026-12-03', tier: 'appointment_reminder_72h', stop_wide: false };
+      expect([...await loadToldVisitIds(fakeConn({ emails: [ciRow], directEmails: [emRow], members: [row('2026-12-03')] }), ['s1'], decNow)]).toEqual(['s1']);
+      expect([...await loadToldVisitIds(fakeConn({ emails: [ciRow], directEmails: [emRow], members: [row('2026-12-04')] }), ['s1'], decNow)]).toEqual([]);
+    });
   });
 });
 

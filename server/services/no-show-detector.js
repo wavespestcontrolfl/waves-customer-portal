@@ -246,6 +246,33 @@ function directEmailFallback(r) {
     : { visit_id: r.visit_id, start_at: new Date(Number(r.slot_ms)).toISOString(), ...tier,
       grouped: r.stop_wide === true, communicated_at: r.sent_at, source: 'email', source_id: r.id };
 }
+
+function promisedDateFromEmailKey(emKey) {
+  const m = /:day-(\d{4}-\d{2}-\d{2})(?::|$)/.exec(String(emKey || ''))
+    || /:visit:[^:]+:[^:]+:(\d{4}-\d{2}-\d{2}):day(?::|$)/.exec(String(emKey || ''));
+  return m ? m[1] : null;
+}
+
+function mergeEmailFallbackDates(noticeEvents, fallbacks) {
+  const bySend = new Map();
+  for (const fb of fallbacks) {
+    const at = instant(fb.communicated_at);
+    if (fb.visit_id && Number.isFinite(at) && (fb.promised_date || fb.tier)) {
+      bySend.set(`${fb.visit_id}:${at}`, fb);
+    }
+  }
+  if (!bySend.size) return noticeEvents;
+  return noticeEvents.map((e) => {
+    if (e.source !== 'email') return e;
+    const match = bySend.get(`${e.visit_id}:${instant(e.communicated_at)}`);
+    if (!match) return e;
+    return {
+      ...e,
+      ...(!e.tier && match.tier ? { tier: match.tier } : {}),
+      ...(e.level === 'day' && !e.promised_date && match.promised_date ? { promised_date: match.promised_date } : {}),
+    };
+  });
+}
 async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
   if (!visitIds.length) return [];
   // No lower time bound — scoped by the candidate visit ids instead (codex
@@ -681,7 +708,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
   // day promise like an unknown window: no no-show alert until the 24-hour text records the real window. An
   // unmarked row gets no `level` key at all, so every existing event keeps its exact shape.
   const levelOf = (metadata) => (metadata?.promise_level === 'day' ? { level: 'day' } : {});
-  const promisedDateOf = (metadata) => {
+  const promisedDateOf = (metadata, emKey) => {
     if (metadata?.promise_level !== 'day') return {};
     if (/^\d{4}-\d{2}-\d{2}$/.test(String(metadata.promised_date || ''))) {
       return { promised_date: metadata.promised_date };
@@ -691,7 +718,8 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       const day = etDateString(new Date(guard));
       if (day) return { promised_date: day };
     }
-    return {};
+    const fromKey = promisedDateFromEmailKey(emKey);
+    return fromKey ? { promised_date: fromKey } : {};
   };
   // The pick hand-off text (PICK_HANDOFF_MESSAGE_TYPE_PREFIX): `withdrawn: true`. Every other event keeps its exact shape.
   const withdrawnOf = (metadata) => (String(metadata?.original_message_type || '').startsWith(PICK_HANDOFF_MESSAGE_TYPE_PREFIX)
@@ -706,7 +734,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       grouped: !!r.metadata?.notificationEventKey,
       communicated_at: r.sent_at, source: 'message', source_id: r.id })),
     ...emails.map((r) => ({ visit_id: r.metadata?.scheduled_service_id, start_at: slotOf(r.metadata),
-      ...levelOf(r.metadata), ...promisedDateOf(r.metadata), tier: reminderTier(r.metadata?.event_type),
+      ...levelOf(r.metadata), ...promisedDateOf(r.metadata, r.em_key), tier: reminderTier(r.metadata?.event_type),
       grouped: String(r.em_key || '').includes(':visit:') || !!r.metadata?.notificationEventKey,
       // The retry's send time when there is one (see the select above), then
       // the interaction row's own snapshot, then its insert time. A promise
@@ -770,8 +798,9 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
   })();
   // A key whose segment 3 is `day-<date>` was a day-only email: a day promise, no slot (never an invented hour).
   const directEmailFallbacks = directEmails.map(directEmailFallback);
+  const mergedNotices = mergeEmailFallbackDates(noticeEvents, [...groupedFallbacks, ...directEmailFallbacks]);
   return [
-    ...noticeEvents,
+    ...mergedNotices,
     ...calls.map((r) => ({ visit_id: r.resource_id, start_at: r.metadata?.start_at, ...levelOf(r.metadata),
       grouped: r.metadata?.stop_wide === true,
       communicated_at: r.metadata?.communicated_at || r.created_at, source: 'call', source_id: r.id })),
