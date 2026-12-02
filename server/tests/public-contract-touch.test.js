@@ -83,6 +83,29 @@ describe('check-public-contract-touch', () => {
     expect(pathlessUseDrop).toHaveLength(1);
     expect(pathlessUseDrop[0].sample).toContain('USE /#1: route removed');
 
+    const mixedAuthRouterOpts = {
+      indexPrefixes: filterOpts.indexPrefixes,
+      routerAllowed: new Map([['server/routes/receipt-v2.js', new Set(['/:token'])]]),
+    };
+    const routerWideAuthAdd = findContractTouchViolations(
+      ['server/routes/receipt-v2.js'],
+      () => 'router.use(noStore);\nrouter.get("/:token", handler);',
+      () => 'router.use(noStore);\nrouter.use(authenticate);\nrouter.get("/:token", handler);',
+      watched,
+      mixedAuthRouterOpts,
+    );
+    expect(routerWideAuthAdd).toHaveLength(1);
+    expect(routerWideAuthAdd[0].sample).toContain('USE /#2: route added');
+
+    const adminSubUse = findContractTouchViolations(
+      ['server/routes/receipt-v2.js'],
+      () => 'router.get("/:token", handler);',
+      () => 'router.use("/admin", authenticate);\nrouter.get("/:token", handler);',
+      watched,
+      mixedAuthRouterOpts,
+    );
+    expect(adminSubUse).toEqual([]);
+
     const adminMount = findContractTouchViolations(
       ['server/index.js'],
       () => 'app.use("/api/estimates", guard);',

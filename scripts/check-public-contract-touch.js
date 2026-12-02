@@ -380,6 +380,15 @@ function matchesAllowlistedPrefix(scope, prefixes) {
   return pathMatchesPrefixes(scopePathOf(scope), prefixes);
 }
 
+function useScopeCoversAllowed(scope, sp, routerPaths) {
+  if (!/^USE\s/.test(scope)) return false;
+  if (sp === '/') return true;
+  for (const rp of routerPaths) {
+    if (rp === sp || rp.startsWith(`${sp}/`)) return true;
+  }
+  return false;
+}
+
 function extractScopedSnapshots(sourceText, fileRel = '', filterOpts = {}) {
   const byScope = new Map();
   if (!sourceText) return byScope;
@@ -399,7 +408,9 @@ function extractScopedSnapshots(sourceText, fileRel = '', filterOpts = {}) {
   if (routerPaths && routerPaths.size > 0) {
     for (const scope of [...byScope.keys()]) {
       const sp = scopePathOf(scope);
-      if (sp && !routerPaths.has(sp) && authedScopes.has(scope)) byScope.delete(scope);
+      if (sp && !routerPaths.has(sp) && authedScopes.has(scope) && !useScopeCoversAllowed(scope, sp, routerPaths)) {
+        byScope.delete(scope);
+      }
     }
   }
   return byScope;

@@ -133,5 +133,18 @@ describe('check-sql-identifiers', () => {
         message: "unknown column 'r.bogus_col' (bound table(s): invoices)",
       },
     ]);
+
+    const dynJoin = "await db('customers as c')[requireVehicle ? 'join' : 'leftJoin']('invoices as t', 't.customer_id', 'c.id').whereNotNull('t.total_cents').select('c.id');";
+    expect(checkSqlIdentifiersInSource('server/services/dyn.js', dynJoin, schema)).toEqual([]);
+
+    const objJoin = "await db('scheduled_services as ss').join({ c: 'customers' }, 'c.id', 'ss.customer_id').select('c.bogus_col');";
+    expect(checkSqlIdentifiersInSource('server/services/obj.js', objJoin, schema)).toEqual([
+      {
+        file: 'server/services/obj.js',
+        line: 1,
+        kind: 'unknown-column',
+        message: "unknown column 'c.bogus_col' (bound table(s): customers)",
+      },
+    ]);
   });
 });

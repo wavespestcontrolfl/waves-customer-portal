@@ -116,25 +116,44 @@ function collectStringLiterals(node, out = []) {
   return out;
 }
 
+function extractTableSpecs(arg0) {
+  const s = stringLiteral(arg0);
+  if (s !== null) {
+    const spec = parseTableSpec(s);
+    return spec ? [spec] : [];
+  }
+  if (!arg0 || arg0.type !== 'ObjectExpression') return null;
+  const specs = [];
+  for (const prop of arg0.properties || []) {
+    if (prop.type !== 'Property' || prop.computed) return null;
+    const alias = prop.key.type === 'Identifier' ? prop.key.name : stringLiteral(prop.key);
+    const table = stringLiteral(prop.value);
+    if (!alias || !table) return null;
+    specs.push({ table, alias });
+  }
+  return specs;
+}
+
 function bindChainTables(calls, tables, aliasTables, ctes) {
   let hasDynamicTable = false;
-  const bind = (table, alias) => {
-    if (!aliasTables.has(alias)) aliasTables.set(alias, new Set());
-    aliasTables.get(alias).add(table);
+  const bind = (spec, line) => {
+    tables.push({ table: spec.table, alias: spec.alias, line });
+    if (!aliasTables.has(spec.alias)) aliasTables.set(spec.alias, new Set());
+    aliasTables.get(spec.alias).add(spec.table);
   };
   for (const c of calls) {
     const line = c.loc ? c.loc.start.line : 1;
     if (c.callee.type === 'Identifier' && KNEX_ROOTS.has(c.callee.name)) {
-      const arg0 = stringLiteral(c.arguments[0]);
-      if (arg0 === null) { hasDynamicTable = true; continue; }
-      const spec = parseTableSpec(arg0);
-      if (spec) {
-        tables.push({ table: spec.table, alias: spec.alias, line });
-        bind(spec.table, spec.alias);
-      }
+      const specs = extractTableSpecs(c.arguments[0]);
+      if (specs === null) { hasDynamicTable = true; continue; }
+      for (const spec of specs) bind(spec, line);
       continue;
     }
-    if (c.callee.type !== 'MemberExpression' || c.callee.property.type !== 'Identifier') continue;
+    if (c.callee.type !== 'MemberExpression') continue;
+    if (c.callee.computed || c.callee.property.type !== 'Identifier') {
+      hasDynamicTable = true;
+      continue;
+    }
     const method = c.callee.property.name;
     if (CTE_METHODS.has(method)) {
       const cte = stringLiteral(c.arguments[0]);
@@ -142,13 +161,9 @@ function bindChainTables(calls, tables, aliasTables, ctes) {
     } else if (method === 'modify' || method === 'joinRaw') {
       hasDynamicTable = true;
     } else if (JOIN_METHODS.has(method)) {
-      const arg0 = stringLiteral(c.arguments[0]);
-      if (arg0 === null) { hasDynamicTable = true; continue; }
-      const spec = parseTableSpec(arg0);
-      if (spec) {
-        tables.push({ table: spec.table, alias: spec.alias, line });
-        bind(spec.table, spec.alias);
-      }
+      const specs = extractTableSpecs(c.arguments[0]);
+      if (specs === null) { hasDynamicTable = true; continue; }
+      for (const spec of specs) bind(spec, line);
     }
   }
   return hasDynamicTable;
