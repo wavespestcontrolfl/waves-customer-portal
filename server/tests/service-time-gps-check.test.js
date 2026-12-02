@@ -3,7 +3,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const {
   runMonthlyServiceTimeGpsCheck,
-  _private: { findServiceTimeDrifts, composeGpsDriftAlert },
+  _private: { findServiceTimeDrifts, composeGpsDriftAlert, canCloseDriftAlert },
 } = require('../services/scheduling/service-time-gps-check');
 
 describe('monthly GPS service-time drift check', () => {
@@ -169,5 +169,18 @@ describe('monthly GPS service-time drift check', () => {
       stampSendMarker,
     });
     expect(clear).toMatchObject({ sent: false, outcome: 'clear', driftCount: 0 });
+  });
+
+  test('canCloseDriftAlert keeps alert open when GPS feed is empty or previously flagged group lacks samples', () => {
+    const prevOpen = [{ dedupeKey: 'service-time-gps-monthly', itemKeys: ['quarterly_pest'] }];
+    expect(canCloseDriftAlert(prevOpen, composeGpsDriftAlert([], '2026-12', { summaries: [], rowsCount: 0 }))).toBe(false);
+    expect(canCloseDriftAlert(prevOpen, composeGpsDriftAlert([], '2026-12', {
+      summaries: [{ key: 'quarterly_pest', n: 5 }],
+      rowsCount: 5,
+    }))).toBe(false);
+    expect(canCloseDriftAlert(prevOpen, composeGpsDriftAlert([], '2026-12', {
+      summaries: [{ key: 'quarterly_pest', n: 10 }],
+      rowsCount: 10,
+    }))).toBe(true);
   });
 });

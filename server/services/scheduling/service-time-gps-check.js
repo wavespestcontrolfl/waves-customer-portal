@@ -127,8 +127,17 @@ function findServiceTimeDrifts(rows = [], opts = {}) {
   return { drifts, summaries };
 }
 
-function composeGpsDriftAlert(drifts, monthKey) {
-  if (!drifts.length) return { items: 0, itemKeys: [], metadata: { month: monthKey, driftCount: 0 } };
+function composeGpsDriftAlert(drifts, monthKey, { summaries = [], minSamples = MIN_SAMPLES, rowsCount = 0 } = {}) {
+  const sufficientKeys = summaries.filter((s) => s.n >= minSamples).map((s) => s.key);
+  if (!drifts.length) {
+    return {
+      items: 0,
+      itemKeys: [],
+      sufficientKeys,
+      rowsCount,
+      metadata: { month: monthKey, driftCount: 0 },
+    };
+  }
   const lead = drifts[0];
   const sign = lead.diffMinutes > 0 ? '+' : '';
   const lines = [
@@ -141,6 +150,8 @@ function composeGpsDriftAlert(drifts, monthKey) {
   return {
     items: drifts.length,
     itemKeys: drifts.map((d) => d.key).sort(),
+    sufficientKeys,
+    rowsCount,
     spec: {
       area: AREA,
       action: `review ${drifts.length} service time ${drifts.length === 1 ? 'target' : 'targets'} vs truck GPS`,
@@ -154,6 +165,16 @@ function composeGpsDriftAlert(drifts, monthKey) {
     detail: lines.join('\n'),
     metadata: { month: monthKey, driftCount: drifts.length, drifts },
   };
+}
+
+function canCloseDriftAlert(openMetadataRows = [], composed = {}) {
+  if (!(composed.rowsCount > 0)) return false;
+  const sufficient = new Set(composed.sufficientKeys || []);
+  if (sufficient.size === 0) return false;
+  const matching = openMetadataRows.filter((m) => !m?.dedupeKey || m.dedupeKey === DEDUPE_KEY);
+  const prevKeys = matching.flatMap((m) => (Array.isArray(m.itemKeys) ? m.itemKeys : (m.drifts || []).map((d) => d.key))).filter(Boolean);
+  if (prevKeys.length === 0) return true;
+  return prevKeys.every((key) => sufficient.has(key));
 }
 
 async function loadRecentGpsVisits(now = new Date(), conn = db) {
@@ -183,11 +204,13 @@ async function writeDriftAlert(composed, now = new Date(), conn = db) {
   return conn.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${DEDUPE_KEY}`]);
     if (!composed.items) {
-      const closed = alertEpisodesLive()
-        ? Number(await require('../admin-alert-episodes').closeAdminAlertKeys(trx, [DEDUPE_KEY], DONE_WHEN, {
-          now, resolution: 'Cleared: all service-time targets match truck GPS within threshold',
-        })) || 0
-        : 0;
+      if (!alertEpisodesLive()) return 'clear';
+      const { openAdminAlertMetadata, closeAdminAlertKeys } = require('../admin-alert-episodes');
+      const openRows = await openAdminAlertMetadata(trx, DEDUPE_KEY);
+      if (!canCloseDriftAlert(openRows, composed)) return openRows.length ? 'insufficient_data' : 'clear';
+      const closed = Number(await closeAdminAlertKeys(trx, [DEDUPE_KEY], DONE_WHEN, {
+        now, resolution: 'Cleared: all service-time targets match truck GPS within threshold',
+      })) || 0;
       return closed ? 'closed' : 'clear';
     }
     const opts = {
@@ -250,10 +273,12 @@ async function runMonthlyServiceTimeGpsCheck(opts = {}) {
     return { skipped: 'query_failed' };
   }
   const monthKey = etDateString(now).slice(0, 7);
+  const minSamples = opts.minSamples ?? MIN_SAMPLES;
   const { drifts, summaries } = findServiceTimeDrifts(rows, opts);
   let outcome;
   try {
-    outcome = await (opts.writeAlert || writeDriftAlert)(composeGpsDriftAlert(drifts, monthKey), now);
+    const composed = composeGpsDriftAlert(drifts, monthKey, { summaries, minSamples, rowsCount: rows.length });
+    outcome = await (opts.writeAlert || writeDriftAlert)(composed, now);
   } catch (err) {
     logger.error(`[service-time-gps-monthly] alert write failed: ${err.message}`);
     return { sent: false, error: true, driftCount: drifts.length };
@@ -273,6 +298,7 @@ module.exports = {
     medianMinutes,
     findServiceTimeDrifts,
     composeGpsDriftAlert,
+    canCloseDriftAlert,
     writeDriftAlert,
     sentThisMonth,
     stampSendMarker,

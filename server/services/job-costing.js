@@ -796,10 +796,6 @@ function isFlaggedLedgerRow(flagged, row) {
 }
 
 function guardBigJobMeasuredMinutes(svc, measuredMinutes, estimated, laborSource = null) {
-  if (measuredMinutes > JOB_COST_STANDARD.staleSpanMinutes) {
-    logger.warn(`[job-costing] ${svc.id} — measured span over ${JOB_COST_STANDARD.staleSpanMinutes} minutes; costing the scheduled estimate`);
-    return estimated;
-  }
   if (laborSource === 'lifecycle_span' && svc.status === 'completed' && estimated > 0) {
     if (measuredMinutes > 0 && measuredMinutes < BIG_JOB_MIN_MEASURED_MINUTES && estimated >= BIG_JOB_MIN_MEASURED_MINUTES) {
       logger.warn(`[job-costing] ${svc.id} — measured span under ${BIG_JOB_MIN_MEASURED_MINUTES} minutes on variable-duration job; costing the scheduled estimate`);
@@ -816,9 +812,10 @@ function guardBigJobMeasuredMinutes(svc, measuredMinutes, estimated, laborSource
 
 // Standard labor (owner ruling 2026-10-31; clock-span guard 2026-12-02), applied to the measured result of
 // calcLaborCost. Order: an admin time-on-site correction (overrideLaborMinutes) wins; then the standard for
-// the service type of a completed visit; then explicit combined-packet allocations, recorded job time_entries,
-// and backdated operator-entered minutes stay untouched (unless >480m stale); else a lifecycle clock-derived
-// span outside (<10m, >max(120m, 2x estimate)) falls back to the scheduled estimate (else 0). Pure: no I/O.
+// the service type of a completed visit; then the >480m stale ceiling applies across measured, allocated, and
+// backdated entries; then explicit combined-packet allocations, recorded job time_entries, and backdated
+// operator-entered minutes stay untouched; else a lifecycle clock-derived span outside (<10m, >max(120m, 2x estimate))
+// falls back to the scheduled estimate (else 0). Pure: no I/O.
 function applyStandardLabor(measured, {
   svc,
   rate,
@@ -835,10 +832,14 @@ function applyStandardLabor(measured, {
   });
   const standard = svc.status === 'completed' ? standardLaborMinutesFor(svc) : null;
   if (standard != null) return priced(standard, false);
+  const estimated = Math.round(Number(estimatedLaborMinutes)) || 0;
+  if (measured.laborMinutes > JOB_COST_STANDARD.staleSpanMinutes) {
+    logger.warn(`[job-costing] ${svc.id} — measured span over ${JOB_COST_STANDARD.staleSpanMinutes} minutes; costing the scheduled estimate`);
+    return priced(estimated, estimated > 0);
+  }
   if (allocatedLaborMinutes !== undefined) return measured;
   const explicit = Number(explicitLaborMinutes);
   if (untrustedLifecycleSpan && Number.isFinite(explicit) && explicit > 0) return measured;
-  const estimated = Math.round(Number(estimatedLaborMinutes)) || 0;
   const guarded = guardBigJobMeasuredMinutes(svc, measured.laborMinutes, estimated, measured.laborSource);
   return guarded != null ? priced(guarded, guarded > 0) : measured;
 }

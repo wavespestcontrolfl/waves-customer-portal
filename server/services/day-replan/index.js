@@ -144,6 +144,7 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
       'scheduled_services.window_start', 'scheduled_services.window_end', 'scheduled_services.time_window',
       'scheduled_services.estimated_duration_minutes', 'scheduled_services.service_type', 'scheduled_services.source_action',
       'scheduled_services.is_recurring', 'scheduled_services.is_callback',
+      'scheduled_services.followup_included', 'scheduled_services.notes',
       // The told lock (first_or_one_time) and the close-gaps replay (a series visit made from a plan is not a new
       // booking) both read it, so it is read with the told lock off too.
       'scheduled_services.recurring_parent_id',

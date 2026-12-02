@@ -317,6 +317,14 @@ describe('standard job costing', () => {
       expect(allocated.laborHours).toBe(0.08);
       expect(allocated.labor_cost).toBe(2.92);
 
+      // Stale >480m ceiling still catches oversized allocations on completed big jobs.
+      const staleAllocated = await cost(fakeDb(withSvc({
+        service_type: 'Rodent Exclusion Service',
+        estimated_duration_minutes: 120,
+      })), { allocatedLaborMinutes: 600 });
+      expect(staleAllocated.laborHours).toBe(2);
+      expect(staleAllocated.labor_cost).toBe(70);
+
       // Recorded job time_entries (150m on a 60m exclusion) stay authoritative vs lifecycle clock spans.
       const timeEntryRecorded = await cost(fakeDb({
         ...withSvc({

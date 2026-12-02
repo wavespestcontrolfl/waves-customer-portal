@@ -65,7 +65,7 @@ const VISIT_COLUMNS = ['id', 'customer_id', 'technician_id', 'scheduled_date', '
   'estimated_duration_minutes', 'status', 'route_order', 'created_at', 'visit_id', 'time_window',
   'service_type', 'service_id', 'source_estimate_id',
   'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
-  'reservation_service_mix', 'reservation_policy_version', 'is_recurring', 'is_callback',
+  'reservation_service_mix', 'reservation_policy_version', 'is_recurring', 'is_callback', 'followup_included', 'notes',
   'property_id', 'lat', 'lng', 'service_key_snapshot'];
 
 const toMin = (hhmm) => {

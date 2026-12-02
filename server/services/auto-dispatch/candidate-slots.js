@@ -122,6 +122,8 @@ const DAY_STOP_COLUMNS = [
   'scheduled_services.service_type',
   'scheduled_services.is_recurring',
   'scheduled_services.is_callback',
+  'scheduled_services.followup_included',
+  'scheduled_services.notes',
   'scheduled_services.service_address_line1',
   'scheduled_services.service_address_line2',
   'scheduled_services.service_address_city',
@@ -376,7 +378,7 @@ async function loadGroupContext(db, service) {
         .whereIn('id', siblingIds)
         .select(
           'id', 'scheduled_date', 'technician_id', 'window_start', 'window_end', 'route_order', 'created_at',
-          'estimated_duration_minutes', 'service_type', 'is_recurring', 'is_callback', 'reservation_policy_version',
+          'estimated_duration_minutes', 'service_type', 'is_recurring', 'is_callback', 'followup_included', 'notes', 'reservation_policy_version',
         ),
       db('service_visits').where({ id: service.visit_id }).first('window_start'),
     ]);

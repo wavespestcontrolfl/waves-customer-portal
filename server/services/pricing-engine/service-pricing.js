@@ -9986,24 +9986,23 @@ function priceTopDressing(lawnSqFt, depth = 'eighth', _hasRecurringLawn = false)
   const k = lawnEst / 1000;
   const cfg = SPECIALTY.topDressing[depth];
 
-  let price;
-  if (depth === 'eighth') {
-    const materialCost = k * 1.04 * cfg.sandRate + k * cfg.deliveryRate;
-    const laborMin = lawnEst / 130 + 30;
-    const laborCostVal = GLOBAL.LABOR_RATE * laborMin / 60;
-    price = Math.round((materialCost + laborCostVal) / cfg.marginDivisor);
-  } else {
-    const materialCost = k * 2.08 * cfg.sandRate + k * cfg.deliveryRate;
-    const laborMin = lawnEst / 130 * 1.5 + 45;
-    const laborCostVal = GLOBAL.LABOR_RATE * laborMin / 60;
-    price = Math.round((materialCost + laborCostVal) / cfg.marginDivisor);
-  }
+  const materialCost = depth === 'eighth'
+    ? (k * 1.04 * cfg.sandRate + k * cfg.deliveryRate)
+    : (k * 2.08 * cfg.sandRate + k * cfg.deliveryRate);
+  const laborMin = depth === 'eighth' ? (lawnEst / 130 + 30) : (lawnEst / 130 * 1.5 + 45);
+  const laborCostVal = GLOBAL.LABOR_RATE * laborMin / 60;
+  let price = Math.round((materialCost + laborCostVal) / cfg.marginDivisor);
   price = Math.max(cfg.floor, price);
 
-  const estimatedOnSiteMinutes = Math.round(
-    depth === 'eighth' ? (lawnEst / 130 + 30) : ((lawnEst / 130) * 1.5 + 45),
-  );
-  return { service: 'top_dressing', depth, lawnSqFt: Math.round(lawnEst), price, estimatedOnSiteMinutes };
+  const estimatedOnSiteMinutes = Math.round(laborMin);
+  return {
+    service: 'top_dressing',
+    depth,
+    lawnSqFt: Math.round(lawnEst),
+    price,
+    materialCost: roundMoney(materialCost),
+    estimatedOnSiteMinutes,
+  };
 }
 
 function normalizeDethatchingChoice(value, choices, fallback, warningCode) {
@@ -10615,12 +10614,14 @@ function pricePlugging(lawnSqFt, spacing = 12, options = {}) {
   price = applyUrgency(price, urgency, afterHours, options.legacyUrgency === true);
   const perSf = Math.round(price / Math.max(1, lawnSqFt) * 100) / 100;
   const estimatedOnSiteMinutes = Math.round((totalPlugs / cfg.laborPerPlugs) * 60);
+  const materialCost = roundMoney(totalPlugs * cfg.costPerPlug);
   return {
     service: 'plugging',
     name: 'Lawn Plugging Service',
     price,
     detail: `${label} | ${lawnSqFt.toLocaleString()} sf | ${totalPlugs.toLocaleString()} plugs | $${perSf}/sf`,
     lawnSqFt, spacing, totalPlugs, trays, perSf, label,
+    materialCost,
     estimatedOnSiteMinutes,
     ...(estimatedOnSiteMinutes > 480 ? { multiDay: true } : {}),
     sodWarning: spacing === 6,
