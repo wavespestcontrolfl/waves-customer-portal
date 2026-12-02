@@ -342,14 +342,18 @@ function corroboratedServiceVisitArrival(serviceVisit, svc, onSiteEvents) {
   return validEvents.some((e) => matchesArrivalEvent(arrivedMs, e, schedStr)) ? new Date(arrivedMs) : null;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isPostgresClient = (conn) => /pg|postgres/i.test(String(conn?.client?.config?.client || conn?.client?.dialect || ''));
+const isQuerySafeId = (conn, id) => Boolean(id) && (!isPostgresClient(conn) || UUID_RE.test(String(id)));
+
 async function loadStopDriveCandidates(db, svc, driveAllocation) {
   const byId = new Map([[svc.id, svc]]);
-  if (driveAllocation?.version === 1 && driveAllocation.packetId) {
+  if (driveAllocation?.version === 1 && isQuerySafeId(db, driveAllocation.packetId)) {
     try {
       const packetIds = await db('visit_completion_packet_items')
         .where({ packet_id: driveAllocation.packetId })
         .pluck('scheduled_service_id');
-      const missingIds = (Array.isArray(packetIds) ? packetIds : []).filter((id) => id && !byId.has(id));
+      const missingIds = (Array.isArray(packetIds) ? packetIds : []).filter((id) => isQuerySafeId(db, id) && !byId.has(id));
       if (missingIds.length) {
         const siblings = await db('scheduled_services').whereIn('id', missingIds).select('*');
         for (const row of Array.isArray(siblings) ? siblings : []) byId.set(row.id, row);
@@ -357,7 +361,7 @@ async function loadStopDriveCandidates(db, svc, driveAllocation) {
     } catch { /* missing packet table or mock method falls back safely */ }
   }
   let serviceVisit = null;
-  if (svc.visit_id) {
+  if (isQuerySafeId(db, svc.visit_id)) {
     try {
       serviceVisit = await db('service_visits').where({ id: svc.visit_id }).first('en_route_at', 'arrived_at');
     } catch { /* ignore */ }
@@ -378,7 +382,7 @@ async function resolveReportingDriveMinutes(db, svc, { ownsDriveCost = true, dri
   const { stopRows, serviceVisit } = await loadStopDriveCandidates(db, svc, driveAllocation);
   let onSiteEvents;
   try {
-    const ids = stopRows.map((r) => r.id).filter(Boolean);
+    const ids = stopRows.map((r) => r.id).filter((id) => isQuerySafeId(db, id));
     onSiteEvents = ids.length
       ? await db('job_status_history').whereIn('job_id', ids).where('to_status', 'on_site')
         .select('job_id', 'from_status', 'to_status', 'transitioned_at')
@@ -1114,12 +1118,7 @@ async function calculateJobCost(scheduledServiceId, db, {
   const marked = driveAllocation?.version === 1;
   const ownsDriveCost = marked ? svc.id === driveAllocation.ownerServiceId : true;
   let laborCost = baseLaborCost;
-  // Real GPS drive (en_route_at -> arrived_at) on completed visits across the stop, else 12-minute fallback (owner ruling 2026-12-02).
-  const { minutes: reportingDriveMin } = await resolveReportingDriveMinutes(db, svc, {
-    ownsDriveCost, driveAllocation, untrustedLifecycleSpan,
-  });
-  const stopDriveCost = (reportingDriveMin / 60) * laborRate;
-  let driveCost = ownsDriveCost ? stopDriveCost : 0;
+  let driveCost = 0;
   let costRatesApplied = null;
   // The vehicle fixed cost inside drive_cost (NULL = no cost card applied).
   // service_records keeps it beside drive_cost so the adjusted-EBITDA bridge
@@ -1148,6 +1147,12 @@ async function calculateJobCost(scheduledServiceId, db, {
       driveSource: driven.source,
       vehicleFixedCost,
     };
+  } else {
+    // Real GPS drive (en_route_at -> arrived_at) on completed visits across the stop, else 12-minute fallback (owner ruling 2026-12-02).
+    const { minutes: reportingDriveMin } = await resolveReportingDriveMinutes(db, svc, {
+      ownsDriveCost, driveAllocation, untrustedLifecycleSpan,
+    });
+    driveCost = ownsDriveCost ? (reportingDriveMin / 60) * laborRate : 0;
   }
   const recordDriveStamp = serviceRecordDriveAllocationStamp({
     record: resolvedRecord,

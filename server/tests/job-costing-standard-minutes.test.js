@@ -364,6 +364,15 @@ describe('standard job costing', () => {
       expect((await cost(db)).drive_cost).toBe(5.25); // 9 min, never 30 min from historical child
     });
 
+    test('non-UUID packetId does not hit uuid columns on a Postgres client handle', async () => {
+      const db = fakeDb(withRecord({
+        structured_notes: { visitDriveCostAllocation: { version: 1, packetId: 'packet-1', ownerServiceId: 'svc-1' } },
+      }));
+      db.client = { dialect: 'postgresql' };
+      expect((await cost(db)).drive_cost).toBe(7);
+      expect(db.writes.queried.has('visit_completion_packet_items')).toBe(false);
+    });
+
     test.each([
       ['under 1 minute', '2026-10-20T13:59:30Z', '2026-10-20T14:00:00Z', 'completed'],
       ['over 120 minutes', '2026-10-20T11:30:00Z', '2026-10-20T14:00:00Z', 'completed'],
