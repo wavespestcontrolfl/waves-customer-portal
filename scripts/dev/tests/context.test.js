@@ -79,6 +79,7 @@ test('runner identifies its checkout, rejects foreign stop requests, and release
   fs.cpSync(path.join(sourceRoot, 'scripts/dev'), path.join(root, 'scripts/dev'), { recursive: true });
   fs.copyFileSync(path.join(sourceRoot, '.nvmrc'), path.join(root, '.nvmrc'));
   fs.mkdirSync(path.join(root, 'client'));
+  fs.copyFileSync(path.join(sourceRoot, 'client/package.json'), path.join(root, 'client/package.json'));
   fs.copyFileSync(path.join(sourceRoot, 'client/vite.config.js'), path.join(root, 'client/vite.config.js'));
   fs.copyFileSync(path.join(sourceRoot, 'client/coverage-floor-files.json'), path.join(root, 'client/coverage-floor-files.json'));
   // vite.config.js loads three build steps from the client source: the Field
@@ -88,9 +89,14 @@ test('runner identifies its checkout, rejects foreign stop requests, and release
     fs.copyFileSync(path.join(sourceRoot, 'client/src/lib', file), path.join(root, 'client/src/lib', file));
   }
   fs.cpSync(path.join(sourceRoot, 'shared'), path.join(root, 'shared'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'server/services'), { recursive: true });
+  fs.copyFileSync(path.join(sourceRoot, 'server/services/estimate-one-time-copy.json'), path.join(root, 'server/services/estimate-one-time-copy.json'));
   fs.writeFileSync(path.join(root, 'client/preview-estimate.html'), '<!doctype html><title>Runner fixture</title>');
   // This disposable test fixture only reads the installed dependencies.
   fs.symlinkSync(path.join(sourceRoot, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+  if (fs.existsSync(path.join(sourceRoot, 'client/node_modules'))) {
+    fs.symlinkSync(path.join(sourceRoot, 'client/node_modules'), path.join(root, 'client/node_modules'), 'dir');
+  }
   const context = await setup(root);
   const databaseFile = path.join(root, '.tmp/dev/database.env');
   fs.writeFileSync(databaseFile, 'DATABASE_URL=fixture-must-not-egress', { flag: 'wx', mode: 0o600 });
