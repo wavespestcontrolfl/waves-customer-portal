@@ -565,7 +565,11 @@ async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
       .where({ id: proposal.resource_id })
       .forUpdate()
       .noWait()
-      .first('id', 'customer_id', 'status', 'annual_prepay_term_id', 'prepaid_amount');
+      .first(
+        'id', 'customer_id', 'status', 'scheduled_date', 'window_start', 'service_type', 'service_id',
+        'service_key_snapshot', 'is_recurring', 'recurring_pattern', 'recurring_parent_id', 'property_id',
+        'is_callback', 'prepaid_method', 'source_estimate_id', 'annual_prepay_term_id', 'prepaid_amount',
+      );
   } catch (lockErr) {
     if (lockErr && lockErr.code === '55P03') {
       const err = new Error('Visit is currently busy with billing; retry revert in a moment');
@@ -579,9 +583,25 @@ async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
     err.status = 404;
     throw err;
   }
-  const { findBillingCoveredVisits, findCompletingCardRequestVisitId } = require('./admin-schedule');
-  const covered = await findBillingCoveredVisits(trx, [locked], { feeRails: false, liveInvoice: true });
-  if (covered.size > 0) {
+  const {
+    findBillingCoveredVisits,
+    findCompletingCardRequestVisitId,
+    findEstimateScopedCommitment,
+  } = require('./admin-schedule');
+  let covered;
+  let estCommitment;
+  try {
+    [covered, estCommitment] = await Promise.all([
+      findBillingCoveredVisits(trx, [locked], { liveInvoice: true }),
+      findEstimateScopedCommitment(trx, locked.source_estimate_id),
+    ]);
+  } catch (busyErr) {
+    if (busyErr?.code === 'VISIT_BUSY_RETRY') {
+      busyErr.status = busyErr.statusCode || 409;
+    }
+    throw busyErr;
+  }
+  if (covered.size > 0 || estCommitment) {
     const err = new Error('Cannot revert; visit changed, completed, gained prepayment, or was invoiced after apply');
     err.status = 409;
     throw err;

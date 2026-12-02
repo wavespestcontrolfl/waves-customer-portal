@@ -484,8 +484,19 @@ function invoiceMatchesVisitProperty(visit, inv, customerAddr = null) {
 async function findCoveredVisitIds(conn, visits) {
   if (!Array.isArray(visits) || !visits.length) return new Set();
   const { findBillingCoveredVisits } = require('../../routes/admin-schedule');
-  const covered = await findBillingCoveredVisits(conn, visits, { feeRails: false, liveInvoice: true });
+  const covered = await findBillingCoveredVisits(conn, visits, { liveInvoice: true });
   return new Set([...covered.keys()].map(String));
+}
+
+async function findCommittedEstimateIds(conn, estimateIds = []) {
+  const uniqueIds = [...new Set((estimateIds || []).filter(Boolean).map(String))];
+  if (!uniqueIds.length) return new Set();
+  const { findEstimateScopedCommitment } = require('../../routes/admin-schedule');
+  const committed = new Set();
+  for (const estId of uniqueIds) {
+    if (await findEstimateScopedCommitment(conn, estId)) committed.add(estId);
+  }
+  return committed;
 }
 
 function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById, addr) {
@@ -703,11 +714,14 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       's.service_id',
       's.recurring_parent_id',
       's.scheduled_date',
+      's.window_start',
       's.service_type',
       's.service_key_snapshot',
       's.source_estimate_id',
       's.is_recurring',
       's.recurring_pattern',
+      's.is_callback',
+      's.prepaid_method',
       's.service_address_line1',
       's.service_address_line2',
       's.service_address_city',
@@ -780,6 +794,10 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
   const serviceIndex = indexServicesForSchedule(catalog || []);
   const estByCust = buildVisitIndexByCustomer(estimates || []);
   const invByCust = buildVisitIndexByCustomer(paidInvoices || []);
+  const committedEstIds = await findCommittedEstimateIds(
+    database,
+    visits.map((v) => resolveLinkedEstimateId(v, parentById)),
+  );
 
   let created = 0;
   let wouldCreate = 0;
@@ -788,6 +806,8 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
 
   for (const visit of visits) {
     if (coveredIds.has(String(visit.id))) continue;
+    const linkedEstId = resolveLinkedEstimateId(visit, parentById);
+    if (linkedEstId && committedEstIds.has(linkedEstId)) continue;
     try {
       const status = await processVisitPriceFix(visit, {
         estByCust, invByCust, serviceIndex, parentById, database, runId, dryRun,
@@ -825,12 +845,16 @@ async function runIntegrityPhase3Scan({ runId = null, database = db, now = new D
 
 const VISIT_LOCK_COLUMNS = [
   'id', 'customer_id', 'property_id', 'service_id', 'service_type', 'service_key_snapshot',
-  'source_estimate_id', 'recurring_parent_id', 'is_recurring', 'recurring_pattern', 'scheduled_date', 'status',
+  'source_estimate_id', 'recurring_parent_id', 'is_recurring', 'recurring_pattern', 'scheduled_date', 'window_start', 'status',
   'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
   'estimated_price', 'primary_line_price',
   'line_discount_id', 'line_discount_type', 'line_discount_name', 'line_discount_amount', 'line_discount_dollars',
   'discount_id', 'discount_type', 'discount_name', 'discount_amount', 'discount_dollars',
-  'is_callback', 'followup_included', 'prepaid_at', 'prepaid_amount', 'annual_prepay_term_id',
+  'is_callback', 'followup_included', 'prepaid_method', 'prepaid_at', 'prepaid_amount', 'annual_prepay_term_id',
+];
+const CUSTOMER_LOCK_COLUMNS = [
+  'id', 'active', 'deleted_at', 'churned_at', 'billing_mode', 'waveguard_tier', 'monthly_rate',
+  'address_line1', 'address_line2', 'city', 'zip',
 ];
 const ESTIMATE_LOCK_COLUMNS = [
   'id', 'customer_id', 'property_id', 'status', 'address', 'estimate_data',
@@ -1051,31 +1075,72 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
   return { catalog: catalog || [], estimates, paidInvoices, parentById };
 }
 
-async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurrent, targetPrice, today) {
+async function checkVisitCommitmentsUnderLock(trx, visit) {
+  const { findCompletingCardRequestVisitId, findEstimateScopedCommitment } = require('../../routes/admin-schedule');
+  try {
+    const [existingInvoice, paidAddon, coveredIds, completingCardVisitId, estCommitReason] = await Promise.all([
+      trx('invoices as inv')
+        .leftJoin('service_records as sr', 'sr.id', 'inv.service_record_id')
+        .whereRaw('COALESCE(inv.scheduled_service_id, sr.scheduled_service_id) = ?', [visit.id])
+        .whereNot('inv.status', 'void')
+        .whereNull('inv.archived_at')
+        .first('inv.id'),
+      trx('scheduled_service_addons')
+        .where({ scheduled_service_id: visit.id })
+        .whereRaw('(COALESCE(estimated_price, 0) > 0 OR COALESCE(base_price, 0) > 0)')
+        .first('id'),
+      findCoveredVisitIds(trx, [visit]),
+      findCompletingCardRequestVisitId(trx, [visit.id]),
+      findEstimateScopedCommitment(trx, visit.source_estimate_id),
+    ]);
+    if (existingInvoice || paidAddon || coveredIds.has(String(visit.id)) || estCommitReason) return 'stale';
+    if (completingCardVisitId) return 'skipped';
+    return 'valid';
+  } catch (err) {
+    if (err?.code === 'VISIT_BUSY_RETRY') return 'skipped';
+    throw err;
+  }
+}
+
+async function isParentEstimateCommitted(trx, visit, parentById) {
+  const linkedEstId = resolveLinkedEstimateId(visit, parentById);
+  if (!linkedEstId || String(linkedEstId) === String(visit.source_estimate_id || '')) return 'valid';
+  const { findEstimateScopedCommitment } = require('../../routes/admin-schedule');
+  try {
+    return (await findEstimateScopedCommitment(trx, linkedEstId)) ? 'stale' : 'valid';
+  } catch (err) {
+    if (err?.code === 'VISIT_BUSY_RETRY') return 'skipped';
+    throw err;
+  }
+}
+
+function evidenceMatchesResolvedProof(evidence, resolved, targetPrice) {
+  if (!resolved || Math.round(money(resolved.proof.amount) * 100) !== Math.round(targetPrice * 100)) {
+    return false;
+  }
+  if (evidence.proof_source && resolved.proof.proof_source !== evidence.proof_source) return false;
+  if (evidence.proof_id && String(resolved.proofId) !== String(evidence.proof_id)) return false;
+  return true;
+}
+
+async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurrent, targetPrice, today, lockedCustomer = null) {
   if (!isVisitBasicEligible(visit, proposal, expectedCurrent, today)) return 'stale';
-  const { findCompletingCardRequestVisitId } = require('../../routes/admin-schedule');
-  const [customer, existingInvoice, paidAddon, coveredIds, completingCardVisitId] = await Promise.all([
-    trx('customers').where({ id: visit.customer_id }).first(
-      'id', 'active', 'deleted_at', 'churned_at', 'billing_mode', 'waveguard_tier', 'monthly_rate',
-      'address_line1', 'address_line2', 'city', 'zip',
-    ),
-    trx('invoices as inv')
-      .leftJoin('service_records as sr', 'sr.id', 'inv.service_record_id')
-      .whereRaw('COALESCE(inv.scheduled_service_id, sr.scheduled_service_id) = ?', [visit.id])
-      .whereNot('inv.status', 'void')
-      .whereNull('inv.archived_at')
-      .first('inv.id'),
-    trx('scheduled_service_addons')
-      .where({ scheduled_service_id: visit.id })
-      .whereRaw('(COALESCE(estimated_price, 0) > 0 OR COALESCE(base_price, 0) > 0)')
-      .first('id'),
-    findCoveredVisitIds(trx, [visit]),
-    findCompletingCardRequestVisitId(trx, [visit.id]),
-  ]);
-  if (!isCustomerEligibleForPriceFix(customer) || existingInvoice || paidAddon || coveredIds.has(String(visit.id))) return 'stale';
-  if (completingCardVisitId) return 'skipped';
+  const customer = lockedCustomer || await lockRowNoWait(trx, {
+    table: 'customers',
+    id: visit.customer_id,
+    lockMode: 'forShare',
+    columns: CUSTOMER_LOCK_COLUMNS,
+  });
+  if (customer?.__locked) return 'skipped';
+  if (!isCustomerEligibleForPriceFix(customer)) return 'stale';
+
+  const commitState = await checkVisitCommitmentsUnderLock(trx, visit);
+  if (commitState !== 'valid') return commitState;
 
   const { catalog, estimates, paidInvoices, parentById } = await fetchPriceProofBundleUnderLock(trx, visit);
+  const parentEstState = await isParentEstimateCommitted(trx, visit, parentById);
+  if (parentEstState !== 'valid') return parentEstState;
+
   const evidence = parseJson(proposal.evidence, {});
   if (!isRecordedProofStillLive(evidence, estimates, paidInvoices)) return 'stale';
   const { indexServicesForSchedule } = require('../../routes/admin-customers')._private;
@@ -1090,11 +1155,7 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
     serviceIndex,
     { parentById, customerAddr: addr },
   );
-  if (!resolved || Math.round(money(resolved.proof.amount) * 100) !== Math.round(targetPrice * 100)) {
-    return 'stale';
-  }
-  if (evidence.proof_source && resolved.proof.proof_source !== evidence.proof_source) return 'stale';
-  if (evidence.proof_id && String(resolved.proofId) !== String(evidence.proof_id)) return 'stale';
+  if (!evidenceMatchesResolvedProof(evidence, resolved, targetPrice)) return 'stale';
   return lockAndRevalidateResolvedProof(trx, {
     resolved,
     visit: visitWithKey,
@@ -1122,6 +1183,16 @@ async function applyIntegrityPriceFixProposal({ trx, proposal, reviewerId, now =
     return { outcome: 'skipped', proposal };
   }
 
+  const customer = proposal.scope_id
+    ? await lockRowNoWait(trx, {
+      table: 'customers',
+      id: proposal.scope_id,
+      lockMode: 'forShare',
+      columns: CUSTOMER_LOCK_COLUMNS,
+    })
+    : null;
+  if (customer && customer.__locked) return { outcome: 'skipped', proposal };
+
   const visit = await lockRowNoWait(trx, {
     table: 'scheduled_services',
     id: proposal.resource_id,
@@ -1138,6 +1209,7 @@ async function applyIntegrityPriceFixProposal({ trx, proposal, reviewerId, now =
     expectedCurrent,
     targetPrice,
     etDateString(now),
+    customer,
   );
   if (validationState === 'skipped') return { outcome: 'skipped', proposal };
   if (validationState !== 'valid') {

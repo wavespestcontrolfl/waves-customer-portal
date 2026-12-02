@@ -36,9 +36,11 @@ jest.mock('../services/data-hygiene/proposal-store', () => ({
 
 const mockFindBillingCoveredVisits = jest.fn(async () => new Map());
 const mockFindCompletingCardRequestVisitId = jest.fn(async () => null);
+const mockFindEstimateScopedCommitment = jest.fn(async () => null);
 jest.mock('../routes/admin-schedule', () => ({
   findBillingCoveredVisits: (...args) => mockFindBillingCoveredVisits(...args),
   findCompletingCardRequestVisitId: (...args) => mockFindCompletingCardRequestVisitId(...args),
+  findEstimateScopedCommitment: (...args) => mockFindEstimateScopedCommitment(...args),
 }));
 
 const mockTryAcquireScheduledInvoiceMintLock = jest.fn(async () => true);
@@ -104,6 +106,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
     jest.clearAllMocks();
     mockFindBillingCoveredVisits.mockResolvedValue(new Map());
     mockFindCompletingCardRequestVisitId.mockResolvedValue(null);
+    mockFindEstimateScopedCommitment.mockResolvedValue(null);
     mockTryAcquireScheduledInvoiceMintLock.mockResolvedValue(true);
     delete process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS;
   });
@@ -3052,6 +3055,310 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(match[0]).toContain("runExclusive('integrity-phase3-scan'");
       expect(match[0]).toContain("mode: 'cron'");
       expect(match[0]).toContain("phases: ['integrity_phase3']");
+    });
+
+    it('enforces full card-hold rails and estimate-scoped commitments across scan, apply, and revert', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      const visitWithEst = {
+        id: 'v-est-commit',
+        customer_id: 'c18',
+        property_id: 'prop-18',
+        service_id: 'svc-1',
+        service_key: 'pest_control_quarterly',
+        service_key_snapshot: 'pest_control_quarterly',
+        service_type: 'Pest Control',
+        source_estimate_id: 'est-commit-1',
+        is_recurring: true,
+        recurring_pattern: 'quarterly',
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: null,
+        is_callback: false,
+        followup_included: false,
+        prepaid_at: null,
+        prepaid_amount: 0,
+        annual_prepay_term_id: null,
+        billing_mode: 'per_visit',
+      };
+      const cleanEst = {
+        id: 'est-commit-1',
+        customer_id: 'c18',
+        property_id: 'prop-18',
+        status: 'accepted',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'pest_control_quarterly', name: 'Quarterly Pest Control', visitsPerYear: 4,
+                perApp: 95, annualBeforeDiscount: 380, annualAfterDiscount: 380, frequency: 'quarterly',
+              }],
+            },
+          },
+        },
+      };
+      const catalog = [{
+        id: 'svc-1', service_key: 'pest_control_quarterly', name: 'Quarterly Pest Control',
+        short_name: 'Quarterly Pest', category: 'pest_control', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4,
+      }];
+
+      mockUpsertProposal.mockClear();
+      mockFindBillingCoveredVisits.mockClear();
+      const scanDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([visitWithEst]);
+        if (table === 'estimates') return makeChain([cleanEst]);
+        if (table === 'services') return makeChain(catalog);
+        return makeChain([]);
+      });
+      await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-feerails-scan',
+        database: scanDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(mockFindBillingCoveredVisits).toHaveBeenCalledWith(scanDb, [visitWithEst], { liveInvoice: true });
+
+      mockUpsertProposal.mockClear();
+      mockFindEstimateScopedCommitment.mockResolvedValueOnce('carrying an estimate deposit that has not been applied yet');
+      const estCommitScan = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-est-commit-scan',
+        database: scanDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(estCommitScan.created).toBe(0);
+      expect(mockUpsertProposal).not.toHaveBeenCalled();
+
+      const buildCommitTrx = () => {
+        const visitUpdate = jest.fn(async () => 1);
+        const proposalUpdate = jest.fn(() => ({
+          returning: jest.fn(async () => [{ id: 'p-commit', status: 'stale' }]),
+        }));
+        const trx = Object.assign(
+          jest.fn((table) => {
+            if (table === 'scheduled_services') {
+              return {
+                where: jest.fn(() => ({
+                  forUpdate: jest.fn(() => ({ noWait: jest.fn(() => ({ first: jest.fn(async () => visitWithEst) })) })),
+                  update: visitUpdate,
+                })),
+              };
+            }
+            if (table === 'customers') return makeChain([], { id: 'c18', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+            if (table === 'invoices as inv' || table === 'scheduled_service_addons' || table === 'invoices as pi') return makeChain([], null);
+            if (table === 'estimates') return makeChain([cleanEst]);
+            if (table === 'services') return makeChain(catalog);
+            if (table === 'data_hygiene_proposals') {
+              const chain = makeChain([{ id: 'p-commit', status: 'stale' }]);
+              chain.update = proposalUpdate;
+              return chain;
+            }
+            return makeChain([]);
+          }),
+          { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(trx) },
+        );
+        return { trx, visitUpdate, proposalUpdate };
+      };
+      const commitProposal = {
+        id: 'p-commit',
+        rule_id: integrityPhase3.RULE_PRICE_FIX,
+        resource_id: 'v-est-commit',
+        scope_id: 'c18',
+        current_value: null,
+        proposed_value: 95,
+        evidence: { proof_source: 'accepted_estimate', proof_id: 'est-commit-1', property_id: 'prop-18' },
+      };
+
+      mockFindBillingCoveredVisits.mockClear();
+      const applyFullRails = buildCommitTrx();
+      const applyFullRailsRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: applyFullRails.trx,
+        proposal: commitProposal,
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(applyFullRailsRes.outcome).toBe('applied');
+      expect(mockFindBillingCoveredVisits).toHaveBeenCalledWith(applyFullRails.trx, [visitWithEst], { liveInvoice: true });
+
+      mockFindEstimateScopedCommitment.mockResolvedValueOnce('carrying an estimate deposit that has not been applied yet');
+      const applyCommitted = buildCommitTrx();
+      const applyCommittedRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: applyCommitted.trx,
+        proposal: commitProposal,
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(applyCommittedRes.outcome).toBe('stale');
+      expect(applyCommitted.visitUpdate).not.toHaveBeenCalled();
+
+      mockFindBillingCoveredVisits.mockRejectedValueOnce(Object.assign(new Error('Visit busy'), {
+        statusCode: 409, code: 'VISIT_BUSY_RETRY',
+      }));
+      const applyBusy = buildCommitTrx();
+      const applyBusyRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: applyBusy.trx,
+        proposal: commitProposal,
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(applyBusyRes.outcome).toBe('skipped');
+      expect(applyBusy.visitUpdate).not.toHaveBeenCalled();
+      expect(applyBusy.proposalUpdate).not.toHaveBeenCalled();
+
+      const buildRevertTrx = () => jest.fn((table) => {
+        if (table === 'scheduled_services') {
+          return {
+            where: jest.fn(() => ({
+              forUpdate: jest.fn(() => ({
+                noWait: jest.fn(() => ({ first: jest.fn(async () => visitWithEst) })),
+              })),
+            })),
+          };
+        }
+        return makeChain([]);
+      });
+      const revertProposal = {
+        resource_id: 'v-est-commit',
+        scope_id: 'c18',
+        field: 'estimated_price',
+        current_value: null,
+        proposed_value: 95,
+      };
+
+      mockFindBillingCoveredVisits.mockClear();
+      mockFindEstimateScopedCommitment.mockResolvedValueOnce('on an annual prepay invoice that is still open at the old price');
+      const revTrx1 = buildRevertTrx();
+      await expect(adminDataHygiene._test.revertScheduledServiceTarget({
+        trx: revTrx1,
+        proposal: revertProposal,
+      })).rejects.toMatchObject({ status: 409 });
+      expect(mockFindBillingCoveredVisits).toHaveBeenCalledWith(revTrx1, [visitWithEst], { liveInvoice: true });
+      expect(mockFindEstimateScopedCommitment).toHaveBeenCalledWith(revTrx1, 'est-commit-1');
+
+      mockFindBillingCoveredVisits.mockRejectedValueOnce(Object.assign(new Error('Busy'), {
+        statusCode: 409, code: 'VISIT_BUSY_RETRY',
+      }));
+      await expect(adminDataHygiene._test.revertScheduledServiceTarget({
+        trx: buildRevertTrx(),
+        proposal: revertProposal,
+      })).rejects.toMatchObject({ status: 409, code: 'VISIT_BUSY_RETRY' });
+    });
+
+    it('locks the customer FOR SHARE NOWAIT during price-fix apply and skips on 55P03 contention', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      const visitRow = {
+        id: 'v-cust-lock',
+        customer_id: 'c19',
+        property_id: 'prop-19',
+        service_type: 'Pest Control',
+        service_key_snapshot: 'pest_control_quarterly',
+        recurring_pattern: 'quarterly',
+        is_recurring: true,
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: null,
+        source_estimate_id: 'est-c19',
+        is_callback: false,
+        followup_included: false,
+        prepaid_at: null,
+        prepaid_amount: 0,
+        annual_prepay_term_id: null,
+      };
+      const estC19 = {
+        id: 'est-c19',
+        customer_id: 'c19',
+        property_id: 'prop-19',
+        status: 'accepted',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'pest_control_quarterly', name: 'Quarterly Pest Control', visitsPerYear: 4,
+                perApp: 95, annualBeforeDiscount: 380, annualAfterDiscount: 380, frequency: 'quarterly',
+              }],
+            },
+          },
+        },
+      };
+      const buildCustLockTrx = (custErr = null) => {
+        const custForShareSpy = jest.fn();
+        const custNoWaitSpy = jest.fn();
+        const visitUpdate = jest.fn(async () => 1);
+        const proposalUpdate = jest.fn(() => ({
+          returning: jest.fn(async () => [{ id: 'p-c19', status: 'approved' }]),
+        }));
+        const trx = Object.assign(
+          jest.fn((table) => {
+            if (table === 'customers') {
+              return {
+                where: jest.fn(() => ({
+                  forShare: jest.fn(() => {
+                    custForShareSpy();
+                    return {
+                      noWait: jest.fn(() => {
+                        custNoWaitSpy();
+                        return {
+                          first: jest.fn(async () => {
+                            if (custErr) throw custErr;
+                            return { id: 'c19', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' };
+                          }),
+                        };
+                      }),
+                    };
+                  }),
+                })),
+              };
+            }
+            if (table === 'scheduled_services') {
+              return {
+                where: jest.fn(() => ({
+                  forUpdate: jest.fn(() => ({ noWait: jest.fn(() => ({ first: jest.fn(async () => visitRow) })) })),
+                  update: visitUpdate,
+                })),
+              };
+            }
+            if (table === 'invoices as inv' || table === 'scheduled_service_addons' || table === 'invoices as pi') return makeChain([], null);
+            if (table === 'estimates') return makeChain([estC19]);
+            if (table === 'services') return makeChain([]);
+            if (table === 'data_hygiene_proposals') {
+              const chain = makeChain([{ id: 'p-c19', status: 'approved' }]);
+              chain.update = proposalUpdate;
+              return chain;
+            }
+            return makeChain([]);
+          }),
+          { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(trx) },
+        );
+        return { trx, custForShareSpy, custNoWaitSpy, visitUpdate, proposalUpdate };
+      };
+      const proposal = {
+        id: 'p-c19',
+        rule_id: integrityPhase3.RULE_PRICE_FIX,
+        resource_id: 'v-cust-lock',
+        scope_id: 'c19',
+        current_value: null,
+        proposed_value: 95,
+        evidence: { proof_source: 'accepted_estimate', proof_id: 'est-c19', property_id: 'prop-19' },
+      };
+
+      const validCust = buildCustLockTrx(null);
+      const validCustRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: validCust.trx,
+        proposal,
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(validCustRes.outcome).toBe('applied');
+      expect(validCust.custForShareSpy).toHaveBeenCalledTimes(1);
+      expect(validCust.custNoWaitSpy).toHaveBeenCalledTimes(1);
+
+      const busyCust = buildCustLockTrx(Object.assign(new Error('could not obtain lock on row'), { code: '55P03' }));
+      const busyCustRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: busyCust.trx,
+        proposal,
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(busyCustRes.outcome).toBe('skipped');
+      expect(busyCust.visitUpdate).not.toHaveBeenCalled();
+      expect(busyCust.proposalUpdate).not.toHaveBeenCalled();
     });
   });
 });
