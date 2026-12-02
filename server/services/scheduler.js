@@ -2244,6 +2244,21 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY 7:10 AM ET — Morning CEO Brief + Graduation Scoreboard. Internal
+  // admin bell only (never texts/emails customers; $0 DB read).
+  // =========================================================================
+  cron.schedule('10 7 * * *', async () => {
+    try {
+      await runExclusive('ceo-brief-morning', async () => {
+        const { postMorningCeoBrief } = require('./ceo-brief');
+        await postMorningCeoBrief();
+      });
+    } catch (err) {
+      logger.error(`[ceo-brief] morning cron failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // DAILY 4:20AM — Schedule quality alert reconciliation.
   // The legacy nightly Route-Tiers intra-day reorder pass (days 1-6) was
   // retired: the 4:40 AM Day Re-Plan owns intra-day ordering across days 1-14
