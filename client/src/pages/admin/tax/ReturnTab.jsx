@@ -17,8 +17,8 @@ import {
 import { etParts } from "../../../lib/timezone";
 
 // Federal return: the year's inputs, the return the
-// server computes from the books, the carryovers it hands to next year, and
-// Mark filed, which freezes the answer.
+// server computes from the books, the FreeTaxUSA entry sheet, the carryovers
+// it hands to next year, and Mark filed, which freezes the answer.
 // The numbers are the server's: this file only shows them. Same shared V2
 // primitives and fetch idiom as LedgerInboxTab and SharedBillsPanel.
 
@@ -64,6 +64,13 @@ const CARRY = [
   ["sec179", "sec179_carry_in", "Section 179 carried in"],
   ["home_office", "home_office_carry_in", "Home office carried in"],
 ];
+const ADJUSTMENTS = [
+  ["outside_gross_receipts", "Outside gross receipts (Line 1)", "Outside gross receipts (e.g. prior processor)"],
+  ["outside_processing_fees", "Outside processing fees (Line 10)", "Outside processing fees (e.g. prior processor fees)"],
+  ["other_schedule_c_income", "Other business income (Line 6)", "Other business income (rebates, store credits)"],
+  ["startup_amortization", "Start-up amortization (Other expenses)", "IRC 195 start-up amortization"],
+  ["prior_macrs_other", "Prior-year MACRS (Line 13)", "Prior-year MACRS not in equipment register"],
+];
 
 function formFrom(row) {
   const amount = (v) => (Number(v) ? String(Number(v)) : "");
@@ -73,6 +80,11 @@ function formFrom(row) {
     filing_status: row.filing_status || "single",
     other_income: amount(row.other_income),
     estimates_paid: amount(row.estimates_paid),
+    outside_gross_receipts: amount(row.outside_gross_receipts),
+    outside_processing_fees: amount(row.outside_processing_fees),
+    other_schedule_c_income: amount(row.other_schedule_c_income),
+    startup_amortization: amount(row.startup_amortization),
+    prior_macrs_other: amount(row.prior_macrs_other),
     nol_in: carry(row.nol_in),
     qbi_loss_in: carry(row.qbi_loss_in),
     sec179_carry_in: carry(row.sec179_carry_in),
@@ -89,6 +101,11 @@ function bodyFrom(form) {
     filing_status: form.filing_status,
     other_income: num(form.other_income),
     estimates_paid: num(form.estimates_paid),
+    outside_gross_receipts: num(form.outside_gross_receipts),
+    outside_processing_fees: num(form.outside_processing_fees),
+    other_schedule_c_income: num(form.other_schedule_c_income),
+    startup_amortization: num(form.startup_amortization),
+    prior_macrs_other: num(form.prior_macrs_other),
     nol_in: carry(form.nol_in),
     qbi_loss_in: carry(form.qbi_loss_in),
     sec179_carry_in: carry(form.sec179_carry_in),
@@ -181,6 +198,117 @@ function Planning({ ret }) {
   );
 }
 
+function formatEntrySheetText(sheet) {
+  const lines = [`=== ${sheet.tax_year} FreeTaxUSA Entry Sheet (${sheet.filing_status}) ===`, "", "Schedule C:"];
+  for (const l of sheet.schedule_c.lines) {
+    lines.push(`  Line ${l.line} (${l.label}): ${money(l.amount)}`);
+  }
+  if (sheet.schedule_c.outside_gross_receipts > 0) {
+    lines.push(`  Note: Line 1 = ${money(sheet.schedule_c.books_gross_receipts)} portal + ${money(sheet.schedule_c.outside_gross_receipts)} outside sales`);
+  }
+  if (sheet.form_8829) {
+    const h = sheet.form_8829;
+    lines.push("", `Form 8829 Home Office (${h.method}):`);
+    if (h.method === "actual") {
+      lines.push(`  Area: ${h.sq_ft} / ${h.home_sq_ft} sq ft (${h.business_pct}%) · ${h.months} months`);
+      lines.push(`  Indirect totals: Rent ${money(h.rent)}, Utilities ${money(h.utilities)}, Insurance ${money(h.insurance)}, Other ${money(h.other)}`);
+    }
+    lines.push(`  Current year: ${money(h.current_year_full)} · Carry-in: ${money(h.carry_in)} · Allowed: ${money(h.allowed)} · Carry-out: ${money(h.carry_out)}`);
+  }
+  const d = sheet.form_4562;
+  const otherLine = d.startup_amortization_line || sheet.other_expenses_line || (sheet.tax_year >= 2025 ? "27b" : "27a");
+  lines.push("", "Form 4562 Depreciation & Section 179:");
+  lines.push(`  Regular depreciation: ${money(d.regular_depreciation_total)} (equipment ${money(d.equipment_regular_depreciation)} + prior MACRS ${money(d.prior_macrs_other)})`);
+  lines.push(`  Section 179: Elected ${money(d.sec179_elected)} · Carry-in ${money(d.sec179_carry_in)} · Allowed ${money(d.sec179_allowed)} · Carry-out ${money(d.sec179_carry_out)}`);
+  if (d.startup_amortization > 0) lines.push(`  Start-up amortization (IRC 195 / Line ${otherLine}): ${money(d.startup_amortization)}`);
+  const f = sheet.form_1040;
+  lines.push("", "Form 1040 / Schedule SE:");
+  lines.push(`  Schedule C Net Profit: ${money(f.schedule_c_net_profit)} · Other income: ${money(f.other_income)}`);
+  lines.push(`  Half SE deduction: ${money(f.half_se_deduction)} · NOL deduction: ${money(f.nol_deduction)} · AGI: ${money(f.agi)}`);
+  lines.push(`  Standard deduction: ${money(f.standard_deduction)} · QBI deduction: ${money(f.qbi_deduction)} · Taxable income: ${money(f.taxable_income)}`);
+  lines.push(`  Income tax: ${money(f.income_tax)} · SE tax: ${money(f.se_tax)} · Total tax: ${money(f.total_tax)}`);
+  lines.push(`  Estimates paid: ${money(f.estimates_paid)} · Balance due: ${money(f.balance_due)} · Refund: ${money(f.refund)}`);
+  const c = sheet.carryovers_out;
+  lines.push("", `Carryovers to ${sheet.tax_year + 1}:`);
+  lines.push(`  NOL: ${money(c.nol)} · QBI loss: ${money(c.qbi_loss)} · Sec 179: ${money(c.sec179)} · Home office: ${money(c.home_office)}`);
+  return lines.join("\n");
+}
+
+function EntrySheetCard({ sheet }) {
+  const [copied, setCopied] = useState(false);
+  const copySheet = async () => {
+    try {
+      await navigator.clipboard.writeText(formatEntrySheetText(sheet));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* clipboard unavailable in headless environments */
+    }
+  };
+  const h = sheet.form_8829;
+  const d = sheet.form_4562;
+  const otherLine = d.startup_amortization_line || sheet.other_expenses_line || (sheet.tax_year >= 2025 ? "27b" : "27a");
+  return (
+    <Card>
+      <CardBody className="flex flex-col gap-3 min-w-0" data-testid="entry-sheet">
+        <div className="flex flex-wrap items-center gap-2">
+          <strong className="flex-1 min-w-[200px]">{sheet.tax_year} FreeTaxUSA entry sheet</strong>
+          <Button variant="secondary" size="sm" onClick={copySheet}>{copied ? "Copied" : "Copy entry sheet"}</Button>
+          <Button variant="ghost" size="sm" onClick={() => window.print()}>Print</Button>
+        </div>
+        <div className="text-sm text-ink-secondary">
+          Copy these figures directly into FreeTaxUSA (Schedule C, Form 8829, Form 4562, and Schedule SE).
+        </div>
+        <div className="overflow-x-auto max-w-full">
+          <Table>
+            <THead>
+              <TR>
+                <TH>Schedule C line</TH>
+                <TH className="text-right">Amount</TH>
+              </TR>
+            </THead>
+            <TBody>
+              {sheet.schedule_c.lines.map((l, i) => (
+                <Row key={`es-${l.line}-${i}`} label={`Line ${l.line}: ${l.label}`} value={money(l.amount)} strong={["7", "28", "29", "31"].includes(l.line)} />
+              ))}
+            </TBody>
+          </Table>
+        </div>
+        {sheet.schedule_c.outside_gross_receipts > 0 && (
+          <div className="text-sm text-ink-secondary">
+            Line 1 breakdown: {money(sheet.schedule_c.books_gross_receipts)} portal books + {money(sheet.schedule_c.outside_gross_receipts)} outside gross receipts.
+          </div>
+        )}
+        {h && (
+          <div className="flex flex-col gap-1 text-sm">
+            <strong>Form 8829 Home Office ({h.method})</strong>
+            {h.method === "actual" && (
+              <div>
+                Office {h.sq_ft} sq ft / Home {h.home_sq_ft} sq ft ({h.business_pct}%) · Rent {money(h.rent)} · Utilities {money(h.utilities)} · Insurance {money(h.insurance)} · Other {money(h.other)}
+              </div>
+            )}
+            <div>
+              Current year {money(h.current_year_full)} · Carry-in {money(h.carry_in)} · Allowed {money(h.allowed)} · Carry-out {money(h.carry_out)}
+            </div>
+          </div>
+        )}
+        <div className="flex flex-col gap-1 text-sm">
+          <strong>Form 4562 Depreciation &amp; Section 179</strong>
+          <div>
+            Regular depreciation {money(d.regular_depreciation_total)} (equipment register {money(d.equipment_regular_depreciation)} + prior-year MACRS {money(d.prior_macrs_other)})
+          </div>
+          <div>
+            Section 179: Elected {money(d.sec179_elected)} · Carry-in {money(d.sec179_carry_in)} · Allowed {money(d.sec179_allowed)} · Carry-out {money(d.sec179_carry_out)}
+          </div>
+          {d.startup_amortization > 0 && (
+            <div>Start-up amortization (IRC 195, included in Line {otherLine}): {money(d.startup_amortization)}</div>
+          )}
+        </div>
+      </CardBody>
+    </Card>
+  );
+}
+
 function YearForm({ detail, disabled, busy, onSave, onDirty }) {
   const [form, setForm] = useState(() => formFrom(detail.row));
   useEffect(() => { setForm(formFrom(detail.row)); }, [detail]);
@@ -197,6 +325,21 @@ function YearForm({ detail, disabled, busy, onSave, onDirty }) {
         </Select>
         <Input aria-label="Other income" placeholder="Other income (wages, interest)" inputMode="decimal" className="flex-1 min-w-[180px]" disabled={disabled} value={form.other_income} onChange={set("other_income")} />
         <Input aria-label="Estimated payments made" placeholder="Estimated payments made" inputMode="decimal" className="flex-1 min-w-[180px]" disabled={disabled} value={form.estimates_paid} onChange={set("estimates_paid")} />
+      </div>
+      <strong>Outside sales &amp; filing adjustments (optional)</strong>
+      <div className="flex flex-wrap items-center gap-2">
+        {ADJUSTMENTS.map(([col, label, placeholder]) => (
+          <Input
+            key={col}
+            aria-label={label}
+            placeholder={placeholder}
+            inputMode="decimal"
+            className="flex-1 min-w-[200px]"
+            disabled={disabled}
+            value={form[col]}
+            onChange={set(col)}
+          />
+        ))}
       </div>
       <strong>Carried in from {detail.year - 1}</strong>
       {CARRY.map(([key, col, label]) => (
@@ -317,6 +460,8 @@ export default function ReturnTab() {
           )}
         </CardBody>
       </Card>
+
+      {ret?.entry_sheet && <EntrySheetCard sheet={ret.entry_sheet} />}
     </div>
   );
 }

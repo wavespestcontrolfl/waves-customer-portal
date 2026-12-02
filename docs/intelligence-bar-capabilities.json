@@ -43028,6 +43028,27 @@
         "review": "Staff session hardening (PR feat/security-admin-sessions-20261129): client/src/lib/adminAuth.js notifyServerLogout calls POST /api/admin/auth/logout with credentials: 'include' and keepalive before deleting waves_admin_token so the server revokes access + refresh jtis, clears HttpOnly cookies, and disconnects live sockets. Covered by server/tests/staff-session-revocation-refresh.test.js and client logout tests.",
         "reason": "Staff session sign-out transport helper; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
       }
+    },
+    {
+      "id": "31c65e1636052a7f1279f0c3",
+      "module": "tax",
+      "ui": {
+        "file": "client/src/pages/admin/tax/Form1099Tab.jsx",
+        "line": 318,
+        "handler": "saveTracking"
+      },
+      "operation": {
+        "method": "PUT",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "baselineFingerprint": "gqfpdtDRyNuctjkf7Ucq925TJv5uODej9B31_y1PCPE",
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "gqfpdtDRyNuctjkf7Ucq925TJv5uODej9B31_y1PCPE",
+      "exception": {
+        "review": "Tax Step 3 1099 W-9/filing tracker (under GATE_BANK_IMPORT); server/tests/admin-tax-worksheets-routes.test.js + tax-worksheets.test.js + client Form1099Tab.test.jsx",
+        "reason": "New admin Tax > Reports > 1099s PUT /admin/tax/worksheets/1099/payee status save (W-9 status, entity type, legal name, filed date in tax_1099_payees). The Intelligence Bar has no 1099 tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT; $0 local tracking only, nothing sent or filed."
+      }
     }
   ],
   "backend": {

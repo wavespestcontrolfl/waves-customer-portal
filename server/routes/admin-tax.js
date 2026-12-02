@@ -3601,4 +3601,12 @@ router.get('/worksheets/1099', async (req, res, next) => {
   try { res.json(await worksheets.form1099List(req.query.year)); } catch (err) { sharedBillsError(err, res, next); }
 });
 
+router.put('/worksheets/1099/payee', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const saved = await worksheets.upsert1099PayeeStatus(body.tax_year ?? req.query.year, body);
+    res.json(saved);
+  } catch (err) { sharedBillsError(err, res, next); }
+});
+
 module.exports = router;
