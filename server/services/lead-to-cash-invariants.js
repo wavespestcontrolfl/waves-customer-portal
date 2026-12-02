@@ -261,6 +261,8 @@ const DETECTORS = Object.freeze([
            )
           WHERE (s.is_active = false OR s.is_archived = true)
             AND ss.status NOT IN ('completed', 'cancelled', 'skipped')
+            -- Uncommitted temporary slot holds are not committed customer visits.
+            AND NOT (ss.customer_id IS NULL AND ss.reservation_expires_at IS NOT NULL)
             AND ss.scheduled_date >= ?
           GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
           ORDER BY upcoming DESC`,
