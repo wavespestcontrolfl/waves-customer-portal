@@ -16109,14 +16109,13 @@ const CallRecordingProcessor = {
             }
           }
 
-          if (!isMarinTranscriptOnlyCall) {
-            newsletterCandidate = {
-              customerId,
-              email: extracted.email,
-              firstName: capitalizeName(extracted.first_name),
-              lastName: extracted.last_name ? capitalizeName(extracted.last_name) : null,
-            };
-          }
+          newsletterCandidate = {
+            customerId,
+            email: extracted.email,
+            firstName: capitalizeName(extracted.first_name),
+            lastName: extracted.last_name ? capitalizeName(extracted.last_name) : null,
+          };
+          if (isMarinTranscriptOnlyCall) newsletterCandidate = null;
         } catch (err) {
           logger.error(`[call-proc] Customer creation failed: ${err.message}`);
         }
@@ -24068,7 +24067,9 @@ const CallRecordingProcessor = {
           // Neither card-request path runs for a dispute-held reuse: no
           // "secure your appointment" link and no auto-secure while the
           // address is unresolved (codex r11 P1).
-          if (!isMarinTranscriptOnlyCall && scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview && !v2SmsBlocked && !holdImpliedSmsLeg) {
+          if (scheduledServiceId && isMarinTranscriptOnlyCall) {
+            logger.info(`[call-proc] Skipping card-request SMS for Marin AI call ${maskSid(callSid)} (post-call zero-comms mode)`);
+          } else if (scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview && !v2SmsBlocked && !holdImpliedSmsLeg) {
             // Durable clearance record (codex #3234 r3): this exact guard IS
             // the call-level SMS clearance decision, and nothing else
             // persists it — the pre-visit card backstop keys on this stamp
@@ -24936,7 +24937,8 @@ const CallRecordingProcessor = {
     if (CALL_EXTRACTION_V2_DRIVES_ROUTING && v2ApprovedExtraction && extracted.appointment_confirmed) {
       const bookedServiceId = appointmentResult?.scheduledServiceId || null;
       // Held bookings already opened their own reason-specific card above.
-      const heldReasons = new Set(['existing_appointment_same_date', 'ambiguous_existing_appointment', 'auto_booking_previously_cancelled', 'open_reservice_callback_exists', 'reservice_eligibility_lapsed', 'reservice_property_uncovered', 'on_file_proof_customer_mismatch', 'arranger_slot_elapsed_pre_insert', 'makeup_move_applied', 'marin_live_handles_booking']);
+      const heldReasons = new Set(['existing_appointment_same_date', 'ambiguous_existing_appointment', 'auto_booking_previously_cancelled', 'open_reservice_callback_exists', 'reservice_eligibility_lapsed', 'reservice_property_uncovered', 'on_file_proof_customer_mismatch', 'arranger_slot_elapsed_pre_insert', 'makeup_move_applied']);
+      if (isMarinTranscriptOnlyCall) heldReasons.add('marin_live_handles_booking');
       // The house-number hold has its own card only when that card actually
       // landed (a thrown insert or a lost claim holds the booking without
       // one) — otherwise the fallback card below is the call's only

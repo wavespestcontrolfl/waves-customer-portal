@@ -1131,7 +1131,7 @@ async function stagePromises(conn) {
   if (mode() === 'off') return 0;
   const rows = await conn('call_commitments as cc').join('call_log as cl', 'cl.id', 'cc.call_log_id')
     .where({ 'cc.kind': KIND, 'cc.party': 'waves', 'cc.status': 'open' })
-    .whereRaw("NOT (cl.answered_by = 'ai_agent' AND COALESCE(cl.recording_url, '') = '' AND cl.transcription_provider = 'conversation_relay')")
+    .whereRaw("NOT (COALESCE(cl.answered_by, '') = 'ai_agent' AND COALESCE(cl.recording_url, '') = '' AND COALESCE(cl.transcription_provider, '') = 'conversation_relay')")
     // A staff Confirm ('confirmed') is an affirmative review, not a claim
     // on the row — it must stay eligible for staging exactly like a
     // never-touched (NULL) commitment; only a genuinely terminal

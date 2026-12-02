@@ -118,8 +118,9 @@ describe('Zero-comms & no-double-booking boundary for Marin AI calls', () => {
     expect(src).toContain('if (!isMarinTranscriptOnlyCall && voicemailLeadPath && leadId)');
     expect(src).toContain("} else if (isMarinTranscriptOnlyCall) {");
     expect(src).toContain("skippedReason: 'marin_live_handles_booking'");
-    expect(src).toContain("'marin_live_handles_booking'");
-    expect(src).toContain('if (!isMarinTranscriptOnlyCall && scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview && !v2SmsBlocked && !holdImpliedSmsLeg)');
+    expect(src).toContain("if (isMarinTranscriptOnlyCall) heldReasons.add('marin_live_handles_booking');");
+    expect(src).toContain('if (scheduledServiceId && isMarinTranscriptOnlyCall) {');
+    expect(src).toContain('if (isMarinTranscriptOnlyCall) newsletterCandidate = null;');
     expect(src).toContain("smsSkippedReason: 'marin_post_process_no_comms'");
     expect(src).toContain("beehiivResult = { skipped: 'marin_post_process_no_comms' }");
     expect(src).toContain('if (!isMarinTranscriptOnlyCall && !newsletterCandidate');
@@ -253,10 +254,10 @@ describe('Zero-comms & no-double-booking boundary for Marin AI calls', () => {
     }, createdAfter, now)).toEqual({ eligible: true, reason: null });
 
     const fulfillSrc = fs.readFileSync(require.resolve('../services/call-promise-auto-fulfill'), 'utf8');
-    expect(fulfillSrc).toContain("NOT (cl.answered_by = 'ai_agent' AND COALESCE(cl.recording_url, '') = '' AND cl.transcription_provider = ?)");
+    expect(fulfillSrc).toContain("NOT (COALESCE(cl.answered_by, '') = 'ai_agent' AND COALESCE(cl.recording_url, '') = '' AND COALESCE(cl.transcription_provider, '') = ?)");
 
     const reschedSrc = fs.readFileSync(require.resolve('../services/reschedule-link-promises'), 'utf8');
-    expect(reschedSrc).toContain("NOT (cl.answered_by = 'ai_agent' AND COALESCE(cl.recording_url, '') = '' AND cl.transcription_provider = 'conversation_relay')");
+    expect(reschedSrc).toContain("NOT (COALESCE(cl.answered_by, '') = 'ai_agent' AND COALESCE(cl.recording_url, '') = '' AND COALESCE(cl.transcription_provider, '') = 'conversation_relay')");
     expect(reschedSrc).toContain("return { reason: 'marin_ai_post_process_no_comms' }");
   });
 });
