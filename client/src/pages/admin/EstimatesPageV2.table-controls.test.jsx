@@ -358,3 +358,29 @@ it("preserves supported deep-link filters such as ?filter=won on mobile mount", 
   await screen.findByText("Won Customer");
   expect(screen.queryByText("Still Sent Customer")).not.toBeInTheDocument();
 });
+
+it("matches raw status deep-link filters such as ?filter=accepted on desktop", async () => {
+  const acceptedRow = {
+    ...ESTIMATES[0],
+    id: "accepted-1",
+    status: "accepted",
+    customerName: "Accepted Desktop Customer",
+  };
+  const declinedRow = {
+    ...ESTIMATES[1],
+    id: "declined-1",
+    status: "declined",
+    customerName: "Declined Desktop Customer",
+  };
+  fetch.mockImplementation(async (url, opts = {}) => {
+    const parsed = new URL(String(url), "http://fixture.invalid");
+    if (parsed.pathname === "/api/admin/estimates" && (!opts.method || opts.method === "GET")) {
+      return response({ estimates: [acceptedRow, declinedRow], truncated: false });
+    }
+    return response({ resolved: 0, drafted: 0, sources: [] });
+  });
+
+  renderPage("/admin/pipeline?tab=estimates&filter=accepted", 1440);
+  await screen.findByText("Accepted Desktop Customer");
+  expect(screen.queryByText("Declined Desktop Customer")).not.toBeInTheDocument();
+});
