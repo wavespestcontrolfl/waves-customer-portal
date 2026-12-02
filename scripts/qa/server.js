@@ -54,16 +54,23 @@ S3Client.prototype.send = async function (command) {
 };
 
 const Twilio = require('../../server/services/twilio');
-let verification = null;
+const allowedPhones = new Set([fixture.phone, fixture.cancelPhone].filter(Boolean));
+const phoneCustomerIds = new Map([
+  [fixture.phone, fixture.customerId],
+  ...(fixture.cancelPhone ? [[fixture.cancelPhone, fixture.cancelCustomerId]] : []),
+]);
+const verifications = new Map();
 Twilio.sendVerificationCode = async (phone) => {
-  if (phone !== fixture.phone) throw new Error('Only the synthetic customer may receive QA verification');
-  verification = { code: require('node:crypto').randomInt(100000, 1000000).toString(), expires: Date.now() + 60000 };
-  capture('verification', { code: verification.code });
+  if (!allowedPhones.has(phone)) throw new Error('Only synthetic QA customers may receive QA verification');
+  const entry = { code: require('node:crypto').randomInt(100000, 1000000).toString(), expires: Date.now() + 60000 };
+  verifications.set(phone, entry);
+  capture('verification', { phone, code: entry.code });
   return { success: true, status: 'pending' };
 };
 Twilio.checkVerificationCode = async (phone, code) => {
-  const success = phone === fixture.phone && verification?.code === code && verification.expires > Date.now();
-  if (success) verification = null;
+  const entry = verifications.get(phone);
+  const success = allowedPhones.has(phone) && entry?.code === code && entry.expires > Date.now();
+  if (success) verifications.delete(phone);
   return { success, status: success ? 'approved' : 'pending' };
 };
 // Intercept the SDK's HTTP transport, preserving the real send policy,
@@ -73,12 +80,12 @@ RequestClient.prototype.request = async function (options) {
   const url = new URL(options.uri);
   const payload = options.data;
   if (url.hostname !== 'api.twilio.com' || options.method.toUpperCase() !== 'POST' ||
-      !url.pathname.endsWith('/Messages.json') || payload.To !== fixture.phone) {
+      !url.pathname.endsWith('/Messages.json') || !allowedPhones.has(payload.To)) {
     throw new Error('QA blocked an unexpected Twilio transport request');
   }
   const sid = `SM${require('node:crypto').randomBytes(16).toString('hex')}`;
   // The body lets a journey prove the words sent. The capture file stays private (mode 0600, never uploaded).
-  capture('sms', { sid, customerId: fixture.customerId, to: payload.To, body: payload.Body, hasMedia: !!payload.MediaUrl });
+  capture('sms', { sid, customerId: phoneCustomerIds.get(payload.To) || fixture.customerId, to: payload.To, body: payload.Body, hasMedia: !!payload.MediaUrl });
   return { statusCode: 201, headers: {}, body: { sid, status: 'queued', to: payload.To,
     from: payload.From, body: payload.Body, num_segments: '1', num_media: '0', error_code: null } };
 };

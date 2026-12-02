@@ -729,9 +729,16 @@ function anthropicRequest({ model, system, text, images, documents, tools, jsonM
   // it at ~0.1x input price; prompts under the model's cacheable minimum
   // are silently not cached — harmless. `cacheTtl: '1h'` keeps the entry an
   // hour instead of 5 minutes (a 2x write instead of 1.25x): for lanes whose
-  // calls often come 5 to 60 minutes apart.
-  const cacheControl = cacheTtl === '1h' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
-  if (system) req.system = [{ type: 'text', text: system, cache_control: cacheControl }];
+  // calls often come 5 to 60 minutes apart. `cacheTtl: 'none'` sends `system`
+  // as a plain string with no breakpoint, for infrequent lanes whose writes expire unread.
+  if (system) {
+    if (cacheTtl === 'none') {
+      req.system = system;
+    } else {
+      const cacheControl = cacheTtl === '1h' ? { type: 'ephemeral', ttl: '1h' } : { type: 'ephemeral' };
+      req.system = [{ type: 'text', text: system, cache_control: cacheControl }];
+    }
+  }
   if (tools) req.tools = tools;
   const outputConfig = {};
   if (jsonMode && jsonSchema) outputConfig.format = { type: 'json_schema', schema: anthropicSchema(jsonSchema) };
@@ -850,7 +857,8 @@ async function callAnthropic({ model, system, text, images = [], documents = [],
  * payload: { system, text, images, documents, audio (Gemini only: [{ mimeType, data }], base64),
  *            jsonMode, jsonSchema, maxTokens, tools, temperature,
  *            thinkingLevel (Gemini), reasoningEffort (OpenAI), cacheTtl (Anthropic: '1h'
- *            caches the system prompt for an hour, else 5 minutes), anthropicClient, laneId,
+ *            caches the system prompt for an hour, 'none' disables system caching,
+ *            else 5 minutes), anthropicClient, laneId,
  *            promptVersion } (`anthropicClient` supports
  *            existing injected clients and deterministic tests without bypassing
  *            the router; laneId / promptVersion only label the call-ledger row).

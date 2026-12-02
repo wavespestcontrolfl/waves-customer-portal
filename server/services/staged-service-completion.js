@@ -26,7 +26,7 @@ const COMPLETED_OR_CANCELLED = new Set(['completed', 'cancelled']);
 
 function isUndoSendGateLive() {
   const gates = require('../config/feature-gates');
-  return typeof gates.fastCompleteUndoSendLive === 'function' && gates.fastCompleteUndoSendLive();
+  return gates.fastCompleteUndoSendLive();
 }
 
 function parseJsonObject(value) {

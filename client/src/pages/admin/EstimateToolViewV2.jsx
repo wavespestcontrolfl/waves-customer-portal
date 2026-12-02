@@ -142,7 +142,7 @@ const TRENCHING_PRODUCT_META = {
 
 const PRE_SLAB_PRODUCT_OPTIONS = [
   { value: "termidor_sc", label: "Termidor SC - Fipronil, premium non-repellent" },
-  { value: "taurus_sc", label: "Taurus SC - Fipronil, standard non-repellent" },
+  { value: "taurus_sc", label: "Taurus SC (or Navigator SC) - Fipronil, standard non-repellent" },
   // bifen_it is the same bottle as talstar_p (owner 2026-10-25; LESCO Crosscheck Plus since 2026-11-18), so it is listed once.
   { value: "talstar_p", label: "Crosscheck Plus - Bifenthrin, repellent barrier" },
 ];
@@ -214,6 +214,22 @@ export function clearPriorBottleLabelChecks(savedInputs, form) {
   return { form: next, cleared: stale.filter(({ serviceField }) => !!form[serviceField]).map(({ name }) => name) };
 }
 
+const PRE_SLAB_WARRANTY_BASE_SQFT = 2500;
+const PRE_SLAB_WARRANTY_EXTENDED_BASE_PRICE = 170;
+const PRE_SLAB_WARRANTY_EXTRA_PER_1000_SQFT = 50;
+
+export function preSlabExtendedWarrantyOptionLabel(preslabSqft, preSlabLargeRulesActive) {
+  if (!preSlabLargeRulesActive) return `Extended 5-yr (+$${PRE_SLAB_WARRANTY_EXTENDED_BASE_PRICE})`;
+  const sqFt = Number(preslabSqft);
+  if (Number.isFinite(sqFt) && sqFt > PRE_SLAB_WARRANTY_BASE_SQFT) {
+    const price = PRE_SLAB_WARRANTY_EXTENDED_BASE_PRICE +
+      Math.ceil((sqFt - PRE_SLAB_WARRANTY_BASE_SQFT) / 1000) * PRE_SLAB_WARRANTY_EXTRA_PER_1000_SQFT;
+    return `Extended 5-yr (+$${price})`;
+  }
+  if (Number.isFinite(sqFt) && sqFt > 0) return `Extended 5-yr (+$${PRE_SLAB_WARRANTY_EXTENDED_BASE_PRICE})`;
+  return `Extended 5-yr (+$${PRE_SLAB_WARRANTY_EXTENDED_BASE_PRICE}, scales >2,500 sf)`;
+}
+
 const PRE_SLAB_JOB_CONTEXT_OPTIONS = [
   { value: "standalone", label: "Standalone one-off job" },
   { value: "builderBatch", label: "Builder batch / same site" },
@@ -226,8 +242,8 @@ const PRE_SLAB_PRODUCT_META = {
     config: "78 oz @ $174.72 | 0.8 oz / 10 sqft | 100 sqft usage steps + contextual minimum",
   },
   taurus_sc: {
-    warning: "Value fipronil non-repellent pre-slab treatment. Confirm label rate and product configuration.",
-    config: "78 oz @ $95.00 | 0.8 oz / 10 sqft | 100 sqft usage steps + contextual minimum",
+    warning: "Value fipronil non-repellent pre-slab treatment (Taurus SC / Navigator SC). Confirm label rate and product configuration.",
+    config: "78 oz @ $86.63 (inventory price) | 0.8 oz / 10 sqft | 100 sqft usage steps + contextual minimum",
   },
   bifen_it: {
     warning: "Bifenthrin repellent barrier (LESCO Crosscheck Plus, EPA 10404-120). Confirm the Crosscheck Plus label supports pre-construction subterranean termite treatment.",
@@ -2077,6 +2093,43 @@ function TermiteResidentialControls({ form, termiteRentalAvailable }) {
         </Field>
       )}
     </>
+  );
+}
+
+function PreSlabWarrantyField({ form, estimate, preSlabLargeRulesAvailable }) {
+  const preSlabItems = estimate?.oneTime?.items || [];
+  const preSlabSpecItems = estimate?.oneTime?.specItems || [];
+  const preSlabLine = [...preSlabItems, ...preSlabSpecItems]
+    .find((item) => item?.service === "pre_slab_termiticide" || item?.service === "pre_slab_termidor");
+  const largeRulesActiveForLabel = typeof preSlabLine?.preSlabLargeRules === "boolean"
+    ? preSlabLine.preSlabLargeRules
+    : preSlabLargeRulesAvailable;
+  return (
+    <Field label="Warranty" id="estimate-preslabWarranty" className="mb-4">
+      <SelectV2
+        k="preslabWarranty"
+        options={[
+          { value: "NONE", label: "No warranty (addition to an existing building only)" },
+          { value: "BASIC", label: "Basic 1-yr (included)" },
+          {
+            value: "EXTENDED",
+            label: preSlabExtendedWarrantyOptionLabel(
+              parsePositiveNumber(form.preslabSqft),
+              largeRulesActiveForLabel,
+            ),
+          },
+        ]}
+      />
+    </Field>
+  );
+}
+
+function PreSlabLargeAdvisory({ preslabSqft }) {
+  if (!(parsePositiveNumber(preslabSqft) > 5000)) return null;
+  return (
+    <div className="mb-2 rounded-xs border-hairline border-amber-300 bg-amber-50 px-2.5 py-2 text-14 text-amber-800 leading-snug">
+      Large slab (&gt;5,000 sq ft): verify footings, penetrations, pour count, final exterior perimeter, and commercial warranty terms before sending.
+    </div>
   );
 }
 
@@ -4164,6 +4217,9 @@ export default function EstimateToolViewV2({
   // Bora-Care attic v2 availability (GATE_BORACARE_ATTIC_V2, owner 2026-11-28).
   // Read from the same lawn_pricing_v2 startup fetch; explicit true only.
   const [boraCareAtticV2Available, setBoraCareAtticV2Available] = useState(false);
+  // Pre-slab large-slab accuracy rules (GATE_PRESLAB_LARGE_RULES, owner 2026-12-02).
+  // Read from the same lawn_pricing_v2 startup fetch and updated from /calculate-estimate.
+  const [preSlabLargeRulesAvailable, setPreSlabLargeRulesAvailable] = useState(false);
   const [estimatorNewServicesV1Available, setEstimatorNewServicesV1Available] = useState(false);
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
@@ -4197,6 +4253,7 @@ export default function EstimateToolViewV2({
           // the lookup, calculate and reopen responses keep setting the exact value.
           if (row?.poolCageTwoSizes === true) setCageTwoSizes(true);
           if (row?.boraCareAtticV2 === true) setBoraCareAtticV2Available(true);
+          if (row?.preSlabLargeRules === true) setPreSlabLargeRulesAvailable(true);
           if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
           setAreaAddOnCatalog(readAreaAddOnCatalog(row));
@@ -5620,6 +5677,7 @@ export default function EstimateToolViewV2({
         return null;
       }
       setBoraCareAtticV2Available(serverBoraCareV2Live);
+      setPreSlabLargeRulesAvailable(Boolean(result.preSlabLargeRules));
 
       // Stash the exact engine request so the server can replay it on save and
       // be the authority on the persisted price (Decision #2). This is the same
@@ -8631,16 +8689,11 @@ export default function EstimateToolViewV2({
                             placeholder="Admin-entered"
                           />
                         </Field>{" "}
-                        <Field label="Warranty" id="estimate-preslabWarranty" className="mb-4">
-                          <SelectV2
-                            k="preslabWarranty"
-                            options={[
-                              { value: "NONE", label: "No warranty (addition to an existing building only)" },
-                              { value: "BASIC", label: "Basic 1-yr (included)" },
-                              { value: "EXTENDED", label: "Extended 5-yr (+$200)" },
-                            ]}
-                          />
-                        </Field>{" "}
+                        <PreSlabWarrantyField
+                          form={form}
+                          estimate={estimate}
+                          preSlabLargeRulesAvailable={preSlabLargeRulesAvailable}
+                        />{" "}
                       </div>{" "}
                       <Field label="Builder Volume" id="estimate-preslabVolume" className="mb-4">
                         <SelectV2
@@ -8662,6 +8715,7 @@ export default function EstimateToolViewV2({
                         k="preslabLabelConfirmed"
                         label="Label rate and finished dilution confirmed"
                       />
+                      <PreSlabLargeAdvisory preslabSqft={form.preslabSqft} />
                       <div className="text-14 text-zinc-600 leading-snug mb-1">
                         Certificate of Compliance required. {(PRE_SLAB_PRODUCT_META[form.preslabProductKey] || PRE_SLAB_PRODUCT_META.termidor_sc).warning}
                       </div>

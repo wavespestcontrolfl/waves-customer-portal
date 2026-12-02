@@ -2409,7 +2409,7 @@ describe('public-quote resolveEntryChannel allowlist', () => {
 // territory. One-time regex/JIT setup is exercised before measurement below.
 // Inputs are sized to the real caps (12 history turns × 600 chars, a
 // 2000-char message, a 600-char reply) with repetitive adversarial shapes.
-describe('topic routing (GATE_ASK_WAVES_TOPIC_ROUTING)', () => {
+describe('topic routing', () => {
   // What the visitor asked decides: a medical-emergency, product-safety or
   // re-entry question gets reviewed copy, never the model's own words. The
   // model's `topic` is the only routing signal — no regex floor on the
@@ -2419,31 +2419,15 @@ describe('topic routing (GATE_ASK_WAVES_TOPIC_ROUTING)', () => {
   const withTopic = (topic, extra = {}) => ({ reply: neutral, intent: 'question', service_keys: [], ready_for_quote: false, topic, ...extra });
   const LABEL_COPY = /label directions/;
   const VET = /veterinarian or an emergency animal hospital/;
-  beforeEach(() => { process.env.GATE_ASK_WAVES_TOPIC_ROUTING = 'true'; });
-  afterEach(() => { delete process.env.GATE_ASK_WAVES_TOPIC_ROUTING; });
 
-  test('the model gets the topic rules and field only while the gate is on', async () => {
+  test('the model gets the topic rules and field', async () => {
     dispatchWithFallback.mockResolvedValue(chainOk(withTopic('none'), 'openai'));
     await processIntakeMessage({ message: 'Do you treat for roaches?' });
-    const [, on] = dispatchWithFallback.mock.calls[0];
-    expect(on.jsonSchema.required).toContain('topic');
-    expect(on.jsonSchema.required).toContain('language');
-    expect(on.system).toContain('LANGUAGE (the language field)');
-    expect(on.system).toContain('TOPIC (the topic field)');
-
-    delete process.env.GATE_ASK_WAVES_TOPIC_ROUTING;
-    dispatchWithFallback.mockClear();
-    dispatchWithFallback.mockResolvedValue(chainOk(withTopic('none'), 'openai'));
-    await processIntakeMessage({ message: 'Do you treat for roaches?' });
-    const [, off] = dispatchWithFallback.mock.calls[0];
-    expect(off.jsonSchema).toBe(_internals.INTAKE_SCHEMA);
-    expect(off.system).not.toContain('TOPIC (the topic field)');
-  });
-
-  test('with the gate off, the model topic is ignored', () => {
-    delete process.env.GATE_ASK_WAVES_TOPIC_ROUTING;
-    expect(normalizeIntakeResult(withTopic('product_safety'), 'openai', 'Is it ok for my kids?').reply).toBe(neutral);
-    expect(normalizeIntakeResult(withTopic('medical_emergency'), 'openai', 'My dog is acting strange').reply).toBe(neutral);
+    const [, call] = dispatchWithFallback.mock.calls[0];
+    expect(call.jsonSchema.required).toContain('topic');
+    expect(call.jsonSchema.required).toContain('language');
+    expect(call.system).toContain('LANGUAGE (the language field)');
+    expect(call.system).toContain('TOPIC (the topic field)');
   });
 
   test.each([
@@ -2624,14 +2608,14 @@ describe('intake chokepoint worst-case latency (#4905)', () => {
     expect(shapeMs[index]).toBeLessThan(50);
   });
 
-  test('topic routing (gate on) stays well under budget for every topic', () => {
+  test('topic routing stays well under budget for every topic', () => {
     const inputs = [];
     for (const unit of shapes.concat(['is it safe for my ', 'when can the kids go back '])) {
       const msg = fill(unit, 2000);
       const ctx = [...Array(12).fill(fill(unit, 600)), msg].join('\n');
       for (const topic of ['none', 'product_safety', 'reentry_timing', 'medical_emergency']) inputs.push({ reply: fill(unit, 600), ctx, msg, topic });
     }
-    expect(Math.max(...timeInFreshProcess(inputs, { ...process.env, GATE_ASK_WAVES_TOPIC_ROUTING: 'true' }))).toBeLessThan(50);
+    expect(Math.max(...timeInFreshProcess(inputs))).toBeLessThan(50);
   });
 
   test('stays under budget for seeded random mixes of the matchers\' own vocabulary', () => {

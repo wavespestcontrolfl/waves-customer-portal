@@ -711,8 +711,7 @@ deletes it from every non-live render (PDF, static, sms_preview), the same
 staleness rule as `nextAppointment`. No new route and no write; auth, headers
 and rate limits are unchanged.
 
-Report near-you line (owner ask 2026-09-28, "lawn only"):
-`GATE_REPORT_NEAR_YOU` (off unless exactly `true`, read at startup). On, the
+Report near-you line (owner ask 2026-09-28, "lawn only", always on): the
 LIVE service-report payload (`/api/reports/:token/data` only — the one caller
 that opts in with `nearYou: true`; the `/ask` Q&A build and every other build
 neither read nor carry it) may carry `nearYou: { city, pest }` on a LAWN report
@@ -3357,6 +3356,8 @@ their stored rows. On 2026-11-19 no open sent or viewed estimate held a slab
 or trench service. A send snapshot that serves as sent is unchanged. No new
 quote-required reason.
 
+Pre-slab large-slab rules (`GATE_PRESLAB_LARGE_RULES`, owner 2026-12-02, dark / strict `'true'`, read at call time via `preSlabLargeRulesLive()`): on NEW pre-slab quotes (`<= 5,000 sf` treatment unchanged), slabs `> 5,000 sf` use a rig-paced labor curve (`2,200 sf/hr`, `16h` cap) and `$0.12/sf` treatment floor (scaled proportionally by `5+` / `10+` builder volume discounts unless custom floors override), extended 5-year warranty scales above `2,500 sf` (`$170 + $50 per 1,000 sf` rounded up), and size `> 5,000 sf` emits only a non-blocking warning (never `manualReviewReasons` or `quoteRequired`). Public replay (`GET /:token/data`, `PUT /accept`, customer view) and staff revisions of unchanged pre-slab lines preserve the quote's original era byte-identically across gate flips via server-owned `preSlabLargeRulesReplay` / `sendSnapshot.preSlabLargeRules` (never accepted from client payloads via `sanitizeClientIdentityFields`); a fresh unpinned quote or changed pre-slab inputs follow the live gate. No new public route error codes or blocking reasons.
+
 Termite annual plan sign-before-pay (dark behind `GATE_TERMITE_ANNUAL_PLAN`,
 or an annual-plan offer already delivered before the gate turned off): a
 `prepay_annual` accept of the Subterranean Termite Protection annual plan
@@ -4486,13 +4487,11 @@ visit's assessment carries the marker, so a legacy visit keeps its stored PDF.
 With the gate off, or on a visit without the marker, the payload and the
 signature are byte-identical to before.
 
-`GATE_LAWN_REPORT_PHOTO_FINDINGS` (dark; effective only while
-`GATE_LAWN_REPORT_PHOTO_SET` is also live and a `photoSet` exists), "What the
+Whenever `GATE_LAWN_REPORT_PHOTO_SET` is live and a `photoSet` exists, "What the
 photos showed" (`reportV2.photoFindings`): `[{ label, photos: [{ url, label }],
 confirm? }]`, at most 4 findings. The key exists only where a block was built
 and is an empty list when every finding is hidden by its card; it is never on
-`lawnAssessment`. Off, the payload and the PDF cache key are byte-identical to
-`GATE_LAWN_REPORT_PHOTO_SET` alone, and the run is never read. On, it is built
+`lawnAssessment`. It is built
 only from the visit's CURRENT confirmed assessment's reviewed run
 (`lawn_assessment_runs.reviewed_at` set), from `reviewed_findings` the technician
 kept (the same keep rule as the tip ranking, `keptRunRows` in `tip-library.js`).
@@ -6780,10 +6779,8 @@ The check is the intake-local topic chokepoint in `ask-waves-intake.js`
 `reentrySafetyClaimFinding` is deliberately NOT called on this per-turn path
 (its worst case blocks the event loop, #4905). Safety wording is judged by
 topic, not grammatical subject, so it over-blocks by design.
-With `GATE_ASK_WAVES_TOPIC_ROUTING` on (dark; read at call time through
-`askWavesTopicRoutingLive()`), the model also returns a `topic`
-(`medical_emergency` / `product_safety` / `reentry_timing` / `none`; the field
-and its rules are sent only while the gate is on), and routing on that topic
+The model also returns a `topic`
+(`medical_emergency` / `product_safety` / `reentry_timing` / `none`), and routing on that topic
 runs before the claim chokepoint:
 - `medical_emergency` → the emergency script (no quote CTA). Poison Control /
   veterinary lines follow the visitor's words as in `emergencyGuidance`, and
@@ -6803,12 +6800,10 @@ runs before the claim chokepoint:
   care; otherwise a claim gets the reviewed label copy and price talk the
   price redirect. There is no regex floor on the visitor's words: routing
   follows the model's classification only.
-The model also returns `language` (`en` / `es`, the language of its reply,
-sent only while the gate is on); the reviewed copy follows it, and a missing
-value falls back to the Spanish-word detector on the visitor's active message,
-then the reply.
-The provider-failure fallback is unchanged (there is no model topic). Gate off:
-prompt, schema and replies are unchanged.
+The model also returns `language` (`en` / `es`, the language of its reply);
+the reviewed copy follows it, and a missing value falls back to the
+Spanish-word detector on the visitor's active message, then the reply.
+The provider-failure fallback has no model topic and stays unchanged.
 With `GATE_ASK_WAVES_EMERGENCY_CHECK` on (dark; `askWavesEmergencyCheckLive()`,
 #4899), every turn also runs a second opinion on `TEXT_POLICIES.fastStructured`,
 started alongside the answer (the answer waits for it at most 1.5 s after it is
@@ -7661,21 +7656,6 @@ season copy from it and never derives an interval itself. The `cadence`
 interval line and projected `months` the entry carried from #3755 were
 dropped on 2026-09-06 once the page stopped reading them (owner
 2026-09-05: education, not a schedule).
-`/data` carries an optional top-level `lawnLimits` block behind
-`GATE_ESTIMATE_LAWN_LIMITS` (prod dark): `{ heading, paragraphs: [{ key,
-text }] }` on a recurring lawn estimate only. `key` is `always`, one grass
-name (carpetgrass, bahiagrass, bermudagrass, torpedograss, dallisgrass) or
-`virus_streaks`, from the customer's turf profile flags. Fixed owner copy
-(`services/estimate-lawn-limits.js`), no prices, no customer data. The key is
-ABSENT with the gate off and on any non-lawn estimate. The React page and the
-browser-rendered PDF print it as given; the legacy server page and the pdfkit
-PDF print the same module's text.
-An accepted, declined, expired or otherwise terminal estimate carries only the
-block stored in `estimate_data.lawnLimitsAtAccept` when it was accepted (absent
-if none was stored), never the live profile.
-`/data` also carries `lawnLimitsHash` beside the block; `PUT /:token/accept` takes it back as
-`lawnLimitsHash` and answers 409 `LAWN_LIMITS_STALE` when the live block's hash differs
-(gate on only; no block on both sides matches).
 `/data` carries an optional top-level `beforeYouBook` block: `{ title, sections: [{ key,
 heading, lines: [text] }], closing: text|null }`, the answer-book sections that apply
 to this estimate, already chosen and trimmed to one printed page by
@@ -8208,9 +8188,9 @@ link `PUT /api/admin/timetracking/technicians/:id/google-signin` is not public
 (staff bearer + `requireAdmin`; 404 while dark).
 `/.well-known/apple-app-site-association` + `/.well-known/assetlinks.json`
 (static universal-link association JSON for the native app shell — no auth,
-no PII, no request-derived content. **Both 404 behind GATE_UNIVERSAL_LINKS**;
-AASA also requires a team ID (`APPLE_TEAM_ID`/`APNS_TEAM_ID`), assetlinks
-also requires `ANDROID_ASSETLINKS_SHA256`. The AASA path list MUST keep
+no PII, no request-derived content):
+AASA requires a team ID (`APPLE_TEAM_ID`/`APNS_TEAM_ID`), assetlinks
+requires `ANDROID_ASSETLINKS_SHA256` (each 404s when its identity env is missing). The AASA path list MUST keep
 `/admin/*`, `/tech/*`, `/api/*` excluded — the shell is customer-only and
 API/PDF responses must never be claimed by the app. It also excludes the
 browser-only pages (`/card`, `/careers`, `/h`, `/nh`, `/help`, `/newsletter`, `/rv`, the roots

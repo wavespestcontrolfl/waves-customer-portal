@@ -1326,6 +1326,7 @@ ${tone ? `Tone: ${tone}` : ''}${eventBlock}`;
     maxTokens: NEWSLETTER_WRITE_MAX_TOKENS,
     timeoutMs,
     jsonMode: true,
+    cacheTtl: 'none',
     system: systemPrompt,
     text: userPrompt,
   }, { reserveFallbackBudget: true });

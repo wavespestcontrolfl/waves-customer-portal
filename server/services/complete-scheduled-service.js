@@ -3555,7 +3555,7 @@ async function refuseIfActiveStagedHold(lockTrx, serviceId, completionInput) {
   if (!activeHold) {
     const rawKey = completionInput?.idempotencyKey ?? completionInput?.body?.idempotencyKey;
     const key = typeof rawKey === 'string' ? rawKey.trim().slice(0, 120) : '';
-    if (!key || typeof stagedSvc.findCancelledStageByKey !== 'function') return null;
+    if (!key) return null;
     const cancelledStage = await stagedSvc.findCancelledStageByKey({
       knex: lockTrx,
       scheduledServiceId: serviceId,
@@ -7777,7 +7777,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
               correctionPreservedMidFlight = true;
             }
           }
-          const completionEndedAt = resolveCompletionEndedAt(packetRecords, packetContext, completionInput);
+          const completionEndedAt = packetRecords
+            ? resolveCompletionEndedAt(packetRecords, packetContext, completionInput)
+            : resolveCompletionEndedAt(null, packetContext, completionInput);
           completionWallClockAt = completionEndedAt;
           // Backfill: the service happened on its scheduled day — stamp the
           // record (and everything keyed off it: activity-score dates, the

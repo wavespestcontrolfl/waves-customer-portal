@@ -28,16 +28,17 @@ Tracks every end-to-end journey run by `npm run qa:e2e` (`scripts/qa/e2e.js` + `
 | prepayment-and-series-cancellation-race | Billing & Schedule | yes | yes (409) | yes (series cancel vs prepay) | yes (concurrent race) | API | no |
 | visit-hold-release-and-reschedule-lifecycle | Dispatch & Schedule | yes | yes (404, 409) | yes (hold + release) | yes (hold/release transitions) | API | no |
 | tech-two-service-split-and-capability-isolation | Tech #2 & Dispatch | yes | yes (403, 404) | yes (disallowed assign refusal) | no | API | no |
+| mobile-admin-and-customer-portal | Mobile Chrome & Auth | yes | yes (redirect `/admin/login`) | no | no | UI (`390px`: `/`, `/admin/*`) | yes |
+| tech-two-browser-schedule-and-closeout | Tech #2 & Field Closeout | yes | yes (403, 409, role redirect) | no | yes (duplicate complete refusal) | UI (`390px`: `/admin/today`) + API | yes |
+| public-book-checkout-and-slot-collision | Booking & Schedule | yes | yes (403, 400, 409) | no | yes (`SLOT_TAKEN` collision) | UI (`390px`: `/book`) + API | yes |
+| customer-self-service-cancel-and-reschedule | Self-Service Cancel & Reschedule | yes | yes (409 `SELF_SERVE_NOTICE`) | yes (24h lock + plan cancel) | no | UI (`390px`: `/`, `/reschedule/:token`) + API | yes |
 | prepay-at-booking-matches-quoted-total | Booking & Stripe | yes | yes (402 unacknowledged/stale) | no | yes (repeat accept + webhook idempotency) | API | no |
 
 ## Tracked Blind Spots (Not Yet Covered by `qa:e2e`)
 
 | Blind Spot | What Is Missing | Current Partial Coverage | Priority |
 | --- | --- | --- | --- |
-| Phone (`390px`) full-stack E2E on `/admin/*` & customer `/` | 0 of 21 journeys exercise `/admin/*` or customer `/` at `390px` (only deprecated `/tech` photo upload sets `390px`) | `scripts/qa/admin-mobile-workspaces.cjs` uses mocked APIs only | High |
-| Tech #2 real-browser schedule & field closeout | `tech-two-service-split-and-capability-isolation` is API-only; no browser E2E verifies Tech #2 sees only pest stops, zero pricing/margin data, and completes stops on `/admin/*` | Server unit/PG tests + API-only journey | High (before Jan 1, 2027 hire start) |
-| Public `/book` end-to-end checkout, out-of-area ZIP refusal, & slot collision | `/book` is only WCAG-audited (`accessibility-wcag-audit`), not submitted end-to-end in `qa:e2e` | Server route & booking PG tests | Medium |
-| Customer self-service cancel & reschedule lifecycle | Hold/reschedule/cancel journeys hit admin dispatch endpoints, not customer portal buttons or 24-hour lock refusals | Customer portal unit tests | Medium |
+| Public `/book` in-route out-of-area ZIP refusal | `server/routes/booking.js` currently relies on `GATE_BOOKING_CUSTOMERS_ONLY` and unresolvable-city `400`; explicit `isInServiceAreaBox` / ZIP check lives on `/api/property-lookup-v2` & `/inspection`, not `/book` | `server/tests/address-validation.test.js` | Low |
 | Recurring plan cancel/downgrade, WaveGuard tier change, & returning setup-fee gap | Not exercised end-to-end across UI -> DB -> Stripe/invoice in `qa:e2e` | `server/tests/waveguard-and-returning-setup-fee.property.test.js` | Medium |
 | Inbound customer SMS reply -> Admin Communications thread & closeout | Current SMS journeys cover outbound reminders, completion texts, and manual admin SMS, not inbound Twilio webhook -> unread thread -> staff reply/closeout | `server/tests/sms-inbound-consumers-postgres.test.js` | Medium |
 

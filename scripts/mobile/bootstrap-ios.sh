@@ -461,7 +461,7 @@ fi
 # Universal links: portal.wavespestcontrol.com URLs open the installed app
 # directly. Needs (a) this Associated Domains entitlement in the binary and
 # (b) the server serving /.well-known/apple-app-site-association
-# (GATE_UNIVERSAL_LINKS — see docs/mobile/universal-links.md). Idempotent:
+# (see docs/mobile/universal-links.md). Idempotent:
 # creates the entitlements file if missing, appends the applinks entry if the
 # file exists without it. The APNs setup below connects the signing file.
 ENTITLEMENTS="ios/App/App/App.entitlements"
@@ -523,8 +523,7 @@ cat <<'NOTES'
    • + Capability → Background Modes → check "Remote notifications"
    • + Capability → Associated Domains → confirm applinks:portal.wavespestcontrol.com
      is listed. Automatic signing then enables Associated Domains on the
-     App ID for you. Server side, links only start opening in-app once
-     GATE_UNIVERSAL_LINKS=true is set on Railway — see docs/mobile/universal-links.md.
+     App ID for you — see docs/mobile/universal-links.md.
    • App Store Connect → Users and Access → Integrations → APNs Auth Key:
        create a .p8 key, note the Key ID + Team ID → these feed the backend
        APNs env vars (see docs/mobile/apns-backend-pr-plan.md).

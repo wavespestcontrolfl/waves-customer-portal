@@ -90,7 +90,6 @@
       "tests/ad-negative-words-postgres.test.js": 1.4,
       "tests/address-recovery-marker-postgres.test.js": 0.3,
       "tests/admin-add-missed-shift-postgres.test.js": 0.2,
-      "tests/admin-alert-explainer-db.test.js": 0.2,
       "tests/admin-alert-relevance-db.test.js": 9.5,
       "tests/admin-alert-retention-db.test.js": 0.4,
       "tests/admin-alert-retention-quiet-db.test.js": 1.1,

@@ -2294,6 +2294,14 @@ const SPECIALTY = {
       minHours: 1,
       maxHours: 5,
     },
+    largeSlabRules: {
+      thresholdSqFt: 5000,
+      rigSqFtPerHourAboveThreshold: 2200,
+      maxHours: 16,
+      minRatePerSqFtAboveThreshold: 0.12,
+      warrantyBaseSqFt: 2500,
+      warrantyExtraPer1000SqFt: 50,
+    },
     volumeDiscounts: { '10plus': 0.85, '5plus': 0.90, none: 1.00 },
     warrantyExtended: r(170),  // 15% cut from $200
   },

@@ -2,10 +2,8 @@
  * /.well-known — universal-link association files (routes/well-known.js).
  *
  * Contract (mirrored in docs/public-route-contracts.md):
- *  - Both files 404 while GATE_UNIVERSAL_LINKS is off (dark by default).
- *  - AASA additionally 404s without a team ID; assetlinks.json additionally
- *    404s without ANDROID_ASSETLINKS_SHA256 — so the gate can flip before the
- *    Android fingerprints are known without serving a half-empty file.
+ *  - AASA 404s without a team ID; assetlinks.json 404s without
+ *    ANDROID_ASSETLINKS_SHA256.
  *  - AASA excludes /admin/*, /tech/*, /api/* (customer-only shell; PDFs and
  *    webhooks must never be claimed by the app), and the browser-only pages
  *    and exact marketing-redirect paths (they open in Safari).
@@ -14,10 +12,7 @@
  *  - Content-Type must be application/json for both (Apple's CDN and
  *    Android's Digital Asset Links verifier both require it).
  */
-jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => false) }));
-
 const express = require('express');
-const { isEnabled } = require('../config/feature-gates');
 
 let server;
 let base;
@@ -52,19 +47,9 @@ afterEach(() => {
 const aasa = () => fetch(`${base}/.well-known/apple-app-site-association`);
 const assetlinks = () => fetch(`${base}/.well-known/assetlinks.json`);
 
-describe('gate off (default)', () => {
-  test('both files 404 even with identity env present', async () => {
-    process.env.APNS_TEAM_ID = 'TEAM123456';
-    process.env.ANDROID_ASSETLINKS_SHA256 = 'AA:BB';
-    expect((await aasa()).status).toBe(404);
-    expect((await assetlinks()).status).toBe(404);
-  });
-});
-
 describe('apple-app-site-association', () => {
-  beforeEach(() => isEnabled.mockReturnValue(true));
 
-  test('404s with the gate on but no team ID configured', async () => {
+  test('404s without a team ID configured', async () => {
     expect((await aasa()).status).toBe(404);
   });
 
@@ -126,9 +111,7 @@ describe('apple-app-site-association', () => {
 });
 
 describe('assetlinks.json', () => {
-  beforeEach(() => isEnabled.mockReturnValue(true));
-
-  test('404s with the gate on but no fingerprints configured', async () => {
+  test('404s with no fingerprints configured', async () => {
     expect((await assetlinks()).status).toBe(404);
   });
 

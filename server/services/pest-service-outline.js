@@ -33,7 +33,7 @@ const featureGates = require('../config/feature-gates');
 const PROTOCOLS = require('../config/protocols.json');
 
 const SERVICE_LINE = 'pest_control';
-const PEST_CONTENT_LIBRARY_VERSION = 'pest-v1-copy-1';
+const PEST_CONTENT_LIBRARY_VERSION = 'pest-v1-copy-2';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // GATE_PEST_OUTLINE: staff can build and send a Pest Control outline from an estimate. Off = no Pest Control outline can
@@ -126,7 +126,7 @@ const PEST_COPY = Object.freeze({
     tile('dry_spots', 'Sprinklers off the wall', 'A sprinkler head that hits the house keeps the base of the wall wet and wears down the treated band along the foundation. Turn that head so it waters the bed and not the wall.'),
   ]),
   homeTile: tile('calendar', 'Being home, gates and pets', 'The outside doesn’t need anyone home. For the first visit, please have an adult home. For the inside on later visits, someone needs to be home, or leave us access; with nobody home, we treat the outside and note it. Leave gates unlocked and pets inside on service day, or we treat what we can reach and note the rest.'),
-  homeTileOutsideOnly: tile('calendar', 'Being home, gates and pets', 'The outside doesn’t need anyone home, and your plan is exterior-only. For the first visit, please have an adult home. Leave gates unlocked and pets inside on service day, or we treat what we can reach and note the rest.'),
+  homeTileOutsideOnly: tile('calendar', 'Being home, gates and pets', 'The outside doesn’t need anyone home, and your plan is exterior-only. Leave gates unlocked and pets inside on service day, or we treat what we can reach and note the rest.'),
   expectTitle: 'What To Expect',
   expectBody: 'What you may see between visits, and what it means.',
   firstDaysTile: tile('insects', 'More insects at first', 'Right after a visit you may see more insects than usual, often slow or on their backs. That is the treatment bringing them out of the cracks they hide in.'),

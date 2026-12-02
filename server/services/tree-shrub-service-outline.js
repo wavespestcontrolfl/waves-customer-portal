@@ -13,6 +13,7 @@ const {
   TEMPLATE_VERSION,
   V13_COPY,
   WATERING_ORDER,
+  activeIngredientText,
   addressSummary,
   currentMonthNumber,
   estimateSnapshot,
@@ -20,6 +21,7 @@ const {
   fertilizerSetbackTiles,
   firstNonEmpty,
   isRestrictedSeason,
+  loadActiveCatalogRows,
   loadFertilizerRule,
   makeSection,
   parseJsonMaybe,
@@ -33,7 +35,7 @@ const { etDateString } = require('../utils/datetime-et');
 const PROTOCOLS = require('../config/protocols.json');
 
 const SERVICE_LINE = 'tree_shrub';
-const TS_CONTENT_LIBRARY_VERSION = 'ts-v1-copy-1';
+const TS_CONTENT_LIBRARY_VERSION = 'ts-v1-copy-2';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const FULL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -209,34 +211,74 @@ const TS_COPY = Object.freeze({
   notIncludedNote: 'Pruning, removal, arborist checks and irrigation repair are other trades; we note the need and refer you. Some plant problems need a change at home instead, such as watering, drainage, mulch, or a plant suited to the spot.',
 });
 
-// Decision D1-B, as on the lawn outline: the protocol's product names with the catalog's active ingredient (read
-// 2026-10-26), never a rate or a supplier code. `match` finds each product in the protocol, so a product the protocol
-// drops fails the test instead of staying on the page.
+// Decision D1-B, as on the lawn, pest and mosquito outlines: active catalog rows read by name at build time, never
+// deactivated products (e.g. retired Southern Ag Copper Fungicide) or raw rates/supplier codes. Display labels strip
+// internal container sizes, item codes, and unapproved words while gating inclusion strictly on active catalog status.
 const TS_PRODUCTS = Object.freeze([
-  { step: 'barrier', match: /Snapshot 2\.5TG/, text: 'Snapshot 2.5TG (trifluralin + isoxaben)' },
-  { step: 'feeding', match: /LESCO 8-0-12/, text: 'LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer' },
-  { step: 'feeding', match: /LESCO 0-0-16/, text: 'LESCO 0-0-16 Palm & Tropical Ornamental Fertilizer (summer)' },
-  { step: 'feeding', match: /LESCO 13-0-13/, text: 'LESCO 13-0-13 PolyPlus Landscape' },
-  { step: 'micros', match: /Sequestar 6% Fe EDDHA/, text: 'Sequestar 6% Fe EDDHA (iron)' },
-  { step: 'micros', match: /Manganese sulfate \(Southern Ag\)/, text: 'Southern Ag manganese sulfate' },
-  { step: 'micros', match: /Espoma/, text: 'Espoma soil acidifier (sulfur)' },
-  { step: 'insects', match: /Mainspring GNL/, text: 'Mainspring GNL (cyantraniliprole)' },
-  { step: 'insects', match: /Distance IGR/, text: 'Distance IGR (pyriproxyfen)' },
-  { step: 'insects', match: /Acelepryn Insecticide/, text: 'Acelepryn Insecticide (chlorantraniliprole)' },
-  { step: 'insects', match: /Conserve SC/, text: 'Conserve SC (spinosad)' },
-  { step: 'insects', match: /DiPel PRO DF/, text: 'DiPel PRO DF (Bacillus thuringiensis)' },
-  { step: 'insects', match: /Floramite/, text: 'Floramite (bifenazate)' },
-  { step: 'insects', match: /TriStar 8\.5 SL/, text: 'TriStar 8.5 SL (acetamiprid)' },
-  { step: 'insects', match: /TriTek spray oil/, text: 'TriTek spray oil (mineral oil)' },
-  { step: 'insects', match: /Merit 2F/, text: 'Merit 2F (imidacloprid) and Zylam (dinotefuran), root-zone only where the same pest has come back' },
-  { step: 'disease', match: /Reliant Systemic Fungicide/, text: 'Reliant Systemic Fungicide (potassium phosphite), for beds with a root-rot history and replacement plantings' },
-  { step: 'disease', match: /Copper only for a diagnosed/, text: 'Southern Ag Copper Fungicide (copper), for a diagnosed case only' },
-].map((product) => Object.freeze(product)));
+  { step: 'barrier', match: /Snapshot 2\.5TG/, names: ['Snapshot 2.5TG'], displayLabel: 'Snapshot 2.5TG' },
+  { step: 'feeding', match: /LESCO 8-0-12/, names: ['LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer (#511542)'], displayLabel: 'LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer', noIngredient: true },
+  { step: 'feeding', match: /LESCO 0-0-16/, names: ['LESCO 0-0-16 Palm & Tropical Ornamental Fertilizer (#510513)'], displayLabel: 'LESCO 0-0-16 Palm & Tropical Ornamental Fertilizer (summer)', noIngredient: true },
+  { step: 'feeding', match: /LESCO 13-0-13/, names: ['LESCO 13-0-13 60% PolyPlus Landscape'], displayLabel: 'LESCO 13-0-13 PolyPlus Landscape', noIngredient: true },
+  { step: 'micros', match: /Sequestar 6% Fe EDDHA/, names: ['Sequestar 6% Fe EDDHA Soluble Micronutrient'], displayLabel: 'Sequestar 6% Fe EDDHA', ingredientLabel: 'iron' },
+  { step: 'micros', match: /Manganese sulfate \(Southern Ag\)/, names: ['Southern Ag Manganese Sulfate'], displayLabel: 'Southern Ag manganese sulfate', noIngredient: true },
+  { step: 'micros', match: /Espoma/, names: ['Espoma Organic Soil Acidifier'], displayLabel: 'Espoma soil acidifier', ingredientLabel: 'sulfur' },
+  { step: 'insects', match: /Mainspring GNL/, names: ['Mainspring GNL Insecticide'], displayLabel: 'Mainspring GNL' },
+  { step: 'insects', match: /Distance IGR/, names: ['Distance IGR'], displayLabel: 'Distance IGR' },
+  { step: 'insects', match: /Acelepryn Insecticide/, names: ['Acelepryn Insecticide'], displayLabel: 'Acelepryn Insecticide' },
+  { step: 'insects', match: /Conserve SC/, names: ['Conserve SC'], displayLabel: 'Conserve SC' },
+  { step: 'insects', match: /DiPel PRO DF/, names: ['DiPel PRO DF Biological Insecticide'], displayLabel: 'DiPel PRO DF', ingredientLabel: 'Bacillus thuringiensis' },
+  { step: 'insects', match: /Floramite/, names: ['Floramite Miticide 1 qt'], displayLabel: 'Floramite' },
+  { step: 'insects', match: /TriStar 8\.5 SL/, names: ['TriStar 8.5 SL Insecticide'], displayLabel: 'TriStar 8.5 SL' },
+  { step: 'insects', match: /TriTek spray oil/, names: ['TriTek Spray Oil Emulsion (OMRI)'], displayLabel: 'TriTek spray oil', ingredientLabel: 'mineral oil' },
+  { step: 'insects', match: /Merit 2F/, names: ['Merit 2F'], displayLabel: 'Merit 2F', pairGroup: 'neonic_root', note: 'root-zone only where the same pest has come back' },
+  { step: 'insects', match: /Zylam/, names: ['Zylam Insecticide'], displayLabel: 'Zylam', pairGroup: 'neonic_root', note: 'root-zone only where the same pest has come back' },
+  { step: 'disease', match: /Reliant Systemic Fungicide/, names: ['Reliant Systemic Fungicide'], displayLabel: 'Reliant Systemic Fungicide', ingredientLabel: 'potassium phosphite', note: 'for beds with a root-rot history and replacement plantings' },
+].map((product) => Object.freeze({
+  ...product,
+  text: product.ingredientLabel
+    ? `${product.displayLabel} (${product.ingredientLabel})${product.note ? `, ${product.note}` : ''}`
+    : `${product.displayLabel}${product.note ? `, ${product.note}` : ''}`,
+})));
 
-function productsSection() {
+function formatTsCatalogEntry(spec, row) {
+  const ingredient = spec.noIngredient ? null : (spec.ingredientLabel || activeIngredientText(row));
+  const name = spec.displayLabel || row.display_name || row.name;
+  return ingredient ? `${name} (${ingredient})` : name;
+}
+
+async function loadTreeShrubProductList(db) {
+  const rows = await loadActiveCatalogRows(db, TS_PRODUCTS.flatMap((product) => product.names));
+  const byName = new Map(rows.map((row) => [row.name, row]));
+  const items = [];
+  const grouped = new Map();
+
+  for (const spec of TS_PRODUCTS) {
+    const row = spec.names.map((name) => byName.get(name)).find(Boolean);
+    if (!row) continue;
+    const baseText = formatTsCatalogEntry(spec, row);
+    if (spec.pairGroup) {
+      if (!grouped.has(spec.pairGroup)) {
+        const entry = { step: spec.step, names: [baseText], note: spec.note || null };
+        grouped.set(spec.pairGroup, entry);
+        items.push(entry);
+      } else {
+        grouped.get(spec.pairGroup).names.push(baseText);
+      }
+      continue;
+    }
+    items.push({ step: spec.step, text: spec.note ? `${baseText}, ${spec.note}` : baseText });
+  }
+
+  return items.map((item) => (item.names
+    ? { step: item.step, text: `${item.names.join(' and ')}${item.note ? `, ${item.note}` : ''}` }
+    : item));
+}
+
+function productsSection(productList = []) {
   const items = ['barrier', 'feeding', 'micros', 'insects', 'disease']
-    .map((step) => ({ key: step, label: STEP_LABELS[step], text: TS_PRODUCTS.filter((product) => product.step === step).map((product) => product.text).join('; ') }))
+    .map((step) => ({ key: step, label: STEP_LABELS[step], text: productList.filter((product) => product.step === step).map((product) => product.text).join('; ') }))
     .filter((item) => item.text);
+  if (!items.length) return null;
   return makeSection('products', TS_COPY.productsTitle, TS_COPY.productsBody, items.map((item) => `${item.label}: ${item.text}`), { type: 'categories', items });
 }
 
@@ -289,14 +331,14 @@ function ruleTiles(jurisdictionRule) {
   ];
 }
 
-function treeShrubSections({ month, jurisdictionRule, now }) {
+function treeShrubSections({ month, jurisdictionRule, productList, now }) {
   const months = monthsVisual(jurisdictionRule, month);
   return [
     tilesSection('tree_shrub_program', TS_COPY.programTitle, TS_COPY.programBody, TS_COPY.programTiles),
     makeSection('program_year', TS_COPY.yearTitle, TS_COPY.yearBody, monthLines(months), months),
     tilesSection('problems', TS_COPY.problemsTitle, TS_COPY.problemsBody, TS_COPY.problemTiles),
     makeSection('treatment_categories', TS_COPY.treatmentsTitle, TS_COPY.treatmentsBody, TS_COPY.treatments.map((item) => `${item.label}: ${item.text}`), { type: 'categories', items: TS_COPY.treatments }),
-    productsSection(),
+    productsSection(productList),
     makeSection('typical_visit', 'What A Typical Visit Includes', '', TS_COPY.visitSteps.map((step) => `${step.title}: ${step.text}`), { type: 'steps', items: TS_COPY.visitSteps }),
     tilesSection('after_treatment', TS_COPY.afterTreatmentTitle, TS_COPY.afterTreatmentBody, TS_COPY.afterTreatmentTiles),
     tilesSection('your_part', TS_COPY.yourPartTitle, TS_COPY.yourPartBody, yourPartTiles(jurisdictionRule?.jurisdiction_id, now)),
@@ -306,7 +348,7 @@ function treeShrubSections({ month, jurisdictionRule, now }) {
     tilesSection('safety', V13_COPY.safetyTitle, '', [...V13_COPY.safetyTiles, ...TS_COPY.safetyTiles]),
     tilesSection('after_visit', V13_COPY.afterVisitTitle, '', V13_COPY.afterVisitTiles),
     makeSection('not_included', V13_COPY.notIncludedTitle, '', TS_COPY.notIncludedTags, { type: 'tags', items: TS_COPY.notIncludedTags, note: TS_COPY.notIncludedNote }),
-  ];
+  ].filter(Boolean);
 }
 
 async function buildTreeShrubOutline({ db, estimate, input = {}, now = new Date() }) {
@@ -314,7 +356,10 @@ async function buildTreeShrubOutline({ db, estimate, input = {}, now = new Date(
   const month = Number(input.month || currentMonthNumber(now));
   const seasonBand = resolveSeasonBand(month);
   const jurisdictionId = resolveOutlineJurisdictionId(input, estimate, estimateData);
-  const jurisdictionRule = await loadFertilizerRule(db, jurisdictionId);
+  const [jurisdictionRule, productList] = await Promise.all([
+    loadFertilizerRule(db, jurisdictionId),
+    loadTreeShrubProductList(db),
+  ]);
   const restrictedSeasonActive = isRestrictedSeason(jurisdictionRule, month, 'landscape');
   const ruleJurisdictionId = jurisdictionRule?.jurisdiction_id || jurisdictionId;
   const snapshot = estimateSnapshot(estimate, estimateData);
@@ -348,7 +393,7 @@ async function buildTreeShrubOutline({ db, estimate, input = {}, now = new Date(
       summary: landscapeRuleSummary(jurisdictionRule),
       restrictedSeasonActive,
     },
-    sections: treeShrubSections({ month, jurisdictionRule, now }),
+    sections: treeShrubSections({ month, jurisdictionRule, productList, now }),
     treatmentCategories: TS_COPY.treatments.map((item) => ({ ...item })),
     productCards: [],
     cta: {

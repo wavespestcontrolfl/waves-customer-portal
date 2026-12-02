@@ -48,9 +48,6 @@ const ASKABLE_MISSING = new Set(['street_address', 'specific_service', 'bedroom_
 function clarifyAsksEnabled() {
   return isEnabled('estimateClarifyAsks');
 }
-function unitWritebackEnabled() {
-  return isEnabled('clarifyUnitWriteback');
-}
 
 function firstNameGreeting(firstName) {
   const name = String(firstName || '').trim().split(/\s+/)[0];
@@ -116,8 +113,7 @@ function withClarifyLock(digits, callback) {
 }
 
 // Item-specific linkage for the unit ask: the call whose card it serves,
-// the building it names, and the lead/customer the answer is written to
-// (GATE_CLARIFY_UNIT_WRITEBACK; gate off = the card stamp only).
+// the building it names, and the lead/customer the answer is written to.
 function unitAskFlags({ callLogId, unitAskBuilding, leadId, customerId }) {
   return {
     ...(callLogId ? { unit_call_log_id: String(callLogId) } : {}),
@@ -188,8 +184,7 @@ function customerAddressLine(row) {
 }
 
 /**
- * GATE_CLARIFY_UNIT_WRITEBACK: put the customer's texted unit into the
- * record. Runs inside the reply handler's locked transaction, on the unit
+ * Put the customer's texted unit into the record. Runs inside the reply handler's locked transaction, on the unit
  * item's OWN lead/customer (unit_* linkage) and ONLY at the asked building,
  * judged by the estimator's canonical street matcher (directional and
  * numbered-route aliases, locality) — never a parallel matcher.
@@ -1363,7 +1358,7 @@ async function handleClarifyReply({ phone, body, triggerSmsLogId }) {
           cardStamped = Number(stamped) > 0;
         }
         freshFlags.unit_number_answer = unitLine;
-        if (unitWritebackEnabled()) {
+        {
           if (!cardStamped) {
             // The card is the human verdict (AGENTS.md: no auto-resolution
             // for missing_unit_number). A sent ask stays routable for days,
@@ -1882,9 +1877,9 @@ async function claimClarifyDispatch({ draft, isRevision = false, releaseFields =
           .whereIn('status', ['open', 'in_progress'])
           .first('id'))
         : false;
-      // Gate ON: a unit already on file AT THE ASKED BUILDING (entered by
-      // the office, or a prior write-back) also answers the ask.
-      const unitOnFile = missing.includes('unit_number') && !unitCardClosed && unitWritebackEnabled()
+      // A unit already on file AT THE ASKED BUILDING (entered by the office,
+      // or a prior write-back) also answers the ask.
+      const unitOnFile = missing.includes('unit_number') && !unitCardClosed
         ? await unitOnFileAtBuilding(trx, flags)
         : false;
       const stillMissing = missing.filter((item) => (item === 'street_address' && !hasAddressNow)
@@ -2021,9 +2016,9 @@ function clarifyPreDispatchCheck({ draftId, sourceRef, dispatchedMissing }) {
           if (!cardOpen) {
             return { ok: false, code: 'CLARIFY_SUPERSEDED', reason: 'the unit-number card was closed while the send was validating' };
           }
-          // Gate ON: staff may have entered the unit while the validators
+          // Staff may have entered the unit while the validators
           // ran — same evidence the claim used, re-read here (codex r2 P2).
-          if (unitWritebackEnabled() && await unitOnFileAtBuilding(trx, flags)) {
+          if (await unitOnFileAtBuilding(trx, flags)) {
             return { ok: false, code: 'CLARIFY_SUPERSEDED', reason: 'the unit was recorded while the send was validating' };
           }
         }

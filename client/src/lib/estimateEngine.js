@@ -398,7 +398,6 @@ const COMMERCIAL_PEST_FALLBACK_FLAGS = [
   "svcRodentBait",
   "svcTrenching",
   "svcBoracare",
-  "svcPreslab",
   "svcFoam",
   "svcRodentTrap",
   "svcFlea",
@@ -410,6 +409,11 @@ const COMMERCIAL_PEST_FALLBACK_FLAGS = [
 
 function hasAnySelectedFlag(input = {}, flags = []) {
   return flags.some((flag) => !!input[flag]);
+}
+
+function needsCommercialPestFallback(input = {}) {
+  return hasAnySelectedFlag(input, COMMERCIAL_PEST_FALLBACK_FLAGS)
+    || (Boolean(input.svcPreslab) && input.commercialOneTimeScoped !== true);
 }
 
 const LAWN_TABLE_MAX_SQFT = 20000;
@@ -1496,7 +1500,7 @@ const PRE_SLAB_TERMITICIDE_PRODUCTS = {
     activeIngredient: 'fipronil',
     chemistryType: 'non_repellent',
     positioning: 'standard_non_repellent',
-    containerCost: 95.00,
+    containerCost: 86.63,
     containerOz: 78,
     productOzPer10SqFt: 0.8,
     marginDivisor: 0.5294,
@@ -1567,6 +1571,14 @@ const PRE_SLAB_INCLUDE_DRIVE_COST_BY_CONTEXT = {
   builderBatch: false,
   sameTripAddOn: false,
 };
+const PRE_SLAB_LARGE_RULES = Object.freeze({
+  thresholdSqFt: 5000,
+  rigSqFtPerHourAboveThreshold: 2200,
+  maxHours: 16,
+  minRatePerSqFtAboveThreshold: 0.12,
+  warrantyBaseSqFt: 2500,
+  warrantyExtraPer1000SqFt: 50,
+});
 
 const TRENCHING_TERMITICIDE_PRODUCTS = {
   termidor_sc: {
@@ -2057,6 +2069,146 @@ function buildTermiteBaitClientQuote({ perim, fpEff, termiteFootprintSqFt, termi
   return { tmBait, tmBond, services: buildTermiteClientServiceRows({ monMonthly, isAnnualMonitoring, annualPlanFee, tmBond, rental }) };
 }
 
+function computeClientPreSlabHours(sqFt, useLargeRules) {
+  if (useLargeRules && sqFt > PRE_SLAB_LARGE_RULES.thresholdSqFt) {
+    const hrsAtThreshold = 0.5 + PRE_SLAB_LARGE_RULES.thresholdSqFt / 1500;
+    const raw = hrsAtThreshold + (sqFt - PRE_SLAB_LARGE_RULES.thresholdSqFt) / PRE_SLAB_LARGE_RULES.rigSqFtPerHourAboveThreshold;
+    return Math.min(PRE_SLAB_LARGE_RULES.maxHours, Math.max(1, raw));
+  }
+  return Math.min(5, Math.max(1, 0.5 + sqFt / 1500));
+}
+
+function clientPreSlabWarrantyAdd(warrantyTier, psSqft, useLargeRules) {
+  if (warrantyTier !== 'EXTENDED') return 0;
+  if (!useLargeRules || psSqft <= PRE_SLAB_LARGE_RULES.warrantyBaseSqFt) return 170;
+  return 170 + Math.ceil((psSqft - PRE_SLAB_LARGE_RULES.warrantyBaseSqFt) / 1000) * PRE_SLAB_LARGE_RULES.warrantyExtraPer1000SqFt;
+}
+
+function buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR = 35, DRIVE = 20 } = {}) {
+  if (isCommercial && inputs.commercialOneTimeScoped !== true) return null;
+  const commercialFields = isCommercial ? {
+    isCommercial: true,
+    propertyType: 'commercial',
+    commercialSubtype: inputs.commercialSubtype || null,
+    taxable: true,
+    taxCategory: 'nonresidential_pest_control',
+  } : {};
+  if (!(psSqft > 0)) {
+    return {
+      name: 'Pre-Slab',
+      service: 'pre_slab_termiticide',
+      price: null,
+      detail: 'Slab sqft required',
+      quoteRequired: true,
+      ...commercialFields,
+    };
+  }
+  const useLargeRules = inputs.preSlabLargeRules === true;
+  const productKey = normalizePreSlabProductKey(inputs.preslabProductKey);
+  const product = PRE_SLAB_TERMITICIDE_PRODUCTS[productKey];
+  const vol = normalizePreSlabVolume(inputs.preslabVolume);
+  const jobContext = normalizePreSlabJobContext(inputs.preslabJobContext, vol.key);
+  const contextualMinimum = lookupPreSlabMinimum(psSqft, jobContext);
+  const chemicalCostPerOz = product.containerCost / product.containerOz;
+  const equipCost = 15;
+  const complianceAdminCost = PRE_SLAB_COMPLIANCE_ADMIN_COST;
+  const costPlusAt = (sqFt) => {
+    const oz = sqFt / 10 * product.productOzPer10SqFt;
+    const hrs = computeClientPreSlabHours(sqFt, useLargeRules);
+    const drive = PRE_SLAB_INCLUDE_DRIVE_COST_BY_CONTEXT[jobContext] ? LABOR * DRIVE / 60 : 0;
+    const totalCost = oz * chemicalCostPerOz + hrs * LABOR + equipCost + complianceAdminCost + drive;
+    return { oz, hrs, drive, totalCost, price: Math.round(totalCost / product.marginDivisor) };
+  };
+  const actual = costPlusAt(psSqft);
+  const productOz = actual.oz;
+  const units = Math.max(1, Math.ceil(productOz / product.containerOz));
+  const allocatedProductCost = productOz * chemicalCostPerOz;
+  const fullContainerProductCost = units * product.containerCost;
+  const usageStepPricedSqFt = PRE_SLAB_USAGE_STEP_SQFT > 0 ? Math.ceil(psSqft / PRE_SLAB_USAGE_STEP_SQFT) * PRE_SLAB_USAGE_STEP_SQFT : null;
+  const usageStepPrice = usageStepPricedSqFt !== null && usageStepPricedSqFt !== psSqft ? costPlusAt(usageStepPricedSqFt).price : actual.price;
+  const largeSlabFloorBeforeVolume = useLargeRules && psSqft > PRE_SLAB_LARGE_RULES.thresholdSqFt
+    ? Math.round(psSqft * PRE_SLAB_LARGE_RULES.minRatePerSqFtAboveThreshold)
+    : 0;
+  const largeSlabFloorAfterVolume = Math.round(largeSlabFloorBeforeVolume * vol.multiplier);
+  const preVolMax = Math.max(actual.price, usageStepPrice, contextualMinimum.floor);
+  const priceBeforeVolumeDiscount = Math.max(preVolMax, largeSlabFloorBeforeVolume);
+  const priceAfterVolumeDiscount = Math.max(Math.round(priceBeforeVolumeDiscount * vol.multiplier), contextualMinimum.floor, largeSlabFloorAfterVolume);
+  const warranty = normalizePreSlabWarranty(inputs.preslabWarranty);
+  const warrAdd = clientPreSlabWarrantyAdd(warranty.tier, psSqft, useLargeRules);
+  const fp = priceAfterVolumeDiscount + warrAdd;
+  const labelConfirmed = [true, 'true'].includes(inputs.preslabLabelConfirmed);
+  const warrantyStatus = warranty.tier === 'EXTENDED' ? 'Extended 5-year warranty' : warranty.label;
+  const detail = [
+    psSqft.toLocaleString() + ' sf',
+    product.shortLabel,
+    Math.round(productOz * 100) / 100 + ' oz',
+    units + (units === 1 ? ' unit' : ' units'),
+    warrantyStatus,
+    vol.key !== 'none' ? 'vol disc' : null,
+  ].filter(Boolean).join(' | ');
+  return {
+    name: 'Pre-Slab',
+    displayName: 'Pre-Slab Termiticide Treatment',
+    service: 'pre_slab_termiticide',
+    price: fp,
+    detail,
+    psSqft,
+    productKey,
+    productLabel: product.label,
+    activeIngredient: product.activeIngredient,
+    chemistryType: product.chemistryType,
+    positioning: product.positioning,
+    productOz: Math.round(productOz * 100) / 100,
+    units,
+    btl: units,
+    containersRequired: units,
+    containerOz: product.containerOz,
+    containerCost: product.containerCost,
+    chemicalCostPerOz: Math.round(chemicalCostPerOz * 10000) / 10000,
+    allocatedProductCost: Math.round(allocatedProductCost * 100) / 100,
+    productCost: Math.round(allocatedProductCost * 100) / 100,
+    fullContainerProductCost: Math.round(fullContainerProductCost * 100) / 100,
+    laborHrs: Math.round(actual.hrs * 100) / 100,
+    laborCost: Math.round(actual.hrs * LABOR * 100) / 100,
+    equipCost,
+    complianceAdminCost,
+    driveCost: Math.round(actual.drive * 100) / 100,
+    includeDriveCost: PRE_SLAB_INCLUDE_DRIVE_COST_BY_CONTEXT[jobContext] === true,
+    cost: Math.round(actual.totalCost * 100) / 100,
+    rawPrice: actual.price,
+    usageStepSqFt: PRE_SLAB_USAGE_STEP_SQFT,
+    usageStepPricedSqFt,
+    usageStepPrice,
+    preSlabLargeRules: useLargeRules,
+    largeSlabFloorApplied: largeSlabFloorBeforeVolume > preVolMax,
+    jobContext,
+    preSlabJobContext: jobContext,
+    preSlabJobContextLabel: PRE_SLAB_JOB_CONTEXT_LABELS[jobContext] || PRE_SLAB_JOB_CONTEXT_LABELS.standalone,
+    contextualFloor: contextualMinimum.floor,
+    contextualMinimumBasis: contextualMinimum.basis,
+    floorBeforeVolumeDiscount: contextualMinimum.floor,
+    floorAfterVolumeDiscount: contextualMinimum.floor,
+    priceBeforeVolumeDiscount,
+    priceAfterVolumeDiscount,
+    volDisc: vol.key !== 'none',
+    volumeDiscount: vol.key,
+    volumeDiscountMultiplier: vol.multiplier,
+    basePrice: priceAfterVolumeDiscount,
+    warrAdd,
+    warrantyTier: warranty.tier,
+    warrantyLabel: warranty.label,
+    warrantyStatus,
+    warrantyExtendedSelected: warranty.tier === 'EXTENDED',
+    labelConfirmed,
+    requiresManualReview: !labelConfirmed,
+    manualReviewReasons: labelConfirmed ? [] : ['pre_slab_label_confirmation_required'],
+    certificateOfComplianceRequired: true,
+    warningText: product.warning,
+    ...commercialFields,
+    ...(isCommercial ? { commercialPricingMode: 'auto_estimate', excludeFromPctDiscount: true } : {}),
+  };
+}
+
 export function calculateEstimate(inputs) {
   assertNoAreaAddOns(inputs);
   const {
@@ -2130,11 +2282,6 @@ export function calculateEstimate(inputs) {
     boracareWallLinearFt: bcWallLF,
     boracareWallHeightFt: bcWallHeight,
     preslabSqft: psSqft,
-    preslabWarranty,
-    preslabVolume,
-    preslabJobContext,
-    preslabProductKey,
-    preslabLabelConfirmed,
     foamPoints: _foamPoints,
     foamRecurringPoints: _foamRecurringPoints,
     foamRecurringFreq,
@@ -2368,7 +2515,7 @@ export function calculateEstimate(inputs) {
   };
   const isCommercial = isCommercialEstimateInput(inputs);
   const commercialManualSpecItems = [];
-  if (isCommercial && hasAnySelectedFlag(inputs, COMMERCIAL_PEST_FALLBACK_FLAGS)) {
+  if (isCommercial && needsCommercialPestFallback(inputs)) {
     commercialManualSpecItems.push(commercialManualQuoteItem("commercial_pest", inputs));
   }
   if (isCommercial && hasAnySelectedFlag(inputs, COMMERCIAL_LAWN_FALLBACK_FLAGS)) {
@@ -3446,127 +3593,10 @@ export function calculateEstimate(inputs) {
   }
 
   /* ── Pre-Slab Termiticide ────────────────────────────────── */
-  if (svcPreslab && !isCommercial && psSqft > 0) {
-    hasOT = true;
-    const productKey = normalizePreSlabProductKey(preslabProductKey);
-    const product = PRE_SLAB_TERMITICIDE_PRODUCTS[productKey];
-    const vol = normalizePreSlabVolume(preslabVolume);
-    const jobContext = normalizePreSlabJobContext(preslabJobContext, vol.key);
-    const contextualMinimum = lookupPreSlabMinimum(psSqft, jobContext);
-    const chemicalCostPerOz = product.containerCost / product.containerOz;
-    const equipCost = 15;
-    const complianceAdminCost = PRE_SLAB_COMPLIANCE_ADMIN_COST;
-    // Mirrors server pricePreSlabTermiticide costPlusAt — one evaluator for
-    // the actual slab and the usage-step bucket.
-    const costPlusAt = (sqFt) => {
-      const oz = sqFt / 10 * product.productOzPer10SqFt;
-      const hrs = Math.min(5, Math.max(1, 0.5 + sqFt / 1500));
-      const drive = PRE_SLAB_INCLUDE_DRIVE_COST_BY_CONTEXT[jobContext] ? LABOR * DRIVE / 60 : 0;
-      const totalCost = oz * chemicalCostPerOz + hrs * LABOR + equipCost + complianceAdminCost + drive;
-      return { oz, hrs, drive, totalCost, price: Math.round(totalCost / product.marginDivisor) };
-    };
-    const actual = costPlusAt(psSqft);
-    const productOz = actual.oz;
-    const units = Math.max(1, Math.ceil(productOz / product.containerOz));
-    const allocatedProductCost = productOz * chemicalCostPerOz;
-    const fullContainerProductCost = units * product.containerCost;
-    const lhr = actual.hrs;
-    const laborCost = lhr * LABOR;
-    const driveCost = actual.drive;
-    const cost = actual.totalCost;
-    const rawPrice = actual.price;
-    // Usage-step (owner decision 2026-07-10): list price floors at the
-    // cost-plus of the slab rounded UP to the next 100 sqft, so price climbs
-    // with product usage instead of flat-lining across the minimum buckets.
-    // Volume discount applies to the stepped price; the static contextual
-    // floor stays the absolute post-discount minimum. Server-side the step
-    // is pricing_config-driven (usage_step_sqft; 0 = kill) — this static
-    // mirror tracks the shipped default.
-    const usageStepPricedSqFt = PRE_SLAB_USAGE_STEP_SQFT > 0
-      ? Math.ceil(psSqft / PRE_SLAB_USAGE_STEP_SQFT) * PRE_SLAB_USAGE_STEP_SQFT
-      : null;
-    const usageStepPrice = usageStepPricedSqFt !== null && usageStepPricedSqFt !== psSqft
-      ? costPlusAt(usageStepPricedSqFt).price
-      : rawPrice;
-    const priceBeforeVolumeDiscount = Math.max(rawPrice, usageStepPrice, contextualMinimum.floor);
-    const priceAfterVolumeDiscount = Math.max(
-      Math.round(priceBeforeVolumeDiscount * vol.multiplier),
-      contextualMinimum.floor,
-    );
-    const warranty = normalizePreSlabWarranty(preslabWarranty);
-    const warrAdd = warranty.tier === 'EXTENDED' ? 170 : 0;
-    const basePreSlabPrice = priceAfterVolumeDiscount;
-    const fp = basePreSlabPrice + warrAdd;
-    const labelConfirmed = preslabLabelConfirmed === true || preslabLabelConfirmed === 'true';
-    const warrantyStatus = warranty.tier === 'EXTENDED'
-      ? 'Extended 5-year warranty'
-      : warranty.label;
-    const detail = [
-      psSqft.toLocaleString() + ' sf',
-      product.shortLabel,
-      Math.round(productOz * 100) / 100 + ' oz',
-      units + (units === 1 ? ' unit' : ' units'),
-      warrantyStatus,
-      vol.key !== 'none' ? 'vol disc' : null,
-    ].filter(Boolean).join(' | ');
-    otItems.push({
-      name: 'Pre-Slab',
-      displayName: 'Pre-Slab Termiticide Treatment',
-      price: fp,
-      detail,
-      psSqft,
-      productKey,
-      productLabel: product.label,
-      activeIngredient: product.activeIngredient,
-      chemistryType: product.chemistryType,
-      positioning: product.positioning,
-      productOz: Math.round(productOz * 100) / 100,
-      units,
-      btl: units,
-      containersRequired: units,
-      containerOz: product.containerOz,
-      containerCost: product.containerCost,
-      chemicalCostPerOz: Math.round(chemicalCostPerOz * 10000) / 10000,
-      allocatedProductCost: Math.round(allocatedProductCost * 100) / 100,
-      productCost: Math.round(allocatedProductCost * 100) / 100,
-      fullContainerProductCost: Math.round(fullContainerProductCost * 100) / 100,
-      laborHrs: Math.round(lhr * 100) / 100,
-      laborCost: Math.round(laborCost * 100) / 100,
-      equipCost,
-      complianceAdminCost,
-      driveCost: Math.round(driveCost * 100) / 100,
-      includeDriveCost: PRE_SLAB_INCLUDE_DRIVE_COST_BY_CONTEXT[jobContext] === true,
-      cost: Math.round(cost * 100) / 100,
-      rawPrice,
-      usageStepSqFt: PRE_SLAB_USAGE_STEP_SQFT,
-      usageStepPricedSqFt,
-      usageStepPrice,
-      jobContext,
-      preSlabJobContext: jobContext,
-      preSlabJobContextLabel: PRE_SLAB_JOB_CONTEXT_LABELS[jobContext] || PRE_SLAB_JOB_CONTEXT_LABELS.standalone,
-      contextualFloor: contextualMinimum.floor,
-      contextualMinimumBasis: contextualMinimum.basis,
-      floorBeforeVolumeDiscount: contextualMinimum.floor,
-      floorAfterVolumeDiscount: contextualMinimum.floor,
-      priceBeforeVolumeDiscount,
-      priceAfterVolumeDiscount,
-      volDisc: vol.key !== 'none',
-      volumeDiscount: vol.key,
-      volumeDiscountMultiplier: vol.multiplier,
-      basePrice: basePreSlabPrice,
-      warrAdd,
-      warrantyTier: warranty.tier,
-      warrantyLabel: warranty.label,
-      warrantyStatus,
-      warrantyExtendedSelected: warranty.tier === 'EXTENDED',
-      labelConfirmed,
-      requiresManualReview: !labelConfirmed,
-      manualReviewReasons: labelConfirmed ? [] : ['pre_slab_label_confirmation_required'],
-      certificateOfComplianceRequired: true,
-      warningText: product.warning,
-    });
-  } else if (svcPreslab && !isCommercial) {
-    otItems.push({ name: 'Pre-Slab', price: null, detail: 'Slab sqft required', quoteRequired: true });
+  const psItem = svcPreslab ? buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR, DRIVE }) : null;
+  if (psItem) {
+    if (!psItem.quoteRequired) hasOT = true;
+    otItems.push(psItem);
   }
 
   /* ── Foam Drill ──────────────────────────────────────────── */

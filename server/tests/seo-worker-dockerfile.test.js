@@ -47,7 +47,7 @@ describe('deploy/seo-worker.Dockerfile', () => {
   });
 
   test('stops on a Node older than the patched floor, before npm ci', () => {
-    expect(instructions[0]).toMatch(/^FROM node:24-/);
+    expect(instructions[0]).toMatch(/^FROM node:26-/);
     const check = instructions.findIndex((line) => line.includes("require('./scripts/dev/runtime').checkRuntime('/app')"));
     const copyRuntime = instructions.findIndex((line) => line.startsWith('COPY ') && line.includes('scripts/dev/runtime.js'));
     const copyNvmrc = instructions.findIndex((line) => line.startsWith('COPY ') && line.includes('.nvmrc'));

@@ -52,7 +52,7 @@ const THROUGHOUT_INSPECTED_LAWN = 'Throughout inspected lawn';
 const LAWN_PEST_OBSERVATION_SCOPE = new Map();
 // The definite-live-pest label each allowlisted lawn pest observation names,
 // keyed by the exact observation string (filled in the same loop). The
-// report "Near you" line (GATE_REPORT_NEAR_YOU) names a pest only from these;
+// report "Near you" line names a pest only from these;
 // the "No live pests detected" absence rows are never added.
 const LAWN_DEFINITE_LIVE_PEST_OBSERVATION_LABELS = new Map();
 const LAWN_DISEASE_OBSERVATION_SCOPE = new Map();

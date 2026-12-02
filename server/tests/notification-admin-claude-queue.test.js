@@ -108,15 +108,6 @@ describe('mark-read writers skip owner-only rows for any other login', () => {
   });
 });
 
-describe('saveAdminExplainer', () => {
-  test('writes the summary only at the version it was written for', async () => {
-    mockState.update = 0;
-    expect(await NotificationService.saveAdminExplainer(ID, 'v9', { happened: 'x', steps: [] })).toBe(0);
-    expect(rawTexts().some((t) => /md5/.test(t))).toBe(true);
-    expect(updates()).toEqual([{ explainer: JSON.stringify({ happened: 'x', steps: [] }) }]);
-  });
-});
-
 describe('markAdminSentToClaude', () => {
   test('a keyed row takes its dedupe lock and merges the patch at the version the admin saw', async () => {
     mockState.first = [{ dedupe_key: 'unpriced-series:abc' }];

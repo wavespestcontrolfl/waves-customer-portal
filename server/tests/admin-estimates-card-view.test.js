@@ -511,7 +511,7 @@ describe('GET /admin/estimates outline summaries', () => {
     base('e-pest', { service_interest: 'Pest Control' }),
   ];
   const outlines = [
-    outline('ts-packet', 'tree_shrub', '2026-10-26T12:00:00Z', { content_library_version: 'ts-v1-copy-1', protocol_version: 'old-ts-protocol' }),
+    outline('ts-packet', 'tree_shrub', '2026-10-26T12:00:00Z', { content_library_version: 'ts-v1-copy-2', protocol_version: 'old-ts-protocol' }),
     outline('lawn-packet', 'lawn_care', '2026-10-25T12:00:00Z'),
   ];
 
@@ -537,7 +537,7 @@ describe('GET /admin/estimates outline summaries', () => {
       expect(byId['e-ts'].treeShrubOutlineAvailable).toBe(true);
       expect(byId['e-ts'].treeShrubServiceOutline).toEqual(expect.objectContaining({
         id: 'ts-packet',
-        currentContentLibraryVersion: 'ts-v1-copy-1',
+        currentContentLibraryVersion: 'ts-v1-copy-2',
         staleReasons: ['protocol updated'],
       }));
       expect(byId['e-pest'].treeShrubOutlineAvailable).toBe(false);
@@ -561,7 +561,7 @@ describe('GET /admin/estimates Pest Control outline (GATE_PEST_OUTLINE)', () => 
         base('e-one-time', { service_interest: 'Pest Control', monthly_total: '0', onetime_total: '189.00' }),
       ],
       outlines: [
-        { id: 'pest-packet', estimate_id: 'e-recurring', service_line: 'pest_control', status: 'sent', validation_status: 'passed', created_at: '2026-10-26T12:00:00Z', summary_json: {}, content_json: {}, content_library_version: 'pest-v1-copy-1', template_version: 'mvp-1', product_registry_version: 'public-facts-v1', protocol_version: null },
+        { id: 'pest-packet', estimate_id: 'e-recurring', service_line: 'pest_control', status: 'sent', validation_status: 'passed', created_at: '2026-10-26T12:00:00Z', summary_json: {}, content_json: {}, content_library_version: 'pest-v1-copy-2', template_version: 'mvp-1', product_registry_version: 'public-facts-v1', protocol_version: null },
       ],
     });
     await withServer(async (baseUrl) => {

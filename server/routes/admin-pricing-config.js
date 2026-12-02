@@ -1546,21 +1546,9 @@ router.get('/:key', async (req, res, next) => {
       // Read at request time so a gate flip needs no redeploy of the client.
       featureAvailable: configKeyFeatureAvailable(req.params.key),
       ...(subFeaturesAvailable ? { subFeaturesAvailable } : {}),
-      ...(req.params.key === 'lawn_pricing_v2' ? { areaAddOns: areaAddOnsAvailability() } : {}),
-      // GATE_CAGE_TWO_SIZES (strict 'true', never gateEnvOn: the two must not disagree). The
-      // estimator's startup read of this row also tells the Pool Cage Size box the pest cage gate,
-      // so the box needs no new fetch (the bermudaSuppression / areaAddOns pattern). Present only
-      // while the gate is on, so gate-off shapes are unchanged.
-      ...(req.params.key === 'lawn_pricing_v2' && require('../config/feature-gates').cageTwoSizesLive?.() === true
-        ? { poolCageTwoSizes: true } : {}),
-      // GATE_BORACARE_ATTIC_V2 (strict 'true', owner 2026-11-28): tells the estimator whether
-      // Bora-Care attic v2 inputs (treatment type, attic peak height, attic difficulty) are live.
-      ...(req.params.key === 'lawn_pricing_v2' && require('../config/feature-gates').boraCareAtticV2Live?.() === true
-        ? { boraCareAtticV2: true } : {}),
-      // GATE_ESTIMATOR_NEW_SERVICES_V1 (strict 'true', owner 2026-11-28): exposes standalone Fire Ant,
-      // Tick Control, Restaurant German Roach auto-pricing, and Pre-Drywall 2-ft Borate preset.
-      ...(req.params.key === 'lawn_pricing_v2' && require('../config/feature-gates').estimatorNewServicesV1Live?.() === true
-        ? { estimatorNewServicesV1: true } : {}),
+      ...(req.params.key === 'lawn_pricing_v2'
+        ? { areaAddOns: areaAddOnsAvailability(), ...require('../config/feature-gates').lawnV2FeatureFlags() }
+        : {}),
       // GATE_EXCLUSION_WHOLE_HOME (strict 'true' like its reader): the estimator's startup read of this row
       // tells it whether to offer the Whole home seal scope. Present only while the gate is on.
       ...(req.params.key === 'rodent_waveguard' && require('../config/feature-gates').exclusionWholeHomeLive?.() === true

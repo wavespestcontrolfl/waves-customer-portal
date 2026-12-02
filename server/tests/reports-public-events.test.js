@@ -644,7 +644,7 @@ describe('upcomingVisitsCard opt-in ("Your upcoming visits" card, GATE_REPORT_UP
   });
 });
 
-describe('nearYou opt-in (lawn "Near you" line, GATE_REPORT_NEAR_YOU)', () => {
+describe('nearYou opt-in (lawn "Near you" line)', () => {
   // Same shape as planSummary/upcomingVisitsCard: the city-wide lawn-findings
   // read runs only for the /data render, the one caller that shows the line.
   const src = require('fs').readFileSync(require('path').join(__dirname, '../routes/reports-public.js'), 'utf8');

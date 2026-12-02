@@ -9,7 +9,7 @@ const NOW = new Date('2026-11-10T09:00:00Z');
 const SLOT = Date.parse('2026-11-12T14:00:00Z');
 
 /** A knex-shaped fake: messaging rows, email interaction rows and scheduled_services members; every other read is empty. */
-function fakeConn({ messages = [], emails = [], members = [], failOn = null } = {}) {
+function fakeConn({ messages = [], emails = [], directEmails = [], groupedEmails = [], members = [], failOn = null } = {}) {
   const wheres = [];
   const conn = (table) => {
     const filters = [];
@@ -22,6 +22,8 @@ function fakeConn({ messages = [], emails = [], members = [], failOn = null } = 
       if (failOn === table) throw new Error(`read failed: ${table}`);
       if (table === 'messaging_audit_log as a') return messages;
       if (table === 'customer_interactions as ci') return emails;
+      if (table === 'email_messages') return directEmails;
+      if (table === 'email_messages as em') return groupedEmails;
       if (table === 'scheduled_services') return members.filter((r) => filters.every(([col, vals]) => r[col] != null && vals.includes(String(r[col]))));
       return [];
     };
@@ -283,9 +285,194 @@ describe('loadPromiseFacts', () => {
       expect(Object.fromEntries(await levels('2026-11-23', [row(null)]))).toEqual({ s1: 'hour' });
     });
 
-    test('loadToldVisitIds (the night freeze) is unchanged: the old-date hour still freezes', async () => {
+    test('loadToldVisitIds drops an old-date hour reminder so a rebooked visit is not falsely frozen', async () => {
       const told = await loadToldVisitIds(fakeConn({ messages: [msg('s1')], members: [row('2026-11-23')] }), ['s1'], NOW);
-      expect([...told]).toEqual(['s1']);
+      expect([...told]).toEqual([]);
+      const raw = await loadToldVisitIds(fakeConn({ messages: [msg('s1')], members: [row('2026-11-23')] }), ['s1'], NOW, { sameDateOnly: false });
+      expect([...raw]).toEqual(['s1']);
+    });
+  });
+
+  describe('loadToldVisitIds stale dates and 72h day-only lock', () => {
+    const decNow = new Date('2026-12-02T09:10:00Z');
+    const row = (date, over = {}) => ({ id: 's1', visit_id: null, status: 'confirmed', scheduled_date: date, ...over });
+
+    test('stale off-date 24h reminder does not freeze a rebooked visit; same-date does', async () => {
+      const m = msg('s1', {
+        row: { purpose: 'appointment_reminder_24h', sent_at: '2026-11-19T18:45:00Z' },
+        metadata: { rendered_slot_ms: Date.parse('2026-11-20T19:00:00Z') },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-06')] }), ['s1'], decNow)]).toEqual([]);
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-11-20')] }), ['s1'], decNow)]).toEqual(['s1']);
+    });
+
+    test('delivered 72h day-only reminder for current date freezes even with anyPromise false', async () => {
+      const m = dayMsg('s1', {
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: false })]).toEqual(['s1']);
+    });
+
+    test('stale 72h day-only reminder (>4 days before new rebooked date) does not freeze', async () => {
+      const m = dayMsg('s1', {
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-17T13:45:00Z' },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-06')] }), ['s1'], decNow)]).toEqual([]);
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-06')] }), ['s1'], decNow, { anyPromise: true })]).toEqual([]);
+    });
+
+    test('pre-72h day-only confirmation still stays movable when anyPromise is false (W20)', async () => {
+      const m = dayMsg('s1', {
+        row: { purpose: 'appointment_confirmation', sent_at: '2026-11-30T13:45:00Z' },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: false })]).toEqual([]);
+    });
+
+    test('72h day-only reminder with missing or unreadable scheduled_date fails closed', async () => {
+      const m = dayMsg('s1', {
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row(null)] }), ['s1'], decNow)]).toEqual(['s1']);
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('invalid')] }), ['s1'], decNow)]).toEqual(['s1']);
+    });
+
+    test('withdrawn 72h promise (pick handoff) does not freeze', async () => {
+      const handoff = msg('s1', {
+        row: { purpose: 'appointment', sent_at: '2026-12-01T13:45:00Z' },
+        metadata: { rendered_slot_ms: undefined, original_message_type: 'rain_out_customer_pick_v1' },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [handoff], members: [row('2026-12-03')] }), ['s1'], decNow)]).toEqual([]);
+    });
+
+    test('grouped stop: stale off-date member promise ignored while sibling current-date 72h day-only freezes whole stop', async () => {
+      const members = [
+        { id: 's1', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-03' },
+        { id: 's2', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-03' },
+      ];
+      const stale = msg('s1', {
+        id: 10,
+        row: { purpose: 'appointment_reminder_24h', sent_at: '2026-11-19T18:45:00Z' },
+        metadata: { rendered_slot_ms: Date.parse('2026-11-20T19:00:00Z') },
+      });
+      const current72h = dayMsg('s2', {
+        id: 11,
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+      });
+      const told = await loadToldVisitIds(fakeConn({ messages: [stale, current72h], members }), ['s1', 's2'], decNow, { anyPromise: false });
+      expect([...told].sort()).toEqual(['s1', 's2']);
+    });
+
+    test('72h day-only reminder with promised_date freezes exact date and does not freeze a 1-day rebook', async () => {
+      const m = dayMsg('s1', {
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+        metadata: { promised_date: '2026-12-03' },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-03')] }), ['s1'], decNow)]).toEqual(['s1']);
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-04')] }), ['s1'], decNow)]).toEqual([]);
+    });
+
+    test('72h day-only reminder with guard_slot_ms only freezes exact ET date and does not freeze a 1-day rebook', async () => {
+      const m = dayMsg('s1', {
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+        metadata: { guard_slot_ms: Date.parse('2026-12-03T14:00:00Z') },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-03')] }), ['s1'], decNow)]).toEqual(['s1']);
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-04')] }), ['s1'], decNow)]).toEqual([]);
+    });
+
+    test('unmarked legacy slotless 72h reminder (no promise_level day) stays governed by anyPromise', async () => {
+      const legacy = msg('s1', {
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+        metadata: { rendered_slot_ms: undefined },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [legacy], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: false })]).toEqual([]);
+      expect([...await loadToldVisitIds(fakeConn({ messages: [legacy], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: true })]).toEqual(['s1']);
+    });
+
+    test('grouped stop keeps 72h lock when another member later receives an individual day-only confirmation', async () => {
+      const members = [
+        { id: 's1', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-03' },
+        { id: 's2', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-03' },
+      ];
+      const rem72 = dayMsg('s1', {
+        id: 20,
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+        metadata: { promised_date: '2026-12-03' },
+      });
+      const laterConf = dayMsg('s2', {
+        id: 21,
+        row: { purpose: 'appointment_confirmation', sent_at: '2026-12-01T14:00:00Z' },
+      });
+      const told = await loadToldVisitIds(fakeConn({ messages: [rem72, laterConf], members }), ['s1', 's2'], decNow, { anyPromise: false });
+      expect([...told].sort()).toEqual(['s1', 's2']);
+    });
+
+    test('direct and grouped email fallbacks (missing interaction row) preserve 72h tier and promised_date', async () => {
+      const directRow = { id: 'em1', sent_at: '2026-11-30T13:45:00Z', visit_id: 's1', slot_ms: 'day-2026-12-03', tier: 'appointment_reminder_72h', stop_wide: false };
+      expect([...await loadToldVisitIds(fakeConn({ directEmails: [directRow], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: false })]).toEqual(['s1']);
+      expect([...await loadToldVisitIds(fakeConn({ directEmails: [directRow], members: [row('2026-12-04')] }), ['s1'], decNow, { anyPromise: false })]).toEqual([]);
+
+      const groupedMembers = [
+        { id: 's1', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-03' },
+        { id: 's2', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-03' },
+      ];
+      const groupedRow = { id: 'em2', sent_at: '2026-11-30T13:45:00Z', visit_id: 's1', stop_id: 'v1', tier: 'appointment.reminder_72h', occurrence: '2026-12-03', day_only: true };
+      const told = await loadToldVisitIds(fakeConn({ groupedEmails: [groupedRow], members: groupedMembers }), ['s1', 's2'], decNow, { anyPromise: false });
+      expect([...told].sort()).toEqual(['s1', 's2']);
+      const rebooked = groupedMembers.map((m) => ({ ...m, scheduled_date: '2026-12-04' }));
+      expect([...await loadToldVisitIds(fakeConn({ groupedEmails: [groupedRow], members: rebooked }), ['s1', 's2'], decNow, { anyPromise: false })]).toEqual([]);
+    });
+
+    test('email interaction lacking promised_date or promise_level merges day level and exact date from matching email key', async () => {
+      const sentAt = '2026-11-30T13:45:00Z';
+      const ciWithLevel = { id: 30, metadata: { scheduled_service_id: 's1', event_type: 'appointment.reminder_72h', promise_level: 'day', guard_slot_ms: '' }, created_at: sentAt };
+      const ciNoLevel = { id: 31, metadata: { scheduled_service_id: 's1', event_type: 'appointment.reminder_72h' }, created_at: sentAt };
+      const emRow = { id: 'em3', sent_at: sentAt, visit_id: 's1', slot_ms: 'day-2026-12-03', tier: 'appointment_reminder_72h', stop_wide: false };
+      for (const ciRow of [ciWithLevel, ciNoLevel]) {
+        expect([...await loadToldVisitIds(fakeConn({ emails: [ciRow], directEmails: [emRow], members: [row('2026-12-03')] }), ['s1'], decNow)]).toEqual(['s1']);
+        expect([...await loadToldVisitIds(fakeConn({ emails: [ciRow], directEmails: [emRow], members: [row('2026-12-04')] }), ['s1'], decNow)]).toEqual([]);
+      }
+    });
+
+    test('invalid calendar promised_date fails closed and two linked emails at same send time match by email_message_id', async () => {
+      const badDate = dayMsg('s1', {
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+        metadata: { promised_date: '2026-11-31' },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [badDate], members: [row('2026-12-10')] }), ['s1'], decNow)]).toEqual(['s1']);
+
+      const sentAt = '2026-11-30T13:45:00Z';
+      const ci = { id: 32, metadata: { scheduled_service_id: 's1', event_type: 'appointment.reminder_72h', promise_level: 'day', email_message_id: 'em-a' }, created_at: sentAt };
+      const emA = { id: 'em-a', sent_at: sentAt, visit_id: 's1', slot_ms: 'day-2026-12-03', tier: 'appointment_reminder_72h', stop_wide: false };
+      const emB = { id: 'em-b', sent_at: sentAt, visit_id: 's1', slot_ms: 'day-2026-12-04', tier: 'appointment_reminder_72h', stop_wide: false };
+      expect([...await loadToldVisitIds(fakeConn({ emails: [ci], directEmails: [emA, emB], members: [row('2026-12-03')] }), ['s1'], decNow)]).toEqual(['s1']);
+      expect([...await loadToldVisitIds(fakeConn({ emails: [ci], directEmails: [emA, emB], members: [row('2026-12-04')] }), ['s1'], decNow)]).toEqual([]);
+    });
+
+    test('malformed email date fails closed and same-timestamp confirmation does not mask 72h lock', async () => {
+      const badEmail = { id: 'em-bad', sent_at: '2026-11-30T13:45:00Z', visit_id: 's1', slot_ms: 'day-2026-11-31', tier: 'appointment_reminder_72h', stop_wide: false };
+      expect([...await loadToldVisitIds(fakeConn({ directEmails: [badEmail], members: [row('2026-12-10')] }), ['s1'], decNow)]).toEqual(['s1']);
+
+      const sentAt = '2026-11-30T13:45:00Z';
+      const confCi = { id: 33, metadata: { scheduled_service_id: 's1', event_type: 'appointment.confirmation' }, created_at: sentAt };
+      const rem72Em = { id: 'em-72', sent_at: sentAt, visit_id: 's1', slot_ms: 'day-2026-12-03', tier: 'appointment_reminder_72h', stop_wide: false };
+      expect([...await loadToldVisitIds(fakeConn({ emails: [confCi], directEmails: [rem72Em], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: false })]).toEqual(['s1']);
+      expect([...await loadToldVisitIds(fakeConn({ emails: [confCi], directEmails: [rem72Em], members: [row('2026-12-04')] }), ['s1'], decNow, { anyPromise: false })]).toEqual([]);
+    });
+
+    test('grouped 72h SMS reads promised_date from metadata.notificationEventKey when promised_date and guard_slot_ms are absent', async () => {
+      const groupedMembers = [
+        { id: 's1', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-04' },
+        { id: 's2', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-04' },
+      ];
+      const rem72Sms = dayMsg('s1', {
+        id: 34,
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+        metadata: { notificationEventKey: 'v1:reminder_72h:2026-12-03' },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [rem72Sms], members: groupedMembers }), ['s1', 's2'], decNow, { anyPromise: false })]).toEqual([]);
+      const onDate = groupedMembers.map((m) => ({ ...m, scheduled_date: '2026-12-03' }));
+      expect([...await loadToldVisitIds(fakeConn({ messages: [rem72Sms], members: onDate }), ['s1', 's2'], decNow, { anyPromise: false })]).toEqual(['s1', 's2']);
     });
   });
 });
