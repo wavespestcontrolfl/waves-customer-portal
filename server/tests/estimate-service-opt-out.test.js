@@ -453,4 +453,61 @@ describe('event provenance', () => {
     const after = src.slice(txStart);
     expect(after.indexOf("if (memberActivatedMidWrite) {\n      return { status: 409, body: ({ error: 'reprice_unavailable' }) };")).toBeGreaterThan(0);
   });
+
+  it('allows removal and snapshot-preserving restore for annual_monitoring termite quotes', () => {
+    const data = {
+      engineInputs: { services: { pest: { apps: 4 }, termite_bait: { stations: 15, plan: 'annual_monitoring' } } },
+      engineRequest: {
+        profile: { homeSqFt: 2000 },
+        selectedServices: ['PEST', 'TERMITE_BAIT'],
+        options: { termitePlan: 'annual_monitoring' },
+      },
+      result: {
+        results: {
+          tmBait: {
+            plan: 'annual_monitoring',
+            sta: 15,
+            pricingKnobs: {
+              plan: 'annual_monitoring',
+              system: 'trelona',
+              stationCost: 24,
+              setupPerStation: 35,
+              annualBase: 279,
+              annualStep: 60,
+              bracketStations: 5,
+              bracketFloor: 10,
+            },
+          },
+        },
+      },
+    };
+    const removable = serviceOptOutRemovableKeys(data, [
+      { key: 'pest_control', isRecurring: true },
+      { key: 'termite_bait', isRecurring: true },
+    ]);
+    expect(removable.has('termite_bait')).toBe(true);
+
+    const provenance = captureServiceOptOutProvenance(data, 'termite_bait');
+    expect(provenance.termiteProgram).toBe('annual_monitoring');
+    expect(provenance.termitePricingKnobs).toMatchObject({
+      plan: 'annual_monitoring',
+      setupPerStation: 35,
+      annualBase: 279,
+      annualStep: 60,
+    });
+
+    const removed = applyServiceOptOutToEstimateData(data, { serviceKey: 'termite_bait', included: false });
+    expect(removed.ok).toBe(true);
+    delete data.result.results.tmBait;
+
+    const restored = applyServiceOptOutToEstimateData(data, {
+      serviceKey: 'termite_bait',
+      included: true,
+      removedInputs: removed.removedInputs,
+      provenance,
+    });
+    expect(restored).toEqual({ ok: true, removedInputs: null });
+    expect(data.engineInputs.services.termite_bait.plan).toBe('annual_monitoring');
+    expect(data.engineRequest.options.termitePlan).toBe('annual_monitoring');
+  });
 });

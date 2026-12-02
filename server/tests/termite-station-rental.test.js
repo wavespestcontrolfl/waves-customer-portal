@@ -254,6 +254,12 @@ describe('conversion treats the rental as a billing rider, not a unit', () => {
     expect(termiteStationsRentedUpdate([])).toEqual({});
     // Suppressed conversions never touch the flag.
     expect(termiteStationsRentedUpdate([baitRow, rentRow], { suppressRecurringConversion: true })).toEqual({});
+    // Annual monitoring keeps stations Waves-owned on customer conversion.
+    expect(termiteStationsRentedUpdate([{ name: 'Termite Bait', service: 'termite_bait', plan: 'annual_monitoring' }]))
+      .toEqual({ termite_stations_rented: true });
+    expect(termiteStationsRentedUpdate([baitRow], {
+      estimateData: { result: { results: { tmBait: { plan: 'annual_monitoring', stationsOwnedBy: 'waves' } } } },
+    })).toEqual({ termite_stations_rented: true });
   });
 
   test('the rental line keys distinctly and never collides with the bait line', () => {
@@ -356,6 +362,25 @@ describe('service-details guide reflects who owns the stations', () => {
       expect(textOf(await buildServiceDetailsContent('termite_bait', est)))
         .toContain('The stations are YOURS');
     }
+  });
+
+  test('annual_monitoring guide reflects 1 annual check + bundled visual checks and Waves station ownership without setup-free claims', async () => {
+    const annualEstimate = {
+      estimate_data: JSON.stringify({
+        results: { tmBait: { plan: 'annual_monitoring', stationsOwnedBy: 'waves' } },
+        recurring: { services: [{ service: 'termite_bait', name: 'Termite Bait', plan: 'annual_monitoring', visitsPerYear: 1 }] },
+      }),
+    };
+    const content = await buildServiceDetailsContent('termite_bait', annualEstimate);
+    const fullText = [textOf(content), ...(content.included || [])].join('\n');
+    expect(fullText).toContain('1 standalone annual inspection per year');
+    expect(fullText).toContain('Waves-owned');
+    expect(fullText).toContain('stay Waves property');
+    expect(fullText).not.toContain('4 per year');
+    expect(fullText).not.toContain('quarterly');
+    expect(fullText).not.toContain('Quarterly');
+    expect(fullText).not.toContain('You own them');
+    expect(fullText).not.toContain('nothing to have them installed');
   });
 });
 
@@ -653,5 +678,52 @@ describe('estimate sections treat the rental as a rider, never its own card', ()
     const estData = { result: { recurring: { services: [rentalRow] } } };
     const sections = buildPricingServices({ frequencies: [] }, {}, estData);
     expect(sections.some((s) => s.key === 'termite_station_rental')).toBe(true);
+  });
+
+  test('annual_monitoring rejects bond options/mutations and seeds a 12-month annual follow-up inspection', async () => {
+    const {
+      termiteBondOptionsFromEstimateData,
+      applySelectedTermiteBondToEstimateData,
+    } = require('../routes/estimate-public');
+    const annualBlobWithStaleBonds = {
+      result: {
+        results: {
+          tmBait: {
+            plan: 'annual_monitoring',
+            bondOptions: [{ key: '1yr', label: '1-Year', years: 1, quarterly: 60, perApp: 60, annual: 240, monthly: 20 }],
+          },
+        },
+        recurring: {
+          services: [{ name: 'Termite Bait', service: 'termite_bait', plan: 'annual_monitoring', visitsPerYear: 1, annual: 299, perTreatment: 299 }],
+        },
+      },
+    };
+    expect(termiteBondOptionsFromEstimateData(annualBlobWithStaleBonds)).toBeNull();
+    expect(applySelectedTermiteBondToEstimateData(annualBlobWithStaleBonds, '1yr')).toEqual({ ok: false, reason: 'bond_not_available' });
+
+    const {
+      supportsConverterFollowUpSeeding,
+      converterFollowUpSeedingPattern,
+      seedRecurringFollowUpsForParent,
+    } = require('../services/estimate-converter');
+    const annualSvc = { name: 'Termite Bait', service: 'termite_bait', plan: 'annual_monitoring', visitsPerYear: 1 };
+    const parentRow = { id: 901, customer_id: 42, service_type: 'Termite Bait', scheduled_date: '2026-12-08', recurring_pattern: null };
+    expect(converterFollowUpSeedingPattern(annualSvc, parentRow, 'quarterly')).toBe('annual');
+    expect(supportsConverterFollowUpSeeding(annualSvc, parentRow, 'annual')).toBe(true);
+
+    const seeder = require('../services/recurring-appointment-seeder');
+    const spy = jest.spyOn(seeder, 'seedFollowUpsForParent').mockImplementation(async (_db, row, opts) => ({
+      pattern: opts.pattern,
+      insertedCount: 1,
+      insertedRows: seeder.buildRecurringFollowUpRows(row, opts),
+    }));
+    try {
+      const result = await seedRecurringFollowUpsForParent(null, parentRow, annualSvc, { fallbackFrequency: 'quarterly', registerReminders: false });
+      expect(spy).toHaveBeenCalledWith(null, parentRow, expect.objectContaining({ pattern: 'annual', plannedCount: 2, visitsPerYear: 1 }));
+      expect(result.insertedRows).toHaveLength(1);
+      expect(result.insertedRows[0].scheduled_date).toBe('2027-12-14'); // 2nd Tuesday of Dec 2027 (~12 months later)
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -15,6 +15,7 @@ import {
   applyServerRodentBaitBracketsPricingConfig,
   applyServerRodentSetupFeePricingConfig,
   applyServerPalmPricingConfig,
+  applyServerTermiteAnnualPlanPricingConfig,
   oneTimePestNewRuleChoice,
   applyServerRodentWaveguardPricingConfig,
   collectMarginReviewNotes,
@@ -2077,6 +2078,10 @@ function TermiteResidentialControls({ form, termiteRentalAvailable }) {
     </>
   );
 }
+
+const applyConfigRowIfActive = (active, row, applyFn) => {
+  if (active && row?.ok) applyFn(row.data);
+};
 
 export default function EstimateToolViewV2({
   initialLeadId = "",
@@ -4295,7 +4300,8 @@ export default function EstimateToolViewV2({
       ]);
       if (!active) return;
       // The palm minimum is independent of the rodent rows: a failed load keeps the $75 default.
-      fetchRow("palm_pricing").then((palmRow) => { if (active && palmRow.ok) applyServerPalmPricingConfig(palmRow.data); });
+      fetchRow("palm_pricing").then((palmRow) => applyConfigRowIfActive(active, palmRow, applyServerPalmPricingConfig));
+      fetchRow("termite_annual_plan").then((annualRow) => applyConfigRowIfActive(active, annualRow, applyServerTermiteAnnualPlanPricingConfig));
       setExclusionWholeHomeAvailable(waveguardRow.wholeHome === true);
       setRoofReadAvailable(waveguardRow.roofRead === true);
       setExclusionRoofStyleAvailable(waveguardRow.roofStyle === true);

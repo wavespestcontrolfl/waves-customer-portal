@@ -4373,9 +4373,21 @@ function foldTermiteRentalIntoBait(services = []) {
 //                                action on station title)
 // Read from the UNfiltered recurring lines — conversion drops the rental
 // rider from its service set before scheduling, so this must run first.
-function termiteStationsRentedUpdate(recurringServices = [], { suppressRecurringConversion = false } = {}) {
+function isWavesOwnedTermiteBaitLine(svc, estimateData = null) {
+  if (recurringServiceKey(svc) !== 'termite_bait') return false;
+  if (String(svc?.stationsOwnedBy || '').toLowerCase() === 'waves') return true;
+  if (String(svc?.plan || '').toLowerCase() === 'annual_monitoring') return true;
+  const tmBait = estimateData?.result?.results?.tmBait || estimateData?.results?.tmBait;
+  if (!tmBait || typeof tmBait !== 'object') return false;
+  return String(tmBait.stationsOwnedBy || '').toLowerCase() === 'waves'
+    || String(tmBait.plan || '').toLowerCase() === 'annual_monitoring';
+}
+
+function termiteStationsRentedUpdate(recurringServices = [], { suppressRecurringConversion = false, estimateData = null } = {}) {
   if (suppressRecurringConversion) return {};
-  if (recurringServices.some(isTermiteStationRentalLine)) return { termite_stations_rented: true };
+  if (recurringServices.some((svc) => isTermiteStationRentalLine(svc) || isWavesOwnedTermiteBaitLine(svc, estimateData))) {
+    return { termite_stations_rented: true };
+  }
   if (recurringServices.some((svc) => recurringServiceKey(svc) === 'termite_bait')) {
     return { termite_stations_rented: false };
   }
@@ -4467,6 +4479,17 @@ function seedingFamilyKey(svc = {}, parentRow = {}) {
   return key;
 }
 
+function isAnnualMonitoringTermiteLine(svc = {}, parentRow = {}) {
+  return seedingFamilyKey(svc, parentRow) === 'termite_bait'
+    && String(svc?.plan || '').toLowerCase() === 'annual_monitoring'
+    && visitsPerYearForRecurringService(svc) === 1;
+}
+
+function supportsTermiteBaitSeeding(svc, parentRow, pattern) {
+  if (pattern === 'quarterly' && visitsPerYearForRecurringService(svc) === 4) return true;
+  return pattern === 'annual' && isAnnualMonitoringTermiteLine(svc, parentRow);
+}
+
 function supportsConverterFollowUpSeeding(svc = {}, parentRow = {}, pattern = null, acceptedPlanFrequency = null) {
   const key = seedingFamilyKey(svc, parentRow);
   if (key === 'pest_control') {
@@ -4496,9 +4519,9 @@ function supportsConverterFollowUpSeeding(svc = {}, parentRow = {}, pattern = nu
   // frequency (not from the row), and seeding those would break the
   // legacy-preservation contract — no visitsPerYear, no series; office
   // schedules follow-ups and the flat-monthly-derived fee stands.
-  if (key === 'termite_bait') {
-    return pattern === 'quarterly' && visitsPerYearForRecurringService(svc) === 4;
-  }
+  // Annual monitoring (owner 2026-12-02) has 1 annual inspection/year and
+  // seeds an annual follow-up inspection ~12 months after install.
+  if (key === 'termite_bait') return supportsTermiteBaitSeeding(svc, parentRow, pattern);
   // Tree & Shrub programs (owner six-visit mandate; T&S audit 2026-07-18 P1:
   // a sold program produced ONE visit and no series). The 6x Standard accept
   // restamps to the bi-monthly catalog row and the 4x Light downsell to
@@ -4954,6 +4977,7 @@ function converterFollowUpSeedingPattern(svc = {}, parentRow = {}, fallbackFrequ
 // for the series). Gate off, or any other line: the derived cadence is
 // returned unchanged.
 function annualPrepayCoverageCadence(svc = {}, fallbackFrequency, acceptedPlanFrequency = null) {
+  if (isAnnualMonitoringTermiteLine(svc)) return 'annual';
   const derived = derivedAnnualPrepayCoverageCadence(svc, fallbackFrequency, acceptedPlanFrequency);
   if (derived !== 'every_6_weeks') return derived;
   return RecurringAppointmentSeeder.lawnRoundsSeriesPattern({ ...svc, pattern: derived, intervalDays: null }).pattern;
@@ -5101,6 +5125,10 @@ async function rolledSeasonalFirstDate(baseDateStr) {
   return out;
 }
 
+const annualMonitoringSeedOpts = (svc, parentRow, pattern) => (
+  pattern === 'annual' && isAnnualMonitoringTermiteLine(svc, parentRow) ? { plannedCount: 2 } : {}
+);
+
 async function seedRecurringFollowUpsForParent(database, parentRow, svc = {}, opts = {}) {
   const pattern = converterFollowUpSeedingPattern(svc, parentRow, opts.fallbackFrequency, opts.acceptedPlanFrequency);
   if (!pattern) return { pattern: null, insertedCount: 0, insertedRows: [] };
@@ -5132,6 +5160,9 @@ async function seedRecurringFollowUpsForParent(database, parentRow, svc = {}, op
     // with annual prepay mints a lawn_rounds_9 term for it
     // (annualPrepayCoverageCadence).
     visitsPerYear,
+    // Annual termite monitoring runs 1 standalone inspection per year (~12 months
+    // after station installation), so pass plannedCount=2 to seed the Month-12 check.
+    ...annualMonitoringSeedOpts(svc, parentRow, pattern),
     skipWeekends: true,
     weekendShift: 'forward',
     durationMinutes: serviceDurationMinutes || parentRow?.estimated_duration_minutes || undefined,
@@ -6016,7 +6047,7 @@ const EstimateConverter = {
     // Read BEFORE the filter drops the line — this is the only signal that
     // the sold program rents its stations, and it has to outlive conversion
     // (see the customers.termite_stations_rented stamp below).
-    const stationsRentedPatch = termiteStationsRentedUpdate(recurringServices, { suppressRecurringConversion });
+    const stationsRentedPatch = termiteStationsRentedUpdate(recurringServices, { suppressRecurringConversion, estimateData });
     // FAIL-CLOSED money guard: annual-prepay coverage is a per-TERM fact and an
     // annual_prepay_terms row carries exactly ONE coverage service
     // (coverage_service_type / coverage_visit_count / coverage_cadence). A

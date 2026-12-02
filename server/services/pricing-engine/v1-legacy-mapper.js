@@ -568,6 +568,7 @@ function termiteLegacyExtras(tbLI) {
   const mappedPlan = tbLI.plan === 'annual_protection' || tbLI.plan === 'annual_monitoring';
   return {
     plan: tbLI.plan || 'quarterly',
+    ...(tbLI.stationsOwnedBy ? { stationsOwnedBy: tbLI.stationsOwnedBy } : {}),
     ...(mappedPlan ? {
       ...(tbLI.planLabel ? { planLabel: tbLI.planLabel } : {}),
       ...(tbLI.planTerms ? { planTerms: tbLI.planTerms } : {}),
@@ -583,6 +584,8 @@ function termiteServiceRowExtras(tbLI) {
   if (tbLI?.plan !== 'annual_monitoring') return {};
   return {
     plan: 'annual_monitoring',
+    annual: tbLI.annualFee ?? Math.round((tbLI.monitoring?.monthly || 0) * 12 * 100) / 100,
+    stationsOwnedBy: tbLI.stationsOwnedBy || 'waves',
     detail: 'Annual station protection (1 annual inspection + quick check on bundled pest visits; signed retreatment-only PDF)',
   };
 }

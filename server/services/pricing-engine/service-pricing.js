@@ -5637,7 +5637,7 @@ function resolveAnnualTermiteProgram({ mode, annualPlan, stations, installCost }
     installKind: 'setup',
     billedInstallPrice: setupFee,
     billedInstallMargin: billedMargin(setupFee, installCost),
-    visitsPerYear: 1,
+    visitsPerYear: isProtection ? annualPlan.visitsPerYear : 1,
     monitoringMonthly: Math.round((annualFee / 12) * 100) / 100,
     monitoringAnnual: annualFee,
     monitoringModel: mode,
@@ -5645,7 +5645,7 @@ function resolveAnnualTermiteProgram({ mode, annualPlan, stations, installCost }
     planFields: {
       ...(isProtection ? {
         planLabel: annualPlan.label,
-        planTerms: { coverageMonths: annualPlan.coverageMonths, visitsPerYear: 1, retreatOnly: true, subterraneanOnly: true, renewal: 'annual' },
+        planTerms: { coverageMonths: annualPlan.coverageMonths, visitsPerYear: annualPlan.visitsPerYear, retreatOnly: true, subterraneanOnly: true, renewal: 'annual' },
       } : {}),
       setup: { price: setupFee, perStation: annualPlan.setupPerStation, stations, tierDiscountable: false },
       annualFee,

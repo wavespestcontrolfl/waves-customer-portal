@@ -881,6 +881,39 @@ export function applyServerTermiteMonitoringPricingConfig(config) {
   return { ...TERMITE_MONITORING };
 }
 
+// Annual monitoring plan knobs — DB-tunable via pricing_config.termite_annual_plan
+// (mirrored in db-bridge.js). Keeps browser fallback previews and snapshots
+// aligned with server pricing.
+const TERMITE_ANNUAL_PLAN_DEFAULTS = Object.freeze({
+  setupPerStation: 30,
+  annualBase: 249,
+  annualStep: 50,
+  bracketStations: 5,
+  bracketFloor: 10,
+});
+let TERMITE_ANNUAL_PLAN = { ...TERMITE_ANNUAL_PLAN_DEFAULTS };
+
+const TERMITE_ANNUAL_PLAN_KNOBS = [
+  ['setupPerStation', 'setup_per_station', (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v) * 100) / 100 : null)],
+  ['annualBase', 'annual_base', (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v) * 100) / 100 : null)],
+  ['annualStep', 'annual_step', (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.round(Number(v) * 100) / 100 : null)],
+  ['bracketStations', 'bracket_stations', (v) => (Number.isInteger(Number(v)) && Number(v) >= 1 ? Number(v) : null)],
+  ['bracketFloor', 'bracket_floor', (v) => (Number.isInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null)],
+];
+
+export function applyServerTermiteAnnualPlanPricingConfig(config) {
+  const ap = config && typeof config === 'object' && !Array.isArray(config) ? config : null;
+  const next = { ...TERMITE_ANNUAL_PLAN_DEFAULTS };
+  if (ap) {
+    for (const [camel, snake, parse] of TERMITE_ANNUAL_PLAN_KNOBS) {
+      const parsed = firstParsed(parse, ap, [snake, camel]);
+      if (parsed != null) next[camel] = parsed;
+    }
+  }
+  TERMITE_ANNUAL_PLAN = next;
+  return { ...TERMITE_ANNUAL_PLAN };
+}
+
 // Mirrors server termiteMonitoringMonthlyForStations exactly.
 function termiteMonitoringMonthly(stations) {
   const m = TERMITE_MONITORING;
@@ -1925,6 +1958,7 @@ function calcLawnFloorPrice(sf, grassType, visits, opts = {}) {
 /* ── main engine ────────────────────────────────────────────── */
 
 function buildTermiteClientKnobSnapshot(tmSystem, TI, isAnnualMonitoring) {
+  const ap = TERMITE_ANNUAL_PLAN;
   return {
     system: tmSystem,
     stationCost: tmSystem === 'advance' ? TI.advanceStationCost : TI.trelonaStationCost,
@@ -1933,7 +1967,7 @@ function buildTermiteClientKnobSnapshot(tmSystem, TI, isAnnualMonitoring) {
     misc: TI.misc,
     installMultiplier: TI.multiplier,
     minStations: TI.minStations,
-    ...(isAnnualMonitoring ? { plan: 'annual_monitoring', setupPerStation: 30, annualBase: 249, annualStep: 50, bracketStations: 5, bracketFloor: 10 } : {}),
+    ...(isAnnualMonitoring ? { plan: 'annual_monitoring', setupPerStation: ap.setupPerStation, annualBase: ap.annualBase, annualStep: ap.annualStep, bracketStations: ap.bracketStations, bracketFloor: ap.bracketFloor } : {}),
   };
 }
 
@@ -1944,7 +1978,7 @@ function buildTermiteClientServiceRows({ monMonthly, isAnnualMonitoring, annualP
     mo: monMonthly,
     perTreatment: isAnnualMonitoring ? annualPlanFee : Math.round(monMonthly * 3 * 100) / 100,
     visitsPerYear: isAnnualMonitoring ? 1 : 4,
-    ...(isAnnualMonitoring ? { plan: 'annual_monitoring', annual: annualPlanFee, detail: 'Annual station protection (1 annual inspection + quick check on bundled pest visits; signed retreatment-only PDF)' } : {}),
+    ...(isAnnualMonitoring ? { plan: 'annual_monitoring', stationsOwnedBy: 'waves', annual: annualPlanFee, detail: 'Annual station protection (1 annual inspection + quick check on bundled pest visits; signed retreatment-only PDF)' } : {}),
     countsTowardWaveGuardTier: true,
     waveGuardTierEligible: true,
     discountable: false,
@@ -1985,11 +2019,13 @@ function buildTermiteClientMaterialSource(tmSystem, TI) {
 }
 
 function resolveTermiteClientPricing(perim, tmSystem, isAnnualMonitoring, TI) {
+  const ap = TERMITE_ANNUAL_PLAN;
   const staAdv = Math.max(TI.minStations, Math.ceil(perim / 10));
   const staTre = Math.max(TI.minStations, Math.ceil(perim / 15));
   const sta = tmSystem === 'advance' ? staAdv : staTre;
-  const annualSetupFee = Math.round(sta * 30);
-  const annualPlanFee = Math.round(249 + Math.max(0, Math.ceil((sta - 10) / 5)) * 50);
+  const annualSetupFee = Math.round(sta * ap.setupPerStation);
+  const annualBrackets = Math.max(0, Math.ceil((sta - ap.bracketFloor) / ap.bracketStations));
+  const annualPlanFee = Math.round(ap.annualBase + annualBrackets * ap.annualStep);
   const ai = isAnnualMonitoring ? annualSetupFee : Math.round((staAdv * (TI.advanceStationCost + TI.laborMaterial + TI.misc)) * TI.multiplier);
   const ti = isAnnualMonitoring ? annualSetupFee : Math.round((staTre * (TI.trelonaStationCost + TI.laborMaterial + TI.misc)) * TI.multiplier);
   const monMonthly = isAnnualMonitoring ? Math.round((annualPlanFee / 12) * 100) / 100 : termiteMonitoringMonthly(sta);
@@ -2003,13 +2039,13 @@ function buildTermiteBaitClientQuote({ perim, fpEff, termiteFootprintSqFt, termi
   const TI = TERMITE_INSTALL;
   const { sta, ai, ti, monMonthly, annualSetupFee, annualPlanFee } = resolveTermiteClientPricing(perim, tmSystem, isAnnualMonitoring, TI);
   const rentsStations = !isAnnualMonitoring && String(termiteOwnership || '').toLowerCase() === 'rent';
-  const bondOptions = termiteBondOptionsTable();
+  const bondOptions = isAnnualMonitoring ? [] : termiteBondOptionsTable();
   const tmBond = isAnnualMonitoring ? null : (bondOptions.find((o) => o.key === termiteBondTerm) || null);
   const rental = rentsStations ? termiteStationRentalLine(tmSystem === 'advance' ? ai : ti) : null;
   const tmBait = {
     selectedSystem: tmSystem, system: tmSystem, selectedMonitoringTier: 'basic', monitoringTier: 'basic',
     monMonthly, ai, ti, bmo: monMonthly, pmo: monMonthly, perim, sta, plan: tmPlan,
-    ...(isAnnualMonitoring ? { setupFee: annualSetupFee, setupPerStation: 30, annualFee: annualPlanFee, visitsPerYear: 1 } : {}),
+    ...(isAnnualMonitoring ? { setupFee: annualSetupFee, setupPerStation: TERMITE_ANNUAL_PLAN.setupPerStation, annualFee: annualPlanFee, visitsPerYear: 1 } : {}),
     measurements: buildTermiteClientMeasureFields({ fpEff, perim, termiteFootprintSqFt, termitePerimeterLF }),
     pricingKnobs: buildTermiteClientKnobSnapshot(tmSystem, TI, isAnnualMonitoring),
     materialCostSource: buildTermiteClientMaterialSource(tmSystem, TI),

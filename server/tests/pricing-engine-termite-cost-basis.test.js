@@ -610,4 +610,39 @@ describe('lightweight annual_monitoring plan (owner 2026-12-02)', () => {
     expect(omittedPlan.visitsPerYear).toBe(4);
     expect(omittedPlan.monitoring.annual).toBe(288);
   });
+
+  test('guardTermiteAnnualMonitoringOnClientFallbackSave refuses annual_monitoring on CLIENT_FALLBACK while allowing quarterly and non-termite saves', () => {
+    const { guardTermiteAnnualMonitoringOnClientFallbackSave } = require('../services/admin-estimate-persistence');
+    const annualEst = generateEstimate({
+      homeSqFt: 2000,
+      stories: 1,
+      lotSqFt: 8000,
+      propertyType: 'single_family',
+      services: { termite: { system: 'trelona', plan: 'annual_monitoring' } },
+    });
+    const annualPayload = { result: mapV1ToLegacyShape(annualEst) };
+
+    for (const candidate of [
+      annualPayload,
+      { engineResult: annualEst },
+      { result: { recurring: { services: [{ service: 'termite_bait', plan: 'annual_monitoring', annual: 299 }] } } },
+    ]) {
+      let status = null;
+      try { guardTermiteAnnualMonitoringOnClientFallbackSave(candidate); } catch (err) { status = err.statusCode || err.status; }
+      expect(status).toBe(409);
+    }
+
+    const quarterlyEst = generateEstimate({
+      homeSqFt: 2000,
+      stories: 1,
+      lotSqFt: 8000,
+      propertyType: 'single_family',
+      services: { termite: { system: 'trelona', plan: 'quarterly' } },
+    });
+    expect(() => guardTermiteAnnualMonitoringOnClientFallbackSave({ result: mapV1ToLegacyShape(quarterlyEst) })).not.toThrow();
+    expect(() => guardTermiteAnnualMonitoringOnClientFallbackSave({
+      inputs: { termitePlan: 'annual_monitoring', svcPest: true },
+      result: { recurring: { services: [{ service: 'pest_control', mo: 45 }] } },
+    })).not.toThrow();
+  });
 });

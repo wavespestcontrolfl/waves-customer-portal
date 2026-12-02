@@ -117,7 +117,7 @@ function termiteAnnualPlanServiceChangeBlocked(parsedData = {}, {
   // priced program before deleting the result row, so that server-derived
   // identity wins on restore. Older events recover it from their baseline.
   const pricedProgram = String(provenance?.termiteProgram || '').toLowerCase();
-  if (pricedProgram === 'quarterly') return false;
+  if (pricedProgram === 'quarterly' || pricedProgram === 'annual_monitoring') return false;
   // A failed send must compensate a PREEXISTING staff park, restoring the
   // server-proven annual result it removed. Customers cannot self-restore it.
   if (pricedProgram === 'annual_protection') {
@@ -293,7 +293,7 @@ function captureServiceOptOutProvenance(parsedData = {}, sectionKey) {
   }
   if (sectionKey === 'termite_bait') {
     const program = pricedTermiteProgram(parsedData);
-    if (program === 'quarterly' || program === 'annual_protection') {
+    if (['quarterly', 'annual_protection', 'annual_monitoring'].includes(program)) {
       provenance.termiteProgram = program;
       const knobs = require('./estimate-tree-shrub-knob-replay').termiteKnobSignalForReplay(parsedData);
       if (knobs) provenance.termitePricingKnobs = knobs;
@@ -311,7 +311,7 @@ function captureServiceOptOutProvenance(parsedData = {}, sectionKey) {
 // the request alone is not evidence because gate-off annual requests price
 // quarterly. A missing or malformed baseline leaves the conservative guard.
 function termiteRestoreProvenance(parsedData, provenance) {
-  if (['quarterly', 'annual_protection'].includes(String(provenance?.termiteProgram || '').toLowerCase())) {
+  if (['quarterly', 'annual_protection', 'annual_monitoring'].includes(String(provenance?.termiteProgram || '').toLowerCase())) {
     return provenance;
   }
   const rawBaseline = parsedData?.serviceOptOut?.baseline;
@@ -440,7 +440,7 @@ function applyServiceOptOutToEstimateData(parsedData = {}, {
   // merely letting it through the restore guard leaves engineRequest (the
   // preferred carrier) free to turn quarterly into annual when the gate flips.
   const termiteProgram = String(provenance?.termiteProgram || '').toLowerCase();
-  if (serviceKey === 'termite_bait' && ['quarterly', 'annual_protection'].includes(termiteProgram)) {
+  if (serviceKey === 'termite_bait' && ['quarterly', 'annual_protection', 'annual_monitoring'].includes(termiteProgram)) {
     for (const carrier of inputCarriers(parsedData)) {
       for (const key of spec.engine) {
         if (isPlainObject(carrier.services?.[key])) carrier.services[key].plan = termiteProgram;
