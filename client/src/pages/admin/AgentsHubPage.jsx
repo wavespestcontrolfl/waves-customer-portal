@@ -89,9 +89,12 @@ const TYPED_TAB = { key: TABS.TYPED, label: "Typed", Icon: Binary };
 // hub probe says the review surface is on. Fails closed: a dark gate shows no
 // tab and ?tab=hygiene falls back to Overview.
 const HYGIENE_TAB = { key: TABS.HYGIENE, label: "Hygiene", Icon: DatabaseZap };
-// Literal classes so Tailwind keeps them: one column per visible tab (5 base
-// tabs, plus Typed, Hygiene and Queue when their gates are on).
-const XL_COLS = { 5: "xl:grid-cols-5", 6: "xl:grid-cols-6", 7: "xl:grid-cols-7", 8: "xl:grid-cols-8", 9: "xl:grid-cols-9" };
+// Visible everyday tabs on Agents (owner 2026-12-01): Overview, Runs, Drafts.
+// Models stays openable via direct bookmark; Typed, Shadow, Hygiene, Queue, and
+// Dispatch stay reachable via deep links until bell silencing retires them.
+const VISIBLE_AGENT_TABS = new Set([TABS.OVERVIEW, TABS.ACTIVITY, TABS.DRAFTS]);
+// Literal classes so Tailwind keeps them: one column per visible tab.
+const XL_COLS = { 3: "xl:grid-cols-3", 5: "xl:grid-cols-5", 6: "xl:grid-cols-6", 7: "xl:grid-cols-7", 8: "xl:grid-cols-8", 9: "xl:grid-cols-9" };
 // Tabs that read ?area= get the product-area strip under the tab row
 // (AdminCommandHeader's secondary row). Overview joins while it renders the
 // Control center (the old Overview does not read the area).
@@ -149,6 +152,7 @@ export default function AgentsHubPage() {
     ]),
     ...(queueAvailable ? [QUEUE_TAB] : []),
   ];
+  const visibleTabs = tabList.filter((t) => VISIBLE_AGENT_TABS.has(t.key));
   const validTabs = tabList.map((t) => t.key);
   const paramTab = searchParams.get(TAB_KEY);
   const diagnosticDispatch = paramTab === TABS.DISPATCH && getAdminUser()?.role === "admin";
@@ -185,11 +189,11 @@ export default function AgentsHubPage() {
       <AdminCommandHeader
         title="Agents"
         icon={Bot}
-        sections={tabList}
+        sections={visibleTabs}
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Agents section"
-        navGridClassName={`grid-cols-2 md:grid-cols-4 ${XL_COLS[tabList.length] || "xl:grid-cols-9"}`}
+        navGridClassName={`grid-cols-2 md:grid-cols-3 ${XL_COLS[visibleTabs.length] || "xl:grid-cols-3"}`}
         secondarySections={areaSections}
         secondaryActiveKey={activeArea}
         onSecondaryChange={(key) => setHubParams({ area: key === ALL_AREAS ? null : key })}

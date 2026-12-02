@@ -3,7 +3,7 @@ import React from 'react';
 import { IDBFactory } from 'fake-indexeddb';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CustomersPageV2 from './CustomersPageV2';
 
@@ -152,8 +152,20 @@ describe('CustomersPageV2 Map loading', () => {
       }
       return json({ customers: pageRows(pageNumber, 3), total: 900, totalPages: 2 });
     }));
-    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=0']}><CustomersPageV2 /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Map', exact: true }));
+    function MapBookmarkHarness() {
+      const navigate = useNavigate();
+      return (
+        <>
+          <button type="button" onClick={() => navigate('/admin/customers?view=map&tableControls=0')}>
+            Open map bookmark
+          </button>
+          <CustomersPageV2 />
+        </>
+      );
+    }
+    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=0']}><MapBookmarkHarness /></MemoryRouter>);
+    await screen.findByText('Page 1 of 2 (900 total)');
+    fireEvent.click(screen.getByRole('button', { name: 'Open map bookmark' }));
     await waitFor(() => expect(signals.length).toBe(1));
     expect(signals[0].aborted).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Directory', exact: true }));

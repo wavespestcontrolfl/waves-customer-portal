@@ -39,8 +39,6 @@ import {
 } from "./EstimatePage";
 import { LeadsSection } from "./LeadsTabs";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import PricingLogicPanel from "../../components/admin/PricingLogicPanel";
-import { MarginCalculator } from "./PricingLogicPage";
 import EstimateToolViewV2 from "./EstimateToolViewV2";
 import {
   EstimateSendProvider,
@@ -1315,7 +1313,7 @@ function PipelineCommandHeader({
       activeKey={activeTab}
       onSectionChange={onTabChange}
       ariaLabel="Pipeline section"
-      navGridClassName="grid-cols-3"
+      navGridClassName="grid-cols-2"
       actions={actions}
     />
   );
@@ -3636,11 +3634,6 @@ const TABS = [
     label: "Create",
     Icon: FilePlus2,
   },
-  {
-    key: "pricing",
-    label: "Pricing",
-    Icon: SlidersHorizontal,
-  },
 ];
 const PREFILL_PARAM_KEYS = [
   "leadId",
@@ -5283,7 +5276,7 @@ function EstimatesWorkspace() {
     // A notification deep-link (?estimateId=) that arrives via client-side
     // navigation while this page is already mounted must still snap to the
     // Estimates tab so the row can be scrolled to + highlighted. An explicit
-    // tab still wins (e.g. ?estimateId=…&tab=pricing honors pricing).
+    // tab still wins (e.g. ?estimateId=…&tab=new honors new).
     const estimateId = searchParams.get("estimateId");
     const secondLookParam = searchParams.get("secondLook") === "1";
     const justStrippedEstimateId = strippedEstimateIdRef.current;
@@ -5444,12 +5437,6 @@ function EstimatesWorkspace() {
             });
           }}
         />
-      )}
-      {activeTab === "pricing" && (
-        <>
-          {" "}
-          <MarginCalculator /> <PricingLogicPanel />{" "}
-        </>
       )}
     </UiSurface>
   );

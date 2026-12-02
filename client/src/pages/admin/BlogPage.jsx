@@ -2489,10 +2489,11 @@ function AuditTab() {
 const ContentCalendar = lazyPanel(() => import("./ContentCalendar"));
 const TABS = [
   { key: "posts", label: "Posts", Icon: FileText },
-  { key: "calendar", label: "Calendar", Icon: CalendarDays },
-  { key: "audit", label: "Audit", Icon: FileCheck2 },
+  { key: "calendar", label: "Calendar", Icon: CalendarDays, hiddenFromNav: true },
+  { key: "audit", label: "Audit", Icon: FileCheck2, hiddenFromNav: true },
   { key: "autopilot", label: "Autopilot", Icon: Bot },
 ];
+const VISIBLE_TABS = TABS.filter((t) => !t.hiddenFromNav);
 
 // Post lifecycle statuses are a sub-filter inside the Posts tab (was four
 // separate top-level tabs: Published/Drafts/Queued/Ideas). Keys are the
@@ -2691,11 +2692,11 @@ export default function BlogPage() {
       <AdminCommandHeader
         title="Blog"
         icon={Newspaper}
-        sections={TABS}
+        sections={VISIBLE_TABS}
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Blog section"
-        navGridClassName="grid-cols-2 md:grid-cols-4"
+        navGridClassName="grid-cols-2"
       />
       {tab === "audit" ? (
         <AuditTab />
