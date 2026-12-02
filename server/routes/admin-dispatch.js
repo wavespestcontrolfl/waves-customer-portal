@@ -4097,7 +4097,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     res.json({
       ...ctx,
       ...(taurusYearly ? { taurusYearly } : {}),
-      ...await require('../services/closeout-handoff').handoffContextField(db, ctx.service),
+      ...await require('../services/closeout-handoff').handoffContextField(db, ctx),
       // The pest Fast Complete sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
       wrapUp: true,
       ...(gates.oneTapReportLive()

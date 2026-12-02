@@ -3,18 +3,24 @@
 // Phase 1B Part 1 helpers:
 // 1. loadLastTechHandoff: loads a safe, 1-line summary of the previous completed
 //    visit note on the same customer/property/service line (access codes redacted).
-// 2. flagShortDwellIfNeeded: posts a quiet owner-only Activity/digest row when a
+// 2. flagShortDwellIfNeeded: posts a quiet owner-only Activity digest row when a
 //    live treatment closeout finishes in under 8 minutes from arrival.
 const db = require('../models/db');
 const logger = require('./logger');
 const { redactAccessCodes } = require('./context-aggregator');
-const { raiseAdminAlert, breaksAlertRules, cutAtWord } = require('./admin-alert-compose');
+const { breaksAlertRules, cutAtWord } = require('./admin-alert-compose');
+const { deliverOpsDigest } = require('./ops-digest');
 const { detectServiceLine } = require('./service-report/service-line-configs');
+const { PROPERTY_SCOPE_COLUMNS } = require('./service-report/same-line-visit');
+const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
 const { dateOnlyString } = require('../utils/date-only');
 
 const HANDOFF_MAX_CHARS = 140;
 const SHORT_DWELL_MINUTES = 8;
-const NON_TREATMENT_KEY_RE = /(assessment|consult|estimate|callback|re_service|reservice)/i;
+const CANDIDATE_LIMIT = 25;
+const NON_TREATMENT_KEY_RE = /(assessment|consult|estimate|inspection|inspect|\bwdo\b|callback|re_service|reservice|monitor|audit|sample|certificate)/i;
+const ARRIVAL_FIELDS = ['actual_start_time', 'check_in_time', 'arrived_at', 'on_site_at'];
+const meetsDwellThreshold = (minutes) => minutes != null && Number(minutes) >= SHORT_DWELL_MINUTES;
 
 function formatShortDate(dateValue) {
   const ymd = dateOnlyString(dateValue);
@@ -33,46 +39,83 @@ function summarizeHandoffNote(rawNote) {
   return cutAtWord(cleaned, HANDOFF_MAX_CHARS);
 }
 
+function matchesHandoffServiceLine(row, { serviceLine, serviceType }) {
+  if (row.service_line) return row.service_line === serviceLine;
+  if (detectServiceLine(row.service_type) === serviceLine) return true;
+  if (!serviceType) return false;
+  return String(row.service_type || '').trim().toLowerCase() === String(serviceType).trim().toLowerCase();
+}
+
+async function resolveCurrentVisitRow(knex, { currentVisit, excludeServiceId, propertyId }) {
+  if (currentVisit) return currentVisit;
+  if (excludeServiceId) {
+    const visitRow = await knex('scheduled_services')
+      .where({ id: excludeServiceId })
+      .first(...PROPERTY_SCOPE_COLUMNS)
+      .catch(() => null);
+    if (visitRow) return visitRow;
+  }
+  return propertyId ? { property_id: propertyId } : null;
+}
+
+async function findMatchingHandoffRow(rows, { knex, currentScope, caches, serviceLine, serviceType }) {
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!matchesHandoffServiceLine(row, { serviceLine, serviceType })) continue;
+    const rowScope = await resolveVisitPropertyScope(row, knex, caches);
+    if (!rowScope?.key || !sameResolvedProperty(currentScope.key, rowScope.key)) continue;
+    const summary = summarizeHandoffNote(row.technician_notes);
+    if (!summary) continue;
+    return {
+      date: formatShortDate(row.service_date),
+      techName: String(row.tech_name || '').trim() || null,
+      summary,
+    };
+  }
+  return null;
+}
+
 /**
  * Load a single-line handoff summary from the prior completed visit on the
- * matching customer/property/service line. Fails soft to null so a closeout
- * sheet never blocks on a history read.
+ * matching customer/property/service line. Uses the shared visit-property
+ * resolver so ambiguous missing-property accounts omit the strip, and mirrors
+ * legacy null service_line fallback via service_type. Fails soft to null.
  */
 async function loadLastTechHandoff({
   knex = db,
   customerId,
   propertyId = null,
   serviceLine,
+  serviceType = null,
   excludeServiceId = null,
   beforeDate = null,
+  currentVisit = null,
 } = {}) {
   if (!customerId || !serviceLine) return null;
   try {
+    const caches = { propertyById: new Map(), estimateById: new Map() };
+    const visitRow = await resolveCurrentVisitRow(knex, { currentVisit, excludeServiceId, propertyId });
+    const currentScope = visitRow ? await resolveVisitPropertyScope(visitRow, knex, caches) : null;
+    if (!currentScope?.key) return null;
+
+    const ssColumns = PROPERTY_SCOPE_COLUMNS.map((col) => `ss.${col}`);
     const query = knex('service_records as sr')
       .join('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
       .leftJoin('technicians as t', 't.id', 'ss.technician_id')
       .where('sr.customer_id', customerId)
       .where('sr.status', 'completed')
-      .where('sr.service_line', serviceLine);
+      .where((q) => q.where('sr.service_line', serviceLine).orWhereNull('sr.service_line'));
     if (excludeServiceId) query.whereNot('sr.scheduled_service_id', excludeServiceId);
-    if (propertyId) query.where('ss.property_id', propertyId);
-    else query.whereNull('ss.property_id');
     const beforeYmd = dateOnlyString(beforeDate);
     if (beforeYmd) query.where('sr.service_date', '<=', beforeYmd);
 
-    const row = await query
+    const rows = await query
       .orderBy('sr.service_date', 'desc')
       .orderBy('sr.created_at', 'desc')
       .orderBy('sr.id', 'desc')
-      .first('sr.service_date', 'sr.technician_notes', 't.name as tech_name');
-    if (!row) return null;
+      .limit(CANDIDATE_LIMIT)
+      .select('sr.service_date', 'sr.technician_notes', 'sr.service_type', 'sr.service_line', 't.name as tech_name', ...ssColumns);
 
-    const summary = summarizeHandoffNote(row.technician_notes);
-    if (!summary) return null;
-
-    const date = formatShortDate(row.service_date);
-    const techName = String(row.tech_name || '').trim() || null;
-    return { date, techName, summary };
+    return await findMatchingHandoffRow(rows, { knex, currentScope, caches, serviceLine, serviceType });
   } catch (err) {
     logger.warn(`[closeout-handoff] unavailable for customer ${customerId}: ${err?.code || err?.name || 'Error'}`);
     return null;
@@ -94,10 +137,18 @@ function sanitizeAlertSegment(text, fallback) {
 
 function isShortDwellTreatmentStop({ svc, isBackfill, isIncomplete, completionProfile }) {
   if (!svc?.id || isBackfill || isIncomplete || svc.is_callback === true) return false;
-  const serviceKey = String(completionProfile?.serviceKey || svc.service_key || '').trim();
-  if (NON_TREATMENT_KEY_RE.test(serviceKey)) return false;
-  if (NON_TREATMENT_KEY_RE.test(String(svc.service_type || ''))) return false;
-  return true;
+  if (!completionProfile || completionProfile.completionMode !== 'service_report') return false;
+  if (completionProfile.projectBacked || completionProfile.specialProject || completionProfile.requiresProject) return false;
+  if (completionProfile.createsServiceRecord === false || completionProfile.category === 'inspection') return false;
+  const descriptors = [
+    completionProfile.serviceKey,
+    completionProfile.findingsType,
+    completionProfile.projectType,
+    completionProfile.category,
+    svc.service_key,
+    svc.service_type,
+  ];
+  return !descriptors.some((value) => NON_TREATMENT_KEY_RE.test(String(value || '').trim()));
 }
 
 function computeDwellMinutes(onSiteAt, completionEndedAt) {
@@ -121,9 +172,6 @@ function buildShortDwellWhy({ svc, elapsedMinutes }) {
     : candidate;
 }
 
-const ARRIVAL_FIELDS = ['actual_start_time', 'check_in_time', 'arrived_at', 'on_site_at'];
-const meetsDwellThreshold = (minutes) => minutes != null && Number(minutes) >= SHORT_DWELL_MINUTES;
-
 function evaluateShortDwell({ svc, completionEndedAt, effectiveTimeOnSite, isBackfill, isIncomplete, completionProfile }) {
   if (!isShortDwellTreatmentStop({ svc, isBackfill, isIncomplete, completionProfile })) {
     return { eligible: false, reason: 'not_eligible' };
@@ -143,9 +191,9 @@ function evaluateShortDwell({ svc, completionEndedAt, effectiveTimeOnSite, isBac
 }
 
 /**
- * Record a quiet, owner-only digest/Activity item when a live treatment stop
- * is completed in under 8 minutes from arrival. Never rings the phone bell
- * and never throws or blocks the completion.
+ * Record a quiet, owner-only Activity digest item via deliverOpsDigest when a
+ * live treatment stop completes in under 8 minutes from arrival. Never rings
+ * the phone bell, never sends email, and never throws or blocks closeout.
  */
 async function flagShortDwellIfNeeded({
   svc,
@@ -155,39 +203,34 @@ async function flagShortDwellIfNeeded({
   isBackfill = false,
   isIncomplete = false,
   completionProfile = null,
-  raiseAlert = raiseAdminAlert,
+  sendDigest = deliverOpsDigest,
 } = {}) {
   try {
     const verdict = evaluateShortDwell({ svc, completionEndedAt, effectiveTimeOnSite, isBackfill, isIncomplete, completionProfile });
     if (!verdict.eligible) return { flagged: false, reason: verdict.reason };
 
     const { elapsedMinutes } = verdict;
-    await raiseAlert(
-      'service',
-      {
-        area: 'Schedule',
-        action: 'Short stop under 8 min',
-        why: buildShortDwellWhy({ svc, elapsedMinutes }),
+    const headline = 'Schedule — Short stop under 8 min';
+    const summary = buildShortDwellWhy({ svc, elapsedMinutes });
+    await sendDigest({
+      key: 'short-stop',
+      subject: 'FYI: Short stop under 8 min',
+      headline,
+      summary,
+      text: `${headline}\n${summary}`,
+      audience: 'fyi',
+      link: '/admin/dispatch',
+      dedupeKey: `short-dwell:${svc.id}`,
+      metadata: {
+        ownerOnly: true,
         severity: 'fyi',
-        who: 'person',
-        link: '/admin/dispatch',
-        subject: { type: 'visit', id: String(svc.id) },
-        doneWhen: 'short_stop_reviewed',
+        serviceId: String(svc.id),
+        serviceRecordId: record?.id ? String(record.id) : null,
+        elapsedMinutes,
+        technicianId: svc.technician_id || null,
       },
-      {
-        fyiRow: true,
-        bell: false,
-        dedupeKey: `short-dwell:${svc.id}`,
-        metadata: {
-          ownerOnly: true,
-          feed: 'activity',
-          serviceId: String(svc.id),
-          serviceRecordId: record?.id ? String(record.id) : null,
-          elapsedMinutes,
-          technicianId: svc.technician_id || null,
-        },
-      },
-    );
+      sendEmail: async () => ({ ok: false, error: 'in_app_only' }),
+    });
     return { flagged: true, elapsedMinutes };
   } catch (err) {
     logger.warn(`[closeout-handoff] short-dwell flag failed for ${svc?.id}: ${err?.message || err}`);
@@ -211,6 +254,7 @@ async function handoffContextField(knex, contextOrService, explicitServiceLine =
     customerId: service.customerId,
     propertyId: service.propertyId || null,
     serviceLine,
+    serviceType: service.serviceType || null,
     excludeServiceId: service.id || null,
     beforeDate: service.scheduledDate || null,
   });
