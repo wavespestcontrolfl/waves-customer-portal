@@ -190,6 +190,8 @@ function rowToDayStop(r) {
     service_type: r.service_type,
     is_recurring: r.is_recurring,
     is_callback: r.is_callback,
+    followup_included: r.followup_included,
+    notes: r.notes,
     estimated_duration_minutes: r.estimated_duration_minutes,
   };
 }
@@ -212,6 +214,8 @@ function serviceToRouteStop(service, geo, startMin, siblings = [], routeOrder = 
     service_type: service.service_type,
     is_recurring: service.is_recurring,
     is_callback: service.is_callback,
+    followup_included: service.followup_included,
+    notes: service.notes,
     estimated_duration_minutes: service.estimated_duration_minutes,
     window_start: service.window_start,
     window_end: service.window_end,
@@ -219,6 +223,13 @@ function serviceToRouteStop(service, geo, startMin, siblings = [], routeOrder = 
     unitMembers: siblings,
     ...(insertByTime ? { insertByTime: true } : {}),
     ...(insertByTime && Array.isArray(routeOrderIds) ? { routeOrderIds } : {}),
+  };
+}
+
+function arrivalFollowUpOpts(service) {
+  return {
+    ...(service && service.followup_included === true ? { followupIncluded: true } : {}),
+    ...(service && service.notes ? { notes: service.notes } : {}),
   };
 }
 
@@ -1772,6 +1783,7 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
       providerTravel: false,
       ...(service.is_recurring === true ? { isRecurring: true } : {}),
       ...(service.is_callback === true ? { isCallback: true } : {}),
+      ...arrivalFollowUpOpts(service),
     } : {}),
     ...(ctx.arrivalSearch === true && ctx.groupContext && canPlaceInRoute(ctx.groupContext.siblings) ? { arrivalInsert: true } : {}),
     // GATE_AUTO_DISPATCH_DAY_RULES (config.dayRules, carried on ctx by

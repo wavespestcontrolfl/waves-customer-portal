@@ -7,6 +7,8 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const { plannedWorkMinutes, placedVisitMinutes, newVisitMinutes } = require('../services/scheduling/planning-minutes');
+const { _internals: { rowToDayStop, serviceToRouteStop } } = require('../services/auto-dispatch/candidate-slots');
+const { stopPlanningMinutes } = require('../services/auto-dispatch/route-model');
 const { workDuration } = require('../services/route-reorder-window-fit');
 const { evaluateArrivalPlacement, _internals: { clockOrder, storedOrderStale, buildPlacementTarget } } = require('../services/scheduling/arrival-route');
 const { ROUTE_WRITE_GUARD_COLUMNS } = require('../services/route-reorder');
@@ -495,5 +497,39 @@ describe('newVisitMinutes (the visit a customer books online; owner 2026-11-09)'
     expect(newVisitMinutes('Pest Control', 60)).toBeNull();
     process.env.GATE_SCHEDULING_CAPACITY = 'plan';
     expect(newVisitMinutes('Pest Control', 60)).toBe(40);
+  });
+});
+
+describe('auto-dispatch stop adapters preserve 2-stop follow-up inputs (PR #9121 R5)', () => {
+  const geo = { lat: 27.44, lng: -82.4 };
+  const baseRow = (service_type, extra = {}) => ({
+    id: 101,
+    customer_id: 202,
+    service_type,
+    estimated_duration_minutes: 60,
+    window_start: '09:00',
+    window_end: '10:00',
+    is_recurring: false,
+    is_callback: false,
+    ...extra,
+  });
+
+  test('German Cockroach included follow-up keeps 20 planned minutes across direct, rowToDayStop, and serviceToRouteStop', () => {
+    const byFlag = baseRow('German Cockroach Treatment', { followup_included: true });
+    expect(plannedWorkMinutes(byFlag)).toBe(20);
+    expect(stopPlanningMinutes(rowToDayStop(byFlag))).toBe(20);
+    expect(stopPlanningMinutes(serviceToRouteStop(byFlag, geo, 540))).toBe(20);
+
+    const byNote = baseRow('German Cockroach Treatment', { notes: 'Visit 2 of 2' });
+    expect(plannedWorkMinutes(byNote)).toBe(20);
+    expect(stopPlanningMinutes(rowToDayStop(byNote))).toBe(20);
+    expect(stopPlanningMinutes(serviceToRouteStop(byNote, geo, 540))).toBe(20);
+  });
+
+  test('Flea/Tick included follow-up keeps 15 planned minutes (not 30) across both adapters', () => {
+    const flea = baseRow('Flea & Tick Treatment', { followup_included: true });
+    expect(plannedWorkMinutes(flea)).toBe(15);
+    expect(stopPlanningMinutes(rowToDayStop(flea))).toBe(15);
+    expect(stopPlanningMinutes(serviceToRouteStop(flea, geo, 540))).toBe(15);
   });
 });
