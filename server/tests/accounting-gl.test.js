@@ -1092,6 +1092,31 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
     expect(corrById['v-corr-2'].filing_required).toBe(true);
   });
 
+  test('get1099VendorSummary joins close_orig before referencing it inside src_exp join in both SQL queries', async () => {
+    const knex = require('knex');
+    const pgBuilder = knex({ client: 'pg' });
+    const capturedSql = [];
+    const fakeConn = (table) => {
+      const qb = pgBuilder(table);
+      qb.then = (resolve, reject) => {
+        capturedSql.push(qb.toSQL().sql);
+        return Promise.resolve([]).then(resolve, reject);
+      };
+      return qb;
+    };
+    fakeConn.raw = (...args) => pgBuilder.raw(...args);
+
+    await get1099VendorSummary({ year: 2026, conn: fakeConn });
+    expect(capturedSql).toHaveLength(2);
+    for (const sql of capturedSql) {
+      const closeIdx = sql.indexOf('as "close_orig"');
+      const expIdx = sql.indexOf('as "src_exp"');
+      expect(closeIdx).toBeGreaterThan(-1);
+      expect(expIdx).toBeGreaterThan(closeIdx);
+    }
+    await pgBuilder.destroy();
+  });
+
   test('merchant refund of an owner_paid purchase into unmapped business checking debits 1010 Checking, never 3000 Owner Equity', async () => {
     const emptyLookup = { byPlaidExternalId: new Map(), byAccountLabel: new Map() };
     expect(resolveBankTxnGlAccount(

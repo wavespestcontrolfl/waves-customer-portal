@@ -1622,7 +1622,6 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
       conn('gl_journal_lines as l')
         .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
         .join('gl_accounts as a', 'a.id', 'l.account_id')
-        .leftJoin('expenses as src_exp', expenseJoinRaw)
         .join('gl_vendors as v', conn.raw(
           "v.id = COALESCE(l.vendor_id, CASE WHEN a.sub_type = 'ap' THEN (SELECT CASE WHEN COUNT(DISTINCT vl.vendor_id) = 1 THEN MIN(vl.vendor_id::text)::uuid ELSE NULL END FROM gl_journal_lines vl WHERE vl.entry_id = e.id AND vl.vendor_id IS NOT NULL) ELSE NULL END)",
         ))
@@ -1631,6 +1630,7 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
         .where((acct) => acct.whereIn('a.account_type', ['cogs', 'expense']).orWhere('a.sub_type', 'ap'))
         .where('v.is_1099_eligible', true),
     )
+      .leftJoin('expenses as src_exp', expenseJoinRaw)
       .select(
         'e.id as entry_id',
         'e.entry_type',
@@ -1656,12 +1656,12 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
       conn('gl_journal_lines as l')
         .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
         .join('gl_accounts as a', 'a.id', 'l.account_id')
-        .leftJoin('expenses as src_exp', expenseJoinRaw)
         .where('e.status', 'posted')
         .whereBetween('e.entry_date', [from, to])
         .whereNull('l.vendor_id')
         .where((q) => q.where('a.code', SYSTEM_CODES.COGS_SUBCONTRACTORS).orWhere('a.sub_type', 'subcontractors')),
     )
+      .leftJoin('expenses as src_exp', expenseJoinRaw)
       .orderBy('e.entry_date', 'asc')
       .select(
         'e.id as entry_id',
