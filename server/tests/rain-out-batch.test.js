@@ -202,8 +202,8 @@ describe('Schema alignment: loadDayStops uses customer_properties, ss.lat/lng, c
     const leftJoin = calls.find(([op]) => op === 'leftJoin');
     expect(leftJoin[1][0]).toBe('customer_properties as p');
     const selected = calls.find(([op]) => op === 'select')[1];
-    expect(selected).toContain('ss.lat');
-    expect(selected).toContain('ss.lng');
+    expect(selected).toContain('ss.*');
+    expect(selected).toContain('c.id as cust_id');
     expect(selected).toContain('c.active as customer_active');
     expect(selected).not.toContain('ss.service_address_lat');
     expect(selected).not.toContain('c.is_active as customer_active');
@@ -360,8 +360,8 @@ describe('commitBatchRainOut (all 6 safety guards + Codex P1 regressions)', () =
     expect(res.deferredSmsCount).toBe(1);
     expect(res.results.find((r) => r.id === 'svc-pm')).toMatchObject({ ok: false, reason: 'outside_block' });
     // Atomic per-stop claim persisted for svc-ok immediately, released for svc-clash so retry can try again
-    expect(conn._settings.has('schedule.rain_batch.stop:batch-2026-12-02-am:svc-ok')).toBe(true);
-    expect(conn._settings.has('schedule.rain_batch.stop:batch-2026-12-02-am:svc-clash')).toBe(false);
+    expect(conn._settings.has(RainOutBatch.stopClaimKey('batch-2026-12-02-am', 'svc-ok'))).toBe(true);
+    expect(conn._settings.has(RainOutBatch.stopClaimKey('batch-2026-12-02-am', 'svc-clash'))).toBe(false);
 
     // Idempotent retry skips svc-ok without re-moving or re-texting
     rebookerMock.reschedule.mockClear();
@@ -560,7 +560,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       smsReason: 'visit_move_incomplete',
       needsAttention: expect.objectContaining({ code: 'VISIT_MOVE_INCOMPLETE', memberIds: ['svc-grp-b'] }),
     });
-    const stored = JSON.parse(conn._settings.get('schedule.rain_batch.stop:batch-partial-1:svc-grp-a'));
+    const stored = JSON.parse(conn._settings.get(RainOutBatch.stopClaimKey('batch-partial-1', 'svc-grp-a')));
     expect(stored.state).toBe('incomplete');
 
     // Retrying after anchor moved off sourceDate still surfaces needsAttention instead of clean skippedIdempotent
@@ -657,7 +657,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     const conn = makeFakeConn();
     const stop = makeStop({ id: 'svc-recov', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
     const target = { date: '2026-12-02', window: { start: '08:00', end: '09:00' } };
-    const claimKey = `${RainOutBatch.BATCH_STOP_KEY_PREFIX}batch-recov:svc-recov`;
+    const claimKey = RainOutBatch.stopClaimKey('batch-recov', 'svc-recov');
 
     // 1. Active non-expired in_progress claim must return ok:false stop_in_progress (NOT skippedIdempotent)
     conn._settings.set(claimKey, JSON.stringify({
@@ -896,7 +896,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       },
     });
     expect(holdRes.results[0]).toMatchObject({ ok: true, smsSent: false, smsReason: 'MOVE_HOLD', moveHoldPending: true });
-    expect(JSON.parse(holdConn._settings.get(`${RainOutBatch.BATCH_STOP_KEY_PREFIX}batch-hold-retry-1:svc-grp-sync`)).state).toBe('moved');
+    expect(JSON.parse(holdConn._settings.get(RainOutBatch.stopClaimKey('batch-hold-retry-1', 'svc-grp-sync'))).state).toBe('moved');
 
     // Evening move (8:15 PM ET Tue Dec 1 for Wed Dec 2 route): renderOnly receives tomorrow's 07:30 ET delivery timestamp
     const eveConn = makeFakeConn();
@@ -979,6 +979,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
           customerPickOffer: async () => ({ available: false, unavailableReason: 'grouped_stop' }),
         },
         loadDayStops: async () => [anchor, sibling],
+        loadGroupMembers: async () => [anchor, sibling],
         loadStopAddons: async () => [],
         loadReminderOffIds: async () => new Set(),
         withCatalogKeys: async (items) => items,
@@ -1138,7 +1139,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     // 1. Lost ownership on fenced CAS after move commits must NOT send or queue SMS
     const conn = makeFakeConn();
     const stop = makeStop({ id: 'svc-lease-lost', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
-    const claimKey = `${RainOutBatch.BATCH_STOP_KEY_PREFIX}batch-lease-lost:svc-lease-lost`;
+    const claimKey = RainOutBatch.stopClaimKey('batch-lease-lost', 'svc-lease-lost');
     const sendMovedSmsMock = jest.fn(async () => ({ sent: true }));
     const resLost = await RainOutBatch.commitBatchRainOut({
       date: '2026-12-01',
@@ -1359,5 +1360,99 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       date: '2026-12-01', startHHMM: '09:00', endHHMM: '10:30', durationMinutes: 90, technicianId: 'tech-1',
       serviceTypes: [{ name: 'Lawn Care Service', serviceKey: 'lawn_care' }], conn: holdConn, todayEt: '2026-12-01',
     })).toBe(true);
+  });
+
+  test('Codex Round 10: bounds claim key <= 100 chars, selects full ss.* lock fields, and expands windowless group members before classifying', async () => {
+    // 1. Bounded per-stop claim key always fits system_settings.key VARCHAR(100)
+    const maxBatchKey = `rain-2026-12-01-morning-${'t'.repeat(104)}`;
+    expect(maxBatchKey.length).toBe(128);
+    const uuid = '123e4567-e89b-12d3-a456-426614174000';
+    const keyA = RainOutBatch.stopClaimKey(maxBatchKey, uuid);
+    const keyB = RainOutBatch.stopClaimKey(maxBatchKey, '123e4567-e89b-12d3-a456-426614174001');
+    expect(keyA.length).toBe(89);
+    expect(keyA.length).toBeLessThanOrEqual(100);
+    expect(keyA).not.toBe(keyB);
+
+    // 2. STOP_SELECT_COLS includes ss.* (auto_dispatch_locked, auto_dispatch_excluded, held_at, source_action, customer_confirmed) and cust_id
+    expect(RainOutBatch._test.STOP_SELECT_COLS).toContain('ss.*');
+    expect(RainOutBatch._test.STOP_SELECT_COLS).toContain('c.id as cust_id');
+
+    // 3. Preview expands windowless outdoor group sibling attached to a windowed indoor stop BEFORE classifying & reminder-off splitting
+    const windowedIndoor = makeStop({
+      id: 'svc-win-in',
+      visit_id: 'vis-mixed-1',
+      service_type: 'Termite Inspection',
+      service_key_snapshot: 'termite_inspection',
+      window_start: '08:00:00',
+      window_end: '09:00:00',
+      is_recurring: false,
+    });
+    const windowlessOutdoor = {
+      id: 'svc-winless-out',
+      customer_id: 'cust-1',
+      property_id: 'prop-1',
+      visit_id: 'vis-mixed-1',
+      service_type: 'Quarterly Pest Control Service',
+      service_key_snapshot: 'pest_control',
+      window_start: null,
+      window_end: null,
+      estimated_duration_minutes: 60,
+      status: 'confirmed',
+    };
+    const preview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      now: MID_MORNING_ET,
+      deps: {
+        loadDayStops: async () => [windowedIndoor],
+        loadGroupMembers: async () => [windowedIndoor, windowlessOutdoor],
+        loadStopAddons: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+        blackoutDates: async () => new Set(),
+        rainOut: {
+          loadOccupancy: async () => [],
+          conflictsForTarget: () => [],
+          customerPickOffer: async () => ({ available: false, unavailableReason: 'grouped_stop' }),
+          MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+        },
+        withCatalogKeys: async (items) => items,
+        loadSeries: async () => new Map(),
+        loadActiveOutdoorHolds: async () => [],
+      },
+    });
+    expect(preview.keptIndoor).toHaveLength(0);
+    expect(preview.movable).toHaveLength(1);
+    expect(preview.movable[0].serviceId).toBe('svc-win-in');
+    expect(preview.movable[0].memberIds).toEqual(['svc-win-in', 'svc-winless-out']);
+    expect(preview.movable[0].currentWindow).toEqual({ start: '08:00', end: '09:00' });
+
+    // 4. Windowless sibling with reminders off routes the entire grouped visit to Office Call List
+    const previewOff = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      now: MID_MORNING_ET,
+      deps: {
+        loadDayStops: async () => [windowedIndoor],
+        loadGroupMembers: async () => [windowedIndoor, windowlessOutdoor],
+        loadStopAddons: async () => [],
+        loadReminderOffIds: async (_conn, rows) => (rows.some((r) => r.id === 'svc-winless-out') ? new Set(['svc-winless-out']) : new Set()),
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+        blackoutDates: async () => new Set(),
+        rainOut: {
+          loadOccupancy: async () => [],
+          conflictsForTarget: () => [],
+          customerPickOffer: async () => ({ available: false, unavailableReason: 'grouped_stop' }),
+          MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+        },
+        withCatalogKeys: async (items) => items,
+        loadSeries: async () => new Map(),
+        loadActiveOutdoorHolds: async () => [],
+      },
+    });
+    expect(previewOff.movable).toHaveLength(0);
+    expect(previewOff.callList).toEqual([expect.objectContaining({ serviceId: 'svc-win-in', reason: 'reminders_off' })]);
   });
 });

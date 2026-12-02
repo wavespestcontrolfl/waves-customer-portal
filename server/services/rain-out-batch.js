@@ -97,12 +97,8 @@ function validatePreviewDate(date, todayStr) {
 }
 
 const STOP_SELECT_COLS = [
-  'ss.id', 'ss.customer_id', 'ss.property_id', 'ss.technician_id', 'ss.visit_id',
-  'ss.service_type', 'ss.service_key_snapshot', 'ss.scheduled_date',
-  'ss.window_start', 'ss.window_end', 'ss.estimated_duration_minutes', 'ss.status',
-  'ss.is_recurring', 'ss.recurring_parent_id', 'ss.recurring_pattern',
-  'ss.recurring_dispatch_due_date', 'ss.date_exception', 'ss.date_exception_cadence_date',
-  'ss.lat', 'ss.lng', 'ss.service_address_zip',
+  'ss.*',
+  'c.id as cust_id',
   'c.first_name', 'c.last_name', 'c.phone', 'c.zip',
   'c.address_line1 as customer_address_line1', 'c.city as customer_city', 'c.zip as customer_zip',
   'c.latitude as customer_latitude', 'c.longitude as customer_longitude',
@@ -152,10 +148,13 @@ function stopPoint(row) {
 }
 
 function memberEndMin(member, fallbackStartMin) {
-  const mStart = hhmmToMin(member.window_start) ?? fallbackStartMin;
+  const mStart = hhmmToMin(member.window_start);
   const mEnd = hhmmToMin(member.window_end);
-  if (mEnd != null && mEnd > mStart) return mEnd;
+  if (mStart != null && mEnd != null && mEnd > mStart) return mEnd;
   const est = Number(member.estimated_duration_minutes);
+  if (mStart == null) {
+    return Number.isFinite(est) && est > 0 ? fallbackStartMin + Math.round(est) : fallbackStartMin;
+  }
   return mStart + (Number.isFinite(est) && est > 0 ? Math.round(est) : 60);
 }
 
@@ -166,9 +165,13 @@ function groupPhysicalStops(rows) {
     if (!byKey.has(key)) byKey.set(key, []);
     byKey.get(key).push(row);
   }
+  const sortMin = (row) => {
+    const m = hhmmToMin(row.window_start);
+    return m == null ? Number.MAX_SAFE_INTEGER : m;
+  };
   const stops = [];
   for (const members of byKey.values()) {
-    const sorted = [...members].sort((a, b) => (hhmmToMin(a.window_start) ?? 0) - (hhmmToMin(b.window_start) ?? 0));
+    const sorted = [...members].sort((a, b) => sortMin(a) - sortMin(b) || String(a.id).localeCompare(String(b.id)));
     const anchor = sorted[0];
     const startMin = hhmmToMin(anchor.window_start) ?? DAY_OPEN;
     const rawEndMin = Math.max(...sorted.map((m) => memberEndMin(m, startMin)));
@@ -296,7 +299,39 @@ async function defaultLoadStopAddons(conn, serviceIds) {
     .select('scheduled_service_id', 'service_name', 'service_key_snapshot');
 }
 
-async function classifyStops({ stops, block, conn, withCatalogKeysFn, loadStopAddonsFn = defaultLoadStopAddons }) {
+async function expandPreviewGroupMembers(rows, { conn, loadGroupMembersFn }) {
+  const list = Array.isArray(rows) ? rows : [];
+  const visitIds = [...new Set(list.map((r) => r.visit_id).filter(Boolean))];
+  if (!visitIds.length) return { rows: list, failed: false };
+  try {
+    const extra = await loadGroupMembersFn(conn, visitIds);
+    const byId = new Map(list.map((r) => [String(r.id), r]));
+    for (const m of extra || []) {
+      const id = String(m.id);
+      if (!byId.has(id)) byId.set(id, m);
+    }
+    return { rows: [...byId.values()], failed: false };
+  } catch (err) {
+    logger.warn(`[rain-out-batch] preview group-member lookup failed (treating grouped stops as outdoor): ${err.message}`);
+    return { rows: list, failed: true };
+  }
+}
+
+async function stopIsRainOk(stop, { addonsByServiceId, conn, withCatalogKeysFn }) {
+  const items = [];
+  for (const m of stop.members) {
+    items.push({ name: m.service_type, serviceKey: m.service_key_snapshot || null });
+    for (const a of addonsByServiceId.get(String(m.id)) || []) {
+      items.push({ name: a.service_name, serviceKey: a.service_key_snapshot || null });
+    }
+  }
+  const resolved = await withCatalogKeysFn(items, conn, { gate: null });
+  return rainFitFor(resolved) === 'prefer';
+}
+
+async function classifyStops({
+  stops, block, conn, withCatalogKeysFn, loadStopAddonsFn = defaultLoadStopAddons, groupMembersFailed = false,
+}) {
   const keptIndoor = [];
   const keptOutsideBlock = [];
   const outdoorInBlock = [];
@@ -319,20 +354,10 @@ async function classifyStops({ stops, block, conn, withCatalogKeysFn, loadStopAd
     }
   }
   for (const stop of stops) {
-    if (!addonsUnreadable) {
-      const items = [];
-      for (const m of stop.members) {
-        items.push({ name: m.service_type, serviceKey: m.service_key_snapshot || null });
-        for (const a of addonsByServiceId.get(String(m.id)) || []) {
-          items.push({ name: a.service_name, serviceKey: a.service_key_snapshot || null });
-        }
-      }
-      const resolved = await withCatalogKeysFn(items, conn, { gate: null });
-      const fit = rainFitFor(resolved);
-      if (fit === 'prefer') {
-        keptIndoor.push({ ...stopSummaryBase(stop), reason: 'indoor_rain_ok' });
-        continue;
-      }
+    const canClassifyIndoor = !addonsUnreadable && !(groupMembersFailed && stop.anchor.visit_id);
+    if (canClassifyIndoor && await stopIsRainOk(stop, { addonsByServiceId, conn, withCatalogKeysFn })) {
+      keptIndoor.push({ ...stopSummaryBase(stop), reason: 'indoor_rain_ok' });
+      continue;
     }
     if (stop.startMin < block.startMin || stop.startMin >= block.endMin) {
       keptOutsideBlock.push({ ...stopSummaryBase(stop), reason: 'outside_block' });
@@ -343,7 +368,7 @@ async function classifyStops({ stops, block, conn, withCatalogKeysFn, loadStopAd
   return { keptIndoor, keptOutsideBlock, outdoorInBlock };
 }
 
-async function splitReminderOffStops(outdoorStops, { conn, loadReminderOffIdsFn }) {
+async function splitReminderOffStops(outdoorStops, { conn, loadReminderOffIdsFn, groupMembersFailed = false }) {
   const allRows = outdoorStops.flatMap((s) => s.members);
   let offIds = null;
   try {
@@ -358,6 +383,10 @@ async function splitReminderOffStops(outdoorStops, { conn, loadReminderOffIdsFn 
   const reminderOn = [];
   const callList = [];
   for (const stop of outdoorStops) {
+    if (groupMembersFailed && stop.anchor.visit_id) {
+      callList.push({ ...stopSummaryBase(stop), reason: 'reminders_unreadable' });
+      continue;
+    }
     const anyOff = stop.memberIds.some((id) => offIds.has(String(id)));
     if (anyOff) callList.push({ ...stopSummaryBase(stop), reason: 'reminders_off' });
     else reminderOn.push(stop);
@@ -371,6 +400,7 @@ function resolvePreviewDeps(conn, deps) {
     readForecast: createForecastReader(deps.hourlyRain || getNwsHourlyRain),
     blackoutsFn: deps.blackoutDates || ((from, to) => getBlackoutDates(from, to, conn, { strict: false })),
     loadStopsFn: deps.loadDayStops || loadDayStops,
+    loadGroupMembersFn: deps.loadGroupMembers || defaultLoadGroupMembers,
     loadStopAddonsFn: deps.loadStopAddons || defaultLoadStopAddons,
     loadReminderOffIdsFn: deps.loadReminderOffIds || loadReminderOffIds,
     withCatalogKeysFn: deps.withCatalogKeys || withCatalogKeys,
@@ -427,13 +457,18 @@ async function previewBatchRainOut({
   if (!resolvedBlock) return { ok: false, reason: 'bad_block' };
 
   const d = resolvePreviewDeps(conn, deps);
-  const stops = groupPhysicalStops(await d.loadStopsFn(conn, date, technicianId));
+  const loadedRows = await d.loadStopsFn(conn, date, technicianId);
+  const expanded = await expandPreviewGroupMembers(loadedRows, { conn, loadGroupMembersFn: d.loadGroupMembersFn });
+  const stops = groupPhysicalStops(expanded.rows);
   const { keptIndoor, keptOutsideBlock, outdoorInBlock } = await classifyStops({
-    stops, block: resolvedBlock, conn, withCatalogKeysFn: d.withCatalogKeysFn, loadStopAddonsFn: d.loadStopAddonsFn,
+    stops, block: resolvedBlock, conn, withCatalogKeysFn: d.withCatalogKeysFn,
+    loadStopAddonsFn: d.loadStopAddonsFn, groupMembersFailed: expanded.failed,
   });
 
   // Guard #2: pre-split reminders-off customers into the Office Call List BEFORE packing/writes.
-  const { reminderOn, callList } = await splitReminderOffStops(outdoorInBlock, { conn, loadReminderOffIdsFn: d.loadReminderOffIdsFn });
+  const { reminderOn, callList } = await splitReminderOffStops(outdoorInBlock, {
+    conn, loadReminderOffIdsFn: d.loadReminderOffIdsFn, groupMembersFailed: expanded.failed,
+  });
 
   const scanEnd = addDateOnlyDays(date, MAX_LOOKAHEAD_DAYS);
   const closed = await d.blackoutsFn(addDateOnlyDays(date, 1), scanEnd);
@@ -477,8 +512,12 @@ async function previewBatchRainOut({
 
 // ── Fenced-lease per-stop idempotency store (`system_settings`) ────────────
 
+// system_settings.key is VARCHAR(100); hash (batchKey, serviceId) so the key is
+// always 89 chars (25-char prefix + 64-char SHA-256 hex), while buildClaimJson
+// retains the raw batchKey and serviceId in the value.
 function stopClaimKey(batchKey, serviceId) {
-  return `${BATCH_STOP_KEY_PREFIX}${batchKey}:${serviceId}`;
+  const digest = crypto.createHash('sha256').update(`${batchKey}\0${serviceId}`).digest('hex');
+  return `${BATCH_STOP_KEY_PREFIX}${digest}`;
 }
 
 function parseStopClaim(raw) {
@@ -1161,10 +1200,16 @@ async function expandGroupedReminderRows(requestedIds, liveRows, { conn, loadGro
 
 async function defaultLoadGroupMembers(conn, visitIds) {
   if (!visitIds.length) return [];
+  const { JOIN_INELIGIBLE_STATUSES } = require('./visit-context/statuses');
   return conn('scheduled_services')
     .whereIn('visit_id', visitIds)
-    .whereIn('status', RainOut.MOVABLE_STATUSES)
-    .select('id', 'customer_id', 'property_id', 'visit_id', 'recurring_dispatch_due_date', 'window_start');
+    .where((q) => q.whereNull('status').orWhereNotIn('status', JOIN_INELIGIBLE_STATUSES))
+    .select(
+      'id', 'customer_id', 'property_id', 'visit_id',
+      'service_type', 'service_key_snapshot',
+      'recurring_dispatch_due_date', 'window_start', 'window_end',
+      'estimated_duration_minutes', 'status',
+    );
 }
 
 function stopHasReminderOff(id, memberIdsByAnchor, reminderState) {
@@ -1702,10 +1747,11 @@ module.exports = {
   DEFAULT_CLAIM_LEASE_MS,
   MORNING_BLOCK,
   FULL_DAY_BLOCK,
+  stopClaimKey,
   isInsideBatchTextWindow,
   nextBatchTextReleaseET,
   previewBatchRainOut,
   commitBatchRainOut,
   replayDeferredBatchSms,
-  _test: { loadDayStops, groupPhysicalStops },
+  _test: { loadDayStops, groupPhysicalStops, STOP_SELECT_COLS },
 };
