@@ -80,9 +80,16 @@ function interpolate(value, brackets, valueKey = 0, resultKey = 1) {
   return brackets[brackets.length - 1][resultKey];
 }
 
-// ── Labor cost helper ─────────────────────────────────────────
+// ── Labor cost helpers (report-only margin models) ───────────
+// Customer-facing pricing keeps GLOBAL.DRIVE_TIME untouched; report-only
+// margin models use GLOBAL.REPORTING_DRIVE_MINUTES (12 min, owner 2026-12-02).
+function reportingDriveMinutes() {
+  const value = Number(GLOBAL.REPORTING_DRIVE_MINUTES);
+  return Number.isFinite(value) && value >= 0 ? value : 12;
+}
+
 function laborCost(onSiteMinutes) {
-  return GLOBAL.LABOR_RATE * (GLOBAL.DRIVE_TIME + onSiteMinutes) / 60;
+  return GLOBAL.LABOR_RATE * (reportingDriveMinutes() + onSiteMinutes) / 60;
 }
 
 function uniqueList(values = []) {
@@ -1509,7 +1516,7 @@ function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visit
   const materialPerVisit = (roachType === 'german' ? 15 : roachType === 'regular' ? 10 : chemCost.bifenthrin + chemCost.taurus + chemCost.surfactant);
   const onSiteMin = frequency === 'monthly' ? 20 : 25;
   const onSiteLaborCost = GLOBAL.LABOR_RATE * onSiteMin / 60;
-  const driveLaborCost = GLOBAL.LABOR_RATE * GLOBAL.DRIVE_TIME / 60;
+  const driveLaborCost = GLOBAL.LABOR_RATE * reportingDriveMinutes() / 60;
   const directServiceCost = onSiteLaborCost + materialPerVisit; // no drive
   const fullyAllocatedCost = directServiceCost + driveLaborCost; // includes drive
   const annualCost = fullyAllocatedCost * visitsPerYear + GLOBAL.ADMIN_ANNUAL;
@@ -5695,7 +5702,7 @@ function termiteProgramCostModel({ stations, installMaterialCost, installLabor, 
     cartridgesPerStation,
     cartridgeReplacementRate: replacementRate,
     followUpVisitReserve,
-    serviceMinutesPerVisit: onSiteMinutes + GLOBAL.DRIVE_TIME,
+    serviceMinutesPerVisit: onSiteMinutes + reportingDriveMinutes(),
     serviceLaborPerVisit: roundMoney(serviceLaborPerVisit),
     serviceVisitsPerYear: visits,
     serviceLaborAnnual: roundMoney(serviceLaborAnnual),
@@ -6586,7 +6593,7 @@ function priceDeadAnimalRemoval(options = {}) {
   const price = tierCfg.alone;
   // The cost this price stands for, stated for the pricing audit (it reads costs.total when
   // no inventory mapping exists). Never used to compute the price.
-  const driveMin = GLOBAL.DRIVE_TIME;
+  const driveMin = reportingDriveMinutes();
   const adminCost = AREA_ADDONS.adminPerJob;
   const laborCost = (tierCfg.durationMin + driveMin) * GLOBAL.LABOR_RATE / 60;
   const totalCost = tierCfg.material + laborCost + adminCost;

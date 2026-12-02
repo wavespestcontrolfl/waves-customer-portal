@@ -1,8 +1,9 @@
 /**
  * Auto-dispatch rain pass (owner 2026-10-08, GATE_AUTO_DISPATCH_RAIN_PASS,
- * dark). A booked outdoor visit whose hourly chance of rain reaches 70% gets
- * one admin notice naming a dry, open hour on the same date. Nothing for
- * rain-OK work, a chance under 70%, a visit about to start, a date past the
+ * dark). A booked outdoor visit whose hourly chance of rain reaches the seasonal
+ * move threshold (70% wet season Jun–Oct, 60% dry season Nov–May, owner 2026-12-02)
+ * gets one admin notice naming a dry, open hour on the same date. Nothing for
+ * rain-OK work, a chance under threshold, a visit about to start, a date past the
  * 3 days, or the gate off. The pass never moves a visit.
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -23,7 +24,7 @@ jest.mock('../services/weather-forecast', () => {
 });
 const weather = require('../services/weather-forecast');
 
-const { runRainPass, planRainPass, _test } = require('../services/auto-dispatch/rain-pass');
+const { runRainPass, planRainPass, MOVE_PCT, DRY_SEASON_MOVE_PCT, movePctForDate, _test } = require('../services/auto-dispatch/rain-pass');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 
 const TODAY = etDateString();
@@ -113,7 +114,7 @@ describe('auto-dispatch rain pass', () => {
 
   test.each([
     ['rain-OK work', stop({ service_type: 'WDO Inspection', service_key_snapshot: 'wdo_inspection' }), {}, 'not_outdoor'],
-    ['a chance under 70%', stop(), { hourlyRain: jest.fn(async () => hourlyFor().map((h) => ({ ...h, rainChance: Math.min(h.rainChance, 65) }))) }, 'not_wet'],
+    ['a chance under the move threshold', stop(), { hourlyRain: jest.fn(async () => hourlyFor().map((h) => ({ ...h, rainChance: Math.min(h.rainChance, 55) }))) }, 'not_wet'],
     ['a dry morning visit', stop({ window_start: '09:00:00', window_end: '10:00:00' }), {}, 'not_wet'],
     ['a date past the 3 days', stop({ scheduled_date: dayOffset(3) }), {}, 'past_horizon'],
     ['no forecast', stop(), { hourlyRain: jest.fn(async () => null) }, 'no_forecast'],
@@ -352,9 +353,9 @@ describe('auto-dispatch rain pass', () => {
       expect(d.episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
     });
 
-    test('live airport ASOS observed rain/thunder keeps today wet even when NWS reads 60% with no thunder tag', async () => {
+    test('live airport ASOS observed rain/thunder keeps today wet even when NWS reads 55% with no thunder tag', async () => {
       process.env.GATE_AUTO_DISPATCH_RAIN_PASS = 'true';
-      const subThreshold = hourlyFor([]).map((h) => ({ ...h, rainChance: 60 }));
+      const subThreshold = hourlyFor([]).map((h) => ({ ...h, rainChance: 55 }));
       const d = deps([stop({ scheduled_date: TODAY, window_start: '10:00:00', window_end: '11:00:00' })], {
         hourlyRain: jest.fn(async () => subThreshold),
         observedRain: jest.fn(async () => ({ SRQ: { 8: 0.15, 9: 0.50 }, _thunder: { SRQ: { 9: true } } })),
@@ -613,6 +614,73 @@ describe('auto-dispatch rain pass', () => {
       expect(res.deferred).toBe(1);
       expect(d.raiseAdminAlert).not.toHaveBeenCalled();
       expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('seasonal non-thunder move threshold (60% Nov-May dry season, 70% Jun-Oct wet season, owner 2026-12-02)', () => {
+    const fixedHourly = (date, rainAt14, extraAt14 = {}) => Array.from({ length: 24 }, (_, h) => ({
+      startTime: `${date}T${String(h).padStart(2, '0')}:00:00-05:00`,
+      rainChance: h >= 13 && h <= 17 ? rainAt14 : 10,
+      ...(h === 14 ? extraAt14 : {}),
+    }));
+
+    test('movePctForDate returns 60% for Nov-May, 70% for Jun-Oct, handles Dates and invalid inputs', () => {
+      expect(DRY_SEASON_MOVE_PCT).toBe(60);
+      expect(MOVE_PCT).toBe(70);
+      for (const date of ['2026-11-01', '2026-12-01', '2027-01-15', '2027-02-15', '2027-03-15', '2027-04-15', '2027-05-31']) {
+        expect(movePctForDate(date)).toBe(60);
+      }
+      for (const date of ['2026-06-01', '2026-07-15', '2026-08-15', '2026-09-15', '2026-10-31']) {
+        expect(movePctForDate(date)).toBe(70);
+      }
+      expect(movePctForDate(new Date('2026-12-01T00:00:00Z'))).toBe(60);
+      expect(movePctForDate(new Date('2026-08-15T00:00:00Z'))).toBe(70);
+      // 9 PM ET on May 31 is June 1 UTC, but its ET calendar day is still May 31 (dry season).
+      expect(movePctForDate(parseETDateTime('2026-05-31T21:00'))).toBe(60);
+      expect(movePctForDate(null)).toBe(70);
+      expect(movePctForDate(undefined)).toBe(70);
+      expect(movePctForDate('not-a-date')).toBe(70);
+      expect(movePctForDate('2026-13-01')).toBe(70);
+      expect(movePctForDate(new Date('invalid'))).toBe(70);
+    });
+
+    test('dry season (Dec): triggers wet alert at 60% non-thunder, stays dry at 59%, keeps 50% thunder', async () => {
+      const dryNow = parseETDateTime('2026-12-01T04:30');
+      const dryDate = '2026-12-02';
+      const judge = async (pct, extraAt14 = {}) => (await planRainPass({
+        now: dryNow,
+        db: {},
+        deps: deps([stop({ scheduled_date: dryDate })], {
+          hourlyRain: jest.fn(async () => fixedHourly(dryDate, pct, extraAt14)),
+          activeAlerts: jest.fn(async () => []),
+        }),
+      }))[0];
+
+      expect(await judge(60)).toMatchObject({ wet: true, reason: 'wet', peak: 60, proposal: '10:00' });
+      expect(await judge(59)).toMatchObject({ wet: false, reason: 'not_wet', peak: 59 });
+      expect(await judge(55, { hasThunder: true, shortForecast: 'Chance Thunderstorms' }))
+        .toMatchObject({ wet: true, reason: 'storm', peak: 55, hasThunder: true });
+      expect(await judge(65, { hasThunder: true, shortForecast: 'Chance Thunderstorms' }))
+        .toMatchObject({ wet: true, reason: 'wet', peak: 65, hasThunder: true });
+    });
+
+    test('wet season (Aug): stays dry at 65% and 69% non-thunder, triggers at 70%, keeps 50% thunder', async () => {
+      const wetNow = parseETDateTime('2026-08-14T04:30');
+      const wetDate = '2026-08-15';
+      const judge = async (pct, extraAt14 = {}) => (await planRainPass({
+        now: wetNow,
+        db: {},
+        deps: deps([stop({ scheduled_date: wetDate })], {
+          hourlyRain: jest.fn(async () => fixedHourly(wetDate, pct, extraAt14)),
+          activeAlerts: jest.fn(async () => []),
+        }),
+      }))[0];
+
+      expect(await judge(65)).toMatchObject({ wet: false, reason: 'not_wet', peak: 65 });
+      expect(await judge(69)).toMatchObject({ wet: false, reason: 'not_wet', peak: 69 });
+      expect(await judge(70)).toMatchObject({ wet: true, reason: 'wet', peak: 70, proposal: '10:00' });
+      expect(await judge(65, { hasThunder: true, shortForecast: 'Chance Thunderstorms' }))
+        .toMatchObject({ wet: true, reason: 'storm', peak: 65, hasThunder: true });
     });
   });
 });

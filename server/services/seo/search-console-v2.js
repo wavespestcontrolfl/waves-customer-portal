@@ -44,13 +44,35 @@ function siteUrlForDomain(domain) {
   if (!domain) return DEFAULT_SITE_URL;
   const normalized = normalizeDomain(domain);
   if (normalized === normalizeDomain(DEFAULT_SITE_URL)) return DEFAULT_SITE_URL;
-  // Spoke domains may be registered as domain properties (sc-domain:) or URL-prefix (https://)
-  // Store both formats so syncDailyData can fall back
+  // Spoke domains may be registered as apex URL-prefix (https://), domain
+  // property (sc-domain:), or www URL-prefix (https://www.).
   return `https://${normalized}/`;
 }
 
 function domainPropertyUrl(domain) {
   return `sc-domain:${normalizeDomain(domain)}`;
+}
+
+function propertyCandidatesForDomain(domain) {
+  const primary = siteUrlForDomain(domain);
+  const normalized = normalizeDomain(domain || DEFAULT_SITE_URL);
+  const candidates = [
+    primary,
+    domainPropertyUrl(normalized),
+    `https://www.${normalized}/`,
+    `https://${normalized}/`,
+  ];
+  const seen = new Set();
+  return candidates.filter((url) => {
+    const key = url.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function isGscPermissionError(err) {
+  return /permission/i.test(String(err?.message || ''));
 }
 
 function applyDomainFilter(query, domain) {
@@ -255,22 +277,21 @@ class SearchConsoleService {
 
   /**
    * Resolve a domain to the EXACT Search Console property identifier this
-   * service account can actually reach — reusing the same URL-prefix vs
-   * sc-domain: representations syncDailyData's retry already tries (a
-   * property can be verified in either form; only sites.list can say which
-   * one this account holds). Used by the Intelligence Bar's
+   * service account can actually reach — reusing the same URL-prefix (apex
+   * and www) and sc-domain: representations syncDailyData's retry tries (a
+   * property can be verified in any of those forms; only sites.list can say
+   * which one this account holds). Used by the Intelligence Bar's
    * submit_gsc_sitemap preview (seo-tools.js) so a sitemap submission is
    * pinned to a property Search Console will actually accept, never a
    * synthesized URL that merely looks right (codex r3 P1 on #5275).
    *
    * Returns { siteUrl, permissionLevel } on a match, or { error } when GSC
-   * is not configured/reachable or neither representation is accessible.
+   * is not configured/reachable or no representation is accessible.
    */
   async resolveAccessibleProperty(domain) {
     const ready = await this.init();
     if (!ready) return { error: 'Google Search Console is not configured or failed to initialize.' };
-    const urlPrefix = siteUrlForDomain(domain);
-    const domainProp = domainPropertyUrl(domain);
+    const candidates = propertyCandidatesForDomain(domain);
     let sites;
     try {
       // Bounded like every other request here (GSC_REQUEST_TIMEOUT_MS) —
@@ -282,13 +303,30 @@ class SearchConsoleService {
     }
     // sites.list also returns properties this account only has
     // siteUnverifiedUser / siteRestrictedUser on; sitemaps.submit needs owner
-    // or full user, so only those count — and when both representations are
-    // listed, the one with enough permission wins.
+    // or full user, so only those count — and when multiple representations
+    // are listed, the first one with enough permission wins.
     const canSubmit = (entry) => ['siteOwner', 'siteFullUser'].includes(entry?.permissionLevel);
     const bySiteUrl = new Map(sites.map((s) => [String(s.siteUrl || '').toLowerCase(), s]));
-    const match = [bySiteUrl.get(urlPrefix.toLowerCase()), bySiteUrl.get(domainProp.toLowerCase())].find(canSubmit);
-    if (!match) return { error: 'not_accessible', checked: [urlPrefix, domainProp] };
+    const match = candidates.map((url) => bySiteUrl.get(url.toLowerCase())).find(canSubmit);
+    if (!match) return { error: 'not_accessible', checked: candidates };
     return { siteUrl: match.siteUrl, permissionLevel: match.permissionLevel || null };
+  }
+
+  async syncPropertyRange(startStr, endStr, siteUrl, { signal } = {}) {
+    // 1. Query-level data (all devices)
+    await this.syncQueries(startStr, endStr, siteUrl, { signal });
+
+    // 2. Page-level data
+    await this.syncPages(startStr, endStr, siteUrl, { signal });
+
+    // 3. Device breakdown (sitewide)
+    await this.syncDeviceBreakdown(startStr, endStr, siteUrl, { signal });
+
+    // 4. Sitewide totals
+    await this.syncSitewideTotals(startStr, endStr, siteUrl, { signal });
+
+    // 5. Query→page mapping (which queries rank on which pages)
+    await this.syncQueryPageMap(startStr, endStr, siteUrl, { signal });
   }
 
   /**
@@ -306,61 +344,36 @@ class SearchConsoleService {
       return { synced: false };
     }
 
-    let siteUrl = siteUrlForDomain(domain);
-    const normalizedDomain = normalizeDomain(siteUrl);
+    const candidates = propertyCandidatesForDomain(domain);
+    const normalizedDomain = normalizeDomain(candidates[0]);
 
     const endDate = new Date(Date.now() - 2 * 86400000); // GSC data has 2-day lag
     const startDate = new Date(endDate - daysBack * 86400000);
     const startStr = startDate.toISOString().split('T')[0];
     const endStr = endDate.toISOString().split('T')[0];
 
-    logger.info(`GSC sync: ${startStr} to ${endStr} for ${siteUrl}`);
-
-    try {
-      // 1. Query-level data (all devices)
-      await this.syncQueries(startStr, endStr, siteUrl, { signal });
-
-      // 2. Page-level data
-      await this.syncPages(startStr, endStr, siteUrl, { signal });
-
-      // 3. Device breakdown (sitewide)
-      await this.syncDeviceBreakdown(startStr, endStr, siteUrl, { signal });
-
-      // 4. Sitewide totals
-      await this.syncSitewideTotals(startStr, endStr, siteUrl, { signal });
-
-      // 5. Query→page mapping (which queries rank on which pages)
-      await this.syncQueryPageMap(startStr, endStr, siteUrl, { signal });
-
-      logger.info(`GSC sync complete for ${siteUrl}`);
-      return { synced: true, period: { start: startStr, end: endStr }, domain: normalizedDomain, siteUrl };
-    } catch (err) {
-      if (signal?.aborted || err?.name === 'AbortError') throw err;
-
-      // If URL-prefix property failed with permission error, try domain property format
-      const isDomainProp = siteUrl.startsWith('sc-domain:');
-      if (!isDomainProp && /permission/i.test(err.message)) {
-        const dpUrl = domainPropertyUrl(domain);
-        logger.info(`GSC retrying with domain property: ${dpUrl}`);
-        try {
-          siteUrl = dpUrl;
-          await this.syncQueries(startStr, endStr, siteUrl, { signal });
-          await this.syncPages(startStr, endStr, siteUrl, { signal });
-          await this.syncDeviceBreakdown(startStr, endStr, siteUrl, { signal });
-          await this.syncSitewideTotals(startStr, endStr, siteUrl, { signal });
-          await this.syncQueryPageMap(startStr, endStr, siteUrl, { signal });
-          logger.info(`GSC sync complete for ${siteUrl}`);
-          return { synced: true, period: { start: startStr, end: endStr }, domain: normalizedDomain, siteUrl };
-        } catch (retryErr) {
-          if (signal?.aborted || retryErr?.name === 'AbortError') throw retryErr;
-          logger.error(`GSC sync failed for ${siteUrl}: ${retryErr.message}`);
-          return { synced: false, error: retryErr.message };
-        }
+    let lastErr = null;
+    let lastSiteUrl = candidates[0];
+    for (let i = 0; i < candidates.length; i += 1) {
+      const siteUrl = candidates[i];
+      lastSiteUrl = siteUrl;
+      logger.info(i === 0
+        ? `GSC sync: ${startStr} to ${endStr} for ${siteUrl}`
+        : `GSC retrying with property: ${siteUrl}`);
+      try {
+        await this.syncPropertyRange(startStr, endStr, siteUrl, { signal });
+        logger.info(`GSC sync complete for ${siteUrl}`);
+        return { synced: true, period: { start: startStr, end: endStr }, domain: normalizedDomain, siteUrl };
+      } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') throw err;
+        lastErr = err;
+        if (i >= candidates.length - 1 || !isGscPermissionError(err)) break;
       }
-
-      logger.error(`GSC sync failed for ${siteUrl}: ${err.message}`);
-      return { synced: false, error: err.message };
     }
+
+    const message = lastErr?.message || 'unknown error';
+    logger.error(`GSC sync failed for ${lastSiteUrl}: ${message}`);
+    return { synced: false, error: message };
   }
 
   /**

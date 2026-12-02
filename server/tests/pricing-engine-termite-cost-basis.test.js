@@ -66,14 +66,14 @@ describe('termite station cost basis (plan §A1)', () => {
       cartridgesPerStation: 2,
       cartridgeReplacementRate: 0.33,
       followUpVisitReserve: 0.25,
-      serviceMinutesPerVisit: 95, // 15 × 5 + 20 drive
+      serviceMinutesPerVisit: 87, // 15 × 5 + 12 reporting drive
       serviceVisitsPerYear: 4,
       installMaterial: 450,
     });
-    // 30 cartridges × 33% × $6.83 = $67.62; 95 min at $35/hr = $55.42/visit
+    // 30 cartridges × 33% × $6.83 = $67.62; 87 min at $35/hr = $50.75/visit
     expect(li.costs.cartridgeReplacementAnnual).toBe(67.62);
-    expect(li.costs.serviceLaborPerVisit).toBe(55.42);
-    expect(li.costs.followUpReserveAnnual).toBe(13.85);
+    expect(li.costs.serviceLaborPerVisit).toBe(50.75);
+    expect(li.costs.followUpReserveAnnual).toBe(12.69);
     expect(li.costs.annualTotal).toBeCloseTo(li.costs.serviceLaborAnnual + li.costs.cartridgeReplacementAnnual + li.costs.followUpReserveAnnual, 1);
     // The cost model never touches the price: monitoring stays on the bracket.
     expect(li.monitoring.annual).toBe(288);
@@ -472,5 +472,45 @@ describe('unstamped Advance quotes recover their era (codex r7)', () => {
     // A tuned Advance row with neutral stored modifiers inverts under the era multipliers (1.45 first).
     const tuned = replay.termiteKnobSignalForReplay({ engineRequest: { profile: { homeSqFt: 2000 } }, result: { results: { tmBait: { selectedSystem: 'advance', sta: 23, ai: 700 } } } });
     expect(priceTermiteBait({ footprint: 2000, features: { complexity: 'standard' } }, { system: 'advance', knobs: tuned }).installation.price).toBe(700);
+  });
+});
+
+describe('reporting drive time never moves customer-facing prices (owner 2026-12-02)', () => {
+  const {
+    priceBedBugTreatment, priceAreaAddOn, pricePreSlabTermiticide, pricePestControl, priceMosquito, priceRodentBait, priceDeadAnimalRemoval,
+  } = require('../services/pricing-engine/service-pricing');
+  const savedReporting = constants.GLOBAL.REPORTING_DRIVE_MINUTES;
+  const savedAreaGate = process.env.GATE_AREA_ADDONS;
+  const savedDeadGate = process.env.GATE_DEAD_ANIMAL_REMOVAL;
+  beforeEach(() => {
+    process.env.GATE_AREA_ADDONS = 'true';
+    process.env.GATE_DEAD_ANIMAL_REMOVAL = 'true';
+  });
+  afterEach(() => {
+    constants.GLOBAL.REPORTING_DRIVE_MINUTES = savedReporting;
+    if (savedAreaGate === undefined) delete process.env.GATE_AREA_ADDONS;
+    else process.env.GATE_AREA_ADDONS = savedAreaGate;
+    if (savedDeadGate === undefined) delete process.env.GATE_DEAD_ANIMAL_REMOVAL;
+    else process.env.GATE_DEAD_ANIMAL_REMOVAL = savedDeadGate;
+  });
+
+  test('changing REPORTING_DRIVE_MINUTES updates report-only costs without changing any customer price', () => {
+    expect(constants.GLOBAL.DRIVE_TIME).toBe(20);
+    expect(constants.GLOBAL.REPORTING_DRIVE_MINUTES).toBe(12);
+    const snapshotPrices = () => ({
+      bedBug: priceBedBugTreatment({ footprint: 1800, stories: 1 }, { method: 'CHEMICAL', rooms: 1, severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' }).price,
+      areaAddon: priceAreaAddOn('web_sweep', { lawnSqFt: 2000 }).price,
+      preSlab: pricePreSlabTermiticide({ slabSqFt: 2500 }, { labelConfirmed: true }).price,
+      pest: pricePestControl({ footprint: 2000 }, { frequency: 'quarterly' }).perApp,
+      mosquito: priceMosquito({ lotSqFt: 10000 }).perVisit,
+      termite: priceTermiteBait({ footprint: 2000, features: { complexity: 'standard' } }, { system: 'trelona' }).monitoring.annual,
+      rodent: priceRodentBait({ footprint: 2000 }).perApp,
+      deadAnimal: priceDeadAnimalRemoval({ tier: 'reachable' }).price,
+    });
+    const at12 = snapshotPrices();
+    constants.GLOBAL.REPORTING_DRIVE_MINUTES = 5;
+    expect(snapshotPrices()).toEqual(at12);
+    constants.GLOBAL.REPORTING_DRIVE_MINUTES = 30;
+    expect(snapshotPrices()).toEqual(at12);
   });
 });

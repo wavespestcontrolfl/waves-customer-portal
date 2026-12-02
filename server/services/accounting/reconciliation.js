@@ -178,6 +178,46 @@ async function startReconciliation({
   });
 }
 
+function computeAutoClearLineIds(lines, account) {
+  const byEntry = new Map();
+  for (const l of lines) {
+    const delta = naturalBalanceCents(account, Number(l.debit_cents), Number(l.credit_cents));
+    let grp = byEntry.get(l.entry_id);
+    if (!grp) {
+      grp = {
+        lines: [],
+        netDeltaCents: 0,
+        directlyBacked: false,
+        reversedBy: l.reversed_by_entry_id || null,
+        reverses: l.reverses_entry_id || null,
+      };
+      byEntry.set(l.entry_id, grp);
+    }
+    grp.lines.push(l);
+    grp.netDeltaCents += delta;
+    if (l.bank_transaction_id || l.source_type === 'stripe_payout') grp.directlyBacked = true;
+  }
+
+  const clearableLineIds = new Set();
+  for (const grp of byEntry.values()) {
+    if (grp.reversedBy) {
+      const rev = byEntry.get(grp.reversedBy);
+      if (rev && grp.directlyBacked && grp.netDeltaCents + rev.netDeltaCents === 0) {
+        for (const l of grp.lines) clearableLineIds.add(l.id);
+        for (const l of rev.lines) clearableLineIds.add(l.id);
+      }
+      continue;
+    }
+    if (grp.reverses) continue;
+    for (const l of grp.lines) {
+      if (l.bank_transaction_id || l.source_type === 'stripe_payout') {
+        clearableLineIds.add(l.id);
+      }
+    }
+  }
+  return clearableLineIds;
+}
+
 async function getReconciliationWorkspace(reconciliationId, { conn = db } = {}) {
   const validId = assertOptionalUuid(reconciliationId, 'reconciliationId');
   if (!validId) throw new AccountingError(400, 'reconciliationId is required');
@@ -215,16 +255,20 @@ async function getReconciliationWorkspace(reconciliationId, { conn = db } = {}) 
       'l.debit_cents',
       'l.credit_cents',
       'l.memo as line_memo',
+      'l.bank_transaction_id',
       'l.reconciliation_id',
       'e.entry_number',
       conn.raw('e.entry_date::text as entry_date'),
       'e.entry_type',
       'e.source_type',
+      'e.reverses_entry_id',
+      'e.reversed_by_entry_id',
       'e.memo as entry_memo',
       'e.reference',
       'v.display_name as vendor_name',
     );
 
+  const autoClearLineIds = computeAutoClearLineIds(lines, account);
   const formatted = lines.map((l) => {
     const debitCents = Number(l.debit_cents);
     const creditCents = Number(l.credit_cents);
@@ -238,6 +282,8 @@ async function getReconciliationWorkspace(reconciliationId, { conn = db } = {}) 
       memo: l.line_memo || l.entry_memo,
       reference: l.reference,
       vendor_name: l.vendor_name || null,
+      bank_transaction_id: l.bank_transaction_id || null,
+      plaid_backed: autoClearLineIds.has(l.id),
       debit_cents: debitCents,
       credit_cents: creditCents,
       delta_cents: naturalBalanceCents(account, debitCents, creditCents),

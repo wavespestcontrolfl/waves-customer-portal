@@ -5307,20 +5307,6 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // EVERY 15 MIN — Call follow-up autopilot warm-lead rescue SMS (PR C2).
-  // Ships 100% DARK behind GATE_CALL_FOLLOWUP_AUTOPILOT; exits BEFORE acquiring DB lock while off.
-  cron.schedule('*/15 * * * *', async () => {
-    if (require('../config/feature-gates').callFollowupAutopilotLive?.() !== true) return;
-    try {
-      await runExclusive('call-followup-autopilot', async () => {
-        const { runCallFollowupAutopilot } = require('./call-followup-autopilot');
-        await runCallFollowupAutopilot();
-      });
-    } catch (err) {
-      logger.error(`[call-followup-autopilot] tick failed: ${err.code || err.name || 'error'}`);
-    }
-  }, { timezone: 'America/New_York' });
-
   // EVERY MIN — booked lead calls: the
   // 15-minute reminder, the press-1 ring at the booked time, and the 8 AM
   // bell for a time question never answered (lead-callback-scheduler.js).
@@ -7182,6 +7168,7 @@ function initScheduledJobs() {
             ...claimMeta,
             scheduled_sms_log_id: msg.id,
             customer_id: msg.customer_id,
+            resolved_to_phone: toPhone,
           };
           const replayRegistry = require('./messaging/deferred-replay-registry');
           const replayHandoffMeta = { ...claimMeta,
@@ -7860,13 +7847,6 @@ function initScheduledJobs() {
   // =========================================================================
   cron.schedule('*/5 * * * *', async () => {
     if (process.env.PEST_RECAP !== 'true') return;
-    // GATE_RECAP_GLASSES_CLIPS: cut waiting glasses clips to 5 s first; a cut failure never blocks the recap job.
-    try {
-      const cuts = await require('./service-report/recap-clip-cut').processPendingClipCuts();
-      if (cuts.claimed) logger.info(`Visit recap clip cuts: ${cuts.ready} ready, ${cuts.failed} failed, ${cuts.abandoned} abandoned`);
-    } catch (err) {
-      logger.error(`Visit recap clip cut failed: ${err.message}`);
-    }
     try {
       const { processDueRecaps } = require('./service-report/recap-pipeline');
       const result = await processDueRecaps();
@@ -8616,14 +8596,17 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // SUNDAY 7AM — Weekly Tax Advisor report
+  // SUNDAY 7AM — Weekly Tax Advisor report (owner spend approved 2026-12-02:
+  // ~$0.75-$1.25/mo for weekly MODELS.FLAGSHIP + Anthropic web_search run)
   // =========================================================================
   cron.schedule('0 7 * * 0', async () => {
     try {
-      const TaxAdvisor = require('./tax-advisor');
-      const advisor = new TaxAdvisor();
-      await advisor.generateWeeklyReport();
-      logger.info('Tax Advisor weekly report generated');
+      // runExclusive: a deploy overlap must not run the paid analysis twice.
+      await runExclusive('tax-advisor-weekly', async () => {
+        const TaxAdvisor = require('./tax-advisor');
+        await TaxAdvisor.generateWeeklyReport();
+        logger.info('Tax Advisor weekly report generated');
+      });
     } catch (err) {
       logger.error(`Tax Advisor failed: ${err.message}`);
     }
@@ -10274,6 +10257,18 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`Payment expiry check failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 6:05 PM — Closeout & Cash-Leak Sweeper (internal only, $0)
+  // =========================================================================
+  cron.schedule('5 18 * * *', async () => {
+    try {
+      const { runCloseoutSweep } = require('./closeout-sweeper');
+      await runExclusive('closeout-sweeper', () => runCloseoutSweep());
+    } catch (err) {
+      logger.error(`[closeout-sweeper] tick failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

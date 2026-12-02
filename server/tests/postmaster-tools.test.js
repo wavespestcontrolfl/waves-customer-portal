@@ -56,7 +56,7 @@ function mockAuthClient(token = 'test-access-token') {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  delete process.env.POSTMASTER_DOMAINS;
+  process.env.POSTMASTER_DOMAINS = 'wavespestcontrol.com';
   delete process.env.POSTMASTER_REFRESH_TOKEN;
   postmaster._private.scopeMissingLogged.clear();
   gmailClient.getAuthClient.mockResolvedValue(mockAuthClient());
@@ -65,10 +65,21 @@ beforeEach(() => {
 });
 
 describe('getConfiguredDomains', () => {
-  test('defaults to wavespestcontrol.com and parses comma-separated POSTMASTER_DOMAINS', () => {
-    expect(postmaster.getConfiguredDomains()).toEqual(['wavespestcontrol.com']);
+  test('defaults to wavespestcontrol.com and news.wavespestcontrol.com, and parses comma-separated POSTMASTER_DOMAINS', () => {
+    delete process.env.POSTMASTER_DOMAINS;
+    expect(postmaster.getConfiguredDomains()).toEqual(['wavespestcontrol.com', 'news.wavespestcontrol.com']);
+    process.env.POSTMASTER_DOMAINS = '   ';
+    expect(postmaster.getConfiguredDomains()).toEqual(['wavespestcontrol.com', 'news.wavespestcontrol.com']);
     process.env.POSTMASTER_DOMAINS = ' WavesPestControl.com , mail.wavespestcontrol.com , wavespestcontrol.com ';
     expect(postmaster.getConfiguredDomains()).toEqual(['wavespestcontrol.com', 'mail.wavespestcontrol.com']);
+  });
+
+  test('runDailyPostmasterCheck checks both default domains when POSTMASTER_DOMAINS is unset', async () => {
+    delete process.env.POSTMASTER_DOMAINS;
+    const fetchImpl = jest.fn(async () => jsonResponse({ complianceData: { rowData: [] }, domainStats: [] }));
+    const summary = await postmaster.runDailyPostmasterCheck({ fetchImpl, now: NOW });
+    expect(summary.checked).toBe(2);
+    expect(summary.results.map((r) => r.domain)).toEqual(['wavespestcontrol.com', 'news.wavespestcontrol.com']);
   });
 });
 

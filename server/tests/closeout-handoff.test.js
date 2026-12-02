@@ -1,0 +1,538 @@
+// server/tests/closeout-handoff.test.js
+//
+// Phase 1B Part 1 unit & Activity-feed tests:
+// - loadLastTechHandoff: resolves property scope via visit-property-scope (omits when ambiguous),
+//   falls back to matching service_type / detectServiceLine for legacy null service_line rows,
+//   redacts access codes, collapses whitespace, caps length, and fails soft.
+// - handoffContextField: honors eligible:false context wrappers and skips queries.
+// - flagShortDwellIfNeeded: flags <8m treatment stops quietly via deliverOpsDigest (ops_digest,
+//   audience: 'fyi', ownerOnly: true) visible in Activity feed; skips WDO / inspection-only
+//   profiles, missing profiles, assessments, callbacks, backfills, incomplete, adjusted>=8m.
+const {
+  HANDOFF_MAX_CHARS,
+  loadLastTechHandoff,
+  handoffContextField,
+  flagShortDwellIfNeeded,
+  summarizeHandoffNote,
+} = require('../services/closeout-handoff');
+const { breaksAlertRules } = require('../services/admin-alert-compose');
+const { deliverOpsDigest } = require('../services/ops-digest');
+const agentActivity = require('../services/agent-activity');
+const NotificationService = require('../services/notification-service');
+
+function buildMockKnex({
+  currentVisit = null,
+  properties = {},
+  estimates = {},
+  serviceRecords = [],
+  throwsOn = null,
+  spy = null,
+} = {}) {
+  return (tableRaw) => {
+    const table = String(tableRaw).split(/\s+as\s+/i)[0];
+    if (throwsOn === table) {
+      const boom = {
+        join: () => boom,
+        leftJoin: () => boom,
+        where: () => boom,
+        whereNot: () => boom,
+        orderBy: () => boom,
+        limit: () => boom,
+        first: async () => { throw new Error('db down'); },
+        select: async () => { throw new Error('db down'); },
+      };
+      return boom;
+    }
+    if (table === 'scheduled_services') {
+      return {
+        where: () => ({
+          first: async () => currentVisit,
+        }),
+      };
+    }
+    if (table === 'customer_properties') {
+      let idFilter = null;
+      return {
+        where: (cond) => { idFilter = cond?.id || null; return { first: async () => properties[idFilter] || null }; },
+      };
+    }
+    if (table === 'estimates') {
+      let idFilter = null;
+      return {
+        where: (cond) => { idFilter = cond?.id || null; return { first: async () => estimates[idFilter] || null }; },
+      };
+    }
+    let pageOffset = 0;
+    let pageLimit = serviceRecords.length;
+    const chain = {
+      join: () => chain,
+      leftJoin: () => chain,
+      where: (...a) => { spy?.where?.(...a); return chain; },
+      whereNull: (...a) => { spy?.whereNull?.(...a); return chain; },
+      whereNot: (...a) => { spy?.whereNot?.(...a); return chain; },
+      orderBy: () => chain,
+      offset: (n) => { pageOffset = n; return chain; },
+      limit: (n) => { pageLimit = n; return chain; },
+      select: async () => serviceRecords.slice(pageOffset, pageOffset + pageLimit),
+    };
+    return chain;
+  };
+}
+
+const PROPERTY_A = { address_line1: '100 Main St', address_line2: null, city: 'Sarasota', zip: '34236' };
+const PROPERTY_B = { address_line1: '200 Bay Rd', address_line2: null, city: 'Sarasota', zip: '34236' };
+const TREATMENT_PROFILE = {
+  serviceKey: 'pest_general_quarterly',
+  category: 'pest',
+  completionMode: 'service_report',
+  projectBacked: false,
+  specialProject: false,
+  requiresProject: false,
+  createsServiceRecord: true,
+};
+
+describe('summarizeHandoffNote, loadLastTechHandoff, & handoffContextField', () => {
+  test('redacts access codes, collapses whitespace, and caps length at HANDOFF_MAX_CHARS', async () => {
+    const longNote = `  Gate code 1234. Treated kitchen pantry and exterior perimeter along lanai. ${'Checked baseboards thoroughly. '.repeat(8)}  `;
+    const knex = buildMockKnex({
+      currentVisit: { id: 'svc-2', property_id: 'prop-1' },
+      properties: { 'prop-1': PROPERTY_A },
+      serviceRecords: [{
+        service_date: '2026-11-18',
+        service_line: 'pest',
+        service_type: 'Quarterly Pest Control',
+        tech_name: 'Adam Smith',
+        technician_notes: longNote,
+        property_id: 'prop-1',
+      }],
+    });
+
+    const result = await loadLastTechHandoff({
+      knex,
+      customerId: 'cust-1',
+      propertyId: 'prop-1',
+      serviceLine: 'pest',
+      excludeServiceId: 'svc-2',
+    });
+
+    expect(result).toEqual({
+      date: 'Nov 18',
+      techName: 'Adam Smith',
+      summary: expect.any(String),
+    });
+    expect(result.summary).not.toContain('1234');
+    expect(result.summary.length).toBeLessThanOrEqual(HANDOFF_MAX_CHARS);
+    expect(result.summary.startsWith('Gate code [redacted].')).toBe(true);
+  });
+
+  test('omits handoff when visits lack resolvable property identity or point to different properties', async () => {
+    const ambiguousKnex = buildMockKnex({
+      currentVisit: { id: 'svc-2', property_id: null, source_estimate_id: null, service_address_line1: null },
+      serviceRecords: [{
+        service_date: '2026-11-18',
+        service_line: 'pest',
+        service_type: 'Quarterly Pest Control',
+        tech_name: 'Adam Smith',
+        technician_notes: 'Treated another address.',
+        property_id: null,
+      }],
+    });
+    expect(await loadLastTechHandoff({
+      knex: ambiguousKnex,
+      customerId: 'cust-1',
+      propertyId: null,
+      serviceLine: 'pest',
+      excludeServiceId: 'svc-2',
+    })).toBeNull();
+
+    const mismatchedKnex = buildMockKnex({
+      currentVisit: { id: 'svc-2', property_id: 'prop-1' },
+      properties: { 'prop-1': PROPERTY_A, 'prop-2': PROPERTY_B },
+      serviceRecords: [{
+        service_date: '2026-11-18',
+        service_line: 'pest',
+        service_type: 'Quarterly Pest Control',
+        tech_name: 'Adam Smith',
+        technician_notes: 'Property B note should not leak.',
+        property_id: 'prop-2',
+      }],
+    });
+    expect(await loadLastTechHandoff({
+      knex: mismatchedKnex,
+      customerId: 'cust-1',
+      propertyId: 'prop-1',
+      serviceLine: 'pest',
+      excludeServiceId: 'svc-2',
+    })).toBeNull();
+  });
+
+  test('includes legacy records with null service_line matching the service line / type and skips unrelated lines', async () => {
+    const whereCalls = [];
+    const knex = buildMockKnex({
+      currentVisit: { id: 'svc-3', property_id: 'prop-1' },
+      properties: { 'prop-1': PROPERTY_A },
+      serviceRecords: [
+        {
+          service_date: '2026-11-25',
+          service_line: null,
+          service_type: 'Lawn Treatment',
+          tech_name: 'Chris',
+          technician_notes: 'Wrong service line.',
+          property_id: 'prop-1',
+        },
+        {
+          service_date: '2026-11-18',
+          service_line: null,
+          service_type: 'Quarterly Pest Control',
+          tech_name: 'Adam Smith',
+          technician_notes: 'Legacy null service_line note.',
+          property_id: 'prop-1',
+        },
+      ],
+      spy: { where: (...a) => whereCalls.push(a) },
+    });
+
+    const result = await loadLastTechHandoff({
+      knex,
+      customerId: 'cust-1',
+      propertyId: 'prop-1',
+      serviceLine: 'pest',
+      serviceType: 'Quarterly Pest Control',
+      excludeServiceId: 'svc-3',
+      beforeDate: '2026-12-01',
+    });
+
+    expect(result).toEqual({
+      date: 'Nov 18',
+      techName: 'Adam Smith',
+      summary: 'Legacy null service_line note.',
+    });
+    expect(whereCalls).toContainEqual(['sr.service_date', '<=', '2026-12-01']);
+  });
+
+  test('pages past 25 newer visits at other properties to find the latest matching property note', async () => {
+    const otherRecords = Array.from({ length: 27 }, (_, idx) => ({
+      id: `other-${idx}`,
+      service_date: '2026-11-29',
+      service_line: 'pest',
+      service_type: 'Quarterly Pest Control',
+      tech_name: 'Bob',
+      technician_notes: `Other property ${idx}`,
+      property_id: 'prop-2',
+    }));
+    const matchingRecord = {
+      id: 'match-1',
+      service_date: '2026-10-15',
+      service_line: 'pest',
+      service_type: 'Quarterly Pest Control',
+      tech_name: 'Adam Smith',
+      technician_notes: 'Gate stays unlocked on side.',
+      property_id: 'prop-1',
+    };
+    const knex = buildMockKnex({
+      currentVisit: { id: 'svc-99', property_id: 'prop-1' },
+      properties: { 'prop-1': PROPERTY_A, 'prop-2': PROPERTY_B },
+      serviceRecords: [...otherRecords, matchingRecord],
+    });
+
+    const result = await loadLastTechHandoff({
+      knex,
+      customerId: 'cust-1',
+      propertyId: 'prop-1',
+      serviceLine: 'pest',
+      excludeServiceId: 'svc-99',
+    });
+
+    expect(result).toEqual({
+      date: 'Oct 15',
+      techName: 'Adam Smith',
+      summary: 'Gate stays unlocked on side.',
+    });
+  });
+
+  test('handoffContextField returns {} when context wrapper says eligible: false', async () => {
+    let queried = false;
+    const knex = () => { queried = true; return {}; };
+    const out = await handoffContextField(knex, {
+      ok: true,
+      eligible: false,
+      service: { id: 'svc-1', customerId: 'cust-1', serviceType: 'Quarterly Pest Control' },
+    });
+    expect(out).toEqual({});
+    expect(queried).toBe(false);
+  });
+
+  test('returns null on blank note, missing inputs, or DB failure (fails soft)', async () => {
+    expect(summarizeHandoffNote('   ')).toBe('');
+    expect(await loadLastTechHandoff({ knex: buildMockKnex(), customerId: null, serviceLine: 'pest' })).toBeNull();
+    expect(await loadLastTechHandoff({ knex: buildMockKnex({ currentVisit: { id: 'svc-1', property_id: 'p1' }, properties: { p1: PROPERTY_A } }), customerId: 'cust-1', serviceLine: 'pest', excludeServiceId: 'svc-1' })).toBeNull();
+    expect(await loadLastTechHandoff({
+      knex: buildMockKnex({
+        currentVisit: { id: 'svc-1', property_id: 'p1' },
+        properties: { p1: PROPERTY_A },
+        serviceRecords: [{ service_date: '2026-11-18', service_line: 'pest', property_id: 'p1', technician_notes: '   ' }],
+      }),
+      customerId: 'cust-1',
+      serviceLine: 'pest',
+      excludeServiceId: 'svc-1',
+    })).toBeNull();
+    expect(await loadLastTechHandoff({
+      knex: buildMockKnex({
+        currentVisit: { id: 'svc-1', property_id: 'p1' },
+        properties: { p1: PROPERTY_A },
+        throwsOn: 'service_records',
+      }),
+      customerId: 'cust-1',
+      serviceLine: 'pest',
+      excludeServiceId: 'svc-1',
+    })).toBeNull();
+  });
+});
+
+describe('flagShortDwellIfNeeded', () => {
+  const baseSvc = {
+    id: '11111111-1111-1111-1111-111111111111',
+    customer_id: 'cust-1',
+    technician_id: 'tech-2',
+    tech_name: 'Jordan Lee',
+    first_name: 'Pat',
+    last_name: 'Jones',
+    service_type: 'Quarterly Pest Control',
+    service_key: 'pest_general_quarterly',
+    actual_start_time: '2026-12-01T14:00:00.000Z',
+    is_callback: false,
+  };
+
+  test('writes quiet fyi ops_digest row retrievable by the owner via Activity feed', async () => {
+    const prevInApp = process.env.GATE_OPS_DIGESTS_IN_APP;
+    const prevActivity = process.env.GATE_AGENT_ACTIVITY;
+    process.env.GATE_OPS_DIGESTS_IN_APP = 'true';
+    process.env.GATE_AGENT_ACTIVITY = 'true';
+
+    const writtenRows = [];
+    const notifySpy = jest.spyOn(NotificationService, 'notifyAdmin').mockImplementation(
+      async (category, title, body, opts = {}) => {
+        const row = {
+          id: 'notif-1',
+          recipient_type: 'admin',
+          category,
+          title,
+          body,
+          detail: opts.detail || null,
+          link: opts.link || null,
+          metadata: opts.metadata || {},
+          created_at: new Date('2026-12-01T14:05:30.000Z'),
+          read_at: null,
+          done_at: null,
+          resolution: null,
+          version: 'v1',
+        };
+        writtenRows.push(row);
+        return row;
+      },
+    );
+
+    try {
+      const res = await flagShortDwellIfNeeded({
+        svc: baseSvc,
+        record: { id: 'rec-1', status: 'completed' },
+        completionEndedAt: new Date('2026-12-01T14:05:30.000Z'),
+        completionProfile: TREATMENT_PROFILE,
+        sendDigest: deliverOpsDigest,
+      });
+
+      expect(res).toEqual({ flagged: true, elapsedMinutes: 5 });
+      expect(writtenRows).toHaveLength(1);
+      const row = writtenRows[0];
+      expect(row.category).toBe('ops_digest');
+      expect(row.title).toBe('Schedule — Short stop under 8 min');
+      expect(row.body).toContain('Jordan closed Pat Jones');
+      expect(row.body).toContain('in 5 min.');
+      expect(breaksAlertRules(row.body)).toBe(false);
+      expect(row.metadata).toMatchObject({
+        opsKey: 'short-stop',
+        kind: 'FYI',
+        audience: 'fyi',
+        feed: 'activity',
+        ownerOnly: true,
+        severity: 'fyi',
+        serviceId: baseSvc.id,
+        serviceRecordId: 'rec-1',
+        elapsedMinutes: 5,
+        technicianId: 'tech-2',
+      });
+
+      const feed = agentActivity.buildActivity({ digests: writtenRows });
+      expect(feed.items).toHaveLength(1);
+      expect(feed.items[0]).toMatchObject({
+        kind: 'digest',
+        title: 'Schedule — Short stop under 8 min',
+        subtitle: 'short stop · FYI',
+        status: 'completed',
+        link: '/admin/dispatch',
+      });
+    } finally {
+      notifySpy.mockRestore();
+      if (prevInApp === undefined) delete process.env.GATE_OPS_DIGESTS_IN_APP;
+      else process.env.GATE_OPS_DIGESTS_IN_APP = prevInApp;
+      if (prevActivity === undefined) delete process.env.GATE_AGENT_ACTIVITY;
+      else process.env.GATE_AGENT_ACTIVITY = prevActivity;
+    }
+  });
+
+  test('reports flagged: false when in-app digests are disabled or notification write fails', async () => {
+    const prevInApp = process.env.GATE_OPS_DIGESTS_IN_APP;
+    const prevActivity = process.env.GATE_AGENT_ACTIVITY;
+
+    try {
+      process.env.GATE_OPS_DIGESTS_IN_APP = 'false';
+      process.env.GATE_AGENT_ACTIVITY = 'true';
+      const offResult = await flagShortDwellIfNeeded({
+        svc: baseSvc,
+        record: { id: 'rec-off', status: 'completed' },
+        completionEndedAt: new Date('2026-12-01T14:05:30.000Z'),
+        completionProfile: TREATMENT_PROFILE,
+        sendDigest: deliverOpsDigest,
+      });
+      expect(offResult).toEqual({ flagged: false, reason: 'not_delivered' });
+
+      process.env.GATE_OPS_DIGESTS_IN_APP = 'true';
+      const notifySpy = jest.spyOn(NotificationService, 'notifyAdmin').mockRejectedValueOnce(new Error('db write failed'));
+      const failResult = await flagShortDwellIfNeeded({
+        svc: baseSvc,
+        record: { id: 'rec-fail', status: 'completed' },
+        completionEndedAt: new Date('2026-12-01T14:05:30.000Z'),
+        completionProfile: TREATMENT_PROFILE,
+        sendDigest: deliverOpsDigest,
+      });
+      expect(failResult).toEqual({ flagged: false, reason: 'not_delivered' });
+      notifySpy.mockRestore();
+    } finally {
+      if (prevInApp === undefined) delete process.env.GATE_OPS_DIGESTS_IN_APP;
+      else process.env.GATE_OPS_DIGESTS_IN_APP = prevInApp;
+      if (prevActivity === undefined) delete process.env.GATE_AGENT_ACTIVITY;
+      else process.env.GATE_AGENT_ACTIVITY = prevActivity;
+    }
+  });
+
+  test('sanitizes dotted or bracketed customer/service names so alert rules never trip', async () => {
+    const sendDigest = jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'd1' }));
+    const res = await flagShortDwellIfNeeded({
+      svc: {
+        ...baseSvc,
+        first_name: 'Dr. St.',
+        last_name: 'Augustine [VIP]',
+        service_type: 'Quarterly_Pest! Follow. Next',
+      },
+      completionEndedAt: new Date('2026-12-01T14:04:00.000Z'),
+      completionProfile: TREATMENT_PROFILE,
+      sendDigest,
+    });
+    expect(res.flagged).toBe(true);
+    expect(breaksAlertRules(sendDigest.mock.calls[0][0].summary)).toBe(false);
+  });
+
+  test('excludes WDO and inspection-only profiles, missing profiles, >=8m stops, backfills, incomplete, callbacks, and adjusted>=8m', async () => {
+    const sendDigest = jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'd1' }));
+
+    expect(await flagShortDwellIfNeeded({
+      svc: { ...baseSvc, actual_start_time: null, check_in_time: '2026-12-01T14:02:00.000Z' },
+      completionEndedAt: new Date('2026-12-01T14:05:00.000Z'),
+      completionProfile: TREATMENT_PROFILE,
+      sendDigest,
+    })).toEqual({ flagged: true, elapsedMinutes: 3 });
+    sendDigest.mockClear();
+
+    // WDO inspection (special_project + inspection serviceKey/service_type)
+    expect(await flagShortDwellIfNeeded({
+      svc: { ...baseSvc, service_key: 'wdo_inspection', service_type: 'WDO Inspection' },
+      completionEndedAt: new Date('2026-12-01T14:04:00.000Z'),
+      completionProfile: {
+        serviceKey: 'wdo_inspection',
+        category: 'inspection',
+        completionMode: 'special_project',
+        projectType: 'wdo_inspection',
+        projectBacked: true,
+        specialProject: true,
+        requiresProject: true,
+      },
+      sendDigest,
+    })).toEqual({ flagged: false, reason: 'not_eligible' });
+
+    // Inspection-only service_report profile (even without "WDO" in name)
+    expect(await flagShortDwellIfNeeded({
+      svc: { ...baseSvc, service_key: 'pest_check', service_type: 'Annual Check' },
+      completionEndedAt: new Date('2026-12-01T14:04:00.000Z'),
+      completionProfile: {
+        serviceKey: 'pest_check',
+        category: 'inspection',
+        completionMode: 'service_report',
+        findingsType: 'rodent_inspection',
+        projectBacked: false,
+      },
+      sendDigest,
+    })).toEqual({ flagged: false, reason: 'not_eligible' });
+
+    // Missing completionProfile fails closed
+    expect(await flagShortDwellIfNeeded({
+      svc: baseSvc,
+      completionEndedAt: new Date('2026-12-01T14:04:00.000Z'),
+      completionProfile: null,
+      sendDigest,
+    })).toEqual({ flagged: false, reason: 'not_eligible' });
+
+    expect(await flagShortDwellIfNeeded({
+      svc: baseSvc,
+      completionEndedAt: new Date('2026-12-01T14:08:00.000Z'),
+      completionProfile: TREATMENT_PROFILE,
+      sendDigest,
+    })).toEqual({ flagged: false, reason: 'duration_ok_or_missing' });
+
+    expect(await flagShortDwellIfNeeded({
+      svc: { ...baseSvc, actual_start_time: null, check_in_time: null, arrived_at: null, on_site_at: null },
+      completionEndedAt: new Date('2026-12-01T14:04:00.000Z'),
+      completionProfile: TREATMENT_PROFILE,
+      sendDigest,
+    })).toEqual({ flagged: false, reason: 'duration_ok_or_missing' });
+
+    expect(await flagShortDwellIfNeeded({
+      svc: baseSvc,
+      completionEndedAt: new Date('2026-12-01T14:04:00.000Z'),
+      effectiveTimeOnSite: 12,
+      completionProfile: TREATMENT_PROFILE,
+      sendDigest,
+    })).toEqual({ flagged: false, reason: 'duration_ok_or_missing' });
+
+    expect(await flagShortDwellIfNeeded({
+      svc: baseSvc,
+      completionEndedAt: new Date('2026-12-01T14:04:00.000Z'),
+      isBackfill: true,
+      completionProfile: TREATMENT_PROFILE,
+      sendDigest,
+    })).toEqual({ flagged: false, reason: 'not_eligible' });
+
+    expect(await flagShortDwellIfNeeded({
+      svc: baseSvc,
+      completionEndedAt: new Date('2026-12-01T14:04:00.000Z'),
+      isIncomplete: true,
+      completionProfile: TREATMENT_PROFILE,
+      sendDigest,
+    })).toEqual({ flagged: false, reason: 'not_eligible' });
+
+    expect(await flagShortDwellIfNeeded({
+      svc: { ...baseSvc, is_callback: true },
+      completionEndedAt: new Date('2026-12-01T14:04:00.000Z'),
+      completionProfile: TREATMENT_PROFILE,
+      sendDigest,
+    })).toEqual({ flagged: false, reason: 'not_eligible' });
+
+    expect(await flagShortDwellIfNeeded({
+      svc: { ...baseSvc, time_on_site_adjusted_minutes: 15 },
+      completionEndedAt: new Date('2026-12-01T14:04:00.000Z'),
+      completionProfile: TREATMENT_PROFILE,
+      sendDigest,
+    })).toEqual({ flagged: false, reason: 'adjusted_above_threshold' });
+
+    expect(sendDigest).not.toHaveBeenCalled();
+  });
+});

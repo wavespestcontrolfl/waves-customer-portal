@@ -43,11 +43,13 @@ import {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { createPortal } from "react-dom";
-import { useOutletContext, useSearchParams } from "react-router-dom";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { Plus } from "lucide-react";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
+import { navigateToCustomerMessages } from "../../components/schedule/customerMessageHref";
+import BatchRainOutSheet from "../../components/schedule/BatchRainOutSheet";
 import {
   ViewModeSelectorV2,
   MonthViewV2,
@@ -491,12 +493,39 @@ function useDispatchVisitStepReloadHold(values) {
   }, [open]);
 }
 
+function RainOutRouteButton({ verifiedRole, enabled, activeTab, viewMode, onClick }) {
+  if (verifiedRole !== "admin" || enabled !== true || activeTab !== "board" || viewMode !== "day") return null;
+  return (
+    <Button size="sm" variant="secondary" onClick={onClick}>
+      Rain-Out Route
+    </Button>
+  );
+}
+
+function RainOutRouteDialog({ open, initialDate, todayDate, technicians, onClose, onDone }) {
+  if (!open) return null;
+  return (
+    <BatchRainOutSheet
+      initialDate={initialDate}
+      todayDate={todayDate}
+      technicians={technicians}
+      onClose={onClose}
+      onDone={onDone}
+    />
+  );
+}
+
 export default function DispatchPageV2({
   activeTab: controlledActiveTab,
   setOpenCreateHandler,
 } = {}) {
   const isMobile = useIsMobile();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const openCustomerMessages = useCallback(
+    (svc) => navigateToCustomerMessages(navigate, svc),
+    [navigate],
+  );
   const feedbackRetryEnabled = searchParams.get("feedback") === "1";
   // Controlled mode: when AdminDispatchPage drives the active sub-tab via
   // the top-level pill, the internal tab strip + mobile pills + More sheet
@@ -787,6 +816,7 @@ export default function DispatchPageV2({
     customer_id: ibSelectedService?.customer_id ?? ibSelectedService?.customerId,
   });
   const [showNewAppt, setShowNewAppt] = useState(false);
+  const [showBatchRainOut, setShowBatchRainOut] = useState(false);
   const [newApptDefaults, setNewApptDefaults] = useState(null);
   const [heldVisits, setHeldVisits] = useState([]);
   // Only the newest Book it click opens the form, and only while its day is still on
@@ -1683,6 +1713,13 @@ export default function DispatchPageV2({
             Today
           </Button>
         )}
+        <RainOutRouteButton
+          verifiedRole={verifiedRole}
+          enabled={safeData.rainoutBatchMover}
+          activeTab={activeTab}
+          viewMode={viewMode}
+          onClick={() => setShowBatchRainOut(true)}
+        />
       </div>
       {/* Client search — find a customer's upcoming appointments from any
           view and jump to that day. Board tab only. */}
@@ -1780,6 +1817,17 @@ export default function DispatchPageV2({
           />
         </Suspense>
       )}
+      <RainOutRouteDialog
+        open={showBatchRainOut}
+        initialDate={date}
+        todayDate={formatDateISO(new Date())}
+        technicians={technicians}
+        onClose={() => setShowBatchRainOut(false)}
+        onDone={() => {
+          fetchSchedule(displayedDateRef.current, { silent: true });
+          setScheduleRefreshKey((k) => k + 1);
+        }}
+      />
 
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}
       {viewMode === "week" && isMobile && (
@@ -1799,6 +1847,7 @@ export default function DispatchPageV2({
             }
           }}
           onEnRoute={handleEnRoute}
+          onMessage={openCustomerMessages}
           // The week list's Protocol button opens the panel (its Plan tab holds the lawn plan).
           onProtocol={(svc) => setProtocolService(svc)}
           // Open-hour rows book; POST /admin/schedule is admin-only.
@@ -2172,6 +2221,7 @@ export default function DispatchPageV2({
                 }
               }}
               onEnRoute={handleEnRoute}
+              onMessage={openCustomerMessages}
               onProtocol={(svc) => setProtocolService(svc)}
               onViewAudit={(svc) =>
                 setAuditContext({
@@ -2692,6 +2742,10 @@ export default function DispatchPageV2({
           // lands here too) sees no office-only controls the server refuses.
           adminActions={verifiedRole === "admin"}
           onClose={() => setDetailService(null)}
+          onMessage={(svc) => {
+            closeFastSheetsBehindDetails();
+            openCustomerMessages(svc);
+          }}
           onEdit={(svc) => {
             closeFastSheetsBehindDetails();
             setDetailService(null);

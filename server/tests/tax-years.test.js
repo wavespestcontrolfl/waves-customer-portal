@@ -89,8 +89,29 @@ beforeEach(() => {
 describe('upsertYear validation', () => {
   beforeEach(() => { state.upsertReturns = [{ tax_year: year, filing_status: 'single', status: 'draft', other_income: '10.50', estimates_paid: '0', nol_in: null, qbi_loss_in: '0.00', sec179_carry_in: null, home_office_carry_in: null, filed_on: null }]; });
   test('saves strict numbers rounded to cents and a known filing status', async () => {
-    const row = await ty.upsertYear(String(year), { filing_status: 'mfj', other_income: '10.505', estimates_paid: 200, notes: '  hi  ' });
-    expect(state.upserted[0]).toMatchObject({ filing_status: 'mfj', other_income: 10.51, estimates_paid: 200, notes: 'hi', updated_at: 'db-now' });
+    const row = await ty.upsertYear(String(year), {
+      filing_status: 'mfj',
+      other_income: '10.505',
+      estimates_paid: 200,
+      outside_gross_receipts: '1500.25',
+      outside_processing_fees: 40,
+      other_schedule_c_income: '75.50',
+      startup_amortization: 250,
+      prior_macrs_other: '38.40',
+      notes: '  hi  ',
+    });
+    expect(state.upserted[0]).toMatchObject({
+      filing_status: 'mfj',
+      other_income: 10.51,
+      estimates_paid: 200,
+      outside_gross_receipts: 1500.25,
+      outside_processing_fees: 40,
+      other_schedule_c_income: 75.5,
+      startup_amortization: 250,
+      prior_macrs_other: 38.4,
+      notes: 'hi',
+      updated_at: 'db-now',
+    });
     expect(state.wheres).toContainEqual(['tax_years.status', 'draft']); // a filing that lands first makes this write match nothing
     expect(row.other_income).toBe(10.5);
     expect(row).toMatchObject({ nol_in: null, qbi_loss_in: 0, sec179_carry_in: null }); // NULL stays NULL, a stored 0 stays 0

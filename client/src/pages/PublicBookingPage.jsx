@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import AddressAutocomplete from '../components/AddressAutocomplete';
+import AddressAutocomplete, { sameAutocompleteAddress } from '../components/AddressAutocomplete';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import VanScene from '../components/VanScene';
@@ -57,6 +57,55 @@ function bookingOfferAddress(address = {}) {
     zip: address.zip,
     unit: address.line2,
   }).filter(([, value]) => value));
+}
+
+function savedCustomerAddress(customer) {
+  if (!customer || typeof customer !== 'object') return null;
+  const raw = customer.address && typeof customer.address === 'object' ? customer.address : customer;
+  const line1 = String(raw.line1 ?? raw.address_line1 ?? '').trim();
+  if (!line1) return null;
+  const line2 = String(raw.line2 ?? raw.address_line2 ?? '').trim();
+  const city = String(raw.city ?? '').trim();
+  const state = String(raw.state ?? '').trim() || 'FL';
+  const zip = String(raw.zip ?? '').trim();
+  const stateZip = [state, zip].filter(Boolean).join(' ');
+  const locality = [city, stateZip].filter(Boolean).join(', ');
+  return {
+    line1,
+    line2,
+    formatted: locality ? `${line1}, ${locality}` : line1,
+    city,
+    state,
+    zip,
+  };
+}
+
+function SavedAddressNotice({ active, address }) {
+  if (!active || !address?.line1) return null;
+  return (
+    <div style={{ fontSize: 14, color: COLORS.slate600, lineHeight: 1.4 }}>
+      Using your saved address — edit above if booking a different home.
+    </div>
+  );
+}
+
+function selectedAddressFromAutocomplete(current, parts) {
+  const sameAddress = sameAutocompleteAddress(current, parts);
+  return {
+    // When Google returns a subpremise, keep line1 street-only —
+    // the unit lives in line2 and must not also ride inline in
+    // the stored street line (double-persist).
+    line1: parts.line2
+      ? (parts.line1 || parts.formatted || current.line1)
+      : (parts.formatted || parts.line1 || current.line1),
+    // Preserve an existing unit only when a blur/selection resolves to the
+    // same street without a subpremise; switching streets clears stale units.
+    line2: parts.line2 || (sameAddress ? current.line2 : ''),
+    formatted: parts.formatted || parts.line1 || current.formatted,
+    city: parts.city || current.city,
+    state: parts.state || current.state,
+    zip: parts.zip || current.zip,
+  };
 }
 
 const SERVICES = [
@@ -366,6 +415,7 @@ export default function PublicBookingPage() {
   const [notes, setNotes] = useState('');
   const [existingCustomerId, setExistingCustomerId] = useState(null);
   const [addressMayMatchCustomer, setAddressMayMatchCustomer] = useState(false);
+  const [usingSavedAddress, setUsingSavedAddress] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [confCode, setConfCode] = useState('');
@@ -400,6 +450,8 @@ export default function PublicBookingPage() {
   // match is resolved against phone + address), so a late lookup for an
   // earlier phone can't apply its customer/contact after the number changes.
   const phoneLookupSeqRef = useRef(0);
+  const prefilledAddressForCustomerRef = useRef(null);
+  const addressEditedRef = useRef(false);
   // Proof-of-funnel token from the availability response; echoed to
   // /capture-intent so the public capture endpoint can't be abused.
   const captureTokenRef = useRef(null);
@@ -414,6 +466,8 @@ export default function PublicBookingPage() {
   }
 
   const updateAddress = useCallback((updater) => {
+    addressEditedRef.current = true;
+    setUsingSavedAddress(false);
     setAddress((current) => {
       const next = typeof updater === 'function' ? updater(current) : updater;
       return next;
@@ -563,6 +617,24 @@ export default function PublicBookingPage() {
       email: authCustomer.email || '',
     });
   }, [customersOnly, isAuthenticated, authCustomer, existingCustomerId, applyCustomer, tokenEntry]);
+
+  // Pre-fill a signed-in member's saved home address once per authenticated
+  // customer so repeat visits skip re-typing their street. Never overwrites a
+  // manual address edit and never leaks an ambient session onto a token link.
+  useEffect(() => {
+    if (!isAuthenticated || !authCustomer?.id || tokenEntry) {
+      prefilledAddressForCustomerRef.current = null;
+      setUsingSavedAddress(false);
+      return;
+    }
+    const saved = savedCustomerAddress(authCustomer);
+    if (!saved) return;
+    if (prefilledAddressForCustomerRef.current === authCustomer.id || addressEditedRef.current) return;
+    prefilledAddressForCustomerRef.current = authCustomer.id;
+    setAddress(saved);
+    setCoords(null);
+    setUsingSavedAddress(true);
+  }, [isAuthenticated, authCustomer, tokenEntry]);
 
   const checkExistingCustomerByAddress = useCallback(async (nextAddress) => {
     // Always look up by the street-only line1 when we have it: formatted can
@@ -1276,24 +1348,10 @@ export default function PublicBookingPage() {
                   autoFocus
                   aria-label="Street address"
                   value={address.line1}
-                  onChange={(v) => updateAddress(a => ({ ...a, line1: v, line2: '', formatted: '' }))}
+                  geocodeOnBlur={!usingSavedAddress}
+                  onChange={(v) => updateAddress({ line1: v, line2: '', formatted: '', city: '', state: 'FL', zip: '' })}
                   onSelect={(parts) => {
-                    const nextAddress = {
-                      // When Google returns a subpremise, keep line1 street-only —
-                      // the unit lives in line2 and must not also ride inline in
-                      // the stored street line (double-persist).
-                      line1: parts.line2
-                        ? (parts.line1 || parts.formatted || address.line1)
-                        : (parts.formatted || parts.line1 || address.line1),
-                      // Never carry a previous unit across a street selection — a
-                      // stale apartment on an unrelated address would persist. A
-                      // fresh subpremise wins; otherwise the unit box resets.
-                      line2: parts.line2 || '',
-                      formatted: parts.formatted || parts.line1 || address.formatted,
-                      city: parts.city || address.city,
-                      state: parts.state || address.state,
-                      zip: parts.zip || address.zip,
-                    };
+                    const nextAddress = selectedAddressFromAutocomplete(address, parts);
                     updateAddress(a => ({
                       ...a,
                       ...nextAddress,
@@ -1325,6 +1383,7 @@ export default function PublicBookingPage() {
                   className="waves-focus-ring" style={inputStyle}
                 />
               </div>
+              <SavedAddressNotice active={usingSavedAddress} address={address} />
             </div>
             <div style={{ display: 'flex', gap: 10 }}>
               <Button

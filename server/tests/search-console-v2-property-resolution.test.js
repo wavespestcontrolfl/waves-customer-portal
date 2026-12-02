@@ -81,7 +81,7 @@ describe('resolveAccessibleProperty', () => {
     expect(result.siteUrl).toBe('HTTPS://BradentonFLPestControl.com/');
   });
 
-  test('neither representation accessible refuses and names both forms it checked', async () => {
+  test('no representation accessible refuses and names all forms it checked', async () => {
     process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '{"type":"service_account"}';
     const list = jest.fn().mockResolvedValue({
       data: { siteEntry: [{ siteUrl: 'https://some-other-site.com/', permissionLevel: 'siteOwner' }] },
@@ -89,7 +89,26 @@ describe('resolveAccessibleProperty', () => {
     const svc = loadWithSitesList(list);
     const result = await svc.resolveAccessibleProperty('bradentonflpestcontrol.com');
     expect(result.error).toBe('not_accessible');
-    expect(result.checked).toEqual(['https://bradentonflpestcontrol.com/', 'sc-domain:bradentonflpestcontrol.com']);
+    expect(result.checked).toEqual([
+      'https://bradentonflpestcontrol.com/',
+      'sc-domain:bradentonflpestcontrol.com',
+      'https://www.bradentonflpestcontrol.com/',
+    ]);
+  });
+
+  test('matches the www URL-prefix property for a spoke when apex is unverified and sc-domain is absent', async () => {
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '{"type":"service_account"}';
+    const list = jest.fn().mockResolvedValue({
+      data: {
+        siteEntry: [
+          { siteUrl: 'https://palmettoflpestcontrol.com/', permissionLevel: 'siteUnverifiedUser' },
+          { siteUrl: 'https://www.palmettoflpestcontrol.com/', permissionLevel: 'siteOwner' },
+        ],
+      },
+    });
+    const svc = loadWithSitesList(list);
+    const result = await svc.resolveAccessibleProperty('palmettoflpestcontrol.com');
+    expect(result).toEqual({ siteUrl: 'https://www.palmettoflpestcontrol.com/', permissionLevel: 'siteOwner' });
   });
 
   test('an empty site list refuses the same way as no match', async () => {
@@ -169,5 +188,75 @@ describe('resolveAccessibleProperty', () => {
       verdict: 'PASS',
       indexed: true,
     });
+  });
+});
+
+describe('syncDailyData property fallback', () => {
+  function stubSyncMethods(svc, queriesImpl) {
+    return {
+      syncQueries: jest.spyOn(svc, 'syncQueries').mockImplementation(queriesImpl),
+      syncPages: jest.spyOn(svc, 'syncPages').mockResolvedValue(),
+      syncDeviceBreakdown: jest.spyOn(svc, 'syncDeviceBreakdown').mockResolvedValue(),
+      syncSitewideTotals: jest.spyOn(svc, 'syncSitewideTotals').mockResolvedValue(),
+      syncQueryPageMap: jest.spyOn(svc, 'syncQueryPageMap').mockResolvedValue(),
+    };
+  }
+
+  test('falls back from apex to sc-domain to www URL-prefix property on permission errors', async () => {
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '{"type":"service_account"}';
+    const svc = loadWithSitesList(jest.fn());
+    const attempted = [];
+    const spies = stubSyncMethods(svc, async (_start, _end, siteUrl) => {
+      attempted.push(siteUrl);
+      if (siteUrl !== 'https://www.palmettoflpestcontrol.com/') {
+        throw new Error(`User does not have sufficient permission for site '${siteUrl}'.`);
+      }
+    });
+
+    const result = await svc.syncDailyData(3, 'palmettoflpestcontrol.com');
+
+    expect(attempted).toEqual([
+      'https://palmettoflpestcontrol.com/',
+      'sc-domain:palmettoflpestcontrol.com',
+      'https://www.palmettoflpestcontrol.com/',
+    ]);
+    expect(result).toMatchObject({
+      synced: true,
+      domain: 'palmettoflpestcontrol.com',
+      siteUrl: 'https://www.palmettoflpestcontrol.com/',
+    });
+    expect(spies.syncPages).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      'https://www.palmettoflpestcontrol.com/',
+      { signal: null },
+    );
+    expect(spies.syncQueryPageMap).toHaveBeenCalledTimes(1);
+  });
+
+  test('stops without retrying remaining candidates on non-permission errors', async () => {
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '{"type":"service_account"}';
+    const svc = loadWithSitesList(jest.fn());
+    const spies = stubSyncMethods(svc, async () => {
+      throw new Error('Quota exceeded');
+    });
+
+    const result = await svc.syncDailyData(3, 'palmettoflpestcontrol.com');
+
+    expect(result).toEqual({ synced: false, error: 'Quota exceeded' });
+    expect(spies.syncQueries).toHaveBeenCalledTimes(1);
+    expect(spies.syncPages).not.toHaveBeenCalled();
+  });
+
+  test('rethrows AbortError immediately without retrying remaining candidates', async () => {
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON = '{"type":"service_account"}';
+    const svc = loadWithSitesList(jest.fn());
+    const abortErr = Object.assign(new Error('Aborted'), { name: 'AbortError' });
+    const spies = stubSyncMethods(svc, async () => {
+      throw abortErr;
+    });
+
+    await expect(svc.syncDailyData(3, 'palmettoflpestcontrol.com')).rejects.toBe(abortErr);
+    expect(spies.syncQueries).toHaveBeenCalledTimes(1);
   });
 });

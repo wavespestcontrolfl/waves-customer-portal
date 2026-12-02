@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { HOW_TO_GUIDE_LINKS, howToGuideText } from "./howToGuides";
-import { STATIC_COMPOSER_LINKS, appendStaticLinkClause, libraryLinkClause, staticLinkPresent } from "./composerLinks";
+import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, libraryLinkClause, staticLinkPresent } from "./composerLinks";
 import emailSeed from "../../../server/models/migrations/20261120200000_seed_how_to_guide_email_templates";
 
 const guide = (key) => HOW_TO_GUIDE_LINKS.find((link) => link.key === `howto:${key}`);
@@ -119,5 +119,26 @@ describe("static link duplicate check", () => {
     expect(staticLinkPresent(`Sign in at ${login.url}`, login)).toBe(true);
     expect(staticLinkPresent(`Sign in at ${login.url}.`, login)).toBe(true);
     expect(staticLinkPresent(`Sign in at ${login.url} today`, login)).toBe(true);
+  });
+
+  it("keeps STATIC_COMPOSER_LINKS in customer and exposes member self-booking links in STATIC_BOOKING_LINKS", () => {
+    expect(STATIC_COMPOSER_LINKS.every((link) => link.category === "customer")).toBe(true);
+    expect(STATIC_BOOKING_LINKS.every((link) => link.category === "booking")).toBe(true);
+    expect(STATIC_BOOKING_LINKS.map((link) => link.key)).toEqual([
+      "member_book",
+      "member_book_rodent",
+      "member_book_pest",
+      "member_book_lawn",
+      "member_book_mosquito",
+      "member_book_termite",
+    ]);
+    const allBook = STATIC_BOOKING_LINKS.find((link) => link.key === "member_book");
+    const rodentBook = STATIC_BOOKING_LINKS.find((link) => link.key === "member_book_rodent");
+    const withAll = appendStaticLinkClause("", { url: allBook.url, clause: libraryLinkClause(allBook) });
+    expect(staticLinkPresent(withAll, rodentBook)).toBe(false);
+    const withBoth = appendStaticLinkClause(withAll, { url: rodentBook.url, clause: libraryLinkClause(rodentBook) });
+    expect(withBoth).toContain(allBook.url);
+    expect(withBoth).toContain(rodentBook.url);
+    expect(appendStaticLinkClause(withBoth, { url: rodentBook.url, clause: libraryLinkClause(rodentBook) })).toBe(withBoth);
   });
 });

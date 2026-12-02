@@ -90,6 +90,44 @@ function docOfferEmailLine({ crossSell = null, referral = null, url = null, plac
   };
 }
 
+// Quiet footer invite on paid receipts for non-AutoPay recurring customers
+// highlighting $0-fee bank AutoPay (avoiding eligible credit card fees).
+function autopayReceiptLine({ url } = {}) {
+  const target = String(url || '').trim();
+  if (!target) return null;
+  const copy = 'Skip manual bills and up to 2.9% credit card fees: turn on $0-fee bank Auto Pay in the Waves app (also unlocks WaveGuard bundle savings)';
+  return {
+    html: `${escapeHtml(copy)}: ${link(target, 'set up bank Auto Pay')}.`,
+    text: `${copy}: ${target}`,
+  };
+}
+
+function normEmail(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+function isAutopayNudgeAccount({ invoice, customer, recipientEmail }) {
+  const rec = normEmail(recipientEmail);
+  if (!rec || rec !== normEmail(customer?.email)) return false;
+  if (!invoice?.customer_id || invoice?.payer_id) return false;
+  if (customer?.active !== true || customer?.autopay_enabled === true) return false;
+  if (customer?.billing_mode === 'annual_prepay' || customer?.billing_mode === 'one_time') return false;
+  return require('./waveguard-existing-services').isMembershipCustomerRow(customer);
+}
+
+async function resolveAutopayReceiptLine({ invoice, customer, recipientEmail, domain, database }) {
+  if (!isAutopayNudgeAccount({ invoice, customer, recipientEmail })) return null;
+  if (require('./autopay-eligibility').isPaused(customer)) return null;
+  if (await require('./recurring-card-on-file').explicitAutopayDisable(customer, database)) return null;
+  const consent = await require('./email-division/eligibility').embeddedLineConsent({
+    customerId: invoice.customer_id,
+    email: recipientEmail,
+  });
+  if (!consent?.pitch) return null;
+  const links = require('./app-link-cards').appLinksForCustomer(invoice.customer_id);
+  return autopayReceiptLine({ url: `${domain}${links.offer}` });
+}
+
 // sendTemplate takes one bodyAppend; join two closing lines in order.
 function joinBodyAppends(...appends) {
   const present = appends.filter((a) => a && (a.html || a.text));
@@ -101,4 +139,14 @@ function joinBodyAppends(...appends) {
   };
 }
 
-module.exports = { docOfferEmailLine, joinBodyAppends };
+async function buildReceiptAppend({ offerLine, invoice, customer, recipientEmail, domain, database, logger }) {
+  let autopayLine = null;
+  try {
+    autopayLine = await resolveAutopayReceiptLine({ invoice, customer, recipientEmail, domain, database });
+  } catch (err) {
+    logger?.warn?.(`[invoice-email] autopay receipt line skipped (code=${err?.code || 'none'})`);
+  }
+  return joinBodyAppends(offerLine, autopayLine);
+}
+
+module.exports = { docOfferEmailLine, autopayReceiptLine, buildReceiptAppend, joinBodyAppends };

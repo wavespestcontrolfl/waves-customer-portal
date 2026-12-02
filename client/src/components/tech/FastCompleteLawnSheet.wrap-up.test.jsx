@@ -137,11 +137,11 @@ describe('no wrapUp key in the context', () => {
 });
 
 describe('wrapUp key in the context', () => {
-  test('shows the section after the treatment zone map; untouched it posts the same four flags', async () => {
+  test('shows the section after the tip, blog & zone map bar; untouched it posts the same four flags', async () => {
     await openSheet();
-    const wrap = await screen.findByRole('heading', { name: 'Wrap-up' });
-    const map = screen.getByRole('heading', { name: 'Treatment zone map' });
-    expect(map.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const wrap = await screen.findByRole('region', { name: 'Wrap-up summary' });
+    const extras = screen.getByRole('region', { name: 'Tip, blog & zone map' });
+    expect(extras.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await confirmAssessment();
     const body = await complete();
     expect(body).toMatchObject(FOUR_FLAGS);
@@ -151,6 +151,7 @@ describe('wrapUp key in the context', () => {
   test('each change rides the body', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
     await openSheet({ request: makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Lawn Care' } }) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit wrap-up' }));
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '35' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Decrease Interior re-entry by 15 minutes' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Include payment link in the text/ }));
@@ -167,7 +168,7 @@ describe('wrapUp key in the context', () => {
 
   test('the plan\'s spray row asks for the re-entry seeds with applicationsRecorded=1', async () => {
     await openSheet();
-    await screen.findByRole('heading', { name: 'Wrap-up' });
+    await screen.findByRole('region', { name: 'Wrap-up summary' });
     await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual(['applicationsRecorded=1']));
   });
 
@@ -183,6 +184,7 @@ describe('while the review send time is being re-checked', () => {
   async function startHeldComplete(props = {}) {
     const request = makeRequest({ holdRereads: true });
     await openSheet({ request, props });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit wrap-up' }));
     await confirmAssessment();
     await waitFor(() => expect(previewReads()).toBeGreaterThan(0));
     fireEvent.click(completeButton());

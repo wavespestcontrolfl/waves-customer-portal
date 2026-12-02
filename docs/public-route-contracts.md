@@ -1163,6 +1163,33 @@ code. Each route's 409 body, unchanged:
 - A signed proposal's first visit (`POST /api/estimates/:token/first-visit`):
   `{ error, code: 'slot_taken' }`.
 
+With default-off `GATE_RAINOUT_BATCH_MOVER` (owner 2026-12-01, strict `'true'`),
+when the office enables an outdoor-only morning rain-out hold
+(`system_settings` key `schedule.rain_outdoor_holds`), customer-facing OUTDOOR
+availability surfaces (`find-time` capacity and legacy modes, plus the estimate
+picker's ASAP, make-room, and coordinate-fallback pools; estimate slot-availability cache
+keys include the active hold set) withhold slots overlapping an active hold for
+that date and technician (or an all-technician hold), while INDOOR / rain-OK
+services (`rainFitFor === 'prefer'` after catalog resolution via
+`withCatalogKeys`: assessments, WDO/termite inspections, termite
+monitoring/bait, rodent trapping/checks, interior-only pest) remain open. Every
+public commit/reservation surface rechecks the active outdoor hold at commit
+time using the verified canonical service identity (never client-submitted
+display labels) and returns its existing 409 unavailable body (no new status,
+field, or code):
+- `POST /api/booking/confirm` (and callback/re-service/inspection/assessment
+  commits via `createSelfBooking`, checked inside the booking transaction AFTER
+  idempotent replay detection so retries of an already-committed booking still
+  replay cleanly): `{ error: 'Those morning hours are paused for rain — please pick another time.', code: 'SLOT_TAKEN' }`.
+- `POST /api/public/estimates/:token/reserve` (`reserveSlot`, invalidating the
+  estimate slot cache): `{ error: 'slot no longer available', slotId, nextBest, availableSlots }`.
+- `POST /api/public/estimates/:token/reserve/:scheduledServiceId/extend` and
+  `PUT /api/estimates/:token/accept` (plus one-tap `reserve` / `confirm` via
+  `slot-reservation.js`): existing `409` `RESERVATION_EXPIRED` / `SLOT_UNAVAILABLE`
+  response so the customer picks another time.
+While `GATE_RAINOUT_BATCH_MOVER` is unset or not `'true'`, all hold checks are
+no-ops with zero DB reads and every public route is byte-identical.
+
 A self-booked plan's first visit is lengthened to the program's length only
 when the longer block fits the shift too; otherwise it keeps its signed end,
 as when the next time is taken.
@@ -5883,7 +5910,6 @@ success/autoExtended/expiresAt/smsSent/emailSent — no PII),
 diagnostics, strictly whitelisted customer-safe payload — no internal
 scores, raw AI, product names, label constraints, reconciliation/QA
 internals, or tech notes — generic 404 for missing/draft/expired/malformed.
-`GATE_LAWN_JEV_TIMING_CHECK` (dark, `off` | `shadow` | `enforce`; needs `GATE_TYPED_DECISIONS`; off leaves the payload and the stored row unchanged) acts when the diagnosis is STORED, not when this page is read: in `enforce` the writers (this page's source rows from the public lawn assessment, the tech lawn diagnostic and the admin Analyze photos button) drop Jev-flagged timing sentences from `customer_summary` before the insert, waiting at most 3000 ms and failing open; `shadow` only records the verdict after the insert. Only the summary's sentences go to TypeSafe. The payload keys and shape never change, and `safeCustomerSummary` still drops word-list timing sentences at read.
 `GATE_LAWN_DIAGNOSTIC_EVIDENCE` (dark; off leaves the payload unchanged, key
 for key, and makes no extra read) adds two things. `basis`: one fixed sentence,
 "Based on N photos." from a count of the diagnostic's stored photos (capped at
@@ -5946,8 +5972,7 @@ the tech flow; the response is a TEASER ONLY — a strict subset of the public
 report egress allowlist (status label, one gated finding, counts) plus a
 32-hex claim token. The full report payload never leaves the server before
 claim. Prospect free-text note is stored for admin view only — never fed to
-models or customer copy. Privacy headers on all responses.
-`GATE_LAWN_JEV_TIMING_CHECK` (owner 2026-10-28/29; dark, `off` | `shadow` | `enforce`, anything else reads as off, read at call time; honoured only while `GATE_TYPED_DECISIONS` is live; off changes nothing, makes no call and stores the row exactly as before) puts the MODEL-written lawn diagnosis summary (the contract's `customer_summary`; a deterministic summary is never sent) to TypeSafe Jev, one call per sentence of that summary and nothing else (no photo, contact, address or note), as package `lawn_result_timing.v1`. `shadow` stores the row unchanged, adds no wait to the request, and after the insert records the verdict in `decision_reviews` (subject `lawn_diagnostics`). `enforce` waits at most 3000 ms before the insert and drops the sentences Jev flags from `customer_summary` (the same way the read-time egress drops word-list timing sentences; nothing left reads as the generic low-confidence summary), so every stored copy (`report_contract.customer_summary`, `ai_summary` where it came from it) holds the same final text. A failed, malformed or late answer keeps the text (fail open); a technician's typed `aiSummary` is never checked or changed. The response shape and status codes do not change, and the read-time word list still runs after this.)
+models or customer copy. Privacy headers on all responses.)
 `/api/card/:token` (read-only digital business card payload; 64-hex
 `customer_cards.share_token` format gate, generic 404 for unknown/malformed
 tokens and archived/merged customers, 60 req/min per-IP read limit on top of
@@ -9821,21 +9846,8 @@ The ring claim stamps a server-generated `relay_transfer_ring_claim` id;
 compensation matches that id plus the generation and owner fences, so its
 own late claim can fall back to voicemail without changing another ring; a predicate that loses
 to a newer reconnect returns a bare response instead of stale fallback TwiML.
-**Post-call wrap-up SMS (`GATE_VOICE_POST_CALL_SMS_WRAPUP`, strict `'true'`,
-read at call time, ships DARK):** on a non-failed, non-transfer, non-sandbox
-`/relay-complete` callback, stamps `metadata.relay_complete_confirmed_at` bound
-to the callback's reconnect generation (`gen`, default `0`) and attempts one
-atomic per-CallSid claim (`metadata.post_call_sms_wrapup_claimed_at IS NULL`,
-`call_outcome = 'ai_handled'`, non-sandbox, no staff transfer ring, and
-`ready.generation === confirmed.generation`) against the wrap-up payload staged
-at `RelayConversation.end()` (verified caller, completed account lookup, non-secondary
-number, completed outcome — booking/reservice/estimate/lead, bilingual opt-out and
-4 SMS hold-switch checks clean, deterministic GSM-7 1-segment Waves copy verified by
-`lintComms`, cache-only line-type check via `skipPaidLineTypeLookup: true`). Sends
-at most ONE SMS through `sendCustomerMessage` (`purpose: 'missed_call_followup'`,
-`customerInitiated: true`); off ⇒ zero DB queries and zero sends.
 Any change to the claim, the owner fence, the reconnect fence, the sandbox
-branch, the wrap-up generation/eligibility fence, or what the whisper may speak is security-critical).
+branch, or what the whisper may speak is security-critical).
 `/api/webhooks/twilio/live-complete` (POST; machine-to-machine TwiML webhook —
 the `<Connect action>` Twilio calls when a production GPT-Live `<Stream>`
 session ends, routed from `/voice` or `/call-complete` under
@@ -9852,8 +9864,7 @@ stream/error failure, `gpt_live.failed === true`, an unadmitted `in-progress`
 stream, or an unconfirmed row read mid-call, stamps `voicemail` (bounded, never
 clobbering terminal AI outcomes), queues inbox sync, and returns Waves
 voicemail `<Record>` (`?lang=es` preserved); (3) on normal completion, queues
-inbox sync and answers bare `<Response/>` — never invokes
-`confirmRelayCompleteForWrapup` (owner 2026-11-29 ruling).
+inbox sync and answers bare `<Response/>` (owner 2026-11-29 ruling).
 `/api/public/secure-card/:token` (+ `/:token/complete`, `/:token/select-plan`, `/:token/replace-intent`) (GET + POST;
 "secure your appointment" card-on-file capture page for the
 appointment-card-request funnel — ALSO serves the standalone "set up

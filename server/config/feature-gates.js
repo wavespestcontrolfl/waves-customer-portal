@@ -6,7 +6,8 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
- *   GATE_CALL_MARIN_POST_PROCESS=true (owner 2026-12-01 "go fixes": admits completed non-sandbox GPT-Live Marin AI calls [answered_by='ai_agent', transcription_provider='conversation_relay', no recording_url, gpt_live.close_reason set, duration_seconds > 10, created_at within last 48h] into call-recording-processor.js's 5-min sweep after a 10-min settle window so V2 extraction, estimator draft creation, episode reconciliation, and Call-to-Truck briefs run using the already-scrubbed Marin transcript [$0 transcription, ~$0.15/call extraction]. Reuses metadata.relay_lead_id, skips Step 4 auto-booking [marin_live_handles_booking] to avoid double-booking, and sends zero customer SMS or emails [GATE_VOICE_POST_CALL_SMS_WRAPUP stays permanently OFF]. Has a gate because enabling it adds AI extraction spend on AI-answered calls and provides an instant kill switch. Read at call time via callMarinPostProcessLive(), strict 'true', dark by default. Off = Marin calls remain untouched by the sweep byte-identically to before. Kill = unset.)
+ *   GATE_CALL_FLEX_TIME_AUTO_BOOK=true (owner 2026-12-01 mouse call ruling: auto-books confirmed/agreed phone appointments that set a day or date range plus a flexible time window like "all day", "morning", or "afternoon" via findAvailableSlots + auto-dispatch capability rules inside the agreed window, stamping customer_asked_time=false for routine visits and true for Waves Assessments, while failing closed to office triage on conditional callbacks or missing slots. Has a gate because it creates scheduled visits and triggers confirmation texts. Read at call time via callFlexTimeAutoBookLive(), strict 'true', dark by default. Off = flex-time calls remain in not_confirmed/confirmed_without_start_time triage byte-identically to before. Kill = unset.)
+ *   GATE_CALL_MARIN_POST_PROCESS=true (owner 2026-12-01 "go fixes": admits completed non-sandbox GPT-Live Marin AI calls [answered_by='ai_agent', transcription_provider='conversation_relay', no recording_url, gpt_live.close_reason set, duration_seconds > 10, created_at within last 48h] into call-recording-processor.js's 5-min sweep after a 10-min settle window so V2 extraction, estimator draft creation, episode reconciliation, and Call-to-Truck briefs run using the already-scrubbed Marin transcript [$0 transcription, ~$0.15/call extraction]. Reuses metadata.relay_lead_id, skips Step 4 auto-booking [marin_live_handles_booking] to avoid double-booking, and sends zero customer SMS or emails [post-call wrap-up SMS stays permanently OFF]. Has a gate because enabling it adds AI extraction spend on AI-answered calls and provides an instant kill switch. Read at call time via callMarinPostProcessLive(), strict 'true', dark by default. Off = Marin calls remain untouched by the sweep byte-identically to before. Kill = unset.)
  *   GATE_COMMERCIAL_REPORT_MODE=true (owner 2026-11-27 "go all, optional photo, capa ready", Phase 3: enables Commercial Partner Mode on live commercial service reports — audit header with FDACS #JB351547, EPA/SDS web packet from products_catalog, business-only copy with zero pet/homeowner/cross-sell/referral wording, exceptions-first facility station map, read-only CAPA tracker, and revocable read-only health-inspector link via POST /api/reports/:token/inspector-link + GET /api/reports/inspector/:inspectorToken/data. Has a gate because it exposes new public tokenized inspector routes and changes live commercial report views. Simple emailed PDF and legal WDO/pre-slab documents stay untouched. Read at call time via commercialReportModeLive(), strict 'true', dark by default. Off = commercial reports render identically to before and inspector routes return uniform 404. Kill = unset.)
  *   GATE_ESTIMATOR_NEW_SERVICES_V1=true (owner 2026-11-28 "ok do all": enables standalone Fire Ant Yard Treatment, priced Tick Control yard spray, Commercial/Restaurant German Roach auto-pricing, and the Pre-Drywall 2-ft Borate preset in the Admin Estimator. Has a gate because it introduces new priced services in the estimator. Off = services hidden and commercial German Roach stays manual quote. Read at call time via estimatorNewServicesV1Live(), strict 'true', dark by default. Kill = unset.)
  *   GATE_ADS_ROUTE_FILL_LIVE=true (owner 2026-11-29: enables once-daily deterministic Google Ads Route Fill ZIP target and budget pushes from server/services/ads/route-fill.js for active route-marked Google Search campaigns; Meta Ads stays strictly read-only. Requires GATE_ADS_BUDGET_LIVE_PUSH=true too so disabling live ad pushes kills this as well. Enforces active-only, max 1 push per ET calendar day per campaign via system_settings ads.route_fill.last_push_date, Search + PRESENCE pre-flight checks, no-op suppression, fail-closed ZIP sync before raising budget, and 1% stop floor without emptying locations. Has a gate because it mutates live Google Ads spend and geo targets. Read at call time via adsRouteFillLive(), strict 'true', dark by default. Off = 100% byte-identical shadow record-only with zero Google Ads writes. Kill = unset.)
@@ -22,7 +23,6 @@
  *   GATE_SMS_POST_VISIT_REDRAFT=true (owner 2026-11-27, Decision 4D: when a visit completes and the customer sent an unanswered inbound SMS earlier that same ET day whose original house_voice draft predated closeout, generates ONE linked post_visit_closeout revision draft with fresh visit findings — never alters the original draft, never auto-sends, never enters the nightly judge baseline. Paid Anthropic draft+verify call on Railway [est. 1-2/day x ~$0.02 = ~$0.02-0.04/day, ~$0.60-1.20/mo; findPostVisitRedraftCandidates is a read-only discovery helper for a future Mac runner], so ships 100% DARK. Requires smsPromptB1Live() [GATE_SMS_PROMPT_B1 + GATE_SMS_REAL_ANSWERS] so visit findings actually load. Strict `=== 'true'`, read at call time via smsPostVisitRedraftLive(). Off = zero DB queries, zero API cost. Kill: unset.)
  *   GATE_NEW_LEAD_DRIP_EXTENDED=true (owner 2026-11-29 /grill-me, $0/mo extra: upgrades the residential new_lead drip across Steps 1-4 [Days 2, 5, 10, 21] to 3 service-matched click-driven tracks [General Pest w/ live pricing_config range, Lawn/T&S no-price, Specialty no-price; Termite/WDO & Commercial stay manual], ignores unsent draft estimates so they no longer stop the drip, adds answered-call hard stop + 48-hour manual-outreach breather, enables dual tracked CTA buttons + safe GET/POST Close-my-file confirmation route + 15-min hot-click watcher [2h jump + bell + 24h smart follow-up], and retires the dead 0-of-93 auto phone SMS cron. Strict `=== 'true'`, read at call time via newLeadDripExtendedLive(). Ships 100% DARK until owner approves exact copy and flips. Kill: unset.)
  *   GATE_CALL_RETIRE_V1_EXTRACTION=true (owner 2026-11-28 "yes, all", Track B PR B3: retires the redundant paid V1 call extraction LLM call when V2 primary adoption is active, saving ~$15-$25/mo. On (with CALL_EXTRACTION_V2_ENABLED and CALL_EXTRACTION_V2_DRIVES_ROUTING and CALL_EXTRACTION_V2_PRIMARY !== 'false'), runs V2 first and synthesizes the canonical flat extraction from flatView(v2.extraction) when status === 'valid', falling back seamlessly to V1 extractCallData only if V2 fails or returns invalid schema; email dictation and read-back verification stay intact. Has a gate as a named instant kill switch and because retiring V1 ends dual-extractor V1/V2 email-disagreement comparison (owner ruling 2026-09-25). Read at call time via callRetireV1ExtractionLive(), strict 'true', dark by default. Off = runs V1 then V2 byte-identically to before. Kill = unset.)
- *   GATE_CALL_FOLLOWUP_AUTOPILOT=true (owner 2026-11-28 "yes, all", Track C PR C2: enables automated warm-lead rescue SMS for eligible unbooked residential inbound call leads with verified phone-bound promotional SMS opt-in, no STOP/opt-out/DNC/ani_cannot_text/sms_declined, within 8 AM-8 PM ET Mon-Sat, at most once per lead via durable pre-dispatch claim and canonical sendCustomerMessage handoff, unsigned "Waves" brand copy only. Has a gate because it texts customers and incurs SMS spend when flipped. Read at call time via callFollowupAutopilotLive(), strict 'true', dark by default. Off = zero DB queries, zero locks, zero SMS sent. Kill = unset.)
  *   GATE_CALL_SPELLING_RECOVERY=true (owner 2026-11-28, Track C PR C2: enables the optional second Gemini audio pass in call-sound-check.js for open email/address spelling triage cards — email_unverified, email_invalid, name_spelling_differs, address_recovered — inside the existing $0.83/day call_sound_check_spend ceiling. Requires GATE_CALL_SOUND_CHECK=true too. Has a gate because enabling it runs additional paid Gemini audio calls within the shared daily cap; owner approval with spend estimate required before flipping. Read at call time via callSpellingRecoveryLive(), strict 'true', dark by default. Off = zero extra queries or model calls. Kill = unset.)
  *   GATE_ACCOUNTING_GL=true (owner 2026-11-27, QuickBooks-style double-entry General Ledger core: exposes /api/admin/accounting/* and /admin/accounting with Chart of Accounts, balanced Journal Entries, Statement Reconciliation, Period Locks, Vendor 1099 Master, Subledger Sync, Trial Balance, Accrual & Cash P&L, Balance Sheet, and Statement of Cash Flows; all accounting mutations require full owner access and log critical audit_log entries; sends nothing to customers. Strict `=== 'true'`, read at call time via accountingGlLive(); dark by default. Off = /api/admin/accounting/status returns {enabled:false} and every other /api/admin/accounting route answers 404 {enabled:false}. Kill: unset.)
  *   GATE_NO_YEAR1_PREPAY_DISCOUNT=true (owner 2026-11-05 + 2026-11-27: new estimates carry 0% Year-1 annual prepay discount across all mixes — solo pest/mosquito still waive the $99 setup fee, setup-waived offers like One-Time-to-Plan and multi-service bundles get 0% in Year 1, and 5% starts on Year 2+ renewals; pre-gate quotes replay unchanged; strict `=== 'true'`, read at call time via noYear1PrepayDiscountLive(); dark by default; kill: unset.)
@@ -75,7 +75,6 @@
  *   GATE_ESTIMATE_LAWN_LIMITS=true (owner 2026-10-22: a recurring lawn estimate says in writing what the program can and can't fix, and the office can flag other grasses (carpetgrass, bahiagrass, bermudagrass, torpedograss, dallisgrass) and suspected virus streaks on the lawn's turf profile; each flag adds one line to the estimate page, the estimate PDF and the pdfkit fallback. The tech sheet warns when Celsius WG is picked on a carpetgrass lawn. Read at call time via estimateLawnLimitsLive(), strict 'true', dark by default; off = every estimate, turf profile and tech sheet output exactly as before. Sends nothing and prints no prices.)
  *   GATE_CAGE_TWO_SIZES=true (owner 2026-11-19, reply "cage 1000": the pool cage size has two sizes, Medium for a cage up to 1,000 sq ft and Large above, in place of Small, Medium, Large and Oversized. The property lookup sizes a county-measured cage that way, the satellite answer maps Small, Medium and Large to Medium and Oversized to Large, and the estimate tool offers only Medium and Large. The 2,000 sq ft Medium office start no longer applies while this is on. Not changed: any saved estimate keeps its saved size and price; the price of each size; the satellite prompt; every automatic customer price (website quote, service-report offer card, restart offer) keeps today's manual-quote hold for a cage that today's four sizes call Large or Oversized. It has a gate because it changes a starting price. Read at call time via cageTwoSizesLive(), strict 'true', dark by default; off or unset = four sizes exactly as before.)
  *   GATE_PEST_PRICE_PHOTO_FACTS=true (owner 2026-11-21, reply "1, 2": an automatic pest price keeps the three photo facts it reads, shrubs, landscape complexity and near water, when the property lookup's only doubt is the lawn area. Today a lawn-area flag drops all three and the price uses "moderate, moderate, no water"; the estimate tool keeps them. Applies to every price from the customer price path: the plan offer after a one-time job, the plan card in the customer portal, the offer card on the service report, the plan start and the one-tap purchase. Pest only: mosquito, lawn, tree and shrub and termite lines keep today's facts. A one-time pest price shown beside the plan is the plan's quarterly rate times a multiplier, so it follows the plan price; a one-time job priced alone does not change. Still dropped: a weak photo (grade under 60 or no grade), a photo that conflicts with county records, a lookup with no lawn number from the photo, a lookup with any other flag (wrong address, a lot shared by a development, a doubted home size, a flag on a pool, shrub, tree or landscape read), and any one fact the AI providers disagreed on. Not changed: the estimate tool, the website quote, any saved estimate. It has a gate because it changes a price. Read at call time via pestPricePhotoFactsLive(), strict 'true', dark by default; off or unset = today's prices.)
- *   GATE_CALL_BOOKING_LINK_REACH=shadow|true (owner 2026-11-17 "link", page "Call Agent Improvements" idea 3: the booking-link text after a call gets two wider rules. Rule A: a caller who was promised a quote is no longer stopped at once. The text waits its 2 hours (8 AM after a 6 PM call) and then goes only to a caller with no estimate in any state and no visit. Rule B: a caller with an earlier lead record is no longer read as a current customer. The text stops only for a caller whose record is past the lead stages, or who has a visit, an invoice or an estimate. A caller who asked for a WDO report, a rodent inspection or exclusion work is left out (reason fee_visit): those visits carry a fee and the text says free. shadow = RECORDS ONLY: no text goes to these callers, and the call ends with the reason reach_shadow_would_send. true = the text is SENT to them, through the same send path, locks and last-moment checks as every other booking-link text; that flip is the owner's because it texts customers. Every caller today's rules text gets the text exactly as before, in every mode. It has a gate because it decides who gets a customer text. Off = today's rules. Kill = unset, read at call time)
  *   GATE_CARD_ON_FILE_REMINDER=shadow|true (owner 2026-11-24, "go with your recs": a customer whose last usable payment method was removed, or whose card expired, gets one "add a card" email 3 days later, only when they still have no usable payment method, still have an upcoming self-pay visit (not payer-billed, not commercial bill_by_invoice, and not covered by prepay), are active, are not paid up on an annual prepay for that visit, have no active email suppression, and were not sent this email in the last 30 days. Every one of these is checked again at send time. A customer who turned Auto Pay off on purpose and kept a card is never emailed. The email link opens the billing tab's Add card form in save-only mode: saving the card never turns Auto Pay on. Runs inside the daily 10:05 AM lifecycle email sweep. Values: shadow = decide and record who would get it (card_on_file_reminders rows with outcome shadow), send nothing; true = send. Strict: exactly 'shadow' or 'true' (trimmed, any case), read at call time via cardOnFileReminderMode(). Anything else = off, no query. Removal triggers read payment.method_removed email rows or autopay_log payment_method_removed events. Kill: unset)
  *   GATE_ACH_FAILURE_EMAIL=true (owner 2026-11-16: a customer whose bank (ACH) payment fails gets one email for the stage the failure reached: the retry notice, the switch to the card on file, or the bank suspension with a link to update the bank account. The three bank-failure texts stay off (owner 2026-09-28) and get no text fallback. One email per payment intent and Stripe event; a replayed event sends it only when it is missing. Strict `=== 'true'`, read at call time via achFailureEmailLive(); dark by default. Off = no email, nothing else changes. Kill: unset)
  *   GATE_SMS_ANY_LANGUAGE_TRIAL=true (test answers to customer texts in another language: the text is translated to English, the normal SMS drafter answers it with every English check, and the reply is translated back and double-checked (numbers, times, prices, links unchanged; a back-translation must say the same thing). Stored in sms_translation_trials for the owner to read; NOTHING is sent and the real reply path for these texts is unchanged. Strict opt-in via gateEnvValue, read at call time by server/services/sms-translation.js; dark by default. Sends nothing to a customer.)
@@ -212,6 +211,7 @@
  *   GATE_AUTO_DISPATCH_RAIN_TERM_73H=true (owner 2026-12-01 rain dispatch scope Choice 1: lowers the nightly rain-term landing floor from 5 days out to 73 hours out — still strictly before the 72-hour reminder text — so wet outdoor visits 3–6 days out can land on dry days 3–4 days ahead. Only active while GATE_AUTO_DISPATCH_RAIN_TERM='true'. Has a gate because newly qualifying rain moves can invoke paid nightly proofreader checks (~$0.04/check, est. ~$0.40–$0.80/mo). Strict 'true', read at call time via autoDispatchRainTerm73hLive(), dark by default; off = keeps the 5-day floor byte-identical. Sends nothing to a customer. Kill switch: unset.)
  *   GATE_AUTO_DISPATCH_CO_VISIT_PAIRING=true (owner 2026-11-28: enables the pairing-only move exception in auto-dispatch move-rules.js coVisitPairingOk that pulls an unpaired same-tech visit onto an adjacent 0-detour co-visit day Mon-Sat below the ordinary score/drive bar; has a gate because newly qualifying moves can invoke paid nightly proofreading under GATE_AUTO_DISPATCH_PROOFREADER; pair-preference tiebreaker and existing-pair protection ship live at $0 spend; read at call time via autoDispatchCoVisitPairingLive(), strict 'true', dark by default; kill = unset)
  *   GATE_AUTO_DISPATCH_FULL_DAY_REPACK=shadow|true (owner 2026-11-29 /grill-me, approved "yes": named instant kill switch for the 4:10 AM auto-dispatch full-day cascading repack post-pass (auto-dispatch/full-day-repack.js). Lets auto-dispatch move a visit onto a destination day by repacking and shifting any number of unlocked stops' hours on that destination day atomically inside one transaction, honoring all unified nightly locks, +0..+2 hr told-hour bands, customer preferences, 15-min arrival cushion, hired-tech home-by-6 cutoff, same-tech co-visit pairs, 14-day route_order horizon, bounce/mowing/blackout/Sunday/change-cap rules, and fair repacked drive baselines (>=10 min first move, >=15 min repeat move). `shadow` = watch-only structured log, zero DB writes, zero Google road calls, zero AI proofreader calls ($0 spend). `true` = commits repacked moves in apply mode, road-checking and proofreading ONLY the day-moved visit inside existing run caps (shifted same-day neighbors use deterministic day-replan recheckVisit, do not bump auto_dispatch_change_count, and send zero customer texts). Read at call time via autoDispatchFullDayRepackMode() / autoDispatchFullDayRepackLive(); anything else is off, byte-identical. Kill = unset.)
+ *   GATE_RAINOUT_BATCH_MOVER=true (owner 2026-12-01, approved: unlocks the admin 1-tap Post-Rain Route Mover in Dispatch for today or tomorrow with $0 Google Maps preview, outdoor-only morning self-book holds, pre-split reminders-off Office Call List, strict non-overlap moves, day-before tomorrow copy, per-stop Pick-Link eligibility, idempotent batchKey retries, and automatic 7:30 AM ET text deferral for early-morning commits. Read at call time via rainoutBatchMoverLive(), strict 'true', dark by default; off = routes return 404, Dispatch hides the button, and self-booking skips weather holds. Kill = unset.)
  *   GATE_SERVICE_LINE_MAP=shadow (owner 2026-10-25, second technician starts early 2027: the service-line map. A service line (general pest, mosquito, lawn / tree & shrub, rodent, termite / WDO) has a home technician and a gap technician (Team tab "Service lines"). THIS RELEASE ONLY RECORDS: after each of six booking choice points commits (/book, phone live booking, after-call booking, estimate accept, office create left on Auto, the auto-dispatch night run) it writes one service_line_pick_shadow row with the technician actually chosen and the one the map would pick. Read at call time via serviceLineMapMode(): exactly 'shadow' (trimmed, any case) = record; exactly 'live' (build 4, owner "DO THIS NOW" 2026-10-30) = record AND pick: /book offers, the phone booking recheck, the after-call booking, the office Auto choice, the estimate time offers and the estimate accept send a mapped line's new work to its home technician, else its gap technician; a line with no technician set keeps today's choice. Anything else, including 'true', = off, no resolver call and no query. Shadow never changes a booking; neither value sends anything to a customer or staff member.)
  *   GATE_TERRITORY_ROUTING=true (owner 2026-10-30, "go" on question 4 of the Waves Territory Map page: each technician has a territory, drawn as a ZIP list in territory_zips. On, the service-line map (GATE_SERVICE_LINE_MAP) lays the territory over a pest, mosquito, rodent or termite / WDO line: the technician who owns the visit's ZIP is that line's home technician, and the line's own home (else gap) technician covers gaps. Lawn / tree & shrub keeps the line map. The ZIP comes from the visit's ZIP, else its map position (Census ZIP shapes), else the customer's row. A ZIP with no territory technician adds no rule. It acts only where the line map acts: shadow rows show it under 'shadow', picks follow it under 'live'. Strict opt-in: exactly 'true', read at call time via territoryRoutingLive(). Ships DARK; off = the line map exactly as before, no territory query. Sends nothing to a customer.)
  *   GATE_TERRITORY_NIGHT_RUN=true (owner 2026-10-30, "go" on question 4 of the Waves Territory Map page, build 7: the auto-dispatch night run gives an UNASSIGNED pest, mosquito, rodent or termite / WDO visit only to the technician who owns the visit's ZIP (territory_zips): every other technician's slot is dropped as a candidate (drops.other_territory), so with no slot for that technician the visit keeps its place. The ZIP comes from the visit's service ZIP, else its map position, else the customer row. A visit with a technician, a lawn / tree & shrub visit, or a ZIP with no territory technician adds no rule. Strict opt-in: exactly 'true', read at call time via territoryNightRunLive(). Ships DARK; off = the night run byte-identical, no territory query. Sends nothing to a customer.)
@@ -223,7 +223,6 @@
  *   GATE_SERVICE_REPORT_COMPLETION_CHOICES=true (searchable completion choices plus prior same-line recommendations; dark by default)
  *   GATE_TWILIO_VOICE=true      (enable voice call handling)
  *   GATE_VOICE_AI_AGENT=true    (enable bilingual AI voice backstop on unanswered calls)
- *   GATE_VOICE_POST_CALL_SMS_WRAPUP=true (owner 2026-11-28, human-like AI comms PR 3: after a verified production AI voice call ends cleanly as ai_handled with a completed outcome — booking request, re-service request, queued estimate, or captured lead — sends ONE deterministic Waves wrap-up SMS through sendCustomerMessage so the caller immediately has a text thread for photos or extra notes. Respects all 4 SMS hold switches, verbal/persisted opt-outs, cached landline skips, comms-lint, and atomic per-call claiming. Never runs on sandbox, practice line, transferred, unverified, secondary-contact, or no-outcome calls. Strict 'true', read at call time via voicePostCallSmsWrapupLive(), ships DARK; owner flips separately after live voice cutover and explicit Twilio SMS spend approval (~$0.0083/text, est. ~$0.50-$1.50/mo at 2-6 calls/day). Off = zero DB queries, zero sends. Kill = unset.)
  *   GATE_VOICE_GPT_LIVE_PRODUCTION=true (owner 2026-11-29 "promote marin", PR 1/2 + PR 2/2: routes production AI voice calls (/voice answers-first, Spanish press-2, and /call-complete backstop) to GPT-Live Marin (verified RelayConversation brain, LUT volume boost, 2.2s holding lines, real bookings/re-services/leads, office transfer handoffs, fail-open voicemail via /api/webhooks/twilio/live-complete, and VOICE_GPT_LIVE_MONTHLY_BUDGET_USD monthly spend cap defaulting to $50/mo ET). Strict 'true', read at call time via voiceGptLiveProductionLive(), dark by default. Kill = unset.)
  *   GATE_OUTBOUND_VOICEMAIL_SMS=true (admin click-to-call that hits the customer's voicemail hangs up and texts "sorry we missed you" instead)
  *   GATE_MISSED_CALL_TEXT_BACK=true (unknown caller waits 15s+, no answer, no voicemail — texts them back from the line they called)
@@ -324,7 +323,6 @@
  *   GATE_PREPAY_MINT_PRICE_HOLD=shadow|true (stamp-time price check for every annual prepay, not only a /secure pick: a new term records each covered visit's price when it is created (activity_log annual_prepay_mint_visit_prices); `true` = a visit whose price changed since then is not stamped as covered, bills normally and raises the existing 'repriced visit left uncovered' office alert; `shadow` = the price is recorded and a would-hold is only logged. Termite annual plans are left out. Off = byte-identical to today: nothing recorded, nothing read. Canonical CALL-TIME reader prepayMintPriceHoldMode(). Kill switch: unset.)
  *   GATE_PHOTO_PRIVACY=shadow (photo privacy check, Clef second wave idea 3: each technician social post's photo is put to Cloudflare Clef as photo_privacy.v1 (face, person, readable address text, license plate, child, pet) AFTER the post is published and logged, and the answers land in decision_reviews for labeling; services/typed-decisions/photo-privacy-shadow.js. SHADOW ONLY: nothing is held, changed or shown to the technician; `shadow` is the only value honoured (anything else = off) and only while GATE_TYPED_DECISIONS_CLEF is live; ships DARK, read at call time via photoPrivacyMode(); unset = off)
  *   GATE_ASK_WAVES_JEV_CHECK=shadow|enforce (Ask Waves Jev second check: a model-written website chat reply is also put to Jev as ask_waves_safety.v1, two yes/no reads (a blanket safety claim, a re-entry or use time), beside the existing word list; services/typed-decisions/ask-waves-safety-check.js. `shadow` changes nothing a visitor sees and adds no wait: after the chat log writes the assistant row, both answers are recorded in decision_reviews (subject_type agent_messages); `enforce` also swaps a reply Jev flags for the reviewed safety copy the word list serves (waits at most 800 ms, any miss keeps the reply); reviewed copy and emergency turns are never asked; anything else = off; honoured only while GATE_TYPED_DECISIONS is live; ships DARK, read at call time via askWavesJevCheckMode(); unset = off)
- *   GATE_LAWN_JEV_TIMING_CHECK=off|shadow|enforce (owner 2026-10-28/29: a TypeSafe Jev result-timing check on each sentence of the model-written lawn DIAGNOSIS summary (the contract's customer_summary stored in lawn_diagnostics by the public lawn assessment, the tech lawn diagnostic persist and the admin Analyze photos button), package lawn_result_timing.v1, services/service-report/lawn-jev-timing-check.js; needs GATE_TYPED_DECISIONS; `shadow` = store unchanged, add no wait, then ask Jev and record the verdict in decision_reviews (subject lawn_diagnostics); `enforce` = wait up to 3 s before the insert and drop the sentences Jev flags, so the stored summary never carries them; a failed or late verdict keeps the text; a technician's typed aiSummary is never checked; anything else = off; ships DARK, read at call time via lawnJevTimingCheckMode(); unset = off)
  *   GATE_REPORT_PRODUCT_COPY=true (owner-approved 2026-09-28 wording page: three short customer-facing lines per applied product on the service report — "How it works", "Also labeled for", "Pets & kids" — matched to the applied catalog product by EPA registration number primarily, an explicit name-alias list otherwise; server/config/report-product-copy.js. Unmatched products get NO copy — fail closed, never guessed. Customer display, plus the "How it works" line as grounding for the AI report writer under GATE_REPORT_WRITER_RULES (owner "ok go" 2026-10-01: the writer explains why the work fits, never where it was applied). Off unless exactly 'true', read at call time via reportProductCopyGateOn() in report-product-copy.js; the gates-map entry below is for logGateStatus only)
  *   GATE_VAN_SCENE=true (the "look for this van" scene under the appointment header card and on the booking confirmation step; dev-open (every non-production NODE_ENV renders it regardless), prod dark; prod kill = unset)
  *   GATE_JOB_OFFERS=true (owner 2026-11-19, "build": the job offer flow. The owner opens an Offer form on a Recruiting application, reads the exact letter and presses Send; the applicant gets one text and one email with a private link, reads his personal terms plus the issued Technician Terms, then signs by typing his name, asks for another start date, or declines. It texts and emails applicants and adds a public /careers/offer/:token page, so it is gated. Off = every offer admin endpoint answers 404 { enabled: false }, every public offer endpoint answers the generic 404 before its rate limiter, and the Recruiting Offer button only changes the status label as before. Kill = unset; offers already sent stop opening)
@@ -1104,9 +1102,6 @@ const gates = {
   // reader is prepayMintPriceHoldMode() below ('shadow' or 'true'); this entry
   // is for logGateStatus only.
   prepayMintPriceHold: ['shadow', 'true'].includes(String(process.env.GATE_PREPAY_MINT_PRICE_HOLD || '').trim().toLowerCase()),
-  // Lawn Jev timing check: ships DARK. CALL-TIME reader is lawnJevTimingCheckMode()
-  // below; this entry is for logGateStatus only and carries the typed-decisions prerequisite.
-  lawnJevTimingCheck: gateEnvValue('GATE_TYPED_DECISIONS') && ['shadow', 'enforce'].includes(String(process.env.GATE_LAWN_JEV_TIMING_CHECK || '').trim().toLowerCase()),
   // Photo privacy shadow: ships DARK. CALL-TIME reader is photoPrivacyMode()
   // below; this entry is for logGateStatus only and carries the reader's
   // prerequisites, so it never reads as enabled while the Clef leg is dark.
@@ -2268,6 +2263,8 @@ const gates = {
   shortCallRecordingSweep: process.env.GATE_SHORT_CALL_RECORDING_SWEEP === 'true',
   // GATE_CALL_MARIN_POST_PROCESS: read at CALL time via callMarinPostProcessLive(); this entry is for logGateStatus.
   callMarinPostProcess: process.env.GATE_CALL_MARIN_POST_PROCESS === 'true',
+  // GATE_CALL_FLEX_TIME_AUTO_BOOK: read at CALL time via callFlexTimeAutoBookLive(); this entry is for logGateStatus.
+  callFlexTimeAutoBook: process.env.GATE_CALL_FLEX_TIME_AUTO_BOOK === 'true',
   // Call commitments: every processed call records what Waves promised and
   // what the caller agreed to as evidence-linked rows (call_commitments),
   // seeded from the V2 extraction plus one bounded model pass over the
@@ -2506,9 +2503,6 @@ const gates = {
   // written; the call_log row carries no metadata for this lane. See
   // services/call-booking-link-text.js.
   callBookingLinkText: process.env.GATE_CALL_BOOKING_LINK_TEXT === 'true',
-  // GATE_CALL_BOOKING_LINK_REACH: read at CALL time via callBookingLinkReachMode(); this entry is for
-  // logGateStatus, so the boot log shows the flip. ENABLED = 'shadow' or 'true'.
-  callBookingLinkReach: ['shadow', 'true'].includes(String(process.env.GATE_CALL_BOOKING_LINK_REACH || '').trim().toLowerCase()),
   // Missed-call text-back (services/missed-call-text-back.js): an UNKNOWN
   // caller (no customer record on file) calls a Waves line,
   // nobody answers, they wait >= 15s (missed-call-bell's own floor) and
@@ -5520,16 +5514,6 @@ function pestPricePhotoFactsLive() {
   return process.env.GATE_PEST_PRICE_PHOTO_FACTS === 'true';
 }
 
-// GATE_CALL_BOOKING_LINK_REACH read at CALL time: 'shadow', 'true' or 'off' (owner 2026-11-17, "link").
-// services/call-booking-link-text.js runs rules A and B of the booking-link text. 'shadow'
-// (exactly, trimmed, any case) RECORDS what the two rules would send; no text goes to those
-// callers. 'true' SENDS those texts, so that flip is the owner's. Anything else is off:
-// today's rules. It has a gate because it decides who gets a customer text. Kill = unset.
-function callBookingLinkReachMode() {
-  const value = String(process.env.GATE_CALL_BOOKING_LINK_REACH || '').trim().toLowerCase();
-  return value === 'shadow' || value === 'true' ? value : 'off';
-}
-
 // GATE_MOSQUITO_MISTING read at CALL time (gateEnvValue: '1'/'true'/'on'), dark by
 // default. The mosquito misting system pricer in the estimate engine, the
 // legacy mapper's plan and install rows, and the two public price-range rows.
@@ -5753,15 +5737,6 @@ function visitAccessCardsLive() {
 function photoPrivacyMode() {
   if (!typedDecisionsClefLive()) return 'off';
   return String(process.env.GATE_PHOTO_PRIVACY || '').toLowerCase() === 'shadow' ? 'shadow' : 'off';
-}
-
-// GATE_LAWN_JEV_TIMING_CHECK read at CALL time: 'shadow', 'enforce' or 'off'.
-// The Jev result-timing check on the model-written lawn diagnosis summary
-// (services/service-report/lawn-jev-timing-check.js). Any other value is off.
-// Unset is the kill, no redeploy.
-function lawnJevTimingCheckMode() {
-  const raw = String(process.env.GATE_LAWN_JEV_TIMING_CHECK || '').trim().toLowerCase();
-  return raw === 'shadow' || raw === 'enforce' ? raw : 'off';
 }
 
 // GATE_PREPAY_MINT_PRICE_HOLD read at CALL time: 'shadow', 'true' or 'off'.
@@ -7946,7 +7921,6 @@ module.exports.visitAccessSweepLive = visitAccessSweepLive;
 module.exports.visitAccessCardsLive = visitAccessCardsLive;
 module.exports.photoPrivacyMode = photoPrivacyMode;
 module.exports.askWavesJevCheckMode = askWavesJevCheckMode;
-module.exports.lawnJevTimingCheckMode = lawnJevTimingCheckMode;
 module.exports.tsTechFindingsCopyLive = tsTechFindingsCopyLive;
 module.exports.tsLightingLive = tsLightingLive;
 module.exports.tsWatchListLive = tsWatchListLive;
@@ -8355,14 +8329,6 @@ function techVoiceLineLive() {
 function payerPacketAutosendLive() {
   return process.env.GATE_PAYER_PACKET_AUTOSEND === 'true';
 }
-// GATE_RECAP_GLASSES_CLIPS read at CALL time, strict `=== 'true'`, dark (owner 2026-11-01). On, the visit recap accepts
-// clips from the phone's photo library (camera glasses): a video may run up to 60 s and 200 MB, a clip over 20 s is
-// stored as `processing` (the renderer skips it until it is cut), and a clip added after the recap rendered, but
-// before it is sent, re-renders it (services/service-report/recap-media.js, recap-pipeline.js). Off = 20 s and 80 MB,
-// every clip `ready`, no rebuild on a late clip. Kill = unset.
-function recapGlassesClipsLive() {
-  return process.env.GATE_RECAP_GLASSES_CLIPS === 'true';
-}
 // GATE_TECH_SET_TEXTS read at CALL time, strict `=== 'true'`, dark (owner 2026-11-01, hands-free field voice PR 1). On,
 // the Visit Brief shows set-text buttons (back gate locked, dog outside, garage access) that text the visit's customer
 // fixed wording from the tech's own line, and a Last reply card with the customer's answer
@@ -8403,8 +8369,6 @@ module.exports.estimateLawnLimitsLive = estimateLawnLimitsLive;
 module.exports.cageTwoSizesLive = cageTwoSizesLive;
 // GATE_PEST_PRICE_PHOTO_FACTS reader, on its own line so gate PRs never conflict.
 module.exports.pestPricePhotoFactsLive = pestPricePhotoFactsLive;
-// GATE_CALL_BOOKING_LINK_REACH reader, on its own line so gate PRs never conflict.
-module.exports.callBookingLinkReachMode = callBookingLinkReachMode;
 // GATE_MOSQUITO_MISTING reader, on its own line so gate PRs never conflict.
 module.exports.mosquitoMistingLive = mosquitoMistingLive;
 // GATE_DEAD_ANIMAL_REMOVAL reader, on its own line so gate PRs never conflict.
@@ -8513,8 +8477,6 @@ function autoDispatchCoVisitPairingLive() {
 }
 // GATE_AUTO_DISPATCH_CO_VISIT_PAIRING reader, on its own line so gate PRs never conflict.
 module.exports.autoDispatchCoVisitPairingLive = autoDispatchCoVisitPairingLive;
-// GATE_RECAP_GLASSES_CLIPS reader, on its own line so gate PRs never conflict.
-module.exports.recapGlassesClipsLive = recapGlassesClipsLive;
 // GATE_TECH_SET_TEXTS reader, on its own line so gate PRs never conflict.
 module.exports.techSetTextsLive = techSetTextsLive;
 // GATE_TECH_SNAP_ID reader, on its own line so gate PRs never conflict.
@@ -8664,17 +8626,6 @@ function voicemailTextCallerOnlyLive() {
 }
 // GATE_VOICEMAIL_TEXT_CALLER_ONLY reader, on its own line so gate PRs never conflict.
 module.exports.voicemailTextCallerOnlyLive = voicemailTextCallerOnlyLive;
-
-// GATE_VOICE_POST_CALL_SMS_WRAPUP read at CALL time (owner 2026-11-28, human-like AI comms PR 3): strict 'true', dark by default.
-// Gates one deterministic post-call wrap-up SMS after a verified production AI voice call closes as ai_handled with a
-// completed outcome (booking request, re-service filed, estimate queued, or lead captured). Has a gate because it sends
-// customer SMS and incurs Twilio SMS spend (~$0.0083/text) when flipped. Owner flips separately after live voice cutover.
-// Off = zero DB queries, zero claims, zero sends. Kill = unset.
-function voicePostCallSmsWrapupLive() {
-  return process.env.GATE_VOICE_POST_CALL_SMS_WRAPUP === 'true';
-}
-// GATE_VOICE_POST_CALL_SMS_WRAPUP reader, on its own line so gate PRs never conflict.
-module.exports.voicePostCallSmsWrapupLive = voicePostCallSmsWrapupLive;
 
 // GATE_VOICE_GPT_LIVE_PRODUCTION read at CALL time (owner 2026-11-29 "promote marin"):
 // strict 'true', dark by default. Promotes GPT-Live Marin across /voice, /call-complete,
@@ -9005,15 +8956,6 @@ function callRetireV1ExtractionLive() {
 // GATE_CALL_RETIRE_V1_EXTRACTION reader, on its own line so gate PRs never conflict.
 module.exports.callRetireV1ExtractionLive = callRetireV1ExtractionLive;
 
-// GATE_CALL_FOLLOWUP_AUTOPILOT read at CALL time (owner 2026-11-28, Track C PR C2): strict 'true', dark by default.
-// Gates automated warm-lead rescue SMS for eligible unbooked inbound call leads (call-followup-autopilot.js).
-// Has a gate because it texts customers and incurs SMS spend when flipped. Off = zero DB queries, zero locks, zero sends. Kill = unset.
-function callFollowupAutopilotLive() {
-  return process.env.GATE_CALL_FOLLOWUP_AUTOPILOT === 'true';
-}
-// GATE_CALL_FOLLOWUP_AUTOPILOT reader, on its own line so gate PRs never conflict.
-module.exports.callFollowupAutopilotLive = callFollowupAutopilotLive;
-
 // GATE_CALL_SPELLING_RECOVERY read at CALL time (owner 2026-11-28, Track C PR C2): strict 'true', dark by default.
 // Gates the optional second Gemini audio pass for flagged email/address spelling verification inside call-sound-check.js
 // (shares the existing $0.83/day call_sound_check_spend ceiling and requires GATE_CALL_SOUND_CHECK=true too).
@@ -9251,6 +9193,17 @@ function autoDispatchFullDayRepackLive() {
 module.exports.autoDispatchFullDayRepackMode = autoDispatchFullDayRepackMode;
 module.exports.autoDispatchFullDayRepackLive = autoDispatchFullDayRepackLive;
 
+// GATE_RAINOUT_BATCH_MOVER read at CALL time (owner 2026-12-01, approved): strict 'true', dark by default.
+// Unlocks the office 1-tap Post-Rain Route Mover (today or tomorrow) in Dispatch, outdoor-only morning self-book
+// weather holds, and batch rain-out SMS/Pick-Link commits (held until 7:30 AM ET when committed early).
+// Off = endpoints return 404 { enabled: false }, Dispatch hides the button, and self-booking skips weather holds ($0 spend).
+// Kill = unset (no redeploy).
+function rainoutBatchMoverLive() {
+  return process.env.GATE_RAINOUT_BATCH_MOVER === 'true';
+}
+// GATE_RAINOUT_BATCH_MOVER reader, on its own line so gate PRs never conflict.
+module.exports.rainoutBatchMoverLive = rainoutBatchMoverLive;
+
 // GATE_CALL_MARIN_POST_PROCESS read at CALL time (owner 2026-12-01 "go fixes"): strict 'true', dark by default.
 // Admits completed non-sandbox GPT-Live Marin AI calls (answered_by='ai_agent', transcription_provider='voice_relay',
 // no recording_url, gpt_live.close_reason set, duration_seconds > 10) into call-recording-processor.js's 5-min sweep
@@ -9261,3 +9214,11 @@ function callMarinPostProcessLive() {
 }
 // GATE_CALL_MARIN_POST_PROCESS reader, on its own line so gate PRs never conflict.
 module.exports.callMarinPostProcessLive = callMarinPostProcessLive;
+
+// GATE_CALL_FLEX_TIME_AUTO_BOOK read at CALL time (owner 2026-12-01 mouse call ruling): strict 'true', dark by default.
+// Enables auto-dispatch slot selection & booking for calls with an agreed day/range and flexible time ("all day",
+// "morning", "afternoon") when staff commits to booking it. Off = unchanged triage hold. Kill = unset.
+function callFlexTimeAutoBookLive() {
+  return process.env.GATE_CALL_FLEX_TIME_AUTO_BOOK === 'true';
+}
+module.exports.callFlexTimeAutoBookLive = callFlexTimeAutoBookLive;

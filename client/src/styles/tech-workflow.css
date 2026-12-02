@@ -568,3 +568,88 @@
   html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-complete:hover:where(:not(:disabled)) { background: #e2e5e9; }
   html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .ui-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: #3f3f46; }
 }
+
+/* Phase 1A Fast vs. Modified closeout speed primitives */
+.tech-clock-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tech-border-strong);
+  background: var(--tech-subtle);
+  color: var(--tech-text);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tech-clock-badge--over {
+  border-color: var(--tech-warn-line);
+  background: var(--tech-warn-bg);
+  color: var(--tech-warn-text);
+}
+.tech-speed-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+.tech-speed-chips .ui-action.tech-visit-action.tech-visit-product {
+  flex: 0 1 auto;
+  min-height: 44px;
+}
+.tech-speed-modified-panel {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--tech-border);
+}
+.tech-speed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--tech-border-strong);
+  border-radius: 6px;
+  background: var(--tech-card);
+}
+.tech-speed-bar-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 14px;
+}
+.tech-speed-bar-title {
+  color: var(--tech-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.tech-speed-wrapup-open,
+.tech-speed-extras-open {
+  margin-bottom: 12px;
+}
+.tech-quick-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.tech-quick-amounts .ui-action.tech-visit-action.tech-visit-product {
+  min-height: 44px;
+  min-width: 48px;
+}
+.tech-handoff-strip {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--tech-border);
+  border-left: 3px solid var(--tech-border-strong);
+  border-radius: 6px;
+  background: var(--tech-subtle);
+  color: var(--tech-text);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.tech-handoff-strip-meta {
+  font-weight: 600;
+}

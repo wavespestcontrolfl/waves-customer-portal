@@ -694,3 +694,50 @@ describe('MobileDispatchList planned arrival display (shared arrival windows par
     expect(screen.getByText('8:00–9:00 AM')).toBeInTheDocument();
   });
 });
+
+describe('MobileDispatchList 1-tap Message jump and anti-slop styling', () => {
+  it('shows a 56px plain-text Message button when phone and handler exist and avoids opening stop details on tap', () => {
+    const onMessage = vi.fn();
+    const onEdit = vi.fn();
+    const svc = {
+      ...SERVICE,
+      customerId: '11111111-1111-4111-8111-111111111111',
+      customerPhone: '(941) 555-0100',
+    };
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        services={[svc]}
+        technicians={[]}
+        onEdit={onEdit}
+        onMessage={onMessage}
+      />,
+    );
+    const btn = screen.getByRole('button', { name: 'Message Pat Sample' });
+    expect(btn).toHaveStyle({ height: '56px' });
+    expect(btn.querySelector('svg')).toBeNull();
+    expect(btn.className).not.toContain('rounded-full');
+    fireEvent.click(btn);
+    expect(onMessage).toHaveBeenCalledWith(svc);
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it('omits Message when phone is missing or a technician stop lacks customerId', () => {
+    const onMessage = vi.fn();
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        canAssign={false}
+        services={[
+          { ...SERVICE, id: 'no-phone', customerName: 'No Phone' },
+          { ...SERVICE, id: 'no-cid', customerName: 'No CustomerId', customerPhone: '941-555-0101' },
+        ]}
+        technicians={[]}
+        onMessage={onMessage}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /^Message/ })).not.toBeInTheDocument();
+  });
+});

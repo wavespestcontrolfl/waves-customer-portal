@@ -6,7 +6,7 @@
 // with no token in either).
 jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn() }));
 const { isEnabled } = require('../config/feature-gates');
-const { docOfferEmailLine, joinBodyAppends } = require('../services/doc-offer-email-line');
+const { docOfferEmailLine, autopayReceiptLine, joinBodyAppends } = require('../services/doc-offer-email-line');
 
 // The report's card carries more than the line reads; the receipt's card is
 // the cut-down link card. The line reads the label, and for the app also
@@ -126,4 +126,13 @@ test('joinBodyAppends keeps order and drops empties', () => {
   expect(joinBodyAppends(null, b)).toBe(b);
   expect(joinBodyAppends(a, b)).toEqual({ html: 'A<br><br>B', text: 'a\n\nb' });
   expect(joinBodyAppends(null, null)).toBeNull();
+});
+
+test('autopayReceiptLine builds $0-fee bank Auto Pay invite and skips empty url', () => {
+  expect(autopayReceiptLine({})).toBeNull();
+  const line = autopayReceiptLine({ url: APP.offer });
+  expect(line.text).toContain('$0-fee bank Auto Pay');
+  expect(line.text).toContain('up to 2.9% credit card fees');
+  expect(line.text).toContain(APP.offer);
+  expect(line.html).toContain(`href="${APP.offer}"`);
 });

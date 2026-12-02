@@ -7361,6 +7361,10 @@ function newCallerRowFields(s) {
   };
 }
 
+function rainoutBatchMoverEnabledFor(techRole) {
+  return techRole === 'admin' && require('../services/scheduling/rain-outdoor-hold').isOutdoorHoldGateLive();
+}
+
 router.get('/', async (req, res, next) => {
   try {
     const date = req.query.date || etDateString();
@@ -8145,6 +8149,8 @@ router.get('/', async (req, res, next) => {
       newCallerBooking: isEnabled('newCallerBooking'),
       // GATE_VISIT_HOLD: both apps show the hold action only when this is true.
       visitHold: visitHoldService.visitHoldLive(),
+      // GATE_RAINOUT_BATCH_MOVER: Dispatch shows 1-tap Post-Rain Route Mover to admins only when true.
+      rainoutBatchMover: rainoutBatchMoverEnabledFor(req.techRole),
       techSummary: Object.values(byTech),
       unassigned,
       technicians,

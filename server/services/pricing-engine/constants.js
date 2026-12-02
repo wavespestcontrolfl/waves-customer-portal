@@ -19,7 +19,8 @@ const ANNUAL_PREPAY_DISCOUNT_PCT = (() => {
 // ── Global Constants ──────────────────────────────────────────
 const GLOBAL = {
   LABOR_RATE: 35.00,          // $/hr loaded (wages + benefits + WC + vehicle + insurance)
-  DRIVE_TIME: 20,             // minutes per visit
+  DRIVE_TIME: 20,             // minutes per visit (customer-facing pricing basis; unchanged)
+  REPORTING_DRIVE_MINUTES: 12, // minutes per visit for report-only margin models (owner 2026-12-02)
   ADMIN_ANNUAL: 51,           // $/service/yr (billing, scheduling, CRM)
   MARGIN_FLOOR: 0.35,         // 35% minimum contribution margin. TODO(v4.4): document rationale for 35% threshold (vs 30%/40%) — the single most load-bearing policy value in the engine.
   MARGIN_TARGET_TS: 0.40,     // Tree & Shrub target margin (admin-INCLUSIVE): price = (direct + ADMIN_ANNUAL) / (1 - target). Owner audit 2026-10-21: 0.45 → 0.40.
