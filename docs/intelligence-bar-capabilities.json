@@ -280,7 +280,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
-        "line": 476,
+        "line": 479,
         "handler": "CalendarRemindersStrip"
       },
       "operation": {
@@ -8273,6 +8273,27 @@
       }
     },
     {
+      "id": "31c65e1636052a7f1279f0c3",
+      "module": "tax",
+      "ui": {
+        "file": "client/src/pages/admin/tax/Form1099Tab.jsx",
+        "line": 318,
+        "handler": "saveTracking"
+      },
+      "operation": {
+        "method": "PUT",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "baselineFingerprint": "gqfpdtDRyNuctjkf7Ucq925TJv5uODej9B31_y1PCPE",
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "gqfpdtDRyNuctjkf7Ucq925TJv5uODej9B31_y1PCPE",
+      "exception": {
+        "review": "Tax Step 3 1099 W-9/filing tracker (under GATE_BANK_IMPORT); server/tests/admin-tax-worksheets-routes.test.js + tax-worksheets.test.js + client Form1099Tab.test.jsx",
+        "reason": "New admin Tax > Reports > 1099s PUT /admin/tax/worksheets/1099/payee status save (W-9 status, entity type, legal name, filed date in tax_1099_payees). The Intelligence Bar has no 1099 tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT; $0 local tracking only, nothing sent or filed."
+      }
+    },
+    {
       "id": "31df2cc2521b6f34aa588776",
       "module": "PricingLogicPanel.jsx",
       "ui": {
@@ -10237,7 +10258,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
-        "line": 521,
+        "line": 524,
         "handler": "handleCreate"
       },
       "operation": {
@@ -33628,7 +33649,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
-        "line": 556,
+        "line": 559,
         "handler": "handleStatusChange"
       },
       "operation": {
@@ -40475,7 +40496,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
-        "line": 508,
+        "line": 511,
         "handler": "CalendarRemindersStrip"
       },
       "operation": {
@@ -40644,7 +40665,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
-        "line": 539,
+        "line": 542,
         "handler": "handleApprove"
       },
       "operation": {

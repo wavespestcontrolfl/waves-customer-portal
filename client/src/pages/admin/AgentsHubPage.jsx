@@ -3,9 +3,9 @@
  * Visible everyday tabs:
  *   - "Overview" — AgentOpsPage (fleet health cards), or the Control center once features.ledger is enabled
  *   - "Runs"     — AgentActivityTab (?tab=activity)
- *   - "Drafts"   — PendingDraftsTab (?tab=drafts; parked message_drafts until inline Messages replies ship)
  *
  * Direct-link-only tabs (hidden from the everyday header strip):
+ *   - "Drafts"   — PendingDraftsTab (?tab=drafts; photo_triage & estimate_clarify now live inline in Messages; non-SMS draft alerts keep direct link)
  *   - "Shadow"   — AgentShadowDraftsPage (?tab=shadow; SMS patch-proposal and rule alerts)
  *   - "Models"   — AgentModelsTab (?tab=models)
  *   - "Dispatch" — AutoDispatchPage (?tab=dispatch; admin-only diagnostic run links)
@@ -50,14 +50,15 @@ const TAB_LIST = [
   // change that moves it (server/services/model-switchboard.js).
   { key: TABS.MODELS, label: "Models", Icon: Cpu },
 ];
-// Visible everyday tabs on Agents (owner 2026-12-01): Overview, Runs, Drafts.
-// Models, Shadow (SMS patch/rule alerts), and admin-only Dispatch stay reachable
-// via direct links; Typed, Hygiene, and Queue are retired to terminal.
-const VISIBLE_AGENT_TABS = new Set([TABS.OVERVIEW, TABS.ACTIVITY, TABS.DRAFTS]);
+// Visible everyday tabs on Agents (owner 2026-12-01): Overview and Runs.
+// Drafts (inline in Messages; non-SMS alerts keep ?tab=drafts), Models, Shadow
+// (SMS patch/rule alerts), and admin-only Dispatch stay reachable via direct links;
+// Typed, Hygiene, and Queue are retired to terminal.
+const VISIBLE_AGENT_TABS = new Set([TABS.OVERVIEW, TABS.ACTIVITY]);
 const VISIBLE_TABS = TAB_LIST.filter((t) => VISIBLE_AGENT_TABS.has(t.key));
 const VALID_TABS = TAB_LIST.map((t) => t.key);
 // Literal classes so Tailwind keeps them: one column per visible tab.
-const XL_COLS = { 3: "xl:grid-cols-3", 5: "xl:grid-cols-5" };
+const XL_COLS = { 2: "xl:grid-cols-2", 3: "xl:grid-cols-3", 5: "xl:grid-cols-5" };
 // Tabs that read ?area= get the product-area strip under the tab row
 // (AdminCommandHeader's secondary row). Overview joins while it renders the
 // Control center (the old Overview does not read the area).
@@ -143,7 +144,7 @@ export default function AgentsHubPage() {
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Agents section"
-        navGridClassName={`grid-cols-2 md:grid-cols-3 ${XL_COLS[VISIBLE_TABS.length] || "xl:grid-cols-3"}`}
+        navGridClassName={`grid-cols-2 md:grid-cols-2 ${XL_COLS[VISIBLE_TABS.length] || "xl:grid-cols-2"}`}
         secondarySections={areaSections}
         secondaryActiveKey={activeArea}
         onSecondaryChange={(key) => setHubParams({ area: key === ALL_AREAS ? null : key })}

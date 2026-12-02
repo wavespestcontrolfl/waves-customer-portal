@@ -22,6 +22,7 @@ const { gsmSafeName } = require('./messaging/gsm-normalize');
 const { countSegments } = require('./messaging/segment-counter');
 const { withSmsConsentLock } = require('../utils/customer-comms-lock');
 const { deliveredTexts } = require('./messaging/auto-text-holds');
+const { isValidNanpNumber } = require('../utils/phone');
 
 /**
  * The lead auto-reply (lead_auto_reply_biz) is sent AT MOST ONCE per
@@ -284,6 +285,10 @@ async function renderLeadAutoReply(firstName, customerId, { templateKey = 'lead_
 }
 
 async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, location, leadSource, revalidateRecipient = false, leadReceivedAt = null }) {
+  if (!isValidNanpNumber(phoneFormatted)) {
+    logger.info(`[lead-auto-reply] Auto-reply skipped for customer ${customer.id}: non-US or invalid NANP phone`);
+    return;
+  }
   if (await hasPriorLeadAutoReply(phoneFormatted)) {
     logger.info(`[lead-auto-reply] Auto-reply skipped for customer ${customer.id}: already sent once to this phone`);
     return;

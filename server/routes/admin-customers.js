@@ -2117,20 +2117,62 @@ function assertFenceTransaction(trx) {
   }
 }
 
+function isNonNanpAccountPhone(phone) {
+  const trimmed = String(phone || '').trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) return false;
+  if (trimmed.startsWith('+')) return !/^1\d{10}$/.test(digits);
+  return /^0\d{9,14}$/.test(digits) || digits.length >= 12 || (digits.length === 11 && digits[0] !== '1');
+}
+
+function normalizeAccountPhone(phone) {
+  const trimmed = String(phone || '').trim();
+  if (!trimmed) return null;
+  if (isNonNanpAccountPhone(trimmed)) {
+    const digits = trimmed.replace(/\D/g, '');
+    return trimmed.startsWith('+') ? `+${digits}` : digits;
+  }
+  return normalizeContactPhone(trimmed) || null;
+}
+
+function accountPhoneMatchClause(phone, exactUsPhone) {
+  const trimmed = String(phone || '').trim();
+  const rawDigits = trimmed.replace(/\D/g, '');
+  if (!rawDigits) return null;
+  if (isNonNanpAccountPhone(trimmed)) {
+    const prefixGuard = trimmed.startsWith('+')
+      ? " AND TRIM(COALESCE(phone, '')) LIKE '+%' AND TRIM(COALESCE(phone, '')) NOT LIKE '+1%'"
+      : (/^0\d{9,14}$/.test(rawDigits)
+        ? " AND TRIM(COALESCE(phone, '')) LIKE '0%'"
+        : " AND (TRIM(COALESCE(phone, '')) NOT LIKE '+1%' AND TRIM(COALESCE(phone, '')) NOT LIKE '0%')");
+    return {
+      sql: `regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ?${prefixGuard}`,
+      bindings: [rawDigits],
+    };
+  }
+  const digits = phoneLast10(phone);
+  if (!digits) return null;
+  if (exactUsPhone) {
+    return {
+      sql: "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') IN (?, ?) AND (TRIM(COALESCE(phone, '')) NOT LIKE '+%' OR TRIM(COALESCE(phone, '')) LIKE '+1%')",
+      bindings: [digits, `1${digits}`],
+    };
+  }
+  return {
+    sql: "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') LIKE ?",
+    bindings: [`%${digits}`],
+  };
+}
+
 async function findAccountByContact(trx, {
   phone, email, matchEmail = false, confirmEmailAccountId = null, fenceAttach = false,
   forceNewAccount = false, ignorePhoneMatch = false, exactUsPhone,
 }) {
   if (fenceAttach) assertFenceTransaction(trx);
-  const digits = phoneLast10(phone);
-  const lookupByPhone = () => (digits
+  const phoneClause = accountPhoneMatchClause(phone, exactUsPhone);
+  const lookupByPhone = () => (phoneClause
     ? trx('customers')
-      .whereRaw(
-        exactUsPhone
-          ? "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') IN (?, ?) AND (TRIM(COALESCE(phone, '')) NOT LIKE '+%' OR TRIM(COALESCE(phone, '')) LIKE '+1%')"
-          : "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') LIKE ?",
-        exactUsPhone ? [digits, `1${digits}`] : [`%${digits}`],
-      )
+      .whereRaw(phoneClause.sql, phoneClause.bindings)
       .whereNull('deleted_at')
       .orderBy('is_primary_profile', 'desc')
       .orderBy('created_at', 'asc')
@@ -2392,7 +2434,7 @@ async function ensureCustomerAccount(trx, input) {
   const [account] = await trx('customer_accounts').insert({
     first_name: normalizeContactName(input.firstName),
     last_name: normalizeContactName(input.lastName),
-    phone: normalizeContactPhone(input.phone) || null,
+    phone: normalizeAccountPhone(input.phone),
     email: input.email ? normalizeContactEmail(input.email) : null,
     company_name: input.companyName || null,
   }).returning('*');

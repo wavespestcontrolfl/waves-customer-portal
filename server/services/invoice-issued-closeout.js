@@ -291,6 +291,50 @@ const heldOnOtherInvoice = (held, invoiceId) => Boolean(held) && String(held.id)
 // alone (reportAfterPayHeldVisitIds).
 // The resolver asks this, and the payment's closeout asks it again under the
 // visit's mint lock when it records the hold.
+// Owner ruling 2026-12-02 (*close quick calls*): quick/non-chemical visits
+// (Bee/Wasp, Trapping, Exclusion, Sanitation, Web Sweep) close right away
+// on same-day payment instead of holding overnight under GATE_REPORT_AFTER_PAY.
+// Chemical pest, lawn, tree & shrub, termite, rodent bait, and inspection
+// visits keep holding for their technician's service report.
+const REPORT_AFTER_PAY_SKIP_FINDINGS_TYPES = new Set([
+  'rodent_trapping',
+  'rodent_exclusion',
+  'rodent_sanitation',
+  'wildlife_trapping',
+]);
+const REPORT_AFTER_PAY_SKIP_SERVICE_KEYS = new Set([
+  'bee_wasp_removal',
+  'mud_dauber_removal',
+  'area_addon_web_sweep',
+  'rodent_trapping',
+  'rodent_trapping_followup',
+  'rodent_trapping_exclusion',
+  'rodent_trapping_sanitation',
+  'rodent_trapping_exclusion_sanitation',
+  'rodent_exclusion',
+  'rodent_exclusion_only',
+  'rodent_wire_mesh',
+  'rodent_bird_box',
+  'rodent_dead_animal_removal',
+  'rodent_sanitation_light',
+  'rodent_sanitation_standard',
+  'rodent_sanitation_heavy',
+  'rodent_trap_check_additional',
+  'trap_only_retainer_monthly',
+  'trap_only_retainer_plus',
+  'trap_only_retainer_standard',
+  'wildlife_trapping',
+]);
+const REPORT_AFTER_PAY_SKIP_NAME_RE = /^(?:bee\s*\/\s*wasp\s+nest\s+removal|mud\s+dauber\s+nest\s+removal|web\s+sweep)(?:\s+service)?$/i;
+
+function isReportAfterPayHoldSkippedService(profile, visit = null) {
+  if (profile?.findingsType && REPORT_AFTER_PAY_SKIP_FINDINGS_TYPES.has(String(profile.findingsType))) return true;
+  const key = String(profile?.serviceKey || visit?.service_key_snapshot || '').trim();
+  if (key && REPORT_AFTER_PAY_SKIP_SERVICE_KEYS.has(key)) return true;
+  const name = String(profile?.serviceName || visit?.service_type || '').trim();
+  return !key && REPORT_AFTER_PAY_SKIP_NAME_RE.test(name);
+}
+
 async function reportAfterPayWouldHold(conn, { visit, invoice, today }) {
   if (!reportAfterPayLive() || !isArrivedVisitStatus(visit?.status) || dateOnly(visit?.scheduled_date) !== today) return false;
   if (await approvedPaidCloseoutTargetFor(conn, invoice.id)) return false;
@@ -300,6 +344,7 @@ async function reportAfterPayWouldHold(conn, { visit, invoice, today }) {
   const Profiles = require('./service-completion-profiles');
   const profile = await Profiles.resolveCompletionProfileForScheduledService(visit, conn, { strict: true });
   if (profile.requiresProject || profile.projectBacked) return false;
+  if (isReportAfterPayHoldSkippedService(profile, visit)) return false;
   return !Profiles.resolveCompletionDeliveryPosture({
     typedFindingsType: profile.findingsType || null,
     completionMode: profile.completionMode,
@@ -1277,6 +1322,9 @@ module.exports = {
   linkReportAfterPayHold,
   reportAfterPayHeldVisitIds,
   REPORT_AFTER_PAY_HOLD_ACTION,
+  REPORT_AFTER_PAY_SKIP_FINDINGS_TYPES,
+  REPORT_AFTER_PAY_SKIP_SERVICE_KEYS,
+  isReportAfterPayHoldSkippedService,
   approvedVisitChanged,
   invoiceIssuedDay,
   issuedDayForInvoice,

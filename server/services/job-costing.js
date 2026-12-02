@@ -24,10 +24,12 @@
  *                   property_application_history fallback costs priced by the
  *                   same per-unit rule as the inventory deduction
  *                   (inventory-cost.js)
- *   drive_cost    — the Average Drive Time at the loaded labor rate of the
+ *   drive_cost    — real GPS drive minutes (en_route_at → arrived_at, 1–120 min)
+ *                   on completed visits, with a 12-minute fallback when GPS is
+ *                   missing or out of bounds, at the loaded_labor_rate of the
  *                   company_financials row in effect on the visit's scheduled
- *                   date (once per physical stop when a combined-closeout
- *                   allocation marker is present)
+ *                   date (owner ruling 2026-12-02; once per physical stop when
+ *                   a combined-closeout allocation marker is present)
  *   expenses      — expenses WHERE scheduled_service_id=?
  *
  * GATE_TECH_COST_RATES (L11a) on, AND a cost card in effect for the visit's
@@ -59,6 +61,7 @@
  */
 
 const logger = require('./logger');
+const { etDateString } = require('../utils/datetime-et');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { hasAuthoritativeZeroPrice } = require('./billing-lane');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
@@ -76,6 +79,12 @@ const DEFAULT_DRIVE_MINUTES_PER_STOP = 24;
 const DEFAULT_DRIVE_MILES_PER_STOP = 11;
 // The largest margin percent a decimal(5,2) column holds.
 const MARGIN_PCT_LIMIT = 999.99;
+// Real-GPS drive bounds for profit tracking (owner ruling 2026-12-02):
+// use measured en_route_at -> arrived_at minutes when in [1, 120], else 12 min.
+const REPORTING_DRIVE_MINUTES_FALLBACK = 12;
+const GPS_DRIVE_MIN_MINUTES = 1;
+const GPS_DRIVE_MAX_MINUTES = 120;
+const ARRIVAL_EVENT_TOLERANCE_MS = 5 * 60000;
 
 // Standard minutes. Owner ruling 2026-10-31: measured check-in-to-report spans are inflated
 // by on-site conversation and by writing the report in the van, and one lawn visit closed weeks after
@@ -255,6 +264,141 @@ function standardDriveMinutes() {
   } catch {
     return JOB_COST_STANDARD.defaultDriveMinutes;
   }
+}
+
+/**
+ * Measured GPS drive minutes (en_route_at -> arrived_at) for a completed visit.
+ * Returns null unless the visit is completed, arrival was observed (not inferred),
+ * and the span is within [1, 120] min.
+ */
+function measuredGpsDriveMinutes(svc, { arrivalObserved = true } = {}) {
+  if (!arrivalObserved || !svc || svc.status !== 'completed') return null;
+  if (!svc.en_route_at || !svc.arrived_at) return null;
+  const startMs = new Date(svc.en_route_at).getTime();
+  const endMs = new Date(svc.arrived_at).getTime();
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
+  const minutes = (endMs - startMs) / 60000;
+  if (!Number.isFinite(minutes) || minutes < GPS_DRIVE_MIN_MINUTES || minutes > GPS_DRIVE_MAX_MINUTES) {
+    return null;
+  }
+  return minutes;
+}
+
+/**
+ * Resolve profit-tracking drive minutes for a visit: real GPS drive when
+ * measured on a completed visit, else the 12-minute fallback (owner 2026-12-02).
+ */
+function reportingDriveMinutesForVisit(svc, opts) {
+  const gpsMinutes = measuredGpsDriveMinutes(svc, opts);
+  if (gpsMinutes != null) {
+    return { minutes: gpsMinutes, source: 'gps_en_route' };
+  }
+  return { minutes: REPORTING_DRIVE_MINUTES_FALLBACK, source: 'fallback_12m' };
+}
+
+function finiteDateMs(value) {
+  if (!value) return null;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function earliestFiniteTimestamp(values) {
+  let best = null;
+  for (const val of values) {
+    const ms = finiteDateMs(val);
+    if (ms != null && (best == null || ms < best)) best = ms;
+  }
+  return best != null ? new Date(best) : null;
+}
+
+function matchesArrivalEvent(arrivedMs, event, scheduledDateStr) {
+  const eventMs = finiteDateMs(event?.transitioned_at);
+  if (arrivedMs == null || eventMs == null) return false;
+  if (Math.abs(arrivedMs - eventMs) > ARRIVAL_EVENT_TOLERANCE_MS) return false;
+  if (scheduledDateStr && etDateString(new Date(arrivedMs)) !== scheduledDateStr) return false;
+  return true;
+}
+
+function isValidOnSiteTransition(event, jobId) {
+  if (jobId != null && String(event?.job_id) !== String(jobId)) return false;
+  return event?.from_status != null && event.from_status !== 'on_site' && finiteDateMs(event.transitioned_at) != null;
+}
+
+function corroboratedArrivalTime(row, onSiteEvents) {
+  const arrivedMs = finiteDateMs(row?.arrived_at);
+  if (arrivedMs == null) return null;
+  const schedStr = visitDateString(row.scheduled_date);
+  const matching = (onSiteEvents || []).filter(
+    (e) => isValidOnSiteTransition(e, row.id) && matchesArrivalEvent(arrivedMs, e, schedStr),
+  );
+  return matching.length === 1 ? new Date(arrivedMs) : null;
+}
+
+function corroboratedServiceVisitArrival(serviceVisit, svc, onSiteEvents) {
+  const arrivedMs = finiteDateMs(serviceVisit?.arrived_at);
+  if (arrivedMs == null) return null;
+  const schedStr = visitDateString(svc?.scheduled_date);
+  const validEvents = (onSiteEvents || []).filter((e) => isValidOnSiteTransition(e, null));
+  return validEvents.some((e) => matchesArrivalEvent(arrivedMs, e, schedStr)) ? new Date(arrivedMs) : null;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isPostgresClient = (conn) => /pg|postgres/i.test(String(conn?.client?.config?.client || conn?.client?.dialect || ''));
+const isQuerySafeId = (conn, id) => Boolean(id) && (!isPostgresClient(conn) || UUID_RE.test(String(id)));
+
+async function loadStopDriveCandidates(db, svc, driveAllocation) {
+  const byId = new Map([[svc.id, svc]]);
+  if (driveAllocation?.version === 1 && isQuerySafeId(db, driveAllocation.packetId)) {
+    try {
+      const packetIds = await db('visit_completion_packet_items')
+        .where({ packet_id: driveAllocation.packetId })
+        .pluck('scheduled_service_id');
+      const missingIds = (Array.isArray(packetIds) ? packetIds : []).filter((id) => isQuerySafeId(db, id) && !byId.has(id));
+      if (missingIds.length) {
+        const siblings = await db('scheduled_services').whereIn('id', missingIds).select('*');
+        for (const row of Array.isArray(siblings) ? siblings : []) byId.set(row.id, row);
+      }
+    } catch { /* missing packet table or mock method falls back safely */ }
+  }
+  let serviceVisit = null;
+  if (isQuerySafeId(db, svc.visit_id)) {
+    try {
+      serviceVisit = await db('service_visits').where({ id: svc.visit_id }).first('en_route_at', 'arrived_at');
+    } catch { /* ignore */ }
+  }
+  return { stopRows: [...byId.values()], serviceVisit };
+}
+
+/**
+ * Resolve profit-tracking drive minutes for a completed visit (or physical stop):
+ * combines sibling packet/visit_id rows, excludes inferred arrivals lacking an
+ * observed `on_site` transition in `job_status_history`, and falls back to 12 min.
+ */
+async function resolveReportingDriveMinutes(db, svc, { ownsDriveCost = true, driveAllocation = null, untrustedLifecycleSpan = false } = {}) {
+  if (!ownsDriveCost) return { minutes: 0, source: 'not_owner' };
+  const fallback = { minutes: REPORTING_DRIVE_MINUTES_FALLBACK, source: 'fallback_12m' };
+  if (!svc || svc.status !== 'completed' || untrustedLifecycleSpan) return fallback;
+
+  const { stopRows, serviceVisit } = await loadStopDriveCandidates(db, svc, driveAllocation);
+  let onSiteEvents;
+  try {
+    const ids = stopRows.map((r) => r.id).filter((id) => isQuerySafeId(db, id));
+    onSiteEvents = ids.length
+      ? await db('job_status_history').whereIn('job_id', ids).where('to_status', 'on_site')
+        .select('job_id', 'from_status', 'to_status', 'transitioned_at')
+      : [];
+  } catch {
+    return fallback;
+  }
+  if (!Array.isArray(onSiteEvents)) return fallback;
+
+  const earliestEnRoute = earliestFiniteTimestamp([...stopRows.map((r) => r.en_route_at), serviceVisit?.en_route_at]);
+  const verifiedArrivals = stopRows.map((r) => corroboratedArrivalTime(r, onSiteEvents)).filter(Boolean);
+  const visitArrival = corroboratedServiceVisitArrival(serviceVisit, svc, onSiteEvents);
+  if (visitArrival) verifiedArrivals.push(visitArrival);
+
+  const earliestArrival = earliestFiniteTimestamp(verifiedArrivals);
+  return reportingDriveMinutesForVisit({ status: 'completed', en_route_at: earliestEnRoute, arrived_at: earliestArrival });
 }
 
 // visit_gps_legs is created by the trip-link change and may not exist yet. The
@@ -974,10 +1118,7 @@ async function calculateJobCost(scheduledServiceId, db, {
   const marked = driveAllocation?.version === 1;
   const ownsDriveCost = marked ? svc.id === driveAllocation.ownerServiceId : true;
   let laborCost = baseLaborCost;
-  // The stop's drive is the Average Drive Time at the loaded labor rate (owner ruling 2026-10-31).
-  await refreshDriveTimeSetting(db);
-  const stopDriveCost = (standardDriveMinutes() / 60) * laborRate;
-  let driveCost = ownsDriveCost ? stopDriveCost : 0;
+  let driveCost = 0;
   let costRatesApplied = null;
   // The vehicle fixed cost inside drive_cost (NULL = no cost card applied).
   // service_records keeps it beside drive_cost so the adjusted-EBITDA bridge
@@ -1006,6 +1147,12 @@ async function calculateJobCost(scheduledServiceId, db, {
       driveSource: driven.source,
       vehicleFixedCost,
     };
+  } else {
+    // Real GPS drive (en_route_at -> arrived_at) on completed visits across the stop, else 12-minute fallback (owner ruling 2026-12-02).
+    const { minutes: reportingDriveMin } = await resolveReportingDriveMinutes(db, svc, {
+      ownsDriveCost, driveAllocation, untrustedLifecycleSpan,
+    });
+    driveCost = ownsDriveCost ? (reportingDriveMin / 60) * laborRate : 0;
   }
   const recordDriveStamp = serviceRecordDriveAllocationStamp({
     record: resolvedRecord,
@@ -1240,6 +1387,10 @@ module.exports = {
   standardLaborMinutesFor,
   refreshDriveTimeSetting,
   standardDriveMinutes,
+  REPORTING_DRIVE_MINUTES_FALLBACK,
+  measuredGpsDriveMinutes,
+  reportingDriveMinutesForVisit,
+  resolveReportingDriveMinutes,
   DEFAULT_DRIVE_MINUTES_PER_STOP,
   DEFAULT_DRIVE_MILES_PER_STOP,
   _resetVisitGpsLegsCache: () => { visitGpsLegsTableKnown = false; visitGpsLegsMissingAt = 0; },

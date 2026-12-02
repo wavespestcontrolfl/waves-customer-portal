@@ -9,6 +9,7 @@ const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { SYSTEM_CODES } = require('./coa-seed');
 const syncBridge = require('./sync-bridge');
 const statements = require('./statements');
+const plaidReconcile = require('./plaid-reconcile');
 const { raiseAdminAlert } = require('../admin-alert-compose');
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -65,7 +66,7 @@ function extractStripeClearing(trialBalance) {
   return { code: SYSTEM_CODES.STRIPE_CLEARING, balanceCents, cleared: balanceCents === 0 };
 }
 
-function collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax }) {
+function collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax, plaidReconciliation = null }) {
   const exceptions = [];
   if (!stripeClearing.cleared) {
     exceptions.push(`Stripe Clearing (${stripeClearing.code}) has an open balance of $${(stripeClearing.balanceCents / 100).toFixed(2)}`);
@@ -75,6 +76,11 @@ function collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax 
   }
   if (Number(salesTax?.ending_payable_cents ?? 0) < 0) {
     exceptions.push('Florida sales tax payable shows a negative ending balance');
+  }
+  for (const acct of plaidReconciliation?.accounts || []) {
+    if (acct.plaid_balance_cents == null || acct.partial_feed || acct.drift_cents === 0) continue;
+    const absDollars = (Math.abs(acct.drift_cents) / 100).toFixed(2);
+    exceptions.push(`${acct.name} (${acct.code}) differs from live Plaid balance by $${absDollars}`);
   }
   return exceptions;
 }
@@ -121,15 +127,23 @@ async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {})
  */
 async function buildMonthlyClosePacket({ month = null, now = new Date(), conn = db } = {}) {
   const range = month ? monthRange(month) : previousMonthRange(now);
-  const [pnlAccrual, pnlCash, salesTax, trialBalance, unreviewedBankCount] = await Promise.all([
+  const [pnlAccrual, pnlCash, salesTax, trialBalance, unreviewedBankCount, plaidReconciliation] = await Promise.all([
     statements.getProfitAndLoss({ from: range.from, to: range.to, basis: 'accrual', conn }),
     statements.getProfitAndLoss({ from: range.from, to: range.to, basis: 'cash', conn }),
     statements.getSalesTaxLiabilitySummary({ from: range.from, to: range.to, conn }),
     statements.getTrialBalance({ asOf: range.to, conn }),
     countUnreviewedBankTxns(conn, range),
+    Promise.resolve(plaidReconcile.getPlaidReconciliationSnapshots({ conn })).catch(() => ({ as_of: null, accounts: [], unavailable: [] })),
   ]);
   const stripeClearing = extractStripeClearing(trialBalance);
-  const exceptions = collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax });
+  const currentMonth = etDateString(now).slice(0, 7);
+  const includePlaidExceptions = range.month === previousMonthRange(now).month || range.month === currentMonth;
+  const exceptions = collectCloseExceptions({
+    stripeClearing,
+    unreviewedBankCount,
+    salesTax,
+    plaidReconciliation: includePlaidExceptions ? plaidReconciliation : null,
+  });
   return {
     month: range.month,
     from: range.from,
@@ -140,6 +154,7 @@ async function buildMonthlyClosePacket({ month = null, now = new Date(), conn = 
     salesTax,
     stripeClearing,
     unreviewedBankCount,
+    plaidReconciliation,
     exceptions,
   };
 }

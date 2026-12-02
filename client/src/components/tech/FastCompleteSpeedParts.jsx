@@ -64,6 +64,22 @@ export function StopClockBadge({ since, service, standardMinutes }) {
   );
 }
 
+export function handoffFromContext(data) {
+  return data?.lastTechHandoff && typeof data.lastTechHandoff === 'object' ? data.lastTechHandoff : null;
+}
+
+export function LastTechHandoffStrip({ handoff }) {
+  if (!handoff?.summary) return null;
+  const meta = [handoff.date, handoff.techName].filter(Boolean).join(' · ');
+  const label = meta ? `Last visit (${meta}): ` : 'Last visit: ';
+  return (
+    <div className="tech-handoff-strip" role="note" aria-label="Last technician note">
+      <span className="tech-handoff-strip-meta">{label}</span>
+      <span>{handoff.summary}</span>
+    </div>
+  );
+}
+
 export function noteHasSentence(note, sentence) {
   const hay = String(note || '');
   const needle = String(sentence || '').trim();

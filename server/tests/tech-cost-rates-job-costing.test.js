@@ -178,12 +178,12 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
   });
 
   describe('today: gate off, or no card in effect', () => {
-    test('gate off: loaded_labor_rate x on-job hours and the standard drive, even with a card on file', async () => {
+    test('gate off: loaded_labor_rate x on-job hours and the 12-min fallback drive, even with a card on file', async () => {
       const db = fakeDb();
       const res = await calculateJobCost('svc-1', db);
       expect(res.labor_cost).toBe(35);
-      expect(res.drive_cost).toBe(11.67);
-      expect(res.total_cost).toBe(46.67);
+      expect(res.drive_cost).toBe(7);
+      expect(res.total_cost).toBe(42);
       expect(res.costRates).toBeNull();
       expect(db.writes.serviceRecordUpdates[0].vehicle_fixed_cost).toBeNull();
       expect(db.writes.jobCosts[0]).not.toHaveProperty('vehicle_fixed_cost');
@@ -197,7 +197,7 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
         process.env[GATE] = value;
         const res = await calculateJobCost('svc-1', fakeDb());
         expect(res.labor_cost).toBe(35);
-        expect(res.drive_cost).toBe(11.67);
+        expect(res.drive_cost).toBe(7);
       }
     });
 
@@ -215,28 +215,28 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
       process.env[GATE] = 'true';
       const res = await calculateJobCost('svc-1', fakeDb({ technicianCards: [{ ...W2_CARD, technician_id: 'tech-2' }] }));
       expect(res.labor_cost).toBe(35);
-      expect(res.drive_cost).toBe(11.67);
+      expect(res.drive_cost).toBe(7);
     });
 
     test('gate on, a visit before the first card falls back (never the oldest card)', async () => {
       process.env[GATE] = 'true';
       const res = await calculateJobCost('svc-1', fakeDb({ svc: { ...SVC, scheduled_date: '2025-12-31' } }));
       expect(res.labor_cost).toBe(35);
-      expect(res.drive_cost).toBe(11.67);
+      expect(res.drive_cost).toBe(7);
     });
 
     test('gate on, a W-2 card for a technician with no pay rate: today\'s numbers', async () => {
       process.env[GATE] = 'true';
       const res = await calculateJobCost('svc-1', fakeDb({ technicians: [{ id: 'tech-1', pay_rate: null }] }));
       expect(res.labor_cost).toBe(35);
-      expect(res.drive_cost).toBe(11.67);
+      expect(res.drive_cost).toBe(7);
     });
 
     test('gate on, a visit with no technician: today\'s numbers', async () => {
       process.env[GATE] = 'true';
       const res = await calculateJobCost('svc-1', fakeDb({ svc: { ...SVC, technician_id: null } }));
       expect(res.labor_cost).toBe(35);
-      expect(res.drive_cost).toBe(11.67);
+      expect(res.drive_cost).toBe(7);
     });
   });
 
@@ -407,7 +407,7 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
       delete process.env[GATE];
       const owner = await calculateJobCost('svc-owner', fakeDb({ svc: { ...SVC, id: 'svc-owner' }, record: marked('svc-owner', 36), legs }));
       const other = await calculateJobCost('svc-other', fakeDb({ svc: { ...SVC, id: 'svc-other' }, record: marked('svc-owner', 24), legs }));
-      expect(owner.drive_cost).toBe(11.67);
+      expect(owner.drive_cost).toBe(7);
       expect(other.drive_cost).toBe(0);
     });
   });
@@ -429,7 +429,7 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
     test('before the first card the company labor rate applies', async () => {
       const res = await calculateJobCost('svc-1', fakeDb({ svc: { ...SVC, scheduled_date: '2025-12-31' }, technicianCards: cards, legs: [] }));
       expect(res.labor_cost).toBe(35);
-      expect(res.drive_cost).toBe(11.67);
+      expect(res.drive_cost).toBe(7);
     });
 
     test('a Date from the database reads as its calendar day (local midnight)', async () => {
@@ -459,7 +459,7 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
       const offRes = await calculateJobCost('svc-1', off);
       expect(off.writes.jobCosts[0]).toMatchObject({ charged_on_job_minutes: null, charged_drive_minutes: null });
       expect(offRes.labor_cost).toBe(35);
-      expect(offRes.drive_cost).toBe(11.67);
+      expect(offRes.drive_cost).toBe(7);
       process.env[GATE] = 'true';
       const noCard = fakeDb({ jobCostColumns: COLS, technicianCards: [] });
       await calculateJobCost('svc-1', noCard);

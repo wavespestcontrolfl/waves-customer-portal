@@ -75,8 +75,8 @@ describe('priceDeadAnimalRemoval', () => {
     expect(line).not.toHaveProperty('riding');
     expect(line.detail).toBe(`${tier === 'attic' ? 'Attic search' : 'Easy reach'} - ${minutes} min on site`);
     expect(line.quoteRequired).toBeUndefined();
-    // The stated cost always carries the drive and the admin: there is one price.
-    expect(line.costs.driveMin).toBe(GLOBAL.DRIVE_TIME);
+    // The stated cost always carries the reporting drive and the admin: customer price never moves.
+    expect(line.costs.driveMin).toBe(GLOBAL.REPORTING_DRIVE_MINUTES);
     expect(line.costs.admin).toBe(AREA_ADDONS.adminPerJob);
     expect(line.margin).toBeGreaterThan(0.55);
   });

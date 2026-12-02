@@ -25,6 +25,7 @@ const reconciliation = require('../services/accounting/reconciliation');
 const periods = require('../services/accounting/periods');
 const vendors = require('../services/accounting/vendors');
 const syncBridge = require('../services/accounting/sync-bridge');
+const plaidReconcile = require('../services/accounting/plaid-reconcile');
 
 const router = express.Router();
 
@@ -334,6 +335,15 @@ router.get('/reconciliations', async (req, res) => {
     res.json({ reconciliations });
   } catch (err) {
     fail(res, 'listReconciliations', err);
+  }
+});
+
+router.get('/reconciliations/plaid-balances', async (_req, res) => {
+  try {
+    const snapshots = await plaidReconcile.getPlaidReconciliationSnapshots();
+    res.json(snapshots);
+  } catch (err) {
+    fail(res, 'getPlaidReconciliationSnapshots', err);
   }
 });
 
