@@ -315,7 +315,8 @@ function resolveAttributionCustomerId(row, leadById) {
   if (row.lead_id) {
     const leadInfo = leadById.get(String(row.lead_id));
     if (leadInfo?.deleted) return null;
-    return row.customer_id || (leadInfo ? leadInfo.customerId : null);
+    // Prefer the linked lead's current customer (matches COALESCE(l.customer_id, asa.customer_id) in ad-results.js).
+    return leadInfo?.customerId || row.customer_id || null;
   }
   return row.customer_id || null;
 }
