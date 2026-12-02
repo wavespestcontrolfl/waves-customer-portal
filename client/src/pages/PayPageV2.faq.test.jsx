@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// Pay-page FAQ accordion (GATE_PAY_PAGE_FAQ). The server sends `payFaq: true`
-// only while the gate is on; the client renders nothing without it. Every
+// Pay-page FAQ accordion (always on; switch retired). Every
 // answer restates a fact already on the page — the surcharge percent is
 // derived from the client mirror of the rate, the Zelle question rides only
 // with manualPayOptions, and the panel hides on the settled / paid states.
@@ -94,15 +93,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('pay page — FAQ under the Pay button (GATE_PAY_PAGE_FAQ)', () => {
-  it('renders nothing when the server omits payFaq (gate off)', async () => {
-    stubFetch(payload({ manualPayOptions: { zelle: { recipient: '9415551234' } } }));
-    renderPage();
-    await screen.findByText('Review and pay');
-    expect(FAQ()).toBeNull();
-    expect(screen.queryByText('Payment questions')).not.toBeInTheDocument();
-  });
-
+describe('pay page — FAQ under the Pay button', () => {
   it('renders the card-fee, bank-timing and saved-card questions with the derived surcharge percent', async () => {
     stubFetch(payload({ payFaq: true }));
     renderPage();

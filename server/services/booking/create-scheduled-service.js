@@ -32,12 +32,10 @@
  *    COALESCE(visit payer, customer payer)) and need an owner ruling
  *    before any path adopts them.
  *
- * GATE_BOOKING_STAMPING_CONTRACT (config/feature-gates.js): OFF = no
- * behavioral enrichment — validation plus provenance attribution only
- * (source_action/booking_source, caller values always win), so adopting a
- * call site changes nothing at rest; ON = enrichment stamps apply.
+ * Always applies validation, provenance attribution
+ * (source_action/booking_source, caller values always win), and
+ * catalog-identity snapshot enrichment for missing fields.
  */
-const { isEnabled } = require('../../config/feature-gates');
 
 function contractError(message) {
   const err = new Error(`[booking-contract] ${message}`);
@@ -216,9 +214,7 @@ async function completeScheduledServiceInsert(insertData, { trx, cols, source, a
     else if ('booking_source' in data) data.booking_source = null;
   }
 
-  if (!isEnabled('bookingStampingContract')) return data;
-
-  // ── Gated enrichment ───────────────────────────────────────────────
+  // ── Catalog-identity snapshot enrichment ───────────────────────────
   // Catalog-identity snapshot: rows missing service_key_snapshot /
   // service_category_snapshot are the ones loadStoredDiscountScope
   // (admin-schedule.js) throws on when a scoped recurring discount is

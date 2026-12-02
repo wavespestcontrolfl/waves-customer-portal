@@ -1,23 +1,17 @@
 /**
  * services/booking/create-scheduled-service.js — the booking stamping
- * contract. Contract under test:
- *   - validation is ungated: customer_id (slot-hold escape hatch),
+ * contract (always on; switch retired). Contract under test:
+ *   - validation: customer_id (slot-hold escape hatch),
  *     scheduled_date, source attribution — status is NOT gated here (the
  *     DB CHECK constraint is the one authority)
- *   - gate OFF → no behavioral enrichment; only provenance attribution,
- *     caller values winning
- *   - gate ON → catalog-identity snapshot completion fills ONLY missing
+ *   - provenance attribution: caller values win; input not mutated
+ *   - catalog-identity snapshot completion fills ONLY missing
  *     (undefined or null) fields, never overrides a non-blank stamp, never
  *     guesses on ambiguity; a catalog QUERY
  *     error propagates (inside a trx the statement already aborted it)
  *   - createScheduledService wrapper: plain insert, and opt-in idempotency
  *     via onConflict('idempotency_key').ignore() with null on replay
  */
-
-const mockGates = { bookingStampingContract: false };
-jest.mock('../config/feature-gates', () => ({
-  isEnabled: (g) => !!mockGates[g],
-}));
 
 const {
   completeScheduledServiceInsert,
@@ -77,8 +71,6 @@ const CATALOG = [
   { id: 'svc-1', name: 'Quarterly Pest Control', service_key: 'pest_quarterly', category: 'pest', is_active: true },
   { id: 'svc-2', name: 'Lawn Care', service_key: 'lawn_care', category: 'lawn', is_active: true },
 ];
-
-beforeEach(() => { mockGates.bookingStampingContract = false; });
 
 describe('validation (ungated)', () => {
   const run = (data, opts = {}) => completeScheduledServiceInsert(data, {
@@ -161,15 +153,14 @@ describe('validation (ungated)', () => {
   });
 });
 
-describe('gate OFF — no behavioral enrichment', () => {
-  test('payload passes through untouched except provenance; caller attribution wins; input not mutated', async () => {
+describe('provenance attribution and input immutability', () => {
+  test('caller attribution wins and input payload is not mutated', async () => {
     const input = { ...BASE };
     const out = await completeScheduledServiceInsert(input, {
-      trx: makeConn(CATALOG), cols: COLS, source: { sourceAction: 'admin_ib', bookingSource: 'portal' },
+      trx: makeConn([]), cols: COLS, source: { sourceAction: 'admin_ib', bookingSource: 'portal' },
     });
     expect(out).toEqual({ ...BASE, source_action: 'admin_ib', booking_source: 'portal' });
     expect(input).toEqual(BASE); // no mutation
-    expect(out.service_key_snapshot).toBeUndefined(); // enrichment dark
 
     const stamped = await completeScheduledServiceInsert(
       { ...BASE, source_action: 'caller_says', booking_source: 'phone_call' },
@@ -180,8 +171,7 @@ describe('gate OFF — no behavioral enrichment', () => {
   });
 });
 
-describe('gate ON — catalog-identity snapshot completion', () => {
-  beforeEach(() => { mockGates.bookingStampingContract = true; });
+describe('catalog-identity snapshot completion', () => {
   const run = (data, catalog = CATALOG) => completeScheduledServiceInsert(data, {
     trx: makeConn(catalog), cols: COLS, source: { sourceAction: 'test_lane' },
   });
@@ -436,8 +426,7 @@ describe('createScheduledService wrapper', () => {
 // (service_id absent, snapshots null — the rows that were still being
 // created unlinked) gains a catalog identity, through the same
 // (label, cadence) bridge series generation resolves through.
-describe('admin create-parent adoption — gate ON fixtures', () => {
-  beforeEach(() => { mockGates.bookingStampingContract = true; });
+describe('admin create-parent adoption — always-on fixtures', () => {
   const ADMIN_COLS = { source_action: true, booking_source: true, service_id: true, service_key_snapshot: true, service_category_snapshot: true };
   const ADMIN_CATALOG = [
     { id: 'svc-pq', name: 'Quarterly Pest Control Service', service_key: 'pest_general_quarterly', category: 'pest_control' },

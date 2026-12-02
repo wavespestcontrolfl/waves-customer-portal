@@ -4,7 +4,7 @@
  * 1.4.0 already captures gate codes / access notes / pets / preferences on
  * ~50 calls and NOTHING persisted them — property_preferences sat unwired.
  *
- * Behind GATE_CALL_PROFILE_ENRICHMENT. Rules:
+ * Rules (always on; switches retired):
  *  - property_preferences upsert is admin-edit-preserving: only NULL/empty
  *    columns are filled; free-text columns APPEND with a dated provenance tag
  *    rather than overwrite. An admin's manual value always survives.
@@ -18,7 +18,6 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { isEnabled, callEnrichCodesRequireAniLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
 
 // Pull a gate/lockbox/garage code out of free-form access notes when the model
@@ -133,7 +132,7 @@ function safetyUpdates(existing, facts, callDate) {
   return updates;
 }
 
-// GATE_CALL_ENRICH_CODES_REQUIRE_ANI: the call's far-end number (caller ID on an
+// Caller-ID verification: the call's far-end number (caller ID on an
 // inbound call) must be the customer's PRIMARY phone before the call may write
 // gate / garage / lockbox codes or access notes. The customer id can come from a
 // callback number the caller SPOKE, and a spoken number proves nothing about who
@@ -151,11 +150,11 @@ async function callerPhoneOnFile(customerId, callerPhone) {
 
 // Codes, access notes and the household safety facts (kids/elderly, do-not-
 // spray areas, chemical sensitivity) reach the technician's job card with no
-// office accept, so with GATE_CALL_ENRICH_CODES_REQUIRE_ANI on they are kept
-// only when the caller's own number is on the account: a caller who only SPOKE
-// a customer's number must not file a false "do not spray" or sensitivity note
-// on that account (Codex security #7529). Otherwise both come back null (pets
-// and internal color are unchanged); the office still hears the call.
+// office accept, so they are kept only when the caller's own number is on the
+// account: a caller who only SPOKE a customer's number must not file a false
+// "do not spray" or sensitivity note on that account (Codex security #7529).
+// Otherwise they come back null (pets and internal color are unchanged); the
+// office still hears the call.
 const COMMUNITY_LABEL = 'Community/HOA: ';
 const LOT_SIZE_LABEL = 'Lot size: ';
 const LIVING_SQFT_LABEL = 'Home size: ';
@@ -166,7 +165,7 @@ const DIRECT_COMPETITOR_PAY_RE = /\b(?:pay(?:ing|s)?\s+(?:them|him|her|\w+)|char
 // Lasting non-destructive property facts sourced strictly from persisted V2
 // extraction schema fields (subdivision_or_community, approximate_lot_size_acres,
 // approximate_living_sqft). Appended to property_preferences.special_instructions
-// with provenance, gated by callerVerifiedFacts (GATE_CALL_ENRICH_CODES_REQUIRE_ANI).
+// with provenance, verified by callerVerifiedFacts.
 // Stays strictly inside property_preferences (never touches staff-only home notes).
 function extractLastingPropertyNotes(prop) {
   if (!prop || typeof prop !== 'object') return null;
@@ -258,7 +257,7 @@ function buildInternalNoteSignals(extraction, legacy) {
 }
 
 async function callerVerifiedFacts(customerId, callerPhone, { accessNotes, safety, lastingNotes = null }) {
-  if (!(accessNotes || safety || lastingNotes) || !callEnrichCodesRequireAniLive()) {
+  if (!(accessNotes || safety || lastingNotes)) {
     return { accessNotes, safety, lastingNotes };
   }
   if (await callerPhoneOnFile(customerId, callerPhone)) {
@@ -270,12 +269,12 @@ async function callerVerifiedFacts(customerId, callerPhone, { accessNotes, safet
 
 /**
  * Enrich a customer's profile from a processed call's extraction.
- * `callerPhone` is the call's caller ID (ANI); it matters only with
- * GATE_CALL_ENRICH_CODES_REQUIRE_ANI on.
+ * `callerPhone` is the call's caller ID (ANI); access codes, access notes,
+ * lasting notes, and household safety facts require a match with the
+ * customer's primary phone.
  * @returns {{ applied: string[] }} which fields were written (for the audit log)
  */
 async function enrichFromCall({ customerId, extraction, legacy = null, callCreatedAt = new Date(), callerPhone = null }) {
-  if (!isEnabled('callProfileEnrichment')) return { applied: [], skipped: 'gate_off' };
   if (!customerId || !extraction) return { applied: [] };
   const applied = [];
   const prop = extraction.property || {};

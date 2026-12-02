@@ -348,9 +348,9 @@ entirely whenever null/empty, never serialized as `null`):
   `pestReportV2`, `mosquitoReportV2`, `termiteReportV2`, and `cockroachReportV2`:
   built only when `data.technician.name` is a non-generic technician name
   (`!isGenericTechnicianLabel`). `photoUrl` is populated ONLY when
-  `data.techVisitCard === true` (`GATE_REPORT_TECH_PHOTO === 'true'` and a
-  technician is recorded on the visit), and is `null` whenever that photo gate
-  is off. `verifiedLine` is `'FDACS Applicator Verified'` only when
+  `data.techVisitCard === true` (always on for live web reports when a
+  technician is recorded on the visit; false in PDF/static modes and on
+  technician-less visits). `verifiedLine` is `'FDACS Applicator Verified'` only when
   `data.applicatorFdacsId` is present (already license-expiry and
   identity-snapshot verified by `report-data.js`); `memberBadge` is
   `'WaveGuard <tier> Member'` only for WaveGuard tiers (`Bronze`, `Silver`,
@@ -927,11 +927,10 @@ recipient is the business's own Zelle contact, never customer data. The
 client re-reads this payload on expand / tab re-focus / 45 s cadence and
 keeps every control disabled until a fresh read succeeds; no pre-filled
 transfer link exists for Zelle, so nothing on the page constructs a
-payment URL from the payload. FAQ flag (2026-09-03): with
-GATE_PAY_PAGE_FAQ=true the GET payload carries `payFaq: true` — a display
-flag for the copy-only "Payment questions" accordion under the Pay button;
-no other field changes, no customer or invoice data rides it, and gate off
-⇒ key absent, payload byte-identical — unset the gate to kill it. THIRD-PARTY
+payment URL from the payload. FAQ flag (always on; switch retired 2026-12-01):
+the GET payload always carries `payFaq: true` — a display flag for the
+copy-only "Payment questions" accordion under the Pay button; no customer or
+invoice data rides it. THIRD-PARTY
 BILL-TO WITHDRAWAL (2026-09-12): a combined-visit invoice whose Bill-To moved
 to a payer AFTER the homeowner already held this link keeps a collectible
 status and a NULL `payer_id` — the move is recorded only in its withdrawal
