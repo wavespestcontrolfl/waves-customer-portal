@@ -222,8 +222,6 @@ async function cleanup(db, f) {
     await trx('cancellation_cases').whereIn('customer_id', customerIds).del();
     await trx('service_requests').whereIn('customer_id', customerIds).del();
     await trx('booking_intents').whereIn('customer_id', customerIds).del();
-    const phones = [f.phone, f.foreignPhone, f.cancelPhone].filter(Boolean);
-    if (phones.length) await trx('booking_intents').whereIn('phone', phones).del();
     await trx('job_status_history').whereIn('job_id',
       trx('scheduled_services').select('id').whereIn('customer_id', customerIds)).del();
     await trx('visit_billing_dispositions').whereIn('scheduled_service_id',

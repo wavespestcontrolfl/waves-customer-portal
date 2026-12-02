@@ -31,14 +31,15 @@ async function verifyCustomerMobilePortal(page, ctx) {
   const { baseUrl, artifactDir, waitForFonts } = ctx;
   await seedCustomerSession(page, baseUrl, ctx.customerToken, ctx.customerRefreshToken);
 
-  for (const [tabUrl, label] of [
-    [`${baseUrl}/`, 'customer /'],
-    [`${baseUrl}/?tab=visits`, 'customer visits'],
-    [`${baseUrl}/?tab=billing`, 'customer billing'],
-    [`${baseUrl}/?tab=plan`, 'customer plan'],
+  for (const [tabUrl, label, waitForTab] of [
+    [`${baseUrl}/`, 'customer /', () => page.getByText("Today's visit", { exact: true }).waitFor()],
+    [`${baseUrl}/?tab=visits`, 'customer visits', () => page.getByRole('button', { name: 'Upcoming', exact: true }).waitFor()],
+    [`${baseUrl}/?tab=billing`, 'customer billing', () => page.locator('#billing-payment-methods').waitFor()],
+    [`${baseUrl}/?tab=plan`, 'customer plan', () => page.getByText('Account Options', { exact: true }).waitFor()],
   ]) {
     await page.goto(tabUrl);
-    await page.waitForFunction(() => document.body.innerText.includes('QA') || document.body.innerText.includes('Waves'));
+    await waitForTab();
+    assert.equal(new URL(page.url()).pathname.startsWith('/login'), false, `${label} must stay authenticated`);
     await assertNoMobileOverflow(page, label);
     if (tabUrl === `${baseUrl}/`) {
       await waitForFonts(page);

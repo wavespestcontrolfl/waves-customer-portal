@@ -53,10 +53,19 @@ async function assertBookingRefusals(page, ctx) {
   }), 400);
 }
 
-function pickOfferedSlot(availabilityBody) {
-  for (const day of (availabilityBody?.days || [])) {
-    const slot = (day?.slots || [])[0];
-    if (slot) return { day, slot };
+function pickSharedSlot(primaryAvailability, siblingAvailability) {
+  const siblingByDate = new Map((siblingAvailability?.days || []).map((d) => [d.date, d]));
+  for (const day of (primaryAvailability?.days || [])) {
+    const sibDay = siblingByDate.get(day.date);
+    if (!sibDay) continue;
+    for (const slot of (day?.slots || [])) {
+      const siblingSlot = (sibDay.slots || []).find(
+        (s) => s.start_time === slot.start_time && (s.technician_id || null) === (slot.technician_id || null),
+      );
+      if (siblingSlot?.slot_sig && slot?.slot_sig) {
+        return { day, primarySlot: slot, siblingSlot };
+      }
+    }
   }
   return null;
 }
@@ -73,7 +82,6 @@ async function cleanupBookedVisits(db, fixture, keepVisitIds) {
   }
   await db('self_booked_appointments').whereIn('customer_id', [fixture.customerId, fixture.siblingCustomerId]).del();
   await db('booking_intents').whereIn('customer_id', [fixture.customerId, fixture.siblingCustomerId]).del();
-  await db('booking_intents').where({ phone: fixture.phone }).del();
 }
 
 module.exports = {
@@ -102,22 +110,17 @@ module.exports = {
       const availResponsePromise = page.waitForResponse((res) => res.url().includes('/api/booking/availability') && res.status() === 200);
       await page.getByRole('button', { name: /Find my best times/ }).click();
       const availData = await (await availResponsePromise).json();
-      const picked = pickOfferedSlot(availData);
-      assert.ok(picked, 'Expected /api/booking/availability to return at least one open slot');
-
-      if (picked.day.date !== availData?.days?.[0]?.date && picked.day.fullDate) {
-        await page.getByRole('option', { name: new RegExp(picked.day.fullDate) }).click();
-      }
-      await page.getByRole('button', { name: new RegExp(`^Choose ${picked.slot.start_label}`) }).first().click();
-      await page.getByRole('button', { name: /Continue/ }).click();
-
       const siblingAvail = await json(await page.request.get(`${baseUrl}/api/booking/availability?address=200+Example+Court&city=Parrish&state=FL&zip=34219&service_type=pest_control`, {
         headers: { Authorization: `Bearer ${ctx.customerToken}` },
       }));
-      const siblingSlot = (siblingAvail?.days || [])
-        .find((d) => d.date === picked.day.date)?.slots
-        ?.find((s) => s.start_time === picked.slot.start_time && (s.technician_id || null) === (picked.slot.technician_id || null))
-        || picked.slot;
+      const paired = pickSharedSlot(availData, siblingAvail);
+      assert.ok(paired, 'Expected primary and sibling properties to share at least one offered slot with distinct signatures');
+
+      if (paired.day.date !== availData?.days?.[0]?.date && paired.day.fullDate) {
+        await page.getByRole('option', { name: new RegExp(paired.day.fullDate) }).click();
+      }
+      await page.getByRole('button', { name: new RegExp(`^Choose ${paired.primarySlot.start_label}`) }).first().click();
+      await page.getByRole('button', { name: /Continue/ }).click();
 
       const confirmBtn = page.getByRole('button', { name: 'Confirm booking', exact: true });
       await confirmBtn.waitFor();
@@ -140,15 +143,15 @@ module.exports = {
         .first('id', 'scheduled_date', 'window_start');
       assert.ok(bookedRow, 'Booked visit must persist in scheduled_services linked by self_booking_id');
 
-      // Competing confirm for the exact same slot on the sibling account property must collide (409).
+      // Competing confirm for the exact same slot using the sibling property's own signed offer must collide (409).
       const collision = await json(await page.request.post(`${baseUrl}/api/booking/confirm`, {
         headers: { Authorization: `Bearer ${ctx.customerToken}` },
         data: {
-          slot_date: picked.day.date,
-          slot_start: siblingSlot.start_time,
-          slot_end: siblingSlot.end_time,
-          technician_id: siblingSlot.technician_id || null,
-          slot_sig: siblingSlot.slot_sig,
+          slot_date: paired.day.date,
+          slot_start: paired.siblingSlot.start_time,
+          slot_end: paired.siblingSlot.end_time,
+          technician_id: paired.siblingSlot.technician_id || null,
+          slot_sig: paired.siblingSlot.slot_sig,
           service_id: 'pest_control',
           service_type: 'Pest Control',
           new_customer: {
@@ -171,8 +174,8 @@ module.exports = {
 
       return {
         confirmationCode: confirmed.confirmationCode,
-        bookedDate: picked.day.date,
-        bookedStart: picked.slot.start_time,
+        bookedDate: paired.day.date,
+        bookedStart: paired.primarySlot.start_time,
         collisionCode: collision.code,
       };
     } finally {

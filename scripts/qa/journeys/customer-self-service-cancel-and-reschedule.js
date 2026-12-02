@@ -149,6 +149,14 @@ async function verifySelfServeCancelFlow(page, ctx) {
   assert.equal(reqRows.length, 1, 'CancelFlow must record cancellation service_request');
   const caseRows = await db('cancellation_cases').where({ customer_id: fixture.cancelCustomerId });
   assert.equal(caseRows.length, 1, 'CancelFlow v2 must record cancellation_cases row');
+  const cancelledCustomer = await db('customers').where({ id: fixture.cancelCustomerId }).first('active', 'pipeline_stage', 'churned_at');
+  assert.equal(cancelledCustomer.active, false, 'Target customer must be marked inactive after self-service cancel');
+  assert.equal(cancelledCustomer.pipeline_stage, 'churned', 'Target customer pipeline_stage must move to churned');
+  assert.ok(cancelledCustomer.churned_at, 'Target customer must record churned_at');
+  const cancelledRecurringVisit = await db('scheduled_services')
+    .where({ id: fixture.selfServeRescheduleAppointmentId })
+    .first('status');
+  assert.equal(cancelledRecurringVisit.status, 'cancelled', 'Target customer recurring visit must be cancelled');
   const primaryCustomer = await db('customers').where({ id: fixture.customerId }).first('active');
   assert.equal(primaryCustomer.active, true, 'Primary fixture customer must stay active and untouched');
 }
