@@ -333,54 +333,66 @@ it("opens ?filter=drafts directly on Drafts with a summary banner and 1-tap Send
   );
 });
 
-it("preserves supported deep-link filters such as ?filter=won on mobile mount", async () => {
-  const wonRow = {
+it("opens ?filter=drafts directly on Drafts with banner and neutral Send and Delete buttons on mobile", async () => {
+  const draftRow = {
     ...ESTIMATES[0],
-    id: "won-1",
-    status: "accepted",
-    customerName: "Won Customer",
+    id: "draft-m-1",
+    status: "draft",
+    customerName: "Mobile Draft Customer",
+    monthlyTotal: 45,
   };
   const sentRow = {
     ...ESTIMATES[1],
-    id: "sent-2",
+    id: "sent-m-1",
     status: "sent",
-    customerName: "Still Sent Customer",
+    customerName: "Mobile Sent Customer",
   };
   fetch.mockImplementation(async (url, opts = {}) => {
     const parsed = new URL(String(url), "http://fixture.invalid");
     if (parsed.pathname === "/api/admin/estimates" && (!opts.method || opts.method === "GET")) {
-      return response({ estimates: [wonRow, sentRow], truncated: false });
+      if (parsed.searchParams.get("sentOnly") === "1") {
+        return response({ estimates: [sentRow], truncated: false });
+      }
+      if (parsed.searchParams.get("status") === "draft") {
+        return response({ estimates: [draftRow], truncated: false });
+      }
+      return response({ estimates: [], truncated: false });
+    }
+    return response({ resolved: 0, drafted: 0, sources: [] });
+  });
+
+  renderPage("/admin/pipeline?tab=estimates&filter=drafts", 375);
+  await screen.findByText("Mobile Draft Customer");
+  expect(screen.queryByText("Mobile Sent Customer")).not.toBeInTheDocument();
+  expect(screen.getByTestId("drafts-triage-banner")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  const deleteBtn = screen.getByRole("button", { name: "Delete" });
+  expect(deleteBtn).toBeEnabled();
+  expect(deleteBtn).not.toHaveClass("text-alert-fg");
+});
+
+it("ignores unsupported ?filter= values such as ?filter=won and falls back to all", async () => {
+  const acceptedRow = {
+    ...ESTIMATES[0],
+    id: "accepted-u-1",
+    status: "accepted",
+    customerName: "Accepted Fallback Customer",
+  };
+  const sentRow = {
+    ...ESTIMATES[1],
+    id: "sent-u-1",
+    status: "sent",
+    customerName: "Sent Fallback Customer",
+  };
+  fetch.mockImplementation(async (url, opts = {}) => {
+    const parsed = new URL(String(url), "http://fixture.invalid");
+    if (parsed.pathname === "/api/admin/estimates" && (!opts.method || opts.method === "GET")) {
+      return response({ estimates: [acceptedRow, sentRow], truncated: false });
     }
     return response({ resolved: 0, drafted: 0, sources: [] });
   });
 
   renderPage("/admin/pipeline?tab=estimates&filter=won", 375);
-  await screen.findByText("Won Customer");
-  expect(screen.queryByText("Still Sent Customer")).not.toBeInTheDocument();
-});
-
-it("matches raw status deep-link filters such as ?filter=accepted on desktop", async () => {
-  const acceptedRow = {
-    ...ESTIMATES[0],
-    id: "accepted-1",
-    status: "accepted",
-    customerName: "Accepted Desktop Customer",
-  };
-  const declinedRow = {
-    ...ESTIMATES[1],
-    id: "declined-1",
-    status: "declined",
-    customerName: "Declined Desktop Customer",
-  };
-  fetch.mockImplementation(async (url, opts = {}) => {
-    const parsed = new URL(String(url), "http://fixture.invalid");
-    if (parsed.pathname === "/api/admin/estimates" && (!opts.method || opts.method === "GET")) {
-      return response({ estimates: [acceptedRow, declinedRow], truncated: false });
-    }
-    return response({ resolved: 0, drafted: 0, sources: [] });
-  });
-
-  renderPage("/admin/pipeline?tab=estimates&filter=accepted", 1440);
-  await screen.findByText("Accepted Desktop Customer");
-  expect(screen.queryByText("Declined Desktop Customer")).not.toBeInTheDocument();
+  await screen.findByText("Accepted Fallback Customer");
+  expect(screen.getByText("Sent Fallback Customer")).toBeInTheDocument();
 });

@@ -292,40 +292,10 @@ const CALL_LIST_MATCHERS = {
   call_today: (e) => isCallTodayEstimate(e),
   pick_reason: (e) => isPickReasonEstimate(e),
 };
-const LINKABLE_ESTIMATE_FILTERS = new Set([
-  "all",
-  "action",
-  "drafts",
-  "open",
-  "closed",
-  "archived",
-  "sent",
-  "viewed",
-  "accepted",
-  "declined",
-  "expired",
-  "call_today",
-  "pick_reason",
-  "pricing_risk",
-  "missing_cogs",
-  "low_margin",
-  "risk_type_review",
-  "pricing_warning",
-  "needs_estimate",
-  "ready_to_send",
-  "scheduled",
-  "awaiting",
-  "follow_up",
-  "won",
-  "lost",
-  "sent_group",
-  "follow_up_overdue",
-  "going_cold",
-]);
 function readLinkedEstimateFilter(searchParams) {
   if (searchParams.get("view") === "call_today") return "call_today";
-  const requested = searchParams.get("filter");
-  return requested && LINKABLE_ESTIMATE_FILTERS.has(requested) ? requested : null;
+  if (searchParams.get("filter") === "drafts") return "drafts";
+  return null;
 }
 function estimateDollarTotal(estimate) {
   const candidates = [
@@ -628,18 +598,10 @@ const RISK_FILTER_KEYS = new Set([
   "risk_type_review",
   "pricing_warning",
 ]);
-const RAW_STATUS_FILTERS = new Set([
-  "sent",
-  "viewed",
-  "accepted",
-  "declined",
-  "expired",
-]);
 export function v3ChipMatches(e, chip) {
   if (chip === "all") return true;
   if (Object.hasOwn(CALL_LIST_MATCHERS, chip)) return CALL_LIST_MATCHERS[chip](e);
   if (RISK_FILTER_KEYS.has(chip)) return matchesPricingRiskFilter(e, chip);
-  if (RAW_STATUS_FILTERS.has(chip)) return !e.archivedAt && e.status === chip;
   if (chip === "archived") return !!e.archivedAt;
   if (chip === "drafts") return e.status === "draft" || e.status === "send_failed";
   if (chip === "open")
@@ -679,11 +641,6 @@ function estimateMatchesFilter(e, filter) {
   // funnel/MRR stats; the Archived tab (its own fetch) is where archived
   // rows are browsed, so keep them out of All.
   if (filter === "all") return !e.archivedAt;
-  if (filter === "archived") return !!e.archivedAt;
-  if (filter === "action" || filter === "open" || filter === "closed") {
-    return v3ChipMatches(e, filter);
-  }
-  if (RAW_STATUS_FILTERS.has(filter)) return !e.archivedAt && e.status === filter;
   if (filter === "won")
     return e._class === "won" || (!!e.archivedAt && e.status === "accepted");
   if (filter === "drafts")
@@ -697,25 +654,13 @@ function estimateMatchesFilter(e, filter) {
   return e._class === filter;
 }
 function estimateFilterLabel(filter) {
-  const explicitLabels = {
-    drafts: "Drafts",
-    sent_group: "Sent",
-    follow_up_overdue: "Follow-up overdue",
-    going_cold: "Going cold",
-    call_today: "Call today",
-    pick_reason: "Pick reason",
-    pricing_warning: "Pricing warnings",
-    action: "Action Required",
-    open: "Open",
-    closed: "Closed",
-    archived: "Archived",
-    sent: "Sent",
-    viewed: "Viewed",
-    accepted: "Accepted",
-    declined: "Declined",
-    expired: "Expired",
-  };
-  if (Object.hasOwn(explicitLabels, filter)) return explicitLabels[filter];
+  if (filter === "drafts") return "Drafts";
+  if (filter === "sent_group") return "Sent";
+  if (filter === "follow_up_overdue") return "Follow-up overdue";
+  if (filter === "going_cold") return "Going cold";
+  if (filter === "call_today") return "Call today";
+  if (filter === "pick_reason") return "Pick reason";
+  if (filter === "pricing_warning") return "Pricing warnings";
   return PIPELINE_AND_RISK_FILTERS.find((f) => f.key === filter)?.label;
 }
 function serviceLineFromAuditLine(line) {
