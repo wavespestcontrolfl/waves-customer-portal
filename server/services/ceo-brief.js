@@ -13,6 +13,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { applyAssignable } = require('./technician-eligibility');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
@@ -385,9 +386,7 @@ function summarizeSameDayStops7d(rows) {
   let closedSameDay = 0;
   for (const row of eligible) {
     if (String(row.status).toLowerCase() !== 'completed' || !row.completed_at) continue;
-    const sched = row.scheduled_date instanceof Date
-      ? row.scheduled_date.toISOString().slice(0, 10)
-      : String(row.scheduled_date || '').slice(0, 10);
+    const sched = dateOnlyString(row.scheduled_date) || '';
     if (sched && etDateString(new Date(row.completed_at)) === sched) {
       closedSameDay += 1;
     }
@@ -400,8 +399,7 @@ function summarizeSameDayStops7d(rows) {
 }
 
 function callbackSourceTechLive() {
-  const gates = require('../config/feature-gates');
-  return typeof gates.callbackSourceTechLive === 'function' && gates.callbackSourceTechLive();
+  return Boolean(require('../config/feature-gates').callbackSourceTechLive());
 }
 
 function applyCreditedCallbacks(buckets, creditedCallbacks, techNames) {
@@ -504,7 +502,7 @@ function dateKeyOf(value) {
   if (!value) return null;
   if (value instanceof Date) return Number.isFinite(value.getTime()) ? etDateString(value) : null;
   const raw = String(value).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  if (validDateOnly(raw)) return raw;
   const ms = Date.parse(raw);
   return Number.isFinite(ms) ? etDateString(new Date(ms)) : null;
 }

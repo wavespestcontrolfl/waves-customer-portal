@@ -11,6 +11,7 @@
  */
 
 const defaultDb = require('../models/db');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isAssessmentVisit } = require('./assessment-booking');
@@ -29,13 +30,11 @@ function dedupeKeyForDate(dateEt) {
 
 function dateFromKey(key) {
   const raw = String(key || '').startsWith(DEDUPE_PREFIX) ? String(key).slice(DEDUPE_PREFIX.length) : '';
-  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
+  return validDateOnly(raw) ? raw : null;
 }
 
 function normalizeDateEt(value) {
-  if (!value) return '';
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  return String(value).slice(0, 10);
+  return dateOnlyString(value) || '';
 }
 
 function effectiveQuoteSentMs(row) {

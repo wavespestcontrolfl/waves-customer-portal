@@ -11,6 +11,7 @@
  */
 
 const defaultDb = require('../models/db');
+const { dateOnlyString } = require('../utils/date-only');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isPlanSeriesRow } = require('./recurring-series-cancel-reseed');
@@ -22,9 +23,7 @@ const ALERT_DONE_WHEN = 'handoff_checked_in';
 const ROLLING_WINDOW_DAYS = 1;
 
 function visitOrderTuple(v) {
-  const dateStr = v?.scheduled_date instanceof Date
-    ? v.scheduled_date.toISOString().slice(0, 10)
-    : String(v?.scheduled_date || '').slice(0, 10);
+  const dateStr = dateOnlyString(v?.scheduled_date) || '';
   const completedStr = v?.completed_at ? new Date(v.completed_at).toISOString() : '';
   return `${dateStr}|${String(v?.window_start || '')}|${completedStr}|${String(v?.id || '')}`;
 }
