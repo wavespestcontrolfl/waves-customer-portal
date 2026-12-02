@@ -355,6 +355,12 @@ function formatRawDate(ymd) {
   return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
+function formatUsd(amount) {
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return `$${n.toFixed(2)}`;
+}
+
 function NotClosedOutBody({ alert }) {
   const payload = alert.payload || {};
   const customer = customerLine(alert);
@@ -363,16 +369,24 @@ function NotClosedOutBody({ alert }) {
   const windowLabel = formatRawWindow(payload.window_start, payload.window_end);
   const what = [customer, serviceType].filter(Boolean).join(' · ') || 'A visit';
   const when = [dateLabel, windowLabel].filter(Boolean).join(', ');
+  const unbilledLabel = formatUsd(alert.unbilled_arrived_amount);
   return (
     <div className="text-14 text-ink-primary space-y-1">
       <div>
         <span className="font-medium">{what}</span>
         {when ? ` (${when})` : ''} was still open at 6 PM.
       </div>
+      {unbilledLabel && (
+        <div className="font-medium text-alert-fg tabular-nums">
+          {unbilledLabel} unbilled — tech arrived
+        </div>
+      )}
       <p className="text-ink-secondary">
         {payload.miss_confirmed
           ? 'Marked as a miss. Rebook the customer, then press Done.'
-          : 'Open the job to rebook it or close it out, or say whether it was a miss.'}
+          : unbilledLabel
+            ? 'Open closeout to finish and bill this visit, or say whether it was a miss.'
+            : 'Open the job to rebook it or close it out, or say whether it was a miss.'}
       </p>
     </div>
   );
@@ -398,7 +412,68 @@ const PRETTY_HEADER_LABEL = {
   tech_out_overflow: 'Needs a decision',
 };
 
-export default function AlertCard({ alert, onResolve, onOpenJob, onDecide }) {
+function AlertCardFooter({
+  alert,
+  isNotClosedOut,
+  showOpenJob,
+  showOpenCloseout,
+  canDecide,
+  resolving,
+  deciding,
+  resolveError,
+  onOpenJob,
+  onOpenCloseout,
+  onDecide,
+  onResolve,
+}) {
+  if (!onResolve && !showOpenJob && !showOpenCloseout && !canDecide) return null;
+  const primaryDecision = alert.payload?.miss_confirmed
+    ? { action: 'done', label: 'Done' }
+    : { action: 'confirm_miss', label: 'This was a miss' };
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+      {resolveError && <span className="text-11 text-alert-fg">{resolveError}</span>}
+      {showOpenCloseout && (
+        <Button size="sm" variant="primary" onClick={() => onOpenCloseout(alert)}>
+          Open closeout
+        </Button>
+      )}
+      {showOpenJob && (
+        <Button size="sm" variant="secondary" onClick={() => onOpenJob(alert.job_id)}>
+          Open job
+        </Button>
+      )}
+      {canDecide && (
+        <>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => onDecide(primaryDecision.action)}
+            disabled={!!deciding}
+          >
+            {deciding === primaryDecision.action ? 'Saving…' : primaryDecision.label}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => onDecide('dismiss')}
+            disabled={!!deciding}
+          >
+            {deciding === 'dismiss' ? 'Saving…' : 'Not a miss'}
+          </Button>
+        </>
+      )}
+      {onResolve && !isNotClosedOut && (
+        <Button size="sm" variant="secondary" onClick={onResolve} disabled={resolving}>
+          {resolving ? 'Resolving…' : 'Resolve'}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export default function AlertCard({ alert, onResolve, onOpenJob, onOpenCloseout, onDecide }) {
   const tracking = alert.payload?.source === 'no_show_detector';
   const Body = tracking ? TrackingBody : (TYPE_RENDERERS[alert.type] || GenericBody);
   const [resolving, setResolving] = useState(false);
@@ -408,6 +483,7 @@ export default function AlertCard({ alert, onResolve, onOpenJob, onDecide }) {
   // would close the card and record nothing): `onDecide(alert, 'confirm_miss' |
   // 'dismiss' | 'done')` posts the dispatcher's call; the card drops when it lands.
   const isNotClosedOut = alert.type === NOT_CLOSED_OUT_TYPE;
+  const showOpenCloseout = isNotClosedOut && Number(alert.unbilled_arrived_amount) > 0 && !!(alert.job_id && onOpenCloseout);
   const canDecide = isNotClosedOut && !!onDecide && !!alert.payload?.log_id;
   const [deciding, setDeciding] = useState(null);
 
@@ -464,62 +540,20 @@ export default function AlertCard({ alert, onResolve, onOpenJob, onDecide }) {
         </span>
       </div>
       <Body alert={alert} />
-      {(onResolve || showOpenJob || canDecide) && (
-        <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-          {resolveError && (
-            <span className="text-11 text-alert-fg">{resolveError}</span>
-          )}
-          {showOpenJob && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => onOpenJob(alert.job_id)}
-            >
-              Open job
-            </Button>
-          )}
-          {canDecide && !alert.payload?.miss_confirmed && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => handleDecide('confirm_miss')}
-              disabled={!!deciding}
-            >
-              {deciding === 'confirm_miss' ? 'Saving…' : 'This was a miss'}
-            </Button>
-          )}
-          {canDecide && alert.payload?.miss_confirmed && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => handleDecide('done')}
-              disabled={!!deciding}
-            >
-              {deciding === 'done' ? 'Saving…' : 'Done'}
-            </Button>
-          )}
-          {canDecide && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => handleDecide('dismiss')}
-              disabled={!!deciding}
-            >
-              {deciding === 'dismiss' ? 'Saving…' : 'Not a miss'}
-            </Button>
-          )}
-          {onResolve && !isNotClosedOut && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={handleResolve}
-              disabled={resolving}
-            >
-              {resolving ? 'Resolving…' : 'Resolve'}
-            </Button>
-          )}
-        </div>
-      )}
+      <AlertCardFooter
+        alert={alert}
+        isNotClosedOut={isNotClosedOut}
+        showOpenJob={showOpenJob}
+        showOpenCloseout={showOpenCloseout}
+        canDecide={canDecide}
+        resolving={resolving}
+        deciding={deciding}
+        resolveError={resolveError}
+        onOpenJob={onOpenJob}
+        onOpenCloseout={onOpenCloseout}
+        onDecide={handleDecide}
+        onResolve={onResolve ? handleResolve : null}
+      />
     </Card>
   );
 }

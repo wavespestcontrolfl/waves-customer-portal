@@ -159,6 +159,7 @@ async function applyListwiseRerank(scored) {
       timeoutMs: 5 * 60 * 1000,
       jsonMode: true,
       jsonSchema: RANKING_SCHEMA,
+      cacheTtl: 'none',
       system: 'You are a precise, demanding local-events editor.',
       text: `Rank ALL of these candidate events from the one local readers would be MOST disappointed to learn about only after it happened, down to the least. Judge reader disappointment — rarity, draw, one-time-ness — not category variety. Use every id exactly once.\n\n${lines.join('\n')}`,
     }, { reserveFallbackBudget: true });

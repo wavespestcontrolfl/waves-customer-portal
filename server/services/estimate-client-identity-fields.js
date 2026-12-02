@@ -19,6 +19,7 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'termitePricingKnobs',
   'mistingPricingKnobs',
   'preSlabTermiticidePricingKnobs',
+  'preSlabLargeRulesReplay',
   'trenchingTermiticidePricingKnobs',
   'boraCarePricingKnobs',
   'areaAddOnPricingKnobs',
@@ -90,6 +91,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacyMosquitoWaterFlat',
 ]);
 
+const PRE_SLAB_SERVICE_KEYS = ['preSlabTermiticide', 'pre_slab_termiticide', 'preSlab', 'preSlabTermidor', 'pre_slab_termidor'];
+
 // Deletes every server-owned field from `obj` IN PLACE (plain objects only;
 // arrays and primitives pass through untouched) and returns it.
 function sanitizeClientIdentityFields(obj) {
@@ -98,6 +101,15 @@ function sanitizeClientIdentityFields(obj) {
   if (obj.services?.lawn && typeof obj.services.lawn === 'object' && 'costPlusList' in obj.services.lawn) {
     const { costPlusList: _posted, ...lawn } = obj.services.lawn;
     obj.services = { ...obj.services, lawn };
+  }
+  if (obj.services && typeof obj.services === 'object') {
+    for (const key of PRE_SLAB_SERVICE_KEYS) {
+      const svc = obj.services[key];
+      if (svc && typeof svc === 'object' && 'preSlabLargeRules' in svc) {
+        const { preSlabLargeRules: _discarded, ...cleanSvc } = svc;
+        obj.services = { ...obj.services, [key]: cleanSvc };
+      }
+    }
   }
   return obj;
 }

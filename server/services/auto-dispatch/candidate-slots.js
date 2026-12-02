@@ -122,6 +122,8 @@ const DAY_STOP_COLUMNS = [
   'scheduled_services.service_type',
   'scheduled_services.is_recurring',
   'scheduled_services.is_callback',
+  'scheduled_services.followup_included',
+  'scheduled_services.notes',
   'scheduled_services.service_address_line1',
   'scheduled_services.service_address_line2',
   'scheduled_services.service_address_city',
@@ -188,6 +190,8 @@ function rowToDayStop(r) {
     service_type: r.service_type,
     is_recurring: r.is_recurring,
     is_callback: r.is_callback,
+    followup_included: r.followup_included,
+    notes: r.notes,
     estimated_duration_minutes: r.estimated_duration_minutes,
   };
 }
@@ -210,6 +214,8 @@ function serviceToRouteStop(service, geo, startMin, siblings = [], routeOrder = 
     service_type: service.service_type,
     is_recurring: service.is_recurring,
     is_callback: service.is_callback,
+    followup_included: service.followup_included,
+    notes: service.notes,
     estimated_duration_minutes: service.estimated_duration_minutes,
     window_start: service.window_start,
     window_end: service.window_end,
@@ -217,6 +223,13 @@ function serviceToRouteStop(service, geo, startMin, siblings = [], routeOrder = 
     unitMembers: siblings,
     ...(insertByTime ? { insertByTime: true } : {}),
     ...(insertByTime && Array.isArray(routeOrderIds) ? { routeOrderIds } : {}),
+  };
+}
+
+function arrivalFollowUpOpts(service) {
+  return {
+    ...(service && service.followup_included === true ? { followupIncluded: true } : {}),
+    ...(service && service.notes ? { notes: service.notes } : {}),
   };
 }
 
@@ -376,7 +389,7 @@ async function loadGroupContext(db, service) {
         .whereIn('id', siblingIds)
         .select(
           'id', 'scheduled_date', 'technician_id', 'window_start', 'window_end', 'route_order', 'created_at',
-          'estimated_duration_minutes', 'service_type', 'is_recurring', 'is_callback', 'reservation_policy_version',
+          'estimated_duration_minutes', 'service_type', 'is_recurring', 'is_callback', 'followup_included', 'notes', 'reservation_policy_version',
         ),
       db('service_visits').where({ id: service.visit_id }).first('window_start'),
     ]);
@@ -1770,6 +1783,7 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
       providerTravel: false,
       ...(service.is_recurring === true ? { isRecurring: true } : {}),
       ...(service.is_callback === true ? { isCallback: true } : {}),
+      ...arrivalFollowUpOpts(service),
     } : {}),
     ...(ctx.arrivalSearch === true && ctx.groupContext && canPlaceInRoute(ctx.groupContext.siblings) ? { arrivalInsert: true } : {}),
     // GATE_AUTO_DISPATCH_DAY_RULES (config.dayRules, carried on ctx by

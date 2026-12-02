@@ -7,6 +7,8 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const { plannedWorkMinutes, placedVisitMinutes, newVisitMinutes } = require('../services/scheduling/planning-minutes');
+const { _internals: { rowToDayStop, serviceToRouteStop } } = require('../services/auto-dispatch/candidate-slots');
+const { stopPlanningMinutes } = require('../services/auto-dispatch/route-model');
 const { workDuration } = require('../services/route-reorder-window-fit');
 const { evaluateArrivalPlacement, _internals: { clockOrder, storedOrderStale, buildPlacementTarget } } = require('../services/scheduling/arrival-route');
 const { ROUTE_WRITE_GUARD_COLUMNS } = require('../services/route-reorder');
@@ -31,21 +33,22 @@ describe('planning minutes table', () => {
     estimated_duration_minutes: 60, ...extra });
 
   test.each([
-    // Owner 2026-10-30: quarterly pest plans 35.
+    // Owner 2026-10-30 / 2026-12-02 GPS calibration: quarterly pest plans 35.
     ['Quarterly Pest Control Service', {}, 35],
     ['Pest Control Service', { is_recurring: true }, 35],
-    ['Semiannual Pest Control Service', {}, 35],
-    ['One-Time Pest Control', { is_recurring: true }, 45],
-    ['Pest Control Service', {}, 45],
-    // Owner 2026-11-26 per-service table ("do this").
+    ['Semiannual Pest Control Service', {}, 40],
+    ['One-Time Pest Control', { is_recurring: true }, 40],
+    ['Pest Control Service', {}, 40],
+    // Owner 2026-11-26 / 2026-12-02 GPS-calibrated per-service table.
     ['Bi-Monthly Pest Control Service', {}, 30],
     ['Monthly Pest Control Service', {}, 25],
     ['Every 6 Weeks Lawn Care Service', {}, 25],
-    ['Monthly Lawn Care Service', {}, 25],
+    ['Bi-Monthly Lawn Care Service', {}, 25],
+    ['Monthly Lawn Care Service', {}, 20],
     ['One-Time Lawn Care Service', {}, 25],
     ['Lawn Care', {}, 25],
-    ['Quarterly Pest Control Service', { is_callback: true }, 15],
-    ['Pest Re-Service', {}, 15],
+    ['Quarterly Pest Control Service', { is_callback: true }, 20],
+    ['Pest Re-Service', {}, 20],
     ['Lawn Care Re-Service', {}, 15],
     ['Fire Ant Yard Treatment', {}, 15],
     ['Lawn Insect Spot Treatment', {}, 15],
@@ -53,10 +56,10 @@ describe('planning minutes table', () => {
     ['Lawn Soil Test Service', {}, 15],
     ['Lawn Fertilization & Weed Control', {}, 25],
     ['Rodent Trapping Follow-Up Visit Service', { is_callback: true }, 20],
-    ['Lawn Assessment', {}, 30],
-    ['Waves Assessment', {}, 30],
-    ['Termite Inspection', {}, 30],
-    ['WDO Inspection Service', {}, 45],
+    ['Lawn Assessment', {}, 25],
+    ['Waves Assessment', {}, 25],
+    ['Termite Inspection', {}, 25],
+    ['WDO Inspection Service', {}, 40],
     ['Rodent Control', {}, 30],
     ['Rodent Trapping Service', {}, 45],
     ['Rodent Trapping Follow-Up Visit Service', {}, 20],
@@ -64,8 +67,10 @@ describe('planning minutes table', () => {
     ['Standard Trap-Only Retainer Service', {}, 20],
     ['Termite Bait Station Service', {}, 30],
     ['Termite Spot Treatment Service', {}, 45],
-    ['Cockroach Treatment Service', {}, 40],
+    ['Cockroach Treatment Service', {}, 35],
+    ['Cockroach Treatment Service', { notes: 'Treatment 2 of 2 — included follow-up' }, 15],
     ['German Roach Cleanout Service', {}, 45],
+    ['German Roach Cleanout Service', { followup_included: true }, 20],
     ['German Cockroach Treatment', {}, 45],
     ['Vehicle German Roach Treatment (2 Visits)', {}, 30],
     ['Vehicle Roach Add-On', {}, 30],
@@ -76,15 +81,16 @@ describe('planning minutes table', () => {
     ['Rodent Trapping Follow Up', {}, 20],
     ['Rodent Trapping Follow Up', { is_callback: true }, 20],
     ['Trap-Only Monitoring', {}, 20],
-    ['Palmetto Roach Knockdown', {}, 40],
+    ['Palmetto Roach Knockdown', {}, 35],
     ['Pest Control Every Other Month', {}, 30],
     ['Pest Control Every 2 Months', {}, 30],
-    ['Semiannual Palm Injection Service', {}, 30],
-    ['Flea Control Service', {}, 45],
+    ['Semiannual Palm Injection Service', {}, 25],
+    ['Flea Control Service', {}, 30],
+    ['Flea Control Service', { notes: 'Visit 2 follow-up spray' }, 15],
     ['Mosquito', {}, 30],
     ['Monthly Mosquito Control Service', {}, 30],
-    ['Tree & Shrub Care', {}, 30],
-    ['Bi-Monthly Tree & Shrub Care Service', {}, 30],
+    ['Tree & Shrub Care', {}, 25],
+    ['Bi-Monthly Tree & Shrub Care Service', {}, 25],
   ])('%s %o plans %i minutes', (name, extra, minutes) => {
     expect(plannedWorkMinutes(row(name, extra))).toBe(minutes);
     expect(workDuration(row(name, extra))).toBe(minutes);
@@ -163,7 +169,16 @@ describe('planning minutes table', () => {
     // A signature built from rows missing an input would plan them
     // differently and abort every nightly write as stale.
     expect(ROUTE_WRITE_GUARD_COLUMNS).toEqual(expect.arrayContaining(['service_type', 'is_recurring', 'is_callback',
-      'estimated_duration_minutes', 'window_start', 'window_end']));
+      'followup_included', 'notes', 'estimated_duration_minutes', 'window_start', 'window_end']));
+  });
+
+  test('followup_included package child plans cockroach 2nd stop at 15m even with initial service name', () => {
+    const { plannedWorkMinutes } = require('../services/scheduling/planning-minutes');
+    expect(plannedWorkMinutes({
+      service_type: 'Cockroach Control Service',
+      followup_included: true,
+      preserveCapacity: true,
+    })).toBe(15);
   });
 
   test('existing recurring stops open room a 60-minute charge would not', () => {
@@ -333,10 +348,10 @@ describe('placedVisitMinutes (the visit being placed)', () => {
   test('the table applies when it names the service and the allowance is the legacy hour or less', () => {
     expect(placedVisitMinutes(pest, 60)).toBe(35);
     expect(placedVisitMinutes(pest, 30)).toBe(35);
-    // Owner 2026-11-26 per-service table: every lawn round plans 25.
+    // Owner 2026-11-26 / 2026-12-02 per-service table.
     expect(placedVisitMinutes({ service_type: 'Lawn Care Service', is_recurring: true }, 60)).toBe(25);
-    expect(placedVisitMinutes({ service_type: 'One-Time Pest Control' }, 60)).toBe(45);
-    expect(placedVisitMinutes({ service_type: 'Pest Re-Service' }, 60)).toBe(15);
+    expect(placedVisitMinutes({ service_type: 'One-Time Pest Control' }, 60)).toBe(40);
+    expect(placedVisitMinutes({ service_type: 'Pest Re-Service' }, 60)).toBe(20);
     expect(placedVisitMinutes({ service_type: 'Rodent Control' }, 60)).toBe(30);
   });
 
@@ -446,32 +461,32 @@ describe('placement fit with the placed visit planned (capacity mode)', () => {
 describe('newVisitMinutes (the visit a customer books online; owner 2026-11-09)', () => {
   const { newVisitMinutes } = require('../services/scheduling/planning-minutes');
 
-  test('every service the table names plans at the one-time 45, whatever its cadence', () => {
-    expect(newVisitMinutes('Pest Control', 60)).toBe(45);
-    expect(newVisitMinutes('Quarterly Pest Control Service', 60)).toBe(45);
-    expect(newVisitMinutes('pest_control', 60)).toBe(45);
-    expect(newVisitMinutes('Monthly Lawn Care Service', 60)).toBe(45);
-    expect(newVisitMinutes('Rodent Inspection Service', 60)).toBe(45);
-    expect(newVisitMinutes('termite_bait', 60)).toBe(45);
+  test('every service the table names plans at the one-time 40, whatever its cadence', () => {
+    expect(newVisitMinutes('Pest Control', 60)).toBe(40);
+    expect(newVisitMinutes('Quarterly Pest Control Service', 60)).toBe(40);
+    expect(newVisitMinutes('pest_control', 60)).toBe(40);
+    expect(newVisitMinutes('Monthly Lawn Care Service', 60)).toBe(40);
+    expect(newVisitMinutes('Rodent Inspection Service', 60)).toBe(40);
+    expect(newVisitMinutes('termite_bait', 60)).toBe(40);
     expect(newVisitMinutes('Pest Control', 30)).toBe(30);
   });
 
   // The page's label, a combined hold's mix key and a bare row name read
   // alike: a cadence word in one and not the other never splits offer and check.
   test('the family decides, not the cadence words: every lawn name a page or hold can carry reads alike', () => {
-    expect(newVisitMinutes('Lawn Care (Every 6 weeks)', 60)).toBe(45);
-    expect(newVisitMinutes('Lawn Care', 60)).toBe(45);
-    expect(newVisitMinutes('lawn_care', 60)).toBe(45);
+    expect(newVisitMinutes('Lawn Care (Every 6 weeks)', 60)).toBe(40);
+    expect(newVisitMinutes('Lawn Care', 60)).toBe(40);
+    expect(newVisitMinutes('lawn_care', 60)).toBe(40);
     // Owner 2026-11-26 per-service table: a one-time lawn round is named (25), so it reads like the rest.
-    expect(newVisitMinutes('One-Time Lawn Treatment', 60)).toBe(45);
-    expect(newVisitMinutes('one_time_lawn', 60)).toBe(45);
-    expect(newVisitMinutes('one_time_pest_control', 60)).toBe(45);
+    expect(newVisitMinutes('One-Time Lawn Treatment', 60)).toBe(40);
+    expect(newVisitMinutes('one_time_lawn', 60)).toBe(40);
+    expect(newVisitMinutes('one_time_pest_control', 60)).toBe(40);
   });
 
   test('null keeps the caller\'s catalog: a service the table does not name, a long allowance, or the table off', () => {
-    // Owner 2026-11-26 per-service table: Mosquito and Tree & Shrub are named now.
-    expect(newVisitMinutes('Mosquito', 60)).toBe(45);
-    expect(newVisitMinutes('tree_shrub', 60)).toBe(45);
+    // Owner 2026-11-26 / 2026-12-02 per-service table: Mosquito and Tree & Shrub are named now.
+    expect(newVisitMinutes('Mosquito', 60)).toBe(40);
+    expect(newVisitMinutes('tree_shrub', 60)).toBe(40);
     expect(newVisitMinutes('Wildlife Trapping Service', 60)).toBeNull();
     expect(newVisitMinutes('bed_bug', 60)).toBeNull();
     expect(newVisitMinutes('Pest & Lawn', 60)).toBeNull();
@@ -481,6 +496,40 @@ describe('newVisitMinutes (the visit a customer books online; owner 2026-11-09)'
     delete process.env.GATE_SCHEDULING_CAPACITY;
     expect(newVisitMinutes('Pest Control', 60)).toBeNull();
     process.env.GATE_SCHEDULING_CAPACITY = 'plan';
-    expect(newVisitMinutes('Pest Control', 60)).toBe(45);
+    expect(newVisitMinutes('Pest Control', 60)).toBe(40);
+  });
+});
+
+describe('auto-dispatch stop adapters preserve 2-stop follow-up inputs (PR #9121 R5)', () => {
+  const geo = { lat: 27.44, lng: -82.4 };
+  const baseRow = (service_type, extra = {}) => ({
+    id: 101,
+    customer_id: 202,
+    service_type,
+    estimated_duration_minutes: 60,
+    window_start: '09:00',
+    window_end: '10:00',
+    is_recurring: false,
+    is_callback: false,
+    ...extra,
+  });
+
+  test('German Cockroach included follow-up keeps 20 planned minutes across direct, rowToDayStop, and serviceToRouteStop', () => {
+    const byFlag = baseRow('German Cockroach Treatment', { followup_included: true });
+    expect(plannedWorkMinutes(byFlag)).toBe(20);
+    expect(stopPlanningMinutes(rowToDayStop(byFlag))).toBe(20);
+    expect(stopPlanningMinutes(serviceToRouteStop(byFlag, geo, 540))).toBe(20);
+
+    const byNote = baseRow('German Cockroach Treatment', { notes: 'Visit 2 of 2' });
+    expect(plannedWorkMinutes(byNote)).toBe(20);
+    expect(stopPlanningMinutes(rowToDayStop(byNote))).toBe(20);
+    expect(stopPlanningMinutes(serviceToRouteStop(byNote, geo, 540))).toBe(20);
+  });
+
+  test('Flea/Tick included follow-up keeps 15 planned minutes (not 30) across both adapters', () => {
+    const flea = baseRow('Flea & Tick Treatment', { followup_included: true });
+    expect(plannedWorkMinutes(flea)).toBe(15);
+    expect(stopPlanningMinutes(rowToDayStop(flea))).toBe(15);
+    expect(stopPlanningMinutes(serviceToRouteStop(flea, geo, 540))).toBe(15);
   });
 });

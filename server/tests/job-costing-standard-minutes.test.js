@@ -163,10 +163,10 @@ describe('standard job costing', () => {
         ['Mosquito Misting Service Plan', 25],
         ['Mosquito Misting Plan', 25],
         ['Mosquito Misting Refill', 20],
-        ['Tree & Shrub Service', 30],
-        ['Commercial Tree & Shrub', 30],
-        ['Palm Injection', 30],
-        ['Palm Injection Treatment', 30],
+        ['Tree & Shrub Service', 25],
+        ['Commercial Tree & Shrub', 25],
+        ['Palm Injection', 25],
+        ['Palm Injection Treatment', 25],
         ['WDO Inspection', 35],
         ['WDO Inspection (Real Estate)', 35],
         ['Wood-Destroying Organism Inspection', 35],
@@ -174,10 +174,12 @@ describe('standard job costing', () => {
         ['Lawn Care Wasp Removal', 30],
         ['Bee Removal', 30],
         ['Hornet Nest Removal', 30],
-        ['Cockroach Treatment Service', 40],
-        ['Pest Control — Cockroach Treatment', 40],
+        ['Cockroach Treatment Service', 30],
+        ['Pest Control — Cockroach Treatment', 30],
+        [{ service_type: 'Cockroach Treatment Service', notes: 'Treatment 2 of 2 included' }, 15],
         ['German Roach Cleanout', 45],
         ['German Cockroach Treatment', 45],
+        [{ service_type: 'German Roach Cleanout', followup_included: true }, 20],
         ['Rodent Trapping', 45],
         ['Rodent Trapping Service', 45],
         ['Rodent Trapping Follow-Up Visit', 20],
@@ -188,13 +190,19 @@ describe('standard job costing', () => {
         ['Termite Bait Monitoring', 30],
         ['Quarterly Termite Monitoring', 30],
         ['Commercial Termite Bait Monitoring', 30],
-        ['Flea & Tick Treatment', 45],
-        ['Flea Elimination Package', 45],
-        ['Flea Pest Control', 45],
+        ['Flea & Tick Treatment', 30],
+        ['Flea Elimination Package', 30],
+        ['Flea Pest Control', 30],
+        [{ service_type: 'Flea Elimination Package', notes: 'Visit 2 follow-up' }, 15],
         ['Dead Animal Removal', 45],
         ['Dead Rodent Removal & Odor Treatment', 45],
-        ['Waves Assessment', 30],
+        ['Waves Assessment', 20],
         ['Monthly Lawn Care Service', 20],
+        ['Lawn Care Re-Service', 15],
+        ['Monthly Pest Control Service', 20],
+        ['One-Time Pest Control Service', 30],
+        ['Semiannual Pest Control Service', 30],
+        ['Pest Control Re-Service', 20],
         ['PEST CONTROL', 25],
       ];
       for (const [name, expectedMinutes] of specialtyCases) {
@@ -250,11 +258,93 @@ describe('standard job costing', () => {
       expect(warning).not.toMatch(/cust-1|tech-1/);
       const noEstimate = await cost(fakeDb(withSvc({ ...stale, estimated_duration_minutes: null })));
       expect(noEstimate.labor_cost).toBe(0);
-      // 480 minutes exactly and below stay measured.
+      // 480 minutes exactly and below (within 2x estimate) stay measured.
       const edge = await cost(fakeDb(withSvc({
-        service_type: 'Wildlife Exclusion', actual_start_time: '2026-10-20T10:00:00Z', actual_end_time: '2026-10-20T18:00:00Z',
+        service_type: 'Wildlife Exclusion',
+        estimated_duration_minutes: 240,
+        actual_start_time: '2026-10-20T10:00:00Z',
+        actual_end_time: '2026-10-20T18:00:00Z',
       })));
       expect(edge.laborHours).toBe(8);
+    });
+
+    test('big-job clock-span sanity guard catches implausibly short (<10m) and inflated (>max(120, 2x)) spans', async () => {
+      // Measured 4m on a 180m scheduled Exclusion -> falls back to 180m ($105 at $35/h).
+      const tooShort = await cost(fakeDb(withSvc({
+        service_type: 'Rodent Exclusion Service',
+        estimated_duration_minutes: 180,
+        actual_start_time: '2026-10-20T14:00:00Z',
+        actual_end_time: '2026-10-20T14:04:00Z',
+      })));
+      expect(tooShort.laborHours).toBe(3);
+      expect(tooShort.labor_cost).toBe(105);
+
+      // Measured 300m on a 120m scheduled Exclusion (<= 480m stale ceiling, > 2x*120=240m) -> falls back to 120m ($70).
+      const tooLong = await cost(fakeDb(withSvc({
+        service_type: 'Rodent Exclusion Service',
+        estimated_duration_minutes: 120,
+        actual_start_time: '2026-10-20T10:00:00Z',
+        actual_end_time: '2026-10-20T15:00:00Z',
+      })));
+      expect(tooLong.laborHours).toBe(2);
+      expect(tooLong.labor_cost).toBe(70);
+
+      // Measured 95m on a bare 60m default stays trusted (95 <= max(120, 60*2) = 120).
+      const plausible = await cost(fakeDb(withSvc({
+        service_type: 'Rodent Exclusion Service',
+        estimated_duration_minutes: 60,
+        actual_start_time: '2026-10-20T14:00:00Z',
+        actual_end_time: '2026-10-20T15:35:00Z',
+      })));
+      expect(plausible.labor_cost).toBe(55.42); // 95/60 * 35
+
+      // Authoritative operator correction still beats the guard even if small/large.
+      const override = await cost(fakeDb(withSvc({
+        service_type: 'Rodent Exclusion Service',
+        estimated_duration_minutes: 180,
+        actual_start_time: '2026-10-20T14:00:00Z',
+        actual_end_time: '2026-10-20T14:04:00Z',
+      })), { overrideLaborMinutes: 6 });
+      expect(override.laborHours).toBe(0.1);
+
+      // Combined-closeout packet allocation (<10m on a 60m exclusion) is never inflated to 60m.
+      const allocated = await cost(fakeDb(withSvc({
+        service_type: 'Rodent Exclusion Service',
+        estimated_duration_minutes: 60,
+        actual_start_time: '2026-10-20T14:00:00Z',
+        actual_end_time: '2026-10-20T14:05:00Z',
+      })), { allocatedLaborMinutes: 5 });
+      expect(allocated.laborHours).toBe(0.08);
+      expect(allocated.labor_cost).toBe(2.92);
+
+      // Stale >480m ceiling still catches oversized allocations on completed big jobs.
+      const staleAllocated = await cost(fakeDb(withSvc({
+        service_type: 'Rodent Exclusion Service',
+        estimated_duration_minutes: 120,
+      })), { allocatedLaborMinutes: 600 });
+      expect(staleAllocated.laborHours).toBe(2);
+      expect(staleAllocated.labor_cost).toBe(70);
+
+      // Recorded job time_entries (150m on a 60m exclusion) stay authoritative vs lifecycle clock spans.
+      const timeEntryRecorded = await cost(fakeDb({
+        ...withSvc({
+          service_type: 'Rodent Exclusion Service',
+          estimated_duration_minutes: 60,
+          actual_start_time: '2026-10-20T14:00:00Z',
+          actual_end_time: '2026-10-20T16:30:00Z',
+        }),
+        time_entries: [{ job_id: 'svc-1', entry_type: 'job', status: 'closed', duration_minutes: 150 }],
+      }));
+      expect(timeEntryRecorded.laborHours).toBe(2.5);
+      expect(timeEntryRecorded.labor_cost).toBe(87.5);
+    });
+
+    test('bi-monthly pest (25m) and full lawn fertilization & weed control (20m) stay on their own standards', async () => {
+      const biMonthly = await cost(fakeDb(withSvc({ service_type: 'Bi-Monthly Pest Control Service' })));
+      expect(biMonthly.labor_cost).toBe(14.58); // 25/60 * 35
+
+      const fertWeed = await cost(fakeDb(withSvc({ service_type: 'Lawn Fertilization & Weed Control' })));
+      expect(fertWeed.labor_cost).toBe(11.67); // 20/60 * 35
     });
   });
 

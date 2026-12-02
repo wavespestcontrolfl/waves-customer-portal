@@ -71,7 +71,7 @@ import {
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { CollapsibleExtras, CollapsibleWrapUp, LastTechHandoffStrip, StopClockBadge, handoffFromContext } from './FastCompleteSpeedParts';
+import { CollapsibleExtras, CollapsibleWrapUp, LastTechHandoffStrip, StagedSheetBody, StopClockBadge, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
@@ -404,6 +404,7 @@ function contextFrom(data, service) {
     rows: monthRows(data, products, lastVisit),
     lastVisit,
     lastTechHandoff: handoffFromContext(data),
+    undoSend: undoSendFromContext(data),
     lastPalms: lastPalmsFrom(data),
     lastVisitPhotos: lastPhotosFrom(data?.lastVisitPhotos),
     warnings: normalizedContextWarnings(data),
@@ -711,7 +712,9 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
   const titleId = useId();
   const base = `/admin/dispatch/${service?.id}`;
   const ctx = useTreeShrubContext({ base, request, service });
-  const submission = useFastCompleteSubmit({ base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service) });
+  const submission = useFastCompleteSubmit({
+    base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'tree_shrub', stageLoading: stageWaitingForContext(ctx, service),
+  });
   const { submitting, done } = submission;
   // A recorded dictation clip is still being taken or transcribed. The full
   // form is another page and carries nothing over, so Full form and "+ Other
@@ -732,7 +735,7 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
   }, [submitting, wrapChecking, done, ctx.blockedReason, submission.failure, onClose, onCompleted]);
   const { requestClose: close, frameProps } = useFastCompleteCloseGuard({
     blocked: submitting || wrapChecking,
-    skipWhen: [done, ctx.blockedReason, submission.failure, submission.unverified, submission.refusal, ctx.loading, ctx.loadError],
+    skipWhen: [done, ctx.blockedReason, submission.failure, submission.unverified, submission.refusal, submission.staged, ctx.loading, ctx.loadError],
     onClose: closeNow,
   });
   closeRef.current = close;
@@ -773,7 +776,11 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
     );
   }
   if (stop) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">{stop}</ActionFeedback>;
-  return <TreeShrubForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={onWrapChecking} />;
+  return (
+    <StagedSheetBody submission={submission}>
+      <TreeShrubForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={onWrapChecking} />
+    </StagedSheetBody>
+  );
 }
 
 function TreeShrubForm({ service, request, ctx, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, onWrapChecking }) {
@@ -824,7 +831,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const removeBlocked = (blockedRows) => blockedRows.forEach((row) => products.updateRow(row.productId, { active: false }));
   // Yearly neonicotinoid cap: no ctx.neonicCap (not loaded, or the read failed) = no line and no warning. Warning only — /complete does not refuse.
   const neonicCap = useMemo(() => evaluateNeonicCap(ctx.neonicCap, rows), [ctx.neonicCap, rows]);
-  const missingReason = missingRequirement({ form, rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending });
+  const previewGuard = usePreviewGuardCheck(ctx, locked);
+  const missingReason = previewGuard.missingReason(missingRequirement({ form, rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending }));
   const advisoryWarnings = closeoutWarnings({ form, rows, slots: photos.slots, ctx, pestCheck, neonicCap });
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the photos and note.
@@ -966,6 +974,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           </div>
         )}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
+        {previewGuard.control}
       </div>
       <CompleteFooter
         submission={wrapUp.lock(submission)}

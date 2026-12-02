@@ -1,5 +1,5 @@
-// Helpers for FocusedBoxMic (the one Waves mic on every staff multi-line text box,
-// GATE_DICTATION_EVERY_BOX): which boxes get the mic, and how dictated words go
+// Helpers for FocusedBoxMic (the one Waves mic on every staff multi-line text
+// box): which boxes get the mic, and how dictated words go
 // into a box the mic does not own. Pure DOM, no React.
 
 // A textarea shorter than this reads as one line: the corner mic would sit on its text.

@@ -273,4 +273,24 @@ describe('visit not closed out card', () => {
     expect(screen.getByRole('button', { name: 'Resolve' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Not a miss' })).toBeNull();
   });
+
+  it('shows unbilled arrived callout and Open closeout button when enriched, and omits them otherwise', () => {
+    const onOpenCloseout = vi.fn();
+    const enriched = {
+      ...card(),
+      unbilled_arrived_amount: 125,
+      closeout_url: '/admin/dispatch?tab=schedule&date=2026-09-29&completeService=visit-1',
+    };
+    const { rerender } = render(
+      <AlertCard alert={enriched} onOpenJob={vi.fn()} onOpenCloseout={onOpenCloseout} onDecide={vi.fn()} />,
+    );
+    expect(screen.getByText('$125.00 unbilled — tech arrived')).toBeTruthy();
+    const closeoutBtn = screen.getByRole('button', { name: 'Open closeout' });
+    fireEvent.click(closeoutBtn);
+    expect(onOpenCloseout).toHaveBeenCalledWith(enriched);
+
+    rerender(<AlertCard alert={card()} onOpenJob={vi.fn()} onOpenCloseout={onOpenCloseout} onDecide={vi.fn()} />);
+    expect(screen.queryByText(/unbilled — tech arrived/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open closeout' })).toBeNull();
+  });
 });

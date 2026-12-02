@@ -43,7 +43,7 @@ function adminAuthHeaders() {
     : { "Content-Type": "application/json" };
 }
 
-export default function DispatchBoardPage() {
+export default function DispatchBoardPage({ onOpenCloseout: onOpenCloseoutProp = null } = {}) {
   const feedbackRetryEnabled =
     typeof window !== "undefined" &&
     new URLSearchParams(window.location.search).get("feedback") === "1";
@@ -71,6 +71,28 @@ export default function DispatchBoardPage() {
   const handleSelectJob = useCallback(
     (id) => setSelectedJobId(id),
     [setSelectedJobId],
+  );
+
+  const handleOpenCloseout = useCallback(
+    (alert) => {
+      if (!alert?.job_id) return;
+      if (typeof onOpenCloseoutProp === "function") {
+        onOpenCloseoutProp(alert);
+        return;
+      }
+      const expectedPrefix = "/admin/dispatch?tab=schedule&";
+      const closeoutUrl = typeof alert.closeout_url === "string" && alert.closeout_url.startsWith(expectedPrefix)
+        ? alert.closeout_url
+        : (() => {
+            const params = new URLSearchParams({ tab: "schedule" });
+            const rawDate = String(alert.scheduled_date || alert.payload?.scheduled_date || "").slice(0, 10);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) params.set("date", rawDate);
+            params.set("completeService", String(alert.job_id));
+            return `/admin/dispatch?${params.toString()}`;
+          })();
+      if (typeof window !== "undefined") window.location.assign(closeoutUrl);
+    },
+    [onOpenCloseoutProp],
   );
 
   const handleCloseJob = useCallback(
@@ -248,6 +270,7 @@ export default function DispatchBoardPage() {
         right={(
           <ActionQueuePane
             onOpenJob={handleSelectJob}
+            onOpenCloseout={handleOpenCloseout}
             feedbackRetryEnabled={feedbackRetryEnabled}
           />
         )}

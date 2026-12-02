@@ -9,13 +9,17 @@ import {
   FastActivitySection,
   LastTechHandoffStrip,
   NoteStarterChips,
+  PreviewGuardNotice,
+  StagedSheetBody,
   StopClockBadge,
+  UndoSendCountdownBar,
   activityCompletionFields,
   activityObservationText,
   applyActivityChoice,
   applyFindingChip,
   buildFindingSentence,
   toggleNoteSentence,
+  usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 
 afterEach(() => {
@@ -229,5 +233,90 @@ describe('LastTechHandoffStrip', () => {
     );
     const note = screen.getByRole('note', { name: 'Last technician note' });
     expect(note.textContent).toBe('Last visit (Nov 18 · Adam): Watched ants near back lanai slider.');
+  });
+});
+
+describe('UndoSendCountdownBar, StagedSheetBody & Tech #2 Preview Guard', () => {
+  test('renders 60s hold bar with Undo / Edit and Send now, plus failed state retry', () => {
+    const onCancel = vi.fn();
+    const onFlush = vi.fn();
+    const { rerender } = render(
+      <UndoSendCountdownBar
+        staged={{ id: 'stg-1', status: 'pending', sendAfter: new Date(Date.now() + 30000).toISOString() }}
+        onCancel={onCancel}
+        onFlush={onFlush}
+      />,
+    );
+    expect(screen.getByRole('status', { name: 'Undo send countdown' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo / Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send now' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onFlush).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <UndoSendCountdownBar
+        staged={{ id: 'stg-1', status: 'failed', lastError: 'Missing station reading' }}
+        onCancel={onCancel}
+        onFlush={onFlush}
+        error="Missing station reading"
+      />,
+    );
+    expect(screen.getByText('Missing station reading')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Back to edit' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send now' })).toBeNull();
+  });
+
+  test('StagedSheetBody keeps the same form mounted and preserves typed edits across Undo', () => {
+    function FormInput() {
+      const [val, setVal] = useState('');
+      return <input aria-label="Tech note" value={val} onChange={(e) => setVal(e.target.value)} />;
+    }
+
+    const { rerender } = render(
+      <StagedSheetBody submission={{ staged: null }}>
+        <FormInput />
+      </StagedSheetBody>,
+    );
+    const input = screen.getByLabelText('Tech note');
+    fireEvent.change(input, { target: { value: 'Sprayed exterior fence' } });
+    expect(input.value).toBe('Sprayed exterior fence');
+
+    rerender(
+      <StagedSheetBody submission={{ staged: { id: 'stg-1', status: 'pending', sendAfter: new Date(Date.now() + 20000).toISOString() }, cancelStaged: vi.fn(), flushStaged: vi.fn() }}>
+        <FormInput />
+      </StagedSheetBody>,
+    );
+    expect(screen.getByLabelText('Tech note').parentElement.className).toContain('tech-visit-staged-hidden');
+
+    rerender(
+      <StagedSheetBody submission={{ staged: null }}>
+        <FormInput />
+      </StagedSheetBody>,
+    );
+    expect(screen.getByLabelText('Tech note')).toBe(input);
+    expect(screen.getByLabelText('Tech note').value).toBe('Sprayed exterior fence');
+  });
+
+  test('PreviewGuardNotice & usePreviewGuardCheck enforce 30-day review when directAllowed is false', () => {
+    function Harness({ ctx }) {
+      const guard = usePreviewGuardCheck(ctx, false);
+      return (
+        <div>
+          <PreviewGuardNotice ctx={ctx} />
+          {guard.control}
+          <span data-testid="reason">{guard.missingReason('')}</span>
+        </div>
+      );
+    }
+
+    const { rerender } = render(<Harness ctx={{ undoSend: { enabled: true, directAllowed: false } }} />);
+    expect(screen.getByRole('note', { name: 'New technician preview guard' })).toBeTruthy();
+    expect(screen.getByTestId('reason').textContent).toBe('Confirm report details reviewed above before sending.');
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByTestId('reason').textContent).toBe('');
+
+    rerender(<Harness ctx={{ undoSend: { enabled: true, directAllowed: true } }} />);
+    expect(screen.queryByRole('note', { name: 'New technician preview guard' })).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
   });
 });

@@ -127,7 +127,7 @@ function pestOutline(input) {
       turf: { turfType: null, label: null, confidence: null, mixed: false },
       jurisdictionRule: { jurisdiction_id: 'sarasota_county_fl', version: 'rule-v1' },
       templateVersion: 'template-v1',
-      contentLibraryVersion: 'pest-v1-copy-1',
+      contentLibraryVersion: 'pest-v1-copy-2',
       protocolVersion: null,
       productRegistryVersion: 'products-v1',
     },
@@ -228,7 +228,7 @@ describe('Pest Control outline routes', () => {
       const body = await res.json();
       expect(body.meta).toEqual({
         templateVersion: 'template-v1',
-        contentLibraryVersion: 'pest-v1-copy-1',
+        contentLibraryVersion: 'pest-v1-copy-2',
         protocolVersion: null,
         productRegistryVersion: 'products-v1',
       });
@@ -249,7 +249,7 @@ describe('Pest Control outline routes', () => {
       protocol_track: 'pest_control',
       turf_type: null,
       mixed_turf_flag: false,
-      content_library_version: 'pest-v1-copy-1',
+      content_library_version: 'pest-v1-copy-2',
       protocol_version: null,
       product_registry_version: 'products-v1',
       template_version: 'template-v1',

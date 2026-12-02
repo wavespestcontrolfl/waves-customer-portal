@@ -285,6 +285,15 @@ describe('1099 list', () => {
     expect(r.payees[0].needs_1099).toBe(true);
   });
 
+  test('personal_card is excluded as card while owner_paid stays reportable on 1099s', () => {
+    const r = ws.build1099List(2026, [
+      row({ expense_id: 'pc1', amount: 2500, payment_method: 'personal_card', vendor_name: 'Card Helper', bank_text: 'Card Helper', line: '11' }),
+      row({ expense_id: 'op1', amount: 2500, payment_method: 'owner_paid', vendor_name: 'Cash Helper', bank_text: 'Cash Helper', line: '11' }),
+    ]);
+    expect(r.payees.map((p) => p.name)).toEqual(['Cash Helper']);
+    expect(r.left_out.by_channel.card.total).toBe(2500);
+  });
+
   test('splits 1099-MISC Box 1 rent (line 20b), catches non-card/ACH line 8/21 services, separates P2P app review, and distinguishes attorney vs CPA on line 17', () => {
     const r = ws.build1099List(2026, [
       row({ expense_id: 'r1', amount: 2500, vendor_name: 'Zelle money sent to Jordan Landlord', bank_text: 'Zelle money sent to Jordan Landlord', line: '20b', category: 'Rent' }),

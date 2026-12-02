@@ -2356,6 +2356,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
     // only — inbound email must never out-rank the drafting rules (prompt injection).
     const result = await dispatchWithFallback(MODELS.TEXT_POLICIES.customerCopy, {
       laneId: 'email_reply',
+      cacheTtl: 'none',
       system: prompt.system,
       text: prompt.text,
       jsonMode: false,

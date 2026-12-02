@@ -282,6 +282,12 @@ function CashFlowView({ data }) {
             <TR className="bg-zinc-50"><TD colSpan={2} className="font-semibold text-zinc-700">Operating Activities</TD></TR>
             <MoneyRow label="Net Income" amount={data.operating.net_income_cents} />
             <MoneyRow label="Non-Cash Depreciation Add-Back" amount={data.operating.depreciation_addback_cents} />
+            {Boolean(data.operating.disposal_gain_loss_adjustment_cents) && (
+              <MoneyRow label="Loss / (Gain) on Fixed Asset Disposals" amount={data.operating.disposal_gain_loss_adjustment_cents} />
+            )}
+            {Boolean(data.operating.owner_contributed_expense_adjustment_cents) && (
+              <MoneyRow label="Non-Cash Owner-Paid Expenses" amount={data.operating.owner_contributed_expense_adjustment_cents} />
+            )}
             {data.operating.working_capital.map((w) => (
               <MoneyRow key={w.code} code={w.code} label={w.name} amount={w.amount_cents} />
             ))}

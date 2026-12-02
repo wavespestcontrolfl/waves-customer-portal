@@ -65,6 +65,7 @@ import { useGlassSurface } from '../glass/glass-engine';
 import VisitPrepPhotoSheet from '../components/visit-prep/VisitPrepPhotoSheet';
 import VisitPrepGuidance from '../components/portal/VisitPrepGuidance';
 import AppliedProductsCard from '../components/portal/AppliedProductsCard';
+import ProgramGuideAction from '../components/portal/ProgramGuideAction';
 import useSheetViewport from '../hooks/useSheetViewport';
 import { celsiusCapTip } from '../lib/celsiusCapCopy';
 import { deriveIrrigationInchesPerWeek, describeRuntimeBasis, DAY_ALIASES, MAX_RUN_MINUTES, OWNER_HEAD_RATE_IN_PER_HR } from '@waves/irrigation-runtime';
@@ -13509,8 +13510,17 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                             </div>
                           </div>
                         )}
-                        {typeof onSwitchTab === 'function' && (
-                          <div style={{ marginTop: 12 }}>
+                        <div style={{ marginTop: 12, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                          <ProgramGuideAction
+                            serviceId={svc.id}
+                            selectedProperty={selectedProperty}
+                            customer={customer}
+                            nextService={nextService}
+                            upcomingServices={upcomingServices}
+                            onSwitchTab={onSwitchTab}
+                            buttonStyle={secondaryButton}
+                          />
+                          {typeof onSwitchTab === 'function' && (
                             <button
                               type="button"
                               onClick={() => onSwitchTab('documents')}
@@ -13525,8 +13535,8 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                               <Icon name="flask" size={14} strokeWidth={2} />
                               <span>View applied products &amp; labels</span>
                             </button>
-                          </div>
-                        )}
+                          )}
+                        </div>
                         {/* Lawn health detail moved here from the home page
                             (owner 2026-07-15). hasLawnCare guards it — a
                             tier-entitlement padded lawn row without real
@@ -14627,10 +14637,8 @@ function ServiceTracker({ currentEntry = null, savedScope = false, selectedPrope
         {(weather || (tracker.rainChance != null && tracker.rainChance >= 40)) && (
           <div style={{ fontSize: 14, color: B.textBody, fontFamily: FONTS.ui, textAlign: 'right' }}>
             {weather && <>{weather.temp}°F</>}
-            {/* Gated rain chip (tracker.rainChance rides the payload only when
-                GATE_CUSTOMER_RAIN_CHIP is on): at ≥40% show the specific
-                chance; otherwise fall back to today's forecast-string caption
-                so the gate-off behavior is unchanged. */}
+            {/* Rain chip (tracker.rainChance): at ≥40% show the specific
+                chance; otherwise fall back to the forecast-string caption. */}
             {tracker.rainChance != null && tracker.rainChance >= 40 ? (
               <div style={{ fontSize: 14, color: B.textCaption, marginTop: 2 }}>
                 {tracker.rainChance}% chance of rain — your tech may adjust timing if needed

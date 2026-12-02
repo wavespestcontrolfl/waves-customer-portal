@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { createPortal } from "react-dom";
 import { Mic, MicOff } from "lucide-react";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
-import { checkEveryBoxDictation, refreshEveryBoxDictation } from "../../hooks/serverDictation";
+import { checkServerDictation, refreshServerDictation } from "../../hooks/serverDictation";
 import { readToken } from "../../hooks/useServerDictationMode";
 import { setDictationPending } from "../../hooks/dictationPending";
 import { LiveWordsBubble, RecordingStatusPill } from "../tech/DictationButton";
@@ -10,7 +10,7 @@ import { useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageDa
 import { boxFits, canAcceptDictatedText, insertDictatedText, isBoxOpen, isEligibleBox, isSingleLineInput, readSelection } from "../../lib/dictationInsert";
 
 // One Waves mic for every staff multi-line text box that has none of its own
-// (GATE_DICTATION_EVERY_BOX). AdminLayoutV2 mounts it once. While an eligible
+// (GATE_SERVER_DICTATION). AdminLayoutV2 mounts it once. While an eligible
 // box has focus, a small mic sits inside its bottom-right corner; a tap records
 // a clip, our server transcribes it (the same route and word list as every other
 // staff mic), and the words go in at the caret the box had at the tap.
@@ -39,20 +39,20 @@ const RECHECK_MS = 5 * 60 * 1000;
  * gate off reaches an open session without a reload. A failed check turns it off (fail closed).
  * Nothing renders until the server says yes.
  */
-function useEveryBox() {
+function useServerDictation() {
   const [on, setOn] = useState(false);
   useEffect(() => {
     const token = readToken();
     if (!token) return undefined;
     let disposed = false;
     let checkedAt = Date.now();
-    checkEveryBoxDictation(token).then((yes) => {
+    checkServerDictation(token).then((yes) => {
       if (!disposed) setOn(yes === true);
     });
     const recheck = () => {
       if (document.visibilityState === "hidden" || Date.now() - checkedAt < RECHECK_MS) return;
       checkedAt = Date.now();
-      refreshEveryBoxDictation(token).then((answer) => {
+      refreshServerDictation(token).then((answer) => {
         // Fail closed: a check that could not reach the server turns the mic off until the next one.
       if (!disposed) setOn(answer === true);
       });
@@ -490,6 +490,6 @@ function FocusedBoxMicInner() {
 }
 
 export default function FocusedBoxMic() {
-  const everyBox = useEveryBox();
-  return everyBox ? <FocusedBoxMicInner /> : null;
+  const available = useServerDictation();
+  return available ? <FocusedBoxMicInner /> : null;
 }

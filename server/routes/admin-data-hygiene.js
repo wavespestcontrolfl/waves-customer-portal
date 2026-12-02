@@ -23,12 +23,14 @@ const {
   NORMALIZATION_FIELDS,
 } = require('../services/data-hygiene/auto-apply');
 
+const integrityPhase3 = () => require('../services/data-hygiene/integrity-phase3');
+
 // 2026-08-25 role lockdown: hygiene scans and proposal approve/reject
 // mutate customer data and back an owner-only surface — admin role only.
 router.use(adminAuthenticate, requireAdmin);
 
 const ALLOWED_STATUSES = new Set(['pending', 'auto_applied', 'approved', 'rejected', 'superseded', 'stale', 'reverted', 'all']);
-const ALLOWED_PHASES = new Set(['normalization', 'extraction']);
+const ALLOWED_PHASES = new Set(['normalization', 'extraction', 'integrity_phase3']);
 const PROPERTY_PREF_APPLY_FIELDS = new Set([
   'contact_preference',
   'neighborhood_gate_code',
@@ -131,6 +133,9 @@ router.post('/scan', async (req, res, next) => {
     const phases = normalizePhases(req.body?.phases);
     if (phases.includes('extraction') && !isEnabled('dataHygieneExtraction')) {
       return res.status(403).json({ error: 'Data Hygiene extraction is disabled' });
+    }
+    if (phases.includes('integrity_phase3') && !integrityPhase3().live()) {
+      return res.status(409).json({ error: 'Integrity Phase 3 proposals are disabled' });
     }
 
     const result = await runScan({
@@ -263,6 +268,17 @@ router.post('/proposals/:id/approve', async (req, res, next) => {
         const refreshed = await trx('data_hygiene_proposals').where({ id: proposal.id }).first();
         return { __outcome: outcome, proposal: refreshed };
       }
+      if (integrityPhase3().canApplyIntegrityPhase3(proposal)) {
+        const applied = await integrityPhase3().applyIntegrityPriceFixProposal({
+          trx,
+          proposal,
+          reviewerId: req.technicianId,
+        });
+        return {
+          __outcome: applied.outcome,
+          proposal: applied.proposal,
+        };
+      }
       if (!canApplyProposal(proposal)) {
         const err = new Error('This proposal type is not allowlisted for apply yet');
         err.status = 422;
@@ -382,6 +398,14 @@ router.post('/proposals/:id/revert', requireAdmin, async (req, res, next) => {
         throw err;
       }
       if (canApplyNormalization(proposal)) {
+        return revertNormalizationProposal({ trx, proposal, revertedBy: req.technicianId });
+      }
+      if (integrityPhase3().canApplyIntegrityPhase3(proposal)) {
+        if (!integrityPhase3().live()) {
+          const err = new Error('Integrity Phase 3 proposals are turned off');
+          err.status = 409;
+          throw err;
+        }
         return revertNormalizationProposal({ trx, proposal, revertedBy: req.technicianId });
       }
       if (!canApplyProposal(proposal)) {
@@ -525,30 +549,88 @@ function canApplyNormalization(proposal) {
 
 const TERMINAL_VISIT_STATUSES = ['cancelled', 'skipped', 'no_show', 'rescheduled', 'completed'];
 
+function visitBusyRetryError() {
+  const err = new Error('Visit is currently busy with billing; retry revert in a moment');
+  err.status = 409;
+  err.code = 'VISIT_BUSY_RETRY';
+  return err;
+}
+
+async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
+  const { tryAcquireScheduledInvoiceMintLock } = require('../services/scheduled-invoice-mint');
+  if (!(await tryAcquireScheduledInvoiceMintLock(trx, proposal.resource_id))) {
+    throw visitBusyRetryError();
+  }
+  // Serialize price revert with invoice creation via FOR UPDATE NOWAIT so
+  // an in-flight invoice mint cannot race with restoring the price.
+  let locked;
+  try {
+    locked = await trx('scheduled_services')
+      .where({ id: proposal.resource_id })
+      .forUpdate()
+      .noWait()
+      .first(
+        'id', 'customer_id', 'status', 'scheduled_date', 'window_start', 'service_type', 'service_id',
+        'service_key_snapshot', 'is_recurring', 'recurring_pattern', 'recurring_parent_id', 'property_id',
+        'is_callback', 'prepaid_method', 'source_estimate_id', 'annual_prepay_term_id', 'prepaid_amount',
+        'estimated_price', 'primary_line_price',
+        'line_discount_id', 'line_discount_type', 'line_discount_name', 'line_discount_amount', 'line_discount_dollars',
+        'discount_id', 'discount_type', 'discount_name', 'discount_amount', 'discount_dollars',
+        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+      );
+  } catch (lockErr) {
+    if (lockErr && lockErr.code === '55P03') throw visitBusyRetryError();
+    throw lockErr;
+  }
+  if (!locked) {
+    const err = new Error('Applied row not found');
+    err.status = 404;
+    throw err;
+  }
+  const { visitPriceDecisionRecorded } = require('../services/completion-pricing');
+  if (visitPriceDecisionRecorded(locked)) {
+    const err = new Error('Cannot revert; visit pricing or discount was modified after apply');
+    err.status = 409;
+    throw err;
+  }
+  const { estimateId: linkedEstimateId, locked: parentLocked } = await integrityPhase3().lockLinkedParentEstimateId(trx, locked);
+  if (parentLocked) throw visitBusyRetryError();
+  const {
+    findBillingCoveredVisits,
+    findCompletingCardRequestVisitId,
+    findEstimateScopedCommitment,
+  } = require('./admin-schedule');
+  let covered;
+  let estCommitment;
+  let paidAddon;
+  try {
+    [covered, estCommitment, paidAddon] = await Promise.all([
+      findBillingCoveredVisits(trx, [locked], { liveInvoice: true }),
+      findEstimateScopedCommitment(trx, linkedEstimateId),
+      trx('scheduled_service_addons')
+        .where({ scheduled_service_id: locked.id })
+        .whereRaw('(COALESCE(estimated_price, 0) > 0 OR COALESCE(base_price, 0) > 0)')
+        .first('id'),
+    ]);
+  } catch (busyErr) {
+    if (busyErr?.code === 'VISIT_BUSY_RETRY') {
+      busyErr.status = busyErr.statusCode || 409;
+    }
+    throw busyErr;
+  }
+  if (covered.size > 0 || estCommitment || paidAddon) {
+    const err = new Error('Cannot revert; visit changed, completed, gained prepayment, priced add-ons, or was invoiced after apply');
+    err.status = 409;
+    throw err;
+  }
+  if (await findCompletingCardRequestVisitId(trx, [locked.id])) {
+    throw visitBusyRetryError();
+  }
+}
+
 async function revertScheduledServiceTarget({ trx, proposal }) {
   if (proposal.field === 'estimated_price') {
-    // Serialize price revert with invoice creation via FOR UPDATE NOWAIT so
-    // an in-flight invoice mint cannot race with restoring the price.
-    let locked;
-    try {
-      locked = await trx('scheduled_services')
-        .where({ id: proposal.resource_id })
-        .forUpdate()
-        .noWait()
-        .first('id', 'customer_id', 'status');
-    } catch (lockErr) {
-      if (lockErr && lockErr.code === '55P03') {
-        const err = new Error('Visit is currently busy with billing; retry revert in a moment');
-        err.status = 409;
-        throw err;
-      }
-      throw lockErr;
-    }
-    if (!locked) {
-      const err = new Error('Applied row not found');
-      err.status = 404;
-      throw err;
-    }
+    await assertEstimatedPriceRevertUnblocked(trx, proposal);
   }
 
   const query = trx('scheduled_services')
@@ -831,3 +913,4 @@ function parseJsonMaybe(value) {
 }
 
 module.exports = router;
+module.exports._test = { revertScheduledServiceTarget };

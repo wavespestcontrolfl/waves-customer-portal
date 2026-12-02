@@ -14,8 +14,8 @@
 // written for customers.
 //
 // Used by services/estimate-ai-context.js (public estimate assistant) and by
-// services/knowledge/wiki-qa.js for customer-facing callers when
-// GATE_KB_CUSTOMER_AUDIENCE is on. A closed allowlist, never a denylist.
+// services/knowledge/wiki-qa.js for customer-facing callers. A closed allowlist,
+// never a denylist.
 const KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES = [];
 
 module.exports = { KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES };

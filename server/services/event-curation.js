@@ -411,6 +411,7 @@ async function classifyBatch(events, todayIso) {
   // contentDraft).
   const res = await dispatchWithFallback(CURATION_POLICY, {
     laneId: 'events_curation',
+    cacheTtl: 'none',
     system: 'You are a precise, demanding events editor.',
     text: buildCurationPrompt(events, todayIso),
     jsonMode: true,

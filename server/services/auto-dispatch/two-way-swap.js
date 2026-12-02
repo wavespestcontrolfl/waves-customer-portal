@@ -185,6 +185,8 @@ function toRouteStop(service, geo, slot, routeOrder = null, insertByTime = false
       service_type: service.service_type,
       is_recurring: service.is_recurring,
       is_callback: service.is_callback,
+      followup_included: service.followup_included,
+      notes: service.notes,
       visit_id: null,
       ...(insertByTime ? { insertByTime: true } : {}),
       ...(insertByTime && Array.isArray(routeOrderIds) ? { routeOrderIds } : {}),
@@ -610,6 +612,8 @@ function buildProspectiveStop(service, geo, dur) {
     service_type: service.service_type,
     ...(service.is_recurring === true ? { is_recurring: true } : {}),
     ...(service.is_callback === true ? { is_callback: true } : {}),
+    followup_included: service.followup_included,
+    notes: service.notes,
   };
 }
 

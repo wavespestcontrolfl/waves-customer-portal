@@ -1,4 +1,5 @@
 import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentCompletionBlock";
+import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
 import { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } from '@legacy-visit-money-submission';
 import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
@@ -4763,6 +4764,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               onChange={(e) => onField("estimatedDuration", e.target.value)}
               className="font-medium"
               style={inputStyle}
+            />
+            <BigJobDurationWarning
+              serviceType={serviceType}
+              fallbackServiceType={lineStoredLabel}
+              durationMinutes={estimatedDuration}
             />
           </div>
           <div>

@@ -1704,6 +1704,27 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY 3:28AM — Account Integrity Phase 3 scan (GATE_INTEGRITY_PROPOSAL_BUTTONS,
+  // dark by default, $0/mo, zero immediate customer messages)
+  // =========================================================================
+  cron.schedule('28 3 * * *', async () => {
+    if (!isEnabled('dataHygieneScanner')) return;
+    const integrity = require('./data-hygiene/integrity-phase3');
+    if (!integrity.live()) return;
+    try {
+      const result = await runExclusive('integrity-phase3-scan', () => require('./data-hygiene').runScan({
+        mode: 'cron',
+        phases: ['integrity_phase3'],
+      }));
+      if (result && !result.lock_busy) {
+        logger.info(`[integrity-phase3] scheduled scan finished with status=${result.status}, run_id=${result.run_id}`);
+      }
+    } catch (err) {
+      logger.error(`Integrity Phase 3 scan failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // DAILY 3:35AM — Data Hygiene auto-apply (green normalization proposals
   // only; exceptions stay pending for review). Runs after the 3:15 scan so
   // fresh proposals apply same-night. Gate is opt-in in EVERY environment
@@ -9850,6 +9871,22 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // HOURLY (:15 ET) — Intraday runaway-loop AI spend check (same
+  // GATE_LLM_COST_TRACKING + GATE_LLM_CALL_LEDGER gates). Alerts within an hour
+  // when a lane spikes in calls and dollars today vs its 7-day average.
+  // =========================================================================
+  cron.schedule('15 * * * *', async () => {
+    try {
+      await runExclusive('llm-cost-intraday-check', async () => {
+        const { runIntradayLlmCostCheck } = require('./llm-cost');
+        const result = await runIntradayLlmCostCheck();
+        if (result.raised) logger.info(`[llm-cost] intraday runaway alert raised: ${result.spikes} lane(s)`);
+        if (result.reason === 'alert_not_persisted') throw new Error('intraday spend spike item was not persisted');
+      });
+    } catch (e) { logger.error(`[llm-cost] intraday spend check failed: ${e.message}`); }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // DAILY 8:05 AM ET — Typed-decisions review list (shadow lane, dark).
   // Raises ONE FYI row in Claude's queue, never the owner's bell (owner
   // 2026-11-02), listing the AI-test cases still ungraded (up to 8 where
@@ -11351,6 +11388,17 @@ function initScheduledJobs() {
   }).catch((err) => logger.error(`[accounting-monthly-close-packet] failed: ${err.message}`));
   cron.schedule('22 7 1 * *', runMonthlyClosePacketTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('accounting-monthly-close-packet', runMonthlyClosePacketTick);
+
+  // =========================================================================
+  // MONTHLY, 1st at 7:27 AM ET — Read-only truck GPS vs planned-minutes drift
+  // check ($0, zero customer comms). Minute 27 unused elsewhere at 7 AM.
+  // =========================================================================
+  const runMonthlyServiceTimeGpsTick = () => runExclusive('service-time-gps-monthly', async () => {
+    const res = await require('./scheduling/service-time-gps-check').runMonthlyServiceTimeGpsCheck();
+    logger.info(`[service-time-gps-monthly] ${JSON.stringify(res)}`);
+  }).catch((err) => logger.error(`[service-time-gps-monthly] failed: ${err.message}`));
+  cron.schedule('27 7 1 * *', runMonthlyServiceTimeGpsTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('service-time-gps-monthly', runMonthlyServiceTimeGpsTick);
 
   // EVERY DAY at 6:05 PM ET — alert office if any completed free Waves Assessment
   // finished today with no sent quote ($0, zero customer comms).

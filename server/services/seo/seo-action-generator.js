@@ -274,6 +274,7 @@ class SeoActionGenerator {
           maxTokens: 1000,
           jsonMode: true,
           jsonSchema: DRAFT_SCHEMA,
+          cacheTtl: 'none',
           system: `You are an SEO specialist for Waves Pest Control, a local pest control company in Southwest Florida (Manatee/Sarasota/Charlotte counties). Write optimized title tags (50-60 chars) and meta descriptions (140-155 chars) that improve CTR for local service queries. Include the target city and service. Use action-oriented language. Never mention prices.`,
           text: `Rewrite the title and meta description for this page:
 

@@ -470,7 +470,7 @@ export default function AdminLayoutV2() {
 
       {/* Global ⌘K palette */}
       <GlobalCommandPalette ref={paletteRef} user={user} />
-      {/* One Waves mic on every staff text box with none of its own (GATE_DICTATION_EVERY_BOX). */}
+      {/* One Waves mic on every staff text box with none of its own. */}
       {sessionReady ? <FocusedBoxMic /> : null}
     </div>
     </AdminNavigationProvider>

@@ -625,7 +625,7 @@ const ROUTE_WRITE_GUARD_COLUMNS = ['window_start', 'window_end', 'time_window',
   // Planning-minute inputs (scheduling/planning-minutes.js): with
   // GATE_SCHEDULING_CAPACITY on, workDuration reads them, so both sides of
   // the lock must carry them or every signature differs.
-  'service_type', 'is_recurring', 'is_callback'];
+  'service_type', 'is_recurring', 'is_callback', 'followup_included', 'notes'];
 
 /** The customer's primary premise, aliased the way effectiveServiceAddress
  *  (and stampedAddressDiverges) expect. An UNSTAMPED row resolves its premise
@@ -1132,7 +1132,8 @@ async function writeTechDayOrder(conn, { dateStr, techId, techStops, finalOrdere
           customer_state: 'customers.state',
           customer_zip: 'customers.zip' },
         'scheduled_services.service_type', 'scheduled_services.is_recurring',
-        'scheduled_services.is_callback',
+        'scheduled_services.is_callback', 'scheduled_services.followup_included',
+        'scheduled_services.notes',
         'scheduled_services.route_order', 'technicians.ramp_extra_minutes as ramp_extra_minutes', ...guardedCoordSelects(trx));
     const num = (v) => (v == null || v === '' ? null : parseFloat(v));
     const windowSig = (s) => windowGuardSignature(s, { repairDurationFallback: !!repair });
@@ -1525,6 +1526,7 @@ async function runRouteReorder(opts = {}, conn = db) {
             'scheduled_services.auto_dispatch_locked', 'scheduled_services.auto_dispatch_excluded',
             'scheduled_services.service_type',
             'scheduled_services.is_recurring', 'scheduled_services.is_callback',
+            'scheduled_services.followup_included', 'scheduled_services.notes',
             'scheduled_services.zone', 'scheduled_services.created_at',
             ...guardedCoordSelects(conn),
           ],

@@ -680,6 +680,8 @@ function jobEntriesWithPlan(start, end, { requireJob = true } = {}) {
       'scheduled_services.service_type as ss_service_type',
       'scheduled_services.is_recurring as ss_is_recurring',
       'scheduled_services.is_callback as ss_is_callback',
+      'scheduled_services.followup_included as ss_followup_included',
+      'scheduled_services.notes as ss_notes',
       'scheduled_services.window_start as ss_window_start',
       'scheduled_services.window_end as ss_window_end',
       'scheduled_services.estimated_duration_minutes as ss_estimated_duration_minutes',

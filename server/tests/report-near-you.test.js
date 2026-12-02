@@ -1,20 +1,13 @@
-// "Near you" line on the LIVE lawn report (owner ask 2026-09-28, "lawn only",
-// GATE_REPORT_NEAR_YOU): buildReportV1Data adds nearYou { city, pest } — the
-// lawn pest most often recorded among OTHER lawn customers in this report's
-// city over the last 30 ET days, only at NEAR_YOU_MIN_CUSTOMERS (3) distinct
-// customers, read from each visit's completion-form snapshot
-// (structured_notes.formObservations) only. The SQL filters (city, window,
-// performed/visible, own customer excluded) are proven against real Postgres
-// in report-near-you-postgres.test.js; this suite pins the conditions and the
-// counting.
+// "Near you" line on the LIVE lawn report (owner ask 2026-09-28, "lawn only"):
+// buildReportV1Data adds nearYou { city, pest } — the lawn pest most often
+// recorded among OTHER lawn customers in this report's city over the last
+// 30 ET days, only at NEAR_YOU_MIN_CUSTOMERS (3) distinct customers, read from
+// each visit's completion-form snapshot (structured_notes.formObservations) only.
+// The SQL filters (city, window, performed/visible, own customer excluded) are
+// proven against real Postgres in report-near-you-postgres.test.js; this suite
+// pins the conditions and the counting.
 const lawnCatalog = require('../../shared/lawn-condition-findings.json');
-const { stripLiveOnlyScheduleFields } = require('../services/service-report/report-data');
-
-function requireWithGateOn() {
-  jest.resetModules();
-  process.env.GATE_REPORT_NEAR_YOU = 'true';
-  return require('../services/service-report/report-data').buildReportV1Data;
-}
+const { stripLiveOnlyScheduleFields, buildReportV1Data } = require('../services/service-report/report-data');
 
 const statementFor = (label) => lawnCatalog.groups
   .flatMap(({ findings }) => findings)
@@ -91,25 +84,10 @@ const LAWN_SERVICE = {
 const LIVE_PAGE = { mode: 'live', nearYou: true };
 
 async function buildWith(rows, { service = LAWN_SERVICE, opts = LIVE_PAGE } = {}) {
-  const build = requireWithGateOn();
   const rawCalls = [];
-  const data = await build(service, 'token-near-you', makeKnex(BASE_FIXTURES, rows, rawCalls), opts);
+  const data = await buildReportV1Data(service, 'token-near-you', makeKnex(BASE_FIXTURES, rows, rawCalls), opts);
   return { data, rawCalls };
 }
-
-afterEach(() => {
-  delete process.env.GATE_REPORT_NEAR_YOU;
-  jest.resetModules();
-});
-
-test('gate off: no nearYou and no near-you read', async () => {
-  jest.resetModules();
-  const { buildReportV1Data } = require('../services/service-report/report-data');
-  const rawCalls = [];
-  const data = await buildReportV1Data(LAWN_SERVICE, 'token-off', makeKnex(BASE_FIXTURES, [], rawCalls), LIVE_PAGE);
-  expect(data).not.toHaveProperty('nearYou');
-  expect(rawCalls).toHaveLength(0);
-});
 
 test('names the top pest at the 3-customer floor, with the trimmed report city, and excludes the viewer', async () => {
   const { data, rawCalls } = await buildWith([

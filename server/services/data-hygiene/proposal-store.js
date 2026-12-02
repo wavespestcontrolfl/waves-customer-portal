@@ -30,7 +30,9 @@ function buildIdempotencyKey(proposal) {
     proposal.scope_type,
     proposal.scope_id,
     proposal.field,
-    proposal.source === 'normalization' ? stableJson(proposal.current_value) : '',
+    (proposal.source === 'normalization' || proposal.rule_id === 'integrity.visit_base_price_fix')
+      ? stableJson(proposal.current_value)
+      : '',
     stableJson(proposal.proposed_value),
     proposal.source,
     proposal.rule_id,

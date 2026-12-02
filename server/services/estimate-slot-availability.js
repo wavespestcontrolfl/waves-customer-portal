@@ -1934,7 +1934,8 @@ async function filterCollidingSlots(slots, {
       ...(travelGapEnabled()
         ? [...guardedCoordSelects(conn), 'scheduled_services.service_type', 'scheduled_services.service_key_snapshot',
           // Planning-minute inputs (stopExpectedMinutesSync), as the booking check's reader selects them.
-          'scheduled_services.is_recurring', 'scheduled_services.is_callback']
+          'scheduled_services.is_recurring', 'scheduled_services.is_callback',
+          'scheduled_services.followup_included', 'scheduled_services.notes']
         : []),
     ), shiftedServiceMinutes);
   const candidatePin = { lat: coords?.lat ?? null, lng: coords?.lng ?? null };

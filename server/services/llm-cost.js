@@ -65,6 +65,7 @@ const USAGE_UNKNOWN_SQL = `input_tokens IS NULL AND NOT (row_kind = 'call' AND o
 // MIN_USD AND at least MULTIPLIER × its average day over the 7 days before.
 const ALERT_CATEGORY = 'llm_cost';
 const KEY_PREFIX = 'llm-cost-spike:';
+const INTRADAY_KEY_PREFIX = 'llm-cost-intraday:';
 const LINK = '/admin/agents';
 const BASELINE_DAYS = 7;
 const MAX_LISTED = 8;
@@ -74,6 +75,9 @@ function positiveEnv(name, fallback) {
 }
 const alertMinUsd = () => positiveEnv('LLM_COST_ALERT_MIN_USD', 5);
 const alertMultiplier = () => positiveEnv('LLM_COST_ALERT_MULTIPLIER', 3);
+const intradayMinUsd = () => positiveEnv('LLM_COST_INTRADAY_MIN_USD', 3);
+const intradayMultiplier = () => positiveEnv('LLM_COST_INTRADAY_MULTIPLIER', 4);
+const intradayMinCalls = () => positiveEnv('LLM_COST_INTRADAY_MIN_CALLS', 25);
 
 // ── Model ids ────────────────────────────────────────────────────────
 
@@ -405,9 +409,10 @@ function laneModelRows(from, to, conn = db, { tierFloor = null } = {}) {
 function foldLaneCosts(rows, prices) {
   const out = new Map();
   for (const r of rows) {
-    const lane = out.get(r.lane_id) || { usd: 0, unpricedCalls: 0 };
+    const lane = out.get(r.lane_id) || { usd: 0, unpricedCalls: 0, calls: 0 };
     const calls = Number(r.calls) || 0;
     const unknown = Number(r.usage_unknown) || 0;
+    lane.calls += calls;
     const price = priceFor(prices, r.model);
     // a summed row holds only calls below every tier threshold: base rates
     let rates = price && r.per_call ? ratesForCall(price, promptTokens(r.provider, r)) : price;
@@ -456,6 +461,28 @@ function findSpikes(dayByLane, baselineByLane, { minUsd = alertMinUsd(), multipl
 }
 
 /**
+ * Intraday runaway-loop check (pure): lanes whose spend since ET midnight
+ * cleared `minUsd`, `minCalls`, and `multiplier` × their 7-day daily average.
+ * Skips lanes with unpriced baseline calls (same fail-closed rule as findSpikes).
+ */
+function findIntradaySpikes(
+  todayByLane,
+  baselineByLane,
+  { minUsd = intradayMinUsd(), multiplier = intradayMultiplier(), minCalls = intradayMinCalls(), baselineDays = BASELINE_DAYS } = {},
+) {
+  const spikes = [];
+  for (const [laneId, today] of todayByLane) {
+    if (baselineByLane.get(laneId)?.unpricedCalls > 0) continue;
+    const avg = (baselineByLane.get(laneId)?.usd || 0) / baselineDays;
+    const calls = today.calls || 0;
+    if (calls >= minCalls && today.usd >= minUsd && today.usd >= multiplier * avg) {
+      spikes.push({ laneId, usd: today.usd, avgUsd: avg, calls });
+    }
+  }
+  return spikes.sort((a, b) => b.usd - a.usd);
+}
+
+/**
  * Lanes whose spend on `day` cleared `minUsd` but whose spike check was skipped
  * because the baseline week contained unpriced calls (pure). Logging these keeps
  * a model falling out of the price table from silently blinding spend alerts.
@@ -477,8 +504,12 @@ async function heldSpikeKeys(conn, ...windows) {
   const unjudged = new Set(windows.flatMap((byLane) => [...byLane].filter(([, c]) => c.unpricedCalls > 0).map(([id]) => id)));
   if (!unjudged.size) return new Set();
   try {
-    const rows = await require('./admin-alert-episodes').openAdminAlertMetadata(conn, KEY_PREFIX);
-    return new Set(rows
+    const episodes = require('./admin-alert-episodes');
+    const [dailyRows, intradayRows] = await Promise.all([
+      episodes.openAdminAlertMetadata(conn, KEY_PREFIX),
+      episodes.openAdminAlertMetadata(conn, INTRADAY_KEY_PREFIX),
+    ]);
+    return new Set([...dailyRows, ...intradayRows]
       .filter((m) => Array.isArray(m.spikes) && m.spikes.some((sp) => unjudged.has(sp.laneId)))
       .map((m) => m.dedupeKey));
   } catch (err) {
@@ -487,11 +518,12 @@ async function heldSpikeKeys(conn, ...windows) {
   }
 }
 
-// Close every standing spike item except `keep` (keys). keep null = close none.
-async function closeSpikeItems(conn, now, reason, keep) {
+// Close every standing spike item under `prefix` except `keep` (keys). keep null = close none.
+async function closeSpikeItems(conn, now, reason, keep, prefix = KEY_PREFIX) {
   if (keep === null) return 0;
   const episodes = require('./admin-alert-episodes');
-  const keys = (await episodes.openAdminAlertKeys(conn, KEY_PREFIX)).filter((k) => !keep.has(k));
+  const keys = (await episodes.openAdminAlertKeys(conn, prefix))
+    .filter((k) => k.startsWith(prefix) && !keep.has(k));
   if (!keys.length) return 0;
   return Number(await episodes.closeAdminAlertKeys(conn, keys, reason, {
     now,
@@ -514,6 +546,11 @@ async function refreshPricesIfStale({ conn, fetchImpl, now }) {
     logger.warn(`[llm-cost] price refresh failed, using prices from ${at.toISOString()}: ${err.message}`);
     return { refreshed: false, error: err.message };
   }
+}
+
+function laneNameLookup() {
+  const names = new Map(require('./model-switchboard').getSwitchboard().lanes.map((l) => [l.id, l.name]));
+  return (id) => names.get(id) || id;
 }
 
 async function runLlmCostCheck({ now = new Date(), conn = db, fetchImpl = fetch } = {}) {
@@ -541,13 +578,22 @@ async function runLlmCostCheck({ now = new Date(), conn = db, fetchImpl = fetch 
   // a standing item naming a lane with unpriced calls (yesterday or in the
   // baseline) stays open on either path: its spend cannot be judged normal
   const held = await heldSpikeKeys(conn, day.byLane, baseline.byLane);
+  const todayIntradayKey = `${INTRADAY_KEY_PREFIX}${etDateString(now)}`;
+  const retirePriorIntraday = () => closeSpikeItems(
+    conn,
+    now,
+    'superseded',
+    held && new Set([...held, todayIntradayKey]),
+    INTRADAY_KEY_PREFIX,
+  ).catch((err) => logger.warn(`[llm-cost] intraday item close failed: ${err.message}`));
+
   if (!spikes.length) {
     await closeSpikeItems(conn, now, 'spend_normal', held).catch((err) => logger.warn(`[llm-cost] spike item close failed: ${err.message}`));
+    await retirePriorIntraday();
     return { ran: true, raised: false, spikes: 0, skippedUnpriced: skippedUnpriced.length, held: held ? held.size : null, prices };
   }
 
-  const names = new Map(require('./model-switchboard').getSwitchboard().lanes.map((l) => [l.id, l.name]));
-  const nameOf = (id) => names.get(id) || id;
+  const nameOf = laneNameLookup();
   const dayLabel = etDateString(addETDays(now, -1));
   const top = spikes[0];
   const detail = [
@@ -581,7 +627,111 @@ async function runLlmCostCheck({ now = new Date(), conn = db, fetchImpl = fetch 
     return { ran: true, raised: false, reason: 'alert_not_persisted', spikes: spikes.length, skippedUnpriced: skippedUnpriced.length, prices };
   }
   await closeSpikeItems(conn, now, 'superseded', held && new Set([...held, dedupeKey])).catch((err) => logger.warn(`[llm-cost] spike item close failed: ${err.message}`));
+  await retirePriorIntraday();
   return { ran: true, raised: true, spikes: spikes.length, skippedUnpriced: skippedUnpriced.length, dedupeKey, prices };
+}
+
+async function checkIntradayWindow({ windowStart, windowEnd, baselineStart, dayLabel, labelPhrase, conn }) {
+  const [windowCosts, baseline] = await Promise.all([
+    laneCosts(windowStart, windowEnd, { conn }),
+    laneCosts(baselineStart, windowStart, { conn }),
+  ]);
+  if (!windowCosts.priced) return { ran: true, raised: false, reason: 'no_prices' };
+  if (!windowCosts.byLane.size) return { ran: true, raised: false, reason: 'no_ledger_rows' };
+
+  const spikes = findIntradaySpikes(windowCosts.byLane, baseline.byLane);
+  if (!spikes.length) return { ran: true, raised: false, spikes: 0 };
+
+  const nameOf = laneNameLookup();
+  const top = spikes[0];
+  const detail = [
+    `Estimated AI spend on ${dayLabel} (ET) per lane, against that lane's average full day over the ${BASELINE_DAYS} days before. Listed once a lane reaches ${intradayMinCalls()} calls, ${usd(intradayMinUsd())}, and ${intradayMultiplier()}x its daily average.`,
+    ...spikes.slice(0, MAX_LISTED).map((s) => `${nameOf(s.laneId)}: ${usd(s.usd)} (${s.calls} calls) ${labelPhrase} vs ${usd(s.avgUsd)}/day`),
+    ...(spikes.length > MAX_LISTED ? [`and ${spikes.length - MAX_LISTED} more`] : []),
+    `Lanes: ${LINK}`,
+  ].join('\n');
+
+  const dedupeKey = `${INTRADAY_KEY_PREFIX}${dayLabel}`;
+  const alert = await require('./admin-alert-compose').raiseAdminAlert(ALERT_CATEGORY, {
+    area: 'System',
+    action: spikes.length === 1 ? 'check runaway AI spend on one lane' : `check runaway AI spend on ${spikes.length} lanes`,
+    why: `${nameOf(top.laneId).slice(0, 44)} spent ${usd(top.usd)} (${top.calls} calls) ${labelPhrase} vs ${usd(top.avgUsd)}/day`,
+    severity: 'needs-you',
+    link: LINK,
+    subject: { type: 'check', id: 'llm-cost-intraday' },
+    doneWhen: 'spend_reviewed',
+    who: 'person',
+  }, {
+    detail,
+    dedupeKey,
+    refreshOnDedupe: true,
+    // Keep hourly counter increments from reopening/re-ringing an acknowledged alert;
+    // ring again only when a new lane enters the spike set.
+    ringOnRefresh: (_existing, existingMeta) => {
+      const prev = new Set((existingMeta?.spikes || []).map((s) => s.laneId));
+      return spikes.some((s) => !prev.has(s.laneId));
+    },
+    metadata: {
+      lane: 'llm_cost',
+      kind: 'intraday',
+      day: dayLabel,
+      spikes: spikes.map((s) => ({
+        laneId: s.laneId,
+        usd: Number(s.usd.toFixed(4)),
+        avgUsd: Number(s.avgUsd.toFixed(4)),
+        calls: s.calls,
+      })),
+    },
+  });
+  if (alert?.suppressed) return { ran: true, raised: false, reason: 'suppressed', spikes: spikes.length };
+  if (!alert || alert.id == null) {
+    logger.warn('[llm-cost] intraday spend spike item was not persisted');
+    return { ran: true, raised: false, reason: 'alert_not_persisted', spikes: spikes.length };
+  }
+  return { ran: true, raised: true, spikes: spikes.length, dedupeKey };
+}
+
+/**
+ * Hourly runaway-loop guard: raises or refreshes ONE `llm_cost` admin alert
+ * when any lane's spend since ET midnight clears intradayMinUsd,
+ * intradayMinCalls, and intradayMultiplier × its 7-day average day.
+ * During the 00:xx ET hour, also checks the completed previous day so spikes
+ * in the final 45 minutes before midnight (below the $5 daily threshold) are caught.
+ */
+async function runIntradayLlmCostCheck({ now = new Date(), conn = db } = {}) {
+  if (!llmCostTrackingLive()) return { ran: false, reason: 'gate_off' };
+  if (!gateEnvValue('GATE_LLM_CALL_LEDGER')) return { ran: false, reason: 'ledger_off' };
+
+  const todayLabel = etDateString(now);
+  const todayStart = etMidnight(now);
+  const baselineStart = etMidnight(addETDays(now, -BASELINE_DAYS));
+  const todayResult = await checkIntradayWindow({
+    windowStart: todayStart,
+    windowEnd: now,
+    baselineStart,
+    dayLabel: todayLabel,
+    labelPhrase: 'today',
+    conn,
+  });
+
+  // First hour of the ET day: close the 23:15–23:59 gap on the completed day.
+  const prevHourLabel = etDateString(new Date(now.getTime() - 60 * 60 * 1000));
+  if (prevHourLabel !== todayLabel) {
+    const yesterdayStart = etMidnight(addETDays(now, -1));
+    const yesterdayBaselineStart = etMidnight(addETDays(now, -(1 + BASELINE_DAYS)));
+    const yesterdayResult = await checkIntradayWindow({
+      windowStart: yesterdayStart,
+      windowEnd: todayStart,
+      baselineStart: yesterdayBaselineStart,
+      dayLabel: prevHourLabel,
+      labelPhrase: 'yesterday',
+      conn,
+    });
+    if (todayResult.reason === 'alert_not_persisted') return todayResult;
+    if (yesterdayResult.reason === 'alert_not_persisted') return yesterdayResult;
+    if (!todayResult.raised && yesterdayResult.raised) return yesterdayResult;
+  }
+  return todayResult;
 }
 
 module.exports = {
@@ -591,6 +741,7 @@ module.exports = {
   loadPrices,
   laneCosts,
   runLlmCostCheck,
+  runIntradayLlmCostCheck,
   // exported for tests
   normalizeModelId,
   parseFeed,
@@ -601,10 +752,12 @@ module.exports = {
   parseTiers,
   foldLaneCosts,
   findSpikes,
+  findIntradaySpikes,
   findSkippedUnpriced,
   laneModelRows,
   ALERT_CATEGORY,
   KEY_PREFIX,
+  INTRADAY_KEY_PREFIX,
   FEED_URL,
   MIN_FEED_ROWS,
 };

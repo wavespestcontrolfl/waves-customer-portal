@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { boxFits, canAcceptDictatedText, insertDictatedText, isEligibleBox, readSelection } from "./dictationInsert";
 
-// FocusedBoxMic (GATE_DICTATION_EVERY_BOX): which boxes get the shared mic, and
+// FocusedBoxMic: which boxes get the shared mic, and
 // how dictated words land in a box the mic does not own.
 
 function box(html) {

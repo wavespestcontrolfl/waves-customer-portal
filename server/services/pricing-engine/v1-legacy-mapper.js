@@ -460,6 +460,8 @@ const TERMITICIDE_METADATA_FIELDS = [
   'contextualMinimumBasis',
   'floorBeforeVolumeDiscount',
   'floorAfterVolumeDiscount',
+  'preSlabLargeRules',
+  'largeSlabFloorApplied',
   'priceBeforeVolumeDiscount',
   'volumeDiscount',
   'volumeDiscountMultiplier',
