@@ -109,6 +109,42 @@ describe('Control Tower ownerOnly push & bell isolation', () => {
     expect(pushedUserIds).not.toContain('office-1');
   });
 
+  test('distinct owner alerts receive distinct push tags while same-event replays keep identical tags', async () => {
+    const technicians = [{ id: 'owner-1', role: 'admin', email: 'contact@wavespestcontrol.com' }];
+    db.mockImplementation((table) => {
+      if (table === 'notification_preferences') return { where: jest.fn(async () => []) };
+      if (table === 'technicians') {
+        const q = { where: jest.fn(() => q), select: jest.fn(async () => technicians) };
+        return q;
+      }
+      return { where: jest.fn(async () => []) };
+    });
+
+    await triggerNotification('regulatory_email_alert', { emailId: 'em-1', title: 'Reg 1', body: 'One' }, { dedupeKey: 'email-regulatory:em-1' });
+    await triggerNotification('regulatory_email_alert', { emailId: 'em-2', title: 'Reg 2', body: 'Two' }, { dedupeKey: 'email-regulatory:em-2' });
+    await triggerNotification('card_spend_alert', { alertKey: 'card-spend-large:plaid:p1', title: 'Spend 1', body: 'One' }, { dedupeKey: 'card-spend-large:plaid:p1' });
+    await triggerNotification('card_spend_alert', { alertKey: 'card-spend-large:plaid:p2', title: 'Spend 2', body: 'Two' }, { dedupeKey: 'card-spend-large:plaid:p2' });
+    await triggerNotification('card_spend_daily_digest', { day: '2026-12-01', title: 'Day 1', body: 'One' }, { dedupeKey: 'card-spend-digest:2026-12-01' });
+    await triggerNotification('card_spend_daily_digest', { day: '2026-12-02', title: 'Day 2', body: 'Two' }, { dedupeKey: 'card-spend-digest:2026-12-02' });
+
+    const tags = PushService.sendToAdminUsers.mock.calls.map((call) => {
+      const payloadArg = call[1];
+      return typeof payloadArg === 'function' ? payloadArg('owner-1').tag : payloadArg.tag;
+    });
+    expect(tags).toEqual([
+      'waves-regulatory_email_alert-em-1',
+      'waves-regulatory_email_alert-em-2',
+      'waves-card_spend_alert-card-spend-large:plaid:p1',
+      'waves-card_spend_alert-card-spend-large:plaid:p2',
+      'waves-card_spend_daily_digest-2026-12-01',
+      'waves-card_spend_daily_digest-2026-12-02',
+    ]);
+    expect(new Set(tags).size).toBe(6);
+    // Replay of same regulatory email keeps identical tag for clean collapse
+    expect(notificationTriggers.__private.pushTagFor('regulatory_email_alert', { emailId: 'em-1' }))
+      .toBe('waves-regulatory_email_alert-em-1');
+  });
+
   test('ownerOnly triggers fail closed (no bell, no push) when only non-owner admins exist', async () => {
     const technicians = [
       { id: 'office-1', role: 'admin', email: 'office@wavespestcontrol.com' },

@@ -988,6 +988,7 @@ const TRIGGER_REGISTRY = {
     group: 'Payments',
     ownerOnly: true,
     rule: { area: 'Billing', severity: 'needs-you', who: 'person', expiryDays: 30 },
+    pushTag: (p, dedupeKey) => `waves-card_spend_alert-${p.alertKey || dedupeKey || crypto.randomUUID()}`,
     build: (p) => ({
       title: p.title || 'Billing — unusual business card charge',
       body: p.body || 'Review recent business card charges in Bank Import.',
@@ -1002,6 +1003,7 @@ const TRIGGER_REGISTRY = {
     group: 'Payments',
     ownerOnly: true,
     rule: { area: 'Billing', severity: 'fyi', who: 'person', expiryDays: 7 },
+    pushTag: (p, dedupeKey) => `waves-card_spend_daily_digest-${p.day || dedupeKey || 'unknown-day'}`,
     build: (p) => ({
       title: p.title || 'Billing — daily business card summary',
       body: p.body || 'Review today’s business card charges in Bank Import.',
@@ -1016,6 +1018,7 @@ const TRIGGER_REGISTRY = {
     group: 'Communication',
     ownerOnly: true,
     rule: { area: 'Comms', severity: 'needs-you', who: 'person', expiryDays: 30 },
+    pushTag: (p, dedupeKey) => `waves-regulatory_email_alert-${p.emailId || dedupeKey || crypto.randomUUID()}`,
     build: (p) => ({
       title: p.title || 'Regulatory or government email received',
       body: p.body || 'A regulatory or government email arrived in the business inbox.',
@@ -1465,9 +1468,11 @@ const PRIORITY_VIBRATE = {
   low:    [100],
 };
 
-function pushTagFor(triggerKey, payload = {}) {
+function pushTagFor(triggerKey, payload = {}, dedupeKey = null) {
   // A bell banner (bell-banners.js): one tag per bell row, so a refresh ring replaces its own banner.
   if (payload.alertRowId) return `waves-${triggerKey}-${payload.alertRowId}`;
+  const customTag = TRIGGER_REGISTRY[triggerKey]?.pushTag;
+  if (typeof customTag === 'function') return customTag(payload, dedupeKey);
   if (triggerKey === 'new_lead' && payload.twilioSid) {
     return `waves-new_lead-${payload.twilioSid}`;
   }
@@ -2011,7 +2016,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
               // notifyAdmin's own dedupe lock is never reached below.
               tag: triggerKey === 'sms_reply' && dedupeKey
                 ? `waves-sms_reply-${payload.twilioSid}`
-                : (triggerKey === 'promise_chaser' && dedupeKey ? dedupeKey : pushTagFor(triggerKey, payload)),
+                : (triggerKey === 'promise_chaser' && dedupeKey ? dedupeKey : pushTagFor(triggerKey, payload, dedupeKey)),
               priority: trigger.priority,
               vibrate: wantsSound ? PRIORITY_VIBRATE[trigger.priority] : [0],
               silent: !wantsSound,

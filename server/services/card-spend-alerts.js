@@ -113,25 +113,38 @@ function isBusinessSpendRow(row) {
   return !(transferSuggestion(row.description || '') || transferSuggestion(row.original_description || ''));
 }
 
+// Stable source identity that survives plaid-sync.supersedeUnmatchedRow(),
+// which replaces the staging UUID `id` when Plaid updates a description while
+// preserving `plaid_transaction_id` and `row_hash`.
+function stableTransactionKey(row) {
+  if (!row) return '';
+  const plaidId = String(row.plaid_transaction_id || '').trim();
+  if (plaidId) return `plaid:${plaidId}`;
+  const rowHash = String(row.row_hash || '').trim();
+  if (rowHash) return `hash:${rowHash}`;
+  return String(row.id || '').trim();
+}
+
 function findLargeCharges(rows, { threshold = DEFAULT_LARGE_THRESHOLD } = {}) {
   const minCents = Math.round(threshold * 100);
   return (Array.isArray(rows) ? rows : []).filter(
-    (row) => row && row.id && isBusinessSpendRow(row) && amountCents(row) >= minCents,
+    (row) => row && stableTransactionKey(row) && isBusinessSpendRow(row) && amountCents(row) >= minCents,
   );
 }
 
 function findDuplicateCharges(rows, { minAmount = DUPLICATE_MIN_AMOUNT } = {}) {
   const minCents = Math.round(minAmount * 100);
   const eligible = (Array.isArray(rows) ? rows : [])
-    .filter((row) => row && row.id && isBusinessSpendRow(row) && amountCents(row) >= minCents)
+    .filter((row) => row && isBusinessSpendRow(row) && amountCents(row) >= minCents)
     .map((row) => ({
       row,
+      key: stableTransactionKey(row),
       cents: amountCents(row),
       account: String(row.account_label || '').trim(),
       merchantKey: normalizeMerchantKey(row.description || row.original_description),
       day: isoDateOnly(row.txn_date),
     }))
-    .filter((item) => item.account && item.merchantKey && item.day);
+    .filter((item) => item.key && item.account && item.merchantKey && item.day);
 
   const pairs = [];
   const seenPairs = new Set();
@@ -139,21 +152,21 @@ function findDuplicateCharges(rows, { minAmount = DUPLICATE_MIN_AMOUNT } = {}) {
     for (let j = i + 1; j < eligible.length; j += 1) {
       const a = eligible[i];
       const b = eligible[j];
-      if (String(a.row.id) === String(b.row.id)) continue;
+      if (a.key === b.key) continue;
       if (a.account !== b.account || a.cents !== b.cents) continue;
       if (a.merchantKey !== b.merchantKey) continue;
       if (calendarDayDiff(a.day, b.day) > 1) continue;
-      const [first, second] = String(a.row.id) < String(b.row.id) ? [a.row, b.row] : [b.row, a.row];
-      const pairKey = `${first.id}:${second.id}`;
+      const [first, second] = a.key < b.key ? [a, b] : [b, a];
+      const pairKey = `${first.key}:${second.key}`;
       if (seenPairs.has(pairKey)) continue;
       seenPairs.add(pairKey);
       pairs.push({
         pairKey,
-        first,
-        second,
-        amount: amountDollars(first),
+        first: first.row,
+        second: second.row,
+        amount: amountDollars(first.row),
         account: a.account,
-        merchant: merchantDisplay(first),
+        merchant: merchantDisplay(first.row),
       });
     }
   }
@@ -196,12 +209,14 @@ async function alertLargeCharges(large, fire) {
     const acct = accountWords(txn.account_label);
     const merchant = merchantDisplay(txn);
     const dt = isoDateOnly(txn.txn_date);
+    const alertKey = `card-spend-large:${stableTransactionKey(txn)}`;
     const res = await fire('card_spend_alert', {
+      alertKey,
       title: `Billing — ${dollars} business charge on ${acct}`,
       body: `${merchant} charged ${dollars} on ${acct}${dt ? ` (${dt})` : ''}.`,
       detail: `${dt || 'Recent'} · ${dollars} · ${merchant} (${acct})`,
       link: '/admin/tax?tab=bankimport',
-    }, { dedupeKey: `card-spend-large:${txn.id}` });
+    }, { dedupeKey: alertKey });
     if (wasAlertDelivered(res)) alerted += 1;
   }
   return alerted;
@@ -215,12 +230,14 @@ async function alertDuplicateCharges(duplicates, fire) {
     const dtA = isoDateOnly(dup.first.txn_date);
     const dtB = isoDateOnly(dup.second.txn_date);
     const when = dtA === dtB ? dtA : `${dtA} & ${dtB}`;
+    const alertKey = `card-spend-dup:${dup.pairKey}`;
     const res = await fire('card_spend_alert', {
+      alertKey,
       title: `Billing — duplicate ${dollars} charge on ${acct}`,
       body: `Two identical ${dollars} charges at ${dup.merchant} on ${acct} (${when}).`,
       detail: `${when} · 2 × ${dollars} · ${dup.merchant} (${acct})`,
       link: '/admin/tax?tab=bankimport',
-    }, { dedupeKey: `card-spend-dup:${dup.pairKey}` });
+    }, { dedupeKey: alertKey });
     if (wasAlertDelivered(res)) alerted += 1;
   }
   return alerted;
@@ -244,7 +261,7 @@ async function runCardSpendSpikeAlerts({
     .where({ direction: 'debit' })
     .where('txn_date', '>=', sinceDate)
     .orderBy('txn_date', 'desc')
-    .select('id', 'account_label', 'txn_date', 'description', 'original_description', 'amount', 'status', 'suggestion');
+    .select('id', 'plaid_transaction_id', 'row_hash', 'account_label', 'txn_date', 'description', 'original_description', 'amount', 'status', 'suggestion');
 
   const fire = trigger || require('./notification-triggers').triggerNotification;
   const large = findLargeCharges(rows, { threshold });
@@ -282,7 +299,7 @@ async function runCardSpendDailyDigest({
     .where('txn_date', '>=', minTxnDate)
     .where('created_at', '>=', sinceCreated)
     .orderBy('txn_date', 'desc')
-    .select('id', 'account_label', 'txn_date', 'description', 'original_description', 'amount', 'status', 'suggestion');
+    .select('id', 'plaid_transaction_id', 'row_hash', 'account_label', 'txn_date', 'description', 'original_description', 'amount', 'status', 'suggestion');
 
   const digest = buildDailyDigestContent(rows, todayET);
   if (!digest) {
@@ -291,6 +308,7 @@ async function runCardSpendDailyDigest({
 
   const fire = trigger || require('./notification-triggers').triggerNotification;
   const res = await fire('card_spend_daily_digest', {
+    day: todayET,
     title: digest.title,
     body: digest.body,
     detail: digest.detail,
@@ -310,6 +328,7 @@ module.exports = {
   DUPLICATE_MIN_AMOUNT,
   parseLargeThreshold,
   normalizeMerchantKey,
+  stableTransactionKey,
   isBusinessSpendRow,
   findLargeCharges,
   findDuplicateCharges,

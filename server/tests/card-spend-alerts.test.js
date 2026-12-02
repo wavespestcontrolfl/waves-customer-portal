@@ -4,6 +4,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const {
+  stableTransactionKey,
   isBusinessSpendRow,
   findLargeCharges,
   findDuplicateCharges,
@@ -174,8 +175,37 @@ describe('card-spend-alerts runners', () => {
     expect(sentRes).toMatchObject({ count: 1, sent: true });
     expect(trigger).toHaveBeenCalledWith(
       'card_spend_daily_digest',
-      expect.objectContaining({ title: expect.stringContaining('$64.20'), link: '/admin/tax?tab=bankimport' }),
+      expect.objectContaining({ day: '2026-12-01', title: expect.stringContaining('$64.20'), link: '/admin/tax?tab=bankimport' }),
       { dedupeKey: 'card-spend-digest:2026-12-01' },
     );
+  });
+
+  test('keys large and duplicate alerts by plaid_transaction_id/row_hash so Plaid supersedes keep identical dedupeKey', async () => {
+    expect(stableTransactionKey({ id: 'u1', plaid_transaction_id: 'plaid-abc', row_hash: 'h1' })).toBe('plaid:plaid-abc');
+    expect(stableTransactionKey({ id: 'u1', plaid_transaction_id: null, row_hash: 'h1' })).toBe('hash:h1');
+    expect(stableTransactionKey({ id: 'u1' })).toBe('u1');
+
+    const beforeSupersede = [
+      { id: 'uuid-old-big', plaid_transaction_id: 'plaid-big-1', row_hash: 'hash-big-1', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'CHEMICAL SUPPLY INC', amount: 310.50 },
+      { id: 'uuid-old-d1', plaid_transaction_id: 'plaid-dup-1', row_hash: 'hash-dup-1', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'AD NETWORK', amount: 100.00 },
+      { id: 'uuid-old-d2', plaid_transaction_id: 'plaid-dup-2', row_hash: 'hash-dup-2', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'AD NETWORK', amount: 100.00 },
+    ];
+    const afterSupersede = [
+      { id: 'uuid-new-big', plaid_transaction_id: 'plaid-big-1', row_hash: 'hash-big-1', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'CHEMICAL SUPPLY LLC #4', amount: 310.50 },
+      { id: 'uuid-new-d1', plaid_transaction_id: 'plaid-dup-1', row_hash: 'hash-dup-1', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'AD NETWORK *BILL', amount: 100.00 },
+      { id: 'uuid-new-d2', plaid_transaction_id: 'plaid-dup-2', row_hash: 'hash-dup-2', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'AD NETWORK *BILL', amount: 100.00 },
+    ];
+
+    const trigger1 = jest.fn(async () => ({ bellWritten: true }));
+    const trigger2 = jest.fn(async () => ({ bellWritten: true }));
+    await runCardSpendSpikeAlerts({ database: makeDbReturning(beforeSupersede), now: new Date('2026-12-01T18:00:00Z'), okLabels: new Set(['capital-one-card-6646']), trigger: trigger1 });
+    await runCardSpendSpikeAlerts({ database: makeDbReturning(afterSupersede), now: new Date('2026-12-01T19:00:00Z'), okLabels: new Set(['capital-one-card-6646']), trigger: trigger2 });
+
+    expect(trigger1.mock.calls.map((c) => c[2].dedupeKey)).toEqual([
+      'card-spend-large:plaid:plaid-big-1',
+      'card-spend-dup:plaid:plaid-dup-1:plaid:plaid-dup-2',
+    ]);
+    expect(trigger2.mock.calls.map((c) => c[2].dedupeKey)).toEqual(trigger1.mock.calls.map((c) => c[2].dedupeKey));
+    expect(trigger1.mock.calls.map((c) => c[1].alertKey)).toEqual(trigger1.mock.calls.map((c) => c[2].dedupeKey));
   });
 });
