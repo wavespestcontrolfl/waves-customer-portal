@@ -21,7 +21,10 @@ import CreateAppointmentModal, {
 
 afterEach(() => {
   cleanup();
+  vi.mocked(useDiscountStackingState).mockReset();
   vi.mocked(useDiscountStackingState).mockReturnValue({ enabled: false, known: true, retry: vi.fn() });
+  vi.mocked(ensureStackingFresh).mockReset();
+  vi.mocked(ensureStackingFresh).mockImplementation(async () => ({ enabled: true, known: true }));
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
