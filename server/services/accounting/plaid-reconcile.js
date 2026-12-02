@@ -163,6 +163,11 @@ function isHomeOfficeExpense(status, direction, linkedExpense) {
   return String(linkedExpense?.irs_line || '') === '30';
 }
 
+function isLinkedExpenseRefund(status, suggestion) {
+  if (status === 'refund_applied' && suggestion?.refundAppliedTo) return true;
+  return status === 'ignored' && Boolean(suggestion?.releasedRefundOf);
+}
+
 function classifyCardPayoff(bt, amountCents, direction, cardAccounts) {
   const isBankDebit = String(bt.account_type || '').toLowerCase() === 'bank' && direction === 'debit';
   if (!isBankDebit || !isCardPayoffDescription(bt.description)) return null;
@@ -204,6 +209,20 @@ function classifyBankFlowRow(bt, linkedExpense = null, { cardAccounts = null } =
     };
   }
 
+  const sug = parseJsonObj(bt?.suggestion);
+  if (isLinkedExpenseRefund(status, sug)) {
+    if (direction === 'credit' && String(linkedExpense?.irs_line || '') === '30') {
+      return {
+        kind: 'home_office_refund',
+        amountCents,
+        entryType: 'transfer',
+        creditAccountCode: SYSTEM_CODES.OWNER_DRAWS,
+        debitBank: true,
+      };
+    }
+    return null;
+  }
+
   if (status !== 'ignored') return null;
   if (isPersonalMarked(bt)) return classifyPersonalIgnored(direction, amountCents);
   return classifyCardPayoff(bt, amountCents, direction, cardAccounts);
@@ -214,6 +233,7 @@ const BANK_FLOW_MEMO_PREFIX = {
   owner_draw: 'Owner personal draw',
   owner_draw_refund: 'Personal refund/credit',
   home_office_draw: 'Home office draw (Line 30)',
+  home_office_refund: 'Home office refund (Line 30)',
 };
 
 /**

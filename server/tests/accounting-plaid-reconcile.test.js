@@ -133,6 +133,32 @@ describe('plaid-reconcile pure classifiers & entry builders', () => {
       creditBank: true,
     });
 
+    // Applied or released refunds against Line 30 expenses offset the Owner Draw
+    expect(plaidReconcile.classifyBankFlowRow({
+      id: 'bt-5r',
+      status: 'refund_applied',
+      direction: 'credit',
+      account_type: 'bank',
+      amount: '20.00',
+      description: 'ELECTRIC REFUND',
+      suggestion: { refundAppliedTo: 'exp-30' },
+    }, { irs_line: '30' })).toEqual({
+      kind: 'home_office_refund',
+      amountCents: 2000,
+      entryType: 'transfer',
+      creditAccountCode: SYSTEM_CODES.OWNER_DRAWS,
+      debitBank: true,
+    });
+    expect(plaidReconcile.classifyBankFlowRow({
+      id: 'bt-5rr',
+      status: 'ignored',
+      direction: 'credit',
+      account_type: 'card',
+      amount: '20.00',
+      description: 'SUPPLIES REFUND',
+      suggestion: { releasedRefundOf: 'exp-18', personal: true },
+    }, { irs_line: '18' })).toBeNull();
+
     // Unmatched rows and non-personal ignored rows (e.g. already-receipted Anthropic) stay null
     expect(plaidReconcile.classifyBankFlowRow({
       id: 'bt-6',
@@ -382,6 +408,7 @@ describe('syncBankFlows cutover & reversal behavior', () => {
     const btAmexPostId = '00000000-0000-4000-8000-000000000205';
     const btAmexPreId = '00000000-0000-4000-8000-000000000206';
     const btAmbiguousId = '00000000-0000-4000-8000-000000000207';
+    const btHomeRefundId = '00000000-0000-4000-8000-000000000208';
     const btReclassId = '00000000-0000-4000-8000-000000000204';
     const bankRows = [
       { id: btPreId, txn_date: '2026-12-01', amount: '100.00', direction: 'debit', description: 'CAPITAL ONE', account_label: 'capital-one-checking-3965', account_type: 'bank', status: 'ignored', matched_expense_id: null, suggestion: {} },
@@ -389,31 +416,27 @@ describe('syncBankFlows cutover & reversal behavior', () => {
       { id: btAmexPreId, txn_date: '2026-12-02', amount: '120.00', direction: 'debit', description: 'AMEX EPAYMENT ACH PMT', account_label: 'capital-one-checking-3965', account_type: 'bank', status: 'ignored', matched_expense_id: null, suggestion: {} },
       { id: btAmexPostId, txn_date: '2026-12-04', amount: '180.00', direction: 'debit', description: 'AMEX EPAYMENT ACH PMT', account_label: 'capital-one-checking-3965', account_type: 'bank', status: 'ignored', matched_expense_id: null, suggestion: {} },
       { id: btAmbiguousId, txn_date: '2026-12-04', amount: '90.00', direction: 'debit', description: 'CREDIT CARD PAYMENT', account_label: 'capital-one-checking-3965', account_type: 'bank', status: 'ignored', matched_expense_id: null, suggestion: {} },
+      { id: btHomeRefundId, txn_date: '2026-12-04', amount: '20.00', direction: 'credit', description: 'UTILITY REFUND', account_label: 'capital-one-checking-3965', account_type: 'bank', status: 'refund_applied', matched_expense_id: null, suggestion: { refundAppliedTo: '00000000-0000-4000-8000-000000000930' }, irs_line: '30', exp_updated_at: '2026-12-05T14:00:00Z' },
       { id: btDrawId, txn_date: '2026-12-04', amount: '45.00', direction: 'debit', description: 'Publix', account_label: 'capital-one-card-6646', account_type: 'card', status: 'ignored', matched_expense_id: null, suggestion: { decision: 'personal' } },
     ];
     const bookedForReversal = [
-      { id: '00000000-0000-4000-8000-000000000301', reversed_by_entry_id: null, entry_date: '2026-12-02', bt_id: btReclassId, bt_status: 'created_expense', bt_direction: 'debit', bt_account_type: 'bank', bt_amount: '40.00', bt_description: 'Wawa', bt_suggestion: {}, bt_updated_at: '2026-12-02T14:00:00Z', irs_line: '9' },
+      { id: '00000000-0000-4000-8000-000000000301', reversed_by_entry_id: null, entry_date: '2026-12-02', bt_id: btReclassId, bt_status: 'created_expense', bt_direction: 'debit', bt_account_type: 'bank', bt_amount: '40.00', bt_description: 'Wawa', bt_suggestion: {}, bt_updated_at: '2026-12-02T14:00:00Z', exp_updated_at: '2026-12-05T15:00:00Z', irs_line: '9' },
     ];
 
+    const capturedWhereRaw = [];
     const makeBuilder = (table) => {
       const state = { whereObj: null, hasJoin: false };
-      const chain = {
+      const captureRaw = (sql) => { capturedWhereRaw.push({ table, sql: String(sql) }); };
+      const base = {
         leftJoin: () => { state.hasJoin = true; return chain; },
         join: () => { state.hasJoin = true; return chain; },
-        where: (a) => { if (a && typeof a === 'object') state.whereObj = a; return chain; },
-        whereIn: () => chain,
-        whereNotIn: () => chain,
-        whereNull: () => chain,
-        whereNotNull: () => chain,
-        whereBetween: () => chain,
-        whereRaw: () => chain,
-        whereNot: () => chain,
-        whereExists: () => chain,
-        whereNotExists: () => chain,
-        orWhere: () => chain,
-        orWhereIn: () => chain,
-        orWhereRaw: () => chain,
-        orderBy: () => chain,
+        where: (a) => {
+          if (typeof a === 'function') { a.call(chain, chain); return chain; }
+          if (a && typeof a === 'object') state.whereObj = a;
+          return chain;
+        },
+        whereRaw: (sql) => { captureRaw(sql); return chain; },
+        orWhereRaw: (sql) => { captureRaw(sql); return chain; },
         select: () => {
           if (table === 'gl_accounts') return Promise.resolve(accounts);
           if (table === 'plaid_accounts') {
@@ -435,6 +458,12 @@ describe('syncBankFlows cutover & reversal behavior', () => {
         },
         first: () => Promise.resolve(null),
       };
+      const chain = new Proxy(base, {
+        get(target, prop) {
+          if (prop === 'then') return undefined;
+          return prop in target ? target[prop] : () => chain;
+        },
+      });
       return chain;
     };
     const conn = (t) => makeBuilder(t);
@@ -443,8 +472,74 @@ describe('syncBankFlows cutover & reversal behavior', () => {
 
     const preview = await syncSubledgersToGl({ fromDate: '2026-12-01', toDate: '2026-12-05', dryRun: true, conn });
     expect(preview.bank_flows.skipped).toBe(2);
-    expect(preview.bank_flows.would_post).toBe(3);
+    expect(preview.bank_flows.would_post).toBe(4);
     expect(preview.bank_flows.would_reverse).toBe(1);
+    expect(preview.bank_flows.errors).toEqual([]);
+    expect(capturedWhereRaw.some((w) => w.table === 'bank_transactions as bt' && w.sql.includes('ex.updated_at'))).toBe(true);
+    expect(capturedWhereRaw.some((w) => w.table === 'gl_journal_entries as e' && w.sql.includes('ex.updated_at'))).toBe(true);
+  });
+
+  test('posts post-cutover Line 30 draw replacement when a pre-cutover expense was reversed after cutover', async () => {
+    const acc1010Id = '00000000-0000-4000-8000-000000001010';
+    const acc3100Id = '00000000-0000-4000-8000-000000003100';
+    const expPreId = '00000000-0000-4000-8000-000000000830';
+    const btOldHomeId = '00000000-0000-4000-8000-000000000831';
+    const accounts = [
+      { id: acc1010Id, code: '1010', name: 'Checking', sub_type: 'checking', active: true, plaid_account_id: null },
+      { id: acc3100Id, code: '3100', name: 'Owner Draws', sub_type: 'equity', active: true, plaid_account_id: null },
+    ];
+    const bankRows = [
+      {
+        id: btOldHomeId,
+        txn_date: '2026-11-15',
+        amount: '300.00',
+        direction: 'debit',
+        description: 'HOME INTERNET',
+        account_label: 'capital-one-checking-3965',
+        account_type: 'bank',
+        status: 'matched_expense',
+        matched_expense_id: expPreId,
+        suggestion: {},
+        irs_line: '30',
+        exp_updated_at: '2026-12-06T12:00:00Z',
+      },
+    ];
+    const makeBuilder = (table) => {
+      const state = { hasJoin: false };
+      const base = {
+        leftJoin: () => { state.hasJoin = true; return chain; },
+        join: () => { state.hasJoin = true; return chain; },
+        where: (a) => { if (typeof a === 'function') a.call(chain, chain); return chain; },
+        select: () => {
+          if (table === 'gl_accounts') return Promise.resolve(accounts);
+          if (table === 'gl_reconciliations') return Promise.resolve([{ account_id: acc1010Id, cutover_date: '2026-12-01' }]);
+          if (table === 'gl_periods') return Promise.resolve([{ period_month: '2026-11' }]);
+          if (table === 'bank_transactions as bt' && !state.hasJoin) return Promise.resolve([]);
+          if (table === 'bank_transactions as bt' && state.hasJoin) return Promise.resolve(bankRows);
+          return Promise.resolve([]);
+        },
+        first: () => {
+          if (table === 'gl_journal_entries as orig' && state.hasJoin) {
+            return Promise.resolve({ rev_date: '2026-12-06' });
+          }
+          return Promise.resolve(null);
+        },
+      };
+      const chain = new Proxy(base, {
+        get(target, prop) {
+          if (prop === 'then') return undefined;
+          return prop in target ? target[prop] : () => chain;
+        },
+      });
+      return chain;
+    };
+    const conn = (t) => makeBuilder(t);
+    conn.raw = (s) => s;
+    conn.schema = { hasTable: () => Promise.resolve(true), hasColumn: () => Promise.resolve(true) };
+
+    const preview = await syncSubledgersToGl({ fromDate: '2026-12-01', toDate: '2026-12-07', dryRun: true, conn });
+    expect(preview.bank_flows.would_post).toBe(1);
+    expect(preview.bank_flows.skipped).toBe(0);
     expect(preview.bank_flows.errors).toEqual([]);
   });
 });
