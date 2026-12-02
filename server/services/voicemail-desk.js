@@ -182,40 +182,58 @@ async function loadVoicemailLinks(conn, visibleCalls) {
   return { leadBySid, leadByCustomer, estById, estByCustomer, estByCallId };
 }
 
-function buildVoicemailItem(row, links) {
-  const lead = (row.twilio_call_sid && links.leadBySid.get(row.twilio_call_sid))
-    || (row.customer_id && links.leadByCustomer.get(row.customer_id))
-    || null;
-  const est = links.estByCallId.get(row.id)
-    || (lead && lead.estimate_id && links.estById.get(lead.estimate_id))
-    || (row.customer_id && links.estByCustomer.get(row.customer_id))
-    || null;
-  const merged = { ...row, lead_service_interest: (lead && lead.service_interest) || null };
-  const category = classifyVoicemail(merged);
-  const et = etParts(new Date(row.created_at || Date.now()));
-  const customerName = [row.customer_first_name, row.customer_last_name].filter(Boolean).join(' ').trim() || null;
-  const snippetSource = String(row.transcription || row.lead_synopsis || row.ai_summary || row.call_summary || '').replace(/\s+/g, ' ').trim();
+function resolveLinkedRecords(row, links) {
+  const sidLead = row.twilio_call_sid ? links.leadBySid.get(row.twilio_call_sid) : null;
+  const custLead = row.customer_id ? links.leadByCustomer.get(row.customer_id) : null;
+  const lead = sidLead || custLead || null;
+
+  const callEst = links.estByCallId.get(row.id);
+  const leadEst = lead?.estimate_id ? links.estById.get(lead.estimate_id) : null;
+  const custEst = row.customer_id ? links.estByCustomer.get(row.customer_id) : null;
+  const est = callEst || leadEst || custEst || null;
+  return { lead, est };
+}
+
+function buildVoicemailActions(row, est) {
   const digits = phoneLast10(row.from_phone);
+  return {
+    call_tel: digits ? `tel:+1${digits}` : null,
+    open_draft_url: est?.id ? `/admin/estimates?estimateId=${est.id}` : null,
+    open_call_url: `/admin/communications?tab=calls&callId=${row.id}`,
+  };
+}
+
+function formatCallerName(row) {
+  const full = [row.customer_first_name, row.customer_last_name].filter(Boolean).join(' ').trim();
+  return full || null;
+}
+
+function formatTranscriptSnippet(row) {
+  const raw = row.transcription || row.lead_synopsis || row.ai_summary || row.call_summary || '';
+  const cleaned = String(raw).replace(/\s+/g, ' ').trim();
+  return cleaned ? cleaned.slice(0, 180) : null;
+}
+
+function buildVoicemailItem(row, links) {
+  const { lead, est } = resolveLinkedRecords(row, links);
+  const merged = { ...row, lead_service_interest: lead?.service_interest || null };
+  const et = etParts(new Date(row.created_at || Date.now()));
   const item = {
     id: row.id,
     created_at: row.created_at,
     hour_et: et.hour,
-    category,
+    category: classifyVoicemail(merged),
     caller_phone: row.from_phone || null,
     customer_id: row.customer_id || null,
-    customer_name: customerName,
-    lead_id: (lead && lead.id) || null,
-    lead_status: (lead && lead.status) || null,
+    customer_name: formatCallerName(row),
+    lead_id: lead?.id || null,
+    lead_status: lead?.status || null,
     service_interest: extractServiceInterest(merged),
     duration_seconds: row.duration_seconds ?? null,
-    transcription_snippet: snippetSource ? snippetSource.slice(0, 180) : null,
-    draft_estimate_id: (est && est.id) || null,
-    draft_estimate_status: (est && est.status) || null,
-    actions: {
-      call_tel: digits ? `tel:+1${digits}` : null,
-      open_draft_url: est && est.id ? `/admin/estimates?estimateId=${est.id}` : null,
-      open_call_url: `/admin/communications?tab=calls&callId=${row.id}`,
-    },
+    transcription_snippet: formatTranscriptSnippet(row),
+    draft_estimate_id: est?.id || null,
+    draft_estimate_status: est?.status || null,
+    actions: buildVoicemailActions(row, est),
   };
   return { ...item, priority_rank: priorityRankForItem(item) };
 }
