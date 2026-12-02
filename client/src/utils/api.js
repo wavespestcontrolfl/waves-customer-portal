@@ -1106,6 +1106,11 @@ export class ApiClient {
     return this.request('/documents');
   }
 
+  getProgramGuide(serviceLine, { propertyId } = {}) {
+    const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
+    return this.request(`/program-guides/${encodeURIComponent(serviceLine)}${qs}`);
+  }
+
   getServiceReportUrl(serviceRecordId) {
     return `${API_BASE}/documents/service-report/${serviceRecordId}`;
   }
