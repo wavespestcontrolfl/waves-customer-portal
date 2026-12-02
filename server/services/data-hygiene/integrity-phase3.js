@@ -577,6 +577,18 @@ function proofTimestampMs(primary, fallback = null) {
   return parseTimestampMs(primary) ?? parseTimestampMs(fallback);
 }
 
+function invoiceProofTimestampMs(inv) {
+  const serviceYmd = dateYmd(inv?.service_date) || dateYmd(inv?.src_scheduled_date);
+  const createdMs = parseTimestampMs(inv?.created_at);
+  if (serviceYmd) {
+    if (createdMs != null && etDateString(new Date(createdMs)) === serviceYmd) {
+      return createdMs;
+    }
+    return parseTimestampMs(`${serviceYmd}T16:00:00Z`);
+  }
+  return createdMs;
+}
+
 function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById, addr) {
   const linkedEstId = resolveLinkedEstimateId(visit, parentById);
   if (linkedEstId) {
@@ -671,7 +683,7 @@ function extractInvoiceProof(inv, visit, serviceIndex = null) {
 function resolveInvoiceProofForVisit(visit, custInvoices, addr, serviceIndex = null) {
   for (const inv of custInvoices) {
     if (!invoiceMatchesVisitProperty(visit, inv, addr)) continue;
-    const proofAt = proofTimestampMs(inv.paid_at, inv.created_at);
+    const proofAt = invoiceProofTimestampMs(inv);
     const proof = extractInvoiceProof(inv, visit, serviceIndex);
     if (proof) return { proof, proofId: inv.id, proofAt };
     const { target, invoiceSourceContext } = buildInvoiceTargetAndContext(inv, visit, serviceIndex);
@@ -868,12 +880,13 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       .whereIn('pi.customer_id', custIds)
       .where('pi.status', 'paid')
       .whereNull('pi.archived_at')
-      .orderByRaw('COALESCE(pi.paid_at, pi.created_at) DESC NULLS LAST')
+      .orderByRaw("COALESCE((pi.service_date::timestamp AT TIME ZONE 'America/New_York'), (pss.scheduled_date::timestamp AT TIME ZONE 'America/New_York'), pi.created_at) DESC NULLS LAST")
       .orderByRaw('pi.created_at DESC NULLS LAST')
       .orderBy('pi.id', 'desc')
       .select(
         'pi.id', 'pi.customer_id', 'pi.line_items', 'pi.discount_amount', 'pi.subtotal', 'pi.total',
-        'pi.paid_at', 'pi.created_at',
+        'pi.service_date', 'pi.created_at',
+        'pss.scheduled_date as src_scheduled_date',
         'pss.property_id as property_id',
         'pss.service_address_line1 as src_address_line1',
         'pss.service_address_line2 as src_address_line2',
@@ -1155,12 +1168,13 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
       .leftJoin('services as psvc', 'psvc.id', 'pss.service_id')
       .where({ 'pi.customer_id': visit.customer_id, 'pi.status': 'paid' })
       .whereNull('pi.archived_at')
-      .orderByRaw('COALESCE(pi.paid_at, pi.created_at) DESC NULLS LAST')
+      .orderByRaw("COALESCE((pi.service_date::timestamp AT TIME ZONE 'America/New_York'), (pss.scheduled_date::timestamp AT TIME ZONE 'America/New_York'), pi.created_at) DESC NULLS LAST")
       .orderByRaw('pi.created_at DESC NULLS LAST')
       .orderBy('pi.id', 'desc')
       .select(
         'pi.id', 'pi.customer_id', 'pi.line_items', 'pi.discount_amount', 'pi.subtotal', 'pi.total',
-        'pi.paid_at', 'pi.created_at',
+        'pi.service_date', 'pi.created_at',
+        'pss.scheduled_date as src_scheduled_date',
         'pss.property_id as property_id',
         'pss.service_address_line1 as src_address_line1',
         'pss.service_address_line2 as src_address_line2',

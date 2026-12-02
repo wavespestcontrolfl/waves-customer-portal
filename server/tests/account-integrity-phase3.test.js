@@ -185,6 +185,60 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(busyOut).toEqual(busyInput);
       expect(busyOut[0].unbilled_arrived_amount).toBeUndefined();
     });
+
+    it('falls back to base alerts in GET /admin/dispatch/alerts if enrichment throws a DB error', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      const notClosedOutSvc = require('../services/not-closed-out');
+      const alertRow = {
+        id: 'a-route-1',
+        type: 'visit_not_closed_out',
+        severity: 'warn',
+        tech_id: 'tech-1',
+        tech_name: 'Sam',
+        job_id: 'v-route-1',
+        customer_first_name: 'Jane',
+        customer_last_name: 'Doe',
+        address_line1: '100 Main St',
+        city: 'Sarasota',
+        state: 'FL',
+        zip: '34236',
+        service_type: 'Pest Control',
+        scheduled_date: '2026-12-01',
+        window_start: '09:00',
+        window_end: '11:00',
+        payload: { billed: false },
+        created_at: '2026-12-01T15:00:00Z',
+        resolved_at: null,
+        resolved_by: null,
+      };
+      db.mockImplementation((table) => {
+        if (table === 'dispatch_alerts as a') {
+          const chain = makeChain([alertRow], { count: '1' });
+          chain.select = jest.fn(() => chain);
+          chain.limit = jest.fn(() => chain);
+          chain.then = (resolve, reject) => Promise.resolve([alertRow]).then(resolve, reject);
+          return chain;
+        }
+        return makeChain([]);
+      });
+      const spy = jest.spyOn(notClosedOutSvc, 'enrichUnbilledArrivedAlerts')
+        .mockRejectedValueOnce(new Error('connection reset'));
+      try {
+        const dispatchRouter = require('../routes/admin-dispatch');
+        const layer = dispatchRouter.stack.find((l) => l.route && l.route.path === '/alerts' && l.route.methods.get);
+        const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+        const json = jest.fn();
+        const next = jest.fn();
+        await handler({ query: {} }, { json }, next);
+        expect(next).not.toHaveBeenCalled();
+        expect(json).toHaveBeenCalledWith({
+          total: 1,
+          alerts: [expect.objectContaining({ id: 'a-route-1', job_id: 'v-route-1' })],
+        });
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 
   describe('Part 2: Morning Bell tier-badge sync (label-only, max 6/day)', () => {
@@ -293,10 +347,12 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       );
       expect(mockNotifyAdmin).toHaveBeenCalledTimes(2);
       const firstOpts = mockNotifyAdmin.mock.calls[0][3];
+      expect(firstOpts.trx).toBe(mockDb);
       expect(firstOpts.metadata.customerId).toBe('c1');
       expect(firstOpts.metadata.targetTier).toBe('Bronze');
       expect(firstOpts.metadata.buttons).toBeUndefined();
       const secondOpts = mockNotifyAdmin.mock.calls[1][3];
+      expect(secondOpts.trx).toBe(mockDb);
       expect(secondOpts.metadata.customerId).toBe('c2');
       expect(secondOpts.metadata.targetTier).toBe('Silver');
       expect(secondOpts.metadata.buttons.kind).toBe('integrity_tier_badge');
@@ -3861,7 +3917,9 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         expect.any(Object),
       );
       expect(scanEstChain.orderByRaw).toHaveBeenCalledWith('COALESCE(accepted_at, created_at) DESC NULLS LAST');
-      expect(scanInvChain.orderByRaw).toHaveBeenCalledWith('COALESCE(pi.paid_at, pi.created_at) DESC NULLS LAST');
+      expect(scanInvChain.orderByRaw).toHaveBeenCalledWith(
+        "COALESCE((pi.service_date::timestamp AT TIME ZONE 'America/New_York'), (pss.scheduled_date::timestamp AT TIME ZONE 'America/New_York'), pi.created_at) DESC NULLS LAST",
+      );
 
       const applyEstChain = makeChain([okEst]);
       const applyInvChain = makeChain([]);
@@ -3902,7 +3960,9 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       });
       expect(applyRes.outcome).toBe('applied');
       expect(applyEstChain.orderByRaw).toHaveBeenCalledWith('COALESCE(accepted_at, created_at) DESC NULLS LAST');
-      expect(applyInvChain.orderByRaw).toHaveBeenCalledWith('COALESCE(pi.paid_at, pi.created_at) DESC NULLS LAST');
+      expect(applyInvChain.orderByRaw).toHaveBeenCalledWith(
+        "COALESCE((pi.service_date::timestamp AT TIME ZONE 'America/New_York'), (pss.scheduled_date::timestamp AT TIME ZONE 'America/New_York'), pi.created_at) DESC NULLS LAST",
+      );
     });
 
     it('lets newer unlinked paid invoice or newer inconclusive invoice override older unlinked estimate in scan and apply', async () => {
@@ -3958,6 +4018,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         scheduled_service_id: 'v-prev-unlinked',
         status: 'paid',
         archived_at: null,
+        service_date: '2026-09-30',
         paid_at: '2026-10-01T12:00:00Z',
         created_at: '2026-09-30T12:00:00Z',
         discount_amount: 0,
@@ -4137,6 +4198,146 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         { database: enrollVisDb },
       );
       expect(enrollVis.get('notif-vis-enroll')).toEqual(['skip_tier_badge']);
+    });
+
+    it('uses invoice service/issue date rather than late paid_at when comparing against accepted estimates', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      mockFindBillingCoveredVisits.mockResolvedValue(new Map());
+      mockFindCompletingCardRequestVisitId.mockResolvedValue(null);
+      mockFindEstimateScopedCommitment.mockResolvedValue(null);
+
+      const visit = {
+        id: 'v-late-pay',
+        customer_id: 'c-late-pay',
+        property_id: 'prop-late-pay',
+        service_id: 'svc-1',
+        service_key: 'pest_control_quarterly',
+        service_key_snapshot: 'pest_control_quarterly',
+        service_type: 'Pest Control',
+        source_estimate_id: null,
+        is_recurring: true,
+        recurring_pattern: 'quarterly',
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: null,
+        is_callback: false,
+        followup_included: false,
+        prepaid_at: null,
+        prepaid_amount: 0,
+        annual_prepay_term_id: null,
+        billing_mode: 'per_visit',
+      };
+      const septEst = {
+        id: 'est-sept-85',
+        customer_id: 'c-late-pay',
+        property_id: 'prop-late-pay',
+        status: 'accepted',
+        accepted_at: '2026-09-10T14:00:00Z',
+        created_at: '2026-09-10T14:00:00Z',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'pest_control_quarterly', name: 'Quarterly Pest Control', visitsPerYear: 4,
+                perApp: 85, annualBeforeDiscount: 340, annualAfterDiscount: 340, frequency: 'quarterly',
+              }],
+            },
+          },
+        },
+      };
+      const augLatePaidInv = {
+        id: 'inv-aug-late-paid',
+        customer_id: 'c-late-pay',
+        property_id: 'prop-late-pay',
+        scheduled_service_id: 'v-aug-1',
+        status: 'paid',
+        archived_at: null,
+        service_date: '2026-08-15',
+        created_at: '2026-08-15T18:00:00Z',
+        paid_at: '2026-10-15T12:00:00Z',
+        discount_amount: 0,
+        subtotal: 100,
+        total: 100,
+        src_service_key: 'pest_control_quarterly',
+        src_service_type: 'Pest Control',
+        src_recurring_pattern: 'quarterly',
+        src_is_recurring: true,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 100 }],
+      };
+      const backBilledInv = {
+        ...augLatePaidInv,
+        id: 'inv-aug-backbilled',
+        created_at: '2026-10-15T12:00:00Z',
+        paid_at: '2026-10-15T12:05:00Z',
+      };
+      const catalog = [{
+        id: 'svc-1', service_key: 'pest_control_quarterly', name: 'Quarterly Pest Control',
+        short_name: 'Quarterly Pest', category: 'pest_control', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4,
+      }];
+
+      for (const invRow of [augLatePaidInv, backBilledInv]) {
+        mockUpsertProposal.mockClear();
+        const scanDb = jest.fn((table) => {
+          if (table === 'scheduled_services as s') return makeChain([visit]);
+          if (table === 'estimates') return makeChain([septEst]);
+          if (table === 'invoices as pi') return makeChain([invRow]);
+          if (table === 'services') return makeChain(catalog);
+          return makeChain([]);
+        });
+        const scanRes = await integrityPhase3.scanBasePriceFixProposals({
+          runId: `run-${invRow.id}`,
+          database: scanDb,
+          now: new Date('2026-12-02T14:00:00Z'),
+        });
+        expect(scanRes).toMatchObject({ created: 1, errors: 0, scanned: 1 });
+        expect(mockUpsertProposal).toHaveBeenCalledWith(
+          expect.objectContaining({
+            resource_id: 'v-late-pay',
+            proposed_value: 85,
+            evidence: expect.objectContaining({ proof_source: 'accepted_estimate', proof_id: 'est-sept-85' }),
+          }),
+          expect.any(Object),
+        );
+
+        const visitUpdate = jest.fn(async () => 1);
+        const applyTrx = Object.assign(
+          jest.fn((table) => {
+            if (table === 'scheduled_services') {
+              return {
+                where: jest.fn(() => ({
+                  forUpdate: jest.fn(() => ({ noWait: jest.fn(() => ({ first: jest.fn(async () => visit) })) })),
+                  update: visitUpdate,
+                })),
+              };
+            }
+            if (table === 'customers') return makeChain([], { id: 'c-late-pay', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+            if (table === 'invoices as inv' || table === 'scheduled_service_addons') return makeChain([], null);
+            if (table === 'estimates') return makeChain([septEst]);
+            if (table === 'invoices as pi' || table === 'invoices') return makeChain([invRow]);
+            if (table === 'services') return makeChain(catalog);
+            if (table === 'data_hygiene_proposals') return makeChain([{ id: `p-${invRow.id}`, status: 'stale' }]);
+            return makeChain([]);
+          }),
+          { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(applyTrx) },
+        );
+
+        const applyRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+          trx: applyTrx,
+          proposal: {
+            id: `p-${invRow.id}`,
+            rule_id: integrityPhase3.RULE_PRICE_FIX,
+            resource_id: 'v-late-pay',
+            scope_id: 'c-late-pay',
+            current_value: null,
+            proposed_value: 100,
+            evidence: { proof_source: 'prior_paid_invoice', proof_id: invRow.id, property_id: 'prop-late-pay' },
+          },
+          reviewerId: 'admin-1',
+          now: new Date('2026-12-02T14:00:00Z'),
+        });
+        expect(applyRes.outcome).toBe('stale');
+        expect(visitUpdate).not.toHaveBeenCalled();
+      }
     });
   });
 });

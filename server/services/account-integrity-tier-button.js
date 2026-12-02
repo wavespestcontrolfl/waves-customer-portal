@@ -206,7 +206,7 @@ async function loadTierBellState(database, now) {
   return { emittedToday, remaining, alreadyOpen, candidates };
 }
 
-async function dispatchSingleTierBell({ customer, drift, canQuickSync }) {
+async function dispatchSingleTierBell({ customer, drift, canQuickSync }, { trx } = {}) {
   const { raiseAdminAlert } = require('./admin-alert-compose');
   const { fitAction, tidyName } = require('./admin-alert-names');
   const name = tidyName([customer.first_name, customer.last_name].filter(Boolean).join(' ')) || 'Customer';
@@ -233,6 +233,7 @@ async function dispatchSingleTierBell({ customer, drift, canQuickSync }) {
     dedupeKey: `${DEDUPE_PREFIX}${drift.customerId}:${drift.targetTier}`,
     dedupeOpenOnly: true,
     bellDefault: true,
+    ...(trx ? { trx } : {}),
     metadata: {
       customerId: drift.customerId,
       expectedFromTier: drift.currentTier,
@@ -256,7 +257,7 @@ async function runTierBellDispatchLoop({ database, now, dryRun }) {
     alreadyOpen.add(candidate.drift.customerId);
     if (dryRun) {
       wouldRaise += 1;
-    } else if (await dispatchSingleTierBell(candidate)) {
+    } else if (await dispatchSingleTierBell(candidate, { trx: database })) {
       raised += 1;
     }
   }
