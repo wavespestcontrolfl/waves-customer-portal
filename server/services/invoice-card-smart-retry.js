@@ -644,7 +644,7 @@ async function executeSmartCardRetry({ database, invoice, state, createdAfter, n
       sourceRunId: `smart-retry:${invoice.id}:${state.rung}`,
       idempotencyKey: `smart-retry:${invoice.id}:${state.rung}`,
       summary: `Smart-retried failed card on invoice ${invoice.invoice_number || invoice.id} (rung ${state.rung})`,
-      link: `/admin/invoices?invoiceId=${invoice.id}`,
+      link: `/admin/invoices?invoice=${invoice.id}`,
       disposition: 'applied',
     });
     return true;
@@ -786,7 +786,7 @@ async function executePayLinkEmailFallback({ database, invoice, state, sendInvoi
       sourceRunId: `smart-retry-paylink:${invoice.id}`,
       idempotencyKey: `smart-retry-paylink:${invoice.id}`,
       summary: `Sent failed-card pay link for invoice ${invoice.invoice_number || invoice.id}`,
-      link: `/admin/invoices?invoiceId=${invoice.id}`,
+      link: `/admin/invoices?invoice=${invoice.id}`,
       disposition: 'applied',
     });
     return true;

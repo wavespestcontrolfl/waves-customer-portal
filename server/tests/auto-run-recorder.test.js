@@ -54,7 +54,7 @@ describe('agent-control auto-run-recorder', () => {
       sourceRunId: 'zelle:99',
       idempotencyKey: 'zelle:99',
       summary: 'Auto-applied Zelle notice',
-      link: '/admin/invoices?invoiceId=inv-99',
+      link: '/admin/invoices?invoice=inv-99',
       disposition: 'auto_applied',
     });
 
@@ -65,7 +65,7 @@ describe('agent-control auto-run-recorder', () => {
       sourceRunId: 'zelle:99',
       idempotencyKey: 'zelle:99',
       summary: { title: 'Auto-applied Zelle notice', detail: 'Auto-applied Zelle notice' },
-      link: '/admin/invoices?invoiceId=inv-99',
+      link: '/admin/invoices?invoice=inv-99',
     }));
     expect(mockStartRun.mock.calls[0][0].laneId).toBeUndefined();
     expect(mockFinish).toHaveBeenCalledWith({

@@ -352,7 +352,7 @@ async function finishApplied(notice, email, invoice, matchMethod, receipt) {
     sourceRunId: `zelle:${notice.id}`,
     idempotencyKey: `zelle:${notice.id}`,
     summary: `Auto-applied Zelle notice to ${invoice.invoice_number} (${matchMethod})`,
-    link: `/admin/invoices?invoiceId=${invoice.id}`,
+    link: `/admin/invoices?invoice=${invoice.id}`,
     disposition: 'applied',
   });
   return { status: 'auto_applied', invoiceNumber: invoice.invoice_number };

@@ -569,7 +569,7 @@ async function processSingleDraftInvoice({ row, database, now, config, sender, r
         sourceRunId: `draft-inv:${row.id}`,
         idempotencyKey: `draft-inv:${row.id}`,
         summary: `Auto-sent draft invoice ${row.invoice_number || row.id} ($${(elig.invoiceCents / 100).toFixed(2)})`,
-        link: `/admin/invoices?invoiceId=${row.id}`,
+        link: `/admin/invoices?invoice=${row.id}`,
         disposition: 'applied',
       });
     }

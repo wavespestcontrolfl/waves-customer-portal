@@ -6,8 +6,9 @@
  * Read-only daily executive digest answering four operational questions:
  *   1. Tech #2 Mon-Thu billable pest stops booked vs the 48/wk target.
  *   2. Yesterday's autonomous `agent_runs` wins grouped by workflow.
- *   3. 30-day `agent_decisions` Graduation Scoreboard (N/50 reviews, >=95% approval).
- *   4. Up to 5 open exceptions requiring owner attention.
+ *   3. Canonical SMS Graduation Scoreboard via `sms-graduation.js`
+ *      (`computeReadiness` + `rollupSuggestOutcomes`, cohort + backstop aware).
+ *   4. Up to 5 owner-actionable open exceptions (excluding Activity-only alerts).
  */
 
 const db = require('../models/db');
@@ -18,6 +19,7 @@ const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { classifyServiceCategory } = require('./auto-dispatch/service-category');
 const { THRESHOLDS } = require('./sms-graduation');
+const NotificationService = require('./notification-service');
 
 const WEEKLY_TECH2_PEST_TARGET = 48;
 const GRADUATION_TARGET_REVIEWS = THRESHOLDS.suggestToAutosend.minDecided;
@@ -140,49 +142,96 @@ async function loadYesterdayAgentWins(database, yesterdayEt) {
   return { date: yesterdayEt, ...summary };
 }
 
-function summarizeGraduationDecisions(rows) {
-  const t = THRESHOLDS.suggestToAutosend;
-  const buckets = new Map();
+function buildIntentMap({ rows, seenIntents, outcomeRollup, suggestMode }) {
+  const byIntent = new Map();
+  const ensure = (rawIntent) => {
+    const intent = rawIntent || 'GENERAL';
+    if (!byIntent.has(intent)) {
+      byIntent.set(intent, {
+        intent,
+        mode: 'shadow',
+        locked: suggestMode.isEscalationIntent(intent),
+        cohort: { accepted: 0, corrected: 0, ignored: 0 },
+      });
+    }
+    return byIntent.get(intent);
+  };
   for (const row of rows || []) {
-    const wf = row.workflow || 'unknown';
-    const intent = row.detected_intent || 'all';
-    const key = `${wf}::${intent}`;
-    const entry = buckets.get(key) || { workflow: wf, intent, accepted: 0, corrected: 0, ignored: 0 };
-    if (row.status === 'accepted') entry.accepted += 1;
-    else if (row.status === 'corrected') entry.corrected += 1;
-    else if (row.status === 'ignored') entry.ignored += 1;
-    buckets.set(key, entry);
+    const b = ensure(row.intent);
+    b.mode = b.locked ? 'shadow' : (row.mode || 'shadow');
   }
+  for (const intent of seenIntents || []) ensure(intent);
+  for (const [intent, entry] of outcomeRollup.entries()) {
+    ensure(intent).cohort = entry.cohort;
+  }
+  return byIntent;
+}
 
-  return [...buckets.values()]
+function formatScoreboardEntries(byIntent, readiness, workflow) {
+  const t = THRESHOLDS.suggestToAutosend;
+  return [...byIntent.values()]
     .map((b) => {
-      const reviewed = b.accepted + b.corrected + b.ignored;
-      const acceptedRate = reviewed > 0 ? b.accepted / reviewed : null;
-      const correctedRate = reviewed > 0 ? b.corrected / reviewed : null;
-      const approvalPct = acceptedRate !== null ? Math.round(acceptedRate * 1000) / 10 : null;
+      const verdict = readiness.get(b.intent) || null;
+      const accepted = b.cohort.accepted || 0;
+      const corrected = b.cohort.corrected || 0;
+      const ignored = b.cohort.ignored || 0;
+      const reviewed = accepted + corrected + ignored;
+      const approvalPct = reviewed > 0 ? Math.round((accepted / reviewed) * 1000) / 10 : null;
+      const ready = Boolean(!b.locked && verdict?.eligible);
       return {
-        ...b,
+        workflow,
+        intent: b.intent,
+        mode: b.mode,
+        locked: b.locked,
+        accepted,
+        corrected,
+        ignored,
         reviewed,
         targetReviews: t.minDecided,
         approvalPct,
         targetApprovalPct: Math.round(t.minAcceptedRate * 100),
-        ready: reviewed >= t.minDecided
-          && acceptedRate !== null
-          && acceptedRate >= t.minAcceptedRate
-          && correctedRate !== null
-          && correctedRate <= t.maxCorrectedRate,
+        nextRung: verdict?.nextRung || null,
+        eligibleFor: verdict?.eligibleFor || null,
+        ready,
+        blockers: verdict?.blockers || [],
       };
     })
-    .sort((a, b) => b.reviewed - a.reviewed);
+    .sort((a, b) => b.reviewed - a.reviewed || a.intent.localeCompare(b.intent));
 }
 
-async function loadGraduationScoreboard(database, now) {
-  const since = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-  const rows = await database('agent_decisions')
-    .where('created_at', '>=', since)
-    .whereIn('status', ['accepted', 'corrected', 'ignored'])
-    .select('workflow', 'detected_intent', 'status');
-  return summarizeGraduationDecisions(rows);
+async function resolveCohortAndPin(database, graduation) {
+  const judgeCohort = graduation.resolveCohortVersions();
+  let voiceProfilePin = '__unresolved__';
+  try {
+    voiceProfilePin = await graduation.resolveVoiceProfilePin({ dbi: database });
+  } catch (err) {
+    logger.warn(`[ceo-brief] voice-profile pin failed: ${err?.message}`);
+  }
+  return { judgeCohort, voiceProfilePin };
+}
+
+async function loadGraduationScoreboard(database) {
+  const suggestMode = require('./sms-suggest-mode');
+  const graduation = require('./sms-graduation');
+  const { judgeCohort, voiceProfilePin } = await resolveCohortAndPin(database, graduation);
+  const [rows, seenIntents, outcomes] = await Promise.all([
+    database('sms_intent_modes').select('intent', 'mode').orderBy('intent', 'asc'),
+    database('message_drafts').whereNotNull('intent').distinct('intent').pluck('intent'),
+    database({ a: 'agent_decisions' })
+      .leftJoin({ md: 'message_drafts' }, 'md.id', 'a.entity_id')
+      .where('a.workflow', suggestMode.SUGGEST_WORKFLOW)
+      .select('a.detected_intent as intent', 'a.status', 'a.prompt_version')
+      .select(database.raw("md.intended_actions::jsonb->>'voice_profile_version' as voice_profile_version"))
+      .count('* as count')
+      .groupBy('a.detected_intent', 'a.status', 'a.prompt_version', database.raw("md.intended_actions::jsonb->>'voice_profile_version'")),
+  ]);
+  const outcomeRollup = graduation.rollupSuggestOutcomes(outcomes, judgeCohort, voiceProfilePin);
+  const byIntent = buildIntentMap({ rows, seenIntents, outcomeRollup, suggestMode });
+  const readiness = await graduation.computeReadiness({
+    intents: [...byIntent.values()].map((b) => ({ intent: b.intent, mode: b.mode, locked: b.locked, suggest: b.cohort })),
+    dbi: database,
+  });
+  return formatScoreboardEntries(byIntent, readiness, suggestMode.SUGGEST_WORKFLOW);
 }
 
 function formatRunException(row) {
@@ -209,11 +258,13 @@ function formatAlertException(row) {
 }
 
 async function loadOpenExceptions(database, erroredRuns = []) {
-  const alertRows = await database('notifications')
-    .where({ recipient_type: 'admin' })
-    .whereNull('done_at')
-    .whereRaw("metadata->>'autoCleared' IS DISTINCT FROM 'true'")
-    .whereRaw("metadata->>'severity' IN ('broken', 'needs-you')")
+  const alertRows = await NotificationService._private.excludeActivityOnlyFromBell(
+    database('notifications')
+      .where({ recipient_type: 'admin' })
+      .whereNull('done_at')
+      .whereRaw("metadata->>'autoCleared' IS DISTINCT FROM 'true'")
+      .whereRaw("metadata->>'severity' IN ('broken', 'needs-you')"),
+  )
     .orderBy('created_at', 'desc')
     .limit(MAX_EXCEPTIONS)
     .select('id', 'title', 'body', 'link', 'metadata', 'created_at');
@@ -240,7 +291,7 @@ function buildDetailText(brief) {
   const lines = [
     `Tech #2 Mon-Thu pest: ${t2.monThuPestStops}/${t2.target} stops (${t2.gapToTarget} open, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`,
     `Yesterday auto runs: ${y.totalSucceeded} succeeded, ${y.totalErrored} errored across ${y.workflows.length} lanes.`,
-    `Graduation scoreboard (30d): ${readyCount}/${grad.length} lanes meet 50+ reviews at >=95%.`,
+    `Graduation scoreboard: ${readyCount}/${grad.length} intents meet readiness checks.`,
     `Open exceptions: ${exceptions.length}/${MAX_EXCEPTIONS}.`,
   ];
   for (const ex of exceptions) {
@@ -269,7 +320,7 @@ async function buildCeoBrief({ database = db, now = new Date() } = {}) {
     safeSection('yesterday-wins', () => loadYesterdayAgentWins(database, yesterdayDate), {
       date: yesterdayDate, workflows: [], totalRuns: 0, totalSucceeded: 0, totalErrored: 0, erroredRuns: [],
     }),
-    safeSection('graduation', () => loadGraduationScoreboard(database, now), []),
+    safeSection('graduation', () => loadGraduationScoreboard(database), []),
   ]);
 
   const exceptions = await safeSection(
