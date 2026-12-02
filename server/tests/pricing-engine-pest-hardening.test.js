@@ -57,9 +57,9 @@ describe('pest-control pricing hardening', () => {
     }));
     expect(line.costs.materialPerVisit).toBeCloseTo(6.34, 2); // bifenthrin 0.97 (Crosscheck Plus) + taurus 4.87 + surfactant 0.50
     expect(line.costs.onSiteLaborCost).toBeCloseTo(14.58, 2);
-    expect(line.costs.driveLaborCost).toBeCloseTo(11.67, 2);
-    expect(line.costs.annualCost).toBe(181);
-    expect(line.margin).toBeCloseTo(0.595, 3);
+    expect(line.costs.driveLaborCost).toBeCloseTo(7, 2); // 12-min reporting drive
+    expect(line.costs.annualCost).toBe(163);
+    expect(line.margin).toBeCloseTo(0.637, 3);
   });
 
   test('protocol recurring pest example B auto-attaches German roach knockdown', () => {

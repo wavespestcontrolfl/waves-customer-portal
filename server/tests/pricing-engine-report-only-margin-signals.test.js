@@ -40,7 +40,7 @@ const waveGuardWarning = (estimate, service) => estimate.marginWarnings.find((w)
 
 // Cost steering per service: [rate that lands below the floor, rate that is healthy].
 const RATES = {
-  rodent_bait: { low: ORIGINAL_LABOR_RATE, healthy: 5 }, // list margin already ~30% after Silver
+  rodent_bait: { low: 45, healthy: 5 }, // at 12-min reporting drive, $35/hr stays >35% after Silver; $45/hr exercises the low-margin signal
   mosquito: { low: 120, healthy: ORIGINAL_LABOR_RATE },
   termite_bait: { low: ORIGINAL_LABOR_RATE, healthy: 5 }, // monitoring cost already above list
 };
