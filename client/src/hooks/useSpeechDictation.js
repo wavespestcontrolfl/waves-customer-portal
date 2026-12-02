@@ -4,7 +4,6 @@ import {
   transcribeClipWithResend,
 } from "./serverDictation";
 import useServerDictationMode, { readToken } from "./useServerDictationMode";
-import { startLiveWords } from "./liveDictation";
 import useMicMeter from "./useMicMeter";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -215,26 +214,50 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     const { token } = clip;
     if (!token) return;
     liveRef.current?.abort();
-    const session = startLiveWords({
-      stream,
-      context: clip,
-      token,
-      onText: (text) => {
-        if (liveRef.current === session && mountedRef.current && targetRef.current.key === clip.key && readToken() === token) {
-          setLiveText(text);
-        }
+    let realSession = null;
+    let pendingAction = null;
+    const handle = {
+      stop() {
+        if (realSession) realSession.stop();
+        else if (pendingAction !== "abort") pendingAction = "stop";
       },
-      onEnd: (failed) => {
-        if (liveRef.current !== session || !failed) return;
-        liveRef.current = null;
-        liveKeyRef.current = null;
-        liveTokenRef.current = null;
-        if (mountedRef.current) setLiveText("");
+      abort() {
+        if (realSession) realSession.abort();
+        else pendingAction = "abort";
       },
-    });
-    liveRef.current = session;
+    };
+    liveRef.current = handle;
     liveKeyRef.current = clip.key;
     liveTokenRef.current = token;
+    import("./liveDictation")
+      .then(({ startLiveWords }) => {
+        if (pendingAction === "abort" || liveRef.current !== handle || !mountedRef.current) return;
+        realSession = startLiveWords({
+          stream,
+          context: clip,
+          token,
+          onText: (text) => {
+            if (liveRef.current === handle && mountedRef.current && targetRef.current.key === clip.key && readToken() === token) {
+              setLiveText(text);
+            }
+          },
+          onEnd: (failed) => {
+            if (liveRef.current !== handle || !failed) return;
+            liveRef.current = null;
+            liveKeyRef.current = null;
+            liveTokenRef.current = null;
+            if (mountedRef.current) setLiveText("");
+          },
+        });
+        if (pendingAction === "stop") realSession.stop();
+      })
+      .catch(() => {
+        if (liveRef.current === handle) {
+          liveRef.current = null;
+          liveKeyRef.current = null;
+          liveTokenRef.current = null;
+        }
+      });
   }, []);
 
   // Live words never gate the recording: only a server-mode mic whose server said yes starts a preview.

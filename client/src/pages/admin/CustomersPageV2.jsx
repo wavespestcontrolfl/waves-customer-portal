@@ -2778,25 +2778,25 @@ export default function CustomersPageV2() {
           />
 
           {/* ======================= QUICK ADD (desktop modal / mobile sheet) ======================= */}
-          {isMobile ? (
-            showAddModal ? (
+          {showAddModal && (
+            isMobile ? (
               <Suspense fallback={null}>
                 <MobileNewCustomerSheet
-                  open={showAddModal}
+                  open
                   onClose={closeAddCustomer}
                   initialValues={quickAddPreset}
                   onCreated={handleQuickAddCreated}
                 />
               </Suspense>
-            ) : null
-          ) : (
-            <QuickAddModalV2
-              open={showAddModal}
-              onClose={closeAddCustomer}
-              initialValues={quickAddPreset}
-              title="Add customer"
-              onCreated={handleQuickAddCreated}
-            />
+            ) : (
+              <QuickAddModalV2
+                open
+                onClose={closeAddCustomer}
+                initialValues={quickAddPreset}
+                title="Add customer"
+                onCreated={handleQuickAddCreated}
+              />
+            )
           )}
           {attachNotice && (
             <div

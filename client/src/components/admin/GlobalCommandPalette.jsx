@@ -14,6 +14,7 @@ import { useIntelligenceBarPageData, useIntelligenceBarActions } from '../../hoo
  */
 
 import {
+  Suspense,
   useState,
   useEffect,
   useRef,
@@ -21,6 +22,7 @@ import {
   useImperativeHandle,
   forwardRef,
 } from "react";
+import { lazyPanel } from "../LazyPanel";
 import { useLocation } from "react-router-dom";
 import useIsMobile from "../../hooks/useIsMobile";
 import useModalFocus from "../../hooks/useModalFocus";
@@ -28,8 +30,8 @@ import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import DictationButton from "../tech/DictationButton";
 import useDictationPending from "../../hooks/dictationPending";
 import { useSendToClaudeIdea, SendToClaudeButton, SendToClaudeNote, SendToClaudeRow, SendAnswerToClaude, useSendAnswerToClaude, pickIds } from "./SendToClaudeIdea";
-import PendingActionsCard from "./PendingActionsCard";
-import IntelligenceTaskCard from "./IntelligenceTaskCard";
+const PendingActionsCard = lazyPanel(() => import("./PendingActionsCard"));
+const IntelligenceTaskCard = lazyPanel(() => import("./IntelligenceTaskCard"));
 import { createRequestIdentity, definitiveFailure, ibSessionId } from "../../utils/ibSession";
 import { retainTaskReceipt } from "../../utils/ibTaskReceipts";
 import ToolActivityList from "./ToolActivityList";
@@ -1020,9 +1022,13 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   const shownAnswerClaude = claudeIdea.enabled && answerClaude && answerClaude.forResponse === response && !loading && !cardsShown ? answerClaude : null;
   const shownChoices = cardsShown ? null : choices;
   const answerSend = useSendAnswerToClaude({ exchange: answerClaude?.exchange });
-  const taskCard = <IntelligenceTaskCard task={activeTask}
-    onSelectTarget={candidate => refreshTask(activeTask?.taskId, 'select-target', candidate)}
-    onRefresh={() => refreshTask()} onContinue={() => refreshTask(activeTask?.taskId, 'resume')} onResolved={onActionResolved}  variant="dark" />;
+  const taskCard = activeTask ? (
+    <Suspense fallback={null}>
+      <IntelligenceTaskCard task={activeTask}
+        onSelectTarget={candidate => refreshTask(activeTask?.taskId, 'select-target', candidate)}
+        onRefresh={() => refreshTask()} onContinue={() => refreshTask(activeTask?.taskId, 'resume')} onResolved={onActionResolved} variant="dark" />
+    </Suspense>
+  ) : null;
   const taskHistory = savedTasks.length > 0 && <div style={{ marginBottom: 12 }}>
     <div style={{ fontSize: 14, marginBottom: 8 }}>Saved requests — clearing a chat does not cancel actions</div>
     {savedTasks.map(task => <button key={task.id} type="button" onClick={() => refreshTask(task.id)}
@@ -1504,7 +1510,11 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
             {" "}
             <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} variant="dark" onNavigate={close} />
             <ChoiceButtons choices={shownChoices} onChoose={chooseAnswer} disabled={choicesDisabled} variant="dark" />
-            {!activeTask && <PendingActionsCard actions={pendingActions} variant="dark" onResolved={onActionResolved} />}
+            {!activeTask && pendingActions.length > 0 && (
+              <Suspense fallback={null}>
+                <PendingActionsCard actions={pendingActions} variant="dark" onResolved={onActionResolved} />
+              </Suspense>
+            )}
             <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="dark" />
             {shownAnswerClaude && (
               <SendAnswerToClaude answer={shownAnswerClaude} claude={answerSend} variant="desktop" />
@@ -1966,7 +1976,9 @@ function MobileSheet({
             <SendAnswerToClaude answer={answerClaude} claude={answerSend} variant="mobile" />
           )}
           {pendingActions.length > 0 && !loading && !showThreads && !activeTask && (
-            <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />
+            <Suspense fallback={null}>
+              <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />
+            </Suspense>
           )}
 
           {showThreads && !loading && (
