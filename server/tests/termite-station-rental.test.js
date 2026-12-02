@@ -705,11 +705,21 @@ describe('estimate sections treat the rental as a rider, never its own card', ()
       supportsConverterFollowUpSeeding,
       converterFollowUpSeedingPattern,
       seedRecurringFollowUpsForParent,
+      isPromotableTermiteLine,
+      buildPromotedTermiteUnit,
     } = require('../services/estimate-converter');
     const annualSvc = { name: 'Termite Bait', service: 'termite_bait', plan: 'annual_monitoring', visitsPerYear: 1 };
     const parentRow = { id: 901, customer_id: 42, service_type: 'Termite Bait', scheduled_date: '2026-12-08', recurring_pattern: null };
     expect(converterFollowUpSeedingPattern(annualSvc, parentRow, 'quarterly')).toBe('annual');
     expect(supportsConverterFollowUpSeeding(annualSvc, parentRow, 'annual')).toBe(true);
+    expect(isPromotableTermiteLine(annualSvc)).toBe(true);
+    const promoted = buildPromotedTermiteUnit(annualSvc);
+    expect(promoted).toMatchObject({
+      service: { name: 'Termite Bait', plan: 'annual_monitoring', frequency: 'annual', visitsPerYear: 1 },
+      catalogServiceKey: 'termite_bait',
+      pricingLine: annualSvc,
+    });
+    expect(converterFollowUpSeedingPattern(promoted.service, parentRow, 'quarterly')).toBe('annual');
 
     const seeder = require('../services/recurring-appointment-seeder');
     const spy = jest.spyOn(seeder, 'seedFollowUpsForParent').mockImplementation(async (_db, row, opts) => ({

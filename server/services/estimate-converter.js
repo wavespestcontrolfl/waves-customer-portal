@@ -5809,6 +5809,33 @@ function assertMoveEstimateNotAnnualPrepay(billingTerm, estimateData) {
   throw err;
 }
 
+function isPromotableTermiteLine(line = {}) {
+  const key = String(recurringServiceKey(line) || '');
+  if (key !== 'termite_bait' && !key.startsWith('termite_bond')) return false;
+  return visitsPerYearForRecurringService(line) === 4 || (key === 'termite_bait' && isAnnualMonitoringTermiteLine(line));
+}
+
+function buildPromotedTermiteUnit(line = {}) {
+  const isBond = String(recurringServiceKey(line) || '').startsWith('termite_bond');
+  const isAnnual = !isBond && isAnnualMonitoringTermiteLine(line);
+  return {
+    service: {
+      name: line.name || line.serviceName || line.service_name || (isBond ? 'Termite Bond' : 'Termite Bait'),
+      ...(isAnnual
+        ? { plan: 'annual_monitoring', frequency: 'annual', visitsPerYear: 1 }
+        : { frequency: 'quarterly', visitsPerYear: 4 }),
+      ...(line.estimatedOnSiteMinutes != null ? { estimatedOnSiteMinutes: line.estimatedOnSiteMinutes } : {}),
+    },
+    // Bond rows resolve their own catalog identity (internal-only
+    // billing-rider completion profile); bait resolves the station
+    // service.
+    catalogServiceKey: isBond ? (line.service || null) : 'termite_bait',
+    // The scheduling shape above is name/cadence only; the split
+    // below prices from the accepted LINE (codex #3938 r1 P1).
+    pricingLine: line,
+  };
+}
+
 const EstimateConverter = {
   /**
    * Convert an accepted estimate into an active customer with scheduled services.
@@ -6939,13 +6966,9 @@ const EstimateConverter = {
                 }
                 continue;
               }
-              if ((key === 'termite_bait' || key.startsWith('termite_bond'))
-                && visitsPerYearForRecurringService(svc) === 4) {
-                const isBond = key.startsWith('termite_bond');
-                await addUnit(
-                  svc.name || svc.serviceName || svc.service_name || (isBond ? 'Termite Bond' : 'Termite Bait'),
-                  isBond ? (svc.service || null) : 'termite_bait',
-                );
+              if (isPromotableTermiteLine(svc)) {
+                const unit = buildPromotedTermiteUnit(svc);
+                await addUnit(unit.service.name, unit.catalogServiceKey);
                 continue;
               }
               if (RecurringAppointmentSeeder.serviceKeyFor(svc) === 'mosquito') {
@@ -7081,32 +7104,8 @@ const EstimateConverter = {
         // rodent promotion above; all other remaining lines keep the
         // adjudicated 2026-06-12 semantic (owner decision).
         const promotedTermiteUnits = (remaining || [])
-          .filter((line) => {
-            const key = String(recurringServiceKey(line) || '');
-            // Bond riders promote too (codex #2915 r2): when the pest route
-            // consumed the bait line, the bond stays in `remaining` — billed
-            // but otherwise never scheduled, so no visit ever carries
-            // "Termite Bond" and the lifecycle sync never mints the warranty.
-            return (key === 'termite_bait' || key.startsWith('termite_bond'))
-              && visitsPerYearForRecurringService(line) === 4;
-          })
-          .map((line) => {
-            const isBond = String(recurringServiceKey(line) || '').startsWith('termite_bond');
-            return {
-              service: {
-                name: line.name || line.serviceName || line.service_name || (isBond ? 'Termite Bond' : 'Termite Bait'),
-                frequency: 'quarterly',
-                visitsPerYear: 4,
-              },
-              // Bond rows resolve their own catalog identity (internal-only
-              // billing-rider completion profile); bait resolves the station
-              // service.
-              catalogServiceKey: isBond ? (line.service || null) : 'termite_bait',
-              // The scheduling shape above is name/cadence only; the split
-              // below prices from the accepted LINE (codex #3938 r1 P1).
-              pricingLine: line,
-            };
-          });
+          .filter(isPromotableTermiteLine)
+          .map(buildPromotedTermiteUnit);
         // Mosquito promotion (codex r16 P1): a recurring mosquito line beside
         // a non-combining plan (pest + mosquito share no cadence route) sits
         // in `remaining` and — per the adjudicated 2026-06-12 semantic — was
@@ -9838,6 +9837,8 @@ module.exports.durationMinutesForRecurringService = durationMinutesForRecurringS
 module.exports.remainingUnitCatalogKey = remainingUnitCatalogKey;
 module.exports.seedFamilyForReservedIdentity = seedFamilyForReservedIdentity;
 module.exports.supportsConverterFollowUpSeeding = supportsConverterFollowUpSeeding;
+module.exports.isPromotableTermiteLine = isPromotableTermiteLine;
+module.exports.buildPromotedTermiteUnit = buildPromotedTermiteUnit;
 // The phone-yes card names the plan by the cadence this rule seeds (call-phone-yes-accept.js planTermsOf).
 module.exports.converterFollowUpSeedingPattern = converterFollowUpSeedingPattern;
 module.exports.resolveFirstApplicationAmount = resolveFirstApplicationAmount;
