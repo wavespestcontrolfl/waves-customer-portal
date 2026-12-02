@@ -47,6 +47,19 @@ describe('ceo-brief service and route', () => {
     });
   });
 
+  it('resolves Tech #2 explicitly and never falls back to admin or arbitrary UUIDs', () => {
+    const { pickTechNumber2 } = require('../services/ceo-brief');
+    const admin = { id: 'admin-1', name: 'Adam', role: 'admin' };
+    const techA = { id: 'tech-a', name: 'Alex', role: 'technician' };
+    const techB = { id: 'tech-b', name: 'Blake', role: 'technician' };
+
+    expect(pickTechNumber2([admin], {})).toEqual({ tech: null, seatStatus: 'unassigned' });
+    expect(pickTechNumber2([admin, techA], {})).toEqual({ tech: techA, seatStatus: 'assigned' });
+    expect(pickTechNumber2([admin, techA, techB], {})).toEqual({ tech: null, seatStatus: 'ambiguous' });
+    expect(pickTechNumber2([admin, techA, techB], { CEO_BRIEF_TECH2_ID: 'tech-b' })).toEqual({ tech: techB, seatStatus: 'assigned' });
+    expect(pickTechNumber2([admin, techA], { CEO_BRIEF_TECH2_ID: 'tech-b' })).toEqual({ tech: null, seatStatus: 'unassigned' });
+  });
+
   it('counts Tech #2 pest stops, delegates graduation to sms-graduation, filters Activity alerts, and opts FYI bell in', async () => {
     const ssSpy = { whereNotIn: [], whereNull: [], whereRaw: [] };
     const notifSpy = { whereNotIn: [], whereNull: [], whereRaw: [] };

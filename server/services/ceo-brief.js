@@ -49,10 +49,23 @@ function etDayBounds(dateEt) {
   return { start, end };
 }
 
-function pickTechNumber2(rows) {
-  if (!Array.isArray(rows) || !rows.length) return null;
-  const nonAdmin = rows.find((r) => String(r.role || '').toLowerCase() !== 'admin');
-  return nonAdmin || rows[1] || rows[0] || null;
+function resolveTech2ConfigId(env = process.env) {
+  const raw = env?.CEO_BRIEF_TECH2_ID ?? env?.TECH_2_TECHNICIAN_ID ?? env?.SECOND_TECH_ID ?? '';
+  const trimmed = String(raw).trim();
+  return trimmed || null;
+}
+
+function pickTechNumber2(rows, env = process.env) {
+  if (!Array.isArray(rows) || !rows.length) return { tech: null, seatStatus: 'unassigned' };
+  const explicitId = resolveTech2ConfigId(env);
+  const nonAdmin = rows.filter((r) => String(r.role || '').toLowerCase() !== 'admin');
+  if (explicitId) {
+    const matched = rows.find((r) => String(r.id) === explicitId) || null;
+    return matched ? { tech: matched, seatStatus: 'assigned' } : { tech: null, seatStatus: 'unassigned' };
+  }
+  if (nonAdmin.length === 1) return { tech: nonAdmin[0], seatStatus: 'assigned' };
+  if (nonAdmin.length > 1) return { tech: null, seatStatus: 'ambiguous' };
+  return { tech: null, seatStatus: 'unassigned' };
 }
 
 function isBillablePestStop(row) {
@@ -72,15 +85,16 @@ function countDistinctPestStops(rows) {
   return seen.size;
 }
 
-async function loadTech2MonThuPest(database, weekRange) {
+async function loadTech2MonThuPest(database, weekRange, env = process.env) {
   const assignable = await applyAssignable(database('technicians'))
     .select('id', 'name', 'role')
     .orderBy('id', 'asc');
-  const tech2 = pickTechNumber2(assignable);
+  const { tech: tech2, seatStatus } = pickTechNumber2(assignable, env);
   if (!tech2) {
     return {
       technicianId: null,
       name: null,
+      seatStatus,
       monThuPestStops: 0,
       target: WEEKLY_TECH2_PEST_TARGET,
       gapToTarget: WEEKLY_TECH2_PEST_TARGET,
@@ -98,6 +112,7 @@ async function loadTech2MonThuPest(database, weekRange) {
   return {
     technicianId: tech2.id,
     name: tech2.name || null,
+    seatStatus,
     monThuPestStops,
     target: WEEKLY_TECH2_PEST_TARGET,
     gapToTarget: Math.max(0, WEEKLY_TECH2_PEST_TARGET - monThuPestStops),
@@ -288,8 +303,11 @@ async function safeSection(label, fn, fallback) {
 function buildDetailText(brief) {
   const { techNumber2: t2, yesterdayWins: y, graduationScoreboard: grad, exceptions } = brief;
   const readyCount = grad.filter((g) => g.ready).length;
+  const t2Line = t2.technicianId
+    ? `Tech #2 Mon-Thu pest: ${t2.monThuPestStops}/${t2.target} stops (${t2.gapToTarget} open, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`
+    : `Tech #2 Mon-Thu pest: seat ${t2.seatStatus || 'unassigned'} (0/${t2.target} stops, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`;
   const lines = [
-    `Tech #2 Mon-Thu pest: ${t2.monThuPestStops}/${t2.target} stops (${t2.gapToTarget} open, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`,
+    t2Line,
     `Yesterday auto runs: ${y.totalSucceeded} succeeded, ${y.totalErrored} errored across ${y.workflows.length} lanes.`,
     `Graduation scoreboard: ${readyCount}/${grad.length} intents meet readiness checks.`,
     `Open exceptions: ${exceptions.length}/${MAX_EXCEPTIONS}.`,
@@ -303,6 +321,9 @@ function buildDetailText(brief) {
 function formatBriefWhy(brief) {
   const t2 = brief.techNumber2;
   const y = brief.yesterdayWins;
+  if (!t2.technicianId) {
+    return `Tech #2 seat is ${t2.seatStatus || 'unassigned'}; ${y.totalSucceeded} auto runs succeeded yesterday.`;
+  }
   const line = `Tech #2 has ${t2.monThuPestStops} of ${t2.target} weekly pest stops and auto lanes closed ${y.totalSucceeded} runs yesterday.`;
   if (line.length <= 110) return line;
   return `Tech #2 at ${t2.monThuPestStops}/${t2.target} pest stops; ${y.totalSucceeded} auto runs succeeded yesterday.`;
@@ -372,6 +393,7 @@ module.exports = {
   GRADUATION_MIN_APPROVAL_PCT,
   MAX_EXCEPTIONS,
   monThuRangeForDate,
+  pickTechNumber2,
   buildCeoBrief,
   postMorningCeoBrief,
 };
