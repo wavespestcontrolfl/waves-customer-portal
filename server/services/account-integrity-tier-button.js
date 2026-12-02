@@ -8,6 +8,7 @@
 const db = require('../models/db');
 const { etDateString } = require('../utils/datetime-et');
 const { recordAuditEvent } = require('./audit-log');
+const { resolveBillingLane } = require('./billing-lane');
 const {
   detectWaveGuardPlanKeys,
   inferTierFromServiceCount,
@@ -68,12 +69,17 @@ function collectUpcomingPlanKeys(serviceRows, today) {
   return detectedPlanKeys;
 }
 
+function tierSyncPreservesBillingLane(customer, targetTier) {
+  if (!customer || !targetTier) return false;
+  return resolveBillingLane(customer).mode === resolveBillingLane({ ...customer, waveguard_tier: targetTier }).mode;
+}
+
 function evaluateCustomerTierDrift(customer, serviceRows = [], today = etDateString()) {
   if (!isActiveResidentialCustomer(customer)) return null;
   const detectedPlanKeys = collectUpcomingPlanKeys(serviceRows, today);
   const families = uniqueServiceFamilies(detectedPlanKeys);
   const targetTier = inferTierFromServiceCount(families.length);
-  if (!targetTier) return null;
+  if (!targetTier || !tierSyncPreservesBillingLane(customer, targetTier)) return null;
 
   const currentTier = normalizeTierName(customer.waveguard_tier) || null;
   if (currentTier === targetTier) return null;
@@ -111,7 +117,7 @@ async function findDriftedTierCustomers({ database = db, now = new Date(), limit
     .whereNull('churned_at')
     .whereRaw("COALESCE(pipeline_stage, '') NOT IN ('churned', 'past_customer', 'dormant', 'lost', 'cancelled')")
     .whereRaw("LOWER(COALESCE(waveguard_tier, '')) <> 'commercial'")
-    .select('id', 'first_name', 'last_name', 'waveguard_tier', 'waveguard_tier_source', 'pipeline_stage', 'active', 'deleted_at', 'property_type');
+    .select('id', 'first_name', 'last_name', 'waveguard_tier', 'waveguard_tier_source', 'billing_mode', 'monthly_rate', 'pipeline_stage', 'active', 'deleted_at', 'property_type');
 
   if (!Array.isArray(customers) || !customers.length) return [];
   const customerIds = customers.map((c) => c.id);
@@ -251,6 +257,15 @@ async function runSyncTierBadgeButton({ row, technicianId, claimedVersion, datab
         code: 'drift_changed',
         message: 'Customer tier or active recurring services changed; open the customer profile to review.',
         close: 'Tier state changed',
+      };
+    }
+
+    if (!tierSyncPreservesBillingLane(customer, expectedTarget)) {
+      return {
+        ok: false,
+        code: 'billing_lane_would_change',
+        message: 'Changing this badge would alter the customer billing lane; review billing settings on the profile.',
+        close: 'Billing lane guard',
       };
     }
 

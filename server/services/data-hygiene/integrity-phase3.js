@@ -204,23 +204,46 @@ function buildVisitIndexByCustomer(rows = []) {
   return byCust;
 }
 
-function resolveVisitPriceProof(visit, estByCust, invByCust) {
-  const custEsts = estByCust.get(String(visit.customer_id)) || [];
-  const linkedEst = visit.source_estimate_id
-    ? custEsts.find((e) => String(e.id) === String(visit.source_estimate_id))
-    : custEsts[0];
+function evidenceMatchesProperty(recordPropId, visit, custProps = []) {
+  if (visit.property_id != null) {
+    return recordPropId != null && String(recordPropId) === String(visit.property_id);
+  }
+  if (custProps.length > 1) return false;
+  if (custProps.length === 1) {
+    return recordPropId == null || String(recordPropId) === String(custProps[0].id);
+  }
+  return recordPropId == null;
+}
+
+function linkedEstimateAllowed(linkedEst, visit, custProps = []) {
+  if (!linkedEst) return false;
+  if (visit.property_id != null && linkedEst.property_id != null) {
+    return String(linkedEst.property_id) === String(visit.property_id);
+  }
+  return visit.property_id == null || linkedEst.property_id == null || custProps.length <= 1;
+}
+
+function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new Map()) {
+  const custKey = String(visit.customer_id);
+  const custEsts = estByCust.get(custKey) || [];
+  const custProps = propsByCust.get(custKey) || [];
   const serviceKey = visit.service_key || visit.service_key_snapshot;
 
-  if (linkedEst) {
+  const estPool = visit.source_estimate_id
+    ? custEsts.filter((e) => String(e.id) === String(visit.source_estimate_id) && linkedEstimateAllowed(e, visit, custProps))
+    : custEsts.filter((e) => evidenceMatchesProperty(e.property_id, visit, custProps));
+
+  for (const est of estPool) {
     const estProof = extractProvenBasePrice({
-      estimateItems: getEstimateItems(linkedEst),
+      estimateItems: getEstimateItems(est),
       serviceKey,
       serviceType: visit.service_type,
     });
-    if (estProof) return { proof: estProof, proofId: linkedEst.id };
+    if (estProof) return { proof: estProof, proofId: est.id };
   }
 
-  for (const inv of invByCust.get(String(visit.customer_id)) || []) {
+  for (const inv of invByCust.get(custKey) || []) {
+    if (!evidenceMatchesProperty(inv.property_id, visit, custProps)) continue;
     const proof = extractProvenBasePrice({
       invoiceLineItems: parseJson(inv.line_items, []),
       serviceKey,
@@ -231,8 +254,8 @@ function resolveVisitPriceProof(visit, estByCust, invByCust) {
   return null;
 }
 
-async function processVisitPriceFix(visit, { estByCust, invByCust, database, runId }) {
-  const resolved = resolveVisitPriceProof(visit, estByCust, invByCust);
+async function processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, database, runId }) {
+  const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust);
   if (!resolved || !(resolved.proof.amount > 0)) return 'skip';
   const currentPrice = money(visit.estimated_price);
   if (currentPrice != null && Math.abs(currentPrice - resolved.proof.amount) < 0.01) return 'skip';
@@ -253,6 +276,7 @@ async function processVisitPriceFix(visit, { estByCust, invByCust, database, run
     evidence: {
       proof_source: resolved.proof.proof_source,
       proof_id: String(resolved.proofId),
+      property_id: visit.property_id || null,
       evidence_source_type: resolved.proof.proof_source,
       evidence_source_id: String(resolved.proofId),
       stripped_setup_fee: resolved.proof.stripped_setup_fee,
@@ -293,9 +317,17 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
           AND i.archived_at IS NULL
       )`,
     )
+    .whereRaw(
+      `NOT EXISTS (
+        SELECT 1 FROM scheduled_service_addons a
+        WHERE a.scheduled_service_id = s.id
+          AND (COALESCE(a.estimated_price, 0) > 0 OR COALESCE(a.base_price, 0) > 0)
+      )`,
+    )
     .select(
       's.id',
       's.customer_id',
+      's.property_id',
       's.scheduled_date',
       's.service_type',
       's.service_key_snapshot',
@@ -307,24 +339,33 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
   if (!Array.isArray(visits) || !visits.length) return { created: 0, duplicates: 0, errors: 0, scanned: 0 };
 
   const custIds = [...new Set(visits.map((v) => String(v.customer_id)))];
-  const [estimates, paidInvoices] = await Promise.all([
+  const [estimates, paidInvoices, activeProps] = await Promise.all([
     database('estimates')
       .whereIn('customer_id', custIds)
       .where('status', 'accepted')
       .orderBy('accepted_at', 'desc')
       .orderBy('created_at', 'desc')
-      .select('id', 'customer_id', 'estimate_data'),
-    database('invoices')
+      .select('id', 'customer_id', 'property_id', 'estimate_data'),
+    database('invoices as pi')
+      .leftJoin('service_records as psr', 'psr.id', 'pi.service_record_id')
+      .leftJoin('scheduled_services as pss', function joinSourceVisit() {
+        this.on('pss.id', '=', database.raw('COALESCE(pi.scheduled_service_id, psr.scheduled_service_id)'));
+      })
+      .whereIn('pi.customer_id', custIds)
+      .where('pi.status', 'paid')
+      .whereNull('pi.archived_at')
+      .orderBy('pi.paid_at', 'desc')
+      .orderBy('pi.created_at', 'desc')
+      .select('pi.id', 'pi.customer_id', 'pi.line_items', 'pss.property_id as property_id'),
+    database('customer_properties')
       .whereIn('customer_id', custIds)
-      .where('status', 'paid')
-      .whereNull('archived_at')
-      .orderBy('paid_at', 'desc')
-      .orderBy('created_at', 'desc')
-      .select('id', 'customer_id', 'line_items'),
+      .where({ active: true })
+      .select('id', 'customer_id'),
   ]);
 
   const estByCust = buildVisitIndexByCustomer(estimates || []);
   const invByCust = buildVisitIndexByCustomer(paidInvoices || []);
+  const propsByCust = buildVisitIndexByCustomer(activeProps || []);
 
   let created = 0;
   let duplicates = 0;
@@ -332,7 +373,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
 
   for (const visit of visits) {
     try {
-      const status = await processVisitPriceFix(visit, { estByCust, invByCust, database, runId });
+      const status = await processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, database, runId });
       if (status === 'created') created += 1;
       else if (status === 'duplicate') duplicates += 1;
     } catch (err) {
@@ -657,7 +698,7 @@ async function lockVisitNoWait(trx, visitId) {
       .forUpdate()
       .noWait()
       .first(
-        'id', 'customer_id', 'service_id', 'service_type', 'service_key_snapshot',
+        'id', 'customer_id', 'property_id', 'service_id', 'service_type', 'service_key_snapshot',
         'source_estimate_id', 'scheduled_date', 'status', 'estimated_price',
         'is_callback', 'followup_included', 'prepaid_at', 'prepaid_amount', 'annual_prepay_term_id',
       );
@@ -712,16 +753,8 @@ function isRecordedProofStillLive(evidence, estimates, invoices) {
   return true;
 }
 
-async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurrent, targetPrice, today) {
-  if (!isVisitBasicEligible(visit, proposal, expectedCurrent, today)) return false;
-  const [customer, existingInvoice, svcRow, estimates, paidInvoices] = await Promise.all([
-    trx('customers').where({ id: visit.customer_id }).first('id', 'active', 'deleted_at', 'churned_at', 'billing_mode'),
-    trx('invoices as inv')
-      .leftJoin('service_records as sr', 'sr.id', 'inv.service_record_id')
-      .whereRaw('COALESCE(inv.scheduled_service_id, sr.scheduled_service_id) = ?', [visit.id])
-      .whereNot('inv.status', 'void')
-      .whereNull('inv.archived_at')
-      .first('inv.id'),
+async function fetchPriceProofBundleUnderLock(trx, visit) {
+  const [svcRow, estimates, paidInvoices, activeProps] = await Promise.all([
     visit.service_id && !visit.service_key_snapshot
       ? trx('services').where({ id: visit.service_id }).first('service_key')
       : null,
@@ -729,21 +762,49 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
       .where({ customer_id: visit.customer_id, status: 'accepted' })
       .orderBy('accepted_at', 'desc')
       .orderBy('created_at', 'desc')
-      .select('id', 'customer_id', 'estimate_data'),
-    trx('invoices')
-      .where({ customer_id: visit.customer_id, status: 'paid' })
-      .whereNull('archived_at')
-      .orderBy('paid_at', 'desc')
-      .orderBy('created_at', 'desc')
-      .select('id', 'customer_id', 'line_items'),
+      .select('id', 'customer_id', 'property_id', 'estimate_data'),
+    trx('invoices as pi')
+      .leftJoin('service_records as psr', 'psr.id', 'pi.service_record_id')
+      .leftJoin('scheduled_services as pss', function joinPaidSourceVisit() {
+        this.on('pss.id', '=', trx.raw('COALESCE(pi.scheduled_service_id, psr.scheduled_service_id)'));
+      })
+      .where({ 'pi.customer_id': visit.customer_id, 'pi.status': 'paid' })
+      .whereNull('pi.archived_at')
+      .orderBy('pi.paid_at', 'desc')
+      .orderBy('pi.created_at', 'desc')
+      .select('pi.id', 'pi.customer_id', 'pi.line_items', 'pss.property_id as property_id'),
+    trx('customer_properties')
+      .where({ customer_id: visit.customer_id, active: true })
+      .select('id', 'customer_id'),
   ]);
-  if (!isCustomerEligibleForPriceFix(customer) || existingInvoice) return false;
+  return { svcRow, estimates, paidInvoices, activeProps };
+}
+
+async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurrent, targetPrice, today) {
+  if (!isVisitBasicEligible(visit, proposal, expectedCurrent, today)) return false;
+  const [customer, existingInvoice, paidAddon] = await Promise.all([
+    trx('customers').where({ id: visit.customer_id }).first('id', 'active', 'deleted_at', 'churned_at', 'billing_mode'),
+    trx('invoices as inv')
+      .leftJoin('service_records as sr', 'sr.id', 'inv.service_record_id')
+      .whereRaw('COALESCE(inv.scheduled_service_id, sr.scheduled_service_id) = ?', [visit.id])
+      .whereNot('inv.status', 'void')
+      .whereNull('inv.archived_at')
+      .first('inv.id'),
+    trx('scheduled_service_addons')
+      .where({ scheduled_service_id: visit.id })
+      .whereRaw('(COALESCE(estimated_price, 0) > 0 OR COALESCE(base_price, 0) > 0)')
+      .first('id'),
+  ]);
+  if (!isCustomerEligibleForPriceFix(customer) || existingInvoice || paidAddon) return false;
+
+  const { svcRow, estimates, paidInvoices, activeProps } = await fetchPriceProofBundleUnderLock(trx, visit);
   const evidence = parseJson(proposal.evidence, {});
   if (!isRecordedProofStillLive(evidence, estimates, paidInvoices)) return false;
   const resolved = resolveVisitPriceProof(
     { ...visit, service_key: visit.service_key_snapshot || svcRow?.service_key || null },
     buildVisitIndexByCustomer(estimates || []),
     buildVisitIndexByCustomer(paidInvoices || []),
+    buildVisitIndexByCustomer(activeProps || []),
   );
   return Boolean(resolved && money(resolved.proof.amount) === targetPrice);
 }
@@ -886,13 +947,39 @@ function isElapsedSlot(slot, now = new Date()) {
   return Number.isNaN(slotStart.getTime()) || slotStart.getTime() <= now.getTime();
 }
 
-async function bookVerifiedRecurringSlot(trx, proposal, slot) {
+function slotMatchesSavedOffer(slots, target) {
+  const wantStart = String(target.window_start || '').slice(0, 5);
+  const wantEnd = String(target.window_end || '').slice(0, 5);
+  return (Array.isArray(slots) ? slots : []).some((raw) => {
+    const norm = normalizeCandidateFields(raw);
+    if (!norm || norm.date !== target.scheduled_date) return false;
+    const sameWindow = String(norm.windowStart).slice(0, 5) === wantStart
+      && String(norm.windowEnd).slice(0, 5) === wantEnd;
+    if (!sameWindow) return false;
+    return !target.technician_id || String(norm.technicianId) === String(target.technician_id);
+  });
+}
+
+async function resolveSlotCoordinates(trx, slot, customer) {
+  const propRow = slot.property_id
+    ? await trx('customer_properties').where({ id: slot.property_id }).first('lat', 'lng')
+    : null;
+  const lat = Number(propRow?.lat ?? customer?.lat);
+  const lng = Number(propRow?.lng ?? customer?.lng);
+  return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+}
+
+async function bookVerifiedRecurringSlot(trx, proposal, slot, customer) {
   const { acquireOccupancyLock } = require('../scheduling/occupancy');
   const { probeMoveConflicts } = require('../rebooker');
+  const { findAvailableSlots } = require('../scheduling/find-time');
   const { createScheduledService } = require('../booking/create-scheduled-service');
   const { scheduledServiceColumns } = require('../recurring-appointment-seeder');
 
   await acquireOccupancyLock(trx, slot.scheduled_date);
+  const coords = await resolveSlotCoordinates(trx, slot, customer);
+  if (!coords) return null;
+
   const conflict = await probeMoveConflicts({
     conn: trx,
     target: {
@@ -903,8 +990,25 @@ async function bookVerifiedRecurringSlot(trx, proposal, slot) {
       technicianId: slot.technician_id || null,
     },
     excludeServiceIds: [],
+    travel: { lat: coords.lat, lng: coords.lng, serviceType: slot.service_type },
   });
   if (conflict?.rows?.length) return null;
+
+  const liveAvail = await findAvailableSlots({
+    lat: coords.lat,
+    lng: coords.lng,
+    durationMinutes: Number(slot.estimated_duration_minutes || 60),
+    dateFrom: slot.scheduled_date,
+    dateTo: slot.scheduled_date,
+    technicianId: slot.technician_id || undefined,
+    slotStepMinutes: 60,
+    strictBlackout: true,
+    techStartPoints: true,
+    providerTravel: false,
+    serviceKey: slot.service_key_snapshot || null,
+    topN: 20,
+  });
+  if (!slotMatchesSavedOffer(liveAvail?.slots, slot)) return null;
 
   const cols = await scheduledServiceColumns(trx);
   return createScheduledService({
@@ -937,14 +1041,14 @@ async function applyIntegrityRecurringSlotProposal({ trx, proposal, reviewerId, 
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [seriesLockKey]);
 
   const customer = await trx('customers').where({ id: proposal.scope_id }).first(
-    'id', 'active', 'deleted_at', 'churned_at', 'service_paused_at', 'sms_enabled', 'pipeline_stage',
+    'id', 'active', 'deleted_at', 'churned_at', 'service_paused_at', 'sms_enabled', 'pipeline_stage', 'lat', 'lng',
   );
   if (!isCustomerEligibleForSlot(customer) || await hasBlockingSeriesState(trx, proposal, slot, etDateString(now))) {
     const [staleRow] = await markProposalOutcome(trx, { proposal, status: 'stale', reviewerId });
     return { outcome: 'stale', proposal: staleRow };
   }
 
-  const created = await bookVerifiedRecurringSlot(trx, proposal, slot);
+  const created = await bookVerifiedRecurringSlot(trx, proposal, slot, customer);
   if (!created) {
     const [staleRow] = await markProposalOutcome(trx, { proposal, status: 'stale', reviewerId });
     return { outcome: 'stale', proposal: staleRow };
