@@ -48,19 +48,20 @@ function overlayQueuedOnSite(scheduleData, { staffId, date }) {
   return { ...scheduleData, services, techSummary };
 }
 
-function isSameActiveStaffSession({ startToken, startEpoch, staffId, role }) {
-  if (!startToken || getStaffDeviceDataEpoch() !== startEpoch) return false;
+function hasSessionEndedOrSwitched({ startToken, startEpoch, staffId, role }) {
+  if (getStaffDeviceDataEpoch() !== startEpoch) return true;
+  if (!startToken) return false;
   const liveToken = getAdminAuthToken();
-  if (!liveToken) return false;
+  if (!liveToken) return true;
   // waves_admin_user is optional (useStaffSession removes it when localStorage
   // is full while keeping the verified identity in React context). Only reject
   // on an explicit cached-profile mismatch.
   const cachedUser = getAdminUser();
-  if (cachedUser?.id && String(cachedUser.id) !== String(staffId)) return false;
-  if (cachedUser?.role && role && cachedUser.role !== role) return false;
-  if (liveToken === startToken) return true;
+  if (cachedUser?.id && staffId && String(cachedUser.id) !== String(staffId)) return true;
+  if (cachedUser?.role && role && cachedUser.role !== role) return true;
+  if (liveToken === startToken) return false;
   const verifiedUser = staffId ? { id: staffId } : cachedUser;
-  return isSameStaffSessionRenewal(startToken, liveToken, verifiedUser);
+  return !isSameStaffSessionRenewal(startToken, liveToken, verifiedUser);
 }
 
 // Wraps Schedule's live load with a bounded timeout so dead-zone cellular never
@@ -71,7 +72,7 @@ function isSameActiveStaffSession({ startToken, startEpoch, staffId, role }) {
 export async function fetchScheduleWithOfflineFallback({ date, staffId, role, loadLive }) {
   const startToken = getAdminAuthToken();
   const startEpoch = getStaffDeviceDataEpoch();
-  const sessionCheck = () => isSameActiveStaffSession({ startToken, startEpoch, staffId, role });
+  const sessionInvalid = () => hasSessionEndedOrSwitched({ startToken, startEpoch, staffId, role });
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   let timer = null;
   const timeoutPromise = new Promise((_, reject) => {
@@ -85,10 +86,12 @@ export async function fetchScheduleWithOfflineFallback({ date, staffId, role, lo
       loadLive(controller ? { signal: controller.signal } : undefined),
       timeoutPromise,
     ]);
-    if (!sessionCheck()) {
+    if (sessionInvalid()) {
       return { scheduleData: null, products: null, offlineSnapshotAt: null, sessionEnded: true };
     }
-    saveOfflineScheduleSnapshot({ staffId, role, date, scheduleData });
+    if (startToken && staffId && role) {
+      saveOfflineScheduleSnapshot({ staffId, role, date, scheduleData });
+    }
     return {
       scheduleData: overlayQueuedOnSite(scheduleData, { staffId, date }),
       products: catalogData?.products || [],
@@ -96,10 +99,10 @@ export async function fetchScheduleWithOfflineFallback({ date, staffId, role, lo
       sessionEnded: false,
     };
   } catch (err) {
-    if (!sessionCheck()) {
+    if (sessionInvalid()) {
       return { scheduleData: null, products: null, offlineSnapshotAt: null, sessionEnded: true };
     }
-    if (err?.status === undefined && isOfflineNetworkError(err)) {
+    if (startToken && err?.status === undefined && isOfflineNetworkError(err)) {
       const cached = loadOfflineScheduleSnapshot({ staffId, role, date });
       if (cached) {
         return {
