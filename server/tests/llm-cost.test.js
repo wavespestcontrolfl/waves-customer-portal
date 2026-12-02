@@ -397,9 +397,40 @@ test('the intraday runaway check respects gates, handles empty prices/rows, and 
   expect(spec).toMatchObject({ area: 'System', severity: 'needs-you', link: '/admin/agents', doneWhen: 'spend_reviewed', who: 'person' });
   expect(opts.refreshOnDedupe).toBe(true);
   expect(opts.dedupeOpenOnly).toBeUndefined();
+  expect(opts.ringOnRefresh({}, { spikes: [{ laneId: 'sms_draft' }] })).toBe(false);
+  expect(opts.ringOnRefresh({}, { spikes: [{ laneId: 'other_lane' }] })).toBe(true);
   expect(opts.metadata).toMatchObject({ lane: 'llm_cost', kind: 'intraday', day: '2026-12-02' });
   const { composeAdminAlert } = jest.requireActual('../services/admin-alert-compose');
   expect(() => composeAdminAlert(spec)).not.toThrow();
+
+  // At 00:15 ET, a late-night spike between 23:15 and 23:59 on the previous day is caught too.
+  mockRaise.mockClear();
+  let midnightCall = 0;
+  const midnightConn = jest.fn((table) => {
+    if (table === 'llm_model_prices') {
+      return { select: jest.fn(async () => [{ model_key: 'claude-opus-5-5', input_per_mtok: '4', output_per_mtok: '20', cache_read_per_mtok: '0.2', cache_write_per_mtok: '8', pricing_tiers: null, fetched_at: new Date('2026-12-01T00:00:00Z') }]) };
+    }
+    midnightCall += 1;
+    // Calls 1-2: today (empty); call 3: yesterday window (spiked); call 4: yesterday baseline (low)
+    const rows = midnightCall === 3
+      ? [{ lane_id: 'sms_draft', provider: 'anthropic', model: 'claude-opus-5-5', calls: 40, usage_unknown: 0, input_tokens: 1_000_000, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 0, reasoning_tokens: 0 }]
+      : [];
+    const q = {
+      whereIn: () => q,
+      whereNotNull: () => q,
+      whereRaw: () => q,
+      where: () => q,
+      andWhere: () => q,
+      groupByRaw: () => q,
+      select: () => q,
+      then: (r, j) => Promise.resolve(rows).then(r, j),
+    };
+    return q;
+  });
+  midnightConn.raw = (sql) => sql;
+  const midnightRes = await llmCost.runIntradayLlmCostCheck({ now: new Date('2026-12-02T05:15:00Z'), conn: midnightConn });
+  expect(midnightRes).toEqual({ ran: true, raised: true, spikes: 1, dedupeKey: 'llm-cost-intraday:2026-12-01' });
+  expect(() => composeAdminAlert(mockRaise.mock.calls[0][1])).not.toThrow();
 });
 
 // ── Real PostgreSQL ───────────────────────────────────────────────────

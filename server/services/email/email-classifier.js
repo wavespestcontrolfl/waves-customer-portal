@@ -48,6 +48,8 @@ async function classifyEmailContent(email) {
     laneId: 'email_classify',
     maxTokens: 512,
     jsonMode: true,
+    // Prod email_classify arrival spacing (Nov 27–Dec 2, n=1,016): 981 calls within 1h
+    // vs 829 within 5m (~88% net static-prefix cost cut vs uncached; owner approved 2026-12-02).
     cacheTtl: '1h',
     system: `You are an email classifier for Waves Pest Control, a family-owned pest control and lawn care company in Southwest Florida.
 

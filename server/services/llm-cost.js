@@ -631,42 +631,31 @@ async function runLlmCostCheck({ now = new Date(), conn = db, fetchImpl = fetch 
   return { ran: true, raised: true, spikes: spikes.length, skippedUnpriced: skippedUnpriced.length, dedupeKey, prices };
 }
 
-/**
- * Hourly runaway-loop guard: raises or refreshes ONE `llm_cost` admin alert
- * when any lane's spend since ET midnight clears intradayMinUsd,
- * intradayMinCalls, and intradayMultiplier × its 7-day average day.
- */
-async function runIntradayLlmCostCheck({ now = new Date(), conn = db } = {}) {
-  if (!llmCostTrackingLive()) return { ran: false, reason: 'gate_off' };
-  if (!gateEnvValue('GATE_LLM_CALL_LEDGER')) return { ran: false, reason: 'ledger_off' };
-
-  const todayStart = etMidnight(now);
-  const baselineStart = etMidnight(addETDays(now, -BASELINE_DAYS));
-  const [today, baseline] = await Promise.all([
-    laneCosts(todayStart, now, { conn }),
-    laneCosts(baselineStart, todayStart, { conn }),
+async function checkIntradayWindow({ windowStart, windowEnd, baselineStart, dayLabel, labelPhrase, conn }) {
+  const [windowCosts, baseline] = await Promise.all([
+    laneCosts(windowStart, windowEnd, { conn }),
+    laneCosts(baselineStart, windowStart, { conn }),
   ]);
-  if (!today.priced) return { ran: true, raised: false, reason: 'no_prices' };
-  if (!today.byLane.size) return { ran: true, raised: false, reason: 'no_ledger_rows' };
+  if (!windowCosts.priced) return { ran: true, raised: false, reason: 'no_prices' };
+  if (!windowCosts.byLane.size) return { ran: true, raised: false, reason: 'no_ledger_rows' };
 
-  const spikes = findIntradaySpikes(today.byLane, baseline.byLane);
+  const spikes = findIntradaySpikes(windowCosts.byLane, baseline.byLane);
   if (!spikes.length) return { ran: true, raised: false, spikes: 0 };
 
   const nameOf = laneNameLookup();
-  const todayLabel = etDateString(now);
   const top = spikes[0];
   const detail = [
-    `Estimated AI spend so far on ${todayLabel} (ET) per lane, against that lane's average full day over the ${BASELINE_DAYS} days before. Listed once a lane reaches ${intradayMinCalls()} calls, ${usd(intradayMinUsd())}, and ${intradayMultiplier()}x its daily average.`,
-    ...spikes.slice(0, MAX_LISTED).map((s) => `${nameOf(s.laneId)}: ${usd(s.usd)} (${s.calls} calls) today vs ${usd(s.avgUsd)}/day`),
+    `Estimated AI spend on ${dayLabel} (ET) per lane, against that lane's average full day over the ${BASELINE_DAYS} days before. Listed once a lane reaches ${intradayMinCalls()} calls, ${usd(intradayMinUsd())}, and ${intradayMultiplier()}x its daily average.`,
+    ...spikes.slice(0, MAX_LISTED).map((s) => `${nameOf(s.laneId)}: ${usd(s.usd)} (${s.calls} calls) ${labelPhrase} vs ${usd(s.avgUsd)}/day`),
     ...(spikes.length > MAX_LISTED ? [`and ${spikes.length - MAX_LISTED} more`] : []),
     `Lanes: ${LINK}`,
   ].join('\n');
 
-  const dedupeKey = `${INTRADAY_KEY_PREFIX}${todayLabel}`;
+  const dedupeKey = `${INTRADAY_KEY_PREFIX}${dayLabel}`;
   const alert = await require('./admin-alert-compose').raiseAdminAlert(ALERT_CATEGORY, {
     area: 'System',
     action: spikes.length === 1 ? 'check runaway AI spend on one lane' : `check runaway AI spend on ${spikes.length} lanes`,
-    why: `${nameOf(top.laneId).slice(0, 44)} spent ${usd(top.usd)} (${top.calls} calls) today vs ${usd(top.avgUsd)}/day`,
+    why: `${nameOf(top.laneId).slice(0, 44)} spent ${usd(top.usd)} (${top.calls} calls) ${labelPhrase} vs ${usd(top.avgUsd)}/day`,
     severity: 'needs-you',
     link: LINK,
     subject: { type: 'check', id: 'llm-cost-intraday' },
@@ -676,10 +665,16 @@ async function runIntradayLlmCostCheck({ now = new Date(), conn = db } = {}) {
     detail,
     dedupeKey,
     refreshOnDedupe: true,
+    // Keep hourly counter increments from reopening/re-ringing an acknowledged alert;
+    // ring again only when a new lane enters the spike set.
+    ringOnRefresh: (_existing, existingMeta) => {
+      const prev = new Set((existingMeta?.spikes || []).map((s) => s.laneId));
+      return spikes.some((s) => !prev.has(s.laneId));
+    },
     metadata: {
       lane: 'llm_cost',
       kind: 'intraday',
-      day: todayLabel,
+      day: dayLabel,
       spikes: spikes.map((s) => ({
         laneId: s.laneId,
         usd: Number(s.usd.toFixed(4)),
@@ -694,6 +689,48 @@ async function runIntradayLlmCostCheck({ now = new Date(), conn = db } = {}) {
     return { ran: true, raised: false, reason: 'alert_not_persisted', spikes: spikes.length };
   }
   return { ran: true, raised: true, spikes: spikes.length, dedupeKey };
+}
+
+/**
+ * Hourly runaway-loop guard: raises or refreshes ONE `llm_cost` admin alert
+ * when any lane's spend since ET midnight clears intradayMinUsd,
+ * intradayMinCalls, and intradayMultiplier × its 7-day average day.
+ * During the 00:xx ET hour, also checks the completed previous day so spikes
+ * in the final 45 minutes before midnight (below the $5 daily threshold) are caught.
+ */
+async function runIntradayLlmCostCheck({ now = new Date(), conn = db } = {}) {
+  if (!llmCostTrackingLive()) return { ran: false, reason: 'gate_off' };
+  if (!gateEnvValue('GATE_LLM_CALL_LEDGER')) return { ran: false, reason: 'ledger_off' };
+
+  const todayLabel = etDateString(now);
+  const todayStart = etMidnight(now);
+  const baselineStart = etMidnight(addETDays(now, -BASELINE_DAYS));
+  const todayResult = await checkIntradayWindow({
+    windowStart: todayStart,
+    windowEnd: now,
+    baselineStart,
+    dayLabel: todayLabel,
+    labelPhrase: 'today',
+    conn,
+  });
+
+  // First hour of the ET day: close the 23:15–23:59 gap on the completed day.
+  const prevHourLabel = etDateString(new Date(now.getTime() - 60 * 60 * 1000));
+  if (prevHourLabel !== todayLabel) {
+    const yesterdayStart = etMidnight(addETDays(now, -1));
+    const yesterdayBaselineStart = etMidnight(addETDays(now, -(1 + BASELINE_DAYS)));
+    const yesterdayResult = await checkIntradayWindow({
+      windowStart: yesterdayStart,
+      windowEnd: todayStart,
+      baselineStart: yesterdayBaselineStart,
+      dayLabel: prevHourLabel,
+      labelPhrase: 'yesterday',
+      conn,
+    });
+    if (yesterdayResult.reason === 'alert_not_persisted') return yesterdayResult;
+    if (!todayResult.raised && yesterdayResult.raised) return yesterdayResult;
+  }
+  return todayResult;
 }
 
 module.exports = {
