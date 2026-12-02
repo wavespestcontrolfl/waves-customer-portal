@@ -501,14 +501,12 @@ function resolveChargeVisitScope(invoice) {
 
 async function assertVisitBillingTermsUnchanged(trx, liveInv) {
   if (!liveInv?.scheduled_service_id) return;
-  const [visit, customer] = await Promise.all([
-    trx('scheduled_services')
-      .where({ id: liveInv.scheduled_service_id, customer_id: liveInv.customer_id })
-      .first(),
-    trx('customers')
-      .where({ id: liveInv.customer_id })
-      .first('billing_mode', 'waveguard_tier', 'monthly_rate'),
-  ]);
+  const visit = await trx('scheduled_services')
+    .where({ id: liveInv.scheduled_service_id, customer_id: liveInv.customer_id })
+    .first();
+  const customer = await trx('customers')
+    .where({ id: liveInv.customer_id })
+    .first('billing_mode', 'waveguard_tier', 'monthly_rate');
   if (visit && await annualPrepayCoversVisit(visit, trx, { throwOnError: true })) {
     throw Object.assign(
       new Error('Visit is now covered by an annual prepay term under lock; skipping charge.'),

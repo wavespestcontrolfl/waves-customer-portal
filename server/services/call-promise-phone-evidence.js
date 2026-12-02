@@ -75,7 +75,7 @@ async function loadPhoneEvidence(conn, commitment, message, now) {
   const started = callStartedAtSql();
   const sources = {
     // Texts both ways. A reservation placeholder is no text (codex #4331 P2); recruiting threads are owner-only.
-    sms: excludeRecruitingSmsLog(excludeUnresolvedSendReservations(conn('sms_log')))
+    sms: () => excludeRecruitingSmsLog(excludeUnresolvedSendReservations(conn('sms_log')))
       .whereRaw(`${smsPeer} = ?`, [key]).whereIn('direction', ['inbound', 'outbound'])
       .where('created_at', '>', after).where('created_at', '<=', now).orderBy('created_at', 'desc').limit(LIMIT + 1)
       .select('id', 'direction', 'status', 'message_type', 'message_body', 'created_at', 'from_phone', ...smsContactSelects(conn),
@@ -86,7 +86,7 @@ async function loadPhoneEvidence(conn, commitment, message, now) {
     // created_at later than the call, which would put a call that began before the promise after it. The promise's own
     // call is never evidence, by row or by Twilio sid (a recovery row can carry a different id for the same call).
     // created_at only prefilters (a call starts no later than its row was inserted).
-    call: require('./voice-agent/relay-protocol').whereNotSandboxCall(conn('call_log'))
+    call: () => require('./voice-agent/relay-protocol').whereNotSandboxCall(conn('call_log'))
       .whereRaw(`${callPeer} = ?`, [key])
       .whereRaw('id IS DISTINCT FROM ?', [message.source_call_id ?? null])
       .whereRaw('twilio_call_sid IS DISTINCT FROM ?', [message.source_call_sid ?? null])
@@ -97,7 +97,18 @@ async function loadPhoneEvidence(conn, commitment, message, now) {
         conn.raw(`${started} as started_at`)),
   };
   const entries = Object.entries(sources);
-  const results = await Promise.allSettled(entries.map(([, query]) => query));
+  // A Knex transaction pins a single pg client; run queries sequentially on trx
+  // to avoid pg@9.0's concurrent client.query() deprecation warning.
+  let results;
+  if (conn && conn.isTransaction) {
+    results = [];
+    for (const [, run] of entries) {
+      try { results.push({ status: 'fulfilled', value: await run() }); }
+      catch (reason) { results.push({ status: 'rejected', reason }); }
+    }
+  } else {
+    results = await Promise.allSettled(entries.map(([, run]) => run()));
+  }
   const records = [];
   const failures = [];
   results.forEach((result, index) => {

@@ -27,7 +27,7 @@ const path = require('path');
 
 const config = require('./config');
 const logger = require('./services/logger');
-const { errorHandler, uploadHangUp, notFound } = require('./middleware/errors');
+const { errorHandler, uploadHangUp, shouldCaptureSentryError, notFound } = require('./middleware/errors');
 const { initScheduledJobs, initBankingSync } = require('./services/scheduler');
 const { checkBootSecrets } = require('./utils/boot-secret-check');
 const { applySensitiveSpaHeaders } = require('./utils/sensitive-spa-headers');
@@ -1470,7 +1470,7 @@ if (config.nodeEnv !== 'production') {
 app.use(uploadHangUp);
 
 // Sentry error handler — must be before other error middleware
-Sentry.setupExpressErrorHandler(app);
+Sentry.setupExpressErrorHandler(app, { shouldHandleError: shouldCaptureSentryError });
 
 app.use(notFound);
 app.use(errorHandler);

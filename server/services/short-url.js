@@ -101,6 +101,38 @@ function baseUrl() {
  * bump to length 6. Unique index is the source of truth — generateCode alone
  * is not enough.
  */
+// Column lengths from short_codes schema (migrations 20260705000110 & base).
+const SHORT_CODE_COL_LIMITS = Object.freeze({
+  kind: 32,
+  entity_type: 64,
+  channel: 20,
+  purpose: 40,
+  message_ref: 60,
+});
+
+function fitVarchar(value, maxLen) {
+  const s = String(value);
+  return s.length <= maxLen ? s : s.slice(0, maxLen);
+}
+
+// Keep short_codes.purpose <= varchar(40) while preserving distinct trailing
+// action suffixes (_not_ready vs _accept) so long engagement rule keys never
+// throw Postgres 22001 or collide with sibling links.
+function fitShortCodePurpose(value, maxLen = SHORT_CODE_COL_LIMITS.purpose) {
+  const raw = String(value);
+  if (raw.length <= maxLen) return raw;
+  const compacted = raw.startsWith('estimate_engage_')
+    ? `est_eng_${raw.slice('estimate_engage_'.length)}`
+    : raw;
+  if (compacted.length <= maxLen) return compacted;
+  const hash = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 6);
+  const suffixMatch = compacted.match(/(_not_ready|_accept|_[a-z0-9]+)$/i);
+  const suffix = suffixMatch && suffixMatch[1].length <= 12 ? suffixMatch[1] : '';
+  const tail = `_${hash}${suffix}`;
+  const headLen = Math.max(1, maxLen - tail.length);
+  return `${compacted.slice(0, headLen)}${tail}`.slice(0, maxLen);
+}
+
 async function createShortCode(targetUrl, opts = {}) {
   if (!targetUrl || typeof targetUrl !== 'string') {
     throw new Error('createShortCode: targetUrl required');
@@ -108,17 +140,17 @@ async function createShortCode(targetUrl, opts = {}) {
 
   const row = {
     target_url: targetUrl,
-    kind: opts.kind || 'other',
-    entity_type: opts.entityType || null,
+    kind: fitVarchar(opts.kind || 'other', SHORT_CODE_COL_LIMITS.kind),
+    entity_type: opts.entityType ? fitVarchar(opts.entityType, SHORT_CODE_COL_LIMITS.entity_type) : null,
     entity_id: opts.entityId || null,
     customer_id: opts.customerId || null,
     created_by: opts.createdBy || null,
     expires_at: opts.expiresAt || null,
   };
   if (opts.leadId) row.lead_id = opts.leadId;
-  if (opts.channel) row.channel = opts.channel;
-  if (opts.purpose) row.purpose = opts.purpose;
-  if (opts.messageRef) row.message_ref = opts.messageRef;
+  if (opts.channel) row.channel = fitVarchar(opts.channel, SHORT_CODE_COL_LIMITS.channel);
+  if (opts.purpose) row.purpose = fitShortCodePurpose(opts.purpose);
+  if (opts.messageRef) row.message_ref = fitVarchar(opts.messageRef, SHORT_CODE_COL_LIMITS.message_ref);
 
   let lastErr;
   const prefix = sanitizeCodePart(opts.codePrefix || '', 58);

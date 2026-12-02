@@ -7005,8 +7005,15 @@ function isEnabled(gate) {
 
 function logGateStatus() {
   console.log('[feature-gates] Status:');
-  for (const [name, enabled] of Object.entries(gates)) {
-    console.log(`  ${enabled ? '✅' : '🔒'} ${name}: ${enabled ? 'ENABLED' : 'DISABLED'}`);
+  // Batch entries per log line so boot stays well under Railway's 500 logs/sec
+  // rate limit (which dropped ~100 gate lines on every deploy when logged 1/line)
+  // while keeping every `<name>: ENABLED/DISABLED` token intact for log filters.
+  const entries = Object.entries(gates).map(
+    ([name, enabled]) => `${enabled ? '✅' : '🔒'} ${name}: ${enabled ? 'ENABLED' : 'DISABLED'}`,
+  );
+  const BATCH_SIZE = 12;
+  for (let i = 0; i < entries.length; i += BATCH_SIZE) {
+    console.log(`  ${entries.slice(i, i + BATCH_SIZE).join(' | ')}`);
   }
   const allow = dunningCustomerScheduleAllowlistStatus();
   if (allow.configured) {

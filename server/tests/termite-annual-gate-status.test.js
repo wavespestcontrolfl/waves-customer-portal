@@ -13,8 +13,8 @@ test.each([
       logGateStatus();
       expect(termiteAnnualPlanSelectionEnabled()).toBe(enabled);
     });
-    expect(log.mock.calls.map(([line]) => line)).toContain(
-      `  ${enabled ? '✅' : '🔒'} termiteAnnualPlan: ${enabled ? 'ENABLED' : 'DISABLED'}`,
+    expect(log.mock.calls.map(([line]) => line).join('\n')).toContain(
+      `${enabled ? '✅' : '🔒'} termiteAnnualPlan: ${enabled ? 'ENABLED' : 'DISABLED'}`,
     );
   } finally {
     log.mockRestore();
