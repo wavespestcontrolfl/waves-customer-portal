@@ -14,19 +14,12 @@ const db = require('../models/db');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 const alertEpisodes = require('./admin-alert-episodes');
 const { etDateString, dateOnlyString, parseETDateTime, formatETDayDate } = require('../utils/datetime-et');
+const { validDateOnly } = require('../utils/date-only');
 
 const VALID_KINDS = new Set(['reminder', 'drive_by']);
 const VALID_PATCH_STATUSES = new Set(['active', 'completed', 'dismissed']);
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HHMM_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function isValidIsoDate(value) {
-  if (!ISO_DATE_RE.test(value)) return false;
-  const [y, m, d] = value.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
-}
 
 function makeError(message, status = 400, code = 'INVALID_INPUT') {
   const err = new Error(message);
@@ -76,7 +69,7 @@ function validateCreateInput(input, actor) {
   const address = parseTextField(input?.address, { label: 'Address', maxLen: 240 });
 
   const reminderDate = input?.reminderDate ? String(input.reminderDate).trim() : etDateString();
-  if (!isValidIsoDate(reminderDate)) throw makeError('Reminder date must be YYYY-MM-DD.');
+  if (!validDateOnly(reminderDate)) throw makeError('Reminder date must be YYYY-MM-DD.');
 
   let reminderTime = null;
   if (input?.reminderTime != null && String(input.reminderTime).trim() !== '') {
@@ -158,7 +151,7 @@ async function listTeammates({ isAdmin = false } = {}) {
 async function listReminders({ date, assignedToId = null, status = null, actor }) {
   const isAdmin = actor?.role === 'admin';
   const rawDate = date == null ? '' : String(date).trim();
-  if (rawDate && !isValidIsoDate(rawDate)) throw makeError('Reminder date must be YYYY-MM-DD.');
+  if (rawDate && !validDateOnly(rawDate)) throw makeError('Reminder date must be YYYY-MM-DD.');
   const targetDate = rawDate || etDateString();
 
   const query = db('calendar_reminders as cr')
