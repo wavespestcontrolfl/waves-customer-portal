@@ -17,7 +17,8 @@ const { dateOnlyString } = require('../utils/date-only');
 
 const HANDOFF_MAX_CHARS = 140;
 const SHORT_DWELL_MINUTES = 8;
-const CANDIDATE_LIMIT = 25;
+const CANDIDATE_PAGE_SIZE = 25;
+const MAX_CANDIDATE_PAGES = 40;
 const NON_TREATMENT_KEY_RE = /(assessment|consult|estimate|inspection|inspect|\bwdo\b|callback|re_service|reservice|monitor|audit|sample|certificate)/i;
 const ARRIVAL_FIELDS = ['actual_start_time', 'check_in_time', 'arrived_at', 'on_site_at'];
 const meetsDwellThreshold = (minutes) => minutes != null && Number(minutes) >= SHORT_DWELL_MINUTES;
@@ -74,11 +75,50 @@ async function findMatchingHandoffRow(rows, { knex, currentScope, caches, servic
   return null;
 }
 
+async function loadHandoffCandidatePage({ knex, customerId, serviceLine, excludeServiceId, beforeYmd, ssColumns, offset }) {
+  const query = knex('service_records as sr')
+    .join('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
+    .leftJoin('technicians as t', 't.id', 'ss.technician_id')
+    .where('sr.customer_id', customerId)
+    .where('sr.status', 'completed')
+    .where((q) => q.where('sr.service_line', serviceLine).orWhereNull('sr.service_line'));
+  if (excludeServiceId) query.whereNot('sr.scheduled_service_id', excludeServiceId);
+  if (beforeYmd) query.where('sr.service_date', '<=', beforeYmd);
+
+  const ordered = query
+    .orderBy('sr.service_date', 'desc')
+    .orderBy('sr.created_at', 'desc')
+    .orderBy('sr.id', 'desc');
+  if (offset > 0 && typeof ordered.offset === 'function') ordered.offset(offset);
+  if (typeof ordered.limit === 'function') ordered.limit(CANDIDATE_PAGE_SIZE);
+  return ordered.select('sr.id', 'sr.service_date', 'sr.technician_notes', 'sr.service_type', 'sr.service_line', 't.name as tech_name', ...ssColumns);
+}
+
+async function scanHandoffPages({ knex, currentScope, caches, customerId, serviceLine, serviceType, excludeServiceId, beforeDate }) {
+  const ssColumns = PROPERTY_SCOPE_COLUMNS.map((col) => `ss.${col}`);
+  const beforeYmd = dateOnlyString(beforeDate);
+  let offset = 0;
+
+  for (let page = 0; page < MAX_CANDIDATE_PAGES; page += 1) {
+    const rows = await loadHandoffCandidatePage({
+      knex, customerId, serviceLine, excludeServiceId, beforeYmd, ssColumns, offset,
+    });
+    if (!Array.isArray(rows) || !rows.length) return null;
+
+    const match = await findMatchingHandoffRow(rows, { knex, currentScope, caches, serviceLine, serviceType });
+    if (match) return match;
+    if (rows.length < CANDIDATE_PAGE_SIZE) return null;
+    offset += CANDIDATE_PAGE_SIZE;
+  }
+  return null;
+}
+
 /**
  * Load a single-line handoff summary from the prior completed visit on the
  * matching customer/property/service line. Uses the shared visit-property
- * resolver so ambiguous missing-property accounts omit the strip, and mirrors
- * legacy null service_line fallback via service_type. Fails soft to null.
+ * resolver so ambiguous missing-property accounts omit the strip, mirrors
+ * legacy null service_line fallback via service_type, and pages past non-matching
+ * properties until a match or exhaustion. Fails soft to null.
  */
 async function loadLastTechHandoff({
   knex = db,
@@ -97,25 +137,9 @@ async function loadLastTechHandoff({
     const currentScope = visitRow ? await resolveVisitPropertyScope(visitRow, knex, caches) : null;
     if (!currentScope?.key) return null;
 
-    const ssColumns = PROPERTY_SCOPE_COLUMNS.map((col) => `ss.${col}`);
-    const query = knex('service_records as sr')
-      .join('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
-      .leftJoin('technicians as t', 't.id', 'ss.technician_id')
-      .where('sr.customer_id', customerId)
-      .where('sr.status', 'completed')
-      .where((q) => q.where('sr.service_line', serviceLine).orWhereNull('sr.service_line'));
-    if (excludeServiceId) query.whereNot('sr.scheduled_service_id', excludeServiceId);
-    const beforeYmd = dateOnlyString(beforeDate);
-    if (beforeYmd) query.where('sr.service_date', '<=', beforeYmd);
-
-    const rows = await query
-      .orderBy('sr.service_date', 'desc')
-      .orderBy('sr.created_at', 'desc')
-      .orderBy('sr.id', 'desc')
-      .limit(CANDIDATE_LIMIT)
-      .select('sr.service_date', 'sr.technician_notes', 'sr.service_type', 'sr.service_line', 't.name as tech_name', ...ssColumns);
-
-    return await findMatchingHandoffRow(rows, { knex, currentScope, caches, serviceLine, serviceType });
+    return await scanHandoffPages({
+      knex, currentScope, caches, customerId, serviceLine, serviceType, excludeServiceId, beforeDate,
+    });
   } catch (err) {
     logger.warn(`[closeout-handoff] unavailable for customer ${customerId}: ${err?.code || err?.name || 'Error'}`);
     return null;
@@ -190,6 +214,37 @@ function evaluateShortDwell({ svc, completionEndedAt, effectiveTimeOnSite, isBac
   return { eligible: true, elapsedMinutes };
 }
 
+function buildShortDwellDigestInput({ svc, record, elapsedMinutes }) {
+  const headline = 'Schedule — Short stop under 8 min';
+  const summary = buildShortDwellWhy({ svc, elapsedMinutes });
+  return {
+    key: 'short-stop',
+    subject: 'FYI: Short stop under 8 min',
+    headline,
+    summary,
+    text: `${headline}\n${summary}`,
+    audience: 'fyi',
+    link: '/admin/dispatch',
+    dedupeKey: `short-dwell:${svc.id}`,
+    metadata: {
+      ownerOnly: true,
+      severity: 'fyi',
+      serviceId: String(svc.id),
+      serviceRecordId: record?.id ? String(record.id) : null,
+      elapsedMinutes,
+      technicianId: svc.technician_id || null,
+    },
+    sendEmail: async () => ({ ok: false, error: 'in_app_only' }),
+  };
+}
+
+function isInAppDigestDelivered(delivery) {
+  if (!delivery || delivery.ok !== true) return false;
+  if (delivery.channel && delivery.channel !== 'in_app') return false;
+  if (Object.prototype.hasOwnProperty.call(delivery, 'id') && !delivery.id) return false;
+  return true;
+}
+
 /**
  * Record a quiet, owner-only Activity digest item via deliverOpsDigest when a
  * live treatment stop completes in under 8 minutes from arrival. Never rings
@@ -210,27 +265,8 @@ async function flagShortDwellIfNeeded({
     if (!verdict.eligible) return { flagged: false, reason: verdict.reason };
 
     const { elapsedMinutes } = verdict;
-    const headline = 'Schedule — Short stop under 8 min';
-    const summary = buildShortDwellWhy({ svc, elapsedMinutes });
-    await sendDigest({
-      key: 'short-stop',
-      subject: 'FYI: Short stop under 8 min',
-      headline,
-      summary,
-      text: `${headline}\n${summary}`,
-      audience: 'fyi',
-      link: '/admin/dispatch',
-      dedupeKey: `short-dwell:${svc.id}`,
-      metadata: {
-        ownerOnly: true,
-        severity: 'fyi',
-        serviceId: String(svc.id),
-        serviceRecordId: record?.id ? String(record.id) : null,
-        elapsedMinutes,
-        technicianId: svc.technician_id || null,
-      },
-      sendEmail: async () => ({ ok: false, error: 'in_app_only' }),
-    });
+    const delivery = await sendDigest(buildShortDwellDigestInput({ svc, record, elapsedMinutes }));
+    if (!isInAppDigestDelivered(delivery)) return { flagged: false, reason: 'not_delivered' };
     return { flagged: true, elapsedMinutes };
   } catch (err) {
     logger.warn(`[closeout-handoff] short-dwell flag failed for ${svc?.id}: ${err?.message || err}`);

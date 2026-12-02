@@ -62,6 +62,8 @@ function buildMockKnex({
         where: (cond) => { idFilter = cond?.id || null; return { first: async () => estimates[idFilter] || null }; },
       };
     }
+    let pageOffset = 0;
+    let pageLimit = serviceRecords.length;
     const chain = {
       join: () => chain,
       leftJoin: () => chain,
@@ -69,8 +71,9 @@ function buildMockKnex({
       whereNull: (...a) => { spy?.whereNull?.(...a); return chain; },
       whereNot: (...a) => { spy?.whereNot?.(...a); return chain; },
       orderBy: () => chain,
-      limit: () => chain,
-      select: async () => serviceRecords,
+      offset: (n) => { pageOffset = n; return chain; },
+      limit: (n) => { pageLimit = n; return chain; },
+      select: async () => serviceRecords.slice(pageOffset, pageOffset + pageLimit),
     };
     return chain;
   };
@@ -207,6 +210,46 @@ describe('summarizeHandoffNote, loadLastTechHandoff, & handoffContextField', () 
     expect(whereCalls).toContainEqual(['sr.service_date', '<=', '2026-12-01']);
   });
 
+  test('pages past 25 newer visits at other properties to find the latest matching property note', async () => {
+    const otherRecords = Array.from({ length: 27 }, (_, idx) => ({
+      id: `other-${idx}`,
+      service_date: '2026-11-29',
+      service_line: 'pest',
+      service_type: 'Quarterly Pest Control',
+      tech_name: 'Bob',
+      technician_notes: `Other property ${idx}`,
+      property_id: 'prop-2',
+    }));
+    const matchingRecord = {
+      id: 'match-1',
+      service_date: '2026-10-15',
+      service_line: 'pest',
+      service_type: 'Quarterly Pest Control',
+      tech_name: 'Adam Smith',
+      technician_notes: 'Gate stays unlocked on side.',
+      property_id: 'prop-1',
+    };
+    const knex = buildMockKnex({
+      currentVisit: { id: 'svc-99', property_id: 'prop-1' },
+      properties: { 'prop-1': PROPERTY_A, 'prop-2': PROPERTY_B },
+      serviceRecords: [...otherRecords, matchingRecord],
+    });
+
+    const result = await loadLastTechHandoff({
+      knex,
+      customerId: 'cust-1',
+      propertyId: 'prop-1',
+      serviceLine: 'pest',
+      excludeServiceId: 'svc-99',
+    });
+
+    expect(result).toEqual({
+      date: 'Oct 15',
+      techName: 'Adam Smith',
+      summary: 'Gate stays unlocked on side.',
+    });
+  });
+
   test('handoffContextField returns {} when context wrapper says eligible: false', async () => {
     let queried = false;
     const knex = () => { queried = true; return {}; };
@@ -337,6 +380,41 @@ describe('flagShortDwellIfNeeded', () => {
     }
   });
 
+  test('reports flagged: false when in-app digests are disabled or notification write fails', async () => {
+    const prevInApp = process.env.GATE_OPS_DIGESTS_IN_APP;
+    const prevActivity = process.env.GATE_AGENT_ACTIVITY;
+
+    try {
+      process.env.GATE_OPS_DIGESTS_IN_APP = 'false';
+      process.env.GATE_AGENT_ACTIVITY = 'true';
+      const offResult = await flagShortDwellIfNeeded({
+        svc: baseSvc,
+        record: { id: 'rec-off', status: 'completed' },
+        completionEndedAt: new Date('2026-12-01T14:05:30.000Z'),
+        completionProfile: TREATMENT_PROFILE,
+        sendDigest: deliverOpsDigest,
+      });
+      expect(offResult).toEqual({ flagged: false, reason: 'not_delivered' });
+
+      process.env.GATE_OPS_DIGESTS_IN_APP = 'true';
+      const notifySpy = jest.spyOn(NotificationService, 'notifyAdmin').mockRejectedValueOnce(new Error('db write failed'));
+      const failResult = await flagShortDwellIfNeeded({
+        svc: baseSvc,
+        record: { id: 'rec-fail', status: 'completed' },
+        completionEndedAt: new Date('2026-12-01T14:05:30.000Z'),
+        completionProfile: TREATMENT_PROFILE,
+        sendDigest: deliverOpsDigest,
+      });
+      expect(failResult).toEqual({ flagged: false, reason: 'not_delivered' });
+      notifySpy.mockRestore();
+    } finally {
+      if (prevInApp === undefined) delete process.env.GATE_OPS_DIGESTS_IN_APP;
+      else process.env.GATE_OPS_DIGESTS_IN_APP = prevInApp;
+      if (prevActivity === undefined) delete process.env.GATE_AGENT_ACTIVITY;
+      else process.env.GATE_AGENT_ACTIVITY = prevActivity;
+    }
+  });
+
   test('sanitizes dotted or bracketed customer/service names so alert rules never trip', async () => {
     const sendDigest = jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'd1' }));
     const res = await flagShortDwellIfNeeded({
@@ -355,7 +433,7 @@ describe('flagShortDwellIfNeeded', () => {
   });
 
   test('excludes WDO and inspection-only profiles, missing profiles, >=8m stops, backfills, incomplete, callbacks, and adjusted>=8m', async () => {
-    const sendDigest = jest.fn();
+    const sendDigest = jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'd1' }));
 
     expect(await flagShortDwellIfNeeded({
       svc: { ...baseSvc, actual_start_time: null, check_in_time: '2026-12-01T14:02:00.000Z' },

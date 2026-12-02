@@ -17349,7 +17349,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
     await require('../services/closeout-handoff').flagShortDwellIfNeeded({
       svc,
       record,
-      completionEndedAt: completionWallClockAt,
+      completionEndedAt: completionWallClockAt
+        || finiteDate(svc.actual_end_time)
+        || finiteDate(svc.check_out_time)
+        || finiteDate(svc.completed_at)
+        || finiteDate(record?.created_at)
+        || null,
       effectiveTimeOnSite,
       isBackfill: isBackfillCompletion,
       isIncomplete: isIncompleteVisit,
