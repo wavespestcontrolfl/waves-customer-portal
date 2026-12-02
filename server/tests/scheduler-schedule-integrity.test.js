@@ -88,7 +88,8 @@ test('gratitude runs on its own locked cron, not inside the scheduled-SMS sweep'
   expect(runExclusive).not.toHaveBeenCalledWith('sms-gratitude-replies', expect.anything());
 });
 
-test('Sunday 7AM Tax Advisor cron calls generateWeeklyReport on the exported singleton', async () => {
+test('Sunday 7AM Tax Advisor cron calls generateWeeklyReport on the exported singleton under runExclusive', async () => {
+  const { runExclusive } = require('../utils/cron-lock');
   const TaxAdvisor = require('../services/tax-advisor');
   const spy = jest.spyOn(TaxAdvisor, 'generateWeeklyReport').mockResolvedValue({});
   try {
@@ -99,7 +100,17 @@ test('Sunday 7AM Tax Advisor cron calls generateWeeklyReport on the exported sin
     expect(registration[2]).toEqual({ timezone: 'America/New_York' });
 
     await registration[1]();
+    expect(runExclusive).toHaveBeenCalledWith('tax-advisor-weekly', expect.any(Function));
     expect(spy).toHaveBeenCalledTimes(1);
+    expect(logger.info).toHaveBeenCalledWith('Tax Advisor weekly report generated');
+    expect(logger.error).not.toHaveBeenCalled();
+
+    spy.mockClear();
+    logger.info.mockClear();
+    runExclusive.mockResolvedValueOnce({ ran: false, skipped: true });
+    await registration[1]();
+    expect(spy).not.toHaveBeenCalled();
+    expect(logger.info).not.toHaveBeenCalledWith('Tax Advisor weekly report generated');
     expect(logger.error).not.toHaveBeenCalled();
   } finally {
     spy.mockRestore();

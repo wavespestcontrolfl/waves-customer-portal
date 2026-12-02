@@ -8621,9 +8621,12 @@ function initScheduledJobs() {
   // =========================================================================
   cron.schedule('0 7 * * 0', async () => {
     try {
-      const TaxAdvisor = require('./tax-advisor');
-      await TaxAdvisor.generateWeeklyReport();
-      logger.info('Tax Advisor weekly report generated');
+      // runExclusive: a deploy overlap must not run the paid analysis twice.
+      await runExclusive('tax-advisor-weekly', async () => {
+        const TaxAdvisor = require('./tax-advisor');
+        await TaxAdvisor.generateWeeklyReport();
+        logger.info('Tax Advisor weekly report generated');
+      });
     } catch (err) {
       logger.error(`Tax Advisor failed: ${err.message}`);
     }
