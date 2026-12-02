@@ -262,4 +262,40 @@ describe('tech-handoff-checkin', () => {
     const [, spec] = raiseAdminAlert.mock.calls[0];
     expect(spec.why.length).toBeLessThanOrEqual(110);
   });
+
+  test('skips handoff check-in when the incoming technician performed the initial assessment and customer saw no other tech', async () => {
+    const now = new Date('2026-12-01T23:15:00.000Z');
+    const candidates = [
+      {
+        id: 'visit-recurring-same-tech',
+        customer_id: 'cust-same-all-along',
+        technician_id: 'tech-2',
+        scheduled_date: '2026-12-01',
+        window_start: '10:00',
+        completed_at: '2026-12-01T16:00:00.000Z',
+        is_recurring: true,
+        recurring_parent_id: 'root-same',
+        is_callback: false,
+        followup_included: false,
+        service_type: 'Quarterly Pest Control',
+        technician_name: 'Jordan Lee',
+        first_name: 'Same',
+        last_name: 'Tech',
+      },
+    ];
+    const history = [
+      // Initial free assessment was also completed by tech-2; customer never saw any other tech -> NOT a handoff!
+      { id: 'prior-assess-t2', customer_id: 'cust-same-all-along', technician_id: 'tech-2', scheduled_date: '2026-11-15', window_start: '09:00', completed_at: '2026-11-15T14:00:00.000Z', is_recurring: false },
+    ];
+
+    const database = jest.fn((table) => {
+      if (table === 'scheduled_services as s') return makeChain(candidates);
+      if (table === 'scheduled_services') return makeChain(history);
+      return makeChain([]);
+    });
+
+    const res = await runTechHandoffCheckin({ now, database });
+    expect(res).toMatchObject({ scanned: 1, flagged: 0, skipped: 1 });
+    expect(raiseAdminAlert).not.toHaveBeenCalled();
+  });
 });

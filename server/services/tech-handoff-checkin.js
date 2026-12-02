@@ -109,10 +109,10 @@ async function runTechHandoffCheckin({ now = new Date(), database = defaultDb } 
     const tid = String(visit.technician_id);
     const pairKey = `${cid}:${tid}`;
     const priorVisits = (historyByCustomer.get(cid) || []).filter((p) => isStrictlyEarlierVisit(p, visit));
-    const hadAnyPriorCompleted = priorVisits.length > 0;
+    const hadDifferentTechPrior = priorVisits.some((p) => String(p.technician_id) !== tid);
     const hadSameTechPrior = priorVisits.some((p) => String(p.technician_id) === tid && isPlanSeriesRow(p));
 
-    if (!hadAnyPriorCompleted || hadSameTechPrior || alertedPairs.has(pairKey)) {
+    if (!hadDifferentTechPrior || hadSameTechPrior || alertedPairs.has(pairKey)) {
       skipped += 1;
       continue;
     }

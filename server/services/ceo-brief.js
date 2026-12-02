@@ -477,7 +477,8 @@ function isDurableRecurringStartEvent(row) {
   }
   if (row?.action === 'waveguard_plan_aligned') {
     const u = meta?.updates || {};
-    return Number(u.monthly_rate) > 0 || u.active === true || Boolean(u.member_since);
+    return u.pipeline_stage === 'active_customer'
+      && (u.active === true || Number(u.monthly_rate) > 0 || Boolean(u.member_since));
   }
   return false;
 }

@@ -306,6 +306,8 @@ describe('ceo-brief service and route', () => {
           { customer_id: 'cust-restart', action: 'waveguard_plan_aligned', metadata: { updates: { active: true, pipeline_stage: 'active_customer', waveguard_tier: 'Bronze' } }, created_at: '2026-11-28T16:00:00.000Z' },
           // Existing active/paying member normalizing stage from at_risk/won -> NOT counted!
           { customer_id: 'cust-stage-norm', action: 'waveguard_plan_aligned', metadata: { updates: { pipeline_stage: 'active_customer' } }, created_at: '2026-11-29T16:00:00.000Z' },
+          // Existing active_customer member backfilling missing monthly_rate/member_since without stage transition -> NOT counted!
+          { customer_id: 'cust-repair', action: 'waveguard_plan_aligned', metadata: { updates: { monthly_rate: 49, member_since: '2025-01-01' } }, created_at: '2026-11-30T16:00:00.000Z' },
           // Established member accepting a same-family unpriced or grouped re-quote -> NOT counted!
           { customer_id: 'cust-requote', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 59, priorQualifyingKeys: ['pest_control'], addOnPreservedRateBase: 0 }), created_at: '2026-11-30T16:00:00.000Z' },
           // Established multi-plan member adding a second family -> NOT counted!
