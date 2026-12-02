@@ -269,14 +269,14 @@ router.post('/proposals/:id/approve', async (req, res, next) => {
         return { __outcome: outcome, proposal: refreshed };
       }
       if (integrityPhase3().canApplyIntegrityPhase3(proposal)) {
-        const phase3 = integrityPhase3();
-        const applied = proposal.rule_id === phase3.RULE_PRICE_FIX
-          ? await phase3.applyIntegrityPriceFixProposal({ trx, proposal, reviewerId: req.technicianId })
-          : await phase3.applyIntegrityRecurringSlotProposal({ trx, proposal, reviewerId: req.technicianId });
+        const applied = await integrityPhase3().applyIntegrityPriceFixProposal({
+          trx,
+          proposal,
+          reviewerId: req.technicianId,
+        });
         return {
           __outcome: applied.outcome,
           proposal: applied.proposal,
-          postCommit: applied.postCommit || null,
         };
       }
       if (!canApplyProposal(proposal)) {
@@ -375,9 +375,6 @@ router.post('/proposals/:id/approve', async (req, res, next) => {
           proposal: formatProposal(result.proposal),
         });
       }
-      if (result.postCommit) {
-        await integrityPhase3().registerSilentAppointmentPostCommit(result.postCommit);
-      }
       return res.json({ proposal: formatProposal(result.proposal) });
     }
     res.json({ proposal: formatProposal(result) });
@@ -404,13 +401,7 @@ router.post('/proposals/:id/revert', requireAdmin, async (req, res, next) => {
         return revertNormalizationProposal({ trx, proposal, revertedBy: req.technicianId });
       }
       if (integrityPhase3().canApplyIntegrityPhase3(proposal)) {
-        const phase3 = integrityPhase3();
-        if (proposal.rule_id === phase3.RULE_RECURRING_SLOT) {
-          const err = new Error('Recurring slot bookings are live visits and must be cancelled or moved on Schedule');
-          err.status = 422;
-          throw err;
-        }
-        if (!phase3.live()) {
+        if (!integrityPhase3().live()) {
           const err = new Error('Integrity Phase 3 proposals are turned off');
           err.status = 409;
           throw err;
