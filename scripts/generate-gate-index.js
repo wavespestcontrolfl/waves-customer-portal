@@ -32,10 +32,17 @@ const HEADING = [
   '',
 ].join('\n');
 
+const PERMANENT_GATE_RE = /(?:kill switch|paid api|spend|stripe|twilio|autodial|auto.?send|auto.?order|cron|webhook|ads_budget|ads_route_fill|llm_|circuit_breaker|mfa|voice_ai|voice_gpt|voice_late|voice_relay|voice_spanish|voice_sandbox|voice_tech|tech_voice_line|self_booking|data_hygiene|seo_intel|payroll|billing|dunning|prepay|charge|refund|invoice|email|sms|text|call_reschedule|call_prepay|call_flex_time|call_conference|call_hold|call_warm_transfer|call_live_copilot|autonomous_content|backlink|link_authority|link_investigator|link_outreach|outreach_drafter|signup_runner|local_opportunity|named_competitor|shadow|enforce|public|token|access_flags|access_codes|staff_default_deny|staff_google|tech_login_privacy|tech_staff_guards|contact_login|delete|purge|price|discount|refund|tax_|setup_fee|paf_|referral_step2|onetime_plan_offer|alert_catalog|review_auto_reply|youtube_auto_post|scheduling_capacity|truck_clock_in|siteone|ib_writes_disabled|ib_fast_mode)/i;
+
+function gateLifecycleTag(name, description = '') {
+  return PERMANENT_GATE_RE.test(`${name} ${description}`) ? 'permanent' : 'rollout';
+}
+
 function indexLine(name, files, description) {
   // Every reader path, so a moved read always changes the line.
   const shown = files.map((file) => `\`${file}\``).join(', ');
-  const tail = description ? ` — ${description}` : '';
+  const tag = `[${gateLifecycleTag(name, description)}]`;
+  const tail = description ? ` — ${tag} ${description}` : ` — ${tag}`;
   return `- \`${name}\` — ${shown}${tail}`;
 }
 
@@ -69,4 +76,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { INDEX_FILE, expectedIndex, currentIndex };
+module.exports = { INDEX_FILE, expectedIndex, currentIndex, gateLifecycleTag };
