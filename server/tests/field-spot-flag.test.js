@@ -76,7 +76,7 @@ describe('recordFieldSpotFlag', () => {
 
   const completed = { id: 'svc-1', customerId: 'cust-1', date: '2026-12-01' };
 
-  test('stays dark with zero DB queries or writes while GATE_FAST_COMPLETE_PHASE1 is off', async () => {
+  test('recordFieldSpotFlag stays dark with zero DB queries/writes while GATE_FAST_COMPLETE_PHASE1 is off, while findSpotFlagForService still recovers prior committed leads on retry', async () => {
     delete process.env.GATE_FAST_COMPLETE_PHASE1;
     const trx = createFakeKnex({
       customer: { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera' },
@@ -91,9 +91,30 @@ describe('recordFieldSpotFlag', () => {
     expect(trx.raw).not.toHaveBeenCalled();
     expect(trx.inserts).toHaveLength(0);
 
-    const conn = jest.fn(() => { throw new Error('must not query when dark'); });
-    expect(await findSpotFlagForService(conn, 'svc-1')).toBeNull();
-    expect(conn).not.toHaveBeenCalled();
+    const chain = {
+      join: jest.fn(() => chain),
+      where: jest.fn(() => chain),
+      whereNull: jest.fn(() => chain),
+      whereRaw: jest.fn(() => chain),
+      orderBy: jest.fn(() => chain),
+      first: jest.fn().mockResolvedValue({
+        leadId: 'lead-pre-flip-1',
+        customerId: 'cust-1',
+        first_name: 'Alex',
+        last_name: 'Rivera',
+        phone: '+19415550199',
+        city: 'Sarasota',
+        zip: '34231',
+        service: 'Lawn Care',
+        metadata: JSON.stringify({ notes: 'Committed before flip' }),
+      }),
+    };
+    const conn = jest.fn(() => chain);
+    expect(await findSpotFlagForService(conn, 'svc-1')).toMatchObject({
+      status: 'created',
+      leadId: 'lead-pre-flip-1',
+      note: 'Committed before flip',
+    });
   });
 
   test('creates an internal tech_spot_flag lead and activity without throwing', async () => {

@@ -137,7 +137,6 @@ function parseActivityMetadata(raw) {
  * Fail-soft: returns null if no matching row exists or lookup fails.
  */
 async function findSpotFlagForService(conn, serviceId) {
-  if (featureGates.fastCompletePhase1Live?.() !== true) return null;
   if (!conn || !serviceId) return null;
   try {
     const row = await conn('lead_activities as la')
