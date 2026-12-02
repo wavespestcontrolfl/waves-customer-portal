@@ -208,4 +208,47 @@ describe('card-spend-alerts runners', () => {
     expect(trigger2.mock.calls.map((c) => c[2].dedupeKey)).toEqual(trigger1.mock.calls.map((c) => c[2].dedupeKey));
     expect(trigger1.mock.calls.map((c) => c[1].alertKey)).toEqual(trigger1.mock.calls.map((c) => c[2].dedupeKey));
   });
+
+  test('plaid-sync supersedeUnmatchedRow preserves original created_at so corrected rows never re-enter a later daily digest', async () => {
+    const { supersedeUnmatchedRow } = require('../services/plaid-sync');
+    const firstSeen = new Date('2026-11-30T15:00:00Z');
+    const oldRow = {
+      id: 'uuid-old',
+      account_label: 'capital-one-card-6646',
+      account_type: 'card',
+      source: 'plaid',
+      source_file: null,
+      row_hash: 'hash-1',
+      plaid_transaction_id: 'plaid-tx-1',
+      plaid_account_id: 'acct-1',
+      original_description: 'ORIG MERCHANT',
+      suggestion: null,
+      created_at: firstSeen,
+    };
+    const inserted = [];
+    const trx = jest.fn(() => ({
+      where: jest.fn(() => ({
+        first: jest.fn(async () => oldRow),
+        del: jest.fn(async () => 1),
+      })),
+      insert: jest.fn((row) => {
+        inserted.push(row);
+        return { returning: jest.fn(async () => [{ id: 'uuid-new' }]) };
+      }),
+    }));
+
+    const newId = await supersedeUnmatchedRow(trx, 'uuid-old', {
+      txn_date: '2026-11-30',
+      amount: 120.00,
+      direction: 'debit',
+      description: 'UPDATED MERCHANT NAME',
+    });
+    expect(newId).toBe('uuid-new');
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]).toMatchObject({
+      plaid_transaction_id: 'plaid-tx-1',
+      row_hash: 'hash-1',
+      created_at: firstSeen,
+    });
+  });
 });
