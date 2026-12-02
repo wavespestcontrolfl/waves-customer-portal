@@ -24,7 +24,12 @@ export const STAFF_OFFLINE_PASS_KEY = 'waves_tech_offline_pass';
 // Pinned prompts are deliberate saves kept per login (ib.pinned.<staff id>.*)
 // and stay; the older pinned lists shared by every login (ib.favorites.*) go.
 export const ASK_RECENTS_KEY = 'admin_ib_recents';
-const ASK_PROMPT_KEY_PREFIXES = [ASK_RECENTS_KEY, 'ib.recents.', 'ib.favorites.'];
+const STAFF_DEVICE_KEY_PREFIXES = [
+  ASK_RECENTS_KEY,
+  'ib.recents.',
+  'ib.favorites.',
+  'waves_quote_draft:',
+];
 
 export function clearStaffDeviceData() {
   // Waves Admin (the iOS staff app): this iPhone stops getting staff alerts.
@@ -35,7 +40,7 @@ export function clearStaffDeviceData() {
   try {
     for (let i = localStorage.length - 1; i >= 0; i -= 1) {
       const key = localStorage.key(i);
-      if (key && ASK_PROMPT_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) localStorage.removeItem(key);
+      if (key && STAFF_DEVICE_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))) localStorage.removeItem(key);
     }
   } catch { /* storage unavailable */ }
 }

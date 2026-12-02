@@ -64,6 +64,7 @@ const { REASONS: EMAIL_VERDICT } = require('./email-division/eligibility');
 const { CUSTOMER_STAGES, whereLiveCustomer } = require('./customer-stages');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./pest-pressure/first-visit');
 const { planOfferOf, samePlanOffer } = require('./plan-offer-estimate');
+const { undeliveredSelfServeSql, isUndeliveredSelfServe } = require('./self-serve-estimates');
 
 // The catalog keys of the two one-time jobs the offer follows by default (owner 2026-11-19: pest and roach only).
 const JOB_SERVICE_KEYS = ['one_time_pest_control', 'cockroach_control'];
@@ -659,6 +660,33 @@ async function noLiveEstimate({ job, now, deps }) {
   return (await openEstimateBesidesOffer(deps.db, { customerId: job.customer_id, jobId: job.id, now }, deps)) ? 'open_estimate' : null;
 }
 
+const RECENT_RECURRING_ESTIMATE_DAYS = 30;
+const RECENT_RECURRING_ESTIMATE_STATUSES = Object.freeze(['sent', 'viewed', 'expired', 'declined', 'accepted']);
+
+// Hold when staff already sent a recurring estimate in the last 30 days (including
+// expired/declined quotes like a $99-setup proposal sent right after the visit),
+// so a quote expiring inside the day 3-14 sweep window never triggers a contradicting
+// $0-setup auto-offer. Excludes one-time-only quotes and this job's own offer.
+async function recentSentRecurringEstimate(database, { customerId, jobId, now }) {
+  const cutoff = new Date(now.getTime() - RECENT_RECURRING_ESTIMATE_DAYS * 24 * 60 * 60 * 1000);
+  const rows = await database('estimates')
+    .where({ customer_id: customerId })
+    .whereNull('archived_at')
+    .whereNotNull('sent_at')
+    .where('sent_at', '>=', cutoff)
+    .whereIn('status', RECENT_RECURRING_ESTIMATE_STATUSES)
+    .whereRaw('(COALESCE(monthly_total, 0) > 0 OR COALESCE(annual_total, 0) > 0)')
+    .whereRaw(`NOT COALESCE(${undeliveredSelfServeSql('estimates')}, FALSE)`)
+    .select('id', 'source', 'estimate_data');
+  return rows.some((row) => !isUndeliveredSelfServe(row.source, row.estimate_data)
+    && planOfferOf(row.estimate_data)?.jobId !== String(jobId));
+}
+
+async function noRecentRecurringEstimate({ job, now, deps }) {
+  return (await recentSentRecurringEstimate(deps.db, { customerId: job.customer_id, jobId: job.id, now }))
+    ? 'recent_recurring_estimate' : null;
+}
+
 // The rule above for the offer estimate's mint (restart.js mintPlanStartEstimate), which asks it under the
 // customer's locks before it prices, retires or mints. The job's own check ran before those locks: a quote the
 // customer opened in between (a portal tap takes the same locks, so it has committed by then) would be
@@ -668,6 +696,7 @@ async function noLiveEstimate({ job, now, deps }) {
 async function heldByOpenEstimate(database, { customerId, jobId, now }) {
   const { liveEstimateStatuses, repricePendingAbsentSql } = defaultDeps();
   return (await openEstimateBesidesOffer(database, { customerId, jobId, now }, { liveEstimateStatuses, repricePendingAbsentSql }))
+    || (await recentSentRecurringEstimate(database, { customerId, jobId, now }))
     || offerEnded(database, { customerId, jobId });
 }
 
@@ -748,7 +777,7 @@ async function offerNotEnded({ job, deps }) {
 
 const SEND_RULES = [
   anotherVisit, customerReachable, notOptedOut, notOfferedBefore, jobPaid, paysAfterVisit, autoPayAllowed, reviewAskClear,
-  noComplaint, offerNotEnded, noLiveEstimate, emailAllowed,
+  noComplaint, offerNotEnded, noLiveEstimate, noRecentRecurringEstimate, emailAllowed,
 ];
 
 const PRICER_HOLDS = Object.freeze(['has_plan', 'commercial', 'not_live']);

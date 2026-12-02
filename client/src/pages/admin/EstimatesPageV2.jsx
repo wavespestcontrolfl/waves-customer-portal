@@ -205,20 +205,7 @@ function StatusPillV3({ status }) {
       : status === "accepted"
         ? "strong"
         : "neutral";
-  return (
-    <Badge tone={tone}>
-      {status === "viewed" && (
-        <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-current" />
-      )}
-      {status === "accepted" && (
-        <Check size={14} strokeWidth={2.5} aria-hidden />
-      )}
-      {status === "scheduled" && (
-        <CalendarCheck size={14} strokeWidth={2.5} aria-hidden />
-      )}
-      {label}
-    </Badge>
-  );
+  return <Badge tone={tone}>{label}</Badge>;
 }
 
 // Estimates v2 status-rank sort. Available as an explicit mobile sort option,
@@ -4127,7 +4114,7 @@ export function MobileEstimateRow({
             </Button>
           ) : (
             <span
-              className="text-14 font-medium text-ink-primary truncate"
+              className="text-16 font-bold text-ink-primary truncate"
               title="This estimate isn't linked to a customer yet"
             >
               {customerName}
@@ -4187,13 +4174,6 @@ export function MobileEstimateRow({
                       : `Customer has a confirmed appointment ${formatApptShort(estimate.confirmedAppointment)}.`
                   }
                 >
-                  {" "}
-                  <CalendarCheck
-                    size={11}
-                    strokeWidth={1.75}
-                    className="inline-block align-text-top"
-                    aria-hidden
-                  />
                   {formatApptShort(estimate.confirmedAppointment)}
                 </span>
               )}
@@ -4208,7 +4188,7 @@ export function MobileEstimateRow({
               <MobilePriceText text={amountInline} />
               <span
                 className={cn(
-                  "ml-2 shrink-0 font-medium",
+                  "ml-2 shrink-0 font-bold",
                   mobileStatusClass(estimate.status),
                 )}
               >

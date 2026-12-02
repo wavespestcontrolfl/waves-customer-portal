@@ -24,10 +24,90 @@ const RECONCILABLE_SUB_TYPES = new Set([
   "checking", "savings", "stripe_clearing", "undeposited_funds", "credit_card", "loan_payable",
 ]);
 
+function PlaidBalanceBanner({ snapshot, onApply }) {
+  if (!snapshot || snapshot.plaid_balance_cents === null) return null;
+  const masksText = snapshot.masks.map((m) => `••${m}`).join(" + ") || "linked";
+  return (
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-3 text-14 text-zinc-700">
+      <div className="flex flex-wrap items-center gap-4">
+        <span>
+          Live Plaid Balance ({masksText}):{" "}
+          <strong className="font-mono text-zinc-900">{formatCents(snapshot.plaid_balance_cents)}</strong>
+        </span>
+        <span>
+          GL Balance: <strong className="font-mono text-zinc-900">{formatCents(snapshot.gl_balance_cents)}</strong>
+        </span>
+        {snapshot.partial_feed ? (
+          <Badge>Partial feed (includes non-Plaid cards)</Badge>
+        ) : (
+          <Badge tone={snapshot.matched ? "strong" : "alert"}>
+            {snapshot.matched ? "Matched $0.00" : `Drift ${formatCents(snapshot.drift_cents)}`}
+          </Badge>
+        )}
+      </div>
+      <Button type="button" variant="secondary" size="sm" onClick={onApply}>
+        Use Plaid Balance
+      </Button>
+    </div>
+  );
+}
+
+function WorkspaceActionBar({
+  workspace,
+  busy,
+  unclearedPlaidCount,
+  unclearedCount,
+  onFinish,
+  onBulkClear,
+  onEdit,
+  onCancel,
+  onBack,
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge tone={workspace.reconciliation.difference_cents === 0 ? "strong" : "alert"}>
+        Difference: {formatCents(workspace.reconciliation.difference_cents)}
+      </Badge>
+      {workspace.reconciliation.status === "in_progress" ? (
+        <>
+          <Button
+            variant="primary"
+            disabled={workspace.reconciliation.difference_cents !== 0}
+            loading={busy}
+            onClick={onFinish}
+          >
+            Finish Reconciliation
+          </Button>
+          {unclearedPlaidCount > 0 ? (
+            <Button variant="secondary" disabled={busy} onClick={() => onBulkClear(true)}>
+              Auto-Clear Plaid Lines ({unclearedPlaidCount})
+            </Button>
+          ) : null}
+          {unclearedCount > 0 ? (
+            <Button variant="secondary" disabled={busy} onClick={() => onBulkClear(false)}>
+              Clear All ({unclearedCount})
+            </Button>
+          ) : null}
+          <Button variant="secondary" disabled={busy} onClick={onEdit}>
+            Edit Statement
+          </Button>
+          <Button variant="secondary" disabled={busy} onClick={onCancel}>
+            Cancel Session
+          </Button>
+        </>
+      ) : (
+        <Badge tone="strong">Reconciled</Badge>
+      )}
+      <Button variant="secondary" onClick={onBack}>Back to List</Button>
+    </div>
+  );
+}
+
 export default function ReconcileTab({ onChanged }) {
   const today = etDateString(new Date());
   const [accounts, setAccounts] = useState([]);
   const [reconciliations, setReconciliations] = useState([]);
+  const [plaidSnapshots, setPlaidSnapshots] = useState([]);
   const [workspace, setWorkspace] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -48,13 +128,15 @@ export default function ReconcileTab({ onChanged }) {
     setLoading(true);
     setError("");
     try {
-      const [acctRes, recRes] = await Promise.all([
+      const [acctRes, recRes, plaidRes] = await Promise.all([
         getJson("/accounts"),
         getJson("/reconciliations"),
+        getJson("/reconciliations/plaid-balances").catch(() => ({ accounts: [] })),
       ]);
       const reconcilable = (acctRes.accounts || []).filter((a) => RECONCILABLE_SUB_TYPES.has(a.sub_type));
       setAccounts(reconcilable);
       setReconciliations(recRes.reconciliations || []);
+      setPlaidSnapshots(Array.isArray(plaidRes?.accounts) ? plaidRes.accounts : []);
       if (!accountId && reconcilable.length) setAccountId(reconcilable[0].id);
     } catch (err) {
       setError(err.message || "Could not load reconciliations.");
@@ -119,6 +201,40 @@ export default function ReconcileTab({ onChanged }) {
       setBusy(false);
     }
   };
+
+  const handleBulkClear = async (plaidOnly) => {
+    if (!workspace) return;
+    const targetIds = (workspace.lines || [])
+      .filter((l) => !l.cleared && (!plaidOnly || l.plaid_backed))
+      .map((l) => l.id);
+    if (!targetIds.length) {
+      setSuccess(plaidOnly ? "All Plaid-backed lines are already cleared." : "All lines are already cleared.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const ws = await patchJson(`/reconciliations/${workspace.reconciliation.id}/lines`, {
+        lineIds: targetIds,
+        cleared: true,
+      });
+      setWorkspace(ws);
+      setSuccess(`Cleared ${targetIds.length} ${plaidOnly ? "Plaid-backed " : ""}line${targetIds.length === 1 ? "" : "s"}.`);
+    } catch (err) {
+      setError(err.message || "Could not bulk-clear lines.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectedPlaid = plaidSnapshots.find((s) => s.account_id === accountId) || null;
+  const unclearedPlaidCount = workspace
+    ? (workspace.lines || []).filter((l) => !l.cleared && l.plaid_backed).length
+    : 0;
+  const unclearedCount = workspace
+    ? (workspace.lines || []).filter((l) => !l.cleared).length
+    : 0;
 
   const openEditStatement = () => {
     if (!workspace) return;
@@ -208,32 +324,17 @@ export default function ReconcileTab({ onChanged }) {
                 <span>Cleared Balance: <strong className="font-mono text-zinc-900">{formatCents(workspace.reconciliation.cleared_balance_cents)}</strong></span>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone={workspace.reconciliation.difference_cents === 0 ? "strong" : "alert"}>
-                Difference: {formatCents(workspace.reconciliation.difference_cents)}
-              </Badge>
-              {workspace.reconciliation.status === "in_progress" ? (
-                <>
-                  <Button
-                    variant="primary"
-                    disabled={workspace.reconciliation.difference_cents !== 0}
-                    loading={busy}
-                    onClick={handleFinish}
-                  >
-                    Finish Reconciliation
-                  </Button>
-                  <Button variant="secondary" disabled={busy} onClick={openEditStatement}>
-                    Edit Statement
-                  </Button>
-                  <Button variant="secondary" disabled={busy} onClick={handleCancelSession}>
-                    Cancel Session
-                  </Button>
-                </>
-              ) : (
-                <Badge tone="strong">Reconciled</Badge>
-              )}
-              <Button variant="secondary" onClick={() => { setWorkspace(null); setEditingStmt(false); }}>Back to List</Button>
-            </div>
+            <WorkspaceActionBar
+              workspace={workspace}
+              busy={busy}
+              unclearedPlaidCount={unclearedPlaidCount}
+              unclearedCount={unclearedCount}
+              onFinish={handleFinish}
+              onBulkClear={handleBulkClear}
+              onEdit={openEditStatement}
+              onCancel={handleCancelSession}
+              onBack={() => { setWorkspace(null); setEditingStmt(false); }}
+            />
           </CardHeader>
           {editingStmt && workspace.reconciliation.status === "in_progress" ? (
             <div className="border-b border-hairline border-zinc-200 bg-zinc-50 px-5 py-3">
@@ -278,7 +379,16 @@ export default function ReconcileTab({ onChanged }) {
                     </TD>
                     <TD className="whitespace-nowrap">{line.entry_date}</TD>
                     <TD className="font-mono text-zinc-600">#{line.entry_number}</TD>
-                    <TD>{line.memo}</TD>
+                    <TD>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>{line.memo}</span>
+                        {line.plaid_backed ? (
+                          <Badge tone="strong">
+                            {line.source_type === "stripe_payout" ? "Settled" : "Plaid"}
+                          </Badge>
+                        ) : null}
+                      </div>
+                    </TD>
                     <TD className="text-right font-mono">{line.debit_cents ? formatCents(line.debit_cents) : ""}</TD>
                     <TD className="text-right font-mono">{line.credit_cents ? formatCents(line.credit_cents) : ""}</TD>
                   </TR>
@@ -311,6 +421,13 @@ export default function ReconcileTab({ onChanged }) {
                 </div>
                 <Button variant="primary" type="submit" loading={busy}>Start Reconciling</Button>
               </form>
+              <PlaidBalanceBanner
+                snapshot={selectedPlaid}
+                onApply={() => {
+                  setEndingBalance((selectedPlaid.plaid_balance_cents / 100).toFixed(2));
+                  setEndDate(selectedPlaid.as_of || today);
+                }}
+              />
             </CardBody>
           </Card>
 

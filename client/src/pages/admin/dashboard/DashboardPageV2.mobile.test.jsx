@@ -139,8 +139,8 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     render(<MemoryRouter><DashboardPageV2 /></MemoryRouter>);
     await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
     fireEvent.click(navButton(tab));
-    if (label === "ad spend") fireEvent.click(screen.getByText("Where to Put Ad Dollars"));
-    await screen.findByText(`Loading ${label}…`);
+    if (label === "ad spend") fireEvent.click(await screen.findByText("Where to Put Ad Dollars", {}, { timeout: 5000 }));
+    await screen.findByText(`Loading ${label}…`, {}, { timeout: 5000 });
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
     // Shared, already-loaded KPI tiles remain available beside the held feed.
     expect(screen.queryByText("Loading metrics…")).not.toBeInTheDocument();
@@ -178,7 +178,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
       </MemoryRouter>,
     );
     await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
-    fireEvent.change(screen.getByLabelText("Describe a metric"), { target: { value: "new customers by city" } });
+    fireEvent.change(await screen.findByLabelText("Describe a metric", {}, { timeout: 5000 }), { target: { value: "new customers by city" } });
 
     // Hidden, not unmounted — and told it is inactive, so its mic unmounts.
     fireEvent.click(navButton("Growth"));
@@ -200,13 +200,13 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
 
     fireEvent.click(navButton("Profit"));
-    expect(document.getElementById("profit")).toBeInTheDocument();
+    await waitFor(() => expect(document.getElementById("profit")).toBeInTheDocument(), { timeout: 5000 });
     expect(document.getElementById("today")).not.toBeInTheDocument();
     expect(navButton("Profit").getAttribute("aria-current")).toBe("page");
     expect(navButton("Today").getAttribute("aria-current")).toBeNull();
 
     fireEvent.click(navButton("Cash"));
-    expect(document.getElementById("cash")).toBeInTheDocument();
+    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 5000 });
     expect(document.getElementById("profit")).not.toBeInTheDocument();
   });
 

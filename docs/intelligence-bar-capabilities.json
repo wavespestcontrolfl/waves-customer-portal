@@ -7177,6 +7177,31 @@
       }
     },
     {
+      "id": "2a8542c877605e7f39703b49",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/ads/KeywordPlannerCard.jsx",
+        "line": 24,
+        "handler": "defaultFetchIdeas"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/ads/keyword-ideas",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "1m8m1EgNZhpFHrxMhLOugFqkfQBTqniFz-qaeIrPgWY",
+      "evidence": [
+        "client/src/components/ads/KeywordPlannerCard.test.jsx",
+        "client/src/pages/admin/AdsPage.parity.test.jsx",
+        "server/tests/admin-ads-keyword-ideas-route.test.js"
+      ],
+      "exception": {
+        "review": "PR 3 SWFL Keyword Planner UI (Ads -> Advisor -> KeywordPlannerCard): read-only GET /api/admin/ads/keyword-ideas triggered only on explicit form submit or Load next page click (zero mount fetch, preserving AdsPage.parity.test.jsx 8-call contract). Owner-only (adminAuthenticate + requireAdmin on admin-ads router).",
+        "reason": "Read-only SWFL Google Ads search volume and bid lookup triggered manually from the Ads Advisor screen; mutates nothing, sends nothing to customers, and spends $0. Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
       "id": "2aa5c5717a4858e03e46ec4f",
       "module": "pipeline",
       "ui": {
@@ -7692,6 +7717,26 @@
       "exception": {
         "review": "Dispatch day view, held-visit Dismiss (dismissHeldVisit, GATE_CALL_HELD_VISIT): after an on-row confirm, POSTs /admin/schedule/held-visits/:callLogId/dismiss. Admin only; stamps call_log.metadata.held_visit_dismissed once, so no day lists the call again, and closes the call's open booking-miss bells as the admin's Done. Changes no visit and no triage card, and sends nothing to the customer. Covered by admin-held-visit-dismiss-route.test.js, call-held-visits.test.js, call-booking-miss-watchdog-close.test.js and the strip and page tests.",
         "reason": "Office-only action on a Dispatch strip row; the booking-miss bell already names the call. Not a new Intelligence Bar capability."
+      }
+    },
+    {
+      "id": "2e733ddda605361c4d89cbea",
+      "module": "SmsThreadAssistPanels.jsx",
+      "ui": {
+        "file": "client/src/components/admin/SmsThreadAssistPanels.jsx",
+        "line": 295,
+        "handler": "handleRevise"
+      },
+      "operation": {
+        "method": "PUT",
+        "endpoint": "/admin/drafts/:param/revise",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "CcmlNaSvGPNlgQ6YxOY-tkLmtnClOjr-4I9mxBF5HKw",
+      "exception": {
+        "review": "Inline Messages draft review surface reusing existing owner-only /admin/drafts/:id/{approve,revise,reject} endpoints (same human-confirmed SMS send/dismiss boundary as PendingDraftsTab.jsx).",
+        "reason": "Customer SMS draft approval and dismissal require explicit human review and confirmation; no Intelligence Bar tool is added or claimed."
       }
     },
     {
@@ -11327,6 +11372,31 @@
       "status": "unmapped"
     },
     {
+      "id": "462eaf5b1f424bea6bc5d69f",
+      "module": "EstimateSecondLookPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/EstimateSecondLookPanel.jsx",
+        "line": 43,
+        "handler": "fetchSecondLookQueue"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/estimates/second-look",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Cu0STuh-s35_IGMy-7BQqKo5wPYAbvxXR8Jx2OAhl10",
+      "evidence": [
+        "server/tests/estimate-second-look.test.js",
+        "server/tests/estimate-second-look-postgres.test.js",
+        "client/src/components/admin/EstimateSecondLookPanel.test.jsx"
+      ],
+      "exception": {
+        "review": "Estimate Follow-Up 2.0 Decision 4 Second-Look queue preview (owner 2026-11-29 \"do these 4\", GATE_ESTIMATE_SECOND_LOOK dark): lazy-loaded admin-only GET /api/admin/estimates/second-look protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-estimates.js. Read-only ranked list; sends nothing and changes nothing.",
+        "reason": "Admin-only read-only preview for the weekly approve-first expired quote queue on EstimatesPageV2. Introduces no Intelligence Bar tool and claims no IB parity."
+      }
+    },
+    {
       "id": "465f44768fabba3e76837ada",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -13323,6 +13393,31 @@
       "exception": {
         "review": "Estimate tool Roof read panel (RoofReadPanel, GATE_ROOF_ENTRY_READ; owner ruling 2026-11-19 choice 3A). Staff only (adminAuthenticate + requireAdmin); the gate off answers 404 before any read, and the panel is not rendered. Save the tech's count: PATCH /admin/roof-entry-read/:id/tech-count stores the count and the entry-point flags the tech touched, merged into the saved flags.",
         "reason": "Staff measurement feedback on one roof read; it never changes a price, an estimate or a customer record. Nothing is texted, emailed or charged."
+      }
+    },
+    {
+      "id": "51d88e037f3ee26f9259f0f4",
+      "module": "EstimateSecondLookPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/EstimateSecondLookPanel.jsx",
+        "line": 51,
+        "handler": "approveSecondLookQueue"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/estimates/second-look/approve",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Q0cj7sloDUaT-EGGeTPstzfehrtvsfHq3TkZoiIxmmM",
+      "evidence": [
+        "server/tests/estimate-second-look.test.js",
+        "server/tests/estimate-second-look-postgres.test.js",
+        "client/src/components/admin/EstimateSecondLookPanel.test.jsx"
+      ],
+      "exception": {
+        "review": "Estimate Follow-Up 2.0 Decision 4 Second-Look approve-and-send (owner 2026-11-29 \"do these 4\", 100% dark behind GATE_ESTIMATE_SECOND_LOOK): admin-only POST /api/admin/estimates/second-look/approve protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-estimates.js. Refuses 409 while gate is off; when live, requires explicit checkbox selection + inline confirmation, atomically claims rows, silently extends 14 days (zero SMS), and sends estimate.second_look via EmailTemplateLibrary.",
+        "reason": "Owner approve-first bulk customer email send stays explicitly on the Second-Look review panel with price-review flags and inline confirmation; never exposed as an Intelligence Bar action."
       }
     },
     {
@@ -15622,6 +15717,30 @@
       "status": "unmapped"
     },
     {
+      "id": "5ecf49ece2f84a81add019e1",
+      "module": "LeadFollowUpPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
+        "line": 60,
+        "handler": "approveWinbackBatch"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/leads/followup-queue/winback/approve",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "W0TZm9RSEb-w1YtfmnY5xe-rHkx59JkIiS8yjmUoaj4",
+      "evidence": [
+        "server/tests/lead-followup-queue.test.js",
+        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin -> Leads -> Follow-Up Approve-First 90-day Win-Back send (owner 2026-11-29 /grill-me Decisions 10-12, 100% dark behind GATE_NEW_LEAD_FOLLOWUP_WINBACK): admin-only POST /api/admin/leads/followup-queue/winback/approve protected by router-level adminAuthenticate + requireAdmin; hard-blocks 409 while dark, requires explicit checkbox selection + inline confirmation.",
+        "reason": "Owner approve-first bulk win-back customer email send stays explicitly on the Follow-Up review panel; never exposed as an Intelligence Bar action."
+      }
+    },
+    {
       "id": "5ee7e35132ac461dd0a0a254",
       "module": "AdminInvoicesPage.jsx",
       "ui": {
@@ -16216,6 +16335,34 @@
       "exception": {
         "review": "Gate codes page Possible duplicates (loadSuggestions): GET /api/admin/neighborhood-access/merge-suggestions lists pairs of entries whose names read as one community (names, counties, home and entry counts; never a code), read only, admin-only router. Merge and Not the same go through the page's existing mutate and previewMerge sites. Covered by NeighborhoodGateCodesPage.test.jsx, neighborhood-merge-postgres.test.js and neighborhood-merge-suggestions.test.js.",
         "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them, and a merge is an office decision (owner ruling 2026-10-25: no merge without a person)."
+      }
+    },
+    {
+      "id": "631ccf15822ac3e1d45916b1",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/social/YouTubeShortsCard.jsx",
+        "line": 270,
+        "handler": "YouTubeShortsCard"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/social-media/youtube/overview",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "RayXqREzA284P4m-0zUxHApeDFVMAuLI4IGy4r_5l7w",
+      "tools": [],
+      "evidence": [
+        "server/tests/admin-social-youtube-routes.test.js",
+        "client/src/components/social/YouTubeShortsCard.test.jsx"
+      ],
+      "permission": "Existing adminAuthenticate + requireAdmin at router level in server/routes/admin-social-media.js.",
+      "approval": "None: explicit button-triggered read-only load of YouTube OAuth/gate status, eligible field clips, and optional 28-day channel stats.",
+      "inputsAndEffects": "Fetches GET /api/admin/social-media/youtube/overview on click (zero mount fetch); reads non-PII visual_service_moments clips and read-only YouTube channel stats when configured; spends $0.",
+      "exception": {
+        "review": "YouTube Shorts queue & stats panel (PR 4): traced client/src/components/social/YouTubeShortsCard.jsx -> server/routes/admin-social-media.js -> server/services/youtube-api.js, covered by server/tests/admin-social-youtube-routes.test.js and client/src/components/social/YouTubeShortsCard.test.jsx.",
+        "reason": "Admin Social Analytics tab read-only overview button. Introduces no Intelligence Bar tool and claims no IB parity; this surface remains unsupported/unverified in the capability denominator."
       }
     },
     {
@@ -24029,6 +24176,26 @@
       "relocationReview": "PR #4714 admin auto-refresh reliability, 2026-09-24: source review plus focused newsletter inbox cancellation and summary-refresh regressions. The unchanged inbox GET moved under the guarded EventInboxView callback so initial, filter, Retry, and visible-page refreshes share request ownership."
     },
     {
+      "id": "92d7ae60692c6d320b0baeed",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/lib/adminAuth.js",
+        "line": 229,
+        "handler": "releaseWebPushOnSignOut"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/push/unsubscribe",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "azUv6ml2KhfNl_gByz_gbFrWHEb5am7tphPbj1ySFjw",
+      "exception": {
+        "review": "Track 3 auth hardening (PR fix/audit-auth-settings-health): client/src/lib/adminAuth.js releaseWebPushOnSignOut posts the active service-worker push endpoint to POST /api/admin/push/unsubscribe with keepalive and unsubscribes locally before sign-out clears the token, preventing cross-account Web Push leaks on shared browsers. Covered by server/tests/admin-push-session-version.test.js and client logout tests.",
+        "reason": "Browser Web Push sign-out cleanup helper; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
+      }
+    },
+    {
       "id": "92dbb099f9a12626318c5997",
       "module": "shared admin",
       "ui": {
@@ -25040,6 +25207,26 @@
       "exception": {
         "review": "PR #8700 caller-named remove list: Stop / Restart post to /admin/customers/:id/reminder-contacts/:reminderId/stop|restart (adminAuthenticate + requireAdmin). The change and its audit event commit in one transaction (critical). Route tests cover by=staff, the audit row, a bad id and an unknown id; the PostgreSQL suite covers the sticky stop on every visit row, the tracker final read and a later call never clearing it.",
         "reason": "Staff stop or restart of the visit texts for one caller-named person: a mark on the list row, never a delete. It only stops texts (a restart re-allows the same texts); it sends nothing itself. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
+    },
+    {
+      "id": "98c0a9f948f6f5543f948bf7",
+      "module": "SmsThreadAssistPanels.jsx",
+      "ui": {
+        "file": "client/src/components/admin/SmsThreadAssistPanels.jsx",
+        "line": 285,
+        "handler": "handleApprove"
+      },
+      "operation": {
+        "method": "PUT",
+        "endpoint": "/admin/drafts/:param/approve",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "G0pRRKpMVVkIyCi0n31WBMcPrbf_GbXrZl4ZbJiOP6o",
+      "exception": {
+        "review": "Inline Messages draft review surface reusing existing owner-only /admin/drafts/:id/{approve,revise,reject} endpoints (same human-confirmed SMS send/dismiss boundary as PendingDraftsTab.jsx).",
+        "reason": "Customer SMS draft approval and dismissal require explicit human review and confirmation; no Intelligence Bar tool is added or claimed."
       }
     },
     {
@@ -29948,6 +30135,26 @@
       }
     },
     {
+      "id": "b63066f532e62194fccbfe94",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/AdminTwoStepPage.jsx",
+        "line": 446,
+        "handler": "handleGoogleReauth"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/login",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "QGLzgYr5xUB8xNzSQVmPUvJuNonISINkVOVwmo8qfkg",
+      "exception": {
+        "review": "Track 3 Google-only staff MFA hardening (PR fix/audit-auth-settings-health): client/src/pages/AdminTwoStepPage.jsx handleGoogleReauth navigates to /admin/login?next=%2Fadmin%2Ftwo-step when Google re-authentication returns an MFA challenge. Covered by client/src/pages/AdminTwoStepPage.test.jsx.",
+        "reason": "Page navigation back to staff sign-in during self-service two-step re-authentication; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
+      }
+    },
+    {
       "id": "b64a69f0ec7a9e87cfdf8b4e",
       "module": "InventoryPage.jsx",
       "ui": {
@@ -29962,6 +30169,30 @@
       },
       "baselineFingerprint": "FLV_5j4AFAHcshAVKRpWQzNYKA-HTcT1dypOzhzd5OI",
       "status": "unmapped"
+    },
+    {
+      "id": "b65a5ea07b07654f11be7c82",
+      "module": "LeadFollowUpPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
+        "line": 241,
+        "handler": "StaleDraftsSection"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/pipeline",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "NXymTKJmMceE8ITzu-4QF8yH_50h-NehQ7rCKRnQ7KI",
+      "evidence": [
+        "server/tests/lead-followup-queue.test.js",
+        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin -> Leads -> Follow-Up navigation affordance opening an existing draft estimate in the estimator builder (/admin/pipeline?tab=new&editEstimateId=...).",
+        "reason": "Client-side page navigation to the estimator builder; not an HTTP mutation or Intelligence Bar action."
+      }
     },
     {
       "id": "b67afd2c25d38b118c25c630",
@@ -30946,6 +31177,26 @@
       }
     },
     {
+      "id": "bbd6aa5841dc9b25af91c703",
+      "module": "SmsThreadAssistPanels.jsx",
+      "ui": {
+        "file": "client/src/components/admin/SmsThreadAssistPanels.jsx",
+        "line": 303,
+        "handler": "handleDismiss"
+      },
+      "operation": {
+        "method": "PUT",
+        "endpoint": "/admin/drafts/:param/reject",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "lxFGUgiQJ8J1etIIVuHestUBGmihu5OmEMx9QmQXWXo",
+      "exception": {
+        "review": "Inline Messages draft review surface reusing existing owner-only /admin/drafts/:id/{approve,revise,reject} endpoints (same human-confirmed SMS send/dismiss boundary as PendingDraftsTab.jsx).",
+        "reason": "Customer SMS draft approval and dismissal require explicit human review and confirmation; no Intelligence Bar tool is added or claimed."
+      }
+    },
+    {
       "id": "bbdb6554d6a22e8e6fa24e84",
       "module": "InvoiceAddressDialog.jsx",
       "ui": {
@@ -31438,6 +31689,26 @@
       "exception": {
         "review": "docs/design/admin-knowledge-base-ui-acceptance-2026-09-10.md#intelligence-bar-census",
         "reason": "The existing GET /admin/wiki/review/queue request moved from inline KnowledgeBasePage into FieldIntelligenceTab.jsx; its request inputs and server effects are unchanged. Extraction adds only guarded loading, error, or retry behavior; Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "bdbaf6a0ed6a8f0cef4e2dfb",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/BatchRainOutSheet.jsx",
+        "line": 290,
+        "handler": "BatchRainOutSheet"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/dispatch/rain-out/batch-preview",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "WDy2L6lSb5ErsnXAMzv35OEan5ECQFr8VKs-YwSxj-8",
+      "exception": {
+        "review": "1-tap Post-Rain Route Mover (admin only, owner 2026-12-01, GATE_RAINOUT_BATCH_MOVER default OFF): traced against server/routes/admin-dispatch.js (requireAdmin + rainoutBatchMoverGate) and server/services/rain-out-batch.js; covered by server/tests/rain-out-batch.test.js.",
+        "reason": "Visual admin-only batch route preview/commit with per-stop slot review, pre-split reminders-off Office Call List, Pick-Link toggles, 7:30 AM ET text hold, and outdoor self-book hold toggle. Same staff surface class as RainOutSheet; never offered autonomously through the Intelligence Bar."
       }
     },
     {
@@ -36434,6 +36705,34 @@
       }
     },
     {
+      "id": "dbcd41cc6776859dc577a62a",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/social/YouTubeShortsCard.jsx",
+        "line": 301,
+        "handler": "handleUpload"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/social-media/youtube/upload/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "R9zIDjT728pJhUT7VJ1_HBEJIYWoOgC90KvmaznPCsM",
+      "tools": [],
+      "evidence": [
+        "server/tests/admin-social-youtube-routes.test.js",
+        "client/src/components/social/YouTubeShortsCard.test.jsx"
+      ],
+      "permission": "Existing adminAuthenticate + requireAdmin at router level in server/routes/admin-social-media.js; strictly dark-gated behind GATE_YOUTUBE_AUTO_POST (returns 200 skipped: gate_off when off).",
+      "approval": "Manual admin click per technician-approved clip (youtube_ok_at IS NOT NULL) when GATE_YOUTUBE_AUTO_POST is live; UI button stays disabled while gate is off.",
+      "inputsAndEffects": "Sends title, description, tags, and privacyStatus to POST /api/admin/social-media/youtube/upload/:momentId; validated against PII/banned brand rules and uploaded via YouTube Data API v3 only when GATE_YOUTUBE_AUTO_POST=true.",
+      "exception": {
+        "review": "YouTube Shorts queue & stats panel (PR 4): traced client/src/components/social/YouTubeShortsCard.jsx -> server/routes/admin-social-media.js -> server/services/youtube-api.js, covered by server/tests/admin-social-youtube-routes.test.js and client/src/components/social/YouTubeShortsCard.test.jsx.",
+        "reason": "Admin Social Analytics tab manual YouTube Short upload action, dark-gated by GATE_YOUTUBE_AUTO_POST. Introduces no Intelligence Bar tool and claims no IB parity; this surface remains unsupported/unverified in the capability denominator."
+      }
+    },
+    {
       "id": "dbe0010127c4c64c67d704e8",
       "module": "shared admin",
       "ui": {
@@ -36459,34 +36758,6 @@
       "exception": {
         "review": "Cancel guard: route, service and modal tests.",
         "reason": "Read-only warning probe inside the New Appointment modal. No Intelligence Bar tool is added or claimed verified; parity remains unsupported/unverified in the capability denominator."
-      }
-    },
-    {
-      "id": "e170142a456e146025258eeb",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/schedule/CreateAppointmentModal.jsx",
-        "line": 231,
-        "handler": "useNearbyPropertyVisits"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/schedule/nearby-property-visits",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "DHLem_k96cy5IsMtE4M91p9tMjYms_HAkRl5ueZihRw",
-      "tools": [],
-      "evidence": [
-        "server/tests/nearby-property-visits.test.js",
-        "client/src/components/schedule/CreateAppointmentModal.nearby-visits.test.jsx"
-      ],
-      "permission": "Existing admin-schedule route with requireAdmin",
-      "approval": "Read-only staff viewing; no mutation or customer send",
-      "inputsAndEffects": "Customer UUID, optional property UUID, technician UUID, and date; returns open upcoming visits at the same property within +-14 days for the New Appointment modal's 1-tap same-hour pairing notice",
-      "exception": {
-        "review": "14-day nearby property visits heads-up: route, service, and modal tests.",
-        "reason": "Read-only advisory probe inside the New Appointment modal. No Intelligence Bar tool is added or claimed verified; parity remains unsupported/unverified in the capability denominator."
       }
     },
     {
@@ -37472,6 +37743,34 @@
       "exception": {
         "review": "GATE_PAYROLL basic payroll settings (layer 1b-2a), 2026-10-25: traced in-session against server/routes/admin-payroll.js and services/payroll-w4.js; server/tests/payroll-w4-postgres.test.js covers the dark gate (404 before any query), admin-only access, W-2-only, validation and the pay-method consent rule; PayrollSettings.test.jsx covers the dialogs.",
         "reason": "Staff-authenticated wrapper over adminFetch for the /api/admin/payroll routes: W-4 elections typed from the signed paper form and the pay method (check, or bank transfer with the date of the written OK). The portal stores no SSN and no bank account number. Dark behind GATE_PAYROLL. Intelligence Bar action support is intentionally not built: payroll elections are entered from the paper form by an admin in the Payroll tab. No tool parity claim."
+      }
+    },
+    {
+      "id": "e170142a456e146025258eeb",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/CreateAppointmentModal.jsx",
+        "line": 231,
+        "handler": "useNearbyPropertyVisits"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/schedule/nearby-property-visits",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "DHLem_k96cy5IsMtE4M91p9tMjYms_HAkRl5ueZihRw",
+      "tools": [],
+      "evidence": [
+        "server/tests/nearby-property-visits.test.js",
+        "client/src/components/schedule/CreateAppointmentModal.nearby-visits.test.jsx"
+      ],
+      "permission": "Existing admin-schedule route with requireAdmin",
+      "approval": "Read-only staff viewing; no mutation or customer send",
+      "inputsAndEffects": "Customer UUID, optional property UUID, technician UUID, and date; returns open upcoming visits at the same property within +-14 days for the New Appointment modal's 1-tap same-hour pairing notice",
+      "exception": {
+        "review": "14-day nearby property visits heads-up: route, service, and modal tests.",
+        "reason": "Read-only advisory probe inside the New Appointment modal. No Intelligence Bar tool is added or claimed verified; parity remains unsupported/unverified in the capability denominator."
       }
     },
     {
@@ -38653,6 +38952,26 @@
       }
     },
     {
+      "id": "e8611a65a1886b9991e9cd86",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/lib/adminAuth.js",
+        "line": 148,
+        "handler": "refreshAdminSession"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/auth/refresh",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "C4WagaR0K7ARJHr56ZJd7KrXOYTdSmE5K6ZcPLDP7fM",
+      "exception": {
+        "review": "Staff session hardening (PR feat/security-admin-sessions-20261129): client/src/lib/adminAuth.js refreshAdminSession exchanges the HttpOnly waves_admin_refresh cookie (with X-Waves-Refresh: 1 CSRF header) for a fresh 12h access token when an access JWT nears or passes expiry. Covered by server/tests/staff-session-revocation-refresh.test.js and client/src/lib/adminAuth.refresh.test.js.",
+        "reason": "Staff session token-renewal transport helper; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
+      }
+    },
+    {
       "id": "e86bc8a782e7e3c946c9db01",
       "module": "ExpenseCapture.jsx",
       "ui": {
@@ -38905,6 +39224,30 @@
       },
       "baselineFingerprint": "DaBMId_mtvmiaQ2lCpDpw-Zf-xSb1kiGb-W_CRfKX2Q",
       "status": "unmapped"
+    },
+    {
+      "id": "eaa13bb740ff1e2819ab9751",
+      "module": "LeadFollowUpPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
+        "line": 52,
+        "handler": "dismissFollowUpBucketItem"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/leads/followup-queue/dismiss",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "g9mHf19wbUmyG5OK2XdXtAxNalB861uVH8DDus8_R0Y",
+      "evidence": [
+        "server/tests/lead-followup-queue.test.js",
+        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin -> Leads -> Follow-Up item dismiss (owner 2026-11-29 /grill-me Decision 11): admin-only POST /api/admin/leads/followup-queue/dismiss protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js.",
+        "reason": "Inline UI queue dismissal for Follow-Up cards; not an Intelligence Bar operator action."
+      }
     },
     {
       "id": "eaa69b8c9f22c34dbf7fd18c",
@@ -39978,6 +40321,26 @@
       },
       "baselineFingerprint": "RLoaLqr3WoxTOzU0rcmDqgI7YFYj5r5WNm1D4660uhA",
       "status": "unmapped"
+    },
+    {
+      "id": "f0e98eb5fa155ec8f2255386",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/BatchRainOutSheet.jsx",
+        "line": 326,
+        "handler": "handleCommit"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/dispatch/rain-out/batch-commit",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "MVG4tr9CYKxAPALXMpsQv7eWKtKFIPC3mMyESV1qp5Y",
+      "exception": {
+        "review": "1-tap Post-Rain Route Mover (admin only, owner 2026-12-01, GATE_RAINOUT_BATCH_MOVER default OFF): traced against server/routes/admin-dispatch.js (requireAdmin + rainoutBatchMoverGate) and server/services/rain-out-batch.js; covered by server/tests/rain-out-batch.test.js.",
+        "reason": "Visual admin-only batch route preview/commit with per-stop slot review, pre-split reminders-off Office Call List, Pick-Link toggles, 7:30 AM ET text hold, and outdoor self-book hold toggle. Same staff surface class as RainOutSheet; never offered autonomously through the Intelligence Bar."
+      }
     },
     {
       "id": "f101ca0dfbc9339d9bc2fd02",
@@ -42575,6 +42938,30 @@
       "status": "unmapped"
     },
     {
+      "id": "ff240bc4d0561cf117dfe29b",
+      "module": "LeadFollowUpPanel.jsx",
+      "ui": {
+        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
+        "line": 44,
+        "handler": "fetchFollowUpQueue"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/leads/followup-queue",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Hp3N0VH93NVfB1SggMXbClg-jwKvjSCvId0qMdabHnM",
+      "evidence": [
+        "server/tests/lead-followup-queue.test.js",
+        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
+      ],
+      "exception": {
+        "review": "Admin -> Leads -> Follow-Up workspace preview (owner 2026-11-29 /grill-me Decision 11): lazy-loaded admin-only GET /api/admin/leads/followup-queue protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js.",
+        "reason": "Admin-only daily follow-up workspace view (Hot Clicks, Stale Drafts, Quiet Callers, 90d Win-Back); introduces no Intelligence Bar tool."
+      }
+    },
+    {
       "id": "ff5b945194c6ca9d184601fc",
       "module": "BankingPage.jsx",
       "ui": {
@@ -42623,137 +43010,6 @@
       "status": "unmapped"
     },
     {
-      "id": "631ccf15822ac3e1d45916b1",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/social/YouTubeShortsCard.jsx",
-        "line": 270,
-        "handler": "YouTubeShortsCard"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/social-media/youtube/overview",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "RayXqREzA284P4m-0zUxHApeDFVMAuLI4IGy4r_5l7w",
-      "tools": [],
-      "evidence": [
-        "server/tests/admin-social-youtube-routes.test.js",
-        "client/src/components/social/YouTubeShortsCard.test.jsx"
-      ],
-      "permission": "Existing adminAuthenticate + requireAdmin at router level in server/routes/admin-social-media.js.",
-      "approval": "None: explicit button-triggered read-only load of YouTube OAuth/gate status, eligible field clips, and optional 28-day channel stats.",
-      "inputsAndEffects": "Fetches GET /api/admin/social-media/youtube/overview on click (zero mount fetch); reads non-PII visual_service_moments clips and read-only YouTube channel stats when configured; spends $0.",
-      "exception": {
-        "review": "YouTube Shorts queue & stats panel (PR 4): traced client/src/components/social/YouTubeShortsCard.jsx -> server/routes/admin-social-media.js -> server/services/youtube-api.js, covered by server/tests/admin-social-youtube-routes.test.js and client/src/components/social/YouTubeShortsCard.test.jsx.",
-        "reason": "Admin Social Analytics tab read-only overview button. Introduces no Intelligence Bar tool and claims no IB parity; this surface remains unsupported/unverified in the capability denominator."
-      }
-    },
-    {
-      "id": "dbcd41cc6776859dc577a62a",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/social/YouTubeShortsCard.jsx",
-        "line": 301,
-        "handler": "handleUpload"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/social-media/youtube/upload/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "R9zIDjT728pJhUT7VJ1_HBEJIYWoOgC90KvmaznPCsM",
-      "tools": [],
-      "evidence": [
-        "server/tests/admin-social-youtube-routes.test.js",
-        "client/src/components/social/YouTubeShortsCard.test.jsx"
-      ],
-      "permission": "Existing adminAuthenticate + requireAdmin at router level in server/routes/admin-social-media.js; strictly dark-gated behind GATE_YOUTUBE_AUTO_POST (returns 200 skipped: gate_off when off).",
-      "approval": "Manual admin click per technician-approved clip (youtube_ok_at IS NOT NULL) when GATE_YOUTUBE_AUTO_POST is live; UI button stays disabled while gate is off.",
-      "inputsAndEffects": "Sends title, description, tags, and privacyStatus to POST /api/admin/social-media/youtube/upload/:momentId; validated against PII/banned brand rules and uploaded via YouTube Data API v3 only when GATE_YOUTUBE_AUTO_POST=true.",
-      "exception": {
-        "review": "YouTube Shorts queue & stats panel (PR 4): traced client/src/components/social/YouTubeShortsCard.jsx -> server/routes/admin-social-media.js -> server/services/youtube-api.js, covered by server/tests/admin-social-youtube-routes.test.js and client/src/components/social/YouTubeShortsCard.test.jsx.",
-        "reason": "Admin Social Analytics tab manual YouTube Short upload action, dark-gated by GATE_YOUTUBE_AUTO_POST. Introduces no Intelligence Bar tool and claims no IB parity; this surface remains unsupported/unverified in the capability denominator."
-      }
-    },
-    {
-      "id": "2a8542c877605e7f39703b49",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/ads/KeywordPlannerCard.jsx",
-        "line": 24,
-        "handler": "defaultFetchIdeas"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/ads/keyword-ideas",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "1m8m1EgNZhpFHrxMhLOugFqkfQBTqniFz-qaeIrPgWY",
-      "evidence": [
-        "client/src/components/ads/KeywordPlannerCard.test.jsx",
-        "client/src/pages/admin/AdsPage.parity.test.jsx",
-        "server/tests/admin-ads-keyword-ideas-route.test.js"
-      ],
-      "exception": {
-        "review": "PR 3 SWFL Keyword Planner UI (Ads -> Advisor -> KeywordPlannerCard): read-only GET /api/admin/ads/keyword-ideas triggered only on explicit form submit or Load next page click (zero mount fetch, preserving AdsPage.parity.test.jsx 8-call contract). Owner-only (adminAuthenticate + requireAdmin on admin-ads router).",
-        "reason": "Read-only SWFL Google Ads search volume and bid lookup triggered manually from the Ads Advisor screen; mutates nothing, sends nothing to customers, and spends $0. Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
-    {
-      "id": "462eaf5b1f424bea6bc5d69f",
-      "module": "EstimateSecondLookPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/EstimateSecondLookPanel.jsx",
-        "line": 43,
-        "handler": "fetchSecondLookQueue"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/estimates/second-look",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Cu0STuh-s35_IGMy-7BQqKo5wPYAbvxXR8Jx2OAhl10",
-      "evidence": [
-        "server/tests/estimate-second-look.test.js",
-        "server/tests/estimate-second-look-postgres.test.js",
-        "client/src/components/admin/EstimateSecondLookPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Estimate Follow-Up 2.0 Decision 4 Second-Look queue preview (owner 2026-11-29 \"do these 4\", GATE_ESTIMATE_SECOND_LOOK dark): lazy-loaded admin-only GET /api/admin/estimates/second-look protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-estimates.js. Read-only ranked list; sends nothing and changes nothing.",
-        "reason": "Admin-only read-only preview for the weekly approve-first expired quote queue on EstimatesPageV2. Introduces no Intelligence Bar tool and claims no IB parity."
-      }
-    },
-    {
-      "id": "51d88e037f3ee26f9259f0f4",
-      "module": "EstimateSecondLookPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/EstimateSecondLookPanel.jsx",
-        "line": 51,
-        "handler": "approveSecondLookQueue"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/estimates/second-look/approve",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Q0cj7sloDUaT-EGGeTPstzfehrtvsfHq3TkZoiIxmmM",
-      "evidence": [
-        "server/tests/estimate-second-look.test.js",
-        "server/tests/estimate-second-look-postgres.test.js",
-        "client/src/components/admin/EstimateSecondLookPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Estimate Follow-Up 2.0 Decision 4 Second-Look approve-and-send (owner 2026-11-29 \"do these 4\", 100% dark behind GATE_ESTIMATE_SECOND_LOOK): admin-only POST /api/admin/estimates/second-look/approve protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-estimates.js. Refuses 409 while gate is off; when live, requires explicit checkbox selection + inline confirmation, atomically claims rows, silently extends 14 days (zero SMS), and sends estimate.second_look via EmailTemplateLibrary.",
-        "reason": "Owner approve-first bulk customer email send stays explicitly on the Second-Look review panel with price-review flags and inline confirmation; never exposed as an Intelligence Bar action."
-      }
-    },
-    {
       "id": "ffe80d283d73d55fd73c639c",
       "module": "shared admin",
       "ui": {
@@ -42771,202 +43027,6 @@
       "exception": {
         "review": "Staff session hardening (PR feat/security-admin-sessions-20261129): client/src/lib/adminAuth.js notifyServerLogout calls POST /api/admin/auth/logout with credentials: 'include' and keepalive before deleting waves_admin_token so the server revokes access + refresh jtis, clears HttpOnly cookies, and disconnects live sockets. Covered by server/tests/staff-session-revocation-refresh.test.js and client logout tests.",
         "reason": "Staff session sign-out transport helper; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
-      }
-    },
-    {
-      "id": "b63066f532e62194fccbfe94",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/pages/AdminTwoStepPage.jsx",
-        "line": 446,
-        "handler": "handleGoogleReauth"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/login",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "QGLzgYr5xUB8xNzSQVmPUvJuNonISINkVOVwmo8qfkg",
-      "exception": {
-        "review": "Track 3 Google-only staff MFA hardening (PR fix/audit-auth-settings-health): client/src/pages/AdminTwoStepPage.jsx handleGoogleReauth navigates to /admin/login?next=%2Fadmin%2Ftwo-step when Google re-authentication returns an MFA challenge. Covered by client/src/pages/AdminTwoStepPage.test.jsx.",
-        "reason": "Page navigation back to staff sign-in during self-service two-step re-authentication; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
-      }
-    },
-    {
-      "id": "92d7ae60692c6d320b0baeed",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/lib/adminAuth.js",
-        "line": 229,
-        "handler": "releaseWebPushOnSignOut"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/push/unsubscribe",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "azUv6ml2KhfNl_gByz_gbFrWHEb5am7tphPbj1ySFjw",
-      "exception": {
-        "review": "Track 3 auth hardening (PR fix/audit-auth-settings-health): client/src/lib/adminAuth.js releaseWebPushOnSignOut posts the active service-worker push endpoint to POST /api/admin/push/unsubscribe with keepalive and unsubscribes locally before sign-out clears the token, preventing cross-account Web Push leaks on shared browsers. Covered by server/tests/admin-push-session-version.test.js and client logout tests.",
-        "reason": "Browser Web Push sign-out cleanup helper; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
-      }
-    },
-    {
-      "id": "e8611a65a1886b9991e9cd86",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/lib/adminAuth.js",
-        "line": 148,
-        "handler": "refreshAdminSession"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/auth/refresh",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "C4WagaR0K7ARJHr56ZJd7KrXOYTdSmE5K6ZcPLDP7fM",
-      "exception": {
-        "review": "Staff session hardening (PR feat/security-admin-sessions-20261129): client/src/lib/adminAuth.js refreshAdminSession exchanges the HttpOnly waves_admin_refresh cookie (with X-Waves-Refresh: 1 CSRF header) for a fresh 12h access token when an access JWT nears or passes expiry. Covered by server/tests/staff-session-revocation-refresh.test.js and client/src/lib/adminAuth.refresh.test.js.",
-        "reason": "Staff session token-renewal transport helper; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
-      }
-    },
-    {
-      "id": "5ecf49ece2f84a81add019e1",
-      "module": "LeadFollowUpPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 60,
-        "handler": "approveWinbackBatch"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/leads/followup-queue/winback/approve",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "W0TZm9RSEb-w1YtfmnY5xe-rHkx59JkIiS8yjmUoaj4",
-      "evidence": [
-        "server/tests/lead-followup-queue.test.js",
-        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up Approve-First 90-day Win-Back send (owner 2026-11-29 /grill-me Decisions 10-12, 100% dark behind GATE_NEW_LEAD_FOLLOWUP_WINBACK): admin-only POST /api/admin/leads/followup-queue/winback/approve protected by router-level adminAuthenticate + requireAdmin; hard-blocks 409 while dark, requires explicit checkbox selection + inline confirmation.",
-        "reason": "Owner approve-first bulk win-back customer email send stays explicitly on the Follow-Up review panel; never exposed as an Intelligence Bar action."
-      }
-    },
-    {
-      "id": "b65a5ea07b07654f11be7c82",
-      "module": "LeadFollowUpPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 241,
-        "handler": "StaleDraftsSection"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/pipeline",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "NXymTKJmMceE8ITzu-4QF8yH_50h-NehQ7rCKRnQ7KI",
-      "evidence": [
-        "server/tests/lead-followup-queue.test.js",
-        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up navigation affordance opening an existing draft estimate in the estimator builder (/admin/pipeline?tab=new&editEstimateId=...).",
-        "reason": "Client-side page navigation to the estimator builder; not an HTTP mutation or Intelligence Bar action."
-      }
-    },
-    {
-      "id": "eaa13bb740ff1e2819ab9751",
-      "module": "LeadFollowUpPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 52,
-        "handler": "dismissFollowUpBucketItem"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/leads/followup-queue/dismiss",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "g9mHf19wbUmyG5OK2XdXtAxNalB861uVH8DDus8_R0Y",
-      "evidence": [
-        "server/tests/lead-followup-queue.test.js",
-        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up item dismiss (owner 2026-11-29 /grill-me Decision 11): admin-only POST /api/admin/leads/followup-queue/dismiss protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js.",
-        "reason": "Inline UI queue dismissal for Follow-Up cards; not an Intelligence Bar operator action."
-      }
-    },
-    {
-      "id": "ff240bc4d0561cf117dfe29b",
-      "module": "LeadFollowUpPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 44,
-        "handler": "fetchFollowUpQueue"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/leads/followup-queue",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Hp3N0VH93NVfB1SggMXbClg-jwKvjSCvId0qMdabHnM",
-      "evidence": [
-        "server/tests/lead-followup-queue.test.js",
-        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up workspace preview (owner 2026-11-29 /grill-me Decision 11): lazy-loaded admin-only GET /api/admin/leads/followup-queue protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js.",
-        "reason": "Admin-only daily follow-up workspace view (Hot Clicks, Stale Drafts, Quiet Callers, 90d Win-Back); introduces no Intelligence Bar tool."
-      }
-    },
-    {
-      "id": "bdbaf6a0ed6a8f0cef4e2dfb",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/schedule/BatchRainOutSheet.jsx",
-        "line": 290,
-        "handler": "BatchRainOutSheet"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/dispatch/rain-out/batch-preview",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "WDy2L6lSb5ErsnXAMzv35OEan5ECQFr8VKs-YwSxj-8",
-      "exception": {
-        "review": "1-tap Post-Rain Route Mover (admin only, owner 2026-12-01, GATE_RAINOUT_BATCH_MOVER default OFF): traced against server/routes/admin-dispatch.js (requireAdmin + rainoutBatchMoverGate) and server/services/rain-out-batch.js; covered by server/tests/rain-out-batch.test.js.",
-        "reason": "Visual admin-only batch route preview/commit with per-stop slot review, pre-split reminders-off Office Call List, Pick-Link toggles, 7:30 AM ET text hold, and outdoor self-book hold toggle. Same staff surface class as RainOutSheet; never offered autonomously through the Intelligence Bar."
-      }
-    },
-    {
-      "id": "f0e98eb5fa155ec8f2255386",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/schedule/BatchRainOutSheet.jsx",
-        "line": 326,
-        "handler": "handleCommit"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/dispatch/rain-out/batch-commit",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "MVG4tr9CYKxAPALXMpsQv7eWKtKFIPC3mMyESV1qp5Y",
-      "exception": {
-        "review": "1-tap Post-Rain Route Mover (admin only, owner 2026-12-01, GATE_RAINOUT_BATCH_MOVER default OFF): traced against server/routes/admin-dispatch.js (requireAdmin + rainoutBatchMoverGate) and server/services/rain-out-batch.js; covered by server/tests/rain-out-batch.test.js.",
-        "reason": "Visual admin-only batch route preview/commit with per-stop slot review, pre-split reminders-off Office Call List, Pick-Link toggles, 7:30 AM ET text hold, and outdoor self-book hold toggle. Same staff surface class as RainOutSheet; never offered autonomously through the Intelligence Bar."
       }
     }
   ],

@@ -41,6 +41,8 @@ import { hasIncludedReentryGuarantee } from "@estimate-purchased-warranty";
 import { buildLinePriceOverridesPayload, overridableLines } from "../../lib/linePriceOverrides";
 import "../../styles/estimate-workflow.css";
 import { addressAskNotice, filterAddressAsks } from "../../lib/addressAsks";
+import { useAutoPropertyLookup, useQuoteDraftAutosave } from "../../lib/quoteDraftAutosave";
+import { QuickTopPlansBar, RestoredQuoteDraftNotice } from "../../components/estimates/QuotePhoneControls";
 import PestProductionDiagnosticsPanel from "../../components/admin/PestProductionDiagnosticsPanel";
 import { ExternalLink } from "lucide-react";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
@@ -2023,6 +2025,7 @@ export default function EstimateToolViewV2({
   // ── Google Maps script (verbatim from V1) ─────────────────────
   const addressRef = useRef(null);
   const autocompleteRef = useRef(null);
+  const pendingAutoLookupRef = useRef("");
 
   useEffect(() => {
     const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "";
@@ -2093,6 +2096,7 @@ export default function EstimateToolViewV2({
     ac.addListener("place_changed", () => {
       const p = ac.getPlace();
       if (p && p.formatted_address) {
+        pendingAutoLookupRef.current = p.formatted_address.trim();
         set("address", p.formatted_address);
         const loc = p.geometry?.location;
         pickedPlaceRef.current = loc && typeof loc.lat === "function"
@@ -2788,6 +2792,34 @@ export default function EstimateToolViewV2({
   const formRef = useRef(form);
   formRef.current = form;
   const dirty = JSON.stringify(form) !== savedFormRef.current;
+  const skipNextEstimateConfirmRef = useRef(false);
+  const { restoredAt, clearSavedDraft, discardSavedDraft } = useQuoteDraftAutosave({
+    editEstimateId,
+    editMode,
+    moveId,
+    prefills: [
+      initialLeadId,
+      initialCustomerId,
+      initialAddress,
+      initialCustomerName,
+      initialCustomerPhone,
+      initialCustomerEmail,
+      initialServiceInterest,
+    ],
+    form,
+    setForm,
+    linkedLead,
+    setLinkedLead,
+    pickedContactRef,
+    pendingAutoLookupRef,
+    resetBlankForm: () => {
+      const blank = buildDefaultEstimateForm();
+      skipNextEstimateConfirmRef.current = true;
+      nextEstimate();
+      setForm(blank);
+      savedFormRef.current = JSON.stringify(blank);
+    },
+  });
   const { lastMutation } = useIntelligenceBarActions();
   // PostgreSQL returns canonical lowercase UUIDs; the route may carry uppercase.
   const sameEstimateId = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
@@ -3388,6 +3420,13 @@ export default function EstimateToolViewV2({
   }, [customerSearch, token]);
 
   const [enrichedProfile, setEnrichedProfile] = useState(null);
+  useAutoPropertyLookup({
+    editMode,
+    address: form.address,
+    enrichedProfile,
+    pendingAddressRef: pendingAutoLookupRef,
+    onLookup: doLookup,
+  });
   const [existingCustomerMatch, setExistingCustomerMatch] = useState(null);
   // Customers whose street line matches the looked-up address. Surfaced as a
   // suggestion the operator links explicitly — never auto-applied. Two adults
@@ -5787,6 +5826,7 @@ export default function EstimateToolViewV2({
       const stillCurrent = JSON.stringify(formRef.current) === savingForm;
       setSavedId(stillCurrent ? id : null);
       setSavedViewUrl(stillCurrent ? viewUrl : null);
+      clearSavedDraft();
       onDraftSaved?.(id);
       // recomputeNotice + memberLinkageWarning ride along so saveAndSend can
       // gate the send on them — the banner state set above renders too late
@@ -5824,7 +5864,9 @@ export default function EstimateToolViewV2({
   }
 
   function nextEstimate() {
-    if (dirty && !window.confirm("Start another estimate with unsaved changes?")) return;
+    const skipConfirm = skipNextEstimateConfirmRef.current;
+    skipNextEstimateConfirmRef.current = false;
+    if (!skipConfirm && dirty && !window.confirm("Start another estimate with unsaved changes?")) return;
     onStartNew?.();
     // A fresh estimate is OUTSIDE any group build: a stale anchor would make
     // the next unrelated save carry groupWithEstimateId and 400 on the
@@ -5986,6 +6028,7 @@ export default function EstimateToolViewV2({
     setSatelliteData(null);
     setCustomerSearch("");
     setCustomers([]);
+    clearSavedDraft();
   }
 
   async function reviewAndSend() {
@@ -6471,7 +6514,8 @@ export default function EstimateToolViewV2({
           {/* ═══ LEFT COLUMN: FORM ═══ */}
           <div className="space-y-6 min-w-0">
             <section tabIndex={-1} id="estimate-customer" className="estimate-workflow-section space-y-4" aria-label="Customer and property">
-            <h2 className="text-18 font-medium">Customer & property</h2>
+            <h2 className="text-18 font-bold">Customer & property</h2>
+            <RestoredQuoteDraftNotice restoredAt={restoredAt} onDiscard={discardSavedDraft} />
             {/* Customer Lookup */}
             <div>
               {" "}
@@ -7499,9 +7543,10 @@ export default function EstimateToolViewV2({
             </section>
             {/* Services */}
             <section tabIndex={-1} id="estimate-services" className="estimate-workflow-section" aria-label="Services">
-              <h2 className="text-18 font-medium mb-4">Services</h2>
+              <h2 className="text-18 font-bold mb-4">Services</h2>
               {" "}
               <PanelTitle>Services to Quote</PanelTitle>{" "}
+              <QuickTopPlansBar form={form} onToggle={toggle} />
               <SubGroupLabel>Recurring Programs</SubGroupLabel>{" "}
               <CheckboxV2 k="svcLawn" label="Lawn Care" />
               {form.svcLawn && commercialDetected && (

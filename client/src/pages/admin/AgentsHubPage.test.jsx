@@ -17,6 +17,9 @@ vi.mock("./AgentOpsPage", () => ({
 vi.mock("./AgentShadowDraftsPage", () => ({
   default: () => <div>Shadow workspace</div>,
 }));
+vi.mock("./PendingDraftsTab", () => ({
+  default: () => <div>Drafts workspace</div>,
+}));
 vi.mock("./agents/AgentControlCenterTab", () => ({
   default: () => <div>Control center workspace</div>,
 }));
@@ -120,16 +123,21 @@ describe("AgentsHubPage retired AI review tabs (Typed, Hygiene, Queue)", () => {
     );
   });
 
-  it("keeps Shadow hidden from the header strip while ?tab=shadow stays reachable for SMS patch/rule alerts", async () => {
+  it("keeps Shadow and Drafts hidden from the header strip while direct alert links stay reachable", async () => {
     renderHub("/admin/agents?tab=shadow");
     expect(await screen.findByText("Shadow workspace")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Shadow" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Drafts" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Models" })).toBeNull();
     expect(trackAdminPageView).toHaveBeenCalledWith({
       pathname: "/admin/agents",
       search: "?tab=shadow",
       authoritative: true,
     });
+    cleanup();
+    renderHub("/admin/agents?tab=drafts");
+    expect(await screen.findByText("Drafts workspace")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Drafts" })).toBeNull();
   });
 
   it.each([
@@ -138,7 +146,7 @@ describe("AgentsHubPage retired AI review tabs (Typed, Hygiene, Queue)", () => {
     [{ hygiene: true, typed: true }],
     [{ hygiene: true, typed: true, queue: true }],
     [{ typed: true }],
-  ])("keeps the visible 3-tab header grid valid for probe %j", async (features) => {
+  ])("keeps the visible 2-tab header grid valid for probe %j", async (features) => {
     adminFetch.mockImplementation(async (path) => {
       if (path === "/admin/agents/control/hub") return { ...HUB, features };
       throw new Error(`unexpected fetch ${path}`);
@@ -148,10 +156,10 @@ describe("AgentsHubPage retired AI review tabs (Typed, Hygiene, Queue)", () => {
         <Routes><Route path="/admin/agents" element={<AgentsHubPage />} /></Routes>
       </MemoryRouter>,
     );
-    await waitFor(() => expect(container.querySelector('[class~="xl:grid-cols-3"]')).not.toBeNull());
+    await waitFor(() => expect(container.querySelector('[class~="xl:grid-cols-2"]')).not.toBeNull());
     expect(screen.getByRole("button", { name: "Overview" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Runs" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Drafts" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Drafts" })).toBeNull();
   });
 });
 
