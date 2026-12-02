@@ -64,7 +64,7 @@ import React, {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
-import { STATIC_COMPOSER_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause } from "../../lib/composerLinks";
+import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause } from "../../lib/composerLinks";
 import {
   Bot,
   FileText,
@@ -3122,6 +3122,7 @@ export function SmsTab({
       ...CUSTOMER_COMPOSER_LINKS.filter((l) => (!l.dynamic || (smsIsAdminRole && toNumber.trim()))
         && (l.key !== "receipt" || receiptLinksEnabled)
         && (l.key !== "consultation" || consultationLinksEnabled)),
+      ...STATIC_BOOKING_LINKS,
       ...HOW_TO_GUIDE_LINKS,
       ...(libraryLinks || []),
     ],
