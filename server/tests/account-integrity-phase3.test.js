@@ -297,17 +297,36 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
   });
 
   describe('Part 3: Base-price fix (fee stripping, no division, NOWAIT + invoice guard)', () => {
-    it('strips $99 setup fee and 2.9% card surcharge without division and rejects ambiguous invoices', () => {
-      const est = integrityPhase3.extractProvenBasePrice({
+    it('strips $99 setup fee and 2.9% card surcharge without division and rejects list-only/ambiguous/discounted proofs', () => {
+      expect(integrityPhase3.extractProvenBasePrice({
         estimateItems: [
           { service: 'waveguard_setup', name: 'WaveGuard Setup Fee', price: 99 },
           { service: 'pest_control_quarterly', name: 'Quarterly Pest Control', perVisit: 95 },
         ],
         serviceKey: 'pest_control_quarterly',
         serviceType: 'Pest Control',
+      })).toBeNull();
+
+      expect(integrityPhase3.extractProvenBasePrice({
+        estimateItems: [
+          { service: 'pest_control_quarterly', name: 'Quarterly Pest Control', perApp: 95 },
+        ],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'quarterly',
+      })).toBeNull();
+
+      const est = integrityPhase3.extractProvenBasePrice({
+        estimateItems: [
+          { service: 'waveguard_setup', name: 'WaveGuard Setup Fee', price: 99 },
+          { service: 'pest_control_quarterly', name: 'Quarterly Pest Control', perApp: 95, perApplicationPrice: 80.75 },
+        ],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'quarterly',
       });
       expect(est).toEqual({
-        amount: 95,
+        amount: 80.75,
         proof_source: 'accepted_estimate',
         stripped_setup_fee: true,
         stripped_card_fee: false,
@@ -389,6 +408,296 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         recurringPattern: 'quarterly',
       });
       expect(discountedInvoice).toBeNull();
+
+      const invoiceHeaderDiscount = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [{ description: 'Quarterly Pest Control', amount: 100 }],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'quarterly',
+        invoiceMeta: { discountAmount: 15, subtotal: 100, total: 85 },
+      });
+      expect(invoiceHeaderDiscount).toBeNull();
+
+      const monthlyVsSemiannual = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [{ description: 'Pest Control 12x', amount: 49 }],
+        serviceKey: 'pest_control_semiannual',
+        serviceType: 'Pest Control',
+        recurringPattern: 'semiannual',
+      });
+      expect(monthlyVsSemiannual).toBeNull();
+
+      const semiannualVsMonthly = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [{ description: 'Pest Control 2x', amount: 145 }],
+        serviceKey: 'pest_control_monthly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'monthly',
+      });
+      expect(semiannualVsMonthly).toBeNull();
+
+      const monthlyExact = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [{ description: 'Pest Control 12x', amount: 49 }],
+        serviceKey: 'pest_control_monthly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'monthly',
+      });
+      expect(monthlyExact).toEqual({
+        amount: 49,
+        proof_source: 'prior_paid_invoice',
+        stripped_setup_fee: false,
+        stripped_card_fee: false,
+      });
+    });
+
+    it('uses canonical accepted net pricing from estimates, rejects invoice-level discounts on scan/apply, and previews dryRun without writes', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      const catalog = [
+        {
+          id: 'svc-1',
+          service_key: 'pest_control_quarterly',
+          name: 'Quarterly Pest Control',
+          short_name: 'Quarterly Pest',
+          category: 'pest_control',
+          billing_type: 'recurring',
+          frequency: 'quarterly',
+          visits_per_year: 4,
+          default_duration_minutes: 45,
+        },
+      ];
+      const discountedEstimate = {
+        id: 'est-disc-1',
+        customer_id: 'c1',
+        property_id: 'prop-1',
+        waveguard_tier: 'Silver',
+        annual_total: 323,
+        monthly_total: 0,
+        onetime_total: 0,
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [
+                {
+                  service: 'pest_control_quarterly',
+                  name: 'Quarterly Pest Control',
+                  visitsPerYear: 4,
+                  perApp: 95,
+                  annualBeforeDiscount: 380,
+                  annualAfterDiscount: 323,
+                  frequency: 'quarterly',
+                },
+              ],
+            },
+          },
+        },
+      };
+      const ambiguousEstimate = {
+        id: 'est-ambig-1',
+        customer_id: 'c2',
+        property_id: 'prop-2',
+        waveguard_tier: 'Silver',
+        estimate_data: {
+          result: {
+            recurring: {
+              discount: 57,
+              services: [
+                {
+                  service: 'pest_control_quarterly',
+                  name: 'Quarterly Pest Control',
+                  visitsPerYear: 4,
+                  perTreatment: 95,
+                  frequency: 'quarterly',
+                },
+              ],
+            },
+          },
+        },
+      };
+      const discountedPaidInv = {
+        id: 'inv-disc-1',
+        customer_id: 'c2',
+        property_id: 'prop-2',
+        discount_amount: 15,
+        subtotal: 100,
+        total: 85,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 100 }],
+      };
+      const visit1 = {
+        id: 'v1',
+        customer_id: 'c1',
+        property_id: 'prop-1',
+        service_id: 'svc-1',
+        service_key: 'pest_control_quarterly',
+        service_key_snapshot: 'pest_control_quarterly',
+        service_type: 'Pest Control',
+        source_estimate_id: 'est-disc-1',
+        is_recurring: true,
+        recurring_pattern: 'quarterly',
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: null,
+        billing_mode: 'per_visit',
+      };
+      const visit2 = {
+        ...visit1,
+        id: 'v2',
+        customer_id: 'c2',
+        property_id: 'prop-2',
+        source_estimate_id: 'est-ambig-1',
+      };
+
+      const cTierVisit = {
+        customer_id: 'c-tier',
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        is_recurring: true,
+        service_key: 'pest_control_quarterly',
+        estimated_price: 95,
+      };
+      const buildScanDb = () => jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([visit1, visit2, cTierVisit]);
+        if (table === 'estimates') return makeChain([discountedEstimate, ambiguousEstimate]);
+        if (table === 'invoices as pi') return makeChain([discountedPaidInv]);
+        if (table === 'customer_properties') return makeChain([{ id: 'prop-1', customer_id: 'c1' }, { id: 'prop-2', customer_id: 'c2' }]);
+        if (table === 'services') return makeChain(catalog);
+        if (table === 'customers') {
+          return makeChain([{ id: 'c-tier', first_name: 'Bell', last_name: 'One', active: true, waveguard_tier: null, billing_mode: 'per_visit', property_type: 'residential' }]);
+        }
+        if (table.startsWith('scheduled_services')) return makeChain([cTierVisit]);
+        if (table === 'pricing_config') return makeChain([{ config_value: { Bronze: 0, Silver: 10, Gold: 15, Platinum: 20 } }]);
+        if (table === 'notifications') {
+          const chain = makeChain([]);
+          chain.first = jest.fn(async () => ({ count: 0 }));
+          return chain;
+        }
+        return makeChain([]);
+      });
+
+      const dryRes = await integrityPhase3.runIntegrityPhase3Scan({
+        dryRun: true,
+        database: buildScanDb(),
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(dryRes).toMatchObject({
+        dry_run: true,
+        would_create: 1,
+        tier_bells: expect.objectContaining({ raised: 0, wouldRaise: 1, dryRun: true }),
+      });
+      expect(mockUpsertProposal).not.toHaveBeenCalled();
+      expect(mockNotifyAdmin).not.toHaveBeenCalled();
+
+      const liveScan = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-live',
+        database: buildScanDb(),
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(liveScan.created).toBe(1);
+      expect(mockUpsertProposal).toHaveBeenCalledTimes(1);
+      expect(mockUpsertProposal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resource_id: 'v1',
+          proposed_value: 80.75,
+          evidence: expect.objectContaining({ proof_source: 'accepted_estimate', proof_id: 'est-disc-1' }),
+        }),
+        expect.any(Object),
+      );
+
+      const discInvTrx = Object.assign(
+        jest.fn((table) => {
+          if (table === 'scheduled_services') {
+            return {
+              where: jest.fn(() => ({
+                forUpdate: jest.fn(() => ({
+                  noWait: jest.fn(() => ({ first: jest.fn(async () => ({ ...visit2, source_estimate_id: null })) })),
+                })),
+              })),
+            };
+          }
+          if (table === 'customers') return makeChain([], { id: 'c2', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+          if (table === 'invoices as inv') return makeChain([], null);
+          if (table === 'scheduled_service_addons') return makeChain([], null);
+          if (table === 'invoices as pi') return makeChain([discountedPaidInv]);
+          if (table === 'estimates') return makeChain([]);
+          if (table === 'customer_properties') return makeChain([{ id: 'prop-2', customer_id: 'c2' }]);
+          if (table === 'services') return makeChain(catalog);
+          if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p-disc-inv', status: 'stale' }]);
+          return makeChain([]);
+        }),
+        { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(discInvTrx) },
+      );
+
+      const discInvApply = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: discInvTrx,
+        proposal: {
+          id: 'p-disc-inv',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v2',
+          scope_id: 'c2',
+          current_value: null,
+          proposed_value: 100,
+          evidence: { proof_source: 'prior_paid_invoice', proof_id: 'inv-disc-1', property_id: 'prop-2' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(discInvApply.outcome).toBe('stale');
+
+      const buildEstApplyTrx = ({ visit, estimates }) => {
+        const trx = Object.assign(
+          jest.fn((table) => {
+            if (table === 'scheduled_services') {
+              return {
+                where: jest.fn(() => ({
+                  forUpdate: jest.fn(() => ({
+                    noWait: jest.fn(() => ({ first: jest.fn(async () => visit) })),
+                  })),
+                  update: jest.fn(async () => 1),
+                })),
+              };
+            }
+            if (table === 'customers') return makeChain([], { id: visit.customer_id, active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+            if (table === 'invoices as inv' || table === 'scheduled_service_addons') return makeChain([], null);
+            if (table === 'invoices as pi') return makeChain([]);
+            if (table === 'estimates') return makeChain(estimates);
+            if (table === 'customer_properties') return makeChain([{ id: visit.property_id, customer_id: visit.customer_id }]);
+            if (table === 'services') return makeChain(catalog);
+            if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p-est', status: 'done' }]);
+            return makeChain([]);
+          }),
+          { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(trx) },
+        );
+        return trx;
+      };
+
+      const estListRejected = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: buildEstApplyTrx({ visit: visit1, estimates: [discountedEstimate] }),
+        proposal: {
+          id: 'p-est-list',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v1',
+          scope_id: 'c1',
+          current_value: null,
+          proposed_value: 95,
+          evidence: { proof_source: 'accepted_estimate', proof_id: 'est-disc-1', property_id: 'prop-1' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(estListRejected.outcome).toBe('stale');
+
+      const estNetAccepted = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: buildEstApplyTrx({ visit: visit1, estimates: [discountedEstimate] }),
+        proposal: {
+          id: 'p-est-net',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v1',
+          scope_id: 'c1',
+          current_value: null,
+          proposed_value: 80.75,
+          evidence: { proof_source: 'accepted_estimate', proof_id: 'est-disc-1', property_id: 'prop-1' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(estNetAccepted.outcome).toBe('applied');
     });
 
     it('refuses price-fix apply when gate is off and applies cleanly when gate is on and unbilled', async () => {

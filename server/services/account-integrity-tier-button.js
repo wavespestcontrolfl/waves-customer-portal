@@ -175,10 +175,8 @@ async function findDriftedTierCustomers({ database = db, now = new Date(), limit
   return out;
 }
 
-async function raiseTierBadgeBells({ database = db, now = new Date() } = {}) {
-  if (!live()) return { raised: 0, skipped: 'gate_off' };
+async function loadTierBellState(database, now) {
   const today = etDateString(now);
-
   const countRow = await database('notifications')
     .where({ recipient_type: 'admin' })
     .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${DEDUPE_PREFIX}%`])
@@ -187,7 +185,7 @@ async function raiseTierBadgeBells({ database = db, now = new Date() } = {}) {
     .first();
   const emittedToday = Number(countRow?.count || 0);
   const remaining = Math.max(0, DAILY_BELL_CAP - emittedToday);
-  if (remaining <= 0) return { raised: 0, capReached: true, emittedToday };
+  if (remaining <= 0) return { emittedToday, remaining: 0, alreadyOpen: new Set(), candidates: [] };
 
   const openRows = await database('notifications')
     .where({ recipient_type: 'admin' })
@@ -200,53 +198,69 @@ async function raiseTierBadgeBells({ database = db, now = new Date() } = {}) {
       .filter(Boolean)
       .map(String),
   );
-
   const candidates = await findDriftedTierCustomers({ database, now, limit: remaining + alreadyOpen.size + 10 });
+  return { emittedToday, remaining, alreadyOpen, candidates };
+}
+
+async function dispatchSingleTierBell({ customer, drift, canQuickSync }) {
   const { raiseAdminAlert } = require('./admin-alert-compose');
   const { fitAction, tidyName } = require('./admin-alert-names');
+  const name = tidyName([customer.first_name, customer.last_name].filter(Boolean).join(' ')) || 'Customer';
+  const fromLabel = drift.currentTier || 'No Plan';
+  const countLabel = `${drift.families.length} active recurring service${drift.families.length === 1 ? '' : 's'}`;
+  const whyText = canQuickSync
+    ? `${fromLabel} badge differs from ${countLabel} (${drift.targetTier} applies, 0% discount change).`
+    : `${fromLabel} badge differs from ${countLabel} (${drift.targetTier} changes discount pricing — review profile).`;
+  const result = await raiseAdminAlert('customer', {
+    area: 'Customers',
+    action: fitAction('Customers', name, [
+      (who) => `sync ${who}'s tier badge to ${drift.targetTier}`,
+      (who) => `sync ${who}'s tier badge`,
+      () => 'sync loyalty tier badge',
+    ]),
+    why: whyText,
+    severity: 'needs-you',
+    link: `/admin/customers?customerId=${drift.customerId}`,
+    subject: { type: 'customer', id: drift.customerId },
+    doneWhen: DONE_WHEN,
+    who: 'person',
+    ...(canQuickSync ? { buttons: tierBadgeButtons(drift.targetTier) } : {}),
+  }, {
+    dedupeKey: `${DEDUPE_PREFIX}${drift.customerId}:${drift.targetTier}`,
+    dedupeOpenOnly: true,
+    bellDefault: true,
+    metadata: {
+      customerId: drift.customerId,
+      expectedFromTier: drift.currentTier,
+      targetTier: drift.targetTier,
+    },
+  });
+  return Boolean(result && !result.deduped && !result.suppressed);
+}
+
+async function raiseTierBadgeBells({ database = db, now = new Date(), dryRun = false } = {}) {
+  const dryMeta = dryRun ? { wouldRaise: 0, dryRun: true } : {};
+  if (!live()) return { raised: 0, ...dryMeta, skipped: 'gate_off' };
+
+  const { emittedToday, remaining, alreadyOpen, candidates } = await loadTierBellState(database, now);
+  if (remaining <= 0) return { raised: 0, ...dryMeta, capReached: true, emittedToday };
 
   let raised = 0;
-  for (const { customer, drift, canQuickSync } of candidates) {
-    if (raised >= remaining) break;
-    if (alreadyOpen.has(drift.customerId)) continue;
-
-    const name = tidyName([customer.first_name, customer.last_name].filter(Boolean).join(' ')) || 'Customer';
-    const fromLabel = drift.currentTier || 'No Plan';
-    const countLabel = `${drift.families.length} active recurring service${drift.families.length === 1 ? '' : 's'}`;
-    const whyText = canQuickSync
-      ? `${fromLabel} badge differs from ${countLabel} (${drift.targetTier} applies, 0% discount change).`
-      : `${fromLabel} badge differs from ${countLabel} (${drift.targetTier} changes discount pricing — review profile).`;
-    const result = await raiseAdminAlert('customer', {
-      area: 'Customers',
-      action: fitAction('Customers', name, [
-        (who) => `sync ${who}'s tier badge to ${drift.targetTier}`,
-        (who) => `sync ${who}'s tier badge`,
-        () => 'sync loyalty tier badge',
-      ]),
-      why: whyText,
-      severity: 'needs-you',
-      link: `/admin/customers?customerId=${drift.customerId}`,
-      subject: { type: 'customer', id: drift.customerId },
-      doneWhen: DONE_WHEN,
-      who: 'person',
-      ...(canQuickSync ? { buttons: tierBadgeButtons(drift.targetTier) } : {}),
-    }, {
-      dedupeKey: `${DEDUPE_PREFIX}${drift.customerId}:${drift.targetTier}`,
-      dedupeOpenOnly: true,
-      bellDefault: true,
-      metadata: {
-        customerId: drift.customerId,
-        expectedFromTier: drift.currentTier,
-        targetTier: drift.targetTier,
-      },
-    });
-    if (result && !result.deduped && !result.suppressed) {
+  let wouldRaise = 0;
+  for (const candidate of candidates) {
+    if ((dryRun ? wouldRaise : raised) >= remaining) break;
+    if (alreadyOpen.has(candidate.drift.customerId)) continue;
+    alreadyOpen.add(candidate.drift.customerId);
+    if (dryRun) {
+      wouldRaise += 1;
+    } else if (await dispatchSingleTierBell(candidate)) {
       raised += 1;
-      alreadyOpen.add(drift.customerId);
     }
   }
 
-  return { raised, emittedToday: emittedToday + raised, cap: DAILY_BELL_CAP };
+  return dryRun
+    ? { raised: 0, wouldRaise, emittedToday, cap: DAILY_BELL_CAP, dryRun: true }
+    : { raised, emittedToday: emittedToday + raised, cap: DAILY_BELL_CAP };
 }
 
 async function runSkipButton({ row, technicianId, claimedVersion }) {

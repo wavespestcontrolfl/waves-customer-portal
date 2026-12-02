@@ -13,7 +13,12 @@ const { etDateString } = require('../../utils/datetime-et');
 const { auditHygieneProposalApply } = require('../audit-log');
 const { upsertProposal } = require('./proposal-store');
 const { hasAuthoritativeZeroPrice, resolveBillingLane } = require('../billing-lane');
-const { visitPriceDecisionRecorded } = require('../completion-pricing');
+const {
+  visitPriceDecisionRecorded,
+  acceptedPricing,
+  matchServiceLine,
+  estimateDiscountContext,
+} = require('../completion-pricing');
 
 const RULE_PRICE_FIX = 'integrity.visit_base_price_fix';
 const RULE_VERSION = 'v1';
@@ -102,16 +107,16 @@ function isFeeOrAdjustmentLine(item = {}) {
 }
 
 const CADENCE_RULES = [
-  [/\bbi[-\s_]?monthly\b|every\s*other\s*month|every\s*(?:2|two)\s*months|6x/i, 'bimonthly'],
-  [/\bsemi[-\s_]?annual\b|\bbi[-\s_]?annual\b|every\s*6\s*months|twice\s*yearly|2x/i, 'semiannual'],
-  [/\btri[-\s_]?annual\b|3x/i, 'triannual'],
+  [/\bbi[-\s_]?monthly\b|every\s*other\s*month|every\s*(?:2|two)\s*months|\b6x\b/i, 'bimonthly'],
+  [/\bsemi[-\s_]?annual\b|\bbi[-\s_]?annual\b|every\s*6\s*months|twice\s*yearly|\b2x\b/i, 'semiannual'],
+  [/\btri[-\s_]?annual\b|\b3x\b/i, 'triannual'],
   [/\bbi[-\s_]?weekly\b|every\s*(?:2|two)\s*weeks/i, 'biweekly'],
-  [/every[_\s]*6[_\s]*weeks|lawn[_\s]*rounds|9x/i, 'every_6_weeks'],
+  [/every[_\s]*6[_\s]*weeks|lawn[_\s]*rounds|\b9x\b/i, 'every_6_weeks'],
   [/seasonal[_\s]*feb[_\s]*oct|feb.*oct/i, 'seasonal_feb_oct'],
   [/one[\s_-]?time|\bsingle\b/i, 'one_time'],
-  [/monthly_nth_weekday|monthlynthweekday|\bmonthly\b|every\s*month|12x/i, 'monthly'],
-  [/\bquarterly\b|every\s*quarter|every\s*(?:3|three)\s*months|4x/i, 'quarterly'],
-  [/\bannual\b|\byearly\b|1x/i, 'annual'],
+  [/monthly_nth_weekday|monthlynthweekday|\bmonthly\b|every\s*month|\b12x\b/i, 'monthly'],
+  [/\bquarterly\b|every\s*quarter|every\s*(?:3|three)\s*months|\b4x\b/i, 'quarterly'],
+  [/\bannual\b|\byearly\b|\b1x\b/i, 'annual'],
   [/\bweekly\b|every\s*week/i, 'weekly'],
   [/\bcustom\b/i, 'custom'],
 ];
@@ -164,8 +169,18 @@ function identityMatchesTarget(candidate, target) {
   return true;
 }
 
+function acceptedEstimateLineAmount(item, isOneTime) {
+  if (!item || item.parentRecurringDiscounted === true) return null;
+  if (money(item.manualFinalAnnual) === 0 || money(item.priceAfterDiscount) === 0) return null;
+  if (isOneTime) {
+    return firstPositiveNumber(item.acceptedOneTimePrice, item.manualFinalOneTime, item.priceAfterDiscount);
+  }
+  return firstPositiveNumber(item.perApplicationPrice, item.per_application_price, item.priceAfterDiscount);
+}
+
 function extractBasePriceFromEstimate(estimateItems = [], target) {
   if (!Array.isArray(estimateItems) || !estimateItems.length || !target?.family || !target?.cadence) return null;
+  const isOneTime = target.cadence === 'one_time';
   let strippedSetupFee = false;
   let strippedCardFee = false;
   const matches = [];
@@ -176,22 +191,9 @@ function extractBasePriceFromEstimate(estimateItems = [], target) {
     if (flags.isCardFee) strippedCardFee = true;
     if (flags.skip) continue;
     if (!identityMatchesTarget(lineIdentity(item), target)) continue;
-    const price = firstPositiveNumber(
-      item.perTreatment,
-      item.perVisit,
-      item.per_visit_price,
-      item.perApplicationPrice,
-      item.per_application_price,
-      item.perApp,
-      item.pa,
-      item.recurring_price,
-      item.recurringPrice,
-      item.price,
-      item.unitPrice,
-      item.unit_price,
-      item.amount,
-    );
-    if (price != null) matches.push(money(price));
+    const price = acceptedEstimateLineAmount(item, isOneTime);
+    if (price == null) return null;
+    matches.push(money(price));
   }
   const unique = [...new Set(matches.filter((v) => v > 0))];
   if (unique.length !== 1) return null;
@@ -224,8 +226,16 @@ function lineHasDiscountOrCredit(item, flags) {
   return [item.amount, item.price, item.unitPrice, item.unit_price].some((v) => v != null && Number(v) < 0);
 }
 
-function extractBasePriceFromInvoice(invoiceLineItems = [], target, invoiceSourceContext = null) {
-  if (!Array.isArray(invoiceLineItems) || !invoiceLineItems.length || !target?.family || !target?.cadence) return null;
+function hasInvoiceLevelDiscount(invoiceMeta) {
+  if (!invoiceMeta || typeof invoiceMeta !== 'object') return false;
+  const discAmt = Number(invoiceMeta.discountAmount ?? invoiceMeta.discount_amount ?? 0);
+  if (Number.isFinite(discAmt) && discAmt > 0) return true;
+  const sub = money(invoiceMeta.subtotal);
+  const tot = money(invoiceMeta.total);
+  return sub != null && sub > 0 && tot != null && tot < sub;
+}
+
+function collectCleanInvoiceEntries(invoiceLineItems) {
   let strippedSetupFee = false;
   let strippedCardFee = false;
   const remaining = [];
@@ -239,13 +249,21 @@ function extractBasePriceFromInvoice(invoiceLineItems = [], target, invoiceSourc
     const lineAmt = invoiceLineAmount(item);
     if (lineAmt != null) remaining.push({ item, amount: money(lineAmt) });
   }
-  const matched = remaining.filter((entry) => identityMatchesTarget(lineIdentity(entry.item, invoiceSourceContext), target));
+  return { remaining, strippedSetupFee, strippedCardFee };
+}
+
+function extractBasePriceFromInvoice(invoiceLineItems = [], target, invoiceSourceContext = null, invoiceMeta = null) {
+  if (!Array.isArray(invoiceLineItems) || !invoiceLineItems.length || !target?.family || !target?.cadence) return null;
+  if (hasInvoiceLevelDiscount(invoiceMeta)) return null;
+  const parsed = collectCleanInvoiceEntries(invoiceLineItems);
+  if (!parsed) return null;
+  const matched = parsed.remaining.filter((entry) => identityMatchesTarget(lineIdentity(entry.item, invoiceSourceContext), target));
   if (matched.length !== 1 || !(matched[0].amount > 0)) return null;
   return {
     amount: matched[0].amount,
     proof_source: 'prior_paid_invoice',
-    stripped_setup_fee: strippedSetupFee,
-    stripped_card_fee: strippedCardFee,
+    stripped_setup_fee: parsed.strippedSetupFee,
+    stripped_card_fee: parsed.strippedCardFee,
   };
 }
 
@@ -257,6 +275,7 @@ function extractProvenBasePrice({
   recurringPattern = null,
   isRecurring = null,
   invoiceSourceContext = null,
+  invoiceMeta = null,
 } = {}) {
   const family = serviceFamilyOf(serviceKey, serviceType);
   const cadence = cadenceOf(`${serviceKey || ''} ${serviceType || ''}`, recurringPattern, isRecurring);
@@ -268,16 +287,56 @@ function extractProvenBasePrice({
   };
   const fromEstimate = extractBasePriceFromEstimate(estimateItems, target);
   if (fromEstimate) return fromEstimate;
-  return extractBasePriceFromInvoice(invoiceLineItems, target, invoiceSourceContext);
+  return extractBasePriceFromInvoice(invoiceLineItems, target, invoiceSourceContext, invoiceMeta);
 }
 
-function getEstimateItems(estimate) {
-  if (!estimate) return [];
-  const { recurringServicesFromEstimateData } = require('../estimate-converter');
-  const parsed = parseJson(estimate.estimate_data, {});
-  const list = recurringServicesFromEstimateData(parsed || {});
-  if (Array.isArray(list) && list.length) return list;
-  return Array.isArray(parsed?.services) ? parsed.services : [];
+function detectFeeFlagsInItems(items = []) {
+  let strippedSetupFee = false;
+  let strippedCardFee = false;
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item || typeof item !== 'object') continue;
+    const flags = isFeeOrAdjustmentLine(item);
+    if (flags.isSetup) strippedSetupFee = true;
+    if (flags.isCardFee) strippedCardFee = true;
+  }
+  return { strippedSetupFee, strippedCardFee };
+}
+
+function estimateFeeFlags(est) {
+  const parsed = parseJson(est?.estimate_data, {}) || {};
+  const lists = [parsed.oneTime, parsed.result?.oneTime, parsed.result?.lineItems];
+  return detectFeeFlagsInItems(lists.flatMap((arr) => (Array.isArray(arr) ? arr : [])));
+}
+
+function isQuoteUnitAllowed(quote, line, isRecurring) {
+  if (!(quote?.amount > 0)) return false;
+  if (isRecurring === true) return quote.unit === 'application';
+  if (quote.unit !== 'one_time') return false;
+  const raw = line.sourceLine || {};
+  return Boolean(
+    quote.provenUndiscounted
+    || firstPositiveNumber(line.acceptedOneTimePrice, raw.manualFinalOneTime, raw.priceAfterDiscount),
+  );
+}
+
+function acceptedEstimateProof(est, visit, serviceIndex) {
+  if (!est || !serviceIndex) return null;
+  const { scheduleLinesFromEstimate } = require('../../routes/admin-customers')._private;
+  const lines = scheduleLinesFromEstimate(est, serviceIndex, { includeSourceLines: true });
+  const match = matchServiceLine(
+    { ...visit, service_key_snapshot: visit.service_key_snapshot || visit.service_key || null },
+    lines,
+  );
+  if (match.status !== 'matched' || !match.line) return null;
+  const quote = acceptedPricing(match.line, estimateDiscountContext(est));
+  if (!isQuoteUnitAllowed(quote, match.line, visit.is_recurring)) return null;
+  const feeFlags = estimateFeeFlags(est);
+  return {
+    amount: money(quote.amount),
+    proof_source: 'accepted_estimate',
+    stripped_setup_fee: feeFlags.strippedSetupFee,
+    stripped_card_fee: feeFlags.strippedCardFee,
+  };
 }
 
 function buildVisitIndexByCustomer(rows = []) {
@@ -309,7 +368,7 @@ function linkedEstimateAllowed(linkedEst, visit, custProps = []) {
   return visit.property_id == null || linkedEst.property_id == null || custProps.length <= 1;
 }
 
-function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new Map()) {
+function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new Map(), serviceIndex = null) {
   const custKey = String(visit.customer_id);
   const custEsts = estByCust.get(custKey) || [];
   const custProps = propsByCust.get(custKey) || [];
@@ -320,13 +379,7 @@ function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new M
     : custEsts.filter((e) => evidenceMatchesProperty(e.property_id, visit, custProps));
 
   for (const est of estPool) {
-    const estProof = extractProvenBasePrice({
-      estimateItems: getEstimateItems(est),
-      serviceKey,
-      serviceType: visit.service_type,
-      recurringPattern: visit.recurring_pattern,
-      isRecurring: visit.is_recurring,
-    });
+    const estProof = acceptedEstimateProof(est, visit, serviceIndex);
     if (estProof) return { proof: estProof, proofId: est.id };
   }
 
@@ -344,6 +397,11 @@ function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new M
         recurringPattern: inv.src_recurring_pattern || null,
         isRecurring: inv.src_is_recurring ?? null,
       },
+      invoiceMeta: {
+        discountAmount: inv.discount_amount,
+        subtotal: inv.subtotal,
+        total: inv.total,
+      },
     });
     if (proof) return { proof, proofId: inv.id };
   }
@@ -356,14 +414,15 @@ function isVisitMonthlyLane(row) {
   return resolveBillingLane(row).mode === 'monthly_membership';
 }
 
-async function processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, database, runId }) {
+async function processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, serviceIndex, database, runId, dryRun = false }) {
   if (visitPriceDecisionRecorded(visit)) return 'skip';
   if (hasAuthoritativeZeroPrice(visit.estimated_price, visit.primary_line_price)) return 'skip';
   if (isVisitMonthlyLane(visit)) return 'skip';
-  const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust);
+  const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust, serviceIndex);
   if (!resolved || !(resolved.proof.amount > 0)) return 'skip';
   const currentPrice = money(visit.estimated_price);
   if (currentPrice != null && Math.abs(currentPrice - resolved.proof.amount) < 0.01) return 'skip';
+  if (dryRun) return 'would_create';
 
   const res = await upsertProposal({
     rule_id: RULE_PRICE_FIX,
@@ -395,8 +454,8 @@ async function processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, 
   return res.inserted ? 'created' : 'duplicate';
 }
 
-async function scanBasePriceFixProposals({ runId = null, database = db, now = new Date() } = {}) {
-  if (!live()) return { created: 0, duplicates: 0, errors: 0, scanned: 0 };
+async function scanBasePriceFixProposals({ runId = null, database = db, now = new Date(), dryRun = false } = {}) {
+  if (!live()) return { created: 0, would_create: 0, duplicates: 0, errors: 0, scanned: 0 };
   const today = etDateString(now);
 
   const visits = await database('scheduled_services as s')
@@ -457,16 +516,16 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       'c.monthly_rate',
     );
 
-  if (!Array.isArray(visits) || !visits.length) return { created: 0, duplicates: 0, errors: 0, scanned: 0 };
+  if (!Array.isArray(visits) || !visits.length) return { created: 0, would_create: 0, duplicates: 0, errors: 0, scanned: 0 };
 
   const custIds = [...new Set(visits.map((v) => String(v.customer_id)))];
-  const [estimates, paidInvoices, activeProps] = await Promise.all([
+  const [estimates, paidInvoices, activeProps, catalog] = await Promise.all([
     database('estimates')
       .whereIn('customer_id', custIds)
       .where('status', 'accepted')
       .orderBy('accepted_at', 'desc')
       .orderBy('created_at', 'desc')
-      .select('id', 'customer_id', 'property_id', 'estimate_data'),
+      .select('id', 'customer_id', 'property_id', 'estimate_data', 'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier'),
     database('invoices as pi')
       .leftJoin('service_records as psr', 'psr.id', 'pi.service_record_id')
       .leftJoin('scheduled_services as pss', function joinSourceVisit() {
@@ -478,7 +537,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       .orderBy('pi.paid_at', 'desc')
       .orderBy('pi.created_at', 'desc')
       .select(
-        'pi.id', 'pi.customer_id', 'pi.line_items',
+        'pi.id', 'pi.customer_id', 'pi.line_items', 'pi.discount_amount', 'pi.subtotal', 'pi.total',
         'pss.property_id as property_id',
         'pss.service_key_snapshot as src_service_key',
         'pss.service_type as src_service_type',
@@ -489,20 +548,30 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       .whereIn('customer_id', custIds)
       .where({ active: true })
       .select('id', 'customer_id'),
+    database('services').select(
+      'id', 'service_key', 'name', 'short_name', 'category',
+      'billing_type', 'frequency', 'visits_per_year', 'default_duration_minutes',
+    ),
   ]);
 
+  const { indexServicesForSchedule } = require('../../routes/admin-customers')._private;
+  const serviceIndex = indexServicesForSchedule(catalog || []);
   const estByCust = buildVisitIndexByCustomer(estimates || []);
   const invByCust = buildVisitIndexByCustomer(paidInvoices || []);
   const propsByCust = buildVisitIndexByCustomer(activeProps || []);
 
   let created = 0;
+  let wouldCreate = 0;
   let duplicates = 0;
   let errors = 0;
 
   for (const visit of visits) {
     try {
-      const status = await processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, database, runId });
+      const status = await processVisitPriceFix(visit, {
+        estByCust, invByCust, propsByCust, serviceIndex, database, runId, dryRun,
+      });
       if (status === 'created') created += 1;
+      else if (status === 'would_create') wouldCreate += 1;
       else if (status === 'duplicate') duplicates += 1;
     } catch (err) {
       errors += 1;
@@ -510,19 +579,20 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
     }
   }
 
-  return { created, duplicates, errors, scanned: visits.length };
+  return { created, would_create: wouldCreate, duplicates, errors, scanned: visits.length };
 }
 
 async function runIntegrityPhase3Scan({ runId = null, database = db, now = new Date(), dryRun = false } = {}) {
-  if (!live()) return { skipped: 'gate_off', created: 0, duplicates: 0, errors: 0 };
-  if (dryRun) return { dry_run: true, created: 0, duplicates: 0, errors: 0 };
+  if (!live()) return { skipped: 'gate_off', created: 0, would_create: 0, duplicates: 0, errors: 0 };
   const { raiseTierBadgeBells } = require('../account-integrity-tier-button');
   const [priceFix, tierBells] = await Promise.all([
-    scanBasePriceFixProposals({ runId, database, now }),
-    raiseTierBadgeBells({ database, now }),
+    scanBasePriceFixProposals({ runId, database, now, dryRun }),
+    raiseTierBadgeBells({ database, now, dryRun }),
   ]);
   return {
+    dry_run: Boolean(dryRun),
     created: priceFix.created,
+    would_create: priceFix.would_create || 0,
     duplicates: priceFix.duplicates,
     errors: priceFix.errors,
     price_fix: priceFix,
@@ -597,15 +667,16 @@ function isRecordedProofStillLive(evidence, estimates, invoices) {
 }
 
 async function fetchPriceProofBundleUnderLock(trx, visit) {
-  const [svcRow, estimates, paidInvoices, activeProps] = await Promise.all([
-    visit.service_id && !visit.service_key_snapshot
-      ? trx('services').where({ id: visit.service_id }).first('service_key')
-      : null,
+  const [catalog, estimates, paidInvoices, activeProps] = await Promise.all([
+    trx('services').select(
+      'id', 'service_key', 'name', 'short_name', 'category',
+      'billing_type', 'frequency', 'visits_per_year', 'default_duration_minutes',
+    ),
     trx('estimates')
       .where({ customer_id: visit.customer_id, status: 'accepted' })
       .orderBy('accepted_at', 'desc')
       .orderBy('created_at', 'desc')
-      .select('id', 'customer_id', 'property_id', 'estimate_data'),
+      .select('id', 'customer_id', 'property_id', 'estimate_data', 'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier'),
     trx('invoices as pi')
       .leftJoin('service_records as psr', 'psr.id', 'pi.service_record_id')
       .leftJoin('scheduled_services as pss', function joinPaidSourceVisit() {
@@ -616,7 +687,7 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
       .orderBy('pi.paid_at', 'desc')
       .orderBy('pi.created_at', 'desc')
       .select(
-        'pi.id', 'pi.customer_id', 'pi.line_items',
+        'pi.id', 'pi.customer_id', 'pi.line_items', 'pi.discount_amount', 'pi.subtotal', 'pi.total',
         'pss.property_id as property_id',
         'pss.service_key_snapshot as src_service_key',
         'pss.service_type as src_service_type',
@@ -627,7 +698,7 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
       .where({ customer_id: visit.customer_id, active: true })
       .select('id', 'customer_id'),
   ]);
-  return { svcRow, estimates, paidInvoices, activeProps };
+  return { catalog: catalog || [], estimates, paidInvoices, activeProps };
 }
 
 async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurrent, targetPrice, today) {
@@ -649,14 +720,17 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
   ]);
   if (!isCustomerEligibleForPriceFix(customer) || existingInvoice || paidAddon) return false;
 
-  const { svcRow, estimates, paidInvoices, activeProps } = await fetchPriceProofBundleUnderLock(trx, visit);
+  const { catalog, estimates, paidInvoices, activeProps } = await fetchPriceProofBundleUnderLock(trx, visit);
   const evidence = parseJson(proposal.evidence, {});
   if (!isRecordedProofStillLive(evidence, estimates, paidInvoices)) return false;
+  const { indexServicesForSchedule } = require('../../routes/admin-customers')._private;
+  const svcMatch = visit.service_id ? catalog.find((r) => String(r.id) === String(visit.service_id)) : null;
   const resolved = resolveVisitPriceProof(
-    { ...visit, service_key: visit.service_key_snapshot || svcRow?.service_key || null },
+    { ...visit, service_key: visit.service_key_snapshot || svcMatch?.service_key || null },
     buildVisitIndexByCustomer(estimates || []),
     buildVisitIndexByCustomer(paidInvoices || []),
     buildVisitIndexByCustomer(activeProps || []),
+    indexServicesForSchedule(catalog),
   );
   return Boolean(resolved && money(resolved.proof.amount) === targetPrice);
 }
