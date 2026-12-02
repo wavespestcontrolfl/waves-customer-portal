@@ -14995,6 +14995,7 @@ const CallRecordingProcessor = {
             if (flexEligibility?.eligible) {
               v2FlexTimeCandidate = {
                 ...flexEligibility,
+                failedOpenFlags: routingResult.failedOpenFlags || [],
                 triageSnapshot: { extraction: v2Extraction, addressValidation, onFileAddress, unneededCards },
               };
               v2ApprovedExtraction = v2Extraction;
@@ -20684,6 +20685,13 @@ const CallRecordingProcessor = {
         extracted.appointment_confirmed = true;
         extracted.preferred_date_time = `${flexBookedSlot.date}T${flexBookedSlot.windowStart}:00`;
         hasSpecificTime = true;
+        const snap = v2FlexTimeCandidate.triageSnapshot;
+        for (const f of (v2FlexTimeCandidate.failedOpenFlags || []).filter((x) => !snap?.unneededCards?.has(x)).slice(0, 10)) {
+          await db('triage_items')
+            .insert(buildTriageItem({ callLogId: call.id, flag: f, extraction: snap?.extraction || v2ApprovedExtraction, severity: 'advisory', addressValidation: snap?.addressValidation, onFileAddress: snap?.onFileAddress }))
+            .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore()
+            .catch((e) => logger.warn(`[call-proc] flex advisory insert failed for ${maskSid(callSid)} (${f}): ${e.code || e.name || 'db_error'}`));
+        }
       } else {
         v2RoutingBlocked = true;
         const snap = v2FlexTimeCandidate.triageSnapshot;
@@ -20696,9 +20704,9 @@ const CallRecordingProcessor = {
             onFileAddress: snap?.onFileAddress,
             extraPayload: { flex_time_attempted: true, flex_time_reason: flexOutcome.reason },
           })).onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore()
+            .then(() => { flexFallbackCardFiled = true; })
             .catch((e) => logger.warn(`[call-proc] flex fallback triage insert failed for ${maskSid(callSid)}: ${e.code || e.name || 'db_error'}`));
         }
-        flexFallbackCardFiled = true;
       }
     }
     if (extracted.appointment_confirmed && extracted.preferred_date_time && customerId && hasSpecificTime && !canCreateAppointmentFromCall) {

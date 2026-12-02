@@ -133,6 +133,53 @@ describe('hasAgentCommitmentToBook & isFlexTimeCallEligible', () => {
       'Caller: Can you find a time tomorrow?\nAgent: I will pass the message along.',
     )).toBe(false);
 
+    const callerAskedSummary = makeFlexExtraction({
+      scheduling: {
+        status: 'requested',
+        preferred_time_of_day: 'any',
+        requested_date_range_start: '2026-12-01',
+        requested_date_range_end: '2026-12-02',
+        agent_committed_booking: null,
+        scheduling_notes_raw: 'Caller asked Waves to find a time.',
+      },
+      meta: { call_summary: 'Caller asked Waves to find a time.' },
+    });
+    expect(hasAgentCommitmentToBook(callerAskedSummary, 'Caller: Can you find a time?')).toBe(false);
+
+    const afternoonSubPhrase = makeFlexExtraction({
+      scheduling: {
+        status: 'requested',
+        preferred_time_of_day: null,
+        requested_date_range_start: '2026-12-02',
+        requested_date_range_end: '2026-12-02',
+        scheduling_notes_raw: 'Caller available any time in the afternoon; agent agreed to book.',
+      },
+    });
+    expect(isFlexTimeCallEligible({
+      extraction: afternoonSubPhrase,
+      routingResult: { allowed: false, reason: 'not_confirmed', schedulingStatus: 'requested' },
+      transcription: 'Agent: We will book you for the afternoon.',
+      callDateET: '2026-12-01',
+      addressValidation: { status: 'validated_accept', inServiceArea: true },
+    })).toMatchObject({ eligible: true, bounds: { dayStartHour: 12, dayEndHour: 17, label: 'afternoon' } });
+
+    const negatedMorning = makeFlexExtraction({
+      scheduling: {
+        status: 'requested',
+        preferred_time_of_day: null,
+        requested_date_range_start: '2026-12-02',
+        requested_date_range_end: '2026-12-02',
+        scheduling_notes_raw: 'Morning does not work; agent will book another day.',
+      },
+    });
+    expect(isFlexTimeCallEligible({
+      extraction: negatedMorning,
+      routingResult: { allowed: false, reason: 'not_confirmed', schedulingStatus: 'requested' },
+      transcription: 'Agent: We will book you.',
+      callDateET: '2026-12-01',
+      addressValidation: { status: 'validated_accept', inServiceArea: true },
+    })).toEqual({ eligible: false, reason: 'unsupported_time_of_day' });
+
     const noTimeWindow = makeFlexExtraction({
       scheduling: {
         status: 'requested',
@@ -319,6 +366,7 @@ describe('selectAutoDispatchSlotForFlexCall', () => {
       dateFrom: '2026-12-02',
       dateTo: '2026-12-02',
       preferredTimeOfDay: 'morning',
+      now: new Date('2026-12-01T17:00:00.000Z'),
       loadCapabilityMapFn: async () => { throw new Error('db down'); },
       makeCapabilityFnImpl: () => () => 'qualified',
     })).toEqual({ slot: null, reason: 'capability_load_failed' });

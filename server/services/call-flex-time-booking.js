@@ -33,9 +33,11 @@ const TIME_OF_DAY_WINDOWS = Object.freeze({
 // Conditional or tentative callback phrases that must hold for human triage instead of auto-booking.
 const CONDITIONAL_CALLBACK_RE = /\bif\s+(?:he|she|they)\s+feels?\s+like\b|\bcall\s+(?:you\s+)?back\s+if\b|\blet\s+me\s+check\s+(?:with|if|whether)\b|\bnot\s+sure\s+if\s+(?:we|he|she)\b|\bno\s+appointment\b|\bwithout\s+(?:a\s+)?book(?:ing)?\b/i;
 
-// Affirmative staff commitment phrases (checked on Agent turns, scheduling notes, or call summary; never raw Caller turns).
+// Affirmative staff commitment phrases + staff-attributed clause check for prose notes/summaries.
 const AFFIRMATIVE_BOOKING_RE = /\b(?:find\s+a\s+time|get\s+(?:a\s+tech(?:nician)?|someone)\s+out|send\s+(?:an?\s+)?(?:sms|text|email)?\s*confirmation|confirm(?:ation)?\s+within|book\s+(?:you|it|that|the)|schedule\s+(?:you|it|that|the)|put\s+you\s+on\s+(?:the\s+)?schedule|fit\s+you\s+in)\b/i;
+const STAFF_ATTR_CLAUSE_RE = /\b(?:agent|staff|tech(?:nician)?|waves|we|i)\s+(?:said|agreed|promised|committed|confirmed|will|would|offered\s+to)\b/i;
 const QUESTION_LEADING_RE = /\b(?:can\s+you|could\s+you|would\s+you|will\s+you|do\s+you)\b[^.?]*\?/i;
+const NEGATED_WINDOW_RE = /\b(?:not|no|except|avoid|never|can't|cannot|won't)\b[^.?!;\n]{0,30}\b(?:morning|afternoon)\b|\b(?:morning|afternoon)\b[^.?!;\n]{0,30}\b(?:does\s+not|doesn't|won't|not|no)\s+work\b/i;
 
 /** Map explicit `preferred_time_of_day` into strict hourly ET search bounds; missing/blank/unrecognized fails closed. */
 function timeOfDayBounds(preferredTimeOfDay) {
@@ -49,10 +51,13 @@ function inferBoundsFromScheduling(scheduling) {
   const direct = timeOfDayBounds(scheduling && scheduling.preferred_time_of_day);
   if (direct) return direct;
   const notes = String((scheduling && scheduling.scheduling_notes_raw) || '');
-  if (!notes) return null;
+  if (!notes || NEGATED_WINDOW_RE.test(notes)) return null;
+  const hasMorning = /\bmorning\b/i.test(notes);
+  const hasAfternoon = /\bafternoon\b/i.test(notes);
+  if (hasMorning && hasAfternoon) return TIME_OF_DAY_WINDOWS.any;
+  if (hasMorning) return TIME_OF_DAY_WINDOWS.morning;
+  if (hasAfternoon) return TIME_OF_DAY_WINDOWS.afternoon;
   if (/\b(?:all\s+day|any\s*time|whenever|open\s+schedule|flexible)\b/i.test(notes)) return TIME_OF_DAY_WINDOWS.any;
-  if (/\bmorning\b/i.test(notes)) return TIME_OF_DAY_WINDOWS.morning;
-  if (/\bafternoon\b/i.test(notes)) return TIME_OF_DAY_WINDOWS.afternoon;
   return null;
 }
 
@@ -87,7 +92,7 @@ function extractAgentTurnsText(transcription) {
   return agentLines.join(' ');
 }
 
-/** Verify Agent turns / notes reflect affirmative staff booking commitment rather than a caller question or conditional callback. */
+/** Verify Agent turns / staff-attributed notes reflect affirmative staff commitment rather than a caller request or conditional callback. */
 function hasAgentCommitmentToBook(extraction, transcription) {
   const scheduling = (extraction && extraction.scheduling) || {};
   if (scheduling.agent_committed_booking === false) return false;
@@ -97,8 +102,8 @@ function hasAgentCommitmentToBook(extraction, transcription) {
   if ([notesRaw, summaryRaw, transcriptText].some((t) => CONDITIONAL_CALLBACK_RE.test(t))) return false;
   if (scheduling.status === 'confirmed' || scheduling.agent_committed_booking === true) return true;
   const agentSpeech = extractAgentTurnsText(transcriptText);
-  const staffSources = [notesRaw, summaryRaw, agentSpeech].filter((t) => t && !QUESTION_LEADING_RE.test(t));
-  return staffSources.some((t) => AFFIRMATIVE_BOOKING_RE.test(t));
+  if (agentSpeech && !QUESTION_LEADING_RE.test(agentSpeech) && AFFIRMATIVE_BOOKING_RE.test(agentSpeech)) return true;
+  return [notesRaw, summaryRaw].some((t) => STAFF_ATTR_CLAUSE_RE.test(t) && AFFIRMATIVE_BOOKING_RE.test(t));
 }
 
 function isWaivedFlexFlag(flag, { aniPresent, confidenceTrusted, onFileTrust }) {
