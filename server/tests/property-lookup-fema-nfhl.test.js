@@ -195,10 +195,10 @@ describe('cache-hit backfill (#1698 review P2)', () => {
   const cachedRow = (recordOverrides = {}) => ({
     property_record: {
       formattedAddress: '123 Test St, Bradenton, FL',
-      // Pin the audit key so the house-number-audit backfill (its own suite:
-      // property-lookup-address-audit.test.js) never fires inside these
-      // FEMA-focused fixtures.
+      // Pin the audit & water-GIS keys so sibling backfills (tested in their own
+      // suites) never fire inside these FEMA-focused fixtures.
       _addressAudit: null,
+      _waterGis: null,
       squareFootage: 1800,
       lotSize: 9000,
       stories: 1,

@@ -47,6 +47,7 @@ const {
   lookupPropertyTypeIsTrustworthy,
   poolFeaturesAreRecordBacked,
   poolCageIsRecordBacked,
+  waterIsRecordBacked,
 } = require('./lookup-confidence');
 const { fourSizeOf, twoSizeOf, isHeldFourSize } = require('./property-lookup/cage-sizes');
 const { unitAnywhereOnLine } = require('../utils/address-normalizer');
@@ -178,6 +179,14 @@ function trustedCountyPestPhotoFacts(lookup) {
   return pestPhotoFactsFor(enriched, lookup) || null;
 }
 
+function trustedCountyWaterFeature(enriched) {
+  if (!waterIsRecordBacked(enriched)) return {};
+  const water = String(enriched.nearWater ?? enriched.waterProximity ?? '').trim().toUpperCase();
+  const isNear = enriched.hasDock === true
+    || (Boolean(water) && !['NONE', 'NO', 'FALSE', 'UNKNOWN'].includes(water));
+  return isNear ? { nearWater: true } : {};
+}
+
 function trustedCountyFeatures(lookup) {
   const enriched = lookup?.enriched;
   if (!enriched || typeof enriched !== 'object' || hasGlobalVerifyFlag(enriched)) return null;
@@ -185,6 +194,7 @@ function trustedCountyFeatures(lookup) {
   const out = {
     ...trustedCountyPoolCageFeatures(enriched, featuresTrusted),
     ...trustedSharedPhotoFacts(enriched, lookup?.aiAnalysis, featuresTrusted),
+    ...trustedCountyWaterFeature(enriched),
     ...(enriched.hasAttachedGarage === true ? { attachedGarage: true } : {}),
   };
   return Object.keys(out).length ? out : null;

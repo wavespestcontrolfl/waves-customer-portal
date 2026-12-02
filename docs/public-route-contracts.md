@@ -6336,18 +6336,23 @@ with no pool) is treated as a patio/lanai rather than a pool cage (matches Admin
 Customer Portal, and Call Draft), and a cache re-read `poolCage: "YES"` without
 `pool: "YES"` is not inherited. Explicit visitor pool-cage quick-taps that omit
 `pool: "NO"` continue to price as a pool cage.
-Mosquito yard-touching water inputs (owner 2026-12-01, "mosquito flat 10"):
+Water proximity and dock inputs (owner 2026-12-01, "mosquito flat 10" + "gis 50ft"):
 `/api/public/quote/calculate` reads optional `waterProximity`, `waterDistance`,
-and `hasDock` from the server's cache-only lookup re-read (`trustedTurf`) first,
-and falls back to `enrichedProfile.waterProximity`, `enrichedProfile.waterDistance`,
-and `enrichedProfile.hasDock` only when the cache re-read carries no water
-classification (server lookup owns all three fields atomically so a client
-payload cannot mix a spoofed `waterDistance` onto a server-read waterfront
-parcel). New Mosquito quotes retire the graduated water multiplier and irrigation
-factor and apply a flat `+10%` only when water touches the yard (`ON_PROPERTY` /
-`ADJACENT` or county `hasDock: true`); saved pre-2026-12-01 quotes replay
-unchanged via the server-derived `legacyMosquitoWaterFlat` stamp. No new route,
-auth change, rate-limit change, response key, or PII exposure.
+and `hasDock` from the server's cache-only lookup re-read (`trustedTurf`, backed
+by county-recorded docks and Florida's SWFWMD 2023 50-ft parcel-edge water/wetland
+GIS layer, with AI vision fallback only if GIS was unavailable) first, and falls
+back to `enrichedProfile.waterProximity`, `enrichedProfile.waterDistance`, and
+`enrichedProfile.hasDock` only when the cache re-read carries no water
+classification or dock (server lookup owns all three fields atomically so a
+client payload cannot mix a spoofed `waterDistance` onto a server-read waterfront
+parcel). Both General Pest (`features.nearWater`, `+$3/visit` when a dock or
+non-`NONE` water proximity is present, matching Admin, Customer Portal, and Call
+Drafts) and Mosquito (flat `+10%` only when water touches the yard — `ON_PROPERTY`
+/ `ADJACENT` or county `hasDock: true`; graduated water multiplier and irrigation
+retired) derive from this same resolved signal; saved pre-2026-12-01 quotes replay
+unchanged via the server-derived `legacyMosquitoWaterFlat` stamp and frozen
+stored inputs. No new route, auth change, rate-limit change, response key, or PII
+exposure.
 Returning customer setup fee (`GATE_RETURNING_SETUP_FEE_GAP`, owner
 2026-11-24, "make this a rule"; dark by default;
 `server/services/returning-setup-fee-waiver.js`): gate on, a contact the

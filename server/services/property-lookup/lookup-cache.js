@@ -354,6 +354,7 @@ function verifiedOverridesOfRow(row) {
 // whitelist means no caller-supplied text ever reaches SQL.
 const EVIDENCE_BACKFILL_KEYS = {
   _floodZone: "NOT (property_record \? '_floodZone')",
+  _waterGis: "NOT (property_record \? '_waterGis')",
   _poolPermits: "NOT (property_record \? '_poolPermits')",
   _addressAudit: "NOT (property_record \? '_addressAudit')",
   // A suite stamp REPLACES an absent or aged-out one — freshness is
@@ -408,6 +409,10 @@ async function attachEvidenceToCachedLookup(address, key, value) {
 
 async function attachFloodZoneToCachedLookup(address, floodZone) {
   return attachEvidenceToCachedLookup(address, '_floodZone', floodZone);
+}
+
+async function attachWaterGisToCachedLookup(address, waterGis) {
+  return attachEvidenceToCachedLookup(address, '_waterGis', waterGis);
 }
 
 async function attachPoolPermitsToCachedLookup(address, poolPermits) {
@@ -729,6 +734,7 @@ module.exports = {
   verifiedOverridesOfRow,
   isCacheDisabled,
   attachFloodZoneToCachedLookup,
+  attachWaterGisToCachedLookup,
   attachPoolPermitsToCachedLookup,
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
