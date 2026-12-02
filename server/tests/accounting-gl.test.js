@@ -1162,6 +1162,186 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
     expect(preview.expenses.errors).toEqual([]);
   });
 
+  test('Statement of Cash Flows excludes owner-paid contributed expenses from operating and financing cash flows per ASC 230', () => {
+    const accounts = makeSyntheticAccounts();
+    const byCode = new Map(accounts.map((a) => [a.code, a]));
+    const officeId = byCode.get(SYSTEM_CODES.OPEX_OFFICE_EXPENSES).id;
+    const utilId = byCode.get(SYSTEM_CODES.OPEX_UTILITIES).id;
+    const equityId = byCode.get(SYSTEM_CODES.OWNER_EQUITY).id;
+    const drawsId = byCode.get(SYSTEM_CODES.OWNER_DRAWS).id;
+    const checkingId = byCode.get(SYSTEM_CODES.CHECKING_PRIMARY).id;
+
+    // 1. Pure owner-paid $249.99 office expense (DR 6300 / CR 3000): $0 operating, $0 financing, 1 disclosure
+    const ownerPaidEntry = [
+      { entry_id: 'je-op-1', entry_date: '2026-10-22', memo: 'Costco monitor', account_id: officeId, debit_cents: 24999, credit_cents: 0 },
+      { entry_id: 'je-op-1', entry_date: '2026-10-22', memo: 'Costco monitor', account_id: equityId, debit_cents: 0, credit_cents: 24999 },
+    ];
+    const ownerPaidSums = new Map([
+      [officeId, { debitCents: 24999, creditCents: 0 }],
+      [equityId, { debitCents: 0, creditCents: 24999 }],
+    ]);
+    const opCf = computeCashFlowStatement(accounts, ownerPaidSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: ownerPaidEntry,
+    });
+    expect(opCf.operating.net_income_cents).toBe(-24999);
+    expect(opCf.operating.owner_contributed_expense_adjustment_cents).toBe(24999);
+    expect(opCf.operating.total_cents).toBe(0);
+    expect(opCf.financing.items).toEqual([]);
+    expect(opCf.financing.total_cents).toBe(0);
+    expect(opCf.non_cash_investing_financing).toEqual([
+      expect.objectContaining({ entry_id: 'je-op-1', amount_cents: 24999 }),
+    ]);
+    expect(opCf.summary.net_cash_change_cents).toBe(0);
+    expect(opCf.summary.reconciles_to_cash).toBe(true);
+
+    // 2. Shared-bill owner-paid expense (DR 6500 $60 / DR 3100 $40 / CR 3000 $100): $0 operating, $0 financing
+    const sharedOwnerEntry = [
+      { entry_id: 'je-op-2', entry_date: '2026-10-23', memo: 'Shared bill personal card', account_id: utilId, debit_cents: 6000, credit_cents: 0 },
+      { entry_id: 'je-op-2', entry_date: '2026-10-23', memo: 'Shared bill personal card', account_id: drawsId, debit_cents: 4000, credit_cents: 0 },
+      { entry_id: 'je-op-2', entry_date: '2026-10-23', memo: 'Shared bill personal card', account_id: equityId, debit_cents: 0, credit_cents: 10000 },
+    ];
+    const sharedOwnerSums = new Map([
+      [utilId, { debitCents: 6000, creditCents: 0 }],
+      [drawsId, { debitCents: 4000, creditCents: 0 }],
+      [equityId, { debitCents: 0, creditCents: 10000 }],
+    ]);
+    const sharedOwnerCf = computeCashFlowStatement(accounts, sharedOwnerSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: sharedOwnerEntry,
+    });
+    expect(sharedOwnerCf.operating.total_cents).toBe(0);
+    expect(sharedOwnerCf.financing.items).toEqual([]);
+    expect(sharedOwnerCf.financing.total_cents).toBe(0);
+    expect(sharedOwnerCf.summary.reconciles_to_cash).toBe(true);
+
+    // 3. Bank-paid shared bill (DR 6500 $60 / DR 3100 $40 / CR 1010 Checking $100) stays true cash flow: -$60 operating, -$40 financing
+    const bankSharedEntry = [
+      { entry_id: 'je-bank-1', entry_date: '2026-10-24', memo: 'Verizon shared bill', account_id: utilId, debit_cents: 6000, credit_cents: 0 },
+      { entry_id: 'je-bank-1', entry_date: '2026-10-24', memo: 'Verizon shared bill', account_id: drawsId, debit_cents: 4000, credit_cents: 0 },
+      { entry_id: 'je-bank-1', entry_date: '2026-10-24', memo: 'Verizon shared bill', account_id: checkingId, debit_cents: 0, credit_cents: 10000 },
+    ];
+    const bankSharedSums = new Map([
+      [utilId, { debitCents: 6000, creditCents: 0 }],
+      [drawsId, { debitCents: 4000, creditCents: 0 }],
+      [checkingId, { debitCents: 0, creditCents: 10000 }],
+    ]);
+    const bankSharedCf = computeCashFlowStatement(accounts, bankSharedSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: bankSharedEntry,
+    });
+    expect(bankSharedCf.operating.owner_contributed_expense_adjustment_cents).toBe(0);
+    expect(bankSharedCf.operating.total_cents).toBe(-6000);
+    expect(bankSharedCf.financing.total_cents).toBe(-4000);
+    expect(bankSharedCf.summary.net_cash_change_cents).toBe(-10000);
+    expect(bankSharedCf.summary.reconciles_to_cash).toBe(true);
+
+    // 4. Mixed cash + owner-paid expense (DR 6300 $100 / CR 1010 $40 / CR 3000 $60): -$40 operating, $0 financing
+    const mixedEntry = [
+      { entry_id: 'je-mix-1', entry_date: '2026-10-25', memo: 'Split cash + owner', account_id: officeId, debit_cents: 10000, credit_cents: 0 },
+      { entry_id: 'je-mix-1', entry_date: '2026-10-25', memo: 'Split cash + owner', account_id: checkingId, debit_cents: 0, credit_cents: 4000 },
+      { entry_id: 'je-mix-1', entry_date: '2026-10-25', memo: 'Split cash + owner', account_id: equityId, debit_cents: 0, credit_cents: 6000 },
+    ];
+    const mixedSums = new Map([
+      [officeId, { debitCents: 10000, creditCents: 0 }],
+      [checkingId, { debitCents: 0, creditCents: 4000 }],
+      [equityId, { debitCents: 0, creditCents: 6000 }],
+    ]);
+    const mixedCf = computeCashFlowStatement(accounts, mixedSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: mixedEntry,
+    });
+    expect(mixedCf.operating.owner_contributed_expense_adjustment_cents).toBe(6000);
+    expect(mixedCf.operating.total_cents).toBe(-4000);
+    expect(mixedCf.financing.total_cents).toBe(0);
+    expect(mixedCf.summary.net_cash_change_cents).toBe(-4000);
+    expect(mixedCf.summary.reconciles_to_cash).toBe(true);
+
+    // 5. Reversal of owner-paid expense cancels out to $0 operating and $0 financing
+    const revEntry = [
+      ...ownerPaidEntry,
+      { entry_id: 'je-op-rev', entry_date: '2026-10-26', memo: 'Reversal Costco monitor', account_id: equityId, debit_cents: 24999, credit_cents: 0 },
+      { entry_id: 'je-op-rev', entry_date: '2026-10-26', memo: 'Reversal Costco monitor', account_id: officeId, debit_cents: 0, credit_cents: 24999 },
+    ];
+    const revSums = new Map([
+      [officeId, { debitCents: 24999, creditCents: 24999 }],
+      [equityId, { debitCents: 24999, creditCents: 24999 }],
+    ]);
+    const revCf = computeCashFlowStatement(accounts, revSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: revEntry,
+    });
+    expect(revCf.operating.owner_contributed_expense_adjustment_cents).toBe(0);
+    expect(revCf.operating.total_cents).toBe(0);
+    expect(revCf.financing.total_cents).toBe(0);
+    expect(revCf.summary.reconciles_to_cash).toBe(true);
+
+    // 6. Previously synced expense (DR 6300 $100 / CR 1010 $100) + same-period sync delta
+    //    correction (DR 1010 $100 / CR 3000 $100) grouped by source_type='expense' + source_id
+    //    produces $0 operating, $0 financing, $100 noncash disclosure
+    const correctedLines = [
+      { entry_id: 'je-orig', source_type: 'expense', source_id: 'exp-reclass-1', entry_date: '2026-10-10', memo: 'Original expense', account_id: officeId, debit_cents: 10000, credit_cents: 0 },
+      { entry_id: 'je-orig', source_type: 'expense', source_id: 'exp-reclass-1', entry_date: '2026-10-10', memo: 'Original expense', account_id: checkingId, debit_cents: 0, credit_cents: 10000 },
+      { entry_id: 'je-adj', source_type: 'expense', source_id: 'exp-reclass-1', entry_date: '2026-10-15', memo: 'Reclass to owner_paid', account_id: checkingId, debit_cents: 10000, credit_cents: 0 },
+      { entry_id: 'je-adj', source_type: 'expense', source_id: 'exp-reclass-1', entry_date: '2026-10-15', memo: 'Reclass to owner_paid', account_id: equityId, debit_cents: 0, credit_cents: 10000 },
+    ];
+    const correctedSums = new Map([
+      [officeId, { debitCents: 10000, creditCents: 0 }],
+      [checkingId, { debitCents: 10000, creditCents: 10000 }],
+      [equityId, { debitCents: 0, creditCents: 10000 }],
+    ]);
+    const correctedCf = computeCashFlowStatement(accounts, correctedSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: correctedLines,
+    });
+    expect(correctedCf.operating.net_income_cents).toBe(-10000);
+    expect(correctedCf.operating.owner_contributed_expense_adjustment_cents).toBe(10000);
+    expect(correctedCf.operating.total_cents).toBe(0);
+    expect(correctedCf.financing.items).toEqual([]);
+    expect(correctedCf.financing.total_cents).toBe(0);
+    expect(correctedCf.non_cash_investing_financing).toEqual([
+      expect.objectContaining({ amount_cents: 10000 }),
+    ]);
+    expect(correctedCf.summary.reconciles_to_cash).toBe(true);
+
+    // 7. Split owner-paid purchase combining fixed asset ($900 equipment) and expense ($100 supplies)
+    //    against $1,000 owner equity: $0 operating, $0 investing, $0 financing, $1,000 disclosure
+    const equipId = byCode.get(SYSTEM_CODES.FIXED_ASSETS_EQUIPMENT).id;
+    const suppliesId = byCode.get(SYSTEM_CODES.COGS_CHEMICALS_SUPPLIES).id;
+    const splitOwnerEntry = [
+      { entry_id: 'je-split-1', entry_date: '2026-10-27', memo: 'Owner-paid equipment + supplies', account_id: equipId, debit_cents: 90000, credit_cents: 0 },
+      { entry_id: 'je-split-1', entry_date: '2026-10-27', memo: 'Owner-paid equipment + supplies', account_id: suppliesId, debit_cents: 10000, credit_cents: 0 },
+      { entry_id: 'je-split-1', entry_date: '2026-10-27', memo: 'Owner-paid equipment + supplies', account_id: equityId, debit_cents: 0, credit_cents: 100000 },
+    ];
+    const splitOwnerSums = new Map([
+      [equipId, { debitCents: 90000, creditCents: 0 }],
+      [suppliesId, { debitCents: 10000, creditCents: 0 }],
+      [equityId, { debitCents: 0, creditCents: 100000 }],
+    ]);
+    const splitOwnerCf = computeCashFlowStatement(accounts, splitOwnerSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: splitOwnerEntry,
+    });
+    expect(splitOwnerCf.operating.net_income_cents).toBe(-10000);
+    expect(splitOwnerCf.operating.owner_contributed_expense_adjustment_cents).toBe(10000);
+    expect(splitOwnerCf.operating.total_cents).toBe(0);
+    expect(splitOwnerCf.investing.items).toEqual([]);
+    expect(splitOwnerCf.investing.total_cents).toBe(0);
+    expect(splitOwnerCf.financing.items).toEqual([]);
+    expect(splitOwnerCf.financing.total_cents).toBe(0);
+    expect(splitOwnerCf.non_cash_investing_financing).toEqual([
+      expect.objectContaining({ entry_id: 'je-split-1', amount_cents: 100000 }),
+    ]);
+    expect(splitOwnerCf.summary.reconciles_to_cash).toBe(true);
+  });
+
   test('payer statement receipts allocate A/R across child invoices and unused deposit refunds clear 2300 without P&L hit', () => {
     const cust1 = '00000000-0000-4000-8000-000000000101';
     const cust2 = '00000000-0000-4000-8000-000000000102';

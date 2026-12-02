@@ -284,30 +284,115 @@ function allocateProportionalAdjustment(accountDeltas, totalAdjustmentCents, tar
   }
 }
 
+function addMapDelta(map, key, delta) {
+  if (delta !== 0) map.set(key, (map.get(key) || 0) + delta);
+}
+
 function accumulateFixedAssetEntryLine(rec, acct, row) {
   if (!acct) return;
   const dr = Math.trunc(Number(row.debit_cents) || 0);
   const cr = Math.trunc(Number(row.credit_cents) || 0);
   if (INCOME_STATEMENT_TYPES.has(acct.account_type)) {
     rec.hasIncomeLine = true;
-    const incomeEffect = acct.account_type === 'revenue' ? (cr - dr) : (dr - cr) * -1;
-    rec.incomeDelta += incomeEffect;
+    rec.incomeDelta += cr - dr;
     return;
   }
   const signed = sectionSignedBalanceCents(acct, dr, cr);
   if (signed === 0) return;
-  if (acct.account_type === 'asset' && CASH_SUB_TYPES.has(acct.sub_type)) {
-    rec.cashDelta += signed;
-  } else if (acct.account_type === 'asset' && acct.sub_type === 'fixed_asset') {
-    rec.fixedByAcct.set(acct.id, (rec.fixedByAcct.get(acct.id) || 0) + signed);
-    rec.fixedTotal += signed;
-  } else if (acct.account_type === 'asset' && acct.sub_type === 'accum_depreciation') {
-    rec.accumDeprByAcct.set(acct.id, (rec.accumDeprByAcct.get(acct.id) || 0) + signed);
-    rec.accumDeprTotal += signed;
-  } else if (acct.account_type === 'liability' || acct.account_type === 'equity') {
-    rec.counterpartByAcct.set(acct.id, (rec.counterpartByAcct.get(acct.id) || 0) + signed);
-    rec.counterpartTotal += signed;
+  if (acct.account_type === 'asset') {
+    if (CASH_SUB_TYPES.has(acct.sub_type)) rec.cashDelta += signed;
+    else if (acct.sub_type === 'fixed_asset') { addMapDelta(rec.fixedByAcct, acct.id, signed); rec.fixedTotal += signed; }
+    else if (acct.sub_type === 'accum_depreciation') { addMapDelta(rec.accumDeprByAcct, acct.id, signed); rec.accumDeprTotal += signed; }
+    else addMapDelta(rec.otherByAcct, acct.id, signed);
+    return;
   }
+  addMapDelta(rec.counterpartByAcct, acct.id, signed);
+  rec.counterpartTotal += signed;
+  if (acct.account_type === 'equity') {
+    addMapDelta(rec.equityByAcct, acct.id, signed);
+  } else {
+    addMapDelta(rec.liabilityByAcct, acct.id, signed);
+    addMapDelta(rec.otherByAcct, acct.id, signed);
+  }
+}
+
+function collectSameSignEntries(map, sign) {
+  const matched = new Map();
+  let total = 0;
+  for (const [acctId, delta] of map.entries()) {
+    if (delta !== 0 && Math.sign(delta) === sign) {
+      matched.set(acctId, delta);
+      total += delta;
+    }
+  }
+  return { matched, total };
+}
+
+function applyFixedAssetAcquisitionAdjustment(rec, adjustmentsByAccountId) {
+  if (rec.fixedTotal === 0) return 0;
+  const neededSign = Math.sign(rec.fixedTotal);
+  const liab = collectSameSignEntries(rec.liabilityByAcct, neededSign);
+  const eq = collectSameSignEntries(rec.equityByAcct, neededSign);
+  const sameSignTotal = liab.total + eq.total;
+  if (sameSignTotal === 0) return 0;
+
+  const cashAbsorbed = Math.sign(rec.cashDelta) === neededSign
+    ? Math.min(Math.abs(sameSignTotal), Math.abs(rec.cashDelta))
+    : 0;
+  const offsetAbs = Math.min(Math.abs(rec.fixedTotal), Math.abs(sameSignTotal) - cashAbsorbed);
+  if (offsetAbs <= 0) return 0;
+
+  const offset = neededSign * offsetAbs;
+  allocateProportionalAdjustment(rec.fixedByAcct, -offset, adjustmentsByAccountId);
+  rec.fixedTotal -= offset;
+
+  // Allocate liability counterparts (e.g. equipment loan) first so remaining equity can
+  // still offset any expense portion in a split equipment+expense owner-paid entry.
+  const liabShareAbs = Math.min(offsetAbs, Math.abs(liab.total));
+  if (liabShareAbs > 0) {
+    const liabAdj = new Map();
+    allocateProportionalAdjustment(liab.matched, -(neededSign * liabShareAbs), liabAdj);
+    for (const [acctId, adj] of liabAdj.entries()) {
+      adjustmentsByAccountId.set(acctId, (adjustmentsByAccountId.get(acctId) || 0) + adj);
+      rec.otherByAcct.set(acctId, (rec.otherByAcct.get(acctId) || 0) + adj);
+    }
+  }
+  const eqShareAbs = offsetAbs - liabShareAbs;
+  if (eqShareAbs > 0) {
+    const eqAdj = new Map();
+    allocateProportionalAdjustment(eq.matched, -(neededSign * eqShareAbs), eqAdj);
+    for (const [acctId, adj] of eqAdj.entries()) {
+      adjustmentsByAccountId.set(acctId, (adjustmentsByAccountId.get(acctId) || 0) + adj);
+      rec.equityByAcct.set(acctId, (rec.equityByAcct.get(acctId) || 0) + adj);
+    }
+  }
+  return offsetAbs;
+}
+
+function applyNonCashEquityIncomeAdjustment(rec, adjustmentsByAccountId) {
+  if (!rec.hasIncomeLine || rec.accumDeprTotal !== 0) return { addbackCents: 0, disclosedCents: 0 };
+  const hasNonZeroEquity = [...rec.equityByAcct.values()].some((d) => d !== 0);
+  if (!hasNonZeroEquity) return { addbackCents: 0, disclosedCents: 0 };
+
+  const hasNetOther = [...rec.otherByAcct.values()].some((d) => d !== 0);
+  if (rec.cashDelta === 0 && rec.fixedTotal === 0 && !hasNetOther) {
+    for (const [acctId, delta] of rec.equityByAcct.entries()) {
+      if (delta !== 0) adjustmentsByAccountId.set(acctId, (adjustmentsByAccountId.get(acctId) || 0) - delta);
+    }
+    return { addbackCents: -rec.incomeDelta, disclosedCents: Math.abs(rec.incomeDelta) };
+  }
+  if (rec.incomeDelta === 0) return { addbackCents: 0, disclosedCents: 0 };
+  const neededSign = Math.sign(-rec.incomeDelta);
+  const eq = collectSameSignEntries(rec.equityByAcct, neededSign);
+  if (eq.total === 0) return { addbackCents: 0, disclosedCents: 0 };
+  const cashAbsorbed = Math.sign(rec.cashDelta) === neededSign
+    ? Math.min(Math.abs(eq.total), Math.abs(rec.cashDelta))
+    : 0;
+  const offsetAbs = Math.min(Math.abs(rec.incomeDelta), Math.abs(eq.total) - cashAbsorbed);
+  if (offsetAbs <= 0) return { addbackCents: 0, disclosedCents: 0 };
+  const offset = neededSign * offsetAbs;
+  allocateProportionalAdjustment(eq.matched, -offset, adjustmentsByAccountId);
+  return { addbackCents: offset, disclosedCents: offsetAbs };
 }
 
 function applyFixedAssetDisposalAdjustment(rec, adjustmentsByAccountId, disclosures) {
@@ -340,26 +425,39 @@ function applyFixedAssetDisposalAdjustment(rec, adjustmentsByAccountId, disclosu
 }
 
 /**
- * Pure: analyze fixed-asset journal entries per ASC 230 to:
+ * Pure: analyze noncash fixed-asset and equity-contributed expense journal entries per ASC 230 to:
  * 1. Exclude noncash financed/contributed fixed-asset acquisitions from investing & financing flows
  *    and surface them in non_cash_investing_financing disclosures.
  * 2. Separate fixed-asset disposals/sales from depreciation and acquisition deltas, removing
  *    disposal gains/losses from operating income and reporting actual disposal proceeds under investing.
+ * 3. Exclude noncash owner-contributed expenses (DR Expense / CR Equity) from operating & financing
+ *    cash flows and surface them in non_cash_investing_financing disclosures.
  */
 function computeFixedAssetCashFlowAdjustments(accounts, fixedAssetEntryLines) {
   const adjustmentsByAccountId = new Map();
   const disclosures = [];
   let disposalGainLossAddbackCents = 0;
   let disposalProceedsCents = 0;
+  let ownerContributedExpenseAddbackCents = 0;
 
   if (!Array.isArray(fixedAssetEntryLines) || !fixedAssetEntryLines.length) {
-    return { adjustmentsByAccountId, disclosures, disposalGainLossAddbackCents, disposalProceedsCents };
+    return {
+      adjustmentsByAccountId,
+      disclosures,
+      disposalGainLossAddbackCents,
+      disposalProceedsCents,
+      ownerContributedExpenseAddbackCents,
+    };
   }
 
   const acctById = new Map(accounts.map((a) => [a.id, a]));
   const byEntry = new Map();
   for (const row of fixedAssetEntryLines) {
-    const key = String(row.entry_id);
+    // Group linked expense entries + sync delta corrections in the same period so a
+    // checking-to-equity reclassification nets out cash and exposes the noncash expense.
+    const key = row.source_type === 'expense' && row.source_id
+      ? `expense:${row.source_id}`
+      : String(row.entry_id);
     let rec = byEntry.get(key);
     if (!rec) {
       rec = {
@@ -372,6 +470,9 @@ function computeFixedAssetCashFlowAdjustments(accounts, fixedAssetEntryLines) {
         fixedByAcct: new Map(),
         accumDeprByAcct: new Map(),
         counterpartByAcct: new Map(),
+        liabilityByAcct: new Map(),
+        equityByAcct: new Map(),
+        otherByAcct: new Map(),
         fixedTotal: 0,
         accumDeprTotal: 0,
         counterpartTotal: 0,
@@ -388,28 +489,34 @@ function computeFixedAssetCashFlowAdjustments(accounts, fixedAssetEntryLines) {
       disposalProceedsCents += disp.disposalProceedsCents;
       continue;
     }
-    if (rec.hasIncomeLine || rec.fixedTotal === 0 || rec.counterpartTotal === 0) continue;
-    if (Math.sign(rec.fixedTotal) !== Math.sign(rec.counterpartTotal)) continue;
-    const offset = Math.sign(rec.fixedTotal) * Math.min(Math.abs(rec.fixedTotal), Math.abs(rec.counterpartTotal));
-    if (offset === 0) continue;
-
-    allocateProportionalAdjustment(rec.fixedByAcct, -offset, adjustmentsByAccountId);
-    allocateProportionalAdjustment(rec.counterpartByAcct, -offset, adjustmentsByAccountId);
-    disclosures.push({
-      entry_id: rec.entry_id,
-      entry_date: rec.entry_date,
-      memo: rec.memo,
-      amount_cents: Math.abs(offset),
-    });
+    const fixedDisclosed = applyFixedAssetAcquisitionAdjustment(rec, adjustmentsByAccountId);
+    const eqAdj = applyNonCashEquityIncomeAdjustment(rec, adjustmentsByAccountId);
+    ownerContributedExpenseAddbackCents += eqAdj.addbackCents;
+    const totalDisclosed = fixedDisclosed + eqAdj.disclosedCents;
+    if (totalDisclosed > 0) {
+      disclosures.push({
+        entry_id: rec.entry_id,
+        entry_date: rec.entry_date,
+        memo: rec.memo,
+        amount_cents: totalDisclosed,
+      });
+    }
   }
 
-  return { adjustmentsByAccountId, disclosures, disposalGainLossAddbackCents, disposalProceedsCents };
+  return {
+    adjustmentsByAccountId,
+    disclosures,
+    disposalGainLossAddbackCents,
+    disposalProceedsCents,
+    ownerContributedExpenseAddbackCents,
+  };
 }
 
 /**
  * Pure: Indirect Statement of Cash Flows over [from, to].
  * Reconciles Net Income -> Operating -> Investing -> Financing -> Ending Cash,
- * separating fixed-asset disposals and excluding noncash acquisitions per ASC 230.
+ * separating fixed-asset disposals and excluding noncash acquisitions & owner-contributed
+ * expenses per ASC 230.
  */
 function computeCashFlowStatement(accounts, periodSums, openingSums, { from, to, nonCashEntries = [] } = {}) {
   const pnl = computeProfitAndLoss(accounts, periodSums, { from, to, basis: 'accrual' });
@@ -419,6 +526,7 @@ function computeCashFlowStatement(accounts, periodSums, openingSums, { from, to,
     disclosures,
     disposalGainLossAddbackCents,
     disposalProceedsCents,
+    ownerContributedExpenseAddbackCents,
   } = computeFixedAssetCashFlowAdjustments(accounts, nonCashEntries);
 
   let beginningCashCents = 0;
@@ -469,6 +577,7 @@ function computeCashFlowStatement(accounts, periodSums, openingSums, { from, to,
   }
 
   const operatingCashCents = netIncomeCents + nonCashDepreciationCents + disposalGainLossAddbackCents
+    + ownerContributedExpenseAddbackCents
     + workingCapital.reduce((s, r) => s + r.amount_cents, 0);
   const investingCashCents = investing.reduce((s, r) => s + r.amount_cents, 0);
   const financingCashCents = financing.reduce((s, r) => s + r.amount_cents, 0);
@@ -482,6 +591,7 @@ function computeCashFlowStatement(accounts, periodSums, openingSums, { from, to,
       net_income_cents: netIncomeCents,
       depreciation_addback_cents: nonCashDepreciationCents,
       disposal_gain_loss_adjustment_cents: disposalGainLossAddbackCents,
+      owner_contributed_expense_adjustment_cents: ownerContributedExpenseAddbackCents,
       working_capital: workingCapital,
       total_cents: operatingCashCents,
     },
@@ -1119,16 +1229,50 @@ async function getCashFlowStatement({ from = null, to = null, conn = db } = {}) 
         .where('e.status', 'posted')
         .whereBetween('e.entry_date', [start, end])
         .whereIn('e.basis_scope', ['both', 'accrual_only'])
-        .whereExists(function touchesFixedAsset() {
-          this.select(conn.raw('1'))
-            .from('gl_journal_lines as fl')
-            .join('gl_accounts as fa', 'fa.id', 'fl.account_id')
-            .whereRaw('fl.entry_id = e.id')
-            .where('fa.account_type', 'asset')
-            .where('fa.sub_type', 'fixed_asset');
+        .where(function nonCashCandidates() {
+          this.whereExists(function touchesFixedAsset() {
+            this.select(conn.raw('1'))
+              .from('gl_journal_lines as fl')
+              .join('gl_accounts as fa', 'fa.id', 'fl.account_id')
+              .whereRaw('fl.entry_id = e.id')
+              .where('fa.account_type', 'asset')
+              .where('fa.sub_type', 'fixed_asset');
+          }).orWhere(function touchesEquityAndIncome() {
+            this.whereExists(function touchesEquity() {
+              this.select(conn.raw('1'))
+                .from('gl_journal_lines as el')
+                .join('gl_accounts as ea', 'ea.id', 'el.account_id')
+                .whereRaw('el.entry_id = e.id')
+                .where('ea.account_type', 'equity');
+            }).whereExists(function touchesIncome() {
+              this.select(conn.raw('1'))
+                .from('gl_journal_lines as il')
+                .join('gl_accounts as ia', 'ia.id', 'il.account_id')
+                .whereRaw('il.entry_id = e.id')
+                .whereIn('ia.account_type', ['revenue', 'cogs', 'expense']);
+            });
+          }).orWhere(function linkedEquityExpenseCorrection() {
+            this.where('e.source_type', 'expense')
+              .whereNotNull('e.source_id')
+              .whereExists(function peerTouchesEquity() {
+                this.select(conn.raw('1'))
+                  .from('gl_journal_entries as pe')
+                  .join('gl_journal_lines as pel', 'pel.entry_id', 'pe.id')
+                  .join('gl_accounts as pea', 'pea.id', 'pel.account_id')
+                  .whereRaw('pe.source_type = e.source_type')
+                  .whereRaw('pe.source_id = e.source_id')
+                  .where('pe.status', 'posted')
+                  .whereBetween('pe.entry_date', [start, end])
+                  .whereIn('pe.basis_scope', ['both', 'accrual_only'])
+                  .where('pe.entry_type', '<>', 'closing')
+                  .where('pea.account_type', 'equity');
+              });
+          });
         }),
     ).select(
       'e.id as entry_id',
+      'e.source_type',
+      'e.source_id',
       conn.raw('e.entry_date::text as entry_date'),
       'e.memo',
       'l.account_id',
