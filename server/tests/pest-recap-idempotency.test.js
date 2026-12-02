@@ -37,7 +37,10 @@ jest.mock('../services/completion-recap', () => ({
 jest.mock('../services/service-completion-profiles', () => ({
   resolveCompletionProfileForScheduledService: jest.fn().mockResolvedValue({ category: 'pest_control' }),
 }));
-jest.mock('../utils/datetime-et', () => ({ etDateString: () => '2026-05-29' }));
+jest.mock('../utils/datetime-et', () => ({
+  ...jest.requireActual('../utils/datetime-et'),
+  etDateString: () => '2026-05-29',
+}));
 // The FDACS writer is its own unit (compliance-ledger.test.js) — here we
 // only assert the recap invokes it in-trx after the product replace.
 jest.mock('../services/compliance', () => ({
@@ -235,7 +238,7 @@ function makeKnex(store) {
     if (table === 'scheduled_services') {
       const base = tableApi('scheduled_services');
       // loadServiceWithCustomer joins customers and reads the full row.
-      base.first = jest.fn(async () => CUSTOMER);
+      base.first = jest.fn(async () => ({ ...CUSTOMER, ...(store.serviceOverrides || {}) }));
       // The in-transaction FOR UPDATE lock re-reads live status.
       base.forUpdate = jest.fn(() => ({
         first: jest.fn(async () => ({
@@ -1585,5 +1588,31 @@ describe('recap ownership identity under the lock (codex P1 #4249)', () => {
   test('a legacy submit without an expected identity keeps the previous behavior', async () => {
     const store = { serviceStatus: 'scheduled', records: [], customerRow, lockedPropertyId: 'property-b' };
     expect((await submit(store, undefined)).ok).toBe(true);
+  });
+});
+
+describe('pest-recap: pg Date scheduled_date normalization', () => {
+  test.each([
+    ['UTC midnight Date', new Date('2026-05-29T00:00:00.000Z')],
+    ['ET midnight Date', new Date('2026-05-29T05:00:00.000Z')],
+  ])('normalizes %s to YYYY-MM-DD for service_records.service_date', async (_label, scheduledDate) => {
+    const store = {
+      serviceStatus: 'scheduled',
+      records: [],
+      serviceOverrides: { scheduled_date: scheduledDate },
+    };
+    const result = await submitRecap({
+      serviceId: SERVICE_ID,
+      actorType: 'tech',
+      actorId: 'tech-1',
+      technicianNotes: 'Perimeter treatment complete.',
+      products: [],
+      customerRecap: 'Service complete.',
+      sendSms: false,
+      knex: makeKnex(store),
+    });
+    expect(result.ok).toBe(true);
+    expect(store.recordInserts).toHaveLength(1);
+    expect(store.recordInserts[0].service_date).toBe('2026-05-29');
   });
 });

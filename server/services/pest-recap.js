@@ -713,7 +713,7 @@ async function submitRecap({
 
   const note = typeof technicianNotes === 'string' ? technicianNotes.trim() : '';
   const recapText = typeof customerRecap === 'string' ? customerRecap.trim() : '';
-  const serviceDate = svc.scheduled_date ? String(svc.scheduled_date).split('T')[0] : etDateString();
+  const serviceDate = dateOnlyString(svc.scheduled_date) || etDateString();
   // transitionedBy FKs technicians(id) ON DELETE SET NULL — only a tech
   // actor has a valid id; admin operators pass null.
   const transitionedBy = actorType === 'tech' ? (actorId || null) : null;
@@ -1849,7 +1849,7 @@ async function submitRecap({
     recapPriorNonPerformed,
     svc,
     recordId,
-    serviceDate: svc.scheduled_date,
+    serviceDate,
     completedAt,
   });
 
