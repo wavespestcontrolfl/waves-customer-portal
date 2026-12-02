@@ -1223,17 +1223,31 @@ async function dispatchClaimedSend({
     }
     result = err.providerOutcome;
   }
-  return settleAutoSendOutcome({ claim, result, draftId, intent, customerId, reopenParked });
+  return settleAutoSendOutcome({ claim, gratitudeLane, result, draftId, intent, customerId, reopenParked });
+}
+
+/** Record a confirmed autonomous SMS reply onto `agent_runs` (fail-open). */
+async function recordSmsAutoSendRun({ decisionId, gratitudeLane, intent, customerId }) {
+  return require('./agent-control/auto-run-recorder').recordAutonomousRun({
+    workflowId: gratitudeLane ? 'sms_gratitude_replies' : 'sms_auto_send',
+    laneId: 'sms_draft',
+    sourceRunId: `sms-auto:${decisionId}`,
+    idempotencyKey: `sms-auto:${decisionId}`,
+    summary: `Auto-sent ${gratitudeLane ? 'gratitude ' : ''}SMS reply (${intent || 'general'})`,
+    link: customerId ? `/admin/customers/${customerId}` : '/admin/agents',
+    disposition: 'applied',
+  });
 }
 
 /** Settle a claim from the provider's verdict on a reply that reached it. */
-async function settleAutoSendOutcome({ claim, result, draftId, intent, customerId, reopenParked }) {
+async function settleAutoSendOutcome({ claim, gratitudeLane = false, result, draftId, intent, customerId, reopenParked }) {
   // sent:true is not enough — an upstream suppression (gate off, template
   // disabled, owner kill switch) reports sent with a sentinel id but nothing
   // reached the customer. Only a real provider message finalizes the draft.
   if (isRealProviderSend(result)) {
     await recordAcceptedAutoSend({ claim, draftId, providerMessageId: result.providerMessageId, acceptedResult: result });
     logger.info(`[sms-auto-send] SENT customer=${customerId || 'unknown'} intent=${intent} decision=${claim.decisionId} sid=${result.providerMessageId || 'n/a'}`);
+    await recordSmsAutoSendRun({ decisionId: claim.decisionId, gratitudeLane, intent, customerId });
     return { sent: true, decisionId: claim.decisionId, providerMessageId: result.providerMessageId || null };
   }
 

@@ -2140,4 +2140,31 @@ router.post('/pathology/proposals/:id/review', requireAdmin, async (req, res, ne
   }
 });
 
+// GET /ceo-brief — 7 AM executive brief payload (Tech #2 Mon-Thu pest stops
+// vs 48/wk, yesterday's agent_runs wins, 30d Graduation Scoreboard, <=5 exceptions).
+router.get('/ceo-brief', async (req, res, next) => {
+  try {
+    let targetNow = new Date();
+    if (req.query.date != null && String(req.query.date).trim() !== '') {
+      const dateStr = String(req.query.date).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+        return res.status(400).json({ error: 'date must be YYYY-MM-DD' });
+      }
+      const parsed = parseETDateTime(`${dateStr}T12:00:00`);
+      if (!Number.isFinite(parsed.getTime()) || etDateString(parsed) !== dateStr) {
+        return res.status(400).json({ error: 'invalid calendar date' });
+      }
+      targetNow = parsed;
+    }
+    const { buildCeoBrief } = require('../services/ceo-brief');
+    const brief = await buildCeoBrief({ now: targetNow });
+    return res.json({
+      generatedAt: new Date().toISOString(),
+      ...brief,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 module.exports = router;

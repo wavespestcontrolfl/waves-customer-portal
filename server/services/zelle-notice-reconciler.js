@@ -347,6 +347,14 @@ async function finishApplied(notice, email, invoice, matchMethod, receipt) {
     const legs = receipt?.queued ? 'queued on the receipt queue' : ([receipt?.email?.ok && 'email', receipt?.sms?.ok && 'sms'].filter(Boolean).join(' + ') || 'no receipt delivered');
     logger.info(`[zelle-notice] notice ${notice.id} → ${invoice.invoice_number} (${matchMethod}; receipt: ${legs})`);
   }
+  await require('./agent-control/auto-run-recorder').recordAutonomousRun({
+    workflowId: 'zelle_bank_reconcile',
+    sourceRunId: `zelle:${notice.id}`,
+    idempotencyKey: `zelle:${notice.id}`,
+    summary: `Auto-applied Zelle notice to ${invoice.invoice_number} (${matchMethod})`,
+    link: `/admin/invoices?invoiceId=${invoice.id}`,
+    disposition: 'applied',
+  });
   return { status: 'auto_applied', invoiceNumber: invoice.invoice_number };
 }
 

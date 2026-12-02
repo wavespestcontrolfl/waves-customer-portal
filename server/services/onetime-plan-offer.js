@@ -1201,6 +1201,16 @@ async function liveJob(job, { now, deps, priceSettings }) {
   // A home the app cannot price gets one office item: a person prices it by hand. A failed write fails the job, so
   // the next morning raises it again (the item's key makes it one item per job).
   if (result.verdict === 'office') await deps.raiseOfficeItem({ job, customer: ctx.customer, offerDay: ctx.offerDay, reason: result.reason });
+  if (result.verdict === 'sent') {
+    await require('./agent-control/auto-run-recorder').recordAutonomousRun({
+      workflowId: 'onetime_plan_offer',
+      sourceRunId: `plan-offer:${job.id}`,
+      idempotencyKey: `plan-offer:${job.id}`,
+      summary: `Sent $0-setup plan offer for completed one-time job ${job.id}`,
+      link: ctx.customer?.id ? `/admin/customers/${ctx.customer.id}` : '/admin/estimates',
+      disposition: 'applied',
+    });
+  }
   return result;
 }
 

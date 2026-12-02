@@ -517,10 +517,11 @@ function tallyDraftInvoiceSendOutcome(outcome, { row, elig, capTrippedInClaim, r
     return;
   }
   const deferred = outcome?.code === 'COLLECTION_HOLD_DEFER' || outcome?.email?.code === 'COLLECTION_HOLD_DEFER';
-  if (deferred || !outcome?.email?.ok) { results.skipped += 1; return; }
+  if (deferred || !outcome?.email?.ok) { results.skipped += 1; return false; }
   results.sent += 1;
   results.todaySentCents += elig.invoiceCents;
   logger.info(`[draft-invoice-auto-send] auto-sent exact-match draft invoice ${row.invoice_number || row.id}`);
+  return true;
 }
 
 async function processSingleDraftInvoice({ row, database, now, config, sender, results }) {
@@ -561,7 +562,17 @@ async function processSingleDraftInvoice({ row, database, now, config, sender, r
       expectedVersion,
       refusalOnly: true,
     });
-    tallyDraftInvoiceSendOutcome(outcome, { row, elig, capTrippedInClaim, results });
+    const sent = tallyDraftInvoiceSendOutcome(outcome, { row, elig, capTrippedInClaim, results });
+    if (sent) {
+      await require('./agent-control/auto-run-recorder').recordAutonomousRun({
+        workflowId: 'draft_invoice_auto_send',
+        sourceRunId: `draft-inv:${row.id}`,
+        idempotencyKey: `draft-inv:${row.id}`,
+        summary: `Auto-sent draft invoice ${row.invoice_number || row.id} ($${(elig.invoiceCents / 100).toFixed(2)})`,
+        link: `/admin/invoices?invoiceId=${row.id}`,
+        disposition: 'applied',
+      });
+    }
   } catch (err) {
     results.failed += 1;
     logger.warn(`[draft-invoice-auto-send] invoice ${row.id} send failed (left as draft): ${err.message}`);
