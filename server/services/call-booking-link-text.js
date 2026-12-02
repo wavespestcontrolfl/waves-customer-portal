@@ -1056,7 +1056,8 @@ async function recordDecision(conn, call, entry, { logActivity = true } = {}) {
   // recovery that dropped it would hand a reach row to today's send path.
   const prior = parseMetadata(call)[METADATA_KEY] || {};
   const stagedAt = entry.staged_at || prior.staged_at;
-  const kept = { ...entry, ...(stagedAt ? { staged_at: stagedAt } : {}) };
+  const reach = entry.reach ?? prior.reach;
+  const kept = { ...entry, ...(stagedAt ? { staged_at: stagedAt } : {}), ...(reach ? { reach } : {}) };
   const stamped = entry.status === 'pending' ? kept : { ...kept, decided_at: new Date().toISOString() };
   await conn('call_log').where({ id: call.id }).update({ metadata: metadataPatch(conn, stamped), updated_at: new Date() });
   if (!logActivity) return;
@@ -1723,16 +1724,12 @@ async function deleteConsultationLinkAttempt(attemptId) {
 async function dispatchClaimedCall(conn, call, now) {
   const entry = parseMetadata(call)[METADATA_KEY] || {};
   const leadId = entry.lead_id;
-  // The reach gate, read once per row; only a row the reach rules staged
-  // (`entry.reach`) uses it. Unless it reads `true` such a row writes no
-  // activity_log row: under today's rules its call ended silently at staging,
-  // and while the reach rules only record, the office's activity feed must not
-  // change. Its record is the call's own metadata. With the gate at `true` the
-  // row is a real send decision and is logged like every other row.
   const skip = async (reason, extra = {}) => {
     await recordDecision(conn, call, { status: 'skipped', reason, lead_id: leadId, send_at: entry.send_at, ...extra });
     return { sent: false, skipped: reason };
   };
+  // Any historical row staged under the retired reach rules fails closed immediately before deferrals or dispatches.
+  if (entry.reach) return skip('reach_retired');
   // The processor's own ownership fence, re-checked at send time (codex
   // pre-push P1): staging only judged a row that was valid and quiet. A
   // reprocess since then holds processing_token and resets
@@ -1786,7 +1783,6 @@ async function dispatchClaimedCall(conn, call, now) {
   // text a stale follow-up and record it as a normal send.
   if (pastRetryDeadline(entry, now)) return skip('send_retry_timeout', { failed: true });
   const lead = await conn('leads').where({ id: leadId }).whereNull('deleted_at').first();
-  if (entry.reach) return skip('reach_retired');
   const stopReason = await dispatchIneligibleReason({ conn, call, lead, leadId, now });
   if (stopReason) return skip(stopReason);
 
@@ -2499,7 +2495,7 @@ module.exports = {
   // dispatchClaimedCall alone (its own pre-send deadline check already
   // gates the identical (entry, now) pair) — a direct reach-in test-only
   // export, same convention as the rest of this bag.
-  _private: { isExpectedRefusal, recordDecision,
+  _private: { isExpectedRefusal, recordDecision, dispatchClaimedCall,
     leadIdOf, extractionOf, parseMetadata, bookedSinceCall, linkSentRecently, recordRetryableDecision, smsDeclinedOnEarlierCall,
   },
 };
