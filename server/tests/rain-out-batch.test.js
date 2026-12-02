@@ -589,6 +589,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
         rebooker: rebookerMock,
         rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
         loadDayStops: async () => [],
+        loadStopById: async () => makeStop({ id: 'svc-recov', scheduled_date: '2026-12-02', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false }),
         loadGroupMembers: async () => [],
         loadReminderOffIds: async () => new Set(),
       },
@@ -734,6 +735,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
         rebooker: rebookerMock,
         rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
         loadDayStops: async () => [],
+        loadStopById: async () => makeStop({ id: 'svc-recov', scheduled_date: '2026-12-02', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false }),
         loadGroupMembers: async () => [],
         loadReminderOffIds: async () => new Set(),
       },
@@ -1665,6 +1667,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
         rebooker: { reschedule: jest.fn() },
         rainOut: { sendMovedSms: retrySendSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
         loadDayStops: async () => [],
+        loadStopById: async () => ({ ...stop, scheduled_date: '2026-12-02', window_start: '08:00:00', window_end: '09:00:00' }),
         loadGroupMembers: async () => [],
         loadReminderOffIds: async () => new Set(),
         syncRescheduleReminder: async () => true,
@@ -2208,5 +2211,145 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     expect(admit({ date: '2026-12-01', windowStart: '09:00', techId: 'tech-1' })).toBe(false);
     expect(admit({ date: '2026-12-01', windowStart: '14:00', techId: 'tech-1' })).toBe(true);
     expect(admit({ date: '2026-12-01', windowStart: '09:00', techId: 'tech-2' })).toBe(true);
+  });
+
+  test('Codex Round 18: reloads and authorizes the live recipient before recovering a daytime moved notice', async () => {
+    const staleSnapshot = makeStop({
+      id: 'svc-r18-recov',
+      phone: '+19415551111',
+      scheduled_date: '2026-12-01',
+      window_start: '08:00:00',
+      window_end: '09:00:00',
+      is_recurring: false,
+    });
+    const target = { date: '2026-12-02', window: { start: '08:00', end: '09:00' } };
+    const expiredMoved = JSON.stringify({
+      state: 'moved',
+      mode: 'moved',
+      newDate: '2026-12-02',
+      newWindow: { start: '08:00', end: '09:00' },
+      sourceDate: '2026-12-01',
+      reasonCode: 'weather_rain',
+      notifyCustomer: true,
+      jobSnapshot: staleSnapshot,
+      target,
+      leaseToken: 'crashed-worker',
+      leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 1000).toISOString(),
+      at: new Date(MID_MORNING_ET.getTime() - 60000).toISOString(),
+    });
+
+    // 1. Office corrected phone before retry -> sends to LIVE corrected phone (+19415559999), never stale snapshot (+19415551111)
+    const conn1 = makeFakeConn();
+    const key1 = RainOutBatch.stopClaimKey('batch-r18-corrected', 'svc-r18-recov');
+    conn1._settings.set(key1, expiredMoved);
+    const sendSpy = jest.fn(async () => ({ sent: true }));
+    const res1 = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r18-corrected',
+      moves: [{ serviceId: 'svc-r18-recov', target }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: conn1,
+      deps: {
+        rainOut: { sendMovedSms: sendSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadStopById: async () => ({ ...staleSnapshot, phone: '+19415559999', scheduled_date: '2026-12-02', window_start: '08:00:00', window_end: '09:00:00' }),
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
+      },
+    });
+    expect(res1.sentSmsCount).toBe(1);
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({
+      customer: expect.objectContaining({ phone: '+19415559999' }),
+    }));
+
+    // 2. Office cleared customer phone -> refuses stale snapshot phone, marks done without sending
+    const conn2 = makeFakeConn();
+    const key2 = RainOutBatch.stopClaimKey('batch-r18-cleared', 'svc-r18-recov');
+    conn2._settings.set(key2, expiredMoved);
+    sendSpy.mockClear();
+    const res2 = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r18-cleared',
+      moves: [{ serviceId: 'svc-r18-recov', target }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: conn2,
+      deps: {
+        rainOut: { sendMovedSms: sendSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadStopById: async () => ({ ...staleSnapshot, phone: null, scheduled_date: '2026-12-02', window_start: '08:00:00', window_end: '09:00:00' }),
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
+      },
+    });
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(res2.results[0]).toMatchObject({ smsSent: false, smsReason: 'recipient_not_authorized' });
+    expect(JSON.parse(conn2._settings.get(key2)).state).toBe('done');
+
+    // 3. Visit already moved elsewhere before retry -> skips obsolete rain-out notice
+    const conn3 = makeFakeConn();
+    const key3 = RainOutBatch.stopClaimKey('batch-r18-moved', 'svc-r18-recov');
+    conn3._settings.set(key3, expiredMoved);
+    const res3 = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r18-moved',
+      moves: [{ serviceId: 'svc-r18-recov', target }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: conn3,
+      deps: {
+        rainOut: { sendMovedSms: sendSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadStopById: async () => ({ ...staleSnapshot, phone: '+19415559999', scheduled_date: '2026-12-04', window_start: '14:00:00' }),
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
+      },
+    });
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(res3.results[0]).toMatchObject({ smsSent: false, smsReason: 'slot_changed' });
+
+    // 4. Live DB reload error fails closed (never falls back to stale jobSnapshot; keeps claim retryable in 'moved')
+    const conn4 = makeFakeConn();
+    const key4 = RainOutBatch.stopClaimKey('batch-r18-err', 'svc-r18-recov');
+    conn4._settings.set(key4, expiredMoved);
+    const res4 = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r18-err',
+      moves: [{ serviceId: 'svc-r18-recov', target }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: conn4,
+      deps: {
+        rainOut: { sendMovedSms: sendSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadStopById: async () => { throw new Error('db connection lost'); },
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
+      },
+    });
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(res4.results[0]).toMatchObject({ smsSent: false, smsReason: 'recipient_recheck_failed', moveHoldPending: true });
+    expect(JSON.parse(conn4._settings.get(key4)).state).toBe('moved');
   });
 });

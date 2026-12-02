@@ -1491,20 +1491,56 @@ function publicSmsOutcome(sms) {
   return pub;
 }
 
-async function dispatchOrReconcileMoveNotice({ conn, recovered, notifyCustomer, eventKey, sendArgs }) {
+function validateLiveMovedRow(liveRow, target) {
+  if (!liveRow) return { outcome: 'stale', reason: 'service_missing' };
+  if (!RainOut.MOVABLE_STATUSES.includes(String(liveRow.status || ''))) {
+    return { outcome: 'stale', reason: 'status_changed' };
+  }
+  if (target?.date && target?.window?.start && !rowMatchesTarget(liveRow, target)) {
+    return { outcome: 'stale', reason: 'slot_changed' };
+  }
+  const livePhone = String(liveRow.phone || '').trim();
+  if (!livePhone || last10(livePhone).length < 10) {
+    return { outcome: 'stale', reason: 'recipient_not_authorized' };
+  }
+  return { outcome: 'ready', liveRow: { ...liveRow, phone: livePhone } };
+}
+
+async function revalidateMovedStopForNotice({ conn, serviceId, target, loadStopByIdFn, preloadedLiveRow = null }) {
+  if (preloadedLiveRow) return validateLiveMovedRow(preloadedLiveRow, target);
+  try {
+    const liveRow = await loadStopByIdFn(conn, serviceId);
+    return validateLiveMovedRow(liveRow, target);
+  } catch (err) {
+    logger.warn(`[rain-out-batch] live moved-stop lookup failed for ${serviceId} (fail closed): ${err.message}`);
+    return { outcome: 'recheck_failed' };
+  }
+}
+
+async function dispatchOrReconcileMoveNotice({
+  conn, id, recovered, notifyCustomer, eventKey, target, loadStopByIdFn, preloadedLiveRow = null, sendArgs,
+}) {
   if (recovered && notifyCustomer !== false) {
     const prior = await reconcilePriorBatchNotice(conn, eventKey);
     if (prior.outcome !== 'none') {
       return { ...prior.sms, _keepRetryable: prior.outcome === 'reconcile_failed' };
     }
+    const live = await revalidateMovedStopForNotice({ conn, serviceId: id, target, loadStopByIdFn, preloadedLiveRow });
+    if (live.outcome === 'recheck_failed') {
+      return { smsSent: false, smsDeferred: false, smsReason: 'recipient_recheck_failed', _keepRetryable: true };
+    }
+    if (live.outcome === 'stale') {
+      return { smsSent: false, smsDeferred: false, smsReason: live.reason };
+    }
+    return safeNotifyMovedStop({ ...sendArgs, job: live.liveRow });
   }
   return safeNotifyMovedStop(sendArgs);
 }
 
-async function finishMovedStopNotification({ id, job, target, moved, claim, ctx, recovered = false }) {
+async function finishMovedStopNotification({ id, job, target, moved, claim, ctx, recovered = false, preloadedLiveRow = null }) {
   const {
     date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now, getNow, conn, rainOut, forecastHealth, claimLeaseMs, qualityDates,
-    syncReminderFn, captureReminderGuardsFn, rearmReminderWindowsFn,
+    syncReminderFn, captureReminderGuardsFn, rearmReminderWindowsFn, loadStopByIdFn,
   } = ctx;
   const readNow = typeof getNow === 'function' ? getNow : () => now;
   const deliveryNow = readNow();
@@ -1522,9 +1558,13 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
   });
   const sms = await dispatchOrReconcileMoveNotice({
     conn,
+    id,
     recovered,
     notifyCustomer,
     eventKey: batchNotificationEventKey(cleanBatchKey, id, false),
+    target,
+    loadStopByIdFn,
+    preloadedLiveRow,
     sendArgs: {
       notifyCustomer, job, target, sourceDate: date, reasonCode, actorUserId,
       batchKey: cleanBatchKey, now: deliveryNow, getNow: () => deliveryNow, conn, rainOut, forecastHealth, claimCommit,
@@ -1740,8 +1780,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
 }
 
 async function resumeMovedStop(id, claim, ex, ctx) {
-  const { conn, date, reasonCode, notifyCustomer, moveById, loadStopByIdFn } = ctx;
-  const job = ex.jobSnapshot || await loadStopByIdFn(conn, id);
+  const { date, reasonCode, notifyCustomer, moveById } = ctx;
   const target = ex.target || moveById.get(id)?.target || { date: ex.newDate, window: ex.newWindow };
   const moved = {
     newDate: ex.newDate || dateOnlyString(target?.date),
@@ -1750,9 +1789,12 @@ async function resumeMovedStop(id, claim, ex, ctx) {
     boardBroadcastBySeriesEffects: ex.boardBroadcastBySeriesEffects === true,
     ...warningsPatch(ex.warnings),
   };
+  // Do NOT pass ex.jobSnapshot as preloadedLiveRow: finishMovedStopNotification
+  // reloads the live row from loadStopByIdFn so corrected/cleared phones and
+  // cancelled/re-moved visits are honored before delivering a recovered notice.
   return finishMovedStopNotification({
     id,
-    job: job || { id },
+    job: ex.jobSnapshot || { id },
     target,
     moved,
     claim,
@@ -1902,7 +1944,9 @@ async function resumeInProgressStop(id, claim, ctx) {
       shiftedSeries: false,
       boardBroadcastBySeriesEffects: false,
     };
-    return finishMovedStopNotification({ id, job: currentRow, target: reqMove.target, moved, claim, ctx, recovered: true });
+    return finishMovedStopNotification({
+      id, job: currentRow, target: reqMove.target, moved, claim, ctx, recovered: true, preloadedLiveRow: currentRow,
+    });
   }
   if (!liveOnSource && pickSet.has(id) && isWindowlessPickHandOffRow(currentRow, date, readNow())) {
     const dueDate = dateOnlyString(currentRow.scheduled_date);
