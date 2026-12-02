@@ -94,14 +94,50 @@ describe('conversational sends with NO notification_prefs row', () => {
     expect(res.code).toBe('CONSENT_LOOKUP_FAILED');
   });
 
-  test('lead audience: allowed without inbound evidence (pre-existing behavior preserved)', async () => {
+  test('lead audience: allowed without inbound evidence once suppression state is positively loaded', async () => {
     const policy = resolvePolicy('lead', 'conversational');
     const res = await checkConsentForPurpose(
       smsInput({ audience: 'lead', customerId: undefined }),
       policy,
-      { prefs: null, customer: null, lookupFailed: false, hasInboundHistory: false },
+      { prefs: null, customer: null, lookupFailed: false, hasInboundHistory: false, suppressionLoaded: true },
     );
     expect(res).toEqual({ ok: true });
+  });
+
+  test('lead and applicant audiences without loaded suppression state fail closed (retryable CONSENT_LOOKUP_FAILED)', async () => {
+    const leadPolicy = resolvePolicy('lead', 'conversational');
+    const leadConv = await checkConsentForPurpose(
+      smsInput({ audience: 'lead', customerId: undefined }),
+      leadPolicy,
+      { prefs: null, customer: null, lookupFailed: false, hasInboundHistory: false, suppressionLookupFailed: true },
+    );
+    expect(leadConv).toMatchObject({ ok: false, code: 'CONSENT_LOOKUP_FAILED', retryable: true });
+
+    const missedCallPolicy = resolvePolicy('lead', 'missed_call_followup');
+    const leadTx = await checkConsentForPurpose(
+      smsInput({
+        audience: 'lead',
+        purpose: 'missed_call_followup',
+        customerId: undefined,
+        consentBasis: { status: 'transactional_allowed', source: 'missed_call_text_back' },
+      }),
+      missedCallPolicy,
+      { prefs: null, customer: null, lookupFailed: false, hasInboundHistory: false, suppressionLookupFailed: true },
+    );
+    expect(leadTx).toMatchObject({ ok: false, code: 'CONSENT_LOOKUP_FAILED', retryable: true });
+
+    const appPolicy = resolvePolicy('applicant', 'application_received');
+    const applicantRes = await checkConsentForPurpose(
+      smsInput({
+        audience: 'applicant',
+        purpose: 'application_received',
+        customerId: undefined,
+        consentBasis: { status: 'transactional_allowed', source: 'recruiting_comms' },
+      }),
+      appPolicy,
+      { prefs: null, customer: null, lookupFailed: false },
+    );
+    expect(applicantRes).toMatchObject({ ok: false, code: 'CONSENT_LOOKUP_FAILED', retryable: true });
   });
 
   test('non-conversational purpose to a KNOWN customer: allowed via table defaults once suppression state is loaded', async () => {
