@@ -127,6 +127,8 @@ function makeHandle(user) {
     if (method === 'GET' && Object.prototype.hasOwnProperty.call(gets, path)) return { body: structuredClone(gets[path]) };
     if (method === 'GET' && path === '/api/admin/customers') return { body: { customers: [CUSTOMER], total: 1, totalPages: 1, page: Number(query.page || 1) } };
     if (method === 'GET' && path === '/api/admin/schedule') return { body: { services: [], visits: [], date: query.date || null, rainChance: null } };
+    if (method === 'GET' && path === '/api/admin/schedule/reminders') return { body: { reminders: [] } };
+    if (method === 'GET' && path === '/api/admin/schedule/reminders/teammates') return { body: { teammates: [] } };
     if (method === 'GET' && path.startsWith('/api/admin/ads/')) return { body: { items: [] } };
     if (method === 'GET' && path.startsWith('/api/admin/pricing-config/')) return { body: { data: null, featureAvailable: false, subFeaturesAvailable: {} } };
     if (method === 'GET' && path.startsWith('/api/admin/invoices/payment-notices')) return { body: { notices: [] } };

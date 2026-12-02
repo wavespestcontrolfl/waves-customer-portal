@@ -1,0 +1,392 @@
+'use strict';
+
+const mockRaises = [];
+const mockCloses = [];
+
+function createChain(rowsRef, tableState) {
+  const state = {
+    table: tableState.name,
+    whereCalls: [],
+    whereInCalls: [],
+    whereNotCalls: [],
+    inserted: null,
+    updated: null,
+    firstOnly: false,
+  };
+  const chain = {
+    leftJoin() { return chain; },
+    select() { return chain; },
+    where(...args) {
+      if (typeof args[0] === 'function') {
+        args[0](chain);
+      } else {
+        state.whereCalls.push(args);
+      }
+      return chain;
+    },
+    whereIn(...args) { state.whereInCalls.push(args); return chain; },
+    whereNot(...args) { state.whereNotCalls.push(args); return chain; },
+    orWhere(...args) {
+      if (typeof args[0] === 'function') {
+        args[0](chain);
+      } else {
+        state.whereCalls.push(args);
+      }
+      return chain;
+    },
+    orderBy() { return chain; },
+    orderByRaw() { return chain; },
+    insert(payload) { state.inserted = payload; return chain; },
+    update(payload) { state.updated = payload; return chain; },
+    returning() { return chain; },
+    first() {
+      state.firstOnly = true;
+      return Promise.resolve(tableState.resolve(state));
+    },
+    then(onFulfilled, onRejected) {
+      return Promise.resolve(tableState.resolve(state)).then(onFulfilled, onRejected);
+    },
+  };
+  return chain;
+}
+
+const UUID_1 = '11111111-1111-4111-8111-111111111111';
+const UUID_2 = '22222222-2222-4222-8222-222222222222';
+const UUID_3 = '33333333-3333-4333-8333-333333333333';
+const REM_1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+let dbState;
+
+function resetDbState() {
+  mockRaises.length = 0;
+  mockCloses.length = 0;
+  dbState = {
+    technicians: [
+      { id: UUID_1, name: 'Chris Owner', role: 'admin', active: true },
+      { id: UUID_2, name: 'Dylan Tech', role: 'technician', active: true },
+      { id: UUID_3, name: 'Sam Field', role: 'technician', active: true },
+    ],
+    reminders: [],
+    lastQuery: null,
+  };
+}
+
+const mockDb = jest.fn((tableRaw) => {
+  const name = String(tableRaw).split(' as ')[0].trim();
+  return createChain(dbState, {
+    name,
+    resolve(state) {
+      dbState.lastQuery = state;
+      if (name === 'technicians') {
+        let rows = dbState.technicians.filter((t) => {
+          const cond = Object.assign({}, ...state.whereCalls.filter((a) => typeof a[0] === 'object').map((a) => a[0]));
+          if (cond.id && t.id !== cond.id) return false;
+          if (cond.active !== undefined && t.active !== cond.active) return false;
+          return true;
+        });
+        return state.firstOnly ? (rows[0] || null) : rows;
+      }
+      if (name === 'calendar_reminders') {
+        if (state.inserted) {
+          const created = {
+            id: REM_1,
+            completed_at: null,
+            ...state.inserted,
+          };
+          dbState.reminders.push(created);
+          return [created];
+        }
+        if (state.updated) {
+          const cond = Object.assign({}, ...state.whereCalls.filter((a) => typeof a[0] === 'object').map((a) => a[0]));
+          const target = dbState.reminders.find((r) => Object.entries(cond).every(([k, v]) => r[k] === v));
+          if (!target) return [];
+          Object.assign(target, state.updated);
+          return [target];
+        }
+        const idEq = state.whereCalls.find((a) => a[0] === 'cr.id' || (typeof a[0] === 'object' && a[0].id));
+        if (idEq) {
+          const idVal = typeof idEq[0] === 'object' ? idEq[0].id : idEq[1];
+          const found = dbState.reminders.find((r) => r.id === idVal) || null;
+          if (!found) return state.firstOnly ? null : [];
+          const enriched = enrichRow(found);
+          return state.firstOnly ? enriched : [enriched];
+        }
+        const enrichedAll = dbState.reminders.map(enrichRow);
+        return state.firstOnly ? (enrichedAll[0] || null) : enrichedAll;
+      }
+      return [];
+    },
+  });
+});
+
+function enrichRow(row) {
+  const assignee = dbState.technicians.find((t) => t.id === row.assigned_to_id);
+  const creator = dbState.technicians.find((t) => t.id === row.created_by_id);
+  return {
+    ...row,
+    assigned_to_name: assignee?.name || '',
+    created_by_name: creator?.name || '',
+  };
+}
+
+jest.mock('../models/db', () => mockDb);
+
+jest.mock('../services/logger', () => ({
+  info: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+}));
+
+jest.mock('../services/admin-alert-compose', () => {
+  const actual = jest.requireActual('../services/admin-alert-compose');
+  return {
+    ...actual,
+    raiseAdminAlert: jest.fn(async (category, spec, opts) => {
+      // Prove spec passes real docs/admin-notifications.md rules.
+      const composed = actual.composeAdminAlert(spec);
+      mockRaises.push({ category, spec, opts, composed });
+      return { id: 'notif-1', ...composed };
+    }),
+  };
+});
+
+jest.mock('../services/admin-alert-episodes', () => ({
+  closeAdminAlertKeys: jest.fn(async (_conn, keys, reason, opts) => {
+    mockCloses.push({ keys, reason, opts });
+    return 1;
+  }),
+}));
+
+const service = require('../services/calendar-reminders');
+const router = require('../routes/admin-calendar-reminders');
+
+describe('calendar-reminders service', () => {
+  beforeEach(() => {
+    resetDbState();
+  });
+
+  test('listTeammates hides last names from technicians but shows full names to admins', async () => {
+    const techView = await service.listTeammates({ isAdmin: false });
+    expect(techView).toEqual([
+      { id: UUID_1, name: 'Chris', role: 'admin' },
+      { id: UUID_2, name: 'Dylan', role: 'technician' },
+      { id: UUID_3, name: 'Sam', role: 'technician' },
+    ]);
+
+    const adminView = await service.listTeammates({ isAdmin: true });
+    expect(adminView[0].name).toBe('Chris Owner');
+  });
+
+  test('tech self-reminder saves directly as active without ringing admin bell', async () => {
+    const created = await service.createReminder({
+      input: {
+        kind: 'drive_by',
+        title: 'Check wasp nest on soffit',
+        reminderDate: '2026-12-03',
+        reminderTime: '14:30',
+        address: '123 Palm Ave, Sarasota, FL',
+        assignedToId: UUID_2,
+      },
+      actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+    });
+
+    expect(created.status).toBe('active');
+    expect(created.kind).toBe('drive_by');
+    expect(created.address).toBe('123 Palm Ave, Sarasota, FL');
+    expect(created.assignedToName).toBe('Dylan');
+    expect(mockRaises).toHaveLength(0);
+  });
+
+  test('tech reminder for teammate saves pending_approval and raises valid admin bell', async () => {
+    const created = await service.createReminder({
+      input: {
+        kind: 'reminder',
+        title: 'Drop off termite bait refill',
+        reminderDate: '2026-12-04',
+        assignedToId: UUID_3,
+      },
+      actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+    });
+
+    expect(created.status).toBe('pending_approval');
+    expect(mockRaises).toHaveLength(1);
+    expect(mockRaises[0].category).toBe('schedule');
+    expect(mockRaises[0].opts.dedupeKey).toBe(`calendar-reminder:approval:${REM_1}`);
+    expect(mockRaises[0].composed.headline).toBe('Schedule — Approve Dylan reminder for Sam');
+    expect(mockRaises[0].composed.why).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
+
+  test('admin reminder for teammate skips approval queue and activates immediately', async () => {
+    const created = await service.createReminder({
+      input: {
+        kind: 'reminder',
+        title: 'Call HOA office',
+        reminderDate: '2026-12-03',
+        assignedToId: UUID_3,
+      },
+      actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+    });
+
+    expect(created.status).toBe('active');
+    expect(mockRaises).toHaveLength(0);
+  });
+
+  test('admin can approve pending request and clear standing bell', async () => {
+    dbState.reminders.push({
+      id: REM_1,
+      kind: 'drive_by',
+      title: 'Drive by oak yard',
+      reminder_date: '2026-12-03',
+      assigned_to_id: UUID_3,
+      created_by_id: UUID_2,
+      status: 'pending_approval',
+      created_at: new Date(),
+    });
+
+    const approved = await service.approveReminder({
+      reminderId: REM_1,
+      decision: 'approve',
+      actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+    });
+
+    expect(approved.status).toBe('active');
+    expect(mockCloses).toEqual([
+      {
+        keys: [`calendar-reminder:approval:${REM_1}`],
+        reason: 'reminder_reviewed',
+        opts: { resolution: 'Cleared: reminder request approved' },
+      },
+    ]);
+
+    await expect(
+      service.approveReminder({
+        reminderId: REM_1,
+        decision: 'decline',
+        actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+      })
+    ).rejects.toMatchObject({ status: 409, code: 'ALREADY_REVIEWED' });
+  });
+
+  test('non-admin cannot approve or mutate another tech reminder', async () => {
+    dbState.reminders.push({
+      id: REM_1,
+      kind: 'reminder',
+      title: 'Sam item',
+      reminder_date: '2026-12-03',
+      assigned_to_id: UUID_3,
+      created_by_id: UUID_1,
+      status: 'active',
+      created_at: new Date(),
+    });
+
+    await expect(
+      service.approveReminder({
+        reminderId: REM_1,
+        decision: 'approve',
+        actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+      })
+    ).rejects.toMatchObject({ status: 403 });
+
+    await expect(
+      service.updateReminderStatus({
+        reminderId: REM_1,
+        status: 'completed',
+        actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+      })
+    ).rejects.toMatchObject({ status: 403 });
+  });
+
+  test('creator can withdraw own pending teammate request and close bell', async () => {
+    dbState.reminders.push({
+      id: REM_1,
+      kind: 'reminder',
+      title: 'Pending request',
+      reminder_date: '2026-12-03',
+      assigned_to_id: UUID_3,
+      created_by_id: UUID_2,
+      status: 'pending_approval',
+      created_at: new Date(),
+    });
+
+    const withdrawn = await service.updateReminderStatus({
+      reminderId: REM_1,
+      status: 'dismissed',
+      actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+    });
+
+    expect(withdrawn.status).toBe('dismissed');
+    expect(mockCloses).toHaveLength(1);
+  });
+
+  test('listReminders scopes tech visibility to own date items plus own pending requests', async () => {
+    await service.listReminders({
+      date: '2026-12-03',
+      actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+    });
+
+    const whereCalls = dbState.lastQuery.whereCalls;
+    expect(whereCalls).toContainEqual(['cr.reminder_date', '2026-12-03']);
+    expect(whereCalls).toContainEqual(['cr.assigned_to_id', UUID_2]);
+    expect(whereCalls).toContainEqual(['cr.created_by_id', UUID_2]);
+    expect(whereCalls).toContainEqual(['cr.status', 'pending_approval']);
+    expect(dbState.lastQuery.whereInCalls).toContainEqual(['cr.status', ['active', 'completed']]);
+  });
+
+  test('tech cannot resurrect a dismissed reminder and invalid dates fail cleanly', async () => {
+    dbState.reminders.push({
+      id: REM_1,
+      kind: 'reminder',
+      title: 'Declined item',
+      reminder_date: '2026-12-03',
+      assigned_to_id: UUID_2,
+      created_by_id: UUID_3,
+      status: 'dismissed',
+      created_at: new Date(),
+    });
+
+    await expect(
+      service.updateReminderStatus({
+        reminderId: REM_1,
+        status: 'active',
+        actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+      })
+    ).rejects.toMatchObject({ status: 403 });
+
+    await expect(
+      service.createReminder({
+        input: { kind: 'reminder', title: 'X', reminderDate: '2026-02-31', assignedToId: UUID_2 },
+        actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    await expect(
+      service.listReminders({
+        date: '2026-02-31',
+        actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+      })
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  test('validates input fields strictly', async () => {
+    await expect(
+      service.createReminder({
+        input: { kind: 'appointment', title: 'X', reminderDate: '2026-12-03', assignedToId: UUID_2 },
+        actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+      })
+    ).rejects.toMatchObject({ status: 400 });
+
+    await expect(
+      service.createReminder({
+        input: { kind: 'reminder', title: '   ', reminderDate: '2026-12-03', assignedToId: UUID_2 },
+        actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+      })
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  test('router enforces requireAdmin on /:id/approve', () => {
+    const approveLayer = router.stack.find((l) => l.route?.path === '/:id/approve');
+    expect(approveLayer).toBeTruthy();
+    const middlewareNames = approveLayer.route.stack.map((s) => s.name);
+    expect(middlewareNames).toContain('requireAdmin');
+  });
+});

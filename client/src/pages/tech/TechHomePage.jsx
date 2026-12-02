@@ -49,6 +49,7 @@ import { navigateToCustomerMessages } from '../../components/schedule/customerMe
 import TechFieldHome from './TechFieldHome';
 import TechHeldVisits from './TechHeldVisits';
 import TechScheduleChanges, { HandoffCards } from './TechScheduleChanges';
+import CalendarRemindersStrip from '../../components/schedule/CalendarRemindersStrip';
 import TechFieldVisit from './TechFieldVisit';
 import TechIntelligenceBar from '../../components/tech/TechIntelligenceBar';
 import TechNoticeFeed from '../../components/tech/TechNoticeFeed';
@@ -1199,6 +1200,7 @@ export default function TechHomePage({ section = 'today' }) {
           followThrough={<TechFollowThroughCards />}
           handoffCards={handoffs.length > 0 ? <HandoffCards cards={handoffs} onDismiss={(id) => setHandoffs((prev) => prev.filter((h) => h.id !== id))} /> : null}
           scheduleChanges={<TechScheduleChanges canOpenDispatch={techRole === 'admin'} onReady={setScheduleFeedReady} />}
+          reminders={<CalendarRemindersStrip date={etDateString()} role={techRole} staff={staff} request={techRequest} />}
           heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
           timeClock={<><TechTimeTrackingCard nextStop={fieldNextStop?.primary} /><TechMyHoursCard /></>}
           truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />}
