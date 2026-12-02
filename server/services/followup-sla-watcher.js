@@ -809,7 +809,7 @@ async function runFollowUpSlaWatcher({ now = new Date() } = {}) {
     await NotificationService._private.openToCloser(db('notifications').where({ recipient_type: 'admin' }), 'followup-sla')
       .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${ROLLING_KEY}:%`])
       // Flagged emptied too, so a re-enabled pager posts its list fresh.
-      .update({ ...NotificationService._private.doneColumns({ by: 'followup-sla', resolution: 'The follow-up pager was switched off', at: now, keepExisting: true, conn: db }), metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || '{\"emptied\":true}'::jsonb") })
+      .update({ ...NotificationService._private.doneColumns({ by: 'followup-sla', resolution: 'The follow-up pager was switched off', at: now, keepExisting: true, conn: db }), metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || '{\"emptied\":true,\"dedupeVersion\":\"emptied\"}'::jsonb") })
       .catch((err) => logger.warn(`[followup-sla] retiring the list while gated off failed: ${err.message}`));
     return { skipped: true, reason: 'gated_off' };
   }
@@ -846,9 +846,11 @@ function emptiedStandingPatch(meta, latest, emptiedText, now, trx) {
 async function applyFreshDailyAlert({ trx, latest, meta, ids, freshCount, list, link, now }) {
   const key = `${ROLLING_KEY}:${etDateString(now)}`;
   // ONE daily named alert per ET day: if today's standing alert already exists
-  // (not emptied), update an open row in place without re-ringing, or stay
-  // silent if staff already marked today's alert Done.
-  if (meta?.dedupeKey === key && !meta.emptied) {
+  // (not emptied, or closed by staff rather than emptied by this watcher),
+  // update an open row in place without re-ringing, or stay silent if staff
+  // already marked today's alert Done.
+  const staffClosedToday = Boolean(latest?.done_at) && latest?.done_by !== 'followup-sla';
+  if (meta?.dedupeKey === key && (!meta.emptied || staffClosedToday)) {
     if (!latest?.done_at) {
       await trx('notifications').where({ id: latest.id }).whereNull('done_at').update(standingUpdatePatch(meta, list, link, ids));
     }
@@ -943,7 +945,7 @@ async function runInner({ now = new Date() } = {}) {
   let changed = 0;
   const latest = await db('notifications').where({ recipient_type: 'admin' })
     .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${ROLLING_KEY}:%`])
-    .orderBy('created_at', 'desc').first('id', 'metadata', 'read_at', 'done_at', 'title', 'body', 'detail', 'link');
+    .orderBy('created_at', 'desc').first('id', 'metadata', 'read_at', 'done_at', 'done_by', 'title', 'body', 'detail', 'link');
   const meta = (latest && (typeof latest.metadata === 'string' ? JSON.parse(latest.metadata) : latest.metadata)) || {};
   const shown = latest && !meta.emptied ? (meta.missed_commitment_ids || []).map(String) : [];
   // A promise held over this way still drops off when later activity

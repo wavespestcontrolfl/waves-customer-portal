@@ -201,7 +201,7 @@ beforeEach(() => {
 });
 
 const rollingCall = () => NotificationService.notifyAdmin.mock.calls.find((c) => c[3].dedupeKey.startsWith(`${ROLLING_KEY}:`));
-const posted = (ids, extra = {}) => ({ id: 'n0', read_at: null, done_at: null, metadata: { dedupeKey: `${ROLLING_KEY}:2026-09-26`, missed_commitment_ids: ids, ...extra } });
+const posted = (ids, extra = {}) => ({ id: 'n0', read_at: null, done_at: null, done_by: null, metadata: { dedupeKey: `${ROLLING_KEY}:2026-09-26`, missed_commitment_ids: ids, ...extra } });
 
 test('gated off → no scan, and any standing list is retired', async () => {
   const updates = mockDb();
@@ -212,8 +212,8 @@ test('gated off → no scan, and any standing list is retired', async () => {
   // Retired as done (read is not done), by the pager.
   expect(updates[0].patch).toMatchObject({ done_by: 'followup-sla' });
   expect(updates[0].patch.done_at).toBeTruthy();
-  // Flagged emptied, so a re-enabled pager posts its list fresh.
-  expect(String(updates[0].patch.metadata)).toMatch(/emptied/);
+  // Flagged emptied + dedupeVersion emptied, so a same-day re-enable posts fresh.
+  expect(String(updates[0].patch.metadata)).toMatch(/"emptied":true.*"dedupeVersion":"emptied"/);
 });
 
 test('a new miss posts the rolling list fresh, unread, at the top of the feed', async () => {
@@ -321,12 +321,18 @@ test('a new miss joining on the same ET day updates today\'s open standing alert
   expect(JSON.parse(updates[0].patch.metadata).missed_commitment_ids).toEqual(['a', 'b']);
 });
 
-test('if staff already marked today\'s daily alert Done, a new miss later the same ET day does not re-ring', async () => {
-  const updates = mockDb({ standingRow: { ...posted(['a']), done_at: NOW } });
+test('if staff already marked today\'s daily alert Done, a new miss later the same ET day does not re-ring (even after an empty tick)', async () => {
+  const updates = mockDb({ standingRow: { ...posted(['a']), done_at: NOW, done_by: 'admin' } });
   listOpenCommitments.mockResolvedValue([row('a'), row('b', { call_log_id: 'call-b' })]);
   expect((await runFollowUpSlaWatcher({ now: NOW })).alerted).toBe(0);
   expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   expect(updates).toHaveLength(0);
+
+  const updatesAfterEmpty = mockDb({ standingRow: { ...posted(['a'], { emptied: true }), done_at: NOW, done_by: 'admin' } });
+  listOpenCommitments.mockResolvedValue([row('b', { call_log_id: 'call-b' })]);
+  expect((await runFollowUpSlaWatcher({ now: NOW })).alerted).toBe(0);
+  expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+  expect(updatesAfterEmpty).toHaveLength(0);
 });
 
 test('items only dropping off rewrite the latest post in place, read state kept — no new ping', async () => {
@@ -438,7 +444,7 @@ test('an emptied list is retired and flagged, so a miss that returns later (e.g.
   expect(updates[0].patch.done_at).toBeTruthy();
   expect(JSON.parse(updates[0].patch.metadata).emptied).toBe(true);
 
-  mockDb({ standingRow: { ...posted(['a'], { emptied: true }), read_at: NOW } });
+  mockDb({ standingRow: { ...posted(['a'], { emptied: true }), read_at: NOW, done_at: NOW, done_by: 'followup-sla' } });
   listOpenCommitments.mockResolvedValue([row('a')]);
   expect((await runFollowUpSlaWatcher({ now: NOW })).alerted).toBe(1);
 });
