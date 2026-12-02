@@ -26,9 +26,6 @@ jest.mock('../services/call-routing-config', () => ({
 jest.mock('../services/voice-route-decision', () => ({
   decideVoiceRoute: jest.fn(),
 }));
-jest.mock('../services/voice-agent/relay-post-call-sms', () => ({
-  confirmRelayCompleteForWrapup: jest.fn(async () => {}),
-}));
 jest.mock('../services/voice-agent/relay-conversation', () => ({
   RelayConversation: jest.fn(),
 }));
@@ -89,7 +86,6 @@ const db = require('../models/db');
 const { getCallRoutingConfig } = require('../services/call-routing-config');
 const { decideVoiceRoute } = require('../services/voice-route-decision');
 const { syncVoiceMessageForCall } = require('../services/conversations');
-const { confirmRelayCompleteForWrapup } = require('../services/voice-agent/relay-post-call-sms');
 const { runLiveBridge, PER_CALL_RESERVE_USD } = require('../services/voice-agent/live-bridge');
 const { attachVoiceRelay, isRelayAttached } = require('../services/voice-agent/relay-server');
 const {
@@ -184,7 +180,6 @@ afterEach(() => {
   delete process.env.GATE_VOICE_GPT_LIVE_TEST;
   delete process.env.GATE_VOICE_AI_AGENT;
   delete process.env.GATE_TWILIO_VOICE;
-  delete process.env.GATE_VOICE_POST_CALL_SMS_WRAPUP;
   delete process.env.OPENAI_API_KEY;
   delete process.env.VOICE_GPT_LIVE_MONTHLY_BUDGET_USD;
   delete process.env.WAVES_FALLBACK_FORWARD_NUMBERS;
@@ -669,8 +664,7 @@ describe('POST /api/webhooks/twilio/live-complete', () => {
     return { chain, update };
   }
 
-  test('normal completion syncs inbox and NEVER calls confirmRelayCompleteForWrapup even if wrap-up gate env is set', async () => {
-    process.env.GATE_VOICE_POST_CALL_SMS_WRAPUP = 'true';
+  test('normal completion syncs inbox and returns bare <Response/>', async () => {
     setupCompleteRow({
       status: 'in-progress',
       answered_by: 'ai_agent',
@@ -682,7 +676,6 @@ describe('POST /api/webhooks/twilio/live-complete', () => {
     await handler({ query: {}, body: { CallSid: 'CA-done-1', CallStatus: 'completed' } }, res);
     expect(res.body).toMatch(/<Response\/>|<Response><\/Response>/);
     expect(syncVoiceMessageForCall).toHaveBeenCalledWith('CA-done-1');
-    expect(confirmRelayCompleteForWrapup).not.toHaveBeenCalled();
   });
 
   test('transfer handoff rings staff once via appendRelayTransfer', async () => {
@@ -701,7 +694,6 @@ describe('POST /api/webhooks/twilio/live-complete', () => {
     await handler({ query: {}, body: { CallSid: 'CA-xfer-1', CallStatus: 'in-progress' } }, res);
     expect(res.body).toContain('<Dial');
     expect(res.body).toContain('+19415550142');
-    expect(confirmRelayCompleteForWrapup).not.toHaveBeenCalled();
   });
 
   test('bridge failure or Twilio error falls open to Waves voicemail preserving ?lang=es', async () => {
@@ -718,7 +710,6 @@ describe('POST /api/webhooks/twilio/live-complete', () => {
     expect(res.body).toContain('<Record');
     expect(res.body).toContain('es-US');
     expect(syncVoiceMessageForCall).toHaveBeenCalledWith('CA-fail-1');
-    expect(confirmRelayCompleteForWrapup).not.toHaveBeenCalled();
 
     // Twilio ErrorCode + unadmitted mid-call failure also drops to voicemail
     setupCompleteRow({
@@ -749,7 +740,6 @@ describe('POST /api/webhooks/twilio/live-complete', () => {
       expect(res.body).not.toContain('<Record');
       expect(res.body).not.toContain('<Dial');
       expect(syncVoiceMessageForCall).not.toHaveBeenCalled();
-      expect(confirmRelayCompleteForWrapup).not.toHaveBeenCalled();
     }
   });
 });

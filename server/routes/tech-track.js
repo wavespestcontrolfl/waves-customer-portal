@@ -1730,11 +1730,9 @@ router.post('/:id/recap-media/presign', async (req, res, next) => {
 router.post('/:id/recap-media/:mediaId/confirm', async (req, res, next) => {
   try {
     if (!(await loadOwnedServiceOr403(req, res))) return undefined;
-    // The recap's late-clip mark commits with the clip (GATE_RECAP_GLASSES_CLIPS; a no-op when off).
     const result = await recapMedia.confirmUpload(req.params.mediaId, {
       scheduledServiceId: req.params.id,
       durationMs: req.body?.durationMs,
-      onChange: (row, trx) => recapPipeline.markRecapClipsChanged(req.params.id, row, { knex: trx }),
     });
     if (!result.ok) {
       const failure = recapMedia.confirmFailure(result.reason);
@@ -1757,7 +1755,6 @@ router.delete('/:id/recap-media/:mediaId', async (req, res, next) => {
     if (!(await loadOwnedServiceOr403(req, res))) return undefined;
     await recapMedia.deleteMedia(req.params.mediaId, {
       scheduledServiceId: req.params.id,
-      onChange: (row, trx) => recapPipeline.markRecapClipsChanged(req.params.id, row, { knex: trx }),
     });
     return res.json({ ok: true });
   } catch (err) { return next(err); }

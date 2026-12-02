@@ -4418,7 +4418,6 @@ class RelayConversation {
             estimateFields: this._estimateFields || null,
             fence: fenceOwner,
           });
-          await this._maybeSendPostCallWrapup(db, priorCallerTurns, detachedWrites, fenceOwner);
         }
     } catch (err) {
       logger.warn(`[voice-relay] outcome reconcile failed callSid=${this.callSid}: ${err.message}`);
@@ -4454,19 +4453,6 @@ class RelayConversation {
       }
     }
 
-  }
-
-  /**
-   * Gated post-call wrap-up SMS (GATE_VOICE_POST_CALL_SMS_WRAPUP, dark by default).
-   * Called strictly from end() after a production ai_handled reconcile. Never throws.
-   */
-  async _maybeSendPostCallWrapup(dbConn, priorCallerTurns, detachedWrites, fenceOwner) {
-    await require('./relay-post-call-sms').stageOrDispatchSessionWrapup(this, {
-      db: dbConn,
-      priorCallerTurns,
-      detachedWrites,
-      fenceOwner,
-    });
   }
 
   /** Shared repair for a superseded close and an append confirmed after end's deadline. */
