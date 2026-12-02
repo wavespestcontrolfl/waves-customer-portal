@@ -856,6 +856,11 @@ const CUSTOMER_LOCK_COLUMNS = [
   'id', 'active', 'deleted_at', 'churned_at', 'billing_mode', 'waveguard_tier', 'monthly_rate',
   'address_line1', 'address_line2', 'city', 'zip',
 ];
+const PARENT_LOCK_COLUMNS = [
+  'id', 'customer_id', 'property_id', 'service_id', 'service_key_snapshot',
+  'source_estimate_id', 'service_address_line1', 'service_address_line2',
+  'service_address_city', 'service_address_zip',
+];
 const ESTIMATE_LOCK_COLUMNS = [
   'id', 'customer_id', 'property_id', 'status', 'address', 'estimate_data',
   'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier',
@@ -1062,17 +1067,34 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
         'pss.is_recurring as src_is_recurring',
       ),
     !visit.source_estimate_id && visit.recurring_parent_id
-      ? trx('scheduled_services')
-        .where({ id: visit.recurring_parent_id })
-        .first(
-          'id', 'customer_id', 'property_id', 'service_id', 'service_key_snapshot',
-          'source_estimate_id', 'service_address_line1', 'service_address_line2',
-          'service_address_city', 'service_address_zip',
-        )
+      ? lockRowNoWait(trx, {
+        table: 'scheduled_services',
+        id: visit.recurring_parent_id,
+        lockMode: 'forShare',
+        columns: PARENT_LOCK_COLUMNS,
+      })
       : null,
   ]);
+  if (parentRow?.__locked) {
+    return { catalog: catalog || [], estimates, paidInvoices, parentById: new Map(), parentLocked: true };
+  }
   const parentById = parentRow ? new Map([[String(parentRow.id), parentRow]]) : new Map();
-  return { catalog: catalog || [], estimates, paidInvoices, parentById };
+  return { catalog: catalog || [], estimates, paidInvoices, parentById, parentLocked: false };
+}
+
+async function lockLinkedParentEstimateId(trx, visit) {
+  if (!visit) return { estimateId: null, locked: false };
+  if (visit.source_estimate_id) return { estimateId: String(visit.source_estimate_id), locked: false };
+  if (!visit.recurring_parent_id) return { estimateId: null, locked: false };
+  const parentRow = await lockRowNoWait(trx, {
+    table: 'scheduled_services',
+    id: visit.recurring_parent_id,
+    lockMode: 'forShare',
+    columns: PARENT_LOCK_COLUMNS,
+  });
+  if (parentRow?.__locked) return { estimateId: null, locked: true };
+  const parentById = parentRow ? new Map([[String(parentRow.id), parentRow]]) : new Map();
+  return { estimateId: resolveLinkedEstimateId(visit, parentById), locked: false };
 }
 
 async function checkVisitCommitmentsUnderLock(trx, visit) {
@@ -1137,7 +1159,8 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
   const commitState = await checkVisitCommitmentsUnderLock(trx, visit);
   if (commitState !== 'valid') return commitState;
 
-  const { catalog, estimates, paidInvoices, parentById } = await fetchPriceProofBundleUnderLock(trx, visit);
+  const { catalog, estimates, paidInvoices, parentById, parentLocked } = await fetchPriceProofBundleUnderLock(trx, visit);
+  if (parentLocked) return 'skipped';
   const parentEstState = await isParentEstimateCommitted(trx, visit, parentById);
   if (parentEstState !== 'valid') return parentEstState;
 
@@ -1252,6 +1275,7 @@ module.exports = {
   extractBasePriceFromInvoice,
   extractProvenBasePrice,
   serviceFamilyOf,
+  lockLinkedParentEstimateId,
   scanBasePriceFixProposals,
   runIntegrityPhase3Scan,
   applyIntegrityPriceFixProposal,

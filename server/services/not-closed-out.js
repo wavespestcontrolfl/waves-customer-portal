@@ -603,7 +603,14 @@ async function enrichUnbilledArrivedAlerts(alerts, { database = db } = {}) {
           AND i.archived_at IS NULL
       )`,
     )
-    .select('s.id', 's.customer_id', 's.annual_prepay_term_id', 's.prepaid_amount', 's.estimated_price', 's.scheduled_date', 'c.billing_mode', 'c.waveguard_tier', 'c.monthly_rate');
+    .select(
+      's.id', 's.customer_id', 's.property_id', 's.scheduled_date', 's.window_start',
+      's.status', 's.service_id', 's.service_type', 's.service_key_snapshot',
+      's.is_recurring', 's.recurring_pattern', 's.recurring_parent_id',
+      's.is_callback', 's.prepaid_method', 's.source_estimate_id',
+      's.annual_prepay_term_id', 's.prepaid_amount', 's.estimated_price',
+      'c.billing_mode', 'c.waveguard_tier', 'c.monthly_rate',
+    );
 
   if (!Array.isArray(rows) || !rows.length) return alerts;
   const { resolveBillingLane } = require('./billing-lane');
@@ -613,7 +620,16 @@ async function enrichUnbilledArrivedAlerts(alerts, { database = db } = {}) {
   );
   if (!eligibleRows.length) return alerts;
   const { findBillingCoveredVisits } = require('../routes/admin-schedule');
-  const covered = await findBillingCoveredVisits(database, eligibleRows, { feeRails: false, liveInvoice: true });
+  let covered;
+  try {
+    covered = await findBillingCoveredVisits(database, eligibleRows, { feeRails: false, liveInvoice: true });
+  } catch (err) {
+    if (err?.code === 'VISIT_BUSY_RETRY') {
+      logger.warn(`[not-closed-out] skipped unbilled alert enrichment due to busy billing lock: ${err.message}`);
+      return alerts;
+    }
+    throw err;
+  }
   const unbilledRows = eligibleRows.filter((r) => !covered.has(r.id) && !covered.has(String(r.id)));
   if (!unbilledRows.length) return alerts;
   const byJobId = new Map(unbilledRows.map((r) => [String(r.id), r]));

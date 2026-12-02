@@ -549,13 +549,17 @@ function canApplyNormalization(proposal) {
 
 const TERMINAL_VISIT_STATUSES = ['cancelled', 'skipped', 'no_show', 'rescheduled', 'completed'];
 
+function visitBusyRetryError() {
+  const err = new Error('Visit is currently busy with billing; retry revert in a moment');
+  err.status = 409;
+  err.code = 'VISIT_BUSY_RETRY';
+  return err;
+}
+
 async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
   const { tryAcquireScheduledInvoiceMintLock } = require('../services/scheduled-invoice-mint');
   if (!(await tryAcquireScheduledInvoiceMintLock(trx, proposal.resource_id))) {
-    const err = new Error('Visit is currently busy with billing; retry revert in a moment');
-    err.status = 409;
-    err.code = 'VISIT_BUSY_RETRY';
-    throw err;
+    throw visitBusyRetryError();
   }
   // Serialize price revert with invoice creation via FOR UPDATE NOWAIT so
   // an in-flight invoice mint cannot race with restoring the price.
@@ -569,13 +573,10 @@ async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
         'id', 'customer_id', 'status', 'scheduled_date', 'window_start', 'service_type', 'service_id',
         'service_key_snapshot', 'is_recurring', 'recurring_pattern', 'recurring_parent_id', 'property_id',
         'is_callback', 'prepaid_method', 'source_estimate_id', 'annual_prepay_term_id', 'prepaid_amount',
+        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
       );
   } catch (lockErr) {
-    if (lockErr && lockErr.code === '55P03') {
-      const err = new Error('Visit is currently busy with billing; retry revert in a moment');
-      err.status = 409;
-      throw err;
-    }
+    if (lockErr && lockErr.code === '55P03') throw visitBusyRetryError();
     throw lockErr;
   }
   if (!locked) {
@@ -583,6 +584,8 @@ async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
     err.status = 404;
     throw err;
   }
+  const { estimateId: linkedEstimateId, locked: parentLocked } = await integrityPhase3().lockLinkedParentEstimateId(trx, locked);
+  if (parentLocked) throw visitBusyRetryError();
   const {
     findBillingCoveredVisits,
     findCompletingCardRequestVisitId,
@@ -593,7 +596,7 @@ async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
   try {
     [covered, estCommitment] = await Promise.all([
       findBillingCoveredVisits(trx, [locked], { liveInvoice: true }),
-      findEstimateScopedCommitment(trx, locked.source_estimate_id),
+      findEstimateScopedCommitment(trx, linkedEstimateId),
     ]);
   } catch (busyErr) {
     if (busyErr?.code === 'VISIT_BUSY_RETRY') {
@@ -607,10 +610,7 @@ async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
     throw err;
   }
   if (await findCompletingCardRequestVisitId(trx, [locked.id])) {
-    const err = new Error('Visit is currently busy with billing; retry revert in a moment');
-    err.status = 409;
-    err.code = 'VISIT_BUSY_RETRY';
-    throw err;
+    throw visitBusyRetryError();
   }
 }
 

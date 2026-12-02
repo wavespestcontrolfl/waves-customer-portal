@@ -158,6 +158,31 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       );
       expect(coveredOut[0].unbilled_arrived_amount).toBeUndefined();
       expect(coveredOut[0].closeout_url).toBeUndefined();
+
+      expect(chain.select.mock.calls[0].flat()).toEqual(
+        expect.arrayContaining([
+          's.window_start',
+          's.service_type',
+          's.service_id',
+          's.service_key_snapshot',
+          's.status',
+          's.is_recurring',
+          's.recurring_pattern',
+          's.recurring_parent_id',
+          's.property_id',
+          's.is_callback',
+          's.prepaid_method',
+          's.source_estimate_id',
+        ]),
+      );
+
+      mockFindBillingCoveredVisits.mockRejectedValueOnce(Object.assign(new Error('busy'), {
+        statusCode: 409, code: 'VISIT_BUSY_RETRY',
+      }));
+      const busyInput = [{ id: 'a1', type: 'visit_not_closed_out', job_id: 'v1', scheduled_date: '2026-11-28' }];
+      const busyOut = await enrichUnbilledArrivedAlerts(busyInput, { database: mockDb });
+      expect(busyOut).toEqual(busyInput);
+      expect(busyOut[0].unbilled_arrived_amount).toBeUndefined();
     });
   });
 
@@ -1113,6 +1138,9 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
                   const matchedRow = cond?.id === 'parent-1' ? parentRow : childVisit;
                   return {
                     forUpdate: jest.fn(() => ({
+                      noWait: jest.fn(() => ({ first: jest.fn(async () => matchedRow) })),
+                    })),
+                    forShare: jest.fn(() => ({
                       noWait: jest.fn(() => ({ first: jest.fn(async () => matchedRow) })),
                     })),
                     first: jest.fn(async () => matchedRow),
@@ -3359,6 +3387,216 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(busyCustRes.outcome).toBe('skipped');
       expect(busyCust.visitUpdate).not.toHaveBeenCalled();
       expect(busyCust.proposalUpdate).not.toHaveBeenCalled();
+    });
+
+    it('resolves inherited series parent estimate under FOR SHARE NOWAIT on undo and checks estimate commitments', async () => {
+      const childRow = {
+        id: 'v-child-undo',
+        customer_id: 'c20',
+        property_id: 'prop-20',
+        service_id: 'svc-1',
+        service_key_snapshot: 'pest_control_quarterly',
+        source_estimate_id: null,
+        recurring_parent_id: 'parent-20',
+        status: 'pending',
+        estimated_price: 95,
+      };
+      const parentRow = {
+        id: 'parent-20',
+        customer_id: 'c20',
+        property_id: 'prop-20',
+        service_id: 'svc-1',
+        service_key_snapshot: 'pest_control_quarterly',
+        source_estimate_id: 'est-parent-20',
+      };
+      const buildUndoParentTrx = (parentErr = null) => {
+        const parentForShareSpy = jest.fn();
+        const parentNoWaitSpy = jest.fn();
+        const trx = Object.assign(
+          jest.fn((table) => {
+            if (table === 'scheduled_services') {
+              return {
+                where: jest.fn((cond) => ({
+                  forUpdate: jest.fn(() => ({
+                    noWait: jest.fn(() => ({ first: jest.fn(async () => childRow) })),
+                  })),
+                  forShare: jest.fn(() => {
+                    parentForShareSpy();
+                    return {
+                      noWait: jest.fn(() => {
+                        parentNoWaitSpy();
+                        return {
+                          first: jest.fn(async () => {
+                            if (parentErr) throw parentErr;
+                            return cond?.id === 'parent-20' ? parentRow : null;
+                          }),
+                        };
+                      }),
+                    };
+                  }),
+                })),
+              };
+            }
+            return makeChain([]);
+          }),
+          { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(trx) },
+        );
+        return { trx, parentForShareSpy, parentNoWaitSpy };
+      };
+      const undoProposal = {
+        resource_id: 'v-child-undo',
+        scope_id: 'c20',
+        field: 'estimated_price',
+        current_value: null,
+        proposed_value: 95,
+      };
+
+      mockFindEstimateScopedCommitment.mockImplementation(async (_conn, estId) => (
+        estId === 'est-parent-20' ? 'carrying an estimate deposit that has not been applied yet' : null
+      ));
+      const committedParent = buildUndoParentTrx(null);
+      await expect(adminDataHygiene._test.revertScheduledServiceTarget({
+        trx: committedParent.trx,
+        proposal: undoProposal,
+      })).rejects.toMatchObject({ status: 409 });
+      expect(mockFindEstimateScopedCommitment).toHaveBeenCalledWith(committedParent.trx, 'est-parent-20');
+      expect(committedParent.parentForShareSpy).toHaveBeenCalledTimes(1);
+      expect(committedParent.parentNoWaitSpy).toHaveBeenCalledTimes(1);
+
+      const busyParent = buildUndoParentTrx(Object.assign(new Error('could not obtain lock on row'), { code: '55P03' }));
+      await expect(adminDataHygiene._test.revertScheduledServiceTarget({
+        trx: busyParent.trx,
+        proposal: undoProposal,
+      })).rejects.toMatchObject({ status: 409, code: 'VISIT_BUSY_RETRY' });
+    });
+
+    it('locks the series parent FOR SHARE NOWAIT during price-fix apply and skips on 55P03 contention', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      const childVisit = {
+        id: 'v-child-lock',
+        customer_id: 'c21',
+        property_id: 'prop-21',
+        service_id: 'svc-1',
+        service_key_snapshot: 'pest_control_quarterly',
+        service_type: 'Pest Control',
+        source_estimate_id: null,
+        recurring_parent_id: 'parent-21',
+        is_recurring: true,
+        recurring_pattern: 'quarterly',
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: null,
+        is_callback: false,
+        followup_included: false,
+        prepaid_at: null,
+        prepaid_amount: 0,
+        annual_prepay_term_id: null,
+      };
+      const parentRow = {
+        id: 'parent-21',
+        customer_id: 'c21',
+        property_id: 'prop-21',
+        service_id: 'svc-1',
+        service_key_snapshot: 'pest_control_quarterly',
+        source_estimate_id: 'est-parent-21',
+      };
+      const estParent = {
+        id: 'est-parent-21',
+        customer_id: 'c21',
+        property_id: 'prop-21',
+        status: 'accepted',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'pest_control_quarterly', name: 'Quarterly Pest Control', visitsPerYear: 4,
+                perApp: 95, annualBeforeDiscount: 380, annualAfterDiscount: 380, frequency: 'quarterly',
+              }],
+            },
+          },
+        },
+      };
+      const catalog = [{
+        id: 'svc-1', service_key: 'pest_control_quarterly', name: 'Quarterly Pest Control',
+        short_name: 'Quarterly Pest', category: 'pest_control', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4,
+      }];
+      const buildParentLockTrx = (parentErr = null) => {
+        const parentForShareSpy = jest.fn();
+        const parentNoWaitSpy = jest.fn();
+        const visitUpdate = jest.fn(async () => 1);
+        const proposalUpdate = jest.fn(() => ({
+          returning: jest.fn(async () => [{ id: 'p-parent-21', status: 'approved' }]),
+        }));
+        const trx = Object.assign(
+          jest.fn((table) => {
+            if (table === 'scheduled_services') {
+              return {
+                where: jest.fn((cond) => ({
+                  forUpdate: jest.fn(() => ({ noWait: jest.fn(() => ({ first: jest.fn(async () => childVisit) })) })),
+                  forShare: jest.fn(() => {
+                    parentForShareSpy();
+                    return {
+                      noWait: jest.fn(() => {
+                        parentNoWaitSpy();
+                        return {
+                          first: jest.fn(async () => {
+                            if (parentErr) throw parentErr;
+                            return cond?.id === 'parent-21' ? parentRow : null;
+                          }),
+                        };
+                      }),
+                    };
+                  }),
+                  update: visitUpdate,
+                })),
+              };
+            }
+            if (table === 'customers') return makeChain([], { id: 'c21', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+            if (table === 'invoices as inv' || table === 'scheduled_service_addons' || table === 'invoices as pi') return makeChain([], null);
+            if (table === 'estimates') return makeChain([estParent]);
+            if (table === 'services') return makeChain(catalog);
+            if (table === 'data_hygiene_proposals') {
+              const chain = makeChain([{ id: 'p-parent-21', status: 'approved' }]);
+              chain.update = proposalUpdate;
+              return chain;
+            }
+            return makeChain([]);
+          }),
+          { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(trx) },
+        );
+        return { trx, parentForShareSpy, parentNoWaitSpy, visitUpdate, proposalUpdate };
+      };
+      const proposal = {
+        id: 'p-parent-21',
+        rule_id: integrityPhase3.RULE_PRICE_FIX,
+        resource_id: 'v-child-lock',
+        scope_id: 'c21',
+        current_value: null,
+        proposed_value: 95,
+        evidence: { proof_source: 'accepted_estimate', proof_id: 'est-parent-21', property_id: 'prop-21' },
+      };
+
+      const validParent = buildParentLockTrx(null);
+      const validRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: validParent.trx,
+        proposal,
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(validRes.outcome).toBe('applied');
+      expect(validParent.parentForShareSpy).toHaveBeenCalledTimes(1);
+      expect(validParent.parentNoWaitSpy).toHaveBeenCalledTimes(1);
+
+      const busyParent = buildParentLockTrx(Object.assign(new Error('could not obtain lock on row'), { code: '55P03' }));
+      const busyRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: busyParent.trx,
+        proposal,
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(busyRes.outcome).toBe('skipped');
+      expect(busyParent.visitUpdate).not.toHaveBeenCalled();
+      expect(busyParent.proposalUpdate).not.toHaveBeenCalled();
     });
   });
 });
