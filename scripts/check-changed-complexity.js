@@ -41,12 +41,13 @@ const { execFileSync } = require('child_process');
 const {
   HINT, WARN_NOTE, functionName, functionOwner, isLintable, parseDiffRanges, parseDiffOldPaths, violationsForFile,
   baseScoreMap, duplicateKeys, assertParsed, classifyViolations, countAnonymous, formatViolation,
+  parseAcceptedList, isAcceptedViolation,
 } = require('./lib/changed-complexity');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 function parseArgs(argv) {
-  const opts = { base: 'origin/main', head: 'HEAD', strict: false };
+  const opts = { base: 'origin/main', head: 'HEAD', strict: false, block: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--base') opts.base = argv[++i];
@@ -54,6 +55,7 @@ function parseArgs(argv) {
     else if (a === '--head') opts.head = argv[++i];
     else if (a.startsWith('--head=')) opts.head = a.slice(7);
     else if (a === '--strict') opts.strict = true;
+    else if (a === '--block') opts.block = true;
     else throw new Error(`unknown argument: ${a}`);
   }
   if (!opts.base || !opts.head) throw new Error('--base and --head need a value');
@@ -171,26 +173,60 @@ async function main() {
     }
   }
 
-  return report(fails, warns, linted, opts.strict);
+  return report(fails, warns, linted, opts.strict, {
+    block: opts.block,
+    acceptedRaw: process.env.COMPLEXITY_ACCEPTED || '',
+  });
 }
 
-// Advisory output: AGENTS.md treats structural lint as advice, so findings
-// print loudly but the exit code stays 0 unless --strict is passed.
-function report(fails, warns, linted, strict) {
-  for (const v of warns) console.log(`[changed-complexity] WARN: ${formatViolation(v)}`);
-  if (warns.length > 0) console.log(`[changed-complexity] WARN: ${WARN_NOTE}.`);
-  if (fails.length === 0) {
-    console.log(`[changed-complexity] OK: ${linted} changed file(s), no changed function is new or worse over complexity 20 / nesting 4${warns.length ? ` (${warns.length} warning(s) above)` : ''}.`);
+function splitAccepted(items, acceptedSet) {
+  const active = [];
+  const accepted = [];
+  for (const v of items) {
+    if (isAcceptedViolation(v, acceptedSet)) accepted.push(v);
+    else active.push(v);
+  }
+  return { active, accepted };
+}
+
+// Advisory by default; --strict exits 1 on NEW/WORSE; --block exits 1 on ANY
+// unaccepted touched function over complexity 20 / nesting 4 (even if lowered).
+function report(fails, warns, linted, strict, opts = {}) {
+  const block = Boolean(opts.block);
+  const acceptedSet = parseAcceptedList(opts.acceptedRaw);
+  const failSplit = splitAccepted(fails, acceptedSet);
+  const warnSplit = splitAccepted(warns, acceptedSet);
+
+  for (const v of [...failSplit.accepted, ...warnSplit.accepted]) {
+    console.log(`[changed-complexity] ACCEPTED (COMPLEXITY_ACCEPTED): ${formatViolation(v)}`);
+  }
+  for (const v of warnSplit.active) console.log(`[changed-complexity] WARN: ${formatViolation(v)}`);
+  if (warnSplit.active.length > 0) console.log(`[changed-complexity] WARN: ${WARN_NOTE}.`);
+
+  const activeFails = failSplit.active;
+  const activeWarns = warnSplit.active;
+  if (activeFails.length === 0 && (!block || activeWarns.length === 0)) {
+    console.log(`[changed-complexity] OK: ${linted} changed file(s), no unaccepted touched function over complexity 20 / nesting 4${activeWarns.length ? ` (${activeWarns.length} warning(s) above)` : ''}.`);
     return 0;
   }
-  const bar = '[changed-complexity] NEW/WORSE:';
-  console.log(`${bar} ${fails.length} function(s) this branch adds, rewrites or makes worse are over the complexity (20) / nesting (4) limit:`);
-  for (const v of fails) {
-    const why = typeof v.base === 'number' ? '' : '  (new, rewritten, or not over the limit at base)';
-    console.log(`${bar}   ${formatViolation(v)}${why}`);
+
+  if (activeFails.length > 0) {
+    const bar = '[changed-complexity] NEW/WORSE:';
+    console.log(`${bar} ${activeFails.length} function(s) this branch adds, rewrites or makes worse are over the complexity (20) / nesting (4) limit:`);
+    for (const v of activeFails) {
+      const why = typeof v.base === 'number' ? '' : '  (new, rewritten, or not over the limit at base)';
+      console.log(`${bar}   ${formatViolation(v)}${why}`);
+    }
+    console.log(`${bar} Fix these before the first push: Codex raises each as a P2. ${HINT}.`);
   }
-  console.log(`${bar} Fix these before the first push: Codex raises each as a P2. ${HINT}.`);
-  console.log('[changed-complexity] Advisory only: this does not block the push. Skip with SKIP_CHANGED_COMPLEXITY=1.');
+
+  if (block) {
+    console.log('[changed-complexity] BLOCKED: simplify every touched function over limit, or override with COMPLEXITY_ACCEPTED=<file:fn> (named in PR body) / SKIP_CHANGED_COMPLEXITY=1.');
+    return 1;
+  }
+  if (!strict) {
+    console.log('[changed-complexity] Advisory only: this does not block the push. Skip with SKIP_CHANGED_COMPLEXITY=1.');
+  }
   return strict ? 1 : 0;
 }
 

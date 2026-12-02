@@ -67,7 +67,7 @@ it.each([false, true])('mobile History follows task availability when threads ar
   fireEvent.click(await screen.findByRole('button', { name: 'History', exact: true }));
   fireEvent.click(await screen.findByRole('button', { name: /Synthetic saved target/ }));
   expect(await screen.findByText('Saved mobile request')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Continue request' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue request' }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/tasks/saved-task/resume'))).toBe(true));
 });
 
@@ -324,7 +324,7 @@ describe('local page search', () => {
   test('pins up to three pages, frees slots on unpin, and isolates accounts on reload', () => {
     const view = fixture();
     act(() => view.ref.current.openNavigation());
-    for (const label of ['Invoices', 'Pipeline', 'Taxes']) {
+    for (const label of ['Invoices', 'Quotes', 'Taxes']) {
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: label } });
       fireEvent.click(screen.getByRole('button', { name: `Pin ${label}`, exact: true }));
     }

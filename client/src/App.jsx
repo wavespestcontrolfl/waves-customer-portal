@@ -240,6 +240,11 @@ function AdminSafariShell() {
   // /admin/today keeps the field PWA identity (install hint → field app).
   useAdminBookmarkMeta(active, isFieldPath(pathname));
   useAdminViewport(active);
+  useEffect(() => {
+    if (!active) return undefined;
+    preloadAdminRouteForPath(pathname);
+    return scheduleDailyAdminPrefetch();
+  }, [active, pathname]);
   return null;
 }
 
@@ -265,22 +270,17 @@ import {
   ESTIMATE_MARKETING_REDIRECTS,
   ESTIMATE_QUOTE_URL,
 } from './lib/estimateMarketingRedirects';
-import LoginPage from './pages/LoginPage';
-import AdminLoginPage from './pages/AdminLoginPage';
-import AdminChangePasswordPage from './pages/AdminChangePasswordPage';
-import AdminForgotPasswordPage from './pages/AdminForgotPasswordPage';
-import AdminResetPasswordPage from './pages/AdminResetPasswordPage';
 import AdminLayout from './components/AdminLayoutV2';
 import AdminFieldViewEntry from './components/AdminFieldViewEntry';
 import AdminIndexRedirect from './components/AdminIndexRedirect';
 import TechPortalRedirect from './components/tech/TechPortalRedirect';
 import TechNavigationLock from './components/tech/TechNavigationLock';
-import InstallPrompt from './components/InstallPrompt';
 import BiometricGate from './components/BiometricGate';
 import PublicFunnelTracking from './components/analytics/PublicFunnelTracking';
 import useAdminBookmarkMeta from './hooks/useAdminBookmarkMeta';
 import useAdminViewport from './hooks/useAdminViewport';
 import { isAdminPath, isFieldPath, routerPath } from './lib/adminBookmarkMeta';
+import { preloadAdminRouteForPath, scheduleDailyAdminPrefetch } from './lib/adminRoutePreload';
 import AdminTabRedirect from './components/admin/AdminTabRedirect';
 // Static, not lazy: on a phone the Settings tab is the one full admin menu, and
 // the service worker caches a lazy page only after a first visit, so a lazy
@@ -288,7 +288,6 @@ import AdminTabRedirect from './components/admin/AdminTabRedirect';
 import AdminMorePage from './pages/admin/MorePage';
 import AdminDetailRedirect from './components/admin/AdminDetailRedirect';
 import { isNativeApp } from './native/platform';
-import WavesShell from './components/brand/WavesShell';
 import { lazy, Suspense } from 'react';
 
 // Rendered when a lazy chunk still fails after the one automatic reload —
@@ -446,6 +445,13 @@ export function lazyWithRetry(factory) {
 // admin platform plus the 500KB+ PortalPage before first paint. Same
 // lazyWithRetry + per-route Suspense treatment as the rest of the pages;
 // no rendered-output change.
+const LoginPage = lazyWithRetry(() => import('./pages/LoginPage'));
+const AdminLoginPage = lazyWithRetry(() => import('./pages/AdminLoginPage'));
+const AdminChangePasswordPage = lazyWithRetry(() => import('./pages/AdminChangePasswordPage'));
+const AdminForgotPasswordPage = lazyWithRetry(() => import('./pages/AdminForgotPasswordPage'));
+const AdminResetPasswordPage = lazyWithRetry(() => import('./pages/AdminResetPasswordPage'));
+const InstallPrompt = lazyWithRetry(() => import('./components/InstallPrompt'));
+const WavesShell = lazyWithRetry(() => import('./components/brand/WavesShell'));
 const StaffDocumentLibrary = lazyWithRetry(() => import('./components/staffDocuments/Library'));
 const PortalPage = lazyWithRetry(() => import('./pages/PortalPage'));
 const ReportViewPage = lazyWithRetry(() => import('./pages/ReportViewPage'));
@@ -745,13 +751,13 @@ export default function App() {
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <PublicFunnelTracking />
         <AdminSafariShell />
-        <InstallPrompt />
+        <Suspense fallback={null}><InstallPrompt /></Suspense>
         <PortalUpdateBar />
         <BiometricGate>
         <PortalUpdateGate fallback={<RouteFallback label="Loading the new version..." />}>
         <RoutesErrorBoundary>
         <Routes>
-          <Route path="/login" element={<LoginPage />} />
+          <Route path="/login" element={<Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><LoginPage /></Suspense>} />
           {/* WavesShell wraps (owner 2026-07-06): every customer page gets
               the standard top bar + trust footer. */}
           <Route path="/rate/:token" element={<Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><WavesShell><RatePage /></WavesShell></Suspense>} />
@@ -809,11 +815,11 @@ export default function App() {
           <Route path="/book/:estimateToken" element={<BookEstimateRedirect />} />
           {/* Admin-only read-only preview of a not-yet-completed visit's customer report. Outside the admin chrome on purpose: it renders the report exactly as the customer sees it. The data endpoint enforces admin auth. */}
           <Route path="/admin/report-preview/:serviceId" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><WavesShell><ReportPreviewPage /></WavesShell></Suspense>} />
-          <Route path="/admin/login" element={isNativeApp() ? <Navigate to="/" replace /> : <AdminLoginPage />} />
-          <Route path="/admin/change-password" element={isNativeApp() ? <Navigate to="/" replace /> : <AdminChangePasswordPage />} />
+          <Route path="/admin/login" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<div style={{background:'#FAFAFA',minHeight:'100vh'}}/>}><AdminLoginPage /></Suspense>} />
+          <Route path="/admin/change-password" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<div style={{background:'#FAFAFA',minHeight:'100vh'}}/>}><AdminChangePasswordPage /></Suspense>} />
           <Route path="/admin/two-step" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<div style={{background:'#FAFAFA',minHeight:'100vh'}}/>}><AdminTwoStepPage /></Suspense>} />
-          <Route path="/admin/forgot-password" element={isNativeApp() ? <Navigate to="/" replace /> : <AdminForgotPasswordPage />} />
-          <Route path="/admin/reset-password" element={isNativeApp() ? <Navigate to="/" replace /> : <AdminResetPasswordPage />} />
+          <Route path="/admin/forgot-password" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<div style={{background:'#FAFAFA',minHeight:'100vh'}}/>}><AdminForgotPasswordPage /></Suspense>} />
+          <Route path="/admin/reset-password" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<div style={{background:'#FAFAFA',minHeight:'100vh'}}/>}><AdminResetPasswordPage /></Suspense>} />
           {/* The standalone tech portal is retired: the field workspace lives at
               /admin/today. Installed PWAs, push notifications and bookmarks still
               open /tech/*, so every such URL redirects there permanently. */}
@@ -829,7 +835,7 @@ export default function App() {
             <Route path="pipeline" element={<Suspense fallback={<RouteFallback label="Loading pipeline..." />}><AdminPipelinePage /></Suspense>} />
             {/* Legacy Pipeline entry routes preserve notifications/bookmarks but
                 no longer mount duplicate copies of EstimatesPageV2. */}
-            <Route path="estimates" element={<AdminTabRedirect to="/admin/pipeline" tab="estimates" preserveTabs={['leads', 'estimates', 'new', 'pricing']} />} />
+            <Route path="estimates" element={<AdminTabRedirect to="/admin/pipeline" tab="estimates" preserveTabs={['leads', 'estimates', 'new']} />} />
             <Route path="agent-estimate" element={<Suspense fallback={<div style={{color:'#71717a',padding:40}}>Loading Agent Estimate...</div>}><AdminAgentEstimatePage /></Suspense>} />
             <Route path="bids" element={<Suspense fallback={<RouteFallback label="Loading bids..." />}><AdminBidsPage /></Suspense>} />
             {/* Bid Desk and Bid kit became tabs of Bids; old notification and bell links keep ?bid= / ?item=. */}
@@ -853,7 +859,7 @@ export default function App() {
             {/* Content Engine is a tab inside the Blog hub; keep the old paths as redirects for bookmarks and server actionUrls. */}
             <Route path="content-engine" element={<AdminTabRedirect to="/admin/blog" tab="autopilot" />} />
             <Route path="content-registry" element={<Navigate to="/admin/blog" replace />} />
-            <Route path="data-hygiene" element={<AdminTabRedirect to="/admin/agents" tab="hygiene" />} />
+            <Route path="data-hygiene" element={<AdminTabRedirect to="/admin/agents" tab="activity" />} />
             <Route path="agents" element={<Suspense fallback={<RouteFallback label="Loading agents..." />}><AgentsHubPage /></Suspense>} />
             <Route path="agent-decisions" element={<AdminTabRedirect to="/admin/agents" tab="overview" />} />
             {/* The documented owner-approval queue URL (feature-gates.js, service docs) — the queue lives as a hub tab. */}

@@ -521,7 +521,8 @@ describe('POST / — admin create — Auto technician choice (GATE_UNASSIGNED_VI
     expect(resolveOfficeAutoTechnician).not.toHaveBeenCalled();
     expect(inserts[0].technician_id).toBeNull();
     expect(res).not.toHaveProperty('autoAssign');
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Auto-assign failed, leaving unassigned'));
+    // The dead tech-matcher require (it always threw) is gone; the outcome is unchanged.
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('Auto-assign failed'));
   });
 
   test('gate on, Auto resolves a technician: the visit is saved on that technician and the response says so', async () => {

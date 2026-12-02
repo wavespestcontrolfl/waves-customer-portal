@@ -102,10 +102,10 @@ describe("AdminDispatchPage", () => {
     ));
   });
 
-  it("keeps autonomous dispatch out of Schedule controls", () => {
+  it("keeps autonomous dispatch out of Schedule controls", async () => {
     renderSchedule("/admin/dispatch?tab=board");
     expect(screen.queryByRole("button", { name: "Auto-Dispatch" })).not.toBeInTheDocument();
-    expect(screen.getByText("Dispatch board workspace")).toBeInTheDocument();
+    expect(await screen.findByText("Dispatch board workspace")).toBeInTheDocument();
   });
 
   it("hides the admin-only Automation tab from technician accounts", async () => {

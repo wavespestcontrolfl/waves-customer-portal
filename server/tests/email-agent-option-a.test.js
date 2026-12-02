@@ -275,13 +275,14 @@ describe('Option A — Spam Hold inbox route, stats, and vendor matching', () =>
     }
   });
 
-  test('GET /stats includes quarantined count', async () => {
+  test('GET /stats includes quarantined and business counts', async () => {
     setupDb({
       select: {
         emails: [
           [{ count: '4' }], // unread
           [{ count: '20' }], // total
           [{ count: '5' }], // vendor
+          [{ count: '6' }], // business
           [{ count: '2' }], // starred
           [{ count: '6' }], // today
           [{ count: '3' }], // quarantined
@@ -292,7 +293,7 @@ describe('Option A — Spam Hold inbox route, stats, and vendor matching', () =>
     try {
       const res = await getJson(port, '/api/admin/email/stats');
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ unread: 4, total: 20, vendor: 5, starred: 2, today: 6, quarantined: 3 });
+      expect(res.body).toEqual({ unread: 4, total: 20, vendor: 5, business: 6, starred: 2, today: 6, quarantined: 3 });
     } finally {
       server.close();
     }

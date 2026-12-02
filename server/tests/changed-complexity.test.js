@@ -295,11 +295,27 @@ describe('report (advisory output and exit code)', () => {
     expect(lines.join('\n')).not.toContain('NEW/WORSE');
   });
 
-  test('--strict is the only way to get exit 1', () => {
+  test('--strict is the only way to get exit 1 without --block', () => {
     expect(capture(() => report(failing, [], 1, true)).code).toBe(1);
     expect(capture(() => report([], [], 1, true)).code).toBe(0);
     expect(parseArgs(['--strict']).strict).toBe(true);
+    expect(parseArgs(['--block']).block).toBe(true);
     expect(parseArgs([]).strict).toBe(false);
+    expect(parseArgs([]).block).toBe(false);
+  });
+
+  test('--block fails on lowered legacy functions and anonymous callbacks unless COMPLEXITY_ACCEPTED matches', () => {
+    const lowered = { file: 'a.js', line: 10, rule: 'complexity', name: 'legacyFn', score: 25, max: 20, base: 40, key: 'legacyFn#1' };
+    const anon = { file: 'b.js', line: 20, rule: 'complexity', name: 'callback of db.transaction()', score: 22, max: 20, key: 'callback of db.transaction()#1' };
+    expect(capture(() => report([], [lowered], 1, false, { block: true })).code).toBe(1);
+    expect(capture(() => report([anon], [], 1, false, { block: true })).code).toBe(1);
+    const okLowered = capture(() => report([], [lowered], 1, false, { block: true, acceptedRaw: 'a.js:legacyFn' }));
+    expect(okLowered.code).toBe(0);
+    expect(okLowered.lines.join('\n')).toContain('ACCEPTED');
+    const okAnon = capture(() => report([anon], [], 1, false, { block: true, acceptedRaw: 'b.js:callback of db.transaction()' }));
+    expect(okAnon.code).toBe(0);
+    const okLine = capture(() => report([anon], [], 1, false, { block: true, acceptedRaw: 'b.js:20' }));
+    expect(okLine.code).toBe(0);
   });
 });
 

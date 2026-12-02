@@ -65,7 +65,7 @@ test('gratitude runs on its own locked cron, not inside the scheduled-SMS sweep'
 
   const registration = cron.schedule.mock.calls.find(([, callback]) =>
     callback.toString().includes('processGratitudeAutoSendCandidates'));
-  expect(registration[0]).toBe('1-59/5 * * * *');
+  expect(registration[0]).toBe('1,6,11,16,21,26,31,36,41,46,51,56 * * * *');
   expect(registration[2]).toEqual({ timezone: 'America/New_York' });
 
   isEnabled.mockImplementation(() => false);

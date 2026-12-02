@@ -28,6 +28,11 @@
 #   CODEX_REVIEW_EFFORT=medium         — codex reasoning effort for the audit
 #                                         (default low; never inherits
 #                                         ~/.codex/config.toml's effort)
+#   CODEX_REVIEW_SCOPE=all             — audit every branch push locally
+#                                         (default high-risk: skips local LLM
+#                                         audit on low-risk UI/test/doc diffs;
+#                                         GitHub @codex review still runs on
+#                                         all PRs, and pushes to main always run)
 #   CODEX_REVIEW_CACHE=off             — disable the clean-diff cache (or set a
 #                                         directory path; default: the clone's
 #                                         common git dir; pushes to main always
@@ -334,17 +339,28 @@ ${hits}
   fi
 fi
 
-# ── Changed-function complexity report (advisory, no LLM) ─────────────────
-# Prints every function the branch ADDS, rewrites or makes worse that is over
-# ESLint `complexity` 20 or `max-depth` 4 (the two QUALITY_WARN rules in
-# eslint.config.js), as a loud `[changed-complexity] NEW/WORSE:` section ahead
-# of the Codex audit. Codex raises each as a P2, so fix them before the first
-# push. A touched legacy function already over the limit with an equal or lower
-# score only prints a WARN. The base is BASE (CODEX_REVIEW_BASE, default origin/main). It never blocks: AGENTS.md treats structural lint
-# as advice. Only the changed files are linted, read at the pushed sha. A check
-# that cannot run (no node_modules, no origin/main, git or ESLint error) warns
-# and carries on.
-#   SKIP_CHANGED_COMPLEXITY=1 git push   — skip this report
+# ── PR file-overlap warning (advisory, no LLM) ───────────────────────────
+# Warns if any changed file is also modified by another open PR in the repo.
+# Fail-open and advisory (always allows the push). Skip with SKIP_PR_OVERLAP=1.
+if [ "${SKIP_PR_OVERLAP:-0}" = "1" ]; then
+  echo "[pr-overlap] SKIP_PR_OVERLAP=1 set — skipping PR file-overlap check." >&2
+elif command -v node >/dev/null 2>&1 && [ -f scripts/check-pr-file-overlap.js ] && git rev-parse --verify "$BASE" >/dev/null 2>&1; then
+  OV_BRANCH="$(git branch --show-current 2>/dev/null || true)"
+  OV_SEEN=" "
+  for ov_sha in "${GUARD_SHAS[@]}"; do
+    case "$OV_SEEN" in *" $ov_sha "*) continue ;; esac
+    OV_SEEN="$OV_SEEN$ov_sha "
+    node scripts/check-pr-file-overlap.js --base "$BASE" --head "$ov_sha" --branch "$OV_BRANCH" >&2 || true
+  done
+fi
+
+# ── Changed-function complexity report (blocking, no LLM) ─────────────────
+# Blocks the push if any function whose body overlaps the diff stays over
+# ESLint `complexity` 20 or `max-depth` 4 (even if lowered from base),
+# including anonymous callbacks (db.transaction, router handlers, useEffect).
+# Exit 2 (tool/env error) warns and carries on; exit 1 blocks the push.
+#   COMPLEXITY_ACCEPTED=<file:fn> git push   — override (must name in PR body)
+#   SKIP_CHANGED_COMPLEXITY=1 git push       — skip this check
 if [ "${SKIP_CHANGED_COMPLEXITY:-0}" = "1" ]; then
   echo "[changed-complexity] SKIP_CHANGED_COMPLEXITY=1 set — skipping complexity report." >&2
 elif ! command -v node >/dev/null 2>&1 || [ ! -f scripts/check-changed-complexity.js ]; then
@@ -356,10 +372,31 @@ else
   for cc_sha in "${GUARD_SHAS[@]}"; do
     case "$CC_SEEN" in *" $cc_sha "*) continue ;; esac
     CC_SEEN="$CC_SEEN$cc_sha "
-    node scripts/check-changed-complexity.js --base "$BASE" --head "$cc_sha" >&2
+    node scripts/check-changed-complexity.js --base "$BASE" --head "$cc_sha" --block >&2
     cc_rc=$?
-    if [ "$cc_rc" -ne 0 ]; then
+    if [ "$cc_rc" -eq 1 ]; then
+      exit 1
+    elif [ "$cc_rc" -ne 0 ]; then
       echo "[changed-complexity] the check could not run (exit $cc_rc) — carrying on." >&2
+    fi
+  done
+fi
+
+# ── Related tests for changed files (deterministic, no LLM) ──────────────
+# Runs Jest --findRelatedTests plus basename source-text guard suites for
+# changed server/ and client/src/ files via jest-slot --runInBand.
+#   SKIP_RELATED_TESTS=1 git push   — skip this check
+if [ "${SKIP_RELATED_TESTS:-0}" = "1" ]; then
+  echo "[related-tests] SKIP_RELATED_TESTS=1 set — skipping related tests." >&2
+elif command -v node >/dev/null 2>&1 && [ -f scripts/run-related-tests.js ] && git rev-parse --verify "$BASE" >/dev/null 2>&1; then
+  RT_SEEN=" "
+  for rt_sha in "${GUARD_SHAS[@]}"; do
+    case "$RT_SEEN" in *" $rt_sha "*) continue ;; esac
+    RT_SEEN="$RT_SEEN$rt_sha "
+    node scripts/run-related-tests.js --base "$BASE" --head "$rt_sha" >&2
+    rt_rc=$?
+    if [ "$rt_rc" -ne 0 ]; then
+      exit 1
     fi
   done
 fi
@@ -529,7 +566,33 @@ CODEX_TIMEOUT="${CODEX_REVIEW_TIMEOUT:-180}"
 # GitHub @codex review remains the full merge gate; raise with
 # CODEX_REVIEW_EFFORT=medium or high when needed.
 CODEX_EFFORT="${CODEX_REVIEW_EFFORT:-low}"
+CODEX_SCOPE="${CODEX_REVIEW_SCOPE:-high-risk}"
 CLEAN_CACHE_KEEP=2
+
+# Pure path classifier for CODEX_REVIEW_SCOPE=high-risk (owner 2026-12-01):
+# keeps local round-0 Codex quota focused on migrations, auth, money/billing,
+# customer comms/webhooks, feature gates, closeout/dispatch, public routes, and
+# hook/workflow edits. Pure tests/docs do not elevate a push on their own.
+diff_has_high_risk_paths() {
+  local changed="${1:-}" path=""
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    case "$path" in
+      *.test.*|*.spec.*|server/tests/*|*/tests/*|*/__tests__/*|docs/*.md) continue ;;
+    esac
+    case "$path" in
+      server/models/migrations/*|\
+      server/middleware/*|*technician-scope*|*auth*|*token*|*security*|*session*|\
+      *stripe*|*billing*|*invoice*|*payment*|*charge*|*refund*|*pricing*|*discount*|*fee*|*surcharge*|*autopay*|*dunning*|*payout*|*collection*|*tax*|\
+      *sms*|*email*|*twilio*|*sendgrid*|*outbound*|*voice*|*call-*|*notification*|*webhook*|\
+      *feature-gates*|*complete-scheduled-service*|*scheduler*|*auto-dispatch*|*public-*|*-public*|\
+      scripts/hooks/*|.github/*)
+        return 0
+        ;;
+    esac
+  done <<< "$changed"
+  return 1
+}
 
 clean_cache_dir() {
   local dir="${CODEX_REVIEW_CACHE:-}"
@@ -1561,6 +1624,14 @@ for i in "${!REF_SHAS[@]}"; do
     echo "[codex-review] $AUDIT_LABEL ($SHORT_SHA): diff is $DIFF_BYTES bytes (cap $MAX_DIFF_BYTES) — skipping audit for this ref. Set CODEX_REVIEW_MAX_DIFF_BYTES=0 to disable the cap." >&2
     UNAUDITED_REFS=$((UNAUDITED_REFS + 1))
     round_log_mark "$i" unaudited diff_too_large 0 0 ""
+    continue
+  fi
+
+  if [ "$CODEX_SCOPE" != "all" ] && [ "$DIFF_RC" -eq 0 ] \
+     && ! ref_targets_main "$AUDIT_SHA" \
+     && ! diff_has_high_risk_paths "$CHANGED_FILES"; then
+    echo "[codex-review] $AUDIT_LABEL ($SHORT_SHA): low-risk diff ($FILE_COUNT file(s)) — skipping local CLI audit (GitHub @codex review still enforces merge bar; set CODEX_REVIEW_SCOPE=all to force)." >&2
+    round_log_mark "$i" none low_risk_scope 0 0 ""
     continue
   fi
 

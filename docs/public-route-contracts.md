@@ -48,28 +48,6 @@ headers" = `Cache-Control: no-store`, `X-Robots-Tag: noindex`,
 
 ## Routes
 
-### Google Cloud Pub/Sub Push Webhook (`POST /api/webhooks/google-pubsub`)
-
-- **Handler / Mount**: `server/routes/webhooks-google-pubsub.js`, mounted in `server/index.js` after `express.json()` and behind the global `/api/` rate limiter. Pre-limiter and pre-parser privacy headers (`middleware/no-store.js`) are mounted on `/api/webhooks/google-pubsub` in `server/index.js` BEFORE the global limiter and body parsers so `429` and `400`/`413` responses also carry them, and the router re-stamps them.
-- **Accepted credentials (fail-closed, verified BEFORE reading the feature gate)**:
-  - Static shared push secret (`GOOGLE_PUBSUB_VERIFICATION_TOKEN`): compared via `crypto.timingSafeEqual` against `x-goog-pubsub-token` header, `?token=` query parameter, and `Authorization: Bearer <token>`. Checking all static candidates ensures an attached OIDC `Authorization: Bearer` header never shadows a valid `?token=` query parameter.
-  - Google Cloud Pub/Sub OIDC Bearer JWT: enabled ONLY when BOTH `GOOGLE_PUBSUB_OIDC_AUDIENCE` AND `GOOGLE_PUBSUB_OIDC_EMAIL` are configured; verified via `google-auth-library` `OAuth2Client.verifyIdToken({ idToken, audience })`, requiring `email_verified === true` and case-insensitive match against `GOOGLE_PUBSUB_OIDC_EMAIL`. Static-token auth remains independent.
-  - If neither `GOOGLE_PUBSUB_VERIFICATION_TOKEN` nor the complete OIDC pair (`GOOGLE_PUBSUB_OIDC_AUDIENCE` + `GOOGLE_PUBSUB_OIDC_EMAIL`) is configured, fails closed with `503`.
-- **Gate behavior (`GATE_GOOGLE_PUBSUB_ALERTS`, dark by default, read at call time)**:
-  - **Departure from token-route generic-404 baseline**: unauthenticated callers never see the gate state (`401`/`403`/`503` before gate check), eliminating any unauthenticated gate oracle. Once authentication succeeds, a dark gate returns `200 { ok: true, skipped: 'gate_off' }` rather than `404`/`503` so Google Cloud Pub/Sub does not enter exponential retry storms if a subscription points at this endpoint while dark.
-- **Rate limit**: covered by the global `/api/` limiter in `server/index.js`; live sync execution also enforces a per-kind in-flight guard and post-completion in-memory burst cooldown (default 5 s stamped when a sync completes cleanly). Concurrent same-kind pushes while a sync is in flight and pushes arriving within the post-completion cooldown respond `429` with `Retry-After` so Pub/Sub durably redelivers after backoff without volatile in-memory timers.
-- **Headers**: every response (including pre-limiter `429`, body-parser `400`/`413`, and unexpected `500`) stamps `Cache-Control: no-store`, `X-Robots-Tag: noindex`, `Referrer-Policy: no-referrer` and JSON body.
-- **Payload**: Google Cloud Pub/Sub push JSON envelope `{ message: { data: "<base64-json>", messageId? }, subscription? }`. `message.data` must decode to a plain JSON object (Gmail watch `{ emailAddress, historyId }` or GBP review `{ type | notificationType: 'NEW_REVIEW' | 'UPDATED_REVIEW', review? }`). Malformed base64/JSON or non-object payloads return `400`.
-- **Responses**:
-  - `503 { ok: false, error: 'verification_token_not_configured' }` — neither static token nor complete OIDC pair is configured.
-  - `401 { ok: false, error: 'missing_token' }` — no token or Bearer header supplied.
-  - `403 { ok: false, error: 'invalid_token' | 'invalid_oidc_token' | 'oidc_email_mismatch' }` — supplied credential failed verification.
-  - `400 { ok: false, error }` — missing or malformed `message.data` (or invalid GBP review resource name).
-  - `429 { ok: false, error }` + `Retry-After` — same-kind sync already in progress (`'Sync already in progress — retry'`) or post-completion burst cooldown active (`'Sync cooldown active — retry'`); Pub/Sub retries after backoff.
-  - `200 { ok: true, skipped: 'gate_off' }` — authenticated push while `GATE_GOOGLE_PUBSUB_ALERTS` is dark.
-  - `200 { ok: true, kind, triggered, ... }` — bounded sync completed cleanly (Gmail incremental sync or targeted GBP single-review sync via `syncSingleReview` matching exact location resource and flushing restored/unlinked/low-rating alerts; if `syncSingleReview` returns a Google `404`/`NOT_FOUND` for a known location, falls back within the same 8 s budget to page-1 `syncLocationRecentReviews` returning `fallback: 'location_list'`; falls back to `syncAllReviews` when no review resource name is present), or non-retryable unknown location / unknown payload no-op.
-  - `500 { ok: false, error }` — sync rejected, unexpected handler error (`'Internal server error'`), returned an error/skip/incomplete result (including busy location lock or targeted review not yet present on page 1 of `reviews.list`), or exceeded the 8 s ack timeout (retryable by Pub/Sub).
-
 Undecodable token segments (`/api/estimates`, `/api/pay` except `/api/pay/statement`, `/api/public/secure-card`, `/api/public/estimates`, `/api/public/reschedule`, `/api/public/reservice`, `/api/rate`, and `/api/review`): a path segment that does not percent-decode (`/%E0%A4%A`) answers the mount's generic unknown-token 404 (`{ error: 'Estimate not found' }`, `{ error: 'Invoice not found' }` with the `noStore` headers, `{ error: 'Not found' }` on secure-card and the three public picker mounts, `{ error: 'Review link not found or expired' }` with the pre-limiter `noStore` headers on `/api/rate` and `/api/review`) from `rejectUndecodablePath` (`server/middleware/reject-undecodable-path.js`, mounted in `server/index.js` before the global `/api/` limiter). It is not counted by any limiter and never reaches the error handler, so the raw segment is not logged. Headers on that answer: `Cache-Control: no-store` and `Referrer-Policy: no-referrer` (a header an earlier guard already stamped stays: the secure-card privacy set, the `noStore` set on pay/reschedule/estimates/reservice/rate/review, the map proxy set), and never a route's own headers, so a dark route (`darkEstimateRoutePreGuard`, `darkRoutePreGuard`, the secure-card select-plan guard, `reservice` dark guard) and a live one answer an undecodable path identically. A path that decodes but holds a malformed token keeps today's `router.param` / route-level 404 (or `/rate` redirect on `/api/rate/:token/go`) on each mount, unchanged: header-free on `/api/estimates` (except where an earlier guard such as the map proxy stamps its set first), with the `noStore` set on pay/reschedule/estimates/reservice/rate/review and the privacy set on secure-card. Live behavior change: such a request used to answer 500 from Express's param-decode error, with the raw segment logged. Every other request is untouched.
 
 Public picker privacy, redaction, rate-limit keys, and slot-route hardening (Phase 2C-2, P1-19):
@@ -370,9 +348,9 @@ entirely whenever null/empty, never serialized as `null`):
   `pestReportV2`, `mosquitoReportV2`, `termiteReportV2`, and `cockroachReportV2`:
   built only when `data.technician.name` is a non-generic technician name
   (`!isGenericTechnicianLabel`). `photoUrl` is populated ONLY when
-  `data.techVisitCard === true` (`GATE_REPORT_TECH_PHOTO === 'true'` and a
-  technician is recorded on the visit), and is `null` whenever that photo gate
-  is off. `verifiedLine` is `'FDACS Applicator Verified'` only when
+  `data.techVisitCard === true` (always on for live web reports when a
+  technician is recorded on the visit; false in PDF/static modes and on
+  technician-less visits). `verifiedLine` is `'FDACS Applicator Verified'` only when
   `data.applicatorFdacsId` is present (already license-expiry and
   identity-snapshot verified by `report-data.js`); `memberBadge` is
   `'WaveGuard <tier> Member'` only for WaveGuard tiers (`Bronze`, `Silver`,
@@ -949,11 +927,10 @@ recipient is the business's own Zelle contact, never customer data. The
 client re-reads this payload on expand / tab re-focus / 45 s cadence and
 keeps every control disabled until a fresh read succeeds; no pre-filled
 transfer link exists for Zelle, so nothing on the page constructs a
-payment URL from the payload. FAQ flag (2026-09-03): with
-GATE_PAY_PAGE_FAQ=true the GET payload carries `payFaq: true` — a display
-flag for the copy-only "Payment questions" accordion under the Pay button;
-no other field changes, no customer or invoice data rides it, and gate off
-⇒ key absent, payload byte-identical — unset the gate to kill it. THIRD-PARTY
+payment URL from the payload. FAQ flag (always on; switch retired 2026-12-01):
+the GET payload always carries `payFaq: true` — a display flag for the
+copy-only "Payment questions" accordion under the Pay button; no customer or
+invoice data rides it. THIRD-PARTY
 BILL-TO WITHDRAWAL (2026-09-12): a combined-visit invoice whose Bill-To moved
 to a payer AFTER the homeowner already held this link keeps a collectible
 status and a NULL `payer_id` — the move is recorded only in its withdrawal
@@ -8218,7 +8195,11 @@ days ahead so it never goes stale; cached 1 day).
 `track_view_token` is the ONLY gate (`TOKEN_RE` format) plus a 120 req/min
 rate limit. In ANY state it returns the customer property block — first name,
 service address (line1/line2), lat/lng — and a top-level `prepToken`,
-independent of tracker state. It uses the newest linked project's token
+independent of tracker state. For the holder's token only (never for
+`scope: 'visit_recipient'`), `tech` also carries an additive fail-closed
+`isNewTechForCustomer` boolean (`true` only on a recurring visit when the
+customer's prior completed visit had a different technician and the assigned
+technician has no prior completed visit at that account). It uses the newest linked project's token
 among projects with both `prep_token` and `prep_sent_at`; otherwise it uses
 the visit's `prep_token` only when the visit has `prep_sent_at`, or null.
 A non-null token fans out to `/prep/:token`. `en_route` additionally returns live tech coords + ETA
@@ -8341,8 +8322,11 @@ unset kill switch is a PRODUCTION statement) telling the page to render
 the "look for this van" scene under the header card; it carries no visit
 data and no other field changes with it) plus
 decorations that are each individually fail-open: assigned tech first name
-+ TTL-presigned photo, a same-tech-as-last-visit flag, and the day's NWS
-rain chance. **NO customer name, and the page greets nobody** —
++ TTL-presigned photo, a same-tech-as-last-visit flag (`tech.sameAsLastVisit`),
+a fail-closed first-time-with-this-tech flag (`tech.isNewTechForCustomer`,
+recurring-only, true only when a different tech completed the last visit and
+the assigned tech has zero prior completed visits for that customer), and the
+day's NWS rain chance. **NO customer name, and the page greets nobody** —
 `loadByToken` deliberately does not select `c.first_name`. The token is
 per-VISIT, not per-recipient: appointment notifications fan out to a
 spouse, tenant, buyer or other service contact, each text personalized to

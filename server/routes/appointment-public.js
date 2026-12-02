@@ -64,6 +64,7 @@ const visitPrep = require('../services/visit-prep');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const { recordPageView } = require('../services/customer-page-views');
 const { dayOnlyVisit, dayOnlyFields, shownSlotFor } = require('../services/time-display');
+const { lastVisitTechRelation } = require('../services/last-visit-tech');
 
 // Token-keyed appointment data — never cacheable.
 router.use(noStore);
@@ -617,39 +618,6 @@ async function resolveServiceLabel(svc) {
   }
 }
 
-// "The same technician as your last visit" — a trust line, so it must be
-// true: compare against the customer's most recent COMPLETED visit, and
-// only claim it when both sides actually carry a tech. Recurring-only (a
-// one-time customer has no "last visit" to be the same as).
-async function sameTechAsLastVisit(svc) {
-  if (!svc.technician_id || !svc.is_recurring) return false;
-  try {
-    // Deterministic recency: two completed visits can share a
-    // scheduled_date (split jobs, add-on same-day work) with different
-    // techs, and date-only ordering leaves Postgres free to return either
-    // row. Tie-break on the completion timestamp, then the visit window,
-    // so "the same technician as your last visit" names the tech who was
-    // actually there last.
-    const last = await db('scheduled_services')
-      .where({ customer_id: svc.customer_id, status: 'completed' })
-      .whereNot('id', svc.id)
-      .orderBy([
-        { column: 'scheduled_date', order: 'desc' },
-        // The visit's own time beats updated_at: notes and other edits
-        // touch updated_at after completion (admin-dispatch note endpoint),
-        // so a later EDIT must not make an earlier visit look like the
-        // most recent one.
-        { column: 'window_start', order: 'desc' },
-        { column: 'updated_at', order: 'desc' },
-      ])
-      .first('technician_id');
-    return !!last?.technician_id && String(last.technician_id) === String(svc.technician_id);
-  } catch (err) {
-    logger.warn(`[appointment-public] last-visit tech lookup failed for ${svc.id}: ${err.message}`);
-    return false;
-  }
-}
-
 // Storm heads-up for the visit's own day. Fail-open in every direction:
 // no coordinates, slow NWS, or no coverage all render the page without it.
 async function stormOutlook(svc) {
@@ -833,8 +801,8 @@ router.get('/:token', async (req, res, next) => {
 
     // Decorations run together — neither blocks the other, and both are
     // individually fail-open.
-    const [sameTech, weather, techPhotoUrl] = await Promise.all([
-      sameTechAsLastVisit(svc),
+    const [techRel, weather, techPhotoUrl] = await Promise.all([
+      lastVisitTechRelation(svc),
       stormOutlook(svc),
       svc.technician_id
         ? resolveTechPhotoUrl(svc.tech_photo_s3_key, svc.tech_photo_url).catch(() => null)
@@ -869,7 +837,12 @@ router.get('/:token', async (req, res, next) => {
         ? (visitInfo.visit.anyConfirmable && ['pending', 'confirmed'].includes(String(svc.status).toLowerCase()) && !dispatchOwnedUnreviewed(svc))
         : (String(svc.status).toLowerCase() === 'pending' && !dispatchOwnedUnreviewed(svc))),
       tech: svc.technician_id
-        ? { firstName: firstNameOf(svc.tech_name), photoUrl: techPhotoUrl || null, sameAsLastVisit: sameTech }
+        ? {
+            firstName: firstNameOf(svc.tech_name),
+            photoUrl: techPhotoUrl || null,
+            sameAsLastVisit: techRel.sameAsLastVisit,
+            isNewTechForCustomer: techRel.isNewTechForCustomer,
+          }
         : null,
       plan: {
         // Booster extras carry recurring_parent_id but is_recurring=false —

@@ -15,11 +15,20 @@
  *   - data:       raw base64 (no data: prefix) — what the API expects
  *   - previewUrl: data: URL for an <img> thumbnail in the bar
  */
-import { encodeJpegDataUrl } from "./imageCompression";
-
 export const MAX_ATTACHMENTS = 4;
 const MAX_DIMENSION = 1568;
 const JPEG_QUALITY = 0.85;
+
+let imageCompressionPromise = null;
+function loadImageCompression() {
+  if (!imageCompressionPromise) {
+    imageCompressionPromise = import("./imageCompression").catch((err) => {
+      imageCompressionPromise = null;
+      throw err;
+    });
+  }
+  return imageCompressionPromise;
+}
 
 export function isImageFile(file) {
   return !!file && /^image\//.test(file.type || "");
@@ -48,6 +57,7 @@ export async function filesToImageParts(files, existingCount = 0) {
   const images = selected.filter(isImageFile);
   const room = Math.max(0, MAX_ATTACHMENTS - existingCount);
   const tried = images.slice(0, room);
+  if (tried.length) await loadImageCompression().catch(() => null);
   const results = await Promise.allSettled(tried.map(fileToImagePart));
   return {
     parts: results.filter((r) => r.status === "fulfilled").map((r) => r.value),
@@ -63,6 +73,7 @@ export async function filesToImageParts(files, existingCount = 0) {
 // image; the throw is preserved because filesToImageParts relies on allSettled
 // to drop bad files without losing the rest of the selection.
 async function downscaleToJpeg(file) {
+  const { encodeJpegDataUrl } = await loadImageCompression();
   const dataUrl = await encodeJpegDataUrl(file, {
     maxEdge: MAX_DIMENSION,
     quality: JPEG_QUALITY,

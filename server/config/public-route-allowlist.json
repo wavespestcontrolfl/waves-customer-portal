@@ -137,14 +137,6 @@
       ]
     },
     {
-      "router": "server/routes/webhooks-google-pubsub.js",
-      "mount": "/api/webhooks/google-pubsub",
-      "reason": "Google Cloud Pub/Sub push webhook for Gmail and GBP alerts — fail-closed static shared token (GOOGLE_PUBSUB_VERIFICATION_TOKEN, timingSafeEqual) or OIDC Bearer JWT (GOOGLE_PUBSUB_OIDC_AUDIENCE + GOOGLE_PUBSUB_OIDC_EMAIL) verified before reading GATE_GOOGLE_PUBSUB_ALERTS",
-      "routes": [
-        "POST /api/webhooks/google-pubsub"
-      ]
-    },
-    {
       "router": "server/index.js",
       "mount": "/",
       "reason": "App shell: SPA entry + catch-all, service worker, /api/health liveness, public /report + /recap + /estimate + /quote HTML pages, client static assets; /debug-sentry only registers when NODE_ENV !== production",
@@ -161,8 +153,7 @@
         "GET <re:^\\/report\\/[a-f0-9]{32}\\/?$/i> [conditional: config.nodeEnv === 'production' [with config.nodeEnv=process.env.NODE_ENV || 'development']]",
         "GET <re:^\\/visit\\/[a-f0-9]{64}\\/?$> [conditional: config.nodeEnv === 'production' [with config.nodeEnv=process.env.NODE_ENV || 'development']]",
         "STATIC / (clientBuild = path.join(__dirname, '..', 'client', 'dist'), { maxAge: '1y', // Cache hashed assets (/assets/*) for 1 year immutable: true, s…#b5ade038) [conditional: config.nodeEnv === 'production' [with config.nodeEnv=process.env.NODE_ENV || 'development']]",
-        "STATIC / (path.join(__dirname, '..', 'client', 'public'), { index: false, maxAge: config.nodeEnv === 'production' ? '1h' : 0, })",
-        "USE /api/webhooks/google-pubsub (inline function#e25acd0e)"
+        "STATIC / (path.join(__dirname, '..', 'client', 'public'), { index: false, maxAge: config.nodeEnv === 'production' ? '1h' : 0, })"
       ]
     },
     {
@@ -542,8 +533,8 @@
         "ALL /ingest/*",
         "USE /ingest (express-rate-limit({ handler#8c637dbe }))",
         "USE /ingest (inline function#2cc18b4d)",
-        "USE /ingest (inline function#3e44b7bf)",
-        "USE /ingest (inline function#3e8e0800)"
+        "USE /ingest (inline function#3fa1ac84)",
+        "USE /ingest (inline function#e8fc5894)"
       ]
     },
     {

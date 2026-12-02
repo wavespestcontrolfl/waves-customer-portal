@@ -22,7 +22,8 @@ const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isSmsReaction } = require('./sms-intent');
 const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-et');
 const { verifyThreadCompletion, BASIS: THREAD_BASIS } = require('./sms-commitment-thread-close');
-const { loadSmsFulfillmentEvidence, verifySmsFulfillment, revalidateSmsFulfillment, admissibleWitness, withExtendedEvidence, fulfillmentFingerprint, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow } = require('./sms-commitment-fulfillment');
+const { loadSmsFulfillmentEvidence, verifySmsFulfillment, revalidateSmsFulfillment, admissibleWitness, replyFulfillment, withExtendedEvidence, fulfillmentFingerprint, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow } = require('./sms-commitment-fulfillment');
+const { witnessChangeSignature, recordHardProofShadow } = require('./sms-hard-proof-shadow');
 
 const { hashSensitiveValue } = require('./data-hygiene/sensitive-vault');
 const REPLAY_VERSION = `${VERSION}:replay`;
@@ -1840,6 +1841,22 @@ async function recordPromiseRecordShadows(conn, { persisted, rang, onTrack, curr
   await recordFulfillmentShadow(conn, { current, message, evidence, baseVerdict: verdict, now, verify, eventOnly: false, budget });
 }
 
+async function resolveFulfillmentVerdict({ current, evidence, threadOnly, inWindow, now, verify }) {
+  if (threadOnly) return { checked: { verdict: 'open' }, witnessSig: null };
+  const witnessSig = witnessChangeSignature(current, evidence, { eventOnly: inWindow });
+  const priorCheck = current.sms_context?.fulfillment_check;
+  const sigCached = priorCheck?.witness_sig === witnessSig
+    && priorCheck.verdict !== 'fulfilled'
+    && (!priorCheck.retry_after || new Date(priorCheck.retry_after) > now)
+    && !replyFulfillment(evidence, current, { eventOnly: inWindow });
+  if (sigCached) return { checked: priorCheck, witnessSig };
+  const rawChecked = await verify(current, evidence, { now, eventOnly: inWindow });
+  const checked = rawChecked && typeof rawChecked === 'object'
+    ? { ...rawChecked, witness_sig: rawChecked.witness_sig || witnessSig }
+    : rawChecked;
+  return { checked, witnessSig };
+}
+
 // One open row: skip, verify, and close or bell. Returns what happened so
 // the caller can count it.
 async function refreshSmsCommitment(conn, row, now, verify, verifyThread = verifyThreadCompletion, shadowBudget = { left: SHADOW_MODEL_CALLS_PER_RUN }) {
@@ -1877,7 +1894,7 @@ async function refreshSmsCommitment(conn, row, now, verify, verifyThread = verif
   const eventWitness = evidence.records.some((record) => SYSTEM_EVENT_TYPES.includes(record.type)
     && admissibleWitness(record, current, evidence.records));
   if (!eventWitness && inWindow) return { outcome: settle('not_due') };
-  const checked = threadOnly ? { verdict: 'open' } : await verify(current, evidence, { now, eventOnly: inWindow });
+  const { checked, witnessSig } = await resolveFulfillmentVerdict({ current, evidence, threadOnly, inWindow, now, verify });
   // R1 holds for the thread too: inside an open window a text cannot close
   // the row early, so the thread check waits for the deadline (Codex #6415 r7).
   const verdict = inWindow ? checked : await reconcileWithThread({ conn, row, current, message, now, verdict: checked, verifyThread });
@@ -1959,6 +1976,16 @@ async function refreshSmsCommitment(conn, row, now, verify, verifyThread = verif
   });
   await recordPromiseRecordShadows(conn, { persisted, rang, onTrack, current, message, evidence, verdict,
     inWindow, threadOnly, now, verify, budget: shadowBudget });
+  if (persisted && !threadOnly && !verdict?.retry_after) {
+    await recordHardProofShadow(conn, {
+      commitment: current,
+      evidence,
+      opusVerdict: verdict,
+      evidenceHash: verdict?.evidence_hash || witnessSig,
+      eventOnly: inWindow,
+      now,
+    });
+  }
   // A provider or schema failure is persisted with retry_after, but no model
   // judged the event: keep it pending (verify reuses the stored failure until
   // retry_after, so this costs no extra provider calls).

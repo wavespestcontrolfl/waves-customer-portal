@@ -16,7 +16,7 @@ const adminStart = app.indexOf('<Route path="/admin"');
 const adminRoutes = app.slice(adminStart, app.indexOf('\n          </Route>', adminStart));
 const cases = [
   ["content-engine", "blog", "autopilot"],
-  ["data-hygiene", "agents", "hygiene"],
+  ["data-hygiene", "agents", "activity"],
   ["agent-decisions", "agents", "overview"],
   ["drafts", "agents", "drafts"],
   ["health", "customers", "health", "view"],

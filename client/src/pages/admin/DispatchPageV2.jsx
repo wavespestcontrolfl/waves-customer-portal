@@ -45,15 +45,9 @@ import { lazyPanel } from "../../components/LazyPanel";
 import { createPortal } from "react-dom";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { Plus } from "lucide-react";
-import {
-  CompletionPanel,
-  RescheduleModal as BaseRescheduleModal,
-  EditServiceModal as BaseEditServiceModal,
-  ProtocolPanel,
-  completionResumeOwed,
-} from "./SchedulePage";
+import { completionResumeOwed } from "../../lib/completionResumeOwed";
+import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
-import ProtocolReferenceTabV2 from "./ProtocolReferenceTabV2";
 import {
   ViewModeSelectorV2,
   MonthViewV2,
@@ -66,23 +60,13 @@ import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList from "../../components/schedule/MobileDispatchList";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
 import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch";
-import BaseMobileAppointmentDetailSheet from "../../components/schedule/MobileAppointmentDetailSheet";
 import { onSiteTimeOf } from "../../lib/on-site-time";
 import { completionBillingFacts, wrapUpSheetFields } from "../../lib/completion-billing-facts";
 import { accessSheetFields } from "../../lib/schedule-access";
-import MobileCheckoutSheet from "../../components/schedule/MobileCheckoutSheet";
-import MobilePaymentSheet from "../../components/schedule/MobilePaymentSheet";
-import MobileServiceEditModal from "../../components/schedule/MobileServiceEditModal";
-import MarkPrepaidModal from "../../components/schedule/MarkPrepaidModal";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
-import CreateAppointmentModal from "../../components/schedule/CreateAppointmentModal";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import OnHoldStrip from "./OnHoldStrip";
 import ScheduleListView from "../../components/schedule/ScheduleListView";
-import ScheduleCustomerSidebar from "../../components/schedule/ScheduleCustomerSidebar";
-import Customer360ProfileV2 from "../../components/admin/Customer360ProfileV2";
-import CreateProjectModal, { wdoFeeSeedFromVisit } from "../../components/tech/CreateProjectModal";
-import { ProjectDetail } from "./ProjectsPage";
 import { getAdminUser } from "../../lib/adminAuth";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
 import HorizontalScroll from "../../components/HorizontalScroll";
@@ -97,7 +81,6 @@ import {
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
 import { reportFlowFields, stationMapKnownOff, stationMapKnownOn } from "../../lib/pest-fast-complete";
-import VisitCloseoutSheet from '../../components/admin/VisitCloseoutSheet';
 import {
   mergePostPaymentService,
   fastCompleteSheetFor,
@@ -106,15 +89,94 @@ import {
   shouldReopenCompletionAfterPayment,
   TERMINAL_VISIT_STATUSES,
 } from "../../lib/dispatchCompletionRouting";
-import FastCompleteTreeShrubSheet from "../../components/tech/FastCompleteTreeShrubSheet";
-import FastCompleteLawnSheet from "../../components/tech/FastCompleteLawnSheet";
-import FastCompleteAssessmentSheet from "../../components/tech/FastCompleteAssessmentSheet";
-import FastCompleteLawnReserviceSheet from "../../components/tech/FastCompleteLawnReserviceSheet";
-import FastCompleteSheet from "../../components/tech/FastCompleteSheet";
 import { shortAddress } from "../tech/visitBrief";
 import { serviceWindowLabel } from "../tech/routeStops";
 import { lawnSheetService } from "../tech/lawnSheetService";
 import { requestDispatchSync } from "../../lib/dispatchSync";
+
+// Tap-only sheets, modals, and secondary tabs stay out of the initial Schedule
+// bundle so today's stops paint without parsing 2+ MB of dialogs first.
+const CompletionPanel = lazyPanel(
+  () => import("./SchedulePage").then((m) => ({ default: m.CompletionPanel })),
+  { dialog: "Visit completion" },
+);
+const BaseRescheduleModal = lazyPanel(
+  () => import("./SchedulePage").then((m) => ({ default: m.RescheduleModal })),
+  { dialog: "Reschedule appointment" },
+);
+const BaseEditServiceModal = lazyPanel(
+  () => import("./SchedulePage").then((m) => ({ default: m.EditServiceModal })),
+  { dialog: "Edit appointment" },
+);
+const ProtocolPanel = lazyPanel(
+  () => import("./SchedulePage").then((m) => ({ default: m.ProtocolPanel })),
+  { dialog: "Treatment protocol" },
+);
+const ProtocolReferenceTabV2 = lazyPanel(() => import("./ProtocolReferenceTabV2"));
+const BaseMobileAppointmentDetailSheet = lazyPanel(
+  () => import("../../components/schedule/MobileAppointmentDetailSheet"),
+  { dialog: "Appointment details" },
+);
+const MobileCheckoutSheet = lazyPanel(
+  () => import("../../components/schedule/MobileCheckoutSheet"),
+  { dialog: "Checkout" },
+);
+const MobilePaymentSheet = lazyPanel(
+  () => import("../../components/schedule/MobilePaymentSheet"),
+  { dialog: "Collect payment" },
+);
+const MobileServiceEditModal = lazyPanel(
+  () => import("../../components/schedule/MobileServiceEditModal"),
+  { dialog: "Edit appointment" },
+);
+const MarkPrepaidModal = lazyPanel(
+  () => import("../../components/schedule/MarkPrepaidModal"),
+  { dialog: "Mark prepaid" },
+);
+const CreateAppointmentModal = lazyPanel(
+  () => import("../../components/schedule/CreateAppointmentModal"),
+  { dialog: "New appointment" },
+);
+const ScheduleCustomerSidebar = lazyPanel(
+  () => import("../../components/schedule/ScheduleCustomerSidebar"),
+  { dialog: "Customer details" },
+);
+const Customer360ProfileV2 = lazyPanel(
+  () => import("../../components/admin/Customer360ProfileV2"),
+  { dialog: "Customer profile" },
+);
+const CreateProjectModal = lazyPanel(
+  () => import("../../components/tech/CreateProjectModal"),
+  { dialog: "New project" },
+);
+const ProjectDetail = lazyPanel(
+  () => import("./ProjectsPage").then((m) => ({ default: m.ProjectDetail })),
+  { dialog: "Project details" },
+);
+const VisitCloseoutSheet = lazyPanel(
+  () => import("../../components/admin/VisitCloseoutSheet"),
+  { dialog: "Visit closeout" },
+);
+const FastCompleteTreeShrubSheet = lazyPanel(
+  () => import("../../components/tech/FastCompleteTreeShrubSheet"),
+  { dialog: "Complete tree and shrub visit" },
+);
+const FastCompleteLawnSheet = lazyPanel(
+  () => import("../../components/tech/FastCompleteLawnSheet"),
+  { dialog: "Complete lawn visit" },
+);
+const FastCompleteAssessmentSheet = lazyPanel(
+  () => import("../../components/tech/FastCompleteAssessmentSheet"),
+  { dialog: "Complete assessment" },
+);
+const FastCompleteLawnReserviceSheet = lazyPanel(
+  () => import("../../components/tech/FastCompleteLawnReserviceSheet"),
+  { dialog: "Complete lawn reservice" },
+);
+const FastCompleteSheet = lazyPanel(
+  () => import("../../components/tech/FastCompleteSheet"),
+  { dialog: "Complete visit" },
+);
 
 const RevenuePanel = lazyPanel(
   () => import("../../components/dispatch/RevenuePanelV2"),
@@ -1680,41 +1742,43 @@ export default function DispatchPageV2({
         ))}
       </div>)}
       {showNewAppt && (
-        <CreateAppointmentModal
-          defaultDate={newApptDefaults?.date || date}
-          defaultWindowStart={newApptDefaults?.windowStart}
-          defaultDurationMinutes={newApptDefaults?.durationMinutes}
-          defaultTechId={newApptDefaults?.techId}
-          defaultCustomer={newApptDefaults?.customer || null}
-          defaultInternalNotes={newApptDefaults?.internalNotes || ""}
-          // GATE_CALL_PREPAY_CHOICE: Book it on a call where the caller chose annual prepay.
-          defaultAnnualPrepay={newApptDefaults?.annualPrepay === true}
-          // GATE_NEW_CALLER_BOOKING: Book saves a new caller's visit by address, no customer yet.
-          newCallerBooking={safeData.newCallerBooking === true}
-          requireTimeChoice={newApptDefaults?.requireTimeChoice === true}
-          onClose={() => {
-            setShowNewAppt(false);
-            setNewApptDefaults(null);
-          }}
-          onCreated={(appt, outcome = {}) => {
-            if (!outcome.background) {
+        <Suspense fallback={null}>
+          <CreateAppointmentModal
+            defaultDate={newApptDefaults?.date || date}
+            defaultWindowStart={newApptDefaults?.windowStart}
+            defaultDurationMinutes={newApptDefaults?.durationMinutes}
+            defaultTechId={newApptDefaults?.techId}
+            defaultCustomer={newApptDefaults?.customer || null}
+            defaultInternalNotes={newApptDefaults?.internalNotes || ""}
+            // GATE_CALL_PREPAY_CHOICE: Book it on a call where the caller chose annual prepay.
+            defaultAnnualPrepay={newApptDefaults?.annualPrepay === true}
+            // GATE_NEW_CALLER_BOOKING: Book saves a new caller's visit by address, no customer yet.
+            newCallerBooking={safeData.newCallerBooking === true}
+            requireTimeChoice={newApptDefaults?.requireTimeChoice === true}
+            onClose={() => {
               setShowNewAppt(false);
               setNewApptDefaults(null);
-            }
-            // Always refresh the DISPLAYED day. Fetching the created
-            // appointment's own date (default updateState) replaced the
-            // board with another day's stops while the header still showed
-            // `date`; a non-silent fetch of that other day would also trip
-            // the page-level loading/error gates for data we discard.
-            // Off-screen days are covered by the week-grid key bump below.
-            fetchSchedule(displayedDateRef.current, {
-              silent: !!outcome.background,
-            });
-            // TimeGridDays (week / 5-day) owns its own week-fetch — bump the
-            // key so it refetches and the just-created appointment shows up.
-            setScheduleRefreshKey((k) => k + 1);
-          }}
-        />
+            }}
+            onCreated={(appt, outcome = {}) => {
+              if (!outcome.background) {
+                setShowNewAppt(false);
+                setNewApptDefaults(null);
+              }
+              // Always refresh the DISPLAYED day. Fetching the created
+              // appointment's own date (default updateState) replaced the
+              // board with another day's stops while the header still showed
+              // `date`; a non-silent fetch of that other day would also trip
+              // the page-level loading/error gates for data we discard.
+              // Off-screen days are covered by the week-grid key bump below.
+              fetchSchedule(displayedDateRef.current, {
+                silent: !!outcome.background,
+              });
+              // TimeGridDays (week / 5-day) owns its own week-fetch — bump the
+              // key so it refetches and the just-created appointment shows up.
+              setScheduleRefreshKey((k) => k + 1);
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}
@@ -1936,7 +2000,15 @@ export default function DispatchPageV2({
 
       {/* Non-board tabs — V2 monochrome panels (Revenue/Protocols). */}
       {viewMode === "day" && activeTab === "protocols" && (
-        <ProtocolReferenceTabV2 />
+        <Suspense
+          fallback={
+            <div className="py-10 text-center text-14 text-ink-secondary">
+              Loading…
+            </div>
+          }
+        >
+          <ProtocolReferenceTabV2 />
+        </Suspense>
       )}
       {viewMode === "day" && activeTab === "revenue" && isAdminRole && (
         <Suspense
@@ -2113,6 +2185,7 @@ export default function DispatchPageV2({
       )}
 
       {/* Modals — V1 components, unchanged */}
+      <Suspense fallback={null}>
       {closingVisitId && <VisitCloseoutSheet
         key={closingVisitId} visitId={closingVisitId} products={products} operatorId={fastCompleteOperatorId}
         onClose={() => setClosingVisitId(null)}
@@ -3041,6 +3114,7 @@ export default function DispatchPageV2({
           }}
         />
       )}
+      </Suspense>
     </div>
   );
 }

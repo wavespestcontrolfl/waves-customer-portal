@@ -153,3 +153,49 @@ it('renders server-filtered triggers, labels all categories, locks switches duri
   expect(await screen.findByText(/Your notification settings changed on the server/)).toBeInTheDocument();
   expect(putBody.expectedVersion).toBe('rev-2');
 });
+
+it('shows Quiet owner preset only for owner logins and mutes routine pushes while keeping urgent alerts on', async () => {
+  const nonOwnerPayload = {
+    version: 'rev-office',
+    preferences: [
+      { key: 'live_call_next_step', label: 'Call follow-up', group: 'Communication', push_enabled: true, bell_enabled: true, sound_enabled: true },
+      { key: 'payment_failed', label: 'Payment failed', group: 'Payments', push_enabled: true, bell_enabled: true, sound_enabled: true },
+    ],
+    bellCategories: [],
+  };
+  global.fetch = vi.fn(async () => ({ ok: true, json: async () => nonOwnerPayload }));
+  render(<PushSettingsV2 />);
+  expect(await screen.findByText('Call follow-up')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Quiet owner preset' })).toBeNull();
+  cleanup();
+
+  const ownerPayload = {
+    version: 'rev-owner',
+    preferences: [
+      { key: 'live_call_next_step', label: 'Call follow-up', group: 'Communication', push_enabled: true, bell_enabled: true, sound_enabled: true },
+      { key: 'payment_succeeded', label: 'Payment received', group: 'Payments', push_enabled: true, bell_enabled: true, sound_enabled: true },
+      { key: 'payment_failed', label: 'Payment failed', group: 'Payments', push_enabled: true, bell_enabled: true, sound_enabled: true },
+      { key: 'card_spend_alert', label: 'Business card spend alert', group: 'Payments', ownerOnly: true, push_enabled: true, bell_enabled: true, sound_enabled: true },
+    ],
+    bellCategories: [],
+  };
+  let savedBody = null;
+  global.fetch = vi.fn(async (_url, options) => {
+    if (options?.method === 'PUT') {
+      savedBody = JSON.parse(options.body);
+      return { ok: true, json: async () => ({ ok: true, version: 'rev-owner-2' }) };
+    }
+    return { ok: true, json: async () => ownerPayload };
+  });
+  render(<PushSettingsV2 />);
+  const presetBtn = await screen.findByRole('button', { name: 'Quiet owner preset' });
+  fireEvent.click(presetBtn);
+  expect(await screen.findByText(/Quiet owner preset applied/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(savedBody).not.toBeNull());
+  const byKey = Object.fromEntries(savedBody.preferences.map((p) => [p.key, p]));
+  expect(byKey.live_call_next_step).toMatchObject({ push_enabled: false, sound_enabled: false, bell_enabled: true });
+  expect(byKey.payment_succeeded).toMatchObject({ push_enabled: false, sound_enabled: false, bell_enabled: true });
+  expect(byKey.payment_failed).toMatchObject({ push_enabled: true, sound_enabled: true, bell_enabled: true });
+  expect(byKey.card_spend_alert).toMatchObject({ push_enabled: true, sound_enabled: true, bell_enabled: true });
+});

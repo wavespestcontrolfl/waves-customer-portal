@@ -501,14 +501,12 @@ function resolveChargeVisitScope(invoice) {
 
 async function assertVisitBillingTermsUnchanged(trx, liveInv) {
   if (!liveInv?.scheduled_service_id) return;
-  const [visit, customer] = await Promise.all([
-    trx('scheduled_services')
-      .where({ id: liveInv.scheduled_service_id, customer_id: liveInv.customer_id })
-      .first(),
-    trx('customers')
-      .where({ id: liveInv.customer_id })
-      .first('billing_mode', 'waveguard_tier', 'monthly_rate'),
-  ]);
+  const visit = await trx('scheduled_services')
+    .where({ id: liveInv.scheduled_service_id, customer_id: liveInv.customer_id })
+    .first();
+  const customer = await trx('customers')
+    .where({ id: liveInv.customer_id })
+    .first('billing_mode', 'waveguard_tier', 'monthly_rate');
   if (visit && await annualPrepayCoversVisit(visit, trx, { throwOnError: true })) {
     throw Object.assign(
       new Error('Visit is now covered by an annual prepay term under lock; skipping charge.'),
@@ -639,6 +637,14 @@ async function executeSmartCardRetry({ database, invoice, state, createdAfter, n
     });
     results.retried += 1;
     results.succeeded += 1;
+    await require('./agent-control/auto-run-recorder').recordAutonomousRun({
+      workflowId: 'failed_card_smart_retry',
+      sourceRunId: `smart-retry:${invoice.id}:${state.rung}`,
+      idempotencyKey: `smart-retry:${invoice.id}:${state.rung}`,
+      summary: `Smart-retried failed card on invoice ${invoice.invoice_number || invoice.id} (rung ${state.rung})`,
+      link: `/admin/invoices?invoice=${invoice.id}`,
+      disposition: 'applied',
+    });
     return true;
   } catch (err) {
     if (!didChargeAttemptReachStripe(err)) {
@@ -773,6 +779,14 @@ async function executePayLinkEmailFallback({ database, invoice, state, sendInvoi
       metadata: { reason: state.reason, decline_code: state.declineCode || null },
     });
     results.payLinksSent += 1;
+    await require('./agent-control/auto-run-recorder').recordAutonomousRun({
+      workflowId: 'failed_card_smart_retry',
+      sourceRunId: `smart-retry-paylink:${invoice.id}`,
+      idempotencyKey: `smart-retry-paylink:${invoice.id}`,
+      summary: `Sent failed-card pay link for invoice ${invoice.invoice_number || invoice.id}`,
+      link: `/admin/invoices?invoice=${invoice.id}`,
+      disposition: 'applied',
+    });
     return true;
   } catch (err) {
     results.failed += 1;

@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { Button, cn, useUiDensity } from "../ui";
 
 const PRESENTATIONS = {
@@ -21,30 +22,132 @@ const PRESENTATIONS = {
   },
 };
 
-export default function AdminCommandHeader({
-  title,
-  subtitle,
-  icon: Icon,
-  action,
-  actions,
-  sections = [],
-  activeKey,
-  onSectionChange,
-  ariaLabel,
-  navGridClassName = "grid-cols-2 lg:grid-cols-4",
-  // Optional second tab row, for hub pages whose active area has its own
-  // sub-sections (Pricing → Logic & Margins, Contracts → Templates). Rendered
-  // inside the same card so a page never stacks two headers.
-  secondarySections = [],
-  secondaryActiveKey,
-  onSecondaryChange,
-  secondaryAriaLabel,
-  secondaryNavGridClassName = "grid-cols-2 lg:grid-cols-4",
-  className,
-  headingLevel = 1,
-  sticky = true,
-  variant = "workspace",
-}) {
+function useDismissMenu(open, setOpen, triggerRef, menuRef) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointerDown = (event) => {
+      const target = event.target;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus?.();
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, setOpen, triggerRef, menuRef]);
+}
+
+function OverflowSectionsTrigger({ triggerRef, items, activeKey, open, onToggle, label, presentation }) {
+  if (!items.length) return null;
+  const activeItem = items.find((item) => item.key === activeKey) || null;
+  return (
+    <button
+      ref={triggerRef}
+      type="button"
+      aria-haspopup="menu"
+      aria-expanded={open}
+      aria-current={activeItem ? "page" : undefined}
+      onClick={onToggle}
+      className={cn(
+        presentation.item,
+        activeItem ? presentation.selected : presentation.idle,
+      )}
+    >
+      {activeItem ? `${label} (${activeItem.label})` : label}
+      <ChevronDown size={15} strokeWidth={1.8} aria-hidden />
+    </button>
+  );
+}
+
+function OverflowSectionsPanel({ open, menuRef, items, activeKey, onChange, onClose, label }) {
+  if (!open || !items.length) return null;
+  return (
+    <div
+      ref={menuRef}
+      role="menu"
+      aria-label={label}
+      className="absolute right-0 top-full z-30 mt-1 min-w-[200px] max-w-[calc(100vw-24px)] rounded-md border border-zinc-200 bg-white py-1 shadow-lg"
+    >
+      {items.map(({ key, label: itemLabel }) => {
+        const selected = key === activeKey;
+        return (
+          <button
+            key={key}
+            type="button"
+            role="menuitem"
+            aria-current={selected ? "page" : undefined}
+            onClick={() => {
+              onClose();
+              onChange?.(key);
+            }}
+            className={cn(
+              "flex w-full items-center justify-between px-3 py-2 text-left text-14 hover:bg-zinc-100",
+              selected ? "font-bold text-zinc-900 bg-zinc-50" : "font-normal text-zinc-700",
+            )}
+          >
+            {itemLabel}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const HEADER_DEFAULTS = {
+  sections: [],
+  overflowSections: [],
+  overflowLabel: "More",
+  navGridClassName: "grid-cols-2 lg:grid-cols-4",
+  secondarySections: [],
+  secondaryNavGridClassName: "grid-cols-2 lg:grid-cols-4",
+  headingLevel: 1,
+  sticky: true,
+  variant: "workspace",
+};
+
+function withHeaderDefaults(rawProps) {
+  const merged = { ...HEADER_DEFAULTS };
+  for (const [key, value] of Object.entries(rawProps)) {
+    if (value !== undefined) merged[key] = value;
+  }
+  return merged;
+}
+
+export default function AdminCommandHeader(rawProps) {
+  const {
+    title,
+    subtitle,
+    icon: Icon,
+    action,
+    actions,
+    sections,
+    overflowSections,
+    overflowLabel,
+    activeKey,
+    onSectionChange,
+    ariaLabel,
+    navGridClassName,
+    // Optional second tab row, for hub pages whose active area has its own
+    // sub-sections (Pricing → Logic & Margins, Contracts → Templates). Rendered
+    // inside the same card so a page never stacks two headers.
+    secondarySections,
+    secondaryActiveKey,
+    onSecondaryChange,
+    secondaryAriaLabel,
+    secondaryNavGridClassName,
+    className,
+    headingLevel,
+    sticky,
+    variant,
+  } = withHeaderDefaults(rawProps);
   const density = useUiDensity();
   const presentation = PRESENTATIONS[variant];
   const resolvedActions = actions?.length ? actions : [action].filter(Boolean);
@@ -55,8 +158,12 @@ export default function AdminCommandHeader({
     ...resolvedActions.filter((item) => item.variant && item.variant !== "primary"),
   ];
   const Heading = headingLevel === 2 ? "h2" : "h1";
-  const hasSections = sections.length > 0;
+  const hasSections = Boolean(sections.length + overflowSections.length);
   const hasSecondary = secondarySections.length > 0;
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const overflowTriggerRef = useRef(null);
+  const overflowMenuRef = useRef(null);
+  useDismissMenu(overflowOpen, setOverflowOpen, overflowTriggerRef, overflowMenuRef);
 
   // Below md the strip scrolls; a deep link can select a section that sits
   // past the viewport edge, so bring the active tab into view whenever it
@@ -109,7 +216,7 @@ export default function AdminCommandHeader({
         // stays under the shell chrome (top bar 90 / tab bar 95 / backdrop
         // 99 / sidebar 100) and Dialog overlays.
         sticky && "md:sticky md:top-0",
-        "z-20 mb-4 md:mb-5 md:bg-surface-page/95 md:pb-3",
+        "relative z-20 mb-4 md:mb-5 md:bg-surface-page/95 md:pb-3",
         className,
       )}
     >
@@ -180,6 +287,15 @@ export default function AdminCommandHeader({
             )}
           >
             {renderSections(sections, activeKey, onSectionChange)}
+            <OverflowSectionsTrigger
+              triggerRef={overflowTriggerRef}
+              items={overflowSections}
+              activeKey={activeKey}
+              open={overflowOpen}
+              onToggle={() => setOverflowOpen((value) => !value)}
+              label={overflowLabel}
+              presentation={presentation}
+            />
           </nav>
         )}
         {hasSecondary && (
@@ -196,6 +312,15 @@ export default function AdminCommandHeader({
           </nav>
         )}
       </div>
+      <OverflowSectionsPanel
+        open={overflowOpen}
+        menuRef={overflowMenuRef}
+        items={overflowSections}
+        activeKey={activeKey}
+        onChange={onSectionChange}
+        onClose={() => setOverflowOpen(false)}
+        label={overflowLabel}
+      />
     </div>
   );
 }

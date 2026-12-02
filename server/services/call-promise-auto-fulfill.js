@@ -24,6 +24,7 @@ const { callPromiseAutoFulfillLive } = require('../config/feature-gates');
 const { parseCreatedAfter } = require('./lead-estimate-auto-send');
 const callCommitments = require('./call-commitments');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { TRANSCRIPTION_PROVIDER: RELAY_TRANSCRIPTION_PROVIDER } = require('./voice-agent/relay-transcript');
 const { whereCallDoNotContact } = require('../utils/call-dnc');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { detectServiceLine } = require('./service-report/service-line-configs');
@@ -150,9 +151,18 @@ function isDeferredByFloor(row, now) {
   return Number.isFinite(floorMs) && now instanceof Date && floorMs > now.getTime();
 }
 
+function isMarinTranscriptOnlyCallPromise(row) {
+  return row?.call_answered_by === 'ai_agent'
+    && !row?.call_recording_url
+    && row?.call_transcription_provider === RELAY_TRANSCRIPTION_PROVIDER;
+}
+
 function commitmentRowEligible(row, createdAfter, now = new Date()) {
   if (!row || row.party !== 'waves' || row.status !== 'open' || row.human_state != null) {
     return { eligible: false, reason: 'not_open_waves_commitment' };
+  }
+  if (isMarinTranscriptOnlyCallPromise(row)) {
+    return { eligible: false, reason: 'marin_ai_post_process_no_comms' };
   }
   if (!SAFE_PROMISE_KINDS.includes(row.kind)) {
     return { eligible: false, reason: 'unsupported_kind' };
@@ -319,10 +329,10 @@ async function claimCommitmentAttempt(database, commitmentId, kind) {
     if (typeof trx.raw === 'function') {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', [AUDIT_ACTION_ATTEMPT, String(commitmentId)]);
     }
-    const [live, prior] = await Promise.all([
-      trx('call_commitments').where({ id: commitmentId, status: 'open' }).whereNull('human_state').first('id'),
-      trx('audit_log').where({ resource_type: 'call_commitment', resource_id: commitmentId, action: AUDIT_ACTION_ATTEMPT }).first('id'),
-    ]);
+    const live = await trx('call_commitments').where({ id: commitmentId, status: 'open' }).whereNull('human_state').first('id');
+    const prior = live
+      ? await trx('audit_log').where({ resource_type: 'call_commitment', resource_id: commitmentId, action: AUDIT_ACTION_ATTEMPT }).first('id')
+      : null;
     if (!live || prior) return null;
     const inserted = await trx('audit_log').insert({
       actor_type: 'system',
@@ -379,6 +389,7 @@ async function candidateCallPromisePage(database, createdAfter, limit, after = n
     .where((ps) => ps.whereNull('cu.pipeline_stage').orWhereNotIn('cu.pipeline_stage', ['churned', 'lost']))
     .where((ch) => ch.whereNull('cc.channel').orWhereIn('cc.channel', ['email', 'unknown']))
     .modify((q) => whereNotSandboxCall(q, 'cl.source'))
+    .whereRaw("NOT (COALESCE(cl.answered_by, '') = 'ai_agent' AND COALESCE(cl.recording_url, '') = '' AND COALESCE(cl.transcription_provider, '') = ?)", [RELAY_TRANSCRIPTION_PROVIDER])
     .whereNotExists(function noPriorAttempt() {
       this.select(database.raw('1'))
         .from('audit_log as al')
@@ -398,6 +409,8 @@ async function candidateCallPromisePage(database, createdAfter, limit, after = n
       'cc.channel', 'cc.subject', 'cc.description', 'cc.evidence', 'cc.due_at', 'cc.due_type', 'cc.created_at',
       database.raw('cc.created_at::text AS created_at_exact'),
       'cl.customer_id', 'cl.direction as call_direction', 'cl.from_phone', 'cl.to_phone',
+      'cl.answered_by as call_answered_by', 'cl.recording_url as call_recording_url',
+      'cl.transcription_provider as call_transcription_provider',
       'cl.created_at as call_created_at', 'cl.bridged_at as call_bridged_at',
       'cl.duration_seconds as call_duration_seconds',
       'cu.email as customer_email', 'cu.phone as customer_phone',

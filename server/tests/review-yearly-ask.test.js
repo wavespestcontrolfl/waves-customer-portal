@@ -164,6 +164,7 @@ describe('gate off and on', () => {
     expect(args.startedBy).toBe(YEARLY_STARTED_BY);
     expect(args.customerId).toBe('a');
     expect(args.plan).toHaveLength(1);
+    expect(args.plan[0].templateKey).toBe('yearly_ask');
     expect(new Date(args.plan[0].notAfter).toISOString()).toBe(askDeadline('2026-11-15').toISOString());
     expect(args.firstTouchAt).toBeInstanceOf(Date);
     expect(JSON.parse(args.decision).reason).toBe('yearly_anniversary');

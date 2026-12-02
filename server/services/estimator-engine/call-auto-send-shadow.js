@@ -14,6 +14,13 @@
  * Pure: no I/O, no env reads.
  */
 const SHADOW_VERSION = 2;
+const RELAY_TRANSCRIPTION_PROVIDER = 'conversation_relay';
+
+function isTranscriptOnlyMarinCall(call) {
+  return call?.answered_by === 'ai_agent'
+    && !call?.recording_url
+    && call?.transcription_provider === RELAY_TRANSCRIPTION_PROVIDER;
+}
 
 function flagText(intent) {
   const flags = Array.isArray(intent?.constraint_flags) ? intent.constraint_flags : [];
@@ -63,6 +70,7 @@ const HOLD_RULES = [
   ['termite_hold', (f) => f.serviceKeys.some((k) => /termite|wdo/i.test(k)) || /termite|wdo|swarmer/i.test(f.flags)
     || termiteRequested(f.extractions)],
   ['commercial_hold', (f) => f.intent.is_commercial === true || f.intent.category === 'COMMERCIAL'],
+  ['marin_ai_no_comms_hold', (f) => isTranscriptOnlyMarinCall(f.call)],
 ];
 
 /**
@@ -76,6 +84,7 @@ function callAutoSendShadowVerdict({ origin = null, intent = null, context = nul
   const services = intent.services || {};
   const facts = {
     intent,
+    call: context?.call || null,
     serviceKeys: Object.keys(services),
     extractions: callExtractions(context),
     flags: flagText(intent),

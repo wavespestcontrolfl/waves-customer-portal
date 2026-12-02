@@ -381,6 +381,7 @@ describe("DashboardPageV2 sections", () => {
     expect(heading.nextElementSibling).toHaveTextContent(/ · /);
 
     // One anchor <section> per command-center section.
+    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument());
     for (const id of ["today", "growth", "profit", "retention", "cash"]) {
       expect(document.getElementById(id)).toBeInTheDocument();
       expect(document.getElementById(id).tagName).toBe("SECTION");
@@ -415,6 +416,7 @@ describe("DashboardPageV2 sections", () => {
       screen.getByText("Weekly Monday BI briefing"),
     );
     // GROWTH
+    await screen.findByText("Google Reviews");
     expect(document.getElementById("growth")).toContainElement(
       screen.getByText("Google Reviews"),
     );

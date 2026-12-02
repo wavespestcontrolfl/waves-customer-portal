@@ -40,6 +40,7 @@ import useUnreadConversations from "../hooks/useUnreadConversations";
 import GlobalCommandPalette from "./admin/GlobalCommandPalette";
 import FocusedBoxMic from "./admin/FocusedBoxMic";
 import { clearEmailDrafts } from "../lib/emailDrafts";
+import { clearLastAdminRoutes, useRememberLastAdminRoute } from "../lib/lastAdminRoute";
 import useAdminNavigation, { AdminNavigationProvider } from "../hooks/useAdminNavigation";
 import AdminWorkspaceNavigation from "./admin/AdminWorkspaceNavigation";
 import { confirmLeaveIfGuarded } from "../lib/navigation-guard";
@@ -103,7 +104,7 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
       item,
       location.pathname,
       location.search,
-      { fieldView },
+      { fieldView, role },
     );
     return (
       <Link
@@ -275,6 +276,10 @@ export default function AdminLayoutV2() {
     trackAdminPageView({ pathname: location.pathname, search: location.search });
   }, [sessionReady, location.pathname, location.search]);
 
+  // Remember the last active /admin/* route on this device so reopening the
+  // phone app restores the stop, quote, or thread instead of bouncing home.
+  useRememberLastAdminRoute(sessionReady, user, location);
+
   const handleLogout = () => {
     if (fieldBusy) return;
     // Sign-out navigates by calling navigate() from a plain button — no
@@ -290,6 +295,7 @@ export default function AdminLayoutV2() {
     void releaseWebPushOnSignOut(token);
     clearStaffDeviceData();
     clearEmailDrafts();
+    clearLastAdminRoutes();
     clearScheduleSaveNotices();
     localStorage.removeItem("waves_admin_token");
     localStorage.removeItem("waves_admin_user");
@@ -353,7 +359,7 @@ export default function AdminLayoutV2() {
         >
           {/* No menu button: on a phone the Settings tab is the one full menu
               (owner 2026-10-29), so the top bar keeps search, Ask and the bell. */}
-          <img src="/waves-logo.png" alt="Waves" style={{ height: 24, marginLeft: 8 }} />
+          <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 24, marginLeft: 8 }} />
           <div style={{ flex: 1 }} />
           <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="!px-3"><Search size={20} aria-hidden /></Button>
           <button

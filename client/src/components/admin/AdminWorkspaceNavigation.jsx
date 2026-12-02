@@ -9,6 +9,14 @@ import NotificationBell from '../NotificationBell';
 
 const rowClass = 'ui-control ui-action ui-control-compact flex w-full min-w-0 items-center gap-2 rounded text-left text-14 font-medium text-zinc-600 hover:bg-zinc-100 no-underline';
 
+function UnreadPill({ count }) {
+  if (!(count > 0)) return null;
+  return <>
+    <span className="sr-only">, {count} {count === 1 ? 'conversation' : 'conversations'} needing a reply</span>
+    <span aria-hidden className="rounded-full bg-alert-fg px-1.5 text-14 text-white">{count > 99 ? '99+' : count}</span>
+  </>;
+}
+
 export function WorkspaceLink({ item, children, active, onNavigate, source = 'sidebar', className }) {
   const location = useLocation();
   return <Link to={item.path} aria-current={active ? 'page' : undefined}
@@ -23,18 +31,27 @@ export function WorkspaceLink({ item, children, active, onNavigate, source = 'si
 export function WorkspaceGroup({ group, onNavigate, unreadCount, source = 'sidebar' }) {
   const panelId = useId();
   const { expanded, toggleGroup, selection } = useAdminNavigation();
-  // The row itself opens the group's main page, so that page is not listed
-  // again under it: every page appears in the menu once.
+  // Always-open groups (Daily) render their items directly as one-click rows
+  // with icons so core screens never sit behind a chevron.
+  if (group.alwaysOpen) {
+    return <div className="space-y-0.5">
+      {group.items.map((item) => {
+        const ItemIcon = item.icon;
+        return <WorkspaceLink key={item.id} item={item} active={selection.itemId === item.id} onNavigate={onNavigate} source={source}>
+          {ItemIcon && <ItemIcon size={18} strokeWidth={1.75} className="shrink-0" aria-hidden />}
+          <span className="min-w-0 flex-1">{item.label}</span>
+          {item.id === 'communications' && <UnreadPill count={unreadCount} />}
+        </WorkspaceLink>;
+      })}
+    </div>;
+  }
   const children = group.items.filter((item) => item.id !== group.target?.id);
   const hasChildren = children.length > 0;
   const isExpanded = hasChildren && Boolean(expanded[group.id]);
   const isActive = selection.groupId === group.id;
   const Icon = group.icon;
   const label = <><Icon size={18} strokeWidth={1.75} className="shrink-0" aria-hidden /><span className="min-w-0 flex-1">{group.label}</span>
-    {group.id === 'communications' && unreadCount > 0 && <>
-      <span className="sr-only">, {unreadCount} {unreadCount === 1 ? 'conversation' : 'conversations'} needing a reply</span>
-      <span aria-hidden className="rounded-full bg-alert-fg px-1.5 text-14 text-white">{unreadCount > 99 ? '99+' : unreadCount}</span>
-    </>}</>;
+    {group.id === 'communications' && <UnreadPill count={unreadCount} />}</>;
   const expansion = <ChevronDown size={16} aria-hidden className={cn('shrink-0 transition-transform', isExpanded && 'rotate-180')} />;
   return <div>
     <div className={cn('flex items-stretch rounded', isActive && 'bg-zinc-100')}>
@@ -70,7 +87,7 @@ export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, 
   const { groups, darkMode, setDarkMode } = navigation;
   return <UiSurface density="compact" className="flex min-h-0 flex-1 flex-col text-zinc-900">
     <div className="flex shrink-0 items-center gap-2 border-b border-zinc-200 px-3 py-3">
-      <img src="/waves-logo.png" alt="Waves" className="h-7" />
+      <img src="/waves-logo-ui.png" alt="Waves" className="h-7" />
       <span className="text-16 font-medium" aria-hidden>Waves</span>
       <span className="flex-1" />
       <NotificationBell type="admin" sessionReady={sessionReady} />
@@ -90,7 +107,6 @@ export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, 
       })}
     </nav>
     <div className="shrink-0 border-t border-zinc-200 px-2 py-2">
-      {groups.filter((group) => group.section === 'Preferences').map((group) => <WorkspaceGroup key={group.id} group={group} onNavigate={onClose} />)}
       <div className="flex items-center gap-2 rounded px-3 py-2">
         {darkMode ? <Sun size={18} strokeWidth={1.75} className="shrink-0 text-zinc-600" aria-hidden /> : <Moon size={18} strokeWidth={1.75} className="shrink-0 text-zinc-600" aria-hidden />}
         <span id={darkModeLabelId} className="min-w-0 flex-1 text-14 font-normal text-zinc-900">Dark mode</span>

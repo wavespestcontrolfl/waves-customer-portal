@@ -89,7 +89,7 @@ describe('runFailingJobsCheck', () => {
       key: OPS_KEY,
       dedupeKey: OPS_KEY,
       refreshOnDedupe: true,
-      link: '/admin/agents?tab=queue',
+      link: '/admin/agents?tab=activity',
       count: 3,
       itemKeys: ['inbox-hygiene', 'property-enrich-backfill', 'seo-sweep'],
       subject: 'FIX: 3 scheduled jobs failing',
@@ -103,7 +103,7 @@ describe('runFailingJobsCheck', () => {
     expect(text).toContain('- inbox-hygiene: the last run failed. Last good run: Wed, Nov 4, 6:50 AM ET.');
     expect(text).toContain('- property-enrich-backfill: a deploy restart killed the last run (2 in a row). Last good run: Tue, Nov 3, 3:55 AM ET.');
     expect(text).toContain('- seo-sweep: the run that started Thu, Nov 5, 8:00 PM ET has not ended. Last good run: Wed, Nov 4, 8:05 PM ET.');
-    expect(text).toContain('Agents → Queue shows the last error of each job.');
+    expect(text).toContain('Agents → Runs shows the last error of each job.');
     expect(text).toContain('A run that a deploy restart killed did not finish its work.');
     // The stored error can hold customer data: it stays on the Queue tab.
     expect(args.text).not.toContain('Timeout acquiring');
@@ -184,9 +184,10 @@ describe('runFailingJobsCheck', () => {
   });
 });
 
-// The fixed or hourly crons (a plain minute list: no wildcard, no step) in
-// scheduler.js that fire at hour:minute. Day fields are ignored, so a monthly
-// job at that time counts too.
+// The fixed or hourly crons (a plain minute list — excluding sub-hourly
+// polling lists of 6+ minutes across every hour written out for node-cron 3)
+// in scheduler.js that fire at hour:minute. Day fields are ignored, so a
+// monthly job at that time counts too.
 function fixedCronsAt(src, hour, minute) {
   const has = (field, value, max) => field.split(',').some((part) => {
     const [range, stepText] = part.split('/');
@@ -199,7 +200,9 @@ function fixedCronsAt(src, hour, minute) {
   return [...src.matchAll(/cron\.schedule\('([^']+)'/g)].map((m) => m[1]).filter((expr) => {
     const f = expr.trim().split(/\s+/);
     const [m, h] = f.length === 6 ? [f[1], f[2]] : [f[0], f[1]];
-    return /^[\d,]+$/.test(m) && has(m, minute, 59) && has(h, hour, 23);
+    if (!/^[\d,]+$/.test(m)) return false;
+    if (h === '*' && m.split(',').length >= 6) return false;
+    return has(m, minute, 59) && has(h, hour, 23);
   });
 }
 

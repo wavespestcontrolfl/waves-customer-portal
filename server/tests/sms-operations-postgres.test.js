@@ -1134,30 +1134,24 @@ postgres('SMS operations on PostgreSQL', () => {
   });
 
   test('call-profile enrichment cannot overwrite a value written under the shared preference lock', async () => {
-    const gates = require('../config/feature-gates').gates;
-    gates.callProfileEnrichment = true;
-    try {
-      const { enrichFromCall } = require('../services/call-profile-enrichment');
-      let lockTaken;
-      const locked = new Promise((resolve) => { lockTaken = resolve; });
-      const held = mockPg.transaction(async (trx) => {
-        await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', String(message.customer_id)]);
-        lockTaken();
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        await trx('property_preferences').insert({ customer_id: message.customer_id, access_notes: 'Use the side gate.' });
-      });
-      await locked;
-      const enriched = enrichFromCall({ customerId: message.customer_id, callCreatedAt: '2026-09-06T16:00:00Z', // midday: the tag is the call's Eastern day
-        extraction: { property: { access_notes: 'front gate code is 4545' } } });
-      await Promise.all([held, enriched]);
-      const prefs = await mockPg('property_preferences').where({ customer_id: message.customer_id });
-      expect(prefs).toHaveLength(1);
-      expect(prefs[0].access_notes).toContain('Use the side gate.');
-      expect(prefs[0].access_notes).toContain('[call 2026-09-06] front gate code is 4545');
-      expect(prefs[0].property_gate_code).toBe('4545');
-    } finally {
-      gates.callProfileEnrichment = false;
-    }
+    const { enrichFromCall } = require('../services/call-profile-enrichment');
+    let lockTaken;
+    const locked = new Promise((resolve) => { lockTaken = resolve; });
+    const held = mockPg.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', String(message.customer_id)]);
+      lockTaken();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await trx('property_preferences').insert({ customer_id: message.customer_id, access_notes: 'Use the side gate.' });
+    });
+    await locked;
+    const enriched = enrichFromCall({ customerId: message.customer_id, callerPhone: message.from_phone, callCreatedAt: '2026-09-06T16:00:00Z', // midday: the tag is the call's Eastern day
+      extraction: { property: { access_notes: 'front gate code is 4545' } } });
+    await Promise.all([held, enriched]);
+    const prefs = await mockPg('property_preferences').where({ customer_id: message.customer_id });
+    expect(prefs).toHaveLength(1);
+    expect(prefs[0].access_notes).toContain('Use the side gate.');
+    expect(prefs[0].access_notes).toContain('[call 2026-09-06] front gate code is 4545');
+    expect(prefs[0].property_gate_code).toBe('4545');
   });
 
   test('the irrigation companion flip is reported on apply and restored on revert only while it holds', async () => {

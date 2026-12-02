@@ -175,17 +175,65 @@ describe('CustomersPageV2 workflow state', () => {
     expect(dialog.queryByRole('button', { name: 'Has Balance' })).not.toBeInTheDocument();
   });
 
-  it('keeps the Map and the cards, status and balance filters for an admin', async () => {
+  it('keeps the cards, status and balance filters for an admin while hiding Map from the header', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(screen.getByRole('button', { name: 'Map', exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Map', exact: true })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
     expect(dialog.getByText('Cards on file')).toBeInTheDocument();
     expect(dialog.getByText('Status')).toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Has Balance' })).toBeInTheDocument();
+    expect(dialog.getByText('House notes')).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Missing note' }));
+    await waitFor(() => {
+      const urls = fetch.mock.calls.map(([u]) => String(u));
+      expect(urls.some((u) => u.includes('/admin/customers?') && u.includes('homeNotes=missing'))).toBe(true);
+    });
+    const beforeClear = fetch.mock.calls.length;
+    fireEvent.click(dialog.getByRole('button', { name: 'Clear all' }));
+    await waitFor(() => {
+      const laterUrls = fetch.mock.calls.slice(beforeClear).map(([u]) => String(u));
+      expect(laterUrls.some((u) => u.includes('/admin/customers?') && !u.includes('homeNotes='))).toBe(true);
+    });
+  });
+
+  it('synchronizes the house-notes filter when URL navigation adds or removes ?homeNotes=', async () => {
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    function NavHarness() {
+      const navigate = useNavigate();
+      return (
+        <>
+          <button type="button" onClick={() => navigate('/admin/customers')}>Bare customers</button>
+          <CustomersPageV2 />
+        </>
+      );
+    }
+    render(<MemoryRouter initialEntries={['/admin/customers?homeNotes=missing']}><NavHarness /></MemoryRouter>);
+    await waitFor(() => {
+      const urls = fetch.mock.calls.map(([u]) => String(u));
+      expect(urls.some((u) => u.includes('/admin/customers?') && u.includes('homeNotes=missing'))).toBe(true);
+    });
+    const beforeNav = fetch.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Bare customers' }));
+    await waitFor(() => {
+      const laterUrls = fetch.mock.calls.slice(beforeNav).map(([u]) => String(u));
+      expect(laterUrls.some((u) => u.includes('/admin/customers?') && !u.includes('homeNotes='))).toBe(true);
+    });
+  });
+
+  it('hides House notes filter from technicians and ignores ?homeNotes= URL params for technicians', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    render(<MemoryRouter initialEntries={['/admin/customers?homeNotes=missing']}><CustomersPageV2 /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
+    fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
+    expect(dialog.queryByText('House notes')).not.toBeInTheDocument();
+    const urls = fetch.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.includes('homeNotes='))).toBe(false);
   });
 
   // A search can match one of a customer's other homes; the server then sends it as matchedHomeAddress.
@@ -235,11 +283,11 @@ describe('CustomersPageV2 workflow state', () => {
     }
   });
 
-  it('preserves the admin Opportunities navigation', async () => {
+  it('hides Opportunities from the header while keeping Add Customer and ?view=intelligence bookmarks', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(screen.getByRole('button', { name: 'Opportunities', exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Opportunities', exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add Customer', exact: true })).toBeInTheDocument();
   });
 
@@ -744,14 +792,23 @@ describe('CustomersPageV2 workflow state', () => {
       return response({});
     }));
 
-    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=1']}><CustomersPageV2 /></MemoryRouter>);
+    function MapBookmarkJump() {
+      const navigate = useNavigate();
+      const loc = useLocation();
+      return <button type="button" onClick={() => {
+        const p = new URLSearchParams(loc.search);
+        p.set('view', 'map');
+        navigate(`${loc.pathname}?${p.toString()}`);
+      }}>Jump to Map</button>;
+    }
+    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=1']}><MapBookmarkJump /><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('searchbox', { name: 'Customers search' });
     fireEvent.change(screen.getByRole('combobox', { name: 'Customers rows per page' }), {
       target: { value: '25' },
     });
     await waitFor(() => expect(requests.at(-1).get('limit')).toBe('25'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Map', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to Map', exact: true }));
     await waitFor(() => expect(requests.at(-1).get('limit')).toBe('500'));
     expect(screen.queryByRole('searchbox', { name: 'Customers search' })).not.toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Customers pagination' })).not.toBeInTheDocument();
@@ -777,13 +834,23 @@ describe('CustomersPageV2 workflow state', () => {
       return response({ ...list, total: 50, totalPages: 2 });
     }));
 
+    function MapBookmarkJump() {
+      const navigate = useNavigate();
+      const loc = useLocation();
+      return <button type="button" onClick={() => {
+        const p = new URLSearchParams(loc.search);
+        p.set('view', 'map');
+        navigate(`${loc.pathname}?${p.toString()}`);
+      }}>Jump to Map</button>;
+    }
     render(<MemoryRouter initialEntries={['/admin/customers?savedViews=1']}>
+      <MapBookmarkJump />
       <VerifiedDirectory />
     </MemoryRouter>);
     await screen.findByRole('button', { name: 'Customers saved views' });
     expect(Object.fromEntries(requests.at(-1))).toMatchObject({ page: '2', search: 'Map-safe', limit: '25' });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Map', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to Map', exact: true }));
     expect(await screen.findByText('Map customers unavailable')).toBeInTheDocument();
     expect(requests.filter((params) => params.get('limit') === '500').map(Object.fromEntries)).toEqual([
       expect.objectContaining({ page: '1', search: 'Map-safe', limit: '500' }),
@@ -858,11 +925,20 @@ describe('CustomersPageV2 workflow state', () => {
       return response({ ...list, total: 1100, totalPages: 3,
         customers: [{ ...list.customers[0], firstName: `Page ${parsed.searchParams.get('page')}` }] });
     }));
-    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=0']}><CustomersPageV2 /></MemoryRouter>);
+    function MapBookmarkJump() {
+      const navigate = useNavigate();
+      const loc = useLocation();
+      return <button type="button" onClick={() => {
+        const p = new URLSearchParams(loc.search);
+        p.set('view', 'map');
+        navigate(`${loc.pathname}?${p.toString()}`);
+      }}>Jump to Map</button>;
+    }
+    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=0']}><MapBookmarkJump /><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Page 1 Customer customer profile' });
     fireEvent.click(screen.getByRole('button', { name: 'Next →' }));
     await screen.findByRole('button', { name: 'Open Page 2 Customer customer profile' });
-    fireEvent.click(screen.getByRole('button', { name: 'Map', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to Map', exact: true }));
     // The Map starts at page one and then reads the remaining 500-row pages.
     await waitFor(() => expect(requests.at(-1).get('page')).toBe('3'));
     fireEvent.click(screen.getByRole('button', { name: 'Directory', exact: true }));
@@ -1504,7 +1580,7 @@ describe('CustomersPageV2 workflow state', () => {
   // Switching away from Directory unmounts the queue panel below (it only
   // renders under view === "directory") with no popstate and no <a> click
   // of its own — same unguarded gap as opening a profile from the table.
-  it('prompts before switching the Customers view while a queue draft is open, and switches once confirmed', async () => {
+  it('re-selecting Directory while a queue draft is open discards nothing and hides Map/Opportunities header buttons', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
 
@@ -1512,21 +1588,10 @@ describe('CustomersPageV2 workflow state', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Open queue draft' }));
     expect(screen.getByTestId('queue-draft-open')).toHaveTextContent('true');
 
-    // Re-selecting the view already shown discards nothing.
     fireEvent.click(screen.getByRole('button', { name: 'Directory' }));
     expect(confirmSpy).not.toHaveBeenCalled();
-
-    // Declined: stays on Directory with the queue draft intact.
-    fireEvent.click(screen.getByRole('button', { name: 'Map' }));
-    expect(confirmSpy).toHaveBeenCalledOnce();
-    expect(screen.getByRole('button', { name: 'Directory' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByTestId('queue-draft-open')).toHaveTextContent('true');
-
-    // Confirmed: the view actually switches, unmounting the queue panel.
-    confirmSpy.mockReturnValue(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Map' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Map' })).toHaveAttribute('aria-current', 'page'));
-    expect(screen.queryByTestId('queue-draft-open')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Map' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Opportunities' })).not.toBeInTheDocument();
   });
 
   // shiftKey/altKey open a new window or trigger a download, same as

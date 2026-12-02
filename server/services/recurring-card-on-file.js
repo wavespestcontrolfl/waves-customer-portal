@@ -395,6 +395,7 @@ function applyCommercialManualBillingExemption(policy, { commercialManualBilling
   delete policy.afterVisitCard;
   delete policy.autopayPaused;
   delete policy.autopayDisabled;
+  delete policy.silverPlusAutopayRequired;
   return policy;
 }
 
@@ -408,7 +409,77 @@ function applyMultiHourOfficeScheduleExemption(policy, { multiHourOfficeSchedule
   delete policy.afterVisitCard;
   delete policy.autopayPaused;
   delete policy.autopayDisabled;
+  delete policy.silverPlusAutopayRequired;
   return policy;
+}
+
+const SILVER_PLUS_TIERS = new Set(['silver', 'gold', 'platinum']);
+
+function parseEstimateDataSafe(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  if (typeof raw !== 'string') return {};
+  try {
+    return JSON.parse(raw) || {};
+  } catch {
+    return {};
+  }
+}
+
+// New Silver (10%), Gold (15%), and Platinum (20%) discounts require AutoPay
+// enrollment (owner 2026-12-01). Inspects the combined/quoted tier in strict
+// precedence so an explicit lower tier (e.g. Bronze) is not overridden by stale
+// nested estimate_data.
+function estimateHasSilverPlusDiscount(estimate = {}, membership = null) {
+  const est = estimate || {};
+  const mem = membership || {};
+  const estData = parseEstimateDataSafe(est.estimate_data);
+  const snapshot = estData.membershipSnapshot || {};
+  const result = estData.result || {};
+  const recurring = result.recurring || {};
+  const bundle = estData.pricingBundle || {};
+  const candidates = [
+    mem.tierLabel,
+    mem.combinedTier,
+    mem.tier,
+    est.waveguard_tier,
+    est.waveGuardTier,
+    snapshot.tierLabel,
+    recurring.tier,
+    recurring.waveGuardTier,
+    bundle.waveGuardTier,
+  ];
+  for (const raw of candidates) {
+    const normalized = String(raw || '').trim().toLowerCase();
+    if (normalized) return SILVER_PLUS_TIERS.has(normalized);
+  }
+  return false;
+}
+
+async function resolveSilverPlusExplicitOptOut({
+  silverPlusAutopayRequired,
+  pausedKept,
+  resolvedCustomerId,
+  existingCustomerRow,
+  disabledKept,
+  explicitDisableCheckFailed,
+  customerLookupFailed,
+  pafExisting,
+  isPlanMember,
+}) {
+  if (!silverPlusAutopayRequired || pausedKept || !resolvedCustomerId) return false;
+  if (customerLookupFailed || explicitDisableCheckFailed) return true;
+  if (disabledKept) return true;
+  if (!existingCustomerRow) return false;
+  if (pafExisting && (isPlanMember || pausedKept) && pafExistingCustomerEligible(existingCustomerRow)) {
+    return false;
+  }
+  try {
+    return await explicitAutopayDisable(existingCustomerRow);
+  } catch (err) {
+    logger.warn('[recurring-cof] explicit Auto Pay disable lookup failed for Silver+ guard — demanding fresh consent', { error: err.message });
+    return true;
+  }
 }
 
 async function resolveRecurringCardPolicyForEstimate({
@@ -499,12 +570,15 @@ async function resolveRecurringCardPolicyForEstimate({
   // widening it would put an existing member into the in-lane prepay
   // charge-at-accept plan (immediate 12-month charge, refused for paused
   // customers). Prepay resolves exactly as today.
+  const silverPlusAutopayRequired = estimateHasSilverPlusDiscount(estimate, membership);
   const pafExisting = require('../config/feature-gates').pafExistingCustomersLive()
     && paymentMethodPreference !== 'prepay_annual';
   let existingCustomerRow = null;
 
   let pausedKept = false;
   let disabledKept = false;
+  let explicitDisableCheckFailed = false;
+  let customerLookupFailed = false;
   if (resolvedCustomerId) {
     // Payer-billed: match the eventual invoice's payer precedence
     // (scheduled_services.payer_id ?? customers.payer_id), scoped to the
@@ -579,6 +653,7 @@ async function resolveRecurringCardPolicyForEstimate({
         try {
           disabledKept = await explicitAutopayDisable(customer);
         } catch (err) {
+          explicitDisableCheckFailed = true;
           logger.warn('[recurring-cof] explicit Auto Pay disable lookup failed — keeping today\'s exemption', { error: err.message });
           // Fail closed to today's behavior: a paused customer keeps the
           // autopay_paused exemption (a paused NON-member has no plan-member
@@ -592,21 +667,36 @@ async function resolveRecurringCardPolicyForEstimate({
         return { enforced: true, required: false, exemptReason: 'autopay_already_active' };
       }
     } catch (err) {
+      customerLookupFailed = true;
       logger.warn('[recurring-cof] autopay-active check failed — card stays required', { error: err.message });
     }
   }
 
+  const silverPlusExplicitOptOut = await resolveSilverPlusExplicitOptOut({
+    silverPlusAutopayRequired,
+    pausedKept,
+    resolvedCustomerId,
+    existingCustomerRow,
+    disabledKept,
+    explicitDisableCheckFailed,
+    customerLookupFailed,
+    pafExisting,
+    isPlanMember,
+  });
+
   // Existing plan member NOT on Auto Pay: no capture demanded, invoices stay
-  // on the normal payable path. Deliberately ahead of the saved-method
-  // auto-satisfy below — a member who saved a card without enrolling is not
-  // enrolled into Auto Pay by a later accept.
+  // on the normal payable path unless a Silver+ discount requires AutoPay.
+  // Deliberately ahead of the saved-method auto-satisfy below — a member who
+  // saved a card without enrolling is not enrolled into Auto Pay by a later
+  // Bronze accept.
   // PR-B: under the sub-gate an ELIGIBLE existing plan customer is not exempt
   // — they fall into the card-required lane (saved-method auto-satisfy, else
   // capture) exactly like a new self-pay accept: invoice attached to the
   // visit, no pay link at accept, charged after the visit.
   const convertedExisting = pafExisting && existingCustomerRow
-    && (isPlanMember || pausedKept) && pafExistingCustomerEligible(existingCustomerRow);
-  if (isPlanMember && !convertedExisting) {
+    && (isPlanMember || pausedKept) && pafExistingCustomerEligible(existingCustomerRow)
+    && !silverPlusExplicitOptOut;
+  if (isPlanMember && !convertedExisting && !silverPlusAutopayRequired) {
     return { enforced: true, required: false, exemptReason: 'existing_plan_customer' };
   }
   // Marker the accept / data route read: consent variant after_visit_card and
@@ -621,8 +711,9 @@ async function resolveRecurringCardPolicyForEstimate({
       ...(disabledKept ? { autopayDisabled: true } : {}),
     }
     : {};
+  const silverPlusMarker = silverPlusAutopayRequired ? { silverPlusAutopayRequired: true } : {};
 
-  if (resolvedCustomerId) {
+  if (resolvedCustomerId && !silverPlusExplicitOptOut) {
     // Auto-satisfy (spec §3.2: existing customers with a saved card are
     // never re-asked): a saved CARD carrying an enrollment-qualifying v8+
     // consent skips capture, and the accept enrolls THAT method post-commit
@@ -641,6 +732,7 @@ async function resolveRecurringCardPolicyForEstimate({
           // when its own resolved customer is the same one.
           customerId: resolvedCustomerId,
           ...convertedMarker,
+          ...silverPlusMarker,
         };
       }
     } catch (err) {
@@ -648,7 +740,7 @@ async function resolveRecurringCardPolicyForEstimate({
     }
   }
 
-  return { enforced: true, required: true, exemptReason: null, ...convertedMarker };
+  return { enforced: true, required: true, exemptReason: null, ...convertedMarker, ...silverPlusMarker };
 }
 
 // Mint the SetupIntent that captures the Auto Pay card for a recurring accept.
@@ -2360,6 +2452,7 @@ module.exports = {
   pafExistingDriftUnderLock,
   applyCommercialManualBillingExemption,
   applyMultiHourOfficeScheduleExemption,
+  estimateHasSilverPlusDiscount,
   resolveRecurringCardPolicyForEstimate,
   resolveGroupedEstimateOwnerId,
   resolveGroupedEstimateOwnerIds,

@@ -65,6 +65,46 @@ const COMPS_BAND_LOW = 0.5;
 const COMPS_BAND_HIGH = 2.0;
 const CALIBRATION_WARN_ABS_DELTA_PCT = 15;
 
+// Owner 2026-11-28 final one-lawn-track ruling: only Bahia and Paspalum carry
+// product-label restrictions that require manual program review before sending.
+const LABEL_RESTRICTED_LAWN_TRACKS = Object.freeze(new Set(['bahia', 'paspalum']));
+
+// Routine operational / field-access notes belong on the technician brief and
+// draft notes — never as pricing-lane blockers holding clean residential quotes
+// out of the green lane.
+const OPERATIONAL_ONLY_CONSTRAINT_FLAGS = Object.freeze(new Set([
+  'pets_on_property',
+  'gated_access',
+  'gate_code',
+  'dog_in_yard',
+  'call_ahead',
+  'text_ahead',
+  'access_weekdays_absent',
+  'move_in_timing',
+  'lockbox_access',
+  'preferred_day_or_time',
+  'text_only_contact',
+]));
+
+function splitConstraintFlags(flags = []) {
+  const pricingFlags = [];
+  const operationalFlags = [];
+  for (const item of Array.isArray(flags) ? flags : []) {
+    const key = String(item?.flag || '').trim().toLowerCase();
+    if (key && OPERATIONAL_ONLY_CONSTRAINT_FLAGS.has(key)) operationalFlags.push(item);
+    else if (item) pricingFlags.push(item);
+  }
+  return { pricingFlags, operationalFlags };
+}
+
+function pushRestrictedLawnTrackReason(reasons, track, line) {
+  const key = String(track || '').trim().toLowerCase();
+  if (!key || !LABEL_RESTRICTED_LAWN_TRACKS.has(key)) return;
+  if (line?.track && line.track !== track) {
+    reasons.push(`caller's grass track '${track}' is not in the pricing vocabulary — priced on the ${line.grassType || line.track} table; verify program fit before send`);
+  }
+}
+
 function positive(value) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : null;
@@ -962,26 +1002,14 @@ function classifyLane({ intent, propertyFacts, engineResult, engineInput = null,
   if (lowTurfLines.length) {
     reasons.push(`turf area is a heuristic estimate (${lowTurfLines.map((l) => `${l.service}: ${l.turfBasis || 'unknown basis'}`).join(', ')}) — verify treated area before send`);
   }
-  // The pricer coerces any grass track it doesn't recognize to st_augustine
-  // silently (normalizeGrassType fallback). A schema-valid track the pricer
-  // priced as a DIFFERENT track (e.g. paspalum → St. Augustine table) is a
-  // wrong-program risk the operator must see, never a green one-click send.
-  const intentLawnTrack = intent.services?.lawn?.track;
-  const lawnLine = lines.find((l) => l.service === 'lawn_care');
-  if (intentLawnTrack && lawnLine?.track && lawnLine.track !== intentLawnTrack) {
-    reasons.push(`caller's grass track '${intentLawnTrack}' is not in the pricing vocabulary — priced on the ${lawnLine.grassType || lawnLine.track} table; verify program fit before send`);
-  }
-  // One-time lawn prices through the same coercing normalizer, and a
-  // one-time-only intent has no recurring lawn line for the guard above to
-  // catch — without this check a paspalum one-time quote green-laned on the
-  // St. Augustine table.
-  const intentOneTimeLawnTrack = intent.services?.oneTimeLawn?.track;
-  const oneTimeLawnLine = lines.find((l) => l.service === 'one_time_lawn');
-  if (intentOneTimeLawnTrack && oneTimeLawnLine?.track && oneTimeLawnLine.track !== intentOneTimeLawnTrack) {
-    reasons.push(`caller's grass track '${intentOneTimeLawnTrack}' is not in the pricing vocabulary — priced on the ${oneTimeLawnLine.grassType || oneTimeLawnLine.track} table; verify program fit before send`);
-  }
-  if ((intent.constraint_flags || []).length) {
-    reasons.push(`constraints the engine can't express: ${intent.constraint_flags.map((f) => f.flag).join(', ')}`);
+  // Owner 2026-11-28 final one-lawn-track ruling: standard residential grasses
+  // price on the unified lawn track without review; only label-restricted
+  // tracks (bahia, paspalum) yellow-flag when coerced to the unified table.
+  pushRestrictedLawnTrackReason(reasons, intent.services?.lawn?.track, lines.find((l) => l.service === 'lawn_care'));
+  pushRestrictedLawnTrackReason(reasons, intent.services?.oneTimeLawn?.track, lines.find((l) => l.service === 'one_time_lawn'));
+  const { pricingFlags } = splitConstraintFlags(intent.constraint_flags);
+  if (pricingFlags.length) {
+    reasons.push(`constraints the engine can't express: ${pricingFlags.map((f) => f.flag).join(', ')}`);
   }
   // The draft keeps the transport-verified number (see createDraftEstimate).
   // A DIFFERENT full 10-digit number from the composer is a real signal —
@@ -1058,9 +1086,10 @@ function buildDraftNotes({ intent, propertyFacts, totals, lane, laneReasons, com
   const evidence = (intent.evidence || [])
     .map((e) => `  - [${e.speaker || 'caller'}] "${e.quote}" → ${e.decision}`)
     .join('\n');
-  const flags = (intent.constraint_flags || [])
-    .map((f) => `  - ${f.flag}: ${f.note}${f.quote ? ` ("${f.quote}")` : ''}`)
-    .join('\n');
+  const { pricingFlags, operationalFlags } = splitConstraintFlags(intent.constraint_flags);
+  const formatFlag = (f) => `  - ${f.flag}: ${f.note}${f.quote ? ` ("${f.quote}")` : ''}`;
+  const flags = pricingFlags.map(formatFlag).join('\n');
+  const opNotes = operationalFlags.map(formatFlag).join('\n');
 
   return [
     `[Estimator Engine Draft — ${new Date().toISOString()}] LANE: ${lane.toUpperCase()}`,
@@ -1094,6 +1123,7 @@ function buildDraftNotes({ intent, propertyFacts, totals, lane, laneReasons, com
     'Evidence from the call:',
     evidence || '  (none provided)',
     flags ? `\nConstraints for review:\n${flags}` : null,
+    opNotes ? `\nOperational / truck-brief notes:\n${opNotes}` : null,
     '',
     `Composer: ${model || 'unknown'} · confidence ${intent.confidence} · call ${call?.twilio_call_sid || call?.id || 'unknown'}`,
     'Sending stays manual — review in admin/estimates and send from there.',
@@ -1289,6 +1319,7 @@ async function createDraftEstimate({ intent, engineInput, engineResult, totals, 
   const { priorQualifyingServices: _nestedPrior, ...unstampedEngineInputs } = engineInput || {};
   const storedEngineInputs = stampPestCurveVersion(unstampedEngineInputs, engineResult);
   const oneTimeChoiceShown = showsOneTimeChoice({ context, totals, engineInputs: storedEngineInputs, engineResult });
+  const { operationalFlags } = splitConstraintFlags(intent.constraint_flags);
   const reviewNotes = buildDraftNotes({ intent, propertyFacts, totals, lane, laneReasons, comps, calibration, model, call, returningSetupFeeWaiver, oneTimeChoiceShown });
 
   // EVERY key the duplicate guard below reads must be locked before the
@@ -1630,6 +1661,7 @@ async function createDraftEstimate({ intent, engineInput, engineResult, totals, 
           laneReasons,
           evidence: intent.evidence || [],
           constraintFlags: intent.constraint_flags || [],
+          ...(operationalFlags.length ? { operationalNotes: operationalFlags } : {}),
           propertyFacts,
           // Scoped V2 selection + diff vs the V1 facts the draft priced from
           // (shadow evaluation data; pricing follows V1 until
@@ -1734,6 +1766,9 @@ module.exports = {
   compsBand,
   calibrationWarnings,
   classifyLane,
+  splitConstraintFlags,
+  OPERATIONAL_ONLY_CONSTRAINT_FLAGS,
+  LABEL_RESTRICTED_LAWN_TRACKS,
   createDraftEstimate,
   isCommercialRelationshipRed,
   conflictingOpenEstimate,

@@ -1,40 +1,24 @@
 /**
- * Daily review list for typed decisions (dark behind GATE_TYPED_DECISIONS).
+ * Daily review list helper for typed decisions (dark behind GATE_TYPED_DECISIONS).
  *
- * 8:05 AM ET (scheduler.js): raise ONE admin row listing the
- * still-unreviewed shadow cases of the last 14 days: up to 8 where the
- * answers differ (a test AI against a live answer, or the two test AIs
- * against each other) and up to 2 random spot checks, newest first.
- * Nothing waiting = the standing row is closed instead.
- *
- * Owner 2026-11-02 ("yes" to plain words and no needs-you item): the row is
- * an FYI that admin-alert-routing.js sends to Claude's queue (Agents →
- * Activity), never the owner's bell; the Claude labeler grades these rows
- * each night. One line per case, in plain words: the question, each test
- * AI's answer and how sure it was, and the live answers (yes/no only, never
- * message text). Labeling is the only thing that moves a row; nothing acts
- * on a test AI's answer.
+ * Owner 2026-12-01 ("yes to all"): typed-decision grading runs strictly from the
+ * Mac terminal (typed-label-nightly) and the portal's Typed review tab is retired.
+ * runDailyReviewItem no longer raises a daily admin row; it closes any remaining
+ * standing `typed-decisions-review:` rows instead.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
 const { typedDecisionsLive } = require('../../config/feature-gates');
-const { raiseAdminAlert } = require('../admin-alert-compose');
-const { providerLabel, PACKAGES, DECISION_PROVIDERS } = require('./packages');
-const { DRAW_KEY } = require('./shadow-recorder');
+const { providerLabel, DECISION_PROVIDERS } = require('./packages');
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 
 const CATEGORY = 'typed_decisions';
 const KEY_PREFIX = 'typed-decisions-review:';
 const SAMPLED = ['disagreement', 'random_audit'];
-// The Typed tab of the Agents hub (client/src/pages/admin/TypedDecisionsReviewPage.jsx).
-const LINK = '/admin/agents?tab=typed';
-const MAX_DISAGREEMENTS = 8;
-const MAX_SPOT_CHECKS = 2;
-const KIND_LABELS = { disagreement: 'Answers differ', random_audit: 'Random check' };
+const LINK = '/admin/agents?tab=activity';
 // In the order a line names them: the live system first.
 const LIVE_LABELS = { production: 'live system', rules: 'live rules', deep_judge: "Claude's check" };
 const LIVE_ORDER = Object.keys(LIVE_LABELS);
-const REVIEW_COLUMNS = ['id', 'capability', 'package_id', 'subject_type', 'subject_id', 'provider', 'question_id', 'jev_answer', 'baseline_answers', 'created_at'];
 
 // Each package question in a few plain words (packages.js holds the full wording the models get).
 // A question missing here reads as its ids.
@@ -87,10 +71,7 @@ const parse = (value) => {
   if (value && typeof value === 'object') return value;
   try { return JSON.parse(value); } catch { return null; }
 };
-const word = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const plain = (text) => String(text).replace(/_/g, ' ');
-// One case = one question about one subject; each test AI writes its own row for it (shadow-recorder DRAW_KEY).
-const caseKey = (row) => DRAW_KEY.map((k) => String(row[k])).join('|');
 const rank = (list, item) => (list.includes(item) ? list.indexOf(item) : list.length);
 
 // "yes (84% sure)": how sure the model is of the answer it gave (p is its chance of yes).
@@ -133,13 +114,21 @@ function windowStart(now) {
   return parseETDateTime(`${etDateString(addETDays(now, -REVIEW_WINDOW_DAYS))}T00:00:00`);
 }
 
+const CLOSE_RESOLUTIONS = {
+  reviews_labeled: 'Every case from the AI test is graded',
+  reviews_moved_to_terminal: 'Typed AI-test review moved to terminal',
+};
+
 // Close standing review rows (docs/admin-notifications.md: the emitter clears
 // completed work). `keep` is today's key when a fresh row was just raised.
 async function closeReviewItems(conn, now, reason, keep = null) {
   const episodes = require('../admin-alert-episodes');
   const keys = (await episodes.openAdminAlertKeys(conn, KEY_PREFIX)).filter((k) => k !== keep);
   if (!keys.length) return 0;
-  return Number(await episodes.closeAdminAlertKeys(conn, keys, reason, { now, resolution: reason === 'reviews_labeled' ? 'Every case from the AI test is graded' : 'Replaced by a newer list' })) || 0;
+  return Number(await episodes.closeAdminAlertKeys(conn, keys, reason, {
+    now,
+    resolution: CLOSE_RESOLUTIONS[reason] || 'Replaced by a newer list',
+  })) || 0;
 }
 
 // After a label: when nothing sampled is still waiting in the review window,
@@ -152,106 +141,11 @@ async function closeIfQueueEmpty({ now = new Date(), conn = db } = {}) {
   return closeReviewItems(conn, now, 'reviews_labeled');
 }
 
-// The newest rows of one capability, one per case: each test AI's row of a case shares its cohort
-// (shadow-recorder.sampleFor), so a case is listed once, by its newest row.
-function newestCases(rows, capability, limit) {
-  const seen = new Set();
-  const cases = [];
-  for (const row of rows) {
-    if (row.capability !== capability || seen.has(caseKey(row))) continue;
-    seen.add(caseKey(row));
-    cases.push(row);
-    if (cases.length === limit) break;
-  }
-  return cases;
-}
-
-// The newest cases of each capability, then one from each in turn (the
-// capability with the newest case first), so a lane that queues many rows a
-// day (visit_access: about a hundred) never takes every slot from the
-// others. With one capability waiting this is the plain newest-first pick.
-async function pickCases(conn, start, sampledFor, limit) {
-  const capabilities = [...new Set(Object.values(PACKAGES).map((pkg) => pkg.capability))];
-  const lists = (await Promise.all(capabilities.map(async (capability) => newestCases(await conn('decision_reviews')
-    .where({ label_status: 'unreviewed', sampled_for: sampledFor, capability })
-    .where('created_at', '>=', start)
-    .orderBy('created_at', 'desc').limit(limit * DECISION_PROVIDERS.length)
-    .select(...REVIEW_COLUMNS), capability, limit))))
-    .filter((rows) => rows.length)
-    .sort((x, y) => new Date(y[0].created_at) - new Date(x[0].created_at));
-  const picked = [];
-  for (let turn = 0; picked.length < limit && lists.some((rows) => rows[turn]); turn += 1) {
-    for (const rows of lists) if (rows[turn] && picked.length < limit) picked.push(rows[turn]);
-  }
-  return picked;
-}
-
-// Every test AI's answer to the listed cases, labeled or not, keyed by case.
-async function caseAnswers(conn, rows) {
-  const found = await conn('decision_reviews')
-    .where((q) => { for (const row of rows) q.orWhere(Object.fromEntries(DRAW_KEY.map((k) => [k, row[k]]))); })
-    .select(...DRAW_KEY, 'provider', 'jev_answer');
-  const byCase = new Map();
-  for (const row of found || []) {
-    const key = caseKey(row);
-    if (!byCase.has(key)) byCase.set(key, new Map());
-    byCase.get(key).set(row.provider, parse(row.jev_answer));
-  }
-  return byCase;
-}
-
 async function runDailyReviewItem({ now = new Date(), conn = db } = {}) {
   if (!typedDecisionsLive()) return { raised: false, reason: 'gate_off' };
-  const start = windowStart(now);
-  const disagreements = await pickCases(conn, start, 'disagreement', MAX_DISAGREEMENTS);
-  const spotChecks = await pickCases(conn, start, 'random_audit', MAX_SPOT_CHECKS);
-  const total = disagreements.length + spotChecks.length;
-  if (!total) {
-    await closeReviewItems(conn, now, 'reviews_labeled').catch((err) => logger.warn(`[typed-decisions] review item close failed: ${err.message}`));
-    return { raised: false, reason: 'no_rows' };
-  }
-
-  const answers = await caseAnswers(conn, [...disagreements, ...spotChecks]);
-  const lines = (rows, kind) => rows.map((row) => `${KIND_LABELS[kind]}: ${describeCase(row, answers.get(caseKey(row)))}`);
-  const day = etDateString(now);
-  const detail = [
-    `${DECISION_PROVIDERS.map(providerLabel).join(' and ')} are test AIs. They answer yes/no questions next to the live system, and nothing acts on their answers.`,
-    `These cases from the last ${REVIEW_WINDOW_DAYS} days have no grade yet. Nobody has to act: the Claude labeler grades cases each night, and a case it cannot settle stays on this list.`,
-    ...lines(disagreements, 'disagreement'),
-    ...lines(spotChecks, 'random_audit'),
-  ].join('\n');
-  const why = [disagreements.length && `${disagreements.length} with different answers`, spotChecks.length && word(spotChecks.length, 'random check', 'random checks')]
-    .filter(Boolean).join(' and ');
-
-  const alert = await raiseAdminAlert(CATEGORY, {
-    area: 'System',
-    action: `check ${word(total, 'case', 'cases')} from the AI test`,
-    why: `${why}; nothing acts on the test answers.`,
-    severity: 'fyi',
-    link: LINK,
-    subject: { type: 'check', id: 'typed-decisions-review' },
-    doneWhen: 'reviews_labeled',
-    who: 'claude',
-  }, {
-    // The owner ruled this FYI keeps a row (2026-11-02); admin-alert-routing.js puts it in Claude's queue.
-    fyiRow: true,
-    detail,
-    dedupeKey: `${KEY_PREFIX}${day}`,
-    refreshOnDedupe: true,
-    // An FYI never rings: a same-day re-run rewrites the list quietly.
-    ringOnRefresh: () => false,
-    metadata: { lane: 'typed_decisions', disagreements: disagreements.length, spotChecks: spotChecks.length },
-  });
-  // raiseAdminAlert resolves null when the notification row could not be
-  // written: that is a failed run (the rows stay unreviewed, so tomorrow's run
-  // raises them again).
-  if (!alert) {
-    logger.warn('[typed-decisions] daily review item was not persisted; the rows stay queued for the next run');
-    return { raised: false, reason: 'alert_not_persisted', disagreements: disagreements.length, spotChecks: spotChecks.length };
-  }
-  // Today's row lists everything still waiting; earlier days' rows are done.
-  await closeReviewItems(conn, now, 'superseded', `${KEY_PREFIX}${day}`).catch((err) => logger.warn(`[typed-decisions] review item close failed: ${err.message}`));
-  return { raised: true, disagreements: disagreements.length, spotChecks: spotChecks.length, dedupeKey: `${KEY_PREFIX}${day}`, alert };
+  await closeReviewItems(conn, now, 'reviews_moved_to_terminal')
+    .catch((err) => logger.warn(`[typed-decisions] review item close failed: ${err.message}`));
+  return { raised: false, reason: 'retired_to_terminal' };
 }
 
 module.exports = { runDailyReviewItem, closeIfQueueEmpty, describeCase, CATEGORY, LINK, REVIEW_WINDOW_DAYS, KEY_PREFIX };
