@@ -21,7 +21,7 @@ const entries = Object.entries(TRIGGER_REGISTRY);
 const FYI_KEYS = [
   'job_application_withdrawn', 'job_interview_booked', 'job_complete', 'newsletter_proof_approved',
   'one_tap_purchase_completed', 'payment_refunded', 'payment_succeeded', 'waiting_summary', 'open_visits_nudge',
-  'estimate_call_today',
+  'estimate_call_today', 'card_spend_daily_digest',
 ];
 
 describe('trigger registry catalog contract', () => {

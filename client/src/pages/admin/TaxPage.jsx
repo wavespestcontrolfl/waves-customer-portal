@@ -6902,8 +6902,9 @@ export default function TaxPage() {
     new URLSearchParams(window.location.search).has("oauth_state_id")
       ? "bankimport"
       : // a tax deadline bell opens the Filing calendar (?tab=filings); the
-        // emailed-invoices-not-on-Spark bell opens Expenses (?tab=expenses)
-        ["filings", "expenses"].includes(new URLSearchParams(window.location.search).get("tab"))
+        // emailed-invoices-not-on-Spark bell opens Expenses (?tab=expenses);
+        // business card spend alerts open Bank Import (?tab=bankimport)
+        ["filings", "expenses", "bankimport"].includes(new URLSearchParams(window.location.search).get("tab"))
         ? new URLSearchParams(window.location.search).get("tab")
         : "overview",
   );

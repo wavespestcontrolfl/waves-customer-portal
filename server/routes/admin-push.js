@@ -30,6 +30,7 @@ const {
   staffTokenVersionMatches,
 } = require('../middleware/admin-auth');
 const { isStaffTokenRevoked } = require('../services/staff-token-revocation');
+const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 
 // VAPID public key is public by design (browsers need it to subscribe).
 // Keep this endpoint UNAUTHENTICATED so an expired admin token can't
@@ -341,7 +342,10 @@ router.get('/preferences', async (req, res, next) => {
     const denylisted = typeof isBellPolicyEnabled === 'function' && isBellPolicyEnabled()
       ? (bellPolicyPrivate?.TRIGGER_BELL_DENYLIST || new Set())
       : new Set();
-    const visibleTriggers = listTriggers().filter((t) => !denylisted.has(t.key));
+    const ownerAccess = ibFullAccess(req);
+    const visibleTriggers = listTriggers()
+      .filter((t) => !denylisted.has(t.key))
+      .filter((t) => !t.ownerOnly || ownerAccess);
     const triggers = req.techRole === 'admin' ? visibleTriggers : visibleTriggers.filter((t) => techMayMute(t.key));
 
     const rows = await readAdminPreferencesRows(adminUserId);
@@ -428,10 +432,13 @@ router.put('/preferences', async (req, res, next) => {
       }
       const prevMaxMs = (currentRows || []).reduce((max, r) => Math.max(max, rowUpdatedAtMs(r)), 0);
       const saveAt = new Date(Math.max(Date.now(), prevMaxMs + 1));
+      const ownerAccess = ibFullAccess(req);
       for (const u of updates) {
         if (!u.key) continue;
         // A technician mutes only the types it can receive; any other key is skipped.
         if (req.techRole !== 'admin' && !techMayMute(u.key)) continue;
+        // Owner-only triggers (e.g. business card spend & regulatory alerts) are private to full-access owner logins.
+        if (TRIGGER_REGISTRY[u.key]?.ownerOnly && !ownerAccess) continue;
         const isCategoryKey = typeof u.key === 'string' && u.key.startsWith('category:');
         // Category rows only carry bell_enabled (push/sound are meaningless
         // for the bell policy) — store the other flags as true so the

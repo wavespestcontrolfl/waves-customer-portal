@@ -470,6 +470,9 @@ async function executeAutoAction(email, classification) {
       case 'vendor_communication':
         await handleVendorComm(email);
         break;
+      case 'regulatory':
+        await handleRegulatoryEmail(email, classification);
+        break;
       default:
         // No auto-action for other categories
         break;
@@ -483,6 +486,115 @@ async function executeAutoAction(email, classification) {
     return { ok: false, error: err.message };
   }
   return { ok: true };
+}
+
+const REGULATORY_ALERT_PENDING = 'regulatory_alert_pending';
+const REGULATORY_ALERTED = 'regulatory_alerted';
+const REGULATORY_ALERT_SUPPRESSED = 'regulatory_alert_suppressed';
+const REGULATORY_RETRY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function persistRegulatoryAlertPending(email, database = db) {
+  if (!email?.id) return;
+  if (email.auto_action === REGULATORY_ALERT_PENDING) return;
+  if (/^spam_/.test(email.auto_action || '')) return;
+  let query = database('emails').where({ id: email.id });
+  if (typeof query.whereRaw === 'function') {
+    query = query.whereRaw("COALESCE(auto_action, '') NOT IN (?, ?)", [
+      REGULATORY_ALERTED,
+      REGULATORY_ALERT_SUPPRESSED,
+    ]);
+  }
+  await query.update({
+    auto_action: REGULATORY_ALERT_PENDING,
+    updated_at: new Date(),
+  });
+}
+
+function buildRegulatoryAlertPayload(email, classification = {}) {
+  const sender = String(email.from_name || email.from_address || 'a regulatory agency').trim().slice(0, 60);
+  const subject = String(email.subject || '(no subject)').trim().slice(0, 120);
+  const summary = String(classification?.summary || '').trim().slice(0, 160);
+  return {
+    emailId: email.id,
+    title: `Regulatory email from ${sender}`,
+    body: summary || subject,
+    detail: `From: ${email.from_address || sender}\nSubject: ${subject}`,
+  };
+}
+
+function regulatoryAlertActionFor(result) {
+  if (result?.bellWritten || result?.deduped) return REGULATORY_ALERTED;
+  if (result?.suppressed || result?.policySilenced) return REGULATORY_ALERT_SUPPRESSED;
+  return null;
+}
+
+async function handleRegulatoryEmail(email, classification = {}, { database = db } = {}) {
+  if (!email?.id) return;
+  if (email.auto_action === REGULATORY_ALERTED || email.auto_action === REGULATORY_ALERT_SUPPRESSED) return;
+  const { triggerNotification } = require('../notification-triggers');
+  let result;
+  try {
+    result = await triggerNotification(
+      'regulatory_email_alert',
+      buildRegulatoryAlertPayload(email, classification),
+      { dedupeKey: `email-regulatory:${email.id}` },
+    );
+  } catch (err) {
+    await persistRegulatoryAlertPending(email, database).catch(() => {});
+    throw err;
+  }
+  const settledAction = regulatoryAlertActionFor(result);
+  if (!settledAction) {
+    await persistRegulatoryAlertPending(email, database).catch(() => {});
+    throw new Error('Regulatory owner alert could not be recorded (queued for retry)');
+  }
+  await database('emails').where({ id: email.id }).update({
+    auto_action: settledAction,
+    updated_at: new Date(),
+  });
+  logger.info(`[email-actions] Regulatory alert ${settledAction} for email ${email.id}`);
+}
+
+function parseClassificationData(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function sweepPendingRegulatoryAlerts({
+  database = db,
+  now = new Date(),
+  limit = 25,
+} = {}) {
+  const cutoff = new Date(now.getTime() - REGULATORY_RETRY_WINDOW_MS);
+  const rows = await database('emails')
+    .where({
+      classification: 'regulatory',
+      auto_action: REGULATORY_ALERT_PENDING,
+      is_archived: false,
+    })
+    .where('updated_at', '>=', cutoff)
+    .orderBy('updated_at', 'asc')
+    .limit(limit)
+    .select('id', 'from_name', 'from_address', 'subject', 'auto_action', 'extracted_data');
+
+  let succeeded = 0;
+  let failed = 0;
+  for (const row of rows) {
+    try {
+      await handleRegulatoryEmail(row, parseClassificationData(row.extracted_data), { database });
+      succeeded += 1;
+    } catch (err) {
+      failed += 1;
+      logger.warn(`[email-actions] Regulatory alert retry failed for email ${row.id}: ${err.message}`);
+    }
+  }
+  return { scanned: rows.length, succeeded, failed };
 }
 
 /**
@@ -2442,6 +2554,7 @@ async function handleVendorComm(email) {
 
 module.exports = {
   executeAutoAction,
+  sweepPendingRegulatoryAlerts,
   // Exported for unit testing the operational-sender guard
   shouldSkipAutoAction,
   // Exported for unit testing the lead-creation guards

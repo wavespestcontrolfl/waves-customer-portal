@@ -68,6 +68,13 @@ const TRIGGER_BELL_ALLOWLIST = new Set([
   // default even while the generic 'system' category stays silent by default.
   // Per-user bell/push/sound preferences on twilio_failure still apply.
   'twilio_failure',
+  // Owner ruling 2026-12-01 ("build all", Control Tower): owner-only business
+  // card spend alerts (large/duplicate Plaid charges + 6 PM daily summary) and
+  // immediate regulatory/tax email alerts ring by default for the owner login
+  // only (ownerOnly: true) and stay silenceable in Push Settings.
+  'card_spend_alert',
+  'card_spend_daily_digest',
+  'regulatory_email_alert',
 ]);
 
 // Owner 2026-10-29, "small" E1: a customer's invoice payment that failed at checkout,
