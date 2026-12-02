@@ -135,11 +135,13 @@ function matchCadenceText(value) {
 
 function cadenceOf(text, pattern, isRecurring) {
   const fromPattern = matchCadenceText(pattern);
-  if (fromPattern) return fromPattern;
   const fromText = matchCadenceText(text);
-  if (fromText) return fromText;
-  if (isRecurring === false) return 'one_time';
-  return null;
+  if (fromPattern === 'custom' || fromText === 'custom') return 'custom';
+  if (fromPattern && fromText && fromPattern !== fromText) return null;
+  const explicit = fromPattern || fromText;
+  if (isRecurring === false) return explicit && explicit !== 'one_time' ? null : 'one_time';
+  if (isRecurring === true && explicit === 'one_time') return null;
+  return explicit || null;
 }
 
 function fallbackCadence(fallbackSource, family) {
@@ -158,7 +160,14 @@ function lineIdentity(item = {}, fallbackSource = null) {
   const label = firstPresent(item, ['service_type', 'serviceType', 'name', 'displayName', 'label', 'description']) || '';
   const family = serviceFamilyOf(rawKey, label);
   const pat = firstPresent(item, ['recurring_pattern', 'recurringPattern', 'frequency', 'frequencyKey', 'frequency_key', 'interval']);
-  const cadence = cadenceOf(`${rawKey || ''} ${label}`, pat, item.is_recurring) || fallbackCadence(fallbackSource, family);
+  const textAndKey = `${rawKey || ''} ${label}`;
+  const rawCadence = cadenceOf(textAndKey, pat, item.is_recurring);
+  const hasExplicitBoolConflict = (
+    (item.is_recurring === false || item.is_recurring === true)
+    && Boolean(matchCadenceText(pat) || matchCadenceText(textAndKey))
+    && rawCadence === null
+  );
+  const cadence = rawCadence || (hasExplicitBoolConflict ? null : fallbackCadence(fallbackSource, family));
   const srcFam = fallbackSource ? serviceFamilyOf(fallbackSource.serviceKey, fallbackSource.serviceType) : null;
   const fallbackKey = fallbackSource?.serviceKey && (!srcFam || !family || srcFam === family) ? fallbackSource.serviceKey : null;
   const sKey = rawKey || fallbackKey;
@@ -577,16 +586,32 @@ function proofTimestampMs(primary, fallback = null) {
   return parseTimestampMs(primary) ?? parseTimestampMs(fallback);
 }
 
-function invoiceProofTimestampMs(inv) {
+function estimateProofTime(est) {
+  const exactMs = proofTimestampMs(est?.accepted_at, est?.created_at);
+  if (exactMs == null) return null;
+  return { ymd: etDateString(new Date(exactMs)), exactMs };
+}
+
+function invoiceProofTime(inv) {
   const serviceYmd = dateYmd(inv?.service_date) || dateYmd(inv?.src_scheduled_date);
   const createdMs = parseTimestampMs(inv?.created_at);
   if (serviceYmd) {
     if (createdMs != null && etDateString(new Date(createdMs)) === serviceYmd) {
-      return createdMs;
+      return { ymd: serviceYmd, exactMs: createdMs };
     }
-    return parseTimestampMs(`${serviceYmd}T16:00:00Z`);
+    return { ymd: serviceYmd, exactMs: null };
   }
-  return createdMs;
+  if (createdMs == null) return null;
+  return { ymd: etDateString(new Date(createdMs)), exactMs: createdMs };
+}
+
+function compareProofTimes(a, b) {
+  if (!a || !b) return 0;
+  if (a.ymd !== b.ymd) return a.ymd > b.ymd ? 1 : -1;
+  if (a.exactMs != null && b.exactMs != null && a.exactMs !== b.exactMs) {
+    return a.exactMs > b.exactMs ? 1 : -1;
+  }
+  return 0;
 }
 
 function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById, addr) {
@@ -600,14 +625,14 @@ function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById,
       proof: estProof,
       proofId: linked.id,
       linked: true,
-      proofAt: proofTimestampMs(linked.accepted_at, linked.created_at),
+      proofAt: estimateProofTime(linked),
     };
   }
 
   const estPool = custEsts.filter((e) => propertyMatches(visit, e, addr));
   for (const est of estPool) {
     const estProof = acceptedEstimateProof(est, visit, serviceIndex);
-    const proofAt = proofTimestampMs(est.accepted_at, est.created_at);
+    const proofAt = estimateProofTime(est);
     if (estProof?.blocked) return { blocked: true, linked: false, proofAt };
     if (estProof) return { proof: estProof, proofId: est.id, linked: false, proofAt };
   }
@@ -683,7 +708,7 @@ function extractInvoiceProof(inv, visit, serviceIndex = null) {
 function resolveInvoiceProofForVisit(visit, custInvoices, addr, serviceIndex = null) {
   for (const inv of custInvoices) {
     if (!invoiceMatchesVisitProperty(visit, inv, addr)) continue;
-    const proofAt = invoiceProofTimestampMs(inv);
+    const proofAt = invoiceProofTime(inv);
     const proof = extractInvoiceProof(inv, visit, serviceIndex);
     if (proof) return { proof, proofId: inv.id, proofAt };
     const { target, invoiceSourceContext } = buildInvoiceTargetAndContext(inv, visit, serviceIndex);
@@ -698,8 +723,9 @@ function pickUnlinkedProof(estMatch, invMatch) {
   if (!estMatch && !invMatch) return null;
   if (!estMatch) return invMatch.blocked ? null : invMatch;
   if (!invMatch) return estMatch.blocked ? null : estMatch;
-  if (estMatch.proofAt != null && invMatch.proofAt != null && estMatch.proofAt !== invMatch.proofAt) {
-    const newer = estMatch.proofAt > invMatch.proofAt ? estMatch : invMatch;
+  const cmp = compareProofTimes(estMatch.proofAt, invMatch.proofAt);
+  if (cmp !== 0) {
+    const newer = cmp > 0 ? estMatch : invMatch;
     return newer.blocked ? null : newer;
   }
   if (estMatch.blocked || invMatch.blocked) return null;

@@ -4339,5 +4339,247 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         expect(visitUpdate).not.toHaveBeenCalled();
       }
     });
+
+    it('rejects recurring invoice prices for explicitly one-time visits across extract, scan, and approval', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      mockFindBillingCoveredVisits.mockResolvedValue(new Map());
+      mockFindCompletingCardRequestVisitId.mockResolvedValue(null);
+      mockFindEstimateScopedCommitment.mockResolvedValue(null);
+      mockUpsertProposal.mockClear();
+
+      expect(integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [{ description: 'Quarterly Pest Control', amount: 95 }],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+        isRecurring: false,
+      })).toBeNull();
+
+      const oneTimeVisit = {
+        id: 'v-onetime-conflict',
+        customer_id: 'c-onetime-conflict',
+        property_id: 'prop-ot-1',
+        service_id: 'svc-1',
+        service_key: 'pest_control_quarterly',
+        service_key_snapshot: 'pest_control_quarterly',
+        service_type: 'Pest Control',
+        source_estimate_id: null,
+        is_recurring: false,
+        recurring_pattern: null,
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: null,
+        is_callback: false,
+        followup_included: false,
+        prepaid_at: null,
+        prepaid_amount: 0,
+        annual_prepay_term_id: null,
+        billing_mode: 'per_visit',
+      };
+      const recurringInv = {
+        id: 'inv-rec-95',
+        customer_id: 'c-onetime-conflict',
+        property_id: 'prop-ot-1',
+        scheduled_service_id: 'v-prev-rec-1',
+        status: 'paid',
+        archived_at: null,
+        service_date: '2026-10-01',
+        created_at: '2026-10-01T14:00:00Z',
+        discount_amount: 0,
+        subtotal: 95,
+        total: 95,
+        src_service_key: 'pest_control_quarterly',
+        src_service_type: 'Pest Control',
+        src_recurring_pattern: 'quarterly',
+        src_is_recurring: true,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 95 }],
+      };
+      const catalog = [{
+        id: 'svc-1', service_key: 'pest_control_quarterly', name: 'Quarterly Pest Control',
+        short_name: 'Quarterly Pest', category: 'pest_control', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4,
+      }];
+
+      const scanDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([oneTimeVisit]);
+        if (table === 'estimates') return makeChain([]);
+        if (table === 'invoices as pi') return makeChain([recurringInv]);
+        if (table === 'services') return makeChain(catalog);
+        return makeChain([]);
+      });
+      const scanRes = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-ot-conflict',
+        database: scanDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(scanRes).toMatchObject({ created: 0, errors: 0, scanned: 1 });
+      expect(mockUpsertProposal).not.toHaveBeenCalled();
+
+      const visitUpdate = jest.fn(async () => 1);
+      const applyTrx = Object.assign(
+        jest.fn((table) => {
+          if (table === 'scheduled_services') {
+            return {
+              where: jest.fn(() => ({
+                forUpdate: jest.fn(() => ({ noWait: jest.fn(() => ({ first: jest.fn(async () => oneTimeVisit) })) })),
+                update: visitUpdate,
+              })),
+            };
+          }
+          if (table === 'customers') return makeChain([], { id: 'c-onetime-conflict', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+          if (table === 'invoices as inv' || table === 'scheduled_service_addons' || table === 'estimates') return makeChain([], null);
+          if (table === 'invoices as pi' || table === 'invoices') return makeChain([recurringInv]);
+          if (table === 'services') return makeChain(catalog);
+          if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p-ot-conflict', status: 'stale' }]);
+          return makeChain([]);
+        }),
+        { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(applyTrx) },
+      );
+
+      const applyRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: applyTrx,
+        proposal: {
+          id: 'p-ot-conflict',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-onetime-conflict',
+          scope_id: 'c-onetime-conflict',
+          current_value: null,
+          proposed_value: 95,
+          evidence: { proof_source: 'prior_paid_invoice', proof_id: 'inv-rec-95', property_id: 'prop-ot-1' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(applyRes.outcome).toBe('stale');
+      expect(visitUpdate).not.toHaveBeenCalled();
+    });
+
+    it('treats same-day date-only back-billed invoice and morning accepted estimate as ambiguous during scan and approval', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      mockFindBillingCoveredVisits.mockResolvedValue(new Map());
+      mockFindCompletingCardRequestVisitId.mockResolvedValue(null);
+      mockFindEstimateScopedCommitment.mockResolvedValue(null);
+      mockUpsertProposal.mockClear();
+
+      const visit = {
+        id: 'v-same-day-ambig',
+        customer_id: 'c-same-day-ambig',
+        property_id: 'prop-sda-1',
+        service_id: 'svc-1',
+        service_key: 'pest_control_quarterly',
+        service_key_snapshot: 'pest_control_quarterly',
+        service_type: 'Pest Control',
+        source_estimate_id: null,
+        is_recurring: true,
+        recurring_pattern: 'quarterly',
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: null,
+        is_callback: false,
+        followup_included: false,
+        prepaid_at: null,
+        prepaid_amount: 0,
+        annual_prepay_term_id: null,
+        billing_mode: 'per_visit',
+      };
+      const morningEst = {
+        id: 'est-morning-85',
+        customer_id: 'c-same-day-ambig',
+        property_id: 'prop-sda-1',
+        status: 'accepted',
+        accepted_at: '2026-08-15T13:00:00Z',
+        created_at: '2026-08-15T13:00:00Z',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'pest_control_quarterly', name: 'Quarterly Pest Control', visitsPerYear: 4,
+                perApp: 85, annualBeforeDiscount: 340, annualAfterDiscount: 340, frequency: 'quarterly',
+              }],
+            },
+          },
+        },
+      };
+      const backBilledSameDayInv = {
+        id: 'inv-backbilled-same-day',
+        customer_id: 'c-same-day-ambig',
+        property_id: 'prop-sda-1',
+        scheduled_service_id: 'v-prev-sda',
+        status: 'paid',
+        archived_at: null,
+        service_date: '2026-08-15',
+        created_at: '2026-10-15T12:00:00Z',
+        paid_at: '2026-10-15T12:05:00Z',
+        discount_amount: 0,
+        subtotal: 100,
+        total: 100,
+        src_service_key: 'pest_control_quarterly',
+        src_service_type: 'Pest Control',
+        src_recurring_pattern: 'quarterly',
+        src_is_recurring: true,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 100 }],
+      };
+      const catalog = [{
+        id: 'svc-1', service_key: 'pest_control_quarterly', name: 'Quarterly Pest Control',
+        short_name: 'Quarterly Pest', category: 'pest_control', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4,
+      }];
+
+      const scanDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([visit]);
+        if (table === 'estimates') return makeChain([morningEst]);
+        if (table === 'invoices as pi') return makeChain([backBilledSameDayInv]);
+        if (table === 'services') return makeChain(catalog);
+        return makeChain([]);
+      });
+      const scanRes = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-same-day-ambig',
+        database: scanDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(scanRes).toMatchObject({ created: 0, errors: 0, scanned: 1 });
+      expect(mockUpsertProposal).not.toHaveBeenCalled();
+
+      for (const candidate of [
+        { proposedValue: 100, proofSource: 'prior_paid_invoice', proofId: 'inv-backbilled-same-day' },
+        { proposedValue: 85, proofSource: 'accepted_estimate', proofId: 'est-morning-85' },
+      ]) {
+        const visitUpdate = jest.fn(async () => 1);
+        const applyTrx = Object.assign(
+          jest.fn((table) => {
+            if (table === 'scheduled_services') {
+              return {
+                where: jest.fn(() => ({
+                  forUpdate: jest.fn(() => ({ noWait: jest.fn(() => ({ first: jest.fn(async () => visit) })) })),
+                  update: visitUpdate,
+                })),
+              };
+            }
+            if (table === 'customers') return makeChain([], { id: 'c-same-day-ambig', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+            if (table === 'invoices as inv' || table === 'scheduled_service_addons') return makeChain([], null);
+            if (table === 'estimates') return makeChain([morningEst]);
+            if (table === 'invoices as pi' || table === 'invoices') return makeChain([backBilledSameDayInv]);
+            if (table === 'services') return makeChain(catalog);
+            if (table === 'data_hygiene_proposals') return makeChain([{ id: `p-${candidate.proofId}`, status: 'stale' }]);
+            return makeChain([]);
+          }),
+          { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(applyTrx) },
+        );
+
+        const applyRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+          trx: applyTrx,
+          proposal: {
+            id: `p-${candidate.proofId}`,
+            rule_id: integrityPhase3.RULE_PRICE_FIX,
+            resource_id: 'v-same-day-ambig',
+            scope_id: 'c-same-day-ambig',
+            current_value: null,
+            proposed_value: candidate.proposedValue,
+            evidence: { proof_source: candidate.proofSource, proof_id: candidate.proofId, property_id: 'prop-sda-1' },
+          },
+          reviewerId: 'admin-1',
+          now: new Date('2026-12-02T14:00:00Z'),
+        });
+        expect(applyRes.outcome).toBe('stale');
+        expect(visitUpdate).not.toHaveBeenCalled();
+      }
+    });
   });
 });
