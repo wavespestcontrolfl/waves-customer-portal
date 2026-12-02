@@ -69,4 +69,15 @@ describe('applySilverBundleOption', () => {
     const form = { ...BASE, svcPest: true };
     expect(applySilverBundleOption(form, null)).toBe(form);
   });
+
+  it('clears the mounted single-service estimate before recalculating bundle pricing', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const candidates = ['src/pages/admin/EstimateToolViewV2.jsx', 'client/src/pages/admin/EstimateToolViewV2.jsx']
+      .map((rel) => path.resolve(process.cwd(), rel));
+    const src = fs.readFileSync(candidates.find((f) => fs.existsSync(f)), 'utf8');
+    const match = src.match(/async function handleAddSilverBundleOption\(\)\s*\{([\s\S]*?)\n  \}/);
+    expect(match).toBeTruthy();
+    expect(match[1]).toContain('setEstimate(null);');
+  });
 });

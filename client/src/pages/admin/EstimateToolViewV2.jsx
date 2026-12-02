@@ -5578,9 +5578,9 @@ export default function EstimateToolViewV2({
     if (!companion || generating) return null;
     const nextForm = applySilverBundleOption(form, companion);
     setForm(nextForm);
+    setEstimate(null);
     setSavedId(null);
     setSavedViewUrl(null);
-    estimateVersionRef.current += 1;
     return doGenerate({ form: nextForm });
   }
 
