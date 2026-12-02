@@ -132,11 +132,17 @@ function assertTemplateSignatureMode(template = {}) {
  * issuer needs. Every writer that repoints the pointer takes ONLY this row.
  */
 async function lockActiveVersionForIssue(trx, { template = {}, activeVersion = {} } = {}) {
+  const hasClassification = template.category != null || template.document_type != null;
+  const cols = ['active_version_id', 'status', 'template_key'];
+  if (hasClassification) cols.push('category', 'document_type');
   const live = await trx('document_templates')
     .where({ id: template.id })
     .forUpdate()
-    .first('active_version_id', 'status', 'template_key');
-  if (!live || live.status !== 'active' || live.active_version_id !== activeVersion.id) {
+    .first(...cols);
+  const classificationChanged = hasClassification
+    && ((template.category != null && live?.category !== template.category)
+      || (template.document_type != null && live?.document_type !== template.document_type));
+  if (!live || live.status !== 'active' || live.active_version_id !== activeVersion.id || classificationChanged) {
     const err = new Error('Document template changed while issuing — reload and try again.');
     err.status = 409;
     err.code = 'DOCUMENT_TEMPLATE_CHANGED';
@@ -277,7 +283,87 @@ function renderDocumentText(text, context = {}) {
   return { rendered, usedVariables: [...used].sort(), unresolvedVariables: [...unresolved].sort() };
 }
 
+function isTreatmentOutlineTemplate(template = {}) {
+  return template?.category === 'treatment_outline' || template?.document_type === 'treatment_outline';
+}
+
+function assertTreatmentOutlineCopy(
+  template = {},
+  { title = '', body = '', signerDisclosure = '', signer_disclosure = '' } = {},
+) {
+  if (!isTreatmentOutlineTemplate(template)) return;
+  const { customerCopyViolations } = require('./service-report/technician-report-copy');
+  const disclosure = signerDisclosure || signer_disclosure || '';
+  const violations = [
+    ...customerCopyViolations(title),
+    ...customerCopyViolations(body),
+    ...(disclosure ? customerCopyViolations(disclosure) : []),
+  ];
+  if (!violations.length) return;
+  const unique = [...new Set(violations)];
+  const err = new Error(`Treatment outline wording includes prohibited customer copy: ${unique.join(', ')}.`);
+  err.status = 400;
+  err.violations = unique;
+  throw err;
+}
+
+const OUTLINE_MASKED_CONTEXT = {
+  business: { name: 'Waves', email: 'contact@example.com', phone: '000-000-0000' },
+  customer: {
+    name: 'Customer',
+    first_name: 'Customer',
+    last_name: 'Customer',
+    email: 'customer@example.com',
+    phone: '000-000-0000',
+    address: 'Service Address',
+  },
+};
+
+function maskedOutlineContext(context = {}) {
+  return {
+    ...context,
+    business: context?.business
+      ? { ...context.business, ...OUTLINE_MASKED_CONTEXT.business }
+      : OUTLINE_MASKED_CONTEXT.business,
+    customer: context?.customer
+      ? { ...context.customer, ...OUTLINE_MASKED_CONTEXT.customer }
+      : OUTLINE_MASKED_CONTEXT.customer,
+  };
+}
+
+function assertActualAccessCodes(template, texts) {
+  if (!isTreatmentOutlineTemplate(template)) return;
+  const { containsReportAccessCode } = require('./service-report/technician-report-copy');
+  if (texts.some((value) => value && containsReportAccessCode(value))) {
+    const err = new Error('Treatment outline wording includes prohibited customer copy: access_code.');
+    err.status = 400;
+    err.violations = ['access_code'];
+    throw err;
+  }
+}
+
+function assertRenderedOutlineCopy(template = {}, version = {}, context = {}) {
+  const rawTitle = version.title || template.name || '';
+  const rawBody = version.body || '';
+  const rawDisclosure = version.signerDisclosure || version.signer_disclosure || '';
+  assertTreatmentOutlineCopy(template, { title: rawTitle, body: rawBody, signerDisclosure: rawDisclosure });
+  if (!isTreatmentOutlineTemplate(template)) return;
+
+  const masked = maskedOutlineContext(context);
+  assertTreatmentOutlineCopy(template, {
+    title: renderDocumentText(rawTitle, masked).rendered,
+    body: renderDocumentText(rawBody, masked).rendered,
+    signerDisclosure: rawDisclosure ? renderDocumentText(rawDisclosure, masked).rendered : '',
+  });
+  assertActualAccessCodes(template, [
+    renderDocumentText(rawTitle, context).rendered,
+    renderDocumentText(rawBody, context).rendered,
+    rawDisclosure ? renderDocumentText(rawDisclosure, context).rendered : '',
+  ]);
+}
+
 function renderDocumentTemplate({ template = {}, version = {}, context = {} } = {}) {
+  assertRenderedOutlineCopy(template, version, context);
   const title = renderDocumentText(version.title || template.name || 'Document', context);
   const body = renderDocumentText(version.body || '', context);
   return {
@@ -394,11 +480,13 @@ function serializeVersion(row = {}) {
 module.exports = {
   ESIGN_DISCLOSURE,
   assertTemplateSignatureMode,
+  assertTreatmentOutlineCopy,
   buildCustomerDocumentContext,
   canDisableTemplateSignature,
   cleanArray,
   cleanNumberArray,
   DEFAULT_REMINDER_SCHEDULE_DAYS,
+  isTreatmentOutlineTemplate,
   jsonb,
   lockActiveVersionForIssue,
   normalizeDeliveryChannel,
