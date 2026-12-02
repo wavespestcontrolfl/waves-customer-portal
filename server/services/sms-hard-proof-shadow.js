@@ -4,9 +4,10 @@
  * Deterministic change-only witness signature + 2-week side-by-side hard-DB-proof
  * shadow evaluator for open call/SMS promises (owner 2026-12-01 "go phase 1").
  *
- * 1. witnessChangeSignature(): hashes ONLY non-volatile obligation + witness
- *    evidence fields so repeated email open/click pixel updates or unrelated
- *    record churn do NOT trigger repeat Opus calls on unchanged commitments.
+ * 1. witnessChangeSignature(): canonically hashes ALL non-volatile obligation,
+ *    sms_context, and witness eligibility inputs (including property_id,
+ *    address_property_id, linked_property_id, etc.) while normalizing volatile
+ *    email-tracking timestamps/counters so pixel opens don't re-trigger Opus.
  * 2. evaluateHardDbProof(): checks strictly deterministic database proof
  *    (staff reply / outbound call >= 10s / delivered confirmation or report /
  *    sent estimate / live booked or completed visit / settled payment).
@@ -32,35 +33,58 @@ const {
 
 const HARD_PROOF_SHADOW_ACTION = 'sms_commitment.hard_proof_shadow';
 
+const OMIT_RECORD_VOLATILE_KEYS = new Set([
+  'opened_at',
+  'clicked_at',
+  'bounced_at',
+  'open_count',
+  'click_count',
+  'last_opened_at',
+  'last_clicked_at',
+  'updated_at',
+  'text',
+]);
+
+function canonicalizeValue(value) {
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) return value.map(canonicalizeValue);
+  if (value && typeof value === 'object') {
+    const sorted = {};
+    for (const key of Object.keys(value).sort()) {
+      const v = value[key];
+      if (v !== undefined) sorted[key] = canonicalizeValue(v);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 function stableRecordForSignature(record) {
-  return {
-    ref: record.ref,
-    type: record.type,
-    status: record.status || null,
-    created_at: record.created_at || null,
-    sent_at: record.sent_at || null,
-    delivered_at: record.delivered_at || null,
-    received_at: record.received_at || null,
-    completed_at: record.completed_at || null,
-    cancelled_at: record.cancelled_at || null,
-    moved_at: record.moved_at || null,
-    booked_at: record.booked_at || null,
-    handed_off_at: record.handed_off_at || null,
-    first_handed_off_at: record.first_handed_off_at || null,
-    delivered_at_history: record.delivered_at_history || null,
-    accepted_at: record.accepted_at || null,
-    scheduled_date: record.scheduled_date || null,
-    window_start: record.window_start || null,
-    opened: Boolean(record.opened_at),
-    clicked: Boolean(record.clicked_at),
-    bounced: Boolean(record.bounced_at),
-    text_hash: record.text ? hashExtractionSource(String(record.text)) : null,
-  };
+  const rec = record && typeof record === 'object' ? record : {};
+  const preserved = {};
+  for (const key of Object.keys(rec)) {
+    if (!OMIT_RECORD_VOLATILE_KEYS.has(key)) preserved[key] = rec[key];
+  }
+  return canonicalizeValue({
+    ...preserved,
+    opened: Boolean(rec.opened_at),
+    clicked: Boolean(rec.clicked_at),
+    bounced: Boolean(rec.bounced_at),
+    text_hash: rec.text ? hashExtractionSource(String(rec.text)) : null,
+  });
+}
+
+function canonicalCommitmentContext(smsContext) {
+  const ctx = smsContext && typeof smsContext === 'object' ? smsContext : {};
+  const out = {};
+  for (const key of Object.keys(ctx)) {
+    if (key !== 'fulfillment_check') out[key] = ctx[key];
+  }
+  return canonicalizeValue(out);
 }
 
 function witnessChangeSignature(commitment, evidence, { eventOnly = false } = {}) {
   const c = commitment || {};
-  const ctx = c.sms_context || {};
   const extended = extendedEvidence(c);
   const rawRecords = evidence && Array.isArray(evidence.records) ? evidence.records : [];
   const rawFailures = evidence && Array.isArray(evidence.failures) ? evidence.failures : [];
@@ -71,10 +95,9 @@ function witnessChangeSignature(commitment, evidence, { eventOnly = false } = {}
     party: c.party || null,
     kind: c.kind || null,
     description: c.description || null,
-    evidence: c.evidence || null,
+    evidence: canonicalizeValue(c.evidence || null),
     due_at: c.due_at ? new Date(c.due_at).toISOString() : null,
-    customer_id: ctx.customer_id || null,
-    property_id: ctx.property_id || null,
+    sms_context: canonicalCommitmentContext(c.sms_context),
     extended,
     eventOnly: Boolean(eventOnly),
     records: rawRecords.map(stableRecordForSignature).sort((a, b) => String(a.ref).localeCompare(String(b.ref))),
@@ -103,34 +126,34 @@ function recordMatchesHardKindProof(commitment, record) {
   if (PAYMENT_WITNESS_KINDS.includes(kind) && commitment?.sms_context?.money_answerable === true) {
     return record.type === 'payment' || record.type === 'invoice';
   }
-  return SYSTEM_EVENT_TYPES.includes(record.type);
+  return false;
 }
 
 function evaluateHardDbProof(commitment, evidence, { eventOnly = false } = {}) {
-  const records = evidence?.records || [];
-  if (!records.length) return { verdict: 'open', basis: 'no_records', record_type: null, record_id: null };
-
+  const records = evidence && Array.isArray(evidence.records) ? evidence.records : [];
+  if (!records.length) {
+    return { verdict: 'open', basis: 'no_records', record_type: null, record_id: null };
+  }
   const reply = replyFulfillment(evidence, commitment, { eventOnly });
-  if (reply && reply.verdict === 'fulfilled') {
+  if (reply) {
     return {
       verdict: 'fulfilled',
-      basis: reply.basis || 'person_reply',
+      basis: reply.record_type ? `reply_${reply.record_type}` : 'staff_reply_or_call',
       record_type: reply.record_type || null,
       record_id: reply.record_id || null,
     };
   }
-
-  const admissible = records
-    .filter((r) => admissibleWitness(r, commitment, records) && recordMatchesHardKindProof(commitment, r))
-    .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-
-  if (admissible.length > 0) {
-    const top = admissible[0];
+  const matched = records.find((r) => (
+    r && !SYSTEM_EVENT_TYPES.includes(r.type)
+    && admissibleWitness(r, commitment, { eventOnly })
+    && recordMatchesHardKindProof(commitment, r)
+  ));
+  if (matched) {
     return {
       verdict: 'fulfilled',
       basis: 'hard_db_witness',
-      record_type: top.type || null,
-      record_id: top.id || null,
+      record_type: matched.type || null,
+      record_id: matched.id || null,
     };
   }
   return { verdict: 'open', basis: 'no_hard_proof', record_type: null, record_id: null };

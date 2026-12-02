@@ -406,7 +406,9 @@ describe('stop rules & 48-hour manual-outreach breather', () => {
       newsletter_subscribers: [chain({ first: null })],
       call_log: [chain({ first: null })],
       sms_log: [chain({ first: null })],
-      emails: [chain({ result: [] })],
+      audit_log: [chain({ first: null })],
+      lead_activities: [chain({ first: null })],
+      emails: [chain({ result: [] }), chain({ result: [] })],
     });
     const verdict = await newLeadDripStop(baseEnrollment, 'pat@example.invalid', { now: NOW });
     expect(verdict).toBeNull();
@@ -452,7 +454,9 @@ describe('stop rules & 48-hour manual-outreach breather', () => {
       newsletter_subscribers: [chain({ first: null })],
       call_log: [chain({ first: null })],
       sms_log: [chain({ first: { created_at: manualSentAt } })],
-      emails: [chain({ result: [] })],
+      audit_log: [chain({ first: null })],
+      lead_activities: [chain({ first: null })],
+      emails: [chain({ result: [] }), chain({ result: [] })],
     });
     const verdict = await newLeadDripStop(baseEnrollment, 'pat@example.invalid', { now: NOW });
     expect(verdict?.defer).toBe(true);
@@ -494,7 +498,9 @@ describe('stop rules & 48-hour manual-outreach breather', () => {
       newsletter_subscribers: [chain({ first: null })],
       call_log: [chain({ first: null })],
       sms_log: [chain({ first: { created_at: manualSentAt } })],
-      emails: [chain({ result: [] })],
+      audit_log: [chain({ first: null })],
+      lead_activities: [chain({ first: null })],
+      emails: [chain({ result: [] }), chain({ result: [] })],
     });
     const res = await sendStep(ENROLL_UUID);
     expect(res.sent).toBe(false);
@@ -561,7 +567,9 @@ describe('hot-click watcher (processNewLeadDripHotClicks)', () => {
       newsletter_subscribers: [chain({ first: null })],
       call_log: [chain({ first: null })],
       sms_log: [chain({ first: null })],
-      emails: [chain({ result: [] })],
+      audit_log: [chain({ first: null })],
+      lead_activities: [chain({ first: null })],
+      emails: [chain({ result: [] }), chain({ result: [] })],
       new_lead_drip_hot_clicks: [
         chain({ result: [] }), // retryPendingHotClickBells -> none
         chain({ first: null }), // 72h dedupe check -> none
@@ -683,19 +691,89 @@ describe('hot-click watcher (processNewLeadDripHotClicks)', () => {
       newsletter_subscribers: [chain({ first: null })],
       call_log: [chain({ first: null })],
       sms_log: [chain({ first: null })],
-      emails: [chain({
-        result: [{
-          received_at: staffEmailAt,
-          to_address: 'Pat Synthetic <pat@example.invalid>',
-          cc_address: '',
-          bcc_address: '',
-        }],
-      })],
+      audit_log: [chain({ first: null })],
+      lead_activities: [chain({ first: null })],
+      emails: [
+        chain({
+          result: [{
+            received_at: staffEmailAt,
+            to_address: 'Pat Synthetic <pat@example.invalid>',
+            cc_address: '',
+            bcc_address: '',
+          }],
+        }),
+        chain({ result: [] }),
+      ],
     });
     const stop = await newLeadDripStop(enrollmentFixture, enrollmentFixture.email, { now });
     expect(stop).toEqual(expect.objectContaining({
       defer: true,
       deferUntil: new Date(staffEmailAt.getTime() + MANUAL_BREATHER_MS),
+    }));
+  });
+
+  test('newLeadDripStop ignores inbound emails.updated_at churn and honors immutable auto-reply send time', async () => {
+    const now = new Date('2026-11-30T18:00:00Z');
+    const enrollmentFixture = {
+      id: ENROLL_UUID,
+      template_key: 'new_lead',
+      customer_id: CUST_UUID,
+      email: 'pat@example.invalid',
+      enrolled_at: new Date('2026-11-20T15:00:00Z'),
+      metadata: { lead_id: LEAD_UUID },
+    };
+    const leadFixture = {
+      phone: '+19415550199',
+      converted_at: null,
+      estimate_id: null,
+      customer_id: CUST_UUID,
+      status: 'new',
+      deleted_at: null,
+      is_commercial: false,
+      service_interest: 'General pest',
+      service_key: 'pest',
+      extracted_data: null,
+      lost_reason: null,
+    };
+
+    // Stale auto-reply (>48h ago) whose inbound row was touched 1h ago returns no breather.
+    setDbQueues({
+      leads: [chain({ first: leadFixture })],
+      estimates: [chain({ first: null }), chain({ first: null })],
+      scheduled_services: [chain({ first: null })],
+      invoices: [chain({ first: null })],
+      customers: [chain({ first: { pipeline_stage: 'new_lead' } }), chain({ first: { phone: '+19415550199' } })],
+      newsletter_subscribers: [chain({ first: null })],
+      call_log: [chain({ first: null })],
+      sms_log: [chain({ first: null })],
+      audit_log: [chain({ first: null })],
+      lead_activities: [chain({ first: null })],
+      emails: [
+        chain({ result: [] }),
+        chain({ result: [{ draft_gmail_id: 'auto_sent:msg-old' }] }),
+        chain({ first: null }),
+      ],
+    });
+    expect(await newLeadDripStop(enrollmentFixture, enrollmentFixture.email, { now })).toBeNull();
+
+    // Immutable audit_log timestamp from 6h ago triggers exact 48h breather.
+    const autoReplySentAt = new Date('2026-11-30T12:00:00Z');
+    setDbQueues({
+      leads: [chain({ first: leadFixture })],
+      estimates: [chain({ first: null }), chain({ first: null })],
+      scheduled_services: [chain({ first: null })],
+      invoices: [chain({ first: null })],
+      customers: [chain({ first: { pipeline_stage: 'new_lead' } }), chain({ first: { phone: '+19415550199' } })],
+      newsletter_subscribers: [chain({ first: null })],
+      call_log: [chain({ first: null })],
+      sms_log: [chain({ first: null })],
+      audit_log: [chain({ first: { created_at: autoReplySentAt } })],
+      lead_activities: [chain({ first: null })],
+      emails: [chain({ result: [] }), chain({ result: [] })],
+    });
+    expect(await newLeadDripStop(enrollmentFixture, enrollmentFixture.email, { now })).toEqual(expect.objectContaining({
+      defer: true,
+      deferUntil: new Date(autoReplySentAt.getTime() + MANUAL_BREATHER_MS),
     }));
   });
 

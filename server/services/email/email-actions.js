@@ -1889,6 +1889,22 @@ async function settleAutoSentLeadEmail({ email, marker, sentId, effectiveLeadId,
       });
     }
   });
+  try {
+    const { recordAuditEvent } = require('../audit-log');
+    await recordAuditEvent({
+      actor_type: 'system',
+      action: 'lead_email.auto_reply_sent',
+      resource_type: 'email',
+      resource_id: email.id,
+      metadata: {
+        lead_id: effectiveLeadId ? String(effectiveLeadId) : null,
+        from_email: String(email.from_address || '').trim().toLowerCase(),
+        gmail_sent_id: String(sentId),
+      },
+    });
+  } catch (auditErr) {
+    logger.warn(`[email-actions] audit log skipped for auto-reply ${email.id}: ${auditErr.message}`);
+  }
 }
 
 async function verifyReplyForDelivery({

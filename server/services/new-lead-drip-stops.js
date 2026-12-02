@@ -217,20 +217,68 @@ async function lastManualEmailAt({ who, emails }, nowMs) {
   return null;
 }
 
-async function lastAutoReplyEmailAt({ who, leadId, emails }, nowMs) {
-  if (!emails.length && !leadId) return null;
-  const since = breatherCutoff(who.enrolled_at, nowMs);
-  const row = await db('emails')
-    .where('updated_at', '>=', since)
+function toEpochMs(ts) {
+  if (!ts) return null;
+  const ms = new Date(ts).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+async function autoReplyAuditMs({ leadId, emails }, since) {
+  const row = await db('audit_log')
+    .where('action', 'lead_email.auto_reply_sent')
+    .where('created_at', '>=', since)
+    .where((match) => {
+      if (leadId) match.orWhereRaw("metadata->>'lead_id' = ?", [String(leadId)]);
+      if (emails.length) match.orWhereRaw("LOWER(COALESCE(metadata->>'from_email', '')) = ANY(?)", [emails]);
+    })
+    .orderBy('created_at', 'desc')
+    .first('created_at');
+  return toEpochMs(row?.created_at);
+}
+
+async function autoReplyActivityMs(leadId, since) {
+  if (!leadId) return null;
+  const row = await db('lead_activities')
+    .where({ lead_id: leadId })
+    .where('created_at', '>=', since)
+    .whereRaw("metadata->>'evidenceType' = 'lead_email_auto_reply'")
+    .orderBy('created_at', 'desc')
+    .first('created_at');
+  return toEpochMs(row?.created_at);
+}
+
+async function autoReplyOutboundMs({ leadId, emails }, since) {
+  const inboundRows = await db('emails')
     .whereRaw("draft_gmail_id LIKE 'auto_sent:%'")
     .where((match) => {
       if (leadId) match.orWhere('lead_id', leadId);
       if (emails.length) match.orWhereRaw('LOWER(from_address) = ANY(?)', [emails]);
     })
-    .orderBy('updated_at', 'desc')
-    .first('updated_at');
-  const ms = row?.updated_at ? new Date(row.updated_at).getTime() : NaN;
-  return Number.isFinite(ms) ? ms : null;
+    .orderBy('received_at', 'desc')
+    .limit(10)
+    .select('draft_gmail_id');
+  const sentIds = (inboundRows || [])
+    .map((r) => String(r?.draft_gmail_id || '').slice('auto_sent:'.length).trim())
+    .filter(Boolean);
+  if (!sentIds.length) return null;
+  const sentRow = await db('emails')
+    .whereIn('gmail_id', sentIds)
+    .where('received_at', '>=', since)
+    .orderBy('received_at', 'desc')
+    .first('received_at');
+  return toEpochMs(sentRow?.received_at);
+}
+
+async function lastAutoReplyEmailAt({ who, leadId, emails }, nowMs) {
+  if (!emails.length && !leadId) return null;
+  const since = breatherCutoff(who.enrolled_at, nowMs);
+  const times = await Promise.all([
+    autoReplyAuditMs({ leadId, emails }, since),
+    autoReplyActivityMs(leadId, since),
+    autoReplyOutboundMs({ leadId, emails }, since),
+  ]);
+  const best = Math.max(0, ...times.map((t) => t || 0));
+  return best > 0 ? best : null;
 }
 
 async function manualOutreachBreather(context, nowMs = Date.now()) {
