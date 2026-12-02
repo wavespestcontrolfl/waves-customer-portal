@@ -7,6 +7,8 @@ const {
   findBasenameMatches,
   normalizeServerTests,
   normalizeClientTests,
+  buildVitestRelatedArgs,
+  checkWorktreeMatchesHead,
 } = require('../../scripts/run-related-tests');
 
 describe('run-related-tests', () => {
@@ -61,5 +63,12 @@ describe('run-related-tests', () => {
       .toEqual(['tests/admin-compliance-check-limits-arena.db.test.js', 'tests/changed-complexity.test.js']);
     expect(normalizeClientTests([unit, clientTest], repoRoot))
       .toEqual(['src/pages/admin/CustomersPageV2.test.jsx']);
+  });
+
+  test('buildVitestRelatedArgs includes --passWithNoTests and checkWorktreeMatchesHead enforces clean matching HEAD', () => {
+    expect(buildVitestRelatedArgs(['src/App.jsx'])).toEqual(['related', '--run', '--passWithNoTests', 'src/App.jsx']);
+    expect(checkWorktreeMatchesHead('abc123', 'abc123', '')).toEqual({ ok: true, reason: '' });
+    expect(checkWorktreeMatchesHead('abc123', 'def456', '').ok).toBe(false);
+    expect(checkWorktreeMatchesHead('abc123', 'abc123', ' M server/a.js\n').ok).toBe(false);
   });
 });

@@ -159,6 +159,27 @@ function runServerRelated(serverSide, allBasenames) {
   return res.status === 0 ? 0 : 1;
 }
 
+function buildVitestRelatedArgs(clientChangedRel) {
+  return ['related', '--run', '--passWithNoTests', ...clientChangedRel];
+}
+
+function checkWorktreeMatchesHead(headSha, currentHeadSha, porcelainOutput) {
+  if (!headSha || !currentHeadSha || headSha !== currentHeadSha) {
+    return {
+      ok: false,
+      reason: `pushed revision (${String(headSha || '?').slice(0, 10)}) does not match checked-out HEAD (${String(currentHeadSha || '?').slice(0, 10)})`,
+    };
+  }
+  const dirty = String(porcelainOutput || '').trim();
+  if (dirty.length > 0) {
+    return {
+      ok: false,
+      reason: 'worktree has uncommitted edits under server/, client/src/, or scripts/; commit or stash before pushing',
+    };
+  }
+  return { ok: true, reason: '' };
+}
+
 function runClientRelated(clientSide) {
   if (clientSide.length === 0) return 0;
   const clientDir = path.join(REPO_ROOT, 'client');
@@ -175,13 +196,17 @@ function runClientRelated(clientSide) {
     findBasenameMatches(extractSearchBasenames(clientSide), walkTestFiles(path.join(clientDir, 'src'))),
   );
   console.error(`[related-tests] running client Vitest related check for ${clientChangedRel.length} file(s)...`);
-  const r1 = spawnSync(vitest, ['related', '--run', ...clientChangedRel], { cwd: clientDir, stdio: 'inherit' });
+  const r1 = spawnSync(vitest, buildVitestRelatedArgs(clientChangedRel), { cwd: clientDir, stdio: 'inherit' });
   if (r1.status !== 0) return 1;
   if (byGrep.length > 0) {
     const r2 = spawnSync(vitest, ['run', ...byGrep], { cwd: clientDir, stdio: 'inherit' });
     if (r2.status !== 0) return 1;
   }
   return 0;
+}
+
+function gitStdout(args) {
+  return execFileSync('git', args, { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
 function main() {
@@ -207,6 +232,24 @@ function main() {
     return 0;
   }
 
+  try {
+    const headSha = gitStdout(['rev-parse', opts.head]);
+    const currentHeadSha = gitStdout(['rev-parse', 'HEAD']);
+    const porcelain = execFileSync(
+      'git',
+      ['status', '--porcelain', '--untracked-files=all', '--', 'server', 'client/src', 'scripts'],
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const wtCheck = checkWorktreeMatchesHead(headSha, currentHeadSha, porcelain);
+    if (!wtCheck.ok) {
+      console.error(`[related-tests] BLOCKED: ${wtCheck.reason} (override with SKIP_RELATED_TESTS=1).`);
+      return 1;
+    }
+  } catch (e) {
+    console.error(`[related-tests] BLOCKED: could not verify clean worktree against ${opts.head} (${e.message}).`);
+    return 1;
+  }
+
   const allBasenames = extractSearchBasenames([...serverSide, ...clientSide]);
   if (runServerRelated(serverSide, allBasenames) !== 0 || runClientRelated(clientSide) !== 0) {
     console.error('[related-tests] FAILED — fix failing related suite(s) before pushing (skip with SKIP_RELATED_TESTS=1).');
@@ -227,4 +270,6 @@ module.exports = {
   findBasenameMatches,
   normalizeServerTests,
   normalizeClientTests,
+  buildVitestRelatedArgs,
+  checkWorktreeMatchesHead,
 };
