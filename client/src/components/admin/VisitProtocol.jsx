@@ -4,6 +4,13 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import ProtocolMixTable from './ProtocolMixTable';
 import TreeShrubFieldGuide from './TreeShrubFieldGuide';
+import { splitProtocolStepProduct } from '../../lib/approved-product-generics';
+
+function StepText({ text, mutedColor }) {
+  const split = splitProtocolStepProduct(text);
+  if (!split) return text;
+  return <>{split.product}<span style={{ color: mutedColor }}>{split.genericTag}</span>{split.rest}</>;
+}
 
 function ProcedureText({ procedure, D, full = false, products = null }) {
   return <>
@@ -14,7 +21,7 @@ function ProcedureText({ procedure, D, full = false, products = null }) {
     {procedure.visitNotes.map((note, i) => <p key={i} style={{ padding: 12, background: D.bg }}>{note}</p>)}
     {!full && procedure.mixRates?.length > 0 && <ProtocolMixTable mixRates={procedure.mixRates} products={products} />}
     <ol style={{ paddingLeft: 24 }}>
-      {procedure.steps.map((step, i) => <li key={i} style={{ padding: '8px 0 8px 4px' }}>{step}</li>)}
+      {procedure.steps.map((step, i) => <li key={i} style={{ padding: '8px 0 8px 4px' }}><StepText text={step} mutedColor={D.muted} /></li>)}
     </ol>
     {procedure.safety?.length > 0 && <>
       <h4 style={{ fontSize: 14, fontWeight: 500 }}>Safety</h4>
@@ -22,7 +29,7 @@ function ProcedureText({ procedure, D, full = false, products = null }) {
     </>}
     {procedure.conditional.length > 0 && <>
       <h4 style={{ fontSize: 14, fontWeight: 500 }}>If needed</h4>
-      <ul style={{ paddingLeft: 24 }}>{procedure.conditional.map((step, i) => <li key={i} style={{ marginBottom: 8 }}>{step}</li>)}</ul>
+      <ul style={{ paddingLeft: 24 }}>{procedure.conditional.map((step, i) => <li key={i} style={{ marginBottom: 8 }}><StepText text={step} mutedColor={D.muted} /></li>)}</ul>
     </>}
     {full && procedure.notes.length > 0 && <>
       <h4 style={{ fontSize: 14, fontWeight: 500 }}>Protocol notes</h4>
