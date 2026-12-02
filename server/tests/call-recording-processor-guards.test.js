@@ -1073,6 +1073,45 @@ describe('call recording appointment guardrails', () => {
     expect(alsoMissingZip.advisory).toEqual(['email']);
   });
 
+  test('a malformed primary email does not shadow a valid captured or slot email (#3144 item 1)', () => {
+    const base = {
+      first_name: 'Jesse',
+      last_name: 'Smith',
+      phone: '+19417308491',
+      address_line1: '123 Main St',
+      city: 'Bradenton',
+      state: 'FL',
+      zip: '34205',
+      email: 'jesse at gmail',
+    };
+
+    const slot1 = validatePhoneCallAppointmentCustomer({ ...base, service_contact_email: 'buyer@example.com' }, {}, null);
+    expect(slot1.advisory).toEqual([]);
+    expect(slot1.details.email).toBe('buyer@example.com');
+
+    // A malformed first slot does not hide a valid later slot.
+    const slot3 = validatePhoneCallAppointmentCustomer(
+      { ...base, service_contact_email: 'nope', service_contact3_email: 'third@example.com' }, {}, null,
+    );
+    expect(slot3.advisory).toEqual([]);
+    expect(slot3.details.email).toBe('third@example.com');
+
+    const captured = validatePhoneCallAppointmentCustomer(base, { email: 'jesse@example.com' }, null);
+    expect(captured.advisory).toEqual([]);
+    expect(captured.details.email).toBe('jesse@example.com');
+
+    // A valid primary still wins over a valid slot.
+    const primary = validatePhoneCallAppointmentCustomer(
+      { ...base, email: 'jesse@example.com', service_contact_email: 'buyer@example.com' }, {}, null,
+    );
+    expect(primary.details.email).toBe('jesse@example.com');
+
+    // Nothing valid anywhere: advisory still fires, the raw value is kept.
+    const none = validatePhoneCallAppointmentCustomer({ ...base, service_contact_email: 'also bad' }, {}, null);
+    expect(none.advisory).toEqual(['email']);
+    expect(none.details.email).toBe('jesse at gmail');
+  });
+
   test('missing last name is ADVISORY — the booking proceeds (owner ruling 2026-09-26)', () => {
     const base = {
       first_name: 'Testcaller',
