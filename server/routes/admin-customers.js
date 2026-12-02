@@ -1622,18 +1622,8 @@ function applyCustomerListFilters(query, filters, healthColumns) {
       this.select(db.raw('1')).from('payment_methods').whereRaw('payment_methods.customer_id = customers.id');
     });
   }
-  if (homeNotes === 'missing') {
-    query = query.whereNotExists(function () {
-      this.select(db.raw('1')).from('home_notes')
-        .whereRaw('home_notes.customer_id = customers.id')
-        .whereRaw("COALESCE(TRIM(home_notes.body), '') <> ''");
-    });
-  } else if (homeNotes === 'has') {
-    query = query.whereExists(function () {
-      this.select(db.raw('1')).from('home_notes')
-        .whereRaw('home_notes.customer_id = customers.id')
-        .whereRaw("COALESCE(TRIM(home_notes.body), '') <> ''");
-    });
+  if (homeNotes === 'missing' || homeNotes === 'has') {
+    query = require('../services/home-note').applyHomeNotesFilter(query, homeNotes);
   }
   if (hasBalance === 'true' || hasBalance === true) {
     const { applyOpenSelfPayPredicates } = require('../services/open-balance');
