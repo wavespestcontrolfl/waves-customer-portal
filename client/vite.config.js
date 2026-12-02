@@ -1,8 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { fieldViewAssetsPlugin } from './src/lib/fieldViewAssets.js';
+import { fieldViewAssetsPlugin, adminCoreBuildAssetsPlugin } from './src/lib/fieldViewAssets.js';
 import { customerBuildAssetsPlugin } from './src/lib/customerBuildAssets.js';
-import { adminCoreBuildAssetsPlugin } from './src/lib/adminCoreBuildAssets.js';
 import { stylesheetRetryPlugin } from './src/lib/stylesheetRetry.js';
 import { createRequire } from 'node:module';
 const devContext = createRequire(import.meta.url)('../scripts/dev/context.js');
