@@ -61,6 +61,7 @@
  */
 
 const logger = require('./logger');
+const { etDateString } = require('../utils/datetime-et');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { hasAuthoritativeZeroPrice } = require('./billing-lane');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
@@ -83,6 +84,7 @@ const MARGIN_PCT_LIMIT = 999.99;
 const REPORTING_DRIVE_MINUTES_FALLBACK = 12;
 const GPS_DRIVE_MIN_MINUTES = 1;
 const GPS_DRIVE_MAX_MINUTES = 120;
+const ARRIVAL_EVENT_TOLERANCE_MS = 5 * 60000;
 
 // Standard minutes. Owner ruling 2026-10-31: measured check-in-to-report spans are inflated
 // by on-site conversation and by writing the report in the van, and one lawn visit closed weeks after
@@ -266,10 +268,11 @@ function standardDriveMinutes() {
 
 /**
  * Measured GPS drive minutes (en_route_at -> arrived_at) for a completed visit.
- * Returns null unless the visit is completed and the span is within [1, 120] min.
+ * Returns null unless the visit is completed, arrival was observed (not inferred),
+ * and the span is within [1, 120] min.
  */
-function measuredGpsDriveMinutes(svc) {
-  if (!svc || svc.status !== 'completed') return null;
+function measuredGpsDriveMinutes(svc, { arrivalObserved = true } = {}) {
+  if (!arrivalObserved || !svc || svc.status !== 'completed') return null;
   if (!svc.en_route_at || !svc.arrived_at) return null;
   const startMs = new Date(svc.en_route_at).getTime();
   const endMs = new Date(svc.arrived_at).getTime();
@@ -285,12 +288,116 @@ function measuredGpsDriveMinutes(svc) {
  * Resolve profit-tracking drive minutes for a visit: real GPS drive when
  * measured on a completed visit, else the 12-minute fallback (owner 2026-12-02).
  */
-function reportingDriveMinutesForVisit(svc) {
-  const gpsMinutes = measuredGpsDriveMinutes(svc);
+function reportingDriveMinutesForVisit(svc, opts) {
+  const gpsMinutes = measuredGpsDriveMinutes(svc, opts);
   if (gpsMinutes != null) {
     return { minutes: gpsMinutes, source: 'gps_en_route' };
   }
   return { minutes: REPORTING_DRIVE_MINUTES_FALLBACK, source: 'fallback_12m' };
+}
+
+function finiteDateMs(value) {
+  if (!value) return null;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function earliestFiniteTimestamp(values) {
+  let best = null;
+  for (const val of values) {
+    const ms = finiteDateMs(val);
+    if (ms != null && (best == null || ms < best)) best = ms;
+  }
+  return best != null ? new Date(best) : null;
+}
+
+function matchesArrivalEvent(arrivedMs, event, scheduledDateStr) {
+  const eventMs = finiteDateMs(event?.transitioned_at);
+  if (arrivedMs == null || eventMs == null) return false;
+  if (Math.abs(arrivedMs - eventMs) > ARRIVAL_EVENT_TOLERANCE_MS) return false;
+  if (scheduledDateStr && etDateString(new Date(arrivedMs)) !== scheduledDateStr) return false;
+  return true;
+}
+
+function isValidOnSiteTransition(event, jobId) {
+  if (jobId != null && String(event?.job_id) !== String(jobId)) return false;
+  return event?.from_status != null && event.from_status !== 'on_site' && finiteDateMs(event.transitioned_at) != null;
+}
+
+function corroboratedArrivalTime(row, onSiteEvents) {
+  const arrivedMs = finiteDateMs(row?.arrived_at);
+  if (arrivedMs == null) return null;
+  const rowEvents = (onSiteEvents || []).filter((e) => isValidOnSiteTransition(e, row.id));
+  if (rowEvents.length !== 1) return null;
+  const schedStr = visitDateString(row.scheduled_date);
+  return matchesArrivalEvent(arrivedMs, rowEvents[0], schedStr) ? new Date(arrivedMs) : null;
+}
+
+function corroboratedServiceVisitArrival(serviceVisit, svc, onSiteEvents) {
+  const arrivedMs = finiteDateMs(serviceVisit?.arrived_at);
+  if (arrivedMs == null) return null;
+  const schedStr = visitDateString(svc?.scheduled_date);
+  const validEvents = (onSiteEvents || []).filter((e) => isValidOnSiteTransition(e, null));
+  return validEvents.some((e) => matchesArrivalEvent(arrivedMs, e, schedStr)) ? new Date(arrivedMs) : null;
+}
+
+async function loadStopDriveCandidates(db, svc, driveAllocation) {
+  const byId = new Map([[svc.id, svc]]);
+  if (driveAllocation?.version === 1 && driveAllocation.packetId) {
+    try {
+      const packetIds = await db('visit_completion_packet_items')
+        .where({ packet_id: driveAllocation.packetId })
+        .pluck('scheduled_service_id');
+      const missingIds = (Array.isArray(packetIds) ? packetIds : []).filter((id) => id && !byId.has(id));
+      if (missingIds.length) {
+        const siblings = await db('scheduled_services').whereIn('id', missingIds).select('*');
+        for (const row of Array.isArray(siblings) ? siblings : []) byId.set(row.id, row);
+      }
+    } catch { /* missing packet table or mock method falls back safely */ }
+  }
+  let serviceVisit = null;
+  if (svc.visit_id) {
+    try {
+      const groupRows = await db('scheduled_services').where({ visit_id: svc.visit_id }).select('*');
+      for (const row of Array.isArray(groupRows) ? groupRows : []) byId.set(row.id, row);
+    } catch { /* ignore */ }
+    try {
+      serviceVisit = await db('service_visits').where({ id: svc.visit_id }).first('en_route_at', 'arrived_at');
+    } catch { /* ignore */ }
+  }
+  return { stopRows: [...byId.values()], serviceVisit };
+}
+
+/**
+ * Resolve profit-tracking drive minutes for a completed visit (or physical stop):
+ * combines sibling packet/visit_id rows, excludes inferred arrivals lacking an
+ * observed `on_site` transition in `job_status_history`, and falls back to 12 min.
+ */
+async function resolveReportingDriveMinutes(db, svc, { ownsDriveCost = true, driveAllocation = null, untrustedLifecycleSpan = false } = {}) {
+  if (!ownsDriveCost) return { minutes: 0, source: 'not_owner' };
+  const fallback = { minutes: REPORTING_DRIVE_MINUTES_FALLBACK, source: 'fallback_12m' };
+  if (!svc || svc.status !== 'completed' || untrustedLifecycleSpan) return fallback;
+
+  const { stopRows, serviceVisit } = await loadStopDriveCandidates(db, svc, driveAllocation);
+  let onSiteEvents;
+  try {
+    const ids = stopRows.map((r) => r.id).filter(Boolean);
+    onSiteEvents = ids.length
+      ? await db('job_status_history').whereIn('job_id', ids).where('to_status', 'on_site')
+        .select('job_id', 'from_status', 'to_status', 'transitioned_at')
+      : [];
+  } catch {
+    return fallback;
+  }
+  if (!Array.isArray(onSiteEvents)) return fallback;
+
+  const earliestEnRoute = earliestFiniteTimestamp([...stopRows.map((r) => r.en_route_at), serviceVisit?.en_route_at]);
+  const verifiedArrivals = stopRows.map((r) => corroboratedArrivalTime(r, onSiteEvents)).filter(Boolean);
+  const visitArrival = corroboratedServiceVisitArrival(serviceVisit, svc, onSiteEvents);
+  if (visitArrival) verifiedArrivals.push(visitArrival);
+
+  const earliestArrival = earliestFiniteTimestamp(verifiedArrivals);
+  return reportingDriveMinutesForVisit({ status: 'completed', en_route_at: earliestEnRoute, arrived_at: earliestArrival });
 }
 
 // visit_gps_legs is created by the trip-link change and may not exist yet. The
@@ -1010,8 +1117,10 @@ async function calculateJobCost(scheduledServiceId, db, {
   const marked = driveAllocation?.version === 1;
   const ownsDriveCost = marked ? svc.id === driveAllocation.ownerServiceId : true;
   let laborCost = baseLaborCost;
-  // Real GPS drive (en_route_at -> arrived_at) on completed visits, else 12-minute fallback (owner ruling 2026-12-02).
-  const { minutes: reportingDriveMin } = reportingDriveMinutesForVisit(svc);
+  // Real GPS drive (en_route_at -> arrived_at) on completed visits across the stop, else 12-minute fallback (owner ruling 2026-12-02).
+  const { minutes: reportingDriveMin } = await resolveReportingDriveMinutes(db, svc, {
+    ownsDriveCost, driveAllocation, untrustedLifecycleSpan,
+  });
   const stopDriveCost = (reportingDriveMin / 60) * laborRate;
   let driveCost = ownsDriveCost ? stopDriveCost : 0;
   let costRatesApplied = null;
@@ -1279,6 +1388,7 @@ module.exports = {
   REPORTING_DRIVE_MINUTES_FALLBACK,
   measuredGpsDriveMinutes,
   reportingDriveMinutesForVisit,
+  resolveReportingDriveMinutes,
   DEFAULT_DRIVE_MINUTES_PER_STOP,
   DEFAULT_DRIVE_MILES_PER_STOP,
   _resetVisitGpsLegsCache: () => { visitGpsLegsTableKnown = false; visitGpsLegsMissingAt = 0; },

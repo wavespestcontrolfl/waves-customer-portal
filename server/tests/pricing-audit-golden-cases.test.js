@@ -356,7 +356,7 @@ describe('pricing audit — margin vs markup and unit economics', () => {
 
   test('pest cost model: a 2,000 sf quarterly plan reports the engine margin at 25 on-site + 12 reporting drive minutes; a 44-minute RECORDED span (includes drive, MON-004) fed with no extra drive lands beside it, and re-adding drive is the double count', () => {
     const li = line(generateEstimate({ ...BASE, services: { pest: { frequency: 'quarterly' } } }), 'pest_control');
-    const modeled = audit.unitEconomics({ revenuePerVisit: li.perApp, visits: 4, onSiteMinutes: 25, driveMinutes: constants.GLOBAL.REPORTING_DRIVE_MINUTES, materialPerVisit: li.costs.materialPerVisit });
+    const modeled = audit.unitEconomics({ revenuePerVisit: li.perApp, visits: 4, onSiteMinutes: 25, materialPerVisit: li.costs.materialPerVisit });
     // Recorded spans are not on-site time (check-out often happens while
     // driving): the span already contains the drive, so it replaces
     // on-site + drive and driveMinutes is 0. No target price is derived from

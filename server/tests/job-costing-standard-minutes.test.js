@@ -85,8 +85,11 @@ function fakeDb(tables = {}) {
       where: (a, op, val) => {
         if (a && typeof a === 'object') preds.push((r) => Object.entries(a).every(([k, v]) => r[k] === v));
         else if (op === '<=') preds.push((r) => r[a] <= val);
+        else if (op === undefined) { /* allow bare col */ }
+        else if (val === undefined) preds.push((r) => r[a] === op);
         return chain;
       },
+      whereIn: (col, list) => { preds.push((r) => Array.isArray(list) && list.includes(r[col])); return chain; },
       whereNot: () => chain,
       whereNotIn: (col, list) => { preds.push((r) => !list.includes(r[col])); return chain; },
       whereNotNull: () => chain,
@@ -97,6 +100,7 @@ function fakeDb(tables = {}) {
       limit: () => Promise.resolve(rows()),
       columnInfo: () => Promise.resolve(table === 'service_records' ? SR_COLS : {}),
       select: () => Promise.resolve(rows()),
+      pluck: (col) => Promise.resolve(rows().map((r) => r[col])),
       count: () => { counting = true; return chain; },
       first: () => {
         if (counting) return Promise.resolve({ c: rows().length });
@@ -255,6 +259,9 @@ describe('standard job costing', () => {
   });
 
   describe('drive', () => {
+    const onSiteEvent = (jobId = 'svc-1', transitionedAt = '2026-10-20T14:00:00Z') => ({
+      job_id: jobId, from_status: 'en_route', to_status: 'on_site', transitioned_at: transitionedAt,
+    });
 
     test('the drive owner books the 12-minute fallback when GPS timestamps are missing, other members book 0', async () => {
       const owner = await cost(fakeDb());
@@ -266,12 +273,51 @@ describe('standard job costing', () => {
       expect((await cost(fakeDb(marker('svc-2')))).drive_cost).toBe(0);
     });
 
-    test('completed visits use real GPS drive minutes (en_route_at -> arrived_at) when within [1, 120] minutes', async () => {
-      const db = fakeDb(withSvc({
-        en_route_at: '2026-10-20T13:51:00Z',
-        arrived_at: '2026-10-20T14:00:00Z', // 9 minutes
-      }));
+    test('completed visits use real GPS drive minutes (en_route_at -> arrived_at) when corroborated by an on_site event within [1, 120] minutes', async () => {
+      const db = fakeDb({
+        ...withSvc({
+          en_route_at: '2026-10-20T13:51:00Z',
+          arrived_at: '2026-10-20T14:00:00Z', // 9 minutes
+        }),
+        job_status_history: [onSiteEvent('svc-1', '2026-10-20T14:00:00Z')],
+      });
       expect((await cost(db)).drive_cost).toBe(5.25); // 9/60 x 35
+    });
+
+    test('an inferred arrival without a matching on_site status event falls back to 12 minutes ($7.00)', async () => {
+      const db = fakeDb({
+        ...withSvc({
+          en_route_at: '2026-10-20T13:52:00Z',
+          arrived_at: '2026-10-20T14:00:00Z', // 8 min inferred from closeout, no event
+        }),
+        job_status_history: [],
+      });
+      expect((await cost(db)).drive_cost).toBe(7);
+    });
+
+    test('a combined-stop drive owner resolves real GPS drive timestamps from a sibling packet member', async () => {
+      const sibling = {
+        ...SVC,
+        id: 'svc-2',
+        en_route_at: '2026-10-20T13:51:00Z',
+        arrived_at: '2026-10-20T14:00:00Z',
+      };
+      const tables = {
+        scheduled_services: [SVC, sibling],
+        ...withRecord({
+          structured_notes: { visitDriveCostAllocation: { version: 1, packetId: 'p-1', ownerServiceId: 'svc-1' } },
+        }),
+        visit_completion_packet_items: [
+          { packet_id: 'p-1', scheduled_service_id: 'svc-1' },
+          { packet_id: 'p-1', scheduled_service_id: 'svc-2' },
+        ],
+        job_status_history: [onSiteEvent('svc-2', '2026-10-20T14:00:00Z')],
+      };
+      expect((await cost(fakeDb(tables))).drive_cost).toBe(5.25);
+      expect((await calculateJobCost('svc-2', fakeDb({
+        ...tables,
+        service_records: [{ ...RECORD, id: 'rec-2', scheduled_service_id: 'svc-2', structured_notes: { visitDriveCostAllocation: { version: 1, packetId: 'p-1', ownerServiceId: 'svc-1' } } }],
+      }))).drive_cost).toBe(0);
     });
 
     test.each([
@@ -280,7 +326,10 @@ describe('standard job costing', () => {
       ['reversed timestamps', '2026-10-20T14:10:00Z', '2026-10-20T14:00:00Z', 'completed'],
       ['non-completed visit', '2026-10-20T13:51:00Z', '2026-10-20T14:00:00Z', 'scheduled'],
     ])('GPS drive %s falls back to 12 minutes ($7.00)', async (_label, enRouteAt, arrivedAt, status) => {
-      const db = fakeDb(withSvc({ en_route_at: enRouteAt, arrived_at: arrivedAt, status }));
+      const db = fakeDb({
+        ...withSvc({ en_route_at: enRouteAt, arrived_at: arrivedAt, status }),
+        job_status_history: [onSiteEvent('svc-1', arrivedAt)],
+      });
       expect((await cost(db)).drive_cost).toBe(7);
     });
 
