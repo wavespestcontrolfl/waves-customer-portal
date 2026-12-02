@@ -279,9 +279,8 @@ postgres('staged_service_completions against migrated PostgreSQL', () => {
     const { completeScheduledService } = require('../services/complete-scheduled-service');
     const directCancelled = await completeScheduledService({
       serviceId,
-      body: { technicianNotes: 'Initial closeout' },
+      body: { technicianNotes: 'Initial closeout', idempotencyKey: 'pg-cancel-key' },
       actor: { techRole: 'technician', technicianId: techId },
-      idempotencyKey: 'pg-cancel-key',
     });
     expect(directCancelled.status).toBe(409);
     expect(directCancelled.body.code).toBe('stage_cancelled');

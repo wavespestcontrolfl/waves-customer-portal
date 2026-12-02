@@ -519,4 +519,63 @@ describe('useFastCompleteSubmit staged reopen draft preservation', () => {
     expect(savedBody.idempotencyKey).not.toBe('k-reopen');
     expect(shouldResetCompletionIdempotencyKey({ status: 409, code: 'stage_cancelled' })).toBe(true);
   });
+
+  test('preserves a competing device draft when 409 completion_already_staged belongs to another submission key', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+    try {
+      const localDraft = { idempotencyKey: 'k-loser', technicianNotes: 'My unsent notes', photos: [{ key: 'my.jpg' }] };
+      attemptStore.set('op-loser:svc-conflict', { body: localDraft, summary: 'Loser visit' });
+      const winningStage = {
+        id: 'stg-winner',
+        status: 'pending',
+        idempotencyKey: 'k-winner',
+        sendAfter: '2026-12-02T10:00:05.000Z',
+      };
+      const request = vi.fn(async (url) => {
+        if (url.endsWith('/complete')) {
+          throw Object.assign(new Error('Already staged'), {
+            status: 409,
+            code: 'completion_already_staged',
+            details: { code: 'completion_already_staged', staged: winningStage },
+          });
+        }
+        if (url.includes('/stage-complete/status')) {
+          return {
+            ok: true,
+            staged: {
+              id: 'stg-winner',
+              status: 'cancelled',
+              idempotencyKey: 'k-winner',
+            },
+          };
+        }
+        return {};
+      });
+
+      const { result } = renderHook(() => useFastCompleteSubmit({
+        base: '/admin/dispatch/svc-conflict',
+        request,
+        serviceId: 'svc-conflict',
+        operatorId: 'op-loser',
+        stageLoading: false,
+      }));
+
+      await act(async () => {});
+      await act(async () => {
+        await result.current.retry();
+      });
+      expect(result.current.staged?.id).toBe('stg-winner');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5300);
+      });
+      expect(result.current.staged).toBeNull();
+      expect(result.current.restored).toBe(true);
+      expect(result.current.hasPendingBody()).toBe(true);
+      expect(attemptStore.get('op-loser:svc-conflict')?.body).toEqual(localDraft);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

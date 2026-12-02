@@ -167,6 +167,7 @@ export default function useFastCompleteSubmit({
   const rejectedBodyRef = useRef(null);
   const persistedBodyRef = useRef(null);
   const stagedStoredBodyRef = useRef(null);
+  const stagedOwnsDraftRef = useRef(true);
   const clearSettledRef = useRef(null);
   const inFlight = useRef(false);
   const scopeRef = useRef(scopeOf(serviceId, operatorId, 0));
@@ -219,7 +220,9 @@ export default function useFastCompleteSubmit({
     },
     onCommitted: ({ summary, customerText, response }) => {
       const scope = scopeRef.current;
-      const storedToClear = stagedStoredBodyRef.current || persistedBodyRef.current;
+      const ownsDraft = stagedOwnsDraftRef.current;
+      stagedOwnsDraftRef.current = true;
+      const storedToClear = ownsDraft ? (stagedStoredBodyRef.current || persistedBodyRef.current) : null;
       stagedStoredBodyRef.current = null;
       pendingBodyRef.current = null;
       pendingSummaryRef.current = '';
@@ -234,13 +237,27 @@ export default function useFastCompleteSubmit({
           persistedBodyRef.current = null;
           if (!cleared) setDone((prev) => (prev ? { ...prev, ...savedNotice(false) } : prev));
         });
-      } else {
+      } else if (ownsDraft) {
         persistedBodyRef.current = null;
       }
     },
     onCancelled: async ({ staged, reopened } = {}) => {
       if (!reopened) {
         const scope = scopeRef.current;
+        const ownsDraft = stagedOwnsDraftRef.current;
+        stagedOwnsDraftRef.current = true;
+        if (!ownsDraft) {
+          stagedStoredBodyRef.current = null;
+          const preserved = persistedBodyRef.current;
+          if (preserved) {
+            pendingBodyRef.current = preserved;
+            keyRef.current = preserved.idempotencyKey || genIdempotencyKey();
+            setRestored(true);
+            setFailure('retry');
+            setError('The held closeout on another device was cancelled. Your saved completion is still ready to retry or discard.');
+          }
+          return;
+        }
         const storedToClear = stagedStoredBodyRef.current || persistedBodyRef.current;
         stagedStoredBodyRef.current = null;
         pendingBodyRef.current = null;
@@ -256,6 +273,7 @@ export default function useFastCompleteSubmit({
         }
         return;
       }
+      stagedOwnsDraftRef.current = true;
       const rawDraft = normalizeStagedDraft(
         staged?.submittedBody || persistedBodyRef.current || pendingBodyRef.current,
         staged,
@@ -316,6 +334,7 @@ export default function useFastCompleteSubmit({
     rejectedBodyRef.current = null;
     persistedBodyRef.current = null;
     stagedStoredBodyRef.current = null;
+    stagedOwnsDraftRef.current = true;
     pendingBodyRef.current = null;
     pendingSummaryRef.current = '';
     inFlight.current = false;
@@ -470,7 +489,11 @@ function hydrateStageConflict(err, scopeRef, scope, storedBody, body, refs, sett
   const staged = err?.staged || err?.details?.staged || null;
   if (err?.code !== 'completion_already_staged' || !staged) return false;
   if (!sameScope(scopeRef.current, scope)) return true;
-  refs.stagedStoredBodyRef.current = storedBody || refs.persistedBodyRef.current || body;
+  const candidate = storedBody || refs.persistedBodyRef.current || body;
+  const localKey = candidate?.idempotencyKey || body?.idempotencyKey || null;
+  const ownsDraft = !(staged.idempotencyKey && localKey && staged.idempotencyKey !== localKey);
+  refs.stagedOwnsDraftRef.current = ownsDraft;
+  refs.stagedStoredBodyRef.current = ownsDraft ? candidate : null;
   refs.pendingBodyRef.current = null;
   refs.pendingSummaryRef.current = '';
   setters.setRestored(false);
@@ -484,7 +507,7 @@ function hydrateStageConflict(err, scopeRef, scope, storedBody, body, refs, sett
   const settleFailure = useCallback(async (err, scope, body, summary, storedBody) => {
     if (hydrateStageConflict(
       err, scopeRef, scope, storedBody, body,
-      { stagedStoredBodyRef, persistedBodyRef, pendingBodyRef, pendingSummaryRef },
+      { stagedStoredBodyRef, stagedOwnsDraftRef, persistedBodyRef, pendingBodyRef, pendingSummaryRef },
       { setRestored, setFailure, setError, setErrorCode },
       undoStage,
     )) return;
@@ -573,6 +596,7 @@ function hydrateStageConflict(err, scopeRef, scope, storedBody, body, refs, sett
       if (persistence !== 'send') return;
       storedBody = persistedBodyRef.current;
       if (undoStage.acceptNew) {
+        stagedOwnsDraftRef.current = true;
         await undoStage.stageSubmit({ body, summary: heldSummary });
         if (!sameScope(scopeRef.current, scope)) return;
         stagedStoredBodyRef.current = storedBody;
