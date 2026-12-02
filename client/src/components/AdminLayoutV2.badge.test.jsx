@@ -78,7 +78,7 @@ describe("AdminLayoutV2 Messages badge", () => {
 
   it("is hidden at zero", async () => {
     mount();
-    const link = await screen.findByRole("link", { name: "Communications" });
+    const link = await screen.findByRole("link", { name: "Messages" });
     expect(link).toHaveAttribute("href", "/admin/communications");
     expect(link).not.toHaveTextContent(/unread/);
   });
@@ -96,7 +96,7 @@ describe("AdminLayoutV2 Messages badge", () => {
   it("caps a backlog at 99+", async () => {
     unread.value = 240;
     mount();
-    const link = await screen.findByRole("link", { name: /Communications.*240 conversations needing a reply/ });
+    const link = await screen.findByRole("link", { name: /Messages.*240 conversations needing a reply/ });
     expect(link).toHaveAttribute("href", "/admin/communications");
     expect(link).toHaveTextContent("99+");
   });
