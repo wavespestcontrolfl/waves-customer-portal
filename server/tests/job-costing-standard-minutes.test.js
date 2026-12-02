@@ -316,6 +316,19 @@ describe('standard job costing', () => {
       })), { allocatedLaborMinutes: 5 });
       expect(allocated.laborHours).toBe(0.08);
       expect(allocated.labor_cost).toBe(2.92);
+
+      // Recorded job time_entries (150m on a 60m exclusion) stay authoritative vs lifecycle clock spans.
+      const timeEntryRecorded = await cost(fakeDb({
+        ...withSvc({
+          service_type: 'Rodent Exclusion Service',
+          estimated_duration_minutes: 60,
+          actual_start_time: '2026-10-20T14:00:00Z',
+          actual_end_time: '2026-10-20T16:30:00Z',
+        }),
+        time_entries: [{ job_id: 'svc-1', entry_type: 'job', status: 'closed', duration_minutes: 150 }],
+      }));
+      expect(timeEntryRecorded.laborHours).toBe(2.5);
+      expect(timeEntryRecorded.labor_cost).toBe(87.5);
     });
 
     test('bi-monthly pest (25m) and full lawn fertilization & weed control (20m) stay on their own standards', async () => {

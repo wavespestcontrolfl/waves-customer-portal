@@ -1575,6 +1575,7 @@ const FIND_TIME_SERVICE_COLUMNS = [
   'scheduled_services.is_recurring',
   'scheduled_services.is_callback',
   'scheduled_services.followup_included',
+  'scheduled_services.notes',
   'scheduled_services.reservation_service_mix',
   'scheduled_services.lat as svc_lat',
   'scheduled_services.lng as svc_lng',

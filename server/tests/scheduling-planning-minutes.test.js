@@ -166,7 +166,7 @@ describe('planning minutes table', () => {
     // A signature built from rows missing an input would plan them
     // differently and abort every nightly write as stale.
     expect(ROUTE_WRITE_GUARD_COLUMNS).toEqual(expect.arrayContaining(['service_type', 'is_recurring', 'is_callback',
-      'followup_included', 'estimated_duration_minutes', 'window_start', 'window_end']));
+      'followup_included', 'notes', 'estimated_duration_minutes', 'window_start', 'window_end']));
   });
 
   test('followup_included package child plans cockroach 2nd stop at 15m even with initial service name', () => {

@@ -340,7 +340,7 @@ function dayStopSelect(conn) {
     // service and falls back to the legacy window/estimate rule, so
     // these quality totals silently disagreed with the picker's real
     // planned minutes under GATE_SCHEDULING_CAPACITY (Codex r1 P2).
-    'scheduled_services.service_type', 'scheduled_services.is_recurring', 'scheduled_services.is_callback', 'scheduled_services.followup_included',
+    'scheduled_services.service_type', 'scheduled_services.is_recurring', 'scheduled_services.is_callback', 'scheduled_services.followup_included', 'scheduled_services.notes',
     ...guardedCoordSelects(conn)];
 }
 

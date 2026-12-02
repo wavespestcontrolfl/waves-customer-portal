@@ -1213,6 +1213,9 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
     expect(trench.durationLaborReport.estimatedOnSiteMinutes).toBe(240);
     expect(trench.durationLaborReport.estimatedDriveMinutes).toBe(12);
     expect(trench.durationLaborReport.estimatedLaborCost).toBeGreaterThan(0);
+    expect(trench.durationLaborReport.estimatedDirectCost).toBe(
+      Math.round((trench.durationLaborReport.estimatedLaborCost + trench.durationLaborReport.estimatedDriveCost + trench.allocatedChemicalCost) * 100) / 100,
+    );
     expect(trench.durationLaborReport.estimatedGrossMargin).toBeGreaterThan(0);
 
     const foam = est.lineItems.find((li) => li.service === 'foam_drill');

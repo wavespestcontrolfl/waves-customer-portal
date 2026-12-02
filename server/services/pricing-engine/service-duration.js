@@ -1137,7 +1137,7 @@ function buildEstimatedLaborReport({
 
 function lineEffectiveMaterialCost(item = {}) {
   return nonNegativeNumber(
-    item.allocatedProductCost ?? item.productCost ?? item.materialCost ?? item.materialPerVisit,
+    item.allocatedProductCost ?? item.allocatedChemicalCost ?? item.productCost ?? item.materialCost ?? item.materialPerVisit,
   );
 }
 
