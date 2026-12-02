@@ -786,6 +786,37 @@ const campaignIdOk = (id) => /^\d+$/.test(String(id ?? ''));
 // account's business locations. All three are read, so a radius can never hide behind a ZIP list.
 const GEO_CRITERION_TYPES = ['LOCATION', 'PROXIMITY', 'LOCATION_GROUP'];
 
+async function readPortfolioTargetSpendCapMicros(customer, resourceName) {
+  const match = /^customers\/\d+\/biddingStrategies\/(\d+)$/.exec(String(resourceName || '').trim());
+  if (!match) return null;
+  const [strategyRow] = await customer.query(`
+    SELECT bidding_strategy.id, bidding_strategy.target_spend.cpc_bid_ceiling_micros
+    FROM bidding_strategy
+    WHERE bidding_strategy.id = ${match[1]}
+  `);
+  return strategyRow?.bidding_strategy?.target_spend?.cpc_bid_ceiling_micros ?? null;
+}
+
+function normalizeBiddingStrategyType(rawBidding) {
+  if (rawBidding == null) return null;
+  if (typeof rawBidding === 'number') return enums.BiddingStrategyType?.[rawBidding] || String(rawBidding);
+  return rawBidding;
+}
+
+async function readCampaignBiddingMeta(customer, campaignObj) {
+  const rawBidding = campaignObj.bidding_strategy_type;
+  const biddingStrategyType = normalizeBiddingStrategyType(rawBidding);
+  let rawCpcMicros = campaignObj.target_spend?.cpc_bid_ceiling_micros;
+  const isTargetSpend = biddingStrategyType === 'TARGET_SPEND' || rawBidding === enums.BiddingStrategyType?.TARGET_SPEND;
+  if (rawCpcMicros == null && isTargetSpend && campaignObj.bidding_strategy) {
+    rawCpcMicros = await readPortfolioTargetSpendCapMicros(customer, campaignObj.bidding_strategy);
+  }
+  const cpcBidCeilingDollars = rawCpcMicros != null && Number.isFinite(Number(rawCpcMicros))
+    ? Number(rawCpcMicros) / 1000000
+    : null;
+  return { biddingStrategyType, cpcBidCeilingDollars };
+}
+
 /**
  * Where the campaign shows: { search, presenceOnly, targets: [{ resourceName, type, geoId }] }.
  *   search: Google says it is a Search campaign (the local ad_campaigns.campaign_type can be edited).
@@ -801,7 +832,8 @@ async function readCampaignGeoTargets(platformCampaignId) {
 
   try {
     const [campaignRow] = await customer.query(`
-      SELECT campaign.id, campaign.advertising_channel_type, campaign.geo_target_type_setting.positive_geo_target_type
+      SELECT campaign.id, campaign.advertising_channel_type, campaign.geo_target_type_setting.positive_geo_target_type,
+        campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_spend.cpc_bid_ceiling_micros
       FROM campaign
       WHERE campaign.id = ${platformCampaignId}
     `);
@@ -811,6 +843,7 @@ async function readCampaignGeoTargets(platformCampaignId) {
     }
     const channel = campaignRow.campaign.advertising_channel_type;
     const option = campaignRow.campaign.geo_target_type_setting?.positive_geo_target_type;
+    const { biddingStrategyType, cpcBidCeilingDollars } = await readCampaignBiddingMeta(customer, campaignRow.campaign);
     const rows = await customer.query(`
       SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.type, campaign_criterion.location.geo_target_constant
       FROM campaign_criterion
@@ -835,6 +868,7 @@ async function readCampaignGeoTargets(platformCampaignId) {
       search: channel === enums.AdvertisingChannelType.SEARCH || channel === 'SEARCH',
       presenceOnly: option === enums.PositiveGeoTargetType.PRESENCE || option === 'PRESENCE',
       targets,
+      ...(biddingStrategyType != null ? { biddingStrategyType, cpcBidCeilingDollars } : {}),
     };
   } catch (err) {
     logger.error(`[google-ads] readCampaignGeoTargets failed: ${err.message}`);

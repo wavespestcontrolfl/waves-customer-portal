@@ -27,7 +27,7 @@ const path = require('path');
 
 const config = require('./config');
 const logger = require('./services/logger');
-const { errorHandler, uploadHangUp, notFound } = require('./middleware/errors');
+const { errorHandler, uploadHangUp, shouldCaptureSentryError, notFound } = require('./middleware/errors');
 const { initScheduledJobs, initBankingSync } = require('./services/scheduler');
 const { checkBootSecrets } = require('./utils/boot-secret-check');
 const { applySensitiveSpaHeaders } = require('./utils/sensitive-spa-headers');
@@ -110,7 +110,6 @@ const customerPricingAiRoutes = require('./routes/customer-pricing-ai');
 const referralRoutes = require('./routes/referrals-v2');
 const promotionRoutes = require('./routes/promotions');
 const documentRoutes = require('./routes/documents');
-const badgeRoutes = require('./routes/badges');
 const trackingRoutes = require('./routes/tracking');
 const adminAuthRoutes = require('./routes/admin-auth');
 const adminPushRoutes = require('./routes/admin-push');
@@ -936,7 +935,6 @@ app.use('/api/card', require('./routes/card-public'));
 app.use('/.well-known', require('./routes/well-known'));
 app.use('/api/promotions', promotionRoutes);
 app.use('/api/documents', documentRoutes);
-app.use('/api/badges', badgeRoutes);
 app.use('/api/client-errors', require('./routes/client-errors'));
 app.use('/api/push', require('./routes/push'));
 // Customer activity beacons — authenticated, writes analytics rows only.
@@ -1472,7 +1470,7 @@ if (config.nodeEnv !== 'production') {
 app.use(uploadHangUp);
 
 // Sentry error handler — must be before other error middleware
-Sentry.setupExpressErrorHandler(app);
+Sentry.setupExpressErrorHandler(app, { shouldHandleError: shouldCaptureSentryError });
 
 app.use(notFound);
 app.use(errorHandler);

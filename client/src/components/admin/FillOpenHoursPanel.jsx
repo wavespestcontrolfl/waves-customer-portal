@@ -12,7 +12,33 @@ function candidateActionUrl(item, block) {
   if (item.kind === "lead") {
     return `/admin/leads?leadId=${encodeURIComponent(item.id)}`;
   }
+  if (item.kind === "lapsed_customer") {
+    return `/admin/customers?customerId=${encodeURIComponent(item.customerId || item.id)}`;
+  }
   return `/admin/estimates?estimateId=${encodeURIComponent(item.id)}`;
+}
+
+function candidateActionLabel(kind) {
+  if (kind === "visit") return "Move earlier";
+  if (kind === "lead") return "Open lead";
+  if (kind === "lapsed_customer") return "Open customer";
+  return "Open quote";
+}
+
+function candidateKindBadge(kind) {
+  if (kind === "expired_quote") return "Viewed expired";
+  if (kind === "lapsed_customer") return "Lapsed customer";
+  return null;
+}
+
+function visibleBlockItems(block, filter) {
+  const openItems = Array.isArray(block?.candidates) ? block.candidates : [];
+  const winbackItems = Array.isArray(block?.winbackCandidates) ? block.winbackCandidates : [];
+  if (filter === "open") return openItems;
+  if (filter === "expired_quote" || filter === "lapsed_customer") {
+    return winbackItems.filter((item) => item.kind === filter);
+  }
+  return [...openItems, ...winbackItems];
 }
 
 function composerUrl(item) {
@@ -31,6 +57,7 @@ export default function FillOpenHoursPanel() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [board, setBoard] = useState(null);
+  const [filter, setFilter] = useState("all");
 
   const loadBoard = useCallback(async (method = "GET") => {
     const isRefresh = method === "POST";
@@ -59,6 +86,15 @@ export default function FillOpenHoursPanel() {
   };
 
   const blocks = Array.isArray(board?.blocks) ? board.blocks : [];
+  const winbackAll = blocks.flatMap((b) => (Array.isArray(b.winbackCandidates) ? b.winbackCandidates : []));
+  const expiredCount = winbackAll.filter((item) => item.kind === "expired_quote").length;
+  const lapsedCount = winbackAll.filter((item) => item.kind === "lapsed_customer").length;
+  const filterOptions = [
+    { key: "all", label: "All" },
+    { key: "open", label: "Open fits" },
+    { key: "expired_quote", label: `Viewed expired (${expiredCount})` },
+    { key: "lapsed_customer", label: `Lapsed / one-time (${lapsedCount})` },
+  ];
 
   return (
     <UiSurface as={Card} className="mb-4" data-testid="fill-open-hours-panel">
@@ -112,7 +148,27 @@ export default function FillOpenHoursPanel() {
           ) : null}
           {blocks.length > 0 ? (
             <div className="space-y-3">
-              {blocks.map((block) => (
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Open hours fill filters">
+                {filterOptions.map((opt) => {
+                  const active = filter === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setFilter(opt.key)}
+                      className={active
+                        ? "px-3 py-1.5 rounded-full text-sm font-semibold border border-ink-primary bg-ink-primary text-white cursor-pointer"
+                        : "px-3 py-1.5 rounded-full text-sm font-medium border border-line-subtle bg-surface-primary text-ink-primary hover:bg-surface-subtle cursor-pointer"}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {blocks.map((block) => {
+                const items = visibleBlockItems(block, filter);
+                return (
                 <div key={`${block.day}-${block.techId}-${block.startMin}`} className="border border-line-subtle rounded-lg p-3 bg-surface-subtle">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <div className="text-sm font-semibold text-ink-primary">
@@ -120,18 +176,23 @@ export default function FillOpenHoursPanel() {
                     </div>
                     <Badge tone="neutral">{block.openSpan} open</Badge>
                   </div>
-                  {block.candidates.length === 0 ? (
-                    board?.fillError ? null : (
+                  {items.length === 0 ? (
+                    board?.fillError && filter === "open" || (board?.fillError && filter === "all" && block.candidates.length === 0 && items.length === 0) ? null : (
                       <p className="text-sm text-ink-secondary m-0">No close fit matched this block yet.</p>
                     )
                   ) : (
                     <div className="space-y-2">
-                      {block.candidates.map((item) => (
+                      {items.map((item) => {
+                        const kindBadge = candidateKindBadge(item.kind);
+                        return (
                         <div key={`${item.kind}-${item.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line-subtle bg-surface-primary px-3 py-2">
                           <div className="min-w-0">
-                            <div className="text-sm font-medium text-ink-primary">
-                              {item.name} &middot; {item.label}
-                              {item.priceLabel ? ` · ${item.priceLabel}` : item.priceDollars != null ? ` · $${item.priceDollars}` : ""}
+                            <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink-primary">
+                              <span>
+                                {item.name} &middot; {item.label}
+                                {item.priceLabel ? ` · ${item.priceLabel}` : item.priceDollars != null ? ` · $${item.priceDollars}` : ""}
+                              </span>
+                              {kindBadge ? <Badge tone="neutral">{kindBadge}</Badge> : null}
                             </div>
                             <div className="text-sm text-ink-secondary">
                               +{item.addedDriveMin} min drive &middot; {item.lengthMin} min stop
@@ -165,15 +226,17 @@ export default function FillOpenHoursPanel() {
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-line-subtle bg-surface-primary text-sm font-medium text-ink-primary hover:bg-surface-subtle cursor-pointer"
                             >
                               <Calendar className="w-3.5 h-3.5" />
-                              {item.kind === "visit" ? "Move earlier" : item.kind === "lead" ? "Open lead" : "Open quote"}
+                              {candidateActionLabel(item.kind)}
                             </button>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : null}
         </CardBody>

@@ -124,6 +124,7 @@ const {
   explicitAutopayDisable,
   pafExistingDriftUnderLock,
   applyCommercialManualBillingExemption,
+  estimateHasSilverPlusDiscount,
   payAfterFirstVisitCardRail,
   payAfterFirstVisitSetupFeeRail,
   payAfterFirstVisitInvoiceRail,
@@ -611,6 +612,149 @@ describe('resolveRecurringCardPolicyForEstimate', () => {
       expect(p.exemptReason).toBe('existing_plan_customer');
       expect(p.savedMethodRowId).toBeUndefined();
       expect(mockFindConsentedChargeableCard).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Silver+ discounts require AutoPay enrollment (owner 2026-12-01)', () => {
+    it('estimateHasSilverPlusDiscount checks membership, estimate tier, and estimate_data in strict precedence', () => {
+      expect(estimateHasSilverPlusDiscount(EST, { tierLabel: 'Silver' })).toBe(true);
+      expect(estimateHasSilverPlusDiscount(EST, { combinedTier: 'Gold' })).toBe(true);
+      expect(estimateHasSilverPlusDiscount({ ...EST, waveguard_tier: 'Platinum' })).toBe(true);
+      expect(estimateHasSilverPlusDiscount({
+        ...EST,
+        estimate_data: JSON.stringify({ result: { recurring: { tier: 'Gold' } } }),
+      })).toBe(true);
+      expect(estimateHasSilverPlusDiscount(EST, { tierLabel: 'Bronze' })).toBe(false);
+      // Explicit Bronze on estimate overrides stale nested Silver data.
+      expect(estimateHasSilverPlusDiscount({
+        ...EST,
+        waveguard_tier: 'Bronze',
+        estimate_data: JSON.stringify({ result: { recurring: { tier: 'Silver' } } }),
+      })).toBe(false);
+      expect(estimateHasSilverPlusDiscount({ ...EST, waveguard_tier: 'One-Time' })).toBe(false);
+      expect(estimateHasSilverPlusDiscount(EST)).toBe(false);
+    });
+
+    it('Bronze plan member without AutoPay or saved card still receives existing_plan_customer exemption', async () => {
+      mockDbFixtures.customers = { id: 'cust-1', autopay_enabled: false };
+      const p = await resolveRecurringCardPolicyForEstimate({
+        estimate: { ...EST, waveguard_tier: 'Bronze' },
+        membership: { isExistingCustomer: true, tierLabel: 'Bronze' },
+      });
+      expect(p).toEqual({ enforced: true, required: false, exemptReason: 'existing_plan_customer' });
+    });
+
+    it('Silver, Gold, and Platinum estimates lift existing_plan_customer and require a card when no AutoPay or consented card exists', async () => {
+      mockDbFixtures.customers = { id: 'cust-1', autopay_enabled: false };
+      for (const tier of ['Silver', 'Gold', 'Platinum']) {
+        const p = await resolveRecurringCardPolicyForEstimate({
+          estimate: { ...EST, waveguard_tier: tier },
+          membership: { isExistingCustomer: true, tierLabel: tier },
+        });
+        expect(p).toEqual({
+          enforced: true,
+          required: true,
+          exemptReason: null,
+          silverPlusAutopayRequired: true,
+        });
+      }
+    });
+
+    it('Silver+ estimate for existing member with a consented saved card (no explicit AutoPay opt-out) auto-satisfies via saved_method_consented', async () => {
+      mockDbFixtures.customers = { id: 'cust-1', autopay_enabled: false };
+      mockDbFixtures.autopay_log = null;
+      mockFindConsentedChargeableCard.mockResolvedValue({ id: 'pmrow-7', stripe_payment_method_id: 'pm_7' });
+      const p = await resolveRecurringCardPolicyForEstimate({
+        estimate: { ...EST, waveguard_tier: 'Silver' },
+        membership: { isExistingCustomer: true, tierLabel: 'Silver' },
+      });
+      expect(p).toEqual({
+        enforced: true,
+        required: false,
+        exemptReason: 'saved_method_consented',
+        savedMethodRowId: 'pmrow-7',
+        customerId: 'cust-1',
+        silverPlusAutopayRequired: true,
+      });
+    });
+
+    it('Silver+ estimate for member who explicitly turned AutoPay off skips saved_method_consented and demands fresh AutoPay authorization', async () => {
+      mockDbFixtures.customers = { id: 'cust-1', billing_mode: 'per_application', autopay_enabled: false };
+      mockDbFixtures.autopay_log = { event_type: 'autopay_disabled' };
+      mockFindConsentedChargeableCard.mockResolvedValue({ id: 'pmrow-7', stripe_payment_method_id: 'pm_7' });
+
+      const offGatePolicy = await resolveRecurringCardPolicyForEstimate({
+        estimate: { ...EST, waveguard_tier: 'Silver' },
+        membership: { isExistingCustomer: true, tierLabel: 'Silver' },
+      });
+      expect(offGatePolicy).toEqual({
+        enforced: true,
+        required: true,
+        exemptReason: null,
+        silverPlusAutopayRequired: true,
+      });
+      expect(offGatePolicy.autopayDisabled).toBeUndefined();
+      expect(offGatePolicy.afterVisitCard).toBeUndefined();
+
+      // Even with GATE_PAF_EXISTING_CUSTOMERS live, Silver+ requires explicit enrollment (no skipEnrollment marker).
+      process.env.GATE_PAY_AFTER_FIRST_VISIT = 'true';
+      process.env.GATE_PAF_EXISTING_CUSTOMERS = 'true';
+      try {
+        const onGatePolicy = await resolveRecurringCardPolicyForEstimate({
+          estimate: { ...EST, waveguard_tier: 'Gold' },
+          membership: { isExistingCustomer: true, tierLabel: 'Gold' },
+        });
+        expect(onGatePolicy).toEqual({
+          enforced: true,
+          required: true,
+          exemptReason: null,
+          silverPlusAutopayRequired: true,
+        });
+        expect(onGatePolicy.autopayDisabled).toBeUndefined();
+        expect(onGatePolicy.afterVisitCard).toBeUndefined();
+      } finally {
+        delete process.env.GATE_PAY_AFTER_FIRST_VISIT;
+        delete process.env.GATE_PAF_EXISTING_CUSTOMERS;
+      }
+    });
+
+    it('Silver+ estimate keeps autopay_already_active and standing hard exemptions (payer, invoice, commercial, one-time) intact', async () => {
+      mockDbFixtures.customers = { id: 'cust-1', autopay_enabled: true };
+      mockCustomerOnAutopay.mockResolvedValue(true);
+      const active = await resolveRecurringCardPolicyForEstimate({
+        estimate: { ...EST, waveguard_tier: 'Silver' },
+        membership: { isExistingCustomer: true, tierLabel: 'Silver' },
+      });
+      expect(active.exemptReason).toBe('autopay_already_active');
+
+      mockCustomerOnAutopay.mockResolvedValue(false);
+      mockResolveForInvoice.mockResolvedValue({ payerId: 'payer-1' });
+      const payer = await resolveRecurringCardPolicyForEstimate({
+        estimate: { ...EST, waveguard_tier: 'Gold' },
+        membership: { isExistingCustomer: true, tierLabel: 'Gold' },
+      });
+      expect(payer.exemptReason).toBe('payer_billed');
+
+      mockResolveForInvoice.mockResolvedValue(null);
+      const invoice = await resolveRecurringCardPolicyForEstimate({
+        estimate: { ...EST, waveguard_tier: 'Gold' },
+        billByInvoice: true,
+      });
+      expect(invoice.exemptReason).toBe('invoice_mode');
+
+      const oneTime = await resolveRecurringCardPolicyForEstimate({
+        estimate: { ...EST, waveguard_tier: 'Gold' },
+        treatAsOneTime: true,
+      });
+      expect(oneTime.exemptReason).toBe('one_time_card_hold_lane');
+
+      const commercial = applyCommercialManualBillingExemption({
+        enforced: true,
+        required: true,
+        exemptReason: null,
+        silverPlusAutopayRequired: true,
+      }, { commercialManualBilling: true });
+      expect(commercial).toEqual({ enforced: true, required: false, exemptReason: 'commercial_manual_billing' });
     });
   });
 

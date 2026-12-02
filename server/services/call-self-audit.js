@@ -624,7 +624,9 @@ async function runSelfAudit(depsIn = {}) {
   // exists to kill.
   if (calls.length > 0 && audited === 0) breaches.push(`auditor down: 0/${calls.length} sampled calls audited`);
   if (spamFalsePositives > 0) breaches.push(`${spamFalsePositives} spam false positive(s)`);
-  if (fieldRate > FIELD_DRIFT_ALERT) breaches.push(`field disagreement ${(fieldRate * 100).toFixed(1)}% (baseline ${(BASELINE_DISAGREE_RATE * 100).toFixed(0)}%)`);
+  if (fieldRate > FIELD_DRIFT_ALERT) {
+    logger.info(`[self-audit] field disagreement ${(fieldRate * 100).toFixed(1)}% above ${(FIELD_DRIFT_ALERT * 100).toFixed(0)}% baseline (bell suppressed by 2026-12-01 kill-list ruling; call_audit_findings still recorded)`);
+  }
   if (dispositionRate > DISPOSITION_MISMATCH_ALERT) breaches.push(`disposition mismatch ${(dispositionRate * 100).toFixed(1)}%`);
 
   if (breaches.length) {

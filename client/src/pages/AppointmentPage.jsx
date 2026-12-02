@@ -242,6 +242,10 @@ function TechBlock({ tech }) {
         </div>
         {tech.sameAsLastVisit ? (
           <div style={{ fontSize: 14, color: S.body, marginTop: 2 }}>The same technician as your last visit.</div>
+        ) : tech.isNewTechForCustomer && tech.firstName ? (
+          <div style={{ fontSize: 14, color: S.body, marginTop: 2 }}>
+            First visit with {tech.firstName}. Glad to care for your home.
+          </div>
         ) : null}
         <div style={{ fontSize: 14, color: S.body, marginTop: 2 }}>
           On service day we'll text you a live tracking link — watch them arrive in real time.

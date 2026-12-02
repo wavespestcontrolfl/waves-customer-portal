@@ -670,10 +670,14 @@ function makeCommercialGuard(fresh, deps, { logTag, handMessage }) {
 
 // The collaborators every mint resolves BEFORE it opens its transaction.
 function resolveMintDeps(deps) {
+  const bundleUtils = deps.bundleUtils || require('../estimate-pricing-bundle-utils');
   return {
     persistence: deps.persistence || require('../admin-estimate-persistence'),
     pricingAi: deps.pricingAi || require('../customer-pricing-ai'),
-    pricingBundleMatchesEstimateTotals: (deps.bundleUtils || require('../estimate-pricing-bundle-utils')).pricingBundleMatchesEstimateTotals,
+    pricingBundleMatchesEstimateTotals: bundleUtils.pricingBundleMatchesEstimateTotals,
+    planRestartSnapshotMatchesTotals: deps.bundleUtils
+      ? (deps.bundleUtils.planRestartSnapshotMatchesTotals || (() => false))
+      : bundleUtils.planRestartSnapshotMatchesTotals,
     // Route adapter, lazy for the same service→route load-order reason the
     // click-mint cites.
     buildEstimateSendSnapshot: deps.buildEstimateSendSnapshot
@@ -855,7 +859,9 @@ async function mintPricedEstimate(args) {
     strict,
     toPrice: families.map(pricingKeyFor),
     sells: snapshotSells
-      || ((bundle, row) => Boolean(bundle) && mintDeps.pricingBundleMatchesEstimateTotals(bundle, row)),
+      || ((bundle, row, data) => Boolean(bundle)
+        && (mintDeps.pricingBundleMatchesEstimateTotals(bundle, row)
+          || mintDeps.planRestartSnapshotMatchesTotals(bundle, row, data))),
   };
 
   // Single-premises proof BEFORE any URL is handed out (codex GH r4 P1):
@@ -1106,7 +1112,10 @@ async function recomputeOffer(mint, estimateData, propertySeed) {
     returningVisitHistory,
   });
   if (!recomputed?.recomputed) {
-    throw new Error(`${logTag} recompute failed (${recomputed?.reason || 'unknown'})`);
+    throw Object.assign(
+      new Error(`${logTag} recompute failed (${recomputed?.reason || 'unknown'})`),
+      { code: 'recompute_failed' },
+    );
   }
   // The rule's answer, stored where the page and the accept read a waiver; the zero setupFeeQuote frozen below
   // discloses the same "no fee".
@@ -1407,10 +1416,18 @@ async function publishMintedEstimate(mint, { offer, estimateData }) {
   const withSnapshot = await buildEstimateSendSnapshot(created, now, { delivered: false });
   const snapshot = withSnapshot?.sendSnapshot;
   if (!snapshot || snapshot.pricingBundleError) {
-    throw new Error(`${logTag} send snapshot did not freeze pricing${snapshot?.pricingBundleError ? `: ${snapshot.pricingBundleError}` : ''}`);
+    throw Object.assign(
+      new Error(`${logTag} send snapshot did not freeze pricing${snapshot?.pricingBundleError ? `: ${snapshot.pricingBundleError}` : ''}`),
+      { code: 'snapshot_freeze_failed' },
+    );
   }
   if (!sells(snapshot.pricingBundle, created, withSnapshot)) {
-    if (!snapshotSells) throw new Error(`${logTag} send snapshot does not match the minted totals`);
+    if (!snapshotSells) {
+      throw Object.assign(
+        new Error(`${logTag} send snapshot does not match the minted totals`),
+        { code: 'snapshot_totals_mismatch' },
+      );
+    }
     throw new RestartUnavailableError('pricing_unavailable', handMessage);
   }
   await trx('estimates').where({ id: created.id }).update({

@@ -494,7 +494,8 @@ describe('opening the sheet', () => {
 describe('the screen', () => {
   test('shows the note first, then the photos, then the products, and one Complete button', async () => {
     await openSheet();
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Customer', 'Treatment zone map']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Customer']);
+    expect(screen.getByRole('region', { name: 'Tip, blog & zone map' })).toBeTruthy();
     expect(document.querySelectorAll('.tech-visit-footer .tech-visit-complete')).toHaveLength(1);
     expect(screen.getByRole('dialog').querySelector('header h2').textContent).toBe('Complete service');
   });
@@ -1535,7 +1536,7 @@ describe('the one-time lawn condition (a server requirement)', () => {
     await analyze();
     await waitFor(() => expect(footerNote()).toBe('Pick the lawn condition.'));
     expect(completeButton().disabled).toBe(true);
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Lawn condition', 'Customer', 'Treatment zone map']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Lawn condition', 'Customer']);
     fireEvent.click(screen.getByRole('button', { name: 'Good' }));
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();
@@ -1699,10 +1700,16 @@ const lib = (labels) => ({ available: true, groups: [{ id: 'lawn', tips: labels.
 const tipRead = (path) => path.endsWith('/tech-tips');
 const POST = { id: '99999999-9999-4999-8999-999999999999', title: 'Why St. Augustine Thins in Summer', url: 'https://www.wavespestcontrol.com/lawn-care/st-augustine-summer-thinning/' };
 
+const openLawnExtras = async () => {
+  const btn = screen.queryByRole('button', { name: 'Edit Tip, blog & zone map' });
+  if (btn) fireEvent.click(btn);
+};
+
 describe('tips from your tech', () => {
   test('sits after the products, finds a tip by keyword, and sends the pick', async () => {
     tips = lib(['Mow high', 'Dollarweed', 'Sedge']);
     await openSheet();
+    await openLawnExtras();
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Customer', 'Tip for the customer', 'Treatment zone map']);
     fireEvent.change(await screen.findByLabelText('Search tips'), { target: { value: 'sedge' } });
     expect(screen.queryByRole('button', { name: /Mow high/ })).toBeNull();
@@ -1714,6 +1721,7 @@ describe('tips from your tech', () => {
   test('no tip is listed until the tech searches, whatever the note says (owner 2026-10-12)', async () => {
     tips = lib(['Mow high', 'Dollarweed', 'Chinch bugs']);
     await openSheet();
+    await openLawnExtras();
     const listed = () => screen.queryAllByRole('button', { name: /^(Mow high|Dollarweed|Chinch bugs)/ });
     await screen.findByLabelText('Search tips');
     expect(listed()).toHaveLength(0);
@@ -1726,6 +1734,7 @@ describe('tips from your tech', () => {
 
   test('no tip library, no section, and techTips is null', async () => {
     await openSheet();
+    await openLawnExtras();
     expect(screen.queryByLabelText('Search tips')).toBeNull();
     await analyzeAndComplete();
     expect(completeCalls()[0].body.techTips).toBeNull();
@@ -1734,6 +1743,7 @@ describe('tips from your tech', () => {
   test('no "Search tips" label and no "Pick 1 (optional)" hint; the box is reachable by aria-label and one tip still caps at one', async () => {
     tips = lib(['Mow high', 'Sedge']);
     await openSheet();
+    await openLawnExtras();
     const box = await screen.findByLabelText('Search tips');
     expect(box.tagName).toBe('INPUT');
     expect([...document.querySelectorAll('label')].some((l) => l.textContent === 'Search tips')).toBe(false);
@@ -1754,6 +1764,7 @@ describe('tips from your tech', () => {
   test('reads the list again once the assessment settles, and keeps the tip already picked', async () => {
     tips = lib(['Mow high', 'Dollarweed']);
     await openSheet();
+    await openLawnExtras();
     fireEvent.change(await screen.findByLabelText('Search tips'), { target: { value: 'mow' } });
     fireEvent.click(screen.getByRole('button', { name: /Mow high/ }));
     expect(requests.filter((r) => tipRead(r.path))).toHaveLength(1);
@@ -1768,6 +1779,7 @@ describe('tips from your tech', () => {
   test('a re-read that answers unavailable clears the tips (the server would drop the pick)', async () => {
     tips = lib(['Mow high']);
     await openSheet();
+    await openLawnExtras();
     fireEvent.change(await screen.findByLabelText('Search tips'), { target: { value: 'mow' } });
     fireEvent.click(screen.getByRole('button', { name: /Mow high/ }));
     tips = { available: false, groups: [] };
@@ -1780,11 +1792,13 @@ describe('tips from your tech', () => {
 describe('the blog post for the customer', () => {
   test('is offered only while the server says it is available (GATE_REPORT_BLOG_POST), after the tips', async () => {
     await openSheet();
+    await openLawnExtras();
     expect(screen.queryByRole('heading', { name: 'Blog post for the customer' })).toBeNull();
     cleanup();
     tips = lib(['Mow high']);
     blogAnswer = { available: true, posts: [] };
     await openSheet();
+    await openLawnExtras();
     await screen.findByRole('heading', { name: 'Blog post for the customer' });
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Customer', 'Tip for the customer', 'Blog post for the customer', 'Treatment zone map']);
   });
@@ -1793,12 +1807,14 @@ describe('the blog post for the customer', () => {
     blogAnswer = new Error('down');
     await openSheet();
     await analyze();
+    await openLawnExtras();
     expect(screen.queryByRole('heading', { name: 'Blog post for the customer' })).toBeNull();
   });
 
   test('searches the Waves blog, and the pick rides /complete as blogPostId', async () => {
     blogAnswer = (path) => (path.includes('?q=') ? { available: true, posts: [POST] } : { available: true, posts: [] });
     await openSheet();
+    await openLawnExtras();
     fireEvent.change(await screen.findByLabelText('Search the Waves blog'), { target: { value: 'augustine' } });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(POST.title) }));
     expect(screen.getByText('1 picked')).toBeTruthy();
@@ -1809,6 +1825,7 @@ describe('the blog post for the customer', () => {
   test('no "Search the Waves blog" label and no "Pick 1 (optional)" hint; the box is reachable by aria-label', async () => {
     blogAnswer = { available: true, posts: [] };
     await openSheet();
+    await openLawnExtras();
     const box = await screen.findByLabelText('Search the Waves blog');
     expect(box.tagName).toBe('INPUT');
     expect([...document.querySelectorAll('label')].some((l) => l.textContent === 'Search the Waves blog')).toBe(false);
@@ -1818,6 +1835,7 @@ describe('the blog post for the customer', () => {
   test('with no pick, no blogPostId is sent', async () => {
     blogAnswer = { available: true, posts: [] };
     await openSheet();
+    await openLawnExtras();
     await screen.findByRole('heading', { name: 'Blog post for the customer' });
     await analyzeAndComplete();
     expect(completeCalls()[0].body).not.toHaveProperty('blogPostId');
@@ -1827,6 +1845,7 @@ describe('the blog post for the customer', () => {
 describe('the treatment zone map', () => {
   test('is one closed row after the rest with no "Optional" hint; it never blocks Complete', async () => {
     await openSheet();
+    await openLawnExtras();
     const row = screen.getByRole('region', { name: 'Treatment zone map' });
     expect(within(row).queryByText('Optional')).toBeNull();
     expect(screen.queryByRole('dialog', { name: 'Tracer' })).toBeNull();
@@ -1836,6 +1855,7 @@ describe('the treatment zone map', () => {
 
   test('opens the lawn tracer over the sheet for this visit, makes the sheet inert, and marks it saved', async () => {
     await openSheet();
+    await openLawnExtras();
     fireEvent.click(screen.getByRole('button', { name: 'Outline the treated lawn' }));
     const tracer = await screen.findByRole('dialog', { name: 'Tracer' });
     expect(tracer.getAttribute('data-lawn')).toBe('true');

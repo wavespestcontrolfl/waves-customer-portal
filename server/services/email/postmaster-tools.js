@@ -1,8 +1,8 @@
 /**
  * Gmail Postmaster Tools API v2 — daily email deliverability & spam-rate monitor.
  *
- * Read-only, $0 Google API. Checks configured sending domains (default:
- * wavespestcontrol.com) once a day for:
+ * Read-only, $0 Google API. Checks configured sending domains (defaults:
+ * wavespestcontrol.com and news.wavespestcontrol.com) once a day for:
  *   1. Bulk-sender compliance (SPF, DKIM, DMARC alignment, TLS, one-click unsubscribe)
  *      via GET /v2/domains/{domain}/complianceStatus
  *   2. User-reported spam rate over the last 7 inclusive days against Google's 0.3%
@@ -23,7 +23,8 @@ const { cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
 
 const POSTMASTER_API_BASE = 'https://gmailpostmastertools.googleapis.com/v2';
 const POSTMASTER_SCOPE = 'https://www.googleapis.com/auth/postmaster.traffic.readonly';
-const DEFAULT_DOMAIN = 'wavespestcontrol.com';
+const DEFAULT_DOMAINS = Object.freeze(['wavespestcontrol.com', 'news.wavespestcontrol.com']);
+const DEFAULT_DOMAIN = DEFAULT_DOMAINS[0];
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_STATS_PAGES = 10;
 const SPAM_RATE_WARN = 0.001; // 0.1%
@@ -50,12 +51,13 @@ const scopeMissingLogged = new Set();
 const alertKey = (domain) => `postmaster-tools:${domain}`;
 
 function getConfiguredDomains() {
-  const raw = String(process.env.POSTMASTER_DOMAINS || DEFAULT_DOMAIN);
-  const domains = raw
+  const raw = process.env.POSTMASTER_DOMAINS;
+  if (!raw || !String(raw).trim()) return [...DEFAULT_DOMAINS];
+  const domains = String(raw)
     .split(',')
     .map((d) => d.trim().toLowerCase())
     .filter(Boolean);
-  return domains.length ? [...new Set(domains)] : [DEFAULT_DOMAIN];
+  return domains.length ? [...new Set(domains)] : [...DEFAULT_DOMAINS];
 }
 
 function isAuthStatus(status) {
@@ -543,6 +545,8 @@ async function runDailyPostmasterCheck(options = {}) {
 module.exports = {
   POSTMASTER_API_BASE,
   POSTMASTER_SCOPE,
+  DEFAULT_DOMAIN,
+  DEFAULT_DOMAINS,
   SPAM_RATE_WARN,
   SPAM_RATE_CRITICAL,
   alertKey,

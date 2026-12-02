@@ -2,7 +2,7 @@
  * The 1-10 rating (rate page score/submit, portal satisfaction POST) is
  * retired (owner ruling 2026-09-29). This pins that nothing still calls the
  * removed endpoints, and that the history readers of the rows they used to
- * write keep working with no new rows (badges.js, the admin CSAT/NPS reads,
+ * write keep working with no new rows (the admin CSAT/NPS reads,
  * the customer sentiment map) — those tables/columns stay; they just stop
  * growing.
  */
@@ -39,11 +39,6 @@ describe('nothing calls the retired rating endpoints', () => {
 
 describe('history readers survive with no new rating rows', () => {
   const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
-
-  test('badges.js: review_rockstar is a plain .some() over whatever rows exist — an empty history is simply not earned', () => {
-    expect(read('server/routes/badges.js')).toMatch(/earned\.review_rockstar = satisfaction\.some\(s => s\.directed_to_review\)/);
-    expect([].some((s) => s.directed_to_review)).toBe(false);
-  });
 
   test('admin CSAT/NPS reads wrap their queries and treat zero responses as null, not an error', () => {
     const dash = read('server/routes/admin-dashboard.js');

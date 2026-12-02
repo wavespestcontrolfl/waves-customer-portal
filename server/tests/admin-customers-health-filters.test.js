@@ -85,3 +85,19 @@ test('list rows carry stored coordinates as numbers and null when not located', 
   expect(tech).not.toHaveProperty('lat');
   expect(tech).not.toHaveProperty('lng');
 });
+
+test('homeNotes filter targets missing or present home_notes and is stripped for technicians', () => {
+  const missingSql = compile({ homeNotes: 'missing' }).sql;
+  expect(missingSql).toContain('not exists');
+  expect(missingSql).toContain('from "home_notes"');
+  expect(missingSql).toContain("COALESCE(TRIM(home_notes.body), '') <> ''");
+
+  const hasSql = compile({ homeNotes: 'has' }).sql;
+  expect(hasSql).toContain('exists (select 1 from "home_notes"');
+  expect(hasSql).not.toContain('not exists');
+
+  expect(compile({ homeNotes: 'bogus' }).sql).not.toContain('home_notes');
+  const sanitized = helpers.techSafeListFilters({ search: 'sample', homeNotes: 'missing' });
+  expect(sanitized).not.toHaveProperty('homeNotes');
+  expect(compile(sanitized).sql).not.toContain('home_notes');
+});

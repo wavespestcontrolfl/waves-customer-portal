@@ -41,6 +41,11 @@ export function autoActionNote(email) {
   const action = String(email?.auto_action || "");
   if (classification === "marketing_newsletter") return newsletterActionNote(action);
   if (classification === "spam") return spamActionNote(action);
+  if (classification === "regulatory") {
+    if (action === "regulatory_alerted") return { text: "Owner alerted", needsReview: false };
+    if (action === "regulatory_alert_pending") return { text: "Alert retrying", needsReview: true };
+    return null;
+  }
   const label = AUTO_ACTION_LABELS[classification];
   if (!label) return null;
   if (classification === "vendor_invoice" && !email.expense_id) {

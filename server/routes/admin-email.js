@@ -22,6 +22,18 @@ const MAX_PAGE_LIMIT = 200;
 // known-vendor-domain class email-sync stores at insert, which stays until
 // (or if) the background classifier replaces it.
 const VENDOR_CLASSES = ['vendor', 'vendor_invoice', 'vendor_communication'];
+// Owner ruling 2026-12-01 ("build all"): Business & Billing view surfaces
+// vendor, invoice, and government/regulatory notices without GitHub CI noise,
+// spam, or marketing newsletters.
+const BUSINESS_BILLING_CLASSES = ['vendor', 'vendor_invoice', 'vendor_communication', 'regulatory'];
+
+function applyBusinessBillingFilter(query) {
+  let q = query.whereIn('classification', BUSINESS_BILLING_CLASSES);
+  if (typeof q.whereRaw === 'function') {
+    q = q.whereRaw("LOWER(COALESCE(from_address, '')) !~ '@github\\.com([>\\s]|$)'");
+  }
+  return q;
+}
 // "Today" is the Eastern day: the server runs in UTC, where local midnight
 // is 8 PM (EDT) or 7 PM (EST) the evening before.
 const etMidnight = () => parseETDateTime(`${etDateString()}T00:00:00`);
@@ -174,6 +186,7 @@ router.get('/inbox', async (req, res) => {
 
     if (category === 'unread') query = query.where('is_read', false);
     else if (category === 'starred') query = query.where('is_starred', true);
+    else if (category === 'business') query = applyBusinessBillingFilter(query);
     else if (category === 'vendor') query = query.whereIn('classification', VENDOR_CLASSES);
     else if (category === 'leads') query = query.where('classification', 'lead_inquiry');
     else if (category === 'invoices') query = query.where('classification', 'vendor_invoice');
@@ -635,6 +648,8 @@ router.get('/stats', async (req, res) => {
       .where({ is_archived: false })
       .whereIn('classification', VENDOR_CLASSES)
       .count('* as count');
+    const [business] = await applyBusinessBillingFilter(db('emails').where({ is_archived: false }))
+      .count('* as count');
     const [starred] = await db('emails').where({ is_starred: true, is_archived: false }).count('* as count');
 
     const [todayCount] = await db('emails').where('received_at', '>=', etMidnight()).count('* as count');
@@ -644,6 +659,7 @@ router.get('/stats', async (req, res) => {
       unread: parseInt(unread.count),
       total: parseInt(total.count),
       vendor: parseInt(vendor.count),
+      business: parseInt(business.count),
       starred: parseInt(starred.count),
       today: parseInt(todayCount.count),
       quarantined: parseInt(quarantined.count),

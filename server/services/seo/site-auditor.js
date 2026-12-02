@@ -84,6 +84,52 @@ function collectSchemaTypes(schema, out = new Set()) {
   return out;
 }
 
+function normalizeAuditUrl(raw, fallback = '') {
+  const value = raw || fallback;
+  try {
+    const u = new URL(value);
+    return `${u.origin}${u.pathname.replace(/\/+$/, '') || '/'}`.toLowerCase();
+  } catch {
+    return String(value || '').replace(/\/+$/, '').toLowerCase();
+  }
+}
+
+function isRedirectDuplicate(statusCode, requestedUrl, finalUrl, seenFinalUrls, scheduledNormalizedUrls) {
+  if (statusCode < 200 || statusCode >= 300 || !finalUrl) return false;
+  const normRequested = normalizeAuditUrl(requestedUrl);
+  const normFinal = normalizeAuditUrl(finalUrl);
+  return normFinal !== normRequested && (seenFinalUrls.has(normFinal) || scheduledNormalizedUrls.has(normFinal));
+}
+
+function buildSiteAuditPages(sitemapUrls, servicePages, blogPages, siteUrl, classifyUrlType) {
+  const pageMap = new Map();
+  const pageBySlug = new Map();
+  const addPage = (page) => {
+    if (!page.url || pageMap.has(page.url)) return;
+    pageMap.set(page.url, page);
+    try {
+      const segs = new URL(page.url).pathname.split('/').filter(Boolean);
+      const tail = segs[segs.length - 1]?.toLowerCase();
+      if (tail && !pageBySlug.has(tail)) pageBySlug.set(tail, page);
+    } catch { /* ignore */ }
+  };
+  sitemapUrls.forEach((url) => addPage({ url, type: classifyUrlType(url), keyword: null, city: null }));
+  servicePages.forEach((p) => addPage({ url: new URL(p, siteUrl).toString(), type: 'service_page', keyword: null, city: null }));
+  blogPages.forEach((p) => {
+    if (!p.slug) return;
+    const cleanSlug = p.slug.replace(/^\/+|\/+$/g, '');
+    const existing = pageBySlug.get(cleanSlug.toLowerCase());
+    if (existing) {
+      existing.keyword = existing.keyword || p.keyword;
+      existing.city = existing.city || p.city;
+      existing.blogPostId = existing.blogPostId || p.id;
+      return;
+    }
+    addPage({ url: new URL(`/${cleanSlug}/`, siteUrl).toString(), type: 'blog', keyword: p.keyword, city: p.city, blogPostId: p.id });
+  });
+  return Array.from(pageMap.values());
+}
+
 class SiteAuditor {
   async discoverUrlsFromSitemaps(siteUrl) {
     const roots = [
@@ -148,10 +194,14 @@ class SiteAuditor {
   classifyUrlType(url) {
     try {
       const path = new URL(url).pathname.toLowerCase();
-      if (path === '/' || path.includes('pest-control') || path.includes('lawn-care') || path.includes('mosquito') || path.includes('termite') || path.includes('rodent') || path.includes('tree-and-shrub')) {
+      const segments = path.split('/').filter(Boolean);
+      if (segments.length === 0) return 'service_page';
+      // Category-nested paths like /pest-control/<blog-slug>/ or /lawn-care/<blog-slug>/
+      // are blog articles (BlogPosting schema), not top-level service pages.
+      if (segments.length === 1 && (path.includes('pest-control') || path.includes('lawn-care') || path.includes('mosquito') || path.includes('termite') || path.includes('rodent') || path.includes('tree-and-shrub'))) {
         return 'service_page';
       }
-      if (path.includes('blog') || path.split('/').filter(Boolean).length >= 1) return 'blog';
+      if (path.includes('blog') || segments.length >= 1) return 'blog';
     } catch { /* ignore */ }
     return 'landing';
   }
@@ -241,26 +291,15 @@ class SiteAuditor {
         .select('id', 'title', 'slug', 'content', 'content_html', 'keyword', 'city');
       const blogPages = await blogQuery;
       const servicePages = isDefaultDomain ? [
-        '/pest-control-bradenton-fl/', '/pest-control-sarasota-fl/', '/lawn-care/', '/mosquito-control/',
-        '/termite-control/', '/rodent-control/', '/tree-and-shrub/', '/',
+        '/pest-control-bradenton-fl/', '/pest-control-sarasota-fl/', '/lawn-care/',
+        '/termite-control/', '/rodent-control/', '/',
       ] : ['/'];
 
-      const pageMap = new Map();
-      const addPage = (page) => {
-        if (!page.url || pageMap.has(page.url)) return;
-        pageMap.set(page.url, page);
-      };
-
       const sitemapUrls = await this.discoverUrlsFromSitemaps(siteUrl);
-      sitemapUrls.forEach((url) => addPage({ url, type: this.classifyUrlType(url), keyword: null, city: null }));
-      servicePages.forEach(p => addPage({ url: new URL(p, siteUrl).toString(), type: 'service_page', keyword: null, city: null }));
-      blogPages.forEach(p => {
-        if (!p.slug) return;
-        addPage({ url: new URL(`/${p.slug.replace(/^\/+|\/+$/g, '')}/`, siteUrl).toString(), type: 'blog', keyword: p.keyword, city: p.city, blogPostId: p.id });
-      });
-
       const maxPages = parseInt(process.env.SEO_SITE_AUDIT_MAX_PAGES || '250', 10);
-      const allPages = Array.from(pageMap.values()).slice(0, maxPages);
+      const allPages = buildSiteAuditPages(sitemapUrls, servicePages, blogPages, siteUrl, (url) => this.classifyUrlType(url)).slice(0, maxPages);
+      const scheduledNormalizedUrls = new Set(allPages.map((p) => normalizeAuditUrl(p.url)));
+      const seenFinalUrls = new Set();
 
       const auditResults = [];
       let pagesAttempted = 0;
@@ -295,17 +334,27 @@ class SiteAuditor {
           let html = '';
           let statusCode = 200;
           let responseTime = 0;
+          let finalUrl = page.url;
 
           try {
             const start = Date.now();
             const res = await fetch(page.url, { redirect: 'follow', signal: AbortSignal.timeout(10000) });
             responseTime = Date.now() - start;
             statusCode = res.status;
+            finalUrl = res.url;
             html = await res.text();
           } catch (fetchErr) {
             statusCode = 0;
             logger.warn(`Fetch failed for ${page.url}: ${fetchErr.message}`);
           }
+
+          if (isRedirectDuplicate(statusCode, page.url, finalUrl, seenFinalUrls, scheduledNormalizedUrls)) {
+            // Skip duplicate audit when an old root URL 301-redirects to a canonical URL already in this audit.
+            pagesAttempted++;
+            await reportProgress(pagesAttempted === allPages.length);
+            continue;
+          }
+          seenFinalUrls.add(normalizeAuditUrl(finalUrl, page.url));
 
           const audit = await this.auditPage(page.url, html, statusCode, responseTime, page.keyword, page.city, page.type, siteUrl);
 
@@ -353,7 +402,7 @@ class SiteAuditor {
         total_warning_issues: auditResults.reduce((s, r) => s + r.issue_count_warning, 0),
         avg_health_score: avgScore,
         pages_with_broken_links: auditResults.filter(r => r.broken_links_count > 0).length,
-        pages_missing_schema: auditResults.filter(r => !r.has_local_business_schema && r.url.includes('pest-control')).length,
+        pages_missing_schema: auditResults.filter(r => this.parseIssues(r.schema_missing).includes('LocalBusiness')).length,
         pages_thin_content: auditResults.filter(r => r.thin_content_flag).length,
         pages_missing_meta_description: auditResults.filter(r => !r.meta_description).length,
         pages_with_duplicate_titles: duplicateTitles.reduce((s, g) => s + g.urls.length, 0),

@@ -381,7 +381,7 @@ describe('conversion-adjustments-sync candidate detection', () => {
     });
   });
 
-  test('detects RETRACTION for disqualified and NON_ENGAGED_LEAD_STATUSES leads using qualified lead conversion action ID', async () => {
+  test('detects RETRACTION for disqualified and junk NON_ENGAGED_LEAD_STATUSES leads (excluding handled online bookings)', async () => {
     dbState.uploads = [
       {
         id: 'u-disq',
@@ -431,6 +431,18 @@ describe('conversion-adjustments-sync candidate detection', () => {
         payload_summary: {},
         updated_at: '2026-11-20T12:00:00Z',
       },
+      {
+        id: 'u-handled',
+        conversion_type: 'qualified_lead',
+        transaction_id: 'waves_qualified_lead:l-5',
+        event_timestamp: '2026-11-20T12:00:00Z',
+        conversion_value: null,
+        currency: 'USD',
+        lead_id: 'l-5',
+        status: 'sent',
+        payload_summary: {},
+        updated_at: '2026-11-20T12:00:00Z',
+      },
     ];
 
     dbState.leads = [
@@ -438,6 +450,7 @@ describe('conversion-adjustments-sync candidate detection', () => {
       { id: 'l-2', status: 'spam', deleted_at: null, updated_at: '2026-11-24T11:00:00Z' },
       { id: 'l-3', status: 'cancelled', deleted_at: null, updated_at: '2026-11-24T12:00:00Z' },
       { id: 'l-4', status: 'won', deleted_at: null, updated_at: '2026-11-24T13:00:00Z' },
+      { id: 'l-5', status: 'handled', deleted_at: null, updated_at: '2026-11-24T14:00:00Z' },
     ];
 
     const candidates = await syncService.findConversionAdjustmentCandidates({ now: NOW, knex: mockDb });

@@ -425,6 +425,44 @@ export function Chip({ label, pressed, onClick, className, disabled }) {
   );
 }
 
+// Unit-appropriate 1-tap preset amounts (zero keypad typing on routine fills).
+export const QUICK_AMOUNTS_BY_UNIT = Object.freeze({
+  gal: [0.5, 1, 2, 3],
+  fl_oz: [1, 2, 4, 8],
+  oz: [1, 2, 4, 8],
+  lb: [1, 2, 5, 10],
+  block: [1, 2, 4, 8],
+  bait: [1, 2, 4, 8],
+  each: [1, 2, 4, 8],
+  unit: [1, 2, 4, 8],
+});
+
+export function quickAmountsForUnit(unit) {
+  return QUICK_AMOUNTS_BY_UNIT[String(unit || '').toLowerCase()] || [];
+}
+
+function QuickAmountChips({ unit, value, disabled, onPick }) {
+  const presets = quickAmountsForUnit(unit);
+  if (!presets.length) return null;
+  const labelUnit = unitLabel(unit);
+  return (
+    <div className="tech-quick-amounts" role="group" aria-label={`Quick amounts in ${labelUnit || 'units'}`}>
+      {presets.map((preset) => {
+        const text = String(preset);
+        return (
+          <Chip
+            key={text}
+            disabled={disabled}
+            label={`${text} ${labelUnit}`.trim()}
+            pressed={String(value ?? '').trim() === text}
+            onClick={() => onPick(text)}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 // "How much?" and its unit chips: the amount a row records, in the units its
 // measure allows (lib/fast-complete-products.js: never mL).
 export function AmountEntry({ id, row, locked, inputRef, onChange }) {
@@ -450,6 +488,7 @@ export function AmountEntry({ id, row, locked, inputRef, onChange }) {
           ))}
         </div>
       </div>
+      <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} disabled={locked} onPick={(totalAmount) => onChange({ totalAmount })} />
     </div>
   );
 }
@@ -485,6 +524,7 @@ export function AmountRow({ row, rate, onChange }) {
           {UNIT_CHOICES[row.dimension].map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
         </select>
       </div>
+      <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} onPick={(totalAmount) => onChange({ totalAmount, amountPicked: true })} />
       {rate.rateUnit ? (
         <div className="tech-visit-amount-row">
           <label htmlFor={rateId} className="tech-visit-amount-label">{`${row.name} rate`}</label>

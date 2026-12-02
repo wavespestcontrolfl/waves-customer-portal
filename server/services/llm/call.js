@@ -634,9 +634,8 @@ const GEMINI_BLOCK_FINISHES = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PRO
 // turned off. A caller's `thinkingLevel` rides generationConfig.thinkingConfig;
 // anything else is ignored with a warning so a typo never fails the leg.
 const GEMINI_THINKING_LEVELS = new Set(['LOW', 'MEDIUM', 'HIGH']);
-const GEMINI_CACHED_CONTENT_RE = /^cachedContents\/[A-Za-z0-9._-]+$/;
 
-function geminiRequest({ system, text, images, audio = [], jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel, cachedContent }) {
+function geminiRequest({ system, text, images, audio = [], jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel }) {
   const parts = [...audio.map(toGeminiAudio), ...withImageLabels(images, toGeminiImage, (label) => ({ text: label })), { text: text || '' }];
   const generationConfig = { temperature, maxOutputTokens: maxTokens };
   if (jsonMode) generationConfig.response_mime_type = 'application/json';
@@ -647,15 +646,7 @@ function geminiRequest({ system, text, images, audio = [], jsonMode, jsonSchema,
     else logger.warn(`[llm] Gemini thinkingLevel "${thinkingLevel}" ignored (LOW | MEDIUM | HIGH)`);
   }
   const body = { contents: [{ parts }], generationConfig };
-  if (typeof cachedContent === 'string' && GEMINI_CACHED_CONTENT_RE.test(cachedContent)) {
-    // Gemini API forbids sending systemInstruction alongside cachedContent (already baked into the cache).
-    body.cachedContent = cachedContent;
-  } else {
-    if (cachedContent != null && cachedContent !== '') {
-      logger.warn('[llm] Gemini cachedContent ignored (expected cachedContents/<id>)');
-    }
-    if (system) body.systemInstruction = { parts: [{ text: system }] };
-  }
+  if (system) body.systemInstruction = { parts: [{ text: system }] };
   return body;
 }
 
@@ -688,7 +679,7 @@ function geminiEnvelopeError(data, maxTokens = null) {
   return null;
 }
 
-async function callGemini({ model, system, text, images = [], audio = [], jsonMode = true, jsonSchema, maxTokens = 2048, temperature = 0.2, thinkingLevel, cachedContent, timeoutMs, signal, laneId, promptVersion, policyLabel } = {}) {
+async function callGemini({ model, system, text, images = [], audio = [], jsonMode = true, jsonSchema, maxTokens = 2048, temperature = 0.2, thinkingLevel, timeoutMs, signal, laneId, promptVersion, policyLabel } = {}) {
   const key = geminiKey();
   if (!key) return { ok: false, reason: 'no_key' };
   const base = { provider: 'gemini', requestedModel: model, laneId, promptVersion, policyLabel };
@@ -697,7 +688,7 @@ async function callGemini({ model, system, text, images = [], audio = [], jsonMo
     const resp = await fetch(geminiUrl(model), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify(geminiRequest({ system, text, images, audio, jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel, cachedContent })),
+      body: JSON.stringify(geminiRequest({ system, text, images, audio, jsonMode, jsonSchema, maxTokens, temperature, thinkingLevel })),
       ...abortAfter(timeoutMs, signal),
     });
     if (!resp.ok) {
@@ -858,27 +849,18 @@ async function callAnthropic({ model, system, text, images = [], documents = [],
  * OpenAI/Gemini routes.
  * payload: { system, text, images, documents, audio (Gemini only: [{ mimeType, data }], base64),
  *            jsonMode, jsonSchema, maxTokens, tools, temperature,
- *            thinkingLevel (Gemini), cachedContent (Gemini: cachedContents/<id>; omits
- *            systemInstruction when set), reasoningEffort (OpenAI), cacheTtl (Anthropic: '1h'
+ *            thinkingLevel (Gemini), reasoningEffort (OpenAI), cacheTtl (Anthropic: '1h'
  *            caches the system prompt for an hour, else 5 minutes), anthropicClient, laneId,
  *            promptVersion } (`anthropicClient` supports
  *            existing injected clients and deterministic tests without bypassing
  *            the router; laneId / promptVersion only label the call-ledger row).
  */
-function geminiOnlyPayloadError(args, provider) {
-  if (provider === PROVIDER.GEMINI) return null;
-  if (args.audio) return 'unsupported_audio_provider';
-  if (args.cachedContent) return 'unsupported_cached_content_provider';
-  return null;
-}
-
 async function dispatch(route, payload = {}) {
   if (!route || !route.provider || !route.model) return { ok: false, reason: 'no_route' };
   const args = { model: route.model, ...payload };
-  // `audio` and `cachedContent` are Gemini-only fields. Every other adapter
-  // would drop them and answer without the clip or cached context.
-  const geminiOnlyError = geminiOnlyPayloadError(args, route.provider);
-  if (geminiOnlyError) return { ok: false, reason: geminiOnlyError };
+  // `audio` is a Gemini-only field. Every other adapter would drop it and
+  // answer from the prompt alone, as if it had heard the clip.
+  if (args.audio && route.provider !== PROVIDER.GEMINI) return { ok: false, reason: 'unsupported_audio_provider' };
   switch (route.provider) {
     case PROVIDER.OPENAI: return callOpenAI(args);
     case PROVIDER.GEMINI:
@@ -1002,7 +984,6 @@ function modelSupportsPayload(route, payload) {
 function canRouteServePayload(route, payload = {}) {
   if (!route?.provider || !route.model) return false;
   if (payload.audio && route.provider !== 'gemini') return false;
-  if (payload.cachedContent && route.provider !== 'gemini') return false;
   if (payload.tools?.length && route.provider !== 'anthropic') return false;
   if (!modelSupportsPayload(route, payload)) return false;
   const check = PROVIDER_CAN_SERVE[route.provider];

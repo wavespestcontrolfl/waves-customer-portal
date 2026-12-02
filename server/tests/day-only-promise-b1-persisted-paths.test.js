@@ -212,6 +212,7 @@ describe('persist and replay paths are accounted for', () => {
   const KNOWN = {
     'services/appointment-reminders.js': 'WRITER: queueHeldNoticeContacts stores promiseMetaOf(metaExtra); the scheduler replay applies promiseMetaOf(claimMeta)',
     'services/call-visit-recipient.js': 'WRITER: queueDeferred stores the visit-only text\'s day promise (the same marker as the holder\'s text); the scheduler replay applies promiseMetaOf(claimMeta) and the registry rechecks it with dayPromiseStillValid',
+    'services/rain-out-batch.js': 'WRITER + REPLAY: queueDeferredBatchSms stores promiseMetaOf(dayMeta) and promised_window_unknown; replayDeferredBatchSms replays promiseMetaOf(meta) and promisedWindowUnknown; deferred-replay-registry rechecks with dayPromiseStillValid',
     'services/scheduler.js': 'REPLAY: the one reader of those rows; spreads promiseMetaOf(claimMeta) into the replayed send',
     'services/call-recording-processor.js': 'NO CHANGE: the AI call agent\'s booking confirmation is the customer\'s own pick, never day-only',
     'services/recipient-optin.js': 'NO CHANGE: the opt-in ask promises no visit time',
@@ -251,9 +252,10 @@ describe('persist and replay paths are accounted for', () => {
     // the bounced MOVE notice's recovery (GATE_DAY_ONLY_PROMISE part B2) is the same chokepoint, no second mechanism
     expect(reminders).toMatch(/async function deliverBouncedMoveNoticeEmail[\s\S]*?revalidateDelayedDaySend\(/);
     expect(reminders.match(/async function deliverBouncedMoveNoticeEmail[\s\S]*?\n}\n/)[0]).not.toMatch(/dayOnlyNow\(|dayOnlySendDecision\(|dayOnlyMoveDecision\(/);
-    // the morning replay of queued contacts, via the registry's recheck
+    // the morning replay of queued contacts and batch rain-out texts, via the registry's recheck
     const registry = read('services/messaging/deferred-replay-registry.js');
     expect(registry).toMatch(/appointment_notice_contact_deferred: \{[\s\S]*?dayPromiseStillValid\(meta\)/);
+    expect(registry).toMatch(/rain_out_batch_deferred: \{[\s\S]*?dayPromiseStillValid\(meta\)/);
     expect(registry).toMatch(/async function dayPromiseStillValid[\s\S]*?revalidateDelayedDaySend\(/);
     // the chokepoint is the only caller of the shared decision for a delayed send: no inline dayOnlyNow in either path
     expect(reminders.match(/async function recoverBouncedNotice[\s\S]*?\n}\n/)[0]).not.toMatch(/dayOnlyNow\(/);
@@ -295,6 +297,7 @@ describe('persist and replay paths are accounted for', () => {
     const DECIDED = new Set([
       'services/time-promise.js', // defines promiseMetaOf
       'services/appointment-reminders.js', // writer (queueHeldNoticeContacts), bounce recovery (isDayPromise)
+      'services/rain-out-batch.js', // writer (queueDeferredBatchSms) + replay (replayDeferredBatchSms); registry recheck calls dayPromiseStillValid
       'services/scheduler.js', // replay: applies promiseMetaOf(claimMeta); its recheck is the registry's (above)
     ]);
     const users = files(SERVER)
