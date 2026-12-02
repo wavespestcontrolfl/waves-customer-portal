@@ -343,6 +343,26 @@ function formatViolation(v) {
   return `${where}  blocks nested ${v.score} deep (max ${v.max})${tail}`;
 }
 
+function parseAcceptedList(raw) {
+  return new Set(
+    String(raw || '')
+      .split(',')
+      .map((s) => s.trim().replace(/^\.\//, ''))
+      .filter(Boolean),
+  );
+}
+
+function isAcceptedViolation(v, acceptedSet) {
+  if (!acceptedSet || acceptedSet.size === 0 || !v) return false;
+  const file = String(v.file || '').replace(/^\.\//, '');
+  const candidates = [
+    `${file}:${v.name || ''}`,
+    `${file}:${v.key || ''}`,
+    `${file}:${v.line || ''}`,
+  ];
+  return candidates.some((c) => acceptedSet.has(c));
+}
+
 module.exports = {
   HINT,
   WARN_NOTE,
@@ -366,4 +386,6 @@ module.exports = {
   baseScoreMap,
   classifyViolations,
   formatViolation,
+  parseAcceptedList,
+  isAcceptedViolation,
 };
