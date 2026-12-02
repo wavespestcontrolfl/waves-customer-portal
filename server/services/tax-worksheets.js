@@ -325,21 +325,25 @@ function recordLeftOut(leftOut, channel, amount) {
 function accumulatePayee(bucket, r, amount, channel, text) {
   const { name, identified } = payeeOfRow(r);
   const key = identified ? payeeKey(name) : `unresolved:${r.expense_id}`;
-  const p = bucket.get(key) || { key, name, unresolved: !identified, total: 0, count: 0, channels: [], lines: [], payments: [] };
+  const p = bucket.get(key) || {
+    key, name, unresolved: !identified, total: 0, count: 0, channels: [], lines: [], payments: [], _line17Evidence: [],
+  };
   p.total = round2(p.total + amount);
   p.count += 1;
   if (!p.channels.includes(channel)) p.channels.push(channel);
   if (!p.lines.includes(r.line)) p.lines.push(r.line);
+  if (r.line === '17') {
+    p._line17Evidence.push([r.category, r.vendor_name, r.description, r.bank_text, r.bank_original, text].filter(Boolean).join(' '));
+  }
   p.payments.push({ expense_id: r.expense_id, date: r.date, amount, channel, line: r.line, category: r.category, text });
   bucket.set(key, p);
 }
 
-function classifyLine17Service(payments) {
+function classifyLine17Service(evidenceList, displayName) {
   let hasAttorney = false;
   let hasAmbiguous = false;
-  for (const p of payments) {
-    if (p.line !== '17') continue;
-    const sample = `${p.category || ''} ${p.text || ''}`;
+  for (const baseSample of evidenceList) {
+    const sample = displayName ? `${baseSample} ${displayName}` : baseSample;
     // Explicit attorney/law-firm evidence always takes precedence even when
     // the memo mentions tax returns or accounting matters.
     if (ATTORNEY_LEGAL_RE.test(sample)) {
@@ -353,7 +357,7 @@ function classifyLine17Service(payments) {
 
 function finalizePayees(bucket, { formType, box, threshold, trackingByKey }) {
   return [...bucket.values()]
-    .map((p) => {
+    .map(({ _line17Evidence, ...p }) => {
       const tracking = normalizeTrackingRow(trackingByKey.get(`${formType}:${p.key}`));
       const directTotal = round2(p.payments
         .filter((item) => !THIRD_PARTY_APP_CHANNELS.has(item.channel))
@@ -367,7 +371,9 @@ function finalizePayees(bucket, { formType, box, threshold, trackingByKey }) {
           .reduce((sum, item) => sum + item.amount, 0))
         : 0;
       const reportableTotal = round2(p.total - extraAppReviewTotal);
-      const line17 = formType === '1099-NEC' ? classifyLine17Service(p.payments) : { hasAttorney: false, hasAmbiguous: false };
+      const line17 = formType === '1099-NEC'
+        ? classifyLine17Service(_line17Evidence, tracking.display_name)
+        : { hasAttorney: false, hasAmbiguous: false };
       const corpFlagged = tracking.w9_status === 'exempt_corp' || ['s_corp', 'c_corp'].includes(tracking.entity_type);
       // Attorneys / legal services on line 17 are never corp-exempt; incorporated
       // accountants/CPAs on line 17 can be marked corp-exempt, and generic line 17

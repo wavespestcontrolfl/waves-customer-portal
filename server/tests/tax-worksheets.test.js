@@ -295,8 +295,8 @@ describe('1099 list', () => {
       // Venmo payment on line 21 + tiny direct line 11 payment keeps Venmo out of reportableTotal.
       row({ expense_id: 'v1', amount: 2400, payment_method: 'ach', vendor_name: 'Venmo to Sam Repair', bank_text: 'Venmo to Sam Repair', line: '21', category: 'Repairs' }),
       row({ expense_id: 'v2', amount: 1, payment_method: 'ach', vendor_name: 'Zelle money sent to Sam Repair', bank_text: 'Zelle money sent to Sam Repair', line: '11', category: 'Contract Labor' }),
-      // Law firm on line 17 is never corp-exempt even when memo mentions tax return; CPA firm on line 17 can be corp-exempt.
-      row({ expense_id: 'l1', amount: 2500, vendor_name: 'Zelle money sent to River Law PC', bank_text: 'River Law PC tax return representation', line: '17', category: 'Legal' }),
+      // Law firm on line 17 is never corp-exempt even when bank_text is generic Check 1042 or memo mentions tax return; CPA firm on line 17 can be corp-exempt.
+      row({ expense_id: 'l1', amount: 2500, payment_method: 'check', vendor_name: 'River Law PC', description: 'Attorney fees for tax return review', bank_text: 'Check 1042', line: '17', category: 'Legal & Professional' }),
       row({ expense_id: 'c1', amount: 2600, vendor_name: 'Zelle money sent to Harbor CPA PC', bank_text: 'Zelle money sent to Harbor CPA PC', line: '17', category: 'Accounting & CPA' }),
     ], [
       { form_type: '1099-NEC', payee_key: 'acme studio llc', entity_type: 's_corp', w9_status: 'exempt_corp', display_name: 'Acme Studio Inc.' },
