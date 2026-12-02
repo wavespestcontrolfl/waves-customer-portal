@@ -174,9 +174,12 @@ describe('PUT bermuda-removal', () => {
 });
 
 describe('GET turf-profile payload', () => {
-  const profile = { id: 'p1', grass_type: 'zoysia', bermuda_removal: true, bermuda_removal_set_by: 'tech-1', bermuda_removal_set_at: new Date() };
+  const profile = {
+    id: 'p1', grass_type: 'zoysia', bermuda_removal: true, bermuda_removal_set_by: 'tech-1', bermuda_removal_set_at: new Date(),
+    other_grasses: ['carpetgrass'], virus_streaks_suspected: true,
+  };
 
-  test('gate off: the old payload (no bermuda columns, no availability flag)', async () => {
+  test('gate off: the old payload (no bermuda or retired lawn-limit columns, no availability flag)', async () => {
     delete process.env.GATE_LAWN_BERMUDA_REMOVAL;
     fakeDb({ profile });
     const body = (await call(getHandler, {})).json.mock.calls[0][0];
@@ -184,14 +187,16 @@ describe('GET turf-profile payload', () => {
     expect(body).not.toHaveProperty('bermudaRemovalAvailable');
   });
 
-  test('gate on, admin: the columns and the availability flag ride along', async () => {
+  test('gate on, admin: bermuda columns ride along, retired lawn-limit columns stay stripped', async () => {
     fakeDb({ profile });
     const body = (await call(getHandler, {})).json.mock.calls[0][0];
     expect(body.profile.bermuda_removal).toBe(true);
+    expect(body.profile).not.toHaveProperty('other_grasses');
+    expect(body.profile).not.toHaveProperty('virus_streaks_suspected');
     expect(body.bermudaRemovalAvailable).toBe(true);
   });
 
-  test('gate on, technician: the old payload, so the switch never shows', async () => {
+  test('gate on, technician: bermuda and retired lawn-limit columns stay stripped', async () => {
     fakeDb({ profile });
     const body = (await call(getHandler, { techRole: 'technician' })).json.mock.calls[0][0];
     expect(Object.keys(body.profile).sort()).toEqual(['grass_type', 'id']);

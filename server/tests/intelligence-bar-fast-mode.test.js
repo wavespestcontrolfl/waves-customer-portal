@@ -2,6 +2,7 @@
  * fast-mode.js (INTELLIGENCE_BAR_EFFORT): the Intelligence Bar call helper and
  * per-call effort override.
  */
+const MODELS = require('../config/models');
 const { createIbMessage, ibRequestedEffort } = require('../services/intelligence-bar/fast-mode');
 
 function makeAnthropic() {
@@ -12,7 +13,7 @@ function makeAnthropic() {
 }
 
 const SAMPLE_PARAMS = {
-  model: 'claude-opus-5-5',
+  model: MODELS.FLAGSHIP,
   max_tokens: 1024,
   messages: [{ role: 'user', content: 'hi' }],
 };

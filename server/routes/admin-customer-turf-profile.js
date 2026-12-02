@@ -62,12 +62,15 @@ const PROFILE_COLUMNS = [
 // dedicated PUT below writes them (never PROFILE_COLUMNS).
 const BERMUDA_COLUMNS = ['bermuda_removal', 'bermuda_removal_set_by', 'bermuda_removal_set_at'];
 // Admins only: a technician never sees the switch or its columns.
+// Retired estimate-lawn-limits columns: kept on the schema (frozen migration), never returned on GET/PUT.
+const RETIRED_LAWN_LIMIT_COLUMNS = ['other_grasses', 'virus_streaks_suspected'];
 const showsBermudaRemoval = (req) => featureGates.lawnBermudaRemovalLive?.() === true && req.techRole === 'admin';
 function profileForResponse(profile, req) {
   if (!profile) return profile;
   const hideBermuda = !showsBermudaRemoval(req);
-  if (!hideBermuda) return profile;
-  return Object.fromEntries(Object.entries(profile).filter(([key]) => !BERMUDA_COLUMNS.includes(key)));
+  return Object.fromEntries(Object.entries(profile).filter(([key]) => !(
+    RETIRED_LAWN_LIMIT_COLUMNS.includes(key) || (hideBermuda && BERMUDA_COLUMNS.includes(key))
+  )));
 }
 
 function pickProfileFields(body, req = {}) {
