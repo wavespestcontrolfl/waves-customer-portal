@@ -853,7 +853,7 @@ export default function App() {
             {/* Content Engine is a tab inside the Blog hub; keep the old paths as redirects for bookmarks and server actionUrls. */}
             <Route path="content-engine" element={<AdminTabRedirect to="/admin/blog" tab="autopilot" />} />
             <Route path="content-registry" element={<Navigate to="/admin/blog" replace />} />
-            <Route path="data-hygiene" element={<AdminTabRedirect to="/admin/agents" tab="hygiene" />} />
+            <Route path="data-hygiene" element={<AdminTabRedirect to="/admin/agents" tab="activity" />} />
             <Route path="agents" element={<Suspense fallback={<RouteFallback label="Loading agents..." />}><AgentsHubPage /></Suspense>} />
             <Route path="agent-decisions" element={<AdminTabRedirect to="/admin/agents" tab="overview" />} />
             {/* The documented owner-approval queue URL (feature-gates.js, service docs) — the queue lives as a hub tab. */}
