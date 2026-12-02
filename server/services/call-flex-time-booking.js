@@ -36,8 +36,10 @@ const CONDITIONAL_CALLBACK_RE = /\bif\s+(?:he|she|they)\s+feels?\s+like\b|\bcall
 // Affirmative staff commitment phrases + staff-attributed clause check for prose notes/summaries.
 const AFFIRMATIVE_BOOKING_RE = /\b(?:find\s+a\s+time|get\s+(?:a\s+tech(?:nician)?|someone)\s+out|send\s+(?:an?\s+)?(?:sms|text|email)?\s*confirmation|confirm(?:ation)?\s+within|book\s+(?:you|it|that|the)|schedule\s+(?:you|it|that|the)|put\s+you\s+on\s+(?:the\s+)?schedule|fit\s+you\s+in)\b/i;
 const STAFF_ATTR_CLAUSE_RE = /\b(?:agent|staff|tech(?:nician)?|waves|we|i)\s+(?:said|agreed|promised|committed|confirmed|will|would|offered\s+to)\b/i;
+const NEGATED_BOOKING_RE = /\b(?:can't|cannot|won't|wouldn't|don't|didn't|unable\s+to|not\s+(?:able\s+to|going\s+to))\s+(?:book|schedule|fit|confirm|put\s+you\s+on)\b|\b(?:wait\s+to\s+book|pending\s+approval|call\s+(?:you\s+)?back\s+to\s+(?:book|schedule|set\s+a\s+time))\b/i;
 const QUESTION_LEADING_RE = /\b(?:can\s+you|could\s+you|would\s+you|will\s+you|do\s+you)\b[^.?]*\?/i;
 const NEGATED_WINDOW_RE = /\b(?:not|no|except|avoid|never|can't|cannot|won't)\b[^.?!;\n]{0,30}\b(?:morning|afternoon)\b|\b(?:morning|afternoon)\b[^.?!;\n]{0,30}\b(?:does\s+not|doesn't|won't|not|no)\s+work\b/i;
+const DAY_WINDOW_PAIR_RE = /\b(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|today|tomorrow)\s+(?:morning|afternoon|evening)\b/gi;
 
 /** Map explicit `preferred_time_of_day` into strict hourly ET search bounds; missing/blank/unrecognized fails closed. */
 function timeOfDayBounds(preferredTimeOfDay) {
@@ -48,13 +50,19 @@ function timeOfDayBounds(preferredTimeOfDay) {
 }
 
 function inferBoundsFromScheduling(scheduling) {
+  const notes = String((scheduling && scheduling.scheduling_notes_raw) || '');
+  const dayWindowPairs = notes.match(DAY_WINDOW_PAIR_RE) || [];
+  if (dayWindowPairs.length >= 2) return null;
   const direct = timeOfDayBounds(scheduling && scheduling.preferred_time_of_day);
   if (direct) return direct;
-  const notes = String((scheduling && scheduling.scheduling_notes_raw) || '');
-  if (!notes || NEGATED_WINDOW_RE.test(notes)) return null;
+  if (!notes || NEGATED_WINDOW_RE.test(notes) || dayWindowPairs.length > 0) return null;
   const hasMorning = /\bmorning\b/i.test(notes);
   const hasAfternoon = /\bafternoon\b/i.test(notes);
-  if (hasMorning && hasAfternoon) return TIME_OF_DAY_WINDOWS.any;
+  if (hasMorning && hasAfternoon) {
+    return /\b(?:all\s+day|any\s*time|whenever|open\s+schedule|flexible|morning\s+(?:or|and)\s+afternoon)\b/i.test(notes)
+      ? TIME_OF_DAY_WINDOWS.any
+      : null;
+  }
   if (hasMorning) return TIME_OF_DAY_WINDOWS.morning;
   if (hasAfternoon) return TIME_OF_DAY_WINDOWS.afternoon;
   if (/\b(?:all\s+day|any\s*time|whenever|open\s+schedule|flexible)\b/i.test(notes)) return TIME_OF_DAY_WINDOWS.any;
@@ -92,23 +100,39 @@ function extractAgentTurnsText(transcription) {
   return agentLines.join(' ');
 }
 
-/** Verify Agent turns / staff-attributed notes reflect affirmative staff commitment rather than a caller request or conditional callback. */
+function hasAffirmativeStaffClause(text) {
+  const clauses = String(text || '').split(/[.!?\n;]+/);
+  return clauses.some((clause) => (
+    STAFF_ATTR_CLAUSE_RE.test(clause)
+    && AFFIRMATIVE_BOOKING_RE.test(clause)
+    && !NEGATED_BOOKING_RE.test(clause)
+  ));
+}
+
+function hasAffirmativeAgentSpeech(transcriptText) {
+  const agentSpeech = extractAgentTurnsText(transcriptText);
+  if (!agentSpeech || NEGATED_BOOKING_RE.test(agentSpeech)) return false;
+  const clauses = agentSpeech.split(/[.!;\n]+/);
+  return clauses.some((clause) => !QUESTION_LEADING_RE.test(clause) && AFFIRMATIVE_BOOKING_RE.test(clause));
+}
+
+/** Verify Agent turns / staff-attributed clauses reflect affirmative staff commitment rather than a caller request, negation, or conditional callback. */
 function hasAgentCommitmentToBook(extraction, transcription) {
   const scheduling = (extraction && extraction.scheduling) || {};
   if (scheduling.agent_committed_booking === false || scheduling.definite_commitment === false) return false;
   const notesRaw = String(scheduling.scheduling_notes_raw || '');
   const summaryRaw = String((extraction && extraction.meta && extraction.meta.call_summary) || '');
   const transcriptText = String(transcription || '');
-  if ([notesRaw, summaryRaw, transcriptText].some((t) => CONDITIONAL_CALLBACK_RE.test(t))) return false;
+  if ([notesRaw, summaryRaw, transcriptText].some((t) => CONDITIONAL_CALLBACK_RE.test(t) || NEGATED_BOOKING_RE.test(t))) {
+    return false;
+  }
   if (scheduling.status === 'confirmed' || scheduling.agent_committed_booking === true) return true;
-  const agentSpeech = extractAgentTurnsText(transcriptText);
-  if (agentSpeech && !QUESTION_LEADING_RE.test(agentSpeech) && AFFIRMATIVE_BOOKING_RE.test(agentSpeech)) return true;
-  return [notesRaw, summaryRaw].some((t) => STAFF_ATTR_CLAUSE_RE.test(t) && AFFIRMATIVE_BOOKING_RE.test(t));
+  if (hasAffirmativeAgentSpeech(transcriptText)) return true;
+  return hasAffirmativeStaffClause(notesRaw) || hasAffirmativeStaffClause(summaryRaw);
 }
 
-function isWaivedFlexFlag(flag, { aniPresent, confidenceTrusted, onFileTrust }) {
+function isWaivedFlexFlag(flag, { aniPresent, onFileTrust }) {
   if (flag === 'caller_phone_missing') return aniPresent;
-  if (flag === 'low_extraction_confidence') return confidenceTrusted;
   if (FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS.has(flag)) return onFileTrust;
   return false;
 }
@@ -119,7 +143,6 @@ function blockingFlagsClearedForFlex(flags, ctx) {
   const opts = {
     aniPresent: String(ctx.contactPhone || '').replace(/\D/g, '').length >= 10,
     onFileTrust: dispatchesToOnFileAddress(ctx.extraction, ctx),
-    confidenceTrusted: Boolean(ctx.failOpen && ctx.knownCustomer && !ctx.knownCustomer.addressOnly),
   };
   return list.filter((flag) => !isWaivedFlexFlag(flag, opts));
 }
@@ -149,6 +172,28 @@ function validateFlexRoutingStatus(extraction, routingResult) {
   return { ok: true, reason, scheduling };
 }
 
+function normalizeBlackoutDates(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const out = [];
+  for (const item of rawList) {
+    const str = String(item || '').trim().slice(0, 10);
+    if (DATE_ONLY_RE.test(str) && dateDiffDays(str, str) === 0 && !out.includes(str)) out.push(str);
+  }
+  return out;
+}
+
+function allRangeDatesBlackedOut(dateFrom, dateTo, blackoutSet) {
+  if (!blackoutSet || blackoutSet.size === 0) return false;
+  const diff = dateDiffDays(dateFrom, dateTo);
+  if (diff == null || diff < 0) return false;
+  const startMs = Date.parse(`${dateFrom}T12:00:00Z`);
+  for (let i = 0; i <= diff; i += 1) {
+    const day = new Date(startMs + i * 86400000).toISOString().slice(0, 10);
+    if (!blackoutSet.has(day)) return false;
+  }
+  return true;
+}
+
 function validateFlexTrustAndFlags(opts) {
   const { extraction, routingResult, addressValidation, canonicalRecord, knownCustomer, failOpen, contactPhone } = opts;
   const remaining = blockingFlagsClearedForFlex(routingResult && routingResult.appointmentBlockingFlags, {
@@ -156,9 +201,8 @@ function validateFlexTrustAndFlags(opts) {
   });
   if (remaining.length > 0) return { ok: false, reason: 'blocking_flags_present' };
   const threshold = opts.confidenceThreshold || DEFAULT_CONFIDENCE_THRESHOLD;
-  const confidenceTrusted = Boolean(failOpen && knownCustomer && !knownCustomer.addressOnly);
   const overall = extraction && extraction.confidence && extraction.confidence.overall;
-  if (!confidenceTrusted && (typeof overall !== 'number' || overall < threshold)) {
+  if (typeof overall !== 'number' || overall < threshold) {
     return { ok: false, reason: 'low_confidence' };
   }
   const avPositive = hasPositiveAv(addressValidation);
@@ -177,14 +221,18 @@ function validateFlexDateWindow(scheduling, callDateET) {
   if (callDateET && DATE_ONLY_RE.test(callDateET) && dateFrom < callDateET) {
     return { ok: false, reason: 'past_date_range' };
   }
+  const blackoutDates = normalizeBlackoutDates(scheduling.blackout_dates);
+  if (allRangeDatesBlackedOut(dateFrom, dateTo, new Set(blackoutDates))) {
+    return { ok: false, reason: 'all_dates_blacked_out' };
+  }
   const bounds = inferBoundsFromScheduling(scheduling);
   if (!bounds) return { ok: false, reason: 'unsupported_time_of_day' };
-  return { ok: true, dateFrom, dateTo, bounds };
+  return { ok: true, dateFrom, dateTo, bounds, blackoutDates };
 }
 
 /**
  * Determine whether a routing-blocked V2 call is eligible for flexible-time auto-dispatch booking.
- * Returns `{ eligible: true, dateFrom, dateTo, bounds, originalReason, usesOnFileAddress }` or `{ eligible: false, reason }`.
+ * Returns `{ eligible: true, dateFrom, dateTo, bounds, blackoutDates, originalReason, usesOnFileAddress }` or `{ eligible: false, reason }`.
  */
 function isFlexTimeCallEligible(opts = {}) {
   if (opts.isMarin) return { eligible: false, reason: 'marin_call' };
@@ -203,6 +251,7 @@ function isFlexTimeCallEligible(opts = {}) {
     dateFrom: dateCheck.dateFrom,
     dateTo: dateCheck.dateTo,
     bounds: dateCheck.bounds,
+    blackoutDates: dateCheck.blackoutDates,
     originalReason: routeCheck.reason === 'triage_flags' ? fallbackReason : routeCheck.reason,
     usesOnFileAddress: trustCheck.usesOnFileAddress,
   };
@@ -270,6 +319,7 @@ function evaluateCandidateSlot(candidate, ctx) {
   if (!candidate) return null;
   const slotDate = String(candidate.date || '').slice(0, 10);
   if (!DATE_ONLY_RE.test(slotDate) || slotDate < ctx.searchDateFrom || slotDate > ctx.dateTo) return null;
+  if (ctx.blackoutSet && ctx.blackoutSet.has(slotDate)) return null;
   const windowStart = normalizeHourWindowStart(candidate.window_start || candidate.start_time);
   if (!windowStart) return null;
   const startHour = Number(windowStart.slice(0, 2));
@@ -376,10 +426,15 @@ async function selectAutoDispatchSlotForFlexCall(opts = {}) {
     serviceKey: opts.catalogRow ? opts.catalogRow.service_key : undefined,
   });
 
+  const blackoutSet = new Set(normalizeBlackoutDates(opts.blackoutDates));
+  if (allRangeDatesBlackedOut(valid.searchDateFrom, opts.dateTo, blackoutSet)) {
+    return { slot: null, reason: 'no_eligible_slot' };
+  }
   const evalCtx = {
     dateFrom: opts.dateFrom,
     searchDateFrom: valid.searchDateFrom,
     dateTo: opts.dateTo,
+    blackoutSet,
     bounds: valid.bounds,
     todayET,
     minSameDayMs: now.getTime() + SAME_DAY_BUFFER_MS,
@@ -486,6 +541,17 @@ function flexTimeOfDayPreference(extraction, candidate) {
   return inferred ? inferred.label : null;
 }
 
+function candidateBlackoutDates(opts, candidate) {
+  const scheduling = opts.extraction && opts.extraction.scheduling;
+  return normalizeBlackoutDates(candidate.blackoutDates || (scheduling && scheduling.blackout_dates));
+}
+
+async function resolveTechDisplayName(conn, technicianId) {
+  if (!technicianId) return null;
+  const tech = await conn('technicians').where({ id: technicianId }).first('name');
+  return (tech && tech.name) || null;
+}
+
 /**
  * Resolve an existing call visit or pick an auto-dispatch slot inside the agreed flex window.
  * Keeps `call-recording-processor.js` orchestration concise and low-complexity.
@@ -497,7 +563,8 @@ async function prepareFlexBookingForCall(opts = {}) {
   const { lat, lng, zip } = await resolveFlexCoordinates(conn, opts.customerId, opts.resolveLinkage);
   const catalog = opts.catalogRow || null;
   const candidate = opts.candidate || {};
-  const picked = await (opts.selectSlotFn || selectAutoDispatchSlotForFlexCall)({
+  const selectFn = opts.selectSlotFn || selectAutoDispatchSlotForFlexCall;
+  const picked = await selectFn({
     conn,
     lat,
     lng,
@@ -509,14 +576,13 @@ async function prepareFlexBookingForCall(opts = {}) {
     catalogRow: catalog,
     dateFrom: candidate.dateFrom,
     dateTo: candidate.dateTo,
+    blackoutDates: candidateBlackoutDates(opts, candidate),
     preferredTimeOfDay: flexTimeOfDayPreference(opts.extraction, candidate),
     now: opts.now || new Date(),
   });
   if (!picked || !picked.slot) return { ok: false, reason: (picked && picked.reason) || 'no_eligible_slot' };
-  const tech = picked.slot.technicianId
-    ? await conn('technicians').where({ id: picked.slot.technicianId }).first('name')
-    : null;
-  return { ok: true, flexSlot: { ...picked.slot, technicianName: (tech && tech.name) || null } };
+  const technicianName = await resolveTechDisplayName(conn, picked.slot.technicianId);
+  return { ok: true, flexSlot: { ...picked.slot, technicianName } };
 }
 
 module.exports = {

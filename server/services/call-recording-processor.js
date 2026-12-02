@@ -25163,8 +25163,11 @@ const CallRecordingProcessor = {
       }
     }
     if (v2FlexTimeCandidate) {
-      const flexBookedId = appointmentResult?.scheduledServiceId || null;
-      if (flexBookedId) {
+      const flexBookingSucceeded = Boolean(
+        appointmentResult?.scheduledServiceId
+        || (appointmentResult?.skippedReason === 'makeup_move_applied' && appointmentResult?.movedVisitId),
+      );
+      if (flexBookingSucceeded) {
         await demoteOpenTriageCards(db, call.id, ['not_confirmed', 'confirmed_without_start_time'], procToken)
           .catch((e) => logger.warn(`[call-proc] flex triage demotion failed for ${maskSid(callSid)}: ${e.code || e.name || 'db_error'}`));
       } else if (!flexFallbackCardFiled) {

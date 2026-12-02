@@ -235,17 +235,72 @@ describe('hasAgentCommitmentToBook & isFlexTimeCallEligible', () => {
     expect(res).toEqual({ eligible: false, reason: 'no_agent_booking_commitment' });
   });
 
-  test('rejects low-confidence extraction rescued from triage_flags without known customer', () => {
+  test('rejects low-confidence extraction even for known customer rescued from triage_flags', () => {
     const extraction = makeFlexExtraction({
       top: { confidence: { overall: 0.45 } },
     });
-    const res = isFlexTimeCallEligible({
+    expect(isFlexTimeCallEligible({
       extraction,
       routingResult: { allowed: false, reason: 'triage_flags', appointmentBlockingFlags: [] },
       callDateET: '2026-12-01',
       addressValidation: { status: 'validated_accept', inServiceArea: true },
+    })).toEqual({ eligible: false, reason: 'low_confidence' });
+
+    expect(isFlexTimeCallEligible({
+      extraction,
+      routingResult: { allowed: false, reason: 'triage_flags', appointmentBlockingFlags: ['address_unverifiable'] },
+      callDateET: '2026-12-01',
+      knownCustomer: syntheticCustomer,
+      failOpen: true,
+    })).toEqual({ eligible: false, reason: 'low_confidence' });
+  });
+
+  test('rejects cross-sentence false staff attribution, negated commitments, and split day-windows', () => {
+    const splitSentences = makeFlexExtraction({
+      scheduling: {
+        status: 'requested',
+        preferred_time_of_day: 'any',
+        requested_date_range_start: '2026-12-01',
+        requested_date_range_end: '2026-12-02',
+        scheduling_notes_raw: 'Caller asked us to book it. Agent said someone would call back.',
+      },
+      meta: { call_summary: 'Caller asked us to book it. Agent said someone would call back.' },
     });
-    expect(res).toEqual({ eligible: false, reason: 'low_confidence' });
+    expect(hasAgentCommitmentToBook(
+      splitSentences,
+      'Caller: Can you book it?\nAgent: Someone will follow up.',
+    )).toBe(false);
+
+    const negatedAgent = makeFlexExtraction({
+      scheduling: {
+        status: 'requested',
+        preferred_time_of_day: 'any',
+        requested_date_range_start: '2026-12-01',
+        requested_date_range_end: '2026-12-02',
+        scheduling_notes_raw: "Agent said I can't book you right now, let me find a time later.",
+      },
+    });
+    expect(hasAgentCommitmentToBook(
+      negatedAgent,
+      "Agent: I can't book you right now.",
+    )).toBe(false);
+
+    const mixedDayWindows = makeFlexExtraction({
+      scheduling: {
+        status: 'requested',
+        preferred_time_of_day: null,
+        requested_date_range_start: '2026-12-01',
+        requested_date_range_end: '2026-12-02',
+        scheduling_notes_raw: 'Monday morning or Tuesday afternoon works best; agent agreed to book.',
+      },
+    });
+    expect(isFlexTimeCallEligible({
+      extraction: mixedDayWindows,
+      routingResult: { allowed: false, reason: 'not_confirmed', schedulingStatus: 'requested' },
+      transcription: 'Agent: We will book you.',
+      callDateET: '2026-12-01',
+      addressValidation: { status: 'validated_accept', inServiceArea: true },
+    })).toEqual({ eligible: false, reason: 'unsupported_time_of_day' });
   });
 
   test('rejects calendar rollover dates, >7 day range, past dates, and Marin calls', () => {
@@ -513,18 +568,73 @@ describe('selectAutoDispatchSlotForFlexCall', () => {
     });
     expect(matchingPrimaryOutcome).toMatchObject({ ok: true, flexSlot: { date: '2026-12-02', windowStart: '10:00' } });
   });
+
+  test('excludes blackout_dates in eligibility and slot selection', async () => {
+    expect(isFlexTimeCallEligible({
+      extraction: makeFlexExtraction({
+        scheduling: {
+          requested_date_range_start: '2026-12-02',
+          requested_date_range_end: '2026-12-03',
+          blackout_dates: ['2026-12-02', '2026-12-03'],
+        },
+      }),
+      routingResult: { allowed: false, reason: 'not_confirmed', schedulingStatus: 'requested' },
+      transcription: 'Agent: We will find a time.',
+      callDateET: '2026-12-01',
+      addressValidation: { status: 'validated_accept', inServiceArea: true },
+    })).toEqual({ eligible: false, reason: 'all_dates_blacked_out' });
+
+    const eligibleWithBlackout = isFlexTimeCallEligible({
+      extraction: makeFlexExtraction({
+        scheduling: {
+          requested_date_range_start: '2026-12-02',
+          requested_date_range_end: '2026-12-04',
+          blackout_dates: ['2026-12-03'],
+        },
+      }),
+      routingResult: { allowed: false, reason: 'not_confirmed', schedulingStatus: 'requested' },
+      transcription: 'Agent: We will find a time.',
+      callDateET: '2026-12-01',
+      addressValidation: { status: 'validated_accept', inServiceArea: true },
+    });
+    expect(eligibleWithBlackout).toMatchObject({ eligible: true, blackoutDates: ['2026-12-03'] });
+
+    const slotPick = await selectAutoDispatchSlotForFlexCall({
+      lat: 27.49,
+      lng: -82.55,
+      dateFrom: '2026-12-02',
+      dateTo: '2026-12-04',
+      blackoutDates: ['2026-12-03'],
+      preferredTimeOfDay: 'any',
+      now: new Date('2026-12-01T17:00:00.000Z'),
+      capabilityCategoryFn: () => 'pest',
+      loadCapabilityMapFn: async () => new Map(),
+      makeCapabilityFnImpl: () => () => 'qualified',
+      findAvailableSlotsFn: async () => ({
+        slots: [
+          { rank: 1, date: '2026-12-03', start_time: '10:00', end_time: '11:00', technician: { id: 'tech-1' } },
+          { rank: 2, date: '2026-12-04', start_time: '11:00', end_time: '12:00', technician: { id: 'tech-1' } },
+        ],
+      }),
+    });
+    expect(slotPick).toMatchObject({
+      reason: 'selected',
+      slot: { date: '2026-12-04', windowStart: '11:00' },
+    });
+  });
 });
 
 describe('call-recording-processor wiring contracts', () => {
-  test('wires GATE_CALL_FLEX_TIME_AUTO_BOOK, preserves windowEnd duration, passes leadId, places fallback outside confirmed block, and sets customer_asked_time', () => {
+  test('wires GATE_CALL_FLEX_TIME_AUTO_BOOK, preserves windowEnd duration, passes leadId, handles makeup_move_applied, places fallback outside confirmed block, and sets customer_asked_time', () => {
     const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
     expect(src).toContain('callFlexTimeAutoBookLive');
     expect(src).toContain('prepareFlexBookingForCall');
     expect(src).toContain('windowEnd = flexBookedSlot.windowEnd');
     expect(src).toContain('customer_asked_time: isAssessmentServiceRow(callBookingCatalogRow)');
     expect(src).toContain('leadId,\n        candidate: v2FlexTimeCandidate');
+    expect(src).toContain("appointmentResult?.skippedReason === 'makeup_move_applied' && appointmentResult?.movedVisitId");
     const confirmedIdx = src.indexOf('if (CALL_EXTRACTION_V2_DRIVES_ROUTING && v2ApprovedExtraction && extracted.appointment_confirmed)');
-    const fallbackIdx = src.indexOf('if (v2FlexTimeCandidate) {\n      const flexBookedId = appointmentResult?.scheduledServiceId');
+    const fallbackIdx = src.indexOf('if (v2FlexTimeCandidate) {\n      const flexBookingSucceeded =');
     expect(confirmedIdx).toBeGreaterThan(-1);
     expect(fallbackIdx).toBeGreaterThan(confirmedIdx);
     expect(src).toContain('} else if (extracted.appointment_confirmed && extracted.preferred_date_time && customerId && hasSpecificTime && canCreateAppointmentFromCall) {\n      // Declared OUTSIDE the try');
