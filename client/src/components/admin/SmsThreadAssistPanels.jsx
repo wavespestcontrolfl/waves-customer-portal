@@ -152,6 +152,15 @@ function InlinePendingDraftCard({ draft, busy, onApprove, onRevise, onDismiss })
           </a>
         )}
       </div>
+      {draft.contextSummary && (
+        <div
+          data-testid="sms-inline-draft-context"
+          className="mb-2 rounded-sm border border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-zinc-700"
+        >
+          <span className="font-bold text-zinc-900">Owner context (not sent): </span>
+          {draft.contextSummary}
+        </div>
+      )}
       <div className="mb-3 whitespace-pre-wrap rounded-sm bg-zinc-50 px-3 py-2 text-14 text-zinc-900">
         {draft.draftResponse}
       </div>
@@ -217,7 +226,7 @@ function InlinePendingDraftCard({ draft, busy, onApprove, onRevise, onDismiss })
             type="button"
             disabled={busy}
             onClick={() => onDismiss(draft)}
-            className="rounded-sm border border-hairline border-[#C8312F] bg-white px-4 text-14 font-bold text-[#C8312F] hover:bg-zinc-50 u-focus-ring disabled:opacity-50"
+            className="rounded-sm border border-hairline border-zinc-300 bg-white px-4 text-14 font-bold text-zinc-900 hover:bg-zinc-50 u-focus-ring disabled:opacity-50"
             style={{ minHeight: 44 }}
           >
             Dismiss
@@ -228,7 +237,7 @@ function InlinePendingDraftCard({ draft, busy, onApprove, onRevise, onDismiss })
   );
 }
 
-export function SmsInlinePendingDrafts({ drafts, recipientKey = '', onActioned }) {
+export function SmsInlinePendingDrafts({ drafts, loadedMessageDraft = null, recipientKey = '', onActioned }) {
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState('');
 
@@ -236,7 +245,8 @@ export function SmsInlinePendingDrafts({ drafts, recipientKey = '', onActioned }
     setError('');
   }, [recipientKey]);
 
-  const list = Array.isArray(drafts) ? drafts : [];
+  const composerDraftId = loadedMessageDraft?.id || null;
+  const list = (Array.isArray(drafts) ? drafts : []).filter((d) => !composerDraftId || d.id !== composerDraftId);
   if (list.length === 0 && !error) return null;
 
   const runAction = async (draft, outcome, run) => {

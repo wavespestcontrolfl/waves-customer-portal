@@ -73,15 +73,18 @@ describe('communications-thread-context', () => {
       return makeQueryBuilder([]);
     });
 
+    const skipElapsedVisit = jest.fn(() => false);
     const adminResult = await loadComposerThreadSupplement({
       db,
       customerId: 'cust-1',
       phoneLast10: '9415550111',
       isTechnician: false,
       soonestUpcomingVisit,
+      skipElapsedVisit,
     });
     expect(soonestUpcomingVisit).toHaveBeenCalledWith(['cust-1'], {
       statuses: LIVE_UPCOMING_VISIT_STATUSES,
+      skip: skipElapsedVisit,
     });
     expect(LIVE_UPCOMING_VISIT_STATUSES).toEqual(['pending', 'confirmed']);
     expect(adminResult.threadContext).toEqual({

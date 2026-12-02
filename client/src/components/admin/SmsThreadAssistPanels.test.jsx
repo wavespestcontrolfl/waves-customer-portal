@@ -63,6 +63,7 @@ describe('SmsInlinePendingDrafts', () => {
             id: 'd-photo',
             intent: 'photo_triage',
             draftResponse: 'Thanks for sending the lawn photo.',
+            contextSummary: 'Lawn fungicide add-on: $85/application (not quoted in SMS).',
             recipientPhone: '+19415550101',
             flags: { gauge_version: 'v1', assessment_type: 'lawn', assessment_id: 'a-9' },
           },
@@ -72,12 +73,15 @@ describe('SmsInlinePendingDrafts', () => {
     );
 
     expect(screen.getByText('Photo triage draft')).toBeInTheDocument();
+    expect(screen.getByTestId('sms-inline-draft-context')).toHaveTextContent('Lawn fungicide add-on: $85/application');
     expect(screen.getByRole('link', { name: 'View assessment' })).toHaveAttribute('href', '/admin/lawn-assessments?open=lawn%3Aa-9');
     expect(screen.queryByRole('button', { name: 'Revise' })).toBeNull();
 
     const approveBtn = screen.getByRole('button', { name: 'Approve & send' });
     expect(approveBtn.className).not.toContain('rounded-full');
     expect(approveBtn.querySelector('svg')).toBeNull();
+    const dismissBtn = screen.getByRole('button', { name: 'Dismiss' });
+    expect(dismissBtn.className).not.toContain('#C8312F');
 
     fireEvent.click(approveBtn);
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/drafts/d-photo/approve', { method: 'PUT' }));
@@ -161,5 +165,33 @@ describe('SmsInlinePendingDrafts', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Pricing updated.');
     expect(onActioned).toHaveBeenCalledWith('d-reprice', 'refresh');
     expect(screen.getByTestId('sms-inline-draft')).toBeInTheDocument();
+  });
+
+  it('excludes a draft already loaded in the composer so it cannot be double-actioned inline', () => {
+    render(
+      <SmsInlinePendingDrafts
+        drafts={[
+          {
+            id: 'd-loaded',
+            intent: 'photo_triage',
+            draftResponse: 'Loaded in composer already.',
+            recipientPhone: '+19415550105',
+            flags: { gauge_version: 'v1' },
+          },
+          {
+            id: 'd-other',
+            intent: 'estimate_clarify',
+            draftResponse: 'Separate pending draft.',
+            recipientPhone: '+19415550105',
+            flags: {},
+          },
+        ]}
+        loadedMessageDraft={{ id: 'd-loaded' }}
+        onActioned={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText('Loaded in composer already.')).toBeNull();
+    expect(screen.getByText('Separate pending draft.')).toBeInTheDocument();
   });
 });

@@ -3772,6 +3772,7 @@ export function SmsTab({
         <SmsCustomerContextStrip threadContext={threadAssist.context} />
         <SmsInlinePendingDrafts
           drafts={threadAssist.drafts}
+          loadedMessageDraft={loadedMessageDraft}
           recipientKey={[selectedCustomerId, phoneKey(toNumber)].join("|")}
           onActioned={(draftId, outcome) => applyInlineDraftOutcome(draftId, outcome, {
             setThreadAssist,

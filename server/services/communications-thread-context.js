@@ -69,13 +69,22 @@ function formatInlinePendingDraft(row) {
   };
 }
 
-async function loadThreadContext({ db, customerId, isTechnician, soonestUpcomingVisit, logger }) {
+async function loadThreadContext({
+  db,
+  customerId,
+  isTechnician,
+  soonestUpcomingVisit,
+  skipElapsedVisit,
+  logger,
+}) {
   if (!customerId) return { nextVisit: null, openQuote: null };
 
   const nextVisitPromise = (async () => {
     try {
       if (typeof soonestUpcomingVisit !== 'function') return null;
-      const svc = await soonestUpcomingVisit([customerId], { statuses: LIVE_UPCOMING_VISIT_STATUSES });
+      const options = { statuses: LIVE_UPCOMING_VISIT_STATUSES };
+      if (typeof skipElapsedVisit === 'function') options.skip = skipElapsedVisit;
+      const svc = await soonestUpcomingVisit([customerId], options);
       return formatNextVisit(svc);
     } catch (err) {
       logger?.warn?.(`[communications] next-visit context skipped: ${err?.code || err?.name || 'error'}`);
@@ -174,10 +183,11 @@ async function loadComposerThreadSupplement({
   phoneLast10,
   isTechnician = false,
   soonestUpcomingVisit,
+  skipElapsedVisit,
   logger,
 }) {
   const [threadContext, pendingDrafts] = await Promise.all([
-    loadThreadContext({ db, customerId, isTechnician, soonestUpcomingVisit, logger }),
+    loadThreadContext({ db, customerId, isTechnician, soonestUpcomingVisit, skipElapsedVisit, logger }),
     loadInlinePendingDrafts({ db, customerId, phoneLast10, isTechnician, logger }),
   ]);
   return { threadContext, pendingDrafts };

@@ -2709,6 +2709,7 @@ router.get('/agent-draft', async (req, res, next) => {
       phoneLast10,
       isTechnician: isTechnicianRequest(req),
       soonestUpcomingVisit,
+      skipElapsedVisit: isElapsedSameDayVisit,
       logger,
     });
     if (!row) return res.json({ draft: null, translation, threadContext, pendingDrafts });
