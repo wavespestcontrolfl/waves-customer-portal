@@ -1422,7 +1422,9 @@ async function defaultSyncRescheduleReminder(serviceId, date, window, opts = {})
       sendNotification: false,
       coverDueWindows: opts.willNotify === true,
       ...(opts.willNotify === true ? {} : { keepPendingConfirmation: true }),
+      ...(opts.expectSchedule ? { expectSchedule: opts.expectSchedule } : {}),
     });
+    if (synced && synced.skippedStale === true) return 'stale';
     return synced !== null;
   } catch (err) {
     logger.warn(`[rain-out-batch] pre-notify reminder sync failed for ${serviceId}: ${err.message}`);
@@ -1430,14 +1432,25 @@ async function defaultSyncRescheduleReminder(serviceId, date, window, opts = {})
   }
 }
 
-async function syncReminderBeforeNotify({ serviceId, date, window, willNotify = false, syncReminderFn }) {
-  if (!date || !window?.start || typeof syncReminderFn !== 'function') return false;
+function buildExpectSchedule(date, window) {
+  const cleanDate = dateOnlyString(date);
+  const start = window?.start ? String(window.start).slice(0, 5) : null;
+  if (!cleanDate) return null;
+  return { date: cleanDate, windowStart: start };
+}
+
+async function syncReminderBeforeNotify({ serviceId, date, window, willNotify = false, expectSchedule = null, syncReminderFn }) {
+  if (!date || !window?.start || typeof syncReminderFn !== 'function') return 'failed';
   try {
-    const synced = await syncReminderFn(serviceId, date, window, { willNotify });
-    return synced !== false;
+    const synced = await syncReminderFn(serviceId, date, window, {
+      willNotify,
+      ...(expectSchedule ? { expectSchedule } : {}),
+    });
+    if (synced === 'stale' || (synced && synced.skippedStale === true)) return 'stale';
+    return synced === false ? 'failed' : 'synced';
   } catch (err) {
     logger.warn(`[rain-out-batch] pre-notify reminder sync failed for ${serviceId}: ${err.message}`);
-    return false;
+    return 'failed';
   }
 }
 
@@ -1491,7 +1504,7 @@ function publicSmsOutcome(sms) {
   return pub;
 }
 
-function validateLiveMovedRow(liveRow, target) {
+function validateLiveMovedRow(liveRow, target, { requirePhone = true } = {}) {
   if (!liveRow) return { outcome: 'stale', reason: 'service_missing' };
   if (!RainOut.MOVABLE_STATUSES.includes(String(liveRow.status || ''))) {
     return { outcome: 'stale', reason: 'status_changed' };
@@ -1500,83 +1513,60 @@ function validateLiveMovedRow(liveRow, target) {
     return { outcome: 'stale', reason: 'slot_changed' };
   }
   const livePhone = String(liveRow.phone || '').trim();
-  if (!livePhone || last10(livePhone).length < 10) {
-    return { outcome: 'stale', reason: 'recipient_not_authorized' };
+  if (requirePhone && (!livePhone || last10(livePhone).length < 10)) {
+    return { outcome: 'no_phone', reason: 'recipient_not_authorized', liveRow };
   }
-  return { outcome: 'ready', liveRow: { ...liveRow, phone: livePhone } };
+  return { outcome: 'ready', liveRow: livePhone ? { ...liveRow, phone: livePhone } : liveRow };
 }
 
-async function revalidateMovedStopForNotice({ conn, serviceId, target, loadStopByIdFn, preloadedLiveRow = null }) {
-  if (preloadedLiveRow) return validateLiveMovedRow(preloadedLiveRow, target);
+async function revalidateMovedStopForNotice({ conn, serviceId, target, requirePhone = true, loadStopByIdFn, preloadedLiveRow = null }) {
+  if (preloadedLiveRow) return validateLiveMovedRow(preloadedLiveRow, target, { requirePhone });
   try {
     const liveRow = await loadStopByIdFn(conn, serviceId);
-    return validateLiveMovedRow(liveRow, target);
+    return validateLiveMovedRow(liveRow, target, { requirePhone });
   } catch (err) {
     logger.warn(`[rain-out-batch] live moved-stop lookup failed for ${serviceId} (fail closed): ${err.message}`);
     return { outcome: 'recheck_failed' };
   }
 }
 
-async function dispatchOrReconcileMoveNotice({
-  conn, id, recovered, notifyCustomer, eventKey, target, loadStopByIdFn, preloadedLiveRow = null, sendArgs,
+async function prepareRecoveredMovedStop({
+  conn, id, notifyCustomer, eventKey, target, loadStopByIdFn, preloadedLiveRow = null,
 }) {
-  if (recovered && notifyCustomer !== false) {
+  if (notifyCustomer !== false) {
     const prior = await reconcilePriorBatchNotice(conn, eventKey);
+    if (prior.outcome === 'reconcile_failed') {
+      return { action: 'short_circuit', sms: { ...prior.sms, _keepRetryable: true } };
+    }
     if (prior.outcome !== 'none') {
-      return { ...prior.sms, _keepRetryable: prior.outcome === 'reconcile_failed' };
+      return { action: 'short_circuit', sms: prior.sms };
     }
-    const live = await revalidateMovedStopForNotice({ conn, serviceId: id, target, loadStopByIdFn, preloadedLiveRow });
-    if (live.outcome === 'recheck_failed') {
-      return { smsSent: false, smsDeferred: false, smsReason: 'recipient_recheck_failed', _keepRetryable: true };
-    }
-    if (live.outcome === 'stale') {
-      return { smsSent: false, smsDeferred: false, smsReason: live.reason };
-    }
-    return safeNotifyMovedStop({ ...sendArgs, job: live.liveRow });
   }
-  return safeNotifyMovedStop(sendArgs);
+  const live = await revalidateMovedStopForNotice({
+    conn, serviceId: id, target, requirePhone: notifyCustomer !== false, loadStopByIdFn, preloadedLiveRow,
+  });
+  if (live.outcome === 'recheck_failed') {
+    return {
+      action: 'short_circuit',
+      sms: { smsSent: false, smsDeferred: false, smsReason: 'recipient_recheck_failed', _keepRetryable: true },
+    };
+  }
+  if (live.outcome === 'stale') {
+    return { action: 'short_circuit', sms: { smsSent: false, smsDeferred: false, smsReason: live.reason } };
+  }
+  if (live.outcome === 'no_phone') {
+    return { action: 'sync_silent_no_sms', liveRow: live.liveRow, sms: { smsSent: false, smsDeferred: false, smsReason: live.reason } };
+  }
+  return { action: 'proceed', liveRow: live.liveRow };
 }
 
-async function finishMovedStopNotification({ id, job, target, moved, claim, ctx, recovered = false, preloadedLiveRow = null }) {
-  const {
-    date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now, getNow, conn, rainOut, forecastHealth, claimLeaseMs, qualityDates,
-    syncReminderFn, captureReminderGuardsFn, rearmReminderWindowsFn, loadStopByIdFn,
-  } = ctx;
-  const readNow = typeof getNow === 'function' ? getNow : () => now;
-  const deliveryNow = readNow();
-  const willNotifyNow = notifyCustomer !== false && isInsideBatchTextWindow(deliveryNow);
-  qualityDates.add(moved.newDate);
-  // Finalize grouped-move reminder hold via handleReschedule BEFORE sending the
-  // notice, covering due windows for immediate sends so the reminder cron cannot
-  // race in, and re-arming them if immediate delivery fails.
-  const reminderSynced = await syncReminderBeforeNotify({
-    serviceId: id, date: moved.newDate, window: moved.newWindow, willNotify: willNotifyNow, syncReminderFn,
-  });
-  const reminderGuards = willNotifyNow && reminderSynced ? await captureReminderGuardsFn(id) : null;
-  const claimCommit = deferredMoveClaimCommit({
-    batchKey: cleanBatchKey, id, moved, claim, now: deliveryNow, claimLeaseMs,
-  });
-  const sms = await dispatchOrReconcileMoveNotice({
-    conn,
-    id,
-    recovered,
-    notifyCustomer,
-    eventKey: batchNotificationEventKey(cleanBatchKey, id, false),
-    target,
-    loadStopByIdFn,
-    preloadedLiveRow,
-    sendArgs: {
-      notifyCustomer, job, target, sourceDate: date, reasonCode, actorUserId,
-      batchKey: cleanBatchKey, now: deliveryNow, getNow: () => deliveryNow, conn, rainOut, forecastHealth, claimCommit,
-    },
-  });
-  if (willNotifyNow && reminderSynced && !sms.smsSent) {
-    await rearmReminderWindowsFn(reminderGuards, reminderFallbackEntry(id, moved.newDate, moved.newWindow));
-  }
-  const finishNow = readNow();
-  if (notifyCustomer !== false && (sms.smsReason === 'MOVE_HOLD' || sms._keepRetryable)) {
+async function finalizeMovedStopClaim({
+  id, job, target, moved, claim, ctx, recovered, reminderSynced, sms, finishNow,
+}) {
+  const { date, reasonCode, cleanBatchKey, notifyCustomer, conn, claimLeaseMs } = ctx;
+  if (sms._keepRetryable || (notifyCustomer !== false && sms.smsReason === 'MOVE_HOLD')) {
     // Keep the stop retryable (state 'moved' with expired lease) so a retry
-    // finishes the notice once the hold clears instead of dropping it forever.
+    // finishes the notice once the hold or transient DB failure clears.
     await updateBatchStopRecord(
       conn, cleanBatchKey, id,
       {
@@ -1638,6 +1628,78 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
     ...warningsPatch(moved.warnings),
     ...publicSmsOutcome(sms),
   };
+}
+
+function hasValidRecipientPhone(job) {
+  return last10(String(job?.phone || '').trim()).length >= 10;
+}
+
+async function syncAndDeliverMovedNotice({
+  id, activeJob, target, moved, claim, ctx, deliveryNow, skipNoticeSms,
+}) {
+  const {
+    date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, conn, rainOut, forecastHealth, claimLeaseMs,
+    syncReminderFn, captureReminderGuardsFn, rearmReminderWindowsFn,
+  } = ctx;
+  const willNotifyNow = !skipNoticeSms && notifyCustomer !== false && hasValidRecipientPhone(activeJob) && isInsideBatchTextWindow(deliveryNow);
+  const expectSchedule = buildExpectSchedule(moved.newDate, moved.newWindow);
+  // Finalize grouped-move reminder hold via handleReschedule BEFORE sending the
+  // notice, guarded by expectSchedule so a concurrent reschedule cannot have
+  // its reminder state modified or re-armed. Cover due windows only when an
+  // immediate customer notice is actually going out, and re-arm if delivery fails.
+  const syncStatus = await syncReminderBeforeNotify({
+    serviceId: id, date: moved.newDate, window: moved.newWindow, willNotify: willNotifyNow, expectSchedule, syncReminderFn,
+  });
+  if (syncStatus === 'stale') {
+    return { reminderSynced: false, sms: { smsSent: false, smsDeferred: false, smsReason: 'slot_changed' } };
+  }
+  const reminderSynced = syncStatus === 'synced';
+  if (skipNoticeSms) {
+    return { reminderSynced, sms: skipNoticeSms };
+  }
+  const reminderGuards = willNotifyNow && reminderSynced ? await captureReminderGuardsFn(id) : null;
+  const claimCommit = deferredMoveClaimCommit({
+    batchKey: cleanBatchKey, id, moved, claim, now: deliveryNow, claimLeaseMs,
+  });
+  const sms = await safeNotifyMovedStop({
+    notifyCustomer, job: activeJob, target, sourceDate: date, reasonCode, actorUserId,
+    batchKey: cleanBatchKey, now: deliveryNow, getNow: () => deliveryNow, conn, rainOut, forecastHealth, claimCommit,
+  });
+  if (willNotifyNow && reminderSynced && !sms.smsSent) {
+    await rearmReminderWindowsFn(reminderGuards, reminderFallbackEntry(id, moved.newDate, moved.newWindow));
+  }
+  return { reminderSynced, sms };
+}
+
+async function finishMovedStopNotification({ id, job, target, moved, claim, ctx, recovered = false, preloadedLiveRow = null }) {
+  const { cleanBatchKey, notifyCustomer, now, getNow, conn, qualityDates, loadStopByIdFn } = ctx;
+  const readNow = typeof getNow === 'function' ? getNow : () => now;
+  const deliveryNow = readNow();
+  const eventKey = batchNotificationEventKey(cleanBatchKey, id, false);
+  const expectedTarget = target?.date && target?.window?.start ? target : { date: moved.newDate, window: moved.newWindow };
+
+  let activeJob = job;
+  let skipNoticeSms = null;
+  if (recovered) {
+    const prep = await prepareRecoveredMovedStop({
+      conn, id, notifyCustomer, eventKey, target: expectedTarget, loadStopByIdFn, preloadedLiveRow,
+    });
+    if (prep.action === 'short_circuit') {
+      return finalizeMovedStopClaim({
+        id, job, target, moved, claim, ctx, recovered, reminderSynced: false, sms: prep.sms, finishNow: readNow(),
+      });
+    }
+    activeJob = prep.liveRow;
+    if (prep.action === 'sync_silent_no_sms') skipNoticeSms = prep.sms;
+  }
+
+  qualityDates.add(moved.newDate);
+  const { reminderSynced, sms } = await syncAndDeliverMovedNotice({
+    id, activeJob, target, moved, claim, ctx, deliveryNow, skipNoticeSms,
+  });
+  return finalizeMovedStopClaim({
+    id, job: activeJob, target, moved, claim, ctx, recovered, reminderSynced, sms, finishNow: readNow(),
+  });
 }
 
 async function tryCommitPickLinkStop(id, job, leaseState, ctx) {

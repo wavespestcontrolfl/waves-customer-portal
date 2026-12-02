@@ -1208,7 +1208,10 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
         loadReminderOffIds: async () => new Set(),
       },
     });
-    expect(syncSpy).toHaveBeenCalledWith('svc-lease-lost', '2026-12-02', { start: '08:00', end: '09:00' }, { willNotify: true });
+    expect(syncSpy).toHaveBeenCalledWith('svc-lease-lost', '2026-12-02', { start: '08:00', end: '09:00' }, {
+      willNotify: true,
+      expectSchedule: { date: '2026-12-02', windowStart: '08:00' },
+    });
     expect(guardsSpy).toHaveBeenCalledWith('svc-lease-lost');
     expect(rearmSpy).toHaveBeenCalledTimes(1);
     expect(resFailedSms.results[0]).toMatchObject({ ok: true, smsSent: false, reminderSynced: true });
@@ -2351,5 +2354,166 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     expect(sendSpy).not.toHaveBeenCalled();
     expect(res4.results[0]).toMatchObject({ smsSent: false, smsReason: 'recipient_recheck_failed', moveHoldPending: true });
     expect(JSON.parse(conn4._settings.get(key4)).state).toBe('moved');
+  });
+
+  test('Codex Round 19: validates recovered moves before reminder sync and guards sync with expectSchedule', async () => {
+    const staleSnapshot = makeStop({
+      id: 'svc-r19-recov',
+      phone: '+19415551111',
+      scheduled_date: '2026-12-01',
+      window_start: '08:00:00',
+      window_end: '09:00:00',
+      is_recurring: false,
+    });
+    const target = { date: '2026-12-02', window: { start: '08:00', end: '09:00' } };
+    const expiredMoved = JSON.stringify({
+      state: 'moved',
+      mode: 'moved',
+      newDate: '2026-12-02',
+      newWindow: { start: '08:00', end: '09:00' },
+      sourceDate: '2026-12-01',
+      reasonCode: 'weather_rain',
+      notifyCustomer: true,
+      jobSnapshot: staleSnapshot,
+      target,
+      leaseToken: 'crashed-worker',
+      leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 1000).toISOString(),
+      at: new Date(MID_MORNING_ET.getTime() - 60000).toISOString(),
+    });
+
+    // 1. Office already moved visit to Dec 4 14:00 before retry -> MUST NOT sync reminders, capture guards, rearm, or send SMS
+    const connMoved = makeFakeConn();
+    const keyMoved = RainOutBatch.stopClaimKey('batch-r19-moved', 'svc-r19-recov');
+    connMoved._settings.set(keyMoved, expiredMoved);
+    const syncSpy = jest.fn(async () => true);
+    const guardsSpy = jest.fn(async () => []);
+    const rearmSpy = jest.fn(async () => {});
+    const sendSpy = jest.fn(async () => ({ sent: true }));
+    const resMoved = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r19-moved',
+      moves: [{ serviceId: 'svc-r19-recov', target }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: connMoved,
+      deps: {
+        rainOut: { sendMovedSms: sendSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadStopById: async () => ({ ...staleSnapshot, scheduled_date: '2026-12-04', window_start: '14:00:00', window_end: '15:00:00' }),
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: syncSpy,
+        captureReminderGuards: guardsSpy,
+        rearmReminderWindows: rearmSpy,
+      },
+    });
+    expect(syncSpy).not.toHaveBeenCalled();
+    expect(guardsSpy).not.toHaveBeenCalled();
+    expect(rearmSpy).not.toHaveBeenCalled();
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(resMoved.results[0]).toMatchObject({ reminderSynced: false, smsSent: false, smsReason: 'slot_changed' });
+    expect(JSON.parse(connMoved._settings.get(keyMoved)).state).toBe('done');
+
+    // 2. Live DB reload error fails closed BEFORE reminder sync and keeps claim retryable
+    const connErr = makeFakeConn();
+    const keyErr = RainOutBatch.stopClaimKey('batch-r19-err', 'svc-r19-recov');
+    connErr._settings.set(keyErr, expiredMoved);
+    const resErr = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r19-err',
+      moves: [{ serviceId: 'svc-r19-recov', target }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: connErr,
+      deps: {
+        rainOut: { sendMovedSms: sendSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadStopById: async () => { throw new Error('db timeout'); },
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: syncSpy,
+        captureReminderGuards: guardsSpy,
+        rearmReminderWindows: rearmSpy,
+      },
+    });
+    expect(syncSpy).not.toHaveBeenCalled();
+    expect(guardsSpy).not.toHaveBeenCalled();
+    expect(rearmSpy).not.toHaveBeenCalled();
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(resErr.results[0]).toMatchObject({ reminderSynced: false, moveHoldPending: true, smsReason: 'recipient_recheck_failed' });
+    expect(JSON.parse(connErr._settings.get(keyErr)).state).toBe('moved');
+
+    // 3. Cleared phone on still-live recovered slot syncs reminder with willNotify: false (keeps pending confirmation, never rearms) and sends no SMS
+    const connNoPhone = makeFakeConn();
+    const keyNoPhone = RainOutBatch.stopClaimKey('batch-r19-nophone', 'svc-r19-recov');
+    connNoPhone._settings.set(keyNoPhone, expiredMoved);
+    const resNoPhone = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r19-nophone',
+      moves: [{ serviceId: 'svc-r19-recov', target }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: connNoPhone,
+      deps: {
+        rainOut: { sendMovedSms: sendSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadStopById: async () => ({ ...staleSnapshot, phone: null, scheduled_date: '2026-12-02', window_start: '08:00:00', window_end: '09:00:00' }),
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: syncSpy,
+        captureReminderGuards: guardsSpy,
+        rearmReminderWindows: rearmSpy,
+      },
+    });
+    expect(syncSpy).toHaveBeenCalledWith('svc-r19-recov', '2026-12-02', { start: '08:00', end: '09:00' }, {
+      willNotify: false,
+      expectSchedule: { date: '2026-12-02', windowStart: '08:00' },
+    });
+    expect(guardsSpy).not.toHaveBeenCalled();
+    expect(rearmSpy).not.toHaveBeenCalled();
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(resNoPhone.results[0]).toMatchObject({ reminderSynced: true, smsSent: false, smsReason: 'recipient_not_authorized' });
+
+    // 4. Concurrent race caught by expectSchedule ('stale') aborts notice + guard capture + re-arm cleanly
+    syncSpy.mockClear();
+    const staleSyncSpy = jest.fn(async () => 'stale');
+    const connRace = makeFakeConn();
+    const keyRace = RainOutBatch.stopClaimKey('batch-r19-race', 'svc-r19-recov');
+    connRace._settings.set(keyRace, expiredMoved);
+    const resRace = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r19-race',
+      moves: [{ serviceId: 'svc-r19-recov', target }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: connRace,
+      deps: {
+        rainOut: { sendMovedSms: sendSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadStopById: async () => ({ ...staleSnapshot, scheduled_date: '2026-12-02', window_start: '08:00:00', window_end: '09:00:00' }),
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: staleSyncSpy,
+        captureReminderGuards: guardsSpy,
+        rearmReminderWindows: rearmSpy,
+      },
+    });
+    expect(staleSyncSpy).toHaveBeenCalledWith('svc-r19-recov', '2026-12-02', { start: '08:00', end: '09:00' }, {
+      willNotify: true,
+      expectSchedule: { date: '2026-12-02', windowStart: '08:00' },
+    });
+    expect(guardsSpy).not.toHaveBeenCalled();
+    expect(rearmSpy).not.toHaveBeenCalled();
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(resRace.results[0]).toMatchObject({ reminderSynced: false, smsSent: false, smsReason: 'slot_changed' });
+    expect(JSON.parse(connRace._settings.get(keyRace)).state).toBe('done');
   });
 });
