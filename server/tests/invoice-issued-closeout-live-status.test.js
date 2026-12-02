@@ -10,6 +10,7 @@ const {
   isArrivedVisitStatus,
   isEnRouteVisitStatus,
   isDirectTapToPayInvoice,
+  tapToPayProofForInvoice,
   invoicePaidByTapToPay,
   issuedCloseoutVisitRefusal,
   OPEN_VISIT_STATUSES,
@@ -111,56 +112,92 @@ describe('past-day Tap-to-Pay auto-close rule (owner 2026-12-02)', () => {
     }
   });
 
-  test('isDirectTapToPayInvoice accepts card_present and compatible terminal collected_via markers, and rejects conflicting methods', () => {
+  test('isDirectTapToPayInvoice accepts card_present and non-wallet terminal collected_via markers, and rejects wallets and conflicting methods', () => {
     expect(isDirectTapToPayInvoice({ payment_method: 'card_present' })).toBe(true);
     expect(isDirectTapToPayInvoice({ collected_via: 'terminal_tap_to_pay', payment_method: null })).toBe(true);
-    expect(isDirectTapToPayInvoice({ collected_via: 'terminal_card_reader', payment_method: 'apple_pay' })).toBe(true);
+    expect(isDirectTapToPayInvoice({ collected_via: 'terminal_card_reader', payment_method: 'terminal_card_reader' })).toBe(true);
+    expect(isDirectTapToPayInvoice({ collected_via: 'terminal_tap_to_pay', payment_method: 'apple_pay' })).toBe(false);
+    expect(isDirectTapToPayInvoice({ collected_via: 'terminal_tap_to_pay', payment_method: 'google_pay' })).toBe(false);
     expect(isDirectTapToPayInvoice({ collected_via: 'terminal_tap_to_pay', payment_method: 'check' })).toBe(false);
     expect(isDirectTapToPayInvoice({ collected_via: 'terminal_tap_to_pay', payment_method: 'card' })).toBe(false);
     expect(isDirectTapToPayInvoice({ payment_method: 'card' })).toBe(false);
     expect(isDirectTapToPayInvoice({ payment_method: 'apple_pay' })).toBe(false);
   });
 
-  test('invoicePaidByTapToPay recognizes wallet taps backed by a paid card_present payments row and rejects online wallets and sends', async () => {
-    const queryChain = (row) => {
-      const q = {
-        where: jest.fn(() => q),
-        whereRaw: jest.fn(() => q),
-        first: jest.fn(async () => row),
-      };
-      return q;
+  test('tapToPayProofForInvoice requires settled status, checks wallet payments even with collected_via, and resolves verified collection day', async () => {
+    const connWith = (rowsByCall) => {
+      let idx = 0;
+      return jest.fn(() => {
+        const row = Array.isArray(rowsByCall) ? rowsByCall[idx++] ?? null : rowsByCall;
+        const q = {
+          where: jest.fn(() => q),
+          whereRaw: jest.fn(() => q),
+          orderBy: jest.fn(() => q),
+          first: jest.fn(async () => row),
+        };
+        return q;
+      });
     };
-    const connWith = (row) => jest.fn(() => queryChain(row));
 
-    expect(await invoicePaidByTapToPay(connWith(null), { payment_method: 'card_present' }, 'sent')).toBe(false);
-    expect(await invoicePaidByTapToPay(connWith(null), { payment_method: 'card_present' }, 'paid')).toBe(true);
+    // Non-paid trigger or reopened/unsettled invoice never qualifies.
+    expect(await invoicePaidByTapToPay(connWith(null), { status: 'paid', payment_method: 'card_present' }, 'sent')).toBe(false);
+    expect(await invoicePaidByTapToPay(connWith(null), { status: 'sent', payment_method: 'card_present' }, 'paid')).toBe(false);
+    expect(await invoicePaidByTapToPay(connWith(null), { status: 'refunded', payment_method: 'card_present' }, 'paid')).toBe(false);
+    expect(await tapToPayProofForInvoice(connWith(null), {
+      status: 'paid', payment_method: 'card_present', paid_at: new Date('2040-03-03T19:00:00Z'),
+    }, 'paid')).toEqual({ tapToPay: true, collectionDay: '2040-03-03' });
 
-    const hitConn = connWith({ id: 'pay-1' });
-    expect(await invoicePaidByTapToPay(hitConn, { payment_method: 'apple_pay', stripe_payment_intent_id: 'pi_1' }, 'paid')).toBe(true);
+    // Wallet tap with stale collected_via still queries payments for card_present proof.
+    const hitConn = connWith([
+      { id: 'pay-1' },
+      { metadata: { settled_event_at: '2040-03-03T19:00:00Z' } },
+    ]);
+    expect(await tapToPayProofForInvoice(hitConn, {
+      status: 'paid', payment_method: 'apple_pay', collected_via: 'terminal_tap_to_pay',
+      stripe_payment_intent_id: 'pi_1', paid_at: new Date('2040-03-04T15:00:00Z'),
+    }, 'paid')).toEqual({ tapToPay: true, collectionDay: '2040-03-03' });
     expect(hitConn).toHaveBeenCalledWith('payments');
 
-    const missConn = connWith(null);
-    expect(await invoicePaidByTapToPay(missConn, { payment_method: 'google_pay', stripe_payment_intent_id: 'pi_2' }, 'paid')).toBe(false);
-    expect(await invoicePaidByTapToPay(missConn, { payment_method: 'apple_pay', stripe_payment_intent_id: null }, 'paid')).toBe(false);
+    const missConn = connWith([null]);
+    expect(await invoicePaidByTapToPay(missConn, {
+      status: 'paid', payment_method: 'apple_pay', collected_via: 'terminal_tap_to_pay', stripe_payment_intent_id: 'pi_2',
+    }, 'paid')).toBe(false);
+
+    // Reconciled invoice prefers Stripe charge settled_event_at over paid_at; missing settled_event_at yields null day.
+    const recWithEvent = connWith([{ metadata: { settled_event_at: '2040-03-02T19:00:00Z' } }]);
+    expect(await tapToPayProofForInvoice(recWithEvent, {
+      status: 'paid', payment_method: 'card_present', collected_via: 'terminal_tap_to_pay',
+      reconciled_at: new Date('2040-03-04T15:00:00Z'), stripe_charge_id: 'ch_1',
+      paid_at: new Date('2040-03-04T15:00:00Z'),
+    }, 'paid')).toEqual({ tapToPay: true, collectionDay: '2040-03-02' });
+
+    expect(await tapToPayProofForInvoice(connWith([null]), {
+      status: 'paid', payment_method: 'card_present', collected_via: 'terminal_tap_to_pay',
+      reconciled_at: new Date('2040-03-04T15:00:00Z'), paid_at: new Date('2040-03-04T15:00:00Z'),
+    }, 'paid')).toEqual({ tapToPay: true, collectionDay: null });
   });
 
-  test('issuedCloseoutVisitRefusal admits past-day en_route and unstarted visits paid via Tap-to-Pay on or after visit day, never same-day or prepaid-before-day', () => {
+  test('issuedCloseoutVisitRefusal admits past-day en_route and unstarted visits paid via Tap-to-Pay on or after visit day, never unknown/future/prepaid-before-day', () => {
     const rule = (status, day, opts = {}) => issuedCloseoutVisitRefusal(status, day, { today: '2040-03-04', ...opts });
 
-    // Past-day en_route paid via Tap-to-Pay on visit day or later closes; same-day stays visit_en_route.
+    // Past-day en_route paid via Tap-to-Pay on visit day or later closes; same-day or unknown/future collectionDay stays visit_en_route.
     expect(rule('en_route', '2040-03-03', { trigger: 'paid', issuedDay: '2040-03-03', tapToPay: true })).toBeNull();
     expect(rule('en_route', '2040-03-02', { trigger: 'paid', issuedDay: '2040-03-03', tapToPay: true })).toBeNull();
     expect(rule('en_route', '2040-03-04', { trigger: 'paid', issuedDay: '2040-03-04', tapToPay: true })).toBe('visit_en_route');
+    expect(rule('en_route', '2040-03-03', { trigger: 'paid', issuedDay: '2040-03-04', tapToPay: true, tapCollectionDay: null })).toBe('visit_en_route');
+    expect(rule('en_route', '2040-03-03', { trigger: 'paid', issuedDay: '2040-03-04', tapToPay: true, tapCollectionDay: '2040-03-05' })).toBe('visit_en_route');
     // Prepaid BEFORE the visit day still stays open.
     expect(rule('en_route', '2040-03-03', { trigger: 'paid', issuedDay: '2040-03-02', tapToPay: true })).toBe('visit_prepaid');
+    expect(rule('en_route', '2040-03-03', { trigger: 'paid', issuedDay: '2040-03-04', tapToPay: true, tapCollectionDay: '2040-03-02' })).toBe('visit_prepaid');
     // Non-Tap-to-Pay en_route and sends never close en_route.
     expect(rule('en_route', '2040-03-03', { trigger: 'paid', issuedDay: '2040-03-03', tapToPay: false })).toBe('visit_en_route');
     expect(rule('en_route', '2040-03-03', { trigger: 'sent', issuedDay: '2040-03-03', tapToPay: true })).toBe('visit_en_route');
-    // Unstarted visits settled same-day via Tap-to-Pay also close once past day; online/check remains visit_prepaid.
+    // Unstarted visits settled same-day via Tap-to-Pay also close once past day; missing/earlier collectionDay remains visit_prepaid.
     for (const status of ['pending', 'confirmed', null]) {
       expect(rule(status, '2040-03-03', { trigger: 'paid', issuedDay: '2040-03-03', tapToPay: true })).toBeNull();
       expect(rule(status, '2040-03-03', { trigger: 'paid', issuedDay: '2040-03-03', tapToPay: false })).toBe('visit_prepaid');
       expect(rule(status, '2040-03-03', { trigger: 'paid', issuedDay: '2040-03-02', tapToPay: true })).toBe('visit_prepaid');
+      expect(rule(status, '2040-03-03', { trigger: 'paid', issuedDay: '2040-03-04', tapToPay: true, tapCollectionDay: null })).toBe('visit_prepaid');
       expect(rule(status, '2040-03-04', { trigger: 'paid', issuedDay: '2040-03-04', tapToPay: true })).toBe('visit_scheduled_today');
     }
     // Terminal statuses and future dates stay closed to closeout.

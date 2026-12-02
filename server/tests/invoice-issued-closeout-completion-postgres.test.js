@@ -1120,4 +1120,25 @@ postgres('invoice issued ⇒ visit completed through the canonical completion (P
     expect(sendCustomerMessage).not.toHaveBeenCalled();
     expect(ReviewService.enrollPostService).not.toHaveBeenCalled();
   });
+
+  test('past-day Tap-to-Pay rule: the locked recheck refuses an invoice reopened back to sent even with retained card_present method', async () => {
+    await fixture({ serviceType: 'Fixture Quarterly Pest Control Service' });
+    await mockPg('scheduled_services').where({ id: f.serviceId }).update({ status: 'en_route' });
+    await mockPg('invoices').where({ id: f.invoiceId }).update({
+      status: 'sent',
+      payment_method: 'card_present',
+      paid_at: new Date(`${f.day}T18:00:00Z`),
+    });
+    const { completeScheduledService } = require('../services/complete-scheduled-service');
+    const idempotencyKey = `invoice-issued:${f.invoiceId}`;
+    const out = await completeScheduledService({
+      serviceId: f.serviceId,
+      body: { visitOutcome: 'completed', backfill: true, sendCompletionSms: false, requestReview: false, invoiceAlreadySent: true, idempotencyKey },
+      actor: { techRole: 'admin', technicianId: null, technician: null },
+      idempotencyKey,
+      issuedInvoiceCloseout: { invoiceId: f.invoiceId, trigger: 'paid' },
+    });
+    expect(out).toMatchObject({ status: 409, body: { code: 'issued_visit_in_progress' } });
+    expect((await mockPg('scheduled_services').where({ id: f.serviceId }).first()).status).toBe('en_route');
+  });
 });
