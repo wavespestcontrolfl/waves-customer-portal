@@ -1047,4 +1047,14 @@ describe('owner banner', () => {
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
     expect(released()).toBe(false);
   });
+
+  test('runFreeOpenVisitNudge scopes delivery to requested technicianIds when supplied', async () => {
+    delete process.env[GATE];
+    PushService.sendToAdminUser.mockResolvedValue({ sent: 1 });
+    seed({ owner: false, extraRows: [visitRow({ id: 'v2', techId: 'tech-b', custFirst: 'Ben' })] });
+    const r = await runFreeOpenVisitNudge({ now: NOW, technicianIds: ['tech-a'] });
+    expect(r).toMatchObject({ status: 'ok', techs: 1, sent: 1, skipped: 0 });
+    expect(PushService.sendToAdminUser).toHaveBeenCalledTimes(1);
+    expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-a', expect.objectContaining({ url: '/tech' }));
+  });
 });

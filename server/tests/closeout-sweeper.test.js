@@ -33,14 +33,14 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     jest.clearAllMocks();
   });
 
-  test('isVisitWindowEnded uses window_end or window_start + 120m in ET', () => {
+  test('isVisitWindowEnded uses window_start + 120m arrival window first in ET', () => {
     const at6pmEt = new Date('2026-12-01T23:05:00Z'); // 6:05 PM EST
     expect(isVisitWindowEnded({ scheduled_date: '2026-12-01', window_start: '13:00:00', window_end: '15:00:00' }, at6pmEt)).toBe(true);
-    expect(isVisitWindowEnded({ scheduled_date: '2026-12-01', window_start: '17:00:00', window_end: '19:00:00' }, at6pmEt)).toBe(false);
+    expect(isVisitWindowEnded({ scheduled_date: '2026-12-01', window_start: '17:00:00', window_end: '17:30:00' }, at6pmEt)).toBe(false);
     expect(isVisitWindowEnded({ scheduled_date: '2026-12-01', window_start: '14:00:00' }, at6pmEt)).toBe(true);
   });
 
-  test('isUnbilledNonPrepayVisit excludes annual prepay, prepaid, callbacks, void-held, free consultations, and test customers', () => {
+  test('isUnbilledNonPrepayVisit excludes annual prepay, prepaid, payer-billed, callbacks, void-held, free consultations, and test customers', () => {
     const base = {
       id: 'v-1',
       customer_id: 'cust-real-1',
@@ -57,6 +57,9 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
       hold_released_at: null,
     };
     expect(isUnbilledNonPrepayVisit(base)).toBe(true);
+    expect(isUnbilledNonPrepayVisit({ ...base, payer_id: 'payer-1' })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, customer_payer_id: 'payer-2' })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, customer_payer_id: 'payer-2', self_pay_override: true })).toBe(true);
     expect(isUnbilledNonPrepayVisit({ ...base, annual_prepay_term_id: 'term-1' })).toBe(false);
     expect(isUnbilledNonPrepayVisit({ ...base, prepaid_method: 'annual_prepay' })).toBe(false);
     expect(isUnbilledNonPrepayVisit({ ...base, prepaid_amount: 125 })).toBe(false);
@@ -183,9 +186,10 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
       techNotified: 1,
       alerted: true,
     });
-    expect(nudgeRunner).toHaveBeenCalledWith({ now: new Date('2026-12-01T23:05:00Z') });
+    expect(nudgeRunner).toHaveBeenCalledWith({ now: new Date('2026-12-01T23:05:00Z'), technicianIds: ['tech-1'] });
     expect(stuckQueryChain.select.mock.calls.flat()).not.toContain('sr.status as service_record_status');
     expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(unbilledQueryChain.whereRaw).toHaveBeenCalledWith('COALESCE(ss.payer_id, c.payer_id) IS NULL');
     expect(unbilledQueryChain.whereRaw).toHaveBeenCalledWith(
       "(sr.status = 'completed' OR (sr.id IS NULL AND ss.status = 'completed'))",
     );

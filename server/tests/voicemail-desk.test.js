@@ -10,6 +10,7 @@ const http = require('http');
 const express = require('express');
 
 const {
+  isConfirmedDeadAirVoicemail,
   classifyVoicemail,
   buildHourlyBreakdown,
   listVoicemailDesk,
@@ -225,6 +226,64 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
     expect(desk.items).toHaveLength(2);
     expect(desk.items[0].id).toBe('old-lead');
     expect(desk.items[0].category).toBe('lead');
+  });
+
+  test('excludes confirmed dead-air voicemails and demotes calls whose lead was already handled', async () => {
+    const nowMs = Date.parse('2026-12-01T18:00:00Z');
+    expect(isConfirmedDeadAirVoicemail({ customer_id: null, transcription: '[VOICEMAIL]' }, nowMs)).toBe(true);
+    expect(isConfirmedDeadAirVoicemail({ customer_id: null, transcription: '[NO SPEECH]' }, nowMs)).toBe(true);
+    expect(isConfirmedDeadAirVoicemail({ customer_id: null, transcription: '[Recording had no usable speech; rejected]' }, nowMs)).toBe(true);
+    expect(isConfirmedDeadAirVoicemail({ customer_id: null, recording_sid: 'RE1', transcription_status: 'rejected', transcription: '' }, nowMs)).toBe(true);
+    expect(isConfirmedDeadAirVoicemail({ customer_id: null, created_at: '2026-12-01T17:30:00Z', transcription: '' }, nowMs)).toBe(true);
+    expect(isConfirmedDeadAirVoicemail({ customer_id: null, recording_sid: 'RE2', transcription_status: 'pending', transcription: null }, nowMs)).toBe(false);
+    expect(isConfirmedDeadAirVoicemail({ customer_id: 'cust-1', transcription: '[VOICEMAIL]' }, nowMs)).toBe(false);
+
+    const calls = [
+      { id: 'dead-air', customer_id: null, created_at: '2026-12-01T17:50:00Z', transcription: '[VOICEMAIL]' },
+      { id: 'pending-rec', customer_id: null, created_at: '2026-12-01T17:45:00Z', recording_sid: 'RE-WAIT', transcription_status: 'pending', transcription: null },
+      { id: 'handled-vm', customer_id: null, twilio_call_sid: 'CA_DONE', created_at: '2026-12-01T17:40:00Z', transcription: 'Wanted a pest quote' },
+    ];
+    const leads = [
+      { id: 'lead-done', twilio_call_sid: 'CA_DONE', customer_id: null, status: 'handled', converted_at: null, service_interest: 'Ants', estimate_id: 'est-1' },
+    ];
+    const conn = jest.fn((table) => {
+      const t = String(table);
+      const chain = {
+        leftJoin: jest.fn(() => chain),
+        where: jest.fn((arg) => {
+          if (typeof arg === 'function') arg(chain);
+          return chain;
+        }),
+        whereIn: jest.fn(() => chain),
+        whereNotIn: jest.fn(() => chain),
+        orWhere: jest.fn((arg) => {
+          if (typeof arg === 'function') arg(chain);
+          return chain;
+        }),
+        orWhereIn: jest.fn(() => chain),
+        orWhereRaw: jest.fn(() => chain),
+        whereNull: jest.fn(() => chain),
+        whereRaw: jest.fn(() => chain),
+        orderBy: jest.fn(() => chain),
+        limit: jest.fn(() => chain),
+        select: jest.fn(async () => {
+          if (t.startsWith('call_log')) return calls;
+          if (t.startsWith('leads')) return leads;
+          return [];
+        }),
+      };
+      return chain;
+    });
+
+    const desk = await listVoicemailDesk({ days: 30, conn });
+    expect(desk.summary).toMatchObject({ total: 2, lead: 2, unworked_leads: 1, with_draft_quote: 0 });
+    expect(desk.items.map((i) => i.id)).toEqual(['pending-rec', 'handled-vm']);
+    expect(desk.items[1]).toMatchObject({
+      id: 'handled-vm',
+      lead_id: null,
+      lead_status: 'handled',
+      draft_estimate_id: null,
+    });
   });
 
   test('GET /voicemail-desk route requires admin role', async () => {

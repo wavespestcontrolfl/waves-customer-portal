@@ -46,13 +46,13 @@ const HAS_INVOICE_SQL = `(EXISTS (
 function visitWindowEnd(row) {
   const day = dateOnlyString(row?.scheduled_date);
   if (!validDateOnly(day)) return null;
-  const endClock = /^\d{2}:\d{2}/.test(String(row.window_end || '')) ? String(row.window_end).slice(0, 5) : null;
-  if (endClock) return parseETDateTime(`${day}T${endClock}`);
   const startClock = /^\d{2}:\d{2}/.test(String(row.window_start || '')) ? String(row.window_start).slice(0, 5) : null;
   if (startClock) {
     const startAt = parseETDateTime(`${day}T${startClock}`);
     return startAt ? new Date(startAt.getTime() + ARRIVAL_WINDOW_MINUTES * 60 * 1000) : null;
   }
+  const endClock = /^\d{2}:\d{2}/.test(String(row.window_end || '')) ? String(row.window_end).slice(0, 5) : null;
+  if (endClock) return parseETDateTime(`${day}T${endClock}`);
   return parseETDateTime(`${day}T17:00`);
 }
 
@@ -98,6 +98,7 @@ function isUnbilledNonPrepayVisit(row) {
   if (!row || isInternalTestCustomerId(row.customer_id)) return false;
   if (!isCompletedWorkRecord(row)) return false;
   if (Number(row.estimated_price || 0) <= 0) return false;
+  if (row.payer_id || (!row.self_pay_override && row.customer_payer_id)) return false;
   if (row.annual_prepay_term_id || row.prepaid_at || row.prepaid_method || Number(row.prepaid_amount || 0) > 0) return false;
   if (row.is_callback === true || row.followup_included === true) return false;
   if (row.held_at && !row.hold_released_at) return false;
@@ -137,9 +138,22 @@ async function loadStuckVisits(conn, today, now) {
   return (rows || []).filter((r) => !isInternalTestCustomerId(r.customer_id) && isVisitWindowEnded(r, now));
 }
 
+async function hasSelfPayOverrideColumn(conn) {
+  if (typeof conn?.schema?.hasColumn !== 'function') return false;
+  try {
+    return await conn.schema.hasColumn('scheduled_services', 'self_pay_override');
+  } catch {
+    return false;
+  }
+}
+
 async function loadUnbilledCompletedVisits(conn, today, now = new Date()) {
   const lookbackStart = etDateString(addETDays(new Date(`${today}T12:00:00Z`), -7));
   const autopay = autopayActivePredicate(now);
+  const selfPayAware = await hasSelfPayOverrideColumn(conn);
+  const effectivePayerSql = selfPayAware
+    ? 'COALESCE(ss.payer_id, CASE WHEN COALESCE(ss.self_pay_override, false) THEN NULL ELSE c.payer_id END)'
+    : 'COALESCE(ss.payer_id, c.payer_id)';
   const rows = await conn('scheduled_services as ss')
     .leftJoin('customers as c', 'c.id', 'ss.customer_id')
     .leftJoin({ sr: 'service_records' }, 'sr.scheduled_service_id', 'ss.id')
@@ -155,6 +169,7 @@ async function loadUnbilledCompletedVisits(conn, today, now = new Date()) {
     .whereNull('ss.prepaid_method')
     .whereNull('c.deleted_at')
     .whereRaw('COALESCE(ss.prepaid_amount, 0) = 0')
+    .whereRaw(`${effectivePayerSql} IS NULL`)
     .whereRaw('COALESCE(ss.is_callback, false) = false')
     .whereRaw('COALESCE(ss.followup_included, false) = false')
     .where((q) => q.whereNull('ss.held_at').orWhereNotNull('ss.hold_released_at'))
@@ -176,6 +191,9 @@ async function loadUnbilledCompletedVisits(conn, today, now = new Date()) {
       'ss.service_type',
       'ss.estimated_price',
       'ss.is_recurring',
+      'ss.payer_id',
+      'c.payer_id as customer_payer_id',
+      ...(selfPayAware ? ['ss.self_pay_override'] : []),
       'ss.annual_prepay_term_id',
       'ss.prepaid_at',
       'ss.prepaid_method',
@@ -274,10 +292,11 @@ async function runCloseoutSweep({ now = new Date(), conn = db, nudgeRunner = run
 
   const todayKey = `${CLOSEOUT_DEDUPE_PREFIX}:${today}`;
   const priorBellIds = await loadPriorOpenCloseoutBellIds(conn, todayKey);
+  const stuckTechIds = [...new Set(stuckVisits.map((v) => v.technician_id).filter(Boolean).map(String))];
   let techNotified = 0;
-  if (stuckVisits.length) {
+  if (stuckTechIds.length) {
     try {
-      const nudgeRes = await nudgeRunner({ now });
+      const nudgeRes = await nudgeRunner({ now, technicianIds: stuckTechIds });
       techNotified = Number(nudgeRes?.sent || 0);
     } catch (err) {
       logger.warn(`[closeout-sweeper] free open-visit nudge failed: ${err?.code || err?.message}`);

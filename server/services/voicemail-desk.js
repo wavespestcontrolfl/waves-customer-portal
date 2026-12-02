@@ -14,6 +14,7 @@ const { etParts } = require('../utils/datetime-et');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { PRE_CUSTOMER_PIPELINE_STAGES } = require('./booking-contact-linked-handoff');
+const { isEmptyVoicemailRecording } = require('./missed-call-bell');
 
 const SPAM_RE = /\b(seo|google\s+listing|search\s+engine|extended\s+warranty|merchant\s+processing|card\s+services|payroll\s+loan|tax\s+relief|robocall|solar\s+panel|press\s+\d+\s+to\s+be\s+removed)\b/i;
 const VENDOR_RE = /\b(siteone|veseris|univar|syngenta|basf|bayer|supply\s+house|accounts\s+payable|vendor\s+invoice|delivery\s+driver|freight|wholesale)\b/i;
@@ -21,6 +22,9 @@ const CATEGORY_ORDER = Object.freeze({ lead: 0, customer: 1, vendor: 2, spam: 3 
 const MAX_WINDOW_CALLS = 2000;
 const TERMINAL_LEAD_STATUSES = Object.freeze(['won', 'lost', 'disqualified', 'duplicate', 'handled']);
 const TERMINAL_LEAD_STATUS_SET = new Set(TERMINAL_LEAD_STATUSES);
+const DEAD_AIR_TRANSCRIPTS = new Set(['[NO SPEECH]', '[VOICEMAIL]']);
+const DEAD_AIR_REJECTED_PREFIX = '[Recording had no usable speech';
+const DEAD_AIR_GRACE_MS = 10 * 60 * 1000;
 
 function parseObj(raw) {
   if (!raw) return {};
@@ -47,6 +51,16 @@ function isCanonicalSpamCall(row, enriched, meta, disp, cls) {
     || meta.is_spam === true
     || legacy.is_spam === true
     || spamVerdict === 'spam';
+}
+
+function isConfirmedDeadAirVoicemail(row, nowMs = Date.now()) {
+  if (!row || row.customer_id) return false;
+  if (isEmptyVoicemailRecording(row)) return true;
+  const t = String(row.transcription || '').trim();
+  if (DEAD_AIR_TRANSCRIPTS.has(t) || t.startsWith(DEAD_AIR_REJECTED_PREFIX)) return true;
+  const hasRecording = Boolean(row.recording_sid || row.recording_url);
+  const createdMs = row.created_at ? new Date(row.created_at).getTime() : Number.NaN;
+  return !hasRecording && !t && Number.isFinite(createdMs) && (nowMs - createdMs) > DEAD_AIR_GRACE_MS;
 }
 
 function classifyVoicemail(row) {
@@ -135,6 +149,9 @@ async function loadVoicemailCalls(conn, cutoff) {
       'cl.twilio_call_sid',
       'cl.created_at',
       'cl.duration_seconds',
+      'cl.recording_sid',
+      'cl.recording_url',
+      'cl.transcription_status',
       'cl.transcription',
       'cl.ai_summary',
       'cl.call_summary',
@@ -147,32 +164,47 @@ async function loadVoicemailCalls(conn, cutoff) {
       'c.last_name as customer_last_name',
       'c.pipeline_stage as customer_pipeline_stage',
     );
-  return (calls || []).filter((r) => !isInternalTestCustomerId(r.customer_id));
+  return (calls || []).filter((r) => !isInternalTestCustomerId(r.customer_id) && !isConfirmedDeadAirVoicemail(r));
+}
+
+function indexVoicemailLeadRows(leads) {
+  const leadBySid = new Map();
+  const leadByCustomer = new Map();
+  const handledBySid = new Map();
+  const estimateIds = new Set();
+  for (const l of leads || []) {
+    const status = String(l.status || '').toLowerCase();
+    const isTerminal = Boolean(l.converted_at || TERMINAL_LEAD_STATUS_SET.has(status));
+    if (!isTerminal) {
+      if (l.twilio_call_sid && !leadBySid.has(l.twilio_call_sid)) leadBySid.set(l.twilio_call_sid, l);
+      if (l.customer_id && !leadByCustomer.has(l.customer_id)) leadByCustomer.set(l.customer_id, l);
+      if (l.estimate_id) estimateIds.add(l.estimate_id);
+    } else if (l.twilio_call_sid && !leadBySid.has(l.twilio_call_sid) && !handledBySid.has(l.twilio_call_sid)) {
+      handledBySid.set(l.twilio_call_sid, l.converted_at ? 'converted' : status);
+    }
+  }
+  return { leadBySid, leadByCustomer, handledBySid, estimateIds: [...estimateIds] };
 }
 
 async function loadOpenVoicemailLeads(conn, sids, customerIds) {
   const leads = (sids.length || customerIds.length)
     ? await conn('leads')
       .whereNull('deleted_at')
-      .whereNull('converted_at')
-      .whereNotIn('status', TERMINAL_LEAD_STATUSES)
       .where((q) => {
         if (sids.length) q.orWhereIn('twilio_call_sid', sids);
-        if (customerIds.length) q.orWhereIn('customer_id', customerIds);
+        if (customerIds.length) {
+          q.orWhere((cq) => {
+            cq.whereIn('customer_id', customerIds)
+              .whereNull('converted_at')
+              .whereNotIn('status', TERMINAL_LEAD_STATUSES);
+          });
+        }
       })
       .orderBy('created_at', 'desc')
       .select('id', 'twilio_call_sid', 'customer_id', 'status', 'converted_at', 'service_interest', 'estimate_id')
     : [];
 
-  const leadBySid = new Map();
-  const leadByCustomer = new Map();
-  for (const l of leads || []) {
-    if (l.converted_at || TERMINAL_LEAD_STATUS_SET.has(String(l.status || '').toLowerCase())) continue;
-    if (l.twilio_call_sid && !leadBySid.has(l.twilio_call_sid)) leadBySid.set(l.twilio_call_sid, l);
-    if (l.customer_id && !leadByCustomer.has(l.customer_id)) leadByCustomer.set(l.customer_id, l);
-  }
-  const estimateIds = [...new Set((leads || []).map((l) => l.estimate_id).filter(Boolean))];
-  return { leadBySid, leadByCustomer, estimateIds };
+  return indexVoicemailLeadRows(leads);
 }
 
 async function loadDraftVoicemailEstimates(conn, estimateIds, customerIds, callIds) {
@@ -208,26 +240,29 @@ async function loadVoicemailLinks(conn, visibleCalls) {
   const callIds = visibleCalls.map((r) => r.id).filter(Boolean);
   const customerIds = [...new Set(visibleCalls.map((r) => r.customer_id).filter(Boolean))];
   const sids = [...new Set(visibleCalls.map((r) => r.twilio_call_sid).filter(Boolean))];
-  const { leadBySid, leadByCustomer, estimateIds } = await loadOpenVoicemailLeads(conn, sids, customerIds);
+  const { leadBySid, leadByCustomer, handledBySid, estimateIds } = await loadOpenVoicemailLeads(conn, sids, customerIds);
   const { estById, estByCustomer, estByCallId } = await loadDraftVoicemailEstimates(
     conn,
     estimateIds,
     customerIds,
     callIds,
   );
-  return { leadBySid, leadByCustomer, estById, estByCustomer, estByCallId };
+  return { leadBySid, leadByCustomer, handledBySid, estById, estByCustomer, estByCallId };
 }
 
 function resolveLinkedRecords(row, links) {
   const sidLead = row.twilio_call_sid ? links.leadBySid.get(row.twilio_call_sid) : null;
-  const custLead = row.customer_id ? links.leadByCustomer.get(row.customer_id) : null;
+  const handledStatus = !sidLead && row.twilio_call_sid
+    ? links.handledBySid?.get(row.twilio_call_sid) || null
+    : null;
+  const custLead = !handledStatus && row.customer_id ? links.leadByCustomer.get(row.customer_id) : null;
   const lead = sidLead || custLead || null;
 
-  const callEst = links.estByCallId.get(row.id);
+  const callEst = handledStatus ? null : links.estByCallId.get(row.id);
   const leadEst = lead?.estimate_id ? links.estById.get(lead.estimate_id) : null;
-  const custEst = row.customer_id ? links.estByCustomer.get(row.customer_id) : null;
+  const custEst = !handledStatus && row.customer_id ? links.estByCustomer.get(row.customer_id) : null;
   const est = callEst || leadEst || custEst || null;
-  return { lead, est };
+  return { lead, est, handledStatus };
 }
 
 function buildVoicemailActions(row, est) {
@@ -251,7 +286,7 @@ function formatTranscriptSnippet(row) {
 }
 
 function buildVoicemailItem(row, links) {
-  const { lead, est } = resolveLinkedRecords(row, links);
+  const { lead, est, handledStatus } = resolveLinkedRecords(row, links);
   const merged = { ...row, lead_service_interest: lead?.service_interest || null };
   const et = etParts(new Date(row.created_at || Date.now()));
   const item = {
@@ -263,7 +298,7 @@ function buildVoicemailItem(row, links) {
     customer_id: row.customer_id || null,
     customer_name: formatCallerName(row),
     lead_id: lead?.id || null,
-    lead_status: lead?.status || null,
+    lead_status: lead?.status || handledStatus || null,
     service_interest: extractServiceInterest(merged),
     duration_seconds: row.duration_seconds ?? null,
     transcription_snippet: formatTranscriptSnippet(row),
@@ -294,6 +329,7 @@ async function listVoicemailDesk({ days = 30, limit = 100, conn = db } = {}) {
 }
 
 module.exports = {
+  isConfirmedDeadAirVoicemail,
   classifyVoicemail,
   listVoicemailDesk,
   buildHourlyBreakdown,

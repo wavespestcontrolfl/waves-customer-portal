@@ -563,11 +563,13 @@ function mergeGroups(todayGroups, carryGroups) {
   return [...byId.values()];
 }
 
-async function runNudgeSweep({ now = new Date(), allowSms = true } = {}) {
+async function runNudgeSweep({ now = new Date(), allowSms = true, technicianIds = null } = {}) {
   const etDate = etDateString(now);
   const rows = await findOpenVisitsToday(now);
   const carryRows = await findCarryoverVisits(now);
-  const groups = mergeGroups(groupByTechnician(rows), groupByTechnician(carryRows));
+  const allGroups = mergeGroups(groupByTechnician(rows), groupByTechnician(carryRows));
+  const allowedTechIds = Array.isArray(technicianIds) ? new Set(technicianIds.map(String)) : null;
+  const groups = allowedTechIds ? allGroups.filter((g) => allowedTechIds.has(String(g.tech.id))) : allGroups;
 
   let sent = 0;
   let skipped = 0;
@@ -619,8 +621,8 @@ async function runTechOpenVisitNudge({ now = new Date() } = {}) {
  * push (field techs) and releases the shared daily claim if free delivery
  * is not accepted so the gated 7 PM fallback can still run.
  */
-async function runFreeOpenVisitNudge({ now = new Date() } = {}) {
-  return runNudgeSweep({ now, allowSms: false });
+async function runFreeOpenVisitNudge({ now = new Date(), technicianIds = null } = {}) {
+  return runNudgeSweep({ now, allowSms: false, technicianIds });
 }
 
 module.exports = {
