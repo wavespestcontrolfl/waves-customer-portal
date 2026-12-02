@@ -70,7 +70,8 @@ import {
 } from './FastCompleteParts';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
-import FastCompleteWrapUp, { useWrapUp } from './FastCompleteWrapUp';
+import { useWrapUp } from './FastCompleteWrapUp';
+import { CollapsibleExtras, CollapsibleWrapUp, StopClockBadge } from './FastCompleteSpeedParts';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
@@ -861,11 +862,21 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   return (
     <div className="tech-visit-form-area">
       <div className="tech-visit-body" {...picker.coverProps}>
-        {wrapUp.enabled && <TimeOnSite since={service?.onSiteAt} />}
+        {wrapUp.enabled && (
+          <div className="tech-visit-section-head">
+            <TimeOnSite since={service?.onSiteAt} />
+            <StopClockBadge service={service} standardMinutes={25} />
+          </div>
+        )}
         <fieldset className="tech-visit-form" disabled={locked}>
           {ctx.reminders.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} />
+          <ChoiceSection title="Overall landscape condition" columns={3}>
+            {CONDITION_OPTIONS.map((label) => (
+              <Chip disabled={locked} key={label} label={label === suggested ? `${label} (photo read)` : label} pressed={form.condition === label} onClick={() => setField('condition', label)} />
+            ))}
+          </ChoiceSection>
           {ctx.watchList && ctx.watchList.length > 0 && (
             <WatchListSection
               list={ctx.watchList}
@@ -928,25 +939,22 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
               <Chip disabled={locked} key={label} label={label} pressed={form.areas.has(label)} onClick={() => setField('areas', toggleInSet(form.areas, label))} />
             ))}
           </ChoiceSection>
-          <ChoiceSection title="Overall landscape condition" columns={3}>
-            {CONDITION_OPTIONS.map((label) => (
-              <Chip disabled={locked} key={label} label={label === suggested ? `${label} (photo read)` : label} pressed={form.condition === label} onClick={() => setField('condition', label)} />
-            ))}
-          </ChoiceSection>
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => setField('customerHome', value)} />
-          {tipsAvailable && (
-            <TipSection
-              quiet
-              library={tips}
-              tipId={form.tipId}
-              customTip={form.customTip}
-              locked={locked}
-              onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-              onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
-              mic={{ serviceId: service?.id, onPendingChange: dictating.tip }}
-            />
-          )}
-          <FastCompleteWrapUp wrapUp={wrapUp} />
+          <CollapsibleExtras title="Tip for the customer" summary="Optional tip" activeValues={[form.tipId, form.customTip]} locked={locked} busy={dictationPending}>
+            {tipsAvailable && (
+              <TipSection
+                quiet
+                library={tips}
+                tipId={form.tipId}
+                customTip={form.customTip}
+                locked={locked}
+                onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
+                onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
+                mic={{ serviceId: service?.id, onPendingChange: dictating.tip }}
+              />
+            )}
+          </CollapsibleExtras>
+          <CollapsibleWrapUp wrapUp={wrapUp} />
         </fieldset>
         {advisoryWarnings.length > 0 && (
           <div className="tech-visit-choice-section" data-testid="tree-shrub-closeout-warnings">
@@ -1321,9 +1329,17 @@ function FindingTile({ finding, rejected, locked, onToggle }) {
 }
 
 // This month's protocol products as suggestions, then anything the tech adds.
+function mixRowSummary(row) {
+  return hasAmount(row) ? `${row.name} (${amountText(row.totalAmount, row.amountUnit)})` : row.name;
+}
+
 function ProductsSection({ ctx, products, neonicLines, locked, other, popover, inlineSearch }) {
   const { rows, updateRow, removeRow } = products;
   const sectionWarnings = ctx.warnings.filter((warning) => warning.productId == null);
+  const eligibleMonthRows = rows.filter((row) => !row.added && !row.active && !row.npBlackout && !row.heldReason);
+  const applyMonthMix = () => {
+    eligibleMonthRows.forEach((row) => updateRow(row.productId, { active: true }));
+  };
   return (
     <section className="tech-visit-choice-section">
       <div className="tech-visit-section-head">
@@ -1332,6 +1348,17 @@ function ProductsSection({ ctx, products, neonicLines, locked, other, popover, i
       {sectionWarnings.map((warning) => (
         <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
       ))}
+      {eligibleMonthRows.length > 0 && (
+        <Button
+          type="button"
+          variant="secondary"
+          className="tech-visit-action tech-visit-wide"
+          disabled={locked}
+          onClick={applyMonthMix}
+        >
+          {`Apply this month’s mix: ${eligibleMonthRows.map(mixRowSummary).join(', ')}`}
+        </Button>
+      )}
       <div className="tech-visit-tile-grid">
         {rows.map((row) => (
           <ProductTile key={row.productId} row={row} locked={locked} onClick={() => updateRow(row.productId, { active: !row.active })} />
@@ -1542,12 +1569,25 @@ function PalmsSection({ form, setField, locked, lastPalms }) {
   );
 }
 
+const SPRAY_GALLON_PRESETS = ['5', '10', '15', '20', '25'];
+
 function SprayGallonsSection({ value, locked, onChange }) {
   const id = useId();
   return (
     <section className="tech-visit-choice-section">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title"><label htmlFor={id}>Spray mix used (gallons, office only)</label></h3>
+      </div>
+      <div className="tech-speed-chips" role="group" aria-label="Spray mix gallons presets">
+        {SPRAY_GALLON_PRESETS.map((gal) => (
+          <Chip
+            key={gal}
+            disabled={locked}
+            label={`${gal} gal`}
+            pressed={String(value ?? '').trim() === gal}
+            onClick={() => onChange(gal)}
+          />
+        ))}
       </div>
       <input
         id={id}

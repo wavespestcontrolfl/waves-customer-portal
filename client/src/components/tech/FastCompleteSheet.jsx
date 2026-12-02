@@ -84,12 +84,16 @@ import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
+import {
+  CollapsibleExtras, CollapsibleWrapUp, FastActivitySection, NoteStarterChips, StopClockBadge,
+  activityCompletionFields, activityObservationFields, applyActivityChoice, applyFindingChip, pestStarterNotes,
+} from './FastCompleteSpeedParts';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import TechServicePhotosModal from './TechServicePhotosModal';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
 import {
-  ActivitySection, CollectPayment, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, FIRST_VISIT_RATING, PhotoStripSection,
+  CollectPayment, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
   BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, PromisesSection, ReportCard, SentSummary, StepFooter, SweepChip,
   TechNoteBoxPhotos, TraceSection, TypedRecordCard, changeTypedRecord, laneRecordNeedsAction, mergeTypedRecord, scoreTypedRecord, typedCardFields,
   typedScoreIsTechs,
@@ -1033,6 +1037,9 @@ function writerSignature(form, rows, promiseMarks, photos, recordPart = null) {
       .map((row) => [String(row.productId), row.methodInput || null, row.rateInput ?? null, row.rateMethod ?? null])
       .sort(([a], [b]) => a.localeCompare(b)),
     customerHome: form.customerHome,
+    activityFound: form.activityFound ?? null,
+    foundPests: form.foundPests,
+    foundZones: form.foundZones,
     rating: form.rating,
     // Choosing the default's own value still changes what the writer reads.
     ratingPrefilled: !!form.ratingPrefilled,
@@ -1088,6 +1095,7 @@ function writerPayload({ service, visit, form, rows, facts, sweptEaves, ratingAl
     // The full form's own writer field, sent as it sends it: the sweep heard in
     // the note (owner 2026-10-08), or an empty list.
     actionsCompleted: pestSweepActions(sweptEaves),
+    ...activityObservationFields({ ratingAllowed, form }),
     // The first-visit 5 is a scoring default, not something the technician
     // saw: the writer gets a rating only once they choose one (codex local
     // r28 on #5538), as the completion recap leaves the default out.
@@ -1153,6 +1161,7 @@ function reportCompletionBody({
       };
     }),
     areasServiced: heard?.areas || [],
+    ...activityCompletionFields({ ratingAllowed, form }),
     ...completionExtras,
     customerInteraction: form.customerHome,
     // The sweep heard in the note (owner 2026-10-08): the full form's protocol
@@ -1246,7 +1255,7 @@ function reportFlowMissing({ form, active, ratingAllowed, dictationPending, phot
     [!active.length && noProduct, noProduct],
     [!stockAdvisory && outOfStock, outOfStock && `${outOfStock.name} shows 0 in stock. Update inventory or remove it.`, outOfStock],
     [missingAmount, missingAmount && `Enter the amount for ${missingAmount.name}.`],
-    [ratingAllowed && !Number.isInteger(form.rating), 'Pick the pest activity, 1 to 5.'],
+    [ratingAllowed && !form.activityFound, 'Pick whether pest activity was found.'],
     ...(stage === 'complete' ? sendHoldsFor(mode)({ active, oneTap, ...sendInputs }) : []),
     // Voice fill: a product row it set waits on the tech's ✓, and what it could
     // not settle is still open (the list sits under the report).
@@ -1979,8 +1988,11 @@ function ReportFlowForm({
   const [form, setForm] = useState(() => ({
     note: '',
     customerHome: DEFAULT_CUSTOMER_HOME,
-    rating: ctx.rating.firstVisit ? FIRST_VISIT_RATING : null,
-    ratingPrefilled: !!ctx.rating.firstVisit,
+    rating: null,
+    ratingPrefilled: false,
+    activityFound: null,
+    foundPests: [],
+    foundZones: [],
     tipId: '',
     customTip: '',
     promiseMarks: {},
@@ -2378,7 +2390,10 @@ function ReportStep({
   return (
     <div className="tech-visit-form-area">
       <div className="tech-visit-body">
-        <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
+        <div className="tech-visit-section-head">
+          <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
+          <StopClockBadge since={service.onSiteAt} standardMinutes={25} />
+        </div>
         <Button type="button" variant="ghost" className="tech-visit-action tech-report-back" disabled={locked || writing || !!tracer} onClick={() => { setEditing(false); onBack(); }}>
           Back to the visit
         </Button>
@@ -2408,7 +2423,7 @@ function ReportStep({
         {laneCard}
         {showDraft && <TraceSection trace={trace} locked={locked} onTrace={onTrace} tracer={tracer} />}
         <FeetSprayedField field={feetField} locked={locked} />
-        {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><FastCompleteWrapUp wrapUp={wrapUp} /></fieldset>}
+        {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CollapsibleWrapUp wrapUp={wrapUp} /></fieldset>}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
       </div>
       {footer}
@@ -2416,8 +2431,8 @@ function ReportStep({
   );
 }
 
-// The visit step: talk, products, photos, the three taps, the tip, the
-// promise check, then write the report (or go back to it while current).
+// The visit step: promises, quick starters, talk, products, photos, activity,
+// optional extras (collapsed), and collapsed wrap-up.
 function VisitStep({
   asks, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, visitPromises, photos, onPhotos, locked, dictationPending,
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
@@ -2458,12 +2473,34 @@ function VisitStep({
     onFullForm,
     onPick: (product) => onAddProduct(product, sprayMethod),
   });
+  const selectActivity = (choice) => {
+    setForm((prev) => applyActivityChoice(prev, choice));
+    onRate();
+  };
   return (
     <div className="tech-visit-form-area">
       <div className="tech-visit-body" {...picker.coverProps}>
-        <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
+        <div className="tech-visit-section-head">
+          <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
+          <StopClockBadge since={service.onSiteAt} standardMinutes={25} />
+        </div>
         <fieldset className="tech-visit-form" disabled={locked}>
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
+          {visitPromises.available && visitPromises.promises.length > 0 && (
+            <PromisesSection
+              promises={visitPromises.promises}
+              total={visitPromises.total}
+              marks={form.promiseMarks}
+              locked={locked}
+              onChange={(next) => setField('promiseMarks', next)}
+            />
+          )}
+          <NoteStarterChips
+            chips={pestStarterNotes(service, ctx)}
+            note={form.note}
+            locked={locked}
+            onChange={(value) => setField('note', value)}
+          />
           {/* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the note's mic
               waits while a photo's description is open or a change is
               saving, so one microphone records at a time. */}
@@ -2509,42 +2546,34 @@ function VisitStep({
           <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => setField('customerHome', value)} />
           {ctx.rating.allowed && (
-            <ActivitySection
-              value={form.rating}
-              scaleLabels={ctx.rating.scaleLabels}
+            <FastActivitySection
+              value={form.activityFound}
+              pests={form.foundPests}
+              zones={form.foundZones}
               locked={locked}
-              onChange={(rating) => {
-                setForm((prev) => ({ ...prev, rating, ratingPrefilled: false }));
-                // One-tap: the tap asks for the report to be written in the background (a no-op otherwise).
-                onRate();
-              }}
+              onChange={selectActivity}
+              onTogglePest={(pest) => setForm((prev) => applyFindingChip(prev, 'foundPests', pest))}
+              onToggleZone={(zone) => setForm((prev) => applyFindingChip(prev, 'foundZones', zone))}
             />
           )}
-          {tips && (
-            <TipSection
-              library={tips}
-              tipId={form.tipId}
-              customTip={form.customTip}
-              locked={locked}
-              onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-              onCustom={setCustomTip}
-              mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}
-            />
-          )}
-          {blog.available && (
-            <BlogPostSection search={blog.search} value={form.blogPost} locked={locked} onChange={(post) => setField('blogPost', post)} />
-          )}
-          {visitPromises.available && visitPromises.promises.length > 0 && (
-            <PromisesSection
-              promises={visitPromises.promises}
-              total={visitPromises.total}
-              marks={form.promiseMarks}
-              locked={locked}
-              onChange={(next) => setField('promiseMarks', next)}
-            />
-          )}
-          {/* The Wrap-up on the first screen too (owner 2026-10-12): the same choices the report step shows. Draws nothing while it is off. */}
-          <FastCompleteWrapUp wrapUp={wrapUp} />
+          <CollapsibleExtras title="Tip & blog post" summary="Optional tip & blog" activeValues={[form.tipId, form.customTip, form.blogPost]} locked={locked} busy={dictationPending}>
+            {tips && (
+              <TipSection
+                library={tips}
+                tipId={form.tipId}
+                customTip={form.customTip}
+                locked={locked}
+                onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
+                onCustom={setCustomTip}
+                mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}
+              />
+            )}
+            {blog.available && (
+              <BlogPostSection search={blog.search} value={form.blogPost} locked={locked} onChange={(post) => setField('blogPost', post)} />
+            )}
+          </CollapsibleExtras>
+          {/* The Wrap-up collapsed to 1 tidy line (expandable on Edit; auto-opens on warning). */}
+          <CollapsibleWrapUp wrapUp={wrapUp} />
         </fieldset>
       </div>
       <StepFooter reason={footer.reason} warn={warn} label={footer.label} busy={writing} disabled={writing} onAction={footer.onAction} coverProps={picker.coverProps}>
