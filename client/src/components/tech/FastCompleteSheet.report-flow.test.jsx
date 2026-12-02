@@ -228,13 +228,21 @@ describe('the visit step', () => {
     expect(body).not.toHaveProperty('clientPestRatingPrefilled');
   });
 
-  test('tapping Yes (Activity found) opens Pest and Zone chips and syncs the visit note', async () => {
+  test('tapping Yes (Activity found) opens Pest and Zone chips and carries observation into writer and completion', async () => {
     const request = makeRequest();
     await openSheet(request);
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     fireEvent.click(screen.getByRole('button', { name: 'Yes (Activity found)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Foundation' }));
     expect(screen.getByLabelText('Tell me about the visit').value).toContain('Activity noted: Ants at foundation.');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
+    await screen.findByText('Report the customer will see');
+    expect(request.bodies('/generate-report')[0].observations).toEqual(['Activity noted: Ants at foundation.']);
+    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await screen.findByTestId('fast-complete-sent');
+    expect(request.bodies('/complete')[0].observations).toEqual(['Activity noted: Ants at foundation.']);
   });
 
   test('a stock at zero holds the report, and Check stock on the visit step re-reads it', async () => {

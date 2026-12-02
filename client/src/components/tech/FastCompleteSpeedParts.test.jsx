@@ -9,6 +9,9 @@ import {
   FastActivitySection,
   NoteStarterChips,
   StopClockBadge,
+  activityObservationText,
+  applyActivityChoice,
+  applyFindingChip,
   buildFindingSentence,
   toggleNoteSentence,
 } from './FastCompleteSpeedParts';
@@ -93,6 +96,24 @@ describe('FastActivitySection', () => {
     expect(screen.getByRole('button', { name: 'Ants' }).getAttribute('aria-pressed')).toBe('true');
     expect(buildFindingSentence(['Ants'], ['Foundation'])).toBe('Activity noted: Ants at foundation.');
   });
+
+  test('applyActivityChoice and applyFindingChip never re-introduce manually edited findings and report observations cleanly', () => {
+    let state = { note: '', activityFound: 'yes', foundPests: [], foundZones: [] };
+    state = applyFindingChip(state, 'foundPests', 'Ants');
+    expect(state.note).toBe('Activity noted: Ants.');
+    expect(activityObservationText({ ratingAllowed: true, form: state })).toBe('Activity noted: Ants.');
+
+    // Tech edits the note manually so the exact auto sentence is no longer present.
+    state = { ...state, note: 'Found sugar ants near kitchen sink.' };
+    const switched = applyFindingChip(state, 'foundPests', 'Wasps');
+    expect(switched.note).toBe('Found sugar ants near kitchen sink. Activity noted: Ants, Wasps.');
+    const cleared = applyActivityChoice(state, 'no');
+    expect(cleared.foundPests).toEqual([]);
+    expect(cleared.note).toBe('Found sugar ants near kitchen sink.');
+    expect(activityObservationText({ ratingAllowed: true, form: cleared })).toBe('No visible pest activity observed (all clear).');
+    expect(activityObservationText({ ratingAllowed: true, form: { activityFound: 'yes', foundPests: [], foundZones: [] } })).toBe('Pest activity observed.');
+    expect(activityObservationText({ ratingAllowed: false, form: cleared })).toBe('');
+  });
 });
 
 describe('CollapsibleWrapUp & CollapsibleExtras', () => {
@@ -144,6 +165,25 @@ describe('CollapsibleWrapUp & CollapsibleExtras', () => {
     );
     expect(screen.queryByText('Tip picker body')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Edit Tip & blog post' }));
+    expect(screen.getByText('Tip picker body')).toBeTruthy();
+  });
+
+  test('CollapsibleExtras disables Hide while dictation or background work is busy', () => {
+    const { rerender } = render(
+      <CollapsibleExtras title="Tip & blog post" summary="Tip" hasActive busy={false}>
+        <div>Tip picker body</div>
+      </CollapsibleExtras>,
+    );
+    const hideBtn = screen.getByRole('button', { name: 'Hide Tip & blog post' });
+    expect(hideBtn.disabled).toBe(false);
+
+    rerender(
+      <CollapsibleExtras title="Tip & blog post" summary="Tip" hasActive busy>
+        <div>Tip picker body</div>
+      </CollapsibleExtras>,
+    );
+    expect(screen.getByRole('button', { name: 'Hide Tip & blog post' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Tip & blog post' }));
     expect(screen.getByText('Tip picker body')).toBeTruthy();
   });
 });

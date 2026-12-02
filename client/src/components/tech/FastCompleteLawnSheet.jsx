@@ -2178,7 +2178,7 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
             </ChoiceSection>
           )}
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => setField('customerHome', value)} />
-          <CollapsibleExtras title="Tip, blog & zone map" summary="Optional tip, blog & zone map" activeValues={[form.tipId, form.customTip, form.blogPost, traced]} locked={locked}>
+          <CollapsibleExtras title="Tip, blog & zone map" summary="Optional tip, blog & zone map" activeValues={[form.tipId, form.customTip, form.blogPost, traced]} locked={locked} busy={dictationPending}>
             {tipsAvailable && (
               <TipSection
                 quiet

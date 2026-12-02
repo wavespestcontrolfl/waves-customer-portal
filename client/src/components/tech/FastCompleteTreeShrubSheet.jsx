@@ -940,7 +940,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
             ))}
           </ChoiceSection>
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => setField('customerHome', value)} />
-          <CollapsibleExtras title="Tip for the customer" summary="Optional tip" activeValues={[form.tipId, form.customTip]} locked={locked}>
+          <CollapsibleExtras title="Tip for the customer" summary="Optional tip" activeValues={[form.tipId, form.customTip]} locked={locked} busy={dictationPending}>
             {tipsAvailable && (
               <TipSection
                 quiet

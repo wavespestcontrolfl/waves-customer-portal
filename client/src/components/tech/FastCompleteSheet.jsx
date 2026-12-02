@@ -86,7 +86,7 @@ import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import {
   CollapsibleExtras, CollapsibleWrapUp, FastActivitySection, NoteStarterChips, StopClockBadge,
-  applyActivityChoice, applyFindingChip, pestStarterNotes,
+  activityObservationFields, applyActivityChoice, applyFindingChip, pestStarterNotes,
 } from './FastCompleteSpeedParts';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
@@ -1038,6 +1038,8 @@ function writerSignature(form, rows, promiseMarks, photos, recordPart = null) {
       .sort(([a], [b]) => a.localeCompare(b)),
     customerHome: form.customerHome,
     activityFound: form.activityFound ?? null,
+    foundPests: form.foundPests,
+    foundZones: form.foundZones,
     rating: form.rating,
     // Choosing the default's own value still changes what the writer reads.
     ratingPrefilled: !!form.ratingPrefilled,
@@ -1093,6 +1095,7 @@ function writerPayload({ service, visit, form, rows, facts, sweptEaves, ratingAl
     // The full form's own writer field, sent as it sends it: the sweep heard in
     // the note (owner 2026-10-08), or an empty list.
     actionsCompleted: pestSweepActions(sweptEaves),
+    ...activityObservationFields({ ratingAllowed, form }),
     // The first-visit 5 is a scoring default, not something the technician
     // saw: the writer gets a rating only once they choose one (codex local
     // r28 on #5538), as the completion recap leaves the default out.
@@ -1158,6 +1161,7 @@ function reportCompletionBody({
       };
     }),
     areasServiced: heard?.areas || [],
+    ...activityObservationFields({ ratingAllowed, form }),
     ...completionExtras,
     customerInteraction: form.customerHome,
     // The sweep heard in the note (owner 2026-10-08): the full form's protocol
@@ -2552,7 +2556,7 @@ function VisitStep({
               onToggleZone={(zone) => setForm((prev) => applyFindingChip(prev, 'foundZones', zone))}
             />
           )}
-          <CollapsibleExtras title="Tip & blog post" summary="Optional tip & blog" activeValues={[form.tipId, form.customTip, form.blogPost]} locked={locked}>
+          <CollapsibleExtras title="Tip & blog post" summary="Optional tip & blog" activeValues={[form.tipId, form.customTip, form.blogPost]} locked={locked} busy={dictationPending}>
             {tips && (
               <TipSection
                 library={tips}

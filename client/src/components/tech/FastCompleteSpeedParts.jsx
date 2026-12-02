@@ -70,14 +70,25 @@ export function noteHasSentence(note, sentence) {
   return Boolean(needle) && hay.includes(needle);
 }
 
+export function addNoteSentence(note, sentence) {
+  const needle = String(sentence || '').trim();
+  const current = String(note || '');
+  if (!needle || current.includes(needle)) return current;
+  return current.trim() ? `${current.trimEnd()} ${needle}` : needle;
+}
+
+export function removeNoteSentence(note, sentence) {
+  const needle = String(sentence || '').trim();
+  const current = String(note || '');
+  if (!needle || !current.includes(needle)) return current;
+  return current.split(needle).join('').replace(/\s{2,}/g, ' ').trim();
+}
+
 export function toggleNoteSentence(note, sentence) {
   const needle = String(sentence || '').trim();
   if (!needle) return String(note || '');
   const current = String(note || '');
-  if (current.includes(needle)) {
-    return current.replace(needle, '').replace(/\s{2,}/g, ' ').trim();
-  }
-  return current.trim() ? `${current.trimEnd()} ${needle}` : needle;
+  return current.includes(needle) ? removeNoteSentence(current, needle) : addNoteSentence(current, needle);
 }
 
 export function buildFindingSentence(pests, zones) {
@@ -86,6 +97,20 @@ export function buildFindingSentence(pests, zones) {
   if (!pestPart && !zonePart) return '';
   if (pestPart && zonePart) return `Activity noted: ${pestPart} at ${zonePart}.`;
   return pestPart ? `Activity noted: ${pestPart}.` : `Activity noted at ${zonePart}.`;
+}
+
+export function activityObservationText({ ratingAllowed, form }) {
+  if (!ratingAllowed || !form?.activityFound) return '';
+  if (form.activityFound === 'no') return 'No visible pest activity observed (all clear).';
+  if (form.activityFound === 'yes') {
+    return buildFindingSentence(form.foundPests, form.foundZones) || 'Pest activity observed.';
+  }
+  return '';
+}
+
+export function activityObservationFields({ ratingAllowed, form }) {
+  const obs = activityObservationText({ ratingAllowed, form });
+  return obs ? { observations: [obs] } : {};
 }
 
 export function NoteStarterChips({ chips, note, locked, onChange }) {
@@ -112,7 +137,7 @@ export function applyActivityChoice(prev, choice) {
     activityFound: choice,
     rating: null,
     ratingPrefilled: false,
-    ...(choice === 'no' ? { foundPests: [], foundZones: [], note: clearLine ? toggleNoteSentence(prev.note, clearLine) : prev.note } : {}),
+    ...(choice === 'no' ? { foundPests: [], foundZones: [], note: removeNoteSentence(prev.note, clearLine) } : {}),
   };
 }
 
@@ -123,8 +148,8 @@ export function applyFindingChip(prev, field, item) {
   const nextZones = field === 'foundZones' ? nextList : (prev.foundZones || []);
   const oldLine = buildFindingSentence(prev.foundPests, prev.foundZones);
   const nextLine = buildFindingSentence(nextPests, nextZones);
-  let updated = oldLine ? toggleNoteSentence(prev.note, oldLine) : prev.note;
-  if (nextLine) updated = toggleNoteSentence(updated, nextLine);
+  let updated = removeNoteSentence(prev.note, oldLine);
+  if (nextLine) updated = addNoteSentence(updated, nextLine);
   return { ...prev, [field]: nextList, note: updated };
 }
 
@@ -227,7 +252,7 @@ function hasActiveValue(activeValues) {
   return activeValues.some((v) => Boolean(typeof v === 'string' ? v.trim() : v));
 }
 
-export function CollapsibleExtras({ title, summary, hasActive = false, activeValues = [], locked = false, children }) {
+export function CollapsibleExtras({ title, summary, hasActive = false, activeValues = [], locked = false, busy = false, children }) {
   const active = Boolean(hasActive) || hasActiveValue(activeValues);
   const [open, setOpen] = useState(active);
   useEffect(() => {
@@ -246,8 +271,10 @@ export function CollapsibleExtras({ title, summary, hasActive = false, activeVal
             className="tech-visit-action"
             aria-label={`Hide ${title}`}
             aria-expanded="true"
-            disabled={locked}
-            onClick={() => setOpen(false)}
+            disabled={locked || busy}
+            onClick={() => {
+              if (!locked && !busy) setOpen(false);
+            }}
           >
             Hide
           </Button>
