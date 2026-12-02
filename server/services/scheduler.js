@@ -11357,6 +11357,22 @@ function initScheduledJobs() {
   cron.schedule('22 7 1 * *', runMonthlyClosePacketTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('accounting-monthly-close-packet', runMonthlyClosePacketTick);
 
+  // EVERY DAY at 6:05 PM ET — alert office if any completed free Waves Assessment
+  // finished today with no sent quote ($0, zero customer comms).
+  const runAssessmentUnquotedTick = () => runExclusive('assessment-unquoted-alarm', () => (
+    require('./assessment-unquoted-alarm').runAssessmentUnquotedAlarm()
+  )).catch((err) => logger.error(`[assessment-unquoted-alarm] failed: ${err.message}`));
+  cron.schedule('5 18 * * *', runAssessmentUnquotedTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('assessment-unquoted-alarm', runAssessmentUnquotedTick);
+
+  // EVERY DAY at 6:15 PM ET — queue internal office follow-up check-in after
+  // a recurring customer's first visit with a new technician ($0, zero customer comms).
+  const runTechHandoffCheckinTick = () => runExclusive('tech-handoff-checkin', () => (
+    require('./tech-handoff-checkin').runTechHandoffCheckin()
+  )).catch((err) => logger.error(`[tech-handoff-checkin] failed: ${err.message}`));
+  cron.schedule('15 18 * * *', runTechHandoffCheckinTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
+
   logger.info('Scheduled jobs initialized');
 }
 

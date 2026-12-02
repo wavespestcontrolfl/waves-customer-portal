@@ -1,0 +1,33 @@
+# Tech #2 Jan 1 Staged Switchboard
+
+Roll out Tech #2 switches in three stages instead of flipping everything on one morning. Do **Stage A** immediately so shadow mode collects three full weeks of real routing data before Jan 1.
+
+## Stage A — This Week (Prerequisite, `$0/mo`)
+1. **Fill the Team tab Service-Line Map** (`/admin/team` -> Service Line Map).
+   - Assign Pest / Mosquito / Termite / WDO to Tech #2's lane (`pest`) and Lawn / Tree & Shrub / Exclusion / Palm to the owner / lawn technician (`lawn`), keeping the owner / lawn technician open for overflow pest in their route ZIPs on appointment days.
+   - Until this map is filled, `GATE_SERVICE_LINE_MAP=shadow` logs `no_map` across active routes and produces zero routing proof.
+2. **Observe 3 weeks of shadow logs (Dec 2–Dec 23):**
+   - `GATE_SERVICE_LINE_MAP=shadow`
+   - `GATE_AUTO_DISPATCH_FULL_DAY_REPACK=shadow`
+   - `GATE_SHARED_ARRIVAL_WINDOWS=shadow`
+
+## Stage B — Jan 1 (Tech #2 Start Day, `$0/mo`)
+Flip routing, capacity, and multi-tech conflict switches together in one Railway update outside production blackout windows (`3:50–4:20 AM ET`, `8:40–9:40 AM ET`, Mon `6:40–7:15 AM ET`):
+- `GATE_SERVICE_LINE_MAP=true` (routes Pest/Termite/Mosquito to Tech #2 Mon–Thu first; keeps Lawn/T&S/Exclusion/1st Rodent/Palm with the owner / lawn technician).
+- `GATE_MULTI_TECH_CONFIRM=true` (allows two techs to hold overlapping hours cleanly).
+- `GATE_MULTI_TECH_TEXT_TIMES=true` (route-aware open booking slots per tech).
+- `GATE_ESTIMATE_SLOT_ONE_PER_HOUR=true` (shows one clean slot per hour instead of duplicate slots per tech).
+- `GATE_TECH_OUT_AUTO_MOVE=true` (re-routes confirmed stops to the other tech if a tech is out, honoring service split).
+- `GATE_TECH_SHIFT_HOURS=true` (enforces each tech's shift start/end once final schedule checks are verified).
+- **Hold until needed / approved:**
+  - Keep `GATE_SHARED_ARRIVAL_WINDOWS=shadow` until weekly pest demand exceeds target solo-tech route fill (`38+ stops/wk`).
+  - Keep `GATE_TECH_ESTIMATES` off until paid property-lookup spend is explicitly approved for Tech #2 field quoting.
+
+## Stage C — Before Jan 15 (First Payday)
+Flip payroll, commission, and scorecard switches only after verifying Tech #2's Team row and Mercury API key:
+- `GATE_PAYROLL_PRODUCTION_SHARE=true` (hourly vs production-share weekly pay calculation).
+- `GATE_COMMISSION_SOLD_BY=true` and `GATE_PAYROLL_COMMISSION_LEDGER=true` (new-sale commission tracking on collected recurring accounts).
+- `GATE_PAYROLL_MERCURY_STATUS=true` and `GATE_PAYROLL_MERCURY_PAY=true` (after `MERCURY_API_KEY` is set and tested).
+- `GATE_TECH_REWARDS_SCOREBOARD=true`, `GATE_TECH_REWARDS_MONTHLY_BONUS=true`, `GATE_PAYROLL_REVIEW_BONUS_IMPORT=true`.
+- `GATE_PAYROLL_FAMILY_EMPLOYEE=true` (only if applicable for January payroll).
+- **Hold until pre-launch test approval:** `GATE_TECH_TRUCK_PHOTO_CHECK` (paid AI vision spend).

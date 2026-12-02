@@ -19,12 +19,18 @@ const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { classifyServiceCategory } = require('./auto-dispatch/service-category');
 const { THRESHOLDS } = require('./sms-graduation');
+const { CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('./customer-stages');
+const { MEMBERSHIP_TIER_SQL } = require('./billing-lane');
+const { VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE, whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const NotificationService = require('./notification-service');
 
 const WEEKLY_TECH2_PEST_TARGET = 48;
 const GRADUATION_TARGET_REVIEWS = THRESHOLDS.suggestToAutosend.minDecided;
 const GRADUATION_MIN_APPROVAL_PCT = Math.round(THRESHOLDS.suggestToAutosend.minAcceptedRate * 100);
 const MAX_EXCEPTIONS = 5;
+const FUNNEL_SHORT_DAYS = 7;
+const FUNNEL_LONG_DAYS = 30;
+const CALLBACK_SERVICE_PATTERN = /re-?service|reservice|callback/i;
 
 const EXCLUDED_VISIT_STATUSES = Object.freeze(['cancelled', 'canceled', 'rescheduled', 'skipped']);
 
@@ -313,14 +319,193 @@ async function safeSection(label, fn, fallback) {
   }
 }
 
+function defaultFunnelMetrics() {
+  return {
+    liveAnswerPct7d: { answered: 0, total: 0, marinHandled: 0, pct: null },
+    sameDayQuoteSendPct7d: { sentSameDay: 0, total: 0, pct: null },
+    sameDayStopClosePct7d: { closedSameDay: 0, total: 0, pct: null },
+    netRecurringAdds30d: { added: 0, churned: 0, net: 0 },
+    callbackRateByTech30d: [],
+  };
+}
+
+function summarizeInboundCalls7d(rows) {
+  const real = (rows || []).filter(
+    (r) => r.source !== VOICE_RELAY_SANDBOX_SOURCE && r.source !== TECH_VOICE_SOURCE,
+  );
+  let answered = 0;
+  let marinHandled = 0;
+  for (const row of real) {
+    if (row.answered_by === 'ai_agent') marinHandled += 1;
+    else if (row.answered_by === 'human' || row.answer_seconds != null) answered += 1;
+  }
+  return {
+    answered,
+    total: real.length,
+    marinHandled,
+    pct: real.length > 0 ? Math.round((answered / real.length) * 100) : null,
+  };
+}
+
+function summarizeSameDayQuotes7d(rows) {
+  const eligible = (rows || []).filter(
+    (r) => !isInternalTestCustomerId(r.customer_id) && r.source !== 'plan_start',
+  );
+  let sentSameDay = 0;
+  for (const row of eligible) {
+    if (!row.sent_at || !row.created_at) continue;
+    if (etDateString(new Date(row.sent_at)) === etDateString(new Date(row.created_at))) {
+      sentSameDay += 1;
+    }
+  }
+  return {
+    sentSameDay,
+    total: eligible.length,
+    pct: eligible.length > 0 ? Math.round((sentSameDay / eligible.length) * 100) : null,
+  };
+}
+
+function summarizeSameDayStops7d(rows) {
+  const excluded = new Set(EXCLUDED_VISIT_STATUSES);
+  const eligible = (rows || []).filter(
+    (r) => r.status && !excluded.has(String(r.status).toLowerCase()) && !isInternalTestCustomerId(r.customer_id),
+  );
+  let closedSameDay = 0;
+  for (const row of eligible) {
+    if (String(row.status).toLowerCase() !== 'completed') continue;
+    const sched = String(row.scheduled_date || '').slice(0, 10);
+    if (!row.completed_at || !sched || etDateString(new Date(row.completed_at)) <= sched) {
+      closedSameDay += 1;
+    }
+  }
+  return {
+    closedSameDay,
+    total: eligible.length,
+    pct: eligible.length > 0 ? Math.round((closedSameDay / eligible.length) * 100) : null,
+  };
+}
+
+function summarizeCallbacksByTech(rows, techs) {
+  const techNames = new Map((techs || []).map((t) => [String(t.id), t.name || `Tech ${t.id}`]));
+  const buckets = new Map();
+  for (const row of rows || []) {
+    if (!row.technician_id || isInternalTestCustomerId(row.customer_id)) continue;
+    if (row.status && String(row.status).toLowerCase() !== 'completed') continue;
+    const id = String(row.technician_id);
+    const entry = buckets.get(id) || {
+      technicianId: id,
+      name: techNames.get(id) || `Tech ${id}`,
+      callbacks: 0,
+      completed: 0,
+    };
+    entry.completed += 1;
+    if (row.is_callback === true || CALLBACK_SERVICE_PATTERN.test(String(row.service_type || ''))) {
+      entry.callbacks += 1;
+    }
+    buckets.set(id, entry);
+  }
+  return Array.from(buckets.values())
+    .map((entry) => ({
+      ...entry,
+      pct: entry.completed > 0 ? Math.round((entry.callbacks / entry.completed) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => (b.pct - a.pct) || (b.completed - a.completed));
+}
+
+async function loadFunnelMetrics(database, { todayEt, now }) {
+  const noon = parseETDateTime(`${todayEt}T12:00:00`);
+  const yesterdayEt = etDateString(addETDays(noon, -1));
+  const sevenDaysAgoEt = etDateString(addETDays(noon, -FUNNEL_SHORT_DAYS));
+  const thirtyDaysAgoEt = etDateString(addETDays(noon, -FUNNEL_LONG_DAYS));
+  const since7d = parseETDateTime(`${sevenDaysAgoEt}T00:00:00`);
+  const since30d = parseETDateTime(`${thirtyDaysAgoEt}T00:00:00`);
+
+  const [callRows, quoteRows, stop7dRows, addedRows, churnedRows, stop30dRows, techRows] = await Promise.all([
+    whereNotSandboxCall(database('call_log'))
+      .where('direction', 'inbound')
+      .where('created_at', '>=', since7d)
+      .where('created_at', '<', now)
+      .select('id', 'answered_by', 'answer_seconds', 'call_outcome', 'source'),
+    database('estimates')
+      .whereNull('archived_at')
+      .where('created_at', '>=', since7d)
+      .where('created_at', '<', now)
+      .select('id', 'customer_id', 'source', 'created_at', 'sent_at'),
+    database('scheduled_services')
+      .where('scheduled_date', '>=', sevenDaysAgoEt)
+      .where('scheduled_date', '<=', yesterdayEt)
+      .select('id', 'customer_id', 'status', 'scheduled_date', 'completed_at'),
+    database('customers')
+      .where('active', true)
+      .whereNull('deleted_at')
+      .whereIn('pipeline_stage', CUSTOMER_STAGES)
+      .where('monthly_rate', '>', 0)
+      .whereRaw(MEMBERSHIP_TIER_SQL)
+      .whereRaw(`${CONVERSION_DATE_SQL} >= ? AND ${CONVERSION_DATE_SQL} < ?`, [thirtyDaysAgoEt, todayEt])
+      .select('id', 'monthly_rate', 'member_since'),
+    database('customers')
+      .whereIn('pipeline_stage', ['churned', 'dormant'])
+      .where('monthly_rate', '>', 0)
+      .whereRaw(MEMBERSHIP_TIER_SQL)
+      .where('pipeline_stage_changed_at', '>=', since30d)
+      .where('pipeline_stage_changed_at', '<', now)
+      .select('id', 'monthly_rate', 'pipeline_stage_changed_at'),
+    database('scheduled_services')
+      .where('scheduled_date', '>=', thirtyDaysAgoEt)
+      .where('scheduled_date', '<=', yesterdayEt)
+      .where('status', 'completed')
+      .whereNotNull('technician_id')
+      .select('id', 'customer_id', 'technician_id', 'status', 'service_type', 'is_callback'),
+    database('technicians').select('id', 'name'),
+  ]);
+
+  const added = (addedRows || []).filter((c) => !isInternalTestCustomerId(c.id) && Number(c.monthly_rate) > 0).length;
+  const churned = (churnedRows || []).filter((c) => !isInternalTestCustomerId(c.id) && Number(c.monthly_rate) > 0).length;
+  return {
+    liveAnswerPct7d: summarizeInboundCalls7d(callRows),
+    sameDayQuoteSendPct7d: summarizeSameDayQuotes7d(quoteRows),
+    sameDayStopClosePct7d: summarizeSameDayStops7d(stop7dRows),
+    netRecurringAdds30d: { added, churned, net: added - churned },
+    callbackRateByTech30d: summarizeCallbacksByTech(stop30dRows, techRows),
+  };
+}
+
+function formatRatioLine(label, metric, numeratorKey, emptyUnit, suffix = '') {
+  if (!metric || metric.pct == null) return `${label}: n/a (0 ${emptyUnit})${suffix}.`;
+  return `${label}: ${metric.pct}% (${metric[numeratorKey]}/${metric.total})${suffix}.`;
+}
+
+function buildFunnelLines(funnel) {
+  const f = funnel || defaultFunnelMetrics();
+  const net = f.netRecurringAdds30d || { added: 0, churned: 0, net: 0 };
+  const netPrefix = net.net > 0 ? '+' : '';
+  const callbacks = Array.isArray(f.callbackRateByTech30d) && f.callbackRateByTech30d.length
+    ? f.callbackRateByTech30d.map((t) => `${t.name} ${t.pct}% (${t.callbacks}/${t.completed})`).join(', ')
+    : 'none';
+  return [
+    formatRatioLine(
+      'Live answer (7d)',
+      f.liveAnswerPct7d,
+      'answered',
+      'inbound calls',
+      ` (${f.liveAnswerPct7d?.marinHandled || 0} Marin handled)`,
+    ),
+    formatRatioLine('Same-day quotes sent (7d)', f.sameDayQuoteSendPct7d, 'sentSameDay', 'quotes'),
+    formatRatioLine('Same-day stops closed (7d)', f.sameDayStopClosePct7d, 'closedSameDay', 'stops'),
+    `Net recurring adds (30d): ${netPrefix}${net.net} (+${net.added} added, -${net.churned} churned).`,
+    `Callback rate by tech (30d): ${callbacks}.`,
+  ];
+}
+
 function buildDetailText(brief) {
-  const { techNumber2: t2, yesterdayWins: y, graduationScoreboard: grad, exceptions } = brief;
+  const { techNumber2: t2, yesterdayWins: y, graduationScoreboard: grad, exceptions, funnelMetrics } = brief;
   const readyCount = grad.filter((g) => g.ready).length;
   const t2Line = t2.technicianId
     ? `Tech #2 Mon-Thu pest: ${t2.monThuPestStops}/${t2.target} stops (${t2.gapToTarget} open, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`
     : `Tech #2 Mon-Thu pest: seat ${t2.seatStatus || 'unassigned'} (0/${t2.target} stops, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`;
   const lines = [
     t2Line,
+    ...buildFunnelLines(funnelMetrics),
     `Yesterday auto runs: ${y.totalSucceeded} succeeded, ${y.totalErrored} errored across ${y.workflows.length} lanes.`,
     `Graduation scoreboard: ${readyCount}/${grad.length} intents meet readiness checks.`,
     `Open exceptions: ${exceptions.length}/${MAX_EXCEPTIONS}.`,
@@ -347,7 +532,7 @@ async function buildCeoBrief({ database = db, now = new Date() } = {}) {
   const yesterdayDate = etDateString(addETDays(parseETDateTime(`${briefDate}T12:00:00`), -1));
   const weekRange = monThuRangeForDate(briefDate);
 
-  const [techNumber2, yesterdayData, graduationScoreboard] = await Promise.all([
+  const [techNumber2, yesterdayData, graduationScoreboard, funnelMetrics] = await Promise.all([
     safeSection('tech2', () => loadTech2MonThuPest(database, weekRange), {
       technicianId: null, name: null, monThuPestStops: 0, target: WEEKLY_TECH2_PEST_TARGET, gapToTarget: WEEKLY_TECH2_PEST_TARGET, utilizationPct: 0, weekRange,
     }),
@@ -355,6 +540,7 @@ async function buildCeoBrief({ database = db, now = new Date() } = {}) {
       date: yesterdayDate, workflows: [], totalRuns: 0, totalSucceeded: 0, totalErrored: 0, erroredRuns: [],
     }),
     safeSection('graduation', () => loadGraduationScoreboard(database), []),
+    safeSection('funnel-metrics', () => loadFunnelMetrics(database, { todayEt: briefDate, now }), defaultFunnelMetrics()),
   ]);
 
   const exceptions = await safeSection(
@@ -371,6 +557,7 @@ async function buildCeoBrief({ database = db, now = new Date() } = {}) {
     yesterdayWins,
     graduationScoreboard,
     exceptions,
+    funnelMetrics,
     maxExceptions: MAX_EXCEPTIONS,
   };
   brief.detailText = buildDetailText(brief);
@@ -407,6 +594,9 @@ module.exports = {
   MAX_EXCEPTIONS,
   monThuRangeForDate,
   pickTechNumber2,
+  buildDetailText,
+  buildFunnelLines,
+  loadFunnelMetrics,
   buildCeoBrief,
   postMorningCeoBrief,
 };

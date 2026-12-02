@@ -67,6 +67,14 @@ function scopeFamilies(facts, families) {
   return { scope: requested, invalid: false };
 }
 
+function noLongerNeededCandidates(facts, scope) {
+  return [
+    facts.firstFinding ? { id: 'no_longer_needed_history', values: { finding: facts.firstFinding.text } } : null,
+    scope.length > 0 ? { id: 'no_longer_needed_pause' } : null,
+    { id: 'no_longer_needed_note' },
+  ];
+}
+
 function resolveCancellation({ facts = {}, reasonCode = null, families = [], context = {}, now = new Date() } = {}) {
   const normalized = scopeFamilies(facts, families);
   const scope = normalized.scope;
@@ -100,7 +108,7 @@ function resolveCancellation({ facts = {}, reasonCode = null, families = [], con
           { id: 'price_receipt_offer', values: { ...receiptValues(facts), ...offerValues }, action: offerAction },
           { id: 'price_offer', values: offerValues, action: offerAction },
         ]
-        : [{ id: 'price_receipt', values: receiptValues(facts) }];
+        : [{ id: 'price_receipt', values: receiptValues(facts) }, { id: 'price_cadence_or_pause' }];
       break;
 
     case 'diy':
@@ -168,10 +176,7 @@ function resolveCancellation({ facts = {}, reasonCode = null, families = [], con
       break;
 
     case 'no_longer_needed':
-      candidates = [
-        facts.firstFinding ? { id: 'no_longer_needed_history', values: { finding: facts.firstFinding.text } } : null,
-        { id: 'no_longer_needed_note' },
-      ];
+      candidates = noLongerNeededCandidates(facts, scope);
       break;
 
     case 'service_mix':

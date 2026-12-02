@@ -318,6 +318,22 @@ async function executeAwayPairing(ctx) {
 
 /* ------------------------------------------------------------------ */
 
+async function executeCadenceOrPause({ customerId, caseRow, params }) {
+  const note = params?.note ? String(params.note).slice(0, 300) : '';
+  await ownerTask({
+    customerId,
+    caseId: caseRow.id,
+    kind: 'cadence_or_pause',
+    title: 'Cancel flow: customer asked to pause or adjust schedule',
+    body: `Reason: ${caseRow.reason_code || 'not given'}. ${note ? `Customer note: ${note}. ` : ''}Offer a 60-day pause or cadence adjustment before canceling.`.trim(),
+  });
+  return {
+    effects: [
+      'We received your request to pause or adjust your schedule — our office will text you options to approve before anything changes.',
+    ],
+  };
+}
+
 const EXECUTORS = {
   retention_offer: executeRetentionOffer,
   book_reservice: executeBookReservice,
@@ -325,6 +341,7 @@ const EXECUTORS = {
   owner_text: executeOwnerContact,
   transfer_request: executeTransferRequest,
   configure_services: executeConfigureServices,
+  cadence_or_pause: executeCadenceOrPause,
   set_preferences: executeSetPreferences,
   away_mode: executeAwayMode,
   hold: executeHold,

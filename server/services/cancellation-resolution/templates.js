@@ -83,6 +83,14 @@ const TEMPLATES = Object.freeze([
     slots: { family: v.family },
     action: { type: 'retention_offer', ...RETENTION_OFFER },
   },
+  {
+    id: 'price_cadence_or_pause',
+    reason: 'price',
+    headline: 'Pause or adjust your schedule',
+    body: 'No contract and no cancel fee. Our office can pause your plan for up to 60 days or adjust how often we visit so you keep your coverage without losing your spot.',
+    slots: {},
+    action: { type: 'cadence_or_pause' },
+  },
 
   // ---- results_pest -------------------------------------------------------
   {
@@ -223,6 +231,14 @@ const TEMPLATES = Object.freeze([
     body: 'Your first report found: {finding}. Regular visits are what has held that back — most Florida homes that stop are back to square one by summer. Cancel now and restart any time with no setup fee.',
     slots: { finding: v.text(160) },
     action: { type: 'restart_note' },
+  },
+  {
+    id: 'no_longer_needed_pause',
+    reason: 'no_longer_needed',
+    headline: 'Pause for 60 days instead',
+    body: 'Things look clear right now. Pause your visits for 60 days with no charge — our office will text you before anything resumes so you keep your spot and avoid a future setup fee.',
+    slots: {},
+    action: { type: 'cadence_or_pause' },
   },
   {
     id: 'no_longer_needed_note',

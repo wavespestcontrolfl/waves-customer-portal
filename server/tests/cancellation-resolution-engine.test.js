@@ -266,4 +266,28 @@ describe('resolver — data-backed selection', () => {
     expect(withQuote.card.templateId).toBe('competitor_quote');
     expect(withQuote.card.action.type).toBe('owner_text');
   });
+
+  test('non-discount cancel saves: offers pause/cadence option on price without offer eligibility and on no_longer_needed for recurring plans', () => {
+    const priceNoOffer = resolveCancellation({
+      facts: baseFacts({ savings12mo: 0, tenureDays: 60, families: ['pest_control'] }),
+      reasonCode: 'price',
+    });
+    expect(priceNoOffer.kind).toBe('card');
+    expect(priceNoOffer.card.templateId).toBe('price_cadence_or_pause');
+    expect(priceNoOffer.card.action.type).toBe('cadence_or_pause');
+    expect(priceNoOffer.card.body).toContain('Our office');
+    expect(priceNoOffer.card.body).not.toContain('discount');
+
+    const cleared = resolveCancellation({
+      facts: baseFacts({ families: ['pest_control'] }),
+      reasonCode: 'no_longer_needed',
+    });
+    expect(cleared.kind).toBe('card');
+    expect(cleared.card.templateId).toBe('no_longer_needed_pause');
+    expect(cleared.card.action.type).toBe('cadence_or_pause');
+    expect(cleared.card.body).toContain('our office');
+
+    const { isAcceptableAction } = require('../services/cancellation-resolution/actions');
+    expect(isAcceptableAction(cleared.card.action)).toBe(true);
+  });
 });

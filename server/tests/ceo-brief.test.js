@@ -246,4 +246,63 @@ describe('ceo-brief service and route', () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  test('computes the 5 funnel lines (live answer + Marin, same-day quotes/stops, net recurring adds, callback % by tech)', async () => {
+    jest.dontMock('../services/ceo-brief');
+    jest.resetModules();
+    const { buildCeoBrief } = require('../services/ceo-brief');
+    const now = new Date('2026-12-01T12:10:00.000Z'); // Dec 1 2026 7:10 AM ET
+    const database = jest.fn((table) => {
+      if (table === 'technicians') {
+        return makeChain([
+          { id: 't1', name: 'Adam', role: 'admin', is_assignable: true },
+          { id: 't2', name: 'Jordan Lee', role: 'technician', is_assignable: true },
+        ]);
+      }
+      if (table === 'call_log') {
+        return makeChain([
+          { id: 'c1', answered_by: 'human', answer_seconds: 6, source: 'twilio_voice' },
+          { id: 'c2', answered_by: 'ai_agent', answer_seconds: null, source: 'voice_agent' },
+          { id: 'c3', answered_by: 'voicemail', answer_seconds: null, source: 'twilio_voice' },
+          { id: 'c4', answered_by: 'human', answer_seconds: 3, source: 'voice_relay_sandbox' },
+        ]);
+      }
+      if (table === 'estimates') {
+        return makeChain([
+          { id: 'e1', customer_id: 'cust-1', source: 'manual', created_at: '2026-11-30T15:00:00.000Z', sent_at: '2026-11-30T19:00:00.000Z' },
+          { id: 'e2', customer_id: 'cust-2', source: 'manual', created_at: '2026-11-29T15:00:00.000Z', sent_at: null },
+          { id: 'e3', customer_id: 'cust-3', source: 'plan_start', created_at: '2026-11-30T15:00:00.000Z', sent_at: '2026-11-30T15:05:00.000Z' },
+        ]);
+      }
+      if (table === 'scheduled_services') {
+        return makeChain([
+          { id: 's1', customer_id: 'cust-1', technician_id: 't1', status: 'completed', scheduled_date: '2026-11-29', completed_at: '2026-11-29T18:00:00.000Z', service_type: 'Pest Control', is_callback: false },
+          { id: 's2', customer_id: 'cust-2', technician_id: 't2', status: 'completed', scheduled_date: '2026-11-29', completed_at: '2026-11-29T18:00:00.000Z', service_type: 'Quarterly Pest', is_callback: false },
+          { id: 's3', customer_id: 'cust-3', technician_id: 't2', status: 'completed', scheduled_date: '2026-11-30', completed_at: '2026-11-30T18:00:00.000Z', service_type: 'Pest Re-Service', is_callback: true },
+          { id: 's4', customer_id: 'cust-4', technician_id: 't2', status: 'pending', scheduled_date: '2026-11-30', completed_at: null, service_type: 'Pest Control', is_callback: false },
+        ]);
+      }
+      if (table === 'customers') {
+        return makeChain([
+          { id: 'cust-a', monthly_rate: '45.00', member_since: '2026-11-15' },
+          { id: 'cust-b', monthly_rate: '55.00', member_since: '2026-11-20' },
+        ]);
+      }
+      return makeChain([]);
+    });
+
+    const brief = await buildCeoBrief({ database, now });
+    expect(brief.funnelMetrics.liveAnswerPct7d).toEqual({ answered: 1, total: 3, marinHandled: 1, pct: 33 });
+    expect(brief.funnelMetrics.sameDayQuoteSendPct7d).toEqual({ sentSameDay: 1, total: 2, pct: 50 });
+    expect(brief.funnelMetrics.sameDayStopClosePct7d).toEqual({ closedSameDay: 3, total: 4, pct: 75 });
+    expect(brief.funnelMetrics.netRecurringAdds30d).toEqual({ added: 2, churned: 2, net: 0 });
+    expect(brief.funnelMetrics.callbackRateByTech30d).toEqual([
+      { technicianId: 't2', name: 'Jordan Lee', callbacks: 1, completed: 2, pct: 50 },
+      { technicianId: 't1', name: 'Adam', callbacks: 0, completed: 1, pct: 0 },
+    ]);
+    expect(brief.detailText).toContain('Live answer (7d): 33% (1/3) (1 Marin handled).');
+    expect(brief.detailText).toContain('Same-day quotes sent (7d): 50% (1/2).');
+    expect(brief.detailText).toContain('Same-day stops closed (7d): 75% (3/4).');
+    expect(brief.detailText).toContain('Callback rate by tech (30d): Jordan Lee 50% (1/2), Adam 0% (0/1).');
+  });
 });
