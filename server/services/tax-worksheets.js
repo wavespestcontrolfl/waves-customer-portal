@@ -20,6 +20,7 @@ const db = require('../models/db');
 const { buildPnlReport, salesTaxLegsForWindow, dateCellStr } = require('./pnl-report');
 const sharedBills = require('./tax-shared-bills');
 const { etDateString } = require('../utils/datetime-et');
+const { validDateOnly } = require('../utils/date-only');
 const { form1099ThresholdDollars } = require('./form-1099-threshold');
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -448,12 +449,8 @@ async function load1099TrackingRows(year) {
 
 function parseOptionalIsoDate(value, fieldName) {
   if (value === undefined || value === null || value === '') return null;
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    throw sharedBills.httpError(400, `${fieldName} must be a date like 2027-01-15`);
-  }
-  const d = new Date(`${value}T00:00:00Z`);
-  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value) {
-    throw sharedBills.httpError(400, `${fieldName} is not a real date`);
+  if (!validDateOnly(value)) {
+    throw sharedBills.httpError(400, `${fieldName} must be a real date like 2027-01-15`);
   }
   return value;
 }
