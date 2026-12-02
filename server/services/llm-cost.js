@@ -727,6 +727,7 @@ async function runIntradayLlmCostCheck({ now = new Date(), conn = db } = {}) {
       labelPhrase: 'yesterday',
       conn,
     });
+    if (todayResult.reason === 'alert_not_persisted') return todayResult;
     if (yesterdayResult.reason === 'alert_not_persisted') return yesterdayResult;
     if (!todayResult.raised && yesterdayResult.raised) return yesterdayResult;
   }

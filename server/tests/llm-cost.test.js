@@ -431,6 +431,33 @@ test('the intraday runaway check respects gates, handles empty prices/rows, and 
   const midnightRes = await llmCost.runIntradayLlmCostCheck({ now: new Date('2026-12-02T05:15:00Z'), conn: midnightConn });
   expect(midnightRes).toEqual({ ran: true, raised: true, spikes: 1, dedupeKey: 'llm-cost-intraday:2026-12-01' });
   expect(() => composeAdminAlert(mockRaise.mock.calls[0][1])).not.toThrow();
+
+  // If today's alert fails to persist at 00:15 ET while yesterday's succeeds, preserve today's failure.
+  mockRaise.mockReset().mockResolvedValueOnce({ id: null }).mockResolvedValueOnce({ id: 55 });
+  let bothSpikeCall = 0;
+  const bothSpikeConn = jest.fn((table) => {
+    if (table === 'llm_model_prices') {
+      return { select: jest.fn(async () => [{ model_key: 'claude-opus-5-5', input_per_mtok: '4', output_per_mtok: '20', cache_read_per_mtok: '0.2', cache_write_per_mtok: '8', pricing_tiers: null, fetched_at: new Date('2026-12-01T00:00:00Z') }]) };
+    }
+    bothSpikeCall += 1;
+    const rows = bothSpikeCall === 1 || bothSpikeCall === 3
+      ? [{ lane_id: 'sms_draft', provider: 'anthropic', model: 'claude-opus-5-5', calls: 40, usage_unknown: 0, input_tokens: 1_000_000, cached_input_tokens: 0, cache_write_tokens: 0, output_tokens: 0, reasoning_tokens: 0 }]
+      : [];
+    const q = {
+      whereIn: () => q,
+      whereNotNull: () => q,
+      whereRaw: () => q,
+      where: () => q,
+      andWhere: () => q,
+      groupByRaw: () => q,
+      select: () => q,
+      then: (r, j) => Promise.resolve(rows).then(r, j),
+    };
+    return q;
+  });
+  bothSpikeConn.raw = (sql) => sql;
+  const bothRes = await llmCost.runIntradayLlmCostCheck({ now: new Date('2026-12-02T05:15:00Z'), conn: bothSpikeConn });
+  expect(bothRes).toEqual({ ran: true, raised: false, reason: 'alert_not_persisted', spikes: 1 });
 });
 
 // ── Real PostgreSQL ───────────────────────────────────────────────────
