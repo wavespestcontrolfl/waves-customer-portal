@@ -272,6 +272,8 @@ describe('ceo-brief service and route', () => {
           { id: 'e1', customer_id: 'cust-1', source: 'manual', created_at: '2026-11-30T15:00:00.000Z', sent_at: '2026-11-30T19:00:00.000Z', estimate_data: {} },
           { id: 'e2', customer_id: 'cust-2', source: 'manual', created_at: '2026-11-29T15:00:00.000Z', sent_at: null, estimate_data: {} },
           { id: 'e3', customer_id: 'cust-3', source: 'plan_start', created_at: '2026-11-30T15:00:00.000Z', sent_at: '2026-11-30T15:05:00.000Z', estimate_data: { deliveryState: { firstDeliveredAt: '2026-11-30T15:05:00.000Z' } } },
+          // Staff quote delivered same-day then resent next day stays same-day via deliveryState.firstDeliveredAt.
+          { id: 'e5', customer_id: 'cust-5', source: 'manual', created_at: '2026-11-29T15:00:00.000Z', sent_at: '2026-11-30T15:00:00.000Z', estimate_data: { deliveryState: { firstDeliveredAt: '2026-11-29T19:00:00.000Z' } } },
           // Undelivered self-serve quote must be ignored in same-day quotes.
           { id: 'e4', customer_id: 'cust-4', source: 'plan_restart', created_at: '2026-11-30T15:00:00.000Z', sent_at: '2026-11-30T15:05:00.000Z', estimate_data: {} },
         ]);
@@ -297,7 +299,7 @@ describe('ceo-brief service and route', () => {
 
     const brief = await buildCeoBrief({ database, now });
     expect(brief.funnelMetrics.liveAnswerPct7d).toEqual({ answered: 1, total: 3, marinHandled: 1, pct: 33 });
-    expect(brief.funnelMetrics.sameDayQuoteSendPct7d).toEqual({ sentSameDay: 2, total: 3, pct: 67 });
+    expect(brief.funnelMetrics.sameDayQuoteSendPct7d).toEqual({ sentSameDay: 3, total: 4, pct: 75 });
     expect(brief.funnelMetrics.sameDayStopClosePct7d).toEqual({ closedSameDay: 2, total: 4, pct: 50 });
     expect(brief.funnelMetrics.netRecurringAdds30d).toEqual({ added: 2, churned: 2, net: 0 });
     expect(brief.funnelMetrics.callbackRateByTech30d).toEqual([
@@ -305,7 +307,7 @@ describe('ceo-brief service and route', () => {
       { technicianId: 't1', name: 'Adam', callbacks: 0, completed: 1, pct: 0 },
     ]);
     expect(brief.detailText).toContain('Live answer (7d): 33% (1/3) (1 Marin handled).');
-    expect(brief.detailText).toContain('Same-day quotes sent (7d): 67% (2/3).');
+    expect(brief.detailText).toContain('Same-day quotes sent (7d): 75% (3/4).');
     expect(brief.detailText).toContain('Same-day stops closed (7d): 50% (2/4).');
     expect(brief.detailText).toContain('Callback rate by tech (30d): Jordan Lee 50% (1/2), Adam 0% (0/1).');
   });

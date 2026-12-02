@@ -355,9 +355,10 @@ function summarizeSameDayQuotes7d(rows) {
   let sentSameDay = 0;
   for (const row of eligible) {
     if (!row.created_at) continue;
+    const deliveredMs = firstDeliveredAtMs(row.estimate_data);
     const sendMs = SELF_SERVE_ESTIMATE_SOURCES.includes(row.source)
-      ? firstDeliveredAtMs(row.estimate_data)
-      : (row.sent_at ? Date.parse(row.sent_at) : null);
+      ? deliveredMs
+      : (deliveredMs ?? (row.sent_at ? Date.parse(row.sent_at) : null));
     if (!Number.isFinite(sendMs)) continue;
     if (etDateString(new Date(sendMs)) === etDateString(new Date(row.created_at))) {
       sentSameDay += 1;
