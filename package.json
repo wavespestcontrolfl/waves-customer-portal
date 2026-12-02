@@ -98,7 +98,7 @@
     "@babel/parser": "^7.29.8",
     "acorn": "^8.18.0",
     "acorn-walk": "^8.3.5",
-    "concurrently": "^8.2.2",
+    "concurrently": "^10.0.7",
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
     "globals": "^17.14.0",
@@ -125,6 +125,6 @@
     "psl": "^1.15.0",
     "sharp": "^0.35.5",
     "stripe": "^22.0.0",
-    "ws": "^8.20.0"
+    "ws": "^8.23.0"
   }
 }

@@ -76,6 +76,65 @@ function clampLeadText(fields) {
 const CONTACT_NAME_MAX = 50;
 const ESTIMATE_CUSTOMER_NAME_MAX = 100;
 
+// Decide how `/calculate` may handle a lead's newest quote_wizard draft under lock:
+//  - 'staff_archived': archived without any consuming booking → stays untouched, no handoff;
+//  - 'consumed_keep_immutable': already booked into a non-cancelled visit or recorded in
+//    commission_sales → leave the consumed draft archived so each self-booked quote keeps its
+//    own immutable source_estimate_id / commission_sales lineage, and mint a fresh draft instead;
+//  - 'refreshable': live draft (or archived only by a cancelled booking with no sale) → refresh in place.
+async function wizardDraftConsumedState(trx, estimateId, archivedAt) {
+  const consumedBy = await trx('scheduled_services')
+    .where({ source_estimate_id: estimateId })
+    .select('id', 'status');
+  const hasAnyBooking = consumedBy.length > 0;
+  const hasLiveBooking = consumedBy.some((row) => row.status !== 'cancelled');
+  const hasCommissionSale = hasLiveBooking
+    || Boolean(await trx('commission_sales').where({ estimate_id: estimateId }).first('id'));
+  if (archivedAt && !hasAnyBooking) return 'staff_archived';
+  if (hasLiveBooking || hasCommissionSale) return 'consumed_keep_immutable';
+  return 'refreshable';
+}
+
+// Create (or reuse if a concurrent request just created one under the same lead lock) a fresh
+// quote_wizard draft after the prior draft was consumed by a self-booking.
+async function insertFreshWizardDraft(trx, {
+  leadId, priorEstimateId, estFields, estimateDataObj, carried, carriedAddressFlag, clearedUnderLock,
+}) {
+  const nextData = carried
+    ? { ...estimateDataObj, addressUnverified: true, addressUnverifiedFlag: carriedAddressFlag, addressUnverifiedClearedBy: null }
+    : clearedUnderLock
+      ? { ...estimateDataObj, addressUnverified: false, addressUnverifiedFlag: null }
+      : estimateDataObj;
+  const newerOpen = await trx('estimates')
+    .where({ source: 'quote_wizard', status: 'draft' })
+    .whereNull('archived_at')
+    .whereNot({ id: priorEstimateId })
+    .whereRaw("estimate_data->>'lead_id' = ?", [leadId])
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .forUpdate()
+    .first('id', 'address');
+  if (newerOpen) {
+    const { DELIVERY_CLAIM_NOT_LIVE_SQL: CLAIM_NOT_LIVE } = require('../utils/estimate-claim-sql');
+    const addrChanged = String(newerOpen.address || '').trim().toLowerCase()
+      !== String(estFields.address || '').trim().toLowerCase();
+    const updated = await trx('estimates').where({ id: newerOpen.id }).whereRaw(CLAIM_NOT_LIVE).update({
+      ...estFields,
+      estimate_data: nextData,
+      ...(addrChanged ? { property_id: null } : {}),
+      updated_at: new Date(),
+    });
+    return updated === 1 ? { id: newerOpen.id, claimBlocked: false } : { id: null, claimBlocked: true };
+  }
+  const [inserted] = await trx('estimates').insert({
+    ...estFields,
+    estimate_data: nextData,
+    status: 'draft',
+    source: 'quote_wizard',
+  }).returning('id');
+  return { id: inserted?.id || inserted || null, claimBlocked: false };
+}
+
 // `excludeLeadId` is the caller's OWN row (the token path re-checks a row the
 // property-lookup stage already minted) — a row is never its own prior.
 // `onlyLeadId` re-validates ONE already-chosen target against the exact same
@@ -283,19 +342,30 @@ function trustedFleaHomeSqFt(trustedTurf = {}, propertyRecord = null) {
 //  - Gate off: a profile with its own poolCageLegacySize key (a two-size profile from
 //    before a rollback) prices its four-size answer, the re-read first. Any other
 //    profile is today's code exactly.
+function isExplicitNoPool(profile) {
+  if (!profile || typeof profile !== 'object') return false;
+  if (profile.pool === false) return true;
+  return String(profile.pool ?? '').trim().toUpperCase() === 'NO';
+}
+
 function websiteCageFeatures(ep, trustedTurf) {
   const twoSizesOn = require('../config/feature-gates').cageTwoSizesLive?.() === true;
-  const clientCage = ep.poolCage === 'YES' || ep.poolCage === true;
-  const pool = ep.pool === 'YES' || ep.pool === true || ep.poolCage === 'YES';
+  // Unconfirmed lookup echo carrying pool='NO' with a county screened-porch
+  // sqft row is a patio/lanai, not a pool cage (matches Admin + Call Draft;
+  // owner 2026-12-01 "fix all"). Explicit customer taps omit pool='NO' and
+  // still price as a pool cage.
+  const noPoolPorch = isExplicitNoPool(ep);
+  const clientCage = !noPoolPorch && (ep.poolCage === 'YES' || ep.poolCage === true);
+  const pool = !noPoolPorch && (ep.pool === 'YES' || ep.pool === true || ep.poolCage === 'YES');
   return twoSizesOn
     ? twoSizeCageFeatures(ep, decidedCage(trustedTurf), { pool, clientCage })
-    : fourSizeCageFeatures(ep, decidedCage(trustedTurf), { pool, clientCage });
+    : fourSizeCageFeatures(ep, decidedCage(trustedTurf), { pool, clientCage, noPoolPorch });
 }
 
 // Gate off. A profile with its own poolCageLegacySize key is a two-size profile from
 // before a rollback: price its four-size answer, the re-read first, and inherit the
 // re-read's cage when the client has no decided answer. Any other profile is today's code exactly.
-function fourSizeCageFeatures(ep, trusted, { pool, clientCage }) {
+function fourSizeCageFeatures(ep, trusted, { pool, clientCage, noPoolPorch = false }) {
   const { fourSizeOf } = require('../services/property-lookup/cage-sizes');
   if (Object.prototype.hasOwnProperty.call(ep, 'poolCageLegacySize')) {
     const four = fourSizeOf(trusted) || fourSizeOf(ep);
@@ -309,7 +379,7 @@ function fourSizeCageFeatures(ep, trusted, { pool, clientCage }) {
   return {
     pool,
     poolCage: clientCage,
-    poolCageSize: ['small', 'medium', 'large', 'oversized'].includes(own) ? String(ep.poolCageSize).toLowerCase() : undefined,
+    poolCageSize: !noPoolPorch && ['small', 'medium', 'large', 'oversized'].includes(own) ? String(ep.poolCageSize).toLowerCase() : undefined,
   };
 }
 
@@ -340,8 +410,46 @@ function clientCageUndecided(ep, clientCage) {
 }
 
 // The server's re-read, only when it decided the cage (YES or NO).
+// A county screened-porch row with no pool (pool !== 'YES') is not a pool cage.
 function decidedCage(trustedTurf) {
-  return ['YES', 'NO'].includes(String(trustedTurf?.poolCage).toUpperCase()) ? trustedTurf : null;
+  const cage = String(trustedTurf?.poolCage || '').toUpperCase();
+  if (cage === 'NO') return trustedTurf;
+  if (cage === 'YES') {
+    return String(trustedTurf?.pool || '').toUpperCase() === 'YES' ? trustedTurf : null;
+  }
+  return null;
+}
+
+// Yard-touching water / dock signals for General Pest (+$3/visit) and Mosquito
+// (+10% flat, owner 2026-12-01 "mosquito flat 10" + "gis 50ft"). When the server
+// cache re-read (trustedTurf) carries water classification or a county dock, it
+// owns all three fields atomically so a client payload cannot mix a spoofed
+// waterDistance onto a server-read waterfront parcel.
+function websiteWaterSignals(ep = {}, trustedTurf = {}) {
+  const serverHasWater = Boolean(
+    trustedTurf?.waterProximity || trustedTurf?.nearWater || trustedTurf?.waterDistance
+    || trustedTurf?.hasDock === true
+  );
+  const waterProximity = serverHasWater
+    ? (trustedTurf.waterProximity || trustedTurf.nearWater)
+    : (ep.waterProximity || ep.nearWater);
+  const waterDistance = serverHasWater ? trustedTurf.waterDistance : ep.waterDistance;
+  const hasDock = trustedTurf?.hasDock === true || (!serverHasWater && ep.hasDock === true);
+  return {
+    ...(waterProximity ? { waterProximity } : {}),
+    ...(waterDistance ? { waterDistance } : {}),
+    ...(hasDock ? { hasDock: true } : {}),
+  };
+}
+
+// Boolean nearWater for General Pest (+$3/visit) derived from the exact same
+// server-first water signals (handles SWFWMD/lookup enums like LAKE_ADJACENT,
+// county hasDock, and legacy YES/true client values).
+function websiteNearWaterBool(ep = {}, trustedTurf = {}) {
+  const signals = websiteWaterSignals(ep, trustedTurf);
+  if (signals.hasDock === true) return true;
+  const prox = String(signals.waterProximity ?? '').trim().toUpperCase();
+  return Boolean(prox) && !['NONE', 'NO', 'FALSE', 'UNKNOWN'].includes(prox);
 }
 
 function isPublicCommercialQuote(body = {}, enriched = {}) {
@@ -1909,8 +2017,12 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         shrubs: (ep.shrubDensity || ep.shrubs || '').toString().toLowerCase() || undefined,
         trees: (ep.treeDensity || ep.trees || '').toString().toLowerCase() || undefined,
         complexity: (ep.landscapeComplexity || ep.complexity || '').toString().toLowerCase() || undefined,
-        nearWater: ep.nearWater === 'YES' || ep.nearWater === true,
+        nearWater: websiteNearWaterBool(ep, trustedTurf),
       },
+      // Yard-touching water / dock evidence for Mosquito (+10% flat across all
+      // channels, owner 2026-12-01 "mosquito flat 10"). Server lookup wins
+      // atomically when present; falls back to the posted profile.
+      ...websiteWaterSignals(ep, trustedTurf),
       services: {},
     };
     // Only accept non-empty numeric values. Number(null)/Number('') are 0
@@ -3442,8 +3554,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
                 ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
                 : {}),
               // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): its own stamp.
-              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount']),
-              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyLawnMinRaiseList']),
+              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat']),
               // Year-1 no-5% annual prepay stamp (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27).
               ...require('../services/estimate-floor-signal-replay').savedYear1PrepayNoPercentSignal({ pricingMetadata: estimate.pricingMetadata }),
             } }
@@ -3459,8 +3570,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
             ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
             ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount']),
-            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyLawnMinRaiseList']),
+            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat']),
             annual: item.annualAfterDiscount ?? item.annual ?? null,
             monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
             price: item.priceAfterDiscount ?? item.price ?? null,
@@ -3654,6 +3764,8 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       const existingEst = await db('estimates')
         .where({ source: 'quote_wizard', status: 'draft' })
         .whereRaw("estimate_data->>'lead_id' = ?", [lead.id])
+        .orderBy('created_at', 'desc')
+        .orderBy('id', 'desc')
         .first();
       // A refreshed wizard draft whose ADDRESS changed must drop its stale
       // property_id (codex #3504 r11): the draft row is reused across
@@ -3739,12 +3851,8 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             .forUpdate()
             .first('id', 'source', 'status', 'archived_at', 'address', 'estimate_data');
           if (!lockedEst || lockedEst.source !== 'quote_wizard' || lockedEst.status !== 'draft') return;
-          if (lockedEst.archived_at) {
-            const consumedBy = await trx('scheduled_services')
-              .where({ source_estimate_id: existingEst.id })
-              .first('id');
-            if (!consumedBy) return;
-          }
+          const draftState = await wizardDraftConsumedState(trx, existingEst.id, lockedEst.archived_at);
+          if (draftState === 'staff_archived') return;
           await applySetupFeeQuote(trx);
           let carried = carryDraftAddressBlock(lockedEst);
           let clearedUnderLock = false;
@@ -3754,6 +3862,20 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             if (rec.newerClean) { carried = false; clearedUnderLock = true; addressUnverified = null; cleanEvidenceAt = rec.newerClean; }
           }
           if (carried) draftAddressBlockCarried = true;
+          if (draftState === 'consumed_keep_immutable') {
+            const minted = await insertFreshWizardDraft(trx, {
+              leadId: lead.id,
+              priorEstimateId: existingEst.id,
+              estFields,
+              estimateDataObj,
+              carried,
+              carriedAddressFlag,
+              clearedUnderLock,
+            });
+            draftEstimateId = minted.id;
+            draftReconcileFailed = minted.claimBlocked;
+            return;
+          }
           // Never over a LIVE delivery claim (pre-push audit P1 after r45):
           // this whole-blob refresh would erase the delivering_at / token
           // another request holds across its provider sends, and a flag
@@ -3876,6 +3998,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       draftReconcileFailed = true;
       logger.error(`[public-quote] Estimate upsert failed — self-book handoff withheld: ${e.message}`);
     }
+    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(draftEstimateId, 'public-quote');
     // A carried draft block puts its structured audit back on the CURRENT
     // lead (own row, this run's insert/update above) so the lead card shows
     // the callback ask the draft still enforces (pre-push audit P1).
@@ -4768,6 +4891,7 @@ router.post('/upsell', quoteLimiter, async (req, res) => {
     try {
       await db('estimates')
         .where({ source: 'quote_wizard', status: 'draft' })
+        .whereNull('archived_at')
         .whereRaw("estimate_data->>'lead_id' = ?", [leadId])
         .update({ service_interest: mergedInterest, updated_at: new Date() });
     } catch (e) { logger.error(`[public-quote] Estimate upsell sync failed: ${e.message}`); }
@@ -4855,8 +4979,13 @@ module.exports._internals = {
   lotPricedServiceRequested,
   publicQuoteTreeShrubTierRejection,
   publicQuoteTreeShrubTierInput,
+  websiteCageFeatures,
+  websiteWaterSignals,
+  websiteNearWaterBool,
   QUOTE_UPDATE_EXTRACTED_SQL,
   QUOTE_SNAPSHOT_EXTRACTED_SQL,
+  wizardDraftConsumedState,
+  insertFreshWizardDraft,
 };
 module.exports.PUBLIC_QUOTE_SERVICE_KEYS = PUBLIC_QUOTE_SERVICE_KEYS;
 module.exports.KEYED_ONLY_SERVICE_KEYS = KEYED_ONLY_SERVICE_KEYS;

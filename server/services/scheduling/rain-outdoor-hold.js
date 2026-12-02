@@ -145,17 +145,28 @@ async function clearOutdoorHold({ date, technicianId = null, batchKey = null, co
   });
 }
 
+function identityToBookingItem(identity) {
+  if (!identity || typeof identity !== 'object') return null;
+  const name = String(identity.name || identity.service_type || identity.serviceType || '').trim();
+  const serviceKey = identity.catalogServiceKey || identity.serviceKey || identity.service_key || identity.key || null;
+  return (name || serviceKey) ? { name, serviceKey } : null;
+}
+
+function normalizeServiceTypeEntry(entry) {
+  if (entry && typeof entry === 'object') return identityToBookingItem(entry) || { name: '', serviceKey: null };
+  if (typeof entry === 'string' && entry.trim()) return { name: entry.trim(), serviceKey: null };
+  return null;
+}
+
 function extractBookingItems(opts = {}) {
-  const items = [];
-  if (Array.isArray(opts.serviceTypes) && opts.serviceTypes.length) {
-    for (const s of opts.serviceTypes) {
-      if (s && typeof s === 'object') {
-        items.push({ name: s.name || s.service_type || '', serviceKey: s.serviceKey || s.service_key || null });
-      } else if (typeof s === 'string' && s.trim()) {
-        items.push({ name: s.trim(), serviceKey: null });
-      }
-    }
-  } else if (opts.serviceType || opts.serviceKey) {
+  const items = Array.isArray(opts.serviceTypes)
+    ? opts.serviceTypes.map(normalizeServiceTypeEntry).filter(Boolean)
+    : [];
+  const fromIdentity = identityToBookingItem(opts.serviceIdentity);
+  if (fromIdentity && (!items.length || (items.length === 1 && !items[0].serviceKey))) {
+    return [fromIdentity];
+  }
+  if (!items.length && (opts.serviceType || opts.serviceKey)) {
     items.push({ name: opts.serviceType || opts.serviceKey || '', serviceKey: opts.serviceKey || null });
   }
   return items;

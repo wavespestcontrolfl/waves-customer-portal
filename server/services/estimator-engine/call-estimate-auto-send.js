@@ -24,7 +24,7 @@
  *     matching non-empty customer email, or live linked lead with matching
  *     non-empty lead email + caller phone check), alongside competing sent AND
  *     in-progress (`sending`/`scheduled`) estimate checks.
- *   - Minimum 4-hour (240 min) staff edit/stop grace window (clamped >= 240)
+ *   - Minimum 30-minute staff edit/stop grace window (clamped >= 30)
  *     on BOTH created_at and updated_at, pinned with exact Postgres
  *     `updated_at::text` CAS.
  *   - Cursor-paginated scan so deferred promises never starve ready quotes.
@@ -43,8 +43,9 @@ const {
 } = require('../lead-estimate-auto-send');
 const { staleCallLinkageReason } = require('../admin-estimate-persistence');
 const { staleAiRowSql } = require('../call-commitments');
+const { TRANSCRIPTION_PROVIDER: RELAY_TRANSCRIPTION_PROVIDER } = require('../voice-agent/relay-transcript');
 
-const DEFAULT_DELAY_MINUTES = 240; // minimum 4-hour staff edit/stop window
+const DEFAULT_DELAY_MINUTES = 30; // minimum 30-minute staff edit/stop window
 const DEFAULT_LIMIT = 10;
 const PAGE_SIZE_FLOOR = 30;
 const DEFAULT_STALE_CLAIM_MINUTES = 30;
@@ -112,8 +113,8 @@ function normAddress(addr) {
 function callEstimateAutoSendConfigFromEnv(env = process.env) {
   return {
     ...parseCreatedAfter(env.CALL_ESTIMATE_AUTO_SEND_CREATED_AFTER),
-    // Clamp at >= 240 min (4 hours): env config may lengthen the staff review
-    // window, never shorten it below the AGENTS.md 4-hour floor.
+    // Clamp at >= 30 min: env config may lengthen the staff review
+    // window, never shorten it below the 30-minute floor.
     delayMinutes: Math.max(
       parsePositiveInt(env.CALL_ESTIMATE_AUTO_SEND_DELAY_MINUTES, DEFAULT_DELAY_MINUTES),
       DEFAULT_DELAY_MINUTES,
@@ -263,6 +264,11 @@ function callExtractionBlocksSend(callRow) {
   if (['spam_discarded', 'wrong_number_closed'].includes(String(callRow.disposition || ''))) {
     return 'call_closed_spam_or_wrong_number';
   }
+  if (callRow.answered_by === 'ai_agent'
+    && !callRow.recording_url
+    && callRow.transcription_provider === RELAY_TRANSCRIPTION_PROVIDER) {
+    return 'marin_ai_post_process_no_comms';
+  }
   // Honor recorded opt-outs from ANY stored extraction, valid or schema_failed
   // (matches server/utils/call-dnc.js: an unrelated schema error must never
   // bypass a recorded do-not-contact veto).
@@ -411,6 +417,7 @@ async function verifyCallPromiseAndCompetingInTx(trx, estimate, now) {
   if (typeof callQuery.forShare === 'function') callQuery.forShare();
   const callRow = await callQuery.first(
     'id', 'created_at', 'direction', 'from_phone', 'to_phone', 'twilio_call_sid', 'metadata',
+    'answered_by', 'recording_url', 'transcription_provider',
     'customer_id', 'disposition', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status',
   );
   const callBlock = callExtractionBlocksSend(callRow);
@@ -746,6 +753,7 @@ module.exports = {
   DEFAULT_SEND_METHOD,
   callEstimateAutoSendConfigFromEnv,
   callEstimateAutoSendEligibility,
+  callExtractionBlocksSend,
   evaluateCallQuotePromise,
   acquireEstimateSendScopeLocks,
   candidateCallEstimateAutoSends,

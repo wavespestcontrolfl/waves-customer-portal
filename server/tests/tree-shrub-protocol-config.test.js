@@ -80,7 +80,7 @@ describe('Southwest Florida tree and shrub protocol config', () => {
 
     expect(notes).toMatch(/width × width ÷ 105 lb/);
     const table = [...notes.matchAll(/(\d+) ft = ([\d.]+) lb/g)].map(([, d, lb]) => [Number(d), Number(lb)]);
-    expect(table.map(([d]) => d)).toEqual([6, 8, 10, 12, 14, 16, 18, 20]);
+    expect(table.map(([d]) => d)).toEqual([6, 8, 10, 12, 14, 16, 18, 20, 22, 24]);
     for (const [d, lb] of table) expect(lb).toBe(Math.floor(d * d / 105 * 10) / 10);
     expect(program.calibration.palm_fertilizer_rate).toMatch(/width × width ÷ 105/);
     expect(notes).toMatch(/Palm scout every visit/);

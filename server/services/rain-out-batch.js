@@ -1420,8 +1420,9 @@ function stopHasReminderOff(id, memberIdsByAnchor, reminderState) {
 }
 
 const warningsPatch = (warnings) => (Array.isArray(warnings) && warnings.length ? { warnings } : {});
+const carriedIdsPatch = (carriedIds) => (Array.isArray(carriedIds) && carriedIds.length ? { carriedIds } : {});
 
-function formatIncompleteResult(id, { newDate, newWindow, shiftedSeries = false, boardBroadcastBySeriesEffects = false, needsAttention, warnings = [] }) {
+function formatIncompleteResult(id, { newDate, newWindow, shiftedSeries = false, boardBroadcastBySeriesEffects = false, needsAttention, warnings = [], carriedIds = [] }) {
   return {
     id,
     ok: true,
@@ -1432,6 +1433,7 @@ function formatIncompleteResult(id, { newDate, newWindow, shiftedSeries = false,
     shiftedSeries,
     ...(boardBroadcastBySeriesEffects ? { boardBroadcastBySeriesEffects: true } : {}),
     ...warningsPatch(warnings),
+    ...carriedIdsPatch(carriedIds),
     smsSent: false,
     smsDeferred: false,
     smsReason: 'visit_move_incomplete',
@@ -1589,11 +1591,30 @@ async function prepareRecoveredMovedStop({
   return { action: 'proceed', liveRow: live.liveRow };
 }
 
+function buildMovedNoticeNeedsAttention({ job, smsReason }) {
+  const who = customerDisplayName(job);
+  const namePrefix = who && who !== 'Customer' ? `${who}: ` : '';
+  const reason = smsReason ? String(smsReason) : 'not_sent';
+  return {
+    code: 'CUSTOMER_NOT_TEXTED',
+    message: `${namePrefix}Visit moved, but rain-out text did not send (${reason}) — notify customer manually.`,
+    reason,
+  };
+}
+
+function movedNoticeAttentionPatch({ job, notifyCustomer, sms, skipReminderEffects = false }) {
+  if (notifyCustomer === false || skipReminderEffects || sms?.leaseLost || sms?._keepRetryable) return {};
+  if (sms?.smsSent === true || sms?.smsDeferred === true || sms?.smsReason === 'MOVE_HOLD') return {};
+  return { needsAttention: buildMovedNoticeNeedsAttention({ job, smsReason: sms?.smsReason }) };
+}
+
 async function finalizeMovedStopClaim({
   id, job, target, moved, claim, ctx, recovered, reminderSynced, sms, finishNow, skipReminderEffects = false,
 }) {
   const { date, reasonCode, cleanBatchKey, notifyCustomer, conn, claimLeaseMs } = ctx;
   const skipEffectsPatch = skipReminderEffects || sms.leaseLost ? { skipReminderEffects: true } : {};
+  const carriedPatch = carriedIdsPatch(moved.carriedIds);
+  const attention = movedNoticeAttentionPatch({ job, notifyCustomer, sms, skipReminderEffects });
   if (sms._keepRetryable || (notifyCustomer !== false && sms.smsReason === 'MOVE_HOLD')) {
     // Keep the stop retryable (state 'moved' with expired lease) so a retry
     // finishes the notice once the hold or transient DB failure clears.
@@ -1607,6 +1628,7 @@ async function finalizeMovedStopClaim({
         shiftedSeries: moved.shiftedSeries === true,
         boardBroadcastBySeriesEffects: moved.boardBroadcastBySeriesEffects === true,
         ...warningsPatch(moved.warnings),
+        ...carriedPatch,
         sourceDate: date,
         reasonCode,
         notifyCustomer,
@@ -1628,6 +1650,7 @@ async function finalizeMovedStopClaim({
       shiftedSeries: moved.shiftedSeries === true,
       ...(moved.boardBroadcastBySeriesEffects ? { boardBroadcastBySeriesEffects: true } : {}),
       ...warningsPatch(moved.warnings),
+      ...carriedPatch,
       ...publicSmsOutcome(sms),
     };
   }
@@ -1640,6 +1663,8 @@ async function finalizeMovedStopClaim({
         newDate: moved.newDate,
         newWindow: moved.newWindow,
         ...warningsPatch(moved.warnings),
+        ...carriedPatch,
+        ...attention,
         smsSent: sms.smsSent,
         smsDeferred: sms.smsDeferred,
       },
@@ -1658,6 +1683,8 @@ async function finalizeMovedStopClaim({
     shiftedSeries: moved.shiftedSeries === true,
     ...(moved.boardBroadcastBySeriesEffects ? { boardBroadcastBySeriesEffects: true } : {}),
     ...warningsPatch(moved.warnings),
+    ...carriedPatch,
+    ...attention,
     ...publicSmsOutcome(sms),
   };
 }
@@ -1808,9 +1835,14 @@ async function commitClaimedStop(id, job, claim, ctx) {
     await releaseBatchStopClaim(conn, cleanBatchKey, id, leaseState.raw);
     return { id, ok: false, error: moved.error, reason: moved.code || 'move_failed' };
   }
+  const carriedIds = [];
   for (const cid of moved.coveredIds || []) {
-    if (cid !== id) coveredIds.add(cid);
+    if (String(cid) !== String(id)) {
+      coveredIds.add(cid);
+      carriedIds.push(String(cid));
+    }
   }
+  moved.carriedIds = carriedIds;
   if (moved.partial) {
     for (const sid of moved.partial.memberIds || []) partialStragglers.add(String(sid));
     logger.error(
@@ -1826,6 +1858,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
     await updateBatchStopRecord(conn, cleanBatchKey, id, {
       state: 'incomplete', mode: 'moved', newDate: moved.newDate, newWindow: moved.newWindow, needsAttention,
       ...warningsPatch(moved.warnings),
+      ...carriedIdsPatch(carriedIds),
     }, { expectedRaw: leaseState.raw, leaseToken: leaseState.leaseToken, now: readNow(), claimLeaseMs });
     qualityDates.add(moved.newDate);
     return formatIncompleteResult(id, {
@@ -1835,6 +1868,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
       boardBroadcastBySeriesEffects: moved.boardBroadcastBySeriesEffects,
       needsAttention,
       warnings: moved.warnings,
+      carriedIds,
     });
   }
 
@@ -1849,6 +1883,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
     shiftedSeries: moved.shiftedSeries,
     boardBroadcastBySeriesEffects: moved.boardBroadcastBySeriesEffects === true,
     ...warningsPatch(moved.warnings),
+    ...carriedIdsPatch(carriedIds),
     sourceDate: date,
     reasonCode,
     notifyCustomer,
@@ -1863,11 +1898,13 @@ async function commitClaimedStop(id, job, claim, ctx) {
       ok: true,
       mode: 'moved',
       leaseLost: true,
+      skipReminderEffects: true,
       newDate: moved.newDate,
       newWindow: moved.newWindow,
       shiftedSeries: moved.shiftedSeries === true,
       ...(moved.boardBroadcastBySeriesEffects ? { boardBroadcastBySeriesEffects: true } : {}),
       ...warningsPatch(moved.warnings),
+      ...carriedIdsPatch(carriedIds),
       smsSent: false,
       smsDeferred: false,
       smsReason: 'lease_lost',
@@ -1887,6 +1924,7 @@ async function resumeMovedStop(id, claim, ex, ctx) {
     shiftedSeries: ex.shiftedSeries === true,
     boardBroadcastBySeriesEffects: ex.boardBroadcastBySeriesEffects === true,
     ...warningsPatch(ex.warnings),
+    ...carriedIdsPatch(ex.carriedIds),
   };
   // Do NOT pass ex.jobSnapshot as preloadedLiveRow: finishMovedStopNotification
   // reloads the live row from loadStopByIdFn so corrected/cleared phones and

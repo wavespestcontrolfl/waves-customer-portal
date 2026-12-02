@@ -146,10 +146,40 @@ describe('SMS opt-out detector', () => {
     'sorry wrong number',
     'you have the wrong number',
     'Sorry, you have the wrong number.',
-  ])('a genuine human wrong-number reply is opt_out/wrong_number: %s', (body) => {
-    expect(detectSmsOptCommand(body)).toMatchObject({
-      action: 'opt_out',
-      reason: 'wrong_number',
-    });
+    'You have the wrong person',
+    'You called the wrong number',
+    'You just texted the wrong number',
+    'You guys accidentally dialed the wrong number',
+    "You've got the wrong number",
+    'Stop texting',
+    'Stop texting me',
+    'Please stop texting to this number',
+    'Do not text this number',
+    'Do not contact us',
+    'Do not contact via SMS',
+    "Don't text me",
+    "Don't text me or my wife",
+    'Unsubscribe me',
+  ])('a genuine opt-out or wrong-number reply still triggers opt_out: %s', (body) => {
+    expect(detectSmsOptCommand(body).action).toBe('opt_out');
+  });
+
+  test.each([
+    'You have the wrong date on my invoice',
+    'You have the wrong email for me. Use name@example.com',
+    'Sorry called wrong number.',
+    'Sorry, I called the wrong number',
+    'I dialed the wrong number',
+    'The tech called the wrong number, please call my cell instead',
+    'I gave you the wrong number',
+    "Don't text my wife about the bill, text me",
+    "Don't text to my wife about the bill",
+    "Don't text or call my wife",
+    'Can you stop texting my husband and text me instead?',
+    'Please stop me if I am wrong but is the visit tomorrow?',
+    'Do not message the gate guard, just come in',
+    "Don't text her, text me on this number",
+  ])('ordinary sentences and third-party/caller wrong-number notes are not opt_out: %s', (body) => {
+    expect(detectSmsOptCommand(body)).toEqual({ action: null });
   });
 });

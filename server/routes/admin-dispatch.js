@@ -5829,6 +5829,17 @@ async function syncBatchMovedItemReminders(item, { syncReminder, markNotified })
   }
 }
 
+async function broadcastBatchItemUpdates(item, { actorId, qualityDates, emitUpdate }) {
+  const ids = [...new Set([item.id, ...(Array.isArray(item.carriedIds) ? item.carriedIds : [])].filter(Boolean))];
+  for (const jobId of ids) {
+    try {
+      await emitUpdate({ jobId, actorId, qualityDates });
+    } catch (err) {
+      logger.error(`[dispatch] batch rain-out board broadcast failed for ${jobId}: ${err.message}`);
+    }
+  }
+}
+
 async function applyBatchRainOutSideEffects(req, result, deps = {}) {
   const syncReminder = deps.syncRescheduleReminder || syncRescheduleReminder;
   const markNotified = deps.markRescheduleReminderNotified || markRescheduleReminderNotified;
@@ -5841,11 +5852,7 @@ async function applyBatchRainOutSideEffects(req, result, deps = {}) {
       await syncBatchMovedItemReminders(item, { syncReminder, markNotified });
     }
     if (item.boardBroadcastBySeriesEffects === true) continue;
-    try {
-      await emitUpdate({ jobId: item.id, actorId: req.technicianId, qualityDates });
-    } catch (err) {
-      logger.error(`[dispatch] batch rain-out board broadcast failed for ${item.id}: ${err.message}`);
-    }
+    await broadcastBatchItemUpdates(item, { actorId: req.technicianId, qualityDates, emitUpdate });
   }
   try {
     await flushQuality(qualityDates);

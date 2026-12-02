@@ -5,6 +5,17 @@ const { isOperationalDomain, isGovernmentDomain, domainFromAddress, domainMatche
 const { whereLiveCustomer } = require('../customer-stages');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
 const { emailSourceEvidence, ownMailboxAddress } = require('./email-source-tag');
+const {
+  parseExtractedPhones,
+  phoneLast10sFromParsed,
+  phoneMatchDigitsFromParsed,
+  parseExtractedPersonName,
+  stripAddressCommentary,
+  parseExtractedAddressFields,
+  pickSecondaryContact,
+  backfillLeadBlankFieldsInTrx,
+  backfillCustomerBlankFields,
+} = require('./email-contact-intake');
 
 /**
  * Destructive auto-actions (trash, archive, one-click UNSUBSCRIBE) must
@@ -65,10 +76,10 @@ function emailQuoteDraftsEnabled() {
 // survives; state/zip tokens are only stripped from the tail parts, never
 // part 0 (streets like "Florida Ave" are real).
 const ADDRESS_UNIT_RE = /^(?:apt|apartment|unit|suite|ste|bldg|building|lot|rm|room|#)\b/i;
+const BARE_ZIP_RE = /^\d{5}(?:-\d{4})?$/;
 function parseExtractedAddress(raw) {
   const text = String(raw || '').trim();
   if (!text) return { line1: null, city: null, state: null, zip: null };
-  const zip = (text.match(/\b\d{5}\b/) || [null])[0];
   const parts = text.split(',').map((p) => p.trim()).filter(Boolean);
   // A unit-FIRST classifier address ("Unit 7, 123 Main St, Bradenton…")
   // put the designator in parts[0] — line1 became "Unit 7", the street was
@@ -81,9 +92,14 @@ function parseExtractedAddress(raw) {
   }
   const line1Parts = [parts[0] || text];
   const rest = parts.slice(1);
-  while (rest.length && (ADDRESS_UNIT_RE.test(rest[0]) || /^#?\d+[A-Za-z]?$/.test(rest[0]))) {
+  while (rest.length && !BARE_ZIP_RE.test(rest[0]) && (ADDRESS_UNIT_RE.test(rest[0]) || /^#?\d+[A-Za-z]?$/.test(rest[0]))) {
     line1Parts.push(rest.shift());
   }
+  // Extract ZIP from tail segments only so 5-digit SWFL house numbers
+  // ("15250 Palmwood Ave", "11918 Bayview Dr") are never read as the ZIP.
+  const tailZips = rest.join(' ').match(/\b\d{5}\b/g);
+  const trailingSingleZip = !rest.length ? text.match(/\s(\d{5})(?:-\d{4})?\s*$/) : null;
+  const zip = (tailZips && tailZips[tailZips.length - 1]) || (trailingSingleZip ? trailingSingleZip[1] : null);
   const tailState = rest.some((p) => /\bFL(?:ORIDA)?\b/i.test(p)) ? 'FL' : null;
   const city = rest
     .map((p) => p.replace(/\bFL(?:ORIDA)?\b/i, '').replace(/\b\d{5}(?:-\d{4})?\b/, '').trim())
@@ -433,7 +449,7 @@ async function executeAutoAction(email, classification) {
     }
     switch (classification.category) {
       case 'spam':
-        await handleSpam(email);
+        await handleSpam(email, classification);
         break;
       case 'marketing_newsletter':
         await handleNewsletter(email);
@@ -497,16 +513,79 @@ async function skipIfAuthenticatedKnownSender(email, categoryLabel) {
   return true;
 }
 
-async function handleSpam(email) {
+// Minimum AI confidence required before automatic spam quarantine/trash/block.
+// Audit 2026-12-01: every <0.90 automated spam verdict since Opus 5.5 started
+// (0.60-0.88) hit legitimate directory confirmations, press interview replies,
+// or borderline local mail, while cold spam scores 0.90-0.99.
+const SPAM_MIN_CONFIDENCE = 0.90;
+
+const TRANSACTIONAL_SUBJECT_PATTERNS = [
+  /\b(?:verif(?:y|ication)\s+(?:your\s+)?(?:email|account|business|code|link)|confirm\s+(?:your\s+)?(?:email|account|signup|sign-up)|one[- ]time\s+(?:code|passcode|link)|reset\s+your\s+password|your\s+(?:login|sign[- ]in)\s+(?:details|link|code)|account\s+is\s+ready|your\s+[a-z0-9._-]{1,40}\s+code\s*:\s*\d{4,8})\b/i,
+  /\b(?:business\s+profile\s+updated|your\s+(?:business|listing|claim|waves)\b.{0,80}\b(?:is\s+now\s+live|is\s+live|is\s+drafted|claim\s+is\s+in|approved|verified)|you(?:'|\u2019)re\s+live\b.{0,60}\blisting|you(?:'|\u2019)ve\s+claimed\s+waves\b|confirm\s+waves\s+pest\s+control|business\s+verified\b|verified\s+ownership\s+of\b|your\s+[a-z0-9._-]{1,40}\s+account\s+for\s+waves\b)/i,
+  /\b(?:interview\s+(?:update|questions|questionnaire)|magazine\s+interview)\b/i,
+  /\b(?:a\s+neighbor\s+(?:near\s+you\s+)?needs?\s+a\s+pest\s+control|project\s+notification\s+from\s+[a-z ]{1,40}county)\b/i,
+];
+
+function isTransactionalOrAccountEmail(email) {
+  const subject = String(email?.subject || '').trim();
+  if (!subject) return false;
+  return TRANSACTIONAL_SUBJECT_PATTERNS.some((re) => re.test(subject));
+}
+
+async function spamGuardSkipAction(email, classification) {
+  // Explicit staff "Mark as Spam" picks always proceed to quarantine.
+  if (classification?.staff_label === true) return null;
+
+  const rawConf = classification && classification.confidence !== undefined
+    ? classification.confidence
+    : email?.classification_confidence;
+  const parsedConf = (typeof rawConf === 'number' || (typeof rawConf === 'string' && rawConf.trim() !== ''))
+    ? Number(rawConf)
+    : NaN;
+  if (Number.isFinite(parsedConf) && parsedConf < SPAM_MIN_CONFIDENCE) {
+    return 'spam_low_confidence_kept';
+  }
+
+  const { hasWavesOutboundToSenderInThread } = require('./spam-blocker');
+  if (await hasWavesOutboundToSenderInThread({
+    gmailThreadId: email.gmail_thread_id,
+    fromAddress: email.from_address,
+    emailId: email.id,
+    receivedAt: email.received_at,
+    authResults: email.authentication_results,
+  })) {
+    return 'spam_skipped_outbound_thread';
+  }
+
+  const { hasAlignedAuth } = require('./inbox-hygiene');
+  if (isTransactionalOrAccountEmail(email)
+    && hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address))) {
+    return 'spam_skipped_transactional';
+  }
+
+  return null;
+}
+
+async function handleSpam(email, classification = null) {
   const { quarantineMessage } = require('./inbox-hygiene');
 
   if (await skipIfAuthenticatedKnownSender(email, 'spam')) return;
 
+  const skipAction = await spamGuardSkipAction(email, classification);
+  if (skipAction) {
+    await db('emails').where({ id: email.id }).update({
+      is_archived: false,
+      auto_action: skipAction,
+      updated_at: new Date(),
+    });
+    logger.info(`[email-actions] Spam quarantine skipped (${skipAction}, email ${email.id})`);
+    return;
+  }
+
   // NOTE: spam-classified mail is deliberately NEVER auto-unsubscribed —
   // any harvesting spammer can present a List-Unsubscribe header (and can
   // even SPF/DKIM-authenticate a throwaway domain), so touching their URL
-  // confirms a live mailbox. Legitimate bulk mail is the classifier's
-  // marketing_newsletter lane, whose unsubscribe workflow handles it.
+  // confirms a live mailbox.
 
   // Quarantine instead of instant trash — 24h undo window, swept daily
   // (inbox-hygiene). A misfire costs one label-click inside a day. The
@@ -539,58 +618,17 @@ async function handleSpam(email) {
 
 async function handleNewsletter(email) {
   // 0. Same known-sender protection as spam: an authenticated customer or
-  // vendor misclassified as a newsletter is neither archived nor
-  // unsubscribed.
+  // vendor misclassified as a newsletter gets marked important.
   if (await skipIfAuthenticatedKnownSender(email, 'newsletter')) return;
 
-  // ATOMIC claim in Postgres — reclassification runs auto-actions twice
-  // with the same stale in-memory row, and a memory check can't see the
-  // first run's outcome (the second run was overwriting
-  // newsletter_unsubscribed with newsletter_archived). Only the caller that
-  // flips the row into 'newsletter_processing' acts; the final update below
-  // re-asserts the claim. This claim is also what makes the unsubscribe
-  // request effectively once-per-email — autoUnsubscribe is only reachable
-  // by the claim winner.
-  const staleClaimCutoff = new Date(Date.now() - 3600000);
-  const claimed = await db('emails')
-    .where({ id: email.id })
-    .where((q) => q
-      .whereNull('auto_action')
-      .orWhereRaw("auto_action NOT LIKE 'newsletter_%'")
-      // Stale-claim takeover: a crash mid-action leaves 'newsletter_processing'
-      // forever; an hour-old claim is recoverable (the unsubscribe attempt
-      // log keeps the live request once-per-email regardless).
-      .orWhere((qq) => qq.where('auto_action', 'newsletter_processing').where('updated_at', '<', staleClaimCutoff)))
-    .update({ auto_action: 'newsletter_processing', updated_at: new Date() });
-  if (!claimed) return;
-
-  // 1. Archive in Gmail
-  try { await gmailClient.archiveMessage(email.gmail_id); } catch (e) { /* non-critical */ }
-
-  // 2. Try to unsubscribe. Only a CONFIRMED completion (RFC 8058 one-click
-  // 2xx) is recorded — and digested — as unsubscribed; a best-effort GET on
-  // a preference page is an attempt, not a claim.
-  let unsubMethod = 'none';
-  let unsubConfirmed = false;
-  try {
-    const { autoUnsubscribe } = require('./auto-unsubscribe');
-    const result = await autoUnsubscribe(email);
-    unsubMethod = result.method;
-    unsubConfirmed = !!result.confirmed;
-  } catch (e) {
-    logger.warn(`[email-actions] Unsubscribe failed (email ${email.id}): ${e.message}`);
-  }
-
-  // 3. Mark in DB — re-asserting the processing claim so only the claim
-  // winner's outcome lands.
-  const newsletterAction = unsubConfirmed
-    ? `newsletter_unsubscribed:${unsubMethod}`
-    : (unsubMethod !== 'none' ? `newsletter_unsub_attempted:${unsubMethod}` : 'newsletter_archived');
-  await db('emails').where({ id: email.id, auto_action: 'newsletter_processing' }).update({
-    is_archived: true,
-    auto_action: newsletterAction,
+  // Owner ruling 2026-12-01: the email agent only removes spam — never
+  // auto-archive or auto-unsubscribe newsletters, promos, or lead/bid alerts.
+  await db('emails').where({ id: email.id }).update({
+    is_archived: false,
+    auto_action: 'newsletter_kept',
     updated_at: new Date(),
   });
+  logger.info(`[email-actions] Newsletter kept in inbox (email ${email.id})`);
 }
 
 // source_type of the lead_sources row (seeded by migration 20261102080000,
@@ -730,9 +768,23 @@ function isWavesAutoAckReply(subject) {
   return s.replace(REPLY_SUBJECT_RE, '').trim().toLowerCase().startsWith(WAVES_AUTO_ACK_SUBJECT_PREFIX);
 }
 
-function phoneLast10(value) {
-  const digits = String(value || '').replace(/\D/g, '');
-  return digits.length >= 10 ? digits.slice(-10) : null;
+function formatLeadAddressForDraft(lead) {
+  const street = String(lead?.address || '').trim();
+  if (!street) return null;
+  const parts = [street];
+  const city = String(lead?.city || '').trim();
+  const zip = String(lead?.zip || '').trim();
+  if (city && !street.toLowerCase().includes(city.toLowerCase())) parts.push(city);
+  if (zip && !street.includes(zip)) parts.push(zip);
+  return parts.join(', ');
+}
+
+function buildLeadExtractedDataJson(sourceEvidence, secondaryContact, nameNote) {
+  const data = {};
+  if (sourceEvidence) data.source_evidence = sourceEvidence;
+  if (secondaryContact) data.secondary_contact = secondaryContact;
+  if (nameNote) data.name_note = nameNote;
+  return Object.keys(data).length ? JSON.stringify(data) : null;
 }
 
 // Vendor-tagged at sync time (email-sync upsertEmail stamps
@@ -753,7 +805,8 @@ async function isVendorEmail(email) {
 }
 
 // Existing-customer match by email (extracted + sender) and by phone (last
-// 10 digits). A LIVE customer — the canonical whereLiveCustomer predicate
+// 10 digits across every parsed phone, checking primary and secondary_phone).
+// A LIVE customer — the canonical whereLiveCustomer predicate
 // (active, not soft-deleted, pipeline_stage active_customer/won/at_risk) —
 // must not come back as a brand-new lead. A non-deleted CRM row that is NOT
 // live (new_lead / lost / churned / dormant) is returned separately: that
@@ -763,7 +816,12 @@ async function findExistingCustomerForLead(email, extracted) {
   const emailCandidates = [...new Set(
     [extracted.email, email.from_address].map(normalizeAddress).filter(Boolean)
   )];
-  const last10 = phoneLast10(extracted.phone);
+  const parsedPhones = parseExtractedPhones(extracted.phone);
+  const last10s = phoneLast10sFromParsed(parsedPhones);
+  const allPhoneDigits = phoneMatchDigitsFromParsed(parsedPhones);
+  const intlDigits = parsedPhones
+    .filter((item) => !phoneLast10sFromParsed([item]).length)
+    .flatMap((item) => phoneMatchDigitsFromParsed([item]));
 
   const matchByContact = async (applyLiveness) => {
     if (emailCandidates.length) {
@@ -778,9 +836,35 @@ async function findExistingCustomerForLead(email, extracted) {
         .first();
       if (byEmail) return byEmail;
     }
-    if (last10) {
+    if (last10s.length || allPhoneDigits.length) {
       const byPhone = await applyLiveness(db('customers'))
-        .whereRaw("RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [last10])
+        .where(function () {
+          let first = true;
+          const addRaw = (sql, bindings) => {
+            first ? this.whereRaw(sql, bindings) : this.orWhereRaw(sql, bindings);
+            first = false;
+          };
+          if (last10s.length === 1) {
+            addRaw(
+              "(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ~ '^1?[0-9]{10}$' AND RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?)",
+              [last10s[0]],
+            );
+          } else if (last10s.length > 1) {
+            const marks = last10s.map(() => '?').join(', ');
+            addRaw(
+              `(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ~ '^1?[0-9]{10}$' AND RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) IN (${marks}))`,
+              last10s,
+            );
+          }
+          if (intlDigits.length) {
+            const marks = intlDigits.map(() => '?').join(', ');
+            addRaw(`regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') IN (${marks})`, intlDigits);
+          }
+          if (allPhoneDigits.length) {
+            const marks = allPhoneDigits.map(() => '?').join(', ');
+            addRaw(`regexp_replace(COALESCE(secondary_phone, ''), '[^0-9]', '', 'g') IN (${marks})`, allPhoneDigits);
+          }
+        })
         .first();
       if (byPhone) return byPhone;
     }
@@ -822,6 +906,52 @@ async function flagLeadNeedsReview(email, classification, reason) {
   return { action: 'lead_needs_review', reason };
 }
 
+async function findExistingOpenLeadForEmail(email, dedupEmailNormalized, leadPhoneDigits, rawPhone, automatedSender) {
+  let existingLead = null;
+  const trimmedRawPhone = String(rawPhone || '').trim();
+  if (dedupEmailNormalized || leadPhoneDigits.length) {
+    existingLead = await db('leads')
+      .where(function () {
+        let first = true;
+        const addRaw = (sql, bindings) => {
+          first ? this.whereRaw(sql, bindings) : this.orWhereRaw(sql, bindings);
+          first = false;
+        };
+        if (dedupEmailNormalized) {
+          addRaw('LOWER(email) = ?', [dedupEmailNormalized]);
+        }
+        if (leadPhoneDigits.length) {
+          const marks = leadPhoneDigits.map(() => '?').join(', ');
+          addRaw(`regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') IN (${marks})`, leadPhoneDigits);
+          // Preserve deduplication against legacy leads that stored verbatim multi-phone strings.
+          addRaw(
+            `(phone ~ E'[;\\n|,/]' AND EXISTS (SELECT 1 FROM regexp_split_to_table(phone, E'[;\\n|,/]') AS seg WHERE regexp_replace(seg, '[^0-9]', '', 'g') IN (${marks})))`,
+            leadPhoneDigits,
+          );
+          if (trimmedRawPhone) {
+            first ? this.where('phone', trimmedRawPhone) : this.orWhere('phone', trimmedRawPhone);
+            first = false;
+          }
+        }
+      })
+      .whereNotIn('status', ['won', 'lost', 'handled'])
+      .whereNull('deleted_at')
+      .first();
+  }
+  // Skip the from_address fallback for automated senders — every
+  // Thumbtack/no-reply notification shares one from_address, so matching on
+  // it would glue unrelated prospects onto a single lead.
+  const senderEmailNormalized = normalizeAddress(email.from_address);
+  if (!existingLead && senderEmailNormalized && !automatedSender) {
+    existingLead = await db('leads')
+      .whereRaw('LOWER(email) = ?', [senderEmailNormalized])
+      .whereNotIn('status', ['won', 'lost', 'handled'])
+      .whereNull('deleted_at')
+      .first();
+  }
+  return existingLead;
+}
+
 async function handleLeadInquiry(email, classification) {
   const extracted = classification.extracted || {};
 
@@ -846,37 +976,31 @@ async function handleLeadInquiry(email, classification) {
     ? extracted.email
     : null;
   const dedupEmail = automatedSender ? extractedRealEmail : extracted.email;
+  const dedupEmailNormalized = normalizeAddress(dedupEmail);
+  const parsedPhones = parseExtractedPhones(extracted.phone);
+  const leadPhoneDigits = phoneMatchDigitsFromParsed(parsedPhones);
+  const parsedAddress = parseExtractedAddressFields(extracted.address, parseExtractedAddress);
+  const primaryExtractedPhone = parsedPhones[0]?.phone || null;
+  const cleanedAddress = stripAddressCommentary(extracted.address) || null;
+  const parsedContact = { phones: parsedPhones, address: parsedAddress, extractedEmail: extracted.email };
 
   // Check if lead already exists
-  let existingLead = null;
-  if (dedupEmail || extracted.phone) {
-    existingLead = await db('leads')
-      .where(function () {
-        let first = true;
-        if (dedupEmail) {
-          first ? this.where('email', dedupEmail) : this.orWhere('email', dedupEmail);
-          first = false;
-        }
-        if (extracted.phone) {
-          first ? this.where('phone', extracted.phone) : this.orWhere('phone', extracted.phone);
-          first = false;
-        }
-      })
-      .whereNotIn('status', ['won', 'lost', 'handled'])
-      .whereNull('deleted_at')
-      .first();
-  }
-  // Skip the from_address fallback for automated senders — every
-  // Thumbtack/no-reply notification shares one from_address, so matching on
-  // it would glue unrelated prospects onto a single lead.
-  if (!existingLead && email.from_address && !automatedSender) {
-    existingLead = await db('leads').where('email', email.from_address)
-      .whereNotIn('status', ['won', 'lost', 'handled'])
-      .whereNull('deleted_at')
-      .first();
-  }
+  const existingLead = await findExistingOpenLeadForEmail(
+    email,
+    dedupEmailNormalized,
+    leadPhoneDigits,
+    extracted.phone,
+    automatedSender,
+  );
 
   if (existingLead) {
+    let effectiveLead = existingLead;
+    let linkedCustomerId = existingLead.customer_id || null;
+    const backfillOpts = {
+      automatedSender,
+      confidence: classification.confidence,
+      minConfidence: leadMinConfidence(),
+    };
     await db.transaction(async (trx) => {
       // Serialize retries on the lead and re-check the match before either
       // row is written. A lead closed/deleted after the lookup must not gain
@@ -919,7 +1043,13 @@ async function handleLeadInquiry(email, classification) {
           created_at: email.received_at || new Date(),
         });
       }
+
+      linkedCustomerId = liveLead.customer_id || null;
+      effectiveLead = await backfillLeadBlankFieldsInTrx(trx, liveLead, email, parsedContact, backfillOpts);
     });
+    if (linkedCustomerId) {
+      await backfillCustomerBlankFields(linkedCustomerId, email, parsedContact, backfillOpts);
+    }
     // A follow-up email often supplies exactly what the first lacked (phone,
     // address, concrete service) — behind the gate, try the same draft path
     // with gaps back-filled from the lead row. This branch sits before the
@@ -937,16 +1067,20 @@ async function handleLeadInquiry(email, classification) {
     // whose lead phone matches, and price them as a prospect.
     const mergedExtracted = {
       ...extracted,
-      phone: extracted.phone || existingLead.phone || null,
-      address: extracted.address || existingLead.address || null,
-      service_interest: extracted.service_interest || existingLead.service_interest || null,
+      phone: primaryExtractedPhone || effectiveLead.phone || null,
+      address: cleanedAddress || formatLeadAddressForDraft(effectiveLead) || null,
+      service_interest: extracted.service_interest || effectiveLead.service_interest || null,
+    };
+    const customerGuardExtracted = {
+      ...mergedExtracted,
+      phone: [extracted.phone, effectiveLead.phone].filter(Boolean).join('; ') || null,
     };
     let followUpCustomerMatch = { live: null, inactive: null };
     if (emailQuoteDraftsEnabled()
       && Number.isFinite(followUpConfidence)
       && followUpConfidence >= leadMinConfidence()) {
       try {
-        followUpCustomerMatch = await findExistingCustomerForLead(email, mergedExtracted);
+        followUpCustomerMatch = await findExistingCustomerForLead(email, customerGuardExtracted);
       } catch (e) {
         // Unknown customer state must not price as a prospect — skip.
         followUpCustomerMatch = { live: true, inactive: null };
@@ -961,7 +1095,7 @@ async function handleLeadInquiry(email, classification) {
         followUpDraft = await maybeDraftEstimateFromEmailLead({
           email,
           extracted: mergedExtracted,
-          lead: existingLead,
+          lead: effectiveLead,
         });
       } catch (e) {
         logger.warn(`[email-actions] follow-up email draft failed (link stands): ${e.message}`);
@@ -1005,6 +1139,11 @@ async function handleLeadInquiry(email, classification) {
       customer_id: customerMatch.live.id,
       auto_action: 'lead_skipped_existing_customer',
       updated_at: new Date(),
+    });
+    await backfillCustomerBlankFields(customerMatch.live.id, email, parsedContact, {
+      automatedSender,
+      confidence: classification.confidence,
+      minConfidence: leadMinConfidence(),
     });
     logger.info(`[email-actions] Lead skipped — email ${email.id} matches existing customer ${customerMatch.live.id}`);
     return { action: 'skipped_existing_customer', customerId: customerMatch.live.id };
@@ -1056,28 +1195,32 @@ async function handleLeadInquiry(email, classification) {
 
   // Guard: an automated sender only becomes a lead when the classifier
   // extracted a real contact (an email different from the automated
-  // from_address, or a phone number).
-  if (automatedSender && !extractedRealEmail && !phoneLast10(extracted.phone)) {
+  // from_address, or a valid non-Waves phone number).
+  if (automatedSender && !extractedRealEmail && !primaryExtractedPhone) {
     return flagLeadNeedsReview(email, classification, 'automated_sender_no_contact');
   }
 
-  const nameParts = (extracted.person_name || email.from_name || '').split(' ');
-  const firstName = nameParts[0] || 'Unknown';
-  const lastName = nameParts.slice(1).join(' ') || '';
+  const parsedName = parseExtractedPersonName(extracted.person_name, email.from_name);
+  const { firstName, lastName } = parsedName;
+  const fullNameLabel = [firstName, lastName].filter(Boolean).join(' ');
 
   const emailLeadSourceId = await findEmailLeadSourceId();
   // A tagged website email link (contact+<code>_<page>@) says which page and
   // channel the sender came from; an untagged spoke address says which site.
   // Null keeps the plain "Email inquiry" label.
   const sourceEvidence = emailSourceEvidence(email);
+  const secondaryContact = pickSecondaryContact(parsedPhones, primaryExtractedPhone, null);
+  const leadExtractedDataJson = buildLeadExtractedDataJson(sourceEvidence, secondaryContact, parsedName.note);
 
   const [lead] = await db('leads').insert({
     first_name: firstName,
     last_name: lastName,
     // Never store an automated from_address as the lead's contact email.
     email: automatedSender ? extractedRealEmail : (extracted.email || email.from_address),
-    phone: extracted.phone || null,
-    address: extracted.address || null,
+    phone: primaryExtractedPhone,
+    address: parsedAddress.address,
+    ...(parsedAddress.city ? { city: parsedAddress.city } : {}),
+    ...(parsedAddress.zip ? { zip: parsedAddress.zip } : {}),
     service_interest: extracted.service_interest || 'General inquiry',
     lead_type: 'email_inquiry',
     // Attribution: email-sourced leads read as unattributed without this.
@@ -1085,7 +1228,7 @@ async function handleLeadInquiry(email, classification) {
     status: 'new',
     first_contact_at: email.received_at,
     first_contact_channel: 'email',
-    ...(sourceEvidence ? { extracted_data: JSON.stringify({ source_evidence: sourceEvidence }) } : {}),
+    ...(leadExtractedDataJson ? { extracted_data: leadExtractedDataJson } : {}),
   }).returning('*');
 
   await db('emails').where({ id: email.id }).update({
@@ -1106,7 +1249,12 @@ async function handleLeadInquiry(email, classification) {
   let emailDraft = null;
   if (emailQuoteDraftsEnabled()) {
     try {
-      emailDraft = await maybeDraftEstimateFromEmailLead({ email, extracted, lead });
+      const draftExtracted = {
+        ...extracted,
+        phone: primaryExtractedPhone,
+        address: cleanedAddress,
+      };
+      emailDraft = await maybeDraftEstimateFromEmailLead({ email, extracted: draftExtracted, lead });
     } catch (e) {
       logger.warn(`[email-actions] email draft estimate failed (lead stands): ${e.message}`);
     }
@@ -1119,8 +1267,8 @@ async function handleLeadInquiry(email, classification) {
     await require('../notification-service').notifyAdmin(
       'new_lead',
       drafted
-        ? `New lead from email: ${firstName} ${lastName} — draft estimate ready`
-        : `New lead from email: ${firstName} ${lastName}`,
+        ? `New lead from email: ${fullNameLabel} — draft estimate ready`
+        : `New lead from email: ${fullNameLabel}`,
       drafted
         ? `${classification.summary || email.subject} Draft estimate created — review and send.`
         : (classification.summary || email.subject),
@@ -1784,6 +1932,30 @@ async function checkLeadOpenForFirstTouch(effectiveLeadId, email) {
   }
 }
 
+async function hasNewLeadDripAlreadySent({ effectiveLeadId, leadCustomerId, email }) {
+  const fromEmail = normalizeAddress(email?.from_address);
+  if (!effectiveLeadId && !leadCustomerId && !fromEmail) return { hit: false };
+  try {
+    const row = await db('automation_enrollments')
+      .where({ template_key: 'new_lead' })
+      .where((q) => {
+        q.where('current_step', '>', 0)
+          .orWhereNotNull('last_sent_at')
+          .orWhere('status', 'completed');
+      })
+      .where((who) => {
+        if (effectiveLeadId) who.orWhereRaw("metadata->>'lead_id' = ?", [String(effectiveLeadId)]);
+        if (leadCustomerId) who.orWhere({ customer_id: leadCustomerId });
+        if (fromEmail) who.orWhereRaw('LOWER(email) = ?', [fromEmail]);
+      })
+      .first('id');
+    return { hit: Boolean(row) };
+  } catch (err) {
+    logger.warn(`[email-actions] new_lead drip dedupe check failed for email ${email?.id} — downgrading to draft: ${err.message}`);
+    return { error: true };
+  }
+}
+
 async function resolveLeadAutoSendPermission({ email, tone, extracted, classification, automatedSender, effectiveLeadId }) {
   if (tone !== 'lead' || !email) return { eligible: false, reason: 'not_lead' };
   if (require('../../config/feature-gates').leadEmailInquiryAutoReplyLive() !== true) {
@@ -1796,9 +1968,15 @@ async function resolveLeadAutoSendPermission({ email, tone, extracted, classific
   });
   if (!base.eligible) return base;
   const leadCheck = await checkLeadOpenForFirstTouch(effectiveLeadId, email);
-  return leadCheck.ok
-    ? { ...base, leadCustomerId: leadCheck.customerId }
-    : { eligible: false, reason: leadCheck.reason };
+  if (!leadCheck.ok) return { eligible: false, reason: leadCheck.reason };
+  const dripCheck = await hasNewLeadDripAlreadySent({
+    effectiveLeadId,
+    leadCustomerId: leadCheck.customerId,
+    email,
+  });
+  if (dripCheck.error) return { eligible: false, reason: 'lead_drip_lookup_failed' };
+  if (dripCheck.hit) return { eligible: false, reason: 'lead_drip_already_sent' };
+  return { ...base, leadCustomerId: leadCheck.customerId };
 }
 
 function threadDowngradesAutoSend(recheckMsgs, email, inboundAt) {
@@ -1837,6 +2015,22 @@ async function settleAutoSentLeadEmail({ email, marker, sentId, effectiveLeadId,
       });
     }
   });
+  try {
+    const { recordAuditEvent } = require('../audit-log');
+    await recordAuditEvent({
+      actor_type: 'system',
+      action: 'lead_email.auto_reply_sent',
+      resource_type: 'email',
+      resource_id: email.id,
+      metadata: {
+        lead_id: effectiveLeadId ? String(effectiveLeadId) : null,
+        from_email: String(email.from_address || '').trim().toLowerCase(),
+        gmail_sent_id: String(sentId),
+      },
+    });
+  } catch (auditErr) {
+    logger.warn(`[email-actions] audit log skipped for auto-reply ${email.id}: ${auditErr.message}`);
+  }
 }
 
 async function verifyReplyForDelivery({
@@ -2168,6 +2362,17 @@ async function handleCustomerRequest(email, classification) {
       auto_action: 'matched_to_customer',
       updated_at: new Date(),
     });
+    const extracted = classification?.extracted || {};
+    const parsedContact = {
+      phones: parseExtractedPhones(extracted.phone),
+      address: parseExtractedAddressFields(extracted.address, parseExtractedAddress),
+      extractedEmail: extracted.email,
+    };
+    await backfillCustomerBlankFields(customer.id, email, parsedContact, {
+      automatedSender: isAutomatedSender(email.from_address),
+      confidence: classification?.confidence,
+      minConfidence: leadMinConfidence(),
+    });
     // Gmail promotion only for ADDRESS-matched, AUTHENTICATED senders.
     const { hasAlignedAuth } = require('./inbox-hygiene');
     if (hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address))) {
@@ -2217,10 +2422,20 @@ async function handleVendorInvoice(email, classification) {
 }
 
 async function handleVendorComm(email) {
-  const domain = email.from_address?.split('@')[1];
-  const vendor = domain ? await db('vendor_email_domains').where('domain', domain).first() : null;
+  const { normalizeAddress } = require('./spam-blocker');
+  const mailbox = normalizeAddress(email.from_address);
+  const domain = domainFromAddress(mailbox);
+  const candidates = [mailbox, domain].filter(Boolean);
+  let vendor = null;
+  if (candidates.length) {
+    vendor = await db('vendor_email_domains').whereIn('domain', candidates).first();
+  }
+  let autoAction = vendor ? `vendor_tagged:${vendor.vendor_name}` : 'vendor_unmatched';
+  if (!vendor && await require('./vendor-sender').isVendorWeUse(email).catch(() => false)) {
+    autoAction = 'vendor_tagged:Known vendor';
+  }
   await db('emails').where({ id: email.id }).update({
-    auto_action: vendor ? `vendor_tagged:${vendor.vendor_name}` : 'vendor_unmatched',
+    auto_action: autoAction,
     updated_at: new Date(),
   });
 }
@@ -2231,6 +2446,7 @@ module.exports = {
   shouldSkipAutoAction,
   // Exported for unit testing the lead-creation guards
   handleLeadInquiry,
+  handleCustomerRequest,
   EMAIL_LEAD_SOURCE_TYPE,
   isGoogleLsaCallReceipt,
   isHardSkippedLeadSender,
@@ -2251,6 +2467,8 @@ module.exports = {
   leadEmailAutoReplyEligible,
   // Exported for unit testing the hands-off upgrade
   handleSpam,
+  SPAM_MIN_CONFIDENCE,
+  isTransactionalOrAccountEmail,
   emailAutoDraftsEnabled,
   draftReplyForEmail,
   senderOwnsCustomerFacts,

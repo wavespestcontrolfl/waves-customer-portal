@@ -524,7 +524,9 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
 // failedPlacementAudit), so a fallback slot carries its own answer.
 function minutesRuleNote({ service, current, currentScore, cand, candScore, threshold, config }) {
   if (!config || !cand || !current || !candScore || moveRules.mustMove(service, current)) return {};
-  if (cand.co_visit_pairing_applied === true) return { co_visit_pairing: { saving_floor_minutes: 0 } };
+  if (cand.co_visit_pairing_applied === true) {
+    return { co_visit_pairing: { saving_floor_minutes: 0, ...(cand.same_hour_co_visit === true ? { same_hour: true } : {}) } };
+  }
   const gain = moveRules.moveGain({ service, current, currentScore, cand, candScore });
   if (gain >= threshold || !moveRules.minutesRuleOk({ service, current, cand, currentScore, candScore, gain, config })) return {};
   return { minutes_rule: { saving_floor_minutes: moveRules.minutesRuleFloor(service, config) } };
@@ -1445,6 +1447,9 @@ async function evaluateServiceForRun(service, run) {
     // GATE_AUTO_DISPATCH_KEEP_TECH: a visit with a technician is offered that
     // technician's slots only (candidate-slots.js candidateFromSlot).
     keepTech: config.keepTech === true,
+    // GATE_AUTO_DISPATCH_CO_VISIT_PAIRING: propose & admit same-start-hour
+    // same-premise co-visit partner slots (owner 2026-12-01).
+    coVisitPairingEnabled: config.coVisitPairingEnabled === true,
     // The flex candidate admission uses the 25 h freeze (flex-tier.js).
     nightLock24h: true,
     // Anti-oscillation cooldown: dates auto-dispatch moved this visit off recently.

@@ -284,8 +284,8 @@ describe('catalog service keys', () => {
 
   test('a booking\'s termite service key fixes the visit; the display name is not consulted (job card r5 P1)', () => {
     expect(byKey('Termite Spot Treatment Service', 'termite_spot_treatment')).toEqual(['termite', 4, 'foam_drill']);
-    expect(byKey('Termite Pretreatment Service', 'termite_pretreatment')).toEqual(['termite', 3, 'liquid_perimeter']);
-    expect(byKey('Slab Pre-Treat Termite Service', 'termite_slab_pretreat')).toEqual(['termite', 3, 'liquid_perimeter']);
+    expect(byKey('Termite Pretreatment Service', 'termite_pretreatment')).toEqual(['termite', 7, 'slab_pretreatment']);
+    expect(byKey('Slab Pre-Treat Termite Service', 'termite_slab_pretreat')).toEqual(['termite', 7, 'slab_pretreatment']);
     expect(byKey('Termite Installation Setup', 'termite_installation_setup')).toEqual(['termite', 2, 'bait_monitoring']);
     expect(byKey('Termite Bait Station Cartridge Replacement', 'termite_cartridge_replacement')).toEqual(['termite', 2, 'bait_monitoring']);
     expect(byKey('Quarterly Pest + Termite Bait Station', 'pest_termite_bait_quarterly')).toEqual(['termite', 2, 'bait_monitoring']);

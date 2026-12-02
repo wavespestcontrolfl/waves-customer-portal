@@ -7,6 +7,7 @@ const { worstPropertyCount, worstPropertyTotal } = require('../utils/property-co
 const { resolveAddressCounty, SHARED_SERVICE_AREA_ZIPS } = require('../config/address-county');
 const { SERVICE_AREA_COUNTY_ZIPS } = require('../config/county-zips');
 const { yearlyChemicalSumWarnings } = require('./yearly-chemical-sum-warnings');
+const { detectServiceLine } = require('./service-report/service-line-configs');
 
 // annual_max_rate rows with match_type 'active_ingredient' are one yearly cap on an
 // active ingredient shared by every product that carries it (prodiamine: 65 WDG,
@@ -50,6 +51,43 @@ const dated = (rows) => rows.map((row, index) => ({ row, index, no: dayNumber(et
 const COUNTY_ORDER = ['Sarasota', 'Manatee', 'Charlotte'];
 const SHARED_ZIP_COUNTIES = new Map([...SHARED_SERVICE_AREA_ZIPS].map((zip) => [zip, COUNTY_ORDER
   .filter((county) => SERVICE_AREA_COUNTY_ZIPS[county]?.includes(zip)).map((county) => `${county.toLowerCase()}_county`)]));
+
+// City of North Port ZIPs (server/utils/zip-to-city.js): municipal turf fertilizer blackout runs April 1 through September 30,
+// two months earlier than Sarasota County's June 1 through September 30 window.
+const NORTH_PORT_ZIPS = new Set(['34286', '34287', '34288', '34289', '34290', '34291']);
+const LANDSCAPE_SERVICE_LINES = new Set(['tree_shrub', 'palm']);
+const SERVICE_CONTEXT_KEYS = ['serviceCategory', 'service_category_snapshot', 'serviceKey', 'service_key_snapshot', 'serviceType', 'service_type'];
+
+function resolveLimitServiceLine(opts = {}) {
+  const sources = [opts, opts && opts.service].filter((s) => s && typeof s === 'object');
+  for (const s of sources) {
+    const explicit = String(s.serviceLine || s.service_line || '').trim().toLowerCase();
+    if (explicit) return explicit;
+  }
+  const parts = sources.flatMap((s) => SERVICE_CONTEXT_KEYS.map((key) => s[key]))
+    .map((value) => String(value || '').replace(/_/g, ' ').trim())
+    .filter(Boolean);
+  return parts.length ? detectServiceLine(parts.join(' ')) : null;
+}
+
+function isLandscapePlantService(opts = {}) {
+  return LANDSCAPE_SERVICE_LINES.has(resolveLimitServiceLine(opts));
+}
+
+function filterNitrogenBlackoutLimits(rawNitrogenLimits, opts = {}) {
+  const isLandscape = isLandscapePlantService(opts);
+  const hasNorthPortBlackout = rawNitrogenLimits.some(
+    (limit) => limit.limit_type === 'seasonal_blackout' && limit.jurisdiction === 'north_port',
+  );
+  return rawNitrogenLimits.filter((limit) => {
+    if (limit.limit_type !== 'seasonal_blackout') return true;
+    // North Port's Apr 1-Sep 30 restriction applies to turf only; landscape plants stay under Sarasota County's Jun 1-Sep 30 window.
+    if (isLandscape && limit.jurisdiction === 'north_port') return false;
+    // Suppress overlapping Sarasota County Jun-Sep blackout when North Port's stricter municipal turf blackout row is present.
+    if (!isLandscape && hasNorthPortBlackout && limit.jurisdiction === 'sarasota_county') return false;
+    return true;
+  });
+}
 
 // A rolling entry is count-only. Nothing judges a rolling yearly AMOUNT (the amount reader counts the calendar year), so an entry that
 // declares both would be silently held to the wrong window: refuse it when the module loads.
@@ -258,7 +296,7 @@ class ApplicationLimitChecker {
 
     const results = { allowed: true, warnings: [], blocks: [] };
     const customer = await database('customers').where({ id: customerId }).first();
-    const counties = this.getCounties(customer);
+    const jurisdictions = this.getJurisdictions(customer);
     const yearStart = this.getYearStart(proposedDate);
 
     // Product-specific history
@@ -289,10 +327,11 @@ class ApplicationLimitChecker {
     const productLimits = await applyV13CountCaps(database, product, await database('product_limits').where({ product_id: productId }), productId);
     const moaLimits = product.moa_group ? await database('product_limits')
       .where({ match_type: 'moa_group', match_value: product.moa_group }) : [];
-    const nitrogenLimits = this.isNitrogenFertilizer(product)
+    const rawNitrogenLimits = this.isNitrogenFertilizer(product)
       ? await database('product_limits').where({ match_type: 'nitrogen' }).where(function () {
-          this.whereNull('jurisdiction').orWhereIn('jurisdiction', [...counties, 'all']);
+          this.whereNull('jurisdiction').orWhereIn('jurisdiction', [...jurisdictions, 'all']);
         }) : [];
+    const nitrogenLimits = filterNitrogenBlackoutLimits(rawNitrogenLimits, opts);
 
     // Bermuda removal rows: inert unless the gate is on (gate off, every result is the
     // one before the rows existed); when on, their history is the treated property's.
@@ -690,7 +729,7 @@ class ApplicationLimitChecker {
       applied: Math.round(totalN * 100) / 100,
       limit: 4.0, remaining: Math.round((4.0 - totalN) * 100) / 100,
       unit: 'lb N/1000sf', county,
-      inBlackout: this.isInBlackout(new Date(), county),
+      inBlackout: this.isInBlackout(new Date(), county, customer),
     };
 
     return status;
@@ -725,6 +764,22 @@ class ApplicationLimitChecker {
     return county ? [`${county.toLowerCase()}_county`] : [];
   }
 
+  isNorthPortCustomer(customer) {
+    if (!customer) return false;
+    const zip = String(customer.zip || '').trim().slice(0, 5);
+    if (zip) {
+      if (NORTH_PORT_ZIPS.has(zip)) return true;
+      if (SHARED_ZIP_COUNTIES.has(zip) || resolveAddressCounty({ zip })) return false;
+    }
+    const city = String(customer.city || '').trim().toLowerCase().replace(/^city of\s+/, '');
+    return city === 'north port';
+  }
+
+  getJurisdictions(customer) {
+    const counties = this.getCounties(customer);
+    return this.isNorthPortCustomer(customer) ? ['north_port', ...counties] : counties;
+  }
+
   isNitrogenFertilizer(product) {
     const cat = (product.category || '').toLowerCase();
     if (cat !== 'fertilizer') return false;
@@ -735,9 +790,12 @@ class ApplicationLimitChecker {
     return false;
   }
 
-  isInBlackout(date, county) {
-    if (county !== 'sarasota_county' && county !== 'manatee_county') return false;
+  isInBlackout(date, county, customer = null, opts = {}) {
     const month = etParts(date).month; // 1-12 (ET calendar month)
+    if (!isLandscapePlantService(opts) && (county === 'north_port' || (customer && this.isNorthPortCustomer(customer)))) {
+      return month >= 4 && month <= 9; // April-Sept inclusive (City of North Port turf blackout)
+    }
+    if (county !== 'sarasota_county' && county !== 'manatee_county' && county !== 'charlotte_county') return false;
     return month >= 6 && month <= 9;   // June-Sept inclusive — was UTC month 5-8
   }
 

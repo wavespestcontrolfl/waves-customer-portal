@@ -2291,6 +2291,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
         { visit: 2, month: 'Any', primary: 'Recruit HD bait cartridges per station' },
         { visit: 3, month: 'Any', primary: 'Termidor SC trench and rod per label' },
         { visit: 4, month: 'Any', primary: 'Termidor Foam into active galleries' },
+        { visit: 7, month: 'Any', primary: 'Termidor SC pre-slab soil pretreatment per label' },
       ] },
     };
     const catalog = [{ id: 'd', name: 'Demand CS' }, { id: 'r', name: 'Recruit HD' }, { id: 'sc', name: 'Termidor SC' }, { id: 'foam', name: 'Termidor Foam' }];
@@ -2305,7 +2306,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     const out = await jobCard.resolveVisitLines({ facts, protocols, catalog, dbh: () => ({}) });
     expect(out.addons).toMatchObject([
       { name: 'Termite Spot Treatment Service', products: 1, visit: { number: 4, month: 'Any' }, note: null },
-      { name: 'Termite Pretreatment Service', products: 1, visit: { number: 3, month: 'Any' }, note: null },
+      { name: 'Termite Pretreatment Service', products: 1, visit: { number: 7, month: 'Any' }, note: null },
       { name: 'Termite Installation Setup', products: 1, visit: { number: 2, month: 'Any' }, note: null },
     ]);
     expect(out.lines.map((l) => [l.product.id, l.source || null])).toEqual([['d', null], ['foam', 'Termite Spot Treatment Service'], ['sc', 'Termite Pretreatment Service'], ['r', 'Termite Installation Setup']]);

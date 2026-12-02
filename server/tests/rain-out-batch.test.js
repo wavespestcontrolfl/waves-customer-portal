@@ -2758,4 +2758,133 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       markSpy.mockRestore();
     }
   });
+
+  test('Codex Round 22: surfaces failed moved notices for manual follow-up, broadcasts carried grouped siblings, and preserves canonical indoor serviceIdentity in hold checks', async () => {
+    // 1. Definitive moved-notice send failure records CUSTOMER_NOT_TEXTED in needsAttention (and survives idempotent retry)
+    const connFail = makeFakeConn();
+    const failStop = makeStop({ id: 'svc-r22-fail', first_name: 'Maya', last_name: 'Lin', is_recurring: false });
+    const moveTarget = { date: '2026-12-02', window: { start: '08:00', end: '09:00' } };
+    const failRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r22-fail-sms',
+      moves: [{ serviceId: 'svc-r22-fail', target: moveTarget }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: connFail,
+      deps: {
+        rebooker: { reschedule: jest.fn(async () => ({ ok: true })) },
+        rainOut: { sendMovedSms: jest.fn(async () => ({ sent: false, reason: 'template_disabled' })), MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [failStop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
+      },
+    });
+    expect(failRes.needsAttentionCount).toBe(1);
+    expect(failRes.results[0].needsAttention).toMatchObject({
+      code: 'CUSTOMER_NOT_TEXTED',
+      reason: 'template_disabled',
+    });
+    const retryRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r22-fail-sms',
+      moves: [{ serviceId: 'svc-r22-fail', target: moveTarget }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: connFail,
+      deps: {
+        loadDayStops: async () => [],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(retryRes.needsAttentionCount).toBe(1);
+    expect(retryRes.results[0].needsAttention).toMatchObject({ code: 'CUSTOMER_NOT_TEXTED' });
+
+    // 2. Grouped move records carriedIds and applyBatchRainOutSideEffects broadcasts BOTH anchor and carried siblings
+    const connGrp = makeFakeConn();
+    const anchor = makeStop({ id: 'svc-r22-anc', visit_id: 'vis-r22', is_recurring: false });
+    const sibling = makeStop({ id: 'svc-r22-sib', visit_id: 'vis-r22', is_recurring: false });
+    const grpRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r22-grp',
+      moves: [{ serviceId: 'svc-r22-anc', target: moveTarget }],
+      notifyCustomer: false,
+      now: MID_MORNING_ET,
+      conn: connGrp,
+      deps: {
+        rebooker: {
+          reschedule: jest.fn(async () => ({
+            ok: true,
+            visitMove: { visitId: 'vis-r22', moved: ['svc-r22-anc', 'svc-r22-sib'], failed: [] },
+          })),
+        },
+        loadDayStops: async () => [anchor],
+        loadGroupMembers: async () => [anchor, sibling],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+      },
+    });
+    expect(grpRes.results[0].carriedIds).toEqual(['svc-r22-sib']);
+
+    const { applyBatchRainOutSideEffects } = require('../routes/admin-dispatch')._test;
+    const emitSpy = jest.fn(async () => {});
+    await applyBatchRainOutSideEffects(
+      { technicianId: 'admin-1' },
+      grpRes,
+      {
+        syncRescheduleReminder: jest.fn(async () => true),
+        markRescheduleReminderNotified: jest.fn(async () => true),
+        emitDispatchJobUpdate: emitSpy,
+        flushDispatchQualityDates: jest.fn(async () => {}),
+      },
+    );
+    expect(emitSpy.mock.calls.map(([arg]) => arg.jobId)).toEqual(['svc-r22-anc', 'svc-r22-sib']);
+
+    // 3. Canonical indoor serviceIdentity (e.g. bed_bug_treatment with empty funnel serviceTypes) is NOT blocked by outdoor holds
+    const prevGate = process.env.GATE_RAINOUT_BATCH_MOVER;
+    process.env.GATE_RAINOUT_BATCH_MOVER = 'true';
+    try {
+      const holdConn = makeFakeConn();
+      await OutdoorHold.saveOutdoorHold({
+        date: '2026-12-01',
+        startMin: 8 * 60,
+        endMin: 13 * 60,
+        technicianId: null,
+        batchKey: 'batch-r22-hold',
+        conn: holdConn,
+        todayEt: '2026-12-01',
+      });
+      const holdsForBedBug = await OutdoorHold.loadOutdoorHoldsForBooking(
+        {
+          customerFacing: true,
+          serviceTypes: [],
+          serviceIdentity: { catalogServiceKey: 'bed_bug_treatment', serviceType: 'Bed Bug Treatment' },
+        },
+        { conn: holdConn, todayEt: '2026-12-01' },
+      );
+      expect(holdsForBedBug).toEqual([]);
+
+      const holdsForOutdoor = await OutdoorHold.loadOutdoorHoldsForBooking(
+        {
+          customerFacing: true,
+          serviceTypes: [],
+          serviceIdentity: { catalogServiceKey: 'pest_control', serviceType: 'Quarterly Pest Control' },
+        },
+        { conn: holdConn, todayEt: '2026-12-01' },
+      );
+      expect(holdsForOutdoor).toHaveLength(1);
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_RAINOUT_BATCH_MOVER;
+      else process.env.GATE_RAINOUT_BATCH_MOVER = prevGate;
+    }
+  });
 });

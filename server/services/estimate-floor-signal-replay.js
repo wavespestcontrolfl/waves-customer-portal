@@ -487,6 +487,35 @@ function savedLegacyLawnMinRaiseListSignal(rawEstData) {
   return { legacyLawnMinRaiseList: flag };
 }
 
+// Mosquito flat +10% yard-touching water rule (new quotes only, owner 2026-12-01 "mosquito flat 10"):
+// retires graduated mosquitoWaterMult (1.20x-1.75x) and irrigation (+0.08) on new quotes; saved quotes
+// priced before 2026-12-01 replay their exact original price through pricingMetadata.legacyMosquitoWaterFlat.
+function storedRequestsMosquito(estData) {
+  const data = normalizeStored(estData);
+  if (!data || typeof data !== 'object') return false;
+  const container = require('./estimate-result-container').storedEstimateContainer(data) || null;
+  const request = data.engineRequest && typeof data.engineRequest === 'object' ? data.engineRequest : null;
+  if (request && Array.isArray(request.selectedServices)
+    && request.selectedServices.some((key) => String(key || '').toUpperCase() === 'MOSQUITO')) return true;
+  return [data.engineInputs, data.inputs, data.engineInput, container && container.inputs, request && request.inputs]
+    .some((carrier) => carrier && typeof carrier === 'object' && (
+      carrier.svcMosquito === true
+      || (carrier.services && typeof carrier.services === 'object' && !!carrier.services.mosquito)));
+}
+
+function savedLegacyMosquitoWaterFlatSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container, flag } = readRuleStamp(estData, 'legacyMosquitoWaterFlat');
+  const mqLines = [].concat(container.lineItems || [], estData?.engineResult?.lineItems || [])
+    .filter((line) => line && line.service === 'mosquito');
+  if (mqLines.some((line) => line.legacyMosquitoWaterFlat === false)
+    || container.results?.mqMeta?.legacyMosquitoWaterFlat === false) {
+    return { legacyMosquitoWaterFlat: false };
+  }
+  if (flag === undefined && storedRequestsMosquito(estData)) return { legacyMosquitoWaterFlat: true };
+  return { legacyMosquitoWaterFlat: flag };
+}
+
 // Which pest services a stored estimate priced (or asked for), from EVERY shape the estimate page's choice and breakdown readers read
 // (routes/estimate-public.js: oneTimePestChoiceAmountFromResultStats / FromRecurringServices / FromBreakdown, normalizeOneTimeBreakdown,
 // recurringServicesWithSupplements). One list of shapes, kept here so the stamp reader and the page cannot drift (a table test names each).
@@ -601,6 +630,7 @@ const FROZEN_RULE_STAMPS = [
   ['legacySpecialty1126', (data) => savedLegacySpecialty1126Signal(data).legacySpecialty1126],
   ['legacyTermiteBaitPercentDiscount', (data) => savedLegacyTermiteBaitPercentDiscountSignal(data).legacyTermiteBaitPercentDiscount],
   ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
+  ['legacyMosquitoWaterFlat', (data) => savedLegacyMosquitoWaterFlatSignal(data).legacyMosquitoWaterFlat],
 ];
 
 // Before a send snapshot's pricing bundle is dropped (a tier change, a relabel), freeze the rule stamps its prices were read
@@ -652,24 +682,85 @@ function savedYear1PrepayNoPercentSignal(rawEstData) {
 // lazily — that module requires the pricing engine at load, and a top-level
 // require here would close a cycle through the two replay callers. Same dodge
 // commercial-floor-replay.js uses.
-function savedFloorReplaySignals(estData) {
-  // Precision is replay state too: the pre-fix palm annual was whole dollars.
-  // Prefer the mapped snapshot, as the public/admin views do. Always overwrite
-  // any input-claimed mode, even when there is no saved palm evidence.
+function savedPalmInputOptions(saved) {
+  const services = saved?.engineInputs?.services || saved?.inputs?.services;
+  return services?.palm || services?.palmInjection || null;
+}
+
+function inferSavedPalmAppsPerYear(palm) {
+  if (!palm || typeof palm !== 'object') return undefined;
+  const direct = Number(palm.appsPerYear ?? palm.visitsPerYear);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  const annual = Number(palm.annualBeforeCredits ?? palm.annual ?? palm.ann);
+  const perVisit = Number(palm.perVisit);
+  if (!(annual > 0 && perVisit > 0)) return undefined;
+  const ratio = annual / perVisit;
+  if (Math.abs(ratio - 0.5) <= 0.05) return 0.5;
+  const rounded = Math.round(ratio);
+  return rounded >= 1 && Math.abs(ratio - rounded) <= 0.05 ? rounded : undefined;
+}
+
+const LEGACY_REMOVED_PALM_APPS = Object.freeze({ treeAge: 0.5, insecticide: 2, combo: 2 });
+
+function inferRemovedPalmAppsPerYear(saved, palmRemoval) {
+  const stamped = Number(palmRemoval?.provenance?.floorSignals?.palmAppsPerYearReplay);
+  if (Number.isFinite(stamped) && stamped > 0) return stamped;
+  const treatmentType = savedPalmInputOptions(saved)?.treatmentType;
+  return LEGACY_REMOVED_PALM_APPS[treatmentType];
+}
+
+const LEGACY_COMBO_PRICE_BY_SIZE = Object.freeze({ small: 65, medium: 75, large: 95 });
+
+function matchesLegacyComboSnapshot(palm) {
+  if (!palm) return false;
+  if (palm.treatmentType === 'combo') return true;
+  if (/nutrition\s*\+\s*insecticide/i.test(String(palm.treatmentLabel || palm.detail || ''))) return true;
+  if (palm.treatmentType || palm.treatmentLabel) return false;
+  const size = String(palm.palmSize || '').toLowerCase();
+  return size in LEGACY_COMBO_PRICE_BY_SIZE && Number(palm.pricePerPalm) === LEGACY_COMBO_PRICE_BY_SIZE[size];
+}
+
+function isSavedLegacyComboPalm(saved, palm, removedSignals) {
+  if (removedSignals.palmLegacyComboReplay === true) return true;
+  if (matchesLegacyComboSnapshot(palm)) return true;
+  const inputPalm = savedPalmInputOptions(saved);
+  return Boolean(inputPalm && inputPalm.treatmentType === 'combo');
+}
+
+function findSavedPalmArtifacts(estData) {
   const saved = estData || {};
   const result = saved.result || saved;
   const palmRows = [result.lineItems, saved.engineResult?.lineItems].filter(Array.isArray).flat();
   const palm = result.results?.injection || palmRows.find((line) => line?.service === 'palm_injection');
-  // Removal prunes the palm output. Its server-recorded event retains the
-  // quote-time mode for restore; events predating the stamp used whole dollars.
-  const palmRemoval = (Array.isArray(saved.serviceOptOut?.events) ? saved.serviceOptOut.events : [])
-    .filter((event) => event?.serviceKey === 'palm_injection' && event.included === false).pop();
-  const palmMode = palm ? palm.annualRounding : palmRemoval?.provenance?.floorSignals?.palmAnnualRounding;
-  const savedMinimum = Number(palm ? palm.minPerVisit : palmRemoval?.provenance?.floorSignals?.palmMinPerVisitReplay);
-  const signals = { palmAnnualRounding: palm || palmRemoval ? (palmMode === 'cents' ? 'cents' : 'whole') : undefined };
-  // The per-visit palm minimum the saved quote was priced with (a replay never takes a later Settings edit).
-  // A removed palm line keeps it in the removal event, so a restore prices under the same minimum.
-  signals.palmMinPerVisitReplay = savedMinimum > 0 ? savedMinimum : undefined;
+  const events = Array.isArray(saved.serviceOptOut?.events) ? saved.serviceOptOut.events : [];
+  const palmRemoval = events.filter((event) => event?.serviceKey === 'palm_injection' && event.included === false).pop();
+  return { saved, palm, palmRemoval };
+}
+
+function savedPalmReplaySignals(estData) {
+  // Precision, per-visit minimum, quote-time frequency, and retired combo rate are replay state:
+  // prefer the mapped snapshot, falling back to the server-recorded opt-out removal event. Always
+  // overwrite any input-claimed values, even when there is no saved palm evidence.
+  const { saved, palm, palmRemoval } = findSavedPalmArtifacts(estData);
+  const removedSignals = palmRemoval?.provenance?.floorSignals || {};
+  const hasPalm = Boolean(palm || palmRemoval);
+  const palmMode = palm ? palm.annualRounding : removedSignals.palmAnnualRounding;
+  const savedMinimum = Number(palm ? palm.minPerVisit : removedSignals.palmMinPerVisitReplay);
+  const savedApps = palm ? inferSavedPalmAppsPerYear(palm) : (palmRemoval ? inferRemovedPalmAppsPerYear(saved, palmRemoval) : undefined);
+  const legacyCombo = hasPalm && isSavedLegacyComboPalm(saved, palm, removedSignals);
+  const savedComboRate = Number(palm ? palm.pricePerPalm : removedSignals.palmLegacyComboPricePerPalmReplay);
+  return {
+    palmAnnualRounding: hasPalm ? (palmMode === 'cents' ? 'cents' : 'whole') : undefined,
+    palmMinPerVisitReplay: savedMinimum > 0 ? savedMinimum : undefined,
+    palmAppsPerYearReplay: savedApps > 0 ? savedApps : undefined,
+    palmLegacyComboReplay: legacyCombo ? true : undefined,
+    palmLegacyComboPricePerPalmReplay: legacyCombo && savedComboRate > 0 ? savedComboRate : undefined,
+  };
+}
+
+function savedFloorReplaySignals(estData) {
+  const saved = estData || {};
+  const signals = savedPalmReplaySignals(estData);
   const lawnArm = estimateLawnFloorArmed(estData);
   if (typeof lawnArm === 'boolean') signals.useLawnCostFloor = lawnArm;
   Object.assign(signals, savedLawnCostPlusSignal(estData));
@@ -686,6 +777,7 @@ function savedFloorReplaySignals(estData) {
   Object.assign(signals, savedLegacySpecialty1126Signal(estData));
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
+  Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
   if (currentSpecialty.length) signals.specialty1126CurrentServices = currentSpecialty;
   // Only when a saved line carries the evidence; a posted copy in the stored inputs is stripped by the identity fields.
@@ -730,6 +822,7 @@ module.exports = {
   savedLegacySpecialty1126Signal,
   savedLegacyTermiteBaitPercentDiscountSignal,
   savedLegacyLawnMinRaiseListSignal,
+  savedLegacyMosquitoWaterFlatSignal,
   savedSpecialty1126CurrentServices,
   savedOneTimePestRuleLegacy,
   savedOneTimePestCurrentServices,

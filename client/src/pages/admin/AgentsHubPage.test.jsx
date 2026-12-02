@@ -17,17 +17,14 @@ vi.mock("./AgentOpsPage", () => ({
 vi.mock("./AgentShadowDraftsPage", () => ({
   default: () => <div>Shadow workspace</div>,
 }));
-vi.mock("./DataHygienePage", () => ({
-  default: () => <div>Hygiene workspace</div>,
-}));
 vi.mock("./agents/AgentControlCenterTab", () => ({
   default: () => <div>Control center workspace</div>,
 }));
-vi.mock("./TypedDecisionsReviewPage", () => ({
-  default: () => <div>Typed workspace</div>,
-}));
 vi.mock("./AgentModelsTab", () => ({
   default: () => <div>Models workspace</div>,
+}));
+vi.mock("./AgentActivityTab", () => ({
+  default: () => <div>Activity workspace</div>,
 }));
 vi.mock("../../lib/adminUsage", () => ({
   trackAdminPageView: vi.fn(),
@@ -100,58 +97,48 @@ describe("AgentsHubPage area strip", () => {
   });
 });
 
-describe("AgentsHubPage Typed tab (GATE_TYPED_DECISIONS)", () => {
-  it("is absent while the probe says the lane is off; ?tab=typed falls back to Overview", async () => {
-    renderHub("/admin/agents?tab=typed");
-    await screen.findByText("Overview workspace");
+describe("AgentsHubPage retired AI review tabs (Typed, Hygiene, Queue)", () => {
+  it.each(["typed", "hygiene", "queue"])("falls back to Overview for retired ?tab=%s even when hub probe flags are on", async (retiredTab) => {
+    adminFetch.mockImplementation(async (path) => {
+      if (path === "/admin/agents/control/hub") {
+        return { ...HUB, features: { queue: true, typed: true, hygiene: true } };
+      }
+      throw new Error(`unexpected fetch ${path}`);
+    });
+    renderHub(`/admin/agents?tab=${retiredTab}`);
+    expect(await screen.findByText("Overview workspace")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Typed" })).toBeNull();
-    expect(screen.queryByText("Typed workspace")).toBeNull();
-  });
-
-  it("appears, and ?tab=typed renders it, only when the probe reports typed: true", async () => {
-    adminFetch.mockImplementation(async (path) => {
-      if (path === "/admin/agents/control/hub") return { ...HUB, features: { queue: false, typed: true } };
-      throw new Error(`unexpected fetch ${path}`);
-    });
-    renderHub("/admin/agents?tab=typed");
-    expect(await screen.findByText("Typed workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Typed" })).toBeInTheDocument();
-  });
-});
-
-describe("AgentsHubPage Hygiene tab (GATE_DATA_HYGIENE_UI)", () => {
-  it("is absent while the probe says the gate is off; ?tab=hygiene falls back to Overview", async () => {
-    renderHub("/admin/agents?tab=hygiene");
-    await screen.findByText("Overview workspace");
     expect(screen.queryByRole("button", { name: "Hygiene" })).toBeNull();
-    expect(screen.queryByText("Hygiene workspace")).toBeNull();
-  });
-
-  it("fails closed when the probe request fails", async () => {
-    adminFetch.mockRejectedValue(new Error("down"));
-    renderHub("/admin/agents?tab=hygiene");
-    await screen.findByText("Overview workspace");
-    expect(screen.queryByRole("button", { name: "Hygiene" })).toBeNull();
-  });
-
-  it("appears next to Shadow, and ?tab=hygiene renders it, only when the probe reports hygiene: true", async () => {
-    adminFetch.mockImplementation(async (path) => {
-      if (path === "/admin/agents/control/hub") return { ...HUB, features: { queue: false, hygiene: true } };
-      throw new Error(`unexpected fetch ${path}`);
+    expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
+    expect(trackAdminPageView).toHaveBeenCalledWith({
+      pathname: "/admin/agents",
+      search: "?tab=overview",
+      authoritative: true,
     });
-    renderHub("/admin/agents?tab=hygiene");
-    expect(await screen.findByText("Hygiene workspace")).toBeInTheDocument();
-    const labels = screen.getAllByRole("button").map((b) => b.textContent);
-    expect(labels.indexOf("Hygiene")).toBe(labels.indexOf("Shadow") + 1);
+    expect(trackAdminPageView).not.toHaveBeenCalledWith(
+      expect.objectContaining({ search: `?tab=${retiredTab}` }),
+    );
+  });
+
+  it("keeps Shadow hidden from the header strip while ?tab=shadow stays reachable for SMS patch/rule alerts", async () => {
+    renderHub("/admin/agents?tab=shadow");
+    expect(await screen.findByText("Shadow workspace")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Shadow" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Models" })).toBeNull();
+    expect(trackAdminPageView).toHaveBeenCalledWith({
+      pathname: "/admin/agents",
+      search: "?tab=shadow",
+      authoritative: true,
+    });
   });
 
   it.each([
-    [{}, "xl:grid-cols-5"],
-    [{ hygiene: true }, "xl:grid-cols-6"],
-    [{ hygiene: true, typed: true }, "xl:grid-cols-7"],
-    [{ hygiene: true, typed: true, queue: true }, "xl:grid-cols-8"],
-    [{ typed: true }, "xl:grid-cols-6"],
-  ])("keeps the tab grid valid for probe %j", async (features, cols) => {
+    [{}],
+    [{ hygiene: true }],
+    [{ hygiene: true, typed: true }],
+    [{ hygiene: true, typed: true, queue: true }],
+    [{ typed: true }],
+  ])("keeps the visible 3-tab header grid valid for probe %j", async (features) => {
     adminFetch.mockImplementation(async (path) => {
       if (path === "/admin/agents/control/hub") return { ...HUB, features };
       throw new Error(`unexpected fetch ${path}`);
@@ -161,7 +148,10 @@ describe("AgentsHubPage Hygiene tab (GATE_DATA_HYGIENE_UI)", () => {
         <Routes><Route path="/admin/agents" element={<AgentsHubPage />} /></Routes>
       </MemoryRouter>,
     );
-    await waitFor(() => expect(container.querySelector(`[class~="${cols}"]`)).not.toBeNull());
+    await waitFor(() => expect(container.querySelector('[class~="xl:grid-cols-3"]')).not.toBeNull());
+    expect(screen.getByRole("button", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Runs" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Drafts" })).toBeInTheDocument();
   });
 });
 
@@ -181,17 +171,13 @@ describe("AgentsHubPage usage reporting", () => {
     );
   });
 
-  it("reports a valid deep-linked tab (legacy data-hygiene redirect target) once the probe says Hygiene is on", async () => {
-    adminFetch.mockImplementation(async (path) => {
-      if (path === "/admin/agents/control/hub") return { ...HUB, features: { queue: false, hygiene: true } };
-      throw new Error(`unexpected fetch ${path}`);
-    });
-    renderHub("/admin/agents?tab=hygiene");
+  it("reports ?tab=activity when opened directly (legacy data-hygiene redirect target)", async () => {
+    renderHub("/admin/agents?tab=activity");
 
-    expect(await screen.findByText("Hygiene workspace")).toBeInTheDocument();
+    expect(await screen.findByText("Activity workspace")).toBeInTheDocument();
     expect(trackAdminPageView).toHaveBeenCalledWith({
       pathname: "/admin/agents",
-      search: "?tab=hygiene",
+      search: "?tab=activity",
       authoritative: true,
     });
   });
@@ -203,14 +189,14 @@ describe("AgentsHubPage usage reporting", () => {
     );
     trackAdminPageView.mockClear();
 
-    fireEvent.click(screen.getByRole("button", { name: "Shadow" }));
-    expect(screen.getByText("Shadow workspace")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Shadow" }));
+    fireEvent.click(screen.getByRole("button", { name: "Runs" }));
+    expect(screen.getByText("Activity workspace")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Runs" }));
 
     expect(trackAdminPageView).toHaveBeenCalledTimes(1);
     expect(trackAdminPageView).toHaveBeenCalledWith({
       pathname: "/admin/agents",
-      search: "?tab=shadow",
+      search: "?tab=activity",
       authoritative: true,
     });
   });

@@ -189,7 +189,7 @@ describe('StationMapCard — setup counts stay consistent', () => {
   });
 });
 
-// Termite bait-station pin animation (GATE_TERMITE_BAIT_PINS): the numbered
+// Termite bait-station pin animation (always on for live termite views): the numbered
 // circle pins pop in staggered and activity pins carry a pulsing halo — the
 // termite report's map treatment (owner 2026-08-15). Everything else keeps
 // the ratified static circles.

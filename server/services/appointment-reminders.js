@@ -1875,7 +1875,54 @@ async function buildServiceLabel(scheduledServiceId, parentName, conn = db) {
 // sibling selection from exact-slot to same-visit membership — grouped
 // members with overlapping-but-different windows still merge into one
 // label. Absent ⇒ the historical exact-slot selection, unchanged.
-async function buildMergedServiceLabel(conn, { customerId, apptTime, nextLabel, strict = false, visitId = null }) {
+// Same-property + same-technician bucket guard (owner 2026-12-01, mirrored in
+// migration 20261201180000_reminder_same_property_tech_bucket.js): multi-property
+// accounts and two different technicians arriving at the same hour must never
+// merge into one reminder or suppress each other's reminders.
+function sameReminderBucketExpr(targetAlias, otherAlias) {
+  return `${targetAlias}.technician_id IS NOT DISTINCT FROM ${otherAlias}.technician_id AND (`
+    + `CASE WHEN ${targetAlias}.property_id IS NOT NULL OR ${otherAlias}.property_id IS NOT NULL `
+    + `THEN ${targetAlias}.property_id IS NOT DISTINCT FROM ${otherAlias}.property_id `
+    + `ELSE LOWER(TRIM(COALESCE(${targetAlias}.service_address_line1, ''))) = LOWER(TRIM(COALESCE(${otherAlias}.service_address_line1, ''))) `
+    + `AND LOWER(TRIM(COALESCE(${targetAlias}.service_address_line2, ''))) = LOWER(TRIM(COALESCE(${otherAlias}.service_address_line2, ''))) `
+    + `AND LEFT(TRIM(COALESCE(${targetAlias}.service_address_zip, '')), 5) = LEFT(TRIM(COALESCE(${otherAlias}.service_address_zip, '')), 5) END)`;
+}
+
+function sameReminderBucketSubquerySql(otherAlias, allowUnlinked = false) {
+  const prefix = allowUnlinked ? `${otherAlias}.id IS NULL OR ` : '';
+  return `(${prefix}NOT EXISTS (SELECT 1 FROM scheduled_services target_ss WHERE target_ss.id = ?) `
+    + `OR EXISTS (SELECT 1 FROM scheduled_services target_ss WHERE target_ss.id = ? AND ${sameReminderBucketExpr('target_ss', otherAlias)}))`;
+}
+
+function queryMergedLabelRows(conn, { customerId, apptTime, visitId, scheduledServiceId }) {
+  if (visitId) {
+    return require('./visit-hold').excludeHeld(conn('scheduled_services as ss')
+      .where('ss.visit_id', visitId), 'ss')
+      .whereIn('ss.status', ['pending', 'confirmed', 'en_route', 'on_site'])
+      .whereNotNull('ss.window_start')
+      .orderBy('ss.window_start', 'asc')
+      .orderBy('ss.id', 'asc')
+      .select('ss.id as scheduled_service_id', 'ss.service_type as label');
+  }
+  const q = conn('appointment_reminders as ar')
+    .leftJoin('scheduled_services as ss', 'ss.id', 'ar.scheduled_service_id')
+    .where({ 'ar.customer_id': customerId, 'ar.cancelled': false, 'ar.windows_preclosed': false })
+    .where('ar.appointment_time', apptTime)
+    .andWhere(function liveServiceSendableOrLegacy() {
+      this.whereNull('ss.id').orWhere(function sendableAndNotHeld() {
+        this.whereIn('ss.status', ['pending', 'confirmed', 'en_route', 'on_site']);
+        require('./visit-hold').excludeHeld(this, 'ss');
+      });
+    });
+  if (scheduledServiceId) {
+    q.andWhere(conn.raw(sameReminderBucketSubquerySql('ss', true), [scheduledServiceId, scheduledServiceId]));
+  }
+  return q
+    .orderBy('ar.created_at', 'asc')
+    .select('ar.scheduled_service_id', conn.raw('coalesce(ss.service_type, ar.service_type) as label'));
+}
+
+async function buildMergedServiceLabel(conn, { customerId, apptTime, nextLabel, strict = false, visitId = null, scheduledServiceId = null }) {
   // Rebuild the merged label from the PRISTINE service names of every
   // reminder sharing this customer+slot — never parse a merged label back
   // apart. Real service names contain both list delimiters (e.g. "Rodent
@@ -1900,26 +1947,7 @@ async function buildMergedServiceLabel(conn, { customerId, apptTime, nextLabel, 
   // own reminder, unprotected by the visit effect. Sendable + windowed,
   // the same member predicate visitReminderCopyInputs uses. No visit ⇒
   // the historical exact-slot merge over reminder rows, unchanged.
-  const rows = visitId
-    ? await require('./visit-hold').excludeHeld(conn('scheduled_services as ss')
-      .where('ss.visit_id', visitId), 'ss')
-      .whereIn('ss.status', ['pending', 'confirmed', 'en_route', 'on_site'])
-      .whereNotNull('ss.window_start')
-      .orderBy('ss.window_start', 'asc')
-      .orderBy('ss.id', 'asc')
-      .select('ss.id as scheduled_service_id', 'ss.service_type as label')
-    : await conn('appointment_reminders as ar')
-      .leftJoin('scheduled_services as ss', 'ss.id', 'ar.scheduled_service_id')
-      .where({ 'ar.customer_id': customerId, 'ar.cancelled': false, 'ar.windows_preclosed': false })
-      .where('ar.appointment_time', apptTime)
-      .andWhere(function liveServiceSendableOrLegacy() {
-        this.whereNull('ss.id').orWhere(function sendableAndNotHeld() {
-          this.whereIn('ss.status', ['pending', 'confirmed', 'en_route', 'on_site']);
-          require('./visit-hold').excludeHeld(this, 'ss');
-        });
-      })
-      .orderBy('ar.created_at', 'asc')
-      .select('ar.scheduled_service_id', conn.raw('coalesce(ss.service_type, ar.service_type) as label'));
+  const rows = await queryMergedLabelRows(conn, { customerId, apptTime, visitId, scheduledServiceId });
 
   // Each part must be the same customer-facing label registration stored:
   // parent + add-ons + smsServiceLabel cleanup (buildServiceLabel semantics,
@@ -2116,6 +2144,7 @@ async function liveReminderServiceLabel(row, { visitId = null } = {}) {
       apptTime: row.appointment_time,
       nextLabel: null,
       visitId,
+      scheduledServiceId: row.scheduled_service_id,
       // A partially-failed merge (add-on or estimate-name read down) must
       // not replace a complete persisted label — throw to the stored
       // fallback below instead (codex #3430 r1 P2).
@@ -4330,7 +4359,8 @@ const AppointmentReminders = {
           this.select(1)
             .from('scheduled_services')
             .whereRaw('scheduled_services.id = appointment_reminders.scheduled_service_id')
-            .whereIn('status', ['pending', 'confirmed', 'en_route', 'on_site']);
+            .whereIn('status', ['pending', 'confirmed', 'en_route', 'on_site'])
+            .whereRaw(sameReminderBucketSubquerySql('scheduled_services', false), [scheduledServiceId, scheduledServiceId]);
         });
       })
       .orderBy([
@@ -4340,7 +4370,7 @@ const AppointmentReminders = {
       ])
       .first();
     if (sameAppointment) {
-      const merged = await buildMergedServiceLabel(conn, { customerId, apptTime, nextLabel: serviceLabel });
+      const merged = await buildMergedServiceLabel(conn, { customerId, apptTime, nextLabel: serviceLabel, scheduledServiceId });
       if (merged !== sameAppointment.service_type) {
         await conn('appointment_reminders')
           .where({ id: sameAppointment.id })
@@ -4600,7 +4630,8 @@ const AppointmentReminders = {
               this.select(1)
                 .from('scheduled_services')
                 .whereRaw('scheduled_services.id = appointment_reminders.scheduled_service_id')
-                .whereIn('status', ['pending', 'confirmed', 'en_route', 'on_site']);
+                .whereIn('status', ['pending', 'confirmed', 'en_route', 'on_site'])
+                .whereRaw(sameReminderBucketSubquerySql('scheduled_services', false), [scheduledServiceId, scheduledServiceId]);
             });
           })
           .orderBy([
@@ -4611,7 +4642,7 @@ const AppointmentReminders = {
           .first();
 
         if (sameAppointment) {
-          const mergedServiceLabel = await buildMergedServiceLabel(trx, { customerId, apptTime, nextLabel: serviceLabel });
+          const mergedServiceLabel = await buildMergedServiceLabel(trx, { customerId, apptTime, nextLabel: serviceLabel, scheduledServiceId });
           if (mergedServiceLabel !== sameAppointment.service_type) {
             await trx('appointment_reminders')
               .where({ id: sameAppointment.id })

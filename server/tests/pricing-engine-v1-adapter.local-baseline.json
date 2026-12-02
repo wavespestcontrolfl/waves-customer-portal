@@ -370,9 +370,9 @@
     "recurring": {
       "tier": "Bronze",
       "discount": 0,
-      "annualBeforeDiscount": 1884,
-      "annualAfterDiscount": 1884,
-      "monthlyTotal": 157,
+      "annualBeforeDiscount": 1500,
+      "annualAfterDiscount": 1500,
+      "monthlyTotal": 125,
       "savings": 0,
       "serviceCount": 1
     },
@@ -382,11 +382,11 @@
       "ts": [],
       "mq": [
         {
-          "mo": 133.5,
+          "mo": 105.75,
           "recommended": false
         },
         {
-          "mo": 157,
+          "mo": 125,
           "recommended": true
         }
       ],
@@ -399,8 +399,8 @@
       "specItems": []
     },
     "totals": {
-      "year1": 1983,
-      "year2": 1884
+      "year1": 1599,
+      "year2": 1500
     }
   },
   "v1adapter_termite_bait_three_systems": {

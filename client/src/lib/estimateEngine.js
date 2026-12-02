@@ -2810,9 +2810,9 @@ export function calculateEstimate(inputs) {
     } else {
       const palmEstimated = !integerPalmCount(_palmTreatmentCount) && !integerPalmCount(_injectablePalms);
       if (palmEstimated) fieldVerify.push('injectable palm count');
-      // Client fallback mirrors the server adapter's explicit combo/medium protocol.
-      const palmPerApp = 75;
-      const appsPerYear = 2;
+      // Client fallback mirrors the server adapter's insecticide/medium protocol (1x/yr per IMA-jet label; combo retired).
+      const palmPerApp = 55;
+      const appsPerYear = 1;
       const perVisit = Math.max(ip * palmPerApp, PALM_MIN_PER_VISIT);
       const inja = perVisit * appsPerYear, injMo = Math.round(inja / 12 * 100) / 100;
       R.injection = {
@@ -2824,7 +2824,7 @@ export function calculateEstimate(inputs) {
         appsPerYear,
         palmSize: 'medium',
         perVisit,
-        detail: `Nutrition + Insecticide · medium palms · $${palmPerApp}/palm · ${appsPerYear}/yr${perVisit > ip * palmPerApp ? ` · $${perVisit} visit minimum applied` : ''}`,
+        detail: `Preventive Palm Insecticide · medium palms · $${palmPerApp}/palm · ${appsPerYear}/yr${perVisit > ip * palmPerApp ? ` · $${perVisit} visit minimum applied` : ''}`,
       };
     }
     // Palm injection is excluded from WaveGuard percent discounts and does not

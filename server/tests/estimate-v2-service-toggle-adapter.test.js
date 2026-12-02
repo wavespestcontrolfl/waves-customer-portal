@@ -165,7 +165,7 @@ describe('estimate v2 service toggle adapter', () => {
       {
         palmInjection: {
           palmCount: 5,
-          treatmentType: 'combo',
+          treatmentType: 'insecticide',
           palmSize: 'medium',
         },
       }
@@ -175,7 +175,7 @@ describe('estimate v2 service toggle adapter', () => {
     expect(input.services.palm).toEqual(expect.objectContaining({
       palmCount: 5,
       measurements: { palmCount: 5 },
-      treatmentType: 'combo',
+      treatmentType: 'insecticide',
       palmSize: 'medium',
     }));
 
@@ -183,21 +183,21 @@ describe('estimate v2 service toggle adapter', () => {
     const palm = estimate.lineItems.find((line) => line.service === 'palm_injection');
     expect(palm).toEqual(expect.objectContaining({
       palmCount: 5,
-      treatmentType: 'combo',
+      treatmentType: 'insecticide',
       palmSize: 'medium',
-      pricePerPalm: 75,
+      pricePerPalm: 55,
       palmCountSource: 'service_manual_override',
       servicePalmCountDiffersFromPropertyPalmCount: true,
     }));
 
     const mapped = mapV1ToLegacyShape(estimate);
     expect(mapped.results.injection).toEqual(expect.objectContaining({
-      pricePerPalm: 75,
-      appsPerYear: 2,
+      pricePerPalm: 55,
+      appsPerYear: 1,
       palmSize: 'medium',
       palmCountSource: 'service_manual_override',
       servicePalmCountDiffersFromPropertyPalmCount: true,
-      detail: expect.stringContaining('$75/palm'),
+      detail: expect.stringContaining('$55/palm'),
     }));
   });
 
@@ -220,7 +220,7 @@ describe('estimate v2 service toggle adapter', () => {
       },
       ['PEST', 'LAWN', 'MOSQUITO', 'PALM_INJECTION'],
       {
-        palmInjection: { palmCount: 3, treatmentType: 'combo', palmSize: 'medium' },
+        palmInjection: { palmCount: 3, treatmentType: 'insecticide', palmSize: 'medium' },
         manualDiscount: { type: 'FIXED', value: 100, label: 'Manual promo' },
       }
     );
@@ -229,23 +229,23 @@ describe('estimate v2 service toggle adapter', () => {
     const palm = estimate.lineItems.find((line) => line.service === 'palm_injection');
     expect(estimate.waveGuard.tier).toBe('gold');
     expect(palm).toEqual(expect.objectContaining({
-      annualBeforeCredits: 450,
+      annualBeforeCredits: 165,
       flatCreditAnnual: 30,
-      annualAfterCredits: 420,
-      monthlyAfterCredits: 35,
+      annualAfterCredits: 135,
+      monthlyAfterCredits: 11.25,
     }));
 
     const mapped = mapV1ToLegacyShape(estimate);
     expect(mapped.results.injection).toEqual(expect.objectContaining({
-      ann: 420,
-      mo: 35,
-      annualBeforeCredits: 450,
+      ann: 135,
+      mo: 11.25,
+      annualBeforeCredits: 165,
       flatCreditAnnual: 30,
-      annualAfterCredits: 420,
-      monthlyAfterCredits: 35,
+      annualAfterCredits: 135,
+      monthlyAfterCredits: 11.25,
     }));
-    expect(mapped.recurring.palmInjectionAnn).toBe(420);
-    expect(mapped.recurring.palmInjectionMo).toBe(35);
+    expect(mapped.recurring.palmInjectionAnn).toBe(135);
+    expect(mapped.recurring.palmInjectionMo).toBe(11.25);
     expect(mapped.recurring.annualBeforeDiscount).toBeCloseTo(
       estimate.summary.recurringAnnualBeforeDiscount - palm.annualBeforeCredits
     );

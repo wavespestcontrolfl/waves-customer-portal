@@ -6,7 +6,6 @@ const { isInternalEmailRecipient } = require('../../utils/internal-email-recipie
 
 // Prevent concurrent syncs from racing on email_sync_state counters.
 let SYNC_IN_FLIGHT = null;
-let LAST_SYNC_CURSOR_META = null;
 
 // Consecutive failed incremental runs (2 minutes apart) per Gmail message id,
 // and the failing messages already passed (their alert stands). This process
@@ -87,37 +86,31 @@ async function alertSkippedMessage(gmailId) {
   }
 }
 
-async function syncEmails(options = {}) {
-  if (!SYNC_IN_FLIGHT) {
-    LAST_SYNC_CURSOR_META = null;
-    SYNC_IN_FLIGHT = (async () => {
-      const connected = await gmailClient.isConnected();
-      if (!connected) return { newEmails: 0, error: 'Gmail not connected' };
+async function syncEmails() {
+  if (SYNC_IN_FLIGHT) return SYNC_IN_FLIGHT;
+  SYNC_IN_FLIGHT = (async () => {
+    const connected = await gmailClient.isConnected();
+    if (!connected) return { newEmails: 0, error: 'Gmail not connected' };
 
-      const state = await db('email_sync_state').first();
+    const state = await db('email_sync_state').first();
 
-      // Durable retry for the customer-email bell: Gmail never re-emits a
-      // message, so a claim released by a transient delivery failure would be
-      // lost forever without this — every run re-offers unclaimed eligible
-      // rows (idempotent via the atomic claim) (hook P1).
-      await sweepUnclaimedCustomerEmailBells().catch((err) => logger.warn(`[email-sync] bell sweep failed: ${err.message}`));
-      // Zelle notice claims a crashed sync never finished are parked for the
-      // operator on the same cadence (every run), not only when the next
-      // bank-feed notice happens to arrive.
-      await require('../zelle-notice-reconciler').sweepStaleClaims().catch((err) => logger.warn(`[email-sync] Zelle stale-claim sweep failed: ${err.message}`));
+    // Durable retry for the customer-email bell: Gmail never re-emits a
+    // message, so a claim released by a transient delivery failure would be
+    // lost forever without this — every run re-offers unclaimed eligible
+    // rows (idempotent via the atomic claim) (hook P1).
+    await sweepUnclaimedCustomerEmailBells().catch((err) => logger.warn(`[email-sync] bell sweep failed: ${err.message}`));
+    // Zelle notice claims a crashed sync never finished are parked for the
+    // operator on the same cadence (every run), not only when the next
+    // bank-feed notice happens to arrive.
+    await require('../zelle-notice-reconciler').sweepStaleClaims().catch((err) => logger.warn(`[email-sync] Zelle stale-claim sweep failed: ${err.message}`));
 
-      if (state?.last_history_id) {
-        return incrementalSync(state);
-      } else {
-        return fullSync(state);
-      }
-    })().finally(() => { SYNC_IN_FLIGHT = null; });
-  }
-  const result = await SYNC_IN_FLIGHT;
-  if (options && options.includeCursorMeta && LAST_SYNC_CURSOR_META && result && typeof result === 'object') {
-    return { ...result, ...LAST_SYNC_CURSOR_META };
-  }
-  return result;
+    if (state?.last_history_id) {
+      return incrementalSync(state);
+    } else {
+      return fullSync(state);
+    }
+  })().finally(() => { SYNC_IN_FLIGHT = null; });
+  return SYNC_IN_FLIGHT;
 }
 
 async function fullSync(state) {
@@ -223,7 +216,6 @@ async function fullSync(state) {
       await db('email_sync_state').where('id', state.id).increment('emails_synced', newEmails);
     }
 
-    LAST_SYNC_CURSOR_META = { lastHistoryId: anchorHistoryId, held: 0 };
     logger.info(`[email-sync] Full sync complete: ${newEmails} emails stored`);
     return { newEmails, fullSync: true };
   } catch (err) {
@@ -249,7 +241,6 @@ async function incrementalSync(state) {
         last_sync_at: new Date(),
         errors: null,
       });
-      LAST_SYNC_CURSOR_META = { lastHistoryId: history.historyId || state.last_history_id, held: 0 };
       return { newEmails: 0 };
     }
 
@@ -312,9 +303,8 @@ async function incrementalSync(state) {
       if (await holdForRetry(msgId, succeededMessages > 0)) held += 1;
     }
 
-    const nextHistoryId = held ? state.last_history_id : latestHistoryId;
     await db('email_sync_state').where('id', state.id).update({
-      last_history_id: nextHistoryId,
+      last_history_id: held ? state.last_history_id : latestHistoryId,
       last_sync_at: new Date(),
       errors: held ? `incremental sync incomplete: ${held} message(s) failed — cursor withheld, retrying next run` : null,
     });
@@ -324,7 +314,6 @@ async function incrementalSync(state) {
       await db('email_sync_state').where('id', state.id).increment('emails_synced', newEmails);
       logger.info(`[email-sync] Incremental sync: ${newEmails} new, ${messageIds.size} checked`);
     }
-    LAST_SYNC_CURSOR_META = { lastHistoryId: nextHistoryId, held };
     return { newEmails };
   } catch (err) {
     // If historyId is expired, do a full re-sync
@@ -560,7 +549,12 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
   } catch { /* module unavailable — fall through to normal handling */ }
 
   // Check blocklist before inserting — skip blocked senders
-  if (!approvalControlEarly && await isBlocked(parsed.from_address, { gmailId: parsed.gmail_id })) {
+  if (!approvalControlEarly && await isBlocked(parsed.from_address, {
+    gmailId: parsed.gmail_id,
+    gmailThreadId: parsed.gmail_thread_id,
+    authResults: parsed.authentication_results,
+    receivedAt: parsed.received_at,
+  })) {
     // Auto-trash without wasting a Sonnet call
     try { await gmailClient.trashMessage(parsed.gmail_id); } catch (e) { /* non-critical */ }
     emailData.is_archived = true;

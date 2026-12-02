@@ -15,6 +15,7 @@ import { etDateString } from '../../lib/timezone';
 import { dayLabel, dollars } from './payrollFormat';
 import PayRuns from './PayRuns';
 import PayrollForms from './PayrollForms';
+import PrintSlotsPanel from './PrintSlotsPanel';
 import ProductionSharePanel from './ProductionSharePanel';
 import { RateStepsButton } from './RateSteps';
 import { SimpleIraButton, SimpleSummary } from './SimpleIra';
@@ -550,6 +551,7 @@ export default function PayrollSettings() {
       </Table>
     </Card>}
     <ProductionSharePanel call={call} technicians={technicians} />
+    <PrintSlotsPanel call={call} />
     <PayRuns call={call} bankKey={bankKey} settingsKey={settingsVersion} onRunsChanged={() => setFormsVersion(v => v + 1)} />
     <PayrollForms call={call} refreshKey={formsVersion} />
     {dialog?.kind === 'w4' && <W4Dialog technician={dialog.tech} onClose={close} onSaved={saved} />}

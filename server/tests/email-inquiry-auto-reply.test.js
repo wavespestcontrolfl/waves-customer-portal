@@ -30,6 +30,8 @@ let mockDbOps = [];
 let mockLeadRow = null;
 let mockEmailRow = null;
 let mockLeadReopened = false;
+let mockDripEnrollmentRow = null;
+let mockDripEnrollmentErr = null;
 let mockLeadWhereNullCols = [];
 const mockDb = Object.assign(
   jest.fn((table) => {
@@ -53,6 +55,10 @@ const mockDb = Object.assign(
         }
         if (t === 'emails') return mockEmailRow;
         if (t === 'lead_activities') return mockLeadReopened ? { id: 'act-reopen-1' } : null;
+        if (t === 'automation_enrollments') {
+          if (mockDripEnrollmentErr) throw mockDripEnrollmentErr;
+          return mockDripEnrollmentRow;
+        }
         return null;
       }),
       update: jest.fn(async (patch) => {
@@ -116,6 +122,8 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
     mockLeadRow = { status: 'new', service_interest: 'General pest control', customer_id: null, deleted_at: null, email: 'alex@example.com' };
     mockEmailRow = null;
     mockLeadReopened = false;
+    mockDripEnrollmentRow = null;
+    mockDripEnrollmentErr = null;
     for (const k of ENV_KEYS) {
       savedEnv[k] = process.env[k];
       delete process.env[k];
@@ -492,6 +500,26 @@ describe('Wave 1A email-inquiry auto-reply (dark switch)', () => {
       customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
     });
     expect(dupRtRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+  });
+
+  test('downgrades to draft when new_lead drip already sent or lookup fails', async () => {
+    process.env.GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY = 'true';
+    process.env.LEAD_EMAIL_INQUIRY_AUTO_REPLY_CREATED_AFTER = '2026-12-01T14:00:00Z';
+
+    mockDripEnrollmentRow = { id: 'enr-1' };
+    const alreadySentRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(alreadySentRes).toBe('draft-123');
+    expect(mockGmail.sendMessage).not.toHaveBeenCalled();
+
+    mockDripEnrollmentRow = null;
+    mockDripEnrollmentErr = new Error('db timeout');
+    const lookupFailRes = await draftReplyForEmail(makeLeadEmail(), {
+      customer: null, tone: 'lead', leadId: 'lead-1', extracted: { service_interest: 'Ants' },
+    });
+    expect(lookupFailRes).toBe('draft-123');
     expect(mockGmail.sendMessage).not.toHaveBeenCalled();
   });
 });

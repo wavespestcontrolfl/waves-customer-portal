@@ -149,7 +149,7 @@ function optionServices(option, context) {
   if (option.serviceKey === 'palm') return {
     palm: {
       palmCount: positiveInteger(context.palmCount),
-      treatmentType: option.treatmentType || 'combo',
+      treatmentType: option.treatmentType || 'insecticide',
       palmSize: option.palmSize || 'medium',
     },
   };
@@ -257,7 +257,7 @@ function variantsForService(serviceKey, prompt = '', generic = false) {
     return [{ id: 'rodent-bait', serviceKey, label: 'Rodent monitoring stations', cadence: 'Quarterly station service' }];
   }
   if (serviceKey === 'palm') {
-    return [{ id: 'palm-combo', serviceKey, label: 'Palm nutrition + insect protection', treatmentType: 'combo', cadence: 'Annualized palm program' }];
+    return [{ id: 'palm-insecticide', serviceKey, label: 'Preventive palm insecticide', treatmentType: 'insecticide', cadence: 'Annual palm injection' }];
   }
   return [];
 }
@@ -431,7 +431,7 @@ const {
   lookupTurfEstimateIsTrustworthy, lookupTurfReadIsTrustworthy,
   lookupTurfZeroIsObserved, lookupTreeCountIsTrustworthy,
   structuralFactIsTrustworthy,
-  poolFeaturesAreRecordBacked, poolCageIsRecordBacked,
+  poolFeaturesAreRecordBacked, poolCageIsRecordBacked, waterIsRecordBacked,
 } = require('./lookup-confidence');
 
 // GATE_PEST_PRICE_PHOTO_FACTS (owner 2026-11-21, "1, 2"): the three photo facts
@@ -480,6 +480,43 @@ function pestPhotoFactsFor(p, lookup) {
   return Object.keys(facts).length ? facts : undefined;
 }
 
+function lookupPoolFlags(p, obs) {
+  const hasPool = String(p?.pool || '').toUpperCase() === 'YES';
+  const rawCage = String(p?.poolCage ?? '').trim().toUpperCase();
+  const cageDecided = rawCage === 'YES' || rawCage === 'NO';
+  const adoptCage = hasPool && rawCage === 'YES';
+  const noPoolPorch = rawCage === 'YES' && !hasPool;
+  return {
+    hasPool,
+    adoptCage,
+    cageBacked: (obs ? !!obs.poolCage : !!p?.poolCage) && cageDecided && !noPoolPorch,
+    cageSizeBacked: (obs ? !!obs.poolCageSize : !!p?.poolCageSize) && cageDecided && !noPoolPorch,
+    cageSize: adoptCage ? String(p?.poolCageSize || '').toLowerCase() : undefined,
+  };
+}
+
+function adoptRecordBackedWater(p, features, lookupFeatureKeys) {
+  if (!waterIsRecordBacked(p)) return;
+  const raw = String(p?.nearWater || p?.waterProximity || '').trim().toUpperCase();
+  features.nearWater = p?.hasDock === true
+    || (Boolean(raw) && !['NONE', 'NO', 'FALSE', 'UNKNOWN'].includes(raw));
+  lookupFeatureKeys.add('nearWater');
+}
+
+function lookupWaterSignalsForInput(p, obs, featuresTrusted) {
+  const out = {};
+  if (p?.hasDock === true) out.hasDock = true;
+  const recordBacked = waterIsRecordBacked(p);
+  if (!featuresTrusted && !recordBacked) return out;
+  const observed = recordBacked || (obs ? !!obs.nearWater : !!p?.nearWater);
+  if (!observed) return out;
+  const wp = String(p?.waterProximity || p?.nearWater || '').trim().toUpperCase();
+  if (wp && wp !== 'UNKNOWN') out.waterProximity = wp;
+  const wd = String(p?.waterDistance || '').trim().toUpperCase();
+  if (wd && wd !== 'UNKNOWN') out.waterDistance = wp === 'NONE' ? 'NONE' : wd;
+  return out;
+}
+
 async function resolvePropertyContext({ customer, turfProfile, propertyLookup, propertySeed = null }) {
   let source = 'customer_profile';
   const address = addressForCustomer(customer);
@@ -524,6 +561,7 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
   let foundationType = null;
   let roofType = null;
   let palmCount = positiveNumber(customer.palm_count);
+  let lookupWaterSignals = {};
   let lookupMeta = null;
   // GATE_CAGE_TWO_SIZES: the lookup's own two-size answer, set only when today's four sizes
   // would have held this cage for a person to quote (customerCageHold). Else null.
@@ -822,6 +860,9 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
         features.attachedGarage = false;
         lookupFeatureKeys.add('attachedGarage');
       }
+      const obs = (p._observed && typeof p._observed === 'object') ? p._observed : null;
+      const poolFlags = lookupPoolFlags(p, obs);
+      lookupWaterSignals = lookupWaterSignalsForInput(p, obs, featuresTrusted);
       // Record-backed pool/cage survive a low AI grade — assessor data, not
       // an imagery guess. Quoting a county-confirmed pool property as
       // pool-less because a photo was obstructed is the wrong failure.
@@ -830,7 +871,10 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
           features.pool = p.pool === 'YES' || features.pool;
           lookupFeatureKeys.add('pool');
         }
-        if (poolCageIsRecordBacked(p)) {
+        adoptRecordBackedWater(p, features, lookupFeatureKeys);
+        // A county screened-porch row with no pool (pool !== 'YES') is a patio/lanai,
+        // not a pool cage (matches Admin, Website, and Call Draft; owner 2026-12-01).
+        if (poolCageIsRecordBacked(p) && poolFlags.hasPool) {
           features.poolCage = true;
           lookupFeatureKeys.add('poolCage');
           if (p.poolCageSize) {
@@ -868,7 +912,6 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
         // presence alone lies for them (codex #3367 PR r7) — their backing
         // comes from the profile's _observed provenance bits instead.
         // Legacy cached profiles without _observed keep presence semantics.
-        const obs = (p._observed && typeof p._observed === 'object') ? p._observed : null;
         // An UNCERTAIN read is not a backing (codex #3367 PR r11): the vision
         // schema explicitly permits 'POSSIBLE' for pool and poolCage, and the
         // adoption line below maps only 'YES' to true. Counting POSSIBLE as
@@ -890,8 +933,8 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
           // ('NO'/'UNKNOWN'/'NONE' — codex #3367 PR r8), so presence lies
           // for them exactly like the densities.
           pool: (obs ? !!obs.pool : !!p.pool) && decidedFeature(p.pool),
-          poolCage: (obs ? !!obs.poolCage : !!p.poolCage) && decidedFeature(p.poolCage),
-          poolCageSize: (obs ? !!obs.poolCageSize : !!p.poolCageSize) && decidedFeature(p.poolCage),
+          poolCage: poolFlags.cageBacked,
+          poolCageSize: poolFlags.cageSizeBacked,
           nearWater: obs ? !!obs.nearWater : !!p.nearWater,
           shrubs: obs ? !!obs.shrubDensity : !!p.shrubDensity,
           trees: obs ? !!obs.treeDensity : !!p.treeDensity,
@@ -907,8 +950,8 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
       features = !featuresTrusted ? features : {
         ...features,
         pool: p.pool === 'YES' || features.pool,
-        poolCage: p.poolCage === 'YES' || features.poolCage,
-        poolCageSize: String(p.poolCageSize || '').toLowerCase(),
+        poolCage: poolFlags.adoptCage || features.poolCage,
+        poolCageSize: poolFlags.cageSize ?? features.poolCageSize,
         nearWater: p.nearWater && p.nearWater !== 'NONE' ? true : features.nearWater,
         shrubs: String(p.shrubDensity || features.shrubs || 'moderate').toLowerCase(),
         trees: String(p.treeDensity || features.trees || 'moderate').toLowerCase(),
@@ -1097,6 +1140,7 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
     foundationType,
     roofType,
     palmCount: positiveInteger(palmCount) || undefined,
+    ...lookupWaterSignals,
   };
 
   return {

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { AlertTriangle, Archive, ArrowLeft, Check, Mail, Paperclip, Sparkles, Star, Trash2 } from "lucide-react";
+import { AlertTriangle, Archive, ArrowLeft, Ban, Check, Mail, Paperclip, Sparkles, Star, Trash2 } from "lucide-react";
 import { Button, buttonStyles } from "../../../components/ui/Button";
 import { Field } from "../../../components/ui/Field";
 import { ActionFeedback } from "../../../components/ui/ActionFeedback";
@@ -144,7 +144,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
 }
 
 function EmailConversation({ active, mailbox, editor, onBack }) {
-  const { selectedEmail: email, thread, threadState, loadThread, removeEmail, handleReclassify, reclassifyLabels, handleDownloadAttachment, pendingAction } = mailbox;
+  const { selectedEmail: email, thread, threadState, loadThread, removeEmail, handleReclassify, handleBlockSender, reclassifyLabels, handleDownloadAttachment, pendingAction } = mailbox;
   const headingRef = useRef(null), historyRef = useRef(null);
   const previousThreadRef = useRef(null), followLatestRef = useRef(true);
   useEffect(() => { headingRef.current?.focus({ preventScroll: true }); }, [email.id]);
@@ -167,6 +167,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`} className="gap-2"><Archive size={16} aria-hidden />Archive</Button>
         <Button variant="secondary" onClick={() => removeEmail(email.id, "trash")} disabled={Boolean(pendingAction)} loading={pendingAction === `trash:${email.id}`} className="gap-2"><Trash2 size={16} aria-hidden />Trash</Button>
+        {email.from_address && handleBlockSender && <Button variant="secondary" onClick={() => handleBlockSender(email)} disabled={Boolean(pendingAction)} loading={pendingAction === `block:${email.id}`} className="gap-2"><Ban size={16} aria-hidden />Block sender</Button>}
         <Button variant="secondary" onClick={() => handleReclassify(email.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `reclassify:${email.id}`} className="gap-2"><Sparkles size={16} aria-hidden />Reclassify</Button>
         {reclassifyLabels?.length > 0 && <div className="w-full sm:w-48">
           <Select aria-label="Set email label" value="" onChange={(event) => { if (event.target.value) handleReclassify(email.id, event.target.value); }} disabled={Boolean(pendingAction)}>
@@ -273,12 +274,23 @@ export function EmailInbox({ active, mailbox, editor }) {
     { key: "starred", label: "Starred", count: counts.starred }, { key: "leads", label: "Leads" },
     { key: "invoices", label: "Invoices" }, { key: "customer", label: "Customer" },
     { key: "complaints", label: "Complaints" }, { key: "vendor", label: "Vendor", count: counts.vendor },
+    { key: "quarantine", label: "Spam Hold", count: counts.quarantined },
   ];
   return <div className="space-y-4">
     <div role="group" aria-label="Email filters" className={cn("flex gap-2 overflow-x-auto pb-1", selected && "max-xl:hidden")}>
       {filters.map((item) => <Button key={item.key} variant={filter === item.key ? "secondary" : "ghost"} aria-pressed={filter === item.key} className="shrink-0"
-        onClick={() => { setFilter(item.key); setPage(1); }}>{item.label}{item.count != null ? ` (${item.count})` : ""}</Button>)}
-      <Button variant={showArchived ? "secondary" : "ghost"} aria-pressed={showArchived} className="shrink-0" onClick={() => { setShowArchived(!showArchived); setPage(1); }}>Archived</Button>
+        onClick={() => {
+          setFilter(item.key);
+          if (item.key === "quarantine") setShowArchived(false);
+          setPage(1);
+        }}>{item.label}{item.count != null ? ` (${item.count})` : ""}</Button>)}
+      <Button variant={showArchived ? "secondary" : "ghost"} aria-pressed={showArchived} className="shrink-0"
+        onClick={() => {
+          const next = !showArchived;
+          setShowArchived(next);
+          if (next && filter === "quarantine") setFilter("all");
+          setPage(1);
+        }}>Archived</Button>
     </div>
     <div className="grid items-start gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
       <section aria-label="Email inbox" className={cn("min-w-0 overflow-hidden rounded-md border-hairline border-zinc-200 bg-white", selected && "max-xl:hidden")}>

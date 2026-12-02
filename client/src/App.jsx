@@ -829,7 +829,7 @@ export default function App() {
             <Route path="pipeline" element={<Suspense fallback={<RouteFallback label="Loading pipeline..." />}><AdminPipelinePage /></Suspense>} />
             {/* Legacy Pipeline entry routes preserve notifications/bookmarks but
                 no longer mount duplicate copies of EstimatesPageV2. */}
-            <Route path="estimates" element={<AdminTabRedirect to="/admin/pipeline" tab="estimates" preserveTabs={['leads', 'estimates', 'new', 'pricing']} />} />
+            <Route path="estimates" element={<AdminTabRedirect to="/admin/pipeline" tab="estimates" preserveTabs={['leads', 'estimates', 'new']} />} />
             <Route path="agent-estimate" element={<Suspense fallback={<div style={{color:'#71717a',padding:40}}>Loading Agent Estimate...</div>}><AdminAgentEstimatePage /></Suspense>} />
             <Route path="bids" element={<Suspense fallback={<RouteFallback label="Loading bids..." />}><AdminBidsPage /></Suspense>} />
             {/* Bid Desk and Bid kit became tabs of Bids; old notification and bell links keep ?bid= / ?item=. */}
@@ -853,7 +853,7 @@ export default function App() {
             {/* Content Engine is a tab inside the Blog hub; keep the old paths as redirects for bookmarks and server actionUrls. */}
             <Route path="content-engine" element={<AdminTabRedirect to="/admin/blog" tab="autopilot" />} />
             <Route path="content-registry" element={<Navigate to="/admin/blog" replace />} />
-            <Route path="data-hygiene" element={<AdminTabRedirect to="/admin/agents" tab="hygiene" />} />
+            <Route path="data-hygiene" element={<AdminTabRedirect to="/admin/agents" tab="activity" />} />
             <Route path="agents" element={<Suspense fallback={<RouteFallback label="Loading agents..." />}><AgentsHubPage /></Suspense>} />
             <Route path="agent-decisions" element={<AdminTabRedirect to="/admin/agents" tab="overview" />} />
             {/* The documented owner-approval queue URL (feature-gates.js, service docs) — the queue lives as a hub tab. */}

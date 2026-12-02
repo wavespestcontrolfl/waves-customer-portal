@@ -278,7 +278,7 @@ function useAmbientRatCycle(enabled, eligibleIndices) {
   return run;
 }
 
-// Bait-station pin animation (termite program, GATE_TERMITE_BAIT_PINS): the
+// Bait-station pin animation (termite program; always on for live views): the
 // numbered circle pins pop in staggered, and any pin with recorded termite
 // activity carries a slow pulsing halo so the red state reads at a glance
 // (owner ask 2026-08-15 — the bait animation is the termite report's map

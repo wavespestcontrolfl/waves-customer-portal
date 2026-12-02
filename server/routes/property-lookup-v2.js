@@ -20,6 +20,7 @@ const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('../services/llm/call');
 const { auditAddressHouseNumber, hasCountyEvidence, canonicalLookupAddress, lookupStoriesEvidenceFromAI, lookupPropertyFromAITrio, condoUnitFolioEnabled, addressMayNameUnit, buildPropertyDataQuality, detectUnassessedVacantParcel, detectVacantRollBareLandImagery, detectMultiSitusMasterParcel, detectStaleImageryTurfConflict, COUNTY_LOT_SQFT_MAX } = require('../services/property-lookup/ai-property-lookup');
 const { lookupFloodZoneByPoint } = require('../services/property-lookup/fema-nfhl');
+const { lookupWaterGisByParcel } = require('../services/property-lookup/swfwmd-water');
 const { isInServiceAreaBox, zipFromAddressText, namesExcludedPlace, namesSharedZipWithoutCity } = require('../services/service-area');
 const { lookupPoolPermitsByParcel } = require('../services/property-lookup/county-permits');
 const { lookupSubdivisionMedianLivingSqft, SUBDIVISION_MEDIAN_MIN_SAMPLES } = require('../services/property-lookup/county-parcel-gis');
@@ -45,6 +46,7 @@ const {
 } = require('../services/property-lookup/business-scope');
 const {
   attachFloodZoneToCachedLookup,
+  attachWaterGisToCachedLookup,
   attachPoolPermitsToCachedLookup,
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
@@ -539,6 +541,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
           if (persist) await attachFloodZoneToCachedLookup(address, floodZone);
         }
       }
+      await backfillCachedWaterGis(address, cached, { cacheOnly, persist });
       // Permit-evidence backfill, same pattern: query once on hit, persist
       // even when empty (a checked marker), retry only on provider failure.
       // A gisUnavailable marker (synced pool evidence returned while the
@@ -766,15 +769,9 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
       }
     }
 
-    // FEMA NFHL flood-zone evidence (point query, fail-open, evidence-only).
-    // Rides the merged property record so cache hits keep it. Skipped on
-    // partial-match geocodes (low-trust point) and when no record exists to
-    // carry it. Zone polygons are large, so ROOFTOP precision isn't required
-    // the way it is for parcel matching.
-    if (geo && !geo.partialMatch && Number.isFinite(geo.lat) && Number.isFinite(geo.lng)) {
-      const floodZone = await lookupFloodZoneByPoint(geo.lat, geo.lng).catch(() => null);
-      if (floodZone) result.propertyRecord._floodZone = floodZone;
-    }
+    // FEMA NFHL flood-zone + SWFWMD 2023 50-ft water/wetland GIS (parallel,
+    // fail-open). Both ride property_record so cache hits keep them.
+    await attachLiveGeoEvidence(result, geo);
 
     // County pool/enclosure permit evidence (positive-only, fail-open) —
     // keyed on the GIS parcel identity; rides the cached record like
@@ -1280,7 +1277,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
 // on every hit because they never expire.
 async function buildResultFromCachedLookup(address, row, verifiedOverrides, t0, options = {}) {
   const record = applyVerifiedOverrides(row.property_record, verifiedOverrides);
-  const aiAnalysis = row.ai_analysis || null;
+  const aiAnalysis = row.ai_analysis ? repairDecimalAiConfidence(row.ai_analysis) : null;
   const lat = row.lat == null ? null : Number(row.lat);
   const lng = row.lng == null ? null : Number(row.lng);
   if (verifiedOverrides?.stories && record) record._storiesSource = 'verified';
@@ -2713,9 +2710,9 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
     if (rc) rc = blankUnitScopedGroundsAndSize(rc, { keepSquareFootage: unitSqFtKept });
     ai = null;
   }
+  ai = repairDecimalAiConfidence(ai);
   const footprintTurf = computeFootprintTurf(rc);
-  const waterProximity = ai?.waterProximity || ai?.nearWater || 'NONE';
-  const waterDistance = ai?.waterDistance || 'NONE';
+  const { waterProximity, waterDistance, waterSource } = resolveEnrichedWaterSignals(rc, ai);
   const imperviousSurfacePercent = firstNonNegativeNumber(
     ai?.imperviousSurfacePercent,
     ai?.imperviosSurfacePercent
@@ -3197,7 +3194,7 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
       pool: poolSource(rc, ai) !== null,
       poolCage: !!rc?.poolCageSqft || !!ai?.poolCage,
       poolCageSize: !!rc?.poolCageSqft || !!ai?.poolCageSize,
-      nearWater: !!(ai?.waterProximity || ai?.nearWater),
+      nearWater: Boolean(waterSource),
     },
 
     // ── LANDSCAPE (from satellite AI, with property-record cross-ref) ──
@@ -3306,6 +3303,8 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
     nearWater: waterProximity,
     waterProximity,
     waterDistance,
+    waterSource,
+    waterGis: rc?._waterGis || null,
     // FEMA NFHL flood-zone evidence (cached with the record). SFHA now feeds
     // inferFoundation (its documented "properties in flood zones" exception)
     // CONSERVATIVELY: an SFHA zone downgrades an unknown foundation slab->UNKNOWN
@@ -3360,8 +3359,7 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
       pestConstructionAdj: calcConstructionModifier(
         mergeField(rc?.constructionMaterial, ai?.constructionVisible, 'UNKNOWN')
       ),
-      // Pest: attached garage modifier
-      pestGarageAdj: detectAttachedGarage(rc) ? 8 : 0,
+      // (pestGarageAdj retired 2026-12-01 — county records returned 0/1,516 attached garages)
       // (rodentRoofAdj retired 2026-08-29 — bracket pricing ignores roof type)
       // Termite: construction vulnerability
       termiteConstructionMult: calcTermiteConstructionMult(
@@ -3374,11 +3372,9 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
         mergeField(rc?.constructionMaterial, ai?.constructionVisible, 'UNKNOWN'),
         inferFoundation(rc, ai)
       ),
-      // Mosquito: water proximity severity
-      mosquitoWaterMult: calcMosquitoWaterMult(
-        waterProximity,
-        waterDistance
-      ),
+      // Mosquito: graduated water multiplier retired 2026-12-01 ("mosquito flat 10");
+      // flat +10% applies in service-pricing.js from waterProximity/waterDistance/hasDock.
+      mosquitoWaterMult: 1.0,
       // Lawn: impervious surface correction
       turfCorrectionFactor: imperviousSurfacePercent !== undefined
         ? (100 - imperviousSurfacePercent) / 100
@@ -4556,30 +4552,6 @@ function calcWDOTimeMult(material, foundation) {
   if (material === 'WOOD_FRAME' || material === 'MIXED') mult += 0.20;     // More areas to inspect
   if (foundation === 'CRAWLSPACE') mult += 0.30;   // Crawlspace adds 30% time
   if (foundation === 'RAISED') mult += 0.25;        // Under-building inspection
-  return Math.round(mult * 100) / 100;
-}
-
-/**
- * Mosquito: water proximity multiplier
- * Replaces the binary near-water flag with graduated severity
- * Returns multiplier on mosquito base pricing (1.0 = baseline)
- */
-function calcMosquitoWaterMult(waterType, waterDistance) {
-  let mult = 1.0;
-  // Water type severity
-  switch (waterType) {
-    case 'POND_ON_PROPERTY': mult = 1.75; break;     // Standing water on property
-    case 'WETLAND_ADJACENT': mult = 1.60; break;      // Marshy/wetland next door
-    case 'CANAL_ADJACENT': mult = 1.40; break;         // Canal running along property
-    case 'LAKE_ADJACENT': mult = 1.30; break;          // Lake nearby (less breeding)
-    case 'RETENTION_NEARBY': mult = 1.25; break;       // Retention pond in neighborhood
-    default: mult = 1.0;
-  }
-  // Distance attenuation (if water type is set but farther away)
-  if (waterDistance === 'WITHIN_500FT' && mult > 1.0) mult = 1.0 + (mult - 1.0) * 0.5;
-  if (waterDistance === 'WITHIN_200FT' && mult > 1.0) mult = 1.0 + (mult - 1.0) * 0.75;
-  // ON_PROPERTY and ADJACENT use full multiplier
-
   return Math.round(mult * 100) / 100;
 }
 
@@ -5828,7 +5800,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     );
     services.palm = {
       ...(servicePalmCount !== undefined ? { palmCount: servicePalmCount, measurements: { palmCount: servicePalmCount } } : {}),
-      treatmentType: palmRequest.treatmentType || o.palmTreatmentType || 'combo',
+      treatmentType: palmRequest.treatmentType || o.palmTreatmentType || 'insecticide',
       palmSize,
       appsPerYear: positiveIntegerValue(palmRequest.appsPerYear, o.palmAppsPerYear),
       intervalMonths: positiveIntegerValue(palmRequest.intervalMonths, o.palmIntervalMonths),
@@ -6369,7 +6341,10 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     ...structuralTrustVerdicts(p),
     roofType: p.roofType,
     nearWater: p.nearWater,
+    waterProximity: p.waterProximity,
     waterDistance: p.waterDistance,
+    hasDock: p.hasDock === true,
+    nearWaterManualOverride: p.nearWaterManualOverride === true,
     isHOA: p.isHOA,
     hoaFee: p.hoaFee,
     isRental: p.isRental,
@@ -6675,6 +6650,62 @@ router.post('/calculate-estimate', async (req, res) => {
 // ─────────────────────────────────────────────
 // MERGE AI ANALYSES
 // ─────────────────────────────────────────────
+// Vision models occasionally emit confidenceScore on a 0..1 decimal scale
+// (e.g. 0.92 instead of 92). Scale strictly-fractional values to 0..100 so
+// Math.round never collapses a 92% read to 1%.
+function normalizeConfidencePercent(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return value;
+  if (n > 0 && n < 1) return Math.round(n * 100);
+  return n;
+}
+
+// Non-mutating repair for cached ai_analysis payloads stored before decimal
+// confidence normalization (where Math.round(0.92) left confidenceScore === 1
+// while _geminiConfidence retained 0.92). Zero API calls on cache hits.
+function repairDecimalAiConfidence(ai) {
+  if (!ai || typeof ai !== 'object' || Array.isArray(ai)) return ai;
+  const providerKeys = Object.keys(ai).filter((k) => /^_[a-z0-9]+Confidence$/i.test(k) && !/^_(structureAttachment|bedArea|treeCount|palmCount)Confidence$/.test(k));
+  const fieldConfKeys = ['_structureAttachmentConfidence', '_bedAreaConfidence', '_treeCountConfidence', '_palmCountConfidence'];
+  const isDecimal = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 && n < 1;
+  };
+
+  let changed = false;
+  let repairedProvider = false;
+  const out = { ...ai };
+  const providerScores = [];
+
+  for (const key of providerKeys) {
+    const raw = out[key];
+    if (isDecimal(raw)) {
+      out[key] = Math.round(Number(raw) * 100);
+      changed = true;
+      repairedProvider = true;
+    }
+    const num = Number(out[key]);
+    if (Number.isFinite(num) && num > 0) providerScores.push(num);
+  }
+
+  for (const key of fieldConfKeys) {
+    if (isDecimal(out[key])) {
+      out[key] = Math.round(Number(out[key]) * 100);
+      changed = true;
+    }
+  }
+
+  if (isDecimal(out.confidenceScore)) {
+    out.confidenceScore = Math.round(Number(out.confidenceScore) * 100);
+    changed = true;
+  } else if (repairedProvider && Number(out.confidenceScore) <= 1 && providerScores.length > 0) {
+    out.confidenceScore = Math.round(providerScores.reduce((sum, n) => sum + n, 0) / providerScores.length);
+    changed = true;
+  }
+
+  return changed ? out : ai;
+}
+
 function mergeAiAnalyses(providerResults) {
   const sorted = providerResults
     .map(({ provider, analysis }) => ({ provider, analysis: normalizeSatelliteAnalysis(analysis) }))
@@ -6885,6 +6916,7 @@ function isValidSatelliteVisionAnalysis(analysis) {
     treeDensity: ['LIGHT', 'MODERATE', 'HEAVY'],
     landscapeComplexity: ['SIMPLE', 'MODERATE', 'COMPLEX'],
     nearWater: ['NONE', 'CANAL_ADJACENT', 'POND_ON_PROPERTY', 'RETENTION_NEARBY', 'LAKE_ADJACENT', 'WETLAND_ADJACENT'],
+    waterDistance: ['ON_PROPERTY', 'ADJACENT', 'WITHIN_200FT', 'WITHIN_500FT', 'NONE'],
     overallPestPressureEstimate: ['LOW', 'MODERATE', 'HIGH', 'VERY_HIGH'],
   };
   return Object.entries(enums).every(([field, values]) => values.includes(analysis[field]));
@@ -6905,6 +6937,75 @@ function normalizeRoofTileStyle(value) {
   return ['BARREL', 'FLAT'].includes(text) ? text : 'UNKNOWN';
 }
 
+// Backfills SWFWMD 2023 50-ft water/wetland GIS on cached rows predating it.
+// Mirrors _floodZone backfill: skipped on cacheOnly, fail-open on outages, and
+// persists clean zero-hits so dry inland parcels aren't re-queried for 180d.
+async function backfillCachedWaterGis(address, cached, { cacheOnly, persist }) {
+  if (cacheOnly || !cached?.property_record || cached.property_record._waterGis !== undefined) return;
+  const lat = Number(cached.lat);
+  const lng = Number(cached.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+  const waterGis = await lookupWaterGisByParcel({
+    lat,
+    lng,
+    polygon: cached.property_record._parcel?.polygon || null,
+  }).catch(() => null);
+  if (!waterGis) return;
+  cached.property_record._waterGis = waterGis;
+  if (persist && typeof attachWaterGisToCachedLookup === 'function') {
+    await attachWaterGisToCachedLookup(address, waterGis);
+  }
+}
+
+// Live-path FEMA NFHL + SWFWMD 2023 50-ft water GIS queries run in parallel
+// so SWFWMD adds zero sequential latency to fresh lookups.
+async function attachLiveGeoEvidence(result, geo) {
+  if (!geo || geo.partialMatch || !Number.isFinite(geo.lat) || !Number.isFinite(geo.lng)) return;
+  const polygon = result.propertyRecord?._parcel?.polygon || null;
+  const [floodZone, waterGis] = await Promise.all([
+    lookupFloodZoneByPoint(geo.lat, geo.lng).catch(() => null),
+    lookupWaterGisByParcel({ lat: geo.lat, lng: geo.lng, polygon }).catch(() => null),
+  ]);
+  if (floodZone) result.propertyRecord._floodZone = floodZone;
+  if (waterGis) result.propertyRecord._waterGis = waterGis;
+}
+
+function resolveWaterSignals(ai) {
+  const waterProximity = String(ai?.waterProximity || ai?.nearWater || 'NONE').toUpperCase();
+  const rawDistance = String(ai?.waterDistance || '').toUpperCase();
+  const waterDistance = waterProximity === 'NONE' ? 'NONE' : (rawDistance || 'NONE');
+  return { waterProximity, waterDistance };
+}
+
+// Authoritative water precedence (owner 2026-12-01 "gis 50ft"):
+// 1) County-recorded dock (hasDock === true) -> waterfront/adjacent.
+// 2) SWFWMD 2023 LULC 50-ft parcel-edge check (_waterGis.checked === true) ->
+//    mapped water type or clean NONE (overrides noisy 500-ft AI vision guesses).
+// 3) Satellite AI vision fallback only when GIS was unavailable/unqueried.
+function resolveEnrichedWaterSignals(rc, ai) {
+  const gis = rc?._waterGis?.checked === true ? rc._waterGis : null;
+  if (rc?.hasDock === true) {
+    return {
+      waterProximity: (gis?.nearWater && gis.waterProximity) || 'CANAL_ADJACENT',
+      waterDistance: 'ADJACENT',
+      waterSource: 'county_dock',
+    };
+  }
+  if (gis) {
+    return {
+      waterProximity: gis.nearWater ? (gis.waterProximity || 'LAKE_ADJACENT') : 'NONE',
+      waterDistance: gis.nearWater ? (gis.waterDistance || 'ADJACENT') : 'NONE',
+      waterSource: 'swfwmd_gis',
+    };
+  }
+  const vision = resolveWaterSignals(ai);
+  const visionObserved = Boolean(ai?.waterProximity || ai?.nearWater);
+  return {
+    ...vision,
+    waterSource: visionObserved ? 'vision' : null,
+  };
+}
+
 function normalizeSatelliteAnalysis(analysis = {}) {
   const normalized = { ...analysis };
   if (normalized.roofTileStyle != null) normalized.roofTileStyle = normalizeRoofTileStyle(normalized.roofTileStyle);
@@ -6922,13 +7023,21 @@ function normalizeSatelliteAnalysis(analysis = {}) {
       normalized[field] = Number(value);
     }
   }
+  if (Number.isFinite(normalized.confidenceScore)) {
+    normalized.confidenceScore = normalizeConfidencePercent(normalized.confidenceScore);
+  }
   dropInvalidOptionalHedgeRead(normalized);
-  if (!normalized.waterProximity && normalized.nearWater) normalized.waterProximity = normalized.nearWater;
-  if (!normalized.nearWater && normalized.waterProximity) normalized.nearWater = normalized.waterProximity;
-  if (!normalized.waterDistance) normalized.waterDistance = 'NONE';
-  if (normalized.propertyUse) normalized.propertyUse = String(normalized.propertyUse).toUpperCase();
-  if (normalized.commercialUseType) normalized.commercialUseType = String(normalized.commercialUseType).toUpperCase();
-  if (normalized.structureAttachment) normalized.structureAttachment = String(normalized.structureAttachment).toUpperCase();
+  if (normalized.nearWater || normalized.waterProximity || normalized.waterDistance) {
+    const { waterProximity, waterDistance } = resolveWaterSignals(normalized);
+    normalized.nearWater = waterProximity;
+    normalized.waterProximity = waterProximity;
+    normalized.waterDistance = waterDistance;
+  } else {
+    normalized.waterDistance = 'NONE';
+  }
+  for (const key of ['propertyUse', 'commercialUseType', 'structureAttachment']) {
+    if (normalized[key]) normalized[key] = String(normalized[key]).toUpperCase();
+  }
   return normalized;
 }
 
@@ -6960,8 +7069,8 @@ Return ONLY valid JSON with these fields:
   "roofNotes": "string",
   "constructionVisible": "CBS" | "WOOD_FRAME" | "METAL" | "BRICK" | "UNKNOWN",
   "shrubDensity": "LIGHT" | "MODERATE" | "HEAVY" (density of ornamental shrubs/hedges in the landscape beds: LIGHT = sparse foundation plantings with open mulch between them, MODERATE = typical SWFL foundation beds, HEAVY = packed hedges or mass plantings, or beds wrapping most of the home),
-  "treeDensity": "LIGHT" | "MODERATE" | "HEAVY",
-  "landscapeComplexity": "SIMPLE" | "MODERATE" | "COMPLEX",
+  "treeDensity": "LIGHT" | "MODERATE" | "HEAVY" (LIGHT = 0-2 trees / open yard, MODERATE = typical 3-6 trees, HEAVY = dense canopy or >35% tree cover),
+  "landscapeComplexity": "SIMPLE" | "MODERATE" | "COMPLEX" (SIMPLE = plain lawn + basic foundation beds, MODERATE = typical beds/walkways, COMPLEX = tiered/island beds, water features, or heavy stonework),
   "estimatedPalmCount": number,
   "estimatedTreeCount": number (count of ORNAMENTAL trees a tree & shrub program would treat — small/medium landscape trees under roughly 25 ft such as crape myrtle, ligustrum, holly, magnolia, citrus or bottlebrush, in or beside the beds; EXCLUDE palms (they belong in estimatedPalmCount) and large native canopy trees such as mature oaks, pines and cypress, which are not sprayed; 0 when none),
   "estimatedBedAreaSf": number (estimated LANDSCAPE BED area in sq ft — the mulch/rock/planted foundation and island beds holding shrubs, hedges, groundcover or ornamental trees; measure the bed footprint ONLY: exclude turf, driveways/walkways/patios, the pool deck and everything inside a screened pool cage, bare dirt with no plantings, and tree canopy hanging over grass; a typical SWFL single-family home runs roughly 300-1,500 sq ft; 0 when there are no beds),
@@ -6975,8 +7084,8 @@ Return ONLY valid JSON with these fields:
   "rockBeds": "YES" | "NO" | "UNKNOWN",
   "bedMaterial": "MULCH" | "ROCK" | "MIXED" | "BARE" | "UNKNOWN",
   "irrigationVisible": "YES" | "NO" | "UNKNOWN",
-  "nearWater": "NONE" | "CANAL_ADJACENT" | "POND_ON_PROPERTY" | "RETENTION_NEARBY" | "LAKE_ADJACENT" | "WETLAND_ADJACENT",
-  "waterDistance": "ON_PROPERTY" | "ADJACENT" | "WITHIN_200FT" | "WITHIN_500FT" | "NONE",
+  "nearWater": "NONE" | "CANAL_ADJACENT" | "POND_ON_PROPERTY" | "RETENTION_NEARBY" | "LAKE_ADJACENT" | "WETLAND_ADJACENT" (NONE if no standing water visible within ~500 ft; never count swimming pools),
+  "waterDistance": "ON_PROPERTY" | "ADJACENT" | "WITHIN_200FT" | "WITHIN_500FT" | "NONE" (ON_PROPERTY/ADJACENT = water touches parcel line; NONE whenever nearWater is NONE),
   "woodedAdjacency": "NONE" | "PARTIAL" | "HEAVY",
   "woodedNotes": "string",
   "outbuildingCount": number,
@@ -6987,7 +7096,7 @@ Return ONLY valid JSON with these fields:
   "vegetationNotes": "string",
   "overallPestPressureEstimate": "LOW" | "MODERATE" | "HIGH" | "VERY_HIGH",
   "pestPressureFactors": ["string"],
-  "confidenceScore": number,
+  "confidenceScore": number (integer 0-100, e.g. 85 — NOT a 0-1 decimal),
   "analysisNotes": "string"
 }`;
 }
@@ -7044,6 +7153,9 @@ module.exports._private = {
   imageWidthFt,
   mergeAiAnalyses,
   mergePool,
+  normalizeConfidencePercent,
+  repairDecimalAiConfidence,
+  resolveEnrichedWaterSignals,
   parcelTurfBoundSqft,
   geocodeAddress,
   parseGeocodeResult,

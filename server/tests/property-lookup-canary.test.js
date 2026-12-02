@@ -1,6 +1,7 @@
 const mockLookupByParcel = jest.fn();
 const mockSearchByAddress = jest.fn();
 const mockLookupParcelByPoint = jest.fn();
+const mockLookupWaterGis = jest.fn();
 const mockTriggerNotification = jest.fn();
 
 // In-memory stand-in for the property_lookup_canary_state table so the
@@ -15,6 +16,9 @@ jest.mock('../services/property-lookup/ai-property-lookup', () => ({
 }));
 jest.mock('../services/property-lookup/parcel-gis', () => ({
   lookupParcelByPoint: (...args) => mockLookupParcelByPoint(...args),
+}));
+jest.mock('../services/property-lookup/swfwmd-water', () => ({
+  lookupWaterGisByParcel: (...args) => mockLookupWaterGis(...args),
 }));
 jest.mock('../services/notification-triggers', () => ({
   triggerNotification: (...args) => mockTriggerNotification(...args),
@@ -85,6 +89,7 @@ beforeEach(() => {
   mockDbState.loadFails = false;
   delete process.env.PROPERTY_LOOKUP_CANARY_DISABLED;
   mockLookupParcelByPoint.mockResolvedValue({ county: 'Manatee', paoParcelId: '579642409' });
+  mockLookupWaterGis.mockResolvedValue({ checked: true, nearWater: true, waterProximity: 'CANAL_ADJACENT', waterDistance: 'ADJACENT' });
   mockLookupByParcel.mockResolvedValue(healthyRecord());
   // Address-search default: every county resolves its own golden pin.
   mockSearchByAddress.mockImplementation(async (county) => ({
@@ -209,13 +214,28 @@ describe('decideCanaryAlert', () => {
 });
 
 describe('runPropertyLookupCanary', () => {
-  it('healthy run checks all goldens + FDOR and fires nothing', async () => {
+  it('healthy run checks all goldens + FDOR + SWFWMD water and fires nothing', async () => {
     const result = await runPropertyLookupCanary();
     expect(result.ok).toBe(true);
-    expect(result.checked).toBe(GOLDEN_PARCELS.length * 2 + 1);
+    expect(result.checked).toBe(GOLDEN_PARCELS.length * 2 + 2);
     expect(mockLookupByParcel).toHaveBeenCalledTimes(GOLDEN_PARCELS.length);
     expect(mockSearchByAddress).toHaveBeenCalledTimes(GOLDEN_PARCELS.length);
+    expect(mockLookupWaterGis).toHaveBeenCalledTimes(1);
     expect(mockTriggerNotification).not.toHaveBeenCalled();
+  });
+
+  it('SWFWMD bay golden returning no water is a regression (pages on day 1); timeout is transient', async () => {
+    mockLookupWaterGis.mockResolvedValue({ checked: true, nearWater: false, waterProximity: 'NONE', waterDistance: 'NONE' });
+    const reg = await runPropertyLookupCanary();
+    expect(reg.ok).toBe(false);
+    expect(reg.failures).toContain('SWFWMD 2023 water layer: golden bay point returned no water features');
+
+    mockCanaryStore.clear();
+    mockTriggerNotification.mockClear();
+    mockLookupWaterGis.mockRejectedValue(abortError());
+    const trans = await runPropertyLookupCanary();
+    expect(trans.ok).toBe(true);
+    expect(trans.suppressed.some((s) => s.includes('SWFWMD 2023 water layer: lookup threw (timeout)'))).toBe(true);
   });
 
   it('an address search resolving the WRONG parcel is a regression — pages on night 1', async () => {
@@ -524,5 +544,28 @@ describe('notification trigger registration', () => {
 
     // Defensive build with no payload.
     expect(trigger.build({}).body).toContain('0 check(s) failing');
+  });
+});
+
+describe('checkRecentVisionConfidenceScale ($0 decimal-confidence guard)', () => {
+  const { checkRecentVisionConfidenceScale } = require('../services/property-lookup-canary')._private;
+
+  it('returns ok when no recent lookup stored confidence on a 0..1 decimal scale', async () => {
+    const fakeDb = { raw: jest.fn().mockResolvedValue({ rows: [{ decimal_count: 0 }] }) };
+    const result = await checkRecentVisionConfidenceScale(fakeDb);
+    expect(result).toEqual({ key: 'vision_confidence_scale', status: 'ok', details: [] });
+  });
+
+  it('returns regression (day-1 page, zero PII) when decimal-scale rows appear', async () => {
+    const fakeDb = { raw: jest.fn().mockResolvedValue({ rows: [{ decimal_count: 4 }] }) };
+    const result = await checkRecentVisionConfidenceScale(fakeDb);
+    expect(result.key).toBe('vision_confidence_scale');
+    expect(result.status).toBe('regression');
+    expect(result.details[0]).toContain('4 recent lookup(s)');
+  });
+
+  it('fails open (null) when DB is unavailable or mocked', async () => {
+    const fakeDb = { raw: jest.fn().mockRejectedValue(new Error('no db')) };
+    expect(await checkRecentVisionConfidenceScale(fakeDb)).toBeNull();
   });
 });

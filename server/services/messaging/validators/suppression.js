@@ -26,14 +26,12 @@ const { lockSmsPhone } = require('../../../utils/customer-comms-lock');
 const logger = require('../../logger');
 const { toE164 } = require('../../../utils/phone');
 
-// Shared decision point (codex r2 P1): SMS has its own independent kill
-// switch (sms_enabled on notification_prefs) that catches the common
-// opt-out case even when this phone-keyed messaging_suppression read comes
-// back UNKNOWN, so checkSuppression is allowed to fail OPEN for it. Push
-// (App) and billing Email have no independent phone-suppression signal, so
-// their provider-boundary checks use this predicate and fail CLOSED on an
-// unknown read. Otherwise a DB blip could let a manual_dnc / opt-out
-// recipient through on either non-SMS leg while SMS stays protected.
+// Shared decision point (codex r2 P1): SMS has an independent kill switch
+// (sms_enabled on notification_prefs) ONLY when a loaded prefs row exists;
+// recipients without a prefs row (leads, applicants, or no-row customers)
+// have no independent backup and fail closed with a retryable hold on an
+// unreadable suppression lookup. Push (App) and billing Email also have no
+// independent phone-suppression signal and fail closed on an unknown read.
 const SUPPRESSION_RETRY_MS = 5 * 60 * 1000;
 
 function requiresVerifiedSuppression(channel) {
@@ -61,14 +59,18 @@ function isBillingEmail(input) {
 // The refusal for suppression state that was not positively loaded, or null when the read is not required or succeeded.
 // policy.requireVerifiedSuppression: a purpose with no independent opt-out backup (payer_payment_link reads no notification
 // prefs for its recipient) must see the phone's suppression row POSITIVELY loaded, like push and billing email.
+// Recipients with no notification_prefs row (leads, applicants, or no-row customers) likewise fail closed with a
+// schedulable retry hold so callers like voicemail-lead-sms and missed-call-text-back wait and retry instead of sending.
 function unverifiedSuppressionRefusal(input, policy, contactState) {
   const policyRequires = policy?.requireVerifiedSuppression === true;
-  if (!(requiresVerifiedSuppression(input.channel) || policyRequires) || contactState?.suppressionLoaded === true) return null;
+  const noPrefsBackup = input?.channel === 'sms' && !contactState?.prefs && ['customer', 'lead', 'applicant'].includes(input?.audience);
+  if (!(requiresVerifiedSuppression(input.channel) || policyRequires || noPrefsBackup) || contactState?.suppressionLoaded === true) return null;
+  const schedulable = Boolean(input.metadata?.billingDeliveryLeg || noPrefsBackup);
   const unavailable = { ok: false, code: 'SUPPRESSION_LOOKUP_FAILED', reason: `Suppression state unavailable for ${input.channel} delivery`,
-    ...(policyRequires ? { retryable: true, deliveryOutcome: 'not_sent' } : {}) };
-  // An explicit billing leg is often a one-shot notice: still send nothing
-  // now, but return a schedulable hold its producer can queue for replay.
-  return input.metadata?.billingDeliveryLeg ? {
+    ...((policyRequires || schedulable) ? { retryable: true, deliveryOutcome: 'not_sent' } : {}) };
+  // An explicit billing leg or a no-prefs recipient is refused with a schedulable
+  // retry hold so producers can queue or retry instead of permanently dropping.
+  return schedulable ? {
     ...unavailable, retryable: true, deferred: true, deliveryOutcome: 'not_sent',
     nextAllowedAt: new Date(Date.now() + SUPPRESSION_RETRY_MS).toISOString(),
   } : unavailable;

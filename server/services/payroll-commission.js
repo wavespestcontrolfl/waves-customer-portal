@@ -107,9 +107,13 @@ const rowsOf = (result) => (result && result.rows) || [];
 
 // ---- 1. Sales
 
-/** Inserts a sale for every accepted estimate sold by a W-2 technician (accepted by weekEnd) that has none. */
+/**
+ * Inserts a sale for every accepted estimate sold by a W-2 technician (accepted by weekEnd)
+ * and every self-booked website quote-wizard estimate credited to a W-2 print slot (first
+ * non-cancelled booked visit by weekEnd) that has none.
+ */
 async function addSales(trx, weekEnd) {
-  const result = await trx.raw(`
+  const accepted = await trx.raw(`
     INSERT INTO commission_sales (estimate_id, technician_id, customer_id, accepted_on, window_end)
     SELECT e.id, e.sold_by_technician_id, e.customer_id, d.accepted_on,
            (d.accepted_on + interval '12 months' - interval '1 day')::date
@@ -120,7 +124,54 @@ async function addSales(trx, weekEnd) {
        AND NOT EXISTS (SELECT 1 FROM commission_sales s WHERE s.estimate_id = e.id)
     ON CONFLICT (estimate_id) DO NOTHING
     RETURNING id`, [STAFF_TIME_ZONE, weekEnd]);
-  return rowsOf(result).length;
+
+  // Lock uncredited self-booked quote_wizard estimates before reading sold_by_technician_id
+  // so an overlapping admin Sold by edit (setEstimateSoldBy also locks estimates FOR UPDATE)
+  // fully serializes with sale creation and never races a stale technician into commission_sales.
+  const lockedWizard = await trx.raw(`
+    SELECT e.id
+      FROM estimates e
+     WHERE e.accepted_at IS NULL
+       AND e.source = 'quote_wizard'
+       AND e.customer_id IS NOT NULL
+       AND EXISTS (
+         SELECT 1 FROM scheduled_services ss
+          WHERE ss.source_estimate_id = e.id
+            AND ss.status <> 'cancelled'
+            AND (ss.created_at AT TIME ZONE ?)::date <= ?::date
+       )
+       AND NOT EXISTS (SELECT 1 FROM commission_sales s WHERE s.estimate_id = e.id)
+     ORDER BY e.id
+     FOR UPDATE OF e`, [STAFF_TIME_ZONE, weekEnd]);
+
+  // Self-booked quote_wizard drafts (booking.js archives them and stamps scheduled_services.source_estimate_id
+  // without setting accepted_at): credit when the estimate carries a W-2 seller (print slot or office-set)
+  // and at least one non-cancelled visit was booked from it.
+  const lockedIds = rowsOf(lockedWizard).map((r) => r.id);
+  const selfBooked = lockedIds.length === 0 ? { rows: [] } : await trx.raw(`
+    INSERT INTO commission_sales (estimate_id, technician_id, customer_id, accepted_on, window_end)
+    SELECT e.id, e.sold_by_technician_id, e.customer_id, d.booked_on,
+           (d.booked_on + interval '12 months' - interval '1 day')::date
+      FROM estimates e
+      JOIN technicians t ON t.id = e.sold_by_technician_id
+      JOIN LATERAL (
+        SELECT (MIN(ss.created_at) AT TIME ZONE ?)::date AS booked_on
+          FROM scheduled_services ss
+         WHERE ss.source_estimate_id = e.id
+           AND ss.status <> 'cancelled'
+      ) d ON d.booked_on IS NOT NULL
+     WHERE e.id = ANY(?::uuid[])
+       AND e.accepted_at IS NULL
+       AND e.source = 'quote_wizard'
+       AND e.sold_by_technician_id IS NOT NULL
+       AND e.customer_id IS NOT NULL
+       AND t.employment_type = 'w2'
+       AND d.booked_on <= ?::date
+       AND NOT EXISTS (SELECT 1 FROM commission_sales s WHERE s.estimate_id = e.id)
+    ON CONFLICT (estimate_id) DO NOTHING
+    RETURNING id`, [STAFF_TIME_ZONE, lockedIds, weekEnd]);
+
+  return rowsOf(accepted).length + rowsOf(selfBooked).length;
 }
 
 const loadSales = (trx, weekEnd) => trx('commission_sales as s')

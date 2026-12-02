@@ -1986,13 +1986,16 @@ function bookingMakeRoomAdmit({
 }
 
 function makeRoomOutdoorServiceTypes({ serviceKey, serviceIdentity, serviceLabels }) {
+  const id = serviceIdentity || {};
+  const idName = id.name || id.service_type || id.serviceType || '';
+  const idKey = id.catalogServiceKey || id.serviceKey || id.service_key || id.key || null;
+  if (idName || idKey) {
+    return [{ name: idName, serviceKey: idKey }];
+  }
   if (Array.isArray(serviceLabels) && serviceLabels.length) {
     return serviceLabels.map((label) => ({ name: label, serviceKey: null }));
   }
-  const id = serviceIdentity || {};
-  const name = id.name || id.service_type || id.serviceType || serviceKey || '';
-  const key = id.key || null;
-  return (name || key) ? [{ name, serviceKey: key }] : [];
+  return serviceKey ? [{ name: serviceKey, serviceKey: null }] : [];
 }
 
 async function loadOutdoorHoldsForBookingMakeRoom({ serviceKey, serviceIdentity, serviceLabels, conn = db }) {
@@ -2426,6 +2429,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
     zoneSlug,
     durationMinutes: duration,
     serviceTypes: serviceLabels,
+    serviceIdentity,
     // This booking's own expected-minutes credit — the same number the
     // mirror below and the commit probe use (offer/commit parity).
     expectedMinutes: candidateExpectedMinutes,

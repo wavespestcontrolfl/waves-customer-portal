@@ -60,7 +60,96 @@ permissions:
 # reorder the files in each shard (slowest and last-failed first). With it, a
 # server-unit (4) worker crashed (SIGTERM near a 4 GB heap) in most runs (#8175).
 jobs:
+  # Fast diff-only scope classifier (no npm install, blobless checkout).
+  # Every scope defaults to `true` (fail-open on empty/unreadable diff,
+  # lockfile/manifest changes, or cross-directory imports). `gates` always runs
+  # unconditionally so no workflow run can ever finish with all jobs skipped.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mobile: ${{ steps.scope.outputs.mobile }}
+      client: ${{ steps.scope.outputs.client }}
+      server: ${{ steps.scope.outputs.server }}
+      browser: ${{ steps.scope.outputs.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Classify changed paths
+        id: scope
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_AFTER: ${{ github.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          mobile=true
+          client=true
+          server=true
+          browser=true
+          files=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            # --no-renames: a rename is listed as its old path AND its new one, so
+            # moving a build input into a skip-safe directory still builds.
+            files=$(git diff --name-only --no-renames "origin/${BASE_REF}...HEAD") || files=""
+          elif [ "$EVENT_NAME" = "push" ]; then
+            # Compare against the last SUCCESSFUL main tests run (never a failed run
+            # or PUSH_BEFORE on API error) so a broken native build or cancelled
+            # intermediate main push still triggers full checks.
+            base_sha=$(gh api "repos/${REPO}/actions/workflows/tests.yml/runs?branch=main&event=push&status=completed&per_page=20" 2>/dev/null \
+              | jq -r --arg after "$PUSH_AFTER" '[.workflow_runs[] | select(.head_sha != $after and .conclusion == "success") | .head_sha][0] // ""' 2>/dev/null || true)
+            if [ -n "$base_sha" ] \
+              && [ "$base_sha" != "0000000000000000000000000000000000000000" ] \
+              && git cat-file -e "${base_sha}^{commit}" 2>/dev/null \
+              && git merge-base --is-ancestor "$base_sha" "$PUSH_AFTER" 2>/dev/null; then
+              files=$(git diff --name-only --no-renames "${base_sha}..${PUSH_AFTER}") || files=""
+            fi
+          fi
+          if [ -n "$files" ]; then
+            manifest_hit=$(printf '%s\n' "$files" | grep -E '(^|/)package(-lock)?\.json$' || true)
+
+            # Mobile builds compile client/, shared/, root lockfile, and scripts/mobile.
+            grep_rc=0
+            raw_inputs=$(git grep -hoE '\.\./server/[A-Za-z0-9_./-]+' -- shared client/vite.config.js client/src ':(exclude,glob)client/src/**/*.test.*') || grep_rc=$?
+            if [ "$grep_rc" -le 1 ]; then
+              inputs=$(printf '%s\n' "$raw_inputs" | sed -E 's#^(\.\./)+##' | sort -u)
+              safe_mobile='^(server|docs|\.claude|ops|video|wiki)/|^[^/]+\.md$'
+              if printf '%s\n' "$inputs" | grep -qvE '\.json$|^$'; then safe_mobile='^(docs|\.claude|ops|video|wiki)/|^[^/]+\.md$'; fi
+              outside_mobile=$(printf '%s\n' "$files" | grep -vE "$safe_mobile" || true)
+              hit=""
+              if [ -n "$inputs" ]; then hit=$(printf '%s\n' "$files" | grep -xF -f <(printf '%s\n' "$inputs") || true); fi
+              if [ -z "$outside_mobile" ] && [ -z "$manifest_hit" ] && [ -z "$hit" ]; then mobile=false; fi
+            fi
+
+            # Client and browser QA skip only for server tests, mobile scripts, or non-executable markdown docs.
+            safe_client='^(server/tests/.*|docs/.*\.md|\.claude/.*\.md|scripts/mobile/.*|[^/]+\.md)$'
+            outside_client=$(printf '%s\n' "$files" | grep -vE "$safe_client" || true)
+            if [ -z "$outside_client" ] && [ -z "$manifest_hit" ]; then client=false; fi
+
+            # Server tests stay enabled for ops/, wiki/, non-markdown docs/ (e.g. docs/hermes/*.py),
+            # and docs/public-route-contracts.md (read directly by server contract tests).
+            safe_server='^(docs/.*\.md|\.claude/.*\.md|[^/]+\.md)$'
+            outside_server=$(printf '%s\n' "$files" | grep -vE "$safe_server" || true)
+            server_doc_hit=$(printf '%s\n' "$files" | grep -xF 'docs/public-route-contracts.md' || true)
+            if [ -z "$outside_server" ] && [ -z "$manifest_hit" ] && [ -z "$server_doc_hit" ]; then server=false; fi
+
+            # Browser QA runs against the built client + server (never server/tests, mobile scripts, or markdown docs).
+            safe_browser='^(server/tests/.*|docs/.*\.md|\.claude/.*\.md|scripts/mobile/.*|[^/]+\.md)$'
+            outside_browser=$(printf '%s\n' "$files" | grep -vE "$safe_browser" || true)
+            if [ -z "$outside_browser" ] && [ -z "$manifest_hit" ]; then browser=false; fi
+          fi
+          echo "mobile=$mobile" >> "$GITHUB_OUTPUT"
+          echo "client=$client" >> "$GITHUB_OUTPUT"
+          echo "server=$server" >> "$GITHUB_OUTPUT"
+          echo "browser=$browser" >> "$GITHUB_OUTPUT"
+          echo "scope: mobile=$mobile client=$client server=$server browser=$browser"
+
   server:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.server != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -132,6 +221,9 @@ jobs:
             env:
               DATABASE_URL: postgresql://waves:waves@localhost:5434/waves_test
             run: npx knex migrate:latest --knexfile server/knexfile.js
+      - name: Snapshot clean migrated database on the first server
+        run: |
+          node -e "const { Client } = require('pg'); const c = new Client({ connectionString: 'postgresql://waves:waves@localhost:5432/postgres' }); c.connect().then(() => c.query('CREATE DATABASE waves_test_clean TEMPLATE waves_test')).then(() => c.end(), (e) => { console.error(e); process.exit(1); });"
       # Lanes (2026-10-08 trial). Measured on five green runs: this job
       # set the length of every run at 16-18 min, and two steps were 8 of
       # those minutes. They now run as background steps, each on its own
@@ -252,7 +344,7 @@ jobs:
           const { spawnSync } = require('node:child_process');
           const name = `waves_qa_${randomBytes(16).toString('hex')}`;
           const base = 'postgresql://waves:waves@localhost:5432/';
-          const client = new Client({ connectionString: `${base}waves_test` });
+          const client = new Client({ connectionString: `${base}postgres` });
           function run(args, options = {}) {
             const result = spawnSync(process.execPath, args, { stdio: 'inherit', ...options });
             if (result.error) throw result.error;
@@ -261,10 +353,8 @@ jobs:
           (async () => {
             await client.connect();
             try {
-              await client.query(`CREATE DATABASE "${name}"`);
+              await client.query(`CREATE DATABASE "${name}" TEMPLATE waves_test_clean`);
               try {
-                run(['node_modules/knex/bin/cli.js', 'migrate:latest', '--knexfile', 'server/knexfile.js'],
-                  { env: { ...process.env, DATABASE_URL: `${base}${name}` } });
                 run(['../node_modules/jest/bin/jest.js', '--ci', '--runInBand', '--no-coverage',
                   'tests/customer360-workspace-postgres.test.js', 'tests/admin-billing-recovery-postgres.test.js',
                   'tests/staff-mfa-postgres.test.js', 'tests/staff-hire-packet-postgres.test.js',
@@ -298,7 +388,10 @@ jobs:
                   'tests/sms-spam-block-postgres.test.js'],
                   { cwd: 'server', env: { ...process.env, UNREAD_TEST_DATABASE_URL: `postgresql://waves:waves@127.0.0.1:5432/${empty}` } });
               } finally { await client.query(`DROP DATABASE "${empty}" WITH (FORCE)`); }
-            } finally { await client.end(); }
+            } finally {
+              await client.query('DROP DATABASE IF EXISTS waves_test_clean WITH (FORCE)');
+              await client.end();
+            }
           })().catch(error => { console.error(error); process.exitCode = 1; });
           JS
       - name: Estimate deposit settlement transaction tests
@@ -378,6 +471,8 @@ jobs:
   # `server`; here the first server is migrated in the same step layout only
   # to give these suites a schema.
   server-pg:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.server != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -524,10 +619,12 @@ jobs:
             tests/lawn-v13-preflip.db.test.js \
             tests/lawn-v13-rolling-year.db.test.js \
             tests/lawn-v13-three-groups.db.test.js \
+            tests/lawn-v13-weed-mix-carrier-2gal.db.test.js \
             tests/lead-funnel-breakdown-sql.test.js \
             tests/lead-webhook-triage-carry-forward.test.js \
             tests/pretreat-sent-snapshot-postgres.test.js \
             tests/reclaimed-water-meters.db.test.js \
+            tests/reminder-same-property-tech-bucket-postgres.test.js \
             tests/scheduled-invoice-mint-refuses-non-live-visit-postgres.test.js \
             tests/seo-citations-audit-states-migration.test.js \
             tests/service-photos-postgres.test.js \
@@ -803,6 +900,8 @@ jobs:
   # with the time-balanced sequencer gives every file to exactly one lane,
   # balanced by server/tests/helpers/ci-shard-timings.json.
   server-db:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.server != 'false' }}
     name: server-db (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -906,6 +1005,8 @@ jobs:
   # the three shards ran 342, 287 and 502 s on 2026-11-20. fail-fast is off so
   # one red shard does not cancel the others and hide their failures.
   server-unit:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.server != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -946,6 +1047,8 @@ jobs:
         run: npx jest --ci --silent --maxWorkers=3 --shard=${{ matrix.shard }}/4 --testSequencer=./tests/helpers/time-balanced-sequencer.js --config='{"workerIdleMemoryLimit":"2GB","testTimeout":15000}'
 
   client:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.client != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -974,6 +1077,8 @@ jobs:
   # `vitest --shard` splits the test files deterministically: every file runs
   # in exactly one shard. No coverage here; the floor is the `client` job's.
   client-unit:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.client != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -992,6 +1097,8 @@ jobs:
         run: npx vitest run --silent --shard=${{ matrix.shard }}/3
 
   browser-previews:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.browser != 'false' }}
     runs-on: ubuntu-24.04
     # Match package-lock.json so Chromium, WebKit and their system libraries
     # are ready before the previews start. Update the image when Playwright changes.
@@ -1033,6 +1140,8 @@ jobs:
           retention-days: 7
 
   application-qa:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.browser != 'false' }}
     # ubuntu-24.04, not ubuntu-latest: on the Ubuntu 26.04 image (2026-10-31)
     # `playwright install` fails with "Playwright does not support chromium
     # on ubuntu26.04-x64". Move back once the pinned Playwright supports it.
@@ -1097,10 +1206,10 @@ jobs:
           retention-days: 7
 
   native-android:
-    # `gates` reports whether the PR touches anything the mobile builds read
-    # (see its "mobile scope" step). Fails open: no answer still builds.
-    needs: gates
-    if: ${{ !cancelled() && needs.gates.outputs.mobile != 'false' }}
+    # `scope` reports whether the PR touches anything the mobile builds read.
+    # Fails open: no answer still builds.
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mobile != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -1127,8 +1236,8 @@ jobs:
   native-ios:
     # Same scope rule as native-android. macOS runners are capped at 5 at a
     # time on this plan, so a build nobody needs is the costliest one to queue.
-    needs: gates
-    if: ${{ !cancelled() && needs.gates.outputs.mobile != 'false' }}
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mobile != 'false' }}
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -1176,73 +1285,14 @@ jobs:
   gates:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    outputs:
-      mobile: ${{ steps.mobile-scope.outputs.mobile }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full history: the changed-files lint diffs against the PR base's
-          # merge-base, which a shallow clone doesn't have.
+          # Full history with blobless clone: the changed-files lint diffs against
+          # the PR base's merge-base, which a shallow clone doesn't have, while
+          # filter: blob:none avoids downloading historical file blobs.
           fetch-depth: 0
-      - name: Mobile scope (do the iOS and Android builds need to run?)
-        id: mobile-scope
-        # The mobile builds compile the web app (client/, shared/, the root
-        # lockfile) and scripts/mobile. They are skipped ONLY when every file
-        # changed by the PR (or push to main) sits in a directory they never
-        # read. Anything else builds both apps: another directory, a root file,
-        # an empty or unreadable diff, or a force/first push whose before SHA
-        # is unavailable. First step after checkout, so the answer exists even
-        # when a later gate fails.
-        #
-        # server/ is such a directory except for the files the bundle pulls in
-        # through shared/ or client source (today one JSON,
-        # server/services/estimate-one-time-copy.json). They are read from the
-        # code, never listed here: a change to one builds, and if the bundle
-        # ever reaches server CODE (whose own imports this step cannot
-        # follow), every server change builds.
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          EVENT_NAME: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          PUSH_AFTER: ${{ github.sha }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: |
-          mobile=true
-          files=""
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            # --no-renames: a rename is listed as its old path AND its new one, so
-            # moving a build input into a skip-safe directory still builds.
-            files=$(git diff --name-only --no-renames "origin/${BASE_REF}...HEAD") || files=""
-          elif [ "$EVENT_NAME" = "push" ]; then
-            # Compare against the last SUCCESSFUL main tests run (never a failed run
-            # or PUSH_BEFORE on API error) so a broken native build or cancelled
-            # intermediate main push touching client/ still triggers mobile builds.
-            base_sha=$(gh api "repos/${REPO}/actions/workflows/tests.yml/runs?branch=main&event=push&status=completed&per_page=20" 2>/dev/null \
-              | jq -r --arg after "$PUSH_AFTER" '[.workflow_runs[] | select(.head_sha != $after and .conclusion == "success") | .head_sha][0] // ""' 2>/dev/null || true)
-            if [ -n "$base_sha" ] \
-              && [ "$base_sha" != "0000000000000000000000000000000000000000" ] \
-              && git cat-file -e "${base_sha}^{commit}" 2>/dev/null \
-              && git merge-base --is-ancestor "$base_sha" "$PUSH_AFTER" 2>/dev/null; then
-              files=$(git diff --name-only --no-renames "${base_sha}..${PUSH_AFTER}") || files=""
-            fi
-          fi
-          if [ -n "$files" ]; then
-            grep_rc=0
-            raw_inputs=$(git grep -hoE '\.\./server/[A-Za-z0-9_./-]+' -- shared client/vite.config.js client/src ':(exclude,glob)client/src/**/*.test.*') || grep_rc=$?
-            if [ "$grep_rc" -le 1 ]; then
-              inputs=$(printf '%s\n' "$raw_inputs" | sed -E 's#^(\.\./)+##' | sort -u)
-              safe='^(server|docs|\.claude|ops|video|wiki)/'
-              if printf '%s\n' "$inputs" | grep -qvE '\.json$|^$'; then safe='^(docs|\.claude|ops|video|wiki)/'; fi
-              outside=$(printf '%s\n' "$files" | grep -vE "$safe" || true)
-              manifest_hit=$(printf '%s\n' "$files" | grep -E '(^|/)package\.json$' || true)
-              hit=""
-              if [ -n "$inputs" ]; then hit=$(printf '%s\n' "$files" | grep -xF -f <(printf '%s\n' "$inputs") || true); fi
-              if [ -z "$outside" ] && [ -z "$manifest_hit" ] && [ -z "$hit" ]; then mobile=false; fi
-            fi
-          fi
-          echo "mobile=$mobile" >> "$GITHUB_OUTPUT"
-          echo "mobile builds needed: $mobile"
+          filter: blob:none
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
