@@ -316,8 +316,8 @@ describe('ceo-brief service and route', () => {
       }
       if (table === 'cancellation_cases') {
         return makeChain([
-          // cust-restart cancelled and restarted in 30d (churned_at cleared by restart) -> counted in both added & churned (net 0)!
-          { customer_id: 'cust-restart', scope: [], snapshot: JSON.stringify({ monthly_rate: 55, waveguard_tier: 'Bronze', outcome: { tierBefore: 'Bronze', tierAfter: null } }), updated_at: '2026-11-10T16:00:00.000Z' },
+          // Portal cancel snapshot shape from server/routes/requests.js (tier_before + monthly_rate_before, NO outcome/waveguard_tier) -> counted in churn!
+          { customer_id: 'cust-restart', scope: [], snapshot: JSON.stringify({ tier_before: 'Bronze', monthly_rate_before: 55 }), updated_at: '2026-11-10T16:00:00.000Z' },
           // Scoped partial cancellation still leaving Bronze -> NOT counted as whole-account churn!
           { customer_id: 'cust-partial', scope: ['lawn_care'], snapshot: { monthly_rate: 95, waveguard_tier: 'Silver', outcome: { tierBefore: 'Silver', tierAfter: 'Bronze' } }, updated_at: '2026-11-12T16:00:00.000Z' },
         ]);
@@ -339,5 +339,52 @@ describe('ceo-brief service and route', () => {
     expect(brief.detailText).toContain('Same-day stops closed (7d): 50% (2/4).');
     expect(brief.detailText).toContain('Net recurring adds (30d): +1 (+4 added, -3 churned).');
     expect(brief.detailText).toContain('Callback rate by tech (30d): Jordan Lee 50% (1/2), Adam 0% (0/1).');
+  });
+
+  test('credits callbacks to the originating technician via callbackCreditByTechnician when GATE_CALLBACK_SOURCE_TECH=true', async () => {
+    const prevGate = process.env.GATE_CALLBACK_SOURCE_TECH;
+    process.env.GATE_CALLBACK_SOURCE_TECH = 'true';
+    const mockCredit = jest.fn(async () => new Map([['t2', 1], ['t1', 0]]));
+    try {
+      jest.dontMock('../services/ceo-brief');
+      jest.resetModules();
+      jest.doMock('../services/callback-credit', () => ({ callbackCreditByTechnician: mockCredit }));
+      const { buildCeoBrief } = require('../services/ceo-brief');
+      const now = new Date('2026-12-01T12:10:00.000Z');
+      const database = jest.fn((table) => {
+        if (table === 'technicians') {
+          return makeChain([
+            { id: 't1', name: 'Adam', role: 'admin', is_assignable: true },
+            { id: 't2', name: 'Jordan Lee', role: 'technician', is_assignable: true },
+          ]);
+        }
+        if (table === 'scheduled_services') {
+          return makeChain([
+            { id: 's1', customer_id: 'cust-1', technician_id: 't1', status: 'completed', scheduled_date: '2026-11-28', completed_at: '2026-11-28T16:00:00Z', service_type: 'Pest Control', is_callback: false },
+            // Adam performed this callback, but it corrects Jordan Lee's visit -> credited to Jordan via callbackCreditByTechnician!
+            { id: 's2', customer_id: 'cust-2', technician_id: 't1', status: 'completed', scheduled_date: '2026-11-29', completed_at: '2026-11-29T16:00:00Z', service_type: 'Pest Re-Service', is_callback: true },
+            { id: 's3', customer_id: 'cust-3', technician_id: 't2', status: 'completed', scheduled_date: '2026-11-27', completed_at: '2026-11-27T16:00:00Z', service_type: 'Quarterly Pest', is_callback: false },
+            { id: 's4', customer_id: 'cust-4', technician_id: 't2', status: 'completed', scheduled_date: '2026-11-30', completed_at: '2026-11-30T16:00:00Z', service_type: 'Quarterly Pest', is_callback: false },
+          ]);
+        }
+        return makeChain([]);
+      });
+
+      const brief = await buildCeoBrief({ database, now });
+      expect(mockCredit).toHaveBeenCalledWith(database, expect.objectContaining({
+        start: '2026-11-01',
+        endDate: '2026-11-30',
+        distinctVisits: true,
+        excludeInternalTests: true,
+      }));
+      expect(brief.funnelMetrics.callbackRateByTech30d).toEqual([
+        { technicianId: 't2', name: 'Jordan Lee', callbacks: 1, completed: 2, pct: 50 },
+        { technicianId: 't1', name: 'Adam', callbacks: 0, completed: 2, pct: 0 },
+      ]);
+    } finally {
+      jest.dontMock('../services/callback-credit');
+      if (prevGate === undefined) delete process.env.GATE_CALLBACK_SOURCE_TECH;
+      else process.env.GATE_CALLBACK_SOURCE_TECH = prevGate;
+    }
   });
 });

@@ -390,7 +390,30 @@ function summarizeSameDayStops7d(rows) {
   };
 }
 
-function summarizeCallbacksByTech(rows, techs) {
+function callbackSourceTechLive() {
+  const gates = require('../config/feature-gates');
+  return typeof gates.callbackSourceTechLive === 'function' && gates.callbackSourceTechLive();
+}
+
+function applyCreditedCallbacks(buckets, creditedCallbacks, techNames) {
+  for (const entry of buckets.values()) {
+    entry.callbacks = 0;
+  }
+  for (const [techId, count] of creditedCallbacks.entries()) {
+    if (techId == null) continue;
+    const id = String(techId);
+    const entry = buckets.get(id) || {
+      technicianId: id,
+      name: techNames.get(id) || `Tech ${id}`,
+      callbacks: 0,
+      completed: 0,
+    };
+    entry.callbacks = Number(count) || 0;
+    buckets.set(id, entry);
+  }
+}
+
+function summarizeCallbacksByTech(rows, techs, creditedCallbacks = null) {
   const techNames = new Map((techs || []).map((t) => [String(t.id), t.name || `Tech ${t.id}`]));
   const buckets = new Map();
   for (const row of rows || []) {
@@ -408,6 +431,9 @@ function summarizeCallbacksByTech(rows, techs) {
       entry.callbacks += 1;
     }
     buckets.set(id, entry);
+  }
+  if (creditedCallbacks instanceof Map) {
+    applyCreditedCallbacks(buckets, creditedCallbacks, techNames);
   }
   return Array.from(buckets.values())
     .map((entry) => ({
@@ -443,13 +469,16 @@ function isDurableRecurringStartEvent(row) {
   return false;
 }
 
+function snapshotHadRecurringPlan(snap) {
+  const tierBefore = snap?.outcome?.tierBefore ?? snap?.tier_before ?? snap?.waveguard_tier ?? null;
+  const rateBefore = Number(snap?.monthly_rate_before ?? snap?.monthly_rate ?? 0);
+  const tierLower = tierBefore ? String(tierBefore).toLowerCase() : '';
+  return rateBefore > 0 || Boolean(tierBefore && !['one-time', 'commercial', 'none'].includes(tierLower));
+}
+
 function isDurableWholeAccountChurnCase(row) {
   const snap = parseActivityMetadata(row?.snapshot);
-  const tierBefore = snap?.outcome?.tierBefore ?? snap?.waveguard_tier ?? null;
-  const tierLower = tierBefore ? String(tierBefore).toLowerCase() : '';
-  const hadRecurringTier = Boolean(tierBefore && !['one-time', 'commercial', 'none'].includes(tierLower));
-  const hadRecurring = Number(snap?.monthly_rate) > 0 || hadRecurringTier;
-  if (!hadRecurring) return false;
+  if (!snapshotHadRecurringPlan(snap)) return false;
   if (snap?.outcome && Object.prototype.hasOwnProperty.call(snap.outcome, 'tierAfter')) {
     const after = snap.outcome.tierAfter;
     return after == null || String(after).toLowerCase() === 'one-time';
@@ -488,7 +517,7 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
   const since30d = parseETDateTime(`${thirtyDaysAgoEt}T00:00:00`);
   const todayStartEt = parseETDateTime(`${todayEt}T00:00:00`);
 
-  const [callRows, quoteRows, stop7dRows, conversionRows, startEventRows, churnedRows, committedCancelRows, stop30dRows, techRows] = await Promise.all([
+  const [callRows, quoteRows, stop7dRows, conversionRows, startEventRows, churnedRows, committedCancelRows, stop30dRows, techRows, creditedCallbacks] = await Promise.all([
     whereNotSandboxCall(database('call_log'))
       .where('direction', 'inbound')
       .where('created_at', '>=', since7d)
@@ -534,6 +563,14 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
       .whereNotNull('technician_id')
       .select('id', 'customer_id', 'technician_id', 'status', 'service_type', 'is_callback'),
     database('technicians').select('id', 'name'),
+    callbackSourceTechLive()
+      ? require('./callback-credit').callbackCreditByTechnician(database, {
+        start: thirtyDaysAgoEt,
+        endDate: yesterdayEt,
+        distinctVisits: true,
+        excludeInternalTests: true,
+      })
+      : Promise.resolve(null),
   ]);
 
   return {
@@ -541,7 +578,7 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
     sameDayQuoteSendPct7d: summarizeSameDayQuotes7d(quoteRows),
     sameDayStopClosePct7d: summarizeSameDayStops7d(stop7dRows),
     netRecurringAdds30d: summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedRows, committedCancelRows }),
-    callbackRateByTech30d: summarizeCallbacksByTech(stop30dRows, techRows),
+    callbackRateByTech30d: summarizeCallbacksByTech(stop30dRows, techRows, creditedCallbacks),
   };
 }
 
