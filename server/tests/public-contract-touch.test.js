@@ -16,8 +16,9 @@ describe('check-public-contract-touch', () => {
   const files = {
     'server/index.js': "require('./routes/admin-only');",
     'server/routes/admin-only.js': 'router.get("/", fn);',
-    'server/routes/estimate-public.js': "const svc = require('../services/estimate-helper');",
+    'server/routes/estimate-public.js': "const svc = require('../services/estimate-helper');\nconst eng = require('../services/pricing-engine');",
     'server/services/estimate-helper.js': 'module.exports = {};',
+    'server/services/pricing-engine/index.js': 'module.exports = {};',
     'server/routes/receipt-v2.js': 'module.exports = {};',
   };
   const watched = buildPublicSurfaceMap(
@@ -26,10 +27,23 @@ describe('check-public-contract-touch', () => {
     (p) => Object.prototype.hasOwnProperty.call(files, p),
   );
 
-  test('tracks public routes and their direct requires while excluding server/index.js requires', () => {
+  test('tracks public routes and their direct requires (including directory/index.js) while excluding server/index.js', () => {
     expect(watched.has('server/routes/estimate-public.js')).toBe(true);
     expect(watched.has('server/services/estimate-helper.js')).toBe(true);
+    expect(watched.has('server/services/pricing-engine/index.js')).toBe(true);
+    expect(watched.has('server/services/pricing-engine')).toBe(false);
     expect(watched.has('server/routes/admin-only.js')).toBe(false);
+  });
+
+  test('detects newly added route registrations even before response body keys are captured', () => {
+    const hits = findContractTouchViolations(
+      ['server/routes/receipt-v2.js'],
+      () => 'router.get("/:token", handler);',
+      () => 'router.get("/:token", handler);\nrouter.post("/:token/confirm", confirmHandler);',
+      watched,
+    );
+    expect(hits).toHaveLength(1);
+    expect(hits[0].sample).toContain('POST /:token/confirm#1: route added');
   });
 
   test('blocks when nested multiline .json() key path changes or when one endpoint drops a GATE_* still used elsewhere in file', () => {

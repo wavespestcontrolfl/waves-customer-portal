@@ -11,23 +11,23 @@
  * Fail-open if Postgres is unreachable or behind migrations.
  * Bypass: SKIP_SQL_IDENTIFIER_CHECK=1 git push
  */
-const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const acorn = require('acorn');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_PG_URL = 'postgresql://localhost/waves_test';
-const MIGRATIONS_DIR = path.join(REPO_ROOT, 'server', 'models', 'migrations');
+const MIGRATIONS_REL = 'server/models/migrations';
 const TARGET_FILE_RE = /^server\/(?!tests\/|__tests__\/|models\/migrations\/|models\/seeds\/).*\.(?:js|cjs|mjs)$/;
 
 const KNEX_ROOTS = new Set(['db', 'trx', 'knex', 'conn']);
 const JOIN_METHODS = new Set(['join', 'leftJoin', 'rightJoin', 'innerJoin', 'fullOuterJoin', 'from']);
-const COL_METHODS = new Set([
-  'select', 'where', 'andWhere', 'orWhere', 'whereNot',
-  'whereIn', 'whereNotIn', 'whereNull', 'whereNotNull',
-  'orderBy', 'groupBy', 'join', 'leftJoin', 'innerJoin',
+const ALL_ARG_COL_METHODS = new Set(['select', 'groupBy']);
+const FIRST_ARG_COL_METHODS = new Set([
+  'where', 'andWhere', 'orWhere', 'whereNot',
+  'whereIn', 'whereNotIn', 'whereNull', 'whereNotNull', 'orderBy',
 ]);
+const JOIN_ON_METHODS = new Set(['join', 'leftJoin', 'rightJoin', 'innerJoin', 'fullOuterJoin']);
 const CTE_METHODS = new Set(['with', 'withRecursive', 'withMaterialized', 'withNotMaterialized']);
 
 function parseArgs(argv) {
@@ -146,12 +146,22 @@ function bindChainTables(calls, tables, aliasTables, ctes) {
   }
 }
 
+function columnArgNodes(method, args) {
+  if (ALL_ARG_COL_METHODS.has(method)) return args;
+  if (FIRST_ARG_COL_METHODS.has(method)) return args.slice(0, 1);
+  if (JOIN_ON_METHODS.has(method)) {
+    if (args.length >= 4) return [args[1], args[3]];
+    if (args.length >= 3) return [args[1], args[2]];
+  }
+  return [];
+}
+
 function collectChainColumns(calls) {
   const refs = [];
   for (const c of calls) {
     if (c.callee.type !== 'MemberExpression' || c.callee.property.type !== 'Identifier') continue;
-    if (!COL_METHODS.has(c.callee.property.name)) continue;
-    for (const arg of c.arguments || []) {
+    const argNodes = columnArgNodes(c.callee.property.name, c.arguments || []);
+    for (const arg of argNodes) {
       for (const lit of collectStringLiterals(arg)) {
         const m = /^([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_*]*)(?:\s+as\s+[a-z_][a-z0-9_]*)?$/i.exec(lit.value.trim());
         if (!m || m[2] === '*') continue;
@@ -232,7 +242,23 @@ function isLocalPgUrl(urlStr) {
   }
 }
 
-async function loadSchemaFromPostgres(connectionString) {
+function listMigrationsAtRev(rev) {
+  try {
+    const out = execFileSync('git', ['ls-tree', '--name-only', rev, `${MIGRATIONS_REL}/`], {
+      cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return out.split('\n').map((s) => path.posix.basename(s.trim())).filter((f) => f.endsWith('.js'));
+  } catch {
+    return [];
+  }
+}
+
+function findMissingMigrations(requiredNames, appliedNames) {
+  const applied = new Set((appliedNames || []).map((n) => path.posix.basename(String(n || '').trim())));
+  return (requiredNames || []).filter((name) => !applied.has(name));
+}
+
+async function loadSchemaFromPostgres(connectionString, headRev) {
   if (!connectionString || (!process.env.SQL_IDENTIFIER_DATABASE_URL && !isLocalPgUrl(connectionString))) {
     return { schema: null, reason: 'non-local database URL refused without SQL_IDENTIFIER_DATABASE_URL' };
   }
@@ -249,13 +275,11 @@ async function loadSchemaFromPostgres(connectionString) {
   const client = new Client({ connectionString, connectionTimeoutMillis: 3000 });
   try {
     await client.connect();
-    const migFiles = fs.existsSync(MIGRATIONS_DIR)
-      ? fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.js')).length
-      : 0;
-    const migRes = await client.query('SELECT count(*)::int AS n FROM knex_migrations');
-    const applied = (migRes.rows[0] && migRes.rows[0].n) || 0;
-    if (!process.env.SQL_IDENTIFIER_CHECK_STRICT && migFiles > 0 && applied < migFiles) {
-      return { schema: null, reason: `local DB has ${applied}/${migFiles} migrations applied` };
+    const requiredMigs = listMigrationsAtRev(headRev);
+    const migRes = await client.query('SELECT name FROM knex_migrations');
+    const missing = findMissingMigrations(requiredMigs, migRes.rows.map((r) => r.name));
+    if (!process.env.SQL_IDENTIFIER_CHECK_STRICT && missing.length > 0) {
+      return { schema: null, reason: `local DB missing ${missing.length} migration(s) (e.g. ${missing[0]})` };
     }
     const cols = await client.query(
       "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'",
@@ -301,7 +325,7 @@ async function main() {
   }
 
   const pgUrl = process.env.SQL_IDENTIFIER_DATABASE_URL || DEFAULT_PG_URL;
-  const { schema, reason } = await loadSchemaFromPostgres(pgUrl);
+  const { schema, reason } = await loadSchemaFromPostgres(pgUrl, opts.head);
   if (!schema || schema.size === 0) {
     console.error(`[sql-identifiers] note: Postgres schema skipped (${reason || 'empty schema'}) — carrying on.`);
     return 0;
@@ -342,6 +366,7 @@ module.exports = {
   TARGET_FILE_RE,
   parseTableSpec,
   extractCteNames,
+  findMissingMigrations,
   isLocalPgUrl,
   checkSqlIdentifiersInSource,
 };

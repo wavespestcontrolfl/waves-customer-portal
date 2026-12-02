@@ -1,6 +1,7 @@
 const {
   TARGET_FILE_RE,
   parseTableSpec,
+  findMissingMigrations,
   isLocalPgUrl,
   checkSqlIdentifiersInSource,
 } = require('../../scripts/check-sql-identifiers');
@@ -38,17 +39,27 @@ describe('check-sql-identifiers', () => {
     ]);
   });
 
-  test('ignores Buffer.from and Array.join, and skips Knex/SQL CTEs and wildcards', () => {
+  test('ignores Buffer.from, Array.join, predicate values, and CTEs while still catching real errors in the same file', () => {
     const src = [
       "const buf = Buffer.from('hello');",
       "const joined = parts.join('_');",
-      'WITH recent_visits AS (SELECT id FROM scheduled_services)',
+      "const raw = db.raw('WITH recent_visits AS (SELECT id FROM scheduled_services)');",
       "await db('recent_visits as rv').select('rv.*');",
+      "await db('customers as c').where('c.first_name', 'c.jones').select('c.id');",
       "await db.with('owed', owed).from('owed').select('owed.id');",
       "await db.withMaterialized('ranked', fn).leftJoin('ranked as rk', 'rk.id', 'c.id');",
+      "await db('customers as c2').select('c2.bogus_col');",
     ].join('\n');
-    expect(checkSqlIdentifiersInSource('server/services/ok.js', src, schema)).toEqual([]);
+    expect(checkSqlIdentifiersInSource('server/services/ok.js', src, schema)).toEqual([
+      {
+        file: 'server/services/ok.js',
+        line: 8,
+        kind: 'unknown-column',
+        message: "unknown column 'c2.bogus_col' (bound table(s): customers)",
+      },
+    ]);
     expect(parseTableSpec('customers as c')).toEqual({ table: 'customers', alias: 'c' });
+    expect(findMissingMigrations(['001_init.js', '002_new.js'], ['001_init.js', '999_other_branch.js'])).toEqual(['002_new.js']);
     expect(TARGET_FILE_RE.test('server/services/billing.js')).toBe(true);
     expect(TARGET_FILE_RE.test('server/tests/billing.test.js')).toBe(false);
     expect(TARGET_FILE_RE.test('server/models/migrations/20261201_x.js')).toBe(false);

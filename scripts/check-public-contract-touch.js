@@ -36,7 +36,7 @@ function parseArgs(argv) {
 function resolveRelativeModule(fromRel, spec, existsFn) {
   if (!spec || (!spec.startsWith('./') && !spec.startsWith('../'))) return null;
   const base = path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), spec));
-  const candidates = [base, `${base}.js`, `${base}.cjs`, `${base}.mjs`, `${base}/index.js`];
+  const candidates = [`${base}.js`, `${base}.cjs`, `${base}.mjs`, `${base}/index.js`, base];
   return candidates.find((c) => existsFn(c)) || null;
 }
 
@@ -203,10 +203,20 @@ function diffSingleScope(baseSnap, headSnap) {
   return reasons;
 }
 
+function isRouteScope(scope) {
+  return /^(?:GET|POST|PUT|PATCH|DELETE|ALL|USE)\s/.test(scope);
+}
+
 function diffScopedSnapshots(baseMap, headMap) {
   const scopes = new Set([...baseMap.keys(), ...headMap.keys()]);
   const notes = [];
   for (const scope of [...scopes].sort()) {
+    const inBase = baseMap.has(scope);
+    const inHead = headMap.has(scope);
+    if (isRouteScope(scope) && inBase !== inHead) {
+      notes.push(`${scope}: route ${inHead ? 'added' : 'removed'}`);
+      continue;
+    }
     const reasons = diffSingleScope(baseMap.get(scope) || emptySnap(), headMap.get(scope) || emptySnap());
     if (reasons.length > 0) notes.push(`${scope}: ${reasons.join(', ')}`);
   }
@@ -246,10 +256,10 @@ function gitShow(rev, file) {
 
 function gitFileExists(rev, file) {
   try {
-    execFileSync('git', ['cat-file', '-e', `${rev}:${file}`], {
-      cwd: REPO_ROOT, stdio: ['ignore', 'ignore', 'ignore'],
-    });
-    return true;
+    const kind = execFileSync('git', ['cat-file', '-t', `${rev}:${file}`], {
+      cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return kind === 'blob';
   } catch {
     return false;
   }
