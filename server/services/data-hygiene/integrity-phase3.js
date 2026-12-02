@@ -18,7 +18,9 @@ const {
   acceptedPricing,
   matchServiceLine,
   estimateDiscountContext,
+  propertyMatches,
 } = require('../completion-pricing');
+const { normalizedStampedStreet, samePropertyKey } = require('../estimate-property-linkage');
 
 const RULE_PRICE_FIX = 'integrity.visit_base_price_fix';
 const RULE_VERSION = 'v1';
@@ -208,17 +210,26 @@ function extractBasePriceFromEstimate(estimateItems = [], target) {
   };
 }
 
+function parseNullableCents(...values) {
+  for (const val of values) {
+    if (val === null || val === undefined || val === '') continue;
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.round(n * 100) : NaN;
+  }
+  return null;
+}
+
 function invoiceLineAmount(item = {}) {
   if (item.quantity != null && item.quantity !== '') {
     const qty = Number(item.quantity);
     if (!Number.isFinite(qty) || qty !== 1) return null;
   }
-  const unitAmt = firstPositiveNumber(item.unitPrice, item.unit_price);
-  const lineAmt = firstPositiveNumber(item.amount, item.price);
-  if (unitAmt != null && lineAmt != null && Math.abs(unitAmt - lineAmt) >= 0.01) {
-    return null;
-  }
-  return lineAmt ?? unitAmt ?? null;
+  const unitCents = parseNullableCents(item.unitPrice, item.unit_price);
+  const lineCents = parseNullableCents(item.amount, item.price);
+  if (Number.isNaN(unitCents) || Number.isNaN(lineCents)) return null;
+  if (unitCents !== null && lineCents !== null && unitCents !== lineCents) return null;
+  const cents = lineCents !== null ? lineCents : unitCents;
+  return cents !== null && cents > 0 ? cents / 100 : null;
 }
 
 function lineHasDiscountOrCredit(item, flags) {
@@ -355,43 +366,91 @@ function buildVisitIndexByCustomer(rows = []) {
   return byCust;
 }
 
-function evidenceMatchesProperty(recordPropId, visit, custProps = []) {
-  if (visit.property_id != null) {
-    return recordPropId != null && String(recordPropId) === String(visit.property_id);
-  }
-  if (custProps.length > 1) return false;
-  if (custProps.length === 1) {
-    return recordPropId == null || String(recordPropId) === String(custProps[0].id);
-  }
-  return recordPropId == null;
+function scheduledPropertyKey(row) {
+  return {
+    street: normalizedStampedStreet(row?.service_address_line1, row?.service_address_line2),
+    city: String(row?.service_address_city || '').toLowerCase().replace(/[^a-z0-9]+/g, ''),
+    zip: String(row?.service_address_zip || '').slice(0, 5),
+  };
 }
 
-function linkedEstimateAllowed(linkedEst, visit, custProps = []) {
-  if (!linkedEst) return false;
-  if (visit.property_id != null && linkedEst.property_id != null) {
-    return String(linkedEst.property_id) === String(visit.property_id);
-  }
-  return visit.property_id == null || linkedEst.property_id == null || custProps.length <= 1;
+function customerAddressForVisit(visit, customer = null) {
+  const src = customer || visit;
+  if (!src || (!src.address_line1 && !src.city && !src.zip)) return null;
+  return {
+    address_line1: src.address_line1 || null,
+    address_line2: src.address_line2 || null,
+    city: src.city || null,
+    zip: src.zip || null,
+  };
 }
 
-function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new Map(), serviceIndex = null) {
-  const custKey = String(visit.customer_id);
-  const custEsts = estByCust.get(custKey) || [];
-  const custProps = propsByCust.get(custKey) || [];
-  const serviceKey = visit.service_key || visit.service_key_snapshot;
+function effectiveAddressKey(row, customerAddr) {
+  const key = scheduledPropertyKey(row);
+  if (key.street || key.city || key.zip) return key;
+  if (!customerAddr) return key;
+  return {
+    street: normalizedStampedStreet(customerAddr.address_line1, customerAddr.address_line2),
+    city: String(customerAddr.city || '').toLowerCase().replace(/[^a-z0-9]+/g, ''),
+    zip: String(customerAddr.zip || '').slice(0, 5),
+  };
+}
 
-  const estPool = visit.source_estimate_id
-    ? custEsts.filter((e) => String(e.id) === String(visit.source_estimate_id) && linkedEstimateAllowed(e, visit, custProps))
-    : custEsts.filter((e) => evidenceMatchesProperty(e.property_id, visit, custProps));
+function parentMatchesService(parent, visit) {
+  if (parent.service_id && visit.service_id) return String(parent.service_id) === String(visit.service_id);
+  const visitKey = visit.service_key_snapshot || visit.service_key;
+  return Boolean(parent.service_key_snapshot && visitKey && parent.service_key_snapshot === visitKey);
+}
+
+function parentMatchesProperty(parent, visit) {
+  if (parent.property_id && visit.property_id) return String(parent.property_id) === String(visit.property_id);
+  return samePropertyKey(scheduledPropertyKey(parent), scheduledPropertyKey(visit));
+}
+
+function resolveLinkedEstimateId(visit, parentById) {
+  if (visit.source_estimate_id) return String(visit.source_estimate_id);
+  if (!visit.recurring_parent_id) return null;
+  const parent = parentById?.get(String(visit.recurring_parent_id));
+  if (!parent || String(parent.customer_id) !== String(visit.customer_id)) return null;
+  if (!parentMatchesService(parent, visit) || !parentMatchesProperty(parent, visit)) return null;
+  return parent.source_estimate_id ? String(parent.source_estimate_id) : null;
+}
+
+function invoiceMatchesVisitProperty(visit, inv, custProps = [], customerAddr = null) {
+  if (visit.property_id != null && inv.property_id != null) {
+    return String(visit.property_id) === String(inv.property_id);
+  }
+  const visitKey = effectiveAddressKey(visit, customerAddr);
+  const srcKey = effectiveAddressKey({
+    service_address_line1: inv.src_address_line1,
+    service_address_line2: inv.src_address_line2,
+    service_address_city: inv.src_address_city,
+    service_address_zip: inv.src_address_zip,
+  }, customerAddr);
+  if ((visitKey.street || visitKey.zip) && (srcKey.street || srcKey.zip)) {
+    return samePropertyKey(visitKey, srcKey);
+  }
+  return visit.property_id == null && inv.property_id == null && custProps.length <= 1;
+}
+
+function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById, addr) {
+  const linkedEstId = resolveLinkedEstimateId(visit, parentById);
+  const estPool = linkedEstId
+    ? custEsts.filter((e) => String(e.id) === linkedEstId && propertyMatches(visit, e, addr))
+    : custEsts.filter((e) => propertyMatches(visit, e, addr));
 
   for (const est of estPool) {
     const estProof = acceptedEstimateProof(est, visit, serviceIndex);
-    if (estProof?.explicitZero) return null;
+    if (estProof?.explicitZero) return { blocked: true };
     if (estProof) return { proof: estProof, proofId: est.id };
   }
+  return null;
+}
 
-  for (const inv of invByCust.get(custKey) || []) {
-    if (!evidenceMatchesProperty(inv.property_id, visit, custProps)) continue;
+function resolveInvoiceProofForVisit(visit, custInvoices, custProps, addr) {
+  const serviceKey = visit.service_key || visit.service_key_snapshot;
+  for (const inv of custInvoices) {
+    if (!invoiceMatchesVisitProperty(visit, inv, custProps, addr)) continue;
     const proof = extractProvenBasePrice({
       invoiceLineItems: parseJson(inv.line_items, []),
       serviceKey,
@@ -415,17 +474,26 @@ function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new M
   return null;
 }
 
+function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new Map(), serviceIndex = null, { parentById = null, customerAddr = null } = {}) {
+  const custKey = String(visit.customer_id);
+  const addr = customerAddr || customerAddressForVisit(visit);
+  const estMatch = resolveEstimateProofForVisit(visit, estByCust.get(custKey) || [], serviceIndex, parentById, addr);
+  if (estMatch?.blocked) return null;
+  if (estMatch) return estMatch;
+  return resolveInvoiceProofForVisit(visit, invByCust.get(custKey) || [], propsByCust.get(custKey) || [], addr);
+}
+
 function isVisitMonthlyLane(row) {
   if (!row) return true;
   if (String(row.billing_mode || '').toLowerCase() === 'monthly') return true;
   return resolveBillingLane(row).mode === 'monthly_membership';
 }
 
-async function processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, serviceIndex, database, runId, dryRun = false }) {
+async function processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, serviceIndex, parentById, database, runId, dryRun = false }) {
   if (visitPriceDecisionRecorded(visit)) return 'skip';
   if (hasAuthoritativeZeroPrice(visit.estimated_price, visit.primary_line_price)) return 'skip';
   if (isVisitMonthlyLane(visit)) return 'skip';
-  const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust, serviceIndex);
+  const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust, serviceIndex, { parentById });
   if (!resolved || !(resolved.proof.amount > 0)) return 'skip';
   const currentPrice = money(visit.estimated_price);
   if (currentPrice != null && Math.abs(currentPrice - resolved.proof.amount) < 0.01) return 'skip';
@@ -459,6 +527,21 @@ async function processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, 
   }, { trx: database, run_id: runId });
 
   return res.inserted ? 'created' : 'duplicate';
+}
+
+async function loadSeriesParentsById(database, visits) {
+  const parentIds = [...new Set(
+    visits.filter((v) => !v.source_estimate_id && v.recurring_parent_id).map((v) => v.recurring_parent_id),
+  )];
+  if (!parentIds.length) return new Map();
+  const rows = await database('scheduled_services')
+    .whereIn('id', parentIds)
+    .select(
+      'id', 'customer_id', 'property_id', 'service_id', 'service_key_snapshot',
+      'source_estimate_id', 'service_address_line1', 'service_address_line2',
+      'service_address_city', 'service_address_zip',
+    );
+  return new Map((rows || []).map((r) => [String(r.id), r]));
 }
 
 async function scanBasePriceFixProposals({ runId = null, database = db, now = new Date(), dryRun = false } = {}) {
@@ -499,12 +582,18 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       's.id',
       's.customer_id',
       's.property_id',
+      's.service_id',
+      's.recurring_parent_id',
       's.scheduled_date',
       's.service_type',
       's.service_key_snapshot',
       's.source_estimate_id',
       's.is_recurring',
       's.recurring_pattern',
+      's.service_address_line1',
+      's.service_address_line2',
+      's.service_address_city',
+      's.service_address_zip',
       's.estimated_price',
       's.primary_line_price',
       's.line_discount_id',
@@ -521,18 +610,22 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       'c.billing_mode',
       'c.waveguard_tier',
       'c.monthly_rate',
+      'c.address_line1',
+      'c.address_line2',
+      'c.city',
+      'c.zip',
     );
 
   if (!Array.isArray(visits) || !visits.length) return { created: 0, would_create: 0, duplicates: 0, errors: 0, scanned: 0 };
 
   const custIds = [...new Set(visits.map((v) => String(v.customer_id)))];
-  const [estimates, paidInvoices, activeProps, catalog] = await Promise.all([
+  const [estimates, paidInvoices, activeProps, catalog, parentById] = await Promise.all([
     database('estimates')
       .whereIn('customer_id', custIds)
       .where('status', 'accepted')
       .orderBy('accepted_at', 'desc')
       .orderBy('created_at', 'desc')
-      .select('id', 'customer_id', 'property_id', 'estimate_data', 'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier'),
+      .select('id', 'customer_id', 'property_id', 'address', 'estimate_data', 'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier'),
     database('invoices as pi')
       .leftJoin('service_records as psr', 'psr.id', 'pi.service_record_id')
       .leftJoin('scheduled_services as pss', function joinSourceVisit() {
@@ -547,6 +640,10 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       .select(
         'pi.id', 'pi.customer_id', 'pi.line_items', 'pi.discount_amount', 'pi.subtotal', 'pi.total',
         'pss.property_id as property_id',
+        'pss.service_address_line1 as src_address_line1',
+        'pss.service_address_line2 as src_address_line2',
+        'pss.service_address_city as src_address_city',
+        'pss.service_address_zip as src_address_zip',
         'pss.service_key_snapshot as src_service_key',
         'psvc.service_key as src_catalog_service_key',
         'pss.service_type as src_service_type',
@@ -561,6 +658,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       'id', 'service_key', 'name', 'short_name', 'category',
       'billing_type', 'frequency', 'visits_per_year', 'default_duration_minutes',
     ),
+    loadSeriesParentsById(database, visits),
   ]);
 
   const { indexServicesForSchedule } = require('../../routes/admin-customers')._private;
@@ -577,7 +675,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
   for (const visit of visits) {
     try {
       const status = await processVisitPriceFix(visit, {
-        estByCust, invByCust, propsByCust, serviceIndex, database, runId, dryRun,
+        estByCust, invByCust, propsByCust, serviceIndex, parentById, database, runId, dryRun,
       });
       if (status === 'created') created += 1;
       else if (status === 'would_create') wouldCreate += 1;
@@ -617,7 +715,8 @@ async function lockVisitNoWait(trx, visitId) {
       .noWait()
       .first(
         'id', 'customer_id', 'property_id', 'service_id', 'service_type', 'service_key_snapshot',
-        'source_estimate_id', 'is_recurring', 'recurring_pattern', 'scheduled_date', 'status',
+        'source_estimate_id', 'recurring_parent_id', 'is_recurring', 'recurring_pattern', 'scheduled_date', 'status',
+        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
         'estimated_price', 'primary_line_price',
         'line_discount_id', 'line_discount_type', 'line_discount_name', 'line_discount_amount', 'line_discount_dollars',
         'discount_id', 'discount_type', 'discount_name', 'discount_amount', 'discount_dollars',
@@ -676,7 +775,7 @@ function isRecordedProofStillLive(evidence, estimates, invoices) {
 }
 
 async function fetchPriceProofBundleUnderLock(trx, visit) {
-  const [catalog, estimates, paidInvoices, activeProps] = await Promise.all([
+  const [catalog, estimates, paidInvoices, activeProps, parentRow] = await Promise.all([
     trx('services').select(
       'id', 'service_key', 'name', 'short_name', 'category',
       'billing_type', 'frequency', 'visits_per_year', 'default_duration_minutes',
@@ -685,7 +784,7 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
       .where({ customer_id: visit.customer_id, status: 'accepted' })
       .orderBy('accepted_at', 'desc')
       .orderBy('created_at', 'desc')
-      .select('id', 'customer_id', 'property_id', 'estimate_data', 'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier'),
+      .select('id', 'customer_id', 'property_id', 'address', 'estimate_data', 'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier'),
     trx('invoices as pi')
       .leftJoin('service_records as psr', 'psr.id', 'pi.service_record_id')
       .leftJoin('scheduled_services as pss', function joinPaidSourceVisit() {
@@ -699,6 +798,10 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
       .select(
         'pi.id', 'pi.customer_id', 'pi.line_items', 'pi.discount_amount', 'pi.subtotal', 'pi.total',
         'pss.property_id as property_id',
+        'pss.service_address_line1 as src_address_line1',
+        'pss.service_address_line2 as src_address_line2',
+        'pss.service_address_city as src_address_city',
+        'pss.service_address_zip as src_address_zip',
         'pss.service_key_snapshot as src_service_key',
         'psvc.service_key as src_catalog_service_key',
         'pss.service_type as src_service_type',
@@ -708,8 +811,18 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
     trx('customer_properties')
       .where({ customer_id: visit.customer_id, active: true })
       .select('id', 'customer_id'),
+    !visit.source_estimate_id && visit.recurring_parent_id
+      ? trx('scheduled_services')
+        .where({ id: visit.recurring_parent_id })
+        .first(
+          'id', 'customer_id', 'property_id', 'service_id', 'service_key_snapshot',
+          'source_estimate_id', 'service_address_line1', 'service_address_line2',
+          'service_address_city', 'service_address_zip',
+        )
+      : null,
   ]);
-  return { catalog: catalog || [], estimates, paidInvoices, activeProps };
+  const parentById = parentRow ? new Map([[String(parentRow.id), parentRow]]) : new Map();
+  return { catalog: catalog || [], estimates, paidInvoices, activeProps, parentById };
 }
 
 async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurrent, targetPrice, today) {
@@ -717,6 +830,7 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
   const [customer, existingInvoice, paidAddon] = await Promise.all([
     trx('customers').where({ id: visit.customer_id }).first(
       'id', 'active', 'deleted_at', 'churned_at', 'billing_mode', 'waveguard_tier', 'monthly_rate',
+      'address_line1', 'address_line2', 'city', 'zip',
     ),
     trx('invoices as inv')
       .leftJoin('service_records as sr', 'sr.id', 'inv.service_record_id')
@@ -731,7 +845,7 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
   ]);
   if (!isCustomerEligibleForPriceFix(customer) || existingInvoice || paidAddon) return false;
 
-  const { catalog, estimates, paidInvoices, activeProps } = await fetchPriceProofBundleUnderLock(trx, visit);
+  const { catalog, estimates, paidInvoices, activeProps, parentById } = await fetchPriceProofBundleUnderLock(trx, visit);
   const evidence = parseJson(proposal.evidence, {});
   if (!isRecordedProofStillLive(evidence, estimates, paidInvoices)) return false;
   const { indexServicesForSchedule } = require('../../routes/admin-customers')._private;
@@ -742,6 +856,7 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
     buildVisitIndexByCustomer(paidInvoices || []),
     buildVisitIndexByCustomer(activeProps || []),
     indexServicesForSchedule(catalog),
+    { parentById, customerAddr: customerAddressForVisit(visit, customer) },
   );
   return Boolean(resolved && money(resolved.proof.amount) === targetPrice);
 }

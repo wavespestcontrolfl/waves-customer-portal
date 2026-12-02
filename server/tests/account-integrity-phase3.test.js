@@ -481,6 +481,45 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         recurringPattern: 'quarterly',
       });
       expect(partialPlusMultiUnit).toBeNull();
+
+      const zeroAmountMismatch = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [
+          { description: 'Quarterly Pest Control', quantity: 1, unitPrice: 95, amount: 0 },
+        ],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'quarterly',
+      });
+      expect(zeroAmountMismatch).toBeNull();
+
+      const { buildIdempotencyKey: realBuildKey } = jest.requireActual('../services/data-hygiene/proposal-store');
+      const keyNullBefore = realBuildKey({
+        rule_id: integrityPhase3.RULE_PRICE_FIX,
+        rule_version: 'v1',
+        resource_type: 'scheduled_service',
+        resource_id: 'v1',
+        scope_type: 'customer',
+        scope_id: 'c1',
+        field: 'estimated_price',
+        current_value: null,
+        proposed_value: 95,
+        source: 'cross-record-backfill',
+        evidence: { evidence_source_type: 'accepted_estimate', evidence_source_id: 'est-1' },
+      });
+      const keyChangedBefore = realBuildKey({
+        rule_id: integrityPhase3.RULE_PRICE_FIX,
+        rule_version: 'v1',
+        resource_type: 'scheduled_service',
+        resource_id: 'v1',
+        scope_type: 'customer',
+        scope_id: 'c1',
+        field: 'estimated_price',
+        current_value: 50,
+        proposed_value: 95,
+        source: 'cross-record-backfill',
+        evidence: { evidence_source_type: 'accepted_estimate', evidence_source_id: 'est-1' },
+      });
+      expect(keyNullBefore).not.toBe(keyChangedBefore);
     });
 
     it('uses canonical accepted net pricing from estimates, rejects invoice-level discounts on scan/apply, and previews dryRun without writes', async () => {
@@ -825,6 +864,225 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         now: new Date('2026-12-02T14:00:00Z'),
       });
       expect(zeroApplyRes.outcome).toBe('stale');
+
+      const parentRow = {
+        id: 'parent-1',
+        customer_id: 'c4',
+        property_id: 'prop-4',
+        service_id: 'svc-1',
+        service_key_snapshot: 'pest_control_quarterly',
+        source_estimate_id: 'est-old',
+      };
+      const childVisit = {
+        ...visit1,
+        id: 'v-child',
+        customer_id: 'c4',
+        property_id: 'prop-4',
+        recurring_parent_id: 'parent-1',
+        source_estimate_id: null,
+      };
+      const estNew = {
+        id: 'est-new',
+        customer_id: 'c4',
+        property_id: 'prop-4',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'pest_control_quarterly',
+                name: 'Quarterly Pest Control',
+                visitsPerYear: 4,
+                perApp: 120,
+                annualBeforeDiscount: 480,
+                annualAfterDiscount: 480,
+                frequency: 'quarterly',
+              }],
+            },
+          },
+        },
+      };
+      const estOld = {
+        id: 'est-old',
+        customer_id: 'c4',
+        property_id: 'prop-4',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'pest_control_quarterly',
+                name: 'Quarterly Pest Control',
+                visitsPerYear: 4,
+                perApp: 85,
+                annualBeforeDiscount: 340,
+                annualAfterDiscount: 340,
+                frequency: 'quarterly',
+              }],
+            },
+          },
+        },
+      };
+      mockUpsertProposal.mockClear();
+      const parentScanDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([childVisit]);
+        if (table === 'scheduled_services' || table === 'scheduled_services as sp') return makeChain([parentRow]);
+        if (table === 'estimates') return makeChain([estNew, estOld]);
+        if (table === 'customer_properties') return makeChain([{ id: 'prop-4', customer_id: 'c4' }]);
+        if (table === 'services') return makeChain(catalog);
+        return makeChain([]);
+      });
+      const parentScan = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-parent',
+        database: parentScanDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(parentScan.created).toBe(1);
+      expect(mockUpsertProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ resource_id: 'v-child', proposed_value: 85 }),
+        expect.any(Object),
+      );
+
+      const buildChildApplyTrx = () => {
+        const trx = Object.assign(
+          jest.fn((table) => {
+            if (table === 'scheduled_services') {
+              return {
+                where: jest.fn((cond) => {
+                  const matchedRow = cond?.id === 'parent-1' ? parentRow : childVisit;
+                  return {
+                    forUpdate: jest.fn(() => ({
+                      noWait: jest.fn(() => ({ first: jest.fn(async () => matchedRow) })),
+                    })),
+                    first: jest.fn(async () => matchedRow),
+                    update: jest.fn(async () => 1),
+                  };
+                }),
+              };
+            }
+            if (table === 'customers') return makeChain([], { id: 'c4', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+            if (table === 'invoices as inv' || table === 'scheduled_service_addons' || table === 'invoices as pi') return makeChain([], null);
+            if (table === 'estimates') return makeChain([estNew, estOld]);
+            if (table === 'customer_properties') return makeChain([{ id: 'prop-4', customer_id: 'c4' }]);
+            if (table === 'services') return makeChain(catalog);
+            if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p-child', status: 'done' }]);
+            return makeChain([]);
+          }),
+          { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(trx) },
+        );
+        return trx;
+      };
+      const childNewerRejected = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: buildChildApplyTrx(),
+        proposal: {
+          id: 'p-child-new',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-child',
+          scope_id: 'c4',
+          current_value: null,
+          proposed_value: 120,
+          evidence: { proof_source: 'accepted_estimate', proof_id: 'est-new', property_id: 'prop-4' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(childNewerRejected.outcome).toBe('stale');
+
+      const childOldAccepted = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: buildChildApplyTrx(),
+        proposal: {
+          id: 'p-child-old',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-child',
+          scope_id: 'c4',
+          current_value: null,
+          proposed_value: 85,
+          evidence: { proof_source: 'accepted_estimate', proof_id: 'est-old', property_id: 'prop-4' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(childOldAccepted.outcome).toBe('applied');
+
+      const addrMismatchVisit = {
+        ...visit1,
+        id: 'v-addr',
+        customer_id: 'c5',
+        property_id: 'prop-5',
+        source_estimate_id: 'est-other-addr',
+        service_address_line1: '100 Main St',
+        service_address_city: 'Sarasota',
+        service_address_zip: '34236',
+      };
+      const estOtherAddr = {
+        id: 'est-other-addr',
+        customer_id: 'c5',
+        property_id: null,
+        address: '999 Other Rd, Bradenton, FL 34205',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'pest_control_quarterly',
+                name: 'Quarterly Pest Control',
+                visitsPerYear: 4,
+                perApp: 95,
+                annualBeforeDiscount: 380,
+                annualAfterDiscount: 380,
+                frequency: 'quarterly',
+              }],
+            },
+          },
+        },
+      };
+      const addrScanDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([addrMismatchVisit]);
+        if (table === 'estimates') return makeChain([estOtherAddr]);
+        if (table === 'customer_properties') return makeChain([{ id: 'prop-5', customer_id: 'c5' }]);
+        if (table === 'services') return makeChain(catalog);
+        return makeChain([]);
+      });
+      const addrScan = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-addr',
+        database: addrScanDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(addrScan.created).toBe(0);
+
+      const addrApplyTrx = Object.assign(
+        jest.fn((table) => {
+          if (table === 'scheduled_services') {
+            return {
+              where: jest.fn(() => ({
+                forUpdate: jest.fn(() => ({
+                  noWait: jest.fn(() => ({ first: jest.fn(async () => addrMismatchVisit) })),
+                })),
+              })),
+            };
+          }
+          if (table === 'customers') return makeChain([], { id: 'c5', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+          if (table === 'invoices as inv' || table === 'scheduled_service_addons' || table === 'invoices as pi') return makeChain([], null);
+          if (table === 'estimates') return makeChain([estOtherAddr]);
+          if (table === 'customer_properties') return makeChain([{ id: 'prop-5', customer_id: 'c5' }]);
+          if (table === 'services') return makeChain(catalog);
+          if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p-addr', status: 'stale' }]);
+          return makeChain([]);
+        }),
+        { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(addrApplyTrx) },
+      );
+      const addrApplyRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: addrApplyTrx,
+        proposal: {
+          id: 'p-addr',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-addr',
+          scope_id: 'c5',
+          current_value: null,
+          proposed_value: 95,
+          evidence: { proof_source: 'accepted_estimate', proof_id: 'est-other-addr', property_id: 'prop-5' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(addrApplyRes.outcome).toBe('stale');
     });
 
     it('refuses price-fix apply when gate is off and applies cleanly when gate is on and unbilled', async () => {
