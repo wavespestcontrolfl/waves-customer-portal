@@ -23,7 +23,7 @@ const GRADUATION_TARGET_REVIEWS = 50;
 const GRADUATION_MIN_APPROVAL_PCT = 95;
 const MAX_EXCEPTIONS = 5;
 
-const EXCLUDED_VISIT_STATUSES = Object.freeze(['cancelled', 'canceled', 'rescheduled']);
+const EXCLUDED_VISIT_STATUSES = Object.freeze(['cancelled', 'canceled', 'rescheduled', 'skipped']);
 
 function monThuRangeForDate(dateEt) {
   const [y, m, d] = String(dateEt).split('-').map(Number);
@@ -153,14 +153,17 @@ function summarizeGraduationDecisions(rows) {
   return [...buckets.values()]
     .map((b) => {
       const reviewed = b.accepted + b.corrected;
-      const approvalPct = reviewed > 0 ? Math.round((b.accepted / reviewed) * 1000) / 10 : null;
+      const rawApprovalPct = reviewed > 0 ? (b.accepted / reviewed) * 100 : null;
+      const approvalPct = rawApprovalPct !== null ? Math.round(rawApprovalPct * 10) / 10 : null;
       return {
         ...b,
         reviewed,
         targetReviews: GRADUATION_TARGET_REVIEWS,
         approvalPct,
         targetApprovalPct: GRADUATION_MIN_APPROVAL_PCT,
-        ready: reviewed >= GRADUATION_TARGET_REVIEWS && approvalPct !== null && approvalPct >= GRADUATION_MIN_APPROVAL_PCT,
+        ready: reviewed >= GRADUATION_TARGET_REVIEWS
+          && rawApprovalPct !== null
+          && rawApprovalPct >= GRADUATION_MIN_APPROVAL_PCT,
       };
     })
     .sort((a, b) => b.reviewed - a.reviewed);
@@ -191,7 +194,7 @@ function formatAlertException(row) {
   return {
     source: 'admin_alert',
     title: row.title || meta.area || 'Admin alert',
-    detail: row.message || null,
+    detail: row.body || null,
     severity: meta.severity || 'needs-you',
     link: row.link || '/admin/agents',
     createdAt: row.created_at || null,
@@ -201,11 +204,12 @@ function formatAlertException(row) {
 async function loadOpenExceptions(database, erroredRuns = []) {
   const alertRows = await database('notifications')
     .where({ recipient_type: 'admin' })
+    .whereNull('done_at')
     .whereRaw("metadata->>'autoCleared' IS DISTINCT FROM 'true'")
     .whereRaw("metadata->>'severity' IN ('broken', 'needs-you')")
     .orderBy('created_at', 'desc')
     .limit(MAX_EXCEPTIONS)
-    .select('id', 'title', 'message', 'link', 'metadata', 'created_at');
+    .select('id', 'title', 'body', 'link', 'metadata', 'created_at');
 
   const items = [
     ...erroredRuns.map(formatRunException),
@@ -295,6 +299,7 @@ async function postMorningCeoBrief({ database = db, now = new Date() } = {}) {
     doneWhen: 'ceo_brief_reviewed',
     who: 'person',
   }, {
+    fyiRow: true,
     detail: brief.detailText,
     dedupeKey: `ceo-brief:${brief.briefDate}`,
     dedupeOpenOnly: false,
