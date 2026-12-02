@@ -2144,4 +2144,69 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     });
     expect(remaining.map((s) => s.techId)).toEqual(['tech-b']);
   });
+
+  test('Codex Round 17: starts deferred Pick-Link deadlines from 07:30 ET release time and blocks outdoor public make-room slots inside weather holds', async () => {
+    // 1. Evening commit at 8:15 PM ET (LATE_EVENING_ET = 2026-12-02T01:15:00Z -> next 07:30 ET = 2026-12-02T12:30:00Z)
+    // computes pickBy from 2026-12-02T12:30:00Z (giving full 24h until 2026-12-03T12:30:00Z)
+    const stop = makeStop({ id: 'svc-r17-eve', scheduled_date: '2026-12-01', is_recurring: true });
+    const conn = makeFakeConn();
+    const expectedReleaseIso = '2026-12-02T12:30:00.000Z';
+    const expectedPickByIso = '2026-12-03T12:30:00.000Z';
+    const pickDatesSpy = jest.fn((clock) => ({
+      dueDate: '2026-12-09',
+      pickBy: new Date(clock.getTime() + 24 * 60 * 60 * 1000),
+    }));
+    const writeHandOffSpy = jest.fn(async () => ({ ok: true, locked: stop }));
+    const renderPickSpy = jest.fn(async ({ now: renderNow, pickBy }) => `Pick by ${pickBy.toISOString()} (sent ${renderNow.toISOString()})`);
+
+    const res = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r17-eve',
+      moves: [],
+      sendPickLinkIds: ['svc-r17-eve'],
+      notifyCustomer: true,
+      now: LATE_EVENING_ET,
+      conn,
+      deps: {
+        rainOut: {
+          MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+          PICK_TEMPLATE_KEY: 'rain_out_pick_v1',
+          customerPickOffer: async () => ({ available: true }),
+          pickDates: pickDatesSpy,
+          preparePickText: async () => ({ ok: true, templateBody: 'Pick a day' }),
+          writeHandOff: writeHandOffSpy,
+          afterHandOffCommit: async () => {},
+          renderPickBody: renderPickSpy,
+          fitPickBody: (b) => b,
+        },
+        buildRescheduleLink: async () => ({ url: 'https://wavespestcontrol.com/l/r17' }),
+        loadDayStops: async () => [stop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(res.deferredSmsCount).toBe(1);
+    expect(pickDatesSpy).toHaveBeenCalledWith(new Date(expectedReleaseIso));
+    expect(writeHandOffSpy.mock.calls[0][0].pickBy.toISOString()).toBe(expectedPickByIso);
+    expect(renderPickSpy.mock.calls[0][0].now.toISOString()).toBe(expectedReleaseIso);
+    expect(renderPickSpy.mock.calls[0][0].pickBy.toISOString()).toBe(expectedPickByIso);
+    expect(conn._smsInserts[0].scheduled_for.toISOString()).toBe(expectedReleaseIso);
+
+    // 2. Public /book bookingMakeRoomAdmit rejects outdoor make-room slots overlapping an active morning weather hold
+    const { bookingMakeRoomAdmit } = require('../routes/booking')._internals;
+    const holds = [{ date: '2026-12-01', technicianId: 'tech-1', startMin: 8 * 60, endMin: 13 * 60 }];
+    const admit = bookingMakeRoomAdmit({
+      today: new Date('2026-11-30T15:00:00Z'),
+      duration: 60,
+      config: { dayStartHour: 8, dayEndHour: 18 },
+      shiftOf: () => null,
+      selfServeNotice: false,
+      outdoorHolds: holds,
+    });
+    expect(admit({ date: '2026-12-01', windowStart: '09:00', techId: 'tech-1' })).toBe(false);
+    expect(admit({ date: '2026-12-01', windowStart: '14:00', techId: 'tech-1' })).toBe(true);
+    expect(admit({ date: '2026-12-01', windowStart: '09:00', techId: 'tech-2' })).toBe(true);
+  });
 });

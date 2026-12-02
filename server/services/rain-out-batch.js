@@ -270,7 +270,8 @@ async function resolvePickEligibility(stop, { isFutureDate, now, rainOut }) {
   if (stop.memberIds.length > 1 || stop.anchor.visit_id) {
     return { pickLinkEligible: false, pickLinkUnavailableReason: 'grouped_stop' };
   }
-  const offer = await rainOut.customerPickOffer(stop.anchor, now);
+  const pickClock = isInsideBatchTextWindow(now) ? now : nextBatchTextReleaseET(now);
+  const offer = await rainOut.customerPickOffer(stop.anchor, pickClock);
   return {
     pickLinkEligible: offer?.available === true,
     pickLinkUnavailableReason: offer?.available === true ? null : (offer?.unavailableReason || 'pick_unavailable'),
@@ -930,9 +931,11 @@ async function deliverDeferredOrImmediatePickText({
   job, reasonCode, templateBody, now, pickBy, dueDate, actorUserId, batchKey, conn, rainOut,
   sendFn = sendCustomerMessage, buildLinkFn = buildRescheduleLink, claimCommit = null,
 }) {
-  const body = await buildPickLinkBody({ job, reasonCode, templateBody, now, pickBy, rainOut, buildLinkFn });
+  const insideWindow = isInsideBatchTextWindow(now);
+  const releaseAt = insideWindow ? now : nextBatchTextReleaseET(now);
+  const body = await buildPickLinkBody({ job, reasonCode, templateBody, now: releaseAt, pickBy, rainOut, buildLinkFn });
   if (!body) return { sent: false, deferred: false, reason: 'pick_text_unavailable' };
-  if (isInsideBatchTextWindow(now)) {
+  if (insideWindow) {
     const res = await sendFn({
       to: job.phone,
       body,
@@ -966,7 +969,7 @@ async function deliverDeferredOrImmediatePickText({
     customer: { id: job.customer_id, phone: job.phone },
     serviceId: job.id,
     body,
-    scheduledFor: nextBatchTextReleaseET(now),
+    scheduledFor: releaseAt,
     messageType: rainOut.PICK_TEMPLATE_KEY,
     templateKey: rainOut.PICK_TEMPLATE_KEY,
     reasonCode,
@@ -1036,11 +1039,14 @@ async function safeDeliverPickText(args) {
 }
 
 async function executeDurablePickLink({
-  job, reasonCode, actorUserId, batchKey, deliveryNow, readNow, conn, rainOut,
+  job, reasonCode, actorUserId, batchKey, deliveryNow, pickClock, readNow, conn, rainOut,
   onPickWritten, getClaimCommit, sendFn, buildLinkFn,
 }) {
-  const { dueDate, pickBy } = rainOut.pickDates(deliveryNow);
-  const prepared = await rainOut.preparePickText({ service: job, reasonCode, now: deliveryNow, pickBy });
+  // Start the 24-hour Pick-Link deadline from the planned text release time
+  // (07:30 ET next morning for evening/early-morning commits) so the customer
+  // always receives the full promised 24-hour window after their text arrives.
+  const { dueDate, pickBy } = rainOut.pickDates(pickClock);
+  const prepared = await rainOut.preparePickText({ service: job, reasonCode, now: pickClock, pickBy });
   if (!prepared?.ok) return { ok: false, id: String(job.id), reason: prepared?.reason || 'pick_prepare_failed' };
   const written = await rainOut.writeHandOff({
     service: job, dueDate, pickBy, initiatedBy: 'admin', reasonCode, requireAssignedTechnicianId: null, now: deliveryNow,
@@ -1070,12 +1076,13 @@ async function executePickLinkStop({
   }
   const readNow = typeof getNow === 'function' ? getNow : () => now;
   const deliveryNow = readNow();
-  const offer = await rainOut.customerPickOffer(job, deliveryNow);
+  const pickClock = isInsideBatchTextWindow(deliveryNow) ? deliveryNow : nextBatchTextReleaseET(deliveryNow);
+  const offer = await rainOut.customerPickOffer(job, pickClock);
   if (!offer?.available) {
     return { ok: false, id: String(job.id), reason: 'pick_link_ineligible', detail: offer?.unavailableReason || null };
   }
   return executeDurablePickLink({
-    job, reasonCode, actorUserId, batchKey, deliveryNow, readNow, conn, rainOut,
+    job, reasonCode, actorUserId, batchKey, deliveryNow, pickClock, readNow, conn, rainOut,
     onPickWritten, getClaimCommit, sendFn, buildLinkFn,
   });
 }

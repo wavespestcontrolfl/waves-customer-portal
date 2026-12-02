@@ -1961,8 +1961,12 @@ function resolveMakeRoomFunnelSeedDate(offerFunnel, funneledCandidates) {
   return funneledCandidates.some((c) => offerFunnel.days.has(c.date)) ? null : funneledCandidates[0].date;
 }
 
-function bookingMakeRoomAdmit({ today, duration, config, shiftOf, selfServeNotice, timeOfDay = 'any', technicianId = null, offerFunnel = null, funnelSeedDate = null }) {
+function bookingMakeRoomAdmit({
+  today, duration, config, shiftOf, selfServeNotice, timeOfDay = 'any', technicianId = null,
+  offerFunnel = null, funnelSeedDate = null, outdoorHolds = [],
+}) {
   const { dayStartMin, dayEndMin } = bookingSlotWindow(config || {});
+  const { slotBlockedByOutdoorHold } = require('../services/scheduling/rain-outdoor-hold');
   const fmtMin = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
   return (slot) => {
     if (!slot) return false;
@@ -1976,8 +1980,25 @@ function bookingMakeRoomAdmit({ today, duration, config, shiftOf, selfServeNotic
     if (selfServeNotice && violatesSelfServeNotice({ date: slot.date, startTime: fmtMin(startMin) }, today)) return false;
     if (!inTimeOfDay(fmtMin(startMin), timeOfDay)) return false;
     if (!makeRoomFunnelAllows(slot, offerFunnel, funnelSeedDate)) return false;
+    if (outdoorHolds.length && slotBlockedByOutdoorHold(outdoorHolds, { date: slot.date, technicianId: slot.techId, startMin, endMin })) return false;
     return true;
   };
+}
+
+function makeRoomOutdoorServiceTypes({ serviceKey, serviceIdentity, serviceLabels }) {
+  if (Array.isArray(serviceLabels) && serviceLabels.length) {
+    return serviceLabels.map((label) => ({ name: label, serviceKey: null }));
+  }
+  const id = serviceIdentity || {};
+  const name = id.name || id.service_type || id.serviceType || serviceKey || '';
+  const key = id.key || null;
+  return (name || key) ? [{ name, serviceKey: key }] : [];
+}
+
+async function loadOutdoorHoldsForBookingMakeRoom({ serviceKey, serviceIdentity, serviceLabels, conn = db }) {
+  const { loadOutdoorHoldsForBooking } = require('../services/scheduling/rain-outdoor-hold');
+  const serviceTypes = makeRoomOutdoorServiceTypes({ serviceKey, serviceIdentity, serviceLabels });
+  return loadOutdoorHoldsForBooking({ customerFacing: true, serviceTypes }, { conn });
 }
 
 function bookingMakeRoomPlacement({ lat, lng, duration, candidateExpectedMinutes, excludeServiceIds = [], lineRanking = null, conn = db }) {
@@ -2150,6 +2171,11 @@ async function maybeAddBookingMakeRoomSlot(opts) {
   const excludeServiceIds = opts.excludeServiceIds || [];
   let timer;
   try {
+    const outdoorHolds = await loadOutdoorHoldsForBookingMakeRoom({
+      serviceKey: opts.serviceKey,
+      serviceIdentity: opts.serviceIdentity,
+      serviceLabels: opts.serviceLabels,
+    });
     const result = await Promise.race([
       runBookingMakeRoomSearch({
         targetStart,
@@ -2168,7 +2194,7 @@ async function maybeAddBookingMakeRoomSlot(opts) {
         admit: bookingMakeRoomAdmit({
           today: opts.today, duration: opts.duration, config: opts.config, shiftOf: opts.shiftOf,
           selfServeNotice: opts.selfServeNotice, timeOfDay: opts.timeOfDay, technicianId: opts.technicianId,
-          offerFunnel: opts.offerFunnel, funnelSeedDate: opts.funnelSeedDate || null,
+          offerFunnel: opts.offerFunnel, funnelSeedDate: opts.funnelSeedDate || null, outdoorHolds,
         }),
         placement: bookingMakeRoomPlacement({
           lat: opts.lat, lng: opts.lng, duration: opts.duration,
@@ -2259,11 +2285,12 @@ async function maybeApplyBookingMakeRoom(trx, {
   if (bookingMakeRoomMode() !== 'on' || capacityEnabled() || !techId || bookingLat == null || bookingLng == null) {
     throw Object.assign(new Error('That time slot was just taken. Please pick another.'), { statusCode: 409, isOperational: true, code: 'SLOT_TAKEN' });
   }
-  const [shiftOf, routeDayZone] = await Promise.all([
+  const serviceIdentity = resolvedServiceType ? { serviceType: resolvedServiceType } : null;
+  const [shiftOf, routeDayZone, outdoorHolds] = await Promise.all([
     loadTechShifts(trx),
     resolveZoneRouteDaySlug({ lat: bookingLat, lng: bookingLng, conn: trx }),
+    loadOutdoorHoldsForBookingMakeRoom({ serviceKey, serviceIdentity, conn: trx }),
   ]);
-  const serviceIdentity = resolvedServiceType ? { serviceType: resolvedServiceType } : null;
   const enforceSelfServe = true;
   const { applyMakeRoomAtConfirm } = require('../services/scheduling/booking-make-room-accept');
   const applied = await applyMakeRoomAtConfirm(trx, {
@@ -2276,7 +2303,7 @@ async function maybeApplyBookingMakeRoom(trx, {
     prospectiveService: bookingProspectiveService({ serviceKey, serviceIdentity }),
     capabilityRows: bookingCapabilityRows({ serviceIdentity }),
     zoneSlug: routeDayZone,
-    admit: bookingMakeRoomAdmit({ today: new Date(), duration, config, shiftOf, selfServeNotice: enforceSelfServe, technicianId: techId }),
+    admit: bookingMakeRoomAdmit({ today: new Date(), duration, config, shiftOf, selfServeNotice: enforceSelfServe, technicianId: techId, outdoorHolds }),
     placement: bookingMakeRoomPlacement({ lat: bookingLat, lng: bookingLng, duration, candidateExpectedMinutes: expectedMinutes, conn: trx }),
   });
   if (!applied?.applied) {
