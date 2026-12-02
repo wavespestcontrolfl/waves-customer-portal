@@ -6,7 +6,7 @@ const { buildTreeShrubOutline, estimateHasTreeShrubService } = require('./tree-s
 const { buildMosquitoOutline, mosquitoProgramRow } = require('./mosquito-service-outline');
 const { normalizePropertyType } = require('./pricing-engine/commercial-helpers');
 const { isCommercialServiceRow } = require('./self-booking-plan-sync');
-const { qualifyingKeysForRow } = require('./waveguard-existing-services');
+const { ownershipKeysForRow } = require('./waveguard-existing-services');
 
 const SUPPORTED_PROGRAM_GUIDE_LINES = Object.freeze([
   'lawn_care',
@@ -77,25 +77,52 @@ async function hasCommercialServiceForLine(db, customerId, serviceLine, property
   }
   const rows = await query.catch(() => []);
   return (rows || []).some((row) => {
-    const commercial = isCommercialServiceRow({
+    const normalizedRow = {
       service_type: row.service_type,
       service_key: row.catalog_service_key,
       service_name: row.catalog_service_name,
-    });
-    if (!commercial) return false;
-    const families = qualifyingKeysForRow(row);
-    return !families.length || families.includes(serviceLine);
+    };
+    if (!isCommercialServiceRow(normalizedRow)) return false;
+    return ownershipKeysForRow(normalizedRow).includes(serviceLine);
   });
 }
 
-async function loadCustomerEstimateHints(db, customerId) {
-  const rows = await db('estimates')
-    .where({ customer_id: customerId })
+function normalizeAddrPart(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function estimateAddressMatchesProperty(estimate, property) {
+  if (!property) return true;
+  const propStreet = normalizeAddrPart(property.address_line1);
+  if (!propStreet) return false;
+  const data = parseEstimateData(estimate);
+  const estAddress = normalizeAddrPart(
+    estimate.address || data.proposal?.propertyAddress || data.property?.formattedAddress,
+  );
+  if (!estAddress || !estAddress.includes(propStreet)) return false;
+  const propCity = normalizeAddrPart(property.city);
+  return !propCity || estAddress.includes(propCity);
+}
+
+function estimateMatchesProperty(estimate, property) {
+  if (!property) return true;
+  if (estimate.property_id) return String(estimate.property_id) === String(property.id);
+  return estimateAddressMatchesProperty(estimate, property);
+}
+
+async function loadCustomerEstimateHints(db, customerId, property) {
+  let query = db('estimates').where({ customer_id: customerId });
+  if (property?.id) {
+    query = query.where(function scopeEstimateProp() {
+      this.where('property_id', property.id).orWhereNull('property_id');
+    });
+  }
+  const rows = await query
     .orderBy('accepted_at', 'desc')
     .orderBy('created_at', 'desc')
-    .limit(10)
+    .limit(25)
     .catch(() => []);
-  const list = Array.isArray(rows) ? rows : [];
+  const list = (Array.isArray(rows) ? rows : []).filter((e) => estimateMatchesProperty(e, property));
   return [
     ...list.filter((e) => e.status === 'accepted'),
     ...list.filter((e) => e.status !== 'accepted'),
@@ -251,7 +278,7 @@ async function buildPortalProgramGuide({ db, customer, serviceLine, propertyId =
     || await hasCommercialServiceForLine(db, customer.id, serviceLine, property?.id || null);
   if (commercial) return { available: false, reason: 'commercial_account' };
 
-  const estimates = await loadCustomerEstimateHints(db, customer.id);
+  const estimates = await loadCustomerEstimateHints(db, customer.id, property);
   const { estimate: matchedEstimate, data: matchedData } = findMatchingEstimate(estimates, serviceLine);
   const { proposal: _ignoredProposal, ...cleanData } = matchedData;
   const { estimateBase, propertyFields } = buildPropertyEstimateBase(customer, property);

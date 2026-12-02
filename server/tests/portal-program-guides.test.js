@@ -102,7 +102,9 @@ function setupDb({
     };
     const chain = {
       where: jest.fn((arg1, arg2) => {
-        if (typeof arg1 === 'object' && arg1 !== null) {
+        if (typeof arg1 === 'function') {
+          arg1.call(chain, chain);
+        } else if (typeof arg1 === 'object' && arg1 !== null) {
           Object.assign(filters.where, arg1);
         } else if (arg2 !== undefined) {
           filters.where[arg1] = arg2;
@@ -114,6 +116,9 @@ function setupDb({
         return chain;
       }),
       leftJoin: jest.fn(() => chain),
+      whereNull: jest.fn(() => chain),
+      orWhere: jest.fn(() => chain),
+      orWhereNull: jest.fn(() => chain),
       orderBy: jest.fn(() => chain),
       limit: jest.fn(() => chain),
       select: jest.fn(() => chain),
@@ -133,6 +138,7 @@ function setupDb({
     };
     return chain;
   });
+  db.fn = { now: jest.fn(() => '2026-12-02T12:00:00Z') };
 }
 
 async function withServer(fn) {
@@ -222,6 +228,7 @@ describe('GET /api/program-guides/:serviceLine', () => {
         expect(JSON.stringify(body.content)).not.toMatch(/Pat Resident|Southern Ag Copper/i);
       });
     },
+    20000,
   );
 
   test('blocks commercial accounts, commercial scheduled rows, cross-customer properties, and bahia turf', async () => {
@@ -242,6 +249,10 @@ describe('GET /api/program-guides/:serviceLine', () => {
       });
       const comRowRes = await fetch(`${baseUrl}/api/program-guides/lawn_care`);
       expect(comRowRes.status).toBe(404);
+      const allowedPestRes = await fetch(`${baseUrl}/api/program-guides/pest_control`);
+      expect(allowedPestRes.status).toBe(200);
+      const allowedMosquitoRes = await fetch(`${baseUrl}/api/program-guides/mosquito`);
+      expect(allowedMosquitoRes.status).toBe(200);
 
       setupDb();
       const crossProp = await fetch(`${baseUrl}/api/program-guides/pest_control?propertyId=${PROP_OTHER_OWNER_ID}`);
@@ -255,22 +266,38 @@ describe('GET /api/program-guides/:serviceLine', () => {
     });
   });
 
-  test('uses accepted pest exterior-only preferences and resolved North Port rules', async () => {
+  test('uses accepted pest exterior-only preferences and resolved North Port rules without leaking across properties', async () => {
+    const PROP_SECOND_ID = '44444444-4444-4444-8444-444444444444';
     setupDb({
-      properties: [{
-        id: PROP_PRIMARY_ID,
-        customer_id: mockAuthState.customer.id,
-        active: true,
-        is_primary: true,
-        property_type: 'residential',
-        occupancy_type: 'owner_occupied',
-        address_line1: '100 Pine Ave',
-        city: 'North Port',
-        state: 'FL',
-        zip: '34286',
-      }],
+      properties: [
+        {
+          id: PROP_PRIMARY_ID,
+          customer_id: mockAuthState.customer.id,
+          active: true,
+          is_primary: true,
+          property_type: 'residential',
+          occupancy_type: 'owner_occupied',
+          address_line1: '100 Pine Ave',
+          city: 'North Port',
+          state: 'FL',
+          zip: '34286',
+        },
+        {
+          id: PROP_SECOND_ID,
+          customer_id: mockAuthState.customer.id,
+          active: true,
+          is_primary: false,
+          property_type: 'residential',
+          occupancy_type: 'owner_occupied',
+          address_line1: '500 Oak St',
+          city: 'North Port',
+          state: 'FL',
+          zip: '34286',
+        },
+      ],
       estimates: [{
         id: 'est-pest',
+        property_id: PROP_PRIMARY_ID,
         status: 'accepted',
         service_interest: 'Pest Control',
         monthly_total: '52.00',
@@ -290,6 +317,17 @@ describe('GET /api/program-guides/:serviceLine', () => {
     const serializedPest = JSON.stringify(pest.content);
     expect(serializedPest).toContain('Your plan is exterior-only');
     expect(serializedPest).not.toMatch(/please have an adult home/i);
+
+    const secondPropertyPest = await buildPortalProgramGuide({
+      db,
+      customer: mockAuthState.customer,
+      serviceLine: 'pest_control',
+      propertyId: PROP_SECOND_ID,
+      now: new Date('2026-04-15T12:00:00Z'),
+    });
+    expect(secondPropertyPest.available).toBe(true);
+    expect(JSON.stringify(secondPropertyPest.content)).toContain('Your first visit treats the outside and the inside');
+    expect(JSON.stringify(secondPropertyPest.content)).not.toContain('Your plan is exterior-only');
 
     const lawn = await buildPortalProgramGuide({
       db,

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CalendarDays, X } from 'lucide-react';
 import { api } from '../../utils/api';
 import { COLORS as B, FONTS } from '../../theme-brand';
@@ -221,6 +222,17 @@ export default function ProgramGuideAction({
     ? () => { setOpen(false); onSwitchTab('documents'); }
     : null;
 
+  const dialog = open ? (
+    <ProgramGuideDialog
+      serviceId={serviceId}
+      state={state}
+      onRetry={() => setReloadNonce((n) => n + 1)}
+      onOpenDocuments={openDocuments}
+      onClose={() => setOpen(false)}
+      buttonStyle={buttonStyle}
+    />
+  ) : null;
+
   return (
     <>
       <button
@@ -233,16 +245,7 @@ export default function ProgramGuideAction({
         <span>Seasonal program guide</span>
       </button>
 
-      {open && (
-        <ProgramGuideDialog
-          serviceId={serviceId}
-          state={state}
-          onRetry={() => setReloadNonce((n) => n + 1)}
-          onOpenDocuments={openDocuments}
-          onClose={() => setOpen(false)}
-          buttonStyle={buttonStyle}
-        />
-      )}
+      {dialog && typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog}
     </>
   );
 }

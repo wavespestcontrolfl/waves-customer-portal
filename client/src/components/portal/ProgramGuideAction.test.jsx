@@ -92,14 +92,17 @@ describe('ProgramGuideAction', () => {
 
     const onSwitchTab = vi.fn();
     render(
-      <ProgramGuideAction
-        serviceId="pest_control"
-        selectedProperty={{ propertyId: '22222222-2222-4222-8222-222222222222' }}
-        onSwitchTab={onSwitchTab}
-      />,
+      <div data-glass="card" style={{ overflow: 'hidden' }}>
+        <ProgramGuideAction
+          serviceId="pest_control"
+          selectedProperty={{ propertyId: '22222222-2222-4222-8222-222222222222' }}
+          onSwitchTab={onSwitchTab}
+        />
+      </div>,
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Seasonal program guide/i }));
+    expect(screen.getByRole('dialog').parentElement).toBe(document.body);
 
     await waitFor(() => {
       expect(screen.getByText(/Could not load this seasonal program guide right now/i)).toBeInTheDocument();
