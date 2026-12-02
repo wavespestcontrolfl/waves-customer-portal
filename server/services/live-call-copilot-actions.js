@@ -14,7 +14,9 @@ const defaultDb = require('../models/db');
 const { callLiveCopilotActionsLive } = require('../config/feature-gates');
 const { dateOnlyString, diffDateOnlyDays, validDateOnly } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
-const { findKnownCallerCustomer } = require('../utils/known-caller-phone');
+const { findOnlyKnownCallerCustomer } = require('../utils/known-caller-phone');
+const { TERMINAL_CALL_STATUSES } = require('../utils/call-timeline');
+const { normalizePropertyType } = require('./pricing-engine/commercial-helpers');
 const { selectAutoDispatchSlotForFlexCall, timeOfDayBounds, buildFlexTimeNote } = require('./call-flex-time-booking');
 const { loadBookableCallServices } = require('./call-booking-catalog');
 
@@ -22,6 +24,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const WHOLE_HOUR_RE = /^([01]\d|2[0-3]):00$/;
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const MAX_FLEX_RANGE_DAYS = 7;
+const LIVE_CALL_WINDOW_MS = 2 * 60 * 60 * 1000;
+const TERMINAL_STATUS_SET = new Set(TERMINAL_CALL_STATUSES);
 
 function phoneLast10(raw) {
   const digits = String(raw || '').replace(/\D/g, '');
@@ -67,16 +71,46 @@ async function speechIndicatesOtherProperty(call, targetProp, conn) {
   return spokenLocationDiffers(targetProp, speech);
 }
 
+function parseCallMeta(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  try { return JSON.parse(String(raw || '')) || {}; } catch { return {}; }
+}
+
+function isCallActiveLiveWindow(call, now) {
+  if (!call) return false;
+  const meta = parseCallMeta(call.metadata);
+  const lt = meta.live_transcription || {};
+  if (!lt.live_at || lt.stopped_at || lt.quarantined) return false;
+  const status = String(call.status || '').toLowerCase();
+  if (status && TERMINAL_STATUS_SET.has(status)) return false;
+  if (call.created_at != null) {
+    const createdMs = new Date(call.created_at).getTime();
+    if (!Number.isFinite(createdMs) || createdMs < now.getTime() - LIVE_CALL_WINDOW_MS) return false;
+  }
+  return true;
+}
+
+function isCommercialAccount(customer, serviceKey = null) {
+  if (!customer) return false;
+  if (normalizePropertyType(customer.property_type) === 'commercial') return true;
+  if (normalizePropertyType(customer.waveguard_tier) === 'commercial') return true;
+  return /^commercial_/.test(String(serviceKey || ''));
+}
+
 async function resolveLiveCallCustomerContext(callId, conn, deps) {
+  const now = deps?.now ? new Date(deps.now) : new Date();
   const call = await conn('call_log')
     .where({ id: callId })
-    .first('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'metadata');
+    .first('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'metadata', 'created_at');
   if (!call) return { error: { status: 404, json: { error: 'Live call not found.' } } };
+  if (!isCallActiveLiveWindow(call, now)) {
+    return { error: { status: 409, json: { error: 'Call is no longer live; finish booking or sending in Dispatch/Estimates.' } } };
+  }
 
   let resolvedCustomerId = call.customer_id || null;
   if (!resolvedCustomerId) {
-    const findKnown = deps?.findKnownCallerFn || findKnownCallerCustomer;
-    const known = await findKnown(callPeerPhone(call), { db: conn });
+    const findKnown = deps?.findKnownCallerFn || findOnlyKnownCallerCustomer;
+    const known = await findKnown(conn, callPeerPhone(call), ['id']);
     if (known?.id) resolvedCustomerId = known.id;
   }
 
@@ -84,7 +118,7 @@ async function resolveLiveCallCustomerContext(callId, conn, deps) {
     ? await conn('customers')
       .where({ id: resolvedCustomerId })
       .whereNull('deleted_at')
-      .first('id', 'first_name', 'last_name', 'phone', 'email', 'account_type', 'address_line1', 'city', 'zip', 'latitude', 'longitude')
+      .first('id', 'first_name', 'last_name', 'phone', 'email', 'property_type', 'waveguard_tier', 'address_line1', 'city', 'zip', 'latitude', 'longitude')
     : null;
   if (!customer) {
     return { call, customer: null, properties: [], singleProperty: null, propertyAmbiguous: false, isCommercial: false };
@@ -100,7 +134,7 @@ async function resolveLiveCallCustomerContext(callId, conn, deps) {
   if (!propertyAmbiguous && !deps?.skipSpeechAddressFence) {
     propertyAmbiguous = await speechIndicatesOtherProperty(call, singleProperty || customer, conn);
   }
-  const isCommercial = String(customer.account_type || '').toLowerCase() === 'commercial';
+  const isCommercial = isCommercialAccount(customer);
   return { call, customer, properties: safeProps, singleProperty, propertyAmbiguous, isCommercial };
 }
 
@@ -260,6 +294,9 @@ async function bookLiveCallSlot({ callId, body = {}, actor = {}, conn = defaultD
   if (!catalogRow) {
     return { status: 400, json: { error: 'Select a recognized active catalog service before booking.' } };
   }
+  if (isCommercialAccount(ctx.customer, catalogRow.service_key)) {
+    return { status: 400, json: { error: 'Commercial services must be scheduled through Dispatch.' } };
+  }
   const slot = await resolveBookingSlot({ body, ctx, catalogRow, conn, deps });
   if (slot.error) return slot.error;
 
@@ -270,6 +307,7 @@ async function bookLiveCallSlot({ callId, body = {}, actor = {}, conn = defaultD
       technicianName: actor.technicianName || 'Office',
     },
     body: buildScheduleBookingPayload({ ctx, catalogRow, slot, body }),
+    rejectOnConflict: true,
   });
 }
 

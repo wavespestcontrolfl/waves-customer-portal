@@ -229,7 +229,7 @@ async function loadCustomerBundle(customerId, callId, conn, now) {
     safeRead('customer', () => conn('customers')
       .where({ id: customerId }).whereNull('deleted_at')
       .first(
-        'id', 'first_name', 'last_name', 'email', 'phone', 'account_type', 'pipeline_stage', 'waveguard_tier',
+        'id', 'first_name', 'last_name', 'email', 'phone', 'property_type', 'pipeline_stage', 'waveguard_tier',
         'address_line1', 'address_line2', 'city', 'state', 'zip',
         'latitude', 'longitude', 'property_sqft', 'lot_sqft',
       ), null),
@@ -583,50 +583,54 @@ function inferredServiceInterest(assist, assistFacts, serviceMatches) {
   return cleanSnippet(assist?.intent, 80);
 }
 
-function pickActionAddress(account, assistFacts) {
+function pickActionAddress(account, properties, assistFacts) {
   const factsAddress = formatFactsAddress(assistFacts);
   const withdrawn = Boolean(assistFacts && assistFacts.place_withdrawn);
-  const accountAddress = withdrawn ? null : formatAddressLine(account);
+  const singleProp = Array.isArray(properties) && properties.length === 1 ? properties[0] : null;
+  const targetAddress = withdrawn ? null : (formatAddressLine(singleProp) || formatAddressLine(account));
   const hasExplicitFacts = Boolean(assistFacts && assistFacts.address_line1 && (assistFacts.city || assistFacts.zip));
-  if (hasExplicitFacts && factsAddress) return factsAddress;
-  return accountAddress || factsAddress || null;
+  if (hasExplicitFacts && factsAddress && !singleProp) return factsAddress;
+  return targetAddress || factsAddress || null;
 }
 
+const PEST_PLAN_KEYS = new Set(['pest_control', 'quarterly_pest', 'pest_maintenance']);
 const LIVE_BATTLECARD_RULES = Object.freeze([
   {
     key: 'pet_safety',
     title: 'Pets & Family Safety',
     re: /\b(?:pets?|dogs?|cats?|pupp(?:y|ies)|kittens?|kids?|children|baby|babies|safe(?:ty)?|toxic|chemical|harmful)\b/i,
-    script: 'Once dry (about 30–60 min), treated areas are ready for normal family and pet use; we follow label directions.',
+    script: () => 'Treated areas must dry completely before normal family and pet re-entry; wait for technician drying clearance and follow product label directions.',
   },
   {
     key: 'guarantee',
     title: 'Re-Service Guarantee',
     re: /\b(?:guarantee|warranty|warrantied|come\s+back|re-?service|between\s+visits|if\s+bugs?\s+come\s+back|return\s+visit)\b/i,
-    script: 'Recurring plans include free re-service callbacks between scheduled visits whenever target pests return.',
+    script: () => 'Recurring plans include free re-service callbacks between scheduled visits whenever covered pests return.',
   },
   {
     key: 'price_objection',
     title: 'Value vs Cheaper Quote',
     re: /\b(?:expensive|too\s+much|cheaper|competitor|budget|discount|lower\s+the\s+price|price\s+match|cost\s+less)\b/i,
-    script: 'Every recurring plan includes full exterior barrier, targeted interior service, free callbacks between visits, and no long-term lock-in.',
+    script: (primaryRow) => (primaryRow && PEST_PLAN_KEYS.has(String(primaryRow.service_key || '').toLowerCase())
+      ? 'Every recurring pest plan includes full exterior barrier, targeted interior service, free callbacks between visits, and no long-term lock-in.'
+      : 'Pricing covers inspection and targeted treatment tailored to your property with clear scope and no long-term lock-in.'),
   },
   {
     key: 'one_time_vs_plan',
     title: 'One-Time vs Recurring Plan',
     re: /\b(?:one[- ]?time|just\s+once|contract|locked?\s*in|cancel\s+any\s*time|recurring|subscription)\b/i,
-    script: 'A one-time visit covers that treatment; recurring service keeps the perimeter active year-round with free callbacks and no long-term lock-in.',
+    script: () => 'A one-time visit covers that treatment; recurring service maintains continuous protection with no long-term lock-in.',
   },
 ]);
 
-function matchLiveBattlecards(callerSpeech) {
+function matchLiveBattlecards(callerSpeech, primaryRow = null) {
   const speech = String(callerSpeech || '').trim();
   if (!speech) return [];
   const hits = [];
   for (const rule of LIVE_BATTLECARD_RULES) {
     if (hits.length >= 2) break;
     if (rule.re.test(speech)) {
-      hits.push({ key: rule.key, title: rule.title, script: rule.script });
+      hits.push({ key: rule.key, title: rule.title, script: rule.script(primaryRow) });
     }
   }
   return hits;
@@ -639,6 +643,10 @@ function resolvePrimaryServiceRow(serviceMatches) {
 }
 
 function buildPrimaryCatalogFields(serviceMatches) {
+  const distinctFunnels = new Set((serviceMatches?.cues || []).map((c) => c.funnelKey).filter(Boolean));
+  if (distinctFunnels.size > 1) {
+    return { service_id: null, service_type: null, service_key: null, service_duration_minutes: null };
+  }
   const primaryRow = resolvePrimaryServiceRow(serviceMatches);
   if (!primaryRow) {
     return { service_id: null, service_type: null, service_key: null, service_duration_minutes: null };
@@ -652,14 +660,23 @@ function buildPrimaryCatalogFields(serviceMatches) {
   };
 }
 
+function isAccountCommercial(account, primaryRow) {
+  if (!account) return false;
+  const { normalizePropertyType } = require('./pricing-engine/commercial-helpers');
+  if (normalizePropertyType(account.property_type) === 'commercial') return true;
+  if (normalizePropertyType(account.waveguard_tier) === 'commercial') return true;
+  return /^commercial_/.test(String(primaryRow?.service_key || ''));
+}
+
 function buildServiceContextFields({ serviceMatches, assist, assistFacts, firstOpen, account, pin, properties }) {
   const multiProps = Array.isArray(properties) && properties.length > 1;
+  const catalogFields = buildPrimaryCatalogFields(serviceMatches);
   return {
     property_id: pin?.propertyId || null,
     property_ambiguous: Boolean(account && (!pin || multiProps)),
-    is_commercial: String(account?.account_type || '').toLowerCase() === 'commercial',
+    is_commercial: isAccountCommercial(account, resolvePrimaryServiceRow(serviceMatches)),
     service_interest: inferredServiceInterest(assist, assistFacts, serviceMatches) || null,
-    ...buildPrimaryCatalogFields(serviceMatches),
+    ...catalogFields,
     open_estimate_id: firstOpen?.id || null,
     open_estimate_status: firstOpen?.status ? String(firstOpen.status).trim().toLowerCase() : null,
   };
@@ -677,7 +694,7 @@ function buildActionContext({ customer, account, properties, pin, callObj, assis
     customer_name: cleanSnippet(cust.name || accountName, 80) || null,
     customer_phone: cleanSnippet(peerPhone || acct.phone, 32) || null,
     customer_email: cleanSnippet(acct.email, 120) || null,
-    address: pickActionAddress(account, assistFacts),
+    address: pickActionAddress(account, properties, assistFacts),
     ...buildServiceContextFields({ serviceMatches, assist, assistFacts, firstOpen, account, pin, properties }),
   };
 }
@@ -898,7 +915,7 @@ async function buildLiveCallCopilot(input, deps) {
       route_slots: routeSlots.labels,
       route_slot_options: routeSlots.options,
       action_context: actionContext,
-      battlecards: matchLiveBattlecards(callerSpeech),
+      battlecards: matchLiveBattlecards(callerSpeech, resolvePrimaryServiceRow(serviceMatches)),
       actions_enabled: copilotActionsEnabled(cfg),
       checklist,
     };

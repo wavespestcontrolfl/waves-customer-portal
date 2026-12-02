@@ -20,8 +20,17 @@ const CATALOG = [
 ];
 
 function makeFakeConn({
-  call = { id: CALL_ID, twilio_call_sid: 'CA_test_1', customer_id: CUST_ID, from_phone: '+19415550101', direction: 'inbound', metadata: {} },
-  customer = { id: CUST_ID, first_name: 'Casey', last_name: 'Sample', phone: '+19415550101', email: 'casey@example.com', account_type: 'residential', address_line1: '123 Maplewood Rd', city: 'Bradenton', zip: '34202', latitude: 27.49, longitude: -82.57 },
+  call = {
+    id: CALL_ID,
+    twilio_call_sid: 'CA_test_1',
+    customer_id: CUST_ID,
+    from_phone: '+19415550101',
+    direction: 'inbound',
+    status: 'in-progress',
+    created_at: '2026-12-02T13:30:00.000Z',
+    metadata: { live_transcription: { live_at: '2026-12-02T13:30:05.000Z' } },
+  },
+  customer = { id: CUST_ID, first_name: 'Casey', last_name: 'Sample', phone: '+19415550101', email: 'casey@example.com', property_type: 'residential', waveguard_tier: null, address_line1: '123 Maplewood Rd', city: 'Bradenton', zip: '34202', latitude: 27.49, longitude: -82.57 },
   properties = [{ id: PROP_ID, address_line1: '123 Maplewood Rd', city: 'Bradenton', zip: '34202', latitude: 27.49, longitude: -82.57 }],
   utterances = [],
   estimate = { id: EST_ID, customer_id: CUST_ID, customer_phone: '+19415550101', status: 'draft' },
@@ -78,8 +87,8 @@ describe('bookLiveCallSlot', () => {
   const now = new Date('2026-12-02T14:00:00.000Z');
   const actor = { technicianId: 'tech-admin', technicianName: 'Office Admin' };
 
-  test('books exact slot via canonical createScheduleBooking with customerAskedTime=true', async () => {
-    const createScheduleBookingFn = jest.fn(async () => ({ status: 201, json: { service: { id: 'svc-created-1', scheduled_date: '2026-12-03' } } }));
+  test('books exact slot via canonical createScheduleBooking with rejectOnConflict=true and customerAskedTime=true', async () => {
+    const createScheduleBookingFn = jest.fn(async () => ({ status: 201, json: { appointments: [{ id: 'svc-created-1', scheduled_date: '2026-12-03', window_start: '10:00' }] } }));
     const res = await bookLiveCallSlot({
       callId: CALL_ID,
       actor,
@@ -101,6 +110,7 @@ describe('bookLiveCallSlot', () => {
     expect(res.status).toBe(201);
     expect(createScheduleBookingFn).toHaveBeenCalledWith({
       actor: { technicianId: 'tech-admin', technicianName: 'Office Admin' },
+      rejectOnConflict: true,
       body: {
         customerId: CUST_ID,
         propertyId: PROP_ID,
@@ -188,25 +198,48 @@ describe('bookLiveCallSlot', () => {
     }));
   });
 
-  test('refuses unknown caller (400), commercial account (400), multi-property/spoken other address (409), and unrecognized service (400)', async () => {
+  test('refuses ended/completed call (409), unknown caller (400), commercial account (400), multi-property/spoken other address (409), and resolves unlinked phone in right arg order', async () => {
+    const findKnownCallerFn = jest.fn(async () => null);
     const baseDeps = {
       actionsEnabledFn: () => true,
       loadCatalogFn: async () => CATALOG,
-      findKnownCallerFn: async () => null,
+      findKnownCallerFn,
       now,
     };
+    const endedRes = await bookLiveCallSlot({
+      callId: CALL_ID,
+      conn: makeFakeConn({
+        call: { id: CALL_ID, status: 'completed', created_at: '2026-12-02T13:30:00.000Z', metadata: { live_transcription: { live_at: '2026-12-02T13:30:00.000Z', stopped_at: '2026-12-02T13:35:00.000Z' } } },
+      }),
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service' },
+      deps: baseDeps,
+    });
+    expect(endedRes.status).toBe(409);
+
+    const connUnknown = makeFakeConn({
+      call: {
+        id: CALL_ID,
+        customer_id: null,
+        from_phone: '+19415550199',
+        status: 'in-progress',
+        created_at: '2026-12-02T13:30:00.000Z',
+        metadata: { live_transcription: { live_at: '2026-12-02T13:30:05.000Z' } },
+      },
+      customer: null,
+    });
     const unknownRes = await bookLiveCallSlot({
       callId: CALL_ID,
-      conn: makeFakeConn({ call: { id: CALL_ID, customer_id: null, from_phone: '+19415550199' }, customer: null }),
+      conn: connUnknown,
       body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service' },
       deps: baseDeps,
     });
     expect(unknownRes.status).toBe(400);
+    expect(findKnownCallerFn).toHaveBeenCalledWith(connUnknown, '+19415550199', ['id']);
 
     const commercialRes = await bookLiveCallSlot({
       callId: CALL_ID,
       conn: makeFakeConn({
-        customer: { id: CUST_ID, account_type: 'commercial', address_line1: '123 Maplewood Rd', city: 'Bradenton', zip: '34202', latitude: 27.49, longitude: -82.57 },
+        customer: { id: CUST_ID, property_type: 'commercial', address_line1: '123 Maplewood Rd', city: 'Bradenton', zip: '34202', latitude: 27.49, longitude: -82.57 },
       }),
       body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service' },
       deps: baseDeps,
@@ -244,6 +277,7 @@ describe('bookLiveCallSlot', () => {
 });
 
 describe('previewLiveCallEstimate & sendLiveCallEstimate', () => {
+  const now = new Date('2026-12-02T14:00:00.000Z');
   test('blocks cross-customer estimate IDOR (403) and delegates owned estimate preview/send cleanly', async () => {
     const estimateSendPreviewFn = jest.fn(async () => ({ status: 200, json: { id: EST_ID, customerEmail: 'casey@example.com' } }));
     const sendEstimateFn = jest.fn(async () => ({ status: 200, json: { sent: true, emailSent: true } }));
@@ -252,7 +286,7 @@ describe('previewLiveCallEstimate & sendLiveCallEstimate', () => {
       callId: CALL_ID,
       estimateId: EST_ID,
       conn: makeFakeConn({ estimate: { id: EST_ID, customer_id: 'other-cust', status: 'draft' } }),
-      deps: { actionsEnabledFn: () => true, estimateSendPreviewFn },
+      deps: { actionsEnabledFn: () => true, estimateSendPreviewFn, now },
     });
     expect(idorPreview.status).toBe(403);
     expect(estimateSendPreviewFn).not.toHaveBeenCalled();
@@ -261,7 +295,7 @@ describe('previewLiveCallEstimate & sendLiveCallEstimate', () => {
       callId: CALL_ID,
       estimateId: EST_ID,
       conn: makeFakeConn(),
-      deps: { actionsEnabledFn: () => true, estimateSendPreviewFn },
+      deps: { actionsEnabledFn: () => true, estimateSendPreviewFn, now },
     });
     expect(okPreview.status).toBe(200);
     expect(estimateSendPreviewFn).toHaveBeenCalledWith({ estimateId: EST_ID });
@@ -271,7 +305,7 @@ describe('previewLiveCallEstimate & sendLiveCallEstimate', () => {
       estimateId: EST_ID,
       body: { sendEmail: true, sendSms: true, expectedEditVersion: 'v1', messageVersion: 'm1' },
       conn: makeFakeConn(),
-      deps: { actionsEnabledFn: () => true, sendEstimateFn },
+      deps: { actionsEnabledFn: () => true, sendEstimateFn, now },
     });
     expect(okSend.status).toBe(200);
     expect(sendEstimateFn).toHaveBeenCalledWith({

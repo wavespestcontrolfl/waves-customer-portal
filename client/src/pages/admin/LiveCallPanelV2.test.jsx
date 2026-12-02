@@ -342,14 +342,22 @@ describe("LiveCallPanelV2", () => {
           { date: "2026-12-02", window_start: "09:00", window_end: "10:00", technician_id: "tech-1", label: "Wed Dec 2 at 9 AM" },
         ],
         battlecards: [
-          { key: "pet_safety", title: "Pets & Family Safety", script: "Once dry (about 30–60 min), treated areas are ready for normal family and pet use; we follow label directions." },
+          { key: "pet_safety", title: "Pets & Family Safety", script: "Treated areas must dry completely before normal family and pet re-entry; wait for technician drying clearance and follow product label directions." },
         ],
         checklist: [{ key: "time_preference", label: "Time Preference", ok: false }],
       },
     };
+    let bookCount = 0;
     const fetchMock = vi.fn(async (url) => {
       if (String(url).endsWith("/live")) return answer([activeCall]);
-      if (String(url).endsWith("/book")) return { ok: true, status: 201, json: async () => ({ service: { scheduled_date: "2026-12-02", window_start: "09:00" } }) };
+      if (String(url).endsWith("/book")) {
+        bookCount += 1;
+        const appt = bookCount === 1
+          ? { scheduled_date: "2026-12-02", window_start: "09:00" }
+          : { scheduled_date: "2026-12-03", window_start: "14:00" };
+        const warnings = bookCount === 2 ? ["Confirm card on file"] : [];
+        return { ok: true, status: 201, json: async () => ({ id: `svc-${bookCount}`, appointments: [appt], warnings }) };
+      }
       if (String(url).includes("/send-preview")) {
         return {
           ok: true,
@@ -366,14 +374,16 @@ describe("LiveCallPanelV2", () => {
           }),
         };
       }
-      if (String(url).endsWith("/send")) return { ok: true, status: 200, json: async () => ({ sent: true }) };
+      if (String(url).endsWith("/send")) {
+        return { ok: true, status: 200, json: async () => ({ sent: true, partialFailure: true, failedChannels: ["sms"] }) };
+      }
       return { ok: true, json: async () => ({}) };
     });
     vi.stubGlobal("fetch", fetchMock);
     render(<LiveCallPanelV2 />);
     await flush();
 
-    expect(screen.getByTestId("live-call-battlecards")).toHaveTextContent("Once dry");
+    expect(screen.getByTestId("live-call-battlecards")).toHaveTextContent("dry completely");
 
     // 1. Inline exact slot confirm-and-book
     fireEvent.click(screen.getByRole("button", { name: "Book Wed Dec 2 at 9 AM" }));
@@ -384,7 +394,7 @@ describe("LiveCallPanelV2", () => {
     await flush();
     expect(screen.getByTestId("live-call-book-success")).toHaveTextContent("Booked 2026-12-02 at 09:00");
 
-    // 2. Flex-time range booking panel
+    // 2. Flex-time range booking panel reads committed appointments[0] date/window
     fireEvent.click(screen.getByTestId("live-call-flex-book-toggle"));
     expect(screen.getByTestId("live-call-flex-book")).toBeInTheDocument();
     await act(async () => {
@@ -394,8 +404,10 @@ describe("LiveCallPanelV2", () => {
     const bookCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/book"));
     expect(bookCalls).toHaveLength(2);
     expect(JSON.parse(bookCalls[1][1].body)).toMatchObject({ flexMode: true, serviceType: "One-Time Pest Control Service" });
+    expect(screen.getByTestId("live-call-book-success")).toHaveTextContent("Booked 2026-12-03 at 14:00");
+    expect(screen.getByTestId("live-call-book-success")).toHaveTextContent("Confirm card on file");
 
-    // 3. Inline draft quote preview + send
+    // 3. Inline draft quote preview + send carries idempotencyKey and surfaces partialFailure clearly
     await act(async () => {
       fireEvent.click(screen.getByTestId("live-call-inline-quote-preview"));
     });
@@ -405,7 +417,9 @@ describe("LiveCallPanelV2", () => {
       fireEvent.click(screen.getByRole("button", { name: "Send Quote Now" }));
     });
     await flush();
-    expect(screen.getByTestId("live-call-quote-sent")).toHaveTextContent("Draft quote sent.");
+    const sendCall = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/send"));
+    expect(JSON.parse(sendCall[1].body).idempotencyKey).toMatch(/^livecall-/);
+    expect(screen.getByTestId("live-call-quote-partial")).toHaveTextContent("failed: sms");
   });
 
   it("formats the running time as m:ss", () => {

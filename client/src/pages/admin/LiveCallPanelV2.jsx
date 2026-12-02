@@ -442,6 +442,16 @@ function SlotBookControls({ call, slotOptions, canInlineBook, onSelectSlot }) {
   )));
 }
 
+function extractCommittedSlot(json, fallbackDate = "", fallbackWindowStart = "") {
+  const appt = (Array.isArray(json?.appointments) && json.appointments[0]) || json?.service || json || {};
+  const warnings = Array.isArray(json?.warnings) ? json.warnings.filter(Boolean) : [];
+  return {
+    date: appt.scheduled_date || fallbackDate || "",
+    windowStart: appt.window_start || fallbackWindowStart || "",
+    warnings,
+  };
+}
+
 function InlineBookPanel({ callId, ctx, slot, onClose, onBooked }) {
   const [sendConfirm, setSendConfirm] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -466,7 +476,7 @@ function InlineBookPanel({ callId, ctx, slot, onClose, onBooked }) {
         setError(res.json?.error || `Booking failed (HTTP ${res.status})`);
         return;
       }
-      onBooked({ date: slot.date, windowStart: slot.window_start, label: slot.label });
+      onBooked(extractCommittedSlot(res.json, slot.date, slot.window_start));
     } catch {
       setError("Network error while booking slot.");
     } finally {
@@ -523,8 +533,7 @@ function FlexBookPanel({ callId, ctx, onClose, onBooked }) {
         setError(res.json?.error || `Flex booking failed (HTTP ${res.status})`);
         return;
       }
-      const svc = res.json?.service || res.json || {};
-      onBooked({ date: svc.scheduled_date || today, windowStart: svc.window_start || "" });
+      onBooked(extractCommittedSlot(res.json));
     } catch {
       setError("Network error during flex booking.");
     } finally {
@@ -602,10 +611,19 @@ function QuoteSendControls({ preview, sendMethod, onChangeMethod, onSend, sendin
   );
 }
 
+function makeAttemptKey(callId, estimateId) {
+  const rand = typeof globalThis.crypto?.randomUUID === "function"
+    ? globalThis.crypto.randomUUID().slice(0, 12)
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return `livecall-${String(callId).slice(0, 8)}-${String(estimateId).slice(0, 8)}-${rand}`;
+}
+
 function InlineQuotePanel({ callId, estimateId, preview, onClose, onSent }) {
   const [sendMethod, setSendMethod] = useState(preview?.smsBlockReason ? "email" : "both");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
+  const attemptKeyRef = useRef(makeAttemptKey(callId, estimateId));
+  useEffect(() => { attemptKeyRef.current = makeAttemptKey(callId, estimateId); }, [callId, estimateId]);
 
   const sendNow = async () => {
     setSending(true);
@@ -614,6 +632,7 @@ function InlineQuotePanel({ callId, estimateId, preview, onClose, onSent }) {
       const groupVersions = preview?.groupVersions ? { groupVersions: preview.groupVersions } : {};
       const res = await postLiveEstimateSend(callId, estimateId, {
         sendMethod,
+        idempotencyKey: attemptKeyRef.current,
         expectedEditVersion: preview?.editVersion,
         messageVersion: preview?.messageVersion,
         ...groupVersions,
@@ -648,13 +667,18 @@ function quoteButtonLabel(openEst) {
   return openEst.status === "draft" ? "Open Draft Quote" : "Open Quote";
 }
 
+function canBookInline(ctx, actionsEnabled) {
+  return actionsEnabled && Boolean(
+    ctx.customer_id && !ctx.property_ambiguous && !ctx.is_commercial && (ctx.service_id || ctx.service_type),
+  );
+}
+
 function deriveQuickActionsState(call) {
   const openEst = resolveOpenEstimate(call);
   const copilot = Object(call && call.copilot);
   const ctx = Object(copilot.action_context);
   const actionsEnabled = copilot.actions_enabled === true;
-  const hasService = Boolean(ctx.service_id || ctx.service_type || ctx.service_interest);
-  const canInlineBook = actionsEnabled && Boolean(ctx.customer_id && !ctx.property_ambiguous && !ctx.is_commercial && hasService);
+  const canInlineBook = canBookInline(ctx, actionsEnabled);
   const canPreviewDraft = actionsEnabled && Boolean(openEst?.id && openEst.status === "draft");
   const slotOptions = Array.isArray(copilot.route_slot_options) ? copilot.route_slot_options.slice(0, 2) : [];
   const checklist = Array.isArray(copilot.checklist) ? copilot.checklist : [];
@@ -725,6 +749,15 @@ function QuickActionsRow({
   );
 }
 
+function draftStillEligibleForPreview(call, previewId) {
+  if (!previewId) return false;
+  const copilot = Object(call?.copilot);
+  const ctx = Object(copilot.action_context);
+  if (ctx.open_estimate_id === previewId) return ctx.open_estimate_status === "draft";
+  const openList = Array.isArray(copilot.brief?.open_estimates) ? copilot.brief.open_estimates : [];
+  return openList.some((e) => e?.id === previewId && e?.status === "draft");
+}
+
 function QuickActionsBar({ call, onActionComplete }) {
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [flexOpen, setFlexOpen] = useState(false);
@@ -732,8 +765,14 @@ function QuickActionsBar({ call, onActionComplete }) {
   const [quotePreview, setQuotePreview] = useState(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState(null);
-  const [quoteSent, setQuoteSent] = useState(false);
+  const [quoteOutcome, setQuoteOutcome] = useState(null);
   const state = deriveQuickActionsState(call);
+
+  useEffect(() => {
+    if (quotePreview && !draftStillEligibleForPreview(call, quotePreview.id)) {
+      setQuotePreview(null);
+    }
+  }, [call, quotePreview]);
 
   const openDraftPreview = async () => {
     setQuoteLoading(true);
@@ -741,7 +780,7 @@ function QuickActionsBar({ call, onActionComplete }) {
     try {
       const res = await fetchLiveEstimatePreview(call.id, state.openEst.id);
       if (!res.ok) setQuoteError(res.json?.error || `Preview failed (HTTP ${res.status})`);
-      else setQuotePreview(res.json);
+      else setQuotePreview({ ...res.json, id: res.json?.id || state.openEst.id });
     } catch {
       setQuoteError("Network error loading quote preview.");
     } finally {
@@ -749,20 +788,31 @@ function QuickActionsBar({ call, onActionComplete }) {
     }
   };
 
+  const handleQuoteSent = (payload) => {
+    const failed = Array.isArray(payload?.failedChannels) ? payload.failedChannels : [];
+    const partial = Boolean(payload?.partialFailure || failed.length > 0);
+    setQuotePreview(null);
+    setQuoteOutcome({ partial, failed });
+    onActionComplete?.();
+  };
+
   return (
     <div className="mt-3 space-y-2" data-testid="live-call-quick-actions">
       <QuickActionsRow
         call={call}
         state={state}
-        quoteSent={quoteSent}
+        quoteSent={Boolean(quoteOutcome && !quoteOutcome.partial)}
         quoteLoading={quoteLoading}
         onOpenDraftPreview={openDraftPreview}
         onSelectSlot={(slot) => { setFlexOpen(false); setSelectedSlot(slot); }}
         onToggleFlex={() => { setSelectedSlot(null); setFlexOpen((prev) => !prev); }}
       />
       {bookedInfo && (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-13 text-emerald-900" data-testid="live-call-book-success">
-          {`Booked ${bookedInfo.date}${bookedInfo.windowStart ? ` at ${bookedInfo.windowStart}` : ""}`}
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-13 text-emerald-900 space-y-1" data-testid="live-call-book-success">
+          <div>{bookedInfo.date ? `Booked ${bookedInfo.date}${bookedInfo.windowStart ? ` at ${bookedInfo.windowStart}` : ""}` : "Appointment booked."}</div>
+          {bookedInfo.warnings?.length > 0 && (
+            <div className="text-12 text-amber-800">{bookedInfo.warnings.join(" · ")}</div>
+          )}
         </div>
       )}
       {selectedSlot && (
@@ -783,18 +833,23 @@ function QuickActionsBar({ call, onActionComplete }) {
         />
       )}
       {quoteError && <div className="text-12 text-red-700" data-testid="live-call-quote-error">{quoteError}</div>}
-      {quoteSent && (
+      {quoteOutcome && !quoteOutcome.partial && (
         <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-13 text-emerald-900" data-testid="live-call-quote-sent">
           Draft quote sent.
+        </div>
+      )}
+      {quoteOutcome?.partial && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-13 text-amber-900" data-testid="live-call-quote-partial">
+          {`Quote partially sent (failed: ${quoteOutcome.failed.join(", ") || "one channel"}). Open Draft Quote to resend.`}
         </div>
       )}
       {quotePreview && (
         <InlineQuotePanel
           callId={call.id}
-          estimateId={state.openEst.id}
+          estimateId={quotePreview.id}
           preview={quotePreview}
           onClose={() => setQuotePreview(null)}
-          onSent={() => { setQuotePreview(null); setQuoteSent(true); onActionComplete?.(); }}
+          onSent={handleQuoteSent}
         />
       )}
       {state.twoSlots.length === 2 && (

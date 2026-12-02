@@ -9546,6 +9546,13 @@ async function officeReserviceFold({ req, customerId, serviceKey, isRecurring, i
   });
 }
 
+function throwIfBookingConflict(approvedBooking, rejectOnConflict) {
+  if (approvedBooking) throw approvedBookingChanged('Another visit now holds a planned time.');
+  if (rejectOnConflict) {
+    throw Object.assign(httpError(409, 'Another visit now holds this time slot. Pick a fresh slot.'), { code: 'SLOT_ALREADY_TAKEN' });
+  }
+}
+
 async function scheduleCreateHandler(req, res, next) {
   try {
     const {
@@ -10824,8 +10831,8 @@ async function scheduleCreateHandler(req, res, next) {
           technicianId: insertData.technician_id || null,
         });
         if (adminCreateClash.length) {
-          // An approved card was shown with no overlap: a visit holding a planned slot now is a change since the card.
-          if (approvedBooking) throw approvedBookingChanged('Another visit now holds a planned time.');
+          // An approved card or live-call slot expects an open window: roll back cleanly on overlap.
+          throwIfBookingConflict(approvedBooking, req.rejectOnConflict);
           bookingWarnings.push(slotOverlapWarning(dateOnly(scheduledDate)));
         }
       }
@@ -11861,9 +11868,15 @@ async function scheduleCreateHandler(req, res, next) {
 // prime (as router.use above does, failures ignored), then the handler with
 // the only request fields it reads, and resolves the reply it would send:
 // { status, json }. An error the handler passes to next() rejects.
-async function createScheduleBooking({ body, actor, approvedBooking = null }) {
+async function createScheduleBooking({ body, actor, approvedBooking = null, rejectOnConflict = false }) {
   await primePercentDiscountExclusions().catch(() => {});
-  const req = { body, technicianId: actor.technicianId, technician: { name: actor.technicianName }, ...(approvedBooking ? { approvedBooking } : {}) };
+  const req = {
+    body,
+    technicianId: actor.technicianId,
+    technician: { name: actor.technicianName },
+    ...(approvedBooking ? { approvedBooking } : {}),
+    ...(rejectOnConflict ? { rejectOnConflict: true } : {}),
+  };
   return new Promise((resolve, reject) => {
     const res = {
       statusCode: 200,

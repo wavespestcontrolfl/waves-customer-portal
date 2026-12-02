@@ -561,6 +561,8 @@ describe('buildLiveCallCopilot (Caller Brief, Route Slots, Zero Paid Lookups, Fu
       assist: null,
     }, { ...deps, isEnabled: () => true });
     expect(multiEnabled.route_slots).toEqual(['2026-12-03 09:00-11:00']);
+    expect(multiEnabled.action_context.service_id).toBeNull();
+    expect(multiEnabled.action_context.service_type).toBeNull();
     expect(buildBookingAvailability).toHaveBeenNthCalledWith(3, expect.objectContaining({
       duration: 120,
       serviceKey: 'mosquito+pest_control',
@@ -706,12 +708,17 @@ describe('buildLiveCallCopilot (Caller Brief, Route Slots, Zero Paid Lookups, Fu
       open_estimate_status: 'draft',
     });
 
-    // Deterministic objection/safety battlecards stay FL-compliant and capped at 2 cards.
+    // Deterministic objection/safety battlecards stay FL-compliant, omit fixed minutes, and scope pest claims cleanly.
     const cards = matchLiveBattlecards('Is it safe for our dog and kids, and how much is a competitor price vs recurring?');
     expect(cards).toHaveLength(2);
     expect(cards[0].key).toBe('pet_safety');
-    expect(cards[0].script).not.toMatch(/\byes,\s*safe\b|100%\s*safe|non[- ]?toxic/i);
-    expect(cards[0].script).toContain('Once dry');
+    expect(cards[0].script).not.toMatch(/\byes,\s*safe\b|100%\s*safe|non[- ]?toxic|\b\d+\s*min/i);
+    expect(cards[0].script).toContain('dry completely');
+
+    const lawnPrice = matchLiveBattlecards('That sounds expensive', { service_key: 'lawn_care' });
+    expect(lawnPrice[0].script).not.toContain('exterior barrier');
+    const pestPrice = matchLiveBattlecards('That sounds expensive', { service_key: 'pest_control' });
+    expect(pestPrice[0].script).toContain('exterior barrier');
 
     // When caller asked for a different timing window (`facts.when` / different `assist.times`),
     // mismatched default-range slot options are withheld so Book buttons never contradict live assist.
