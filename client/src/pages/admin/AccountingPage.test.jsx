@@ -306,4 +306,151 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     expect(screen.getByText(/Florida sales tax payable shows a negative ending balance/)).toBeTruthy();
     expect(screen.getByText(/FL DR-15 Ending Sales Tax Payable/)).toBeTruthy();
   });
+
+  it("auto-fills live Plaid balances and supports Auto-Clear Plaid Lines on the Reconcile tab", async () => {
+    window.history.pushState({}, "", "/admin/accounting?tab=reconcile");
+    const patchCalls = [];
+    global.fetch = vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.endsWith("/admin/accounting/status")) return jsonResponse({ enabled: true });
+      if (u.endsWith("/admin/accounting/overview")) {
+        return jsonResponse({
+          trial_balance_ok: true,
+          balance_sheet_ok: true,
+          cash_total_cents: 1697403,
+          accounts_receivable_cents: 0,
+          sales_tax_payable_cents: 0,
+          unearned_revenue_cents: 0,
+          ytd: { net_income_cents: 100000 },
+        });
+      }
+      if (u.endsWith("/admin/accounting/accounts")) {
+        return jsonResponse({
+          accounts: [
+            { id: "acc-1010", code: "1010", name: "Capital One Operating Checking", sub_type: "checking" },
+          ],
+        });
+      }
+      if (u.endsWith("/admin/accounting/reconciliations")) {
+        return jsonResponse({ reconciliations: [] });
+      }
+      if (u.endsWith("/admin/accounting/reconciliations/plaid-balances")) {
+        return jsonResponse({
+          as_of: "2026-12-01",
+          accounts: [
+            {
+              account_id: "acc-1010",
+              code: "1010",
+              name: "Capital One Operating Checking",
+              gl_balance_cents: 1697403,
+              plaid_balance_cents: 1697403,
+              drift_cents: 0,
+              matched: true,
+              partial_feed: false,
+              masks: ["3965", "3098"],
+              as_of: "2026-12-01",
+            },
+          ],
+        });
+      }
+      if (u.endsWith("/admin/accounting/reconciliations/rec-1")) {
+        return jsonResponse({
+          reconciliation: {
+            id: "rec-1",
+            status: "in_progress",
+            statement_end_date: "2026-12-01",
+            opening_balance_cents: 0,
+            ending_balance_cents: 1697403,
+            cleared_balance_cents: 0,
+            difference_cents: 1697403,
+          },
+          account: { id: "acc-1010", code: "1010", name: "Capital One Operating Checking" },
+          lines: [
+            { id: "l-plaid", entry_number: 1, entry_date: "2026-12-01", memo: "Plaid card payoff", source_type: "bank_flow", plaid_backed: true, debit_cents: 0, credit_cents: 5000, cleared: false },
+            { id: "l-manual", entry_number: 2, entry_date: "2026-12-01", memo: "Manual entry", source_type: "manual", plaid_backed: false, debit_cents: 0, credit_cents: 1000, cleared: false },
+          ],
+        });
+      }
+      if (u.endsWith("/admin/accounting/reconciliations/rec-1/lines")) {
+        const body = JSON.parse(opts.body || "{}");
+        patchCalls.push(body);
+        return jsonResponse({
+          reconciliation: {
+            id: "rec-1",
+            status: "in_progress",
+            statement_end_date: "2026-12-01",
+            opening_balance_cents: 0,
+            ending_balance_cents: 1697403,
+            cleared_balance_cents: 1697403,
+            difference_cents: 0,
+          },
+          account: { id: "acc-1010", code: "1010", name: "Capital One Operating Checking" },
+          lines: [
+            { id: "l-plaid", entry_number: 1, entry_date: "2026-12-01", memo: "Plaid card payoff", source_type: "bank_flow", plaid_backed: true, debit_cents: 0, credit_cents: 5000, cleared: true },
+            { id: "l-manual", entry_number: 2, entry_date: "2026-12-01", memo: "Manual entry", source_type: "manual", plaid_backed: false, debit_cents: 0, credit_cents: 1000, cleared: false },
+          ],
+        });
+      }
+      return jsonResponse({});
+    });
+
+    render(<AccountingPage />);
+    expect(await screen.findByText(/Live Plaid Balance \(••3965 \+ ••3098\)/)).toBeTruthy();
+    expect(screen.getByText(/Matched \$0\.00/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Use Plaid Balance" }));
+    expect(screen.getByLabelText("Statement Ending Balance ($)").value).toBe("16974.03");
+
+    // Open an existing in-progress workspace via fetch mock by switching reconciliations
+    // Trigger Auto-Clear Plaid Lines directly after opening workspace
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start Reconciling" })).toBeTruthy());
+
+    // Simulate POST /reconciliations returning workspace
+    global.fetch = vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.endsWith("/admin/accounting/reconciliations") && opts.method === "POST") {
+        return jsonResponse({
+          reconciliation: {
+            id: "rec-1",
+            status: "in_progress",
+            statement_end_date: "2026-12-01",
+            opening_balance_cents: 0,
+            ending_balance_cents: 1697403,
+            cleared_balance_cents: 0,
+            difference_cents: 1697403,
+          },
+          account: { id: "acc-1010", code: "1010", name: "Capital One Operating Checking" },
+          lines: [
+            { id: "l-plaid", entry_number: 1, entry_date: "2026-12-01", memo: "Plaid card payoff", source_type: "bank_flow", plaid_backed: true, debit_cents: 0, credit_cents: 5000, cleared: false },
+            { id: "l-manual", entry_number: 2, entry_date: "2026-12-01", memo: "Manual entry", source_type: "manual", plaid_backed: false, debit_cents: 0, credit_cents: 1000, cleared: false },
+          ],
+        });
+      }
+      if (u.endsWith("/admin/accounting/reconciliations/rec-1/lines")) {
+        patchCalls.push(JSON.parse(opts.body || "{}"));
+        return jsonResponse({
+          reconciliation: {
+            id: "rec-1",
+            status: "in_progress",
+            statement_end_date: "2026-12-01",
+            opening_balance_cents: 0,
+            ending_balance_cents: 1697403,
+            cleared_balance_cents: 1697403,
+            difference_cents: 0,
+          },
+          account: { id: "acc-1010", code: "1010", name: "Capital One Operating Checking" },
+          lines: [
+            { id: "l-plaid", entry_number: 1, entry_date: "2026-12-01", memo: "Plaid card payoff", source_type: "bank_flow", plaid_backed: true, debit_cents: 0, credit_cents: 5000, cleared: true },
+            { id: "l-manual", entry_number: 2, entry_date: "2026-12-01", memo: "Manual entry", source_type: "manual", plaid_backed: false, debit_cents: 0, credit_cents: 1000, cleared: false },
+          ],
+        });
+      }
+      return jsonResponse({});
+    });
+
+    fireEvent.submit(screen.getByRole("button", { name: "Start Reconciling" }).closest("form"));
+    expect(await screen.findByRole("button", { name: "Auto-Clear Plaid Lines (1)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Auto-Clear Plaid Lines (1)" }));
+    await waitFor(() => expect(patchCalls).toEqual([{ lineIds: ["l-plaid"], cleared: true }]));
+  });
 });

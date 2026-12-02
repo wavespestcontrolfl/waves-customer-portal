@@ -8,6 +8,7 @@ const mockGetProfitAndLoss = jest.fn();
 const mockGetSalesTax = jest.fn();
 const mockGetTrialBalance = jest.fn();
 const mockRaiseAdminAlert = jest.fn();
+const mockGetPlaidSnapshots = jest.fn().mockResolvedValue({ as_of: '2026-12-01', accounts: [], unavailable: [] });
 const mockHasTable = jest.fn().mockResolvedValue(true);
 let mockUnreviewedCount = 3;
 let bankWhereRawCalls = [];
@@ -34,6 +35,9 @@ jest.mock('../services/accounting/statements', () => ({
   getProfitAndLoss: (...args) => mockGetProfitAndLoss(...args),
   getSalesTaxLiabilitySummary: (...args) => mockGetSalesTax(...args),
   getTrialBalance: (...args) => mockGetTrialBalance(...args),
+}));
+jest.mock('../services/accounting/plaid-reconcile', () => ({
+  getPlaidReconciliationSnapshots: (...args) => mockGetPlaidSnapshots(...args),
 }));
 jest.mock('../services/admin-alert-compose', () => ({
   raiseAdminAlert: (...args) => mockRaiseAdminAlert(...args),
@@ -124,8 +128,16 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
     });
   });
 
-  test('builds pure-SQL close packet with accrual/cash P&L, DR-15, Stripe clearing check, and unreviewed bank count', async () => {
+  test('builds pure-SQL close packet with accrual/cash P&L, DR-15, Stripe clearing check, Plaid drift check, and unreviewed bank count', async () => {
     mockGetSalesTax.mockResolvedValueOnce({ ending_payable_cents: -500 });
+    mockGetPlaidSnapshots.mockResolvedValueOnce({
+      as_of: '2026-12-01',
+      accounts: [
+        { code: '1010', name: 'Capital One Operating Checking', plaid_balance_cents: 1697403, drift_cents: 2500, partial_feed: false },
+        { code: '2000', name: 'Business Credit Cards', plaid_balance_cents: 140016, drift_cents: 117820, partial_feed: true },
+      ],
+      unavailable: [],
+    });
     const packet = await buildMonthlyClosePacket({ now: new Date('2026-12-01T12:22:00Z') });
     expect(packet.month).toBe('2026-11');
     expect(packet.from).toBe('2026-11-01');
@@ -136,6 +148,7 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
       'Stripe Clearing (1050) has an open balance of $15.00',
       '3 bank transactions still unreviewed in Tax Inbox',
       'Florida sales tax payable shows a negative ending balance',
+      'Capital One Operating Checking (1010) differs from live Plaid balance by $25.00',
     ]);
     expect(mockGetProfitAndLoss).toHaveBeenCalledWith({ from: '2026-11-01', to: '2026-11-30', basis: 'accrual', conn: mockDb });
     expect(mockGetProfitAndLoss).toHaveBeenCalledWith({ from: '2026-11-01', to: '2026-11-30', basis: 'cash', conn: mockDb });

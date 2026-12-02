@@ -41,6 +41,7 @@ const {
   linkJournalEntryVendor,
 } = require('./ledger');
 const rules = require('./posting-rules');
+const plaidReconcile = require('./plaid-reconcile');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BANK_DIRECT_TENDERS = new Set(['zelle', 'us_bank_account', 'ach', 'ach_direct', 'bank_transfer', 'wire', 'direct_deposit']);
@@ -3172,6 +3173,38 @@ function latestAdjustmentDate(entryDate, timestamps) {
   return latest;
 }
 
+function openOrToday(day, lockedMonths, today = etDateString(new Date())) {
+  if (!day) return null;
+  if (lockedMonths?.has(day.slice(0, 7)) && today >= day) return today;
+  return day;
+}
+
+async function findActiveGlEntryId(conn, sourceType, sourceId) {
+  if (!sourceId) return null;
+  const row = await conn('gl_journal_entries')
+    .where({ source_type: sourceType, source_id: String(sourceId), status: 'posted' })
+    .whereNull('reversed_by_entry_id')
+    .first('id');
+  return row?.id || null;
+}
+
+async function hasActiveGlEntry(conn, sourceType, sourceId, ctx = null) {
+  const id = await findActiveGlEntryId(conn, sourceType, sourceId);
+  if (!id) return false;
+  if (ctx?.dryRun && ctx.caches?.seenPreviewKeys?.has(`reversal:${id}`)) return false;
+  return true;
+}
+
+function hasPreviewReplacement(seenPreviewKeys, exactPrefix, adjPrefix) {
+  if (!seenPreviewKeys?.size) return false;
+  for (const k of seenPreviewKeys) {
+    if (k === exactPrefix || k.startsWith(`${exactPrefix}:`) || k.startsWith(`${adjPrefix}:`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function syncSingleExpenseRow(exp, mapped, matchedVendor, matchedBankTxn, plaidGlLookup, vendorById, ctx, appliedRefundCents = 0) {
   const entryDate = dateCellText(exp.expense_date);
   const amountCents = recoverGrossExpenseCents(exp.amount, appliedRefundCents);
@@ -3206,6 +3239,9 @@ async function syncSingleExpenseRow(exp, mapped, matchedVendor, matchedBankTxn, 
     const { bookedByCode, totalEntryCount } = await loadBookedExpenseState(trx, exp.id);
     if (totalEntryCount === 0) {
       if (!desired) return;
+      if (matchedBankTxn?.id && await hasActiveGlEntry(trx, 'bank_flow', matchedBankTxn.id, ctx)) {
+        desired.entryDate = openOrToday(adjDate, ctx.caches?.lockedMonths, etDateString(new Date()));
+      }
       await postOrPreview(desired, ctx, 'expenses', { connOverride: trx });
       return;
     }
@@ -3275,7 +3311,8 @@ async function reconcileRemovedOrExcludedExpenses(conn, from, to, ctx) {
   for (const row of movedExcluded) {
     const entryDay = dateCellText(row.entry_date);
     const updatedDay = timestampToEtDate(row.updated_at);
-    const revDate = updatedDay && updatedDay >= entryDay ? updatedDay : entryDay;
+    const rawRevDate = updatedDay && updatedDay >= entryDay ? updatedDay : entryDay;
+    const revDate = openOrToday(rawRevDate, ctx.caches?.lockedMonths, today);
     const label = row.category_name || 'excluded category';
     await reverseOrPreview(row, revDate, `Expense recategorized to ${label} (excluded from expense sync)`, ctx, 'expenses');
   }
@@ -3298,12 +3335,26 @@ async function syncExpenses(conn, from, to, ctx, plaidGlLookup = null, bankCapsA
       q.whereBetween('e.expense_date', [from, to])
         .orWhere((edited) => {
           edited.whereRaw("DATE(e.updated_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to])
-            .whereExists(function alreadyBooked() {
-              this.select(conn.raw('1'))
-                .from('gl_journal_entries as ge')
-                .where({ 'ge.source_type': 'expense', 'ge.status': 'posted' })
-                .whereNull('ge.reversed_by_entry_id')
-                .whereRaw('ge.source_id = e.id::text');
+            .where((booked) => {
+              booked.whereExists(function alreadyBooked() {
+                this.select(conn.raw('1'))
+                  .from('gl_journal_entries as ge')
+                  .where({ 'ge.source_type': 'expense', 'ge.status': 'posted' })
+                  .whereNull('ge.reversed_by_entry_id')
+                  .whereRaw('ge.source_id = e.id::text');
+              });
+              if (bankCaps.hasBankTxns) {
+                booked.orWhere((bf) => {
+                  bf.whereExists(function bookedAsBankFlow() {
+                    this.select(conn.raw('1'))
+                      .from('bank_transactions as btf')
+                      .join('gl_journal_entries as ge', conn.raw('ge.source_id = btf.id::text'))
+                      .whereRaw('btf.matched_expense_id = e.id')
+                      .where({ 'ge.source_type': 'bank_flow', 'ge.status': 'posted' })
+                      .whereNull('ge.reversed_by_entry_id');
+                  });
+                });
+              }
             });
         });
       if (bankCaps.hasBankTxns) {
@@ -3427,11 +3478,11 @@ async function syncSingleMerchantRefundRow(row, mapped, matchedVendor, matchedEx
   const memo = `Merchant refund — ${detail || row.exp_id}`.slice(0, 500);
   const keyBase = `expense-refund:bt:${row.id}`;
   const adjDate = latestAdjustmentDate(entryDate, [row.exp_updated_at, row.matched_at, row.updated_at]);
-  const buildDesired = (idempotencyKey) => rules.buildExpenseRefundEntry({
+  const buildDesired = (idempotencyKey, entryDateOverride = null) => rules.buildExpenseRefundEntry({
     sourceType: 'expense_refund',
     sourceId: row.id,
     idempotencyKey,
-    entryDate,
+    entryDate: entryDateOverride || entryDate,
     paymentAccountId: resolvedPayment.accountId,
     paymentAccountCode: resolvedPayment.accountCode,
     paymentMethod: row.payment_method || null,
@@ -3446,7 +3497,10 @@ async function syncSingleMerchantRefundRow(row, mapped, matchedVendor, matchedEx
     const { bookedByCode, activeEntryCount, totalEntryCount } = await loadBookedExpenseRefundState(trx, row.id);
     if (activeEntryCount === 0) {
       const revKey = totalEntryCount === 0 ? keyBase : `${keyBase}:rev-${totalEntryCount}`;
-      await postOrPreview(buildDesired(revKey), ctx, 'expenses', { connOverride: trx });
+      const entryDateOverride = await hasActiveGlEntry(trx, 'bank_flow', row.id, ctx)
+        ? openOrToday(adjDate, ctx.caches?.lockedMonths, etDateString(new Date()))
+        : null;
+      await postOrPreview(buildDesired(revKey, entryDateOverride), ctx, 'expenses', { connOverride: trx });
       return;
     }
 
@@ -3501,10 +3555,13 @@ async function reconcileRemovedExpenseMerchantRefunds(conn, from, to, ctx) {
       'bt.updated_at as bt_updated_at', 'ex.updated_at as exp_updated_at',
     );
 
+  const today = etDateString(new Date());
   for (const row of stale) {
     const entryDay = dateCellText(row.entry_date);
-    const updatedDay = timestampToEtDate(row.bt_updated_at || row.exp_updated_at);
-    const revDate = updatedDay && updatedDay >= entryDay ? updatedDay : entryDay;
+    const rawRevDate = (row.bt_updated_at || row.exp_updated_at)
+      ? latestAdjustmentDate(entryDay, [row.bt_updated_at, row.exp_updated_at])
+      : entryDay;
+    const revDate = openOrToday(rawRevDate, ctx.caches?.lockedMonths, today);
     await reverseOrPreview(row, revDate, 'Merchant expense refund undone or target expense removed', ctx, 'expenses');
   }
 }
@@ -3541,7 +3598,8 @@ async function syncExpenseMerchantRefunds(conn, from, to, ctx, glByCatId, vendor
             .whereExists(function refundAlreadyBooked() {
               this.select(conn.raw('1'))
                 .from('gl_journal_entries as ge')
-                .where({ 'ge.source_type': 'expense_refund', 'ge.status': 'posted' })
+                .whereIn('ge.source_type', ['expense_refund', 'bank_flow'])
+                .where('ge.status', 'posted')
                 .whereNull('ge.reversed_by_entry_id')
                 .whereRaw('ge.source_id = bt.id::text');
             });
@@ -3721,7 +3779,7 @@ function buildSettlementReclassEntry(desired, keyBase, bookedByCode, revisionSeq
   });
 }
 
-async function postOrRepostSettlement(trx, { keyBase, buildEntry, ctx, bucket }) {
+async function postOrRepostSettlement(trx, { keyBase, buildEntry, ctx, bucket, adjustmentDate = null }) {
   const existingRows = await trx('gl_journal_entries')
     .where('status', 'posted')
     .where((q) => {
@@ -3744,9 +3802,15 @@ async function postOrRepostSettlement(trx, { keyBase, buildEntry, ctx, bucket })
     return false;
   }
   const desiredDate = desired.entryDate;
-  const locked = ctx.caches?.lockedMonths?.has(desiredDate.slice(0, 7));
+  const lockedMonths = ctx.caches?.lockedMonths;
+  const locked = lockedMonths?.has(desiredDate.slice(0, 7));
   const today = etDateString(new Date());
-  const adjDate = locked && today >= desiredDate ? today : desiredDate;
+  const candidateAdj = adjustmentDate && adjustmentDate >= desiredDate
+    ? adjustmentDate
+    : (locked && today >= desiredDate ? today : desiredDate);
+  const adjDate = lockedMonths?.has(candidateAdj.slice(0, 7)) && today >= candidateAdj
+    ? today
+    : candidateAdj;
   const adjEntry = buildSettlementReclassEntry(
     desired, keyBase, bookedByCode, existingRows.length, adjDate, ctx.caches?.accountsById,
   );
@@ -4127,6 +4191,310 @@ async function syncPayrollSettlements(conn, from, to, ctx, plaidGlLookup, bankCa
   await syncBankMatchedTaxFilings(conn, from, to, ctx, plaidGlLookup, bankCaps);
 }
 
+function maxIsoDate(a, b) {
+  if (!a) return b || null;
+  if (!b) return a;
+  return a >= b ? a : b;
+}
+
+async function loadBankFlowCutovers(conn) {
+  const cutovers = new Map();
+  if (await conn.schema.hasTable('gl_reconciliations')) {
+    const recRows = await conn('gl_reconciliations')
+      .where('status', 'reconciled')
+      .select('account_id', conn.raw('statement_end_date::text as cutover_date'));
+    for (const r of recRows) {
+      const id = String(r.account_id || '').toLowerCase();
+      const dt = dateCellText(r.cutover_date);
+      if (id && dt) cutovers.set(id, maxIsoDate(cutovers.get(id), dt));
+    }
+  }
+  const xferRows = await conn('gl_journal_lines as l')
+    .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
+    .where('e.status', 'posted')
+    .whereNull('e.reversed_by_entry_id')
+    .where('e.source_type', 'opening_balance')
+    .whereRaw("COALESCE(e.idempotency_key, '') NOT LIKE 'bank-flow:%'")
+    .select('l.account_id', conn.raw('e.entry_date::text as cutover_date'));
+  for (const r of xferRows) {
+    const id = String(r.account_id || '').toLowerCase();
+    const dt = dateCellText(r.cutover_date);
+    if (id && dt) cutovers.set(id, maxIsoDate(cutovers.get(id), dt));
+  }
+  return cutovers;
+}
+
+async function loadCreditCardGlAccounts(conn) {
+  const rows = await conn('gl_accounts')
+    .where({ active: true, sub_type: 'credit_card' })
+    .orderBy('code', 'asc')
+    .select('id', 'code', 'name', 'sub_type', 'active', 'plaid_account_id');
+  const cards = rows.filter((a) => a.active !== false && a.sub_type === 'credit_card');
+  const plaidIds = [...new Set(cards.map((c) => c.plaid_account_id).filter(Boolean))];
+  if (!plaidIds.length || !(await conn.schema.hasTable('plaid_accounts'))) {
+    return cards;
+  }
+
+  const paRows = await conn('plaid_accounts')
+    .whereIn('id', plaidIds)
+    .select('id', 'account_label', 'name', 'mask', 'plaid_item_id');
+  const paById = new Map(paRows.map((p) => [String(p.id).toLowerCase(), p]));
+  const itemIds = [...new Set(paRows.map((p) => p.plaid_item_id).filter(Boolean))];
+  let itemById = new Map();
+  if (itemIds.length && (await conn.schema.hasTable('plaid_items'))) {
+    const itemRows = await conn('plaid_items').whereIn('id', itemIds).select('id', 'institution_name');
+    itemById = new Map(itemRows.map((it) => [String(it.id).toLowerCase(), it]));
+  }
+
+  return cards.map((c) => {
+    const pa = c.plaid_account_id ? paById.get(String(c.plaid_account_id).toLowerCase()) : null;
+    const item = pa?.plaid_item_id ? itemById.get(String(pa.plaid_item_id).toLowerCase()) : null;
+    return {
+      ...c,
+      plaid_account_label: pa?.account_label || null,
+      plaid_name: pa?.name || null,
+      plaid_mask: pa?.mask || null,
+      plaid_institution_name: item?.institution_name || null,
+    };
+  });
+}
+
+function cutoverForBankFlow(cutovers, bankAcct, cls, accountsByCode) {
+  const bankId = (bankAcct.accountId || accountsByCode?.get(bankAcct.accountCode)?.id || '').toLowerCase();
+  let cutover = bankId ? (cutovers.get(bankId) || null) : null;
+  if (cls.kind === 'card_payoff') {
+    const cardCode = cls.debitAccountCode || SYSTEM_CODES.CREDIT_CARD_PRIMARY;
+    const cardId = (cls.debitAccountId || accountsByCode?.get(cardCode)?.id || '').toLowerCase();
+    const cardCutover = cardId ? (cutovers.get(cardId) || null) : null;
+    cutover = maxIsoDate(cutover, cardCutover);
+  }
+  return cutover;
+}
+
+function bankFlowExpenseJoinSql(conn, bankCaps) {
+  return conn.raw(
+    bankCaps?.hasSuggestionCol
+      ? "ex.id::text = COALESCE(bt.matched_expense_id::text, bt.suggestion->>'refundAppliedTo', bt.suggestion->>'releasedRefundOf')"
+      : 'ex.id = bt.matched_expense_id',
+  );
+}
+
+function resolveBankFlowDates(txnDate, bt, ctx, minOpenDate = null) {
+  const today = etDateString(new Date());
+  const lockedMonths = ctx.caches?.lockedMonths;
+  const expDay = bt.exp_updated_at ? latestAdjustmentDate(txnDate, [bt.exp_updated_at]) : null;
+  const baseDate = minOpenDate && minOpenDate > txnDate ? minOpenDate : txnDate;
+  const entryDate = lockedMonths?.has(baseDate.slice(0, 7))
+    ? openOrToday(expDay && !lockedMonths.has(expDay.slice(0, 7)) ? expDay : baseDate, lockedMonths, today)
+    : baseDate;
+  const rawAdj = bt.exp_updated_at || bt.updated_at
+    ? latestAdjustmentDate(entryDate, [bt.exp_updated_at, bt.updated_at])
+    : null;
+  return {
+    entryDate,
+    adjustmentDate: openOrToday(rawAdj, lockedMonths, today),
+  };
+}
+
+async function dryRunPreviewReversalDate(conn, sourceType, sourceId, bt, cutover, requirePostCutover, ctx) {
+  if (!ctx?.dryRun) return null;
+  const activeId = await findActiveGlEntryId(conn, sourceType, sourceId);
+  if (!activeId || !ctx.caches?.seenPreviewKeys?.has(`reversal:${activeId}`)) return null;
+  const txnDate = dateCellText(bt.txn_date) || etDateString(new Date());
+  const rawDay = latestAdjustmentDate(txnDate, [bt.updated_at, bt.exp_updated_at]);
+  const revDate = openOrToday(rawDay, ctx.caches?.lockedMonths);
+  if (requirePostCutover && cutover && (!revDate || revDate <= cutover)) return null;
+  return revDate;
+}
+
+async function findReversedOperatingEntryDate(
+  conn, bt, cls, cutover, ctx = null, { requirePostCutover = false } = {},
+) {
+  if (cls.kind !== 'home_office_draw' && cls.kind !== 'home_office_refund') return null;
+  const sourceType = cls.kind === 'home_office_draw' ? 'expense' : 'expense_refund';
+  const sourceId = cls.kind === 'home_office_draw' ? bt.matched_expense_id : bt.id;
+  if (!sourceId) return null;
+
+  let q = conn('gl_journal_entries as orig')
+    .join('gl_journal_entries as rev', 'rev.id', 'orig.reversed_by_entry_id')
+    .where({ 'orig.source_type': sourceType, 'orig.source_id': String(sourceId), 'rev.status': 'posted' });
+  if (requirePostCutover && cutover) {
+    q = q.where('rev.entry_date', '>', cutover);
+  }
+  const row = await q.orderBy('rev.entry_date', 'desc').first(conn.raw('rev.entry_date::text as rev_date'));
+  if (row?.rev_date) return dateCellText(row.rev_date);
+  return dryRunPreviewReversalDate(conn, sourceType, sourceId, bt, cutover, requirePostCutover, ctx);
+}
+
+async function hasBlockingOperatingEntry(conn, bt, cls, ctx) {
+  if (cls.kind === 'home_office_draw' && bt.matched_expense_id) {
+    return hasActiveGlEntry(conn, 'expense', bt.matched_expense_id, ctx);
+  }
+  if (cls.kind === 'home_office_refund') {
+    return hasActiveGlEntry(conn, 'expense_refund', bt.id, ctx);
+  }
+  return false;
+}
+
+async function isReplacementEntryActive(conn, ctx, sourceType, sourceId, exactPrefix, adjPrefix) {
+  if (ctx.dryRun && hasPreviewReplacement(ctx.caches?.seenPreviewKeys, exactPrefix, adjPrefix)) {
+    return true;
+  }
+  return hasActiveGlEntry(conn, sourceType, sourceId, ctx);
+}
+
+async function hasReplacementOperatingEntry(conn, row, ctx) {
+  const irsLine = String(row.irs_line || '');
+  if (irsLine === '13' || irsLine === '30' || row.category_name === 'Payroll (counted from pay runs)') {
+    return true;
+  }
+  if (!row.ex_id) return true;
+
+  const status = String(row.bt_status || '').toLowerCase();
+  const dir = String(row.bt_direction || '').toLowerCase();
+  if ((status === 'created_expense' || status === 'matched_expense') && dir === 'debit') {
+    return isReplacementEntryActive(conn, ctx, 'expense', row.ex_id, `expense:${row.ex_id}`, `expense-adj:${row.ex_id}`);
+  }
+
+  const sug = parseJsonObject(row.bt_suggestion);
+  const isRefund = (status === 'refund_applied' && Boolean(sug.refundAppliedTo))
+    || (status === 'ignored' && Boolean(sug.releasedRefundOf));
+  if (isRefund) {
+    return isReplacementEntryActive(
+      conn, ctx, 'expense_refund', row.bt_id, `expense-refund:bt:${row.bt_id}`, `expense-refund-adj:${row.bt_id}`,
+    );
+  }
+  return true;
+}
+
+async function reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bankCaps) {
+  const booked = await conn('gl_journal_entries as e')
+    .leftJoin('bank_transactions as bt', conn.raw('e.source_id = bt.id::text'))
+    .leftJoin('expenses as ex', bankFlowExpenseJoinSql(conn, bankCaps))
+    .leftJoin('expense_categories as ec', 'ec.id', 'ex.category_id')
+    .where({ 'e.source_type': 'bank_flow', 'e.status': 'posted' })
+    .whereNull('e.reversed_by_entry_id')
+    .where((win) => {
+      win.whereBetween('e.entry_date', [from, to])
+        .orWhereRaw("bt.updated_at IS NOT NULL AND DATE(bt.updated_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to])
+        .orWhereRaw("ex.updated_at IS NOT NULL AND DATE(ex.updated_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to]);
+    })
+    .select(
+      'e.id', 'e.reversed_by_entry_id', conn.raw('e.entry_date::text as entry_date'),
+      'bt.id as bt_id', 'bt.status as bt_status', 'bt.direction as bt_direction',
+      'bt.account_type as bt_account_type', 'bt.amount as bt_amount',
+      'bt.description as bt_description', 'bt.suggestion as bt_suggestion',
+      'bt.updated_at as bt_updated_at', 'ex.id as ex_id', 'ex.updated_at as exp_updated_at',
+      'ec.irs_line as irs_line', 'ec.name as category_name',
+    );
+  const today = etDateString(new Date());
+  for (const row of booked) {
+    const cls = row.bt_id
+      ? plaidReconcile.classifyBankFlowRow({
+        id: row.bt_id,
+        status: row.bt_status,
+        direction: row.bt_direction,
+        account_type: row.bt_account_type,
+        amount: row.bt_amount,
+        description: row.bt_description,
+        suggestion: row.bt_suggestion,
+      }, { irs_line: row.irs_line }, { cardAccounts })
+      : null;
+    if (cls) continue;
+    if (!(await hasReplacementOperatingEntry(conn, row, ctx))) {
+      ctx.stats.bank_flows.skipped += 1;
+      continue;
+    }
+    const entryDay = dateCellText(row.entry_date);
+    const fallbackRevDate = today >= entryDay && today <= to ? today : (to >= entryDay ? to : entryDay);
+    const rawRevDate = (row.bt_updated_at || row.exp_updated_at)
+      ? latestAdjustmentDate(entryDay, [row.bt_updated_at, row.exp_updated_at])
+      : fallbackRevDate;
+    const revDate = openOrToday(rawRevDate, ctx.caches?.lockedMonths, today);
+    await reverseOrPreview(row, revDate, 'Bank flow removed or reclassified', ctx, 'bank_flows');
+  }
+}
+
+async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
+  if (!bankCaps.hasBankTxns) return;
+  const [cutovers, cardAccounts] = await Promise.all([
+    loadBankFlowCutovers(conn),
+    loadCreditCardGlAccounts(conn),
+  ]);
+  const hasExpenses = await conn.schema.hasTable('expenses');
+  const hasExpenseCats = hasExpenses && (await conn.schema.hasTable('expense_categories'));
+
+  let q = conn('bank_transactions as bt')
+    .whereIn('bt.status', ['ignored', 'created_expense', 'matched_expense', 'refund_applied'])
+    .where((win) => {
+      win.whereBetween('bt.txn_date', [from, to])
+        .orWhereRaw("DATE(COALESCE(bt.matched_at, bt.updated_at) AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to]);
+      if (hasExpenseCats) {
+        win.orWhereRaw("ex.updated_at IS NOT NULL AND DATE(ex.updated_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to]);
+      }
+    });
+  const cols = [
+    'bt.id', conn.raw('bt.txn_date::text as txn_date'), 'bt.amount', 'bt.direction',
+    'bt.description', 'bt.account_label', 'bt.account_type', 'bt.status',
+    'bt.matched_expense_id', 'bt.updated_at',
+  ];
+  if (bankCaps.hasSuggestionCol) cols.push('bt.suggestion');
+  if (bankCaps.hasPlaidCol) cols.push('bt.plaid_account_id');
+  if (hasExpenseCats) {
+    q = q.leftJoin('expenses as ex', bankFlowExpenseJoinSql(conn, bankCaps))
+      .leftJoin('expense_categories as ec', 'ec.id', 'ex.category_id');
+    cols.push('ec.irs_line', 'ex.updated_at as exp_updated_at');
+  }
+  const rows = await q.select(...cols);
+
+  for (const bt of rows) {
+    const cls = plaidReconcile.classifyBankFlowRow(bt, { irs_line: bt.irs_line }, { cardAccounts });
+    if (!cls) continue;
+    const txnDate = dateCellText(bt.txn_date);
+    if (!txnDate) continue;
+
+    const fallbackCode = String(bt.account_type || '').toLowerCase() === 'card'
+      ? SYSTEM_CODES.CREDIT_CARD_PRIMARY
+      : SYSTEM_CODES.CHECKING_PRIMARY;
+    const bankAcct = resolveBankTxnGlAccount(bt, plaidGlLookup, fallbackCode);
+    const cutover = cutoverForBankFlow(cutovers, bankAcct, cls, ctx.caches?.accountsByCode);
+    const isBeforeCutover = Boolean(cutover && txnDate <= cutover);
+    const minOpenDate = await findReversedOperatingEntryDate(
+      conn, bt, cls, cutover, ctx, { requirePostCutover: isBeforeCutover },
+    );
+    if (isBeforeCutover && !minOpenDate) {
+      ctx.stats.bank_flows.skipped += 1;
+      continue;
+    }
+    if (await hasBlockingOperatingEntry(conn, bt, cls, ctx)) {
+      ctx.stats.bank_flows.skipped += 1;
+      continue;
+    }
+
+    const { entryDate, adjustmentDate } = resolveBankFlowDates(txnDate, bt, ctx, minOpenDate);
+    const keyBase = `bank-flow:bt:${bt.id}`;
+    const buildEntry = (idempotencyKey) => plaidReconcile.buildBankFlowEntry({
+      bt,
+      classification: cls,
+      entryDate,
+      bankAccountId: bankAcct.accountId,
+      bankAccountCode: bankAcct.accountCode,
+      idempotencyKey,
+    });
+    const applyFlow = (trx) => postOrRepostSettlement(trx, {
+      keyBase, buildEntry, ctx, bucket: 'bank_flows', adjustmentDate,
+    });
+
+    if (ctx.dryRun) {
+      await applyFlow(ctx.conn);
+    } else {
+      await withEntitySyncLock(ctx.conn, `gl-sync-bank-flow:${bt.id}`, applyFlow);
+    }
+  }
+
+  await reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bankCaps);
+}
+
 async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = false, actorId = null, requestMeta = {}, conn = db } = {}) {
   const today = etDateString(new Date());
   const from = assertValidDate(fromDate || `${today.slice(0, 4)}-01-01`, 'fromDate');
@@ -4163,6 +4531,7 @@ async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = fal
     }),
     payroll_runs: makeBucket({ reversed: 0, would_reverse: 0 }),
     payroll_settlements: makeBucket({ adjusted: 0, would_adjust: 0, reversed: 0, would_reverse: 0 }),
+    bank_flows: makeBucket({ adjusted: 0, would_adjust: 0, reversed: 0, would_reverse: 0 }),
   };
 
   const ctx = { dryRun: Boolean(dryRun), actorId, requestMeta, stats, conn, caches };
@@ -4179,6 +4548,7 @@ async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = fal
   await syncExpenses(conn, from, to, ctx, plaidGlLookup, bankCaps);
   await syncPayrollRuns(conn, from, to, ctx);
   await syncPayrollSettlements(conn, from, to, ctx, plaidGlLookup, bankCaps);
+  await syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps);
 
   return stats;
 }
