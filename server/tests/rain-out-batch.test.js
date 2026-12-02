@@ -108,6 +108,18 @@ function makeFakeConn() {
     }
     if (table === 'sms_log') {
       return {
+        whereRaw: (_sql, bindings = []) => ({
+          whereIn: (_col, statuses = []) => ({
+            first: async () => {
+              const key = bindings[0];
+              const match = smsInserts.find((r) => {
+                const meta = typeof r.metadata === 'string' ? JSON.parse(r.metadata) : (r.metadata || {});
+                return meta.notificationEventKey === key && statuses.includes(r.status);
+              });
+              return match ? { id: match.id || 'sms-existing', scheduled_for: match.scheduled_for } : null;
+            },
+          }),
+        }),
         insert: async (row) => {
           smsInserts.push(row);
           return [1];
@@ -1454,5 +1466,101 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     });
     expect(previewOff.movable).toHaveLength(0);
     expect(previewOff.callList).toEqual([expect.objectContaining({ serviceId: 'svc-win-in', reason: 'reminders_off' })]);
+  });
+
+  test('Codex Round 11: deferred notice queueing is atomic with claim completion and idempotent across claim recovery', async () => {
+    const conn = makeFakeConn();
+    const stop = makeStop({ id: 'svc-r11-idem', is_recurring: false });
+    const sendMovedSmsMock = jest.fn(async () => ({
+      sent: false,
+      rendered: true,
+      body: 'Moved due to rain.',
+      renderedKey: 'rain_out_moved_v2',
+    }));
+    const deps = {
+      rebooker: { reschedule: jest.fn(async () => ({ ok: true })) },
+      rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+      loadDayStops: async () => [stop],
+      loadGroupMembers: async () => [],
+      loadReminderOffIds: async () => new Set(),
+      syncRescheduleReminder: async () => true,
+    };
+
+    // 1. Early-morning commit atomically persists the deferred sms_log row and flips claim to 'done' under an advisory lock
+    const first = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r11-1',
+      moves: [{ serviceId: 'svc-r11-idem', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: EARLY_MORNING_ET,
+      conn,
+      deps,
+    });
+    expect(first.deferredSmsCount).toBe(1);
+    expect(conn._smsInserts).toHaveLength(1);
+    expect(conn._txCalls.length).toBeGreaterThanOrEqual(1);
+    expect(conn._rawCalls.some((c) => /pg_advisory_xact_lock/.test(c.sql))).toBe(true);
+    const claimKey = RainOutBatch.stopClaimKey('batch-r11-1', 'svc-r11-idem');
+    expect(JSON.parse(conn._settings.get(claimKey)).state).toBe('done');
+    const insertedMeta = JSON.parse(conn._smsInserts[0].metadata);
+    expect(insertedMeta.notificationEventKey).toMatch(/^rain_out_batch:[a-f0-9]{64}:move$/);
+
+    // 2. Even if the claim were reset to expired 'moved' after the sms_log insert, recovery MUST NOT enqueue a second row
+    conn._settings.set(claimKey, JSON.stringify({
+      state: 'moved',
+      mode: 'moved',
+      newDate: '2026-12-02',
+      newWindow: { start: '08:00', end: '09:00' },
+      sourceDate: '2026-12-01',
+      reasonCode: 'weather_rain',
+      notifyCustomer: true,
+      jobSnapshot: stop,
+      target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } },
+      leaseToken: 'stale-lease',
+      leaseExpiresAt: new Date(EARLY_MORNING_ET.getTime() - 1000).toISOString(),
+      at: new Date(EARLY_MORNING_ET.getTime() - 60000).toISOString(),
+    }));
+    const recovered = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r11-1',
+      moves: [{ serviceId: 'svc-r11-idem', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: EARLY_MORNING_ET,
+      conn,
+      deps: { ...deps, loadDayStops: async () => [] },
+    });
+    expect(recovered.deferredSmsCount).toBe(1);
+    expect(conn._smsInserts).toHaveLength(1);
+    expect(JSON.parse(conn._settings.get(claimKey)).state).toBe('done');
+
+    // 3. If a worker loses its fenced lease while rendering deferred SMS, it MUST NOT insert any sms_log row
+    const raceConn = makeFakeConn();
+    const raceKey = RainOutBatch.stopClaimKey('batch-r11-race', 'svc-r11-idem');
+    const raceRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r11-race',
+      moves: [{ serviceId: 'svc-r11-idem', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: EARLY_MORNING_ET,
+      conn: raceConn,
+      deps: {
+        ...deps,
+        rainOut: {
+          sendMovedSms: jest.fn(async () => {
+            raceConn._settings.set(raceKey, JSON.stringify({ state: 'done', leaseToken: 'winner-worker' }));
+            return { sent: false, rendered: true, body: 'Moved due to rain.', renderedKey: 'rain_out_moved_v2' };
+          }),
+          MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+        },
+      },
+    });
+    expect(raceConn._smsInserts).toHaveLength(0);
+    expect(raceRes.results[0]).toMatchObject({ id: 'svc-r11-idem', leaseLost: true, smsDeferred: false, smsReason: 'lease_lost' });
   });
 });
