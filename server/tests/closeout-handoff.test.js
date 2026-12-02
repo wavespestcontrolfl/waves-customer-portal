@@ -11,6 +11,7 @@
 const {
   HANDOFF_MAX_CHARS,
   loadLastTechHandoff,
+  phase1ContextField,
   handoffContextField,
   flagShortDwellIfNeeded,
   summarizeHandoffNote,
@@ -250,16 +251,66 @@ describe('summarizeHandoffNote, loadLastTechHandoff, & handoffContextField', () 
     });
   });
 
+  test('phase1ContextField and handoffContextField stay dark (zero DB queries) while GATE_FAST_COMPLETE_PHASE1 is off', async () => {
+    const prev = process.env.GATE_FAST_COMPLETE_PHASE1;
+    delete process.env.GATE_FAST_COMPLETE_PHASE1;
+    try {
+      expect(phase1ContextField()).toEqual({});
+      let queried = false;
+      const knex = () => { queried = true; return {}; };
+      const out = await handoffContextField(knex, {
+        ok: true,
+        eligible: true,
+        service: { id: 'svc-1', customerId: 'cust-1', serviceType: 'Quarterly Pest Control' },
+      });
+      expect(out).toEqual({});
+      expect(queried).toBe(false);
+
+      process.env.GATE_FAST_COMPLETE_PHASE1 = 'false';
+      expect(phase1ContextField()).toEqual({});
+      expect(await handoffContextField(knex, {
+        ok: true,
+        eligible: true,
+        service: { id: 'svc-1', customerId: 'cust-1', serviceType: 'Quarterly Pest Control' },
+      })).toEqual({});
+      expect(queried).toBe(false);
+
+      process.env.GATE_FAST_COMPLETE_PHASE1 = '1';
+      expect(phase1ContextField()).toEqual({});
+
+      process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+      expect(phase1ContextField()).toEqual({ fastCompletePhase1: true });
+    } finally {
+      if (prev === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+      else process.env.GATE_FAST_COMPLETE_PHASE1 = prev;
+    }
+  });
+
+  test('all four fast-complete context routes wire phase1ContextField', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'routes', 'admin-dispatch.js'), 'utf8');
+    const matches = src.match(/closeout-handoff'\)\.phase1ContextField\(\)/g) || [];
+    expect(matches).toHaveLength(4);
+  });
+
   test('handoffContextField returns {} when context wrapper says eligible: false', async () => {
-    let queried = false;
-    const knex = () => { queried = true; return {}; };
-    const out = await handoffContextField(knex, {
-      ok: true,
-      eligible: false,
-      service: { id: 'svc-1', customerId: 'cust-1', serviceType: 'Quarterly Pest Control' },
-    });
-    expect(out).toEqual({});
-    expect(queried).toBe(false);
+    const prev = process.env.GATE_FAST_COMPLETE_PHASE1;
+    process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+    try {
+      let queried = false;
+      const knex = () => { queried = true; return {}; };
+      const out = await handoffContextField(knex, {
+        ok: true,
+        eligible: false,
+        service: { id: 'svc-1', customerId: 'cust-1', serviceType: 'Quarterly Pest Control' },
+      });
+      expect(out).toEqual({});
+      expect(queried).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+      else process.env.GATE_FAST_COMPLETE_PHASE1 = prev;
+    }
   });
 
   test('returns null on blank note, missing inputs, or DB failure (fails soft)', async () => {
@@ -290,6 +341,16 @@ describe('summarizeHandoffNote, loadLastTechHandoff, & handoffContextField', () 
 });
 
 describe('flagShortDwellIfNeeded', () => {
+  let prevPhase1Gate;
+  beforeEach(() => {
+    prevPhase1Gate = process.env.GATE_FAST_COMPLETE_PHASE1;
+    process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+  });
+  afterEach(() => {
+    if (prevPhase1Gate === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+    else process.env.GATE_FAST_COMPLETE_PHASE1 = prevPhase1Gate;
+  });
+
   const baseSvc = {
     id: '11111111-1111-1111-1111-111111111111',
     customer_id: 'cust-1',
@@ -302,6 +363,20 @@ describe('flagShortDwellIfNeeded', () => {
     actual_start_time: '2026-12-01T14:00:00.000Z',
     is_callback: false,
   };
+
+  test('stays dark and sends zero digest while GATE_FAST_COMPLETE_PHASE1 is off', async () => {
+    delete process.env.GATE_FAST_COMPLETE_PHASE1;
+    const sendDigest = jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'd1' }));
+    const res = await flagShortDwellIfNeeded({
+      svc: baseSvc,
+      record: { id: 'rec-dark', status: 'completed' },
+      completionEndedAt: new Date('2026-12-01T14:05:30.000Z'),
+      completionProfile: TREATMENT_PROFILE,
+      sendDigest,
+    });
+    expect(res).toEqual({ flagged: false, reason: 'gate_off' });
+    expect(sendDigest).not.toHaveBeenCalled();
+  });
 
   test('writes quiet fyi ops_digest row retrievable by the owner via Activity feed', async () => {
     const prevInApp = process.env.GATE_OPS_DIGESTS_IN_APP;

@@ -111,7 +111,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { CollapsibleExtras, CollapsibleWrapUp, LAWN_STARTER_NOTES, LastTechHandoffStrip, NoteStarterChips, StagedSheetBody, StopClockBadge, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, LAWN_STARTER_NOTES, LastTechHandoffStrip, NoteStarterChips, StagedSheetBody, fastCompletePhase1FromContext, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
@@ -259,7 +259,7 @@ const RETRYABLE_REASONS = new Set(['profile_unavailable']);
 const EMPTY_CONTEXT = {
   loading: true, loadError: '', blockedReason: '', handoff: false, visit: null, raw: null,
   visitType: null, turfHeightCapture: false, planned: [], addOns: [], addOnsMonth: null, plannedUnavailable: null, assessment: null, methods: [],
-  findingsType: null, stockAdvisory: undefined, wrapUp: false, grassProductWarnings: null, spotRules: false, weedMix: null, treatmentGuide: false, recPrepare: false, lawnReportTies: false, lawnReportFacts: false, chinch: null, tetrinoScout: null, guidedProductIds: [], takeAllProductIds: [], group11HeldProductIds: [], troubleAreas: null, newSod: null,
+  findingsType: null, stockAdvisory: undefined, wrapUp: false, fastCompletePhase1: false, grassProductWarnings: null, spotRules: false, weedMix: null, treatmentGuide: false, recPrepare: false, lawnReportTies: false, lawnReportFacts: false, chinch: null, tetrinoScout: null, guidedProductIds: [], takeAllProductIds: [], group11HeldProductIds: [], troubleAreas: null, newSod: null,
 };
 
 // Why the live context can't be completed here, or '' when it can.
@@ -383,6 +383,7 @@ const optionalContextFields = (data) => ({
   group11HeldProductIds: Array.isArray(data?.plannedProducts?.group11HeldProductIds) ? data.plannedProducts.group11HeldProductIds : [],
   // The banner, the held lines and the rooted tick; null when the home has no hold today.
   newSod: newSodOf(data),
+  fastCompletePhase1: fastCompletePhase1FromContext(data),
   lastTechHandoff: handoffFromContext(data),
   undoSend: undoSendFromContext(data),
 });
@@ -2030,7 +2031,8 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
   const doseKey = JSON.stringify(dosesRef.current);
   useEffect(() => { pruneRefused(JSON.parse(doseKey)); }, [doseKey, pruneRefused]);
   // The Wrap-up: the full form's bottom section.
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows, (row) => row.method), onChecking: onWrapChecking });
+  const phase1 = ctx.fastCompletePhase1 === true;
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows, (row) => row.method), spotFlagEnabled: phase1, onChecking: onWrapChecking });
   // Why the property areas hold Complete: the first read has not answered, or a
   // refresh after a refused completion has not brought a fresh version yet (or
   // failed: PropertyServiceAreas shows the error with Retry).
@@ -2140,14 +2142,13 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
       <div className="tech-visit-body" {...picker.coverProps}>
         <CustomerContact service={service} visit={ctx.visit} request={request} />
         <SheetAccessCodes service={service} />
-        <div className="tech-visit-section-head">
+        <ClockHeader enabled={phase1} service={service} standardMinutes={20}>
           <TimeOnSite since={service?.onSiteAt} />
-          <StopClockBadge service={service} standardMinutes={20} />
-        </div>
+        </ClockHeader>
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
         <fieldset className="tech-visit-form" disabled={locked}>
-          <LastTechHandoffStrip handoff={ctx.lastTechHandoff} />
-          <NoteStarterChips chips={LAWN_STARTER_NOTES} note={form.note} locked={locked} onChange={(value) => setField('note', value)} />
+          <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />
+          <NoteStarterChips enabled={phase1} chips={LAWN_STARTER_NOTES} note={form.note} locked={locked} onChange={(value) => setField('note', value)} />
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <section className="tech-visit-choice-section">
             <div className="tech-visit-section-head">
@@ -2180,7 +2181,7 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
               locked={locked || dictationPending}
             />
           )}
-          <ProductsSection ctx={sheetCtx} newSod={newSod} weedMix={weedMix} chinch={chinchDecision} areas={areas} onClearArea={clearArea} onWeedPlace={(placeId) => setWeedPlaces([placeId])} onWeedPlaces={setWeedPlaces} gov={gov} rows={rows} products={products} catalog={catalog} lawnSqft={lawnSqft} weedArea={weedArea} onWeedArea={setWeedArea} guide={guide} guideChecks={guideChecks} onGuideCheck={onGuideCheck} chinchTap={chinchTap} onChinchTap={onChinchTap} locked={locked || dictationPending} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
+          <ProductsSection ctx={sheetCtx} newSod={newSod} weedMix={weedMix} chinch={chinchDecision} areas={areas} onClearArea={clearArea} onWeedPlace={(placeId) => setWeedPlaces([placeId])} onWeedPlaces={setWeedPlaces} gov={gov} rows={rows} products={products} catalog={catalog} lawnSqft={lawnSqft} weedArea={weedArea} onWeedArea={setWeedArea} guide={guide} guideChecks={guideChecks} onGuideCheck={onGuideCheck} chinchTap={chinchTap} onChinchTap={onChinchTap} locked={locked || dictationPending} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} quickAmounts={phase1} />
           <PropertyServiceAreas
             request={request}
             serviceId={service?.id}
@@ -2200,7 +2201,7 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
             </ChoiceSection>
           )}
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => setField('customerHome', value)} />
-          <CollapsibleExtras title="Tip, blog & zone map" summary="Optional tip, blog & zone map" activeValues={[form.tipId, form.customTip, form.blogPost, traced]} locked={locked} busy={dictationPending}>
+          <CollapsibleExtras enabled={phase1} title="Tip, blog & zone map" summary="Optional tip, blog & zone map" activeValues={[form.tipId, form.customTip, form.blogPost, traced]} locked={locked} busy={dictationPending}>
             {tipsAvailable && (
               <TipSection
                 quiet
@@ -2228,7 +2229,7 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
               </section>
             )}
           </CollapsibleExtras>
-          <CollapsibleWrapUp wrapUp={wrapUp} />
+          <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
@@ -2254,7 +2255,7 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
 // Each product on the sheet: the plan's, or one the tech added. The method and
 // the amount can change and any product can go (a removed plan product is
 // recorded as skipped). No area and no rate box.
-function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, onClearArea, onWeedPlace, onWeedPlaces, gov, rows, products, catalog, lawnSqft, weedArea, onWeedArea, guide = null, guideChecks = {}, onGuideCheck, chinchTap = null, onChinchTap, locked, other, popover, inlineSearch }) {
+function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, onClearArea, onWeedPlace, onWeedPlaces, gov, rows, products, catalog, lawnSqft, weedArea, onWeedArea, guide = null, guideChecks = {}, onGuideCheck, chinchTap = null, onChinchTap, locked, other, popover, inlineSearch, quickAmounts = false }) {
   const { updateRow, removeRow, addProduct } = products;
   // The weed mix's one area control sits under its first row.
   const areaHost = rows.find((row) => row.weedGroup && row.spotRule);
@@ -2275,6 +2276,7 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
             methods={ctx.methods}
             lawnSqft={lawnSqft}
             locked={locked}
+            quickAmounts={quickAmounts}
             note={[
               surfactantNote && row.weedGroup && sameId(surfactantNote.productId, row.productId) ? surfactantNote.note : takeAllRowNote(gov, row.productId),
               row.sodSwap?.reason,
@@ -2695,7 +2697,7 @@ function SpotAreaControl({ title = null, value, locked, onChange, children = nul
 
 // A product: its name, how it goes down (the method chips, and the area it will
 // submit when the method needs one), the amount, and Remove.
-function ProductEditor({ row, methods, lawnSqft, locked, note = null, onChange, onRemove, children = null }) {
+function ProductEditor({ row, methods, lawnSqft, locked, quickAmounts, note = null, onChange, onRemove, children = null }) {
   const nameId = useId();
   // The area this row will submit, named for what it is: "whole lawn" only when it
   // is the whole-lawn figure; a planned product's own smaller (or unchecked) area
@@ -2704,7 +2706,7 @@ function ProductEditor({ row, methods, lawnSqft, locked, note = null, onChange, 
   const areaText = area ? `${area === lawnSqft ? 'Whole lawn' : 'Planned area'}, ${area.toLocaleString('en-US')} sq ft` : null;
   const amountBlock = (
     <>
-      <AmountRow row={row} rate={NO_RATE} onChange={onChange} />
+      <AmountRow row={row} rate={NO_RATE} quickAmounts={quickAmounts} onChange={onChange} />
       {/* A weed-mix row reads the entry's shared area; any other spot row asks for its own, here, after the amount. */}
       {row.spotRule && !row.weedGroup && !row.spotExempt && <SpotAreaControl value={row.spotSqft} locked={locked} onChange={(value) => onChange({ spotSqft: value })} />}
       {row.derivedNote && <p className="tech-visit-muted">{row.derivedNote}</p>}

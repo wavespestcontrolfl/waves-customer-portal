@@ -517,12 +517,20 @@ describe('opening the sheet', () => {
 });
 
 describe('the screen', () => {
-  test('shows the note first, then the photos, then the products, and one Complete button', async () => {
+  test('shows the note first, then the photos, then the products, and one Complete button (Phase 1 off by default)', async () => {
     await openSheet();
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Customer']);
-    expect(screen.getByRole('region', { name: 'Tip, blog & zone map' })).toBeTruthy();
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Customer', 'Treatment zone map']);
+    expect(screen.queryByRole('region', { name: 'Tip, blog & zone map' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
     expect(document.querySelectorAll('.tech-visit-footer .tech-visit-complete')).toHaveLength(1);
     expect(screen.getByRole('dialog').querySelector('header h2').textContent).toBe('Complete service');
+  });
+
+  test('Phase 1 on (fastCompletePhase1: true): collapses optional extras and shows starter notes', async () => {
+    await openSheet({ request: makeRequest({ ctx: { ...context(), fastCompletePhase1: true } }) });
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Customer']);
+    expect(screen.getByRole('region', { name: 'Tip, blog & zone map' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Quick visit notes' })).toBeTruthy();
   });
 
   test('has no Full form button, watering preview or area box, and asks for none of them', async () => {
@@ -1561,7 +1569,7 @@ describe('the one-time lawn condition (a server requirement)', () => {
     await analyze();
     await waitFor(() => expect(footerNote()).toBe('Pick the lawn condition.'));
     expect(completeButton().disabled).toBe(true);
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Lawn condition', 'Customer']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Lawn condition', 'Customer', 'Treatment zone map']);
     fireEvent.click(screen.getByRole('button', { name: 'Good' }));
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();

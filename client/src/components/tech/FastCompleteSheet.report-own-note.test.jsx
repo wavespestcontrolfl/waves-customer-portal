@@ -83,7 +83,7 @@ async function writeReport(request, heading) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
   await screen.findByText(/Taurus SC 1.6 fl oz/);
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-  fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
+  fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
   await screen.findByText(heading, {}, { timeout: 10000 });
@@ -166,7 +166,7 @@ describe('a visit the note step no longer gives this tech', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByText(/Taurus SC 1.6 fl oz/);
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
+    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     expect(await screen.findByText(message, {}, { timeout: 10000 })).toBeTruthy();

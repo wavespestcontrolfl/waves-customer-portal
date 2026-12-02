@@ -4097,6 +4097,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     res.json({
       ...ctx,
       ...(taurusYearly ? { taurusYearly } : {}),
+      ...require('../services/closeout-handoff').phase1ContextField(),
       ...await require('../services/closeout-handoff').handoffContextField(db, ctx),
       ...await require('../services/staged-service-completion').undoSendContextField(db, ctx, req, 'pest'),
       // The pest Fast Complete sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
@@ -5146,6 +5147,7 @@ router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
     res.json({
       enabled: true,
       ...body,
+      ...require('../services/closeout-handoff').phase1ContextField(),
       ...await require('../services/closeout-handoff').handoffContextField(db, body, 'tree_shrub'),
       ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'tree_shrub'),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
@@ -5171,7 +5173,11 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
       return res.status(status).json({ error: ctx.reason, code: ctx.reason });
     }
     const { ok, ...body } = ctx;
-    res.json({ enabled: true, ...body });
+    res.json({
+      enabled: true,
+      ...body,
+      ...require('../services/closeout-handoff').phase1ContextField(),
+    });
   } catch (err) { next(err); }
 });
 
@@ -5278,6 +5284,7 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
     res.json({
       enabled: true,
       ...body,
+      ...require('../services/closeout-handoff').phase1ContextField(),
       ...await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn'),
       ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'lawn'),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),

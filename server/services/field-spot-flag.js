@@ -7,6 +7,7 @@
  * savepoint on the completion transaction so a lead-insert glitch never fails
  * or rolls back a visit completion.
  */
+const featureGates = require('../config/feature-gates');
 const logger = require('./logger');
 const { savepointScope } = require('../utils/savepoint-read');
 const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
@@ -136,6 +137,7 @@ function parseActivityMetadata(raw) {
  * Fail-soft: returns null if no matching row exists or lookup fails.
  */
 async function findSpotFlagForService(conn, serviceId) {
+  if (featureGates.fastCompletePhase1Live?.() !== true) return null;
   if (!conn || !serviceId) return null;
   try {
     const row = await conn('lead_activities as la')
@@ -188,6 +190,7 @@ async function findSpotFlagForService(conn, serviceId) {
  * Never throws so closeout completion is never blocked by secondary lead capture.
  */
 async function recordFieldSpotFlag(trx, { completed, spotFlag, actor = {} }) {
+  if (featureGates.fastCompletePhase1Live?.() !== true) return { status: 'gate_off' };
   const clean = cleanSpotFlag(spotFlag);
   if (!clean || !completed?.customerId) return { status: 'skipped' };
   try {

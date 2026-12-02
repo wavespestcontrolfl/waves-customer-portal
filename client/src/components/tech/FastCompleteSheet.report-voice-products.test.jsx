@@ -89,7 +89,7 @@ async function openSheet(request, props = { voiceFillEnabled: true }) {
 async function generate(label = 'Generate AI report') {
   if (label === 'Generate AI report') {
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
+    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
   }
   // Generate holds (disabled, its reason in the footer) while the visit's
   // photos and promises load, and a click before then does nothing: wait for
@@ -188,7 +188,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await generate();
     fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes (Activity found)' }));
+    fireEvent.click(screen.getByRole('button', { name: '4, elevated' }));
     await generate('Write it again');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
@@ -252,7 +252,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes (Activity found)' }));
+    fireEvent.click(screen.getByRole('button', { name: '4, elevated' }));
     await generate('Write it again');
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/voice-fill/products')).toHaveLength(1);
@@ -267,7 +267,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(screen.getByText(PRODUCT_READ_FAILED)).toBeTruthy();
     request.fill = read([]);
     fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes (Activity found)' }));
+    fireEvent.click(screen.getByRole('button', { name: '4, elevated' }));
     await generate('Write it again');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(screen.queryByText(PRODUCT_READ_FAILED)).toBeNull();
@@ -295,7 +295,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes (Activity found)' }));
+    fireEvent.click(screen.getByRole('button', { name: '4, elevated' }));
     expect(screen.getByText('Enter the amount for Advion Ant Bait Gel.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Write it again' }).disabled).toBe(true);
   });
@@ -326,7 +326,7 @@ describe('report flow, voice fill on: a pest visit that opens with no product (a
     const request = makeRequest({ fill: read([]) });
     await openCleanout(request);
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
+    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     expect(await screen.findByText('Select at least one product.')).toBeTruthy();
     expect(request.bodies('/generate-report')).toEqual([]);

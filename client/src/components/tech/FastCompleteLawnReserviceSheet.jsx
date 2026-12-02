@@ -251,7 +251,7 @@ const RETRYABLE_REASONS = new Set(['catalog_unavailable', 'profile_unavailable']
 
 const EMPTY_CONTEXT = {
   loading: true, loadError: '', blockedReason: '', rows: [], products: [], methods: [], lawnSqft: null, stockAdvisory: false, oneTap: false, lastVisit: null, customerRequest: null,
-  visitIdentity: null, visit: null, wrapUp: false, grassProductWarnings: null,
+  visitIdentity: null, visit: null, wrapUp: false, fastCompletePhase1: false, grassProductWarnings: null,
 };
 
 const grassProductWarningsOf = (data) => (data?.grassProductWarnings && Array.isArray(data.grassProductWarnings.rules) ? data.grassProductWarnings : null);
@@ -290,6 +290,7 @@ function contextFrom(data, service) {
     visitIdentity: recapVisitIdentity(data?.service),
     // The Wrap-up section is on when the server says so.
     wrapUp: data?.wrapUp === true,
+    fastCompletePhase1: data?.fastCompletePhase1 === true,
   };
 }
 
@@ -608,7 +609,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   // (owner 2026-10-10); this sheet posted no `reviewTiming` before, and its pay link follows the usual
   // will-invoice rule (a free callback does not invoice, so it shows none).
   const wrapUp = useWrapUp({
-    gate: ctx.wrapUp, submission, service, request, base: `/admin/dispatch/${service?.id}`, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), omitAutoTiming: true, reviewMarker: true, onChecking: onWrapChecking,
+    gate: ctx.wrapUp, submission, service, request, base: `/admin/dispatch/${service?.id}`, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), omitAutoTiming: true, reviewMarker: true, spotFlagEnabled: ctx.fastCompletePhase1 === true, onChecking: onWrapChecking,
   });
   const submit = async () => {
     if (missingReason && !submission.hasPendingBody()) return;
@@ -713,6 +714,7 @@ function ProductsSection({ ctx, form, products, locked, other, popover, heardLin
           rate={rowRate(row)}
           note={grassWarningsForProduct(ctx.grassProductWarnings, row.name).join(' ') || null}
           locked={locked}
+          quickAmounts={ctx.fastCompletePhase1 === true}
           onChange={(patch) => updateRow(row.productId, patch)}
           onRemove={() => removeRow(row.productId)}
         />
@@ -743,7 +745,7 @@ function ProductTile({ row, locked, onClick }) {
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), then one section per fact the record needs: how it
 // went down, the rate, what it was for, the area and where.
-function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, locked, onChange, onRemove }) {
+function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, locked, quickAmounts = false, onChange, onRemove }) {
   const nameId = useId();
   const amountId = useId();
   const part = { row, locked, onChange };
@@ -753,7 +755,7 @@ function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, lo
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), row.added ? 'added by you' : 'last visit'].filter(Boolean).join(' · ')}</span>
       </div>
-      <AmountEntry id={amountId} row={row} locked={locked} onChange={onChange} />
+      <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} onChange={onChange} />
       {row.fromLast && <p className="tech-visit-muted">last time</p>}
       <RateSection {...part} rate={rate} />
       <MethodSection {...part} methods={methods} footnote="Perimeter spray? Use Full form." />

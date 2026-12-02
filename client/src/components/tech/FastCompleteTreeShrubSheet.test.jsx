@@ -1230,8 +1230,16 @@ describe('optional Palms block (owner 2026-10-23)', () => {
     expect(shown('Palm symptoms seen')).toEqual(byKey.palm_symptoms.options);
   });
 
-  test('Phase 1A: explicit Apply this month\'s mix button prints eligible names and activates them in 1 tap', async () => {
+  test('GATE_FAST_COMPLETE_PHASE1 off (default): hides Apply this month\'s mix and Spray mix gallon presets', async () => {
     const request = makeRequest();
+    await readyVisit(request);
+    expect(screen.queryByRole('button', { name: /Apply this month’s mix:/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Chelated Iron Plus/ }));
+    expect(screen.queryByRole('group', { name: 'Spray mix gallons presets' })).toBeNull();
+  });
+
+  test('Phase 1A (fastCompletePhase1: true): explicit Apply this month\'s mix button prints eligible names and activates them in 1 tap', async () => {
+    const request = makeRequest({ context: { ...CONTEXT, fastCompletePhase1: true } });
     await readyVisit(request);
     const applyBtn = screen.getByRole('button', { name: /Apply this month’s mix:/ });
     expect(applyBtn.textContent).toContain('Chelated Iron Plus');
@@ -1240,8 +1248,8 @@ describe('optional Palms block (owner 2026-10-23)', () => {
     expect(screen.getByRole('button', { name: /^Chelated Iron Plus/ }).getAttribute('aria-pressed')).toBe('true');
   });
 
-  test('Phase 1A: Spray mix gallons presets fill the sprayGallons input in 1 tap', async () => {
-    await readyVisit(makeRequest());
+  test('Phase 1A (fastCompletePhase1: true): Spray mix gallons presets fill the sprayGallons input in 1 tap', async () => {
+    await readyVisit(makeRequest({ context: { ...CONTEXT, fastCompletePhase1: true } }));
     fireEvent.click(screen.getByRole('button', { name: /^Chelated Iron Plus/ }));
     fireEvent.click(screen.getByRole('button', { name: '15 gal' }));
     expect(screen.getByLabelText('Spray mix used (gallons, office only)').value).toBe('15');

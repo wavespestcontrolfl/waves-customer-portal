@@ -449,16 +449,22 @@ describe('next scheduled visit', () => {
 });
 
 describe('spot & flag for office', () => {
-  test('stays collapsed by default without adding fieldSpotFlag to fields() or showing any prices', async () => {
+  test('hidden by default when spotFlagEnabled is off and omits fieldSpotFlag from fields()', async () => {
     await show();
+    expect(screen.queryByRole('button', { name: 'Spot & flag for office' })).toBeNull();
+    expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
+  });
+
+  test('stays collapsed by default when spotFlagEnabled is true without adding fieldSpotFlag to fields() or showing any prices', async () => {
+    await show({ spotFlagEnabled: true });
     expect(screen.getByRole('button', { name: 'Spot & flag for office' })).toBeTruthy();
     expect(screen.queryByLabelText('Spot and flag note')).toBeNull();
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
     expect(document.body.textContent).not.toMatch(/\$/);
   });
 
-  test('selecting a service and optional note posts fieldSpotFlag, and Clear removes it', async () => {
-    await show();
+  test('selecting a service and optional note posts fieldSpotFlag when enabled, and Clear removes it', async () => {
+    await show({ spotFlagEnabled: true });
     fireEvent.click(screen.getByRole('button', { name: 'Spot & flag for office' }));
     expect(screen.getByText(/Creates an office lead only\. Nothing is sent to the customer and no price is shown\./)).toBeTruthy();
 

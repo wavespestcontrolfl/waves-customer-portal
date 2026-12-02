@@ -59,8 +59,9 @@ const INITIAL_CHOICE = { sendSms: true, includePayLink: true, requestReview: tru
 // shown and `includePayLink` posts false. `reviewMarker`: a re-service sheet, whose review ask rides the body with
 // `wrapUpReviewAsk: true` (the server refuses it when the fixed text was asked for and not honored). `onChecking(busy)`: the sheet that owns Close and the lock
 // hears when the submit-time check starts and ends.
-export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, customerConcern, omitAutoTiming, noPayLink, reviewMarker, onChecking }) {
+export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, customerConcern, omitAutoTiming, noPayLink, reviewMarker, spotFlagEnabled = false, onChecking }) {
   const enabled = gate === true;
+  const spotFlagOn = spotFlagEnabled === true;
   const requestRef = useRef(request);
   requestRef.current = request;
   const isAdmin = enabled && getAdminUser()?.role === 'admin';
@@ -97,7 +98,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   };
   const hint = completionReviewHint({ willReview, effectiveSendSms: choice.sendSms, reviewTiming: choice.reviewTiming, reviewCustomAt: choice.reviewCustomAt, preview: review.preview, reviewAwaitsPayment: billing.reviewAwaitsPayment, customerPhone: service?.customerPhone }).text;
 
-  const state = { ...choice, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds };
+  const state = { ...choice, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds };
   const latest = useRef(state);
   latest.current = state;
   useEffect(() => { setNotice(''); }, [choice.reviewTiming, choice.reviewCustomAt, choice.adjusted, choice.requestReview]);
@@ -158,6 +159,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       notice,
       // No pay-link row where the text carries no pay link.
       willInvoice: billing.willInvoice && !noPayLink,
+      spotFlagEnabled: spotFlagOn,
       payerBanner: billing.payerBanner,
     },
   };
@@ -325,7 +327,7 @@ function SpotFlagBlock({ spotFlag, onChange }) {
 
 export default function FastCompleteWrapUp({ wrapUp }) {
   if (!wrapUp?.enabled) return null;
-  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner } = wrapUp.view;
+  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, spotFlagEnabled } = wrapUp.view;
   return (
     <section className="tech-visit-choice-section tech-wrapup" aria-label="Wrap-up">
       <div className="tech-visit-section-head">
@@ -341,7 +343,7 @@ export default function FastCompleteWrapUp({ wrapUp }) {
       </Toggle>
       {willReview && <ReviewTiming choice={choice} set={set} hint={hint} />}
       {nextVisit && <NextVisitBlock nextVisit={nextVisit} note={choice.nextVisitNote} onNote={set('nextVisitNote')} />}
-      <SpotFlagBlock spotFlag={choice.spotFlag} onChange={set('spotFlag')} />
+      {spotFlagEnabled && <SpotFlagBlock spotFlag={choice.spotFlag} onChange={set('spotFlag')} />}
       {notice && <p className="tech-visit-feedback" role="alert">{notice}</p>}
     </section>
   );

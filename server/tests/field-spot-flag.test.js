@@ -64,7 +64,37 @@ describe('cleanSpotFlag', () => {
 });
 
 describe('recordFieldSpotFlag', () => {
+  let prevPhase1Gate;
+  beforeEach(() => {
+    prevPhase1Gate = process.env.GATE_FAST_COMPLETE_PHASE1;
+    process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+  });
+  afterEach(() => {
+    if (prevPhase1Gate === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+    else process.env.GATE_FAST_COMPLETE_PHASE1 = prevPhase1Gate;
+  });
+
   const completed = { id: 'svc-1', customerId: 'cust-1', date: '2026-12-01' };
+
+  test('stays dark with zero DB queries or writes while GATE_FAST_COMPLETE_PHASE1 is off', async () => {
+    delete process.env.GATE_FAST_COMPLETE_PHASE1;
+    const trx = createFakeKnex({
+      customer: { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera' },
+    });
+    const res = await recordFieldSpotFlag(trx, {
+      completed,
+      spotFlag: { serviceKey: 'pest_control', note: 'Ant mounds' },
+      actor: { technicianId: 'tech-2' },
+    });
+    expect(res).toEqual({ status: 'gate_off' });
+    expect(trx).not.toHaveBeenCalled();
+    expect(trx.raw).not.toHaveBeenCalled();
+    expect(trx.inserts).toHaveLength(0);
+
+    const conn = jest.fn(() => { throw new Error('must not query when dark'); });
+    expect(await findSpotFlagForService(conn, 'svc-1')).toBeNull();
+    expect(conn).not.toHaveBeenCalled();
+  });
 
   test('creates an internal tech_spot_flag lead and activity without throwing', async () => {
     const trx = createFakeKnex({
