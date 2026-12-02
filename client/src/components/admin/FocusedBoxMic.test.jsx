@@ -9,8 +9,8 @@ import useDictationPending from "../../hooks/dictationPending";
 import { forgetServerDictation } from "../../hooks/serverDictation";
 import { IntelligenceBarPageDataProvider, usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 
-// GATE_DICTATION_EVERY_BOX: one Waves mic on every staff text box with none of
-// its own. The recorder and the server are faked; the box, the focus handling
+// One Waves mic on every staff text box with none of its own (GATE_SERVER_DICTATION).
+// The recorder and the server are faked; the box, the focus handling
 // and the insertion are real.
 
 class FakeRecorder {
@@ -106,22 +106,15 @@ afterEach(() => {
 });
 
 describe("FocusedBoxMic", () => {
-  it("draws nothing when the server says everyBox is off", async () => {
-    stubServer({ available: true, everyBox: false });
-    await mount(<textarea aria-label="notes" />);
-    await focusBox();
-    expect(screen.queryByRole("button", { name: MIC })).toBeNull();
-  });
-
-  it("draws nothing when server dictation itself is off", async () => {
-    stubServer({ available: false, everyBox: true });
+  it("draws nothing when server dictation is off", async () => {
+    stubServer({ available: false });
     await mount(<textarea aria-label="notes" />);
     await focusBox();
     expect(screen.queryByRole("button", { name: MIC })).toBeNull();
   });
 
   it("shows the mic on the focused eligible box and hides it when focus leaves", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     await mount(<><textarea aria-label="notes" /><button type="button">Other</button></>);
     expect(screen.queryByRole("button", { name: MIC })).toBeNull();
     await focusBox();
@@ -136,14 +129,14 @@ describe("FocusedBoxMic", () => {
     ["own mic", { "data-own-mic": "true" }],
     ["no dictation", { "data-no-dictation": "true" }],
   ])("never shows on a %s box", async (_name, props) => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     await mount(<textarea aria-label="notes" {...props} />);
     await focusBox();
     expect(screen.queryByRole("button", { name: MIC })).toBeNull();
   });
 
   it("shows on a wide single-line text input, never on password/email/number inputs", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     await mount(
       <>
         <input type="text" aria-label="subject" />
@@ -160,7 +153,7 @@ describe("FocusedBoxMic", () => {
   });
 
   it("keeps focus in the box on press, and puts the words at the caret of a controlled box", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     const onChange = vi.fn();
     await mount(<Controlled onChange={onChange} />);
     const box = screen.getByLabelText("notes");
@@ -189,7 +182,7 @@ describe("FocusedBoxMic", () => {
   });
 
   it("drops the words and says so when the box left the page", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     function Host() {
       const [open, setOpen] = useState(true);
       return <>{open && <textarea aria-label="notes" defaultValue="Hello" />}<button type="button" onClick={() => setOpen(false)}>Close</button></>;
@@ -208,7 +201,7 @@ describe("FocusedBoxMic", () => {
   });
 
   it("offers to resend a dropped recording when the box is still open and editable", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     const confirm = vi.fn(() => true);
     vi.stubGlobal("confirm", confirm);
     await mount(<textarea aria-label="notes" defaultValue="" />);
@@ -225,7 +218,7 @@ describe("FocusedBoxMic", () => {
   });
 
   it("shows timer, level meter, and Cancel button while recording; Cancel and Escape discard without uploading", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     await mount(<textarea aria-label="notes" defaultValue="Keep me" />);
     await focusBox();
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
@@ -248,7 +241,7 @@ describe("FocusedBoxMic", () => {
   });
 
   it("Escape cancels an active recording inside a real Dialog without closing the dialog", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     const onClose = vi.fn();
     await mount(
       <Dialog open onClose={onClose} title="Edit note">
@@ -265,7 +258,7 @@ describe("FocusedBoxMic", () => {
   });
 
   it("holds a Send button in the box's own dialog until the words land, but not Cancel", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     const send = vi.fn();
     const cancel = vi.fn();
     await mount(
@@ -301,21 +294,21 @@ describe("FocusedBoxMic", () => {
   });
 
   it("draws the mic inside the box's own dialog, so a focus trap and aria-hidden background include it", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     await mount(<div role="dialog" aria-label="Edit"><textarea aria-label="notes" /></div>);
     await focusBox();
     const mic = await screen.findByRole("button", { name: MIC });
     expect(screen.getByRole("dialog")).toContainElement(mic);
   });
 
-  it("turning the gate off reaches an open session when the page comes back to the front", async () => {
-    stubServer({ available: true, everyBox: true });
+  it("turning server dictation off reaches an open session when the page comes back to the front", async () => {
+    stubServer({ available: true });
     await mount(<textarea aria-label="notes" />);
     await focusBox();
     expect(await screen.findByRole("button", { name: MIC })).toBeInTheDocument();
     await act(async () => { screen.getByLabelText("notes").blur(); });
 
-    stubServer({ available: true, everyBox: false });
+    stubServer({ available: false });
     const now = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(now + 6 * 60 * 1000);
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
@@ -324,7 +317,7 @@ describe("FocusedBoxMic", () => {
   });
 
   it("holds Save in an editor portaled straight to body (no dialog role, no form)", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     const save = vi.fn();
     // #admin-main exists but does not contain the editor, like the Dispatch visit editor.
     document.body.insertAdjacentHTML("beforeend", '<main id="admin-main"></main>');
@@ -349,7 +342,7 @@ describe("FocusedBoxMic", () => {
   });
 
   it("draws the mic inside the panel a modal traps (ui/Dialog), not its outer wrapper", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     await mount(
       <div role="dialog" aria-modal="true">
         <div className="backdrop" />
@@ -362,7 +355,7 @@ describe("FocusedBoxMic", () => {
   });
 
   it("box removed while RECORDING: the clip is abandoned (nothing uploaded), the hold is released and the notice shows", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     const send = vi.fn();
     let closeBox;
     function Host() {
@@ -389,7 +382,7 @@ describe("FocusedBoxMic", () => {
   });
 
   it("shows the live-words bubble beside the mic while recording, and none without liveText", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     await mount(<textarea aria-label="notes" />);
     await focusBox();
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
@@ -405,7 +398,7 @@ describe("FocusedBoxMic", () => {
   const anchorCount = () => document.querySelectorAll("[data-focused-box-mic-anchor]").length;
 
   it("keyboard: in a ui/Dialog the mic is the next Tab stop after its box, Shift+Tab returns, Tab goes on", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     await mount(
       <Dialog open onClose={() => {}} aria-label="Cancel plan">
         <button type="button">First</button>
@@ -437,7 +430,7 @@ describe("FocusedBoxMic", () => {
   });
 
   it("leaves no container behind after focus moves to a non-box element, or after the box is removed", async () => {
-    stubServer({ available: true, everyBox: true });
+    stubServer({ available: true });
     let closeBox;
     function Host() {
       const [open, setOpen] = useState(true);

@@ -79,10 +79,10 @@ const NOT_AVAILABLE = { error: 'Server dictation is not available' };
 
 router.get('/availability', (req, res) => {
   const available = gateOn() && Boolean(process.env.OPENAI_API_KEY);
-  // everyBox: GATE_DICTATION_EVERY_BOX adds the staff-wide mic on text boxes that have none.
+  // everyBox stays alongside available for already-open client tabs during rolling deploys.
   res.json({
     available,
-    everyBox: available && featureGates.dictationEveryBoxLive() === true,
+    everyBox: available,
     liveWords: available && featureGates.dictationLiveWordsLive() === true,
   });
 });
