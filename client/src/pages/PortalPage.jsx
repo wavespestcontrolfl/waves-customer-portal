@@ -63,6 +63,8 @@ import EmailBounceBanner from '../components/portal/EmailBounceBanner';
 import { useBiometricLock } from '../components/BiometricGate';
 import { useGlassSurface } from '../glass/glass-engine';
 import VisitPrepPhotoSheet from '../components/visit-prep/VisitPrepPhotoSheet';
+import VisitPrepGuidance from '../components/portal/VisitPrepGuidance';
+import AppliedProductsCard from '../components/portal/AppliedProductsCard';
 import useSheetViewport from '../hooks/useSheetViewport';
 import { celsiusCapTip } from '../lib/celsiusCapCopy';
 import { deriveIrrigationInchesPerWeek, describeRuntimeBasis, DAY_ALIASES, MAX_RUN_MINUTES, OWNER_HEAD_RATE_IN_PER_HR } from '@waves/irrigation-runtime';
@@ -4718,8 +4720,8 @@ const SCHEDULE_TREATMENT_DESCRIPTIONS = {
     'Weed management + turf health assessment',
   ],
   'Mosquito': [
-    'Perimeter mist treatment — breeding site reduction + barrier spray',
-    'Monthly barrier spray — foliage, fence lines, standing water areas',
+    'Perimeter barrier treatment — breeding site reduction + foliage spray',
+    'Barrier spray — foliage, fence lines, standing water areas',
     'Barrier re-application + larvicide in standing water zones',
   ],
   'Rodent': [
@@ -6267,6 +6269,7 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
           }}>
             Visit #{s.visitNum} — {s.description}
           </div>
+          <VisitPrepGuidance visit={s} subtle={subtle} />
           {renderTimeTBD(s)}
 
           {/* Communication Timeline — the holder's promises, built from the
@@ -11740,8 +11743,6 @@ const SERVICE_CATALOG = [
     // the customer's own from the plan's catalog name.
     frequencies: ['Quarterly (4x)', 'Bi-Monthly (6x)', 'Monthly (12x)'],
     basePrice: 55, description: 'Interior + exterior treatment, granular perimeter band, bait station check, cobweb sweep on all eaves',
-    // Advion granules are not used on pest visits (owner 2026-10-24); its catalog row is retired.
-    products: ['Demand CS', 'Atticus Antapex WSG'],
   },
   {
     id: 'lawn_care', name: 'Lawn Care', icon: 'sprout',
@@ -11753,9 +11754,6 @@ const SERVICE_CATALOG = [
     // matched service's real cadence.
     frequencies: ['Recurring lawn program'],
     basePrice: 84, description: 'Fertilization, weed control, fungicide treatments, thatch monitoring, soil testing when a lawn is not responding (any other soil test is an added fee)',
-    // Lawn program v13 products (owner 2026-11-01): Stonewall 4FL is its prodiamine, and 24-0-11 its main
-    // fertilizer, with no phosphorus (the old 16-4-8 chip named a phosphorus fertilizer v13 does not use).
-    products: ['Stonewall 4FL', 'Celsius WG', '24-0-11 + Micros', 'Headway G'],
   },
   {
     id: 'mosquito', name: 'Mosquito Control', icon: 'bug',
@@ -11772,7 +11770,6 @@ const SERVICE_CATALOG = [
     // (SMALL lot, 12-visit = $60/visit) so a future re-wire can't resurrect the
     // old $45, which the engine can never produce.
     basePrice: 60, description: 'Perimeter barrier spray, standing water treatment, foliage and shrub line application',
-    products: ['Bifen I/T', 'Tekko Pro IGR'],
   },
   {
     id: 'tree_shrub', name: 'Tree & Shrub', icon: 'palm',
@@ -11784,13 +11781,11 @@ const SERVICE_CATALOG = [
     // the matched service's real cadence.
     frequencies: ['Recurring tree & shrub program'],
     basePrice: 50, description: 'Deep root feeding, insect & disease treatment, seasonal shrub and ornamental care',
-    products: ['Merit 75 WP', 'Keel Fungicide'],
   },
   {
     id: 'termite', name: 'Termite Bait Monitoring', icon: 'shield',
     frequencies: ['Basic (annual inspection)', 'Premier (quarterly monitoring)'],
     basePrice: 35, description: 'Bait station installation and quarterly monitoring. Coverage follows your signed termite agreement',
-    products: ['Sentricon Always Active', 'Trelona ATBS'],
   },
   // Rodent bait is billed separately and excluded from WaveGuard plan
   // coverage (PLAN_NON_QUALIFIER_RE mirrors the server classifier), so this
@@ -11844,7 +11839,7 @@ const TIER_SERVICE_NAMES = {
 const SERVICE_COVERAGE = {
   pest_control: { summary: 'Unlimited callbacks within 30 days. Interior re-treatment included.', details: ['Interior + exterior perimeter treatment', 'Granular bait band around foundation', 'Bait station monitoring', 'Cobweb sweep on all eaves', 'Free callback if pests return within 30 days'] },
   lawn_care: { summary: 'Fertilization, weed control, fungicide. Callbacks for breakthrough weeds.', details: ['Custom fertilization for your turf type', 'Pre-emergent and post-emergent weed control', 'Fungicide treatments as needed', 'Thatch monitoring, plus soil testing when a lawn is not responding (any other soil test is an added fee)', 'Callback for breakthrough weeds between visits'] },
-  mosquito: { summary: 'Barrier treatments Apr-Oct. Re-spray within 14 days of heavy rain.', details: ['Monthly perimeter barrier spray (Apr-Oct)', 'Standing water treatment with larvicide', 'Foliage and shrub line application', 'Free re-spray within 14 days of heavy rain', 'Event spray available on request'] },
+  mosquito: { summary: 'Barrier treatments for seasonal or year-round plans. Re-spray within 14 days of heavy rain.', details: ['Perimeter barrier spray on foliage and shaded areas', 'Standing water treatment with larvicide', 'Foliage and shrub line application', 'Free re-spray within 14 days of heavy rain', 'Event spray available on request'] },
   tree_shrub: { summary: 'Deep root feeding, insect & disease treatment, and ornamental care.', details: ['Deep root fertilization', 'Insect and disease treatment', 'Ornamental shrub and tree care', 'Seasonal monitoring and reporting'] },
   termite: { summary: 'Bait station installation and monitoring. Coverage follows your signed termite agreement.', details: ['Bait station installation around perimeter', 'Quarterly monitoring inspections', 'Coverage follows your signed termite agreement', 'Annual re-certification report'] },
   rodent_bait: { summary: 'Exterior bait stations inspected and replenished on every visit.', details: ['Exterior rodent bait station inspection', 'Bait replenishment and rotation', 'Exclusion check around entry points'] },
@@ -11863,9 +11858,11 @@ const SERVICE_COVERAGE = {
 // that never happen. Omitting the key (getScheduledMonthsForService's own
 // `|| []` fallback) shows only the customer's real scheduled/completed
 // months instead of a wrong guess.
+// lawn_care also has NO entry: 4x/year lawn plans are retired (9x and 12x
+// plans are active), so falling back to [0, 2, 5, 8] fabricated a 4-visit
+// calendar whenever a lawn customer's schedule had not loaded or seeded yet.
 const SERVICE_SCHEDULE_MONTHS = {
   pest_control: [0, 3, 6, 9],        // Jan, Apr, Jul, Oct (quarterly)
-  lawn_care: [0, 2, 5, 8],            // Jan, Mar, Jun, Sep (4x/year)
   mosquito: [1, 2, 3, 4, 5, 6, 7, 8, 9], // Feb-Oct (seasonal 9-visit program)
   termite: [0, 3, 6, 9],              // Quarterly
 };
@@ -12778,7 +12775,7 @@ function PlanStationMap({ map, onOpen = null, onImageError = null }) {
   );
 }
 
-function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, currentEntry = null, savedScope = false, selectedProperty = null, onSavedScopeUnavailable = null, messagesEnabled = false }) {
+function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, currentEntry = null, savedScope = false, selectedProperty = null, onSavedScopeUnavailable = null, messagesEnabled = false, onSwitchTab }) {
   const portalGlass = usePortalGlass();
   // focusService pre-expands a row on mount — set by the home-page lawn
   // teaser and by ?tab=plan&service=<catalog id> deep-links.
@@ -13512,20 +13509,24 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                             </div>
                           </div>
                         )}
-                        {svc.products?.length ? (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
-                            {svc.products.map((product) => (
-                              <span key={product} style={{
-                                padding: '4px 9px',
-                                borderRadius: 999,
-                                background: '#F8FCFE',
-                                color: B.glassNavy,
-                                fontSize: 14,
-                                fontWeight: 700,
-                              }}>{product}</span>
-                            ))}
+                        {typeof onSwitchTab === 'function' && (
+                          <div style={{ marginTop: 12 }}>
+                            <button
+                              type="button"
+                              onClick={() => onSwitchTab('documents')}
+                              data-glass-accent=""
+                              style={{
+                                ...secondaryButton,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 8,
+                              }}
+                            >
+                              <Icon name="flask" size={14} strokeWidth={2} />
+                              <span>View applied products &amp; labels</span>
+                            </button>
                           </div>
-                        ) : null}
+                        )}
                         {/* Lawn health detail moved here from the home page
                             (owner 2026-07-15). hasLawnCare guards it — a
                             tier-entitlement padded lawn row without real
@@ -16368,6 +16369,16 @@ function DocumentsTab({ customer, onSwitchTab }) {
           Open Completed Visits
         </button>
       </section>
+
+      <AppliedProductsCard
+        data={documentsRead.data}
+        compact={compact}
+        card={card}
+        subtle={subtle}
+        sectionTitle={sectionTitle}
+        secondaryButton={secondaryButton}
+        muted={muted}
+      />
 
       {/* Document Categories */}
       {currentTotal > 0 && filteredCategories.map(cat => (
@@ -20015,7 +20026,7 @@ export default function PortalPage() {
         <PortalRefreshArea available={['dashboard', 'visits', 'documents'].includes(activeTab)}
           onlineContent={!cancelledAccount && !contactSession && <WavesAiBar tab={activeTab} onAsk={(q) => { setChatPrompt(q); setShowChat(true); }} />}>
         {activeTab === 'dashboard' && !cancelledAccount && <DashboardTab key={`dashboard-${propertyRenderKey}`} customer={customer} onSwitchTab={switchTab} onOpenPlanService={openPlanService} onOpenPets={() => navigate('/?tab=property#pets')} onOpenAccess={() => navigate('/?tab=property#access')} onRescheduleRequest={(prefill) => { setReportIssuePrefill(prefill); setShowReportIssue(true); }} properties={portalProperties} activePropertyId={activePropertyId} selectedProperty={selectedProperty} onSavedScopeUnavailable={refreshProperties}  focusRequestId={new URLSearchParams(location.search).get('requestId')} />}
-        {activeTab === 'plan' && <MyPlanTab key={`plan-${propertyRenderKey}`} customer={customer} focusService={planFocusService} onOpenRequest={() => setShowReportIssue(true)} refreshCustomer={refreshCustomer} currentEntry={activeProperty} savedScope={portalProperties.some((p) => p.key)} selectedProperty={selectedProperty} onSavedScopeUnavailable={refreshProperties} messagesEnabled={messagesGate.enabled} />}
+        {activeTab === 'plan' && <MyPlanTab key={`plan-${propertyRenderKey}`} customer={customer} focusService={planFocusService} onOpenRequest={() => setShowReportIssue(true)} refreshCustomer={refreshCustomer} currentEntry={activeProperty} savedScope={portalProperties.some((p) => p.key)} selectedProperty={selectedProperty} onSavedScopeUnavailable={refreshProperties} messagesEnabled={messagesGate.enabled} onSwitchTab={switchTab} />}
         {activeTab === 'visits' && <VisitsTab key={`visits-${propertyRenderKey}`} customer={customer} properties={portalProperties} activePropertyId={activePropertyId} selectedProperty={selectedProperty} onSavedScopeUnavailable={refreshProperties} subTab={visitsSubTab} onSubTabChange={(sub) => {
           setVisitsSubTab(sub);
           // Keep the URL's legacy token in step so refresh/share restores the

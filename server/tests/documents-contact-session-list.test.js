@@ -132,18 +132,19 @@ test('a contact lists every visit report through the authenticated PDF only — 
   }
   expect(JSON.stringify(body)).not.toMatch(/tok-1|tok-2|ptok|\/report\//);
   expect(body.total).toBe(2);
-  // Both the listed reports AND the total are scoped to the contact's primary property (codex r16 P1, r18 P2).
-  expect(scopeContactRecords).toHaveBeenCalledTimes(2);
+  // All three service_records reads (page, count, unpaged applied products)
+  // are scoped to the contact's primary property (codex r16 P1, r18 P2).
+  expect(scopeContactRecords).toHaveBeenCalledTimes(3);
   for (const call of scopeContactRecords.mock.calls) expect(call[1]).toEqual(PRIMARY_SCOPE);
-  // Internal-only typed completions are filtered in SQL on the page query AND
-  // the count, so a hidden report neither takes a page slot nor inflates the
-  // total (codex r33 P2).
-  expect(whereRawCalls).toEqual(Array(2).fill("COALESCE(service_records.structured_notes->>'typedReportDelivery', 'auto_send') = 'auto_send'"));
+  // Internal-only typed completions are filtered in SQL on the page query,
+  // the count, and the applied-products query so a hidden report neither
+  // takes a page slot, inflates the total, nor leaks applied products.
+  expect(whereRawCalls).toEqual(Array(3).fill("COALESCE(service_records.structured_notes->>'typedReportDelivery', 'auto_send') = 'auto_send'"));
 });
 
-test('the holder\'s page query and count apply the same internal-only filter in SQL', async () => {
+test('the holder\'s page query, count, and applied-products read apply the same internal-only filter in SQL', async () => {
   await list();
-  expect(whereRawCalls).toEqual(Array(2).fill("COALESCE(service_records.structured_notes->>'typedReportDelivery', 'auto_send') = 'auto_send'"));
+  expect(whereRawCalls).toEqual(Array(3).fill("COALESCE(service_records.structured_notes->>'typedReportDelivery', 'auto_send') = 'auto_send'"));
 });
 
 test('the holder\'s list and total are never run through the contact scope', async () => {
