@@ -32,6 +32,8 @@
 #                                         directory path; default: the clone's
 #                                         common git dir; pushes to main always
 #                                         bypass the cache)
+#   CODEX_IGNORE_LIMIT_CACHE=1         — bypass the local Codex usage-limit
+#                                         cooldown cache and try codex anyway
 #   CODEX_REVIEW_MAX_DIFF_BYTES=0      — disable the diff-size cap (default 500000)
 #   CODEX_REVIEW_BLOCK_ROUNDS=3        — P0s block only the first N audited
 #                                         pushes of a branch (0 = every push)
@@ -590,6 +592,71 @@ clean_cache_record() {
     [ -f "$1" ] && [ ! -L "$1" ] && rm -f "$1" 2>/dev/null || true
     shift
   done
+  return 0
+}
+
+# Local Codex CLI usage-limit cooldown cache (owner 2026-12-01). When Codex hits
+# its ChatGPT quota ("try again at <date>"), record the parsed reset epoch in
+# the clone's common git dir so parallel worktrees stop stalling 6-14s per push
+# until reset. Auto-expires at the reset timestamp; CODEX_IGNORE_LIMIT_CACHE=1
+# bypasses it. Pushes still emit the loud UN-AUDITED warning and GitHub @codex
+# remains the merge gate.
+codex_limit_cache_file() {
+  local dir
+  dir="$(git rev-parse --git-common-dir 2>/dev/null)" || return 1
+  dir="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
+  [ -n "$dir" ] && [ -d "$dir" ] || return 1
+  printf '%s/codex-review-limit-until.txt' "$dir"
+}
+
+codex_limit_cache_check() {
+  [ "${CODEX_IGNORE_LIMIT_CACHE:-0}" = "1" ] && return 1
+  local file until msg now max_horizon
+  file="$(codex_limit_cache_file)" || return 1
+  [ -f "$file" ] && [ ! -L "$file" ] || return 1
+  IFS=$'\t' read -r until msg < "$file" || return 1
+  case "$until" in
+    ""|*[!0-9]*) rm -f "$file" 2>/dev/null || true; return 1 ;;
+  esac
+  now="$(date +%s)"
+  max_horizon=$(( now + 14 * 86400 ))
+  if [ "$now" -ge "$until" ] || [ "$until" -gt "$max_horizon" ]; then
+    rm -f "$file" 2>/dev/null || true
+    return 1
+  fi
+  CODEX_LIMIT_CACHED_MSG="${msg:-usage limit active}"
+  return 0
+}
+
+codex_limit_cache_record() {
+  local line="$1" file now until tmp
+  file="$(codex_limit_cache_file)" || return 0
+  [ ! -L "$file" ] || return 0
+  now="$(date +%s)"
+  # Parse "... try again at Dec 5th, 2026 1:51 AM." in local time (clamped to
+  # 60s..14d; falls back to +900s if the error phrasing ever changes).
+  until="$(node -e '
+    const line = process.argv[1] || "";
+    const nowSec = Number(process.argv[2]);
+    let target = nowSec + 900;
+    const m = line.match(/try again at\s+([^.\n]+)/i);
+    if (m) {
+      const cleaned = m[1].trim().replace(/(\d+)(st|nd|rd|th)\b/gi, "$1");
+      const ms = Date.parse(cleaned);
+      if (Number.isFinite(ms)) {
+        const parsed = Math.floor(ms / 1000);
+        if (parsed > nowSec + 60 && parsed <= nowSec + 14 * 86400) target = parsed;
+      }
+    }
+    process.stdout.write(String(target));
+  ' "$line" "$now" 2>/dev/null || printf '%s' $(( now + 900 )))"
+  case "$until" in
+    ""|*[!0-9]*) return 0 ;;
+  esac
+  tmp="${file}.tmp.$$"
+  if printf '%s\t%s\n' "$until" "${line//$'\t'/ }" > "$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+  fi
   return 0
 }
 MAX_DIFF_BYTES="${CODEX_REVIEW_MAX_DIFF_BYTES:-500000}"
@@ -1562,6 +1629,12 @@ for i in "${!REF_SHAS[@]}"; do
   CODEX_OK=0
   while : ; do
   [ "$HAVE_CODEX" = "1" ] || break
+  if codex_limit_cache_check; then
+    echo "" >&2
+    echo "[codex-review] ⚠️  CODEX USAGE LIMIT (cached — skipping local codex until reset; set CODEX_IGNORE_LIMIT_CACHE=1 to retry)." >&2
+    echo "[codex-review] $CODEX_LIMIT_CACHED_MSG" >&2
+    break
+  fi
 
   # Run codex under a watchdog: a hook has no TTY, so a codex that stalls
   # (auth prompt, dead network) would otherwise hang the push forever.
@@ -1625,6 +1698,7 @@ for i in "${!REF_SHAS[@]}"; do
       # echo earlier in stderr can contain the phrase (it did: this very
       # patch's diff), and real errors land at the end of the stream.
       LIMIT_LINE="$(grep -E "^ERROR:.*hit your usage limit" "$TMPDIR_RUN/codex-$i.stderr" | tail -1)"
+      codex_limit_cache_record "$LIMIT_LINE"
       echo "" >&2
       echo "[codex-review] ⚠️  CODEX USAGE LIMIT — codex cannot audit this push." >&2
       echo "[codex-review] $LIMIT_LINE" >&2

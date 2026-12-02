@@ -1234,8 +1234,8 @@ jobs:
             raw_inputs=$(git grep -hoE '\.\./server/[A-Za-z0-9_./-]+' -- shared client/vite.config.js client/src ':(exclude,glob)client/src/**/*.test.*') || grep_rc=$?
             if [ "$grep_rc" -le 1 ]; then
               inputs=$(printf '%s\n' "$raw_inputs" | sed -E 's#^(\.\./)+##' | sort -u)
-              safe='^(server|docs|\.claude|ops|video|wiki)/'
-              if printf '%s\n' "$inputs" | grep -qvE '\.json$|^$'; then safe='^(docs|\.claude|ops|video|wiki)/'; fi
+              safe='^(server|docs|\.claude|ops|video|wiki)/|^[^/]+\.md$'
+              if printf '%s\n' "$inputs" | grep -qvE '\.json$|^$'; then safe='^(docs|\.claude|ops|video|wiki)/|^[^/]+\.md$'; fi
               outside=$(printf '%s\n' "$files" | grep -vE "$safe" || true)
               manifest_hit=$(printf '%s\n' "$files" | grep -E '(^|/)package\.json$' || true)
               hit=""
