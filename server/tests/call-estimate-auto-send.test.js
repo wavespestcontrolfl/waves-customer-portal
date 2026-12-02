@@ -83,7 +83,7 @@ describe('Wave 1B call-promised quote auto-send (dark switch, email-only)', () =
     }
   });
 
-  test('gate defaults dark with strict "true" and config locks email-only and clamps delay >= 240 min', () => {
+  test('gate defaults dark with strict "true" and config locks email-only and clamps delay >= 30 min', () => {
     expect(callEstimateAutoSendLive()).toBe(false);
     process.env.GATE_CALL_ESTIMATE_AUTO_SEND = '1';
     expect(callEstimateAutoSendLive()).toBe(false);
@@ -95,14 +95,18 @@ describe('Wave 1B call-promised quote auto-send (dark switch, email-only)', () =
       CALL_ESTIMATE_AUTO_SEND_DELAY_MINUTES: '1',
     });
     expect(cfg.delayMinutes).toBe(DEFAULT_DELAY_MINUTES);
-    expect(cfg.delayMinutes).toBe(240);
+    expect(cfg.delayMinutes).toBe(30);
     expect(cfg.sendMethod).toBe(DEFAULT_SEND_METHOD);
     expect(cfg.createdAfter).toBeNull();
   });
 
-  test('eligibility enforces green lane, no fallback measurements, ungrouped, no unresolved manualSendAttempts, shadow verdict, SERVER pricing, email-only, cutoff, and 4h grace', () => {
+  test('eligibility enforces green lane, no fallback measurements, ungrouped, no unresolved manualSendAttempts, shadow verdict, SERVER pricing, email-only, cutoff, and 30m floor', () => {
     const now = new Date('2026-12-01T15:00:00Z');
     const baseCfg = { createdAfter: new Date('2026-12-01T09:00:00Z'), delayMinutes: 240, sendMethod: 'email', now };
+    const thirtyMinCfg = { createdAfter: new Date('2026-12-01T09:00:00Z'), delayMinutes: 30, sendMethod: 'email', now };
+
+    expect(callEstimateAutoSendEligibility(makeCallDraft({ updated_at: '2026-12-01T14:29:00Z' }), thirtyMinCfg)).toEqual({ eligible: true, reason: null });
+    expect(callEstimateAutoSendEligibility(makeCallDraft({ updated_at: '2026-12-01T14:31:00Z' }), thirtyMinCfg)).toEqual({ eligible: false, reason: 'delay_not_elapsed' });
 
     expect(callEstimateAutoSendEligibility(makeCallDraft(), baseCfg)).toEqual({ eligible: true, reason: null });
     expect(callEstimateAutoSendEligibility(makeCallDraft(), { ...baseCfg, createdAfter: null }))

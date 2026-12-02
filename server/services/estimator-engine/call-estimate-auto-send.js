@@ -24,7 +24,7 @@
  *     matching non-empty customer email, or live linked lead with matching
  *     non-empty lead email + caller phone check), alongside competing sent AND
  *     in-progress (`sending`/`scheduled`) estimate checks.
- *   - Minimum 4-hour (240 min) staff edit/stop grace window (clamped >= 240)
+ *   - Minimum 30-minute staff edit/stop grace window (clamped >= 30)
  *     on BOTH created_at and updated_at, pinned with exact Postgres
  *     `updated_at::text` CAS.
  *   - Cursor-paginated scan so deferred promises never starve ready quotes.
@@ -45,7 +45,7 @@ const { staleCallLinkageReason } = require('../admin-estimate-persistence');
 const { staleAiRowSql } = require('../call-commitments');
 const { TRANSCRIPTION_PROVIDER: RELAY_TRANSCRIPTION_PROVIDER } = require('../voice-agent/relay-transcript');
 
-const DEFAULT_DELAY_MINUTES = 240; // minimum 4-hour staff edit/stop window
+const DEFAULT_DELAY_MINUTES = 30; // minimum 30-minute staff edit/stop window
 const DEFAULT_LIMIT = 10;
 const PAGE_SIZE_FLOOR = 30;
 const DEFAULT_STALE_CLAIM_MINUTES = 30;
@@ -113,8 +113,8 @@ function normAddress(addr) {
 function callEstimateAutoSendConfigFromEnv(env = process.env) {
   return {
     ...parseCreatedAfter(env.CALL_ESTIMATE_AUTO_SEND_CREATED_AFTER),
-    // Clamp at >= 240 min (4 hours): env config may lengthen the staff review
-    // window, never shorten it below the AGENTS.md 4-hour floor.
+    // Clamp at >= 30 min: env config may lengthen the staff review
+    // window, never shorten it below the 30-minute floor.
     delayMinutes: Math.max(
       parsePositiveInt(env.CALL_ESTIMATE_AUTO_SEND_DELAY_MINUTES, DEFAULT_DELAY_MINUTES),
       DEFAULT_DELAY_MINUTES,
