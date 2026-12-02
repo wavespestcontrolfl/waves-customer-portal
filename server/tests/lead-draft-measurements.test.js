@@ -67,6 +67,16 @@ describe('county sizes a lead draft may use', () => {
     // Explicit county field evidence without fieldVerify carries propertyType.
     expect(countyMeasurements(lookupOf(countyRecord({ _fieldEvidence: { squareFootage: { sourceType: 'county' }, propertyType: { sourceType: 'county', fieldVerify: false } } }))))
       .toEqual({ ...baseExpected, propertyType: 'Single Family' });
+    // Raw single-provider cadastral/county array shape carries propertyType when all entries are trusted and unflagged.
+    expect(countyMeasurements(lookupOf(countyRecord({ _fieldEvidence: { squareFootage: { sourceType: 'county' }, propertyType: [{ sourceType: 'county', fieldVerify: false }] } }))))
+      .toEqual({ ...baseExpected, propertyType: 'Single Family' });
+    expect(countyMeasurements(lookupOf(countyRecord({ _fieldEvidence: { squareFootage: { sourceType: 'county' }, propertyType: [{ sourceType: 'cadastral' }, { sourceType: 'county' }] } }))))
+      .toEqual({ ...baseExpected, propertyType: 'Single Family' });
+    // Array shape fails closed when empty, flagged, or containing any untrusted/satellite entry.
+    expect(countyMeasurements(lookupOf(countyRecord({ _fieldEvidence: { squareFootage: { sourceType: 'county' }, propertyType: [] } })))).toEqual(baseExpected);
+    expect(countyMeasurements(lookupOf(countyRecord({ _fieldEvidence: { squareFootage: { sourceType: 'county' }, propertyType: [{ sourceType: 'county', fieldVerify: true }] } })))).toEqual(baseExpected);
+    expect(countyMeasurements(lookupOf(countyRecord({ _fieldEvidence: { squareFootage: { sourceType: 'county' }, propertyType: [{ sourceType: 'county' }, { sourceType: 'satellite' }] } })))).toEqual(baseExpected);
+    expect(countyMeasurements(lookupOf(countyRecord({ _fieldEvidence: { squareFootage: { sourceType: 'county' }, propertyType: [{ sourceType: 'listing' }] } })))).toEqual(baseExpected);
   });
 
   test.each([
