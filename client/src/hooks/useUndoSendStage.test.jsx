@@ -342,6 +342,75 @@ describe('useUndoSendStage', () => {
     expect(result.current.stageBusy).toBe(false);
     expect(result.current.staged?.id).toBe('stg-svc-2');
   });
+
+  test('fires remote cancellation callback cleanly so originating device clears stale attempt', async () => {
+    const request = vi.fn(async (url) => {
+      if (url.includes('/stage-complete/status')) {
+        return { ok: true, staged: { id: 'stg-remote', status: 'cancelled' } };
+      }
+      return {};
+    });
+    const onCancelled = vi.fn();
+
+    renderHook(() => useUndoSendStage({
+      base: '/admin/dispatch/svc-remote',
+      request,
+      serviceId: 'svc-remote',
+      undoSend: {
+        enabled: true,
+        holdSeconds: 60,
+        pending: { id: 'stg-remote', status: 'pending', sendAfter: '2026-12-02T10:00:05.000Z' },
+      },
+      onCancelled,
+    }));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5300);
+    });
+    expect(onCancelled).toHaveBeenCalledWith(expect.objectContaining({
+      reopened: false,
+      remoteCancelled: true,
+    }));
+  });
+
+  test('blocks Retry while stageLoading is true and hydrates countdown on 409 completion_already_staged', async () => {
+    const attemptBody = { idempotencyKey: 'k-race', technicianNotes: 'Saved offline' };
+    attemptStore.set('op-race:svc-race', { body: attemptBody, summary: 'Race visit' });
+    const stagedRow = { id: 'stg-live', status: 'pending', sendAfter: '2026-12-02T10:01:00.000Z' };
+    const request = vi.fn(async () => {
+      throw Object.assign(new Error('Held on server'), {
+        status: 409,
+        code: 'completion_already_staged',
+        staged: stagedRow,
+      });
+    });
+
+    const { result, rerender } = renderHook(
+      ({ stageLoading }) => useFastCompleteSubmit({
+        base: '/admin/dispatch/svc-race',
+        request,
+        serviceId: 'svc-race',
+        operatorId: 'op-race',
+        stageLoading,
+      }),
+      { initialProps: { stageLoading: true } },
+    );
+
+    await act(async () => {});
+    expect(result.current.stageLoading).toBe(true);
+    await act(async () => {
+      await result.current.retry();
+    });
+    expect(request).not.toHaveBeenCalled();
+
+    rerender({ stageLoading: false });
+    await act(async () => {
+      await result.current.retry();
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(result.current.staged?.id).toBe('stg-live');
+    expect(result.current.restored).toBe(false);
+  });
 });
 
 describe('useFastCompleteSubmit staged reopen draft preservation', () => {

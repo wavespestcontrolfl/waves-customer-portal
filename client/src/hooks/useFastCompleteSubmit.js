@@ -152,13 +152,15 @@ async function persistReopenedDraftBeforeCancel({
 }
 
 export default function useFastCompleteSubmit({
-  base, request, serviceId, operatorId, confirmable = false, sheet = '', invoiceFields = null, undoSend = null, serviceLine = null,
+  base, request, serviceId, operatorId, confirmable = false, sheet = '', invoiceFields = null, undoSend = null, serviceLine = null, stageLoading = false,
 }) {
   // The visit's invoice fields (lib/completion-invoice-fields.js), the same
   // ones the full form posts. Read when a NEW body is built; a held, retried
   // or restored body keeps the fields it was prepared with.
   const invoiceFieldsRef = useRef(invoiceFields);
   invoiceFieldsRef.current = invoiceFields;
+  const stageLoadingRef = useRef(Boolean(stageLoading));
+  stageLoadingRef.current = Boolean(stageLoading);
   const keyRef = useRef(genIdempotencyKey());
   const pendingBodyRef = useRef(null);
   const pendingSummaryRef = useRef('');
@@ -445,7 +447,27 @@ export default function useFastCompleteSubmit({
     return 'warned';
   }, [failure, sheet]);
 
+function hydrateStageConflict(err, scopeRef, scope, storedBody, body, refs, setters, undoStage) {
+  if (err?.code !== 'completion_already_staged' || !err?.staged) return false;
+  if (!sameScope(scopeRef.current, scope)) return true;
+  refs.stagedStoredBodyRef.current = storedBody || refs.persistedBodyRef.current || body;
+  refs.pendingBodyRef.current = null;
+  refs.pendingSummaryRef.current = '';
+  setters.setRestored(false);
+  setters.setFailure(null);
+  setters.setError('');
+  setters.setErrorCode('');
+  undoStage.hydrateStaged(err.staged);
+  return true;
+}
+
   const settleFailure = useCallback(async (err, scope, body, summary, storedBody) => {
+    if (hydrateStageConflict(
+      err, scopeRef, scope, storedBody, body,
+      { stagedStoredBodyRef, persistedBodyRef, pendingBodyRef, pendingSummaryRef },
+      { setRestored, setFailure, setError, setErrorCode },
+      undoStage,
+    )) return;
     const outcome = completionFailureOutcome(err, { confirmable });
     const removed = await settleCopy(outcome, scope, storedBody, summary);
     if (!sameScope(scopeRef.current, scope)) return;
@@ -486,7 +508,7 @@ export default function useFastCompleteSubmit({
     setFailure(shown.failure);
     setError(shown.error);
     setErrorCode(shown.code);
-  }, [settleCopy, confirmable]);
+  }, [settleCopy, confirmable, undoStage]);
 
   const clearRejectedBeforeSend = useCallback(async (scope) => {
     const rejectedBody = rejectedBodyRef.current;
@@ -510,7 +532,7 @@ export default function useFastCompleteSubmit({
   }, [clearStored]);
 
   const submit = useCallback(async (buildBody, summary) => {
-    if (inFlight.current || recovering) return;
+    if (inFlight.current || recovering || stageLoadingRef.current) return;
     const scope = scopeRef.current;
     const held = pendingBodyRef.current;
     const body = held || { idempotencyKey: keyRef.current, ...buildBody(), ...(invoiceFieldsRef.current || {}) };
@@ -620,6 +642,7 @@ export default function useFastCompleteSubmit({
 
   return {
     recovering, submitting, error, errorCode, failure, done, prompt, storageWarning, rejectedCopy,
+    stageLoading: Boolean(stageLoading),
     restored: restored && !undoStage.staged,
     staged: undoStage.staged,
     stageBusy: undoStage.stageBusy,

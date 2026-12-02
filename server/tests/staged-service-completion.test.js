@@ -31,6 +31,7 @@ const { composeAdminAlert } = require('../services/admin-alert-compose');
 const stagedService = require('../services/staged-service-completion');
 
 const VALID_SVC_ID = '11111111-1111-4111-8111-111111111111';
+const VALID_STAGE_ID = '22222222-2222-4222-8222-222222222222';
 
 function routeLayer(method, routePath) {
   return router.stack.find((l) => l.route && l.route.path === routePath && l.route.methods[method]);
@@ -118,7 +119,7 @@ describe('stage-complete dark gate & route validation', () => {
   test('keeps cancel and status available for an accepted hold even after the gate turns off', async () => {
     delete process.env.GATE_FAST_COMPLETE_UNDO_SEND;
     const row = {
-      id: 'stg-existing',
+      id: VALID_STAGE_ID,
       scheduled_service_id: VALID_SVC_ID,
       service_line: 'pest',
       status: 'pending',
@@ -138,14 +139,55 @@ describe('stage-complete dark gate & route validation', () => {
       params: { stageCompleteServiceId: VALID_SVC_ID },
     });
     expect(statusRes.statusCode).toBe(200);
-    expect(statusRes.payload.staged.id).toBe('stg-existing');
+    expect(statusRes.payload.staged.id).toBe(VALID_STAGE_ID);
 
     const cancelRes = await runRouteChain('post', '/:stageCompleteServiceId/stage-complete/cancel', {
       params: { stageCompleteServiceId: VALID_SVC_ID },
-      body: { stageId: 'stg-existing' },
+      body: { stageId: VALID_STAGE_ID },
     });
     expect(cancelRes.statusCode).toBe(200);
     expect(cancelRes.payload.cancelled).toBe(true);
+  });
+
+  test('validates stageId UUID on cancel/flush and fences POST /:serviceId/complete against active holds', async () => {
+    process.env.GATE_FAST_COMPLETE_UNDO_SEND = 'true';
+    const badCancel = await runRouteChain('post', '/:stageCompleteServiceId/stage-complete/cancel', {
+      params: { stageCompleteServiceId: VALID_SVC_ID },
+      body: { stageId: 'not-a-uuid' },
+    });
+    expect(badCancel.statusCode).toBe(400);
+    expect(badCancel.payload.code).toBe('invalid_stage_id');
+
+    const badFlush = await runRouteChain('post', '/:stageCompleteServiceId/stage-complete/flush', {
+      params: { stageCompleteServiceId: VALID_SVC_ID },
+      body: { stageId: 'not-a-uuid' },
+    });
+    expect(badFlush.statusCode).toBe(400);
+    expect(badFlush.payload.code).toBe('invalid_stage_id');
+
+    const activeRow = {
+      id: VALID_STAGE_ID,
+      scheduled_service_id: VALID_SVC_ID,
+      technician_id: 'tech-1',
+      service_line: 'pest',
+      status: 'pending',
+      send_after: new Date('2026-12-02T15:01:00Z'),
+    };
+    mockDbRef.fn = () => ({
+      where: () => ({
+        whereIn: () => ({
+          orderBy: () => ({ first: async () => activeRow }),
+        }),
+      }),
+    });
+    const blockedDirect = await runRouteChain('post', '/:serviceId/complete', {
+      params: { serviceId: VALID_SVC_ID },
+      actor: { techRole: 'technician', technicianId: 'tech-1' },
+      body: { idempotencyKey: 'retry-1' },
+    });
+    expect(blockedDirect.statusCode).toBe(409);
+    expect(blockedDirect.payload.code).toBe('completion_already_staged');
+    expect(blockedDirect.payload.staged.id).toBe(VALID_STAGE_ID);
   });
 
   test('returns 404 not_found on malformed UUID when live', async () => {
@@ -687,6 +729,38 @@ describe('stage -> cancel -> flush -> sweep unit lifecycle', () => {
     });
     expect(replayDiff.status).toBe(409);
     expect(replayDiff.body.code).toBe('idempotency_payload_mismatch');
+  });
+
+  test('settles conflicting attempt when resumable completion_attempts belongs to another idempotency key', async () => {
+    const staleStart = new Date('2026-12-02T10:00:00.000Z');
+    const { knex, dbState } = buildMemoryKnex({
+      service: { id: VALID_SVC_ID, status: 'confirmed', technician_id: 'tech-1', service_type: 'Pest' },
+      rows: [{
+        id: 'stg-competing',
+        scheduled_service_id: VALID_SVC_ID,
+        status: 'committing',
+        lease_token: 'lease-competing',
+        committing_started_at: staleStart,
+        idempotency_key: 'idem-staged',
+        payload_json: JSON.stringify({ body: { technicianNotes: 'Staged copy' } }),
+        created_at: staleStart,
+      }],
+    });
+    const raiseAlert = jest.fn(async () => ({ id: 'alert-comp' }));
+    const commitFn = jest.fn();
+
+    const resOut = await stagedService.sweepDueStagedCompletions({
+      knex,
+      commitFn,
+      statusChecker: async () => ({ state: 'resumable', idempotencyKey: 'idem-competing-device' }),
+      raiseAlert,
+      now: new Date('2026-12-02T10:03:00.000Z'),
+    });
+    expect(resOut.recovered).toBe(1);
+    expect(commitFn).not.toHaveBeenCalled();
+    expect(dbState.rows[0].status).toBe('failed');
+    expect(dbState.rows[0].result_status).toBe(409);
+    expect(raiseAlert).toHaveBeenCalledTimes(1);
   });
 
   test('sweepDueStagedCompletions fails soft when staged_service_completions table does not exist (42P01)', async () => {

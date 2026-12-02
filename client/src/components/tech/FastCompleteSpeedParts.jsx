@@ -440,3 +440,7 @@ export function CollapsibleExtras({ title, summary, hasActive = false, activeVal
     </section>
   );
 }
+
+export function stageWaitingForContext(ctx, service) {
+  return Boolean(ctx?.loading && !service?.recoveryOnly);
+}

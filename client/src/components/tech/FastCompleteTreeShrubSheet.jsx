@@ -71,7 +71,7 @@ import {
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { CollapsibleExtras, CollapsibleWrapUp, LastTechHandoffStrip, StagedSheetBody, StopClockBadge, handoffFromContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { CollapsibleExtras, CollapsibleWrapUp, LastTechHandoffStrip, StagedSheetBody, StopClockBadge, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
@@ -713,7 +713,7 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
   const base = `/admin/dispatch/${service?.id}`;
   const ctx = useTreeShrubContext({ base, request, service });
   const submission = useFastCompleteSubmit({
-    base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'tree_shrub',
+    base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'tree_shrub', stageLoading: stageWaitingForContext(ctx, service),
   });
   const { submitting, done } = submission;
   // A recorded dictation clip is still being taken or transcribed. The full

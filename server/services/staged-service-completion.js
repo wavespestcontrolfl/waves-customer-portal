@@ -547,6 +547,37 @@ function lostLeaseOutcome() {
   };
 }
 
+async function findAttemptKeyMismatch({ knex, row, attemptStatus }) {
+  if (!row?.idempotency_key) return false;
+  if (attemptStatus?.idempotencyKey) {
+    return attemptStatus.idempotencyKey !== row.idempotency_key;
+  }
+  try {
+    const latest = await knex('service_completion_attempts')
+      .where({ service_id: row.scheduled_service_id })
+      .orderBy('updated_at', 'desc')
+      .first('idempotency_key');
+    return Boolean(latest?.idempotency_key && latest.idempotency_key !== row.idempotency_key);
+  } catch {
+    return false;
+  }
+}
+
+async function findActiveHoldForService({ knex = db, scheduledServiceId }) {
+  if (!scheduledServiceId) return null;
+  try {
+    const row = await knex(TABLE)
+      .where({ scheduled_service_id: scheduledServiceId })
+      .whereIn('status', ['pending', 'committing'])
+      .orderBy('created_at', 'desc')
+      .first();
+    return row || null;
+  } catch (err) {
+    if (err?.code === '42P01') return null;
+    return null;
+  }
+}
+
 async function settleSucceededReconcile({ knex, row, attemptStatus, nowDate }) {
   const resultBody = attemptStatus.response || { success: true, serviceRecordId: attemptStatus.serviceRecordId || null };
   const saved = await markRowCommitted({
@@ -604,6 +635,16 @@ async function reconcileNonSuccessCommit({
     };
   }
   if (state === 'resumable' || state === 'running') {
+    if (await findAttemptKeyMismatch({ knex, row, attemptStatus })) {
+      const failed = await settleOtherSubmissionConflict({ knex, row, nowDate, raiseAlert });
+      if (!failed) return lostLeaseOutcome();
+      return {
+        committed: false,
+        status: 409,
+        body: { error: 'Another completion was already saved for this visit.', code: 'already_completed_other_submission' },
+        staged: serializeStagedRow(failed),
+      };
+    }
     return {
       committed: false,
       pendingResume: true,
@@ -803,8 +844,12 @@ async function recoverOneStaleRow({ knex, row, commitFn, statusChecker, nowDate,
     await settleOtherSubmissionConflict({ knex, row, nowDate, raiseAlert });
     return;
   }
-  if (state === 'running') return;
-  if (state === 'resumable') {
+  if (state === 'running' || state === 'resumable') {
+    if (await findAttemptKeyMismatch({ knex, row, attemptStatus })) {
+      await settleOtherSubmissionConflict({ knex, row, nowDate, raiseAlert });
+      return;
+    }
+    if (state === 'running') return;
     const leasedRow = await rotateStaleLease({ knex, row, nowDate });
     if (leasedRow) await commitClaimedRow({ knex, row: leasedRow, commitFn, statusChecker, raiseAlert, now: nowDate });
     return;
@@ -905,6 +950,8 @@ module.exports = {
   isUndoSendGateLive,
   isTechnicianInPreviewGuard,
   hasAnyStagedRow,
+  findActiveHoldForService,
+  serializeStagedRow,
   undoSendContextField,
   stageServiceCompletion,
   cancelStagedCompletion,

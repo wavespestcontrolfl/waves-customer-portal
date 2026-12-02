@@ -86,7 +86,8 @@ import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import {
   CollapsibleExtras, CollapsibleWrapUp, FastActivitySection, LastTechHandoffStrip, NoteStarterChips, PreviewGuardNotice, StagedSheetBody, StopClockBadge,
-  activityCompletionFields, activityObservationFields, applyActivityChoice, applyFindingChip, handoffFromContext, pestStarterNotes, undoSendFromContext,
+  activityCompletionFields, activityObservationFields, applyActivityChoice, applyFindingChip, handoffFromContext, pestStarterNotes, stageWaitingForContext, undoSendFromContext,
+  usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
@@ -641,7 +642,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
   // Only the report flow renders the confirmable prompts (the edited-report
   // heads-up, a promise changed since the report was written).
   const submission = useFastCompleteSubmit({
-    base, request, serviceId: service?.id, operatorId, confirmable: reportFlow, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'pest',
+    base, request, serviceId: service?.id, operatorId, confirmable: reportFlow, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'pest', stageLoading: stageWaitingForContext(ctx, service),
   });
   const { submitting, done } = submission;
   const photoManager = usePhotoManager();
@@ -877,7 +878,8 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
   });
 
   const { reason: sheetReason, stockRow, stockNotices } = missingRequirement(form, rows, ctx.rating.allowed, busy, voice.checks.length, { confirms: voice.confirms.length, officeNoteTooLong: voice.officeNoteTooLong }, ctx.stockAdvisory, ctx.noCard === true);
-  const missingReason = withAsksHold(sheetReason, asks);
+  const previewGuard = usePreviewGuardCheck(ctx, formLocked);
+  const missingReason = previewGuard.missingReason(withAsksHold(sheetReason, asks));
   // "Update inventory or remove it": once the stock is updated, the tech
   // re-reads it here rather than close the sheet and lose the visit.
   const [checkingStock, setCheckingStock] = useState(false);
@@ -973,6 +975,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
           <FastCompleteWrapUp wrapUp={wrapUp} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
+        {previewGuard.control}
       </div>
       <CompleteFooter
         submission={wrapUp.lock(submission)}

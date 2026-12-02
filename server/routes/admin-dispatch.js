@@ -3867,8 +3867,25 @@ router.get('/:serviceId/completion-status', async (req, res) => {
 // services/completion-invoice-candidate.js (shared with the card-expiry
 // exemption so both read the same rows through the same rules).
 
+function callerOwnsActiveHold(req, activeHold) {
+  if (!activeHold) return false;
+  if (req.techRole === 'admin') return true;
+  if (!req.technicianId) return false;
+  return activeHold.technician_id === req.technicianId
+    || activeHold.created_by_technician_id === req.technicianId;
+}
+
 router.post('/:serviceId/complete', async (req, res, next) => {
   try {
+    const stagedSvc = require('../services/staged-service-completion');
+    const activeHold = await stagedSvc.findActiveHoldForService({ scheduledServiceId: req.params.serviceId });
+    if (activeHold && callerOwnsActiveHold(req, activeHold)) {
+      return res.status(409).json({
+        error: 'This closeout is currently held before sending. Reload to Undo or Send now.',
+        code: 'completion_already_staged',
+        staged: stagedSvc.serializeStagedRow(activeHold),
+      });
+    }
     const result = await completeScheduledService({
       serviceId: req.params.serviceId,
       body: req.body,
@@ -4248,10 +4265,19 @@ router.post('/:stageCompleteServiceId/stage-complete/cancel', async (req, res, n
   try {
     const id = await resolveExistingOrLiveStageService(req, res);
     if (!id) return;
-    const stageId = req.body?.stageId || null;
+    const rawStageId = typeof req.body?.stageId === 'string' ? req.body.stageId.trim() : '';
+    if (!rawStageId || !require('../services/reservice-office-request').isUuid(rawStageId)) {
+      res.status(400).json({
+        ok: false,
+        cancelled: false,
+        code: rawStageId ? 'invalid_stage_id' : 'stage_id_required',
+        error: 'Reload the job before undoing.',
+      });
+      return;
+    }
     const result = await require('../services/staged-service-completion').cancelStagedCompletion({
       scheduledServiceId: id,
-      stageId,
+      stageId: rawStageId,
     });
     res.status(result.status).json(result.body);
   } catch (err) { next(err); }
@@ -4261,10 +4287,17 @@ router.post('/:stageCompleteServiceId/stage-complete/flush', async (req, res, ne
   try {
     const id = await resolveExistingOrLiveStageService(req, res);
     if (!id) return;
-    const stageId = req.body?.stageId || null;
+    const rawStageId = typeof req.body?.stageId === 'string' ? req.body.stageId.trim() : '';
+    if (!rawStageId || !require('../services/reservice-office-request').isUuid(rawStageId)) {
+      res.status(400).json({
+        error: 'Reload the job before sending.',
+        code: rawStageId ? 'invalid_stage_id' : 'stage_id_required',
+      });
+      return;
+    }
     const result = await require('../services/staged-service-completion').flushStagedCompletion({
       scheduledServiceId: id,
-      stageId,
+      stageId: rawStageId,
     });
     res.status(result.status).json(result.body);
   } catch (err) { next(err); }

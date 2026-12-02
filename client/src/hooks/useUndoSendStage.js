@@ -37,17 +37,22 @@ function shouldPollContinue(next) {
 }
 
 async function applyPolledStage({
+  targetId,
   next,
   confirmable,
+  dismissedIdsRef,
   handOffConfirmPrompt,
   finishCommitted,
+  onCancelled,
   onFailed,
   setStaged,
   setStageError,
 }) {
   if (shouldPollContinue(next)) {
+    if (targetId) dismissedIdsRef.current.add(targetId);
     setStaged(null);
     setStageError('');
+    onCancelled?.({ staged: next || { id: targetId }, reopened: false, remoteCancelled: true });
     return;
   }
   if (next.status === 'committed') {
@@ -208,10 +213,13 @@ export default function useUndoSendStage({
       const next = res?.staged || null;
       if (!pollStageMatchesTarget(next, target)) return;
       await applyPolledStage({
+        targetId: target.stagedId,
         next,
         confirmable,
+        dismissedIdsRef,
         handOffConfirmPrompt,
         finishCommitted,
+        onCancelled: (detail) => onCancelledRef.current?.(detail),
         onFailed: (detail) => onFailedRef.current?.(detail),
         setStaged,
         setStageError,
@@ -337,6 +345,14 @@ export default function useUndoSendStage({
     }
   }, [base, request, staged, stageBusy, finishCommitted, pollStatus, handOffConfirmPrompt]);
 
+  const hydrateStaged = useCallback((nextRow) => {
+    if (!nextRow?.id) return;
+    dismissedIdsRef.current.delete(nextRow.id);
+    stagedInSessionRef.current = false;
+    setStageError('');
+    setStaged(nextRow);
+  }, []);
+
   return {
     undoEnabled,
     acceptNew,
@@ -346,5 +362,6 @@ export default function useUndoSendStage({
     stageSubmit,
     cancelStaged,
     flushStaged,
+    hydrateStaged,
   };
 }

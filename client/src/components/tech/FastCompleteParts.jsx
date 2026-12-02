@@ -882,7 +882,7 @@ export function RecoveredCompletion({ submission }) {
         submission={submission}
         label="Retry completion"
         onSubmit={submission.retry}
-        missingReason={canRetry ? '' : 'Close and reopen this visit to make a new completion.'}
+        missingReason={submission.stageLoading ? 'Checking visit status…' : canRetry ? '' : 'Close and reopen this visit to make a new completion.'}
       >
         {canDiscard && (
           <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.discard}>
