@@ -3,20 +3,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 export const QUOTE_DRAFT_KEY_PREFIX = 'waves_quote_draft:';
 export const QUOTE_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 
-// Only safe, user-entered New Quote fields persist locally. Per-job safety
-// confirmations (bermudaSuppression, rodent guarantee flags, palm diagnosis,
-// county-roll confirmAddress, setup-fee waiver) and internal _ flags never
-// auto-restore across sessions.
+// Only safe, user-entered New Quote fields and their linked customer/lead IDs
+// persist locally. Server-derived property measurements (homeSqFt, lotSqFt,
+// stories, propertyType) are intentionally excluded so restoring a draft never
+// bypasses enrichedProfile / footprintUnknown / suite / unit guards — when a
+// restored draft carries an address, the builder re-runs Property Lookup to
+// restore full verified provenance. Per-job safety confirmations and internal
+// flags also never auto-restore across sessions.
 export const QUOTE_DRAFT_PERSISTED_KEYS = [
+  'customerId',
+  'leadId',
+  'propertyId',
   'address',
   'customerName',
   'customerPhone',
   'customerEmail',
   'notes',
-  'homeSqFt',
-  'lotSqFt',
-  'stories',
-  'propertyType',
   'grassType',
   'lawnFreq',
   'pestFreq',
@@ -35,13 +37,13 @@ export const QUOTE_DRAFT_PERSISTED_KEYS = [
 ];
 
 const TEXT_SIGNAL_KEYS = [
+  'customerId',
+  'leadId',
   'address',
   'customerName',
   'customerPhone',
   'customerEmail',
   'notes',
-  'homeSqFt',
-  'lotSqFt',
 ];
 
 const SERVICE_SIGNAL_KEYS = [
@@ -177,6 +179,7 @@ export function useQuoteDraftAutosave({
   form,
   setForm,
   resetBlankForm,
+  pendingAutoLookupRef,
   debounceMs = 200,
 }) {
   const scope = useMemo(() => quoteDraftStaffScope(), []);
@@ -187,6 +190,9 @@ export function useQuoteDraftAutosave({
 
   const [restoredAt, setRestoredAt] = useState(null);
   const hydratedRef = useRef(false);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+  const suppressedRef = useRef(false);
   const pendingFormRef = useRef(null);
   const timerRef = useRef(null);
 
@@ -196,12 +202,20 @@ export function useQuoteDraftAutosave({
     if (!enabled) return;
     const saved = loadQuoteDraft(scope);
     if (!saved) return;
+    if (saved.form.address && pendingAutoLookupRef) {
+      pendingAutoLookupRef.current = String(saved.form.address).trim();
+    }
     setForm((current) => ({ ...current, ...saved.form }));
     setRestoredAt(saved.savedAt);
-  }, [enabled, scope, setForm]);
+  }, [enabled, pendingAutoLookupRef, scope, setForm]);
 
   useEffect(() => {
     if (!hydratedRef.current || !enabled) {
+      pendingFormRef.current = null;
+      return undefined;
+    }
+    if (suppressedRef.current) {
+      suppressedRef.current = false;
       pendingFormRef.current = null;
       return undefined;
     }
@@ -217,36 +231,49 @@ export function useQuoteDraftAutosave({
     };
   }, [debounceMs, enabled, form, scope]);
 
+  // Flush pending edits on unmount (e.g. switching Pipeline tabs inside the
+  // debounce window) as well as on document hide/pagehide, while respecting
+  // explicit clearSavedDraft/discardSavedDraft calls.
   useEffect(() => {
-    if (!enabled || typeof window === 'undefined') return undefined;
-    const flushOnHide = () => {
-      if (pendingFormRef.current) {
+    const flushPending = () => {
+      if (enabledRef.current && pendingFormRef.current) {
         saveQuoteDraft(scope, pendingFormRef.current);
         pendingFormRef.current = null;
       }
     };
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') flushOnHide();
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        flushPending();
+      }
     };
-    window.addEventListener('pagehide', flushOnHide);
-    document.addEventListener('visibilitychange', onVisibility);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', flushPending);
+      document.addEventListener('visibilitychange', onVisibility);
+    }
     return () => {
-      window.removeEventListener('pagehide', flushOnHide);
-      document.removeEventListener('visibilitychange', onVisibility);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', flushPending);
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+      flushPending();
     };
-  }, [enabled, scope]);
+  }, [scope]);
 
   const clearSavedDraft = useCallback(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
+    suppressedRef.current = true;
     pendingFormRef.current = null;
     clearQuoteDraft(scope);
     setRestoredAt(null);
   }, [scope]);
 
   const discardSavedDraft = useCallback(() => {
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (!window.confirm('Discard this restored quote draft?')) return;
+    }
     clearSavedDraft();
     resetBlankForm?.();
   }, [clearSavedDraft, resetBlankForm]);

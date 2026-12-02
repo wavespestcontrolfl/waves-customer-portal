@@ -2807,9 +2807,10 @@ export default function EstimateToolViewV2({
     ],
     form,
     setForm,
+    pendingAutoLookupRef,
     resetBlankForm: () => {
       const blank = buildDefaultEstimateForm();
-      nextEstimate();
+      nextEstimate({ skipConfirm: true });
       setForm(blank);
       savedFormRef.current = JSON.stringify(blank);
     },
@@ -5856,8 +5857,8 @@ export default function EstimateToolViewV2({
     if (saved?.id) navigate(`/admin/estimates/${saved.id}/proposal`);
   }
 
-  function nextEstimate() {
-    if (dirty && !window.confirm("Start another estimate with unsaved changes?")) return;
+  function nextEstimate({ skipConfirm = false } = {}) {
+    if (!skipConfirm && dirty && !window.confirm("Start another estimate with unsaved changes?")) return;
     onStartNew?.();
     // A fresh estimate is OUTSIDE any group build: a stale anchor would make
     // the next unrelated save carry groupWithEstimateId and 400 on the

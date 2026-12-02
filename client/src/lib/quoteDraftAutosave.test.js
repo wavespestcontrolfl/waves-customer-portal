@@ -20,18 +20,26 @@ afterEach(() => {
 });
 
 describe('quoteDraftAutosave', () => {
-  it('scopes drafts per staff account and strips non-persisted safety flags', () => {
+  it('scopes drafts per staff account, preserves customer/lead IDs, and excludes lookup measurements and safety flags', () => {
     localStorage.setItem('waves_admin_token', 'token-a');
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'staff-1', email: 'a@waves.test' }));
     const scopeA = quoteDraftStaffScope();
     expect(scopeA).toBe('staff-1');
 
     const saved = saveQuoteDraft(scopeA, {
+      customerId: 'cust-99',
+      leadId: 'lead-12',
+      propertyId: 'prop-7',
       address: '100 Palm Way, Bradenton, FL 34203',
       customerName: 'Pat Sample',
+      homeSqFt: '4500',
+      lotSqFt: '18000',
+      stories: '1',
+      propertyType: 'Single Family',
       svcPest: true,
       bermudaSuppression: true,
       waiveWaveGuardSetupFee: true,
+      _footprintUnknownLookup: true,
       _offerTiersDeclined: true,
     }, 1000);
     expect(saved).toBe(true);
@@ -40,11 +48,18 @@ describe('quoteDraftAutosave', () => {
     expect(restored).toEqual({
       savedAt: 1000,
       form: {
+        customerId: 'cust-99',
+        leadId: 'lead-12',
+        propertyId: 'prop-7',
         address: '100 Palm Way, Bradenton, FL 34203',
         customerName: 'Pat Sample',
         svcPest: true,
       },
     });
+    expect(restored.form).not.toHaveProperty('homeSqFt');
+    expect(restored.form).not.toHaveProperty('lotSqFt');
+    expect(restored.form).not.toHaveProperty('stories');
+    expect(restored.form).not.toHaveProperty('propertyType');
     expect(restored.form).not.toHaveProperty('bermudaSuppression');
     expect(restored.form).not.toHaveProperty('waiveWaveGuardSetupFee');
     expect(loadQuoteDraft('staff-2', 2000)).toBeNull();

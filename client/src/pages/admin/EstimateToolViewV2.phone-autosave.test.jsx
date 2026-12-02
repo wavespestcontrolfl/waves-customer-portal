@@ -20,11 +20,13 @@ const json = (data, status = 200) => Promise.resolve({
 });
 
 let fetcher;
+let confirmSpy;
 
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('waves_admin_token', 'test-token');
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'adam-1', role: 'admin' }));
+  confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
   fetcher = vi.fn((url, opts = {}) => {
     if (String(url) === '/api/admin/estimator/property-lookup') {
       return json({
@@ -76,7 +78,7 @@ afterEach(() => {
 });
 
 describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
-  it('toggles top plans via quick-tap buttons, autosaves to localStorage, and restores/discards cleanly', async () => {
+  it('flushes pending edits on unmount, restores with fresh property lookup, and honors cancel on discard', async () => {
     const { unmount } = render(
       <MemoryRouter>
         <EstimateToolViewV2 />
@@ -90,13 +92,11 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
     expect(screen.getByRole('button', { name: 'General Pest' })).toHaveAttribute('aria-pressed', 'true');
 
-    await waitFor(() => {
-      const stored = localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`);
-      expect(stored).toContain('123 Palm Ave, Bradenton, FL 34203');
-      expect(stored).toContain('"svcPest":true');
-    });
-
+    // Unmount immediately (inside the 200ms debounce window) to verify unmount flush.
     unmount();
+    const storedAfterUnmount = localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`);
+    expect(storedAfterUnmount).toContain('123 Palm Ave, Bradenton, FL 34203');
+    expect(storedAfterUnmount).toContain('"svcPest":true');
 
     render(
       <MemoryRouter>
@@ -108,17 +108,39 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     expect(screen.getByLabelText('Service address')).toHaveValue('123 Palm Ave, Bradenton, FL 34203');
     expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
 
+    // Restoring a draft with an address triggers a fresh property lookup so
+    // server-verified measurements and uncertainty flags are never bypassed.
+    await waitFor(() => {
+      expect(fetcher).toHaveBeenCalledWith(
+        '/api/admin/estimator/property-lookup',
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('2000')).toHaveValue(2100);
+    });
+
+    // Declining Discard confirmation preserves both the form and localStorage.
+    confirmSpy.mockReturnValueOnce(false);
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
+    expect(screen.getByLabelText('Service address')).toHaveValue('123 Palm Ave, Bradenton, FL 34203');
+    expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).not.toBeNull();
+
+    // Confirming Discard clears both the form and localStorage without double-prompting.
+    confirmSpy.mockClear();
+    confirmSpy.mockReturnValueOnce(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText('Service address')).toHaveValue('');
     expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).not.toBeChecked();
     expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).toBeNull();
   });
 
-  it('clears the saved draft when a new estimate saves to the server', async () => {
+  it('preserves linked customerId and clears the saved draft when a new estimate saves to the server', async () => {
     saveQuoteDraft('adam-1', {
+      customerId: 'cust-linked-1',
       customerName: 'Pat Sample',
       address: '456 Oak Dr, Sarasota, FL 34232',
-      homeSqFt: '2000',
       svcPest: true,
     });
 
@@ -129,11 +151,16 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     );
 
     expect(await screen.findByText('Restored unsent quote draft from this device.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('2000')).toHaveValue(2100);
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
     const saveBtn = await screen.findByRole('button', { name: 'Save draft', exact: true });
     fireEvent.click(saveBtn);
 
     await screen.findByText(/Draft saved/);
+    const postCall = fetcher.mock.calls.find(([url, opts]) => url === '/api/admin/estimates' && opts?.method === 'POST');
+    expect(JSON.parse(postCall[1].body)).toMatchObject({ customerId: 'cust-linked-1' });
     expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).toBeNull();
     expect(screen.queryByText('Restored unsent quote draft from this device.')).not.toBeInTheDocument();
   });
