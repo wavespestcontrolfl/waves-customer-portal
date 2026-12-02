@@ -819,5 +819,11 @@ describe('two-phase pest Route Fill helpers', () => {
     });
     expect(allBlackout.has_open_staffed_day).toBe(false);
     expect(allBlackout.open_day_zips).toEqual([]);
+
+    const ineligible = evaluatePestRouteFillWindow({
+      workdays, stops: [], territory, homeTechId: T1, eligible: false, weekdayLimit: 12,
+    });
+    expect(ineligible.has_open_staffed_day).toBe(false);
+    expect(ineligible.open_day_zips).toEqual([]);
   });
 });

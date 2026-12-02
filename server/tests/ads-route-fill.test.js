@@ -554,19 +554,26 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
       attrRows: [
         // Name-only internal test contact ("Adam Martinez")
         { customer_id: 'cust-test', lead_id: 'lead-1', lead_date: '2026-11-10', self_booked_appointment_id: null },
+        // Soft-deleted lead even when customer_id is already populated
+        { customer_id: 'cust-deleted-lead', lead_id: 'lead-deleted', lead_date: '2026-11-10', self_booked_appointment_id: null },
         // Repeat self-booking with gclid and no lead_id
         { customer_id: 'cust-repeat', lead_id: null, lead_date: '2026-11-11', self_booked_appointment_id: 'appt-1', gclid: 'gclid-1' },
         // Prior customer organic repeat self-booking
         { customer_id: 'cust-old', lead_id: null, lead_date: '2026-11-12', self_booked_appointment_id: 'appt-2' },
       ],
-      leadRows: [{ id: 'lead-1', customer_id: 'cust-test' }],
+      leadRows: [
+        { id: 'lead-1', customer_id: 'cust-test', deleted_at: null },
+        { id: 'lead-deleted', customer_id: 'cust-deleted-lead', deleted_at: '2026-11-11T00:00:00Z' },
+      ],
       customerRows: [
         { id: 'cust-test', first_name: 'Adam', last_name: 'Martinez', phone: '+19415550111', email: 'test@example.com', created_at: '2026-11-10T10:00:00Z' },
+        { id: 'cust-deleted-lead', first_name: 'Deleted', last_name: 'Lead', phone: '+19415550114', email: 'del@example.com', created_at: '2026-11-10T10:00:00Z' },
         { id: 'cust-repeat', first_name: 'Existing', last_name: 'Client', phone: '+19415550112', email: 'ex@example.com', created_at: '2026-11-11T10:00:00Z' },
         { id: 'cust-old', first_name: 'Older', last_name: 'Client', phone: '+19415550113', email: 'old@example.com', created_at: '2026-06-01T10:00:00Z' },
       ],
       invoiceRows: [
         { customer_id: 'cust-test', paid_at: '2026-11-11T15:00:00Z', created_at: '2026-11-11T15:00:00Z' },
+        { customer_id: 'cust-deleted-lead', paid_at: '2026-11-11T15:00:00Z', created_at: '2026-11-11T15:00:00Z' },
         { customer_id: 'cust-repeat', paid_at: '2026-11-12T15:00:00Z', created_at: '2026-11-12T15:00:00Z' },
         { customer_id: 'cust-old', paid_at: '2026-11-13T15:00:00Z', created_at: '2026-11-13T15:00:00Z' },
       ],

@@ -336,12 +336,20 @@ function fallbackCoreCorridor(territory, maps, openAreas, openZips) {
   }
 }
 
+function isWindowDayStaffed(date, { home, eligible, staffedDates, absent, blackout }) {
+  if (!eligible || blackout.has(date)) return false;
+  if (staffedDates) return staffedDates.has(date);
+  return !home || !absent.has(`${home}:${date}`);
+}
+
 /** Pure: 4-workday pest route-fill stop count and open-day ZIPs (reserving 1 callback slot/day). */
 function evaluatePestRouteFillWindow({
   workdays = [],
   stops = [],
   territory = [],
   homeTechId = null,
+  eligible = true,
+  staffedDates = null,
   weekdayLimit = 12,
   absent = new Set(),
   blackout = new Set(),
@@ -356,8 +364,8 @@ function evaluatePestRouteFillWindow({
   for (const date of workdays) {
     const dayStops = stopsForLineDay(stops, date, home);
     weeklyStops += dayStops.length;
-    const staffed = !blackout.has(date) && (!home || !absent.has(`${home}:${date}`));
-    if (!staffed || dayStops.length >= dailyFillCap) continue;
+    if (!isWindowDayStaffed(date, { home, eligible, staffedDates, absent, blackout })) continue;
+    if (dayStops.length >= dailyFillCap) continue;
     hasStaffedOpenDay = true;
     addDayOpenAreas(dayStops, maps, openAreas, openZips);
   }
@@ -373,22 +381,47 @@ function evaluatePestRouteFillWindow({
   };
 }
 
+async function loadEligibleGeneralTechs(conn, homeId, lineOff) {
+  const { applyAssignable, isAssignable } = require('../technician-eligibility');
+  const { stateOf } = require('../technician-capabilities');
+  if (homeId) {
+    const row = await conn('technicians').where({ id: homeId }).first('id', 'employment_status', 'field_dispatchable', 'work_days');
+    const cap = await conn('technician_capabilities').where({ technician_id: homeId, service_category: 'general' })
+      .first('capability_level', 'active');
+    if (!isAssignable(row) || stateOf(cap || null) === 'off' || lineOff.has(`${homeId}:general`)) {
+      return { eligibleTechs: [], workDays: null };
+    }
+    const workDays = Array.isArray(row.work_days) && row.work_days.length ? row.work_days : null;
+    return { eligibleTechs: [row], workDays };
+  }
+  const allAssignable = await applyAssignable(conn('technicians'))
+    .select('technicians.id', 'technicians.employment_status', 'technicians.field_dispatchable', 'technicians.work_days');
+  const caps = allAssignable.length
+    ? await conn('technician_capabilities').whereIn('technician_id', allAssignable.map((t) => t.id))
+      .where({ service_category: 'general' }).select('technician_id', 'capability_level', 'active')
+    : [];
+  const capOff = new Set(caps.filter((c) => stateOf(c) === 'off').map((c) => String(c.technician_id)));
+  const eligibleTechs = allAssignable.filter((t) => !capOff.has(String(t.id)) && !lineOff.has(`${t.id}:general`));
+  return { eligibleTechs, workDays: null };
+}
+
 /** Reads the 4-workday pest route-fill window used by two-phase Route Fill (route-fill.js). */
 async function loadPestRouteFillWindow(conn, now, record) {
   const { getBlackoutDates } = require('../scheduling/blackout-dates');
-  const { absentTechDays } = require('../technician-eligibility');
+  const { isOffDay, absentTechDays } = require('../technician-eligibility');
   const homeId = idOf(record?.rule?.line_card?.general?.homeId);
-  let workDays = null;
-  if (homeId) {
-    const row = await conn('technicians').where({ id: homeId }).first('work_days');
-    workDays = Array.isArray(row?.work_days) && row.work_days.length ? row.work_days : null;
-  }
+  const lineOff = new Set(record?.rule?.line_off || []);
+  const { eligibleTechs, workDays } = await loadEligibleGeneralTechs(conn, homeId, lineOff);
   const todayEt = record?.dates?.[0] || etDateString(now);
   const workdays = nextLineWorkdays(todayEt, workDays, 4);
   const from = workdays[0];
   const to = workdays[workdays.length - 1];
   const blackout = await getBlackoutDates(from, to, conn, { strict: true });
-  const absent = homeId ? await absentTechDays(conn, { dateFrom: from, dateTo: to, technicianIds: [homeId] }) : new Set();
+  const eligibleIds = eligibleTechs.map((t) => String(t.id));
+  const absent = eligibleIds.length
+    ? await absentTechDays(conn, { dateFrom: from, dateTo: to, technicianIds: eligibleIds })
+    : new Set();
+  const staffedDates = new Set(workdays.filter((date) => eligibleTechs.some((t) => !absent.has(`${t.id}:${date}`) && !isOffDay(t, date))));
   const stops = await readStops(conn, [from, to]);
   const territory = (await conn('territory_zips').select('zip', 'area', 'technician_id'))
     .map((r) => ({ zip: r.zip, area: r.area, technicianId: idOf(r.technician_id) }));
@@ -398,6 +431,8 @@ async function loadPestRouteFillWindow(conn, now, record) {
     stops,
     territory,
     homeTechId: homeId,
+    eligible: eligibleTechs.length > 0,
+    staffedDates,
     weekdayLimit,
     absent,
     blackout,

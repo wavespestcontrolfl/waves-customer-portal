@@ -311,21 +311,29 @@ function isRepeatAttribution(row, customer) {
   return Boolean(customer?.created_at) && etDateString(new Date(customer.created_at)) < dateOnlyString(row.lead_date);
 }
 
-function resolveAttributionCustomerId(row, leadCustomerById) {
-  return row.customer_id || (row.lead_id ? leadCustomerById.get(String(row.lead_id)) : null);
+function resolveAttributionCustomerId(row, leadById) {
+  if (row.lead_id) {
+    const leadInfo = leadById.get(String(row.lead_id));
+    if (leadInfo?.deleted) return null;
+    return row.customer_id || (leadInfo ? leadInfo.customerId : null);
+  }
+  return row.customer_id || null;
 }
 
-async function loadLeadCustomerMap(conn, attrRows) {
-  const leadIds = [...new Set(attrRows.filter((r) => !r.customer_id && r.lead_id).map((r) => r.lead_id))];
+async function loadAttributionLeads(conn, attrRows) {
+  const leadIds = [...new Set(attrRows.filter((r) => r.lead_id).map((r) => r.lead_id))];
   if (!leadIds.length) return new Map();
-  const leads = await conn('leads').whereIn('id', leadIds).whereNull('deleted_at').select('id', 'customer_id');
-  return new Map(leads.map((l) => [String(l.id), l.customer_id ? String(l.customer_id) : null]));
+  const leads = await conn('leads').whereIn('id', leadIds).select('id', 'customer_id', 'deleted_at');
+  return new Map(leads.map((l) => [String(l.id), {
+    customerId: l.customer_id ? String(l.customer_id) : null,
+    deleted: Boolean(l.deleted_at),
+  }]));
 }
 
-function firstAcquisitionDayByCustomer(attrRows, leadCustomerById, customerMap) {
+function firstAcquisitionDayByCustomer(attrRows, leadById, customerMap) {
   const earliestByCustomer = new Map();
   for (const row of attrRows) {
-    const custId = resolveAttributionCustomerId(row, leadCustomerById);
+    const custId = resolveAttributionCustomerId(row, leadById);
     if (!custId) continue;
     const key = String(custId);
     const customer = customerMap.get(key);
@@ -351,9 +359,9 @@ async function countWonCustomers(conn, campaignId, sinceDay) {
     .where('lead_date', '>=', sinceDay)
     .select('customer_id', 'lead_id', 'lead_date', 'self_booked_appointment_id', ...CLICK_ID_FIELDS);
   if (!attrRows.length) return 0;
-  const leadCustMap = await loadLeadCustomerMap(conn, attrRows);
+  const leadById = await loadAttributionLeads(conn, attrRows);
   const rawCustomerIds = [...new Set(attrRows
-    .map((row) => resolveAttributionCustomerId(row, leadCustMap))
+    .map((row) => resolveAttributionCustomerId(row, leadById))
     .filter(Boolean)
     .map(String))];
   if (!rawCustomerIds.length) return 0;
@@ -361,7 +369,7 @@ async function countWonCustomers(conn, campaignId, sinceDay) {
     .whereIn('id', rawCustomerIds)
     .select('id', 'first_name', 'last_name', 'phone', 'email', 'created_at');
   const customerMap = new Map(customers.map((c) => [String(c.id), c]));
-  const earliestByCustomer = firstAcquisitionDayByCustomer(attrRows, leadCustMap, customerMap);
+  const earliestByCustomer = firstAcquisitionDayByCustomer(attrRows, leadById, customerMap);
   const realIds = [...earliestByCustomer.keys()];
   if (!realIds.length) return 0;
   const paidInvoices = await conn('invoices')
