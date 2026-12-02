@@ -155,7 +155,8 @@ describe('assessment-unquoted-alarm', () => {
     expect(opts.ringOnRefresh(null, { customerIds: ['cust-1'] })).toBe(true);
     expect(opts.detail).toContain('Pat L. (unsent draft on file)');
     expect(opts.detail).toContain('Sam R. (no estimate created)');
-    expect(opts.detail).toContain('Blocked S. (no estimate created)');
+    expect(opts.detail).toContain('Blocked S. (undelivered estimate on file)');
+    expect(opts.detail).toContain('1 in unsent draft, 1 undelivered on file, 1 with no quote started');
     expect(opts.detail).not.toContain('Quoted');
     expect(opts.detail).not.toContain('Repointed');
     expect(opts.detail).not.toContain('Test A.');

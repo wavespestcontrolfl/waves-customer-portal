@@ -156,17 +156,23 @@ function attributeDeliveredEstimate(row, deliveredMs, custVisits, nowMs, quotedV
   return true;
 }
 
-function attributeDraftEstimate(row, custVisits, now, draftVisitIds) {
-  if (row.status !== 'draft' || isUndeliveredSelfServe(row.source, row.estimate_data)) return;
+const INACTIVE_ESTIMATE_STATUSES = new Set(['declined', 'void', 'cancelled', 'canceled']);
+
+function attributeUnquotedEstimate(row, custVisits, now, draftVisitIds, undeliveredVisitIds) {
+  if (isUndeliveredSelfServe(row.source, row.estimate_data)) return;
+  const status = String(row.status || '').toLowerCase();
+  const isDraft = status === 'draft';
+  if (!isDraft && INACTIVE_ESTIMATE_STATUSES.has(status)) return;
+  const targetSet = isDraft ? draftVisitIds : undeliveredVisitIds;
   const linkedId = linkedVisitIdOf(row);
   if (linkedId) {
-    if (custVisits.some((v) => String(v.id) === linkedId)) draftVisitIds.add(linkedId);
+    if (custVisits.some((v) => String(v.id) === linkedId)) targetSet.add(linkedId);
     return;
   }
   const parsedCreated = row.created_at ? Date.parse(row.created_at) : NaN;
   const eventMs = Number.isFinite(parsedCreated) ? parsedCreated : now.getTime();
   const target = unambiguousAssessmentForTimestamp(custVisits, eventMs, etDateString(new Date(eventMs)));
-  if (target) draftVisitIds.add(String(target.id));
+  if (target) targetSet.add(String(target.id));
 }
 
 function buildQuoteSetsForAssessments(allAssessments, estimates, now) {
@@ -179,6 +185,7 @@ function buildQuoteSetsForAssessments(allAssessments, estimates, now) {
   const nowMs = now.getTime();
   const quotedVisitIds = new Set();
   const draftVisitIds = new Set();
+  const undeliveredVisitIds = new Set();
 
   for (const row of estimates || []) {
     if (row.archived_at) continue;
@@ -186,20 +193,25 @@ function buildQuoteSetsForAssessments(allAssessments, estimates, now) {
     if (!custVisits.length) continue;
     const deliveredMs = effectiveQuoteSentMs(row);
     if (attributeDeliveredEstimate(row, deliveredMs, custVisits, nowMs, quotedVisitIds)) continue;
-    attributeDraftEstimate(row, custVisits, now, draftVisitIds);
+    attributeUnquotedEstimate(row, custVisits, now, draftVisitIds, undeliveredVisitIds);
   }
-  return { quotedVisitIds, draftVisitIds };
+  return { quotedVisitIds, draftVisitIds, undeliveredVisitIds };
 }
 
-function formatMissingLine(visit, draftVisitIds) {
+function missingEstimateTag(visitId, draftVisitIds, undeliveredVisitIds) {
+  if (draftVisitIds.has(visitId)) return 'unsent draft on file';
+  if (undeliveredVisitIds.has(visitId)) return 'undelivered estimate on file';
+  return 'no estimate created';
+}
+
+function formatMissingLine(visit, draftVisitIds, undeliveredVisitIds) {
   const first = String(visit.first_name || '').trim() || 'Customer';
   const lastInitial = String(visit.last_name || '').trim().slice(0, 1).toUpperCase();
   const label = lastInitial ? `${first} ${lastInitial}.` : first;
-  const tag = draftVisitIds.has(String(visit.id)) ? 'unsent draft on file' : 'no estimate created';
-  return `- ${label} (${tag})`;
+  return `- ${label} (${missingEstimateTag(String(visit.id), draftVisitIds, undeliveredVisitIds)})`;
 }
 
-async function reconcileDate({ dateEt, assessmentsForDate, quotedVisitIds, draftVisitIds, openKeySet, database, now }) {
+async function reconcileDate({ dateEt, assessmentsForDate, quotedVisitIds, draftVisitIds, undeliveredVisitIds, openKeySet, database, now }) {
   const key = dedupeKeyForDate(dateEt);
   const unquoted = assessmentsForDate.filter((row) => !quotedVisitIds.has(String(row.id)));
 
@@ -214,12 +226,19 @@ async function reconcileDate({ dateEt, assessmentsForDate, quotedVisitIds, draft
   }
 
   const draftCount = unquoted.filter((r) => draftVisitIds.has(String(r.id))).length;
+  const undeliveredCount = unquoted.filter((r) => !draftVisitIds.has(String(r.id)) && undeliveredVisitIds.has(String(r.id))).length;
+  const noQuoteCount = unquoted.length - draftCount - undeliveredCount;
   const count = unquoted.length;
   const visitIds = unquoted.map((r) => String(r.id)).sort();
   const customerIds = [...new Set(unquoted.map((r) => String(r.customer_id)))].sort();
+  const summaryParts = [
+    `${draftCount} in unsent draft`,
+    ...(undeliveredCount > 0 ? [`${undeliveredCount} undelivered on file`] : []),
+    `${noQuoteCount} with no quote started`,
+  ];
   const detail = [
-    `${count} completed Waves Assessment${count === 1 ? '' : 's'} on ${dateEt} finished with no delivered quote (${draftCount} in unsent draft, ${count - draftCount} with no quote started).`,
-    ...unquoted.map((row) => formatMissingLine(row, draftVisitIds)),
+    `${count} completed Waves Assessment${count === 1 ? '' : 's'} on ${dateEt} finished with no delivered quote (${summaryParts.join(', ')}).`,
+    ...unquoted.map((row) => formatMissingLine(row, draftVisitIds, undeliveredVisitIds)),
   ].join('\n');
 
   const alert = await raiseAdminAlert(ALERT_CATEGORY, {
@@ -281,7 +300,7 @@ async function runAssessmentUnquotedAlarm({ now = new Date(), database = default
   const assessments = await loadAssessmentsInRange(database, dates[0], todayEt);
   const customerIds = [...new Set(assessments.map((r) => String(r.customer_id)))];
   const estimates = await loadCustomerEstimates(database, customerIds);
-  const { quotedVisitIds, draftVisitIds } = buildQuoteSetsForAssessments(assessments, estimates, now);
+  const { quotedVisitIds, draftVisitIds, undeliveredVisitIds } = buildQuoteSetsForAssessments(assessments, estimates, now);
 
   const byDate = new Map();
   for (const row of assessments) {
@@ -301,6 +320,7 @@ async function runAssessmentUnquotedAlarm({ now = new Date(), database = default
       assessmentsForDate: byDate.get(dateEt) || [],
       quotedVisitIds,
       draftVisitIds,
+      undeliveredVisitIds,
       openKeySet,
       database,
       now,

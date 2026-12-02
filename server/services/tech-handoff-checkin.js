@@ -72,7 +72,7 @@ async function loadCompletedHistoryByCustomer(database, customerIds) {
     .whereIn('customer_id', customerIds)
     .where('status', 'completed')
     .whereNotNull('technician_id')
-    .select('id', 'customer_id', 'technician_id', 'scheduled_date', 'window_start', 'completed_at');
+    .select('id', 'customer_id', 'technician_id', 'scheduled_date', 'window_start', 'completed_at', 'is_recurring', 'recurring_parent_id', 'is_callback', 'followup_included');
 
   const map = new Map();
   for (const row of rows || []) {
@@ -111,7 +111,7 @@ async function runTechHandoffCheckin({ now = new Date(), database = defaultDb } 
     const pairKey = `${cid}:${tid}`;
     const priorVisits = (historyByCustomer.get(cid) || []).filter((p) => isStrictlyEarlierVisit(p, visit));
     const hadAnyPriorCompleted = priorVisits.length > 0;
-    const hadSameTechPrior = priorVisits.some((p) => String(p.technician_id) === tid);
+    const hadSameTechPrior = priorVisits.some((p) => String(p.technician_id) === tid && isPlanSeriesRow(p));
 
     if (!hadAnyPriorCompleted || hadSameTechPrior || alertedPairs.has(pairKey)) {
       skipped += 1;
@@ -130,7 +130,7 @@ async function runTechHandoffCheckin({ now = new Date(), database = defaultDb } 
     const alert = await raiseAdminAlert(ALERT_CATEGORY, {
       area: 'Customers',
       action: 'Check in after first visit with new technician',
-      why: `${custLabel} finished their first recurring visit with ${techFirst}.`,
+      why: 'Customer finished their first recurring visit with a new technician.',
       severity: 'needs-you',
       link: `/admin/customers?customerId=${encodeURIComponent(visit.customer_id)}`,
       subject: { type: 'visit', id: String(visit.id) },

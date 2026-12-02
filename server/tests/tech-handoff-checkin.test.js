@@ -89,9 +89,9 @@ describe('tech-handoff-checkin', () => {
       },
     ];
     const history = [
-      { id: 'visit-owner', customer_id: 'cust-1', technician_id: 'tech-1', scheduled_date: '2026-09-01', window_start: '09:00', completed_at: '2026-09-01T14:00:00.000Z' },
+      { id: 'visit-owner', customer_id: 'cust-1', technician_id: 'tech-1', scheduled_date: '2026-09-01', window_start: '09:00', completed_at: '2026-09-01T14:00:00.000Z', is_recurring: true },
       ...candidates,
-      { id: 'visit-prev-t2', customer_id: 'cust-2', technician_id: 'tech-2', scheduled_date: '2026-09-15', window_start: '09:00', completed_at: '2026-09-15T14:00:00.000Z' },
+      { id: 'visit-prev-t2', customer_id: 'cust-2', technician_id: 'tech-2', scheduled_date: '2026-09-15', window_start: '09:00', completed_at: '2026-09-15T14:00:00.000Z', is_recurring: true },
     ];
 
     const database = jest.fn((table) => {
@@ -113,11 +113,12 @@ describe('tech-handoff-checkin', () => {
     expect(cat).toBe(ALERT_CATEGORY);
     expect(spec.severity).toBe('needs-you');
     expect(spec.doneWhen).toBe(ALERT_DONE_WHEN);
-    expect(spec.why).toContain('Pat S.');
-    expect(spec.why).toContain('Jordan');
+    expect(spec.why).toBe('Customer finished their first recurring visit with a new technician.');
     expect(spec.why.length).toBeLessThanOrEqual(110);
     expect(opts.dedupeKey).toBe(`${DEDUPE_PREFIX}visit-new-1`);
     expect(opts.dedupeOpenOnly).toBe(false);
+    expect(opts.detail).toContain('Pat S.');
+    expect(opts.detail).toContain('Jordan');
     expect(opts.detail).toContain('within 48 hours');
 
     raiseAdminAlert.mockResolvedValueOnce({ id: 'alert-suppressed', suppressed: true });
@@ -218,5 +219,47 @@ describe('tech-handoff-checkin', () => {
     });
     expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
     expect(raiseAdminAlert.mock.calls[0][2].dedupeKey).toBe(`${DEDUPE_PREFIX}visit-legacy-child`);
+  });
+
+  test('ignores prior callback/assessment history with incoming tech and keeps summary under 110 chars for long names', async () => {
+    const now = new Date('2026-12-01T23:15:00.000Z');
+    const candidates = [
+      {
+        id: 'visit-first-recurring',
+        customer_id: 'cust-long',
+        technician_id: 'tech-2',
+        scheduled_date: '2026-12-01',
+        window_start: '09:00',
+        completed_at: '2026-12-01T15:00:00.000Z',
+        is_recurring: true,
+        recurring_parent_id: 'root-long',
+        is_callback: false,
+        followup_included: false,
+        service_type: 'Quarterly Pest Control',
+        technician_name: 'Bartholomew-Alexandersson-Longname The Third',
+        first_name: 'Alexandria-Hyphenated-Extremely-Long-Customer-First-Name',
+        last_name: 'Montgomery-Wolfeschlegelsteinhausenbergerdorff',
+      },
+    ];
+    const history = [
+      // Prior completed recurring visit with original admin tech
+      { id: 'prior-orig', customer_id: 'cust-long', technician_id: 'tech-1', scheduled_date: '2026-09-01', window_start: '09:00', completed_at: '2026-09-01T14:00:00.000Z', is_recurring: true },
+      // Prior callback with incoming tech-2 must NOT suppress check-in for tech-2's first recurring visit!
+      { id: 'prior-cb', customer_id: 'cust-long', technician_id: 'tech-2', scheduled_date: '2026-10-01', window_start: '09:00', completed_at: '2026-10-01T14:00:00.000Z', is_recurring: true, is_callback: true },
+      // Prior free one-time assessment with incoming tech-2 must NOT suppress check-in either!
+      { id: 'prior-assess', customer_id: 'cust-long', technician_id: 'tech-2', scheduled_date: '2026-10-15', window_start: '09:00', completed_at: '2026-10-15T14:00:00.000Z', is_recurring: false },
+    ];
+
+    const database = jest.fn((table) => {
+      if (table === 'scheduled_services as s') return makeChain(candidates);
+      if (table === 'scheduled_services') return makeChain(history);
+      return makeChain([]);
+    });
+
+    const res = await runTechHandoffCheckin({ now, database });
+    expect(res).toMatchObject({ scanned: 1, flagged: 1, skipped: 0 });
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    const [, spec] = raiseAdminAlert.mock.calls[0];
+    expect(spec.why.length).toBeLessThanOrEqual(110);
   });
 });

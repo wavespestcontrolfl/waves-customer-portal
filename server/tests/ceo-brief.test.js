@@ -419,4 +419,36 @@ describe('ceo-brief service and route', () => {
     expect(brief.detailText).toContain('Live answer (7d): unavailable.');
     expect(brief.detailText).toContain('Same-day quotes sent (7d): 100% (1/1).');
   });
+
+  test('counts distinct start, cancel, and restart transitions per customer within 30d without double-counting same-day member_since', async () => {
+    jest.dontMock('../services/ceo-brief');
+    jest.resetModules();
+    const { buildCeoBrief } = require('../services/ceo-brief');
+    const now = new Date('2026-12-01T12:10:00.000Z');
+    const database = jest.fn((table) => {
+      if (table === 'customers') {
+        // Simulates customer conversionRows (member_since matches Nov 2 start) while churnedRows relies on cancellation_cases.
+        return makeChain([
+          { id: 'cust-cycle', monthly_rate: '49.00', churn_mrr: null, member_since: '2026-11-02', churned_at: null },
+        ]);
+      }
+      if (table === 'activity_log') {
+        return makeChain([
+          // Nov 2 initial start (same ET date as member_since -> deduped to 1 add) + Nov 25 restart (distinct date -> 2nd add).
+          { customer_id: 'cust-cycle', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 49, priorQualifyingKeys: [], addOnPreservedRateBase: 0 }), created_at: '2026-11-02T16:00:00.000Z' },
+          { customer_id: 'cust-cycle', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 49, priorQualifyingKeys: [], addOnPreservedRateBase: 0 }), created_at: '2026-11-25T16:00:00.000Z' },
+        ]);
+      }
+      if (table === 'cancellation_cases') {
+        return makeChain([
+          // Nov 10 committed cancel -> 1 churn.
+          { customer_id: 'cust-cycle', scope: [], snapshot: JSON.stringify({ tier_before: 'Bronze', monthly_rate_before: 49 }), updated_at: '2026-11-10T16:00:00.000Z' },
+        ]);
+      }
+      return makeChain([]);
+    });
+
+    const brief = await buildCeoBrief({ database, now });
+    expect(brief.funnelMetrics.netRecurringAdds30d).toEqual({ added: 2, churned: 1, net: 1 });
+  });
 });

@@ -499,25 +499,59 @@ function isDurableWholeAccountChurnCase(row) {
   return !Array.isArray(scope) || scope.length === 0;
 }
 
-function summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedRows, committedCancelRows }) {
-  const addedIds = new Set();
-  for (const c of conversionRows || []) {
-    if (isRecurringRateRow(c)) addedIds.add(String(c.id));
-  }
+function dateKeyOf(value) {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? etDateString(value) : null;
+  const raw = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? etDateString(new Date(ms)) : null;
+}
+
+function collectAddedKeys30d(conversionRows, startEventRows) {
+  const addedKeys = new Set();
+  const customersWithStartEvent = new Set();
   for (const row of startEventRows || []) {
     if (!row?.customer_id || isInternalTestCustomerId(row.customer_id)) continue;
-    if (isDurableRecurringStartEvent(row)) addedIds.add(String(row.customer_id));
+    if (!isDurableRecurringStartEvent(row)) continue;
+    const cid = String(row.customer_id);
+    addedKeys.add(`${cid}:${dateKeyOf(row.created_at) || 'start'}`);
+    customersWithStartEvent.add(cid);
   }
+  for (const c of conversionRows || []) {
+    if (!isRecurringRateRow(c)) continue;
+    const cid = String(c.id);
+    const day = dateKeyOf(c.member_since);
+    if (day) addedKeys.add(`${cid}:${day}`);
+    else if (!customersWithStartEvent.has(cid)) addedKeys.add(`${cid}:conversion`);
+  }
+  return addedKeys;
+}
 
-  const churnedIds = new Set();
-  for (const c of churnedRows || []) {
-    if (isRecurringRateRow(c)) churnedIds.add(String(c.id));
-  }
+function collectChurnedKeys30d(churnedRows, committedCancelRows) {
+  const churnedKeys = new Set();
+  const customersWithCancelCase = new Set();
   for (const row of committedCancelRows || []) {
     if (!row?.customer_id || isInternalTestCustomerId(row.customer_id)) continue;
-    if (isDurableWholeAccountChurnCase(row)) churnedIds.add(String(row.customer_id));
+    if (!isDurableWholeAccountChurnCase(row)) continue;
+    const cid = String(row.customer_id);
+    churnedKeys.add(`${cid}:${dateKeyOf(row.updated_at) || 'cancel'}`);
+    customersWithCancelCase.add(cid);
   }
-  return { added: addedIds.size, churned: churnedIds.size, net: addedIds.size - churnedIds.size };
+  for (const c of churnedRows || []) {
+    if (!isRecurringRateRow(c)) continue;
+    const cid = String(c.id);
+    const day = dateKeyOf(c.churned_at);
+    if (day) churnedKeys.add(`${cid}:${day}`);
+    else if (!customersWithCancelCase.has(cid)) churnedKeys.add(`${cid}:churned`);
+  }
+  return churnedKeys;
+}
+
+function summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedRows, committedCancelRows }) {
+  const added = collectAddedKeys30d(conversionRows, startEventRows).size;
+  const churned = collectChurnedKeys30d(churnedRows, committedCancelRows).size;
+  return { added, churned, net: added - churned };
 }
 
 async function loadNetRecurringAdds30d(database, { thirtyDaysAgoEt, todayEt, since30d, todayStartEt }) {
