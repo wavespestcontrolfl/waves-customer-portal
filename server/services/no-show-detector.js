@@ -251,9 +251,10 @@ function directEmailFallback(r) {
       grouped: r.stop_wide === true, communicated_at: r.sent_at, source: 'email', source_id: r.id };
 }
 
-function promisedDateFromEmailKey(emKey) {
+function promisedDateFromKeys(emKey, claimKey) {
   const m = /:day-(\d{4}-\d{2}-\d{2})(?::|$)/.exec(String(emKey || ''))
-    || /:visit:[^:]+:[^:]+:(\d{4}-\d{2}-\d{2}):day(?::|$)/.exec(String(emKey || ''));
+    || /:visit:[^:]+:[^:]+:(\d{4}-\d{2}-\d{2}):day(?::|$)/.exec(String(emKey || ''))
+    || /^[^:]+:reminder_[^:]+:(\d{4}-\d{2}-\d{2})(?::|$)/.exec(String(claimKey || ''));
   return m ? m[1] : null;
 }
 
@@ -743,7 +744,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       const day = Number.isNaN(guardAt.getTime()) ? null : etDateString(guardAt);
       if (day) return { promised_date: day };
     }
-    const fromKey = promisedDateFromEmailKey(emKey);
+    const fromKey = promisedDateFromKeys(emKey, metadata?.notificationEventKey);
     return fromKey ? { promised_date: fromKey } : {};
   };
   // The pick hand-off text (PICK_HANDOFF_MESSAGE_TYPE_PREFIX): `withdrawn: true`. Every other event keeps its exact shape.

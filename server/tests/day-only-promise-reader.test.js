@@ -459,6 +459,21 @@ describe('loadPromiseFacts', () => {
       expect([...await loadToldVisitIds(fakeConn({ emails: [confCi], directEmails: [rem72Em], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: false })]).toEqual(['s1']);
       expect([...await loadToldVisitIds(fakeConn({ emails: [confCi], directEmails: [rem72Em], members: [row('2026-12-04')] }), ['s1'], decNow, { anyPromise: false })]).toEqual([]);
     });
+
+    test('grouped 72h SMS reads promised_date from metadata.notificationEventKey when promised_date and guard_slot_ms are absent', async () => {
+      const groupedMembers = [
+        { id: 's1', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-04' },
+        { id: 's2', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-04' },
+      ];
+      const rem72Sms = dayMsg('s1', {
+        id: 34,
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+        metadata: { notificationEventKey: 'v1:reminder_72h:2026-12-03' },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [rem72Sms], members: groupedMembers }), ['s1', 's2'], decNow, { anyPromise: false })]).toEqual([]);
+      const onDate = groupedMembers.map((m) => ({ ...m, scheduled_date: '2026-12-03' }));
+      expect([...await loadToldVisitIds(fakeConn({ messages: [rem72Sms], members: onDate }), ['s1', 's2'], decNow, { anyPromise: false })]).toEqual(['s1', 's2']);
+    });
   });
 });
 
