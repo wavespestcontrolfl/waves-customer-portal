@@ -45,6 +45,7 @@ import { useFieldPortalClass } from '../../components/tech/fieldPortal';
 import { createPortal } from 'react-dom';
 import { io } from 'socket.io-client';
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
+import { navigateToCustomerMessages } from '../../components/schedule/customerMessageHref';
 import TechFieldHome from './TechFieldHome';
 import TechHeldVisits from './TechHeldVisits';
 import TechScheduleChanges, { HandoffCards } from './TechScheduleChanges';
@@ -1585,6 +1586,10 @@ export default function TechHomePage({ section = 'today' }) {
           // the sheet reopens there (?appointment=, DispatchPageV2) with
           // those destinations, as the typed-completion deep link does.
           onEdit={openDispatchDetails}
+          onMessage={(svc) => {
+            closeFastSheetsBehindDetails();
+            navigateToCustomerMessages(navigate, svc);
+          }}
           onReviewCheckout={openDispatchDetails}
           onTreatmentPlan={openDispatchDetails}
           onBookNext={openDispatchDetails}

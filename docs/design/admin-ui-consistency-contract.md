@@ -111,12 +111,27 @@ These are Waves usability targets. A touch-capable tablet keeps the larger minim
 
 Component classes own presentation. Customer styles may position record sections, contacts, contracts, and domain indicators; they must not resize generic buttons/fields/tables or repair `.text-11`, `.u-label`, `.rounded-sm`, or `.grid` descendants.
 
+## Anti-slop rules for new and refreshed admin UI (owner 2026-12-01)
+
+Apply these rules to every new or refreshed `/admin/*` screen and component. Existing untouched screens keep their current layout until scoped.
+
+- **Type and weight:** Roboto only (`400` regular and `700` bold). Scale: `14px`, `16px`, `20px`, `28px`. Never ship Inter, Instrument Serif, Geist, monospace UI fonts, serif/sans mixing, or micro-text under `14px`.
+- **Palette:** `#065A8C` (Waves Blue Dark) for primary actions, `#C8312F` (Alert Red) for errors and destructive actions, plus three neutrals (`#FFFFFF`, `#F4F4F5`, `#111827` / `#52525B`). Never use purple gradients or CSS color tokens named `"ink"`, `"paper"`, or `"ember"` in new code.
+- **Shape and chrome:** Use `4px` radius (`rounded-xs` / `rounded-sm`). No `rounded-full` pill buttons or status pills, no decorative card borders or shadows where whitespace separates rows, no section dividers/separators, no decorative line art, no animations/spinners, no pulse icons, and no glowing text.
+- **Copy and chrome discipline:** No eyebrow text, no decorative section naming, no emojis, no decorative Lucide icons on new or refreshed controls, no em-dashes (`—`) in new UI copy, no walls of text, no three-feature-card grids, no fake hero dashboards, and never use `"Sarah Chen"` or `"Marcus Chen"` as sample data.
+- **Five approved field exceptions:**
+  1. Thin input outlines with visible keyboard focus rings.
+  2. Red unread-count badge on Messages navigation.
+  3. Static `"Loading"` text while data fetches.
+  4. `14px` red inline form error text.
+  5. Existing dispatch route colors on Schedule stops.
+
 ## Navigation and accessibility
 
-- Desktop, mobile tabs, and mobile More navigation must derive from one registry.
+- Desktop, mobile tabs, and mobile Menu navigation must derive from one registry.
 - Every destination has one canonical ID, label, route, group, icon, role policy, and search keywords. Surface-specific overrides must be explicit.
-- `AdminWorkspaceNavigation` and the mobile More page use `WORKSPACE_GROUPS` for every login: Dashboard, Schedule, Customers, Sales, Communications, Billing, Operations, Marketing, Team, Accounting, Agents and Settings.
-- Mobile keeps Dashboard, Schedule, Customers, Messages, and Settings as the five primary task tabs. The fifth tab keeps the stable `more` id and `/admin/more` route but is labelled Settings; it contains every remaining destination under the same canonical groups used on desktop.
+- Desktop sidebar (`AdminWorkspaceNavigation`) organizes destinations into five flat groups: Daily, Customers, Marketing, Money, and Settings.
+- Owner phones open on the last active `/admin/*` screen (4-hour TTL) or `/admin/schedule`, with five primary bottom tabs: Schedule, Messages, Quotes, Customers, and Menu (`/admin/more`, compact grouped list). Field View and technician logins keep Today as their primary field tab. Mobile `/admin/settings` opens directly rather than redirecting back to `/admin/more`.
 - A destination cannot be removed from either surface until usage and replacement-route checks are documented. Retired URLs must redirect during their deprecation window.
 - Active navigation uses both a visible state and `aria-current="page"`.
 - Navigation landmarks require an accessible label; section labels use real headings.
