@@ -1833,4 +1833,55 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     expect(earlyPickRes.results[0].needsAttention).toMatchObject({ code: 'CUSTOMER_NOT_TEXTED' });
     expect(earlyPickRes.results[0].needsAttention.message).toContain('Omar Cruz');
   });
+
+  test('Codex Round 14: recovers same-day morning->afternoon moves already at target without rejecting as outside_block', async () => {
+    const conn = makeFakeConn();
+    // Stop was already moved to 13:00 on the SAME date before the previous worker crashed in state 'in_progress'
+    const movedSameDay = makeStop({
+      id: 'svc-r14-sameday',
+      scheduled_date: '2026-12-01',
+      window_start: '13:00:00',
+      window_end: '14:00:00',
+      is_recurring: false,
+    });
+    const claimKey = RainOutBatch.stopClaimKey('batch-r14-sameday', 'svc-r14-sameday');
+    conn._settings.set(claimKey, JSON.stringify({
+      state: 'in_progress',
+      batchKey: 'batch-r14-sameday',
+      serviceId: 'svc-r14-sameday',
+      leaseToken: 'crashed-worker',
+      leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 1000).toISOString(),
+      at: new Date(MID_MORNING_ET.getTime() - 60000).toISOString(),
+    }));
+    const rebookerSpy = { reschedule: jest.fn(), rescheduleSeries: jest.fn() };
+    const sendMovedSmsSpy = jest.fn(async () => ({ sent: true }));
+
+    const res = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r14-sameday',
+      moves: [{ serviceId: 'svc-r14-sameday', target: { date: '2026-12-01', window: { start: '13:00', end: '14:00' } } }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: rebookerSpy,
+        rainOut: { sendMovedSms: sendMovedSmsSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [movedSameDay],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
+      },
+    });
+    expect(rebookerSpy.reschedule).not.toHaveBeenCalled();
+    expect(sendMovedSmsSpy).toHaveBeenCalledTimes(1);
+    expect(res.movedCount).toBe(1);
+    expect(res.sentSmsCount).toBe(1);
+    expect(res.failedCount).toBe(0);
+    expect(res.results[0]).toMatchObject({ id: 'svc-r14-sameday', ok: true, mode: 'moved', recovered: true, smsSent: true });
+    expect(JSON.parse(conn._settings.get(claimKey)).state).toBe('done');
+  });
 });

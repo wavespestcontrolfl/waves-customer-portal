@@ -1825,10 +1825,13 @@ async function resumePickMovedStop(id, claim, ex, ctx) {
 
 async function resumeInProgressStop(id, claim, ctx) {
   const { conn, cleanBatchKey, liveById, moveById, loadStopByIdFn } = ctx;
-  const liveOnSource = liveById.get(id);
-  if (liveOnSource) return runPreChecksAndCommit(id, liveOnSource, claim, ctx);
   const reqMove = moveById.get(id);
-  const currentRow = await loadStopByIdFn(conn, id).catch(() => null);
+  const liveOnSource = liveById.get(id);
+  const currentRow = liveOnSource || await loadStopByIdFn(conn, id).catch(() => null);
+  // Check whether the stop is ALREADY at the requested target BEFORE rerunning
+  // source-block checks: a same-day morning->afternoon move still appears in
+  // liveById on the source date, so checking liveOnSource first would reject
+  // its committed afternoon time as outside_block and drop its customer text.
   if (currentRow && reqMove?.target && rowMatchesTarget(currentRow, reqMove.target)) {
     const moved = {
       newDate: dateOnlyString(reqMove.target.date) || '',
@@ -1838,6 +1841,7 @@ async function resumeInProgressStop(id, claim, ctx) {
     };
     return finishMovedStopNotification({ id, job: currentRow, target: reqMove.target, moved, claim, ctx, recovered: true });
   }
+  if (liveOnSource) return runPreChecksAndCommit(id, liveOnSource, claim, ctx);
   await releaseBatchStopClaim(conn, cleanBatchKey, id, claim.raw);
   return { id, ok: true, alreadyMoved: true, smsSent: false, smsReason: 'already_moved_off_date' };
 }
