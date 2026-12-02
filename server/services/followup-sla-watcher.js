@@ -843,13 +843,20 @@ function emptiedStandingPatch(meta, latest, emptiedText, now, trx) {
   };
 }
 
+function isPersonDoneBy(doneBy) {
+  const value = String(doneBy || '').trim();
+  return /^[0-9]+$/.test(value)
+    || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+    || value === 'claude';
+}
+
 async function applyFreshDailyAlert({ trx, latest, meta, ids, freshCount, list, link, now }) {
   const key = `${ROLLING_KEY}:${etDateString(now)}`;
   // ONE daily named alert per ET day: if today's standing alert already exists
-  // (not emptied, or closed by staff rather than emptied by this watcher),
+  // (not emptied, or closed by a real staff person rather than emptied by a watcher/cleanup),
   // update an open row in place without re-ringing, or stay silent if staff
   // already marked today's alert Done.
-  const staffClosedToday = Boolean(latest?.done_at) && latest?.done_by !== 'followup-sla';
+  const staffClosedToday = Boolean(latest?.done_at) && isPersonDoneBy(latest?.done_by);
   if (meta?.dedupeKey === key && (!meta.emptied || staffClosedToday)) {
     if (!latest?.done_at) {
       await trx('notifications').where({ id: latest.id }).whereNull('done_at').update(standingUpdatePatch(meta, list, link, ids));

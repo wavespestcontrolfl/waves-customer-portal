@@ -2391,7 +2391,7 @@ async function closeCallbackReminders(conn, commitmentId) {
     const rest = (meta.missed_commitment_ids || []).map(String).filter((v) => v !== id);
     await conn("notifications").where({ id: row.id }).update({
       ...notifications.doneColumns({ by: "callback:spam", resolution: rest.length ? "A listed promise was settled; the list is posted again on the next sweep" : "Every listed promise was followed up or settled", at: now, keepExisting: true, conn }),
-      metadata: JSON.stringify({ ...meta, missed_commitment_ids: rest, emptied: true }),
+      metadata: JSON.stringify({ ...meta, missed_commitment_ids: rest, emptied: true, dedupeVersion: "emptied" }),
     });
   }
   return closed;
@@ -3702,7 +3702,7 @@ async function listOpenCommitments(conn, { party = null, kind = null, kinds = nu
     // (several undated promises from one call) must fall the same way on
     // every offset query, or Load more / the watchdog scan would duplicate
     // one row and skip another (Codex #3725 r19 P2).
-    .orderByRaw(`CASE WHEN (${effectiveDueSql('cc', 'cl')}) < NOW() THEN 0 ELSE 1 END, (${effectiveDueSql('cc', 'cl')}) ASC NULLS LAST, cl.created_at ASC, cc.id ASC`)
+    .orderByRaw(`CASE WHEN cc.party = 'waves' AND (${effectiveDueSql('cc', 'cl')}) < NOW() THEN 0 ELSE 1 END, (${effectiveDueSql('cc', 'cl')}) ASC NULLS LAST, cl.created_at ASC, cc.id ASC`)
     // 200 rows per page + one probe row the route uses to say has_more.
     .limit(Math.max(1, Math.min(201, Number(limit) || 100)))
     .offset(Math.max(0, Number(offset) || 0))

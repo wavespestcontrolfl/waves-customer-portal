@@ -322,17 +322,28 @@ test('a new miss joining on the same ET day updates today\'s open standing alert
 });
 
 test('if staff already marked today\'s daily alert Done, a new miss later the same ET day does not re-ring (even after an empty tick)', async () => {
-  const updates = mockDb({ standingRow: { ...posted(['a']), done_at: NOW, done_by: 'admin' } });
+  const staffId = '36ec9727-d81c-4649-8dde-8b9583258191';
+  const updates = mockDb({ standingRow: { ...posted(['a']), done_at: NOW, done_by: staffId } });
   listOpenCommitments.mockResolvedValue([row('a'), row('b', { call_log_id: 'call-b' })]);
   expect((await runFollowUpSlaWatcher({ now: NOW })).alerted).toBe(0);
   expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   expect(updates).toHaveLength(0);
 
-  const updatesAfterEmpty = mockDb({ standingRow: { ...posted(['a'], { emptied: true }), done_at: NOW, done_by: 'admin' } });
+  const updatesAfterEmpty = mockDb({ standingRow: { ...posted(['a'], { emptied: true }), done_at: NOW, done_by: staffId } });
   listOpenCommitments.mockResolvedValue([row('b', { call_log_id: 'call-b' })]);
   expect((await runFollowUpSlaWatcher({ now: NOW })).alerted).toBe(0);
   expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   expect(updatesAfterEmpty).toHaveLength(0);
+});
+
+test('if today\'s daily alert was emptied by a system closer like callback:spam, remaining missed promises republish', async () => {
+  mockDb({ standingRow: { ...posted(['a', 'b'], { emptied: true }), done_at: NOW, done_by: 'callback:spam' } });
+  listOpenCommitments.mockResolvedValue([row('b', { call_log_id: 'call-b' })]);
+  expect((await runFollowUpSlaWatcher({ now: NOW })).alerted).toBe(1);
+  expect(NotificationService.notifyAdmin).toHaveBeenCalledWith(expect.any(String), expect.any(String), expect.any(String), expect.objectContaining({
+    dedupeKey: `${ROLLING_KEY}:2026-09-26`,
+    dedupeVersion: 'b',
+  }));
 });
 
 test('items only dropping off rewrite the latest post in place, read state kept — no new ping', async () => {
