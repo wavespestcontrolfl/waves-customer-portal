@@ -135,6 +135,13 @@ function stageConflictsWithLocalDraft(staged, localDraft) {
   return Boolean(sKey && lKey && sKey !== lKey);
 }
 
+async function resolveLocalDraftForCancel(scope, persistedBodyRef) {
+  if (persistedBodyRef.current) return persistedBodyRef.current;
+  if (!scope?.serviceId || !scope?.operatorId) return null;
+  const current = await getFastCompletionAttempt(scope.serviceId, scope.operatorId);
+  return current?.available ? (current.attempt?.body || null) : null;
+}
+
 async function persistReopenedDraftBeforeCancel({
   scope,
   draftBody,
@@ -180,6 +187,7 @@ export default function useFastCompleteSubmit({
   const clearSettledRef = useRef(null);
   const inFlight = useRef(false);
   const scopeRef = useRef(scopeOf(serviceId, operatorId, 0));
+  const scopeMountedRef = useRef(false);
   const storageWarningSeenRef = useRef(false);
   // The held body is a refused copy found on reload: discarding it opens a
   // fresh form, since the refusal it answered is no longer on screen.
@@ -211,19 +219,31 @@ export default function useFastCompleteSubmit({
     confirmable,
     undoSend,
     serviceLine,
-    beforeCancel: async ({ staged, reopened }) => {
+    beforeCancel: async ({ staged, reopened, forConfirmPrompt = false }) => {
       if (!reopened) return { ok: true };
-      if (stageConflictsWithLocalDraft(staged, persistedBodyRef.current)) return { ok: true };
+      const scope = scopeRef.current;
+      const localDraft = await resolveLocalDraftForCancel(scope, persistedBodyRef);
+      if (!sameScope(scopeRef.current, scope)) return { ok: false };
+      if (localDraft && !persistedBodyRef.current) persistedBodyRef.current = localDraft;
+      if (stageConflictsWithLocalDraft(staged, localDraft)) {
+        if (forConfirmPrompt) {
+          return {
+            ok: false,
+            error: 'Another device submitted a closeout that needs review, and this device has a different saved draft. Undo or finish it from the original device.',
+          };
+        }
+        return { ok: true };
+      }
       const normalized = normalizeStagedDraft(
-        staged?.submittedBody || persistedBodyRef.current || pendingBodyRef.current,
+        staged?.submittedBody || localDraft || pendingBodyRef.current,
         staged,
         keyRef.current,
       );
       if (!normalized) return { ok: true };
       const saved = await persistReopenedDraftBeforeCancel({
-        scope: scopeRef.current,
+        scope,
         draftBody: normalized,
-        expectedBody: persistedBodyRef.current,
+        expectedBody: localDraft,
         summary: pendingSummaryRef.current || staged?.serviceLine || '',
         sheet,
       });
@@ -354,7 +374,9 @@ export default function useFastCompleteSubmit({
   // A scope change invalidates every late read and response from the previous
   // operator/visit. Its durable row remains available to that original scope.
   useEffect(() => {
-    const scope = scopeOf(serviceId, operatorId, scopeRef.current.epoch + 1);
+    const nextEpoch = scopeMountedRef.current ? scopeRef.current.epoch + 1 : scopeRef.current.epoch;
+    scopeMountedRef.current = true;
+    const scope = scopeOf(serviceId, operatorId, nextEpoch);
     scopeRef.current = scope;
     keyRef.current = genIdempotencyKey();
     rejectedBodyRef.current = null;
@@ -526,12 +548,50 @@ function hydrateStageConflict(err, scopeRef, scope, storedBody, body, refs, sett
   return true;
 }
 
+async function recoverCancelledStageRetry(err, scopeRef, scope, storedBody, body, summary, refs, setters, sheet) {
+  if (err?.code !== 'stage_cancelled') return false;
+  if (!sameScope(scopeRef.current, scope)) return true;
+  const rawDraft = body || refs.persistedBodyRef.current || storedBody;
+  if (!rawDraft) return false;
+  const expectedBody = refs.persistedBodyRef.current;
+  const rotated = { ...rawDraft, idempotencyKey: genIdempotencyKey() };
+  let nextPersisted = expectedBody;
+  if (scope.serviceId && scope.operatorId) {
+    const wrote = await putFastCompletionAttempt(scope.serviceId, scope.operatorId, {
+      body: rotated,
+      summary,
+      expectedBody,
+      sheet,
+    });
+    if (!sameScope(scopeRef.current, scope)) return true;
+    if (wrote) nextPersisted = rotated;
+  } else {
+    nextPersisted = rotated;
+  }
+  refs.persistedBodyRef.current = nextPersisted;
+  refs.stagedStoredBodyRef.current = nextPersisted;
+  refs.pendingBodyRef.current = rotated;
+  refs.pendingSummaryRef.current = summary;
+  refs.keyRef.current = rotated.idempotencyKey;
+  setters.setRestored(true);
+  setters.setFailure('retry');
+  setters.setError('That held closeout was already cancelled. Your notes and photos are saved — tap Retry completion to send again, or Discard saved retry to start over.');
+  setters.setErrorCode('stage_cancelled');
+  return true;
+}
+
   const settleFailure = useCallback(async (err, scope, body, summary, storedBody) => {
     if (hydrateStageConflict(
       err, scopeRef, scope, storedBody, body,
       { stagedStoredBodyRef, persistedBodyRef, pendingBodyRef, pendingSummaryRef },
       { setRestored, setFailure, setError, setErrorCode },
       undoStage,
+    )) return;
+    if (await recoverCancelledStageRetry(
+      err, scopeRef, scope, storedBody, body, summary,
+      { stagedStoredBodyRef, persistedBodyRef, pendingBodyRef, pendingSummaryRef, keyRef },
+      { setRestored, setFailure, setError, setErrorCode },
+      sheet,
     )) return;
     const outcome = completionFailureOutcome(err, { confirmable });
     const removed = await settleCopy(outcome, scope, storedBody, summary);
@@ -573,7 +633,7 @@ function hydrateStageConflict(err, scopeRef, scope, storedBody, body, refs, sett
     setFailure(shown.failure);
     setError(shown.error);
     setErrorCode(shown.code);
-  }, [settleCopy, confirmable, undoStage]);
+  }, [settleCopy, confirmable, undoStage, sheet]);
 
   const clearRejectedBeforeSend = useCallback(async (scope) => {
     const rejectedBody = rejectedBodyRef.current;

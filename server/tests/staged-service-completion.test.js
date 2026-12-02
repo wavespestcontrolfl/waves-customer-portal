@@ -897,4 +897,59 @@ describe('stage -> cancel -> flush -> sweep unit lifecycle', () => {
     expect(raiseAlert).not.toHaveBeenCalled();
     expect(dbState.rows[0].status).toBe('committing');
   });
+
+  test('stageServiceCompletion delegates same-key retries of pre-staging direct attempts to commitFn while blocking other keys', async () => {
+    const preStagingKnex = (table) => ({
+      where: () => ({
+        whereIn: () => ({
+          orderBy: () => ({ first: async () => null }),
+          first: async () => (table === 'service_completion_attempts'
+            ? { id: 'att-direct', status: 'side_effects_pending', idempotency_key: 'k-direct-resume' }
+            : null),
+        }),
+        first: async () => (table === 'scheduled_services'
+          ? { id: VALID_SVC_ID, status: 'completed', technician_id: 'tech-1', service_type: 'Pest' }
+          : null),
+      }),
+    });
+    const commitFn = jest.fn(async ({ idempotencyKey }) => ({
+      status: 200,
+      body: { success: true, serviceRecordId: 'rec-direct', resumedKey: idempotencyKey },
+    }));
+
+    const resumed = await stagedService.stageServiceCompletion({
+      knex: preStagingKnex,
+      scheduledServiceId: VALID_SVC_ID,
+      actor: { techRole: 'technician', technicianId: 'tech-1' },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Retry pre-staging visit' },
+      idempotencyKey: 'k-direct-resume',
+      commitFn,
+    });
+    expect(commitFn).toHaveBeenCalledWith(expect.objectContaining({
+      serviceId: VALID_SVC_ID,
+      idempotencyKey: 'k-direct-resume',
+    }));
+    expect(resumed.status).toBe(200);
+    expect(resumed.body.replayed).toBe(true);
+    expect(resumed.body.staged).toMatchObject({
+      status: 'committed',
+      idempotencyKey: 'k-direct-resume',
+      serviceRecordId: 'rec-direct',
+      resultStatus: 200,
+      result: { success: true, serviceRecordId: 'rec-direct', resumedKey: 'k-direct-resume' },
+    });
+
+    const competing = await stagedService.stageServiceCompletion({
+      knex: preStagingKnex,
+      scheduledServiceId: VALID_SVC_ID,
+      actor: { techRole: 'technician', technicianId: 'tech-1' },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Different key on completed service' },
+      idempotencyKey: 'k-other-device',
+      commitFn,
+    });
+    expect(competing.status).toBe(409);
+    expect(competing.body.code).toBe('service_already_completed');
+  });
 });

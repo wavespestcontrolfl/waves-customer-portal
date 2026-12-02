@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import useUndoSendStage, { computeSecondsLeft } from './useUndoSendStage';
 import useFastCompleteSubmit from './useFastCompleteSubmit';
-import { shouldResetCompletionIdempotencyKey } from '../lib/completion-idempotency';
 import { putFastCompletionAttempt } from '../lib/completion-resume-store';
 
 const attemptStore = vi.hoisted(() => new Map());
@@ -540,7 +539,6 @@ describe('useFastCompleteSubmit staged reopen draft preservation', () => {
       idempotencyKey: expect.any(String),
     });
     expect(savedBody.idempotencyKey).not.toBe('k-reopen');
-    expect(shouldResetCompletionIdempotencyKey({ status: 409, code: 'stage_cancelled' })).toBe(true);
   });
 
   test('preserves a competing device draft when 409 completion_already_staged belongs to another submission key', async () => {
@@ -912,5 +910,97 @@ describe('useFastCompleteSubmit staged reopen draft preservation', () => {
       idempotencyKey: expect.any(String),
     });
     expect(savedAfter.idempotencyKey).not.toBe('k-retried');
+  });
+
+  test('preserves competing local saved draft without cancelling when hydrated remote hold hits confirmation error', async () => {
+    const localDraftB = { idempotencyKey: 'k-comp-b', technicianNotes: 'Unsent local notes B', photos: [{ key: 'b.jpg' }] };
+    attemptStore.set('op-comp:svc-comp-conf', { body: localDraftB, summary: 'Local B' });
+    const request = vi.fn(async () => ({ ok: true }));
+
+    const { result } = renderHook(() => useFastCompleteSubmit({
+      base: '/admin/dispatch/svc-comp-conf',
+      request,
+      serviceId: 'svc-comp-conf',
+      operatorId: 'op-comp',
+      confirmable: true,
+      undoSend: {
+        enabled: true,
+        acceptNew: true,
+        holdSeconds: 60,
+        pending: {
+          id: 'stg-comp-a',
+          status: 'failed',
+          idempotencyKey: 'k-comp-a',
+          resultStatus: 409,
+          result: { code: 'report_rules_review', error: 'Remote report review' },
+          submittedBody: { idempotencyKey: 'k-comp-a', technicianNotes: 'Remote report A' },
+        },
+      },
+    }));
+
+    await act(async () => {});
+    expect(request).not.toHaveBeenCalled();
+    expect(result.current.prompt).toBeNull();
+    expect(result.current.staged?.id).toBe('stg-comp-a');
+    expect(attemptStore.get('op-comp:svc-comp-conf')?.body).toEqual(localDraftB);
+  });
+
+  test('retains recovered draft and rotates idempotencyKey on 409 stage_cancelled so next Retry succeeds', async () => {
+    const staleDraft = {
+      idempotencyKey: 'k-stale-cancel',
+      technicianNotes: 'Lost cancel response notes',
+      chemicals: [{ productId: 'chem-sc', amount: '2 oz' }],
+      photos: [{ key: 'sc.jpg' }],
+    };
+    attemptStore.set('op-sc:svc-sc-retry', { body: staleDraft, summary: 'SC retry visit' });
+    const seenKeys = [];
+    const request = vi.fn(async (url, opts) => {
+      const parsed = JSON.parse(opts.body);
+      seenKeys.push(parsed.idempotencyKey);
+      if (parsed.idempotencyKey === 'k-stale-cancel') {
+        throw Object.assign(new Error('Already cancelled'), { status: 409, code: 'stage_cancelled' });
+      }
+      return {
+        ok: true,
+        staged: {
+          id: 'stg-sc-fresh',
+          status: 'pending',
+          idempotencyKey: parsed.idempotencyKey,
+          sendAfter: '2026-12-02T10:01:00.000Z',
+          submittedBody: parsed,
+        },
+      };
+    });
+
+    const { result } = renderHook(() => useFastCompleteSubmit({
+      base: '/admin/dispatch/svc-sc-retry',
+      request,
+      serviceId: 'svc-sc-retry',
+      operatorId: 'op-sc',
+      undoSend: { enabled: true, acceptNew: true, holdSeconds: 60 },
+    }));
+
+    await act(async () => {});
+    expect(result.current.restored).toBe(true);
+
+    await act(async () => {
+      await result.current.retry();
+    });
+    expect(result.current.staged).toBeNull();
+    expect(result.current.restored).toBe(true);
+    expect(result.current.retryPending).toBe(true);
+    expect(result.current.errorCode).toBe('stage_cancelled');
+    const rotatedDraft = attemptStore.get('op-sc:svc-sc-retry')?.body;
+    expect(rotatedDraft).toEqual({
+      ...staleDraft,
+      idempotencyKey: expect.any(String),
+    });
+    expect(rotatedDraft.idempotencyKey).not.toBe('k-stale-cancel');
+
+    await act(async () => {
+      await result.current.retry();
+    });
+    expect(seenKeys).toEqual(['k-stale-cancel', rotatedDraft.idempotencyKey]);
+    expect(result.current.staged?.id).toBe('stg-sc-fresh');
   });
 });

@@ -165,7 +165,7 @@ export default function useUndoSendStage({
   const persistBeforePromptCancel = useCallback(async ({ stageId, recoveredBody, stagedRow, target }) => {
     if (!stageId || stagedInSessionRef.current || typeof beforeCancelRef.current !== 'function') return true;
     const cancelTarget = stagedRow || stagedRowRef.current || { id: stageId, submittedBody: recoveredBody };
-    const prep = await beforeCancelRef.current({ staged: cancelTarget, reopened: true });
+    const prep = await beforeCancelRef.current({ staged: cancelTarget, reopened: true, forConfirmPrompt: true });
     if (!isSameVisitScope(scopeRef, target)) return false;
     if (prep && prep.ok === false) {
       setStageError(prep.error || 'Could not restore your staged report before confirming.');

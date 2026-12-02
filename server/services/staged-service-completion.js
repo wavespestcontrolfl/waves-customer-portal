@@ -353,6 +353,57 @@ async function insertOrHandleStageConflict({ trx, scheduledServiceId, insertRow,
   }
 }
 
+async function resolveLiveAttemptConflict({ trx, scheduledServiceId, svc, keyInfo, serviceLine }) {
+  if (String(svc.status || '').toLowerCase() === 'cancelled') return null;
+  const liveAttempt = await trx('service_completion_attempts')
+    .where({ service_id: scheduledServiceId })
+    .whereIn('status', ['pending', 'side_effects_pending', 'side_effects_running', 'succeeded'])
+    .first('id', 'status', 'idempotency_key');
+  if (!liveAttempt) return null;
+  if (keyInfo.explicit && liveAttempt.idempotency_key && liveAttempt.idempotency_key === keyInfo.key) {
+    return {
+      resumeDirectAttempt: true,
+      effectiveIdemKey: keyInfo.key,
+      serviceLine: serviceLine || detectServiceLine(svc?.service_type || ''),
+    };
+  }
+  const code = liveAttempt.status === 'succeeded' ? 'service_already_completed' : 'service_completion_pending';
+  const error = liveAttempt.status === 'succeeded'
+    ? 'This service is already completed.'
+    : 'Completion already pending for this service.';
+  return { result: { status: 409, body: { error, code } } };
+}
+
+async function runResumeDirectAttempt({ commitFn, scheduledServiceId, body, actor, txRes }) {
+  const direct = await commitFn({
+    serviceId: scheduledServiceId,
+    body,
+    actor,
+    idempotencyKey: txRes.effectiveIdemKey,
+  });
+  if (direct && direct.status >= 200 && direct.status < 300) {
+    const directBody = direct.body || { success: true };
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        replayed: true,
+        staged: {
+          id: null,
+          scheduledServiceId,
+          serviceLine: txRes.serviceLine || null,
+          status: 'committed',
+          idempotencyKey: txRes.effectiveIdemKey,
+          serviceRecordId: directBody.serviceRecordId || null,
+          resultStatus: direct.status,
+          result: directBody,
+        },
+      },
+    };
+  }
+  return { status: direct?.status || 500, body: direct?.body || { error: 'Completion recovery failed.' } };
+}
+
 async function runStageInsideTransaction({ trx, scheduledServiceId, actor, serviceLine, body, idempotencyKey, now }) {
   if (typeof trx.raw === 'function') {
     await require('./visit-groups').lockStopForRow(trx, scheduledServiceId);
@@ -377,22 +428,14 @@ async function runStageInsideTransaction({ trx, scheduledServiceId, actor, servi
     : null;
   if (replay) return replay;
 
+  const liveAttemptRes = await resolveLiveAttemptConflict({ trx, scheduledServiceId, svc, keyInfo, serviceLine });
+  if (liveAttemptRes?.resumeDirectAttempt) return liveAttemptRes;
+
   if (COMPLETED_OR_CANCELLED.has(String(svc.status || '').toLowerCase())) {
     const code = svc.status === 'cancelled' ? 'service_cancelled' : 'service_already_completed';
     return { status: 409, body: { error: `This service is already ${svc.status}.`, code } };
   }
-
-  const liveAttempt = await trx('service_completion_attempts')
-    .where({ service_id: scheduledServiceId })
-    .whereIn('status', ['pending', 'side_effects_pending', 'side_effects_running', 'succeeded'])
-    .first('id', 'status');
-  if (liveAttempt) {
-    const code = liveAttempt.status === 'succeeded' ? 'service_already_completed' : 'service_completion_pending';
-    const error = liveAttempt.status === 'succeeded'
-      ? 'This service is already completed.'
-      : 'Completion already pending for this service.';
-    return { status: 409, body: { error, code } };
-  }
+  if (liveAttemptRes?.result) return liveAttemptRes.result;
 
   const insertRow = buildStagedInsertRow({
     scheduledServiceId, svc, actor, serviceLine, body, effectiveIdemKey: keyInfo.key, now,
@@ -400,18 +443,7 @@ async function runStageInsideTransaction({ trx, scheduledServiceId, actor, servi
   return insertOrHandleStageConflict({ trx, scheduledServiceId, insertRow, keyInfo, body });
 }
 
-async function stageServiceCompletion({
-  knex = db,
-  scheduledServiceId,
-  actor = {},
-  serviceLine = null,
-  body = {},
-  idempotencyKey = null,
-  now = new Date(),
-} = {}) {
-  const work = (trx) => runStageInsideTransaction({
-    trx, scheduledServiceId, actor, serviceLine, body, idempotencyKey, now,
-  });
+async function runStageWithRetry(knex, work) {
   if (typeof knex.transaction !== 'function') return work(knex);
   for (let lockAttempt = 0; lockAttempt < 3; lockAttempt += 1) {
     try {
@@ -422,6 +454,26 @@ async function stageServiceCompletion({
     }
   }
   return knex.transaction(work);
+}
+
+async function stageServiceCompletion({
+  knex = db,
+  scheduledServiceId,
+  actor = {},
+  serviceLine = null,
+  body = {},
+  idempotencyKey = null,
+  commitFn = defaultCommitFn,
+  now = new Date(),
+} = {}) {
+  const work = (trx) => runStageInsideTransaction({
+    trx, scheduledServiceId, actor, serviceLine, body, idempotencyKey, now,
+  });
+  const txRes = await runStageWithRetry(knex, work);
+  if (txRes?.resumeDirectAttempt) {
+    return runResumeDirectAttempt({ commitFn, scheduledServiceId, body, actor, txRes });
+  }
+  return txRes;
 }
 
 async function describeUncancelledStage({ knex, scheduledServiceId, stageId }) {
