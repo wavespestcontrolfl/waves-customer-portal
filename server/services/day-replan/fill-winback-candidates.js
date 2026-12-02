@@ -14,7 +14,8 @@
 const RouteOptimizer = require('../route-optimizer');
 const { isInternalTestContact } = require('../internal-test-customers');
 const { CUSTOMER_STAGES } = require('../customer-stages');
-const { NON_MEMBERSHIP_TIER_KEYS, hasMembership } = require('../membership-state');
+const { hasMembership } = require('../membership-state');
+const { MEMBERSHIP_TIER_SQL } = require('../billing-lane');
 const { dayStopsQuery, guardedCoordSelects } = require('../scheduling/day-stops');
 const { QUALITY_EXCLUDED_STATUSES } = require('../scheduling/day-quality');
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
@@ -157,7 +158,7 @@ async function loadViewedExpiredQuotes(conn, now) {
 async function loadLapsedOneTimeCustomers(conn, now, excludeCustomerIds = new Set()) {
   const oldest = new Date(now.getTime() - LAPSED_MAX_DAYS * 86400000);
   const cutoff = new Date(now.getTime() - LAPSED_MIN_DAYS * 86400000);
-  const nonMembershipSqlList = [...NON_MEMBERSHIP_TIER_KEYS].map((k) => `'${k}'`).join(', ');
+  const tierSql = MEMBERSHIP_TIER_SQL.replace(/waveguard_tier/g, 'c.waveguard_tier');
   const pageSize = MAX_POOL * 3;
   const maxPages = 5;
   const excludeList = excludeCustomerIds?.size ? [...excludeCustomerIds] : [];
@@ -173,22 +174,10 @@ async function loadLapsedOneTimeCustomers(conn, now, excludeCustomerIds = new Se
       .whereNull('c.deleted_at')
       .whereNotNull('c.latitude')
       .whereNotNull('c.longitude')
-      // Filter active recurring members in SQL before LIMIT so active routes do not starve one-time/lapsed leads.
+      // Filter active tiered members in SQL before LIMIT using canonical MEMBERSHIP_TIER_SQL
+      // so active routes do not starve one-time/lapsed leads.
       .whereRaw(
-        `NOT (
-          c.active IS TRUE
-          AND c.pipeline_stage IN (${CUSTOMER_STAGES.map(() => '?').join(', ')})
-          AND (
-            (
-              NULLIF(regexp_replace(lower(trim(coalesce(c.waveguard_tier, ''))), '[^a-z0-9]+', '', 'g'), '') IS NOT NULL
-              AND regexp_replace(lower(trim(coalesce(c.waveguard_tier, ''))), '[^a-z0-9]+', '', 'g') NOT IN (${nonMembershipSqlList})
-            )
-            OR (
-              NULLIF(regexp_replace(lower(trim(coalesce(c.waveguard_tier, ''))), '[^a-z0-9]+', '', 'g'), '') IS NULL
-              AND COALESCE(c.monthly_rate, 0) > 0
-            )
-          )
-        )`,
+        `NOT (c.active IS TRUE AND c.pipeline_stage IN (${CUSTOMER_STAGES.map(() => '?').join(', ')}) AND ${tierSql})`,
         CUSTOMER_STAGES,
       );
     if (excludeList.length) {
