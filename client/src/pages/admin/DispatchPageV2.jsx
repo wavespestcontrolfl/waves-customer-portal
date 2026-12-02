@@ -43,11 +43,12 @@ import {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { createPortal } from "react-dom";
-import { useOutletContext, useSearchParams } from "react-router-dom";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { Plus } from "lucide-react";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
+import { navigateToCustomerMessages } from "../../components/schedule/customerMessageHref";
 import {
   ViewModeSelectorV2,
   MonthViewV2,
@@ -496,7 +497,12 @@ export default function DispatchPageV2({
   setOpenCreateHandler,
 } = {}) {
   const isMobile = useIsMobile();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const openCustomerMessages = useCallback(
+    (svc) => navigateToCustomerMessages(navigate, svc),
+    [navigate],
+  );
   const feedbackRetryEnabled = searchParams.get("feedback") === "1";
   // Controlled mode: when AdminDispatchPage drives the active sub-tab via
   // the top-level pill, the internal tab strip + mobile pills + More sheet
@@ -1799,6 +1805,7 @@ export default function DispatchPageV2({
             }
           }}
           onEnRoute={handleEnRoute}
+          onMessage={openCustomerMessages}
           // The week list's Protocol button opens the panel (its Plan tab holds the lawn plan).
           onProtocol={(svc) => setProtocolService(svc)}
           // Open-hour rows book; POST /admin/schedule is admin-only.
@@ -2172,6 +2179,7 @@ export default function DispatchPageV2({
                 }
               }}
               onEnRoute={handleEnRoute}
+              onMessage={openCustomerMessages}
               onProtocol={(svc) => setProtocolService(svc)}
               onViewAudit={(svc) =>
                 setAuditContext({
@@ -2692,6 +2700,10 @@ export default function DispatchPageV2({
           // lands here too) sees no office-only controls the server refuses.
           adminActions={verifiedRole === "admin"}
           onClose={() => setDetailService(null)}
+          onMessage={(svc) => {
+            closeFastSheetsBehindDetails();
+            openCustomerMessages(svc);
+          }}
           onEdit={(svc) => {
             closeFastSheetsBehindDetails();
             setDetailService(null);

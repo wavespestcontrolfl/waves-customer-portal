@@ -300,3 +300,56 @@ describe('MobileAppointmentDetailSheet Access section', () => {
     cleanup();
   });
 });
+
+describe('MobileAppointmentDetailSheet 1-tap Message jump and anti-slop controls', () => {
+  it('saves a dirty appointment note before closing and calling onMessage', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
+    vi.stubGlobal('fetch', fetchMock);
+    const onClose = vi.fn();
+    const onMessage = vi.fn();
+    try {
+      render(
+        <MobileAppointmentDetailSheet
+          service={{ ...baseService, status: 'confirmed', customerPhone: '(941) 555-0144' }}
+          onClose={onClose}
+          onMessage={onMessage}
+        />,
+      );
+      const messageBtn = screen.getByRole('button', { name: 'Message' });
+      expect(messageBtn.className).not.toContain('rounded-full');
+      expect(screen.getByRole('button', { name: 'Close' }).className).not.toContain('rounded-full');
+
+      fireEvent.change(screen.getByRole('textbox', { name: 'Appointment note' }), {
+        target: { value: 'Gate unlocked by owner' },
+      });
+      fireEvent.click(messageBtn);
+
+      await waitFor(() => expect(onMessage).toHaveBeenCalledTimes(1));
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/admin/dispatch/55/note',
+        expect.objectContaining({ method: 'PATCH' }),
+      );
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+        id: 55,
+        customerPhone: '(941) 555-0144',
+        notes: 'Gate unlocked by owner',
+      }));
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('hides Message when the customer has no phone number', () => {
+    render(
+      <MobileAppointmentDetailSheet
+        service={{ ...baseService, status: 'confirmed', customerPhone: '' }}
+        onClose={() => {}}
+        onMessage={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Message' })).toBeNull();
+    cleanup();
+  });
+});

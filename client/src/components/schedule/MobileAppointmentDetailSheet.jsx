@@ -43,6 +43,7 @@ import { attachedVisitInvoice, visitInvoiceStatusNote } from './visitInvoice';
 import { describeCardRequestState, describeCardRequestResult, canSendCardRequest } from './cardLinkStatus';
 import { siblingCoverageCopy } from '../../lib/siblingInvoiceCoverage';
 import { directionsHref } from '../../lib/directionsHref';
+import { customerMessageHref } from './customerMessageHref';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { ScheduleAccessSection } from './ScheduleAccess';
 import { useUiDensity } from '../ui';
@@ -131,10 +132,26 @@ function formatDetailMoney(amount, { adminActions, rawPrice, service, visitInvoi
   return unavailable ? '—' : `$${amount.toFixed(2)}`;
 }
 
+function CustomerMessageAction({ service, onMessage, adminActions, savingNote, onTrigger }) {
+  if (!onMessage || !customerMessageHref(service, { requireCustomerId: !adminActions })) return null;
+  return (
+    <button
+      type="button"
+      onClick={onTrigger}
+      disabled={savingNote}
+      className="w-full rounded-sm bg-white text-[#065A8C] border border-hairline border-solid border-[#065A8C] font-bold hover:bg-zinc-50 u-focus-ring mt-3 disabled:opacity-50"
+      style={{ minHeight: 44, padding: '12px 16px', fontSize: 16 }}
+    >
+      Message
+    </button>
+  );
+}
+
 export default function MobileAppointmentDetailSheet({
   service,
   onClose,
   onEdit,
+  onMessage,
   onTreatmentPlan,
   onReviewCheckout,
   onCompleteService,
@@ -604,9 +621,7 @@ export default function MobileAppointmentDetailSheet({
       // system: 400 body / 500 font-medium).
       style={{ fontFamily: 'Roboto, system-ui, sans-serif' }}
     >
-      {/* Top bar: Close · Edit — both bumped to iOS-friendly tap targets (≥44px)
-          and given word labels instead of a bare ✕ glyph so they read at a
-          glance on mobile. */}
+      {/* Top bar: Close and Edit, 44px tap targets with plain labels. */}
       <div
         className="sticky top-0 bg-white flex items-center justify-between gap-3 px-4 border-b border-hairline border-zinc-200"
         style={{ height: 'calc(64px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
@@ -616,11 +631,10 @@ export default function MobileAppointmentDetailSheet({
           onClick={saveAndClose}
           disabled={savingNote}
           aria-label="Close"
-          className="inline-flex items-center justify-center gap-1.5 rounded-full bg-white border border-hairline border-solid border-zinc-200 text-ink-primary font-medium u-focus-ring disabled:opacity-50"
-          style={{ height: 44, padding: '0 18px', fontSize: 15 }}
+          className="inline-flex items-center justify-center rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
+          style={{ height: 44, padding: '0 18px', fontSize: 14 }}
         >
-          <span style={{ fontSize: 18, lineHeight: 1 }}>✕</span>
-          <span>Close</span>
+          Close
         </button>
         {adminActions && (
           <button
@@ -628,8 +642,8 @@ export default function MobileAppointmentDetailSheet({
             onClick={() => withSavedNote(() => onEdit?.({ ...service, notes: note }))}
             disabled={savingNote}
             aria-label="Edit appointment"
-            className="rounded-sm border-0 bg-zinc-900 text-white font-medium u-focus-ring disabled:opacity-50"
-            style={{ height: 44, padding: '0 26px', fontSize: 15 }}
+            className="rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring disabled:opacity-50"
+            style={{ height: 44, padding: '0 24px', fontSize: 14 }}
           >
             Edit
           </button>
@@ -645,10 +659,10 @@ export default function MobileAppointmentDetailSheet({
             type="button"
             onClick={completeService}
             disabled={savingNote || projectCompletionClosed}
-            className="w-full rounded-sm border-0 bg-zinc-900 text-white font-medium u-focus-ring"
-          style={{ padding: '14px 20px', fontSize: 16, opacity: savingNote || projectCompletionClosed ? 0.6 : 1 }}
-        >
-            {savingNote ? 'Saving note...' : projectBackedCompletion ? projectCompletionLabel : 'Complete service'}
+            className="w-full rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring"
+            style={{ padding: '14px 20px', fontSize: 16, opacity: savingNote || projectCompletionClosed ? 0.6 : 1 }}
+          >
+            {savingNote ? 'Saving note' : projectBackedCompletion ? projectCompletionLabel : 'Complete service'}
           </button>
         )}
 
@@ -657,7 +671,7 @@ export default function MobileAppointmentDetailSheet({
           type="button"
           onClick={handleReviewAction}
           disabled={!hasCheckoutAmount && !canCompleteService}
-          className={`w-full rounded-sm font-medium u-focus-ring ${canCompleteService ? 'bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 mt-3' : 'border-0 bg-zinc-900 text-white'}`}
+          className={`w-full rounded-sm font-bold u-focus-ring ${canCompleteService ? 'bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 mt-3' : 'border-0 bg-[#065A8C] text-white'}`}
           style={{ padding: '14px 20px', fontSize: 16, opacity: (!hasCheckoutAmount && !canCompleteService) ? 0.55 : 1 }}
         >
           {hasCheckoutAmount ? 'Review & checkout' : canCompleteService ? (projectBackedCompletion ? (linkedProject?.id ? 'Open project details' : 'Review project details') : 'Review visit details') : 'Visit complete'}
@@ -701,14 +715,14 @@ export default function MobileAppointmentDetailSheet({
         {isPrepaid && seriesCtx && seriesCtx.totalCoveredVisits > 1 && (
           <div className="mt-3 rounded-sm border border-hairline border-zinc-200 bg-zinc-50" style={{ padding: '10px 14px' }}>
             <div className="flex items-center justify-between gap-3">
-              <div className="text-zinc-900 font-medium" style={{ fontSize: 14 }}>
+              <div className="text-zinc-900 font-bold" style={{ fontSize: 14 }}>
                 Paid in full — visit {seriesCtx.visitNumber || '?'} of {seriesCtx.totalVisitsInSeries}
               </div>
               <span
-                className="inline-flex items-center rounded-full"
-                style={{ minHeight: 24, padding: '2px 10px', background: '#DCFCE7', color: '#166534', fontSize: 14, fontWeight: 500 }}
+                className="inline-flex items-center rounded-xs font-bold"
+                style={{ minHeight: 24, padding: '2px 10px', background: '#DCFCE7', color: '#166534', fontSize: 14 }}
               >
-                PAID
+                Paid
               </span>
             </div>
             <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 4 }}>
@@ -730,8 +744,8 @@ export default function MobileAppointmentDetailSheet({
           <button
             type="button"
             onClick={() => setShowOutcome(true)}
-            className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-medium u-focus-ring mt-3"
-            style={{ padding: '13px 20px', fontSize: 15 }}
+            className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-bold u-focus-ring mt-3"
+            style={{ padding: '13px 20px', fontSize: 16 }}
           >
             Consultation outcome
           </button>
@@ -741,8 +755,8 @@ export default function MobileAppointmentDetailSheet({
             type="button"
             onClick={() => withSavedNote(() => onTreatmentPlan?.({ ...service, notes: note }))}
             disabled={savingNote}
-            className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-medium u-focus-ring mt-3 disabled:opacity-50"
-            style={{ padding: '13px 20px', fontSize: 15 }}
+            className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-bold u-focus-ring mt-3 disabled:opacity-50"
+            style={{ padding: '13px 20px', fontSize: 16 }}
           >
             Treatment plan
           </button>
@@ -755,7 +769,7 @@ export default function MobileAppointmentDetailSheet({
         {/* Customer */}
         {service.customerId && (
           <section className="mt-8">
-            <div className="text-zinc-900 font-medium" style={{ fontSize: 20, marginBottom: 10 }}>
+            <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
               Customer
             </div>
             <button
@@ -764,15 +778,25 @@ export default function MobileAppointmentDetailSheet({
               className="w-full flex items-start justify-between gap-3 py-3 border-b border-hairline border-solid border-zinc-200 text-left bg-transparent hover:bg-zinc-50 -mx-1 px-1 rounded-sm"
             >
               <div className="flex-1 min-w-0">
-                <div className="text-zinc-900 font-medium truncate" style={{ fontSize: 16 }}>
+                <div className="text-zinc-900 font-bold truncate" style={{ fontSize: 16 }}>
                   {service.customerName || 'Unknown'}
                 </div>
                 <div className="text-ink-secondary truncate" style={{ fontSize: 14, marginTop: 2 }}>
                   {service.customerPhone || ''}
                 </div>
               </div>
-              <span aria-hidden className="text-ink-secondary" style={{ fontSize: 22, lineHeight: 1 }}>›</span>
+              <span aria-hidden className="text-ink-secondary" style={{ fontSize: 20, lineHeight: 1 }}>›</span>
             </button>
+            <CustomerMessageAction
+              service={service}
+              onMessage={onMessage}
+              adminActions={adminActions}
+              savingNote={savingNote}
+              onTrigger={() => withSavedNote(() => {
+                onClose?.();
+                onMessage?.({ ...service, notes: note });
+              })}
+            />
             {(() => {
               const state = cardLinkNotice || describeCardRequestState(cardRequestInfo);
               const showSend = adminActions && !cardLinkNotice && canSendCardRequest(cardRequestInfo);
@@ -794,8 +818,8 @@ export default function MobileAppointmentDetailSheet({
                       type="button"
                       onClick={sendCardRequestLink}
                       disabled={cardLinkSending}
-                      className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-medium u-focus-ring"
-                      style={{ padding: '13px 20px', fontSize: 15, opacity: cardLinkSending ? 0.6 : 1 }}
+                      className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-bold u-focus-ring"
+                      style={{ padding: '13px 20px', fontSize: 16, opacity: cardLinkSending ? 0.6 : 1 }}
                     >
                       {cardLinkSending ? 'Sending...' : 'Text card / Auto Pay link'}
                     </button>
@@ -808,12 +832,12 @@ export default function MobileAppointmentDetailSheet({
 
         {/* Services and items */}
         <section className="mt-8">
-          <div className="text-zinc-900 font-medium" style={{ fontSize: 20, marginBottom: 10 }}>
+          <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
             Services and items
           </div>
           <div className="py-3 border-b border-hairline border-zinc-200 flex items-start justify-between gap-3">
             <div className="flex-1 min-w-0">
-              <div className="text-zinc-900" style={{ fontSize: 15 }}>
+              <div className="text-zinc-900" style={{ fontSize: 16 }}>
                 {baseServiceLabel}
               </div>
               <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 2 }}>
@@ -821,7 +845,7 @@ export default function MobileAppointmentDetailSheet({
                 {service.estimatedDuration ? (timeWindow ? ' · ' : '') + `${service.estimatedDuration} mins` : ''}
               </div>
             </div>
-            <div className="u-nums text-zinc-900 font-medium" style={{ fontSize: 15 }}>
+            <div className="u-nums text-zinc-900 font-bold" style={{ fontSize: 16 }}>
               {formatDetailMoney(displayBasePrice, { adminActions, rawPrice, service, visitInvoice })}
             </div>
           </div>
@@ -832,25 +856,25 @@ export default function MobileAppointmentDetailSheet({
               className="py-3 border-b border-hairline border-zinc-200 flex items-start justify-between gap-3"
             >
               <div className="flex-1 min-w-0">
-                <div className="text-zinc-900" style={{ fontSize: 15 }}>
+                <div className="text-zinc-900" style={{ fontSize: 16 }}>
                   {addon.serviceName || 'Service add-on'}
                 </div>
                 <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 2 }}>
                   Add-on service
                 </div>
               </div>
-              <div className="u-nums text-zinc-900 font-medium" style={{ fontSize: 15 }}>
+              <div className="u-nums text-zinc-900 font-bold" style={{ fontSize: 16 }}>
                 ${(prepaidCovered ? 0 : Number(addon.estimatedPrice || 0)).toFixed(2)}
               </div>
             </div>
           ))}
 
           <div className="py-3 flex items-center justify-between">
-            <span className="text-zinc-900 font-medium" style={{ fontSize: 16 }}>
+            <span className="text-zinc-900 font-bold" style={{ fontSize: 16 }}>
               Total
             </span>
             <span className="text-right">
-              <span className="u-nums text-zinc-900 font-medium block" style={{ fontSize: 16 }}>
+              <span className="u-nums text-zinc-900 font-bold block" style={{ fontSize: 16 }}>
                 {formatDetailMoney(displayTotal, { adminActions, rawPrice, service, visitInvoice })}
               </span>
               {prepaidCovered && (
@@ -954,8 +978,8 @@ export default function MobileAppointmentDetailSheet({
           <button
             type="button"
             onClick={() => setShowPrepaySwitch(true)}
-            className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-medium u-focus-ring"
-            style={{ padding: '13px 20px', fontSize: 15, marginTop: 10 }}
+            className="w-full rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-bold u-focus-ring"
+            style={{ padding: '13px 20px', fontSize: 16, marginTop: 10 }}
           >
             Switch to annual prepay
           </button>
@@ -976,10 +1000,10 @@ export default function MobileAppointmentDetailSheet({
 
         {/* Date and time */}
         <section className="mt-8">
-          <div className="text-zinc-900 font-medium" style={{ fontSize: 20, marginBottom: 10 }}>
+          <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
             Date and time
           </div>
-          <div className="text-zinc-900" style={{ fontSize: 15 }}>
+          <div className="text-zinc-900" style={{ fontSize: 16 }}>
             {formatDateLong(service.scheduledDate)}
           </div>
           {timeWindow && (
@@ -999,12 +1023,12 @@ export default function MobileAppointmentDetailSheet({
         {/* Location */}
         {service.address && (
           <section className="mt-8">
-            <div className="text-zinc-900 font-medium" style={{ fontSize: 20, marginBottom: 10 }}>
+            <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
               Location
             </div>
             <div className="flex items-start justify-between gap-3">
               <div className="flex-1 min-w-0">
-                <div className="text-zinc-900" style={{ fontSize: 15, lineHeight: 1.3 }}>
+                <div className="text-zinc-900" style={{ fontSize: 16, lineHeight: 1.3 }}>
                   {service.address.split(',')[0] || service.address}
                 </div>
                 <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 2 }}>
@@ -1016,10 +1040,10 @@ export default function MobileAppointmentDetailSheet({
                 target="_blank"
                 rel="noreferrer"
                 aria-label="Open in Maps"
-                className="flex items-center justify-center rounded-full bg-white border border-hairline border-zinc-200 u-focus-ring"
-                style={{ width: 40, height: 40, fontSize: 18, textDecoration: 'none', color: '#18181B' }}
+                className="inline-flex items-center justify-center rounded-sm bg-white border border-hairline border-solid border-[#065A8C] text-[#065A8C] font-bold u-focus-ring"
+                style={{ minHeight: 44, padding: '0 14px', fontSize: 14, textDecoration: 'none' }}
               >
-                ➤
+                Map
               </a>
             </div>
           </section>
@@ -1030,7 +1054,7 @@ export default function MobileAppointmentDetailSheet({
 
         {/* Appointment note — editable */}
         <section className="mt-8">
-          <div className="text-zinc-900 font-medium" style={{ fontSize: 20, marginBottom: 10 }}>
+          <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
             Appointment note
           </div>
           <textarea
@@ -1049,10 +1073,10 @@ export default function MobileAppointmentDetailSheet({
               type="button"
               onClick={saveAndClose}
               disabled={savingNote}
-              className="rounded-sm border-0 bg-zinc-900 text-white font-medium u-focus-ring disabled:opacity-50"
-              style={{ padding: '8px 18px', fontSize: 14 }}
+              className="rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring disabled:opacity-50"
+              style={{ minHeight: 44, padding: '8px 18px', fontSize: 14 }}
             >
-              {savingNote ? 'Saving…' : noteDirty ? 'Save note' : 'Done'}
+              {savingNote ? 'Saving' : noteDirty ? 'Save note' : 'Done'}
             </button>
           </div>
         </section>
@@ -1070,7 +1094,7 @@ export default function MobileAppointmentDetailSheet({
             visit lets one tap flip a finished (possibly compliance) visit
             terminal in the other direction. canCompleteService is the
             sheet's active-status predicate. */}
-        <section className="mt-6 border-t border-hairline border-zinc-200 pt-4 flex flex-col gap-3">
+        <section className="mt-6 pt-4 flex flex-col gap-3">
           {canCancelVisit && (
             <>
               {!confirmingCancel ? (
@@ -1078,19 +1102,19 @@ export default function MobileAppointmentDetailSheet({
                   type="button"
                   onClick={() => setConfirmingCancel(true)}
                   disabled={!!actionBusy}
-                  className="w-full rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium u-focus-ring disabled:opacity-50"
+                  className="w-full rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
                   style={{ padding: '14px 20px', fontSize: 16 }}
                 >
                   Cancel appointment
                 </button>
               ) : (
-                <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 px-4 py-4">
-                  <div className="text-14 font-medium text-zinc-900">
+                <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-4 py-4">
+                  <div className="text-14 font-bold text-zinc-900">
                     Cancel appointment for {service.customerName || 'this customer'}? This cannot be undone.
                   </div>
                   {canCancelSeries && (
                     <div className="mt-4">
-                      <div className="text-14 font-medium text-zinc-900 mb-2">Apply changes to</div>
+                      <div className="text-14 font-bold text-zinc-900 mb-2">Apply changes to</div>
                       <div className="space-y-2">
                         {[
                           ['this_only', 'This appointment only'],
@@ -1115,7 +1139,7 @@ export default function MobileAppointmentDetailSheet({
                   )}
                   <SkipVisitOption key={service.id} service={service} enabled={adminActions} origin="appointment sheet" onSkipped={afterSkip} />
                   <div className="mt-4">
-                    <div className="text-14 font-medium text-zinc-900 mb-2">Client booking notifications</div>
+                    <div className="text-14 font-bold text-zinc-900 mb-2">Client booking notifications</div>
                     <div className="space-y-2">
                       {[
                         ['text', 'Text message (preferred)'],
@@ -1141,18 +1165,18 @@ export default function MobileAppointmentDetailSheet({
                       type="button"
                       onClick={cancelAppointment}
                       disabled={!!actionBusy}
-                      className="w-full rounded-full border-0 bg-alert-fg text-white font-medium u-focus-ring disabled:opacity-50"
+                      className="w-full rounded-sm border-0 bg-[#C8312F] text-white font-bold u-focus-ring disabled:opacity-50"
                       style={{ padding: '14px 20px', fontSize: 16 }}
                     >
                       {actionBusy === 'cancel'
-                        ? 'Cancelling…'
+                        ? 'Cancelling'
                         : canCancelSeries && cancelScope !== 'this_only' ? 'Confirm cancellations' : 'Confirm cancellation'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmingCancel(false)}
                       disabled={!!actionBusy}
-                      className="w-full rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium u-focus-ring disabled:opacity-50"
+                      className="w-full rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
                       style={{ padding: '14px 20px', fontSize: 16 }}
                     >
                       Keep appointment
@@ -1178,7 +1202,7 @@ export default function MobileAppointmentDetailSheet({
               type="button"
               onClick={() => withSavedNote(() => setShowRainOut(true))}
               disabled={!!actionBusy || savingNote}
-              className="w-full rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium u-focus-ring disabled:opacity-50"
+              className="w-full rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
               style={{ padding: '14px 20px', fontSize: 16 }}
             >
               Quick Move Appointment
@@ -1189,7 +1213,7 @@ export default function MobileAppointmentDetailSheet({
               type="button"
               onClick={() => withSavedNote(() => onBookNext?.({ ...service, notes: note }))}
               disabled={savingNote}
-              className="w-full rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium u-focus-ring disabled:opacity-50"
+              className="w-full rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-bold u-focus-ring disabled:opacity-50"
               style={{ padding: '14px 20px', fontSize: 16 }}
             >
               Book next appointment
