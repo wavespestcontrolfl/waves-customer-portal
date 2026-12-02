@@ -91,7 +91,34 @@ test('a STOP that lands while the send is prepared stops it at the provider hand
   expect((await sendCustomerMessage(POSTCARD)).sent).toBe(false);
 });
 
-test('the requirement is this entry point\'s own: another conversational lead reply still fails open on an unreadable row', async () => {
+test('lead sends with no prefs row fail closed and defer retryably on an unreadable suppression row (missed call, voicemail, lead followup)', async () => {
   loadSuppressionState.mockImplementation(unreadable);
-  expect(await sendCustomerMessage(OTHER)).toMatchObject({ sent: true });
+  for (const input of [
+    OTHER,
+    {
+      ...BASE,
+      purpose: 'missed_call_followup',
+      consentBasis: { status: 'transactional_allowed', source: 'missed_call_text_back' },
+      entryPoint: 'missed_call_text_back',
+      metadata: { original_message_type: 'missed_call_text_back' },
+    },
+    {
+      ...BASE,
+      purpose: 'missed_call_followup',
+      consentBasis: { status: 'transactional_allowed', source: 'voicemail_text_back' },
+      entryPoint: 'voicemail_lead_sms',
+      metadata: { original_message_type: 'voicemail_quote' },
+    },
+  ]) {
+    const result = await sendCustomerMessage(input);
+    expect(result).toMatchObject({
+      sent: false,
+      blocked: true,
+      code: 'SUPPRESSION_LOOKUP_FAILED',
+      retryable: true,
+      deferred: true,
+      nextAllowedAt: expect.any(String),
+    });
+  }
+  expect(sendViaTwilio).not.toHaveBeenCalled();
 });

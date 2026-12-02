@@ -233,10 +233,11 @@ describe('wiring in send-customer-message', () => {
       }));
     });
 
-    test('checkSuppression: the policy flag alone makes an unloaded row a refusal; other SMS purposes still fail open', async () => {
+    test('checkSuppression: the policy flag or missing prefs makes an unloaded row a refusal; customer SMS with a prefs row still fails open', async () => {
       const unloaded = { suppressionLookupFailed: true };
       await expect(checkSuppression(INPUT, policy, unloaded)).resolves.toMatchObject({ ok: false, code: 'SUPPRESSION_LOOKUP_FAILED', retryable: true, deliveryOutcome: 'not_sent' });
-      await expect(checkSuppression({ ...INPUT, purpose: 'payment_link' }, resolvePolicy('customer', 'payment_link'), unloaded)).resolves.toEqual({ ok: true });
+      await expect(checkSuppression({ ...INPUT, purpose: 'payment_link' }, resolvePolicy('customer', 'payment_link'), { ...unloaded, prefs: { sms_enabled: true } })).resolves.toEqual({ ok: true });
+      await expect(checkSuppression({ ...INPUT, purpose: 'payment_link' }, resolvePolicy('customer', 'payment_link'), unloaded)).resolves.toMatchObject({ ok: false, code: 'SUPPRESSION_LOOKUP_FAILED', retryable: true, deferred: true });
       await expect(checkSuppression(INPUT, policy, { suppressionLoaded: true })).resolves.toEqual({ ok: true });
     });
   });

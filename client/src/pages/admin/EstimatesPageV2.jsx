@@ -290,34 +290,92 @@ const CALL_LIST_MATCHERS = {
   call_today: (e) => isCallTodayEstimate(e),
   pick_reason: (e) => isPickReasonEstimate(e),
 };
-// The list filter, with ?view=call_today (the 9 AM push links here) selecting "Call today". Any other value does
-// nothing. The list takes the parameter once and drops it from the URL (replace: no new history entry), so a later
-// filter change, a refresh, or leaving and coming back is not pinned to it. The effect watches the URL, so the link
-// also works on a list that is already open. The third value counts the links taken on an open list: each one clears
-// the search, date filter and page (useClearControlsOnCallTodayLink), so nothing left from earlier hides a row the push
-// counted, and reloads the rows (with the filter already on Call today, the filter alone would not). The link a list
-// opens on belongs to the mount: its controls start clear and its own fetch loads it. Each navigation (location.key) is
-// taken once, so an effect replay (React StrictMode) never counts a link twice.
+function readLinkedEstimateFilter(searchParams) {
+  if (searchParams.get("view") === "call_today") return "call_today";
+  if (searchParams.get("filter") === "drafts") return "drafts";
+  return null;
+}
+function estimateDollarTotal(estimate) {
+  const candidates = [
+    estimate?.annualTotal,
+    estimate?.onetimeTotal,
+    Number(estimate?.monthlyTotal) > 0 ? Number(estimate.monthlyTotal) * 12 : 0,
+  ];
+  for (const val of candidates) {
+    const n = Number(val);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return 0;
+}
+function DraftsTriageBanner({ filter, rows }) {
+  if (filter !== "drafts") return null;
+  const draftRows = (rows || []).filter(
+    (e) => !e.archivedAt && (e.status === "draft" || e.status === "send_failed"),
+  );
+  if (draftRows.length === 0) return null;
+  const totalDollars = draftRows.reduce(
+    (sum, e) => sum + estimateDollarTotal(e),
+    0,
+  );
+  const count = draftRows.length;
+  const moneyText =
+    totalDollars > 0
+      ? ` · $${Math.round(totalDollars).toLocaleString("en-US")} waiting`
+      : "";
+  return (
+    <div
+      role="status"
+      data-testid="drafts-triage-banner"
+      className="mb-3 px-3 py-2 rounded-sm border-hairline border-zinc-300 bg-zinc-50 text-ui-body text-ink-secondary"
+    >
+      {count} unsent {count === 1 ? "draft" : "drafts"}
+      {moneyText}. Send or delete to clear.
+    </div>
+  );
+}
+async function deleteDraftEstimate({ estimate, actionLocks, performDelete, onDeleted }) {
+  if (
+    !window.confirm(
+      `Delete draft estimate for ${estimate.customerName || "this customer"}?\n\nThis is permanent.`,
+    )
+  ) {
+    return;
+  }
+  const lockKey = `delete:${estimate.id}`;
+  if (!actionLocks.enter(lockKey)) return;
+  try {
+    await performDelete();
+    onDeleted?.();
+  } catch (err) {
+    window.alert("Delete failed: " + err.message);
+  } finally {
+    actionLocks.leave(lockKey);
+  }
+}
+// The list filter, with ?view=call_today (the 9 AM push links here) or ?filter=<key>
+// (e.g. ?filter=drafts from the 5:30 PM unsent-draft bell) selecting that filter.
+// Any other value does nothing. The list takes the parameter once and drops it from the URL.
 function useCallTodayLinkFilter() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { key: navigationKey } = useLocation();
-  const linked = searchParams.get("view") === "call_today";
-  const [filter, setFilter] = useState(linked ? "call_today" : "all");
+  const linkedFilter = readLinkedEstimateFilter(searchParams);
+  const [filter, setFilter] = useState(linkedFilter || "all");
   const [linksTaken, setLinksTaken] = useState(0);
-  const takenNavigation = useRef(linked ? navigationKey : null);
+  const takenNavigation = useRef(linkedFilter ? navigationKey : null);
   useEffect(() => {
-    if (!linked) return;
+    if (!linkedFilter) return;
     if (takenNavigation.current !== navigationKey) {
       takenNavigation.current = navigationKey;
-      setFilter("call_today");
+      setFilter(linkedFilter);
       setLinksTaken((n) => n + 1);
     }
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete("view");
+      next.delete("filter");
       return next;
     }, { replace: true });
-  }, [linked, navigationKey, setSearchParams]);
+  }, [linkedFilter, navigationKey, setSearchParams]);
   return [filter, setFilter, linksTaken];
 }
 // Each Call today link the list takes clears the controls that narrow it beyond the filter. Called after the paging
@@ -2399,6 +2457,20 @@ function EstimatePipelineViewV2({
     },
     [actionLocks, refreshEstimates],
   );
+  const deleteDraftDesktop = useCallback(
+    (e) =>
+      deleteDraftEstimate({
+        estimate: e,
+        actionLocks,
+        performDelete: () =>
+          adminFetch(
+            `/admin/estimates/${e.id}`,
+            { method: "DELETE" },
+          ),
+        onDeleted: refreshEstimates,
+      }),
+    [actionLocks, refreshEstimates],
+  );
   const patchEstimateToggle = useCallback(
     async (estimate, field, value) => {
       const key = `${estimate.id}:${field}`;
@@ -2811,6 +2883,7 @@ function EstimatePipelineViewV2({
             className="mb-2"
           />
           {/* Estimates list */}
+          <DraftsTriageBanner filter={filter} rows={filtered} />
           {filtered.length === 0 ? (
             <div className="p-10 text-center text-ui-body text-ink-secondary">
               No estimates{" "}
@@ -3213,6 +3286,17 @@ function EstimatePipelineViewV2({
                             {sendActionVerb(e.status)}
                           </Button>
                         )}
+                        {!e.archivedAt && e.status === "draft" && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="w-full sm:w-auto whitespace-nowrap"
+                            disabled={actionLocks.isBusy(`delete:${e.id}`)}
+                            onClick={() => deleteDraftDesktop(e)}
+                          >
+                            Delete
+                          </Button>
+                        )}
 
                         {isPickReasonEstimate(e) && (
                           <Button
@@ -3552,26 +3636,7 @@ function EstimatePipelineViewV2({
                               icon: <Trash2 size={16} strokeWidth={1.75} />,
                               variant: "danger",
                               disabled: actionLocks.isBusy(`delete:${e.id}`),
-                              onClick: async () => {
-                                if (
-                                  !confirm(
-                                    `Delete draft estimate for ${e.customerName || "this customer"}?\n\nThis is permanent.`,
-                                  )
-                                )
-                                  return;
-                                if (!actionLocks.enter(`delete:${e.id}`)) return;
-                                try {
-                                  await adminFetch(
-                                    `/admin/estimates/${e.id}`,
-                                    { method: "DELETE" },
-                                  );
-                                  refreshEstimates();
-                                } catch (err) {
-                                  alert("Delete failed: " + err.message);
-                                } finally {
-                                  actionLocks.leave(`delete:${e.id}`);
-                                }
-                              },
+                              onClick: () => deleteDraftDesktop(e),
                             },
                           ]}
                         />
@@ -3778,7 +3843,11 @@ function shortEstimateRef(id) {
 // visual is lighter (zinc-100 bg, label + bold value) to match the mockup.
 function MobileChipSheet({ label, value, options, onChange, title }) {
   const [open, setOpen] = useState(false);
-  const active = options.find((option) => option.key === value) || options[0];
+  const active =
+    options.find((option) => option.key === value) ||
+    (value && estimateFilterLabel(value)
+      ? { key: value, label: estimateFilterLabel(value) }
+      : options[0]);
   return (
     <>
       <Button
@@ -4022,18 +4091,21 @@ export function MobileEstimateRow({
   const openPanel = () => {
     if (hasCustomer) onOpenCustomerPanel?.(estimate.customerId);
   };
+  const showMobileDraftActions =
+    !estimate.archivedAt && estimate.status === "draft";
   return (
     <>
       <Card
         data-estimate-id={estimate.id}
         className={cn(
-          "min-h-16 h-auto px-3 py-3 flex items-center gap-1.5",
+          "min-h-16 h-auto px-3 py-3 flex flex-col gap-2",
           "cursor-default",
           isDraftMuted && "opacity-60",
           highlighted &&
             "ring-2 ring-zinc-500 ring-offset-2 ring-offset-white transition-shadow",
         )}
       >
+        <div className="flex items-center gap-1.5">
         {" "}
         <div className="flex-1 min-w-0 flex flex-col gap-0.5">
           {hasCustomer ? (
@@ -4480,6 +4552,44 @@ export function MobileEstimateRow({
             },
           ]}
         />
+        </div>
+        {showMobileDraftActions && (canSend || onDeleteDraft) && (
+          <div className="flex items-center gap-2 pt-1">
+            {canSend && (
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                className="flex-1 whitespace-nowrap"
+                onClick={async (evt) => {
+                  evt.stopPropagation();
+                  try {
+                    await sendEstimateFromPipeline(estimate.id);
+                    onSend?.();
+                  } catch (err) {
+                    window.alert("Send failed: " + err.message);
+                  }
+                }}
+              >
+                {sendActionVerb(estimate.status)}
+              </Button>
+            )}
+            {onDeleteDraft && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="flex-1 whitespace-nowrap"
+                onClick={(evt) => {
+                  evt.stopPropagation();
+                  onDeleteDraft(estimate);
+                }}
+              >
+                Delete
+              </Button>
+            )}
+          </div>
+        )}
       </Card>
       <ViewErrorNote message={viewError} className="px-3 pt-1" />
     </>
@@ -4684,23 +4794,13 @@ function EstimatesMobileListView({
     [actionLocks, refreshEstimates],
   );
   const deleteDraftMobile = useCallback(
-    async (e) => {
-      if (
-        !window.confirm(
-          `Delete draft estimate for ${e.customerName || "this customer"}?\n\nThis is permanent.`,
-        )
-      )
-        return;
-      if (!actionLocks.enter(`delete:${e.id}`)) return;
-      try {
-        await adminFetch(`/admin/estimates/${e.id}`, { method: "DELETE" });
-        refreshEstimates();
-      } catch (err) {
-        window.alert("Delete failed: " + err.message);
-      } finally {
-        actionLocks.leave(`delete:${e.id}`);
-      }
-    },
+    (e) =>
+      deleteDraftEstimate({
+        estimate: e,
+        actionLocks,
+        performDelete: () => adminFetch(`/admin/estimates/${e.id}`, { method: "DELETE" }),
+        onDeleted: refreshEstimates,
+      }),
     [actionLocks, refreshEstimates],
   );
   const resendEstimateMobile = useCallback(
@@ -4806,10 +4906,16 @@ function EstimatesMobileListView({
   }, [estimates, v3Flag]);
   const filterOptions = mobileFilterOptions(v3Flag, filterCounts);
 
-  // Reset filter when the v3 flag flips; keep chronological ordering stable. "Call today" is in both chip
-  // sets, so it stays: the flag loads after mount and must not undo the 9 AM push link (useCallTodayLinkFilter).
+  // Preserve supported deep-link filters on mobile mount and when v3Flag flips;
+  // only reset when a flag flip leaves the active filter absent from the new chip set.
+  const prevV3FlagRef = useRef(v3Flag);
   useEffect(() => {
-    setFilter((current) => (current === "call_today" ? current : "all"));
+    if (prevV3FlagRef.current === v3Flag) return;
+    prevV3FlagRef.current = v3Flag;
+    const supported = new Set(
+      (v3Flag ? v3Chips() : pipelineChips()).map((c) => c.key),
+    );
+    setFilter((current) => (supported.has(current) ? current : "all"));
   }, [v3Flag]);
 
   // Flat list across all days — mirrors CustomersPageV2 directory layout.
@@ -4962,6 +5068,7 @@ function EstimatesMobileListView({
         message={callOutcomesUnreadNote(estimates, filter)}
         className="mb-3"
       />
+      <DraftsTriageBanner filter={filter} rows={flat} />
       {/* List */}
       {loading ? (
         <div className="p-10 text-center text-ui-body text-ink-secondary">
@@ -5206,9 +5313,9 @@ function EstimatesWorkspace() {
   );
   const initialTab = TABS.some((t) => t.key === searchParams.get("tab"))
     ? searchParams.get("tab")
-    : // A notification deep-link (?estimateId=<id>) carries no tab but must land
-      // on the Estimates list so the row can be scrolled to + highlighted.
-      searchParams.get("estimateId")
+    : // A notification deep-link (?estimateId=<id>) or estimate filter (?filter=drafts / ?view=call_today)
+      // carries no tab but must land on the Estimates list.
+      searchParams.get("estimateId") || readLinkedEstimateFilter(searchParams)
       ? "estimates"
       : null;
 
@@ -5279,9 +5386,16 @@ function EstimatesWorkspace() {
     // tab still wins (e.g. ?estimateId=…&tab=new honors new).
     const estimateId = searchParams.get("estimateId");
     const secondLookParam = searchParams.get("secondLook") === "1";
+    const linkedFilterParam = readLinkedEstimateFilter(searchParams);
     const justStrippedEstimateId = strippedEstimateIdRef.current;
     strippedEstimateIdRef.current = false;
-    if (!hasIncoming && !hasTabParam && !estimateId && !secondLookParam) {
+    if (
+      !hasIncoming &&
+      !hasTabParam &&
+      !estimateId &&
+      !secondLookParam &&
+      !linkedFilterParam
+    ) {
       if (justStrippedEstimateId) return;
       setActiveTab("leads");
       return;
@@ -5291,8 +5405,11 @@ function EstimatesWorkspace() {
       setActiveTab("new");
     } else if (hasTabParam) {
       setActiveTab(tabParam);
-    } else if (estimateId || secondLookParam) {
+    } else if (estimateId || secondLookParam || linkedFilterParam) {
       setActiveTab("estimates");
+    }
+    if (linkedFilterParam && !hasTabParam) {
+      strippedEstimateIdRef.current = true;
     }
     if (secondLookParam) {
       setShowSecondLook(true);
