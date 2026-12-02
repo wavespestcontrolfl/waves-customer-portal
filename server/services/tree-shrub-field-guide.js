@@ -14,9 +14,7 @@ function treeShrubFieldGuide(visit) {
     // line's own condition ("Routine when due: …" / "If you find: …", e.g. live finds only, before 9 AM). A per-gallon rate is
     // multiplied for each tank on screen; a granular or per-plant dose shows as written; no verified rate says so.
     mixRates: lines.flatMap(line => (reference.products[line.key]?.mixRates || []).map(row => ({
-      ...row,
-      ...(reference.products[line.key]?.generic ? { generic: reference.products[line.key].generic } : {}),
-      condition: `${line.section === 'routine' ? 'Routine when due' : 'If you find'}: ${line.where}`,
+      ...row, condition: `${line.section === 'routine' ? 'Routine when due' : 'If you find'}: ${line.where}`,
     }))),
     equipment: reference.equipment,
     palmChart: visit.fieldGuide.palm ? reference.palmChart : [],

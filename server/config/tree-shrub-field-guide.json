@@ -260,6 +260,7 @@
       "mixRates": [
         {
           "product": "Acelepryn Insecticide",
+          "generic": "Atticus Asenra SC",
           "where": "Leaf-feeding caterpillars, live finds only",
           "perGallon": {
             "amount": 0.02,
@@ -318,6 +319,7 @@
       "mixRates": [
         {
           "product": "Distance IGR",
+          "generic": "Atticus Defiance 0.86 EC",
           "where": "Whiteflies",
           "perGallon": {
             "amount": 0.06,
@@ -473,6 +475,7 @@
       "mixRates": [
         {
           "product": "TriTek 1%",
+          "generic": "SuffOil-X",
           "where": "Ornamentals, shade trees and shrubs",
           "perGallon": {
             "amount": 1.28,
@@ -569,6 +572,7 @@
       "mixRates": [
         {
           "product": "Merit 2F",
+          "generic": "LESCO Bandit 2F",
           "where": "Soil drench, FlowZone soil injector",
           "dose": "0.1 to 0.2 fl oz per inch of trunk diameter, or per foot of shrub height. Armored scales and listed borers: 0.2 fl oz per inch or foot.",
           "note": "Measure the finished solution in qt or gal. Trees 15 inches across or more have separate borer directions on the label.",
@@ -614,6 +618,7 @@
       "mixRates": [
         {
           "product": "Reliant Systemic Fungicide",
+          "generic": "Verdesian Fungi-Phite",
           "where": "Foliar, root rot (Phytophthora, Pythium)",
           "perGallon": {
             "amount": 0.3333333333333333,
@@ -835,6 +840,7 @@
       "mixRates": [
         {
           "product": "TriTek 1.5%",
+          "generic": "SuffOil-X",
           "where": "Ornamentals, shade trees and shrubs",
           "perGallon": {
             "amount": 1.92,
