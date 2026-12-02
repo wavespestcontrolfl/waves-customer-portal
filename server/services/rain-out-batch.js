@@ -34,6 +34,7 @@ const { techScopedConfirmActive } = require('./scheduling/occupancy');
 const { buildRescheduleLink } = require('./reschedule-link');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { last10 } = require('./messaging/deferred-recipient-identity');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { promiseMetaOf } = require('./time-promise');
 const { etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
 const { addDateOnlyDays, dateOnlyString, dateOnlyWeekday, validDateOnly } = require('../utils/date-only');
@@ -640,9 +641,11 @@ function jobNotifySnapshot(job) {
   };
 }
 
-// ── Deferred SMS queue (held until 07:30 ET) ───────────────────────────────
+// ── Batch SMS identity, reconciliation & deferred queue (held until 07:30 ET) ─
 
-function deferredNotificationEventKey(batchKey, serviceId, isPickLink) {
+const PRIOR_NOTICE_STATUSES = ['queued', 'accepted', 'sent', 'delivered', 'scheduled', 'sending'];
+
+function batchNotificationEventKey(batchKey, serviceId, isPickLink = false) {
   const hash = stopClaimKey(batchKey, serviceId).slice(BATCH_STOP_KEY_PREFIX.length);
   return `rain_out_batch:${hash}:${isPickLink ? 'pick' : 'move'}`;
 }
@@ -652,13 +655,43 @@ function advisoryLockPairForKey(key) {
   return [buf.readInt32BE(0), buf.readInt32BE(4)];
 }
 
-async function findExistingDeferredBatchSms(trx, eventKey) {
-  const table = trx('sms_log');
+async function findExistingBatchNotice(conn, eventKey) {
+  const table = conn('sms_log');
   if (!table || typeof table.whereRaw !== 'function') return null;
-  return table
+  const base = table
     .whereRaw("metadata->>'notificationEventKey' = ?", [eventKey])
-    .whereIn('status', ['scheduled', 'sending', 'sent'])
-    .first('id', 'scheduled_for');
+    .whereIn('status', PRIOR_NOTICE_STATUSES);
+  const query = typeof base.where === 'function' ? excludeUnresolvedSendReservations(base) : base;
+  return query.first('id', 'status', 'scheduled_for');
+}
+
+async function reconcilePriorBatchNotice(conn, eventKey) {
+  try {
+    const existing = await findExistingBatchNotice(conn, eventKey);
+    if (!existing) return { outcome: 'none' };
+    if (existing.status === 'scheduled') {
+      return {
+        outcome: 'already_deferred',
+        sms: {
+          smsSent: false,
+          smsDeferred: true,
+          smsQueuedFor: existing.scheduled_for ? new Date(existing.scheduled_for).toISOString() : null,
+          smsReason: 'held_until_0730_et',
+          deduplicatedNotice: true,
+        },
+      };
+    }
+    return {
+      outcome: 'already_sent',
+      sms: { smsSent: true, smsDeferred: false, smsReason: null, deduplicatedNotice: true },
+    };
+  } catch (err) {
+    logger.warn(`[rain-out-batch] prior notice reconciliation failed for ${eventKey} (fail closed): ${err.message}`);
+    return {
+      outcome: 'reconcile_failed',
+      sms: { smsSent: false, smsDeferred: false, smsReason: 'notice_reconcile_failed' },
+    };
+  }
 }
 
 function buildDeferredBatchSmsRow({
@@ -709,7 +742,7 @@ async function queueDeferredBatchSms({
 }) {
   const dayPromise = promiseMetaOf(dayMeta);
   const promisedWindowUnknown = dayRungSendArgs?.promisedWindowUnknown === true || dayPromise.promise_level === 'day';
-  const eventKey = deferredNotificationEventKey(batchKey, serviceId, isPickLink);
+  const eventKey = batchNotificationEventKey(batchKey, serviceId, isPickLink);
   const row = buildDeferredBatchSmsRow({
     customer, serviceId, body, scheduledFor, messageType, templateKey, reasonCode,
     chosenDate, chosenWindow, actorUserId, batchKey, approvedAt, isPickLink,
@@ -733,11 +766,11 @@ async function queueDeferredBatchSms({
         return { sent: false, deferred: false, leaseLost: true, reason: 'lease_lost' };
       }
     }
-    const existing = await findExistingDeferredBatchSms(trx, eventKey);
+    const existing = await findExistingBatchNotice(trx, eventKey);
     if (existing) {
       return {
         sent: false,
-        deferred: true,
+        deferred: existing.status === 'scheduled',
         alreadyQueued: true,
         scheduledFor: existing.scheduled_for ? new Date(existing.scheduled_for).toISOString() : scheduledFor.toISOString(),
         claimDoneCommitted: Boolean(claimCommit),
@@ -906,6 +939,7 @@ async function deliverDeferredOrImmediatePickText({
       metadata: {
         original_message_type: rainOut.PICK_TEMPLATE_KEY,
         templateKey: rainOut.PICK_TEMPLATE_KEY,
+        notificationEventKey: batchNotificationEventKey(batchKey, job.id, true),
         reason_code: reasonCode,
         batch_key: batchKey,
         ...(actorUserId ? { adminUserId: String(actorUserId) } : {}),
@@ -1214,6 +1248,7 @@ async function notifyMovedBatchStop({
       operatorInitiated: true,
       sourceDate,
       now: deliveryNow,
+      notificationEventKey: batchNotificationEventKey(batchKey, job.id, false),
     });
     return { smsSent: sent?.sent === true, smsDeferred: false, smsReason: sent?.sent ? null : (sent?.reason || 'not_sent') };
   }
@@ -1416,8 +1451,18 @@ function deferredMoveClaimCommit({ batchKey, id, moved, claim, now, claimLeaseMs
 }
 
 function publicSmsOutcome(sms) {
-  const { _claimDoneCommitted, ...pub } = sms || {};
+  const { _claimDoneCommitted, _keepRetryable, ...pub } = sms || {};
   return pub;
+}
+
+async function dispatchOrReconcileMoveNotice({ conn, recovered, notifyCustomer, eventKey, sendArgs }) {
+  if (recovered && notifyCustomer !== false) {
+    const prior = await reconcilePriorBatchNotice(conn, eventKey);
+    if (prior.outcome !== 'none') {
+      return { ...prior.sms, _keepRetryable: prior.outcome === 'reconcile_failed' };
+    }
+  }
+  return safeNotifyMovedStop(sendArgs);
 }
 
 async function finishMovedStopNotification({ id, job, target, moved, claim, ctx, recovered = false }) {
@@ -1439,15 +1484,21 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
   const claimCommit = deferredMoveClaimCommit({
     batchKey: cleanBatchKey, id, moved, claim, now: deliveryNow, claimLeaseMs,
   });
-  const sms = await safeNotifyMovedStop({
-    notifyCustomer, job, target, sourceDate: date, reasonCode, actorUserId,
-    batchKey: cleanBatchKey, now: deliveryNow, getNow: () => deliveryNow, conn, rainOut, forecastHealth, claimCommit,
+  const sms = await dispatchOrReconcileMoveNotice({
+    conn,
+    recovered,
+    notifyCustomer,
+    eventKey: batchNotificationEventKey(cleanBatchKey, id, false),
+    sendArgs: {
+      notifyCustomer, job, target, sourceDate: date, reasonCode, actorUserId,
+      batchKey: cleanBatchKey, now: deliveryNow, getNow: () => deliveryNow, conn, rainOut, forecastHealth, claimCommit,
+    },
   });
   if (willNotifyNow && reminderSynced && !sms.smsSent) {
     await rearmReminderWindowsFn(reminderGuards, reminderFallbackEntry(id, moved.newDate, moved.newWindow));
   }
   const finishNow = readNow();
-  if (notifyCustomer !== false && sms.smsReason === 'MOVE_HOLD') {
+  if (notifyCustomer !== false && (sms.smsReason === 'MOVE_HOLD' || sms._keepRetryable)) {
     // Keep the stop retryable (state 'moved' with expired lease) so a retry
     // finishes the notice once the hold clears instead of dropping it forever.
     await updateBatchStopRecord(
@@ -1667,6 +1718,27 @@ async function resumeMovedStop(id, claim, ex, ctx) {
   });
 }
 
+async function dispatchOrReconcilePickNotice({ conn, eventKey, job, ex, reasonCode, deliveryNow, actorUserId, cleanBatchKey, rainOut, claimCommit }) {
+  const prior = await reconcilePriorBatchNotice(conn, eventKey);
+  if (prior.outcome === 'reconcile_failed') {
+    return { sent: false, deferred: false, reason: 'notice_reconcile_failed', keepRetryable: true };
+  }
+  if (prior.outcome !== 'none') {
+    return {
+      sent: prior.sms.smsSent,
+      deferred: prior.sms.smsDeferred,
+      scheduledFor: prior.sms.smsQueuedFor || null,
+      reason: prior.sms.smsReason,
+      deduplicatedNotice: true,
+    };
+  }
+  if (!job) return { sent: false, deferred: false, reason: 'job_missing' };
+  return deliverDeferredOrImmediatePickText({
+    job, reasonCode: ex.reasonCode || reasonCode, templateBody: ex.templateBody, now: deliveryNow,
+    pickBy: ex.pickBy, dueDate: ex.dueDate, actorUserId, batchKey: cleanBatchKey, conn, rainOut, claimCommit,
+  });
+}
+
 async function resumePickMovedStop(id, claim, ex, ctx) {
   const { conn, cleanBatchKey, reasonCode, actorUserId, now, getNow, rainOut, claimLeaseMs, loadStopByIdFn, qualityDates } = ctx;
   const readNow = typeof getNow === 'function' ? getNow : () => now;
@@ -1678,14 +1750,16 @@ async function resumePickMovedStop(id, claim, ex, ctx) {
     doneFields: { state: 'done', mode: 'pick_link', newDate: ex.dueDate, smsSent: false, smsDeferred: true },
     casOpts: { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: deliveryNow, claimLeaseMs },
   };
-  const sms = job
-    ? await deliverDeferredOrImmediatePickText({
-      job, reasonCode: ex.reasonCode || reasonCode, templateBody: ex.templateBody, now: deliveryNow,
-      pickBy: ex.pickBy, dueDate: ex.dueDate, actorUserId, batchKey: cleanBatchKey, conn, rainOut, claimCommit,
-    })
-    : { sent: false, deferred: false, reason: 'job_missing' };
+  const sms = await dispatchOrReconcilePickNotice({
+    conn, eventKey: batchNotificationEventKey(cleanBatchKey, id, true), job, ex, reasonCode, deliveryNow, actorUserId, cleanBatchKey, rainOut, claimCommit,
+  });
   for (const qd of ex.qualityDates || []) qualityDates.add(qd);
-  if (!sms.claimDoneCommitted && !sms.leaseLost) {
+  if (sms.keepRetryable) {
+    await updateBatchStopRecord(conn, cleanBatchKey, id, {
+      state: 'pick_moved', mode: 'pick_link', dueDate: ex.dueDate, pickBy: ex.pickBy, templateBody: ex.templateBody,
+      qualityDates: ex.qualityDates, reasonCode: ex.reasonCode || reasonCode, jobSnapshot: ex.jobSnapshot,
+    }, { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: readNow(), claimLeaseMs: 0 });
+  } else if (!sms.claimDoneCommitted && !sms.leaseLost) {
     await updateBatchStopRecord(conn, cleanBatchKey, id, {
       state: 'done', mode: 'pick_link', newDate: ex.dueDate, smsSent: sms.sent === true, smsDeferred: sms.deferred === true,
     }, { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: readNow(), claimLeaseMs });
@@ -1693,6 +1767,7 @@ async function resumePickMovedStop(id, claim, ex, ctx) {
   return {
     id, ok: true, mode: 'pick_link', recovered: true, newDate: ex.dueDate, newWindow: null,
     ...(sms.leaseLost ? { leaseLost: true } : {}),
+    ...(sms.deduplicatedNotice ? { deduplicatedNotice: true } : {}),
     smsSent: sms.sent === true, smsDeferred: sms.deferred === true, smsQueuedFor: sms.scheduledFor || null,
     smsReason: sms.sent ? null : (sms.deferred ? 'held_until_0730_et' : sms.reason),
   };
@@ -1902,6 +1977,7 @@ module.exports = {
   MORNING_BLOCK,
   FULL_DAY_BLOCK,
   stopClaimKey,
+  batchNotificationEventKey,
   isInsideBatchTextWindow,
   nextBatchTextReleaseET,
   previewBatchRainOut,

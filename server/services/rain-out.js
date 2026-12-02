@@ -2095,12 +2095,13 @@ function resolveMoveWeatherContext({ reasonCode, isSameDay, todayStr, sourceDate
 }
 
 async function deliverMovedSms({
-  renderOnly, customer, body, serviceId, chosen, dayRung, operatorInitiated, renderedKey, reasonCode, actorUserId, legacyRendered,
+  renderOnly, customer, body, serviceId, chosen, dayRung, operatorInitiated, renderedKey, reasonCode, actorUserId, legacyRendered, notificationEventKey = null,
 }) {
   const metadata = {
     original_message_type: renderedKey,
     reason_code: reasonCode,
     ...(actorUserId ? { adminUserId: actorUserId } : {}),
+    ...(notificationEventKey ? { notificationEventKey } : {}),
     templateKey: legacyRendered ? 'rain_out_moved' : renderedKey,
     ...dayRung.metadata,
   };
@@ -2140,7 +2141,7 @@ async function deliverMovedSms({
   return { sent: true };
 }
 
-async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, customerNote = null, actorUserId = null, forecastHealth = { degraded: false }, operatorInitiated = false, prebuiltSms = null, sourceDate = null, renderOnly = false, now = new Date() }) {
+async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, customerNote = null, actorUserId = null, forecastHealth = { degraded: false }, operatorInitiated = false, prebuiltSms = null, sourceDate = null, renderOnly = false, now = new Date(), notificationEventKey = null }) {
   if (!customer?.phone) return { sent: false, reason: 'no_phone' };
 
   const isCustom = reasonCode === CUSTOM_REASON;
@@ -2406,6 +2407,7 @@ async function sendMovedSms({ job, customer, reasonCode, chosen, serviceId, cust
     reasonCode,
     actorUserId,
     legacyRendered,
+    notificationEventKey,
   });
 }
 

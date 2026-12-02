@@ -116,7 +116,7 @@ function makeFakeConn() {
                 const meta = typeof r.metadata === 'string' ? JSON.parse(r.metadata) : (r.metadata || {});
                 return meta.notificationEventKey === key && statuses.includes(r.status);
               });
-              return match ? { id: match.id || 'sms-existing', scheduled_for: match.scheduled_for } : null;
+              return match ? { id: match.id || 'sms-existing', status: match.status, scheduled_for: match.scheduled_for || null } : null;
             },
           }),
         }),
@@ -1562,5 +1562,152 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     });
     expect(raceConn._smsInserts).toHaveLength(0);
     expect(raceRes.results[0]).toMatchObject({ id: 'svc-r11-idem', leaseLost: true, smsDeferred: false, smsReason: 'lease_lost' });
+  });
+
+  test('Codex Round 12: stamps batch notificationEventKey on daytime notices and reconciles accepted sends before recovering moved stops', async () => {
+    const stop = makeStop({ id: 'svc-r12-day', is_recurring: false });
+    const eventKey = RainOutBatch.batchNotificationEventKey('batch-r12-day', 'svc-r12-day', false);
+
+    // 1. Daytime sendMovedSms receives the deterministic batch notificationEventKey
+    const conn = makeFakeConn();
+    const sendMovedSmsMock = jest.fn(async ({ notificationEventKey }) => {
+      conn._smsInserts.push({
+        id: 'sms-day-1',
+        status: 'sent',
+        metadata: JSON.stringify({ notificationEventKey }),
+      });
+      return { sent: true };
+    });
+    const first = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r12-day',
+      moves: [{ serviceId: 'svc-r12-day', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: { reschedule: jest.fn(async () => ({ ok: true })) },
+        rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [stop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
+      },
+    });
+    expect(first.sentSmsCount).toBe(1);
+    expect(sendMovedSmsMock).toHaveBeenCalledWith(expect.objectContaining({ notificationEventKey: eventKey }));
+
+    // 2. Simulate crash after Twilio accepted SMS (status 'sent' in sms_log) before claim flipped to 'done'
+    const claimKey = RainOutBatch.stopClaimKey('batch-r12-day', 'svc-r12-day');
+    const expiredMoved = JSON.stringify({
+      state: 'moved',
+      mode: 'moved',
+      newDate: '2026-12-02',
+      newWindow: { start: '08:00', end: '09:00' },
+      sourceDate: '2026-12-01',
+      reasonCode: 'weather_rain',
+      notifyCustomer: true,
+      jobSnapshot: stop,
+      target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } },
+      leaseToken: 'crashed-worker',
+      leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 1000).toISOString(),
+      at: new Date(MID_MORNING_ET.getTime() - 60000).toISOString(),
+    });
+    conn._settings.set(claimKey, expiredMoved);
+    sendMovedSmsMock.mockClear();
+
+    const recovered = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r12-day',
+      moves: [{ serviceId: 'svc-r12-day', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rebooker: { reschedule: jest.fn() },
+        rainOut: { sendMovedSms: sendMovedSmsMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
+      },
+    });
+    expect(sendMovedSmsMock).not.toHaveBeenCalled();
+    expect(recovered.sentSmsCount).toBe(1);
+    expect(recovered.results[0]).toMatchObject({ id: 'svc-r12-day', recovered: true, smsSent: true, deduplicatedNotice: true });
+    expect(JSON.parse(conn._settings.get(claimKey)).state).toBe('done');
+
+    // 3. A prior FAILED attempt in sms_log does NOT suppress recovery retry
+    const retryConn = makeFakeConn();
+    const retryKey = RainOutBatch.stopClaimKey('batch-r12-retry', 'svc-r12-day');
+    const retryEventKey = RainOutBatch.batchNotificationEventKey('batch-r12-retry', 'svc-r12-day', false);
+    retryConn._smsInserts.push({ id: 'sms-failed-1', status: 'failed', metadata: JSON.stringify({ notificationEventKey: retryEventKey }) });
+    retryConn._settings.set(retryKey, expiredMoved);
+    const retrySendSpy = jest.fn(async () => ({ sent: true }));
+    const retried = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r12-retry',
+      moves: [{ serviceId: 'svc-r12-day', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: retryConn,
+      deps: {
+        rebooker: { reschedule: jest.fn() },
+        rainOut: { sendMovedSms: retrySendSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
+      },
+    });
+    expect(retrySendSpy).toHaveBeenCalledTimes(1);
+    expect(retried.sentSmsCount).toBe(1);
+
+    // 4. Reconciliation lookup failure fails closed (no resend, keeps claim retryable in 'moved')
+    const failConn = makeFakeConn();
+    const failKey = RainOutBatch.stopClaimKey('batch-r12-err', 'svc-r12-day');
+    failConn._settings.set(failKey, expiredMoved);
+    const wrappedFailConn = (table) => {
+      if (table === 'sms_log') {
+        return { whereRaw: () => ({ whereIn: () => ({ first: async () => { throw new Error('sms_log read timeout'); } }) }) };
+      }
+      return failConn(table);
+    };
+    const errSendSpy = jest.fn(async () => ({ sent: true }));
+    const errRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r12-err',
+      moves: [{ serviceId: 'svc-r12-day', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: wrappedFailConn,
+      deps: {
+        rebooker: { reschedule: jest.fn() },
+        rainOut: { sendMovedSms: errSendSpy, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
+      },
+    });
+    expect(errSendSpy).not.toHaveBeenCalled();
+    expect(errRes.results[0]).toMatchObject({ smsSent: false, smsReason: 'notice_reconcile_failed', moveHoldPending: true });
+    expect(JSON.parse(failConn._settings.get(failKey)).state).toBe('moved');
   });
 });
