@@ -21,7 +21,7 @@ const Drafter = require('../services/review-ask-drafter');
 const CUSTOMER = { id: 'cust-1', first_name: 'Aaron', last_name: 'Boss' };
 // One-segment budget (owner spec 2026-08-06) + SMS brand ruling (2026-09-28 / 11-04):
 // pre-render ≤145 chars, rendered preview fits a single GSM segment, "Waves" only, no owner name.
-const CLEAN_BODY = "Hi Aaron, it's Waves - centipedes backing off? Quick Google review: {review_url}";
+const CLEAN_BODY = "Hi Aaron, it's Waves - centipedes backing off? Drop a quick review: {review_url}";
 
 function mockDb(smsRows = []) {
   db.mockImplementation(() => ({
@@ -43,23 +43,24 @@ describe('verifyDraftBody — the auto-send safety net', () => {
   const verify = (body) => Drafter.verifyDraftBody(body, { firstName: 'Aaron' });
 
   test('#5511 GitHub r1: neutral wording is enforced in code, not only the prompt', () => {
-    expect(verify('Aaron, if we earned it, a Google review helps: {review_url}')).toBe('satisfaction_condition');
-    expect(verify("Aaron, a Google review helps: {review_url} Reply if anything's off.")).toBe('office_phrase');
+    expect(verify('Aaron, if we earned it, mind dropping a review? {review_url}')).toBe('satisfaction_condition');
+    expect(verify("Aaron, mind dropping a review? {review_url} Reply if anything's off.")).toBe('office_phrase');
     expect(verify('Aaron, text me instead of posting if something is wrong: {review_url}')).toBe('steers_from_review');
     expect(Drafter.verifyEmailIntro('Aaron, if you were happy with the visit, a review would help.', { firstName: 'Aaron' })).toBe('satisfaction_condition');
-    // #5524 r4: the older writer's SMS must name a Google review too.
-    expect(verify('Aaron, would you leave us a review? {review_url}')).toBe('missing_google_review');
-    // #5524 r10: a condition on how the visit went is a satisfaction condition too.
-    expect(verify('Aaron, if everything looks good, would you leave a Google review? {review_url}')).toBe('satisfaction_condition');
-    expect(verify('Aaron, if all went well, a Google review helps: {review_url}')).toBe('satisfaction_condition');
-    expect(verify('Aaron, if you get a chance, a Google review would be great: {review_url}')).toBeNull();
+    // Owner ruling 2026-12-01 (supersedes 2026-10-01): customer SMS must NOT say "Google review".
+    expect(verify('Aaron, would you leave us a review? {review_url}')).toBeNull();
+    expect(verify('Aaron, would you leave us a Google review? {review_url}')).toBe('mentions_google_review');
+    // #5524 r10: a condition on how the visit went is a satisfaction condition too (even without the word "review").
+    expect(verify('Aaron, if everything looks good, would you leave a review? {review_url}')).toBe('satisfaction_condition');
+    expect(verify('Aaron, if all went well, share how it went here: {review_url}')).toBe('satisfaction_condition');
+    expect(verify('Aaron, if you get a chance, mind sharing how it went? {review_url}')).toBeNull();
     // #5524 r14: deserve / merit wording is a satisfaction condition too.
-    expect(verify('Aaron, if you think we deserve it, would you leave a Google review? {review_url}')).toBe('satisfaction_condition');
-    // #5524 r11: the older writer's email intro must name a Google review too.
+    expect(verify('Aaron, if you think we deserve it, would you leave a review? {review_url}')).toBe('satisfaction_condition');
+    // #5524 r11: email intro still names a Google review.
     expect(Drafter.verifyEmailIntro('Hi Aaron, thanks for having us out. Would you leave us a review?', { firstName: 'Aaron' })).toBe('missing_google_review');
     // #5511 GitHub r2: the condition and the ask split across sentences.
     expect(Drafter.verifyEmailIntro('Hi Aaron, thanks for having us. If anything still looks off, just reply. Otherwise leave a Google review.', { firstName: 'Aaron' })).toBe('steers_from_review');
-    expect(verify("Aaron, text me if something's not right. Google review: {review_url}")).toBe('steers_from_review');
+    expect(verify("Aaron, text me if something's not right. Review link: {review_url}")).toBe('steers_from_review');
   });
 
   test('a clean grounded draft passes', () => {
@@ -124,7 +125,7 @@ describe('verifyDraftBody — the auto-send safety net', () => {
   });
 
   test('"feel free to reply" is NOT an incentive', () => {
-    expect(verify('Hi Aaron, Google review here, feel free to reply too - {review_url}')).toBeNull();
+    expect(verify('Hi Aaron, quick review here, feel free to reply too - {review_url}')).toBeNull();
   });
 
   test('rejects unrendered placeholders other than the link', () => {
@@ -210,9 +211,9 @@ describe('draftAskBody — gating + fallback contract', () => {
   });
 
   test('smart punctuation is normalized to GSM before verification', async () => {
-    mockDispatch.mockResolvedValue({ ok: true, text: 'Hi Aaron — hope the ants are gone… Google review: {review_url}.' });
+    mockDispatch.mockResolvedValue({ ok: true, text: 'Hi Aaron — hope the ants are gone… Quick review: {review_url}.' });
     const body = await Drafter.draftAskBody({ customer: CUSTOMER, recipientFirstName: 'Aaron' });
-    expect(body).toBe('Hi Aaron - hope the ants are gone... Google review: {review_url}.');
+    expect(body).toBe('Hi Aaron - hope the ants are gone... Quick review: {review_url}.');
   });
 
   test('a draft that fails verification falls back to null (template sends instead)', async () => {
@@ -326,7 +327,7 @@ describe('name matching is word-bounded (codex #3235 r7)', () => {
   });
 
   test('the name as its own word passes', () => {
-    expect(Drafter.verifyDraftBody('Hi Al, ants gone? Quick Google review: {review_url}', { firstName: 'Al' })).toBeNull();
+    expect(Drafter.verifyDraftBody('Hi Al, ants gone? Quick review: {review_url}', { firstName: 'Al' })).toBeNull();
     expect(Drafter.verifyEmailIntro('Hi Al, thanks for having us out. A Google review would mean a lot.', { firstName: 'Al' })).toBeNull();
   });
 });
@@ -410,9 +411,9 @@ describe('active owner rulings enforced in prompts and deterministic verifiers',
     expect(verifyEmail('Hi Aaron, you were home and we spoke during the visit. A Google review would mean a lot.')).toBe('record_readback');
 
     // Legitimate natural check-ins and thank-yous do not false-positive.
-    expect(verifySms("Hi Aaron, it's Waves - good talking with you! Quick Google review: {review_url}")).toBeNull();
-    expect(verifySms("Hi Aaron, it's Waves - sorry we missed you! Quick Google review: {review_url}")).toBeNull();
-    expect(verifySms('Hi Aaron, centipedes backing off at the entry? Quick Google review: {review_url}')).toBeNull();
+    expect(verifySms("Hi Aaron, it's Waves - good talking with you! Quick review: {review_url}")).toBeNull();
+    expect(verifySms("Hi Aaron, it's Waves - sorry we missed you! Quick review: {review_url}")).toBeNull();
+    expect(verifySms('Hi Aaron, centipedes backing off at the entry? Quick review: {review_url}')).toBeNull();
     expect(verifyEmail('Hi Aaron, thanks for your call earlier about the entryway. A Google review would mean a lot.')).toBeNull();
   });
 
@@ -428,8 +429,8 @@ describe('active owner rulings enforced in prompts and deterministic verifiers',
       expect(verifySms(bad)).toBe('sms_brand_name');
     }
 
-    expect(verifySms("Hi Aaron, it's Waves - centipedes backing off? Quick Google review: {review_url}")).toBeNull();
-    expect(verifySms('Hi Aaron, thanks from Waves! Quick Google review: {review_url}')).toBeNull();
+    expect(verifySms("Hi Aaron, it's Waves - centipedes backing off? Quick review: {review_url}")).toBeNull();
+    expect(verifySms('Hi Aaron, thanks from Waves! Quick review: {review_url}')).toBeNull();
 
     // Emails may use "Waves Pest Control", never wrong legacy names.
     expect(verifyEmail('Hi Aaron, thanks for having Waves Pest Control out. A Google review would mean a lot.')).toBeNull();
@@ -452,8 +453,8 @@ describe('active owner rulings enforced in prompts and deterministic verifiers',
     expect(verifySms('Hi Aaron, ants gone? Quick Google review: {review_url}\nThanks,\nMatt')).toBe('sms_signature');
 
     // A customer whose own first name is Adam can still be greeted once, but never signed/introduced as Adam.
-    expect(verifySms("Hi Adam, it's Waves - centipedes backing off? Quick Google review: {review_url}", { firstName: 'Adam' })).toBeNull();
-    expect(verifySms("Hi Adam-Lee, it's Waves - ants gone? Quick Google review: {review_url}", { firstName: 'Adam-Lee' })).toBeNull();
+    expect(verifySms("Hi Adam, it's Waves - centipedes backing off? Quick review: {review_url}", { firstName: 'Adam' })).toBeNull();
+    expect(verifySms("Hi Adam-Lee, it's Waves - ants gone? Quick review: {review_url}", { firstName: 'Adam-Lee' })).toBeNull();
     expect(verifySms('Hi Adam, Adam here - ants gone? Quick Google review: {review_url}', { firstName: 'Adam' })).toBe('owner_name');
     expect(verifySms('Hi Adam, ants gone? Quick Google review: {review_url} - Adam', { firstName: 'Adam' })).toBe('owner_name');
 

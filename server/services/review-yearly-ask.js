@@ -171,7 +171,7 @@ async function enrollPicked(picked, { now, services, summary }) {
       const firstTouchAt = ReviewService.__private.nextCadenceTickAt(now);
       const result = await ReviewService.startReviewSequence({
         customerId: pick.customerId,
-        plan: OUTREACH.RECURRING_SEQUENCE_PLAN.map((step) => ({ ...step, notAfter: askDeadline(pick.anniversaryOn).toISOString() })),
+        plan: OUTREACH.YEARLY_SEQUENCE_PLAN.map((step) => ({ ...step, notAfter: askDeadline(pick.anniversaryOn).toISOString() })),
         startedBy: YEARLY_STARTED_BY,
         firstTouchAt,
         decision: ReviewService.__private.sequenceDecision({
