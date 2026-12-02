@@ -17,6 +17,7 @@ const { upsertProposal } = require('./proposal-store');
 const { hasAuthoritativeZeroPrice, resolveBillingLane } = require('../billing-lane');
 const { visitPriceDecisionRecorded } = require('../completion-pricing');
 const { isCommercialAccount } = require('../self-booking-plan-sync');
+const { copyStampedServiceAddressFields, recurringServiceAddress } = require('../booking/visit-financial-stamps');
 
 const RULE_PRICE_FIX = 'integrity.visit_base_price_fix';
 const RULE_RECURRING_SLOT = 'integrity.recurring_slot_book';
@@ -96,30 +97,39 @@ function isFeeOrAdjustmentLine(item = {}) {
     .join(' ');
   const isSetup = type === 'waveguard_setup' || type === 'setup_fee' || SETUP_FEE_RE.test(label);
   const isCardFee = type === 'card_fee' || type === 'surcharge' || CARD_FEE_RE.test(label);
-  const isDiscount = type === 'discount' || type === 'one_time_adjustment' || DISCOUNT_LINE_RE.test(label);
+  const isDiscount = !isCardFee && (type === 'discount' || type === 'one_time_adjustment' || DISCOUNT_LINE_RE.test(label));
   return { isSetup, isCardFee, isDiscount, skip: isSetup || isCardFee || isDiscount };
 }
 
 const CADENCE_RULES = [
-  [/monthly_nth_weekday|\bmonthly\b|every\s*month|12x/i, 'monthly'],
   [/\bbi[-\s_]?monthly\b|every\s*other\s*month|every\s*(?:2|two)\s*months|6x/i, 'bimonthly'],
-  [/\bquarterly\b|every\s*quarter|every\s*(?:3|three)\s*months|4x/i, 'quarterly'],
-  [/\btri[-\s_]?annual\b|3x/i, 'triannual'],
   [/\bsemi[-\s_]?annual\b|\bbi[-\s_]?annual\b|every\s*6\s*months|twice\s*yearly|2x/i, 'semiannual'],
-  [/\bannual\b|\byearly\b|1x/i, 'annual'],
+  [/\btri[-\s_]?annual\b|3x/i, 'triannual'],
   [/\bbi[-\s_]?weekly\b|every\s*(?:2|two)\s*weeks/i, 'biweekly'],
-  [/\bweekly\b|every\s*week/i, 'weekly'],
   [/every[_\s]*6[_\s]*weeks|lawn[_\s]*rounds|9x/i, 'every_6_weeks'],
   [/seasonal[_\s]*feb[_\s]*oct|feb.*oct/i, 'seasonal_feb_oct'],
   [/one[\s_-]?time|\bsingle\b/i, 'one_time'],
+  [/monthly_nth_weekday|monthlynthweekday|\bmonthly\b|every\s*month|12x/i, 'monthly'],
+  [/\bquarterly\b|every\s*quarter|every\s*(?:3|three)\s*months|4x/i, 'quarterly'],
+  [/\bannual\b|\byearly\b|1x/i, 'annual'],
+  [/\bweekly\b|every\s*week/i, 'weekly'],
   [/\bcustom\b/i, 'custom'],
 ];
 
-function cadenceOf(text, pattern, isRecurring) {
-  const explicit = [pattern, text].filter(Boolean).join(' ').replace(/_/g, ' ');
+function matchCadenceText(value) {
+  const norm = String(value || '').replace(/_/g, ' ').trim();
+  if (!norm) return null;
   for (const [re, canonical] of CADENCE_RULES) {
-    if (re.test(explicit)) return canonical;
+    if (re.test(norm)) return canonical;
   }
+  return null;
+}
+
+function cadenceOf(text, pattern, isRecurring) {
+  const fromPattern = matchCadenceText(pattern);
+  if (fromPattern) return fromPattern;
+  const fromText = matchCadenceText(text);
+  if (fromText) return fromText;
   if (isRecurring === false) return 'one_time';
   return null;
 }
@@ -206,6 +216,14 @@ function invoiceLineAmount(item = {}) {
   return lineAmt ?? unitAmt ?? null;
 }
 
+function lineHasDiscountOrCredit(item, flags) {
+  if (flags.isDiscount) return true;
+  if (Number(item.discount) > 0 || Number(item.discount_dollars) > 0 || Number(item.discountAmount) > 0 || Number(item.discount_amount) > 0) {
+    return true;
+  }
+  return [item.amount, item.price, item.unitPrice, item.unit_price].some((v) => v != null && Number(v) < 0);
+}
+
 function extractBasePriceFromInvoice(invoiceLineItems = [], target, invoiceSourceContext = null) {
   if (!Array.isArray(invoiceLineItems) || !invoiceLineItems.length || !target?.family || !target?.cadence) return null;
   let strippedSetupFee = false;
@@ -214,6 +232,7 @@ function extractBasePriceFromInvoice(invoiceLineItems = [], target, invoiceSourc
   for (const item of invoiceLineItems) {
     if (!item || typeof item !== 'object') continue;
     const flags = isFeeOrAdjustmentLine(item);
+    if (lineHasDiscountOrCredit(item, flags)) return null;
     strippedSetupFee = strippedSetupFee || flags.isSetup;
     strippedCardFee = strippedCardFee || flags.isCardFee;
     if (flags.skip) continue;
@@ -658,8 +677,27 @@ async function firstConflictFreeCandidate(slots, database, { durationMinutes, se
   return null;
 }
 
-async function pickVerifiedSlot({ anchor, head, customer, targetStart, database }) {
-  const coords = parseValidCoords(anchor.property_lat ?? customer.lat, anchor.property_lng ?? customer.lng);
+function effectiveSeriesAddress(head, anchor) {
+  const fromAnchor = recurringServiceAddress(anchor);
+  const fromHead = recurringServiceAddress(head);
+  const merged = {};
+  for (const [k, v] of Object.entries(fromAnchor)) {
+    if (v != null && v !== '') merged[k] = v;
+  }
+  for (const [k, v] of Object.entries(fromHead)) {
+    if (v != null && v !== '') merged[k] = v;
+  }
+  const headOverride = recurringServiceAddress({ recurring_template_overrides: head?.recurring_template_overrides });
+  for (const [k, v] of Object.entries(headOverride)) {
+    if (v !== undefined) merged[k] = v;
+  }
+  return merged;
+}
+
+async function pickVerifiedSlot({ anchor, head, seriesAddr, customer, targetStart, database }) {
+  const rawLat = seriesAddr?.lat ?? anchor.property_lat ?? customer.lat;
+  const rawLng = seriesAddr?.lng ?? anchor.property_lng ?? customer.lng;
+  const coords = parseValidCoords(rawLat, rawLng);
   if (!coords) return null;
 
   const { findAvailableSlots } = require('../scheduling/find-time');
@@ -697,7 +735,8 @@ async function processSeriesSlotProposal({ custId, rootId, srows, customer, stop
   const targetStart = nextTargetDate(anchor, head, today);
   if (!targetStart) return 'skip';
 
-  const chosen = await pickVerifiedSlot({ anchor, head, customer, targetStart, database });
+  const seriesAddr = effectiveSeriesAddress(head, anchor);
+  const chosen = await pickVerifiedSlot({ anchor, head, seriesAddr, customer, targetStart, database });
   if (!chosen) return 'skip';
 
   const res = await upsertProposal({
@@ -710,6 +749,7 @@ async function processSeriesSlotProposal({ custId, rootId, srows, customer, stop
     field: '_book_recurring_slot',
     current_value: null,
     proposed_value: {
+      ...seriesAddr,
       scheduled_date: chosen.scheduled_date,
       window_start: chosen.window_start,
       window_end: chosen.window_end,
@@ -728,7 +768,7 @@ async function processSeriesSlotProposal({ custId, rootId, srows, customer, stop
       is_recurring: true,
       estimated_price: money(anchor.estimated_price),
       estimated_duration_minutes: chosen.durationMinutes,
-      property_id: anchor.property_id || null,
+      property_id: seriesAddr.property_id || anchor.property_id || null,
     },
     source: PHASE3_SOURCE,
     confidence: 0.98,
@@ -784,6 +824,9 @@ async function scanRecurringSlotProposals({ runId = null, database = db, now = n
         's.recurring_interval_days', 's.recurring_nth', 's.recurring_weekday',
         's.recurring_round_anchor_date', 's.skip_weekends', 's.weekend_shift',
         's.recurring_ongoing', 's.estimated_price',
+        's.service_address_line1', 's.service_address_line2', 's.service_address_city',
+        's.service_address_state', 's.service_address_zip', 's.lat', 's.lng', 's.zone',
+        's.recurring_template_overrides',
         's.estimated_duration_minutes', 's.held_at', 's.cancellation_reason',
         'svc.service_key', 'svc.default_duration_minutes',
         'cp.lat as property_lat', 'cp.lng as property_lng',
@@ -1043,29 +1086,52 @@ function isCustomerEligibleForSlot(customer) {
   return !isCommercialAccount(customer);
 }
 
-async function hasSeriesEndedOrFutureVisit(trx, proposal, slot, today) {
+async function inspectSeriesState(trx, proposal, slot, today) {
   if (!slot.recurring_parent_id) {
     const existingFuture = await trx('scheduled_services')
       .where({ customer_id: proposal.scope_id, service_type: slot.service_type })
       .where('scheduled_date', '>=', today)
       .whereRaw("COALESCE(status, 'pending') NOT IN ('cancelled','canceled','skipped','no_show','rescheduled','completed')")
       .first('id');
-    return Boolean(existingFuture);
+    return { blocked: Boolean(existingFuture), seriesSource: null };
   }
   const srows = await trx('scheduled_services')
     .where({ customer_id: proposal.scope_id })
     .where((q) => q.where('recurring_parent_id', slot.recurring_parent_id).orWhere('id', slot.recurring_parent_id))
-    .select('id', 'status', 'scheduled_date', 'is_recurring', 'recurring_ongoing', 'held_at', 'cancellation_reason');
-  if (!Array.isArray(srows) || !srows.some((r) => r.is_recurring && r.recurring_ongoing)) return true;
-  if (srows.some((r) => r.held_at != null || isPauseCancelledFuture(r, today))) return true;
-  return srows.some((r) => {
+    .select(
+      'id', 'status', 'scheduled_date', 'is_recurring', 'recurring_pattern', 'recurring_ongoing',
+      'held_at', 'cancellation_reason', 'annual_prepay_term_id', 'property_id',
+      'service_address_line1', 'service_address_line2', 'service_address_city',
+      'service_address_state', 'service_address_zip', 'lat', 'lng', 'zone', 'recurring_template_overrides',
+    );
+  if (!Array.isArray(srows) || !srows.some((r) => r.is_recurring && r.recurring_ongoing)) {
+    return { blocked: true, seriesSource: null };
+  }
+  if (srows.some((r) => r.held_at != null || isPauseCancelledFuture(r, today))) {
+    return { blocked: true, seriesSource: null };
+  }
+  const hasFuture = srows.some((r) => {
     const d = dateYmd(r.scheduled_date);
     return d && d >= today && r.status !== 'completed' && isLiveSeriesRow(r);
   });
+  if (hasFuture) return { blocked: true, seriesSource: null };
+
+  const parent = srows.find((r) => String(r.id) === String(slot.recurring_parent_id))
+    || srows.find((r) => r.recurring_pattern)
+    || srows[0];
+  const anchor = srows
+    .filter((r) => r.status === 'completed' && dateYmd(r.scheduled_date))
+    .sort((a, b) => dateYmd(a.scheduled_date).localeCompare(dateYmd(b.scheduled_date)))
+    .pop() || parent;
+  return {
+    blocked: false,
+    seriesSource: parent,
+    liveAddress: effectiveSeriesAddress(parent, anchor),
+  };
 }
 
-async function hasBlockingSeriesState(trx, proposal, slot, today) {
-  const [activeHold, stoppedAlert, seriesBlocked] = await Promise.all([
+async function resolveSeriesContext(trx, proposal, slot, today) {
+  const [activeHold, stoppedAlert, seriesState] = await Promise.all([
     trx('plan_holds')
       .where({ customer_id: proposal.scope_id })
       .whereNot('status', 'cancelled')
@@ -1077,9 +1143,13 @@ async function hasBlockingSeriesState(trx, proposal, slot, today) {
         .whereIn('resolved_action', ['let_lapse', 'cancel_series'])
         .first('id')
       : null,
-    hasSeriesEndedOrFutureVisit(trx, proposal, slot, today),
+    inspectSeriesState(trx, proposal, slot, today),
   ]);
-  return Boolean(activeHold || stoppedAlert || seriesBlocked);
+  return {
+    blocked: Boolean(activeHold || stoppedAlert || seriesState.blocked),
+    seriesSource: seriesState.seriesSource,
+    liveAddress: seriesState.liveAddress || null,
+  };
 }
 
 function buildRecurringVisitPayload(customerId, slot) {
@@ -1129,24 +1199,27 @@ function slotMatchesSavedOffer(slots, target) {
   });
 }
 
-async function resolveSlotCoordinates(trx, slot, customer) {
-  const propRow = slot.property_id
-    ? await trx('customer_properties').where({ id: slot.property_id }).first('lat', 'lng')
+async function resolveSlotCoordinates(trx, slot, customer, liveAddress = null) {
+  const direct = parseValidCoords(liveAddress?.lat ?? slot.lat, liveAddress?.lng ?? slot.lng);
+  if (direct) return direct;
+  const propId = liveAddress?.property_id || slot.property_id;
+  const propRow = propId
+    ? await trx('customer_properties').where({ id: propId }).first('lat', 'lng')
     : null;
   const rawLat = propRow?.lat !== undefined && propRow?.lat !== null ? propRow.lat : customer?.lat;
   const rawLng = propRow?.lng !== undefined && propRow?.lng !== null ? propRow.lng : customer?.lng;
   return parseValidCoords(rawLat, rawLng);
 }
 
-async function bookVerifiedRecurringSlot(trx, proposal, slot, customer) {
+async function bookVerifiedRecurringSlot(trx, proposal, slot, customer, { seriesSource, liveAddress }) {
   const { acquireOccupancyLock } = require('../scheduling/occupancy');
   const { probeMoveConflicts } = require('../rebooker');
   const { findAvailableSlots } = require('../scheduling/find-time');
   const { createScheduledService } = require('../booking/create-scheduled-service');
-  const { scheduledServiceColumns } = require('../recurring-appointment-seeder');
+  const { scheduledServiceColumns, _internals } = require('../recurring-appointment-seeder');
 
   await acquireOccupancyLock(trx, slot.scheduled_date);
-  const coords = await resolveSlotCoordinates(trx, slot, customer);
+  const coords = await resolveSlotCoordinates(trx, slot, customer, liveAddress);
   if (!coords) return null;
 
   const conflict = await probeMoveConflicts({
@@ -1180,13 +1253,22 @@ async function bookVerifiedRecurringSlot(trx, proposal, slot, customer) {
   if (!slotMatchesSavedOffer(liveAvail?.slots, slot)) return null;
 
   const cols = await scheduledServiceColumns(trx);
-  return createScheduledService({
+  const insertData = buildRecurringVisitPayload(proposal.scope_id, slot);
+  copyStampedServiceAddressFields(insertData, slot, cols);
+  if (liveAddress) copyStampedServiceAddressFields(insertData, liveAddress, cols);
+
+  const created = await createScheduledService({
     trx,
-    insertData: buildRecurringVisitPayload(proposal.scope_id, slot),
+    insertData,
     cols,
     source: { sourceAction: 'integrity_phase3' },
     idempotencyKey: `integrity-phase3-slot:${proposal.id}`,
   });
+  if (created && (slot.recurring_parent_id || seriesSource?.annual_prepay_term_id)) {
+    const parentForPrepay = seriesSource || { id: slot.recurring_parent_id || created.id, customer_id: proposal.scope_id };
+    await _internals.applySeededPrepayCoverage(trx, parentForPrepay, cols, [slot.scheduled_date], trx);
+  }
+  return created;
 }
 
 function isSlotCandidateValid(slot, now) {
@@ -1209,23 +1291,28 @@ async function applyIntegrityRecurringSlotProposal({ trx, proposal, reviewerId, 
     return { outcome: 'stale', proposal: staleRow };
   }
 
-  // Serialize concurrent approvals for the same recurring series across different dates
-  // BEFORE checking hasBlockingSeriesState and BEFORE acquireOccupancyLock(date).
-  const seriesLockKey = slot.recurring_parent_id
-    ? `integrity-series:${slot.recurring_parent_id}`
-    : `integrity-series:${proposal.scope_id}:${slot.service_type}`;
-  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [seriesLockKey]);
+  // Acquire the canonical two-key recurring-series-maintenance advisory lock BEFORE
+  // inspecting eligibility and BEFORE acquireOccupancyLock(date) so concurrent cancellations
+  // or extensions cannot interleave before our insert commits.
+  const maintenanceTarget = slot.recurring_parent_id
+    ? String(slot.recurring_parent_id)
+    : `${proposal.scope_id}:${slot.service_type}`;
+  await trx.raw(
+    'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
+    ['recurring-series-maintenance', maintenanceTarget],
+  );
 
   const customer = await trx('customers').where({ id: proposal.scope_id }).first(
     'id', 'first_name', 'active', 'deleted_at', 'churned_at', 'service_paused_at',
     'sms_enabled', 'pipeline_stage', 'property_type', 'waveguard_tier', 'lat', 'lng',
   );
-  if (!isCustomerEligibleForSlot(customer) || await hasBlockingSeriesState(trx, proposal, slot, etDateString(now))) {
+  const seriesCtx = await resolveSeriesContext(trx, proposal, slot, etDateString(now));
+  if (!isCustomerEligibleForSlot(customer) || seriesCtx.blocked) {
     const [staleRow] = await markProposalOutcome(trx, { proposal, status: 'stale', reviewerId });
     return { outcome: 'stale', proposal: staleRow };
   }
 
-  const created = await bookVerifiedRecurringSlot(trx, proposal, slot, customer);
+  const created = await bookVerifiedRecurringSlot(trx, proposal, slot, customer, seriesCtx);
   if (!created) {
     const [staleRow] = await markProposalOutcome(trx, { proposal, status: 'stale', reviewerId });
     return { outcome: 'stale', proposal: staleRow };

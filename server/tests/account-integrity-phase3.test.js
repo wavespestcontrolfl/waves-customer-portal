@@ -78,10 +78,14 @@ function makeChain(rows = [], firstRow = undefined) {
     whereRaw: jest.fn(() => chain),
     modify: jest.fn((fn) => { fn(chain); return chain; }),
     orderBy: jest.fn(() => chain),
+    distinct: jest.fn(() => chain),
+    pluck: jest.fn(async () => []),
     forShare: jest.fn(() => chain),
     columnInfo: jest.fn(async () => ({
       id: {}, customer_id: {}, scheduled_date: {}, source_action: {}, booking_source: {},
       service_id: {}, service_key_snapshot: {}, service_category_snapshot: {}, idempotency_key: {},
+      property_id: {}, service_address_line1: {}, service_address_city: {}, service_address_state: {},
+      service_address_zip: {}, lat: {}, lng: {}, zone: {}, annual_prepay_term_id: {},
     })),
     forUpdate: jest.fn(() => chain),
     noWait: jest.fn(() => chain),
@@ -382,6 +386,34 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         recurringPattern: 'quarterly',
       });
       expect(wrongCadence).toBeNull();
+
+      const biMonthlyVsMonthly = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [{ description: 'Pest Control', amount: 49 }],
+        serviceKey: 'pest_control_bimonthly',
+        serviceType: 'Bi-Monthly Pest Control Service',
+        recurringPattern: 'bimonthly',
+        invoiceSourceContext: { serviceType: 'Pest Control', recurringPattern: 'monthly' },
+      });
+      expect(biMonthlyVsMonthly).toBeNull();
+
+      const biMonthlyDirect = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [{ description: 'Bi-Monthly Pest Control Service', amount: 65 }],
+        serviceKey: 'pest_control_monthly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'monthly',
+      });
+      expect(biMonthlyDirect).toBeNull();
+
+      const discountedInvoice = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [
+          { description: 'Quarterly Pest Control', amount: 100 },
+          { type: 'discount', description: 'Loyalty discount', amount: -15 },
+        ],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'quarterly',
+      });
+      expect(discountedInvoice).toBeNull();
     });
 
     it('refuses price-fix apply when gate is off and applies cleanly when gate is on and unbilled', async () => {
@@ -654,6 +686,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
               id: 'v-done', customer_id: 'c1', property_id: 'prop-1', service_id: 'svc-1', service_type: 'Pest Control',
               service_key: 'pest_control_quarterly', scheduled_date: '2026-09-01', status: 'completed',
               is_recurring: true, recurring_pattern: 'quarterly', recurring_ongoing: true,
+              service_address_line1: '200 Second St', service_address_city: 'Sarasota', service_address_state: 'FL', service_address_zip: '34236',
               estimated_price: 95, estimated_duration_minutes: 45, default_duration_minutes: 45,
             },
           ]);
@@ -676,6 +709,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
             window_start: '09:00:00',
             window_end: '10:00:00',
             technician_id: 'tech-1',
+            service_address_line1: '200 Second St',
           }),
           evidence: expect.objectContaining({ send_confirmation: false, drive_minutes: 8 }),
         }),
@@ -704,7 +738,11 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
             if (table === 'customer_properties') return makeChain([], lat == null || lng == null ? null : { lat, lng });
             if (table === 'scheduled_services') {
               return makeChain([
-                { id: 'v-done', status: 'completed', scheduled_date: '2026-09-01', is_recurring: true, recurring_ongoing: ongoing },
+                {
+                  id: 'v-done', status: 'completed', scheduled_date: '2026-09-01', is_recurring: true, recurring_ongoing: ongoing,
+                  property_id: 'prop-1', service_address_line1: '200 Second St', service_address_city: 'Sarasota',
+                  service_address_state: 'FL', service_address_zip: '34236',
+                },
               ], null);
             }
             if (table === 'plan_holds' || table === 'recurring_plan_alerts') return makeChain([], null);
@@ -737,6 +775,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
             service_type: 'Pest Control',
             recurring_pattern: 'quarterly',
             recurring_parent_id: 'v-done',
+            service_address_line1: '200 Second St',
             estimated_price: 95,
           },
         },
@@ -745,14 +784,22 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       });
 
       expect(applyRes.outcome).toBe('applied');
-      expect(trxRaw).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext(?))', ['integrity-series:v-done']);
+      expect(trxRaw).toHaveBeenCalledWith(
+        'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
+        ['recurring-series-maintenance', 'v-done'],
+      );
       expect(mockAcquireOccupancyLock).toHaveBeenCalledWith(trx, '2099-12-15');
       expect(mockProbeMoveConflicts).toHaveBeenCalledWith(expect.objectContaining({
         travel: { lat: 27.49, lng: -82.57, serviceType: 'Pest Control' },
       }));
       expect(mockCreateScheduledService).toHaveBeenCalledWith(expect.objectContaining({
         trx,
-        insertData: expect.objectContaining({ scheduled_date: '2099-12-15', customer_id: 'c1', status: 'pending' }),
+        insertData: expect.objectContaining({
+          scheduled_date: '2099-12-15',
+          customer_id: 'c1',
+          status: 'pending',
+          service_address_line1: '200 Second St',
+        }),
         cols: expect.objectContaining({ source_action: expect.any(Object) }),
         source: { sourceAction: 'integrity_phase3' },
         idempotencyKey: 'integrity-phase3-slot:p2',
