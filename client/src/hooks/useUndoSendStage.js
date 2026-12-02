@@ -125,6 +125,7 @@ export default function useUndoSendStage({
   const stagedBodyRef = useRef(null);
   const stagedInSessionRef = useRef(false);
   const dismissedIdsRef = useRef(new Set());
+  const handOffInFlightRef = useRef(new Set());
   const pollInFlightRef = useRef(false);
   const scopeRef = useRef({ serviceId: '', operatorId: '', stagedId: null });
   scopeRef.current.serviceId = String(serviceId || '');
@@ -150,6 +151,7 @@ export default function useUndoSendStage({
     stagedBodyRef.current = null;
     stagedInSessionRef.current = false;
     dismissedIdsRef.current = new Set();
+    handOffInFlightRef.current = new Set();
     pollInFlightRef.current = false;
   }, [serviceId, operatorId]);
 
@@ -178,34 +180,41 @@ export default function useUndoSendStage({
     if (!confirmable || !CONFIRMABLE_CODES.has(code)) return false;
     const recoveredBody = body || stagedBodyRef.current;
     if (!recoveredBody) return false;
-    const reopened = !stagedInSessionRef.current;
-    const target = { serviceId: scopeRef.current.serviceId, operatorId: scopeRef.current.operatorId };
-    if (!(await persistBeforePromptCancel({ stageId, recoveredBody, stagedRow, target }))) return false;
-    if (stageId) {
-      dismissedIdsRef.current.add(stageId);
-      await request(`${base}/stage-complete/cancel`, {
-        method: 'POST',
-        body: JSON.stringify({ stageId }),
-      }).catch(() => null);
-      if (!isSameVisitScope(scopeRef, target)) return false;
+    const inFlight = handOffInFlightRef.current;
+    if (stageId && inFlight.has(stageId)) return true;
+    if (stageId) inFlight.add(stageId);
+    try {
+      const reopened = !stagedInSessionRef.current;
+      const target = { serviceId: scopeRef.current.serviceId, operatorId: scopeRef.current.operatorId };
+      if (!(await persistBeforePromptCancel({ stageId, recoveredBody, stagedRow, target }))) return false;
+      if (stageId) {
+        dismissedIdsRef.current.add(stageId);
+        await request(`${base}/stage-complete/cancel`, {
+          method: 'POST',
+          body: JSON.stringify({ stageId }),
+        }).catch(() => null);
+        if (!isSameVisitScope(scopeRef, target)) return false;
+      }
+      setStaged(null);
+      setStageBusy(false);
+      setStageError('');
+      stagedInSessionRef.current = false;
+      await onConfirmPromptRef.current?.({
+        code,
+        message: message || '',
+        body: recoveredBody,
+        summary: summaryRef.current,
+        reopened,
+      });
+      return true;
+    } finally {
+      if (stageId) inFlight.delete(stageId);
     }
-    setStaged(null);
-    setStageBusy(false);
-    setStageError('');
-    stagedInSessionRef.current = false;
-    await onConfirmPromptRef.current?.({
-      code,
-      message: message || '',
-      body: recoveredBody,
-      summary: summaryRef.current,
-      reopened,
-    });
-    return true;
   }, [base, request, confirmable, persistBeforePromptCancel]);
 
   // Hydrate an active server-held staged closeout on sheet open/reload.
   useEffect(() => {
-    if (!undoEnabled || !pendingStage?.id || dismissedIdsRef.current.has(pendingStage.id)) return;
+    if (!undoEnabled || !pendingStage?.id || dismissedIdsRef.current.has(pendingStage.id) || handOffInFlightRef.current.has(pendingStage.id)) return;
     if (!['pending', 'committing', 'failed'].includes(pendingStage.status)) return;
     if (stagedRowRef.current?.id === pendingStage.id && stagedRowRef.current?.status === pendingStage.status) return;
     if (pendingStage.status === 'failed' && CONFIRMABLE_CODES.has(pendingStage.result?.code) && confirmable) {

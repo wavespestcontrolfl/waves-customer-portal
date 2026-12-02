@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { chromium } = require('playwright');
-const { setup, childEnvironment, git, checkoutStamp } = require('../dev/context');
+const { setup, childEnvironment, git, checkoutStamp, resolveViteEntry } = require('../dev/context');
 
 async function previewServer(root, requestedUrl) {
   const context = await setup(root);
@@ -23,7 +23,7 @@ async function previewServer(root, requestedUrl) {
   }
   if (await probe()) return { baseUrl, close: async () => {} };
   if (requestedUrl) throw new Error('Requested preview server is unavailable.');
-  const child = spawn(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1',
+  const child = spawn(process.execPath, [resolveViteEntry(root), '--host', '127.0.0.1',
     '--port', String(context.ports.client), '--strictPort'], {
     cwd: path.join(root, 'client'), env: childEnvironment(context), stdio: 'inherit',
   });

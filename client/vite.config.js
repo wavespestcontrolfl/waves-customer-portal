@@ -79,9 +79,11 @@ export default defineConfig({
   // every customer surface.
   test: {
     setupFiles: ['./src/test-setup.js'],
-    poolOptions: {
-      threads: { execArgv: ['--no-webstorage'] },
-      forks: { execArgv: ['--no-webstorage'] },
+    execArgv: ['--no-webstorage'],
+    server: {
+      deps: {
+        inline: ['@testing-library/jest-dom'],
+      },
     },
     coverage: {
       provider: 'v8',

@@ -9,8 +9,9 @@ const { checkRuntime, minimumFor } = require('./runtime');
 async function doctor(context, { frontend = false, ports = true, remote = false } = {}) {
   if (frontend && remote) throw new Error('Use --frontend or --remote, not both.');
   const nodeVersion = checkRuntime(context.root);
+  const dependencyPaths = [context.root, path.join(context.root, 'client')];
   for (const dependency of ['vite', 'playwright', 'knex', '@waves/report-redaction']) {
-    try { require.resolve(dependency, { paths: [context.root] }); }
+    try { require.resolve(dependency, { paths: dependencyPaths }); }
     catch { throw new Error('Missing development dependencies. Run npm ci in this worktree, then retry dev:doctor.'); }
   }
   if (ports) {

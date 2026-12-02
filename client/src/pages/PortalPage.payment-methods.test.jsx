@@ -89,6 +89,7 @@ beforeEach(() => {
   api.getTermiteBond.mockResolvedValue({ available: false });
   api.updateAutopay.mockResolvedValue({ success: true });
   api.removeCard.mockResolvedValue({ success: true });
+  showCustomerConfirm.mockResolvedValue(true);
 });
 
 afterEach(() => {

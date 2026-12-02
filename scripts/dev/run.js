@@ -4,7 +4,7 @@
 const http = require('node:http');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { readContext, childEnvironment, identity } = require('./context');
+const { readContext, childEnvironment, identity, resolveViteEntry } = require('./context');
 const { doctor } = require('./doctor');
 const { checkRuntime } = require('./runtime');
 
@@ -74,7 +74,8 @@ async function main() {
     const args = mode === 'debug' ? [`--inspect=127.0.0.1:${context.ports.inspector}`] : [];
     launch([...args, 'server/index.js'], context.root);
   }
-  launch([path.join(context.root, 'node_modules/vite/bin/vite.js'), '--host', '127.0.0.1', '--port', String(context.ports.client), '--strictPort'],
+  const viteEntry = resolveViteEntry(context.root);
+  launch([viteEntry, '--host', '127.0.0.1', '--port', String(context.ports.client), '--strictPort'],
     path.join(context.root, 'client'));
   console.log(JSON.stringify({ ...report, url: env.CLIENT_URL, mode }, null, 2));
 }
