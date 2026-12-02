@@ -126,7 +126,6 @@ async function loadStuckVisits(conn, today, now) {
       conn.raw('ss.window_start::text as window_start'),
       conn.raw('ss.window_end::text as window_end'),
       'ss.status',
-      'sr.status as service_record_status',
       'ss.service_type',
       'ss.estimated_price',
     );

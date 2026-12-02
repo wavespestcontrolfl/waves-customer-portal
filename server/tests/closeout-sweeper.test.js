@@ -118,6 +118,7 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     };
 
     let ssQueryIndex = 0;
+    let stuckQueryChain = null;
     let unbilledQueryChain = null;
     const notifUpdates = [];
     const conn = Object.assign(
@@ -166,6 +167,7 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
             }),
           })),
         };
+        if (t.startsWith('scheduled_services') && ssQueryIndex === 0) stuckQueryChain = chain;
         if (t.startsWith('scheduled_services') && ssQueryIndex === 1) unbilledQueryChain = chain;
         return chain;
       }),
@@ -182,6 +184,7 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
       alerted: true,
     });
     expect(nudgeRunner).toHaveBeenCalledWith({ now: new Date('2026-12-01T23:05:00Z') });
+    expect(stuckQueryChain.select.mock.calls.flat()).not.toContain('sr.status as service_record_status');
     expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
     expect(unbilledQueryChain.whereRaw).toHaveBeenCalledWith(
       "(sr.status = 'completed' OR (sr.id IS NULL AND ss.status = 'completed'))",
