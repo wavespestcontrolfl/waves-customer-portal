@@ -123,6 +123,7 @@ const CADENCE_RULES = [
   [/\bweekly\b|every\s*week/i, 'weekly'],
   [/\bcustom\b/i, 'custom'],
 ];
+const CADENCE_CONFLICT = 'conflict';
 
 function matchCadenceText(value) {
   const norm = String(value || '').replace(/_/g, ' ').trim();
@@ -137,10 +138,10 @@ function cadenceOf(text, pattern, isRecurring) {
   const fromPattern = matchCadenceText(pattern);
   const fromText = matchCadenceText(text);
   if (fromPattern === 'custom' || fromText === 'custom') return 'custom';
-  if (fromPattern && fromText && fromPattern !== fromText) return null;
+  if (fromPattern && fromText && fromPattern !== fromText) return CADENCE_CONFLICT;
   const explicit = fromPattern || fromText;
-  if (isRecurring === false) return explicit && explicit !== 'one_time' ? null : 'one_time';
-  if (isRecurring === true && explicit === 'one_time') return null;
+  if (isRecurring === false) return explicit && explicit !== 'one_time' ? CADENCE_CONFLICT : 'one_time';
+  if (isRecurring === true && explicit === 'one_time') return CADENCE_CONFLICT;
   return explicit || null;
 }
 
@@ -160,14 +161,7 @@ function lineIdentity(item = {}, fallbackSource = null) {
   const label = firstPresent(item, ['service_type', 'serviceType', 'name', 'displayName', 'label', 'description']) || '';
   const family = serviceFamilyOf(rawKey, label);
   const pat = firstPresent(item, ['recurring_pattern', 'recurringPattern', 'frequency', 'frequencyKey', 'frequency_key', 'interval']);
-  const textAndKey = `${rawKey || ''} ${label}`;
-  const rawCadence = cadenceOf(textAndKey, pat, item.is_recurring);
-  const hasExplicitBoolConflict = (
-    (item.is_recurring === false || item.is_recurring === true)
-    && Boolean(matchCadenceText(pat) || matchCadenceText(textAndKey))
-    && rawCadence === null
-  );
-  const cadence = rawCadence || (hasExplicitBoolConflict ? null : fallbackCadence(fallbackSource, family));
+  const cadence = cadenceOf(`${rawKey || ''} ${label}`, pat, item.is_recurring) || fallbackCadence(fallbackSource, family);
   const srcFam = fallbackSource ? serviceFamilyOf(fallbackSource.serviceKey, fallbackSource.serviceType) : null;
   const fallbackKey = fallbackSource?.serviceKey && (!srcFam || !family || srcFam === family) ? fallbackSource.serviceKey : null;
   const sKey = rawKey || fallbackKey;
@@ -390,7 +384,7 @@ function extractProvenBasePrice({
 } = {}) {
   const family = serviceFamilyOf(serviceKey, serviceType);
   const cadence = cadenceOf(`${serviceKey || ''} ${serviceType || ''}`, recurringPattern, isRecurring);
-  if (!family || !cadence || cadence === 'custom') return null;
+  if (!family || !cadence || cadence === 'custom' || cadence === CADENCE_CONFLICT) return null;
   const target = {
     family,
     cadence,
@@ -643,7 +637,7 @@ function buildInvoiceTargetAndContext(inv, visit, serviceIndex = null) {
   const serviceKey = visit.service_key || visit.service_key_snapshot;
   const visitFamily = serviceFamilyOf(serviceKey, visit.service_type);
   const visitCadence = cadenceOf(`${serviceKey || ''} ${visit.service_type || ''}`, visit.recurring_pattern, visit.is_recurring);
-  const target = !visitFamily || !visitCadence || visitCadence === 'custom'
+  const target = !visitFamily || !visitCadence || visitCadence === 'custom' || visitCadence === CADENCE_CONFLICT
     ? null
     : {
       family: visitFamily,
@@ -705,18 +699,35 @@ function extractInvoiceProof(inv, visit, serviceIndex = null) {
   );
 }
 
+function mergeInvoiceCandidate(best, candidate) {
+  if (!best) return candidate;
+  const cmp = compareProofTimes(candidate.proofAt, best.proofAt);
+  if (cmp > 0) return candidate;
+  if (cmp < 0) return best;
+  const blocked = Boolean(
+    best.blocked
+    || candidate.blocked
+    || Math.round(best.proof.amount * 100) !== Math.round(candidate.proof.amount * 100),
+  );
+  return blocked ? { blocked: true, proofAt: best.proofAt || candidate.proofAt } : best;
+}
+
 function resolveInvoiceProofForVisit(visit, custInvoices, addr, serviceIndex = null) {
+  let best = null;
   for (const inv of custInvoices) {
     if (!invoiceMatchesVisitProperty(visit, inv, addr)) continue;
     const proofAt = invoiceProofTime(inv);
     const proof = extractInvoiceProof(inv, visit, serviceIndex);
-    if (proof) return { proof, proofId: inv.id, proofAt };
+    if (proof) {
+      best = mergeInvoiceCandidate(best, { proof, proofId: inv.id, proofAt });
+      continue;
+    }
     const { target, invoiceSourceContext } = buildInvoiceTargetAndContext(inv, visit, serviceIndex);
     if (invoiceMatchesTargetService(inv, target, invoiceSourceContext)) {
-      return { blocked: true, proofAt };
+      best = mergeInvoiceCandidate(best, { blocked: true, proofAt });
     }
   }
-  return null;
+  return best;
 }
 
 function pickUnlinkedProof(estMatch, invMatch) {
