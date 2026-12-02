@@ -17539,8 +17539,11 @@ function isTermiteBondRow(svc = {}) {
 // #2915 r3 — reading only the v1 spot left engine-backed estimates with a
 // priced snapshot but no selector).
 function termiteBondOptionsFromEstimateData(parsedData = {}) {
-  const v1 = parsedData?.result?.results?.tmBait?.bondOptions;
-  if (Array.isArray(v1) && v1.length) return v1;
+  const plan = require('../services/estimate-termite-program-rows').pricedTermiteProgram(parsedData);
+  if (['annual_monitoring', 'annual_protection'].includes(plan)) return null;
+  const v1 = [parsedData?.result?.results?.tmBait?.bondOptions, parsedData?.results?.tmBait?.bondOptions]
+    .find((list) => Array.isArray(list) && list.length);
+  if (v1) return v1;
   const lineLists = [parsedData?.engineResult?.lineItems, parsedData?.result?.lineItems];
   for (const lineItems of lineLists) {
     if (!Array.isArray(lineItems)) continue;
@@ -27972,8 +27975,7 @@ function attachTermiteBondSelector(services = [], estData = {}) {
   // Both persisted shapes (v1-mapped stats OR the raw engine bait line) —
   // codex #2915 r3: engine-backed estimates carry the snapshot on the line
   // item, and reading only the v1 spot left them selector-less.
-  const options = termiteBondOptionsFromEstimateData(estData)
-    || (Array.isArray(estData?.results?.tmBait?.bondOptions) ? estData.results.tmBait.bondOptions : null);
+  const options = termiteBondOptionsFromEstimateData(estData);
   const section = (services || []).find((s) => s?.key === 'termite_bait');
   if (!section) return services;
   // Raw engine payloads keep their rows under engineResult (same root
@@ -32445,8 +32447,7 @@ router.get('/:token/warranty-comparison/pdf', dataLimiter, async (req, res, next
     // along so a quote the replay can't reproduce (customer-selected tier,
     // or a tier-discount config change after send) fails the sheet closed
     // instead of misprinting discounted figures.
-    const storedBondSnapshot = termiteBondOptionsFromEstimateData(estData)
-      || (Array.isArray(estData?.results?.tmBait?.bondOptions) ? estData.results.tmBait.bondOptions : null);
+    const storedBondSnapshot = termiteBondOptionsFromEstimateData(estData);
     const { persistedTermiteQuoteFromEstimateData } = require('../services/termite-warranty-comparison');
     const persistedQuote = persistedTermiteQuoteFromEstimateData(estData);
     if (!persistedQuote) return notFound();
@@ -34867,5 +34868,7 @@ async function projectPrepayAcceptCredits(estimate, customerId, projectedDue, co
 }
 
 module.exports.oneTimeChoiceClassificationItems = oneTimeChoiceClassificationItems;
+module.exports.termiteBondOptionsFromEstimateData = termiteBondOptionsFromEstimateData;
+module.exports.applySelectedTermiteBondToEstimateData = applySelectedTermiteBondToEstimateData;
 module.exports.projectPrepayAcceptCredits = projectPrepayAcceptCredits;
 module.exports.closeAnnualPrepayOnBundle = closeAnnualPrepayOnBundle;

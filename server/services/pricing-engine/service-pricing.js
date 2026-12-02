@@ -5583,10 +5583,11 @@ function termiteProgramAnnualCostForStations(stations, system = TERMITE.defaultS
 const TERMITE_ANNUAL_PLAN_KNOBS = Object.freeze([
   ['setupPerStation', 30], ['annualBase', 249], ['annualStep', 50], ['bracketStations', 5], ['bracketFloor', 10],
 ]);
+const TERMITE_ANNUAL_PLAN_MODES = new Set(['annual_protection', 'annual_monitoring']);
 function resolveTermiteAnnualPlanBasis(knobs) {
   const live = TERMITE.annualPlan || {};
   const bounds = TERMITE.annualPlanBounds || {};
-  const snap = knobs && typeof knobs === 'object' && knobs.plan === 'annual_protection' ? knobs : null;
+  const snap = TERMITE_ANNUAL_PLAN_MODES.has(knobs?.plan) ? knobs : null;
   const basis = {
     visitsPerYear: Number.isInteger(Number(snap?.visitsPerYear)) && Number(snap.visitsPerYear) >= 1 && Number(snap.visitsPerYear) <= 24
       ? Number(snap.visitsPerYear) : (Number(live.visitsPerYear) > 0 ? Number(live.visitsPerYear) : 1),
@@ -5624,32 +5625,38 @@ function termiteAnnualPlanFeeForStations(stations, plan = resolveTermiteAnnualPl
 // margin exactly as it did before this lane (the amortized uplift carries the
 // hardware; nothing here changes the shipped rental feature's figures).
 const billedMargin = (billed, cost) => (billed > 0 ? (billed - cost) / billed : 0);
-function resolveTermiteProgram({ isAnnualPlan, annualPlan, stations, installPrice, installCost, ownership }) {
-  if (isAnnualPlan) {
-    const setupFee = Math.round(stations * annualPlan.setupPerStation);
-    const annualFee = termiteAnnualPlanFeeForStations(stations, annualPlan);
-    return {
-      plan: 'annual_protection',
-      isRentedStations: false,
-      ownership: 'plan',
-      stationsOwnedBy: 'waves',
-      installKind: 'setup',
-      billedInstallPrice: setupFee,
-      billedInstallMargin: billedMargin(setupFee, installCost),
-      visitsPerYear: annualPlan.visitsPerYear,
-      monitoringMonthly: Math.round((annualFee / 12) * 100) / 100,
-      monitoringAnnual: annualFee,
-      monitoringModel: 'annual_protection',
-      perApp: annualFee,
-      planFields: {
+function resolveAnnualTermiteProgram({ mode, annualPlan, stations, installCost }) {
+  const isProtection = mode === 'annual_protection';
+  const setupFee = Math.round(stations * annualPlan.setupPerStation);
+  const annualFee = termiteAnnualPlanFeeForStations(stations, annualPlan);
+  return {
+    plan: mode,
+    isRentedStations: false,
+    ownership: isProtection ? 'plan' : 'own',
+    stationsOwnedBy: 'waves',
+    installKind: 'setup',
+    billedInstallPrice: setupFee,
+    billedInstallMargin: billedMargin(setupFee, installCost),
+    visitsPerYear: isProtection ? annualPlan.visitsPerYear : 1,
+    monitoringMonthly: Math.round((annualFee / 12) * 100) / 100,
+    monitoringAnnual: annualFee,
+    monitoringModel: mode,
+    perApp: annualFee,
+    planFields: {
+      ...(isProtection ? {
         planLabel: annualPlan.label,
         planTerms: { coverageMonths: annualPlan.coverageMonths, visitsPerYear: annualPlan.visitsPerYear, retreatOnly: true, subterraneanOnly: true, renewal: 'annual' },
-        setup: { price: setupFee, perStation: annualPlan.setupPerStation, stations, tierDiscountable: false },
-        annualFee,
-      },
-      planKnobs: { plan: 'annual_protection', setupPerStation: annualPlan.setupPerStation, annualBase: annualPlan.annualBase, annualStep: annualPlan.annualStep, bracketStations: annualPlan.bracketStations, bracketFloor: annualPlan.bracketFloor },
-    };
-  }
+      } : {}),
+      setup: { price: setupFee, perStation: annualPlan.setupPerStation, stations, tierDiscountable: false },
+      annualFee,
+    },
+    planKnobs: { plan: mode, setupPerStation: annualPlan.setupPerStation, annualBase: annualPlan.annualBase, annualStep: annualPlan.annualStep, bracketStations: annualPlan.bracketStations, bracketFloor: annualPlan.bracketFloor },
+  };
+}
+
+function resolveTermiteProgram({ isAnnualPlan, isAnnualMonitoring, annualPlan, stations, installPrice, installCost, ownership }) {
+  if (isAnnualPlan) return resolveAnnualTermiteProgram({ mode: 'annual_protection', annualPlan, stations, installCost });
+  if (isAnnualMonitoring) return resolveAnnualTermiteProgram({ mode: 'annual_monitoring', annualPlan, stations, installCost });
   const isRentedStations = ownership === 'rent';
   const monitoringMonthly = termiteMonitoringMonthlyForStations(stations);
   return {
@@ -5674,7 +5681,8 @@ function resolveTermiteProgram({ isAnnualPlan, annualPlan, stations, installPric
   };
 }
 
-const TERMITE_SERVICE_MINUTES_PER_STATION = 5;
+// Calibrated 2026-12-02 (owner ruling) from live field station checks: 36 min / 17 sta, 29 min / 22 sta (~36 min for 15 sta = 2.4 min/station).
+const TERMITE_SERVICE_MINUTES_PER_STATION = 2.4;
 function termiteProgramCostModel({ stations, installMaterialCost, installLabor, visitsPerYear, stationCost, system }) {
   // TERMITE.cartridges describes Trelona ATBS (two cartridges per station,
   // Trelona replacement rate and cartridge cost). Advance stays priceable
@@ -5877,7 +5885,8 @@ function priceTermiteBait(property, options = {}) {
   const basis = resolveTermiteInstallBasis(sys, selectedSystem, knobs);
   const stations = Math.max(basis.minStations, Math.ceil(perimeter / spacingFt));
   const isAnnualPlan = plan === 'annual_protection';
-  const annualPlan = isAnnualPlan ? resolveTermiteAnnualPlanBasis(knobs) : null;
+  const isAnnualMonitoring = plan === 'annual_monitoring';
+  const annualPlan = TERMITE_ANNUAL_PLAN_MODES.has(plan) ? resolveTermiteAnnualPlanBasis(knobs) : null;
 
   const conMult = constructionMult.value;
   const foundAdj = foundationAdj.value;
@@ -5900,7 +5909,7 @@ function priceTermiteBait(property, options = {}) {
   // The billed program: today's quarterly station checks (install, or $0 on
   // a rental) or the annual protection plan (station SETUP fee + prepaid
   // annual fee, one inspection a year; rental / bond have no meaning there).
-  const program = resolveTermiteProgram({ isAnnualPlan, annualPlan, stations, installPrice, installCost, ownership });
+  const program = resolveTermiteProgram({ isAnnualPlan, isAnnualMonitoring, annualPlan, stations, installPrice, installCost, ownership });
   const { billedInstallPrice, billedInstallMargin, visitsPerYear, monitoringMonthly, monitoringAnnual } = program;
   const costs = termiteProgramCostModel({
     stations,
