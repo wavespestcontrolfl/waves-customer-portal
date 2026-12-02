@@ -1526,7 +1526,7 @@ async function convertCustomerLinkRow(database, leadAttributionService, lead, co
 async function resolveCustomerLinkCandidates(database, { source, customerId, phone, email, estimateId, excludeCallbackRequests = false }) {
   const ownedByUs = (row) => leadOwnedBy(row, { customerId, phone, email });
   const linked = (await findOpenLeadsForCustomer(database, customerId))
-    .filter((row) => !(excludeCallbackRequests && isCallbackRequestLead(row)));
+    .filter((row) => !isSpotFlagLead(row) && !(excludeCallbackRequests && isCallbackRequestLead(row)));
   const skip = (reason, why, leadIds) => {
     logger.warn(`[lead-trigger] ${source} customer-link skip — ${why}`, { source, customerId, leadIds });
     return { reason };
@@ -1617,6 +1617,11 @@ async function resolveCustomerLinkCandidates(database, { source, customerId, pho
 // so a request staff worked by hand still converts as it always did.
 const isCallbackRequestLead = (lead) => !!lead && lead.lead_type === 'book_preferred_time';
 
+// Field technician Spot & Flag leads capture a secondary cross-sell need spotted on site.
+// Completing or invoicing the customer's existing service must never auto-win the unrelated
+// cross-sell lead; it converts only when explicitly linked to an estimate (`leads.estimate_id`).
+const isSpotFlagLead = (lead) => !!lead && lead.lead_type === 'tech_spot_flag';
+
 async function convertLeadFromEvent({
   source,
   estimateId = null,
@@ -1687,7 +1692,8 @@ async function convertLeadFromEvent({
         assessmentLeads = await findOpenLeadsForCustomer(database, resolvedCustomerId);
       }
       assessmentLeads = assessmentLeads.filter((lead) => lead && !lead.deleted_at
-        && OPEN_LEAD_STATUSES.includes(lead.status));
+        && OPEN_LEAD_STATUSES.includes(lead.status)
+        && (linkedByEstimate || !isSpotFlagLead(lead)));
       if (!linkedByEstimate && assessmentLeads.length > 1) {
         logger.warn(`[lead-trigger] ${source} assessment has ${assessmentLeads.length} open leads for one customer — contact status unchanged`, {
           source,
@@ -1823,6 +1829,7 @@ async function originatingOnly(database, customerId, candidates) {
 async function contactFallbackStrategy(ctx) {
   if (!ctx.phone && !ctx.email) return null;
   let candidates = await findUnconvertedLeadsByContact(ctx.database, ctx.phone, ctx.email);
+  candidates = candidates.filter((lead) => !isSpotFlagLead(lead));
   if (ctx.excludeCallbackRequests) candidates = candidates.filter((lead) => !isCallbackRequestLead(lead));
   if (ctx.enforceOriginating && candidates.length && ctx.customerId) candidates = await originatingOnly(ctx.database, ctx.customerId, candidates);
   return candidates.length ? { candidates, resolution: 'contact' } : null;

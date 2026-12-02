@@ -17077,10 +17077,15 @@ async function completeScheduledService(completionInput, packetContext = null) {
         if (packetEffects) throw e;
         logger.error(`[dispatch] triggerNotification job_complete failed: ${e.message}`);
       }
+    }
 
+    // Spot & flag office bell: runs outside `(!resumingCommittedCompletion || packetEffects)`
+    // so both packet effects and standalone completion resumes (e.g., retry after a 503) recover
+    // the committed lead and notify once via field_spot_flag:<leadId> deduplication.
+    if (!quietCloseoutActivity && !isIncompleteVisit) {
       const spotFlagToNotify = spotFlagCreated?.status === 'created'
         ? spotFlagCreated
-        : ((packetEffects || resumingCommittedCompletion) && !isIncompleteVisit
+        : ((packetEffects || resumingCommittedCompletion)
           ? await findSpotFlagForService(db, svc.id)
           : null);
       if (spotFlagToNotify?.status === 'created') {

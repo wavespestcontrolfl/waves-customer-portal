@@ -74,10 +74,10 @@ describe('recordFieldSpotFlag', () => {
         last_name: 'Rivera',
         phone: '+19415550199',
         email: 'alex@example.com',
-        address: '100 Pine St',
+        address_line1: '100 Pine St',
         city: 'Sarasota',
         zip: '34231',
-        is_commercial: false,
+        property_type: 'commercial',
       },
     });
 
@@ -105,6 +105,9 @@ describe('recordFieldSpotFlag', () => {
       table: 'leads',
       row: {
         customer_id: 'cust-1',
+        address: '100 Pine St',
+        is_commercial: true,
+        is_residential: false,
         lead_type: 'tech_spot_flag',
         service_interest: 'Pest Control',
         first_contact_channel: 'field_spot_flag',

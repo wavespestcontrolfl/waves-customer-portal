@@ -9,6 +9,7 @@
  */
 const logger = require('./logger');
 const { savepointScope } = require('../utils/savepoint-read');
+const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
 
 const SPOT_FLAG_NOTE_MAX = 300;
 const DEDUPE_LOOKBACK_DAYS = 14;
@@ -46,7 +47,7 @@ async function writeSpotFlagLead(k, { completed, clean, actor }) {
   const customer = await k('customers')
     .where({ id: completed.customerId })
     .whereNull('deleted_at')
-    .first('id', 'first_name', 'last_name', 'phone', 'email', 'address', 'city', 'zip', 'is_commercial');
+    .first('id', 'first_name', 'last_name', 'phone', 'email', 'address_line1', 'city', 'zip', 'property_type');
   if (!customer) return { status: 'no_customer' };
 
   const since = new Date(Date.now() - DEDUPE_LOOKBACK_DAYS * 86400000);
@@ -65,6 +66,7 @@ async function writeSpotFlagLead(k, { completed, clean, actor }) {
   const actorName = resolveActorName(actor);
   const firstName = String(customer.first_name || '').trim() || 'Customer';
   const lastName = String(customer.last_name || '').trim();
+  const isCommercial = isCommercialProperty({ propertyType: customer.property_type });
   const [inserted] = await k('leads')
     .insert({
       customer_id: customer.id,
@@ -72,14 +74,14 @@ async function writeSpotFlagLead(k, { completed, clean, actor }) {
       last_name: lastName,
       phone: customer.phone || null,
       email: customer.email || null,
-      address: customer.address || null,
+      address: customer.address_line1 || null,
       city: customer.city || null,
       zip: customer.zip || null,
       lead_type: 'tech_spot_flag',
       service_interest: clean.label,
       urgency: 'normal',
-      is_residential: customer.is_commercial !== true,
-      is_commercial: customer.is_commercial === true,
+      is_residential: !isCommercial,
+      is_commercial: isCommercial,
       first_contact_at: new Date(),
       first_contact_channel: 'field_spot_flag',
       status: 'new',
