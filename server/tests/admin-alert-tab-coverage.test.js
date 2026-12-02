@@ -16,7 +16,7 @@ const SKIP_DIRS = new Set(['tests', '__tests__', 'node_modules', 'migrations']);
 // /admin/customers?customerId=...&tab=comms).
 const ACCEPTED_PAGE_TABS = {
   accounting: new Set(['reports', 'coa', 'journal', 'reconcile', 'close']),
-  agents: new Set(['overview', 'activity', 'dispatch', 'typed', 'drafts', 'shadow', 'hygiene', 'models', 'queue']),
+  agents: new Set(['overview', 'activity', 'dispatch', 'drafts', 'shadow', 'models']),
   banking: new Set(['payouts', 'cashflow', 'reconciliation', 'exports', 'forecast']),
   bids: new Set(['desk', 'kit', 'builders', 'restaurants', 'mail']),
   blog: new Set(['posts', 'calendar', 'audit', 'autopilot', 'published', 'drafts', 'queued', 'ideas']),
@@ -46,6 +46,9 @@ const RETIRED_PAGE_TABS = new Set([
   'pipeline:pricing',
   'communications:csr',
   'communications:notifications',
+  'agents:typed',
+  'agents:hygiene',
+  'agents:queue',
 ]);
 
 const TAB_LINK_RE = /[`'"](?:https?:\/\/[^/\s`'"]+)?\/admin\/([a-z0-9-]+)(?:[^`'"\s]*?)(?:[?#&])tab=([a-z0-9_-]+)/gi;
