@@ -3532,8 +3532,25 @@ const payloadProductIds = (products) => (Array.isArray(products) ? products : []
 const payloadProductNames = (products) => (Array.isArray(products) ? products : []).map((p) => p?.name || p?.product_name).filter(Boolean);
 
 async function refuseIfActiveStagedHold(lockTrx, serviceId, completionInput) {
-  if (completionInput?.fromStagedCommit) return null;
   const stagedSvc = require('./staged-service-completion');
+  const stagedCommit = completionInput?.stagedCommit;
+  if (stagedCommit?.stageId) {
+    const leased = await stagedSvc.verifyCommittingStageLease({
+      knex: lockTrx,
+      scheduledServiceId: serviceId,
+      stageId: stagedCommit.stageId,
+      leaseToken: stagedCommit.leaseToken || null,
+    });
+    if (leased) return null;
+    return {
+      action: 'conflict',
+      status: 409,
+      payload: {
+        error: 'This held closeout is no longer active.',
+        code: 'lease_lost',
+      },
+    };
+  }
   const activeHold = await stagedSvc.findActiveHoldForService({ knex: lockTrx, scheduledServiceId: serviceId });
   if (!activeHold) return null;
   return {

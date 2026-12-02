@@ -289,7 +289,7 @@ async function replayExistingByKey({ knex, scheduledServiceId, idempotencyKey, b
   if (!idempotencyKey) return null;
   const existing = await knex(TABLE)
     .where({ scheduled_service_id: scheduledServiceId, idempotency_key: idempotencyKey })
-    .whereIn('status', ['pending', 'committing', 'committed'])
+    .whereIn('status', ['pending', 'committing', 'committed', 'cancelled'])
     .orderBy('created_at', 'desc')
     .first()
     .catch(() => null);
@@ -304,7 +304,26 @@ async function replayExistingByKey({ knex, scheduledServiceId, idempotencyKey, b
       },
     };
   }
+  if (existing.status === 'cancelled') {
+    return {
+      status: 409,
+      body: {
+        error: 'This held closeout was already cancelled.',
+        code: 'stage_cancelled',
+        staged: serializeStagedRow(existing),
+      },
+    };
+  }
   return { status: 200, body: { ok: true, staged: serializeStagedRow(existing), replayed: true } };
+}
+
+function actorAssignedToService(actor, svc) {
+  const role = String(actor?.techRole || '').trim().toLowerCase();
+  if (role === 'admin') return true;
+  if (role !== 'technician') return false;
+  const actorTechId = actor?.technicianId ? String(actor.technicianId) : '';
+  const assignedId = svc?.technician_id ? String(svc.technician_id) : '';
+  return Boolean(actorTechId && assignedId && actorTechId === assignedId);
 }
 
 async function insertOrHandleStageConflict({ trx, scheduledServiceId, insertRow, keyInfo, body }) {
@@ -343,6 +362,9 @@ async function runStageInsideTransaction({ trx, scheduledServiceId, actor, servi
     .first('id', 'status', 'technician_id', 'service_type');
   if (!svc) {
     return { status: 404, body: { error: 'Service not found', code: 'not_found' } };
+  }
+  if (!actorAssignedToService(actor, svc)) {
+    return { status: 403, body: { error: 'Not assigned to this service', code: 'service_not_assigned' } };
   }
   const keyInfo = normalizeStageIdempotencyKey(idempotencyKey, body);
   const replay = keyInfo.explicit
@@ -597,8 +619,16 @@ async function findAttemptKeyMismatch({ knex, row, attemptStatus }) {
   }
 }
 
+async function hasStagedTable(knex) {
+  if (knex?.schema && typeof knex.schema.hasTable === 'function') {
+    return Boolean(await knex.schema.hasTable(TABLE));
+  }
+  return true;
+}
+
 async function findActiveHoldForService({ knex = db, scheduledServiceId }) {
   if (!scheduledServiceId) return null;
+  if (!(await hasStagedTable(knex))) return null;
   try {
     const row = await knex(TABLE)
       .where({ scheduled_service_id: scheduledServiceId })
@@ -610,6 +640,24 @@ async function findActiveHoldForService({ knex = db, scheduledServiceId }) {
     return row;
   } catch (err) {
     if (err?.code === '42P01') return null;
+    throw err;
+  }
+}
+
+async function verifyCommittingStageLease({ knex = db, scheduledServiceId, stageId, leaseToken = null }) {
+  if (!scheduledServiceId || !stageId) return false;
+  if (!(await hasStagedTable(knex))) return false;
+  try {
+    let q = knex(TABLE).where({
+      id: stageId,
+      scheduled_service_id: scheduledServiceId,
+      status: 'committing',
+    });
+    q = withLeaseWhere(q, leaseToken || null);
+    const row = await q.first('id');
+    return Boolean(row?.id);
+  } catch (err) {
+    if (err?.code === '42P01') return false;
     throw err;
   }
 }
@@ -719,6 +767,9 @@ async function settleCommitOutcome({ knex, row, result, statusChecker, nowDate, 
     if (!saved) return lostLeaseOutcome();
     return { committed: true, status: result.status, body, staged: serializeStagedRow(saved) };
   }
+  if (result?.status === 409 && result?.body?.code === 'lease_lost') {
+    return lostLeaseOutcome();
+  }
   const { status, errMsg, body } = extractCommitFailure(result);
   return reconcileNonSuccessCommit({
     knex,
@@ -750,7 +801,10 @@ async function commitClaimedRow({
       actor,
       idempotencyKey: payload.idempotencyKey || row.idempotency_key || null,
       capturedCompletedAt: row.captured_completed_at,
-      fromStagedCommit: true,
+      stagedCommit: {
+        stageId: row.id,
+        leaseToken: row.lease_token || null,
+      },
     });
     return await settleCommitOutcome({ knex, row, result, statusChecker, nowDate, raiseAlert });
   } catch (err) {
@@ -988,6 +1042,7 @@ module.exports = {
   isTechnicianInPreviewGuard,
   hasAnyStagedRow,
   findActiveHoldForService,
+  verifyCommittingStageLease,
   serializeStagedRow,
   undoSendContextField,
   stageServiceCompletion,

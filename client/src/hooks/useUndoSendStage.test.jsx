@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import useUndoSendStage, { computeSecondsLeft } from './useUndoSendStage';
 import useFastCompleteSubmit from './useFastCompleteSubmit';
+import { shouldResetCompletionIdempotencyKey } from '../lib/completion-idempotency';
 
 const attemptStore = vi.hoisted(() => new Map());
 
@@ -510,6 +511,12 @@ describe('useFastCompleteSubmit staged reopen draft preservation', () => {
     expect(result.current.restored).toBe(true);
     expect(result.current.retryPending).toBe(true);
     expect(result.current.hasPendingBody()).toBe(true);
-    expect(attemptStore.get('op-1:svc-reopen')?.body).toEqual(stagedPayload);
+    const savedBody = attemptStore.get('op-1:svc-reopen')?.body;
+    expect(savedBody).toEqual({
+      ...stagedPayload,
+      idempotencyKey: expect.any(String),
+    });
+    expect(savedBody.idempotencyKey).not.toBe('k-reopen');
+    expect(shouldResetCompletionIdempotencyKey({ status: 409, code: 'stage_cancelled' })).toBe(true);
   });
 });

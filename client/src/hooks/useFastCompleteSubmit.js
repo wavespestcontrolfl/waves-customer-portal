@@ -256,19 +256,30 @@ export default function useFastCompleteSubmit({
         }
         return;
       }
-      const restoredDraft = normalizeStagedDraft(
+      const rawDraft = normalizeStagedDraft(
         staged?.submittedBody || persistedBodyRef.current || pendingBodyRef.current,
         staged,
         keyRef.current,
       );
-      if (!restoredDraft) {
+      if (!rawDraft) {
         keyRef.current = genIdempotencyKey();
         return;
       }
+      const restoredDraft = { ...rawDraft, idempotencyKey: genIdempotencyKey() };
+      const scope = scopeRef.current;
+      const expectedBody = persistedBodyRef.current;
       stagedStoredBodyRef.current = restoredDraft;
       persistedBodyRef.current = restoredDraft;
       pendingBodyRef.current = restoredDraft;
       keyRef.current = restoredDraft.idempotencyKey;
+      if (scope.serviceId && scope.operatorId) {
+        void putFastCompletionAttempt(scope.serviceId, scope.operatorId, {
+          body: restoredDraft,
+          summary: pendingSummaryRef.current || staged?.serviceLine || '',
+          expectedBody,
+          sheet,
+        });
+      }
       setRestored(true);
       setFailure('retry');
       setError('Your held closeout was cancelled before sending. Tap Retry completion to send it again, or Discard saved retry to start over.');
@@ -278,9 +289,11 @@ export default function useFastCompleteSubmit({
       if (message) setError(message);
     },
     onConfirmPrompt: ({ code, message, body, summary }) => {
-      pendingBodyRef.current = body;
+      const freshKey = genIdempotencyKey();
+      const nextBody = body ? { ...body, idempotencyKey: freshKey } : body;
+      pendingBodyRef.current = nextBody;
       pendingSummaryRef.current = summary || '';
-      if (body?.idempotencyKey) keyRef.current = body.idempotencyKey;
+      keyRef.current = freshKey;
       setFailure(null);
       setError('');
       setErrorCode('');

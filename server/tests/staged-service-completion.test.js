@@ -798,4 +798,97 @@ describe('stage -> cancel -> flush -> sweep unit lifecycle', () => {
       recovered: 0, claimed: 0, committed: 0, failed: 0,
     });
   });
+
+  test('keeps cancelled idempotency keys terminal (409 stage_cancelled) and checks locked technician assignment (403)', async () => {
+    const { knex, dbState } = buildMemoryKnex({
+      service: { id: VALID_SVC_ID, status: 'confirmed', technician_id: 'tech-1', service_type: 'Pest' },
+      rows: [{
+        id: 'stg-cancelled',
+        scheduled_service_id: VALID_SVC_ID,
+        service_line: 'pest',
+        status: 'cancelled',
+        send_after: new Date('2026-12-02T10:00:00.000Z'),
+        idempotency_key: 'k-dead',
+        payload_json: JSON.stringify({ body: { technicianNotes: 'Done' } }),
+        created_at: new Date('2026-12-02T09:59:00.000Z'),
+      }],
+    });
+
+    const cancelledReplay = await stagedService.stageServiceCompletion({
+      knex,
+      scheduledServiceId: VALID_SVC_ID,
+      actor: { techRole: 'technician', technicianId: 'tech-1' },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Done' },
+      idempotencyKey: 'k-dead',
+    });
+    expect(cancelledReplay.status).toBe(409);
+    expect(cancelledReplay.body.code).toBe('stage_cancelled');
+    expect(dbState.rows).toHaveLength(1);
+
+    const reassigned = await stagedService.stageServiceCompletion({
+      knex,
+      scheduledServiceId: VALID_SVC_ID,
+      actor: { techRole: 'technician', technicianId: 'tech-other' },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Done' },
+      idempotencyKey: 'k-fresh',
+    });
+    expect(reassigned.status).toBe(403);
+    expect(reassigned.body.code).toBe('service_not_assigned');
+  });
+
+  test('verifyCommittingStageLease and flushStagedCompletion enforce stagedCommit lease fencing', async () => {
+    const { knex, dbState } = buildMemoryKnex({
+      service: { id: VALID_SVC_ID, status: 'confirmed', technician_id: 'tech-1', service_type: 'Pest' },
+      rows: [{
+        id: 'stg-lease',
+        scheduled_service_id: VALID_SVC_ID,
+        service_line: 'pest',
+        status: 'pending',
+        send_after: new Date('2026-12-02T10:00:00.000Z'),
+        idempotency_key: 'k-lease',
+        payload_json: JSON.stringify({ body: { technicianNotes: 'Done' } }),
+        created_at: new Date('2026-12-02T09:59:00.000Z'),
+      }],
+    });
+
+    expect(await stagedService.verifyCommittingStageLease({
+      knex,
+      scheduledServiceId: VALID_SVC_ID,
+      stageId: 'stg-lease',
+      leaseToken: 'anything',
+    })).toBe(false);
+
+    const raiseAlert = jest.fn(async () => ({ id: 'alert-lease' }));
+    let seenStagedCommit = null;
+    const flushRes = await stagedService.flushStagedCompletion({
+      knex,
+      scheduledServiceId: VALID_SVC_ID,
+      stageId: 'stg-lease',
+      raiseAlert,
+      commitFn: async (input) => {
+        seenStagedCommit = input.stagedCommit;
+        expect(await stagedService.verifyCommittingStageLease({
+          knex,
+          scheduledServiceId: VALID_SVC_ID,
+          stageId: input.stagedCommit.stageId,
+          leaseToken: input.stagedCommit.leaseToken,
+        })).toBe(true);
+        expect(await stagedService.verifyCommittingStageLease({
+          knex,
+          scheduledServiceId: VALID_SVC_ID,
+          stageId: input.stagedCommit.stageId,
+          leaseToken: 'wrong-lease',
+        })).toBe(false);
+        return { status: 409, body: { code: 'lease_lost', error: 'This held closeout is no longer active.' } };
+      },
+    });
+
+    expect(seenStagedCommit).toEqual({ stageId: 'stg-lease', leaseToken: expect.any(String) });
+    expect(flushRes.status).toBe(409);
+    expect(flushRes.body.code).toBe('lease_lost');
+    expect(raiseAlert).not.toHaveBeenCalled();
+    expect(dbState.rows[0].status).toBe('committing');
+  });
 });

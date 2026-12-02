@@ -242,4 +242,89 @@ postgres('staged_service_completions against migrated PostgreSQL', () => {
     expect(directRes.body.code).toBe('completion_already_staged');
     expect(directRes.body.staged.id).toBe(staged.body.staged.id);
   });
+
+  test('enforces stage_cancelled, locked technician check, lease rotation check, and TX-safe missing-table lookup', async () => {
+    const t0 = new Date('2026-12-02T15:00:00Z');
+    const staged = await stagedService.stageServiceCompletion({
+      knex: trx,
+      scheduledServiceId: serviceId,
+      actor: { techRole: 'technician', technicianId: techId },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Initial closeout' },
+      idempotencyKey: 'pg-cancel-key',
+      now: t0,
+    });
+    expect(staged.status).toBe(201);
+
+    const cancelled = await stagedService.cancelStagedCompletion({
+      knex: trx,
+      scheduledServiceId: serviceId,
+      stageId: staged.body.staged.id,
+      now: t0,
+    });
+    expect(cancelled.status).toBe(200);
+
+    const replayCancelled = await stagedService.stageServiceCompletion({
+      knex: trx,
+      scheduledServiceId: serviceId,
+      actor: { techRole: 'technician', technicianId: techId },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Retry same dead key' },
+      idempotencyKey: 'pg-cancel-key',
+      now: t0,
+    });
+    expect(replayCancelled.status).toBe(409);
+    expect(replayCancelled.body.code).toBe('stage_cancelled');
+
+    const otherTechId = randomUUID();
+    const wrongTech = await stagedService.stageServiceCompletion({
+      knex: trx,
+      scheduledServiceId: serviceId,
+      actor: { techRole: 'technician', technicianId: otherTechId },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Reassigned mid-flight' },
+      idempotencyKey: 'pg-wrong-tech-key',
+      now: t0,
+    });
+    expect(wrongTech.status).toBe(403);
+    expect(wrongTech.body.code).toBe('service_not_assigned');
+
+    const nextStage = await stagedService.stageServiceCompletion({
+      knex: trx,
+      scheduledServiceId: serviceId,
+      actor: { techRole: 'technician', technicianId: techId },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Second closeout' },
+      idempotencyKey: 'pg-lease-check-key',
+      now: t0,
+    });
+    expect(nextStage.status).toBe(201);
+    const leaseToken = randomUUID();
+    await trx('staged_service_completions')
+      .where({ id: nextStage.body.staged.id })
+      .update({ status: 'committing', lease_token: leaseToken });
+
+    expect(await stagedService.verifyCommittingStageLease({
+      knex: trx,
+      scheduledServiceId: serviceId,
+      stageId: nextStage.body.staged.id,
+      leaseToken,
+    })).toBe(true);
+
+    await trx('staged_service_completions')
+      .where({ id: nextStage.body.staged.id })
+      .update({ lease_token: randomUUID() });
+    expect(await stagedService.verifyCommittingStageLease({
+      knex: trx,
+      scheduledServiceId: serviceId,
+      stageId: nextStage.body.staged.id,
+      leaseToken,
+    })).toBe(false);
+
+    // Dropping the table inside an active transaction must not poison the PG transaction (25P02)
+    await migration.down(trx);
+    expect(await stagedService.findActiveHoldForService({ knex: trx, scheduledServiceId: serviceId })).toBeNull();
+    const alive = await trx.raw('SELECT 1 AS ok');
+    expect(alive?.rows?.[0]?.ok).toBe(1);
+  });
 });
