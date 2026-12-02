@@ -7500,6 +7500,7 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
         'scheduled_services.status', 'scheduled_services.route_order', 'scheduled_services.window_start',
         'scheduled_services.window_end', 'scheduled_services.estimated_duration_minutes',
         'scheduled_services.service_type', 'scheduled_services.is_recurring', 'scheduled_services.is_callback',
+        'scheduled_services.followup_included', 'scheduled_services.notes',
         'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
         'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
         'customers.address_line1 as customer_address_line1', 'customers.address_line2 as customer_address_line2',
@@ -7524,6 +7525,8 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
       serviceTypeRaw: r.service_type || null,
       isRecurring: r.is_recurring === true,
       isCallback: r.is_callback === true,
+      followupIncluded: Boolean(r.followup_included),
+      notes: r.notes || null,
       lat: r.lat == null ? null : Number(r.lat),
       lng: r.lng == null ? null : Number(r.lng),
       premise: {

@@ -6,7 +6,7 @@
  * or completed-visit job-costing standards.
  */
 
-const { RODENT, SPECIALTY } = require('./constants');
+const { BED_BUG, RODENT, SPECIALTY } = require('./constants');
 
 const MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES = 120;
 const MULTI_DAY_THRESHOLD_MINUTES = 480;
@@ -1164,20 +1164,66 @@ function sumExclusionLinePrice(lineItems) {
   return total;
 }
 
+function bedBugChemicalPackageMaterial(item, includedVisits, rooms) {
+  if (String(item.method || '').toUpperCase() !== 'CHEMICAL') return 0;
+  const chem = BED_BUG.chemical;
+  const v2Factor = includedVisits >= 2 ? chem.materialPerRoomVisit2Factor : 0;
+  const extraFactor = Math.max(0, includedVisits - 2) * chem.extraFollowUpMaterialFactor;
+  const raw = chem.materialPerRoomVisit1 * rooms * (1 + v2Factor + extraFactor);
+  return Math.round(raw * 100) / 100;
+}
+
+function bedBugPackageDurationInputs(item, firstVisitMinutes, driveMinutes, materialCost) {
+  const includedVisits = Math.max(1, Math.round(Number(item.includedVisits ?? item.extra?.includedVisits) || 1));
+  const rooms = Math.max(1, Number(item.rooms) || 1);
+  const hasPostInspection = (item.includePostInspection ?? item.extra?.includePostInspection) === true;
+  const followUpVisitMinutes = BED_BUG.chemical.visitMinutes.visit2.followUpBase
+    + Math.max(0, rooms - 1) * BED_BUG.chemical.visitMinutes.visit2.perExtraRoom;
+  const totalOnSite = firstVisitMinutes
+    + Math.max(0, includedVisits - 1) * followUpVisitMinutes
+    + (hasPostInspection ? 30 : 0);
+  const visitCount = includedVisits + (hasPostInspection ? 1 : 0);
+  const pkgMaterial = materialCost > 0 ? materialCost : bedBugChemicalPackageMaterial(item, includedVisits, rooms);
+  return { onSiteMinutes: totalOnSite, driveMinutes: driveMinutes * visitCount, materialCost: pkgMaterial, visitCount };
+}
+
+function packageDurationReportInputs(item, firstVisitMinutes, driveMinutes) {
+  const materialCost = lineEffectiveMaterialCost(item);
+  const service = inferCanonicalServiceKey(item);
+  if (service === 'bed_bug') {
+    return bedBugPackageDurationInputs(item, firstVisitMinutes, driveMinutes, materialCost);
+  }
+  const visits = Math.max(1, Math.round(Number(item.includedVisits ?? item.extra?.includedVisits) || 1));
+  if (visits <= 1) {
+    return { onSiteMinutes: firstVisitMinutes, driveMinutes, materialCost, visitCount: 1 };
+  }
+  const followUpMinutes = Math.round(firstVisitMinutes * 0.5);
+  return {
+    onSiteMinutes: firstVisitMinutes + (visits - 1) * followUpMinutes,
+    driveMinutes: driveMinutes * visits,
+    materialCost,
+    visitCount: visits,
+  };
+}
+
 function stampItemDurationLaborReport(item, exclusionTotalPrice, { laborRate, driveMinutes }) {
   if (!item || typeof item !== 'object' || item.annual) return;
   const mins = positiveNumber(item.estimatedOnSiteMinutes);
   if (!mins) return;
   const isExclusion = inferCanonicalServiceKey(item) === 'rodent_exclusion';
   const price = isExclusion && exclusionTotalPrice > 0 ? exclusionTotalPrice : lineEffectivePrice(item);
+  const pkg = packageDurationReportInputs(item, mins, driveMinutes);
   const report = buildEstimatedLaborReport({
     price,
-    onSiteMinutes: mins,
+    onSiteMinutes: pkg.onSiteMinutes,
     laborRate,
-    driveMinutes,
-    materialCost: lineEffectiveMaterialCost(item),
+    driveMinutes: pkg.driveMinutes,
+    materialCost: pkg.materialCost,
   });
-  if (report) item.durationLaborReport = report;
+  if (report) {
+    if (pkg.visitCount > 1) report.visitCount = pkg.visitCount;
+    item.durationLaborReport = report;
+  }
 }
 
 function attachDurationLaborReports(lineItems = [], { laborRate = 35, driveMinutes = 12 } = {}) {

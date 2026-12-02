@@ -112,6 +112,7 @@ function findServiceTimeDrifts(rows = [], opts = {}) {
     const diffRatio = Math.round((Math.abs(diffMinutes) / entry.planMinutes) * 1000) / 1000;
     const row = {
       key: entry.key,
+      bucketId: `${entry.key}:${entry.planMinutes}`,
       label: entry.label,
       n,
       planMinutes: entry.planMinutes,
@@ -124,13 +125,19 @@ function findServiceTimeDrifts(rows = [], opts = {}) {
       drifts.push(row);
     }
   }
-  drifts.sort((a, b) => Math.abs(b.diffMinutes) - Math.abs(a.diffMinutes) || a.key.localeCompare(b.key));
-  summaries.sort((a, b) => (b.n - a.n) || a.key.localeCompare(b.key));
+  drifts.sort((a, b) => Math.abs(b.diffMinutes) - Math.abs(a.diffMinutes) || a.bucketId.localeCompare(b.bucketId));
+  summaries.sort((a, b) => (b.n - a.n) || a.bucketId.localeCompare(b.bucketId));
   return { drifts, summaries };
 }
 
+function driftBucketId(d) {
+  if (!d) return null;
+  if (d.bucketId) return d.bucketId;
+  return d.key && d.planMinutes != null ? `${d.key}:${d.planMinutes}` : d.key || null;
+}
+
 function composeGpsDriftAlert(drifts, monthKey, { summaries = [], minSamples = MIN_SAMPLES, rowsCount = 0 } = {}) {
-  const sufficientKeys = summaries.filter((s) => s.n >= minSamples).map((s) => s.key);
+  const sufficientKeys = summaries.filter((s) => s.n >= minSamples).map((s) => driftBucketId(s)).filter(Boolean);
   if (!drifts.length) {
     return {
       items: 0,
@@ -151,7 +158,7 @@ function composeGpsDriftAlert(drifts, monthKey, { summaries = [], minSamples = M
   ];
   return {
     items: drifts.length,
-    itemKeys: drifts.map((d) => d.key).sort(),
+    itemKeys: drifts.map((d) => driftBucketId(d)).filter(Boolean).sort(),
     sufficientKeys,
     rowsCount,
     spec: {
@@ -174,7 +181,9 @@ function canCloseDriftAlert(openMetadataRows = [], composed = {}) {
   const sufficient = new Set(composed.sufficientKeys || []);
   if (sufficient.size === 0) return false;
   const matching = openMetadataRows.filter((m) => !m?.dedupeKey || m.dedupeKey === DEDUPE_KEY);
-  const prevKeys = matching.flatMap((m) => (Array.isArray(m.itemKeys) ? m.itemKeys : (m.drifts || []).map((d) => d.key))).filter(Boolean);
+  const prevKeys = matching
+    .flatMap((m) => (Array.isArray(m.itemKeys) ? m.itemKeys : (m.drifts || []).map((d) => driftBucketId(d))))
+    .filter(Boolean);
   if (prevKeys.length === 0) return true;
   return prevKeys.every((key) => sufficient.has(key));
 }

@@ -1253,5 +1253,25 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
     expect(dFoam.durationLaborReport.estimatedGrossMargin).toBe(
       Math.round(((dFoam.manualFinalOneTime - dFoam.durationLaborReport.estimatedDirectCost) / dFoam.manualFinalOneTime) * 1000) / 1000,
     );
+
+    const bbPkg = generateEstimate({
+      homeSqFt: 2200,
+      footprint: 2200,
+      lotSqFt: 8000,
+      stories: 1,
+      serviceZone: 'A',
+      services: {
+        bedBug: { rooms: 1, method: 'CHEMICAL', severity: 'moderate', prepStatus: 'ready', occupancyType: 'singleFamily' },
+      },
+    });
+    const bbLine = bbPkg.lineItems.find((li) => li.service === 'bed_bug');
+    expect(bbLine).toBeDefined();
+    expect(bbLine.includedVisits).toBe(3);
+    expect(bbLine.durationLaborReport).toMatchObject({
+      visitCount: 3,
+      estimatedOnSiteMinutes: 88,
+      estimatedDriveMinutes: 36,
+      estimatedDirectCost: 160.57,
+    });
   });
 });

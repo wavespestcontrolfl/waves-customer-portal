@@ -177,16 +177,32 @@ describe('monthly GPS service-time drift check', () => {
     expect(clear).toMatchObject({ sent: false, outcome: 'clear', driftCount: 0 });
   });
 
-  test('canCloseDriftAlert keeps alert open when GPS feed is empty or previously flagged group lacks samples', () => {
-    const prevOpen = [{ dedupeKey: 'service-time-gps-monthly', itemKeys: ['quarterly_pest'] }];
-    expect(canCloseDriftAlert(prevOpen, composeGpsDriftAlert([], '2026-12', { summaries: [], rowsCount: 0 }))).toBe(false);
-    expect(canCloseDriftAlert(prevOpen, composeGpsDriftAlert([], '2026-12', {
-      summaries: [{ key: 'quarterly_pest', n: 5 }],
+  test('canCloseDriftAlert preserves full key:planMinutes identity so misting_plan:30 never clears misting_plan:50', () => {
+    const prevQuarterly = [{ dedupeKey: 'service-time-gps-monthly', itemKeys: ['quarterly_pest:35'] }];
+    expect(canCloseDriftAlert(prevQuarterly, composeGpsDriftAlert([], '2026-12', { summaries: [], rowsCount: 0 }))).toBe(false);
+    expect(canCloseDriftAlert(prevQuarterly, composeGpsDriftAlert([], '2026-12', {
+      summaries: [{ key: 'quarterly_pest', planMinutes: 35, n: 5 }],
       rowsCount: 5,
     }))).toBe(false);
-    expect(canCloseDriftAlert(prevOpen, composeGpsDriftAlert([], '2026-12', {
-      summaries: [{ key: 'quarterly_pest', n: 10 }],
+    expect(canCloseDriftAlert(prevQuarterly, composeGpsDriftAlert([], '2026-12', {
+      summaries: [{ key: 'quarterly_pest', planMinutes: 35, n: 10 }],
       rowsCount: 10,
+    }))).toBe(true);
+
+    const prevMisting50 = [{ dedupeKey: 'service-time-gps-monthly', itemKeys: ['misting_plan:50'] }];
+    expect(canCloseDriftAlert(prevMisting50, composeGpsDriftAlert([], '2026-12', {
+      summaries: [
+        { key: 'misting_plan', planMinutes: 30, n: 12 },
+        { key: 'misting_plan', planMinutes: 50, n: 4 },
+      ],
+      rowsCount: 16,
+    }))).toBe(false);
+    expect(canCloseDriftAlert(prevMisting50, composeGpsDriftAlert([], '2026-12', {
+      summaries: [
+        { key: 'misting_plan', planMinutes: 30, n: 12 },
+        { key: 'misting_plan', planMinutes: 50, n: 10 },
+      ],
+      rowsCount: 22,
     }))).toBe(true);
   });
 });
