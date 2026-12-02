@@ -286,4 +286,23 @@ describe("MobileEstimateRow send and booking-link actions", () => {
     openActions();
     expect(screen.queryByRole("button", { name: "Reopen + extend" })).not.toBeInTheDocument();
   });
+
+  it("shows inline 1-tap Send and Delete buttons on non-archived draft rows only", () => {
+    const onDeleteDraft = vi.fn();
+    renderRow({ estimate: { ...ESTIMATE, status: "draft", archivedAt: null }, onDeleteDraft });
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    const deleteBtn = screen.getByRole("button", { name: "Delete" });
+    expect(deleteBtn).not.toHaveClass("text-alert-fg");
+    fireEvent.click(deleteBtn);
+    expect(onDeleteDraft).toHaveBeenCalledWith(expect.objectContaining({ id: "estimate-1" }));
+
+    cleanup();
+    renderRow({ estimate: { ...ESTIMATE, status: "sent" }, onDeleteDraft });
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
+
+    cleanup();
+    renderRow({ estimate: { ...ESTIMATE, status: "draft", archivedAt: "2026-11-01T00:00:00Z" }, onDeleteDraft });
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+  });
 });
