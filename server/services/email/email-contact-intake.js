@@ -367,6 +367,15 @@ function buildLeadBackfillPatch(liveLead, parsed) {
   return patch;
 }
 
+async function backfillLeadBlankFieldsInTrx(trx, liveLead, email, parsed, opts = {}) {
+  if (!liveLead || !canBackfillExistingRecord(email, opts)) return liveLead;
+  if (!senderMatchesRecordAndExtraction(email, liveLead.email, parsed.extractedEmail)) return liveLead;
+  const patch = buildLeadBackfillPatch(liveLead, parsed);
+  if (!Object.keys(patch).length) return liveLead;
+  await trx('leads').where({ id: liveLead.id }).update({ ...patch, updated_at: new Date() });
+  return { ...liveLead, ...patch };
+}
+
 async function phoneBelongsToOtherCustomer(trx, phone, excludeCustomerId) {
   const digitsList = phoneMatchDigits(phone);
   if (!digitsList.length) return false;
@@ -455,5 +464,6 @@ module.exports = {
   senderMatchesRecordAndExtraction,
   canBackfillExistingRecord,
   buildLeadBackfillPatch,
+  backfillLeadBlankFieldsInTrx,
   backfillCustomerBlankFields,
 };

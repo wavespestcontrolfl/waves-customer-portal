@@ -13,9 +13,7 @@ const {
   stripAddressCommentary,
   parseExtractedAddressFields,
   pickSecondaryContact,
-  senderMatchesRecordAndExtraction,
-  canBackfillExistingRecord,
-  buildLeadBackfillPatch,
+  backfillLeadBlankFieldsInTrx,
   backfillCustomerBlankFields,
 } = require('./email-contact-intake');
 
@@ -967,11 +965,11 @@ async function handleLeadInquiry(email, classification) {
   if (existingLead) {
     let effectiveLead = existingLead;
     let linkedCustomerId = existingLead.customer_id || null;
-    const backfillAllowed = canBackfillExistingRecord(email, {
+    const backfillOpts = {
       automatedSender,
       confidence: classification.confidence,
       minConfidence: leadMinConfidence(),
-    });
+    };
     await db.transaction(async (trx) => {
       // Serialize retries on the lead and re-check the match before either
       // row is written. A lead closed/deleted after the lookup must not gain
@@ -1016,20 +1014,10 @@ async function handleLeadInquiry(email, classification) {
       }
 
       linkedCustomerId = liveLead.customer_id || null;
-      if (backfillAllowed && senderMatchesRecordAndExtraction(email, liveLead.email, extracted.email)) {
-        const leadPatch = buildLeadBackfillPatch(liveLead, parsedContact);
-        if (Object.keys(leadPatch).length) {
-          await trx('leads').where({ id: liveLead.id }).update({ ...leadPatch, updated_at: new Date() });
-          effectiveLead = { ...liveLead, ...leadPatch };
-        }
-      }
+      effectiveLead = await backfillLeadBlankFieldsInTrx(trx, liveLead, email, parsedContact, backfillOpts);
     });
     if (linkedCustomerId) {
-      await backfillCustomerBlankFields(linkedCustomerId, email, parsedContact, {
-        automatedSender,
-        confidence: classification.confidence,
-        minConfidence: leadMinConfidence(),
-      });
+      await backfillCustomerBlankFields(linkedCustomerId, email, parsedContact, backfillOpts);
     }
     // A follow-up email often supplies exactly what the first lacked (phone,
     // address, concrete service) — behind the gate, try the same draft path
