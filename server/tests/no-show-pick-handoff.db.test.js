@@ -150,11 +150,14 @@ postgres('the no-show detector reads the pick-a-day hand-off text as the newest 
   });
 
   test('a time the customer picked after the hand-off freezes the visit again', async () => {
+    const { etDateString } = require('../utils/datetime-et');
     const told = require('../services/auto-dispatch/told-visits');
     const { visitId } = await seedVisit();
     await handOffText(visitId, 6 * 60);
+    const pickedAt = new Date(Date.now() + 4 * 24 * 3600 * 1000);
+    await knex('scheduled_services').where({ id: visitId }).update({ scheduled_date: etDateString(pickedAt) });
     await sendText(visitId, { purpose: 'appointment_confirmation', minutesAgo: 5 * 60,
-      metadata: { rendered_slot_ms: Date.now() + 4 * 24 * 3600 * 1000 } });
+      metadata: { rendered_slot_ms: pickedAt.getTime() } });
     expect((await told.loadToldVisitIds(knex, [visitId], new Date(), { anyPromise: true })).has(visitId)).toBe(true);
     await expect(nightMoveCheck(visitId)).rejects.toThrow(/already told/);
   });
