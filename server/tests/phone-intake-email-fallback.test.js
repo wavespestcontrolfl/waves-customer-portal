@@ -318,3 +318,35 @@ describe('twilio_failure lead lookup and email fallback', () => {
     expect(transient.body).not.toContain('Email fallback:');
   });
 });
+
+describe('findAccountByContact country-aware phone matching', () => {
+  test('international and trunk-zero phones use exact full-digit matching, never last-10 LIKE suffix', async () => {
+    const { findAccountByContact } = require('../routes/admin-customers');
+    const whereRaws = [];
+    const trx = jest.fn(() => {
+      const q = {
+        whereRaw: jest.fn((sql, bindings) => { whereRaws.push([sql, bindings]); return q; }),
+        whereNull: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        first: jest.fn().mockResolvedValue(null),
+      };
+      return q;
+    });
+
+    await findAccountByContact(trx, { phone: '+442079460958', exactUsPhone: true });
+    expect(whereRaws[0]).toEqual([
+      "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ?",
+      ['442079460958'],
+    ]);
+
+    await findAccountByContact(trx, { phone: '07700900123', exactUsPhone: true });
+    expect(whereRaws[1]).toEqual([
+      "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ?",
+      ['07700900123'],
+    ]);
+
+    await findAccountByContact(trx, { phone: '+12079460958', exactUsPhone: true });
+    expect(whereRaws[2][0]).toContain("IN (?, ?) AND (TRIM(COALESCE(phone, '')) NOT LIKE '+%' OR TRIM(COALESCE(phone, '')) LIKE '+1%')");
+    expect(whereRaws[2][1]).toEqual(['2079460958', '12079460958']);
+  });
+});

@@ -548,6 +548,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
         lastName,
         phone: phoneFormatted,
         email: email || null,
+        exactUsPhone: true,
       });
       const [newCust] = await db('customers').insert({
         account_id: account.accountId,
