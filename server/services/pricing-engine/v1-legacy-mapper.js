@@ -563,6 +563,30 @@ function lawnMinimumStampFields(lawnLI) {
   };
 }
 
+function termiteLegacyExtras(tbLI) {
+  if (!tbLI) return {};
+  const mappedPlan = tbLI.plan === 'annual_protection' || tbLI.plan === 'annual_monitoring';
+  return {
+    plan: tbLI.plan || 'quarterly',
+    ...(mappedPlan ? {
+      ...(tbLI.planLabel ? { planLabel: tbLI.planLabel } : {}),
+      ...(tbLI.planTerms ? { planTerms: tbLI.planTerms } : {}),
+      setupFee: tbLI.setup?.price ?? null,
+      setupPerStation: tbLI.setup?.perStation ?? null,
+      annualFee: tbLI.annualFee ?? null,
+      visitsPerYear: tbLI.visitsPerYear,
+    } : {}),
+  };
+}
+
+function termiteServiceRowExtras(tbLI) {
+  if (tbLI?.plan !== 'annual_monitoring') return {};
+  return {
+    plan: 'annual_monitoring',
+    detail: 'Annual station protection (1 annual inspection + quick check on bundled pest visits; signed retreatment-only PDF)',
+  };
+}
+
 function mapV1ToLegacyShape(v1Result) {
   const R = {};
   const lineItems = v1Result.lineItems || [];
@@ -864,17 +888,9 @@ function mapV1ToLegacyShape(v1Result) {
       // (estimate-tree-shrub-knob-replay#termiteKnobSignalForReplay reads it back).
       pricingKnobs: tbLI.pricingKnobs || null,
       materialCostSource: tbLI.materialCostSource || null,
-      // Program shape (ruling A-1 = P1): 'annual_protection' carries the
-      // setup fee + annual fee the customer surfaces render as one block.
-      plan: tbLI.plan || 'quarterly',
-      ...(tbLI.plan === 'annual_protection' ? {
-        planLabel: tbLI.planLabel || null,
-        planTerms: tbLI.planTerms || null,
-        setupFee: tbLI.setup?.price ?? null,
-        setupPerStation: tbLI.setup?.perStation ?? null,
-        annualFee: tbLI.annualFee ?? null,
-        visitsPerYear: tbLI.visitsPerYear,
-      } : {}),
+      // Program shape: 'annual_protection' (gated full plan) or
+      // 'annual_monitoring' (lightweight annual monitoring, owner 2026-12-02).
+      ...termiteLegacyExtras(tbLI),
     };
   }
 
@@ -995,6 +1011,7 @@ function mapV1ToLegacyShape(v1Result) {
     const tbLegacyDiscount = tbLI.legacyTermiteBaitPercentDiscount === true;
     svcAdd('Termite Bait', tbLI, {
       service: 'termite_bait',
+      ...termiteServiceRowExtras(tbLI),
       countsTowardWaveGuardTier: true,
       waveGuardTierEligible: true,
       discountable: tbLegacyDiscount,

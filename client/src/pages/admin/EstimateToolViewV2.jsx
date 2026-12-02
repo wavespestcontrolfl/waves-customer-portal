@@ -2001,6 +2001,83 @@ function FirstVisitDiscountControl({
   );
 }
 
+function hydratedTermitePlanFields(d) {
+  if (!d?.inputs || d.inputs.termitePlan !== undefined) return {};
+  if (!d.inputs.svcTermiteBait && !d.result?.results?.tmBait) return {};
+  return { termitePlan: d.result?.results?.tmBait?.plan || "quarterly" };
+}
+
+function buildTermiteGenerateOptions(form, termiteRentalAvailable) {
+  const isComm = isCommercialEstimateInput(form);
+  const plan = !isComm ? (form.termitePlan || "annual_monitoring") : undefined;
+  return {
+    ...(plan ? { termitePlan: plan } : {}),
+    termiteBondTerm: plan === "annual_monitoring" ? "none" : (form.termiteBondTerm || "none"),
+    termiteOwnership: (plan !== "annual_monitoring" && termiteRentalAvailable && form.termiteOwnership === "rent") ? "rent" : "own",
+  };
+}
+
+function termiteBaitCardDisplay(tmBait, fmtInt) {
+  const tmSys = tmBait.selectedSystem === "advance" ? "advance" : "trelona";
+  const isAnnualMon = tmBait.plan === "annual_monitoring";
+  const installPrice = isAnnualMon ? (tmBait.setupFee ?? tmBait.ti) : (tmSys === "advance" ? tmBait.ai : tmBait.ti);
+  const tmMon = tmBait.monMonthly ?? tmBait.bmo;
+  const tmAnnualFee = tmBait.annualFee ?? Math.round((tmMon ?? 0) * 12);
+  return {
+    installPrice,
+    name: tmSys === "advance" ? "Advance (legacy)" : (isAnnualMon ? "Trelona (Annual)" : "Trelona"),
+    detail: isAnnualMon
+      ? `${fmtInt(installPrice)} setup | ${tmBait.sta} stations | 1 annual check + bundled pest-visit check`
+      : `${fmtInt(installPrice)} install | ${tmBait.sta} stations | $${tmMon}/mo station check`,
+    price: isAnnualMon ? `${fmtInt(tmAnnualFee)}/yr` : `$${Math.round((tmMon ?? 0) * 3)}/app`,
+    footer: isAnnualMon
+      ? "Setup fee is one-time (Waves-owned stations); send signed retreatment-only PDF by hand"
+      : "Install cost is a one-time setup fee, not a recurring charge",
+  };
+}
+
+function TermiteResidentialControls({ form, termiteRentalAvailable }) {
+  if (isCommercialEstimateInput(form)) return null;
+  const showQuarterlyRiders = form.termitePlan !== "annual_monitoring";
+  return (
+    <>
+      <Field label="Plan" id="estimate-termitePlan" className="mb-4">
+        <SelectV2
+          k="termitePlan"
+          options={[
+            { value: "annual_monitoring", label: "Annual Protection (recommended)" },
+            { value: "quarterly", label: "Quarterly Checks (legacy)" },
+          ]}
+        />
+      </Field>
+      {showQuarterlyRiders && (
+        <Field label="Bond (warranty)" id="estimate-termiteBondTerm" className="mb-4">
+          <SelectV2
+            k="termiteBondTerm"
+            options={[
+              { value: "none", label: "No bond" },
+              { value: "1yr", label: "1-Year term" },
+              { value: "5yr", label: "5-Year term" },
+              { value: "10yr", label: "10-Year term" },
+            ]}
+          />
+        </Field>
+      )}
+      {showQuarterlyRiders && termiteRentalAvailable && (
+        <Field label="Stations" id="estimate-termiteOwnership" className="mb-4">
+          <SelectV2
+            k="termiteOwnership"
+            options={[
+              { value: "own", label: "Purchased" },
+              { value: "rent", label: "Rented" },
+            ]}
+          />
+        </Field>
+      )}
+    </>
+  );
+}
+
 export default function EstimateToolViewV2({
   initialLeadId = "",
   initialCustomerId = "",
@@ -2265,6 +2342,7 @@ export default function EstimateToolViewV2({
     // API still accepts.
     termiteBaitSystem: "trelona",
     termiteMonitoringTier: "basic",
+    termitePlan: "annual_monitoring",
     termiteBondTerm: "none",
     termiteOwnership: "own",
     termiteScope: "bait_monitoring_no_warranty",
@@ -2697,6 +2775,8 @@ export default function EstimateToolViewV2({
     return {
           ...buildDefaultEstimateForm(),
           ...(d.inputs || {}),
+          // Preserve legacy quarterly cadence on saved drafts that predate termitePlan.
+          ...hydratedTermitePlanFields(d),
           // A saved retired T&S program (4x light) is seeded as 6x so the
           // Program picker shows exactly what will be submitted.
           ...(d.inputs && d.inputs.tsTier !== undefined
@@ -5144,13 +5224,7 @@ export default function EstimateToolViewV2({
         thatchMeasurementSource: form.thatchMeasurementSource || "manual",
         termiteBaitSystem: form.termiteBaitSystem || "trelona",
         termiteMonitoringTier: form.termiteMonitoringTier || "basic",
-        termiteBondTerm: form.termiteBondTerm || "none",
-        // Hard floor to purchase when the server has not advertised the
-        // rental feature: a prefilled/edited draft or a gate flipped OFF
-        // mid-session can still carry termiteOwnership='rent' in form state
-        // after the control stops rendering, and sending that would quote a
-        // rental the engine will reprice as a purchase.
-        termiteOwnership: (termiteRentalAvailable && form.termiteOwnership === "rent") ? "rent" : "own",
+        ...buildTermiteGenerateOptions(form, termiteRentalAvailable),
         termiteBaitComplexity: form.termiteBaitComplexity || "",
         termiteScope: form.termiteScope || "bait_monitoring_no_warranty",
         termiteFootprintSqFt,
@@ -5957,6 +6031,7 @@ export default function EstimateToolViewV2({
       termiteBaitComplexity: "",
       termiteBaitSystem: "trelona",
       termiteMonitoringTier: "basic",
+      termitePlan: "annual_monitoring",
       termiteBondTerm: "none",
       termiteOwnership: "own",
       termiteScope: "bait_monitoring_no_warranty",
@@ -8317,49 +8392,7 @@ export default function EstimateToolViewV2({
                             ]}
                           />
                         </Field>
-                        {/* System + Monitoring selects removed (owner
-                            2026-07-28): the menu is Trelona-only at its
-                            label 15-ft spacing, and the station check is
-                            bracket-priced by station count — no tiers.
-                            Advance stays priceable in the engine for
-                            replaying old estimates; the form always sends
-                            trelona/basic for new quotes. */}
-                        {/* Residential bond rider (owner 2026-07-20): fixed
-                            quarterly warranty rate per term, priced by the
-                            engine — labels stay term-only so a DB rate change
-                            never strands a stale price here. Commercial keeps
-                            the manual-quote scope split below. */}
-                        {!isCommercialEstimateInput(form) && (
-                          <Field label="Bond (warranty)" id="estimate-termiteBondTerm" className="mb-4">
-                            <SelectV2
-                              k="termiteBondTerm"
-                              options={[
-                                { value: "none", label: "No bond" },
-                                { value: "1yr", label: "1-Year term" },
-                                { value: "5yr", label: "5-Year term" },
-                                { value: "10yr", label: "10-Year term" },
-                              ]}
-                            />
-                          </Field>
-                        )}
-                        {/* Station ownership (owner 2026-07-26): rental drops
-                            the one-time install and recovers it as a per-
-                            application uplift on the quarterly check. Amount
-                            comes from the engine (pricing_config.termite_rental),
-                            so no rate is spelled out here. Residential only —
-                            commercial routes hardware through the manual-quote
-                            scope split below. */}
-                        {!isCommercialEstimateInput(form) && termiteRentalAvailable && (
-                          <Field label="Stations" id="estimate-termiteOwnership" className="mb-4">
-                            <SelectV2
-                              k="termiteOwnership"
-                              options={[
-                                { value: "own", label: "Purchased" },
-                                { value: "rent", label: "Rented" },
-                              ]}
-                            />
-                          </Field>
-                        )}
+                        <TermiteResidentialControls form={form} termiteRentalAvailable={termiteRentalAvailable} />
                       </div>
                       {/* Scope-split is commercial-only — the residential termite
                           pricer ignores termiteScope, so hide it there to avoid a
@@ -10145,33 +10178,19 @@ export default function EstimateToolViewV2({
                                       (server adapter exposes monMonthly;
                                       bmo is the legacy fallback name). */}
                                   {(() => {
-                                    const tmSys =
-                                      R.tmBait.selectedSystem === "advance"
-                                        ? "advance"
-                                        : "trelona";
-                                    const tmInstallPrice =
-                                      tmSys === "advance"
-                                        ? R.tmBait.ai
-                                        : R.tmBait.ti;
-                                    const tmMon =
-                                      R.tmBait.monMonthly ?? R.tmBait.bmo;
-                                    return tmInstallPrice != null ? (
+                                    const card = termiteBaitCardDisplay(R.tmBait, fmtInt);
+                                    return card.installPrice != null ? (
                                       <TierRowV2
-                                        name={
-                                          tmSys === "advance"
-                                            ? "Advance (legacy)"
-                                            : "Trelona"
-                                        }
-                                        detail={`${fmtInt(tmInstallPrice)} install | ${R.tmBait.sta} stations | $${tmMon}/mo station check`}
-                                        price={`$${Math.round((tmMon ?? 0) * 3)}/app`}
+                                        name={card.name}
+                                        detail={card.detail}
+                                        price={card.price}
                                         recommended
                                       />
                                     ) : null;
                                   })()}{" "}
                                 </TierGridV2>{" "}
                                 <div className="text-14 text-ink-secondary mt-1">
-                                  Install cost is a one-time setup fee, not a
-                                  recurring charge
+                                  {termiteBaitCardDisplay(R.tmBait, fmtInt).footer}
                                 </div>{" "}
                               </>
                             )}

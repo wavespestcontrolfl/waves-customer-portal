@@ -463,8 +463,8 @@ describe('buildEstimatePricingAudit v2 quote provenance', () => {
     });
     const tb = audit.lines.find((l) => l.serviceKey === 'termite_bait');
     expect(tb.cogs.status).toBe('explicit');
-    // 15 stations on the live 12-min reporting drive basis: 4 × $50.75 labor + $67.62 cartridges + $12.69 reserve.
-    expect(tb.cogs.estimatedCost).toBeCloseTo(283.30, 1);
+    // 15 stations on the live 2.4 min/sta + 12-min reporting drive basis: 4 × $28.00 labor + $67.62 cartridges + $7.00 reserve.
+    expect(tb.cogs.estimatedCost).toBeCloseTo(186.62, 1);
   });
 
   test('a CLIENT_FALLBACK annual-plan termite row is costed at its stored ONE visit, not four', async () => {
@@ -479,8 +479,8 @@ describe('buildEstimatePricingAudit v2 quote provenance', () => {
     });
     const tb = audit.lines.find((l) => l.serviceKey === 'termite_bait');
     expect(tb.cogs.status).toBe('explicit');
-    // 1 × $50.75 labor + $67.62 cartridges + $12.69 reserve — no phantom visits.
-    expect(tb.cogs.estimatedCost).toBeCloseTo(131.05, 1);
+    // 1 × $28.00 labor + $67.62 cartridges + $7.00 reserve — no phantom visits.
+    expect(tb.cogs.estimatedCost).toBeCloseTo(102.62, 1);
   });
 
   test('an enabled-but-empty proposal falls through to the engine lines', async () => {

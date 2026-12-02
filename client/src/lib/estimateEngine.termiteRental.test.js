@@ -205,4 +205,39 @@ describe("termite station rental — client fallback engine", () => {
     expect(calculateEstimate(termiteInput({ termiteOwnership: "RENT" })).results.tmBait.ownership)
       .toBe("rent");
   });
+
+  it("prices annual_monitoring at $30/sta setup and $249/$299/$349/yr without rental or bond", () => {
+    // 2,000 sf standard perimeter -> 15 Trelona stations: $450 setup + $299/yr.
+    const annual = calculateEstimate(termiteInput({
+      homeSqFt: 2000,
+      termiteBaitComplexity: "standard",
+      termiteBaitSystem: "trelona",
+      termitePlan: "annual_monitoring",
+      termiteOwnership: "rent",
+      termiteBondTerm: "1yr",
+    }));
+    expect(annual.results.tmBait).toMatchObject({
+      plan: "annual_monitoring",
+      sta: 15,
+      ti: 450,
+      setupFee: 450,
+      setupPerStation: 30,
+      annualFee: 299,
+      visitsPerYear: 1,
+      ownership: "own",
+      stationsOwnedBy: "waves",
+    });
+    expect(annual.results.tmBait.stationRental).toBeUndefined();
+    expect(annual.results.tmBond).toBeUndefined();
+    expect(annual.oneTime.total).toBe(450);
+    expect(annual.recurring.annualTotal).toBe(299);
+    expect(annual.recurring.services).toHaveLength(1);
+    expect(annual.recurring.services[0]).toMatchObject({
+      service: "termite_bait",
+      plan: "annual_monitoring",
+      visitsPerYear: 1,
+      perTreatment: 299,
+      annual: 299,
+    });
+  });
 });

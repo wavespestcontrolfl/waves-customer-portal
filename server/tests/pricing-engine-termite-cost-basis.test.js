@@ -66,14 +66,14 @@ describe('termite station cost basis (plan §A1)', () => {
       cartridgesPerStation: 2,
       cartridgeReplacementRate: 0.33,
       followUpVisitReserve: 0.25,
-      serviceMinutesPerVisit: 87, // 15 × 5 + 12 reporting drive
+      serviceMinutesPerVisit: 48, // 15 × 2.4 + 12 reporting drive
       serviceVisitsPerYear: 4,
       installMaterial: 450,
     });
-    // 30 cartridges × 33% × $6.83 = $67.62; 87 min at $35/hr = $50.75/visit
+    // 30 cartridges × 33% × $6.83 = $67.62; 48 min at $35/hr = $28.00/visit
     expect(li.costs.cartridgeReplacementAnnual).toBe(67.62);
-    expect(li.costs.serviceLaborPerVisit).toBe(50.75);
-    expect(li.costs.followUpReserveAnnual).toBe(12.69);
+    expect(li.costs.serviceLaborPerVisit).toBe(28);
+    expect(li.costs.followUpReserveAnnual).toBe(7);
     expect(li.costs.annualTotal).toBeCloseTo(li.costs.serviceLaborAnnual + li.costs.cartridgeReplacementAnnual + li.costs.followUpReserveAnnual, 1);
     // The cost model never touches the price: monitoring stays on the bracket.
     expect(li.monitoring.annual).toBe(288);
@@ -512,5 +512,102 @@ describe('reporting drive time never moves customer-facing prices (owner 2026-12
     expect(snapshotPrices()).toEqual(at12);
     constants.GLOBAL.REPORTING_DRIVE_MINUTES = 30;
     expect(snapshotPrices()).toEqual(at12);
+  });
+});
+
+describe('lightweight annual_monitoring plan (owner 2026-12-02)', () => {
+  const prevPlanGate = process.env.GATE_TERMITE_ANNUAL_PLAN;
+  const prevCancelGate = process.env.GATE_CANCEL_FLOW_V2;
+  const prevRentalGate = process.env.GATE_TERMITE_STATION_RENTAL;
+  beforeEach(() => {
+    delete process.env.GATE_TERMITE_ANNUAL_PLAN;
+    delete process.env.GATE_CANCEL_FLOW_V2;
+    process.env.GATE_TERMITE_STATION_RENTAL = 'true';
+  });
+  afterEach(() => {
+    restoreTermite();
+    if (prevPlanGate === undefined) delete process.env.GATE_TERMITE_ANNUAL_PLAN;
+    else process.env.GATE_TERMITE_ANNUAL_PLAN = prevPlanGate;
+    if (prevCancelGate === undefined) delete process.env.GATE_CANCEL_FLOW_V2;
+    else process.env.GATE_CANCEL_FLOW_V2 = prevCancelGate;
+    if (prevRentalGate === undefined) delete process.env.GATE_TERMITE_STATION_RENTAL;
+    else process.env.GATE_TERMITE_STATION_RENTAL = prevRentalGate;
+  });
+
+  test.each([
+    [900, 10, 300, 249],
+    [2000, 15, 450, 299],
+    [3500, 20, 600, 349],
+  ])('prices %s sf (%s stations) at $%s setup + $%s/yr with GATE_TERMITE_ANNUAL_PLAN off and ignores rental', (homeSqFt, stations, setup, annual) => {
+    const est = generateEstimate({
+      homeSqFt,
+      stories: 1,
+      lotSqFt: 8000,
+      propertyType: 'single_family',
+      services: { termite: { system: 'trelona', plan: 'annual_monitoring', ownership: 'rent' } },
+    });
+    const tb = est.lineItems.find((l) => l.service === 'termite_bait');
+    expect(tb).toMatchObject({
+      plan: 'annual_monitoring',
+      stations,
+      visitsPerYear: 1,
+      perApp: annual,
+      ownership: 'own',
+      stationsOwnedBy: 'waves',
+    });
+    expect(tb.installation).toMatchObject({ kind: 'setup', price: setup });
+    expect(est.lineItems.some((l) => l.service === 'termite_station_rental')).toBe(false);
+    expect(est.summary.recurringAnnualAfterDiscount).toBe(annual);
+    const mapped = mapV1ToLegacyShape(est);
+    expect(mapped.results.tmBait).toMatchObject({
+      plan: 'annual_monitoring',
+      sta: stations,
+      setupFee: setup,
+      annualFee: annual,
+      visitsPerYear: 1,
+    });
+    expect(mapped.recurring.services.find((s) => s.service === 'termite_bait')).toMatchObject({
+      plan: 'annual_monitoring',
+      visitsPerYear: 1,
+      perTreatment: annual,
+    });
+  });
+
+  test('replays a stored annual_monitoring snapshot verbatim even when constants change, while omitted plan stays quarterly', () => {
+    const est = generateEstimate({
+      homeSqFt: 2000,
+      stories: 1,
+      lotSqFt: 8000,
+      propertyType: 'single_family',
+      services: { termite: { system: 'trelona', plan: 'annual_monitoring' } },
+    });
+    const mapped = mapV1ToLegacyShape(est);
+    const signal = replay.termiteKnobSignalForReplay({ result: mapped });
+    expect(signal).toMatchObject({ plan: 'annual_monitoring', setupPerStation: 30, annualBase: 249, annualStep: 50 });
+
+    constants.TERMITE.annualPlan.setupPerStation = 50;
+    constants.TERMITE.annualPlan.annualBase = 399;
+    const replayed = generateEstimate({
+      homeSqFt: 2000,
+      stories: 1,
+      lotSqFt: 8000,
+      propertyType: 'single_family',
+      termitePricingKnobs: signal,
+      services: { termite: { system: 'trelona', plan: 'annual_monitoring' } },
+    });
+    const tb = replayed.lineItems.find((l) => l.service === 'termite_bait');
+    expect(tb.installation.price).toBe(450);
+    expect(tb.monitoring.annual).toBe(299);
+
+    const omittedPlan = generateEstimate({
+      homeSqFt: 2000,
+      stories: 1,
+      lotSqFt: 8000,
+      propertyType: 'single_family',
+      services: { termite: { system: 'trelona' } },
+    }).lineItems.find((l) => l.service === 'termite_bait');
+    expect(omittedPlan.plan).toBe('quarterly');
+    expect(omittedPlan.visitsPerYear).toBe(4);
+    expect(omittedPlan.monitoring.annual).toBe(288);
   });
 });

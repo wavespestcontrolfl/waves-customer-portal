@@ -5441,6 +5441,22 @@ function roofStyleFields(options) {
   return { roofStyle: style, barrelEaveFt };
 }
 
+function buildTermiteServiceInput(o, measurements) {
+  const plan = String(o.termitePlan || '').toLowerCase();
+  return {
+    system: o.termiteBaitSystem || 'trelona',
+    monitoringTier: o.termiteMonitoringTier || 'basic',
+    ...(o.termiteBaitComplexity ? { complexity: o.termiteBaitComplexity } : {}),
+    ...(plan !== 'annual_monitoring' && o.termiteBondTerm && o.termiteBondTerm !== 'none'
+      ? { bondTerm: o.termiteBondTerm }
+      : {}),
+    ...(String(o.termiteOwnership || '').toLowerCase() === 'rent' ? { ownership: 'rent' } : {}),
+    ...(plan === 'annual_protection' || plan === 'annual_monitoring' ? { plan } : {}),
+    ...(o.termiteScope ? { scope: o.termiteScope } : {}),
+    measurements,
+  };
+}
+
 function translateV2CallToV1Input(profile, selectedServices, options) {
   const p = profile || {};
   const o = options || {};
@@ -5824,29 +5840,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     };
   }
   if (sel.has('TERMITE_BAIT')) {
-    services.termite = {
-      // Trelona-only menu default (owner 2026-07-28); explicit legacy
-      // values still replay as sent.
-      system: o.termiteBaitSystem || 'trelona',
-      monitoringTier: o.termiteMonitoringTier || 'basic',
-      ...(o.termiteBaitComplexity ? { complexity: o.termiteBaitComplexity } : {}),
-      // Residential bond rider (owner 2026-07-20): 1yr/5yr/10yr adds the
-      // fixed quarterly warranty rate as its own recurring line; 'none'/''
-      // omits it. Replays on re-price via engineInputs like the rest.
-      ...(o.termiteBondTerm && o.termiteBondTerm !== 'none' ? { bondTerm: o.termiteBondTerm } : {}),
-      // Station ownership (owner 2026-07-26): 'rent' drops the one-time
-      // install charge and adds the amortized recovery as its own recurring
-      // line; anything else (incl. absent) is outright purchase, the
-      // pre-existing behavior. Replays on re-price via engineInputs.
-      ...(String(o.termiteOwnership || '').toLowerCase() === 'rent' ? { ownership: 'rent' } : {}),
-      // Annual protection plan (ruling A-1 = P1; GATE_TERMITE_ANNUAL_PLAN):
-      // the engine ignores it while dark. Replays via engineInputs.
-      ...(String(o.termitePlan || '').toLowerCase() === 'annual_protection' ? { plan: 'annual_protection' } : {}),
-      // Liability scope-split (bond/warranty/install → manual quote); admin-set.
-      // Persisted in engineInputs.services.termite so it replays on re-price.
-      ...(o.termiteScope ? { scope: o.termiteScope } : {}),
-      measurements: termiteBaitMeasurements,
-    };
+    services.termite = buildTermiteServiceInput(o, termiteBaitMeasurements);
   }
   if (sel.has('RODENT_BAIT')) services.rodentBait = {};
 
