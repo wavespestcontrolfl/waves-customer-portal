@@ -13,6 +13,12 @@ const mockHold = { isEnabled: jest.fn(() => false), holdForPanel: jest.fn(() => 
 jest.mock('../services/call-hold', () => mockHold);
 const mockCopilot = { buildLiveCallCopilot: jest.fn(() => Promise.resolve(null)) };
 jest.mock('../services/live-call-copilot', () => mockCopilot);
+const mockActions = {
+  bookLiveCallSlot: jest.fn(async () => ({ status: 201, json: { service: { id: 'svc-1' } } })),
+  previewLiveCallEstimate: jest.fn(async () => ({ status: 200, json: { id: 'est-1' } })),
+  sendLiveCallEstimate: jest.fn(async () => ({ status: 200, json: { sent: true } })),
+};
+jest.mock('../services/live-call-copilot-actions', () => mockActions);
 
 let mockRole = 'admin';
 jest.mock('../middleware/admin-auth', () => ({
@@ -29,6 +35,7 @@ const router = require('../routes/admin-call-recordings');
 
 function withServer(fn) {
   const app = express();
+  app.use(express.json());
   app.use('/admin/call-recordings', router);
   app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
   const server = app.listen(0);
@@ -347,6 +354,56 @@ describe('GET /admin/call-recordings/live', () => {
       const res = await fetch(`${base}/admin/call-recordings/live`);
       expect(res.status).toBe(500);
       expect((await res.json()).error).toBe('db down');
+    });
+  });
+});
+
+describe('Moonshot 2 inline book & estimate endpoints (/live/:id/book, /live/:id/estimate/:estimateId/*)', () => {
+  const ID = row(1).id;
+  const EST_ID = '00000000-0000-4000-8000-000000000099';
+
+  test('blocks non-admin roles with 403 and rejects invalid UUIDs with 400', async () => {
+    mockRole = 'technician';
+    await withServer(async (base) => {
+      expect((await fetch(`${base}/admin/call-recordings/live/${ID}/book`, { method: 'POST', body: '{}' })).status).toBe(403);
+      expect((await fetch(`${base}/admin/call-recordings/live/${ID}/estimate/${EST_ID}/send-preview`)).status).toBe(403);
+      expect((await fetch(`${base}/admin/call-recordings/live/${ID}/estimate/${EST_ID}/send`, { method: 'POST', body: '{}' })).status).toBe(403);
+    });
+    mockRole = 'admin';
+    await withServer(async (base) => {
+      expect((await fetch(`${base}/admin/call-recordings/live/not-a-uuid/book`, { method: 'POST' })).status).toBe(400);
+      expect((await fetch(`${base}/admin/call-recordings/live/${ID}/estimate/bad-uuid/send-preview`)).status).toBe(400);
+    });
+  });
+
+  test('delegates admin live booking and estimate preview/send to live-call-copilot-actions', async () => {
+    await withServer(async (base) => {
+      const bookRes = await fetch(`${base}/admin/call-recordings/live/${ID}/book`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: '2026-12-03', windowStart: '10:00', serviceType: 'One-Time Pest Control Service' }),
+      });
+      expect(bookRes.status).toBe(201);
+      expect(mockActions.bookLiveCallSlot).toHaveBeenCalledWith(expect.objectContaining({
+        callId: ID,
+        actor: expect.objectContaining({ technicianId: 'tech-1' }),
+      }));
+
+      const prevRes = await fetch(`${base}/admin/call-recordings/live/${ID}/estimate/${EST_ID}/send-preview`);
+      expect(prevRes.status).toBe(200);
+      expect(mockActions.previewLiveCallEstimate).toHaveBeenCalledWith({ callId: ID, estimateId: EST_ID });
+
+      const sendRes = await fetch(`${base}/admin/call-recordings/live/${ID}/estimate/${EST_ID}/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sendMethod: 'both' }),
+      });
+      expect(sendRes.status).toBe(200);
+      expect(mockActions.sendLiveCallEstimate).toHaveBeenCalledWith({
+        callId: ID,
+        estimateId: EST_ID,
+        body: { sendMethod: 'both' },
+      });
     });
   });
 });

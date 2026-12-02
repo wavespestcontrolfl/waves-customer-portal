@@ -320,6 +320,94 @@ describe("LiveCallPanelV2", () => {
       .toBe("/admin/dispatch?tab=schedule&book=1&customer=cust-1");
   });
 
+  it("renders battlecards and Moonshot 2 inline 1-click booking, flex booking, and draft quote preview/send when actions_enabled is true", async () => {
+    const activeCall = {
+      ...call(lines(2)),
+      copilot: {
+        actions_enabled: true,
+        action_context: {
+          customer_id: "cust-1",
+          customer_name: "Casey Sample",
+          address: "123 Maplewood Rd, Bradenton, 34202",
+          property_id: "prop-1",
+          property_ambiguous: false,
+          is_commercial: false,
+          service_id: "svc-1",
+          service_type: "One-Time Pest Control Service",
+          service_interest: "One-Time Pest Control Service",
+          open_estimate_id: "est-draft-9",
+          open_estimate_status: "draft",
+        },
+        route_slot_options: [
+          { date: "2026-12-02", window_start: "09:00", window_end: "10:00", technician_id: "tech-1", label: "Wed Dec 2 at 9 AM" },
+        ],
+        battlecards: [
+          { key: "pet_safety", title: "Pets & Family Safety", script: "Once dry (about 30–60 min), treated areas are ready for normal family and pet use; we follow label directions." },
+        ],
+        checklist: [{ key: "time_preference", label: "Time Preference", ok: false }],
+      },
+    };
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).endsWith("/live")) return answer([activeCall]);
+      if (String(url).endsWith("/book")) return { ok: true, status: 201, json: async () => ({ service: { scheduled_date: "2026-12-02", window_start: "09:00" } }) };
+      if (String(url).includes("/send-preview")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: "est-draft-9",
+            customerName: "Casey Sample",
+            customerEmail: "casey@example.com",
+            customerPhone: "+19415550101",
+            address: "123 Maplewood Rd, Bradenton, 34202",
+            editVersion: "v1",
+            messageVersion: "mv1",
+            messages: { email: { subject: "Your Waves Quote" } },
+          }),
+        };
+      }
+      if (String(url).endsWith("/send")) return { ok: true, status: 200, json: async () => ({ sent: true }) };
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<LiveCallPanelV2 />);
+    await flush();
+
+    expect(screen.getByTestId("live-call-battlecards")).toHaveTextContent("Once dry");
+
+    // 1. Inline exact slot confirm-and-book
+    fireEvent.click(screen.getByRole("button", { name: "Book Wed Dec 2 at 9 AM" }));
+    expect(screen.getByTestId("live-call-inline-book")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Confirm & Book" }));
+    });
+    await flush();
+    expect(screen.getByTestId("live-call-book-success")).toHaveTextContent("Booked 2026-12-02 at 09:00");
+
+    // 2. Flex-time range booking panel
+    fireEvent.click(screen.getByTestId("live-call-flex-book-toggle"));
+    expect(screen.getByTestId("live-call-flex-book")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Find & Book Best Slot" }));
+    });
+    await flush();
+    const bookCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/book"));
+    expect(bookCalls).toHaveLength(2);
+    expect(JSON.parse(bookCalls[1][1].body)).toMatchObject({ flexMode: true, serviceType: "One-Time Pest Control Service" });
+
+    // 3. Inline draft quote preview + send
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("live-call-inline-quote-preview"));
+    });
+    await flush();
+    expect(screen.getByTestId("live-call-quote-preview-panel")).toHaveTextContent("Subject: Your Waves Quote");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send Quote Now" }));
+    });
+    await flush();
+    expect(screen.getByTestId("live-call-quote-sent")).toHaveTextContent("Draft quote sent.");
+  });
+
   it("formats the running time as m:ss", () => {
     expect(elapsedLabel("2026-11-17T15:00:00.000Z", Date.parse("2026-11-17T15:57:05.000Z"))).toBe("57:05");
     expect(elapsedLabel("2026-11-17T15:03:00.000Z", NOW.getTime())).toBe("0:00");

@@ -9,6 +9,7 @@ jest.mock('../services/call-booking-catalog', () => ({
 const {
   buildLiveCallCopilot,
   matchCatalogPrices,
+  matchLiveBattlecards,
   buildCallChecklist,
   _test: { resetCaches, statesDifferentProperty, spokenLocationDiffers },
 } = require('../services/live-call-copilot');
@@ -672,6 +673,7 @@ describe('buildLiveCallCopilot (Caller Brief, Route Slots, Zero Paid Lookups, Fu
       db: fakeDb,
       now: new Date('2026-11-30T15:00:00Z'),
       isEnabled: () => true,
+      actionsEnabledFn: () => false,
       addressMatchesCustomer: () => true,
       booking: {
         loadBookingConfig: jest.fn().mockResolvedValue({ advance_days_min: 1, advance_days_max: 7, default_duration_minutes: 60 }),
@@ -680,6 +682,8 @@ describe('buildLiveCallCopilot (Caller Brief, Route Slots, Zero Paid Lookups, Fu
     });
 
     expect(result.brief.open_estimates[0].id).toBe('est-draft-7');
+    expect(result.actions_enabled).toBe(false);
+    expect(result.battlecards).toEqual([]);
     expect(result.route_slot_options).toEqual([
       { date: '2026-12-02', window_start: '09:00', label: 'Wednesday December 2 at 9 AM' },
       { date: '2026-12-03', window_start: '13:00', label: 'Thursday December 3 at 1 PM' },
@@ -690,10 +694,24 @@ describe('buildLiveCallCopilot (Caller Brief, Route Slots, Zero Paid Lookups, Fu
       customer_phone: '+19415550188',
       customer_email: 'casey@example.com',
       address: '123 Maplewood Rd, Bradenton, 34202',
+      property_id: 'prop-1',
+      property_ambiguous: false,
+      is_commercial: false,
       service_interest: 'Bee / Wasp Nest Removal',
+      service_id: 'svc-3',
+      service_type: 'Bee / Wasp Nest Removal',
+      service_key: 'bee_wasp_nest_removal',
+      service_duration_minutes: 45,
       open_estimate_id: 'est-draft-7',
       open_estimate_status: 'draft',
     });
+
+    // Deterministic objection/safety battlecards stay FL-compliant and capped at 2 cards.
+    const cards = matchLiveBattlecards('Is it safe for our dog and kids, and how much is a competitor price vs recurring?');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].key).toBe('pet_safety');
+    expect(cards[0].script).not.toMatch(/\byes,\s*safe\b|100%\s*safe|non[- ]?toxic/i);
+    expect(cards[0].script).toContain('Once dry');
 
     // When caller asked for a different timing window (`facts.when` / different `assist.times`),
     // mismatched default-range slot options are withheld so Book buttons never contradict live assist.

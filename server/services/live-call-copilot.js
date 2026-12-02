@@ -229,7 +229,7 @@ async function loadCustomerBundle(customerId, callId, conn, now) {
     safeRead('customer', () => conn('customers')
       .where({ id: customerId }).whereNull('deleted_at')
       .first(
-        'id', 'first_name', 'last_name', 'email', 'phone', 'pipeline_stage', 'waveguard_tier',
+        'id', 'first_name', 'last_name', 'email', 'phone', 'account_type', 'pipeline_stage', 'waveguard_tier',
         'address_line1', 'address_line2', 'city', 'state', 'zip',
         'latitude', 'longitude', 'property_sqft', 'lot_sqft',
       ), null),
@@ -498,7 +498,12 @@ function resolveSinglePropertyPin(account, properties, assistFacts, callerSpeech
   if (statesDifferentProperty(target, assistFacts, addressMatcher)) return null;
   if (spokenLocationDiffers(target, callerSpeech, addressMatcher)) return null;
   if (!isValidCoord(target.latitude) || !isValidCoord(target.longitude)) return null;
-  return { lat: Number(target.latitude), lng: Number(target.longitude), cacheTarget: properties.length === 1 ? `prop:${target.id}` : `cust:${account.id}` };
+  return {
+    lat: Number(target.latitude),
+    lng: Number(target.longitude),
+    propertyId: properties.length === 1 ? target.id : null,
+    cacheTarget: properties.length === 1 ? `prop:${target.id}` : `cust:${account.id}`,
+  };
 }
 
 function normalizeWholeHour(raw) {
@@ -527,6 +532,11 @@ function formatHourLabel(hhmm) {
   return `${h12}:00 ${suffix}`;
 }
 
+function normalizeHHMM(raw) {
+  const m = String(raw || '').trim().match(/^(\d{2}):(\d{2})(?::\d{2})?$/);
+  return m ? `${m[1]}:${m[2]}` : null;
+}
+
 function toSlotOption(slot, speakSlotFn) {
   const s = Object(slot);
   const date = validDateOnly(String(s.date || '')) ? String(s.date) : null;
@@ -537,7 +547,16 @@ function toSlotOption(slot, speakSlotFn) {
     ? s
     : { ...s, start_label: formatHourLabel(windowStart) || windowStart };
   const label = speakSlotFn(speakable);
-  return label ? { date, window_start: windowStart, label } : null;
+  if (!label) return null;
+  const windowEnd = normalizeHHMM(s.end_time || s.window_end);
+  const technicianId = (s.technician && s.technician.id) || s.technician_id || null;
+  return {
+    date,
+    window_start: windowStart,
+    label,
+    ...(windowEnd ? { window_end: windowEnd } : {}),
+    ...(technicianId ? { technician_id: technicianId } : {}),
+  };
 }
 
 function extractSlotOptions(slots, speakSlotFn, max = MAX_ROUTE_SLOTS) {
@@ -573,7 +592,80 @@ function pickActionAddress(account, assistFacts) {
   return accountAddress || factsAddress || null;
 }
 
-function buildActionContext({ customer, account, callObj, assist, assistFacts, openEstimates, serviceMatches }) {
+const LIVE_BATTLECARD_RULES = Object.freeze([
+  {
+    key: 'pet_safety',
+    title: 'Pets & Family Safety',
+    re: /\b(?:pets?|dogs?|cats?|pupp(?:y|ies)|kittens?|kids?|children|baby|babies|safe(?:ty)?|toxic|chemical|harmful)\b/i,
+    script: 'Once dry (about 30–60 min), treated areas are ready for normal family and pet use; we follow label directions.',
+  },
+  {
+    key: 'guarantee',
+    title: 'Re-Service Guarantee',
+    re: /\b(?:guarantee|warranty|warrantied|come\s+back|re-?service|between\s+visits|if\s+bugs?\s+come\s+back|return\s+visit)\b/i,
+    script: 'Recurring plans include free re-service callbacks between scheduled visits whenever target pests return.',
+  },
+  {
+    key: 'price_objection',
+    title: 'Value vs Cheaper Quote',
+    re: /\b(?:expensive|too\s+much|cheaper|competitor|budget|discount|lower\s+the\s+price|price\s+match|cost\s+less)\b/i,
+    script: 'Every recurring plan includes full exterior barrier, targeted interior service, free callbacks between visits, and no long-term lock-in.',
+  },
+  {
+    key: 'one_time_vs_plan',
+    title: 'One-Time vs Recurring Plan',
+    re: /\b(?:one[- ]?time|just\s+once|contract|locked?\s*in|cancel\s+any\s*time|recurring|subscription)\b/i,
+    script: 'A one-time visit covers that treatment; recurring service keeps the perimeter active year-round with free callbacks and no long-term lock-in.',
+  },
+]);
+
+function matchLiveBattlecards(callerSpeech) {
+  const speech = String(callerSpeech || '').trim();
+  if (!speech) return [];
+  const hits = [];
+  for (const rule of LIVE_BATTLECARD_RULES) {
+    if (hits.length >= 2) break;
+    if (rule.re.test(speech)) {
+      hits.push({ key: rule.key, title: rule.title, script: rule.script });
+    }
+  }
+  return hits;
+}
+
+function resolvePrimaryServiceRow(serviceMatches) {
+  const rows = Array.isArray(serviceMatches?.rows) ? serviceMatches.rows : [];
+  if (!rows.length) return null;
+  return rows[0]?.row || null;
+}
+
+function buildPrimaryCatalogFields(serviceMatches) {
+  const primaryRow = resolvePrimaryServiceRow(serviceMatches);
+  if (!primaryRow) {
+    return { service_id: null, service_type: null, service_key: null, service_duration_minutes: null };
+  }
+  const dur = Number(primaryRow.default_duration_minutes);
+  return {
+    service_id: primaryRow.id || null,
+    service_type: primaryRow.name || null,
+    service_key: primaryRow.service_key || null,
+    service_duration_minutes: dur > 0 ? dur : null,
+  };
+}
+
+function buildServiceContextFields({ serviceMatches, assist, assistFacts, firstOpen, account, pin, properties }) {
+  const multiProps = Array.isArray(properties) && properties.length > 1;
+  return {
+    property_id: pin?.propertyId || null,
+    property_ambiguous: Boolean(account && (!pin || multiProps)),
+    is_commercial: String(account?.account_type || '').toLowerCase() === 'commercial',
+    service_interest: inferredServiceInterest(assist, assistFacts, serviceMatches) || null,
+    ...buildPrimaryCatalogFields(serviceMatches),
+    open_estimate_id: firstOpen?.id || null,
+    open_estimate_status: firstOpen?.status ? String(firstOpen.status).trim().toLowerCase() : null,
+  };
+}
+
+function buildActionContext({ customer, account, properties, pin, callObj, assist, assistFacts, openEstimates, serviceMatches }) {
   const acct = Object(account);
   const cust = Object(customer);
   const call = Object(callObj);
@@ -586,9 +678,7 @@ function buildActionContext({ customer, account, callObj, assist, assistFacts, o
     customer_phone: cleanSnippet(peerPhone || acct.phone, 32) || null,
     customer_email: cleanSnippet(acct.email, 120) || null,
     address: pickActionAddress(account, assistFacts),
-    service_interest: inferredServiceInterest(assist, assistFacts, serviceMatches) || null,
-    open_estimate_id: firstOpen.id || null,
-    open_estimate_status: firstOpen.status ? String(firstOpen.status).trim().toLowerCase() : null,
+    ...buildServiceContextFields({ serviceMatches, assist, assistFacts, firstOpen, account, pin, properties }),
   };
 }
 
@@ -606,12 +696,14 @@ function alignSlotOptionsWithAssist(fromAssist, assistFacts, computedOptions) {
   return opts;
 }
 
-async function resolveRouteSlots({ account, properties, assist, assistFacts, callerSpeech, slotService, now, deps }) {
+async function resolveRouteSlots({ account, properties, pin: passedPin, assist, assistFacts, callerSpeech, slotService, now, deps }) {
   const fromAssist = slotsFromAssist(assist);
   const isEnabled = deps.isEnabled || require('../config/feature-gates').isEnabled;
   if (!isEnabled('selfBooking')) return { labels: fromAssist, options: [] };
 
-  const pin = resolveSinglePropertyPin(account, properties, assistFacts, callerSpeech, deps.addressMatchesCustomer);
+  const pin = passedPin !== undefined
+    ? passedPin
+    : resolveSinglePropertyPin(account, properties, assistFacts, callerSpeech, deps.addressMatchesCustomer);
   if (!pin) return { labels: fromAssist, options: [] };
 
   const todayDay = etDateString(now);
@@ -752,6 +844,11 @@ async function loadEvidenceLines(callSid, previewLines, conn) {
   return Array.isArray(rows) && rows.length ? rows.reverse() : fallback;
 }
 
+function copilotActionsEnabled(deps) {
+  if (typeof deps.actionsEnabledFn === 'function') return Boolean(deps.actionsEnabledFn());
+  return Boolean(require('../config/feature-gates').callLiveCopilotActionsLive());
+}
+
 /**
  * Build the Co-Pilot 2.0 payload for one active call on GET /live.
  * Never throws; returns null only if nothing could be assembled.
@@ -776,9 +873,10 @@ async function buildLiveCallCopilot(input, deps) {
     const callerSpeech = joinSpeakerLines(evidenceLines, (l) => l?.speaker !== 'staff');
     const serviceMatches = matchCatalogMatches(`${intent}\n${callerSpeech}`, catalogRows);
     const catalogPrices = serviceMatches.rows.map(({ row }) => formatCatalogPriceRow(row));
+    const pin = resolveSinglePropertyPin(bundle.account, bundle.properties, assistFacts, callerSpeech, cfg.addressMatchesCustomer);
     const slotService = resolveSlotServiceContext(serviceMatches);
     const routeSlots = await resolveRouteSlots({
-      account: bundle.account, properties: bundle.properties, assist: opts.assist, assistFacts, callerSpeech, slotService, now, deps: cfg,
+      account: bundle.account, properties: bundle.properties, pin, assist: opts.assist, assistFacts, callerSpeech, slotService, now, deps: cfg,
     });
     const checklist = buildCallChecklist({
       customer: opts.customer, account: bundle.account, prefs: bundle.prefs, assist: opts.assist, assistFacts, lines: evidenceLines, catalogPrices,
@@ -786,6 +884,8 @@ async function buildLiveCallCopilot(input, deps) {
     const actionContext = buildActionContext({
       customer: opts.customer,
       account: bundle.account,
+      properties: bundle.properties,
+      pin,
       callObj,
       assist: opts.assist,
       assistFacts,
@@ -798,6 +898,8 @@ async function buildLiveCallCopilot(input, deps) {
       route_slots: routeSlots.labels,
       route_slot_options: routeSlots.options,
       action_context: actionContext,
+      battlecards: matchLiveBattlecards(callerSpeech),
+      actions_enabled: copilotActionsEnabled(cfg),
       checklist,
     };
   } catch (err) {
@@ -809,6 +911,7 @@ async function buildLiveCallCopilot(input, deps) {
 module.exports = {
   buildLiveCallCopilot,
   matchCatalogPrices,
+  matchLiveBattlecards,
   buildCallChecklist,
   _test: {
     resetCaches,

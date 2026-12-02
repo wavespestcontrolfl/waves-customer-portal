@@ -28,6 +28,41 @@ async function postHold(callId) {
   return response.ok;
 }
 
+function authHeaders(withJson = false) {
+  const token = localStorage.getItem("waves_admin_token");
+  return withJson
+    ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` }
+    : { Authorization: `Bearer ${token}` };
+}
+
+async function postLiveBook(callId, payload) {
+  const response = await fetch(`${API_BASE}/admin/call-recordings/live/${encodeURIComponent(callId)}/book`, {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  const json = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, json };
+}
+
+async function fetchLiveEstimatePreview(callId, estimateId) {
+  const response = await fetch(
+    `${API_BASE}/admin/call-recordings/live/${encodeURIComponent(callId)}/estimate/${encodeURIComponent(estimateId)}/send-preview`,
+    { headers: authHeaders(false) },
+  );
+  const json = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, json };
+}
+
+async function postLiveEstimateSend(callId, estimateId, payload) {
+  const response = await fetch(
+    `${API_BASE}/admin/call-recordings/live/${encodeURIComponent(callId)}/estimate/${encodeURIComponent(estimateId)}/send`,
+    { method: "POST", headers: authHeaders(true), body: JSON.stringify(payload) },
+  );
+  const json = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, json };
+}
+
 export function elapsedLabel(startedAt, now) {
   const started = new Date(startedAt).getTime();
   if (Number.isNaN(started)) return "";
@@ -227,15 +262,31 @@ function CallerBriefBlock({ brief }) {
   );
 }
 
+function BattlecardsBlock({ battlecards }) {
+  const cards = Array.isArray(battlecards) ? battlecards : [];
+  if (!cards.length) return null;
+  return (
+    <div className="space-y-1.5 pt-1" data-testid="live-call-battlecards">
+      {cards.map((card) => (
+        <div key={card.key} className="rounded border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-12 text-indigo-950">
+          <span className="font-medium mr-1.5">{`${card.title}:`}</span>
+          <span>{card.script}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // Co-Pilot 2.0 (free /live-only path): instant Caller Brief, full-catalog matching prices,
-// 2 tightest open route slots, and 7-item missing-info checklist. Uses div (not ul/li)
+// 2 tightest open route slots, live objection/bundle battlecards, and 7-item checklist. Uses div (not ul/li)
 // so transcript list semantics remain cleanly isolated.
 function CopilotSection({ copilot, hasAssistTimes }) {
   if (!copilot) return null;
   const prices = Array.isArray(copilot.catalog_prices) ? copilot.catalog_prices : [];
   const slots = !hasAssistTimes && Array.isArray(copilot.route_slots) ? copilot.route_slots : [];
+  const battlecards = Array.isArray(copilot.battlecards) ? copilot.battlecards : [];
   const checklist = Array.isArray(copilot.checklist) ? copilot.checklist : [];
-  if (!copilot.brief && !prices.length && !slots.length && !checklist.length) return null;
+  if (!copilot.brief && !prices.length && !slots.length && !battlecards.length && !checklist.length) return null;
 
   return (
     <div className="mt-3 space-y-2 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-13 text-zinc-900" data-testid="live-call-copilot">
@@ -256,6 +307,7 @@ function CopilotSection({ copilot, hasAssistTimes }) {
           <span>{slots.join(" · ")}</span>
         </div>
       )}
+      <BattlecardsBlock battlecards={battlecards} />
       {checklist.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 pt-1" data-testid="live-call-checklist">
           {checklist.map((item) => (
@@ -346,8 +398,21 @@ export function pickTwoSlotLabels(call) {
 }
 
 const BOOK_LINK_CLASS = "inline-flex items-center rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-13 font-medium text-zinc-900 no-underline hover:bg-zinc-100";
+const ACTION_BTN_CLASS = "inline-flex items-center rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-13 font-medium text-zinc-900 hover:bg-zinc-100 cursor-pointer";
 
-function SlotBookLinks({ call, slotOptions }) {
+function etDateOffset(offsetDays = 0, now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const pick = (t) => Number(parts.find((p) => p.type === t)?.value);
+  const dt = new Date(Date.UTC(pick("year"), pick("month") - 1, pick("day") + offsetDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+function SlotBookControls({ call, slotOptions, canInlineBook, onSelectSlot }) {
   if (!slotOptions.length) {
     return (
       <a href={buildBookActionUrl(call)} target="_blank" rel="noopener noreferrer" className={BOOK_LINK_CLASS}>
@@ -355,7 +420,16 @@ function SlotBookLinks({ call, slotOptions }) {
       </a>
     );
   }
-  return slotOptions.map((slot) => (
+  return slotOptions.map((slot) => (canInlineBook ? (
+    <button
+      key={`${slot.date}-${slot.window_start}`}
+      type="button"
+      onClick={() => onSelectSlot(slot)}
+      className={ACTION_BTN_CLASS}
+    >
+      {`Book ${slot.label}`}
+    </button>
+  ) : (
     <a
       key={`${slot.date}-${slot.window_start}`}
       href={buildBookActionUrl(call, slot)}
@@ -365,39 +439,370 @@ function SlotBookLinks({ call, slotOptions }) {
     >
       {`Book ${slot.label}`}
     </a>
-  ));
+  )));
 }
 
-function QuickActionsBar({ call }) {
+function InlineBookPanel({ callId, ctx, slot, onClose, onBooked }) {
+  const [sendConfirm, setSendConfirm] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(null);
+  const serviceLabel = ctx.service_type || ctx.service_interest;
+
+  const confirm = async () => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await postLiveBook(callId, {
+        date: slot.date,
+        windowStart: slot.window_start,
+        windowEnd: slot.window_end || null,
+        technicianId: slot.technician_id || null,
+        serviceId: ctx.service_id || null,
+        serviceType: serviceLabel,
+        sendConfirmation: sendConfirm,
+        sendConfirmationSms: sendConfirm,
+      });
+      if (!res.ok) {
+        setError(res.json?.error || `Booking failed (HTTP ${res.status})`);
+        return;
+      }
+      onBooked({ date: slot.date, windowStart: slot.window_start, label: slot.label });
+    } catch {
+      setError("Network error while booking slot.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-13 text-zinc-900 space-y-2" data-testid="live-call-inline-book">
+      <div className="font-medium">{`Confirm booking: ${serviceLabel} · ${slot.label}`}</div>
+      {ctx.address && <div className="text-zinc-700">{`Property: ${ctx.address}`}</div>}
+      <label className="flex items-center gap-2 text-12 text-zinc-800">
+        <input type="checkbox" checked={sendConfirm} onChange={(e) => setSendConfirm(e.target.checked)} />
+        <span>Send booking confirmation text & email</span>
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" onClick={confirm} disabled={submitting}>
+          {submitting ? "Booking…" : "Confirm & Book"}
+        </Button>
+        <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={submitting}>
+          Cancel
+        </Button>
+      </div>
+      {error && <div className="text-12 text-red-700" data-testid="live-call-book-error">{error}</div>}
+    </div>
+  );
+}
+
+function FlexBookPanel({ callId, ctx, onClose, onBooked }) {
+  const [rangePreset, setRangePreset] = useState("today_tomorrow");
+  const [daypart, setDaypart] = useState("any");
+  const [sendConfirm, setSendConfirm] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(null);
+  const serviceLabel = ctx.service_type || ctx.service_interest;
+
+  const submitFlex = async () => {
+    setSubmitting(true);
+    setError(null);
+    const today = etDateOffset(0);
+    const dateTo = rangePreset === "today" ? today : etDateOffset(rangePreset === "next_3_days" ? 2 : 1);
+    try {
+      const res = await postLiveBook(callId, {
+        flexMode: true,
+        dateFrom: today,
+        dateTo,
+        preferredTimeOfDay: daypart,
+        serviceId: ctx.service_id || null,
+        serviceType: serviceLabel,
+        sendConfirmation: sendConfirm,
+        sendConfirmationSms: sendConfirm,
+      });
+      if (!res.ok) {
+        setError(res.json?.error || `Flex booking failed (HTTP ${res.status})`);
+        return;
+      }
+      const svc = res.json?.service || res.json || {};
+      onBooked({ date: svc.scheduled_date || today, windowStart: svc.window_start || "" });
+    } catch {
+      setError("Network error during flex booking.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-13 text-zinc-900 space-y-2" data-testid="live-call-flex-book">
+      <div className="font-medium">{`Auto-dispatch best slot for ${serviceLabel}`}</div>
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          aria-label="Agreed date range"
+          value={rangePreset}
+          onChange={(e) => setRangePreset(e.target.value)}
+          className="rounded border border-zinc-300 bg-white px-2 py-1 text-13"
+        >
+          <option value="today">Today only</option>
+          <option value="today_tomorrow">Today or tomorrow</option>
+          <option value="next_3_days">Next 3 days</option>
+        </select>
+        <select
+          aria-label="Agreed time window"
+          value={daypart}
+          onChange={(e) => setDaypart(e.target.value)}
+          className="rounded border border-zinc-300 bg-white px-2 py-1 text-13"
+        >
+          <option value="any">Anytime (8 AM–5 PM)</option>
+          <option value="morning">Morning (8 AM–12 PM)</option>
+          <option value="afternoon">Afternoon (12–5 PM)</option>
+        </select>
+      </div>
+      <label className="flex items-center gap-2 text-12 text-zinc-800">
+        <input type="checkbox" checked={sendConfirm} onChange={(e) => setSendConfirm(e.target.checked)} />
+        <span>Send booking confirmation text & email</span>
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" onClick={submitFlex} disabled={submitting}>
+          {submitting ? "Finding slot…" : "Find & Book Best Slot"}
+        </Button>
+        <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={submitting}>
+          Cancel
+        </Button>
+      </div>
+      {error && <div className="text-12 text-red-700" data-testid="live-call-book-error">{error}</div>}
+    </div>
+  );
+}
+
+function quoteSendBlockReason(preview) {
+  if (preview?.blockReason) return preview.blockReason;
+  return preview?.satellitePalmCount != null ? "Open Draft Quote to confirm palm count before sending." : null;
+}
+
+function QuoteSendControls({ preview, sendMethod, onChangeMethod, onSend, sending }) {
+  const blockReason = quoteSendBlockReason(preview);
+  if (blockReason) return <div className="text-12 text-amber-800">{blockReason}</div>;
+  const allowSms = !preview?.smsBlockReason;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <select
+        aria-label="Quote delivery channel"
+        value={sendMethod}
+        onChange={(e) => onChangeMethod(e.target.value)}
+        className="rounded border border-zinc-300 bg-white px-2 py-1 text-13"
+      >
+        {allowSms && <option value="both">Email & SMS</option>}
+        <option value="email">Email only</option>
+        {allowSms && <option value="sms">SMS only</option>}
+      </select>
+      <Button type="button" size="sm" onClick={onSend} disabled={sending}>
+        {sending ? "Sending…" : "Send Quote Now"}
+      </Button>
+    </div>
+  );
+}
+
+function InlineQuotePanel({ callId, estimateId, preview, onClose, onSent }) {
+  const [sendMethod, setSendMethod] = useState(preview?.smsBlockReason ? "email" : "both");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState(null);
+
+  const sendNow = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const groupVersions = preview?.groupVersions ? { groupVersions: preview.groupVersions } : {};
+      const res = await postLiveEstimateSend(callId, estimateId, {
+        sendMethod,
+        expectedEditVersion: preview?.editVersion,
+        messageVersion: preview?.messageVersion,
+        ...groupVersions,
+      });
+      if (!res.ok) setError(res.json?.error || `Send failed (HTTP ${res.status})`);
+      else onSent(res.json);
+    } catch {
+      setError("Network error while sending quote.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const recipientLine = [preview?.customerEmail, preview?.customerPhone, preview?.address].filter(Boolean).join(" · ");
+  const subject = preview?.messages?.email?.subject;
+  return (
+    <div className="rounded-md border border-zinc-300 bg-white p-3 text-13 text-zinc-900 space-y-2" data-testid="live-call-quote-preview-panel">
+      <div className="font-medium">{`Quote Preview: ${preview?.customerName || "Customer"}`}</div>
+      <div className="text-12 text-zinc-700">{recipientLine}</div>
+      {subject && <div className="text-12 text-zinc-600">{`Subject: ${subject}`}</div>}
+      <QuoteSendControls preview={preview} sendMethod={sendMethod} onChangeMethod={setSendMethod} onSend={sendNow} sending={sending} />
+      <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={sending}>
+        Close
+      </Button>
+      {error && <div className="text-12 text-red-700" data-testid="live-call-quote-error">{error}</div>}
+    </div>
+  );
+}
+
+function quoteButtonLabel(openEst) {
+  if (!openEst?.id) return "Create & Send Quote";
+  return openEst.status === "draft" ? "Open Draft Quote" : "Open Quote";
+}
+
+function deriveQuickActionsState(call) {
   const openEst = resolveOpenEstimate(call);
-  const quoteLabel = openEst && openEst.id
-    ? (openEst.status === "draft" ? "Open Draft Quote" : "Open Quote")
-    : "Create & Send Quote";
   const copilot = Object(call && call.copilot);
+  const ctx = Object(copilot.action_context);
+  const actionsEnabled = copilot.actions_enabled === true;
+  const hasService = Boolean(ctx.service_id || ctx.service_type || ctx.service_interest);
+  const canInlineBook = actionsEnabled && Boolean(ctx.customer_id && !ctx.property_ambiguous && !ctx.is_commercial && hasService);
+  const canPreviewDraft = actionsEnabled && Boolean(openEst?.id && openEst.status === "draft");
   const slotOptions = Array.isArray(copilot.route_slot_options) ? copilot.route_slot_options.slice(0, 2) : [];
   const checklist = Array.isArray(copilot.checklist) ? copilot.checklist : [];
-  const timeDone = checklist.some((item) => item && item.key === "time_preference" && item.ok);
-  const twoSlots = timeDone ? [] : pickTwoSlotLabels(call);
+  const timeDone = checklist.some((item) => item?.key === "time_preference" && item.ok);
+  return {
+    openEst,
+    quoteLabel: quoteButtonLabel(openEst),
+    ctx,
+    canInlineBook,
+    canPreviewDraft,
+    slotOptions,
+    twoSlots: timeDone ? [] : pickTwoSlotLabels(call),
+  };
+}
+
+function QuickActionsRow({
+  call,
+  state,
+  quoteSent,
+  quoteLoading,
+  onOpenDraftPreview,
+  onSelectSlot,
+  onToggleFlex,
+}) {
+  const quoteLinkClass = state.canPreviewDraft
+    ? BOOK_LINK_CLASS
+    : "inline-flex items-center rounded-md bg-zinc-900 px-3 py-1.5 text-13 font-medium text-white no-underline hover:bg-zinc-800";
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {state.canPreviewDraft && !quoteSent && (
+        <button
+          type="button"
+          onClick={onOpenDraftPreview}
+          disabled={quoteLoading}
+          className="inline-flex items-center rounded-md bg-zinc-900 px-3 py-1.5 text-13 font-medium text-white hover:bg-zinc-800 cursor-pointer"
+          data-testid="live-call-inline-quote-preview"
+        >
+          {quoteLoading ? "Loading preview…" : "Preview & Send Draft"}
+        </button>
+      )}
+      <a href={buildQuoteActionUrl(call)} target="_blank" rel="noopener noreferrer" className={quoteLinkClass}>
+        {state.quoteLabel}
+      </a>
+      <SlotBookControls
+        call={call}
+        slotOptions={state.slotOptions}
+        canInlineBook={state.canInlineBook}
+        onSelectSlot={onSelectSlot}
+      />
+      {state.canInlineBook && (
+        <>
+          <button
+            type="button"
+            onClick={onToggleFlex}
+            className={ACTION_BTN_CLASS}
+            data-testid="live-call-flex-book-toggle"
+          >
+            Flex Book
+          </button>
+          {state.slotOptions.length > 0 && (
+            <a href={buildBookActionUrl(call)} target="_blank" rel="noopener noreferrer" className={BOOK_LINK_CLASS}>
+              Open Dispatch
+            </a>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function QuickActionsBar({ call, onActionComplete }) {
+  const [selectedSlot, setSelectedSlot] = useState(null);
+  const [flexOpen, setFlexOpen] = useState(false);
+  const [bookedInfo, setBookedInfo] = useState(null);
+  const [quotePreview, setQuotePreview] = useState(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState(null);
+  const [quoteSent, setQuoteSent] = useState(false);
+  const state = deriveQuickActionsState(call);
+
+  const openDraftPreview = async () => {
+    setQuoteLoading(true);
+    setQuoteError(null);
+    try {
+      const res = await fetchLiveEstimatePreview(call.id, state.openEst.id);
+      if (!res.ok) setQuoteError(res.json?.error || `Preview failed (HTTP ${res.status})`);
+      else setQuotePreview(res.json);
+    } catch {
+      setQuoteError("Network error loading quote preview.");
+    } finally {
+      setQuoteLoading(false);
+    }
+  };
 
   return (
     <div className="mt-3 space-y-2" data-testid="live-call-quick-actions">
-      <div className="flex flex-wrap items-center gap-2">
-        <a
-          href={buildQuoteActionUrl(call)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center rounded-md bg-zinc-900 px-3 py-1.5 text-13 font-medium text-white no-underline hover:bg-zinc-800"
-        >
-          {quoteLabel}
-        </a>
-        <SlotBookLinks call={call} slotOptions={slotOptions} />
-      </div>
-      {twoSlots.length === 2 && (
+      <QuickActionsRow
+        call={call}
+        state={state}
+        quoteSent={quoteSent}
+        quoteLoading={quoteLoading}
+        onOpenDraftPreview={openDraftPreview}
+        onSelectSlot={(slot) => { setFlexOpen(false); setSelectedSlot(slot); }}
+        onToggleFlex={() => { setSelectedSlot(null); setFlexOpen((prev) => !prev); }}
+      />
+      {bookedInfo && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-13 text-emerald-900" data-testid="live-call-book-success">
+          {`Booked ${bookedInfo.date}${bookedInfo.windowStart ? ` at ${bookedInfo.windowStart}` : ""}`}
+        </div>
+      )}
+      {selectedSlot && (
+        <InlineBookPanel
+          callId={call.id}
+          ctx={state.ctx}
+          slot={selectedSlot}
+          onClose={() => setSelectedSlot(null)}
+          onBooked={(info) => { setSelectedSlot(null); setBookedInfo(info); onActionComplete?.(); }}
+        />
+      )}
+      {flexOpen && (
+        <FlexBookPanel
+          callId={call.id}
+          ctx={state.ctx}
+          onClose={() => setFlexOpen(false)}
+          onBooked={(info) => { setFlexOpen(false); setBookedInfo(info); onActionComplete?.(); }}
+        />
+      )}
+      {quoteError && <div className="text-12 text-red-700" data-testid="live-call-quote-error">{quoteError}</div>}
+      {quoteSent && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-13 text-emerald-900" data-testid="live-call-quote-sent">
+          Draft quote sent.
+        </div>
+      )}
+      {quotePreview && (
+        <InlineQuotePanel
+          callId={call.id}
+          estimateId={state.openEst.id}
+          preview={quotePreview}
+          onClose={() => setQuotePreview(null)}
+          onSent={() => { setQuotePreview(null); setQuoteSent(true); onActionComplete?.(); }}
+        />
+      )}
+      {state.twoSlots.length === 2 && (
         <div
           className="rounded-md border border-sky-200 bg-sky-50 px-3 py-1.5 text-13 text-sky-900"
           data-testid="live-call-two-time-prompt"
         >
-          {`Offer 2 times: "Would ${twoSlots[0]} or ${twoSlots[1]} work better?"`}
+          {`Offer 2 times: "Would ${state.twoSlots[0]} or ${state.twoSlots[1]} work better?"`}
         </div>
       )}
     </div>
@@ -432,7 +837,7 @@ export default function LiveCallPanelV2() {
             <span className="text-zinc-600 tabular-nums ml-auto">{elapsedLabel(call.started_at, now)}</span>
           </div>
           <HoldControl call={call} now={now} lastPollOkAt={lastPollOkAt} onHoldRequested={refresh} />
-          <QuickActionsBar call={call} />
+          <QuickActionsBar call={call} onActionComplete={refresh} />
           <CopilotSection copilot={call.copilot} hasAssistTimes={Boolean(call.assist?.times)} />
           <AssistRows assist={call.assist} />
           <ul className="mt-3 mb-0 list-none space-y-1 pl-0 text-14 text-zinc-900">
