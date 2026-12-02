@@ -379,7 +379,7 @@ function summarizeSameDayStops7d(rows) {
   for (const row of eligible) {
     if (String(row.status).toLowerCase() !== 'completed' || !row.completed_at) continue;
     const sched = row.scheduled_date instanceof Date
-      ? etDateString(row.scheduled_date)
+      ? row.scheduled_date.toISOString().slice(0, 10)
       : String(row.scheduled_date || '').slice(0, 10);
     if (sched && etDateString(new Date(row.completed_at)) === sched) {
       closedSameDay += 1;
@@ -425,19 +425,18 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
   const sevenDaysAgoEt = etDateString(addETDays(noon, -FUNNEL_SHORT_DAYS));
   const thirtyDaysAgoEt = etDateString(addETDays(noon, -FUNNEL_LONG_DAYS));
   const since7d = parseETDateTime(`${sevenDaysAgoEt}T00:00:00`);
-  const since30d = parseETDateTime(`${thirtyDaysAgoEt}T00:00:00`);
   const todayStartEt = parseETDateTime(`${todayEt}T00:00:00`);
 
   const [callRows, quoteRows, stop7dRows, addedRows, churnedRows, stop30dRows, techRows] = await Promise.all([
     whereNotSandboxCall(database('call_log'))
       .where('direction', 'inbound')
       .where('created_at', '>=', since7d)
-      .where('created_at', '<', now)
+      .where('created_at', '<', todayStartEt)
       .select('id', 'answered_by', 'answer_seconds', 'call_outcome', 'source'),
     database('estimates')
       .whereNull('archived_at')
       .where('created_at', '>=', since7d)
-      .where('created_at', '<', now)
+      .where('created_at', '<', todayStartEt)
       .select('id', 'customer_id', 'source', 'created_at', 'sent_at', 'estimate_data'),
     database('scheduled_services')
       .where('scheduled_date', '>=', sevenDaysAgoEt)
@@ -451,11 +450,12 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
       .select('id', 'monthly_rate', 'member_since'),
     database('customers')
       .whereIn('pipeline_stage', ['churned', 'dormant'])
+      .whereNotNull('churned_at')
       .where('monthly_rate', '>', 0)
       .whereRaw(MEMBERSHIP_TIER_SQL)
-      .where('pipeline_stage_changed_at', '>=', since30d)
-      .where('pipeline_stage_changed_at', '<', todayStartEt)
-      .select('id', 'monthly_rate', 'pipeline_stage_changed_at'),
+      .where('churned_at', '>=', thirtyDaysAgoEt)
+      .where('churned_at', '<', todayEt)
+      .select('id', 'monthly_rate', 'churned_at'),
     database('scheduled_services')
       .where('scheduled_date', '>=', thirtyDaysAgoEt)
       .where('scheduled_date', '<=', yesterdayEt)

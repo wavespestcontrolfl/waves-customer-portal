@@ -59,13 +59,15 @@ describe('assessment-unquoted-alarm', () => {
     const now = new Date('2026-12-01T23:05:00.000Z'); // 6:05 PM ET
     const database = fakeDb({
       scheduled: [
-        { id: 'v1', customer_id: 'cust-1', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Pat', last_name: 'Lee' },
+        { id: 'v1', customer_id: 'cust-1', scheduled_date: new Date('2026-12-01T00:00:00.000Z'), service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Pat', last_name: 'Lee' },
         { id: 'v2', customer_id: 'cust-2', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Sam', last_name: 'Ray' },
         { id: 'v3', customer_id: 'cust-3', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Quoted', last_name: 'One' },
         { id: 'v4', customer_id: INTERNAL_TEST_CUSTOMER_IDS[0], scheduled_date: '2026-12-01', service_type: 'Waves Assessment', service_key_snapshot: 'lawn_inspection', first_name: 'Test', last_name: 'Acct' },
         { id: 'v5', customer_id: 'cust-5', scheduled_date: '2026-12-01', service_type: 'Quarterly Pest Control', service_key_snapshot: 'pest_control', first_name: 'Regular', last_name: 'Visit' },
       ],
       estimates: [
+        // Prior quote sent days BEFORE the assessment date must not suppress today's assessment alert.
+        { customer_id: 'cust-1', status: 'sent', source: 'manual', sent_at: '2026-11-28T15:00:00.000Z', estimate_data: {} },
         { customer_id: 'cust-1', status: 'draft', source: 'manual', sent_at: null, estimate_data: {} },
         // Undelivered self-serve row has sent status/sent_at on mint without deliveryState.firstDeliveredAt -> must NOT suppress alert!
         { customer_id: 'cust-2', status: 'sent', source: 'plan_restart', sent_at: '2026-12-01T19:00:00.000Z', estimate_data: {} },

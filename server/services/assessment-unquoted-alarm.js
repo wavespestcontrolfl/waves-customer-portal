@@ -20,7 +20,6 @@ const { closeAdminAlertKeys, openAdminAlertKeys } = require('./admin-alert-episo
 const DEDUPE_PREFIX = 'assessment-unquoted-eod:';
 const ALERT_CATEGORY = 'lead';
 const ALERT_DONE_WHEN = 'assessment_quoted';
-const LOOKBACK_DAYS = 7;
 
 function isAssessmentVisit(row) {
   const type = String(row?.service_type || '').toLowerCase();
@@ -39,7 +38,7 @@ function dateFromKey(key) {
 
 function normalizeDateEt(value) {
   if (!value) return '';
-  if (value instanceof Date) return etDateString(value);
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
   return String(value).slice(0, 10);
 }
 
@@ -81,8 +80,7 @@ async function loadCustomerEstimates(database, customerIds) {
 }
 
 function buildQuoteSetsForDate(dateEt, estimates, now) {
-  const sinceDate = etDateString(addETDays(parseETDateTime(`${dateEt}T12:00:00`), -LOOKBACK_DAYS));
-  const sinceMs = parseETDateTime(`${sinceDate}T00:00:00`).getTime();
+  const visitStartMs = parseETDateTime(`${dateEt}T00:00:00`).getTime();
   const nowMs = now.getTime();
   const sentSet = new Set();
   const draftSet = new Set();
@@ -90,7 +88,9 @@ function buildQuoteSetsForDate(dateEt, estimates, now) {
   for (const row of estimates || []) {
     const cid = String(row.customer_id);
     const deliveredMs = effectiveQuoteSentMs(row);
-    if (deliveredMs != null && deliveredMs >= sinceMs && deliveredMs <= nowMs) {
+    // Require quote delivery on or after the assessment's ET date so an
+    // unrelated earlier quote does not hide today's unquoted assessment.
+    if (deliveredMs != null && deliveredMs >= visitStartMs && deliveredMs <= nowMs) {
       sentSet.add(cid);
     } else if (row.status === 'draft' && !isUndeliveredSelfServe(row.source, row.estimate_data)) {
       draftSet.add(cid);

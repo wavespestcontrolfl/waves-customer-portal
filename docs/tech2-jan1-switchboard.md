@@ -17,7 +17,7 @@ Flip routing, capacity, and multi-tech conflict switches together in one Railway
 - `GATE_MULTI_TECH_CONFIRM=true` (allows two techs to hold overlapping hours cleanly).
 - `GATE_MULTI_TECH_TEXT_TIMES=true` (route-aware open booking slots per tech).
 - `GATE_ESTIMATE_SLOT_ONE_PER_HOUR=true` (shows one clean slot per hour instead of duplicate slots per tech).
-- `GATE_TECH_OUT_AUTO_MOVE=true` (re-routes confirmed stops to the other tech if a tech is out, honoring service split).
+- `GATE_TECH_OUT_AUTO_MOVE=true` and `GATE_TECH_OUT_REDISTRIBUTE=true` (`autoMoveEnabled` requires both switches to redistribute confirmed stops to the other tech if a tech is out, honoring service split).
 - `GATE_TECH_SHIFT_HOURS=true` (enforces each tech's shift start/end once final schedule checks are verified).
 - **Hold until needed / approved:**
   - Keep `GATE_SHARED_ARRIVAL_WINDOWS=shadow` until weekly pest demand exceeds target solo-tech route fill (`38+ stops/wk`).

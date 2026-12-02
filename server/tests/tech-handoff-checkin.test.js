@@ -111,7 +111,7 @@ describe('tech-handoff-checkin', () => {
     expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
     const [cat, spec, opts] = raiseAdminAlert.mock.calls[0];
     expect(cat).toBe(ALERT_CATEGORY);
-    expect(spec.severity).toBe('fyi');
+    expect(spec.severity).toBe('needs-you');
     expect(spec.doneWhen).toBe(ALERT_DONE_WHEN);
     expect(spec.why).toContain('Pat S.');
     expect(spec.why).toContain('Jordan');
@@ -119,5 +119,10 @@ describe('tech-handoff-checkin', () => {
     expect(opts.dedupeKey).toBe(`${DEDUPE_PREFIX}visit-new-1`);
     expect(opts.dedupeOpenOnly).toBe(false);
     expect(opts.detail).toContain('within 48 hours');
+
+    raiseAdminAlert.mockResolvedValueOnce({ id: 'alert-suppressed', suppressed: true });
+    const suppressedRes = await runTechHandoffCheckin({ now, database });
+    expect(suppressedRes.flagged).toBe(0);
+    expect(suppressedRes.skipped).toBe(3);
   });
 });

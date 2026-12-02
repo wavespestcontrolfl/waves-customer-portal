@@ -22,7 +22,7 @@ const ROLLING_WINDOW_DAYS = 1;
 
 function visitOrderTuple(v) {
   const dateStr = v?.scheduled_date instanceof Date
-    ? etDateString(v.scheduled_date)
+    ? v.scheduled_date.toISOString().slice(0, 10)
     : String(v?.scheduled_date || '').slice(0, 10);
   const completedStr = v?.completed_at ? new Date(v.completed_at).toISOString() : '';
   return `${dateStr}|${String(v?.window_start || '')}|${completedStr}|${String(v?.id || '')}`;
@@ -123,11 +123,11 @@ async function runTechHandoffCheckin({ now = new Date(), database = defaultDb } 
       'Call or text within 48 hours to confirm everything went smoothly.',
     ].join('\n');
 
-    await raiseAdminAlert(ALERT_CATEGORY, {
+    const alert = await raiseAdminAlert(ALERT_CATEGORY, {
       area: 'Customers',
       action: 'Check in after first visit with new technician',
       why: `${custLabel} finished their first recurring visit with ${techFirst}.`,
-      severity: 'fyi',
+      severity: 'needs-you',
       link: `/admin/customers?customerId=${encodeURIComponent(visit.customer_id)}`,
       subject: { type: 'visit', id: String(visit.id) },
       doneWhen: ALERT_DONE_WHEN,
@@ -145,7 +145,8 @@ async function runTechHandoffCheckin({ now = new Date(), database = defaultDb } 
         dateEt: todayEt,
       },
     });
-    flagged += 1;
+    if (alert && !alert.suppressed) flagged += 1;
+    else skipped += 1;
   }
 
   return { dateEt: todayEt, scanned: visits.length, flagged, skipped };

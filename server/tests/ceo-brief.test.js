@@ -278,7 +278,7 @@ describe('ceo-brief service and route', () => {
       }
       if (table === 'scheduled_services') {
         return makeChain([
-          { id: 's1', customer_id: 'cust-1', technician_id: 't1', status: 'completed', scheduled_date: '2026-11-29', completed_at: '2026-11-29T18:00:00.000Z', service_type: 'Pest Control', is_callback: false },
+          { id: 's1', customer_id: 'cust-1', technician_id: 't1', status: 'completed', scheduled_date: new Date('2026-11-29T00:00:00.000Z'), completed_at: '2026-11-29T18:00:00.000Z', service_type: 'Pest Control', is_callback: false },
           { id: 's2', customer_id: 'cust-2', technician_id: 't2', status: 'completed', scheduled_date: '2026-11-29', completed_at: '2026-11-29T18:00:00.000Z', service_type: 'Quarterly Pest', is_callback: false },
           // Completed without completed_at must not count as closed same day.
           { id: 's3', customer_id: 'cust-3', technician_id: 't2', status: 'completed', scheduled_date: '2026-11-30', completed_at: null, service_type: 'Pest Re-Service', is_callback: true },
