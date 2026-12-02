@@ -47,7 +47,7 @@ const COLUMNS = [
   'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
   'reservation_service_mix', 'reservation_policy_version',
   // Planning-minute inputs (planning-minutes.js), with service_type above.
-  'is_recurring', 'is_callback',
+  'is_recurring', 'is_callback', 'followup_included',
 ];
 
 function arrivalWindowRoutingEnabled() {

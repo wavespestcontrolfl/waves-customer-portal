@@ -625,7 +625,7 @@ const ROUTE_WRITE_GUARD_COLUMNS = ['window_start', 'window_end', 'time_window',
   // Planning-minute inputs (scheduling/planning-minutes.js): with
   // GATE_SCHEDULING_CAPACITY on, workDuration reads them, so both sides of
   // the lock must carry them or every signature differs.
-  'service_type', 'is_recurring', 'is_callback'];
+  'service_type', 'is_recurring', 'is_callback', 'followup_included'];
 
 /** The customer's primary premise, aliased the way effectiveServiceAddress
  *  (and stampedAddressDiverges) expect. An UNSTAMPED row resolves its premise

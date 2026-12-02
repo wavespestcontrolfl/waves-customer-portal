@@ -83,11 +83,12 @@ const PLANNING_MINUTES = Object.freeze({
 
 const SERVICE_SECOND_STOP_RE = /\bfollow[- ]?up\b|\btreatment\s*[2-9]\s*(?:of\s*\d+)?\b|\bvisit\s*[2-9]\b|\b(?:2nd|second)\s*(?:visit|stop|treatment)\b/i;
 const NOTES_SECOND_STOP_RE = /\b(?:2nd|second)\s*(?:visit|stop|treatment)\b|\btreatment\s*[2-9]\s*(?:of\s*\d+)?\b|\bvisit\s*[2-9]\b/i;
+const FUTURE_FOLLOWUP_RE = /\b(?:schedule|book|plan|recommend|need|needs|next|set\s*up|create|will\s+(?:do|need|schedule|book))\b[^.,;\n]{0,40}/gi;
 
 /**
  * True when a multi-visit treatment (cockroach, flea) is a 2nd+ stop that takes
  * half the initial visit duration (owner ruling 2026-12-02). Notes mentioning a
- * future follow-up ("schedule follow-up") must not shorten the initial stop.
+ * future follow-up ("schedule follow-up", "schedule visit 2") must not shorten the initial stop.
  */
 function isSecondStopFollowUp(visit) {
   if (!visit || typeof visit === 'string') {
@@ -104,7 +105,8 @@ function isSecondStopFollowUp(visit) {
     return true;
   }
   if (SERVICE_SECOND_STOP_RE.test(String(visit.service_type || ''))) return true;
-  return NOTES_SECOND_STOP_RE.test(String(visit.notes || ''));
+  const cleanedNotes = String(visit.notes || '').replace(FUTURE_FOLLOWUP_RE, ' ');
+  return NOTES_SECOND_STOP_RE.test(cleanedNotes);
 }
 
 // Variable-duration big jobs that should not silently sit on a bare 60-min default.

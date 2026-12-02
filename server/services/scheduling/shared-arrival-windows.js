@@ -514,7 +514,7 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
       'scheduled_services.id', 'scheduled_services.technician_id', 'scheduled_services.customer_id',
       'scheduled_services.property_id', 'scheduled_services.visit_id', 'scheduled_services.route_order',
       'scheduled_services.created_at', 'scheduled_services.status', 'scheduled_services.service_type',
-      'scheduled_services.is_recurring', 'scheduled_services.is_callback',
+      'scheduled_services.is_recurring', 'scheduled_services.is_callback', 'scheduled_services.followup_included',
       'scheduled_services.window_start', 'scheduled_services.window_end', 'scheduled_services.time_window',
       'scheduled_services.estimated_duration_minutes', 'scheduled_services.reservation_expires_at',
       'scheduled_services.reservation_service_mix', 'scheduled_services.reservation_policy_version',

@@ -38,6 +38,7 @@ describe('canonical service time standards', () => {
     expect(isSecondStopFollowUp('German Roach Visit 2')).toBe(true);
     expect(isSecondStopFollowUp({ service_type: 'Cockroach Treatment', notes: 'Initial treatment' })).toBe(false);
     expect(isSecondStopFollowUp({ service_type: 'German Cockroach Control Service', notes: 'Inspect kitchen, schedule follow-up in 2 weeks' })).toBe(false);
+    expect(isSecondStopFollowUp({ service_type: 'German Cockroach Control Service', notes: 'schedule visit 2 in two weeks' })).toBe(false);
     expect(isSecondStopFollowUp(null)).toBe(false);
   });
 

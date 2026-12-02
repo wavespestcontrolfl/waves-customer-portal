@@ -58,7 +58,7 @@ function canonicalServiceBucket(row) {
   const planMinutes = tableMinutes(row);
   if (!(planMinutes > 0)) return null;
   const name = String(row.service_type || '');
-  if (row.is_callback === true && !(/rodent/.test(name) && /follow[- ]?up|trap check/i.test(name))) {
+  if (row.is_callback === true && !(/rodent/i.test(name) && /follow[- ]?up|trap check/i.test(name))) {
     const isLawn = /lawn|turf/i.test(name);
     return {
       key: isLawn ? 'lawn_spot' : 'pest_reservice',
@@ -90,8 +90,9 @@ function findServiceTimeDrifts(rows = [], opts = {}) {
   for (const row of rows) {
     if (!row) continue;
     const shared = row.shared_stop_count == null ? 1 : Number(row.shared_stop_count);
+    const groupSize = row.visit_group_size == null ? 1 : Number(row.visit_group_size);
     const gps = Number(row.gps_on_site_minutes);
-    if (shared !== 1 || !Number.isFinite(gps) || gps < MIN_GPS_MINUTES || gps > MAX_GPS_MINUTES) continue;
+    if (shared !== 1 || groupSize !== 1 || !Number.isFinite(gps) || gps < MIN_GPS_MINUTES || gps > MAX_GPS_MINUTES) continue;
     const bucket = canonicalServiceBucket(row);
     if (!bucket) continue;
     const bucketId = `${bucket.key}:${bucket.planMinutes}`;
@@ -163,7 +164,19 @@ async function loadRecentGpsVisits(now = new Date(), conn = db) {
     .where('vgl.shared_stop_count', 1)
     .where('vgl.service_date', '>=', fromDate)
     .whereBetween('vgl.gps_on_site_minutes', [MIN_GPS_MINUTES, MAX_GPS_MINUTES])
-    .select('ss.service_type', 'ss.notes', 'ss.followup_included', 'ss.is_callback', 'vgl.gps_on_site_minutes', 'vgl.shared_stop_count');
+    .whereRaw(
+      '(ss.visit_id IS NULL OR (SELECT COUNT(*) FROM scheduled_services ss2 WHERE ss2.visit_id = ss.visit_id AND ss2.status NOT IN (\'cancelled\', \'canceled\', \'no_show\', \'skipped\', \'rescheduled\')) <= 1)',
+    )
+    .select(
+      'ss.service_type',
+      'ss.notes',
+      'ss.followup_included',
+      'ss.is_callback',
+      'ss.is_recurring',
+      'ss.estimated_duration_minutes',
+      'vgl.gps_on_site_minutes',
+      'vgl.shared_stop_count',
+    );
 }
 
 async function writeDriftAlert(composed, now = new Date(), conn = db) {

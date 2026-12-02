@@ -81,6 +81,43 @@ describe('monthly GPS service-time drift check', () => {
     ]);
   });
 
+  test('keeps Rodent Trapping Follow-Up out of pest_reservice, excludes multi-service groups, and uses recurring/misting targets', () => {
+    const rows = [
+      ...Array.from({ length: 10 }, () => ({
+        service_type: 'Rodent Trapping Follow-Up',
+        is_callback: true,
+        gps_on_site_minutes: 20,
+        shared_stop_count: 1,
+      })),
+      ...Array.from({ length: 10 }, () => ({
+        service_type: 'Pest Control Service',
+        is_recurring: true,
+        gps_on_site_minutes: 35,
+        shared_stop_count: 1,
+      })),
+      ...Array.from({ length: 10 }, () => ({
+        service_type: 'Mosquito Misting Service Plan',
+        is_recurring: true,
+        estimated_duration_minutes: 50,
+        gps_on_site_minutes: 50,
+        shared_stop_count: 1,
+      })),
+      {
+        service_type: 'Quarterly Pest Control Service',
+        gps_on_site_minutes: 90,
+        shared_stop_count: 1,
+        visit_group_size: 2,
+      },
+    ];
+    const { drifts, summaries } = findServiceTimeDrifts(rows);
+    expect(drifts).toHaveLength(0);
+    expect(summaries.map((s) => [s.key, s.planMinutes, s.n])).toEqual([
+      ['misting_plan', 50, 10],
+      ['quarterly_pest', 35, 10],
+      ['rodent_check', 20, 10],
+    ]);
+  });
+
   test('skips shared stops and un-tabled sized big jobs cleanly', () => {
     const rows = [
       ...Array.from({ length: 15 }, () => ({

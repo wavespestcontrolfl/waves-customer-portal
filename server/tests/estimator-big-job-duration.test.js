@@ -1204,7 +1204,7 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
       lotSqFt: 8000,
       stories: 1,
       serviceZone: 'A',
-      services: { trenching: { perimeterLF: 200, concretePct: 25 } },
+      services: { trenching: { perimeterLF: 200, concretePct: 25 }, foam: { points: 10 } },
     });
     const trench = est.lineItems.find((li) => li.service === 'trenching');
     expect(trench).toBeDefined();
@@ -1214,5 +1214,12 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
     expect(trench.durationLaborReport.estimatedDriveMinutes).toBe(12);
     expect(trench.durationLaborReport.estimatedLaborCost).toBeGreaterThan(0);
     expect(trench.durationLaborReport.estimatedGrossMargin).toBeGreaterThan(0);
+
+    const foam = est.lineItems.find((li) => li.service === 'foam_drill');
+    expect(foam).toBeDefined();
+    expect(foam.materialCost).toBeGreaterThan(0);
+    expect(foam.durationLaborReport.estimatedDirectCost).toBe(
+      Math.round((foam.durationLaborReport.estimatedLaborCost + foam.durationLaborReport.estimatedDriveCost + foam.materialCost) * 100) / 100,
+    );
   });
 });

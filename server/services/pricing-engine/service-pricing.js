@@ -10684,6 +10684,7 @@ function priceFoamDrill(points = 5, options = {}) {
   const label = foamDrillTierLabel(tier);
   // Read-only calibrated duration (~8 min/hole + 15m setup; never mutates tier cost or price).
   const estimatedOnSiteMinutes = require('./service-duration')._internals.foamOnSiteMinutes({ points: pointCount });
+  const materialCost = Math.round((tier.cans * cfg.canCost + cfg.bitsCost) * 100) / 100;
   return {
     service: 'foam_drill',
     name: 'Termite Foam Service',
@@ -10691,6 +10692,7 @@ function priceFoamDrill(points = 5, options = {}) {
     detail: `${label} | ${tier.cans} can${tier.cans > 1 ? 's' : ''}`,
     points: pointCount, tier: label, cans: tier.cans,
     laborHours: tier.laborHrs,
+    materialCost,
     estimatedOnSiteMinutes,
   };
 }
