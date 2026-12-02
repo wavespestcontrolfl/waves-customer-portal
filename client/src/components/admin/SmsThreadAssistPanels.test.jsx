@@ -1,0 +1,138 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../../utils/admin-fetch', () => ({
+  adminFetch: vi.fn(),
+}));
+
+import { adminFetch } from '../../utils/admin-fetch';
+import { SmsCustomerContextStrip, SmsInlinePendingDrafts } from './SmsThreadAssistPanels';
+
+beforeEach(() => {
+  adminFetch.mockReset();
+  adminFetch.mockResolvedValue({ ok: true });
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('SmsCustomerContextStrip', () => {
+  it('renders a compact one-line next visit and open quote summary', () => {
+    render(
+      <SmsCustomerContextStrip
+        threadContext={{
+          nextVisit: {
+            id: 'svc-1',
+            scheduledDate: '2026-12-04',
+            windowStart: '09:00',
+            windowEnd: '11:00',
+            serviceType: 'Quarterly Pest',
+          },
+          openQuote: {
+            id: 'est-1',
+            status: 'sent',
+            monthlyTotal: 59,
+            onetimeTotal: 0,
+          },
+        }}
+      />,
+    );
+    const strip = screen.getByTestId('sms-context-strip');
+    expect(strip).toHaveTextContent('Next visit: Fri, Dec 4, 9 AM-11 AM, Quarterly Pest');
+    expect(strip).toHaveTextContent('Open quote: Sent $59/mo');
+  });
+
+  it('renders nothing when neither next visit nor open quote exists', () => {
+    render(<SmsCustomerContextStrip threadContext={{ nextVisit: null, openQuote: null }} />);
+    expect(screen.queryByTestId('sms-context-strip')).toBeNull();
+  });
+});
+
+describe('SmsInlinePendingDrafts', () => {
+  it('hides Revise on gauge photo_triage drafts and approves or dismisses via /admin/drafts endpoints', async () => {
+    const onActioned = vi.fn();
+    render(
+      <SmsInlinePendingDrafts
+        drafts={[
+          {
+            id: 'd-photo',
+            intent: 'photo_triage',
+            draftResponse: 'Thanks for sending the lawn photo.',
+            recipientPhone: '+19415550101',
+            flags: { gauge_version: 'v1', assessment_type: 'lawn', assessment_id: 'a-9' },
+          },
+        ]}
+        onActioned={onActioned}
+      />,
+    );
+
+    expect(screen.getByText('Photo triage draft')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View assessment' })).toHaveAttribute('href', '/admin/lawn-assessments?open=lawn%3Aa-9');
+    expect(screen.queryByRole('button', { name: 'Revise' })).toBeNull();
+
+    const approveBtn = screen.getByRole('button', { name: 'Approve & send' });
+    expect(approveBtn.className).not.toContain('rounded-full');
+    expect(approveBtn.querySelector('svg')).toBeNull();
+
+    fireEvent.click(approveBtn);
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/drafts/d-photo/approve', { method: 'PUT' }));
+    expect(onActioned).toHaveBeenCalledWith('d-photo', 'sent');
+  });
+
+  it('supports inline revise and dismiss on estimate_clarify drafts', async () => {
+    const onActioned = vi.fn();
+    render(
+      <SmsInlinePendingDrafts
+        drafts={[
+          {
+            id: 'd-clarify',
+            intent: 'estimate_clarify',
+            draftResponse: 'Do you have a pool cage around the lanai?',
+            recipientPhone: '+19415550102',
+            flags: {},
+          },
+        ]}
+        onActioned={onActioned}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Revise' }));
+    fireEvent.change(screen.getByLabelText('Revise draft message'), {
+      target: { value: 'Quick check: is there a screen cage on the lanai?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send revised' }));
+
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/drafts/d-clarify/revise', {
+      method: 'PUT',
+      body: JSON.stringify({ revisedResponse: 'Quick check: is there a screen cage on the lanai?' }),
+    }));
+    expect(onActioned).toHaveBeenCalledWith('d-clarify', 'sent');
+  });
+
+  it('dismisses without sending when confirmed', async () => {
+    const onActioned = vi.fn();
+    render(
+      <SmsInlinePendingDrafts
+        drafts={[
+          {
+            id: 'd-dismiss',
+            intent: 'estimate_clarify',
+            draftResponse: 'Confirming gate code?',
+            recipientPhone: '+19415550103',
+            flags: {},
+          },
+        ]}
+        onActioned={onActioned}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/drafts/d-dismiss/reject', { method: 'PUT' }));
+    expect(onActioned).toHaveBeenCalledWith('d-dismiss', 'rejected');
+  });
+});

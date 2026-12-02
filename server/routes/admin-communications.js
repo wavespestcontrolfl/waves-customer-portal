@@ -26,6 +26,7 @@ const {
   canonicalSmsAddressProjectionSql,
 } = require('../services/sms-response-policy');
 const { loadPendingSmsConversations, NEEDS_REPLY_SINCE } = require('../services/sms-pending-conversations');
+const { loadComposerThreadSupplement } = require('../services/communications-thread-context');
 const { resolveVerifiedOutboundAttachments, signMediaForClient } = require('../services/sms-media');
 const { alertTwilioFailure } = require('../services/twilio-failure-alerts');
 const { placeBridgeCall } = require('../services/call-bridge');
@@ -2702,11 +2703,21 @@ router.get('/agent-draft', async (req, res, next) => {
     } catch (err) {
       logger.warn(`[communications] translation assist skipped: ${err.code || err.name || 'error'}`);
     }
-    if (!row) return res.json({ draft: null, translation });
+    const { threadContext, pendingDrafts } = await loadComposerThreadSupplement({
+      db,
+      customerId,
+      phoneLast10,
+      isTechnician: isTechnicianRequest(req),
+      soonestUpcomingVisit,
+      logger,
+    });
+    if (!row) return res.json({ draft: null, translation, threadContext, pendingDrafts });
 
     const input = parseJson(row.input_snapshot, {});
     res.json({
       translation,
+      threadContext,
+      pendingDrafts,
       draft: {
         decisionId: row.id,
         workflow: row.workflow,
