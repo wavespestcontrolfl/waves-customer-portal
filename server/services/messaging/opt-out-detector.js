@@ -35,7 +35,7 @@ const OPT_OUT_PATTERNS = [
 ];
 
 const DIRECTED_OPT_OUT_PHRASE = /(?:\b(?:do\s+not|don'?t)\s+(?:text|message|contact|sms)|\b(?:stop|stopp)\s+(?:texting|messaging))\b/gi;
-const SELF_OPT_OUT_TAIL = /^(?:$|me\b|us\b|you\b|this(?:\s+(?:number|phone|cell|mobile))?\b|my\s+(?:number|phone|cell|mobile)\b|here\b|please\b|pls\b|plz\b|thanks\b|thank\s+you\b|thx\b|anymore\b|any\s+more\b|again\b|now\b|ever(?:\s+again)?\b|at\s+all\b|right\s+now\b|immediately\b|about\b|(?:or|and)\s+(?:calling|call|messaging|message|texting|text|emailing|email)\b)/i;
+const SELF_OPT_OUT_TAIL = /^(?:$|me\b|us\b|you\b|this(?:\s+(?:number|phone|cell|mobile))?\b|my\s+(?:number|phone|cell|mobile)\b|here\b|please\b|pls\b|plz\b|thanks\b|thank\s+you\b|thx\b|anymore\b|any\s+more\b|again\b|now\b|ever(?:\s+again)?\b|at\s+all\b|right\s+now\b|immediately\b|from\s+now\s+on\b|about\b|(?:via|by)\s+(?:sms|text(?:ing|s)?|messages?|messaging|phone)\b|(?:to|at|on)\s+(?:me|us|this(?:\s+(?:number|phone|cell|mobile))?|my\s+(?:number|phone|cell|mobile)|here)\b|(?:or|and)\s+(?:calling|call|messaging|message|texting|text|emailing|email)\b)/i;
 const THIRD_PARTY_OPT_OUT_TARGET = /\b(?:my\s+(?:wife|husband|spouse|partner|mom|mother|dad|father|son|daughter|kid|kids|child|children|tenant|renter|assistant|neighbor|boss|manager|brother|sister|friend|realtor|agent|landlord|roommate)|the\s+(?:gate(?:\s+guard)?|guard|hoa|office|tenant|renter|neighbor|security|front\s+desk|property\s+manager|manager|owner)|him|her|them)\b/i;
 
 function matchesDirectedOptOut(text) {
