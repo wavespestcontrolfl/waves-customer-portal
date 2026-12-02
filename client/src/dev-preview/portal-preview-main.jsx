@@ -647,6 +647,41 @@ Object.assign(api, {
   }),
   queryCustomerPricing: async () => ({}),
   getDocuments: async () => ({ documents: {}, total: 0 }),
+  getProgramGuide: async (serviceLine) => ({
+    available: true,
+    serviceLine,
+    content: {
+      serviceLine,
+      title: serviceLine === 'lawn_care' ? 'Your Waves Lawn Care Program Overview' : 'Your Waves Pest Control Program Overview',
+      intro: serviceLine === 'lawn_care'
+        ? 'Your seasonal Southwest Florida lawn care guide. What each visit applies is decided on site from turf conditions, weather, product labels, and local rules.'
+        : 'Your seasonal Southwest Florida pest control guide. What each visit applies is decided on site from what we find, the weather, and product labels.',
+      property: {
+        addressSummary: '1200 Palm Row Ct, Parrish',
+        turfType: null,
+        programLabel: serviceLine === 'lawn_care' ? 'Year-round, set to your lawn' : 'One program for every home',
+      },
+      season: { month: 12, monthName: 'Dec' },
+      sections: [
+        {
+          key: 'program_year',
+          title: 'Your Year At A Glance',
+          body: 'Tap any season to see what to watch for and one thing to do at home.',
+          bullets: [],
+          visual: {
+            type: 'months',
+            labels: {},
+            limitLabel: null,
+            months: [
+              { month: 1, label: 'Winter', name: 'Winter', main: [], asNeeded: [], limited: false, open: true, visit: 'Cool-season pest or turf monitoring based on property conditions.', atHome: 'Check irrigation timing and keep mulch pulled back from walls and trunks.' },
+              { month: 4, label: 'Spring', name: 'Spring', main: [], asNeeded: [], limited: false, open: false, visit: 'Warmer temperatures increase insect and turf growth activity.', atHome: 'Watch sunny borders and check sprinkler coverage as dry weather warms up.' },
+            ],
+          },
+        },
+      ],
+      cta: null,
+    },
+  }),
   shareDocument: async () => ({ shareLink: '#' }),
 
   // property / preferences

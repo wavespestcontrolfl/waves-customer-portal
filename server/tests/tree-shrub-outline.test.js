@@ -18,8 +18,29 @@ const OCT_26 = new Date('2026-10-26T12:00:00Z');
 const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
 const RULE_NAMES = { sarasota_county_fl: 'Sarasota County, FL', manatee_county_fl: 'Manatee County, FL', charlotte_county_fl: 'Charlotte County, FL' };
 const ADDRESSES = { sarasota_county_fl: '1 Palm Way, Sarasota, FL 34240', manatee_county_fl: '1 Palm Way, Bradenton, FL', charlotte_county_fl: '1 Palm Way, Punta Gorda, FL' };
+const TS_TEST_CATALOG = [
+  { name: 'Snapshot 2.5TG', display_name: null, active_ingredient: 'Trifluralin + Isoxaben', category: 'herbicide', product_type: 'pesticide', active: true },
+  { name: 'LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer (#511542)', display_name: null, active_ingredient: '8-0-12 palm fertilizer', category: 'fertilizer', product_type: 'fertilizer', active: true },
+  { name: 'LESCO 0-0-16 Palm & Tropical Ornamental Fertilizer (#510513)', display_name: null, active_ingredient: '0-0-16 palm fertilizer', category: 'fertilizer', product_type: 'fertilizer', active: true },
+  { name: 'LESCO 13-0-13 60% PolyPlus Landscape', display_name: null, active_ingredient: '13-0-13', category: 'fertilizer', product_type: 'fertilizer', active: true },
+  { name: 'Sequestar 6% Fe EDDHA Soluble Micronutrient', display_name: null, active_ingredient: '6% Fe (EDDHA chelate)', category: 'micronutrient', product_type: null, active: true },
+  { name: 'Southern Ag Manganese Sulfate', display_name: null, active_ingredient: 'Manganese sulfate (29% Mn)', category: 'micronutrient', product_type: null, active: true },
+  { name: 'Espoma Organic Soil Acidifier', display_name: null, active_ingredient: 'Elemental sulfur 30%', category: 'soil amendment', product_type: null, active: true },
+  { name: 'Mainspring GNL Insecticide', display_name: null, active_ingredient: 'Cyantraniliprole', category: 'insecticide', product_type: 'pesticide', active: true },
+  { name: 'Distance IGR', display_name: null, active_ingredient: 'Pyriproxyfen', category: 'insecticide', product_type: 'pesticide', active: true },
+  { name: 'Acelepryn Insecticide', display_name: null, active_ingredient: 'Chlorantraniliprole', category: 'insecticide', product_type: 'pesticide', active: true },
+  { name: 'Conserve SC', display_name: null, active_ingredient: 'Spinosad', category: 'insecticide', product_type: 'pesticide', active: true },
+  { name: 'DiPel PRO DF Biological Insecticide', display_name: null, active_ingredient: 'Bacillus thuringiensis subsp. kurstaki 54%', category: 'insecticide', product_type: 'pesticide', active: true },
+  { name: 'Floramite Miticide 1 qt', display_name: null, active_ingredient: 'Bifenazate', category: 'miticide', product_type: 'pesticide', active: true },
+  { name: 'TriStar 8.5 SL Insecticide', display_name: null, active_ingredient: 'Acetamiprid 8.5%', category: 'insecticide', product_type: 'pesticide', active: true },
+  { name: 'TriTek Spray Oil Emulsion (OMRI)', display_name: null, active_ingredient: 'Mineral oil 80%', category: 'insecticide', product_type: 'pesticide', active: true },
+  { name: 'Merit 2F', display_name: null, active_ingredient: 'Imidacloprid', category: 'insecticide', product_type: 'pesticide', active: true },
+  { name: 'Zylam Insecticide', display_name: null, active_ingredient: 'Dinotefuran', category: 'insecticide', product_type: 'pesticide', active: true },
+  { name: 'Reliant Systemic Fungicide', display_name: null, active_ingredient: 'Mono- and di-potassium salts of phosphorous acid 45.8%', category: 'fungicide', product_type: 'pesticide', active: true },
+  { name: 'Southern Ag Copper Fungicide 27.15%', display_name: null, active_ingredient: 'Copper diammonia diacetate complex 27.15%', category: 'fungicide', product_type: 'pesticide', active: false },
+];
 
-function makeDb(jurisdictionId) {
+function makeDb(jurisdictionId, { catalog = TS_TEST_CATALOG, catalogFails = false } = {}) {
   const rule = jurisdictionId === 'north_port_fl' ? NORTH_PORT_RULE : {
     jurisdiction_id: jurisdictionId,
     jurisdiction_name: RULE_NAMES[jurisdictionId],
@@ -30,19 +51,28 @@ function makeDb(jurisdictionId) {
     restricted_end_month: 9,
     restricted_end_day: 30,
   };
-  return jest.fn(() => {
+  return jest.fn((table) => {
+    const filters = { names: null, activeOnly: false };
     const chain = {
-      where: jest.fn(() => chain),
+      where: jest.fn((column, value) => { if (column === 'active' && value === true) filters.activeOnly = true; return chain; }),
+      whereIn: jest.fn((column, names) => { if (column === 'name') filters.names = names; return chain; }),
       orderBy: jest.fn(() => chain),
-      first: jest.fn(() => Promise.resolve(rule)),
+      select: jest.fn(() => chain),
+      first: jest.fn(() => Promise.resolve(table === 'jurisdiction_fertilizer_rules' ? rule : null)),
+      then: (resolve, reject) => {
+        if (table !== 'products_catalog') return Promise.resolve([]).then(resolve, reject);
+        if (catalogFails) return Promise.reject(new Error('catalog read failed')).then(resolve, reject);
+        const rows = catalog.filter((row) => (!filters.names || filters.names.includes(row.name)) && (!filters.activeOnly || row.active === true));
+        return Promise.resolve(rows).then(resolve, reject);
+      },
     };
     return chain;
   });
 }
 
-function build({ jurisdictionId = 'sarasota_county_fl', month, now = OCT_26, estimateData = { inputs: { svcTs: true, tsTier: 'standard' } } } = {}) {
+function build({ jurisdictionId = 'sarasota_county_fl', month, now = OCT_26, estimateData = { inputs: { svcTs: true, tsTier: 'standard' } }, catalog, catalogFails } = {}) {
   return ts.buildTreeShrubOutline({
-    db: makeDb(jurisdictionId),
+    db: makeDb(jurisdictionId, { catalog, catalogFails }),
     estimate: { id: 'est-1', customer_name: 'Pat Doe', address: ADDRESSES[jurisdictionId], token: 'tok-1', estimate_data: estimateData },
     input: month ? { month } : {},
     now,
@@ -79,7 +109,7 @@ describe('the Tree & Shrub packet', () => {
     expect(result.content.property).toEqual(expect.objectContaining({ turfType: null, programLabel: 'One program for every landscape' }));
     expect(result.meta).toEqual(expect.objectContaining({
       serviceLine: 'tree_shrub',
-      contentLibraryVersion: 'ts-v1-copy-1',
+      contentLibraryVersion: 'ts-v1-copy-2',
       protocolVersion: PROTOCOLS.tree_shrub.version,
     }));
     expect(result.inputSnapshot.serviceLine).toBe('tree_shrub');
@@ -181,13 +211,22 @@ describe('the product list', () => {
     }
   });
 
-  test('names with an active ingredient, no rate, price or supplier code, and no product the protocol never names', async () => {
+  test('names with an active ingredient, no rate, price or supplier code, no deactivated Copper, and drops retired products', async () => {
     const products = section(await build(), 'products');
     expect(products.visual.items.map((item) => item.key)).toEqual(['barrier', 'feeding', 'micros', 'insects', 'disease']);
     const text = products.bullets.join(' ');
     expect(text).not.toMatch(/\d\s*(fl\s*)?oz\b|\d\s*lb\b|\/\s*1,?000|\$|#\d|gal\b/i);
-    expect(text).not.toMatch(/dominion|organic/i);
+    expect(text).not.toMatch(/dominion|organic|copper/i);
     expect(text).toMatch(/Snapshot 2\.5TG \(trifluralin \+ isoxaben\)/);
+    expect(text).toContain('Merit 2F (imidacloprid) and Zylam (dinotefuran), root-zone only where the same pest has come back');
+
+    const retiredCatalog = TS_TEST_CATALOG.map((row) => (row.name === 'Reliant Systemic Fungicide' ? { ...row, active: false } : row));
+    const withoutReliant = section(await build({ catalog: retiredCatalog }), 'products');
+    expect(withoutReliant.visual.items.map((item) => item.key)).toEqual(['barrier', 'feeding', 'micros', 'insects']);
+
+    const failedRead = await build({ catalogFails: true });
+    expect(section(failedRead, 'products')).toBeUndefined();
+    expect(failedRead.validation.status).toBe('passed');
   });
 });
 
