@@ -1,0 +1,246 @@
+'use strict';
+
+/**
+ * Voicemail Desk (owner 2026-12-01 "go phase 1", internal-only, $0 spend, 0 new gates).
+ *
+ * Deterministically classifies inbound voicemails from the last N days into
+ * lead / customer / vendor / spam, links any existing open lead or draft
+ * estimate, ranks unworked leads first, and returns an hour-by-hour ET breakdown.
+ * Never sends any customer text, email, or call.
+ */
+
+const db = require('../models/db');
+const { etParts } = require('../utils/datetime-et');
+const { isInternalTestCustomerId } = require('./internal-test-customers');
+const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+
+const SPAM_RE = /\b(seo|google\s+listing|search\s+engine|extended\s+warranty|merchant\s+processing|card\s+services|payroll\s+loan|tax\s+relief|robocall|solar\s+panel|press\s+\d+\s+to\s+be\s+removed)\b/i;
+const VENDOR_RE = /\b(siteone|veseris|univar|syngenta|basf|bayer|supply\s+house|accounts\s+payable|vendor\s+invoice|delivery\s+driver|freight|wholesale)\b/i;
+const CATEGORY_ORDER = Object.freeze({ lead: 0, customer: 1, vendor: 2, spam: 3 });
+
+function parseObj(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  try {
+    const parsed = JSON.parse(String(raw));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function phoneLast10(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : '';
+}
+
+function classifyVoicemail(row) {
+  const enriched = parseObj(row.ai_extraction_enriched);
+  const meta = parseObj(enriched.meta);
+  const disp = String(row.disposition || '').toLowerCase();
+  const cls = String(row.classification || '').toLowerCase();
+  const text = [row.transcription, row.ai_summary, row.call_summary, row.lead_synopsis]
+    .filter(Boolean)
+    .join(' ');
+
+  if (disp === 'spam' || cls === 'spam' || meta.is_spam === true || SPAM_RE.test(text)) return 'spam';
+  if (cls === 'vendor' || disp === 'vendor' || VENDOR_RE.test(text)) return 'vendor';
+  if (row.customer_id) return 'customer';
+  return 'lead';
+}
+
+function extractServiceInterest(row) {
+  const enriched = parseObj(row.ai_extraction_enriched);
+  const legacy = parseObj(row.ai_extraction);
+  const intent = enriched.intent || {};
+  return intent.service_requested
+    || enriched.service_interest
+    || legacy.service_interest
+    || row.lead_service_interest
+    || null;
+}
+
+function priorityRankForItem(item) {
+  const catRank = CATEGORY_ORDER[item.category] ?? 4;
+  const unworkedBoost = item.category === 'lead' && (!item.lead_status || item.lead_status === 'new') ? 0 : 1;
+  const draftBoost = item.draft_estimate_id ? 0 : 1;
+  return catRank * 10 + unworkedBoost * 2 + draftBoost;
+}
+
+function buildHourlyBreakdown(rows) {
+  const buckets = Array.from({ length: 24 }, (_, hourEt) => ({
+    hour_et: hourEt,
+    total: 0,
+    lead: 0,
+    customer: 0,
+    vendor: 0,
+    spam: 0,
+  }));
+  for (const item of rows) {
+    const hr = Number(item.hour_et);
+    if (!Number.isInteger(hr) || hr < 0 || hr > 23) continue;
+    buckets[hr].total += 1;
+    if (buckets[hr][item.category] != null) buckets[hr][item.category] += 1;
+  }
+  return buckets;
+}
+
+function summarizeItems(items) {
+  const counts = { total: items.length, lead: 0, customer: 0, vendor: 0, spam: 0, unworked_leads: 0, with_draft_quote: 0 };
+  for (const item of items) {
+    if (counts[item.category] != null) counts[item.category] += 1;
+    if (item.category === 'lead' && (!item.lead_status || item.lead_status === 'new')) counts.unworked_leads += 1;
+    if (item.draft_estimate_id) counts.with_draft_quote += 1;
+  }
+  return counts;
+}
+
+async function loadVoicemailCalls(conn, cutoff, safeLimit) {
+  const calls = await whereNotSandboxCall(
+    conn('call_log as cl')
+      .leftJoin('customers as c', function joinCustomer() {
+        this.on('c.id', 'cl.customer_id').andOnNull('c.deleted_at');
+      })
+      .where('cl.direction', 'inbound')
+      .where('cl.created_at', '>=', cutoff)
+      .where((q) => {
+        q.where('cl.answered_by', 'voicemail')
+          .orWhere('cl.call_outcome', 'voicemail')
+          .orWhere('cl.processing_status', 'voicemail');
+      }),
+    'cl.source',
+  )
+    .orderBy('cl.created_at', 'desc')
+    .limit(safeLimit)
+    .select(
+      'cl.id',
+      'cl.customer_id',
+      'cl.from_phone',
+      'cl.to_phone',
+      'cl.twilio_call_sid',
+      'cl.created_at',
+      'cl.duration_seconds',
+      'cl.transcription',
+      'cl.ai_summary',
+      'cl.call_summary',
+      'cl.lead_synopsis',
+      'cl.classification',
+      'cl.disposition',
+      'cl.ai_extraction',
+      'cl.ai_extraction_enriched',
+      'c.first_name as customer_first_name',
+      'c.last_name as customer_last_name',
+    );
+  return (calls || []).filter((r) => !isInternalTestCustomerId(r.customer_id));
+}
+
+async function loadVoicemailLinks(conn, visibleCalls) {
+  const callIds = visibleCalls.map((r) => r.id).filter(Boolean);
+  const customerIds = [...new Set(visibleCalls.map((r) => r.customer_id).filter(Boolean))];
+  const sids = [...new Set(visibleCalls.map((r) => r.twilio_call_sid).filter(Boolean))];
+
+  const leads = (sids.length || customerIds.length)
+    ? await conn('leads')
+      .whereNull('deleted_at')
+      .where((q) => {
+        if (sids.length) q.orWhereIn('twilio_call_sid', sids);
+        if (customerIds.length) q.orWhereIn('customer_id', customerIds);
+      })
+      .orderBy('created_at', 'desc')
+      .select('id', 'twilio_call_sid', 'customer_id', 'status', 'service_interest', 'estimate_id')
+    : [];
+
+  const leadBySid = new Map();
+  const leadByCustomer = new Map();
+  for (const l of leads || []) {
+    if (l.twilio_call_sid && !leadBySid.has(l.twilio_call_sid)) leadBySid.set(l.twilio_call_sid, l);
+    if (l.customer_id && !leadByCustomer.has(l.customer_id)) leadByCustomer.set(l.customer_id, l);
+  }
+
+  const estimateIds = [...new Set((leads || []).map((l) => l.estimate_id).filter(Boolean))];
+  const estimates = (estimateIds.length || customerIds.length || callIds.length)
+    ? await conn('estimates')
+      .whereNull('archived_at')
+      .where((q) => {
+        if (estimateIds.length) q.orWhereIn('id', estimateIds);
+        if (customerIds.length) q.orWhereIn('customer_id', customerIds);
+      })
+      .orderBy('created_at', 'desc')
+      .select('id', 'customer_id', 'status', 'sent_at', 'annual_total', 'onetime_total', 'estimate_data')
+    : [];
+
+  const estById = new Map();
+  const estByCustomer = new Map();
+  const estByCallId = new Map();
+  for (const est of estimates || []) {
+    estById.set(est.id, est);
+    if (est.customer_id && !estByCustomer.has(est.customer_id)) estByCustomer.set(est.customer_id, est);
+    const engine = parseObj(est.estimate_data).estimatorEngine;
+    if (engine && engine.callLogId && !estByCallId.has(engine.callLogId)) estByCallId.set(engine.callLogId, est);
+  }
+
+  return { leadBySid, leadByCustomer, estById, estByCustomer, estByCallId };
+}
+
+function buildVoicemailItem(row, links) {
+  const lead = (row.twilio_call_sid && links.leadBySid.get(row.twilio_call_sid))
+    || (row.customer_id && links.leadByCustomer.get(row.customer_id))
+    || null;
+  const est = links.estByCallId.get(row.id)
+    || (lead && lead.estimate_id && links.estById.get(lead.estimate_id))
+    || (row.customer_id && links.estByCustomer.get(row.customer_id))
+    || null;
+  const merged = { ...row, lead_service_interest: (lead && lead.service_interest) || null };
+  const category = classifyVoicemail(merged);
+  const et = etParts(new Date(row.created_at || Date.now()));
+  const customerName = [row.customer_first_name, row.customer_last_name].filter(Boolean).join(' ').trim() || null;
+  const snippetSource = String(row.transcription || row.lead_synopsis || row.ai_summary || row.call_summary || '').replace(/\s+/g, ' ').trim();
+  const digits = phoneLast10(row.from_phone);
+  const item = {
+    id: row.id,
+    created_at: row.created_at,
+    hour_et: et.hour,
+    category,
+    caller_phone: row.from_phone || null,
+    customer_id: row.customer_id || null,
+    customer_name: customerName,
+    lead_id: (lead && lead.id) || null,
+    lead_status: (lead && lead.status) || null,
+    service_interest: extractServiceInterest(merged),
+    duration_seconds: row.duration_seconds ?? null,
+    transcription_snippet: snippetSource ? snippetSource.slice(0, 180) : null,
+    draft_estimate_id: (est && est.id) || null,
+    draft_estimate_status: (est && est.status) || null,
+    actions: {
+      call_tel: digits ? `tel:+1${digits}` : null,
+      open_draft_url: est && est.id ? `/admin/estimates?estimateId=${est.id}` : null,
+      open_call_url: `/admin/communications?tab=calls&callId=${row.id}`,
+    },
+  };
+  return { ...item, priority_rank: priorityRankForItem(item) };
+}
+
+async function listVoicemailDesk({ days = 30, limit = 100, conn = db } = {}) {
+  const safeDays = Math.min(Math.max(Number.parseInt(days, 10) || 30, 1), 90);
+  const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 100, 1), 250);
+  const cutoff = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
+
+  const visibleCalls = await loadVoicemailCalls(conn, cutoff, safeLimit);
+  const links = await loadVoicemailLinks(conn, visibleCalls);
+  const items = visibleCalls
+    .map((row) => buildVoicemailItem(row, links))
+    .sort((a, b) => a.priority_rank - b.priority_rank || new Date(b.created_at) - new Date(a.created_at));
+
+  return {
+    windowDays: safeDays,
+    summary: summarizeItems(items),
+    byHourET: buildHourlyBreakdown(items),
+    items,
+  };
+}
+
+module.exports = {
+  classifyVoicemail,
+  listVoicemailDesk,
+  buildHourlyBreakdown,
+};

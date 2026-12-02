@@ -1,0 +1,169 @@
+'use strict';
+
+jest.mock('../services/logger', () => ({
+  info: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+}));
+
+const mockRaiseAdminAlert = jest.fn(async () => ({ id: 'notif-1', suppressed: false }));
+jest.mock('../services/admin-alert-compose', () => ({
+  ...jest.requireActual('../services/admin-alert-compose'),
+  raiseAdminAlert: (...args) => mockRaiseAdminAlert(...args),
+}));
+
+const mockNotifyDoneColumns = jest.fn(() => ({ done_at: new Date('2026-12-01T23:05:00Z'), done_by: 'closeout-sweeper' }));
+jest.mock('../services/notification-service', () => ({
+  _private: {
+    doneColumns: (...args) => mockNotifyDoneColumns(...args),
+  },
+}));
+
+const {
+  isVisitWindowEnded,
+  isUnbilledNonPrepayVisit,
+  buildCloseoutWhy,
+  runCloseoutSweep,
+} = require('../services/closeout-sweeper');
+const { composeAdminAlert } = require('../services/admin-alert-compose');
+const { INTERNAL_TEST_CUSTOMER_IDS } = require('../services/internal-test-customers');
+
+describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test('isVisitWindowEnded uses window_end or window_start + 120m in ET', () => {
+    const at6pmEt = new Date('2026-12-01T23:05:00Z'); // 6:05 PM EST
+    expect(isVisitWindowEnded({ scheduled_date: '2026-12-01', window_start: '13:00:00', window_end: '15:00:00' }, at6pmEt)).toBe(true);
+    expect(isVisitWindowEnded({ scheduled_date: '2026-12-01', window_start: '17:00:00', window_end: '19:00:00' }, at6pmEt)).toBe(false);
+    expect(isVisitWindowEnded({ scheduled_date: '2026-12-01', window_start: '14:00:00' }, at6pmEt)).toBe(true);
+  });
+
+  test('isUnbilledNonPrepayVisit excludes annual prepay, prepaid, callbacks, void-held, free consultations, and test customers', () => {
+    const base = {
+      id: 'v-1',
+      customer_id: 'cust-real-1',
+      status: 'completed',
+      estimated_price: '125.00',
+      service_type: 'Quarterly Pest Control',
+      annual_prepay_term_id: null,
+      prepaid_at: null,
+      prepaid_method: null,
+      prepaid_amount: 0,
+      is_callback: false,
+      followup_included: false,
+      held_at: null,
+      hold_released_at: null,
+    };
+    expect(isUnbilledNonPrepayVisit(base)).toBe(true);
+    expect(isUnbilledNonPrepayVisit({ ...base, annual_prepay_term_id: 'term-1' })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, prepaid_method: 'annual_prepay' })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, prepaid_amount: 125 })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, is_callback: true })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, followup_included: true })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, held_at: '2026-12-01T12:00:00Z' })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, service_type: 'Free Waves Assessment' })).toBe(false);
+    expect(isUnbilledNonPrepayVisit({ ...base, customer_id: INTERNAL_TEST_CUSTOMER_IDS[0] })).toBe(false);
+  });
+
+  test('composed alert why text passes composeAdminAlert contract', () => {
+    const why = buildCloseoutWhy(3, 2, 275.5);
+    const composed = composeAdminAlert({
+      area: 'Schedule',
+      action: 'Close out open stops and unbilled visits',
+      why,
+      severity: 'needs-you',
+      who: 'person',
+      subject: { type: 'check', id: 'closeout-sweeper' },
+      doneWhen: 'closeout_sweeper_resolved',
+      link: '/admin/schedule',
+    });
+    expect(composed.headline).toContain('Schedule');
+    expect(composed.why).toBe(why);
+  });
+
+  test('runCloseoutSweep notifies assigned assignable techs and raises one admin bell', async () => {
+    const techInserts = [];
+    const stuckRow = {
+      id: 'v-stuck-1',
+      customer_id: 'cust-1',
+      technician_id: 'tech-1',
+      scheduled_date: '2026-12-01',
+      window_start: '13:00:00',
+      window_end: '15:00:00',
+      status: 'on_site',
+      service_type: 'Quarterly Pest Control',
+      estimated_price: '117.00',
+    };
+    const unbilledRow = {
+      id: 'v-unbilled-1',
+      customer_id: 'cust-2',
+      technician_id: 'tech-1',
+      scheduled_date: '2026-11-30',
+      status: 'completed',
+      service_type: 'Quarterly Pest Control',
+      estimated_price: '140.00',
+      annual_prepay_term_id: null,
+      prepaid_at: null,
+      prepaid_method: null,
+      prepaid_amount: 0,
+      is_callback: false,
+      followup_included: false,
+      held_at: null,
+      hold_released_at: null,
+    };
+
+    let ssQueryIndex = 0;
+    const conn = Object.assign(
+      jest.fn((table) => {
+        const t = String(table);
+        const chain = {
+          leftJoin: jest.fn(() => chain),
+          where: jest.fn(() => chain),
+          whereIn: jest.fn(() => chain),
+          whereNull: jest.fn(() => chain),
+          whereNotNull: jest.fn(() => chain),
+          whereRaw: jest.fn(() => chain),
+          whereNotExists: jest.fn(() => chain),
+          select: jest.fn(async () => {
+            if (t.startsWith('scheduled_services')) {
+              ssQueryIndex += 1;
+              return ssQueryIndex === 1 ? [stuckRow] : [unbilledRow];
+            }
+            return [];
+          }),
+          first: jest.fn(async () => {
+            if (t === 'technicians') return { id: 'tech-1', employment_status: 'active', field_dispatchable: true };
+            return null;
+          }),
+          insert: jest.fn((row) => {
+            techInserts.push(row);
+            return {
+              onConflict: () => ({
+                ignore: () => ({
+                  returning: async () => [{ id: 'tn-1' }],
+                }),
+              }),
+            };
+          }),
+        };
+        return chain;
+      }),
+      { raw: jest.fn((sql) => sql) },
+    );
+
+    const res = await runCloseoutSweep({ now: new Date('2026-12-01T23:05:00Z'), conn });
+    expect(res).toMatchObject({
+      skipped: false,
+      stuckCount: 1,
+      unbilledCount: 1,
+      unbilledDollars: 140,
+      techNotified: 1,
+      alerted: true,
+    });
+    expect(techInserts).toHaveLength(1);
+    expect(techInserts[0].type).toBe('closeout_reminder');
+    expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
+  });
+});

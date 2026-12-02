@@ -1,0 +1,164 @@
+'use strict';
+
+jest.mock('../services/logger', () => ({
+  info: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+}));
+
+const http = require('http');
+const express = require('express');
+
+const {
+  classifyVoicemail,
+  buildHourlyBreakdown,
+  listVoicemailDesk,
+} = require('../services/voicemail-desk');
+
+describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)', () => {
+  test('classifyVoicemail separates spam, vendor, customer, and lead cleanly', () => {
+    expect(classifyVoicemail({ disposition: 'spam', transcription: 'Hi' })).toBe('spam');
+    expect(classifyVoicemail({ transcription: 'Hello we offer SEO services for Google listing' })).toBe('spam');
+    expect(classifyVoicemail({ transcription: 'SiteOne Landscape Supply calling about your delivery driver' })).toBe('vendor');
+    expect(classifyVoicemail({ customer_id: 'cust-1', transcription: 'Need to move Friday spray' })).toBe('customer');
+    expect(classifyVoicemail({ customer_id: null, transcription: 'Hi looking for ant control price in Bradenton' })).toBe('lead');
+  });
+
+  test('listVoicemailDesk ranks unworked leads first and computes 24h ET breakdown', async () => {
+    const calls = [
+      {
+        id: 'call-spam',
+        customer_id: null,
+        from_phone: '+19415550101',
+        created_at: '2026-12-01T15:00:00Z', // 10 AM EST
+        duration_seconds: 12,
+        transcription: 'Google listing SEO upgrade call back',
+        classification: 'spam',
+      },
+      {
+        id: 'call-cust',
+        customer_id: 'cust-1',
+        from_phone: '+19415550102',
+        created_at: '2026-12-01T18:00:00Z', // 1 PM EST
+        duration_seconds: 25,
+        transcription: 'Checking when my tech comes',
+        customer_first_name: 'Pat',
+        customer_last_name: 'Test',
+      },
+      {
+        id: 'call-lead',
+        customer_id: null,
+        from_phone: '+19415550103',
+        twilio_call_sid: 'CA_LEAD_1',
+        created_at: '2026-12-01T14:00:00Z', // 9 AM EST
+        duration_seconds: 34,
+        transcription: 'Need quarterly pest quote for ants',
+      },
+    ];
+
+    const leads = [
+      {
+        id: 'lead-1',
+        twilio_call_sid: 'CA_LEAD_1',
+        customer_id: null,
+        status: 'new',
+        service_interest: 'General pest control',
+        estimate_id: 'est-draft-1',
+      },
+    ];
+
+    const estimates = [
+      {
+        id: 'est-draft-1',
+        customer_id: null,
+        status: 'draft',
+        sent_at: null,
+        annual_total: 468,
+        estimate_data: { estimatorEngine: { callLogId: 'call-lead' } },
+      },
+    ];
+
+    const conn = jest.fn((table) => {
+      const t = String(table);
+      const chain = {
+        leftJoin: jest.fn(() => chain),
+        where: jest.fn(() => chain),
+        whereIn: jest.fn(() => chain),
+        whereNull: jest.fn(() => chain),
+        whereNotNull: jest.fn(() => chain),
+        whereRaw: jest.fn(() => chain),
+        orderBy: jest.fn(() => chain),
+        limit: jest.fn(() => chain),
+        select: jest.fn(async () => {
+          if (t.startsWith('call_log')) return calls;
+          if (t.startsWith('leads')) return leads;
+          if (t.startsWith('estimates')) return estimates;
+          return [];
+        }),
+      };
+      return chain;
+    });
+
+    const desk = await listVoicemailDesk({ days: 30, conn });
+    expect(desk.summary).toMatchObject({
+      total: 3,
+      lead: 1,
+      customer: 1,
+      vendor: 0,
+      spam: 1,
+      unworked_leads: 1,
+      with_draft_quote: 1,
+    });
+    expect(desk.items[0]).toMatchObject({
+      id: 'call-lead',
+      category: 'lead',
+      draft_estimate_id: 'est-draft-1',
+      actions: {
+        call_tel: 'tel:+19415550103',
+        open_draft_url: '/admin/estimates?estimateId=est-draft-1',
+      },
+    });
+    expect(desk.items[1].category).toBe('customer');
+    expect(desk.items[2].category).toBe('spam');
+    expect(desk.byHourET[9]).toMatchObject({ hour_et: 9, total: 1, lead: 1 });
+    expect(desk.byHourET[10]).toMatchObject({ hour_et: 10, total: 1, spam: 1 });
+    expect(desk.byHourET[13]).toMatchObject({ hour_et: 13, total: 1, customer: 1 });
+  });
+
+  test('buildHourlyBreakdown always returns 24 ET hour buckets', () => {
+    const buckets = buildHourlyBreakdown([{ hour_et: 8, category: 'lead' }]);
+    expect(buckets).toHaveLength(24);
+    expect(buckets[8]).toMatchObject({ hour_et: 8, total: 1, lead: 1 });
+  });
+
+  test('GET /voicemail-desk route requires admin role', async () => {
+    jest.resetModules();
+    let role = 'technician';
+    jest.doMock('../middleware/admin-auth', () => ({
+      adminAuthenticate: (req, _res, next) => { req.techRole = role; next(); },
+      requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'forbidden' })),
+      requireTechOrAdmin: (_req, _res, next) => next(),
+    }));
+    jest.doMock('../services/voicemail-desk', () => ({
+      listVoicemailDesk: jest.fn(async () => ({ summary: { total: 0 }, byHourET: [], items: [] })),
+    }));
+    const router = require('../routes/admin-call-recordings');
+    const app = express();
+    app.use('/api/admin/call-recordings', router);
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    try {
+      const denied = await fetch(`http://127.0.0.1:${port}/api/admin/call-recordings/voicemail-desk`);
+      expect(denied.status).toBe(403);
+
+      role = 'admin';
+      const ok = await fetch(`http://127.0.0.1:${port}/api/admin/call-recordings/voicemail-desk`);
+      expect(ok.status).toBe(200);
+      const body = await ok.json();
+      expect(body.summary.total).toBe(0);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
