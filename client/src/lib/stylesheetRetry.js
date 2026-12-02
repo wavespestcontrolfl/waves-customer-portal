@@ -33,8 +33,6 @@ export function verifyStylesheetPreload(code) {
   return code;
 }
 
-export const patchStylesheetPreload = verifyStylesheetPreload;
-
 export function stylesheetRetryPlugin() {
   let verified = false;
   return {

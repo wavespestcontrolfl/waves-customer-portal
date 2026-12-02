@@ -9,7 +9,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
-import { patchStylesheetPreload, stylesheetRetryPlugin, verifyStylesheetPreload } from './stylesheetRetry';
+import { stylesheetRetryPlugin, verifyStylesheetPreload } from './stylesheetRetry';
 
 const dirs = [];
 
@@ -201,7 +201,6 @@ test('the client build uses the plugin', async () => {
 
 test('the build stops when the helper no longer retains the invariants, or ships without it', () => {
   expect(() => verifyStylesheetPreload('const seen = {};')).toThrow("Vite's preload helper changed");
-  expect(() => patchStylesheetPreload('const seen = {};')).toThrow("Vite's preload helper changed");
   const plugin = stylesheetRetryPlugin();
   const context = { error: (message) => { throw new Error(message); } };
   const bundle = { 'assets/index.js': { type: 'chunk', code: 'new Error(`Unable to preload CSS for ${dep}`)' } };

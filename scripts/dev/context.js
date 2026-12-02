@@ -110,4 +110,11 @@ function checkoutStamp(root) {
   return crypto.createHash('sha256').update(fs.realpathSync(root) + ':' + git(root, 'rev-parse', 'HEAD')).digest('hex');
 }
 
-module.exports = { checkoutStamp, git, rootDirectory, readContext, setup, availablePort, childEnvironment, identity };
+function resolveViteEntry(root) {
+  return path.join(
+    path.dirname(require.resolve('vite/package.json', { paths: [path.join(root, 'client'), root] })),
+    'bin/vite.js',
+  );
+}
+
+module.exports = { checkoutStamp, git, rootDirectory, readContext, setup, availablePort, childEnvironment, identity, resolveViteEntry };
