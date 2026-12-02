@@ -78,6 +78,7 @@ function makeChain(rows = [], firstRow = undefined) {
     whereRaw: jest.fn(() => chain),
     modify: jest.fn((fn) => { fn(chain); return chain; }),
     orderBy: jest.fn(() => chain),
+    orderByRaw: jest.fn(() => chain),
     distinct: jest.fn(() => chain),
     pluck: jest.fn(async () => []),
     forShare: jest.fn(() => chain),
@@ -262,7 +263,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
 
       let notifCalls = 0;
       const tierPricingConfig = {
-        data: { bronze: { discount: 0 }, silver: { discount: 0.05 }, gold: { discount: 0.1 }, platinum: { discount: 0.15 } },
+        data: { bronze: { discount: 0 }, silver: { discount: 0 }, gold: { discount: 0.1 }, platinum: { discount: 0.15 } },
       };
       const mockRaw = jest.fn(async () => ({ rows: [] }));
       const mockDb = Object.assign(
@@ -294,17 +295,17 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       const firstOpts = mockNotifyAdmin.mock.calls[0][3];
       expect(firstOpts.metadata.customerId).toBe('c1');
       expect(firstOpts.metadata.targetTier).toBe('Bronze');
-      expect(firstOpts.metadata.buttons.kind).toBe('integrity_tier_badge');
+      expect(firstOpts.metadata.buttons).toBeUndefined();
       const secondOpts = mockNotifyAdmin.mock.calls[1][3];
       expect(secondOpts.metadata.customerId).toBe('c2');
       expect(secondOpts.metadata.targetTier).toBe('Silver');
-      expect(secondOpts.metadata.buttons).toBeUndefined();
+      expect(secondOpts.metadata.buttons.kind).toBe('integrity_tier_badge');
     });
 
-    it('updates ONLY waveguard_tier on zero-discount sync tap and blocks discount-changing tiers', async () => {
+    it('updates ONLY waveguard_tier on zero-discount sync tap and blocks membership or discount changes', async () => {
       process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
       const tierPricingConfig = {
-        data: { bronze: { discount: 0 }, silver: { discount: 0.05 }, gold: { discount: 0.1 }, platinum: { discount: 0.15 } },
+        data: { bronze: { discount: 0 }, silver: { discount: 0 }, gold: { discount: 0.1 }, platinum: { discount: 0.15 } },
       };
       const buildSyncDb = ({ customerRow, svcRows }) => {
         const custUpdate = jest.fn(async () => 1);
@@ -331,14 +332,15 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       };
 
       const { mockDb, custUpdate } = buildSyncDb({
-        customerRow: { id: 'c1', active: true, waveguard_tier: null, waveguard_tier_source: null, billing_mode: 'per_visit', property_type: 'residential' },
+        customerRow: { id: 'c1', active: true, waveguard_tier: 'Bronze', waveguard_tier_source: 'auto', billing_mode: 'per_visit', property_type: 'residential' },
         svcRows: [
           { customer_id: 'c1', scheduled_date: '2099-12-10', status: 'pending', is_recurring: true, service_key: 'pest_control_quarterly' },
+          { customer_id: 'c1', scheduled_date: '2099-12-11', status: 'pending', is_recurring: true, service_key: 'lawn_care_6week' },
         ],
       });
 
       const res = await tierButton._private.runSyncTierBadgeButton({
-        row: { id: 'notif-1', metadata: { customerId: 'c1', expectedFromTier: null, targetTier: 'Bronze' } },
+        row: { id: 'notif-1', metadata: { customerId: 'c1', expectedFromTier: 'Bronze', targetTier: 'Silver' } },
         technicianId: 'tech-admin',
         claimedVersion: 'v1',
         database: mockDb,
@@ -347,8 +349,8 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(res.ok).toBe(true);
       expect(custUpdate).toHaveBeenCalledTimes(1);
       const written = custUpdate.mock.calls[0][0];
-      expect(written.waveguard_tier).toBe('Bronze');
-      expect(written.waveguard_tier_source).toBe('auto');
+      expect(written.waveguard_tier).toBe('Silver');
+      expect(written.waveguard_tier_source).toBeUndefined();
       expect(written.monthly_rate).toBeUndefined();
       expect(written.estimated_price).toBeUndefined();
       expect(mockRecordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
@@ -357,37 +359,39 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       }));
       expect(NotificationService.markAdminDone).toHaveBeenCalledTimes(1);
 
-      const { mockDb: scopedSourceDb, custUpdate: scopedSourceUpdate } = buildSyncDb({
+      const { mockDb: enrollDb, custUpdate: enrollBlockedUpdate } = buildSyncDb({
         customerRow: {
-          id: 'c-scoped',
+          id: 'c-enroll',
           active: true,
           waveguard_tier: null,
-          waveguard_tier_source: 'cancellation_scoped',
+          waveguard_tier_source: null,
           billing_mode: 'per_visit',
           property_type: 'residential',
         },
         svcRows: [
-          { customer_id: 'c-scoped', scheduled_date: '2099-12-10', status: 'pending', is_recurring: true, service_key: 'pest_control_quarterly' },
+          { customer_id: 'c-enroll', scheduled_date: '2099-12-10', status: 'pending', is_recurring: true, service_key: 'pest_control_quarterly' },
         ],
       });
-      const scopedRes = await tierButton._private.runSyncTierBadgeButton({
-        row: { id: 'notif-scoped', metadata: { customerId: 'c-scoped', expectedFromTier: null, targetTier: 'Bronze' } },
+      const enrollBlocked = await tierButton._private.runSyncTierBadgeButton({
+        row: { id: 'notif-enroll', metadata: { customerId: 'c-enroll', expectedFromTier: null, targetTier: 'Bronze' } },
         technicianId: 'tech-admin',
         claimedVersion: 'v1',
-        database: scopedSourceDb,
+        database: enrollDb,
       });
-      expect(scopedRes.ok).toBe(true);
-      expect(scopedSourceUpdate.mock.calls[0][0].waveguard_tier_source).toBeUndefined();
+      expect(enrollBlocked.ok).toBe(false);
+      expect(enrollBlocked.code).toBe('tier_discount_would_change');
+      expect(enrollBlockedUpdate).not.toHaveBeenCalled();
 
       const { mockDb: discountDb, custUpdate: blockedDiscountUpdate } = buildSyncDb({
         customerRow: { id: 'c2', active: true, waveguard_tier: 'Bronze', waveguard_tier_source: 'auto', billing_mode: 'per_visit', property_type: 'residential' },
         svcRows: [
           { customer_id: 'c2', scheduled_date: '2099-12-10', status: 'pending', is_recurring: true, service_key: 'pest_control_quarterly' },
           { customer_id: 'c2', scheduled_date: '2099-12-11', status: 'pending', is_recurring: true, service_key: 'lawn_care_6week' },
+          { customer_id: 'c2', scheduled_date: '2099-12-12', status: 'pending', is_recurring: true, service_key: 'mosquito_seasonal' },
         ],
       });
       const discountBlocked = await tierButton._private.runSyncTierBadgeButton({
-        row: { id: 'notif-discount', metadata: { customerId: 'c2', expectedFromTier: 'Bronze', targetTier: 'Silver' } },
+        row: { id: 'notif-discount', metadata: { customerId: 'c2', expectedFromTier: 'Bronze', targetTier: 'Gold' } },
         technicianId: 'tech-admin',
         claimedVersion: 'v1',
         database: discountDb,
@@ -3781,6 +3785,124 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       });
       expect(res.outcome).toBe('stale');
       expect(visitUpdate).not.toHaveBeenCalled();
+    });
+
+    it('orders accepted estimates and paid invoices NULLS LAST via COALESCE in scan and apply, and isolates busy customers during scan', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      const vBusy = {
+        id: 'v-busy-scan',
+        customer_id: 'c-busy',
+        property_id: 'prop-busy',
+        service_id: 'svc-1',
+        service_key: 'pest_control_quarterly',
+        service_key_snapshot: 'pest_control_quarterly',
+        service_type: 'Pest Control',
+        source_estimate_id: null,
+        is_recurring: true,
+        recurring_pattern: 'quarterly',
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: null,
+        billing_mode: 'per_visit',
+      };
+      const vOk = {
+        ...vBusy,
+        id: 'v-ok-scan',
+        customer_id: 'c-ok',
+        property_id: 'prop-ok',
+      };
+      const okEst = {
+        id: 'est-ok-1',
+        customer_id: 'c-ok',
+        property_id: 'prop-ok',
+        status: 'accepted',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'pest_control_quarterly', name: 'Quarterly Pest Control', visitsPerYear: 4,
+                perApp: 95, annualBeforeDiscount: 380, annualAfterDiscount: 380, frequency: 'quarterly',
+              }],
+            },
+          },
+        },
+      };
+      const catalog = [{
+        id: 'svc-1', service_key: 'pest_control_quarterly', name: 'Quarterly Pest Control',
+        short_name: 'Quarterly Pest', category: 'pest_control', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4,
+      }];
+
+      const scanEstChain = makeChain([okEst]);
+      const scanInvChain = makeChain([]);
+      const scanDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([vBusy, vOk]);
+        if (table === 'estimates') return scanEstChain;
+        if (table === 'invoices as pi') return scanInvChain;
+        if (table === 'services') return makeChain(catalog);
+        return makeChain([]);
+      });
+      mockUpsertProposal.mockClear();
+      mockFindBillingCoveredVisits.mockImplementation(async (_conn, rows) => {
+        if (rows.some((r) => r.customer_id === 'c-busy')) {
+          throw Object.assign(new Error('Annual prepay busy'), { statusCode: 409, code: 'VISIT_BUSY_RETRY' });
+        }
+        return new Map();
+      });
+
+      const scanRes = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-chron-busy',
+        database: scanDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(scanRes).toMatchObject({ created: 1, errors: 0, scanned: 2 });
+      expect(mockUpsertProposal).toHaveBeenCalledTimes(1);
+      expect(mockUpsertProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ resource_id: 'v-ok-scan' }),
+        expect.any(Object),
+      );
+      expect(scanEstChain.orderByRaw).toHaveBeenCalledWith('COALESCE(accepted_at, created_at) DESC NULLS LAST');
+      expect(scanInvChain.orderByRaw).toHaveBeenCalledWith('COALESCE(pi.paid_at, pi.created_at) DESC NULLS LAST');
+
+      const applyEstChain = makeChain([okEst]);
+      const applyInvChain = makeChain([]);
+      const applyTrx = Object.assign(
+        jest.fn((table) => {
+          if (table === 'scheduled_services') {
+            return {
+              where: jest.fn(() => ({
+                forUpdate: jest.fn(() => ({ noWait: jest.fn(() => ({ first: jest.fn(async () => vOk) })) })),
+                update: jest.fn(async () => 1),
+              })),
+            };
+          }
+          if (table === 'customers') return makeChain([], { id: 'c-ok', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+          if (table === 'invoices as inv' || table === 'scheduled_service_addons') return makeChain([], null);
+          if (table === 'invoices as pi') return applyInvChain;
+          if (table === 'estimates') return applyEstChain;
+          if (table === 'services') return makeChain(catalog);
+          if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p-chron', status: 'approved' }]);
+          return makeChain([]);
+        }),
+        { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(applyTrx) },
+      );
+
+      const applyRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: applyTrx,
+        proposal: {
+          id: 'p-chron',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-ok-scan',
+          scope_id: 'c-ok',
+          current_value: null,
+          proposed_value: 95,
+          evidence: { proof_source: 'accepted_estimate', proof_id: 'est-ok-1', property_id: 'prop-ok' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(applyRes.outcome).toBe('applied');
+      expect(applyEstChain.orderByRaw).toHaveBeenCalledWith('COALESCE(accepted_at, created_at) DESC NULLS LAST');
+      expect(applyInvChain.orderByRaw).toHaveBeenCalledWith('COALESCE(pi.paid_at, pi.created_at) DESC NULLS LAST');
     });
   });
 });

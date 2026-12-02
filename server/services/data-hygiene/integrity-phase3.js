@@ -529,13 +529,40 @@ async function findCoveredVisitIds(conn, visits) {
   return new Set([...covered.keys()].map(String));
 }
 
+async function findCoveredAndBusyVisitIds(conn, visits) {
+  const excluded = new Set();
+  const byCust = new Map();
+  for (const visit of Array.isArray(visits) ? visits : []) {
+    const key = String(visit.customer_id);
+    if (!byCust.has(key)) byCust.set(key, []);
+    byCust.get(key).push(visit);
+  }
+  for (const custVisits of byCust.values()) {
+    try {
+      const covered = await findCoveredVisitIds(conn, custVisits);
+      for (const id of covered) excluded.add(id);
+    } catch (err) {
+      if (err?.code !== 'VISIT_BUSY_RETRY') throw err;
+      logger.warn(`[integrity-phase3] skipping busy customer ${custVisits[0]?.customer_id} during price scan: ${err.message}`);
+      for (const v of custVisits) excluded.add(String(v.id));
+    }
+  }
+  return excluded;
+}
+
 async function findCommittedEstimateIds(conn, estimateIds = []) {
   const uniqueIds = [...new Set((estimateIds || []).filter(Boolean).map(String))];
   if (!uniqueIds.length) return new Set();
   const { findEstimateScopedCommitment } = require('../../routes/admin-schedule');
   const committed = new Set();
   for (const estId of uniqueIds) {
-    if (await findEstimateScopedCommitment(conn, estId)) committed.add(estId);
+    try {
+      if (await findEstimateScopedCommitment(conn, estId)) committed.add(estId);
+    } catch (err) {
+      if (err?.code !== 'VISIT_BUSY_RETRY') throw err;
+      logger.warn(`[integrity-phase3] skipping busy estimate ${estId} during price scan: ${err.message}`);
+      committed.add(estId);
+    }
   }
   return committed;
 }
@@ -796,8 +823,9 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
     database('estimates')
       .whereIn('customer_id', custIds)
       .where('status', 'accepted')
-      .orderBy('accepted_at', 'desc')
-      .orderBy('created_at', 'desc')
+      .orderByRaw('COALESCE(accepted_at, created_at) DESC NULLS LAST')
+      .orderByRaw('created_at DESC NULLS LAST')
+      .orderBy('id', 'desc')
       .select('id', 'customer_id', 'property_id', 'address', 'estimate_data', 'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier'),
     database('invoices as pi')
       .leftJoin('service_records as psr', 'psr.id', 'pi.service_record_id')
@@ -808,8 +836,9 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       .whereIn('pi.customer_id', custIds)
       .where('pi.status', 'paid')
       .whereNull('pi.archived_at')
-      .orderBy('pi.paid_at', 'desc')
-      .orderBy('pi.created_at', 'desc')
+      .orderByRaw('COALESCE(pi.paid_at, pi.created_at) DESC NULLS LAST')
+      .orderByRaw('pi.created_at DESC NULLS LAST')
+      .orderBy('pi.id', 'desc')
       .select(
         'pi.id', 'pi.customer_id', 'pi.line_items', 'pi.discount_amount', 'pi.subtotal', 'pi.total',
         'pss.property_id as property_id',
@@ -828,7 +857,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       'billing_type', 'frequency', 'visits_per_year', 'default_duration_minutes',
     ),
     loadSeriesParentsById(database, visits),
-    findCoveredVisitIds(database, visits),
+    findCoveredAndBusyVisitIds(database, visits),
   ]);
 
   const { indexServicesForSchedule } = require('../../routes/admin-customers')._private;
@@ -1081,8 +1110,9 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
     ),
     trx('estimates')
       .where({ customer_id: visit.customer_id, status: 'accepted' })
-      .orderBy('accepted_at', 'desc')
-      .orderBy('created_at', 'desc')
+      .orderByRaw('COALESCE(accepted_at, created_at) DESC NULLS LAST')
+      .orderByRaw('created_at DESC NULLS LAST')
+      .orderBy('id', 'desc')
       .select('id', 'customer_id', 'property_id', 'address', 'estimate_data', 'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier'),
     trx('invoices as pi')
       .leftJoin('service_records as psr', 'psr.id', 'pi.service_record_id')
@@ -1092,8 +1122,9 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
       .leftJoin('services as psvc', 'psvc.id', 'pss.service_id')
       .where({ 'pi.customer_id': visit.customer_id, 'pi.status': 'paid' })
       .whereNull('pi.archived_at')
-      .orderBy('pi.paid_at', 'desc')
-      .orderBy('pi.created_at', 'desc')
+      .orderByRaw('COALESCE(pi.paid_at, pi.created_at) DESC NULLS LAST')
+      .orderByRaw('pi.created_at DESC NULLS LAST')
+      .orderBy('pi.id', 'desc')
       .select(
         'pi.id', 'pi.customer_id', 'pi.line_items', 'pi.discount_amount', 'pi.subtotal', 'pi.total',
         'pss.property_id as property_id',

@@ -9,8 +9,8 @@ const db = require('../models/db');
 const { etDateString } = require('../utils/datetime-et');
 const { recordAuditEvent } = require('./audit-log');
 const { resolveBillingLane } = require('./billing-lane');
+const { isMembershipCustomerRow } = require('./waveguard-existing-services');
 const {
-  buildNoPlanTierEnrollmentUpdates,
   detectWaveGuardPlanKeys,
   inferTierFromServiceCount,
   isCommercialAccount,
@@ -93,6 +93,9 @@ function tierDiscountRate(tierName, rates = {}) {
 
 function tierSyncPreservesPricing(customer, targetTier, discountConfig) {
   if (!tierSyncPreservesBillingLane(customer, targetTier)) return false;
+  if (isMembershipCustomerRow(customer) !== isMembershipCustomerRow({ ...customer, waveguard_tier: targetTier })) {
+    return false;
+  }
   if (!discountConfig?.available) return false;
   const beforeRate = tierDiscountRate(customer.waveguard_tier, discountConfig.rates);
   const afterRate = tierDiscountRate(targetTier, discountConfig.rates);
@@ -331,32 +334,10 @@ async function runSyncTierBadgeButton({ row, technicianId, claimedVersion, datab
       };
     }
 
-    let targetTier = drift.targetTier;
-    const updates = { updated_at: trx.fn.now() };
-    if (!drift.currentTier) {
-      const hasSourceCol = Object.hasOwn(customer, 'waveguard_tier_source');
-      const enrollment = buildNoPlanTierEnrollmentUpdates(
-        customer,
-        collectUpcomingPlanKeys(rows, today),
-        { waveguard_tier: true, waveguard_tier_source: true },
-      );
-      if (!enrollment.updates.waveguard_tier || enrollment.updates.waveguard_tier !== expectedTarget) {
-        return {
-          ok: false,
-          code: 'drift_changed',
-          message: 'Customer tier or active recurring services changed; open the customer profile to review.',
-          close: 'Tier state changed',
-        };
-      }
-      targetTier = enrollment.updates.waveguard_tier;
-      updates.waveguard_tier = targetTier;
-      if (hasSourceCol && !customer.waveguard_tier_source && enrollment.updates.waveguard_tier_source) {
-        updates.waveguard_tier_source = enrollment.updates.waveguard_tier_source;
-      }
-    } else {
-      updates.waveguard_tier = drift.targetTier;
-    }
-    await trx('customers').where({ id: customerId }).update(updates);
+    await trx('customers').where({ id: customerId }).update({
+      waveguard_tier: drift.targetTier,
+      updated_at: trx.fn.now(),
+    });
     await recordAuditEvent({
       actor_type: 'technician',
       actor_id: technicianId || null,
