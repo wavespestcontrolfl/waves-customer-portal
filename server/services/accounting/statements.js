@@ -377,7 +377,10 @@ function applyNonCashEquityIncomeAdjustment(rec, adjustmentsByAccountId) {
   const hasNetOther = [...rec.otherByAcct.values()].some((d) => d !== 0);
   if (rec.cashDelta === 0 && rec.fixedTotal === 0 && !hasNetOther) {
     for (const [acctId, delta] of rec.equityByAcct.entries()) {
-      if (delta !== 0) adjustmentsByAccountId.set(acctId, (adjustmentsByAccountId.get(acctId) || 0) - delta);
+      if (delta !== 0) {
+        addMapDelta(adjustmentsByAccountId, acctId, -delta);
+        rec.equityByAcct.set(acctId, 0);
+      }
     }
     return { addbackCents: -rec.incomeDelta, disclosedCents: Math.abs(rec.incomeDelta) };
   }
@@ -391,8 +394,60 @@ function applyNonCashEquityIncomeAdjustment(rec, adjustmentsByAccountId) {
   const offsetAbs = Math.min(Math.abs(rec.incomeDelta), Math.abs(eq.total) - cashAbsorbed);
   if (offsetAbs <= 0) return { addbackCents: 0, disclosedCents: 0 };
   const offset = neededSign * offsetAbs;
-  allocateProportionalAdjustment(eq.matched, -offset, adjustmentsByAccountId);
+  const eqAdj = new Map();
+  allocateProportionalAdjustment(eq.matched, -offset, eqAdj);
+  for (const [acctId, adj] of eqAdj.entries()) {
+    addMapDelta(adjustmentsByAccountId, acctId, adj);
+    addMapDelta(rec.equityByAcct, acctId, adj);
+  }
   return { addbackCents: offset, disclosedCents: offsetAbs };
+}
+
+function applyNonCashEquityBalanceSheetAdjustment(rec, acctById, adjustmentsByAccountId) {
+  if (rec.hasIncomeLine || rec.fixedTotal !== 0 || rec.accumDeprTotal !== 0) return 0;
+  const hasNonZeroEquity = [...rec.equityByAcct.values()].some((d) => d !== 0);
+  if (!hasNonZeroEquity) return 0;
+
+  const otherCashEff = new Map();
+  let netOtherCashEff = 0;
+  for (const [acctId, delta] of rec.otherByAcct.entries()) {
+    if (delta === 0) continue;
+    const acct = acctById.get(acctId);
+    const eff = acct?.account_type === 'asset' ? -delta : delta;
+    otherCashEff.set(acctId, eff);
+    netOtherCashEff += eff;
+  }
+
+  if (rec.cashDelta === 0) {
+    for (const [acctId, delta] of rec.equityByAcct.entries()) {
+      addMapDelta(adjustmentsByAccountId, acctId, -delta);
+    }
+    for (const [acctId, delta] of rec.otherByAcct.entries()) {
+      addMapDelta(adjustmentsByAccountId, acctId, -delta);
+    }
+    return Math.abs(netOtherCashEff);
+  }
+
+  if (netOtherCashEff === 0) return 0;
+  const neededEqSign = Math.sign(-netOtherCashEff);
+  const eq = collectSameSignEntries(rec.equityByAcct, neededEqSign);
+  if (eq.total === 0) return 0;
+  const cashAbsorbed = Math.sign(rec.cashDelta) === neededEqSign
+    ? Math.min(Math.abs(eq.total), Math.abs(rec.cashDelta))
+    : 0;
+  const offsetAbs = Math.min(Math.abs(netOtherCashEff), Math.abs(eq.total) - cashAbsorbed);
+  if (offsetAbs <= 0) return 0;
+
+  const offset = neededEqSign * offsetAbs;
+  allocateProportionalAdjustment(eq.matched, -offset, adjustmentsByAccountId);
+  const sameSignOther = collectSameSignEntries(otherCashEff, Math.sign(netOtherCashEff));
+  const otherEffAdj = new Map();
+  allocateProportionalAdjustment(sameSignOther.matched, offset, otherEffAdj);
+  for (const [acctId, effAdj] of otherEffAdj.entries()) {
+    const acct = acctById.get(acctId);
+    addMapDelta(adjustmentsByAccountId, acctId, acct?.account_type === 'asset' ? -effAdj : effAdj);
+  }
+  return offsetAbs;
 }
 
 function applyFixedAssetDisposalAdjustment(rec, adjustmentsByAccountId, disclosures) {
@@ -492,7 +547,8 @@ function computeFixedAssetCashFlowAdjustments(accounts, fixedAssetEntryLines) {
     const fixedDisclosed = applyFixedAssetAcquisitionAdjustment(rec, adjustmentsByAccountId);
     const eqAdj = applyNonCashEquityIncomeAdjustment(rec, adjustmentsByAccountId);
     ownerContributedExpenseAddbackCents += eqAdj.addbackCents;
-    const totalDisclosed = fixedDisclosed + eqAdj.disclosedCents;
+    const bsDisclosed = applyNonCashEquityBalanceSheetAdjustment(rec, acctById, adjustmentsByAccountId);
+    const totalDisclosed = fixedDisclosed + eqAdj.disclosedCents + bsDisclosed;
     if (totalDisclosed > 0) {
       disclosures.push({
         entry_id: rec.entry_id,
@@ -1237,19 +1293,31 @@ async function getCashFlowStatement({ from = null, to = null, conn = db } = {}) 
               .whereRaw('fl.entry_id = e.id')
               .where('fa.account_type', 'asset')
               .where('fa.sub_type', 'fixed_asset');
-          }).orWhere(function touchesEquityAndIncome() {
+          }).orWhere(function touchesEquityNonCash() {
             this.whereExists(function touchesEquity() {
               this.select(conn.raw('1'))
                 .from('gl_journal_lines as el')
                 .join('gl_accounts as ea', 'ea.id', 'el.account_id')
                 .whereRaw('el.entry_id = e.id')
                 .where('ea.account_type', 'equity');
-            }).whereExists(function touchesIncome() {
-              this.select(conn.raw('1'))
-                .from('gl_journal_lines as il')
-                .join('gl_accounts as ia', 'ia.id', 'il.account_id')
-                .whereRaw('il.entry_id = e.id')
-                .whereIn('ia.account_type', ['revenue', 'cogs', 'expense']);
+            }).where(function hasNonCashCounterpart() {
+              this.whereNotExists(function touchesCash() {
+                this.select(conn.raw('1'))
+                  .from('gl_journal_lines as cl')
+                  .join('gl_accounts as ca', 'ca.id', 'cl.account_id')
+                  .whereRaw('cl.entry_id = e.id')
+                  .where('ca.account_type', 'asset')
+                  .whereIn('ca.sub_type', [...CASH_SUB_TYPES]);
+              }).orWhereExists(function touchesNonCashAccount() {
+                this.select(conn.raw('1'))
+                  .from('gl_journal_lines as nl')
+                  .join('gl_accounts as na', 'na.id', 'nl.account_id')
+                  .whereRaw('nl.entry_id = e.id')
+                  .where('na.account_type', '<>', 'equity')
+                  .whereNot(function isCash() {
+                    this.where('na.account_type', 'asset').whereIn('na.sub_type', [...CASH_SUB_TYPES]);
+                  });
+              });
             });
           }).orWhere(function linkedEquityExpenseCorrection() {
             this.where('e.source_type', 'expense')
@@ -1397,7 +1465,7 @@ async function getSalesTaxLiabilitySummary({ from = null, to = null, conn = db }
 
 function isExcluded1099Payment(row) {
   if (row.paid_by_credit_card) return true;
-  const rawMethod = String(row.payment_method || '').trim().toLowerCase();
+  const rawMethod = String(row.expense_payment_method || row.payment_method || '').trim().toLowerCase();
   const normalizedMethod = (rawMethod === 'credit' || rawMethod === 'credit_card' || rawMethod === 'personal_card') ? 'card' : rawMethod;
   const text = [row.line_memo, row.entry_memo, row.original_entry_memo, row.display_name].filter(Boolean).join(' ');
   const channel = paymentChannel(normalizedMethod, text);
@@ -1542,11 +1610,19 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
     "(SELECT COALESCE(SUM(el.debit_cents - el.credit_cents), 0) FROM gl_journal_lines el JOIN gl_accounts ea ON ea.id = el.account_id WHERE el.entry_id = e.id AND ea.account_type IN ('cogs', 'expense'))::bigint as entry_expense_net_cents",
   );
 
+  const expenseJoinRaw = conn.raw(
+    "(e.source_type = 'expense' AND src_exp.id::text = e.source_id)"
+    + " OR (e.source_type = 'expense_refund' AND src_exp.id::text = e.reference)"
+    + " OR (close_orig.source_type = 'expense' AND src_exp.id::text = close_orig.source_id)"
+    + " OR (close_orig.source_type = 'expense_refund' AND src_exp.id::text = close_orig.reference)",
+  );
+
   const [vendorLines, unlinkedLines] = await Promise.all([
     excludeClosingEntries(
       conn('gl_journal_lines as l')
         .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
         .join('gl_accounts as a', 'a.id', 'l.account_id')
+        .leftJoin('expenses as src_exp', expenseJoinRaw)
         .join('gl_vendors as v', conn.raw(
           "v.id = COALESCE(l.vendor_id, CASE WHEN a.sub_type = 'ap' THEN (SELECT CASE WHEN COUNT(DISTINCT vl.vendor_id) = 1 THEN MIN(vl.vendor_id::text)::uuid ELSE NULL END FROM gl_journal_lines vl WHERE vl.entry_id = e.id AND vl.vendor_id IS NOT NULL) ELSE NULL END)",
         ))
@@ -1563,6 +1639,7 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
         'a.sub_type as account_sub_type',
         'l.memo as line_memo',
         'l.payment_method',
+        'src_exp.payment_method as expense_payment_method',
         'l.debit_cents',
         'l.credit_cents',
         'v.id as vendor_id',
@@ -1579,6 +1656,7 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
       conn('gl_journal_lines as l')
         .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
         .join('gl_accounts as a', 'a.id', 'l.account_id')
+        .leftJoin('expenses as src_exp', expenseJoinRaw)
         .where('e.status', 'posted')
         .whereBetween('e.entry_date', [from, to])
         .whereNull('l.vendor_id')
@@ -1595,6 +1673,7 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
         'a.sub_type as account_sub_type',
         'l.memo as line_memo',
         'l.payment_method',
+        'src_exp.payment_method as expense_payment_method',
         'l.debit_cents',
         'l.credit_cents',
         creditCardExistsRaw,

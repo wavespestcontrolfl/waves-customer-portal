@@ -1054,6 +1054,42 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
     expect(byId['v-1'].filing_required).toBe(false);
     expect(byId['v-2'].total_paid_cents).toBe(250000);
     expect(byId['v-2'].filing_required).toBe(true);
+
+    // Live linked expense payment_method wins when corrected between owner_paid <-> personal_card
+    // (both post to 3000 Owner Equity so sync writes no balance delta)
+    const correctedMethod1099 = summarize1099VendorLines([
+      {
+        vendor_id: 'v-corr-1',
+        entry_id: 'je-corr-1',
+        display_name: 'Owner Paid Corrected To Card',
+        legal_name: 'Owner Paid Corrected To Card',
+        entity_type: 'individual',
+        debit_cents: 250000,
+        credit_cents: 0,
+        payment_method: 'owner_paid',
+        expense_payment_method: 'personal_card',
+        paid_by_credit_card: false,
+      },
+      {
+        vendor_id: 'v-corr-2',
+        entry_id: 'je-corr-2',
+        display_name: 'Card Corrected To Owner Paid',
+        legal_name: 'Card Corrected To Owner Paid',
+        entity_type: 'individual',
+        debit_cents: 250000,
+        credit_cents: 0,
+        payment_method: 'personal_card',
+        expense_payment_method: 'owner_paid',
+        paid_by_credit_card: false,
+      },
+    ], [], 200000);
+    const corrById = Object.fromEntries(correctedMethod1099.vendors.map((v) => [v.id, v]));
+    expect(corrById['v-corr-1'].total_paid_cents).toBe(0);
+    expect(corrById['v-corr-1'].excluded_1099k_cents).toBe(250000);
+    expect(corrById['v-corr-1'].filing_required).toBe(false);
+    expect(corrById['v-corr-2'].total_paid_cents).toBe(250000);
+    expect(corrById['v-corr-2'].excluded_1099k_cents).toBe(0);
+    expect(corrById['v-corr-2'].filing_required).toBe(true);
   });
 
   test('merchant refund of an owner_paid purchase into unmapped business checking debits 1010 Checking, never 3000 Owner Equity', async () => {
@@ -1340,6 +1376,79 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
       expect.objectContaining({ entry_id: 'je-split-1', amount_cents: 100000 }),
     ]);
     expect(splitOwnerCf.summary.reconciles_to_cash).toBe(true);
+
+    // 8. Equity-only owner-paid split (0% business shared bill: DR 3100 Owner Draws $100 / CR 3000 Owner Equity $100)
+    //    must produce empty financing items and $0 cash flows (no fictitious $100 inflow + $100 outflow)
+    const equityOnlyEntry = [
+      { entry_id: 'je-eq-only', source_type: 'expense', source_id: 'exp-0pct', entry_date: '2026-10-28', memo: '0% business owner-paid bill', account_id: drawsId, debit_cents: 10000, credit_cents: 0 },
+      { entry_id: 'je-eq-only', source_type: 'expense', source_id: 'exp-0pct', entry_date: '2026-10-28', memo: '0% business owner-paid bill', account_id: equityId, debit_cents: 0, credit_cents: 10000 },
+    ];
+    const equityOnlySums = new Map([
+      [drawsId, { debitCents: 10000, creditCents: 0 }],
+      [equityId, { debitCents: 0, creditCents: 10000 }],
+    ]);
+    const equityOnlyCf = computeCashFlowStatement(accounts, equityOnlySums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: equityOnlyEntry,
+    });
+    expect(equityOnlyCf.operating.total_cents).toBe(0);
+    expect(equityOnlyCf.financing.items).toEqual([]);
+    expect(equityOnlyCf.financing.total_cents).toBe(0);
+    expect(equityOnlyCf.summary.reconciles_to_cash).toBe(true);
+
+    // 9. Owner personally paying off $1,000 business credit card (DR 2000 Card / CR 3000 Equity):
+    //    $0 operating, $0 investing, $0 financing, $1,000 noncash disclosure
+    const cardId = byCode.get(SYSTEM_CODES.CREDIT_CARD_PRIMARY).id;
+    const ownerCardPayoffEntry = [
+      { entry_id: 'je-card-eq', entry_date: '2026-10-29', memo: 'Owner personal card payoff', account_id: cardId, debit_cents: 100000, credit_cents: 0 },
+      { entry_id: 'je-card-eq', entry_date: '2026-10-29', memo: 'Owner personal card payoff', account_id: equityId, debit_cents: 0, credit_cents: 100000 },
+    ];
+    const ownerCardPayoffSums = new Map([
+      [cardId, { debitCents: 100000, creditCents: 0 }],
+      [equityId, { debitCents: 0, creditCents: 100000 }],
+    ]);
+    const ownerCardPayoffCf = computeCashFlowStatement(accounts, ownerCardPayoffSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: ownerCardPayoffEntry,
+    });
+    expect(ownerCardPayoffCf.operating.working_capital).toEqual([]);
+    expect(ownerCardPayoffCf.operating.total_cents).toBe(0);
+    expect(ownerCardPayoffCf.investing.total_cents).toBe(0);
+    expect(ownerCardPayoffCf.financing.items).toEqual([]);
+    expect(ownerCardPayoffCf.financing.total_cents).toBe(0);
+    expect(ownerCardPayoffCf.non_cash_investing_financing).toEqual([
+      expect.objectContaining({ entry_id: 'je-card-eq', amount_cents: 100000 }),
+    ]);
+    expect(ownerCardPayoffCf.summary.reconciles_to_cash).toBe(true);
+
+    // 10. Mixed business-cash ($500) + owner-equity ($1,000) credit card payoff ($1,500):
+    //     -$500 operating, $0 investing, $0 financing, $1,000 noncash disclosure
+    const mixedCardPayoffEntry = [
+      { entry_id: 'je-card-mix', entry_date: '2026-10-30', memo: 'Mixed card payoff', account_id: cardId, debit_cents: 150000, credit_cents: 0 },
+      { entry_id: 'je-card-mix', entry_date: '2026-10-30', memo: 'Mixed card payoff', account_id: checkingId, debit_cents: 0, credit_cents: 50000 },
+      { entry_id: 'je-card-mix', entry_date: '2026-10-30', memo: 'Mixed card payoff', account_id: equityId, debit_cents: 0, credit_cents: 100000 },
+    ];
+    const mixedCardPayoffSums = new Map([
+      [cardId, { debitCents: 150000, creditCents: 0 }],
+      [checkingId, { debitCents: 0, creditCents: 50000 }],
+      [equityId, { debitCents: 0, creditCents: 100000 }],
+    ]);
+    const mixedCardPayoffCf = computeCashFlowStatement(accounts, mixedCardPayoffSums, new Map(), {
+      from: '2026-10-01',
+      to: '2026-10-31',
+      nonCashEntries: mixedCardPayoffEntry,
+    });
+    expect(mixedCardPayoffCf.operating.total_cents).toBe(-50000);
+    expect(mixedCardPayoffCf.investing.total_cents).toBe(0);
+    expect(mixedCardPayoffCf.financing.items).toEqual([]);
+    expect(mixedCardPayoffCf.financing.total_cents).toBe(0);
+    expect(mixedCardPayoffCf.non_cash_investing_financing).toEqual([
+      expect.objectContaining({ entry_id: 'je-card-mix', amount_cents: 100000 }),
+    ]);
+    expect(mixedCardPayoffCf.summary.net_cash_change_cents).toBe(-50000);
+    expect(mixedCardPayoffCf.summary.reconciles_to_cash).toBe(true);
   });
 
   test('payer statement receipts allocate A/R across child invoices and unused deposit refunds clear 2300 without P&L hit', () => {
