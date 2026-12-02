@@ -27,12 +27,14 @@ function splitPath(fullPath) {
   return { raw, pathname: cut === -1 ? raw : raw.slice(0, cut) };
 }
 
+const ADMIN_SUBPATH_RE = /^\/admin\//;
+
 export function isRestorableAdminRoute(fullPath, role) {
   const { raw, pathname } = splitPath(fullPath);
   if (!raw || raw.length > MAX_ROUTE_LENGTH) return false;
   if (/[\r\n\0]/.test(raw) || pathname.includes('..')) return false;
   const lower = pathname.toLowerCase().replace(/\/+$/, '');
-  if (!lower.startsWith('/admin/')) return false;
+  if (!ADMIN_SUBPATH_RE.test(lower)) return false;
   if (NON_RESTORABLE_PREFIXES.some((prefix) => lower === prefix || lower.startsWith(`${prefix}/`))) {
     return false;
   }

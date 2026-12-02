@@ -567,6 +567,10 @@ export function searchAdminWorkspacePages(groups, query) {
     }).sort((a, b) => Number(normalize(b.label).startsWith(normalized)) - Number(normalize(a.label).startsWith(normalized)));
 }
 
+const ADMIN_SETTINGS_RE = /^\/admin\/settings(?:\/|$)/;
+const ADMIN_ESTIMATES_RE = /^\/admin\/estimates(?:\/|$)/;
+const ADMIN_ROOT_PREFIX_RE = /^\/admin\//;
+
 export function getAdminWorkspaceSelection(location, _renderedView) {
   const { pathname, search = "" } = location;
   if (pathname === "/admin/pipeline" || pathname === "/admin/estimates" || pathname.startsWith("/admin/estimates/")) {
@@ -576,7 +580,7 @@ export function getAdminWorkspaceSelection(location, _renderedView) {
   const match = ADMIN_WORKSPACE_DESTINATIONS.find((item) => isAdminNavItemActive(item, pathname, search));
   const group = WORKSPACE_GROUPS.find(({ itemIds }) => itemIds.includes(match?.id));
   if (group) return { groupId: group.id, itemId: match.id };
-  if (pathname.startsWith("/admin/settings")) {
+  if (ADMIN_SETTINGS_RE.test(pathname)) {
     return { groupId: "teamSystem", itemId: "settings" };
   }
   return { groupId: null, itemId: null };
@@ -645,7 +649,7 @@ export function isAdminNavItemActive(item, pathname, search = "", { fieldView = 
   if (pathname === itemPathname) return true;
   if (item.id === "dashboard" && pathname === "/admin") return true;
   if (item.id === "schedule" && pathname === "/admin/dispatch") return true;
-  if (item.id === "pipeline" && (pathname === "/admin/estimates" || pathname.startsWith("/admin/estimates/"))) {
+  if (item.id === "pipeline" && ADMIN_ESTIMATES_RE.test(pathname)) {
     return true;
   }
   if (item.id === "more") {
@@ -655,7 +659,7 @@ export function isAdminNavItemActive(item, pathname, search = "", { fieldView = 
     if (primaryTabs.some((tab) => isAdminNavItemActive(tab, pathname, search, { fieldView, role }))) {
       return false;
     }
-    return pathname === "/admin/more" || pathname.startsWith("/admin/");
+    return pathname === "/admin/more" || ADMIN_ROOT_PREFIX_RE.test(pathname);
   }
   if (!pathname.startsWith(`${itemPathname}/`)) return false;
   // A nested route that is its own destination (Customers → Gate codes)
