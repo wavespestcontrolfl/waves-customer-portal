@@ -7576,6 +7576,7 @@ export function JobCardCustomerTexts({ texts, card = null, visitTextsRequest = a
         byService={{ [card.serviceId]: { brief: { visitTexts: true } } }}
         request={visitTextsRequest}
         framed
+        colors={{ card: D.card, border: D.border, text: D.text, muted: D.muted }}
       />
     );
   }

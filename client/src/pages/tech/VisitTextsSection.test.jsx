@@ -217,8 +217,23 @@ describe('in the Visit Brief', () => {
     const { unmount } = render(<VisitTextsSection service={SVC1} byService={ON} request={withPhoto} framed />);
     const box = await screen.findByTestId('visit-texts');
     expect(box.style.border).toContain('1px solid');
+    expect(box.style.background).toBe('var(--tfx-card, #ffffff)');
     expect(screen.getByRole('button', { name: 'Open customer photo' })).toBeInTheDocument();
     unmount();
+
+    const themed = render(
+      <VisitTextsSection
+        service={SVC1}
+        byService={ON}
+        request={withPhoto}
+        framed
+        colors={{ card: '#FFFFFF', border: '#E4E4E7', text: '#3F3F46', muted: '#71717A' }}
+      />,
+    );
+    const themedBox = await screen.findByTestId('visit-texts');
+    expect(themedBox.style.background).toBe('rgb(255, 255, 255)');
+    expect(themedBox.style.color).toBe('rgb(63, 63, 70)');
+    themed.unmount();
 
     const emptyReq = vi.fn(async () => ({ enabled: true, hidden: 0, texts: [] }));
     const empty = render(<VisitTextsSection service={SVC1} byService={ON} request={emptyReq} framed />);

@@ -11,7 +11,7 @@ vi.mock('../../hooks/useFeatureFlag', () => ({
   useFeatureFlagReady: () => ({ enabled: false, ready: true }),
 }));
 
-const D = { text: '#111', muted: '#666', border: '#ccc' };
+const D = { card: '#FFFFFF', text: '#111', muted: '#666', border: '#ccc' };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('JobCardCustomerRequest', () => {
@@ -142,6 +142,9 @@ describe('JobCardTab customer-texted MMS photos', () => {
     render(<JobCardTab card={{ ...baseCard, visitTexts: true }} loading={false} error={false} D={D} visitTextsRequest={visitTextsRequest} />);
 
     expect(await screen.findByText('Customer texts · since Nov 22')).toBeTruthy();
+    const box = screen.getByTestId('visit-texts');
+    expect(box.style.background).toBe('rgb(255, 255, 255)');
+    expect(box.style.color).toBe('rgb(17, 17, 17)');
     expect(visitTextsRequest).toHaveBeenCalledWith('/admin/schedule/svc-9/visit-texts?customerId=cust-9&scheduledDate=2026-11-29');
     expect(screen.getByText('Bug by the pool screen')).toBeTruthy();
     expect(screen.getByAltText('Customer-sent photo').getAttribute('src')).toBe('https://signed.example/mms-9.jpg');

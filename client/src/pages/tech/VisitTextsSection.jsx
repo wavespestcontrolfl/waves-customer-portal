@@ -12,10 +12,14 @@ const COLORS = {
   text: 'var(--tfx-text, #1c1917)',
   muted: 'var(--tfx-muted, #57534e)',
 };
-const labelStyle = { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: COLORS.text, margin: '16px 0 6px', fontFamily: "var(--tfx-font, 'Roboto', system-ui, sans-serif)" };
-const framedLabelStyle = { ...labelStyle, margin: '0 0 6px' };
-const framedBoxStyle = { border: `1px solid ${COLORS.border}`, borderRadius: 2, padding: '10px 12px', margin: '0 0 14px', fontSize: 14, lineHeight: 1.5 };
-const mutedStyle = { fontSize: 14, color: COLORS.muted, margin: '3px 0 0' };
+const resolveColors = (colors) => (colors ? { ...COLORS, ...colors } : COLORS);
+const makeStyles = (c) => ({
+  label: { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: c.text, margin: '16px 0 6px', fontFamily: "var(--tfx-font, 'Roboto', system-ui, sans-serif)" },
+  framedLabel: { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: c.text, margin: '0 0 6px', fontFamily: "var(--tfx-font, 'Roboto', system-ui, sans-serif)" },
+  framedBox: { border: `1px solid ${c.border}`, borderRadius: 2, padding: '10px 12px', margin: '0 0 14px', fontSize: 14, lineHeight: 1.5, background: c.card, color: c.text },
+  muted: { fontSize: 14, color: c.muted, margin: '3px 0 0' },
+  body: { fontSize: 14, color: c.text, margin: '2px 0 0', whiteSpace: 'pre-wrap' },
+});
 
 function whenLabel(iso) {
   const d = new Date(iso);
@@ -23,7 +27,7 @@ function whenLabel(iso) {
   return formatETDateTime(d, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-function PhotoThumbs({ photos }) {
+function PhotoThumbs({ photos, border = COLORS.border }) {
   if (!photos?.length) return null;
   return (
     <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
@@ -33,7 +37,7 @@ function PhotoThumbs({ photos }) {
           type="button"
           onClick={() => window.open(photo.url, '_blank', 'noopener,noreferrer')}
           aria-label="Open customer photo"
-          style={{ padding: 0, border: `1px solid ${COLORS.border}`, borderRadius: 6, background: 'transparent', cursor: 'pointer', lineHeight: 0 }}
+          style={{ padding: 0, border: `1px solid ${border}`, borderRadius: 6, background: 'transparent', cursor: 'pointer', lineHeight: 0 }}
         >
           <img src={photo.url} alt="Customer-sent photo" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 5, display: 'block' }} />
         </button>
@@ -87,7 +91,7 @@ function sinceLabel(since) {
 }
 
 // The photos the server did not sign (the photo switch is off, or one failed): counted, never left as a silent gap.
-function PhotosNotShown({ missing }) {
+function PhotosNotShown({ missing, mutedStyle }) {
   if (!(missing > 0)) return null;
   return <p style={mutedStyle}>{missing} {missing === 1 ? 'photo is' : 'photos are'} not shown. Ask the office.</p>;
 }
@@ -103,31 +107,33 @@ function visitIdentity(service) {
   return { key: [service.id, customerId, scheduledDate].join('|'), query };
 }
 
-function wrapVisitTextsFrame(framed, node) {
-  return framed ? <div style={framedBoxStyle}>{node}</div> : node;
+function wrapVisitTextsFrame(framed, styles, node) {
+  return framed ? <div style={styles.framedBox}>{node}</div> : node;
 }
 
-function VisitTextsContent({ data, framed }) {
+function VisitTextsContent({ data, framed, c, styles }) {
   const texts = data.texts || [];
   const hidden = Number(data.hidden) || 0;
   if (!texts.length && !hidden) return null;
   return (
-    <div data-testid="visit-texts" style={framed ? framedBoxStyle : undefined}>
-      <div style={framed ? framedLabelStyle : labelStyle}>Customer texts · {sinceLabel(data.since)}</div>
+    <div data-testid="visit-texts" style={framed ? styles.framedBox : undefined}>
+      <div style={framed ? styles.framedLabel : styles.label}>Customer texts · {sinceLabel(data.since)}</div>
       {texts.map((t) => (
         <div key={t.id} style={{ marginBottom: 8 }}>
-          <p style={mutedStyle}>{t.direction === 'inbound' ? 'Customer' : 'Office'} · {whenLabel(t.at)}</p>
-          {t.body && <p style={{ fontSize: 14, color: COLORS.text, margin: '2px 0 0', whiteSpace: 'pre-wrap' }}>{t.body}</p>}
-          <PhotoThumbs photos={t.photos} />
-          <PhotosNotShown missing={(t.photoCount || 0) - (t.photos?.length || 0)} />
+          <p style={styles.muted}>{t.direction === 'inbound' ? 'Customer' : 'Office'} · {whenLabel(t.at)}</p>
+          {t.body && <p style={styles.body}>{t.body}</p>}
+          <PhotoThumbs photos={t.photos} border={c.border} />
+          <PhotosNotShown missing={(t.photoCount || 0) - (t.photos?.length || 0)} mutedStyle={styles.muted} />
         </div>
       ))}
-      {hidden > 0 && <p style={mutedStyle}>{hidden} {hidden === 1 ? 'text is' : 'texts are'} hidden. Ask the office.</p>}
+      {hidden > 0 && <p style={styles.muted}>{hidden} {hidden === 1 ? 'text is' : 'texts are'} hidden. Ask the office.</p>}
     </div>
   );
 }
 
-export default function VisitTextsSection({ service, byService, request, framed = false }) {
+export default function VisitTextsSection({ service, byService, request, framed = false, colors = null }) {
+  const c = resolveColors(colors);
+  const styles = makeStyles(c);
   const serviceId = service.id;
   const { key, query } = visitIdentity(service);
   const enabled = byService?.[serviceId]?.brief?.visitTexts === true && Boolean(query);
@@ -135,12 +141,12 @@ export default function VisitTextsSection({ service, byService, request, framed 
 
   if (!enabled || state.key !== key) return null;
   if (state.failed) {
-    return wrapVisitTextsFrame(framed, <p style={{ ...mutedStyle, marginTop: framed ? 0 : 10 }}>Couldn't load texts</p>);
+    return wrapVisitTextsFrame(framed, styles, <p style={{ ...styles.muted, marginTop: framed ? 0 : 10 }}>Couldn't load texts</p>);
   }
   const data = state.data;
   if (!data?.enabled) return null;
   if (data.unavailable) {
-    return wrapVisitTextsFrame(framed, <p style={{ ...mutedStyle, marginTop: framed ? 0 : 10 }}>Texts are not available right now. Ask the office.</p>);
+    return wrapVisitTextsFrame(framed, styles, <p style={{ ...styles.muted, marginTop: framed ? 0 : 10 }}>Texts are not available right now. Ask the office.</p>);
   }
-  return <VisitTextsContent data={data} framed={framed} />;
+  return <VisitTextsContent data={data} framed={framed} c={c} styles={styles} />;
 }

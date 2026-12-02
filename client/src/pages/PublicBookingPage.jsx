@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import AddressAutocomplete from '../components/AddressAutocomplete';
+import AddressAutocomplete, { sameAutocompleteAddress } from '../components/AddressAutocomplete';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import VanScene from '../components/VanScene';
@@ -87,6 +87,25 @@ function SavedAddressNotice({ active, address }) {
       Using your saved address — edit above if booking a different home.
     </div>
   );
+}
+
+function selectedAddressFromAutocomplete(current, parts) {
+  const sameAddress = sameAutocompleteAddress(current, parts);
+  return {
+    // When Google returns a subpremise, keep line1 street-only —
+    // the unit lives in line2 and must not also ride inline in
+    // the stored street line (double-persist).
+    line1: parts.line2
+      ? (parts.line1 || parts.formatted || current.line1)
+      : (parts.formatted || parts.line1 || current.line1),
+    // Preserve an existing unit only when a blur/selection resolves to the
+    // same street without a subpremise; switching streets clears stale units.
+    line2: parts.line2 || (sameAddress ? current.line2 : ''),
+    formatted: parts.formatted || parts.line1 || current.formatted,
+    city: parts.city || current.city,
+    state: parts.state || current.state,
+    zip: parts.zip || current.zip,
+  };
 }
 
 const SERVICES = [
@@ -1329,24 +1348,10 @@ export default function PublicBookingPage() {
                   autoFocus
                   aria-label="Street address"
                   value={address.line1}
+                  geocodeOnBlur={!usingSavedAddress}
                   onChange={(v) => updateAddress({ line1: v, line2: '', formatted: '', city: '', state: 'FL', zip: '' })}
                   onSelect={(parts) => {
-                    const nextAddress = {
-                      // When Google returns a subpremise, keep line1 street-only —
-                      // the unit lives in line2 and must not also ride inline in
-                      // the stored street line (double-persist).
-                      line1: parts.line2
-                        ? (parts.line1 || parts.formatted || address.line1)
-                        : (parts.formatted || parts.line1 || address.line1),
-                      // Never carry a previous unit across a street selection — a
-                      // stale apartment on an unrelated address would persist. A
-                      // fresh subpremise wins; otherwise the unit box resets.
-                      line2: parts.line2 || '',
-                      formatted: parts.formatted || parts.line1 || address.formatted,
-                      city: parts.city || address.city,
-                      state: parts.state || address.state,
-                      zip: parts.zip || address.zip,
-                    };
+                    const nextAddress = selectedAddressFromAutocomplete(address, parts);
                     updateAddress(a => ({
                       ...a,
                       ...nextAddress,
