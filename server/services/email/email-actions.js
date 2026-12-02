@@ -818,6 +818,7 @@ async function findExistingCustomerForLead(email, extracted) {
   )];
   const parsedPhones = parseExtractedPhones(extracted.phone);
   const last10s = phoneLast10sFromParsed(parsedPhones);
+  const allPhoneDigits = phoneMatchDigitsFromParsed(parsedPhones);
   const intlDigits = parsedPhones
     .filter((item) => !phoneLast10sFromParsed([item]).length)
     .flatMap((item) => phoneMatchDigitsFromParsed([item]));
@@ -835,7 +836,7 @@ async function findExistingCustomerForLead(email, extracted) {
         .first();
       if (byEmail) return byEmail;
     }
-    if (last10s.length || intlDigits.length) {
+    if (last10s.length || allPhoneDigits.length) {
       const byPhone = await applyLiveness(db('customers'))
         .where(function () {
           let first = true;
@@ -844,17 +845,24 @@ async function findExistingCustomerForLead(email, extracted) {
             first = false;
           };
           if (last10s.length === 1) {
-            addRaw("RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?", [last10s[0]]);
-            addRaw("RIGHT(regexp_replace(COALESCE(secondary_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [last10s[0]]);
+            addRaw(
+              "(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ~ '^1?[0-9]{10}$' AND RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) = ?)",
+              [last10s[0]],
+            );
           } else if (last10s.length > 1) {
             const marks = last10s.map(() => '?').join(', ');
-            addRaw(`RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) IN (${marks})`, last10s);
-            addRaw(`RIGHT(regexp_replace(COALESCE(secondary_phone, ''), '[^0-9]', '', 'g'), 10) IN (${marks})`, last10s);
+            addRaw(
+              `(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ~ '^1?[0-9]{10}$' AND RIGHT(regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g'), 10) IN (${marks}))`,
+              last10s,
+            );
           }
           if (intlDigits.length) {
             const marks = intlDigits.map(() => '?').join(', ');
             addRaw(`regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') IN (${marks})`, intlDigits);
-            addRaw(`regexp_replace(COALESCE(secondary_phone, ''), '[^0-9]', '', 'g') IN (${marks})`, intlDigits);
+          }
+          if (allPhoneDigits.length) {
+            const marks = allPhoneDigits.map(() => '?').join(', ');
+            addRaw(`regexp_replace(COALESCE(secondary_phone, ''), '[^0-9]', '', 'g') IN (${marks})`, allPhoneDigits);
           }
         })
         .first();
@@ -898,6 +906,52 @@ async function flagLeadNeedsReview(email, classification, reason) {
   return { action: 'lead_needs_review', reason };
 }
 
+async function findExistingOpenLeadForEmail(email, dedupEmailNormalized, leadPhoneDigits, rawPhone, automatedSender) {
+  let existingLead = null;
+  const trimmedRawPhone = String(rawPhone || '').trim();
+  if (dedupEmailNormalized || leadPhoneDigits.length) {
+    existingLead = await db('leads')
+      .where(function () {
+        let first = true;
+        const addRaw = (sql, bindings) => {
+          first ? this.whereRaw(sql, bindings) : this.orWhereRaw(sql, bindings);
+          first = false;
+        };
+        if (dedupEmailNormalized) {
+          addRaw('LOWER(email) = ?', [dedupEmailNormalized]);
+        }
+        if (leadPhoneDigits.length) {
+          const marks = leadPhoneDigits.map(() => '?').join(', ');
+          addRaw(`regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') IN (${marks})`, leadPhoneDigits);
+          // Preserve deduplication against legacy leads that stored verbatim multi-phone strings.
+          addRaw(
+            `(phone ~ E'[;\\n|,/]' AND EXISTS (SELECT 1 FROM regexp_split_to_table(phone, E'[;\\n|,/]') AS seg WHERE regexp_replace(seg, '[^0-9]', '', 'g') IN (${marks})))`,
+            leadPhoneDigits,
+          );
+          if (trimmedRawPhone) {
+            first ? this.where('phone', trimmedRawPhone) : this.orWhere('phone', trimmedRawPhone);
+            first = false;
+          }
+        }
+      })
+      .whereNotIn('status', ['won', 'lost', 'handled'])
+      .whereNull('deleted_at')
+      .first();
+  }
+  // Skip the from_address fallback for automated senders — every
+  // Thumbtack/no-reply notification shares one from_address, so matching on
+  // it would glue unrelated prospects onto a single lead.
+  const senderEmailNormalized = normalizeAddress(email.from_address);
+  if (!existingLead && senderEmailNormalized && !automatedSender) {
+    existingLead = await db('leads')
+      .whereRaw('LOWER(email) = ?', [senderEmailNormalized])
+      .whereNotIn('status', ['won', 'lost', 'handled'])
+      .whereNull('deleted_at')
+      .first();
+  }
+  return existingLead;
+}
+
 async function handleLeadInquiry(email, classification) {
   const extracted = classification.extracted || {};
 
@@ -931,36 +985,13 @@ async function handleLeadInquiry(email, classification) {
   const parsedContact = { phones: parsedPhones, address: parsedAddress, extractedEmail: extracted.email };
 
   // Check if lead already exists
-  let existingLead = null;
-  if (dedupEmailNormalized || leadPhoneDigits.length) {
-    existingLead = await db('leads')
-      .where(function () {
-        let first = true;
-        if (dedupEmailNormalized) {
-          this.whereRaw('LOWER(email) = ?', [dedupEmailNormalized]);
-          first = false;
-        }
-        if (leadPhoneDigits.length) {
-          const marks = leadPhoneDigits.map(() => '?').join(', ');
-          const sql = `regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') IN (${marks})`;
-          first ? this.whereRaw(sql, leadPhoneDigits) : this.orWhereRaw(sql, leadPhoneDigits);
-        }
-      })
-      .whereNotIn('status', ['won', 'lost', 'handled'])
-      .whereNull('deleted_at')
-      .first();
-  }
-  // Skip the from_address fallback for automated senders — every
-  // Thumbtack/no-reply notification shares one from_address, so matching on
-  // it would glue unrelated prospects onto a single lead.
-  const senderEmailNormalized = normalizeAddress(email.from_address);
-  if (!existingLead && senderEmailNormalized && !automatedSender) {
-    existingLead = await db('leads')
-      .whereRaw('LOWER(email) = ?', [senderEmailNormalized])
-      .whereNotIn('status', ['won', 'lost', 'handled'])
-      .whereNull('deleted_at')
-      .first();
-  }
+  const existingLead = await findExistingOpenLeadForEmail(
+    email,
+    dedupEmailNormalized,
+    leadPhoneDigits,
+    extracted.phone,
+    automatedSender,
+  );
 
   if (existingLead) {
     let effectiveLead = existingLead;

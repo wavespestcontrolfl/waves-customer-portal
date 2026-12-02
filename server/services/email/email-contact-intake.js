@@ -5,6 +5,7 @@ const {
   parseRawAddress,
   normalizeStreetLine,
   splitStreetLineUnit,
+  splitStreetLineUnitParts,
   premiseUnitKey,
 } = require('../../utils/address-normalizer');
 const {
@@ -280,11 +281,30 @@ function pickSecondaryContact(parsedPhones, existingPrimaryPhone, existingSecond
   return { phone: candidate.phone, name: candidate.label || null };
 }
 
+function embeddedAddressParts(streetValue) {
+  const raw = String(streetValue || '').trim();
+  if (!raw) return { street: '', city: '', state: '', zip: '' };
+  const unitSplit = splitStreetLineUnitParts(raw);
+  const hasCommaTail = Boolean(unitSplit.tail);
+  const hasCommaFreeLocality = !raw.includes(',') && /\s(?:fl|florida)\.?(?:\s+\d{5}(?:-\d{4})?)?$/i.test(raw);
+  if (!hasCommaTail && !hasCommaFreeLocality) {
+    return { street: unitSplit.street || raw, city: '', state: '', zip: '' };
+  }
+  const parsed = parseRawAddress(raw);
+  return {
+    street: parsed.line1 || unitSplit.street || raw,
+    city: String(parsed.city || '').trim(),
+    state: String(parsed.state || '').trim(),
+    zip: String(parsed.zip || '').trim(),
+  };
+}
+
 function canonicalStreetKey(rawStreet) {
-  const firstSegment = String(rawStreet || '').split(',')[0].trim();
-  if (!firstSegment) return '';
-  const { street } = splitStreetLineUnit(firstSegment);
-  return normalizeStreetLine(street || firstSegment)
+  const embedded = embeddedAddressParts(rawStreet);
+  const streetPart = String(embedded.street || '').split(',')[0].trim();
+  if (!streetPart) return '';
+  const { street } = splitStreetLineUnit(streetPart);
+  return normalizeStreetLine(street || streetPart)
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -295,11 +315,15 @@ function hasDigitStreet(value) {
   return /\d/.test(String(value || '').trim());
 }
 
-function hasAddressConflict(liveRecord, parsedAddr) {
-  const existingCity = String(liveRecord.city || '').trim().toLowerCase();
+function hasAddressConflict(liveRecord, streetCol, parsedAddr) {
+  const embedded = embeddedAddressParts(liveRecord[streetCol]);
+  const existingCity = String(liveRecord.city || embedded.city || '').trim().toLowerCase();
   const parsedCity = String(parsedAddr.city || '').trim().toLowerCase();
   if (existingCity && parsedCity && existingCity !== parsedCity) return true;
-  const existingZip = String(liveRecord.zip || '').trim().slice(0, 5);
+  const existingState = String(liveRecord.state || embedded.state || '').trim().toUpperCase();
+  const parsedState = String(parsedAddr.state || '').trim().toUpperCase();
+  if (existingState && parsedState && existingState !== parsedState) return true;
+  const existingZip = String(liveRecord.zip || embedded.zip || '').trim().slice(0, 5);
   const parsedZip = String(parsedAddr.zip || '').trim().slice(0, 5);
   if (existingZip && parsedZip && existingZip !== parsedZip) return true;
   return false;
@@ -355,7 +379,7 @@ function matchesExistingStreet(liveRecord, streetCol, parsedAddr) {
 }
 
 function buildAddressColumnPatch(liveRecord, streetCol, parsedAddr, { includeState = false } = {}) {
-  if (!parsedAddr || hasAddressConflict(liveRecord, parsedAddr)) return {};
+  if (!parsedAddr || hasAddressConflict(liveRecord, streetCol, parsedAddr)) return {};
   const patch = {};
   if (isBlank(liveRecord[streetCol]) && hasDigitStreet(parsedAddr.address)) {
     patch[streetCol] = parsedAddr.address.slice(0, 255);
@@ -408,10 +432,69 @@ async function phoneBelongsToOtherCustomer(trx, phone, excludeCustomerId) {
   return Boolean(row);
 }
 
+function primaryPropertyCompatible(primary, parsedAddr) {
+  if (!primary) return true;
+  if (hasAddressConflict(primary, 'address_line1', parsedAddr)) return false;
+  return matchesExistingStreet(primary, 'address_line1', parsedAddr);
+}
+
+async function resolveCustomerAddressPatch(trx, live, parsedAddr) {
+  const addressPatch = buildAddressColumnPatch(live, 'address_line1', parsedAddr, { includeState: true });
+  if (!Object.keys(addressPatch).length) return { addressPatch: {}, primary: null };
+  const primary = await trx('customer_properties')
+    .where({ customer_id: live.id, is_primary: true, active: true })
+    .first();
+  if (!primaryPropertyCompatible(primary, parsedAddr)) {
+    return { addressPatch: {}, primary: null };
+  }
+  return { addressPatch, primary };
+}
+
+async function resolveCustomerPhonePatch(trx, live, parsedPhones) {
+  const patch = {};
+  const primaryPhone = parsedPhones[0]?.phone || null;
+  if (isBlank(live.phone) && primaryPhone && !(await phoneBelongsToOtherCustomer(trx, primaryPhone, live.id))) {
+    patch.phone = primaryPhone;
+  }
+  const effectivePrimary = patch.phone || live.phone;
+  const existingServicePhones = [
+    live.service_contact_phone,
+    live.service_contact2_phone,
+    live.service_contact3_phone,
+  ];
+  const secondary = pickSecondaryContact(
+    parsedPhones,
+    effectivePrimary,
+    live.secondary_phone,
+    existingServicePhones,
+  );
+  if (secondary && !(await phoneBelongsToOtherCustomer(trx, secondary.phone, live.id))) {
+    patch.secondary_phone = secondary.phone;
+    if (isBlank(live.secondary_contact_name) && secondary.name) {
+      patch.secondary_contact_name = secondary.name.slice(0, 100);
+    }
+  }
+  return patch;
+}
+
+async function syncBackfilledPrimaryProperty(trx, live, patch, primary) {
+  if (!primary) return;
+  const after = { ...live, ...patch };
+  const syncRow = {
+    ...after,
+    address_line1: after.address_line1 || primary.address_line1 || null,
+    city: after.city || primary.city || null,
+    state: after.state || primary.state || null,
+    zip: after.zip || primary.zip || null,
+  };
+  await require('../customer-properties').syncPrimaryAddress(syncRow, trx);
+}
+
 /**
  * Fills ONLY blank contact fields on a matched live customer row after strict
  * aligned SMTP auth + sender email ownership verification. Never overwrites
- * populated values, never claims a phone held by another customer, and never
+ * populated values, never claims a phone held by another customer, keeps the
+ * primary `customer_properties` row in sync on address backfill, and never
  * touches consent-bearing service_contact_* SMS slots.
  */
 async function backfillCustomerBlankFields(customerId, email, parsed, opts = {}) {
@@ -430,34 +513,15 @@ async function backfillCustomerBlankFields(customerId, email, parsed, opts = {})
       if (!live || !senderMatchesRecordAndExtraction(email, live.email, parsed.extractedEmail)) {
         return { updated: false, fields: [] };
       }
-      const patch = buildAddressColumnPatch(live, 'address_line1', parsed.address, { includeState: true });
-      const primaryPhone = parsed.phones[0]?.phone || null;
-      if (!String(live.phone || '').trim() && primaryPhone) {
-        if (!(await phoneBelongsToOtherCustomer(trx, primaryPhone, live.id))) {
-          patch.phone = primaryPhone;
-        }
-      }
-      const effectivePrimary = patch.phone || live.phone;
-      const existingServicePhones = [
-        live.service_contact_phone,
-        live.service_contact2_phone,
-        live.service_contact3_phone,
-      ];
-      const secondary = pickSecondaryContact(
-        parsed.phones,
-        effectivePrimary,
-        live.secondary_phone,
-        existingServicePhones,
-      );
-      if (secondary && !(await phoneBelongsToOtherCustomer(trx, secondary.phone, live.id))) {
-        patch.secondary_phone = secondary.phone;
-        if (!String(live.secondary_contact_name || '').trim() && secondary.name) {
-          patch.secondary_contact_name = secondary.name.slice(0, 100);
-        }
-      }
+      const { addressPatch, primary } = await resolveCustomerAddressPatch(trx, live, parsed.address);
+      const phonePatch = await resolveCustomerPhonePatch(trx, live, parsed.phones);
+      const patch = { ...addressPatch, ...phonePatch };
       const fields = Object.keys(patch);
       if (!fields.length) return { updated: false, fields: [] };
       await trx('customers').where({ id: live.id }).update({ ...patch, updated_at: new Date() });
+      if (Object.keys(addressPatch).length) {
+        await syncBackfilledPrimaryProperty(trx, live, patch, primary);
+      }
       logger.info(`[email-contact-intake] Backfilled blank customer fields on ${live.id}: ${fields.join(', ')}`);
       return { updated: true, fields };
     });

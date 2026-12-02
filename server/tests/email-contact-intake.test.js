@@ -286,6 +286,22 @@ describe('email-contact-intake parsers', () => {
       { phones: [phones[0]], address: differentUnitAddr },
     );
     expect(differentUnitPatch).toEqual({});
+
+    // Legacy lead with full address embedded in leads.address refuses conflicting city/ZIP...
+    const sarasotaSameStreet = parseExtractedAddressFields('123 Main St, Sarasota, FL 34236', parseExtractedAddress);
+    const legacyConflictPatch = buildLeadBackfillPatch(
+      { phone: '+18105550101', address: '123 Main St, Tampa, FL 33602', city: null, zip: null, extracted_data: null },
+      { phones: [phones[0]], address: sarasotaSameStreet },
+    );
+    expect(legacyConflictPatch).toEqual({});
+
+    // ...and accepts matching locality to populate blank city/ZIP columns.
+    const tampaSameStreet = parseExtractedAddressFields('123 Main St, Tampa, FL 33602', parseExtractedAddress);
+    const legacyCompatiblePatch = buildLeadBackfillPatch(
+      { phone: '+18105550101', address: '123 Main St, Tampa, FL 33602', city: null, zip: null, extracted_data: null },
+      { phones: [phones[0]], address: tampaSameStreet },
+    );
+    expect(legacyCompatiblePatch).toEqual({ city: 'Tampa', zip: '33602' });
   });
 });
 
@@ -389,13 +405,57 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
     );
 
     expect(result).toEqual({ action: 'skipped_existing_customer', customerId: 'cust-alex' });
-    const customerPhoneRaws = state.raws.filter(
+    const phoneRaw = state.raws.find(
       (r) => r.table === 'customers' && String(r.sql).includes('RIGHT(')
     );
-    expect(customerPhoneRaws.length).toBeGreaterThanOrEqual(2);
-    expect(customerPhoneRaws[0].bindings).toEqual(['8105550101', '9415550102']);
-    expect(customerPhoneRaws[1].sql).toContain('secondary_phone');
-    expect(customerPhoneRaws[1].bindings).toEqual(['8105550101', '9415550102']);
+    expect(phoneRaw).toBeDefined();
+    expect(phoneRaw.sql).toContain('^1?[0-9]{10}$');
+    expect(phoneRaw.bindings).toEqual(['8105550101', '9415550102']);
+    const secondaryPhoneRaw = state.raws.find(
+      (r) => r.table === 'customers' && String(r.sql).includes('secondary_phone')
+    );
+    expect(secondaryPhoneRaw).toBeDefined();
+    expect(secondaryPhoneRaw.sql).not.toContain('RIGHT(');
+    expect(secondaryPhoneRaw.bindings).toEqual(['18105550101', '8105550101', '19415550102', '9415550102']);
+  });
+
+  test('automated relay repeat with multi-phone string preserves deduplication against legacy multi-phone leads', async () => {
+    const legacyLead = {
+      id: 'lead-legacy',
+      email: null,
+      phone: '810-555-0101 (Alex); 941-555-0102 (Jordan)',
+      customer_id: null,
+    };
+    const state = setupDb({
+      firstResults: {
+        leads: [legacyLead, legacyLead],
+        lead_activities: [null],
+      },
+    });
+    const result = await handleLeadInquiry(
+      {
+        id: 'email-legacy-repeat',
+        from_address: 'notifications@leadrelay.example.com',
+        from_name: 'Lead Relay',
+        received_at: new Date('2026-12-01T18:00:00Z'),
+      },
+      {
+        category: 'lead_inquiry',
+        confidence: 0.95,
+        extracted: {
+          email: 'notifications@leadrelay.example.com',
+          phone: '810-555-0101 (Alex); 941-555-0102 (Jordan)',
+        },
+      },
+    );
+
+    expect(result).toEqual({ action: 'linked_to_existing_lead', leadId: 'lead-legacy' });
+    expect(state.inserts.filter((i) => i.table === 'leads')).toHaveLength(0);
+    const splitRaw = state.raws.find(
+      (r) => r.table === 'leads' && String(r.sql).includes('regexp_split_to_table')
+    );
+    expect(splitRaw).toBeDefined();
+    expect(splitRaw.bindings).toEqual(['18105550101', '8105550101', '19415550102', '9415550102']);
   });
 
   test('follow-up linked to open lead preserves ALL extracted phones for the quote-draft customer guard', async () => {
@@ -439,11 +499,11 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
 
     expect(result).toEqual({ action: 'linked_to_existing_lead', leadId: 'lead-60' });
     expect(result.estimateId).toBeUndefined();
-    const customerPhoneRaws = state.raws.filter(
+    const customerPhoneRaw = state.raws.find(
       (r) => r.table === 'customers' && String(r.sql).includes('RIGHT(')
     );
-    expect(customerPhoneRaws.length).toBeGreaterThanOrEqual(2);
-    expect(customerPhoneRaws[0].bindings).toEqual(['8105550101', '9415550102']);
+    expect(customerPhoneRaw).toBeDefined();
+    expect(customerPhoneRaw.bindings).toEqual(['8105550101', '9415550102']);
   });
 
   test('linked_to_existing_lead backfills blank lead + linked customer fields only with strict aligned auth and matching email ownership', async () => {
@@ -689,5 +749,99 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
     );
     expect(diffStreetRes).toEqual({ updated: false, fields: [] });
     expect(stateDiffStreet.updates.filter((u) => u.table === 'customers')).toHaveLength(0);
+  });
+
+  test('backfillCustomerBlankFields synchronizes primary customer_properties when backfilling address fields and guards against sparse-mirror conflicts', async () => {
+    const phones = parseExtractedPhones('810-555-0101 (Alex)');
+    const addr = parseExtractedAddressFields('9110 Maple Ln, Parrish, FL 34219', parseExtractedAddress);
+    const primaryRow = {
+      id: 'prop-1',
+      customer_id: 'cust-sync',
+      is_primary: true,
+      active: true,
+      address_line1: '9110 Maple Ln',
+      address_line2: null,
+      city: null,
+      state: 'FL',
+      zip: null,
+    };
+    const stateSync = setupDb({
+      firstResults: {
+        customers: [
+          {
+            id: 'cust-sync',
+            email: 'alex.rivera@example.net',
+            phone: '+18105550101',
+            secondary_phone: null,
+            secondary_contact_name: null,
+            address_line1: '9110 Maple Ln',
+            address_line2: null,
+            city: null,
+            state: null,
+            zip: null,
+          },
+        ],
+        // 1st: resolveCustomerAddressPatch lookup; 2nd: syncPrimaryAddress lookup.
+        customer_properties: [primaryRow, primaryRow],
+      },
+    });
+
+    const syncRes = await backfillCustomerBlankFields(
+      'cust-sync',
+      { from_address: 'alex.rivera@example.net', authentication_results: VALID_EXAMPLE_NET_AUTH },
+      { phones, address: addr, extractedEmail: 'alex.rivera@example.net' },
+      { automatedSender: false, confidence: 0.95, minConfidence: 0.7 },
+    );
+
+    expect(syncRes).toEqual({ updated: true, fields: ['city', 'state', 'zip'] });
+    const propUpdate = stateSync.updates.find((u) => u.table === 'customer_properties');
+    expect(propUpdate).toBeDefined();
+    expect(propUpdate.patch).toMatchObject({
+      address_line1: '9110 Maple Ln',
+      city: 'Parrish',
+      state: 'FL',
+      zip: '34219',
+    });
+    expect(propUpdate.patch.address_key).toEqual(expect.any(String));
+
+    // Sparse mirror: customers.address_line1 is blank while primary property holds a DIFFERENT address.
+    const stateSparseConflict = setupDb({
+      firstResults: {
+        customers: [
+          {
+            id: 'cust-sparse',
+            email: 'alex.rivera@example.net',
+            phone: '+18105550101',
+            secondary_phone: null,
+            secondary_contact_name: null,
+            address_line1: null,
+            city: null,
+            state: null,
+            zip: null,
+          },
+        ],
+        customer_properties: [
+          {
+            id: 'prop-other',
+            customer_id: 'cust-sparse',
+            is_primary: true,
+            active: true,
+            address_line1: '500 Oak St',
+            city: 'Venice',
+            state: 'FL',
+            zip: '34285',
+          },
+        ],
+      },
+    });
+    const sparseRes = await backfillCustomerBlankFields(
+      'cust-sparse',
+      { from_address: 'alex.rivera@example.net', authentication_results: VALID_EXAMPLE_NET_AUTH },
+      { phones, address: addr, extractedEmail: 'alex.rivera@example.net' },
+      { automatedSender: false, confidence: 0.95, minConfidence: 0.7 },
+    );
+    expect(sparseRes).toEqual({ updated: false, fields: [] });
+    expect(stateSparseConflict.updates.filter((u) => u.table === 'customers')).toHaveLength(0);
+    expect(stateSparseConflict.updates.filter((u) => u.table === 'customer_properties')).toHaveLength(0);
   });
 });
