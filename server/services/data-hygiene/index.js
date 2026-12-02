@@ -61,6 +61,7 @@ const PHASE_RUNNERS = {
   extraction: async ({ runId, dryRun, counts }) => mergeExtractionCounts(counts, await runMessageExtractionPhase({ runId, dryRun })),
   integrity_phase3: async ({ runId, dryRun, counts }) => {
     const phaseCounts = await require('./integrity-phase3').runIntegrityPhase3Scan({ runId, dryRun });
+    counts.scanned.scheduled_services += phaseCounts.scanned || 0;
     if (dryRun) {
       counts.would_create += phaseCounts.would_create || 0;
     } else {

@@ -460,7 +460,7 @@ function resolveLinkedEstimateId(visit, parentById) {
   return parent.source_estimate_id ? String(parent.source_estimate_id) : null;
 }
 
-function invoiceMatchesVisitProperty(visit, inv, custProps = [], customerAddr = null) {
+function invoiceMatchesVisitProperty(visit, inv, customerAddr = null) {
   if (visit.property_id != null && inv.property_id != null) {
     return String(visit.property_id) === String(inv.property_id);
   }
@@ -474,8 +474,7 @@ function invoiceMatchesVisitProperty(visit, inv, custProps = [], customerAddr = 
     const visitKey = effectiveAddressKey(visit, customerAddr);
     return (visitKey.street || visitKey.zip) ? samePropertyKey(visitKey, srcKey) : false;
   }
-  if (custProps.length > 1) return false;
-  return visit.property_id == null && inv.property_id == null;
+  return false;
 }
 
 async function findCoveredVisitIds(conn, visits) {
@@ -530,22 +529,22 @@ function extractInvoiceProof(inv, visit, serviceIndex = null) {
   });
 }
 
-function resolveInvoiceProofForVisit(visit, custInvoices, custProps, addr, serviceIndex = null) {
+function resolveInvoiceProofForVisit(visit, custInvoices, addr, serviceIndex = null) {
   for (const inv of custInvoices) {
-    if (!invoiceMatchesVisitProperty(visit, inv, custProps, addr)) continue;
+    if (!invoiceMatchesVisitProperty(visit, inv, addr)) continue;
     const proof = extractInvoiceProof(inv, visit, serviceIndex);
     if (proof) return { proof, proofId: inv.id, sourceInvoice: inv };
   }
   return null;
 }
 
-function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new Map(), serviceIndex = null, { parentById = null, customerAddr = null } = {}) {
+function resolveVisitPriceProof(visit, estByCust, invByCust, serviceIndex = null, { parentById = null, customerAddr = null } = {}) {
   const custKey = String(visit.customer_id);
   const addr = customerAddr || customerAddressForVisit(visit);
   const estMatch = resolveEstimateProofForVisit(visit, estByCust.get(custKey) || [], serviceIndex, parentById, addr);
   if (estMatch?.blocked) return null;
   if (estMatch) return estMatch;
-  return resolveInvoiceProofForVisit(visit, invByCust.get(custKey) || [], propsByCust.get(custKey) || [], addr, serviceIndex);
+  return resolveInvoiceProofForVisit(visit, invByCust.get(custKey) || [], addr, serviceIndex);
 }
 
 function isVisitMonthlyLane(row) {
@@ -554,11 +553,11 @@ function isVisitMonthlyLane(row) {
   return resolveBillingLane(row).mode === 'monthly_membership';
 }
 
-async function processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, serviceIndex, parentById, database, runId, dryRun = false }) {
+async function processVisitPriceFix(visit, { estByCust, invByCust, serviceIndex, parentById, database, runId, dryRun = false }) {
   if (visitPriceDecisionRecorded(visit)) return 'skip';
   if (hasAuthoritativeZeroPrice(visit.estimated_price, visit.primary_line_price)) return 'skip';
   if (isVisitMonthlyLane(visit)) return 'skip';
-  const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust, serviceIndex, { parentById });
+  const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, serviceIndex, { parentById });
   if (!resolved || !(resolved.proof.amount > 0)) return 'skip';
   const currentPrice = money(visit.estimated_price);
   if (currentPrice != null && Math.round(currentPrice * 100) === Math.round(resolved.proof.amount * 100)) return 'skip';
@@ -684,7 +683,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
   if (!Array.isArray(visits) || !visits.length) return { created: 0, would_create: 0, duplicates: 0, errors: 0, scanned: 0 };
 
   const custIds = [...new Set(visits.map((v) => String(v.customer_id)))];
-  const [estimates, paidInvoices, activeProps, catalog, parentById, coveredIds] = await Promise.all([
+  const [estimates, paidInvoices, catalog, parentById, coveredIds] = await Promise.all([
     database('estimates')
       .whereIn('customer_id', custIds)
       .where('status', 'accepted')
@@ -715,10 +714,6 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
         'pss.recurring_pattern as src_recurring_pattern',
         'pss.is_recurring as src_is_recurring',
       ),
-    database('customer_properties')
-      .whereIn('customer_id', custIds)
-      .where({ active: true })
-      .select('id', 'customer_id'),
     database('services').select(
       'id', 'service_key', 'name', 'short_name', 'category',
       'billing_type', 'frequency', 'visits_per_year', 'default_duration_minutes',
@@ -731,7 +726,6 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
   const serviceIndex = indexServicesForSchedule(catalog || []);
   const estByCust = buildVisitIndexByCustomer(estimates || []);
   const invByCust = buildVisitIndexByCustomer(paidInvoices || []);
-  const propsByCust = buildVisitIndexByCustomer(activeProps || []);
 
   let created = 0;
   let wouldCreate = 0;
@@ -742,7 +736,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
     if (coveredIds.has(String(visit.id))) continue;
     try {
       const status = await processVisitPriceFix(visit, {
-        estByCust, invByCust, propsByCust, serviceIndex, parentById, database, runId, dryRun,
+        estByCust, invByCust, serviceIndex, parentById, database, runId, dryRun,
       });
       if (status === 'created') created += 1;
       else if (status === 'would_create') wouldCreate += 1;
@@ -757,7 +751,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
 }
 
 async function runIntegrityPhase3Scan({ runId = null, database = db, now = new Date(), dryRun = false } = {}) {
-  if (!live()) return { skipped: 'gate_off', created: 0, would_create: 0, duplicates: 0, errors: 0 };
+  if (!live()) return { skipped: 'gate_off', created: 0, would_create: 0, duplicates: 0, errors: 0, scanned: 0 };
   const { raiseTierBadgeBells } = require('../account-integrity-tier-button');
   const [priceFix, tierBells] = await Promise.all([
     scanBasePriceFixProposals({ runId, database, now, dryRun }),
@@ -765,6 +759,7 @@ async function runIntegrityPhase3Scan({ runId = null, database = db, now = new D
   ]);
   return {
     dry_run: Boolean(dryRun),
+    scanned: priceFix.scanned || 0,
     created: priceFix.created,
     would_create: priceFix.would_create || 0,
     duplicates: priceFix.duplicates,
@@ -904,7 +899,7 @@ function isRecordedProofStillLive(evidence, estimates, invoices) {
 }
 
 async function fetchPriceProofBundleUnderLock(trx, visit) {
-  const [catalog, estimates, paidInvoices, activeProps, parentRow] = await Promise.all([
+  const [catalog, estimates, paidInvoices, parentRow] = await Promise.all([
     trx('services').select(
       'id', 'service_key', 'name', 'short_name', 'category',
       'billing_type', 'frequency', 'visits_per_year', 'default_duration_minutes',
@@ -937,9 +932,6 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
         'pss.recurring_pattern as src_recurring_pattern',
         'pss.is_recurring as src_is_recurring',
       ),
-    trx('customer_properties')
-      .where({ customer_id: visit.customer_id, active: true })
-      .select('id', 'customer_id'),
     !visit.source_estimate_id && visit.recurring_parent_id
       ? trx('scheduled_services')
         .where({ id: visit.recurring_parent_id })
@@ -951,12 +943,13 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
       : null,
   ]);
   const parentById = parentRow ? new Map([[String(parentRow.id), parentRow]]) : new Map();
-  return { catalog: catalog || [], estimates, paidInvoices, activeProps, parentById };
+  return { catalog: catalog || [], estimates, paidInvoices, parentById };
 }
 
 async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurrent, targetPrice, today) {
   if (!isVisitBasicEligible(visit, proposal, expectedCurrent, today)) return 'stale';
-  const [customer, existingInvoice, paidAddon, coveredIds] = await Promise.all([
+  const { findCompletingCardRequestVisitId } = require('../../routes/admin-schedule');
+  const [customer, existingInvoice, paidAddon, coveredIds, completingCardVisitId] = await Promise.all([
     trx('customers').where({ id: visit.customer_id }).first(
       'id', 'active', 'deleted_at', 'churned_at', 'billing_mode', 'waveguard_tier', 'monthly_rate',
       'address_line1', 'address_line2', 'city', 'zip',
@@ -972,10 +965,12 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
       .whereRaw('(COALESCE(estimated_price, 0) > 0 OR COALESCE(base_price, 0) > 0)')
       .first('id'),
     findCoveredVisitIds(trx, [visit]),
+    findCompletingCardRequestVisitId(trx, [visit.id]),
   ]);
   if (!isCustomerEligibleForPriceFix(customer) || existingInvoice || paidAddon || coveredIds.has(String(visit.id))) return 'stale';
+  if (completingCardVisitId) return 'skipped';
 
-  const { catalog, estimates, paidInvoices, activeProps, parentById } = await fetchPriceProofBundleUnderLock(trx, visit);
+  const { catalog, estimates, paidInvoices, parentById } = await fetchPriceProofBundleUnderLock(trx, visit);
   const evidence = parseJson(proposal.evidence, {});
   if (!isRecordedProofStillLive(evidence, estimates, paidInvoices)) return 'stale';
   const { indexServicesForSchedule } = require('../../routes/admin-customers')._private;
@@ -987,7 +982,6 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
     visitWithKey,
     buildVisitIndexByCustomer(estimates || []),
     buildVisitIndexByCustomer(paidInvoices || []),
-    buildVisitIndexByCustomer(activeProps || []),
     serviceIndex,
     { parentById, customerAddr: addr },
   );
@@ -1016,6 +1010,11 @@ async function applyIntegrityPriceFixProposal({ trx, proposal, reviewerId, now =
   if (!(targetPrice > 0) || !proposal.resource_id) {
     const [staleRow] = await markProposalOutcome(trx, { proposal, status: 'stale', reviewerId });
     return { outcome: 'stale', proposal: staleRow };
+  }
+
+  const { tryAcquireScheduledInvoiceMintLock } = require('../scheduled-invoice-mint');
+  if (!(await tryAcquireScheduledInvoiceMintLock(trx, proposal.resource_id))) {
+    return { outcome: 'skipped', proposal };
   }
 
   const visit = await lockRowNoWait(trx, {

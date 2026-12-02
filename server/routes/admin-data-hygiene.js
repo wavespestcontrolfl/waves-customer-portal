@@ -549,37 +549,54 @@ function canApplyNormalization(proposal) {
 
 const TERMINAL_VISIT_STATUSES = ['cancelled', 'skipped', 'no_show', 'rescheduled', 'completed'];
 
-async function revertScheduledServiceTarget({ trx, proposal }) {
-  if (proposal.field === 'estimated_price') {
-    // Serialize price revert with invoice creation via FOR UPDATE NOWAIT so
-    // an in-flight invoice mint cannot race with restoring the price.
-    let locked;
-    try {
-      locked = await trx('scheduled_services')
-        .where({ id: proposal.resource_id })
-        .forUpdate()
-        .noWait()
-        .first('id', 'customer_id', 'status', 'annual_prepay_term_id', 'prepaid_amount');
-    } catch (lockErr) {
-      if (lockErr && lockErr.code === '55P03') {
-        const err = new Error('Visit is currently busy with billing; retry revert in a moment');
-        err.status = 409;
-        throw err;
-      }
-      throw lockErr;
-    }
-    if (!locked) {
-      const err = new Error('Applied row not found');
-      err.status = 404;
-      throw err;
-    }
-    const { findBillingCoveredVisits } = require('./admin-schedule');
-    const covered = await findBillingCoveredVisits(trx, [locked], { feeRails: false, liveInvoice: true });
-    if (covered.size > 0) {
-      const err = new Error('Cannot revert; visit changed, completed, gained prepayment, or was invoiced after apply');
+async function assertEstimatedPriceRevertUnblocked(trx, proposal) {
+  const { tryAcquireScheduledInvoiceMintLock } = require('../services/scheduled-invoice-mint');
+  if (!(await tryAcquireScheduledInvoiceMintLock(trx, proposal.resource_id))) {
+    const err = new Error('Visit is currently busy with billing; retry revert in a moment');
+    err.status = 409;
+    err.code = 'VISIT_BUSY_RETRY';
+    throw err;
+  }
+  // Serialize price revert with invoice creation via FOR UPDATE NOWAIT so
+  // an in-flight invoice mint cannot race with restoring the price.
+  let locked;
+  try {
+    locked = await trx('scheduled_services')
+      .where({ id: proposal.resource_id })
+      .forUpdate()
+      .noWait()
+      .first('id', 'customer_id', 'status', 'annual_prepay_term_id', 'prepaid_amount');
+  } catch (lockErr) {
+    if (lockErr && lockErr.code === '55P03') {
+      const err = new Error('Visit is currently busy with billing; retry revert in a moment');
       err.status = 409;
       throw err;
     }
+    throw lockErr;
+  }
+  if (!locked) {
+    const err = new Error('Applied row not found');
+    err.status = 404;
+    throw err;
+  }
+  const { findBillingCoveredVisits, findCompletingCardRequestVisitId } = require('./admin-schedule');
+  const covered = await findBillingCoveredVisits(trx, [locked], { feeRails: false, liveInvoice: true });
+  if (covered.size > 0) {
+    const err = new Error('Cannot revert; visit changed, completed, gained prepayment, or was invoiced after apply');
+    err.status = 409;
+    throw err;
+  }
+  if (await findCompletingCardRequestVisitId(trx, [locked.id])) {
+    const err = new Error('Visit is currently busy with billing; retry revert in a moment');
+    err.status = 409;
+    err.code = 'VISIT_BUSY_RETRY';
+    throw err;
+  }
+}
+
+async function revertScheduledServiceTarget({ trx, proposal }) {
+  if (proposal.field === 'estimated_price') {
+    await assertEstimatedPriceRevertUnblocked(trx, proposal);
   }
 
   const query = trx('scheduled_services')
