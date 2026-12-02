@@ -162,6 +162,14 @@ function recordNodeContract(node, snap) {
   }
 }
 
+function extractLiteralPaths(arg0) {
+  if (!arg0) return [];
+  const items = arg0.type === 'ArrayExpression' ? (arg0.elements || []) : [arg0];
+  return items
+    .filter((el) => el && el.type === 'Literal' && typeof el.value === 'string' && el.value.startsWith('/'))
+    .map((el) => el.value);
+}
+
 function expressRouteBases(node) {
   if (node.type !== 'CallExpression') return [];
   const callee = node.callee;
@@ -169,19 +177,8 @@ function expressRouteBases(node) {
   const obj = callee.object;
   if (!obj || obj.type !== 'Identifier' || (obj.name !== 'router' && obj.name !== 'app')) return [];
   const method = propertyKeyString(callee.property);
-  const arg0 = node.arguments && node.arguments[0];
-  if (!method || !HTTP_METHODS.has(method) || !arg0) return [];
-  const paths = [];
-  if (arg0.type === 'Literal' && typeof arg0.value === 'string' && arg0.value.startsWith('/')) {
-    paths.push(arg0.value);
-  } else if (arg0.type === 'ArrayExpression') {
-    for (const el of arg0.elements || []) {
-      if (el && el.type === 'Literal' && typeof el.value === 'string' && el.value.startsWith('/')) {
-        paths.push(el.value);
-      }
-    }
-  }
-  return paths.map((p) => `${method.toUpperCase()} ${p}`);
+  if (!method || !HTTP_METHODS.has(method)) return [];
+  return extractLiteralPaths(node.arguments && node.arguments[0]).map((p) => `${method.toUpperCase()} ${p}`);
 }
 
 function hasAuthMiddlewareArg(node) {
