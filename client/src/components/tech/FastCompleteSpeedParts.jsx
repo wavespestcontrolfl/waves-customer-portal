@@ -113,6 +113,18 @@ export function activityObservationFields({ ratingAllowed, form }) {
   return obs ? { observations: [obs] } : {};
 }
 
+export function activityCompletionFields({ ratingAllowed, form }) {
+  if (!ratingAllowed || !form?.activityFound) return {};
+  if (form.activityFound === 'no') return { clientPestRating: 0 };
+  if (form.activityFound === 'yes') {
+    return {
+      clientPestRatingCleared: true,
+      observations: [activityObservationText({ ratingAllowed, form })],
+    };
+  }
+  return {};
+}
+
 export function NoteStarterChips({ chips, note, locked, onChange }) {
   if (!chips?.length) return null;
   return (

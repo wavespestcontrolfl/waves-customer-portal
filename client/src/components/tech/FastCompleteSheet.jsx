@@ -86,7 +86,7 @@ import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import {
   CollapsibleExtras, CollapsibleWrapUp, FastActivitySection, NoteStarterChips, StopClockBadge,
-  activityObservationFields, applyActivityChoice, applyFindingChip, pestStarterNotes,
+  activityCompletionFields, activityObservationFields, applyActivityChoice, applyFindingChip, pestStarterNotes,
 } from './FastCompleteSpeedParts';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
@@ -1161,7 +1161,7 @@ function reportCompletionBody({
       };
     }),
     areasServiced: heard?.areas || [],
-    ...activityObservationFields({ ratingAllowed, form }),
+    ...activityCompletionFields({ ratingAllowed, form }),
     ...completionExtras,
     customerInteraction: form.customerHome,
     // The sweep heard in the note (owner 2026-10-08): the full form's protocol

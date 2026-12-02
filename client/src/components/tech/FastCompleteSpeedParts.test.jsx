@@ -9,6 +9,7 @@ import {
   FastActivitySection,
   NoteStarterChips,
   StopClockBadge,
+  activityCompletionFields,
   activityObservationText,
   applyActivityChoice,
   applyFindingChip,
@@ -113,6 +114,12 @@ describe('FastActivitySection', () => {
     expect(activityObservationText({ ratingAllowed: true, form: cleared })).toBe('No visible pest activity observed (all clear).');
     expect(activityObservationText({ ratingAllowed: true, form: { activityFound: 'yes', foundPests: [], foundZones: [] } })).toBe('Pest activity observed.');
     expect(activityObservationText({ ratingAllowed: false, form: cleared })).toBe('');
+    expect(activityCompletionFields({ ratingAllowed: true, form: cleared })).toEqual({ clientPestRating: 0 });
+    expect(activityCompletionFields({ ratingAllowed: true, form: { activityFound: 'yes', foundPests: ['Ants'], foundZones: [] } })).toEqual({
+      clientPestRatingCleared: true,
+      observations: ['Activity noted: Ants.'],
+    });
+    expect(activityCompletionFields({ ratingAllowed: false, form: cleared })).toEqual({});
   });
 });
 

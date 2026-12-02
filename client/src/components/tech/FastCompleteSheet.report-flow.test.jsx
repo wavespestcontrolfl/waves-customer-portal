@@ -215,17 +215,19 @@ describe('the visit step', () => {
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false);
   });
 
-  test('a first visit no longer prefills a 1-5 score and omits clientPestRating', async () => {
+  test('a first visit no longer prefills a 1-5 score and sends clientPestRating: 0 on All clear', async () => {
     const request = makeRequest({ rating: { allowed: true, firstVisit: true, scaleLabels: null } });
     await openSheet(request);
     expect(screen.queryByRole('button', { name: '5, high' })).toBeNull();
     await generate();
     expect(request.bodies('/generate-report')[0].pestActivityRating).toBeNull();
+    expect(request.bodies('/generate-report')[0].observations).toEqual(['No visible pest activity observed (all clear).']);
     fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
-    expect(body).not.toHaveProperty('clientPestRating');
+    expect(body.clientPestRating).toBe(0);
     expect(body).not.toHaveProperty('clientPestRatingPrefilled');
+    expect(body).not.toHaveProperty('observations');
   });
 
   test('tapping Yes (Activity found) opens Pest and Zone chips and carries observation into writer and completion', async () => {
@@ -243,6 +245,8 @@ describe('the visit step', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0].observations).toEqual(['Activity noted: Ants at foundation.']);
+    expect(request.bodies('/complete')[0].clientPestRatingCleared).toBe(true);
+    expect(request.bodies('/complete')[0]).not.toHaveProperty('clientPestRating');
   });
 
   test('a stock at zero holds the report, and Check stock on the visit step re-reads it', async () => {
@@ -682,8 +686,9 @@ describe('complete and send', () => {
       includePayLink: true,
       requestReview: true,
       techTips: null,
+      clientPestRating: 0,
     });
-    expect(body).not.toHaveProperty('clientPestRating');
+    expect(body).not.toHaveProperty('observations');
     expect(body).not.toHaveProperty('clientPestRatingPrefilled');
     expect(body).not.toHaveProperty('customerRecapMode');
     expect(body.expectedVisit).toBeTruthy();
