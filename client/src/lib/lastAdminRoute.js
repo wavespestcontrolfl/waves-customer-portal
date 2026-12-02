@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { isPathAdminOnly } from '../config/adminNavigation';
 
 // Saves the last active /admin/* route per staff account on this device so
@@ -82,4 +83,11 @@ export function clearLastAdminRoutes({ storage } = {}) {
   } catch {
     // Blocked storage — nothing to clear.
   }
+}
+
+export function useRememberLastAdminRoute(sessionReady, user, location) {
+  useEffect(() => {
+    if (!sessionReady || !user?.id) return;
+    saveLastAdminRoute(user.id, location, user.role);
+  }, [sessionReady, user?.id, user?.role, location.pathname, location.search, location.hash]);
 }

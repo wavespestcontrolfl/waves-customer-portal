@@ -40,7 +40,7 @@ import useUnreadConversations from "../hooks/useUnreadConversations";
 import GlobalCommandPalette from "./admin/GlobalCommandPalette";
 import FocusedBoxMic from "./admin/FocusedBoxMic";
 import { clearEmailDrafts } from "../lib/emailDrafts";
-import { clearLastAdminRoutes, saveLastAdminRoute } from "../lib/lastAdminRoute";
+import { clearLastAdminRoutes, useRememberLastAdminRoute } from "../lib/lastAdminRoute";
 import useAdminNavigation, { AdminNavigationProvider } from "../hooks/useAdminNavigation";
 import AdminWorkspaceNavigation from "./admin/AdminWorkspaceNavigation";
 import { confirmLeaveIfGuarded } from "../lib/navigation-guard";
@@ -278,10 +278,7 @@ export default function AdminLayoutV2() {
 
   // Remember the last active /admin/* route on this device so reopening the
   // phone app restores the stop, quote, or thread instead of bouncing home.
-  useEffect(() => {
-    if (!sessionReady || !user?.id) return;
-    saveLastAdminRoute(user.id, location, user.role);
-  }, [sessionReady, user?.id, user?.role, location.pathname, location.search, location.hash]);
+  useRememberLastAdminRoute(sessionReady, user, location);
 
   const handleLogout = () => {
     if (fieldBusy) return;
