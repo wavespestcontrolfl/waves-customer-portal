@@ -41,6 +41,7 @@ describe('planning minutes table', () => {
     ['Bi-Monthly Pest Control Service', {}, 30],
     ['Monthly Pest Control Service', {}, 25],
     ['Every 6 Weeks Lawn Care Service', {}, 25],
+    ['Bi-Monthly Lawn Care Service', {}, 25],
     ['Monthly Lawn Care Service', {}, 20],
     ['One-Time Lawn Care Service', {}, 25],
     ['Lawn Care', {}, 25],

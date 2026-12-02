@@ -90,6 +90,12 @@ describe('monthly GPS service-time drift check', () => {
         shared_stop_count: 1,
       })),
       ...Array.from({ length: 10 }, () => ({
+        service_type: 'Bi-Monthly Lawn Care Service',
+        is_recurring: true,
+        gps_on_site_minutes: 25,
+        shared_stop_count: 1,
+      })),
+      ...Array.from({ length: 10 }, () => ({
         service_type: 'Pest Control Service',
         is_recurring: true,
         gps_on_site_minutes: 35,
@@ -114,6 +120,7 @@ describe('monthly GPS service-time drift check', () => {
     expect(summaries.map((s) => [s.key, s.planMinutes, s.n])).toEqual([
       ['misting_plan', 50, 10],
       ['quarterly_pest', 35, 10],
+      ['recurring_lawn', 25, 10],
       ['rodent_check', 20, 10],
     ]);
   });

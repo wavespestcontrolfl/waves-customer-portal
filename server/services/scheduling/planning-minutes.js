@@ -149,7 +149,7 @@ function tableMinutes(stop) {
   if (LAWN_SPOT.test(name) && !/fertiliz/.test(name)) return PLANNING_MINUTES.lawnSpot;
   if (lawn) {
     if (!isRecurring(stop, name)) return PLANNING_MINUTES.lawnRound;
-    return /monthly/.test(name) ? PLANNING_MINUTES.monthlyLawn : PLANNING_MINUTES.recurringLawn;
+    return /^(?!.*\bbi[- ]?monthly\b).*\bmonthly\b/.test(name) ? PLANNING_MINUTES.monthlyLawn : PLANNING_MINUTES.recurringLawn;
   }
   const special = specialtyMinutes(stop, name);
   if (special != null) return special;
