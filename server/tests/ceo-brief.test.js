@@ -298,17 +298,20 @@ describe('ceo-brief service and route', () => {
           { id: 'cust-b', monthly_rate: '0', churn_mrr: '55.00', member_since: '2026-11-20' },
         ]);
       }
-      if (String(table).startsWith('customer_plan_rates')) {
+      if (table === 'activity_log') {
         return makeChain([
-          // Longtime one-time customer (member_since years ago) starting recurring plan yesterday -> counted!
-          { customer_id: 'cust-upgrade', source: 'estimate_accept', created_at: '2026-11-30T16:00:00.000Z', effective_at: '2026-11-30T16:00:00.000Z' },
-          // Churned customer restarting plan in 30d -> counted!
-          { customer_id: 'cust-restart', source: 'estimate_accept', created_at: '2026-11-28T16:00:00.000Z', effective_at: '2026-11-28T16:00:00.000Z' },
-          // Existing multi-plan member adding a second family (already has prior 2025 row) -> NOT counted again!
-          { customer_id: 'cust-existing', source: 'estimate_accept', created_at: '2025-05-01T16:00:00.000Z', effective_at: '2025-05-01T16:00:00.000Z' },
-          { customer_id: 'cust-existing', source: 'estimate_accept', created_at: '2026-11-30T16:00:00.000Z', effective_at: '2026-11-30T16:00:00.000Z' },
-          // Rate review on an existing member -> NOT a new recurring start!
-          { customer_id: 'cust-rate-bump', source: 'rate_review', created_at: '2026-11-30T16:00:00.000Z', effective_at: '2026-11-30T16:00:00.000Z' },
+          // Longtime one-time customer starting recurring plan via estimate -> counted!
+          { customer_id: 'cust-upgrade', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 49, priorQualifyingKeys: [], addOnPreservedRateBase: 0 }), created_at: '2026-11-30T16:00:00.000Z' },
+          // Churned customer restarting plan via self-booking alignment -> counted!
+          { customer_id: 'cust-restart', action: 'waveguard_plan_aligned', metadata: { updates: { pipeline_stage: 'active_customer', waveguard_tier: 'Bronze' } }, created_at: '2026-11-28T16:00:00.000Z' },
+          // Established member accepting a same-family unpriced or grouped re-quote -> NOT counted!
+          { customer_id: 'cust-requote', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 59, priorQualifyingKeys: ['pest_control'], addOnPreservedRateBase: 0 }), created_at: '2026-11-30T16:00:00.000Z' },
+          // Established multi-plan member adding a second family -> NOT counted!
+          { customer_id: 'cust-addon', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 99, priorQualifyingKeys: ['pest_control'], addOnPreservedRateBase: 49 }), created_at: '2026-11-30T16:00:00.000Z' },
+          // Active member upgrading tier without stage activation -> NOT counted!
+          { customer_id: 'cust-tier-up', action: 'waveguard_plan_aligned', metadata: { updates: { waveguard_tier: 'Silver' } }, created_at: '2026-11-30T16:00:00.000Z' },
+          // One-time estimate acceptance ($0 monthly rate) -> NOT counted!
+          { customer_id: 'cust-onetime', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 0, monthlyRate: 0, priorQualifyingKeys: [] }), created_at: '2026-11-30T16:00:00.000Z' },
         ]);
       }
       return makeChain([]);

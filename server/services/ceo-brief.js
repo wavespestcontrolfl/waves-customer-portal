@@ -32,14 +32,6 @@ const MAX_EXCEPTIONS = 5;
 const FUNNEL_SHORT_DAYS = 7;
 const FUNNEL_LONG_DAYS = 30;
 const CALLBACK_SERVICE_PATTERN = /re-?service|reservice|callback/i;
-const PLAN_START_LEDGER_SOURCES = new Set([
-  'estimate_accept',
-  'unsliced_accept',
-  'grouped_accept',
-  'gate_off_divergence',
-  'plan_sync',
-  'admin_create',
-]);
 
 const EXCLUDED_VISIT_STATUSES = Object.freeze(['cancelled', 'canceled', 'rescheduled', 'skipped']);
 
@@ -429,36 +421,36 @@ function isRecurringRateRow(c) {
   return !isInternalTestCustomerId(c.id) && (Number(c.churn_mrr) > 0 || Number(c.monthly_rate) > 0);
 }
 
-function isLedgerRecurringStart(rows, sinceMs, todayStartMs) {
-  if (rows.some((r) => String(r.source || '') === 'legacy_scalar')) return false;
-  if (!rows.some((r) => PLAN_START_LEDGER_SOURCES.has(String(r.source || '')))) return false;
-  let earliestMs = Infinity;
-  for (const r of rows) {
-    const ms = Date.parse(r.created_at || r.effective_at);
-    if (Number.isFinite(ms) && ms < earliestMs) earliestMs = ms;
+function parseActivityMetadata(metadata) {
+  if (!metadata) return {};
+  if (typeof metadata === 'string') {
+    try { return JSON.parse(metadata) || {}; } catch { return {}; }
   }
-  return Number.isFinite(earliestMs) && earliestMs >= sinceMs && earliestMs < todayStartMs;
+  return typeof metadata === 'object' ? metadata : {};
 }
 
-function summarizeNetRecurringAdds30d({ conversionRows, planRateRows, churnedRows, since30d, todayStartEt }) {
-  const sinceMs = since30d.getTime();
-  const todayStartMs = todayStartEt.getTime();
+function isDurableRecurringStartEvent(row) {
+  const meta = parseActivityMetadata(row?.metadata);
+  if (row?.action === 'estimate_converted') {
+    const hasRecurringRate = Number(meta.convertedMonthlyRate) > 0 || Number(meta.monthlyRate) > 0;
+    const hasPriorKeys = Array.isArray(meta.priorQualifyingKeys) && meta.priorQualifyingKeys.length > 0;
+    const hasPriorRate = Number(meta.addOnPreservedRateBase) > 0;
+    return hasRecurringRate && !hasPriorKeys && !hasPriorRate;
+  }
+  if (row?.action === 'waveguard_plan_aligned') {
+    return meta?.updates?.pipeline_stage === 'active_customer';
+  }
+  return false;
+}
+
+function summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedRows }) {
   const addedIds = new Set();
   for (const c of conversionRows || []) {
     if (isRecurringRateRow(c)) addedIds.add(String(c.id));
   }
-
-  const byCustomer = new Map();
-  for (const row of planRateRows || []) {
-    if (!row || isInternalTestCustomerId(row.customer_id)) continue;
-    const cid = String(row.customer_id);
-    if (!byCustomer.has(cid)) byCustomer.set(cid, []);
-    byCustomer.get(cid).push(row);
-  }
-  for (const [cid, rows] of byCustomer.entries()) {
-    if (!addedIds.has(cid) && isLedgerRecurringStart(rows, sinceMs, todayStartMs)) {
-      addedIds.add(cid);
-    }
+  for (const row of startEventRows || []) {
+    if (!row?.customer_id || isInternalTestCustomerId(row.customer_id)) continue;
+    if (isDurableRecurringStartEvent(row)) addedIds.add(String(row.customer_id));
   }
 
   const churnedIds = new Set();
@@ -477,7 +469,7 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
   const since30d = parseETDateTime(`${thirtyDaysAgoEt}T00:00:00`);
   const todayStartEt = parseETDateTime(`${todayEt}T00:00:00`);
 
-  const [callRows, quoteRows, stop7dRows, conversionRows, planRateRows, churnedRows, stop30dRows, techRows] = await Promise.all([
+  const [callRows, quoteRows, stop7dRows, conversionRows, startEventRows, churnedRows, stop30dRows, techRows] = await Promise.all([
     whereNotSandboxCall(database('call_log'))
       .where('direction', 'inbound')
       .where('created_at', '>=', since7d)
@@ -497,12 +489,12 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
       .whereRaw(`(COALESCE(churn_mrr, 0) > 0 OR (${MEMBERSHIP_TIER_SQL} AND COALESCE(monthly_rate, 0) > 0))`)
       .whereRaw(`${CONVERSION_DATE_SQL} >= ? AND ${CONVERSION_DATE_SQL} < ?`, [thirtyDaysAgoEt, todayEt])
       .select('id', 'monthly_rate', 'churn_mrr', 'member_since'),
-    database('customer_plan_rates as cpr')
-      .leftJoin('customers as c', 'c.id', 'cpr.customer_id')
-      .whereIn('c.pipeline_stage', CUSTOMER_STAGES)
-      .whereRaw(`${MEMBERSHIP_TIER_SQL} AND COALESCE(c.monthly_rate, 0) > 0`)
-      .where('cpr.monthly_rate', '>', 0)
-      .select('cpr.customer_id', 'cpr.source', 'cpr.created_at', 'cpr.effective_at'),
+    database('activity_log')
+      .whereIn('action', ['estimate_converted', 'waveguard_plan_aligned'])
+      .where('created_at', '>=', since30d)
+      .where('created_at', '<', todayStartEt)
+      .whereNotNull('customer_id')
+      .select('customer_id', 'action', 'metadata', 'created_at'),
     database('customers')
       .whereIn('pipeline_stage', ['churned', 'dormant'])
       .whereNotNull('churned_at')
@@ -523,7 +515,7 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
     liveAnswerPct7d: summarizeInboundCalls7d(callRows),
     sameDayQuoteSendPct7d: summarizeSameDayQuotes7d(quoteRows),
     sameDayStopClosePct7d: summarizeSameDayStops7d(stop7dRows),
-    netRecurringAdds30d: summarizeNetRecurringAdds30d({ conversionRows, planRateRows, churnedRows, since30d, todayStartEt }),
+    netRecurringAdds30d: summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedRows }),
     callbackRateByTech30d: summarizeCallbacksByTech(stop30dRows, techRows),
   };
 }
