@@ -10265,6 +10265,18 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY 6:05 PM — Closeout & Cash-Leak Sweeper (internal only, $0)
+  // =========================================================================
+  cron.schedule('5 18 * * *', async () => {
+    try {
+      const { runCloseoutSweep } = require('./closeout-sweeper');
+      await runExclusive('closeout-sweeper', () => runCloseoutSweep());
+    } catch (err) {
+      logger.error(`[closeout-sweeper] tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // DAILY 6PM — Missed appointment check
   // =========================================================================
   cron.schedule('0 18 * * *', async () => {
