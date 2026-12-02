@@ -93,6 +93,10 @@ describe('assessment-unquoted-alarm', () => {
     expect(spec.why.length).toBeLessThanOrEqual(110);
     expect(opts.dedupeKey).toBe(dedupeKeyForDate('2026-12-01'));
     expect(opts.dedupeOpenOnly).toBe(true);
+    expect(opts.refreshOnDedupe).toBe(true);
+    expect(opts.metadata.customerIds).toEqual(['cust-1', 'cust-2']);
+    expect(opts.ringOnRefresh(null, { customerIds: ['cust-1', 'cust-2'] })).toBe(false);
+    expect(opts.ringOnRefresh(null, { customerIds: ['cust-1'] })).toBe(true);
     expect(opts.detail).toContain('Pat L. (unsent draft on file)');
     expect(opts.detail).toContain('Sam R. (no estimate created)');
     expect(opts.detail).not.toContain('Quoted');

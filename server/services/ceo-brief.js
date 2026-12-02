@@ -444,18 +444,16 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
       .select('id', 'customer_id', 'status', 'scheduled_date', 'completed_at'),
     database('customers')
       .whereIn('pipeline_stage', [...CUSTOMER_STAGES, 'churned', 'dormant'])
-      .where('monthly_rate', '>', 0)
-      .whereRaw(MEMBERSHIP_TIER_SQL)
+      .whereRaw(`(COALESCE(churn_mrr, 0) > 0 OR (${MEMBERSHIP_TIER_SQL} AND COALESCE(monthly_rate, 0) > 0))`)
       .whereRaw(`${CONVERSION_DATE_SQL} >= ? AND ${CONVERSION_DATE_SQL} < ?`, [thirtyDaysAgoEt, todayEt])
-      .select('id', 'monthly_rate', 'member_since'),
+      .select('id', 'monthly_rate', 'churn_mrr', 'member_since'),
     database('customers')
       .whereIn('pipeline_stage', ['churned', 'dormant'])
       .whereNotNull('churned_at')
-      .where('monthly_rate', '>', 0)
-      .whereRaw(MEMBERSHIP_TIER_SQL)
+      .whereRaw(`(COALESCE(churn_mrr, 0) > 0 OR (${MEMBERSHIP_TIER_SQL} AND COALESCE(monthly_rate, 0) > 0))`)
       .where('churned_at', '>=', thirtyDaysAgoEt)
       .where('churned_at', '<', todayEt)
-      .select('id', 'monthly_rate', 'churned_at'),
+      .select('id', 'monthly_rate', 'churn_mrr', 'churned_at'),
     database('scheduled_services')
       .where('scheduled_date', '>=', thirtyDaysAgoEt)
       .where('scheduled_date', '<=', yesterdayEt)
@@ -465,8 +463,9 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
     database('technicians').select('id', 'name'),
   ]);
 
-  const added = (addedRows || []).filter((c) => !isInternalTestCustomerId(c.id) && Number(c.monthly_rate) > 0).length;
-  const churned = (churnedRows || []).filter((c) => !isInternalTestCustomerId(c.id) && Number(c.monthly_rate) > 0).length;
+  const isRecurringRate = (c) => !isInternalTestCustomerId(c.id) && (Number(c.churn_mrr) > 0 || Number(c.monthly_rate) > 0);
+  const added = (addedRows || []).filter(isRecurringRate).length;
+  const churned = (churnedRows || []).filter(isRecurringRate).length;
   return {
     liveAnswerPct7d: summarizeInboundCalls7d(callRows),
     sameDayQuoteSendPct7d: summarizeSameDayQuotes7d(quoteRows),

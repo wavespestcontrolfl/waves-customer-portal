@@ -132,6 +132,7 @@ async function reconcileDate({ dateEt, assessmentsForDate, estimates, openKeySet
 
   const draftCount = unquoted.filter((r) => draftSet.has(String(r.customer_id))).length;
   const count = unquoted.length;
+  const customerIds = unquoted.map((r) => String(r.customer_id)).sort();
   const detail = [
     `${count} completed Waves Assessment${count === 1 ? '' : 's'} on ${dateEt} finished with no delivered quote (${draftCount} in unsent draft, ${count - draftCount} with no quote started).`,
     ...unquoted.map((row) => formatMissingLine(row, draftSet)),
@@ -149,6 +150,11 @@ async function reconcileDate({ dateEt, assessmentsForDate, estimates, openKeySet
   }, {
     dedupeKey: key,
     dedupeOpenOnly: true,
+    refreshOnDedupe: true,
+    ringOnRefresh: (_existing, existingMeta) => {
+      const prior = new Set(Array.isArray(existingMeta?.customerIds) ? existingMeta.customerIds.map(String) : []);
+      return customerIds.some((id) => !prior.has(id));
+    },
     bellDefault: true,
     detail,
     metadata: {
@@ -156,6 +162,7 @@ async function reconcileDate({ dateEt, assessmentsForDate, estimates, openKeySet
       dateEt,
       unquotedCount: count,
       draftCount,
+      customerIds,
     },
   });
 

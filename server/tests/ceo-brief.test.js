@@ -287,8 +287,9 @@ describe('ceo-brief service and route', () => {
       }
       if (table === 'customers') {
         return makeChain([
-          { id: 'cust-a', monthly_rate: '45.00', member_since: '2026-11-15' },
-          { id: 'cust-b', monthly_rate: '55.00', member_since: '2026-11-20' },
+          { id: 'cust-a', monthly_rate: '45.00', churn_mrr: null, member_since: '2026-11-15' },
+          // Canceled under GATE_CANCEL_FLOW_V2 (monthly_rate/tier cleared, churn_mrr preserved).
+          { id: 'cust-b', monthly_rate: '0', churn_mrr: '55.00', member_since: '2026-11-20' },
         ]);
       }
       return makeChain([]);
