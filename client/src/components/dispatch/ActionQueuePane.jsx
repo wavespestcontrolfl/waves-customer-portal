@@ -24,7 +24,7 @@ const PROTECTED_DECISION_TYPES = new Set([
   'tech_out_overflow',
 ]);
 
-export default function ActionQueuePane({ onOpenJob, feedbackRetryEnabled = false }) {
+export default function ActionQueuePane({ onOpenJob, onOpenCloseout, feedbackRetryEnabled = false }) {
   const { alerts, total, loading, error, retryAlerts, resolveAlert, clearAlerts, decideNotClosedOut } = useDispatchAlerts();
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState(null);
@@ -119,7 +119,7 @@ export default function ActionQueuePane({ onOpenJob, feedbackRetryEnabled = fals
               </div>
             )}
             {alerts.map((a) => (
-              <AlertCard key={a.id} alert={a} onResolve={resolveAlert} onOpenJob={onOpenJob} onDecide={decideNotClosedOut} />
+              <AlertCard key={a.id} alert={a} onResolve={resolveAlert} onOpenJob={onOpenJob} onOpenCloseout={onOpenCloseout} onDecide={decideNotClosedOut} />
             ))}
           </>
         )}

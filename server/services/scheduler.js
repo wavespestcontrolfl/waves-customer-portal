@@ -1704,6 +1704,24 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY 3:28AM — Account Integrity Phase 3 scan (GATE_INTEGRITY_PROPOSAL_BUTTONS,
+  // dark by default, $0/mo, zero customer comms)
+  // =========================================================================
+  cron.schedule('28 3 * * *', async () => {
+    if (!isEnabled('dataHygieneScanner')) return;
+    const integrity = require('./data-hygiene/integrity-phase3');
+    if (!integrity.live()) return;
+    try {
+      const result = await runExclusive('integrity-phase3-scan', () => integrity.runIntegrityPhase3Scan());
+      if (result && !result.skipped) {
+        logger.info(`[integrity-phase3] daily scan: created=${result.created}, duplicates=${result.duplicates}, errors=${result.errors}`);
+      }
+    } catch (err) {
+      logger.error(`Integrity Phase 3 scan failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // DAILY 3:35AM — Data Hygiene auto-apply (green normalization proposals
   // only; exceptions stay pending for review). Runs after the 3:15 scan so
   // fresh proposals apply same-night. Gate is opt-in in EVERY environment

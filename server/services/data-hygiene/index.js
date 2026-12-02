@@ -56,7 +56,17 @@ const SCANNER_VERSION = 'phase1-normalization-v1';
 const BATCH_SIZE = 500;
 
 const VALID_MODES = ['cron', 'manual', 'bootstrap', 'dry_run'];
-const SUPPORTED_PHASES = new Set(['normalization', 'extraction']);
+const PHASE_RUNNERS = {
+  normalization: async ({ runId, dryRun, counts }) => mergeCounts(counts, await runNormalizationPhase({ runId, dryRun })),
+  extraction: async ({ runId, dryRun, counts }) => mergeExtractionCounts(counts, await runMessageExtractionPhase({ runId, dryRun })),
+  integrity_phase3: async ({ runId, dryRun, counts }) => {
+    const phaseCounts = await require('./integrity-phase3').runIntegrityPhase3Scan({ runId, dryRun });
+    counts.created += phaseCounts.created || 0;
+    counts.duplicates += phaseCounts.duplicates || 0;
+    counts.errors += phaseCounts.errors || 0;
+  },
+};
+const SUPPORTED_PHASES = new Set(Object.keys(PHASE_RUNNERS));
 
 async function runScan({ mode, phases = [], triggeredBy = null } = {}) {
   if (!VALID_MODES.includes(mode)) {
@@ -114,25 +124,13 @@ async function runScan({ mode, phases = [], triggeredBy = null } = {}) {
     logger.info(`[data-hygiene] scan ${mode} (run_id=${runId}) starting phases: ${requestedPhases.join(', ')}`);
 
     for (const phase of requestedPhases) {
-      if (!SUPPORTED_PHASES.has(phase)) {
+      const runPhase = SUPPORTED_PHASES.has(phase) ? PHASE_RUNNERS[phase] : null;
+      if (!runPhase) {
         counts.skipped_phases.push(phase);
         logger.info(`[data-hygiene] scan ${mode} (run_id=${runId}) skipped unsupported Phase 1 phase: ${phase}`);
         continue;
       }
-
-      if (phase === 'normalization') {
-        const phaseCounts = await runNormalizationPhase({
-          runId,
-          dryRun: mode === 'dry_run',
-        });
-        mergeCounts(counts, phaseCounts);
-      } else if (phase === 'extraction') {
-        const phaseCounts = await runMessageExtractionPhase({
-          runId,
-          dryRun: mode === 'dry_run',
-        });
-        mergeExtractionCounts(counts, phaseCounts);
-      }
+      await runPhase({ runId, dryRun: mode === 'dry_run', counts });
     }
 
     const outcome = buildScanOutcome(counts);

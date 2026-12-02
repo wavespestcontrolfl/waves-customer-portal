@@ -1,0 +1,376 @@
+'use strict';
+
+// Morning Bell 1-tap loyalty tier badge sync (Account Integrity Phase 3,
+// GATE_INTEGRITY_PROPOSAL_BUTTONS, $0/mo, zero customer texts).
+// Updates customers.waveguard_tier ONLY — never touches monthly_rate, visit
+// prices, or invoices. Capped at 6 new Morning Bell rows per ET calendar day.
+
+const db = require('../models/db');
+const { etDateString } = require('../utils/datetime-et');
+const { recordAuditEvent } = require('./audit-log');
+const {
+  detectWaveGuardPlanKeys,
+  inferTierFromServiceCount,
+  isCommercialAccount,
+  isCommercialServiceRow,
+  isNonBaitRodentServiceRow,
+  normalizeTierName,
+  serviceRowCountsTowardWaveGuard,
+  uniqueServiceFamilies,
+} = require('./self-booking-plan-sync');
+
+const BUTTON_KIND = 'integrity_tier_badge';
+const DEDUPE_PREFIX = 'integrity-tier-badge:';
+const DONE_WHEN = 'tier_badge_synced';
+const DAILY_BELL_CAP = 6;
+const TERMINAL_STATUSES = ['cancelled', 'completed', 'no_show', 'skipped', 'rescheduled'];
+const INACTIVE_STAGES = new Set(['churned', 'past_customer', 'dormant', 'lost', 'cancelled']);
+
+function live() {
+  return require('../config/feature-gates').integrityProposalButtonsLive() === true;
+}
+
+function parseMeta(row) {
+  const raw = row?.metadata;
+  if (raw && typeof raw === 'object') return raw;
+  try {
+    return JSON.parse(raw || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+function dateYmd(value) {
+  if (!value) return null;
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  const s = String(value).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+}
+
+function isActiveResidentialCustomer(customer) {
+  if (!customer || customer.active === false || customer.deleted_at) return false;
+  if (INACTIVE_STAGES.has(String(customer.pipeline_stage || '').toLowerCase())) return false;
+  if (isCommercialAccount(customer)) return false;
+  return String(customer.waveguard_tier || '').trim().toLowerCase() !== 'commercial';
+}
+
+function collectUpcomingPlanKeys(serviceRows, today) {
+  const detectedPlanKeys = [];
+  for (const row of Array.isArray(serviceRows) ? serviceRows : []) {
+    if (!serviceRowCountsTowardWaveGuard(row)) continue;
+    if (isCommercialServiceRow(row) || isNonBaitRodentServiceRow(row)) continue;
+    const rowDate = dateYmd(row.scheduled_date);
+    if (!rowDate || rowDate < today) continue;
+    for (const key of detectWaveGuardPlanKeys(row)) {
+      if (!detectedPlanKeys.includes(key)) detectedPlanKeys.push(key);
+    }
+  }
+  return detectedPlanKeys;
+}
+
+function evaluateCustomerTierDrift(customer, serviceRows = [], today = etDateString()) {
+  if (!isActiveResidentialCustomer(customer)) return null;
+  const detectedPlanKeys = collectUpcomingPlanKeys(serviceRows, today);
+  const families = uniqueServiceFamilies(detectedPlanKeys);
+  const targetTier = inferTierFromServiceCount(families.length);
+  if (!targetTier) return null;
+
+  const currentTier = normalizeTierName(customer.waveguard_tier) || null;
+  if (currentTier === targetTier) return null;
+
+  return {
+    customerId: String(customer.id),
+    currentTier,
+    targetTier,
+    families,
+  };
+}
+
+function tierBadgeButtons(targetTier) {
+  return {
+    kind: BUTTON_KIND,
+    items: [
+      {
+        id: 'sync_tier_badge',
+        label: 'Sync badge',
+        prompt: `Update loyalty badge to ${targetTier} with no price changes or texts?`,
+      },
+      {
+        id: 'skip_tier_badge',
+        label: 'Skip',
+      },
+    ],
+  };
+}
+
+async function findDriftedTierCustomers({ database = db, now = new Date(), limit = 50 } = {}) {
+  const today = etDateString(now);
+  const customers = await database('customers')
+    .where({ active: true })
+    .whereNull('deleted_at')
+    .whereNull('churned_at')
+    .whereRaw("COALESCE(pipeline_stage, '') NOT IN ('churned', 'past_customer', 'dormant', 'lost', 'cancelled')")
+    .whereRaw("LOWER(COALESCE(waveguard_tier, '')) <> 'commercial'")
+    .select('id', 'first_name', 'last_name', 'waveguard_tier', 'waveguard_tier_source', 'pipeline_stage', 'active', 'deleted_at', 'property_type');
+
+  if (!Array.isArray(customers) || !customers.length) return [];
+  const customerIds = customers.map((c) => c.id);
+  const services = await database('scheduled_services as s')
+    .leftJoin('services as svc', 's.service_id', 'svc.id')
+    .whereIn('s.customer_id', customerIds)
+    .where('s.scheduled_date', '>=', today)
+    .where((q) => q.whereNull('s.status').orWhereNotIn('s.status', TERMINAL_STATUSES))
+    .select('s.*', 'svc.service_key', 'svc.name as service_name', 'svc.billing_type as catalog_billing_type');
+
+  const byCust = new Map();
+  for (const row of Array.isArray(services) ? services : []) {
+    const k = String(row.customer_id);
+    if (!byCust.has(k)) byCust.set(k, []);
+    byCust.get(k).push(row);
+  }
+
+  const out = [];
+  for (const customer of customers) {
+    if (String(customer.first_name || '').toLowerCase().startsWith('shakedown')) continue;
+    const drift = evaluateCustomerTierDrift(customer, byCust.get(String(customer.id)) || [], today);
+    if (!drift) continue;
+    out.push({ customer, drift });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+async function raiseTierBadgeBells({ database = db, now = new Date() } = {}) {
+  if (!live()) return { raised: 0, skipped: 'gate_off' };
+  const today = etDateString(now);
+
+  const countRow = await database('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${DEDUPE_PREFIX}%`])
+    .whereRaw("(created_at AT TIME ZONE 'America/New_York')::date = ?", [today])
+    .count({ count: '*' })
+    .first();
+  const emittedToday = Number(countRow?.count || 0);
+  const remaining = Math.max(0, DAILY_BELL_CAP - emittedToday);
+  if (remaining <= 0) return { raised: 0, capReached: true, emittedToday };
+
+  const openRows = await database('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${DEDUPE_PREFIX}%`])
+    .select('metadata');
+  const alreadyOpen = new Set(
+    (openRows || [])
+      .map((r) => parseMeta(r).customerId || r.customer_id)
+      .filter(Boolean)
+      .map(String),
+  );
+
+  const candidates = await findDriftedTierCustomers({ database, now, limit: remaining + alreadyOpen.size + 10 });
+  const { raiseAdminAlert } = require('./admin-alert-compose');
+  const { fitAction, tidyName } = require('./admin-alert-names');
+
+  let raised = 0;
+  for (const { customer, drift } of candidates) {
+    if (raised >= remaining) break;
+    if (alreadyOpen.has(drift.customerId)) continue;
+
+    const name = tidyName([customer.first_name, customer.last_name].filter(Boolean).join(' ')) || 'Customer';
+    const fromLabel = drift.currentTier || 'No Plan';
+    const countLabel = `${drift.families.length} active recurring service${drift.families.length === 1 ? '' : 's'}`;
+    const result = await raiseAdminAlert('customer', {
+      area: 'Customers',
+      action: fitAction('Customers', name, [
+        (who) => `sync ${who}'s tier badge to ${drift.targetTier}`,
+        (who) => `sync ${who}'s tier badge`,
+        () => 'sync loyalty tier badge',
+      ]),
+      why: `${fromLabel} badge differs from ${countLabel} (${drift.targetTier} applies, label only).`,
+      severity: 'needs-you',
+      link: `/admin/customers?customerId=${drift.customerId}`,
+      subject: { type: 'customer', id: drift.customerId },
+      doneWhen: DONE_WHEN,
+      who: 'person',
+      buttons: tierBadgeButtons(drift.targetTier),
+    }, {
+      dedupeKey: `${DEDUPE_PREFIX}${drift.customerId}:${drift.targetTier}`,
+      dedupeOpenOnly: true,
+      bellDefault: true,
+      metadata: {
+        customerId: drift.customerId,
+        expectedFromTier: drift.currentTier,
+        targetTier: drift.targetTier,
+      },
+    });
+    if (result && !result.deduped && !result.suppressed) {
+      raised += 1;
+      alreadyOpen.add(drift.customerId);
+    }
+  }
+
+  return { raised, emittedToday: emittedToday + raised, cap: DAILY_BELL_CAP };
+}
+
+async function runSkipButton({ row, technicianId, claimedVersion }) {
+  const NotificationService = require('./notification-service');
+  const updated = await NotificationService.markAdminDone([row.id], {
+    by: String(technicianId),
+    resolution: 'Skipped tier badge sync',
+    role: 'admin',
+    expectedVersion: claimedVersion,
+  });
+  if (!updated) return { ok: false, code: 'changed' };
+  return { ok: true, closed: true, message: 'Skipped tier badge sync.', resolution: 'Skipped tier badge sync' };
+}
+
+async function runSyncTierBadgeButton({ row, technicianId, claimedVersion, database = db }) {
+  if (!live()) return { ok: false, code: 'off', message: 'Tier badge sync is turned off.' };
+  const meta = parseMeta(row);
+  const customerId = meta.customerId || meta.subject?.id;
+  const expectedTarget = normalizeTierName(meta.targetTier);
+  const expectedFrom = meta.expectedFromTier ? normalizeTierName(meta.expectedFromTier) : null;
+  if (!customerId || !expectedTarget) {
+    return { ok: false, code: 'invalid_alert', message: 'Tier badge alert is missing customer details.', close: 'Alert data invalid' };
+  }
+
+  const today = etDateString();
+  const outcome = await database.transaction(async (trx) => {
+    const customer = await trx('customers').where({ id: customerId }).forUpdate().first();
+    if (!customer) return { ok: false, code: 'not_found', message: 'Customer no longer exists.', close: 'Customer removed' };
+    const rows = await trx('scheduled_services as s')
+      .leftJoin('services as svc', 's.service_id', 'svc.id')
+      .where('s.customer_id', customerId)
+      .where('s.scheduled_date', '>=', today)
+      .where((q) => q.whereNull('s.status').orWhereNotIn('s.status', TERMINAL_STATUSES))
+      .select('s.*', 'svc.service_key', 'svc.name as service_name', 'svc.billing_type as catalog_billing_type');
+
+    const drift = evaluateCustomerTierDrift(customer, rows, today);
+    if (!drift || drift.targetTier !== expectedTarget || (drift.currentTier || null) !== (expectedFrom || null)) {
+      return {
+        ok: false,
+        code: 'drift_changed',
+        message: 'Customer tier or active recurring services changed; open the customer profile to review.',
+        close: 'Tier state changed',
+      };
+    }
+
+    const updates = {
+      waveguard_tier: drift.targetTier,
+      updated_at: trx.fn.now(),
+    };
+    if (Object.hasOwn(customer, 'waveguard_tier_source')) {
+      updates.waveguard_tier_source = 'auto';
+    }
+    await trx('customers').where({ id: customerId }).update(updates);
+    await recordAuditEvent({
+      actor_type: 'technician',
+      actor_id: technicianId || null,
+      action: 'integrity.tier_badge_sync',
+      resource_type: 'customer',
+      resource_id: customerId,
+      metadata: {
+        from_tier: drift.currentTier,
+        to_tier: drift.targetTier,
+        families: drift.families,
+        label_only: true,
+      },
+      critical: true,
+      trx,
+    });
+    return { ok: true, targetTier: drift.targetTier };
+  });
+
+  if (!outcome.ok) return outcome;
+  const NotificationService = require('./notification-service');
+  const updated = await NotificationService.markAdminDone([row.id], {
+    by: String(technicianId),
+    resolution: `Synced badge to ${outcome.targetTier}`,
+    role: 'admin',
+    expectedVersion: claimedVersion,
+  });
+  return {
+    ok: true,
+    closed: Boolean(updated),
+    message: `Updated loyalty badge to ${outcome.targetTier} (label only, no prices changed).`,
+    resolution: `Synced badge to ${outcome.targetTier}`,
+  };
+}
+
+function indexByCustomerId(rows = [], keyField = 'customer_id') {
+  const map = new Map();
+  for (const row of rows || []) {
+    const k = String(row[keyField]);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(row);
+  }
+  return map;
+}
+
+function matchesMetaDrift(drift, meta = {}) {
+  const expectedTarget = normalizeTierName(meta.targetTier);
+  const expectedFrom = meta.expectedFromTier ? normalizeTierName(meta.expectedFromTier) : null;
+  return Boolean(
+    drift && expectedTarget && drift.targetTier === expectedTarget
+    && (drift.currentTier || null) === (expectedFrom || null),
+  );
+}
+
+const buttonHandler = {
+  live,
+  async visibleItems(rows, { database = db } = {}) {
+    const allowed = new Map();
+    const entries = [];
+    for (const row of rows || []) {
+      const meta = parseMeta(row);
+      const customerId = meta.customerId || meta.subject?.id;
+      if (customerId) entries.push({ rowId: row.id, customerId: String(customerId), meta });
+      else allowed.set(row.id, ['skip_tier_badge']);
+    }
+    if (!entries.length) return allowed;
+
+    const today = etDateString();
+    const customerIds = [...new Set(entries.map((e) => e.customerId))];
+    const [customers, services] = await Promise.all([
+      database('customers')
+        .whereIn('id', customerIds)
+        .select('id', 'waveguard_tier', 'pipeline_stage', 'active', 'deleted_at', 'property_type'),
+      database('scheduled_services as s')
+        .leftJoin('services as svc', 's.service_id', 'svc.id')
+        .whereIn('s.customer_id', customerIds)
+        .where('s.scheduled_date', '>=', today)
+        .where((q) => q.whereNull('s.status').orWhereNotIn('s.status', TERMINAL_STATUSES))
+        .select('s.*', 'svc.service_key', 'svc.name as service_name', 'svc.billing_type as catalog_billing_type'),
+    ]);
+
+    const custMap = new Map((customers || []).map((c) => [String(c.id), c]));
+    const svcMap = indexByCustomerId(services);
+
+    for (const { rowId, customerId, meta } of entries) {
+      const drift = evaluateCustomerTierDrift(custMap.get(customerId), svcMap.get(customerId) || [], today);
+      allowed.set(rowId, matchesMetaDrift(drift, meta) ? ['sync_tier_badge', 'skip_tier_badge'] : ['skip_tier_badge']);
+    }
+    return allowed;
+  },
+  async run({ row, item, technicianId, claimedVersion }) {
+    if (item.id === 'skip_tier_badge') return runSkipButton({ row, technicianId, claimedVersion });
+    if (item.id === 'sync_tier_badge') return runSyncTierBadgeButton({ row, technicianId, claimedVersion });
+    return { ok: false, code: 'unknown_action', message: 'This button is not known.' };
+  },
+};
+
+module.exports = {
+  BUTTON_KIND,
+  DEDUPE_PREFIX,
+  DONE_WHEN,
+  DAILY_BELL_CAP,
+  live,
+  evaluateCustomerTierDrift,
+  findDriftedTierCustomers,
+  raiseTierBadgeBells,
+  buttonHandler,
+  _private: {
+    tierBadgeButtons,
+    runSkipButton,
+    runSyncTierBadgeButton,
+  },
+};

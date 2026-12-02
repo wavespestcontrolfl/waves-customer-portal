@@ -23,12 +23,14 @@ const {
   NORMALIZATION_FIELDS,
 } = require('../services/data-hygiene/auto-apply');
 
+const integrityPhase3 = () => require('../services/data-hygiene/integrity-phase3');
+
 // 2026-08-25 role lockdown: hygiene scans and proposal approve/reject
 // mutate customer data and back an owner-only surface — admin role only.
 router.use(adminAuthenticate, requireAdmin);
 
 const ALLOWED_STATUSES = new Set(['pending', 'auto_applied', 'approved', 'rejected', 'superseded', 'stale', 'reverted', 'all']);
-const ALLOWED_PHASES = new Set(['normalization', 'extraction']);
+const ALLOWED_PHASES = new Set(['normalization', 'extraction', 'integrity_phase3']);
 const PROPERTY_PREF_APPLY_FIELDS = new Set([
   'contact_preference',
   'neighborhood_gate_code',
@@ -131,6 +133,9 @@ router.post('/scan', async (req, res, next) => {
     const phases = normalizePhases(req.body?.phases);
     if (phases.includes('extraction') && !isEnabled('dataHygieneExtraction')) {
       return res.status(403).json({ error: 'Data Hygiene extraction is disabled' });
+    }
+    if (phases.includes('integrity_phase3') && !integrityPhase3().live()) {
+      return res.status(409).json({ error: 'Integrity Phase 3 proposals are disabled' });
     }
 
     const result = await runScan({
@@ -263,6 +268,17 @@ router.post('/proposals/:id/approve', async (req, res, next) => {
         const refreshed = await trx('data_hygiene_proposals').where({ id: proposal.id }).first();
         return { __outcome: outcome, proposal: refreshed };
       }
+      if (integrityPhase3().canApplyIntegrityPhase3(proposal)) {
+        const phase3 = integrityPhase3();
+        const applied = proposal.rule_id === phase3.RULE_PRICE_FIX
+          ? await phase3.applyIntegrityPriceFixProposal({ trx, proposal, reviewerId: req.technicianId })
+          : await phase3.applyIntegrityRecurringSlotProposal({ trx, proposal, reviewerId: req.technicianId });
+        return {
+          __outcome: applied.outcome,
+          proposal: applied.proposal,
+          postCommit: applied.postCommit || null,
+        };
+      }
       if (!canApplyProposal(proposal)) {
         const err = new Error('This proposal type is not allowlisted for apply yet');
         err.status = 422;
@@ -359,6 +375,9 @@ router.post('/proposals/:id/approve', async (req, res, next) => {
           proposal: formatProposal(result.proposal),
         });
       }
+      if (result.postCommit) {
+        await integrityPhase3().registerSilentAppointmentPostCommit(result.postCommit);
+      }
       return res.json({ proposal: formatProposal(result.proposal) });
     }
     res.json({ proposal: formatProposal(result) });
@@ -382,6 +401,20 @@ router.post('/proposals/:id/revert', requireAdmin, async (req, res, next) => {
         throw err;
       }
       if (canApplyNormalization(proposal)) {
+        return revertNormalizationProposal({ trx, proposal, revertedBy: req.technicianId });
+      }
+      if (integrityPhase3().canApplyIntegrityPhase3(proposal)) {
+        const phase3 = integrityPhase3();
+        if (proposal.rule_id === phase3.RULE_RECURRING_SLOT) {
+          const err = new Error('Recurring slot bookings are live visits and must be cancelled or moved on Schedule');
+          err.status = 422;
+          throw err;
+        }
+        if (!phase3.live()) {
+          const err = new Error('Integrity Phase 3 proposals are turned off');
+          err.status = 409;
+          throw err;
+        }
         return revertNormalizationProposal({ trx, proposal, revertedBy: req.technicianId });
       }
       if (!canApplyProposal(proposal)) {

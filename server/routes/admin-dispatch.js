@@ -7902,7 +7902,9 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
       };
     });
 
-    res.json({ alerts, total });
+    const enrichedAlerts = await require('../services/not-closed-out').enrichUnbilledArrivedAlerts(alerts);
+
+    res.json({ alerts: enrichedAlerts, total });
   } catch (err) {
     logger.error(`[dispatch/alerts] hydration failed: ${err.message}`);
     next(err);

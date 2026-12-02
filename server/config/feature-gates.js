@@ -7,6 +7,7 @@
  *
  * Set these as environment variables on Railway:
  *   GATE_CALL_FLEX_TIME_AUTO_BOOK=true (owner 2026-12-01 mouse call ruling: auto-books confirmed/agreed phone appointments that set a day or date range plus a flexible time window like "all day", "morning", or "afternoon" via findAvailableSlots + auto-dispatch capability rules inside the agreed window, stamping customer_asked_time=false for routine visits and true for Waves Assessments, while failing closed to office triage on conditional callbacks or missing slots. Has a gate because it creates scheduled visits and triggers confirmation texts. Read at call time via callFlexTimeAutoBookLive(), strict 'true', dark by default. Off = flex-time calls remain in not_confirmed/confirmed_without_start_time triage byte-identically to before. Kill = unset.)
+ *   GATE_INTEGRITY_PROPOSAL_BUTTONS=true (owner 2026-11-29 + 2026-12-02 Option A rescope, $0/mo, zero customer texts: enables Account Integrity Phase 3 across three portal surfaces — [1] Option A unbilled-arrived callout + "Open closeout" link on Dispatch Action Queue "Visit not closed out" cards, [2] Morning Bell 1-tap loyalty tier-badge sync [max 6/day, label only, zero price edits], and [3] Data Hygiene API explicit-dollar visit base-price fix [with 1-click Undo before invoicing] and drive-checked silent recurring slot booking [sendConfirmation: false, skipping paused/held/stopped plans]. Has a gate because it mutates customer tiers, visit prices, and recurring visit rows. Read at call time via integrityProposalButtonsLive(), strict 'true', dark by default. Off = Action Queue cards unchanged, zero bells raised, and Phase 3 Data Hygiene approve/scan paths refuse 409. Kill = unset.)
  *   GATE_CALL_MARIN_POST_PROCESS=true (owner 2026-12-01 "go fixes": admits completed non-sandbox GPT-Live Marin AI calls [answered_by='ai_agent', transcription_provider='conversation_relay', no recording_url, gpt_live.close_reason set, duration_seconds > 10, created_at within last 48h] into call-recording-processor.js's 5-min sweep after a 10-min settle window so V2 extraction, estimator draft creation, episode reconciliation, and Call-to-Truck briefs run using the already-scrubbed Marin transcript [$0 transcription, ~$0.15/call extraction]. Reuses metadata.relay_lead_id, skips Step 4 auto-booking [marin_live_handles_booking] to avoid double-booking, and sends zero customer SMS or emails [GATE_VOICE_POST_CALL_SMS_WRAPUP stays permanently OFF]. Has a gate because enabling it adds AI extraction spend on AI-answered calls and provides an instant kill switch. Read at call time via callMarinPostProcessLive(), strict 'true', dark by default. Off = Marin calls remain untouched by the sweep byte-identically to before. Kill = unset.)
  *   GATE_COMMERCIAL_REPORT_MODE=true (owner 2026-11-27 "go all, optional photo, capa ready", Phase 3: enables Commercial Partner Mode on live commercial service reports — audit header with FDACS #JB351547, EPA/SDS web packet from products_catalog, business-only copy with zero pet/homeowner/cross-sell/referral wording, exceptions-first facility station map, read-only CAPA tracker, and revocable read-only health-inspector link via POST /api/reports/:token/inspector-link + GET /api/reports/inspector/:inspectorToken/data. Has a gate because it exposes new public tokenized inspector routes and changes live commercial report views. Simple emailed PDF and legal WDO/pre-slab documents stay untouched. Read at call time via commercialReportModeLive(), strict 'true', dark by default. Off = commercial reports render identically to before and inspector routes return uniform 404. Kill = unset.)
  *   GATE_ESTIMATOR_NEW_SERVICES_V1=true (owner 2026-11-28 "ok do all": enables standalone Fire Ant Yard Treatment, priced Tick Control yard spray, Commercial/Restaurant German Roach auto-pricing, and the Pre-Drywall 2-ft Borate preset in the Admin Estimator. Has a gate because it introduces new priced services in the estimator. Off = services hidden and commercial German Roach stays manual quote. Read at call time via estimatorNewServicesV1Live(), strict 'true', dark by default. Kill = unset.)
@@ -2770,6 +2771,8 @@ const gates = {
   dataHygieneAutoApply:                 process.env.GATE_DATA_HYGIENE_AUTO_APPLY === 'true',
   // Vault decrypt/reveal is explicit opt-in in every shared environment.
   dataHygieneSensitiveReveal: isProd ? process.env.GATE_DATA_HYGIENE_REVEAL === 'true' : false,
+  // GATE_INTEGRITY_PROPOSAL_BUTTONS: read at CALL time via integrityProposalButtonsLive(); this entry is for logGateStatus.
+  integrityProposalButtons:   process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS === 'true',
 
   // Inventory unit alias auto-fix (inventory-unit-review.js). Nightly sweep
   // that clears the unit-review queue's PURE-ALIAS rows only: an
@@ -9258,3 +9261,14 @@ function callFlexTimeAutoBookLive() {
   return process.env.GATE_CALL_FLEX_TIME_AUTO_BOOK === 'true';
 }
 module.exports.callFlexTimeAutoBookLive = callFlexTimeAutoBookLive;
+
+// GATE_INTEGRITY_PROPOSAL_BUTTONS read at CALL time (owner 2026-11-29 + 2026-12-02 Option A rescope, $0/mo, zero customer texts):
+// strict 'true', dark by default. Enables Account Integrity Phase 3 across Option A Dispatch Action Queue unbilled-arrived
+// callout + "Open closeout" link, Morning Bell 1-tap loyalty tier-badge sync (max 6/day, label only), and Data Hygiene API
+// explicit-dollar visit base-price fix (with 1-click Undo) & silent recurring slot booking (sendConfirmation: false).
+// Off = Action Queue unchanged, zero bells raised, Phase 3 apply/scan disabled. Kill = unset (no redeploy).
+function integrityProposalButtonsLive() {
+  return process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS === 'true';
+}
+// GATE_INTEGRITY_PROPOSAL_BUTTONS reader, on its own line so gate PRs never conflict.
+module.exports.integrityProposalButtonsLive = integrityProposalButtonsLive;

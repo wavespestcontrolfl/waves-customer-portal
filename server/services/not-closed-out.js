@@ -555,6 +555,72 @@ async function reconcileOpenRows() {
   return { raised, settled };
 }
 
+function buildCloseoutUrl(jobId, scheduledDate) {
+  if (!jobId) return null;
+  const params = new URLSearchParams({ tab: 'schedule' });
+  const ymd = dateOnly(scheduledDate);
+  if (ymd && /^\d{4}-\d{2}-\d{2}$/.test(ymd)) params.set('date', ymd);
+  params.set('completeService', String(jobId));
+  return `/admin/dispatch?${params.toString()}`;
+}
+
+/**
+ * Option A (rescope 2026-12-02, GATE_INTEGRITY_PROPOSAL_BUTTONS):
+ * Enrich open 'visit_not_closed_out' Action Queue alerts when the tech arrived
+ * (`status = 'on_site'`), the visit has a positive price, no prepayment/included
+ * coverage/monthly plan, and zero non-void unarchived invoices.
+ */
+async function enrichUnbilledArrivedAlerts(alerts, { database = db } = {}) {
+  if (!Array.isArray(alerts) || alerts.length === 0) return alerts;
+  if (require('../config/feature-gates').integrityProposalButtonsLive() !== true) {
+    return alerts;
+  }
+
+  const jobIds = [...new Set(
+    alerts
+      .filter((a) => a && a.type === ALERT_TYPE && a.job_id)
+      .map((a) => String(a.job_id)),
+  )];
+  if (!jobIds.length) return alerts;
+
+  const rows = await database('scheduled_services as s')
+    .leftJoin('customers as c', 'c.id', 's.customer_id')
+    .whereIn('s.id', jobIds)
+    .where('s.status', 'on_site')
+    .whereRaw('COALESCE(s.is_callback, false) = false')
+    .whereRaw('COALESCE(s.estimated_price, 0) > 0')
+    .whereRaw('COALESCE(s.followup_included, false) = false')
+    .whereNull('s.prepaid_at')
+    .whereNull('s.annual_prepay_term_id')
+    .whereRaw('COALESCE(s.prepaid_amount, 0) <= 0')
+    .whereRaw("COALESCE(c.billing_mode, '') NOT IN ('monthly', 'monthly_membership')")
+    .whereRaw(
+      `NOT EXISTS (
+        SELECT 1 FROM invoices i
+        LEFT JOIN service_records sr ON sr.id = i.service_record_id
+        WHERE COALESCE(i.scheduled_service_id, sr.scheduled_service_id) = s.id
+          AND i.status <> 'void'
+          AND i.archived_at IS NULL
+      )`,
+    )
+    .select('s.id', 's.estimated_price', 's.scheduled_date');
+
+  if (!Array.isArray(rows) || !rows.length) return alerts;
+  const byJobId = new Map(rows.map((r) => [String(r.id), r]));
+  return alerts.map((alert) => {
+    if (!alert || alert.type !== ALERT_TYPE || !alert.job_id) return alert;
+    const match = byJobId.get(String(alert.job_id));
+    if (!match) return alert;
+    const amount = Math.round(Number(match.estimated_price) * 100) / 100;
+    if (!(amount > 0)) return alert;
+    return {
+      ...alert,
+      unbilled_arrived_amount: amount,
+      closeout_url: buildCloseoutUrl(match.id, match.scheduled_date || alert.scheduled_date || alert.payload?.scheduled_date),
+    };
+  });
+}
+
 module.exports = {
   ALERT_TYPE,
   ALERT_SOURCE,
@@ -574,4 +640,6 @@ module.exports = {
   reconcileOrphanedDispatchAlerts,
   reconcileOpenRows,
   queueEnabled,
+  buildCloseoutUrl,
+  enrichUnbilledArrivedAlerts,
 };
