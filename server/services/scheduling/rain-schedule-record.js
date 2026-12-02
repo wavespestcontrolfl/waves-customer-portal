@@ -14,7 +14,7 @@
  *
  * What it reuses, and does not rewrite:
  *   - auto-dispatch/rain-pass.js planRainPass: the live outdoor visits of the day, each one's hourly rain over its work
- *     span plus RAIN_AFTER_HOURS (MOVE_PCT 70), shared stops as one physical stop, and the nearest dry open hour on
+ *     span plus RAIN_AFTER_HOURS (movePctForDate: 70% Jun–Oct, 60% Nov–May), shared stops as one physical stop, and the nearest dry open hour on
  *     the same date (DRY_PCT 40, the technician's other stops respected). loadStops, candidateStarts and spanRain come
  *     from the same file.
  *   - ads/rain-mode.js: RAIN_HOURS (the wet-area rule the day grade uses), the score give-up days, and the pattern: 'last' / 'history' / 'days' settings keys, a

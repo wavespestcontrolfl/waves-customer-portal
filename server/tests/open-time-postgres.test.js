@@ -123,7 +123,7 @@ postgres('open time on the migrated schema', () => {
     expect(row.charged_on_job_minutes).toBeNull();
     expect(row.charged_drive_minutes).toBeNull();
     expect(Number(row.labor_cost)).toBe(35);
-    expect(Number(row.drive_cost)).toBe(11.67);
+    expect(Number(row.drive_cost)).toBe(7);
   });
 
   it('two completed visits costed with a card: the charged minutes are stored, and a re-cost without a card clears them', async () => {

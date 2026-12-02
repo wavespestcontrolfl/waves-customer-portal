@@ -963,7 +963,7 @@ function routedReceiptRefusal(block, { atHandoff = false } = {}) {
 // answers with ({ ok: false, error, code? }).
 async function resolveReceiptEmailRecipient(invoice, { billingDeliveryCategory = null } = {}) {
   const customer = await db('customers').where({ id: invoice.customer_id })
-    .select('id', 'first_name', 'last_name', 'email', 'phone', 'address_line1', 'address_line2', 'city', 'state', 'zip', 'property_type', 'company_name')
+    .select('id', 'first_name', 'last_name', 'email', 'phone', 'address_line1', 'address_line2', 'city', 'state', 'zip', 'property_type', 'company_name', 'active', 'monthly_rate', 'autopay_enabled', 'autopay_paused_until', 'billing_mode', 'waveguard_tier')
     .first();
   // A routed receipt (the receipt delivery queue, the no-show fee) is billing
   // mail: its recipient, the customer's receipt channel choice and the
@@ -1234,6 +1234,12 @@ async function sendReceiptEmail(invoiceId, options = {}) {
     }
   }
 
+  // Quiet $0-fee bank Auto Pay nudge on paid receipts for active recurring
+  // account holders not yet on Auto Pay (fail-closed so a lookup issue never drops a receipt).
+  const receiptBodyAppend = await require('./doc-offer-email-line').buildReceiptAppend({
+    offerLine, invoice, customer, recipientEmail: recipient.email, domain, database: db, logger,
+  });
+
   if (sendgrid.isConfigured()) {
     const receiptHandoff = { boundaryBlock: null, handoffStarted: false, providerAccepted: false };
     try {
@@ -1253,7 +1259,7 @@ async function sendReceiptEmail(invoiceId, options = {}) {
         },
         recipientType: 'customer',
         recipientId: invoice.customer_id || null,
-        ...(offerLine ? { bodyAppend: offerLine } : {}),
+        ...(receiptBodyAppend ? { bodyAppend: receiptBodyAppend } : {}),
         triggerEventId: `invoice_receipt:${invoice.id}`,
         idempotencyKey,
         categories: ['invoice_receipt'],
