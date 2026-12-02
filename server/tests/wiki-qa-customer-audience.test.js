@@ -1,7 +1,6 @@
 /**
- * WikiQA customer audience (GATE_KB_CUSTOMER_AUDIENCE): customer-facing
- * callers read only the customer-safe knowledge_base categories on every
- * read; staff callers and the gate-off path are unchanged.
+ * WikiQA customer audience: customer-facing callers read only the
+ * customer-safe knowledge_base categories on every read; staff callers are unchanged.
  */
 const mockWhereIn = [];
 const kbRows = [{ path: 'chemicals/price.md', title: 'Wholesale price', summary: 's', category: 'chemicals' }];
@@ -52,7 +51,6 @@ beforeEach(() => {
   dispatchWithFallback.mockReset();
   mockWhereIn.length = 0;
   process.env = { ...env, ANTHROPIC_API_KEY: 'test' };
-  delete process.env.GATE_KB_CUSTOMER_AUDIENCE;
   delete process.env.GATE_KB_SPECIES_QA;
   gates.hybridKnowledge = false;
 });
@@ -69,16 +67,7 @@ test('the shared allowlist is closed and empty', () => {
   expect(KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES).toEqual([]);
 });
 
-test('(a) gate unset: no category filter on any read, article reaches the prompt', async () => {
-  routeTo(['chemicals/price.md']);
-  const result = await WikiQA.query('what does it cost', { source: 'ai_assistant' });
-  expect(categoryFilters()).toEqual([]);
-  expect(allPrompts()).toContain('WHOLESALE SECRET');
-  expect(result.articlesUsed).toEqual(['chemicals/price.md']);
-});
-
-test('(b) gate on + ai_assistant: every read filtered, no kb text in the prompt, species still answers', async () => {
-  process.env.GATE_KB_CUSTOMER_AUDIENCE = 'true';
+test('(b) ai_assistant: every read filtered, no kb text in the prompt, species still answers', async () => {
   process.env.GATE_KB_SPECIES_QA = 'true';
   dispatchWithFallback.mockResolvedValueOnce({ ok: true, text: 'the answer' }); // empty index: no routing call
   const result = await WikiQA.query('ghost ants in the kitchen', { source: 'ai_assistant' });
@@ -91,7 +80,6 @@ test('(b) gate on + ai_assistant: every read filtered, no kb text in the prompt,
 });
 
 test('(b2) a routed path outside the allowlist cannot load (article read is filtered too)', async () => {
-  process.env.GATE_KB_CUSTOMER_AUDIENCE = 'true';
   process.env.GATE_KB_SPECIES_QA = 'true';
   // Index is filtered to empty, but if a path were routed the load carries the filter.
   const q = WikiQA.customerAudienceOnly('ai_assistant');
@@ -101,21 +89,18 @@ test('(b2) a routed path outside the allowlist cannot load (article read is filt
   expect(mockWhereIn.some((c) => c.col === 'path')).toBe(false);
 });
 
-test('(c) gate on + lead_agent: filtered', async () => {
-  process.env.GATE_KB_CUSTOMER_AUDIENCE = 'true';
+test('(c) lead_agent: filtered', async () => {
   await WikiQA.query('what does it cost', { source: 'lead_agent' });
   expect(categoryFilters()).toEqual([{ table: 'knowledge_base', col: 'category', list: KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES }]);
   expect(allPrompts()).not.toContain('WHOLESALE SECRET');
 });
 
 test('a missing source counts as customer-facing', async () => {
-  process.env.GATE_KB_CUSTOMER_AUDIENCE = 'true';
   await WikiQA.query('what does it cost', {});
   expect(categoryFilters().length).toBe(1);
 });
 
-test.each(['tech_field', 'admin_manual'])('(d) gate on + %s: NOT filtered, article reaches the prompt', async (source) => {
-  process.env.GATE_KB_CUSTOMER_AUDIENCE = 'true';
+test.each(['tech_field', 'admin_manual'])('(d) %s: NOT filtered, article reaches the prompt', async (source) => {
   routeTo(['chemicals/price.md']);
   const result = await WikiQA.query('what does it cost', { source });
   expect(categoryFilters()).toEqual([]);
@@ -123,8 +108,7 @@ test.each(['tech_field', 'admin_manual'])('(d) gate on + %s: NOT filtered, artic
   expect(result.articlesUsed).toEqual(['chemicals/price.md']);
 });
 
-test('(e) gate on + customer source, no paths and no species: "couldn\'t find", not "empty"', async () => {
-  process.env.GATE_KB_CUSTOMER_AUDIENCE = 'true';
+test('(e) customer source, no paths and no species: "couldn\'t find", not "empty"', async () => {
   const result = await WikiQA.query('zzzz qqqq', { source: 'ai_assistant' });
   expect(result.answer).toMatch(/couldn't find relevant articles/);
   expect(result.answer).not.toMatch(/knowledge base is empty/);
@@ -132,44 +116,28 @@ test('(e) gate on + customer source, no paths and no species: "couldn\'t find", 
   expect(dispatchWithFallback).not.toHaveBeenCalled();
 });
 
-test('(e2) gate off: an empty index still gives the staff-facing empty message', async () => {
-  kbRows.length = 0;
-  try {
-    const result = await WikiQA.query('anything', { source: 'ai_assistant' });
-    expect(result.answer).toMatch(/knowledge base is empty/);
-  } finally {
-    kbRows.push({ path: 'chemicals/price.md', title: 'Wholesale price', summary: 's', category: 'chemicals' });
-  }
-});
-
-test('(f) keyword fallback (no API key) is filtered for a customer source when the gate is on', async () => {
+test('(f) keyword fallback (no API key) is filtered for a customer source', async () => {
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.OPENAI_API_KEY;
-  process.env.GATE_KB_CUSTOMER_AUDIENCE = 'true';
   const result = await WikiQA.query('wholesale price', { source: 'ai_assistant' });
   expect(categoryFilters().length).toBeGreaterThan(0);
   expect(categoryFilters().every((c) => c.list === KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES)).toBe(true);
   expect(result.answer).not.toContain('WHOLESALE SECRET');
 });
 
-test('(f2) keyword fallback is unfiltered for staff and with the gate off', async () => {
+test('(f2) keyword fallback is unfiltered for staff', async () => {
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.OPENAI_API_KEY;
-  process.env.GATE_KB_CUSTOMER_AUDIENCE = 'true';
   await WikiQA.query('wholesale price', { source: 'tech_field' });
-  delete process.env.GATE_KB_CUSTOMER_AUDIENCE;
-  await WikiQA.query('wholesale price', { source: 'ai_assistant' });
   expect(categoryFilters()).toEqual([]);
 });
 
-test('search() with no context object is unchanged even with the gate on', async () => {
-  process.env.GATE_KB_CUSTOMER_AUDIENCE = 'true';
+test('search() with no context object is unchanged', async () => {
   await WikiQA.search('wholesale price');
   expect(categoryFilters()).toEqual([]);
 });
 
 test('with a category on the allowlist: index, routing-failure fallback and article load all carry the filter, other categories stay out', async () => {
-  process.env.GATE_KB_CUSTOMER_AUDIENCE = 'true';
   KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES.push('pests');
   kbRows.push({ path: 'pests/ants.md', title: 'Ants', summary: 's', category: 'pests' });
   try {
@@ -190,7 +158,6 @@ test('with a category on the allowlist: index, routing-failure fallback and arti
 });
 
 test('with a category on the allowlist a routed path loads under the category filter', async () => {
-  process.env.GATE_KB_CUSTOMER_AUDIENCE = 'true';
   KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES.push('pests');
   kbRows.push({ path: 'pests/ants.md', title: 'Ants', summary: 's', category: 'pests' });
   try {
@@ -214,11 +181,18 @@ test.each([
   ['lead_agent', 'highStakes', 'wiki_qa'],
   [undefined, 'highStakes', 'wiki_qa'],
 ])('source %s routes and answers on %s as lane %s', async (source, policy, laneId) => {
-  routeTo(['wiki/pricing.md']);
-  await WikiQA.query('what does it cost', source ? { source } : {});
-  expect(dispatchWithFallback.mock.calls.length).toBeGreaterThan(0);
-  for (const [usedPolicy, payload] of dispatchWithFallback.mock.calls) {
-    expect(usedPolicy.name).toBe(policy);
-    expect(payload.laneId).toBe(laneId);
+  KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES.push('pests');
+  kbRows.push({ path: 'pests/ants.md', title: 'Ants', summary: 's', category: 'pests' });
+  try {
+    routeTo(['pests/ants.md']);
+    await WikiQA.query('what does it cost', source ? { source } : {});
+    expect(dispatchWithFallback.mock.calls.length).toBeGreaterThan(0);
+    for (const [usedPolicy, payload] of dispatchWithFallback.mock.calls) {
+      expect(usedPolicy.name).toBe(policy);
+      expect(payload.laneId).toBe(laneId);
+    }
+  } finally {
+    KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES.pop();
+    kbRows.pop();
   }
 });

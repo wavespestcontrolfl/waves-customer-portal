@@ -134,7 +134,7 @@ const service = () => ({
 });
 
 describe('GATE_LAWN_REPORT_PHOTO_SET on the lawn report payload', () => {
-  const saved = { set: process.env.GATE_LAWN_REPORT_PHOTO_SET, shots: process.env.GATE_LAWN_SHOT_LIST, findings: process.env.GATE_LAWN_REPORT_PHOTO_FINDINGS };
+  const saved = { set: process.env.GATE_LAWN_REPORT_PHOTO_SET, shots: process.env.GATE_LAWN_SHOT_LIST };
   let cur;
   beforeEach(() => {
     jest.clearAllMocks();
@@ -145,12 +145,11 @@ describe('GATE_LAWN_REPORT_PHOTO_SET on the lawn report payload', () => {
     dispatchWithFallback.mockResolvedValue({ ok: false, reason: 'no_key' });
     jest.spyOn(require('../services/photos'), 'getViewUrl').mockImplementation(async (key) => `https://example.test/signed/${key}?sig=fresh`);
     delete process.env.GATE_LAWN_REPORT_PHOTO_SET;
-    delete process.env.GATE_LAWN_REPORT_PHOTO_FINDINGS;
     process.env.GATE_LAWN_SHOT_LIST = 'true';
   });
   afterEach(() => {
     jest.restoreAllMocks();
-    for (const [name, value] of [['GATE_LAWN_REPORT_PHOTO_SET', saved.set], ['GATE_LAWN_SHOT_LIST', saved.shots], ['GATE_LAWN_REPORT_PHOTO_FINDINGS', saved.findings]]) {
+    for (const [name, value] of [['GATE_LAWN_REPORT_PHOTO_SET', saved.set], ['GATE_LAWN_SHOT_LIST', saved.shots]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
   });
@@ -315,11 +314,10 @@ describe('GATE_LAWN_REPORT_PHOTO_SET on the lawn report payload', () => {
   });
 
   describe('"What the photos showed" (photoFindings)', () => {
-    // Both gates on, and a weed score that puts the weed card at "watch" (the
+    // Photo set gate on, and a weed score that puts the weed card at "watch" (the
     // damage card is already at "needs_attention" with the default stress score).
     beforeEach(() => {
       process.env.GATE_LAWN_REPORT_PHOTO_SET = 'true';
-      process.env.GATE_LAWN_REPORT_PHOTO_FINDINGS = 'true';
       cur = { ...curRow(MARKER), weed_suppression: 55 };
     });
     // ph-2 front, ph-5 back, ph-1 close_up, ph-4 blade_crown, ph-0 and ph-3 trouble.
@@ -398,19 +396,7 @@ describe('GATE_LAWN_REPORT_PHOTO_SET on the lawn report payload', () => {
       expect(data.reportV2.photoFindings.map((f) => f.label)).toEqual(['Weed pressure']);
     });
 
-    test('NEW GATE OFF (photo set on): no run read at all, and the payload equals the one without the opt-in', async () => {
-      delete process.env.GATE_LAWN_REPORT_PHOTO_FINDINGS;
-      const reads = [];
-      const withOptIn = await renderRun({ reads });
-      const without = await renderRun({ opts: {} });
-      expect(reads).not.toContain('lawn_assessment_runs');
-      expect(Object.prototype.hasOwnProperty.call(withOptIn.reportV2, 'photoFindings')).toBe(false);
-      expect(withOptIn.reportV2.photoSet).toHaveLength(CAPTURE.length);
-      expect(snapshotOf(withOptIn)).toBe(snapshotOf(without));
-      expect(withOptIn.imageResolutionFailures).toBe(without.imageResolutionFailures);
-    });
-
-    test('NEW GATE ON WITHOUT the photo set gate: no block, no run read', async () => {
+    test('WITHOUT the photo set gate: no block, no run read', async () => {
       delete process.env.GATE_LAWN_REPORT_PHOTO_SET;
       const reads = [];
       const data = await renderRun({ reads });
@@ -430,14 +416,12 @@ describe('GATE_LAWN_REPORT_PHOTO_SET on the lawn report payload', () => {
 
     test('gate off, or a visit with no marker: byte-identical payload and the run table is never read', async () => {
       delete process.env.GATE_LAWN_REPORT_PHOTO_SET;
-      delete process.env.GATE_LAWN_REPORT_PHOTO_FINDINGS;
       const reads = [];
       const offBaseline = await renderRun({ opts: {} });
       const off = await renderRun({ reads });
       expect(snapshotOf(off)).toBe(snapshotOf(offBaseline));
       expect(reads).not.toContain('lawn_assessment_runs');
       process.env.GATE_LAWN_REPORT_PHOTO_SET = 'true';
-      process.env.GATE_LAWN_REPORT_PHOTO_FINDINGS = 'true';
       cur = curRow(LEGACY_META);
       const unmarkedReads = [];
       const unmarked = await renderRun({ reads: unmarkedReads });
@@ -491,7 +475,6 @@ describe('GATE_LAWN_REPORT_PHOTO_SET on the lawn report payload', () => {
   describe('the PDF cache key follows the run\'s reviewed findings', () => {
     beforeEach(() => {
       process.env.GATE_LAWN_REPORT_PHOTO_SET = 'true';
-      process.env.GATE_LAWN_REPORT_PHOTO_FINDINGS = 'true';
     });
 
     const runRow = (over = {}) => ({
@@ -523,25 +506,12 @@ describe('GATE_LAWN_REPORT_PHOTO_SET on the lawn report payload', () => {
 
     test('gate off, or a visit with no marker: the run never changes the key', async () => {
       delete process.env.GATE_LAWN_REPORT_PHOTO_SET;
-      delete process.env.GATE_LAWN_REPORT_PHOTO_FINDINGS;
       const off = await sig([]);
       expect(await sig([runRow()])).toBe(off);
       process.env.GATE_LAWN_REPORT_PHOTO_SET = 'true';
       cur = curRow(LEGACY_META);
       const unmarkedOn = await sig([]);
       expect(await sig([runRow()])).toBe(unmarkedOn);
-    });
-
-    test('NEW GATE OFF (photo set on): the run is never read and the key is the one the photo set gate alone gives', async () => {
-      delete process.env.GATE_LAWN_REPORT_PHOTO_FINDINGS;
-      const reads = [];
-      const inner = makeKnex(fixtures(cur, photoRows(), [runRow()]));
-      const knex = (table) => { reads.push(table); return inner(table); };
-      knex.raw = inner.raw;
-      const withRun = (await resolveCanonicalLawnRender({ id: 'svc-cur', customer_id: CUSTOMER, service_line: 'lawn', service_date: '2026-09-30' }, knex)).signature;
-      expect(reads).not.toContain('lawn_assessment_runs');
-      expect(withRun).toBe(await sig([]));
-      expect(withRun).toBe(await sig([runRow({ reviewed_findings: [{ label: 'thinning turf', keep: true, photo_refs: [2] }] })]));
     });
 
     test('an unreadable run read fails the signature closed (the caller then uses its unique token)', async () => {

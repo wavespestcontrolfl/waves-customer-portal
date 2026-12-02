@@ -24,7 +24,7 @@ const logger = require('./logger');
 const safetyCheck = require('./typed-decisions/ask-waves-safety-check');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
-const { askWavesTopicRoutingLive, askWavesEmergencyCheckLive, askWavesJevCheckMode } = require('../config/feature-gates');
+const { askWavesEmergencyCheckLive, askWavesJevCheckMode } = require('../config/feature-gates');
 // The repo's ONE product-claim/safety-compliance rule set (20+ review rounds
 // of paraphrase coverage): unconditional "safe" claims, the "EPA-approved"
 // ban, and fixed re-entry/drying minute figures. Already the canonical check
@@ -373,11 +373,9 @@ const INTAKE_SCHEMA = {
   },
 };
 
-// Topic routing (GATE_ASK_WAVES_TOPIC_ROUTING): the model also names what the
+// Topic routing: the model also names what the
 // VISITOR asked about, and a medical-emergency, product-safety or re-entry
-// question gets reviewed copy instead of the model's own answer. Sent only
-// while the gate is on, so an off gate leaves the prompt and schema exactly
-// as they were.
+// question gets reviewed copy instead of the model's own answer.
 const TOPICS = ['medical_emergency', 'product_safety', 'reentry_timing', 'none'];
 const INTAKE_SCHEMA_WITH_TOPIC = {
   ...INTAKE_SCHEMA,
@@ -1023,13 +1021,6 @@ function flaggedPriceRouting(base, scrubbed, quoteless) {
   return scrubbed;
 }
 
-function reassuranceOnEmergency(base, contextText, activeMessage) {
-  if (!REASSURE_RE.test(foldTypography(base.reply))) return null;
-  const emergencyContext = emergencyContextOf(contextText, activeMessage);
-  if (!looksLikeEmergency(foldTypography(emergencyContext))) return null;
-  return emergencyGuidance(base, emergencyContext);
-}
-
 // The emergency script for a model-classified emergency: the visitor's words
 // pick the Poison Control and veterinary lines as usual, and any pet word
 // from PET_WORD in the conversation, or a vet / animal-hospital question
@@ -1062,7 +1053,7 @@ function topicSpanish(modelLanguage, base, activeMessage) {
   return looksSpanish(activeMessage) || looksSpanish(base.reply);
 }
 
-// Topic routing (GATE_ASK_WAVES_TOPIC_ROUTING): what the visitor asked
+// Topic routing: what the visitor asked
 // decides, not how the model worded its answer. The model's `topic` names
 // it; a medical emergency, a product-safety question or a re-entry question
 // gets reviewed copy, and the model's own words for those topics never reach
@@ -1126,28 +1117,7 @@ function normalizeIntakeResult(json, source, contextText = '', activeMessage = c
     ready_for_quote: quoteless ? false : json.ready_for_quote === true,
     source,
   };
-  if (askWavesTopicRoutingLive()) {
-    return routeByTopic(json.topic, json.language, base, contextText, activeMessage, { service_keys: serviceKeys, ready_for_quote: json.ready_for_quote === true }, quoteless);
-  }
-  // Safety/emergency handling reads the model's ORIGINAL reply, before any
-  // price replacement: "…not safe to ingest; call Poison Control now.
-  // Treatment costs $50." must keep the emergency script, not become the
-  // "Get my price" redirect. The reviewed replacements carry no price.
-  const scrubbed = scrubUnsafeClaims(base, contextText, activeMessage);
-  if (scrubbed.reply !== reply) return flaggedPriceRouting(base, scrubbed, quoteless);
-  // A reassuring answer ("Your child should be fine.") to an emergency the
-  // visitor is describing gets the reviewed emergency guidance.
-  const reassured = reassuranceOnEmergency(base, contextText, activeMessage);
-  if (reassured) return reassured;
-  if (!PRICE_TALK_RE.test(reply)) return base;
-  // Price talk in a reply that also carries emergency direction (or answers
-  // an emergency message) gets the emergency script; an account reply gets
-  // the support copy — never the generic price redirect, which would strip
-  // the 911/medical or portal guidance and still sound price-oriented.
-  const emergency = emergencyGuidance(base, emergencyContextOf(contextText, activeMessage));
-  if (emergency) return emergency;
-  if (intent === 'existing_customer') return { ...base, reply: SUPPORT_FALLBACK_RESULT.reply };
-  return scrubPriceTalk(base);
+  return routeByTopic(json.topic, json.language, base, contextText, activeMessage, { service_keys: serviceKeys, ready_for_quote: json.ready_for_quote === true }, quoteless);
 }
 
 // Best-effort conversation log into the existing assistant tables so Ask Waves
@@ -1360,17 +1330,16 @@ async function processIntakeMessage({ message, history, sessionId } = {}) {
   // can't leave a visitor waiting on a stalled adapter, so the chain races
   // each leg against its own share from its own side rather than trusting an
   // adapter (or a misbehaving future one) to honor timeoutMs on its own.
-  const topicRouting = askWavesTopicRoutingLive();
   // Started before the answer is awaited so both calls run at once.
   const secondOpinion = askWavesEmergencyCheckLive() ? emergencySecondOpinion(guardText) : null;
   let dispatched;
   try {
     dispatched = await dispatchWithFallback(askWavesPolicy(), {
       laneId: 'ask_waves',
-      system: topicRouting ? `${SYSTEM_PROMPT}\n\n${TOPIC_RULES}` : SYSTEM_PROMPT,
+      system: `${SYSTEM_PROMPT}\n\n${TOPIC_RULES}`,
       text,
       jsonMode: true,
-      jsonSchema: topicRouting ? INTAKE_SCHEMA_WITH_TOPIC : INTAKE_SCHEMA,
+      jsonSchema: INTAKE_SCHEMA_WITH_TOPIC,
       maxTokens: 400,
       timeoutMs: turnBudgetMs(),
     }, { reserveFallbackBudget: true, hardDeadline: true, validate: hasUsableReply });

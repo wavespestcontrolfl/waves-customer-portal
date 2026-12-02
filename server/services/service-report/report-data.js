@@ -2177,7 +2177,7 @@ function structuredCustomerConcern(structured = {}) {
 // The lawn pest most often recorded among OTHER lawn customers in this
 // report's own service city over the last 30 ET days, named only once
 // NEAR_YOU_MIN_CUSTOMERS distinct customers had it (the "Near you" line,
-// GATE_REPORT_NEAR_YOU, lawn only). Performed, customer-visible records only
+// lawn only). Performed, customer-visible records only
 // (the Pest Pressure prior-visit rule). A visit's city is the one its own
 // report shows: the frozen reportIdentitySnapshot city when the record has
 // one (applyReportIdentitySnapshot), else the stamped service address city,
@@ -2729,9 +2729,9 @@ function lawnPhotoLabelPickLive() {
 function lawnReportPhotoSetLive() {
   return typeof featureGates.lawnReportPhotoSetLive === 'function' && featureGates.lawnReportPhotoSetLive();
 }
-// "What the photos showed" needs its own gate AND the photo set's.
+// "What the photos showed" rides with the photo set.
 function lawnReportPhotoFindingsLive() {
-  return lawnReportPhotoSetLive() && typeof featureGates.lawnReportPhotoFindingsLive === 'function' && featureGates.lawnReportPhotoFindingsLive();
+  return lawnReportPhotoSetLive();
 }
 
 // GATE_REPORT_PLAN_RESCHEDULE: read at call time; a partial feature-gates mock (or a missing export) means off.
@@ -4941,7 +4941,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     : Promise.resolve(null));
   const planSummaryPromise = canPrefetchTailReads ? startPlanSummary() : null;
   const startNearYou = () => ((opts.mode === 'live' && opts.nearYou === true
-    && featureGates.isEnabled('reportNearYou') && serviceLine === 'lawn')
+    && serviceLine === 'lawn')
     ? startSafe(() => loadNearYouLawnPest(knex, { customerId: service.customer_id, city: service.city }).catch(() => null))
     : Promise.resolve(null));
   const nearYouPromise = canPrefetchTailReads ? startNearYou() : null;

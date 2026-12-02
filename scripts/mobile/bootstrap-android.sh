@@ -260,7 +260,7 @@ pin_android_allow_backup_false "$MANIFEST"
 # Android App Links: verified https://portal.wavespestcontrol.com URLs open the
 # installed app directly. Needs (a) this autoVerify intent-filter on MainActivity
 # and (b) the server serving /.well-known/assetlinks.json with the Play signing
-# cert fingerprints (GATE_UNIVERSAL_LINKS — see docs/mobile/universal-links.md).
+# cert fingerprints (see docs/mobile/universal-links.md).
 #
 # Android intent-filters have no exclude syntax, so unlike the iOS AASA this is
 # an ALLOWLIST of customer link surfaces — claiming the whole host would grab
@@ -368,7 +368,7 @@ cat <<'NOTES'
        Play "App signing key certificate" SHA-256 (Play Console → Setup →
        App signing) — include the upload cert too so local builds verify.
        Set both, comma-separated, in the Railway env var
-       ANDROID_ASSETLINKS_SHA256, then GATE_UNIVERSAL_LINKS=true.
+       ANDROID_ASSETLINKS_SHA256 (see docs/mobile/universal-links.md).
      • Verify on-device after install:
          adb shell pm get-app-links com.wavespestcontrol.portal
        (portal.wavespestcontrol.com should show "verified".)
