@@ -37,6 +37,7 @@ const { isTrackTokenLive, recipientLinkEligible: recipientLinkEligibleRule } = r
 const logger = require('../services/logger');
 const { recordPageView, logViewFailure } = require('../services/customer-page-views');
 const { resolveTechPhotoUrl } = require('../services/tech-photo');
+const { lastVisitTechRelation } = require('../services/last-visit-tech');
 const PhotoService = require('../services/photos');
 const {
   calculateBoundedTrackingEta,
@@ -904,9 +905,12 @@ async function holderTrackGet(req, res, next) {
     // techs whose photo lives at an external URL (e.g., Google
     // Business). Read-time presigning replaces the deleted public
     // proxy from PR #344 (P0 fix per Codex).
-    const techPhotoUrl = row.technician_id
-      ? await resolveTechPhotoUrl(row.tech_photo_s3_key, row.tech_photo_url, SERVICE_PHOTO_TTL_SECONDS)
-      : null;
+    const [techPhotoUrl, techRel] = row.technician_id
+      ? await Promise.all([
+          resolveTechPhotoUrl(row.tech_photo_s3_key, row.tech_photo_url, SERVICE_PHOTO_TTL_SECONDS),
+          lastVisitTechRelation(row),
+        ])
+      : [null, { sameAsLastVisit: false, isNewTechForCustomer: false }];
 
     // Terminal OPERATIONAL statuses win over track_state: no_show,
     // cancelled and skipped are admin-dispatch status flips that don't
@@ -941,6 +945,7 @@ async function holderTrackGet(req, res, next) {
             firstName: firstNameOf(row.tech_name),
             photoUrl: techPhotoUrl,
             yearsWithWaves: null, // no hire_date column on technicians today
+            isNewTechForCustomer: techRel.isNewTechForCustomer,
           }
         : null,
       window: trackWindow(row, visitChange, officeRebooking, dayOnlyAutoPlaced),

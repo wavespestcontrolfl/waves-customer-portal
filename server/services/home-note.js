@@ -155,6 +155,17 @@ const homeNoteLimiter = require('express-rate-limit')({
   message: { error: 'Too many note saves. Wait a few minutes.' },
 });
 
+function applyHomeNotesFilter(query, homeNotes, conn = db) {
+  if (homeNotes !== 'missing' && homeNotes !== 'has') return query;
+  const match = function matchCustomerHomeNote() {
+    this.select(conn.raw('1'))
+      .from('home_notes')
+      .whereRaw('home_notes.customer_id = customers.id')
+      .whereRaw("COALESCE(TRIM(home_notes.body), '') <> ''");
+  };
+  return homeNotes === 'missing' ? query.whereNotExists(match) : query.whereExists(match);
+}
+
 module.exports = {
-  MAX_LENGTH, readHomeNote, saveHomeNote, saveInput, homeNoteActor, sendHomeNote, homeNoteLimiter,
+  MAX_LENGTH, readHomeNote, saveHomeNote, saveInput, homeNoteActor, sendHomeNote, homeNoteLimiter, applyHomeNotesFilter,
 };
