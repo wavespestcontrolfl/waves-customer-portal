@@ -80,10 +80,36 @@ function slotDateOf(start) {
   }
 }
 
+const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function calendarDayDiff(fromYmd, toYmd) {
+  const a = YMD_RE.exec(String(fromYmd || ''));
+  const b = YMD_RE.exec(String(toYmd || ''));
+  if (!a || !b) return null;
+  const fromUtc = Date.UTC(Number(a[1]), Number(a[2]) - 1, Number(a[3]));
+  const toUtc = Date.UTC(Number(b[1]), Number(b[2]) - 1, Number(b[3]));
+  return Math.round((toUtc - fromUtc) / 86400000);
+}
+
+/** A 72-hour day-only reminder belongs to `visitDate` when sent 0–4 ET calendar days before it (older ones came
+ *  from a prior date before a no-show or rebook). Missing/unparseable dates fail closed (true). */
+function isReminder72hOnVisitDate(promise, visitDate) {
+  if (!visitDate || !promise?.communicated_at) return true;
+  const sentAt = new Date(promise.communicated_at);
+  const sentDay = Number.isNaN(sentAt.getTime()) ? null : slotDateOf(sentAt);
+  if (!sentDay) return true;
+  const diff = calendarDayDiff(sentDay, visitDate);
+  return diff == null || (diff >= 0 && diff <= 4);
+}
+
 /** Is this promise about `visitDate` (the REQUESTED visit's own date)? A known slot on another ET date is not (owner
- *  2026-11-24, "fix"). An unknown window, an unknown visit date or an unreadable slot keeps the promise (fail closed). */
+ *  2026-11-24, "fix"), and a 72-hour day-only reminder only counts within 0–4 days of `visitDate`. Pre-72h day-only
+ *  confirmations, unknown windows, unknown visit dates and unreadable slots keep the promise (fail closed). */
 function onVisitDate(promise, visitDate) {
-  if (!promise || promise.start_at == null || !visitDate) return true;
+  if (!promise || !visitDate) return true;
+  if (promise.start_at == null) {
+    return promise.tier === 'reminder72h' ? isReminder72hOnVisitDate(promise, visitDate) : true;
+  }
   const at = new Date(promise.start_at);
   const slotDate = Number.isNaN(at.getTime()) ? null : slotDateOf(at);
   return !slotDate || visitDate === slotDate;
@@ -170,15 +196,18 @@ function earliestToldOnDate(events, visitDate, now) {
   return first;
 }
 
-/** Set of the given ids whose communicated window (the visit's own latest promise, or its stop's) has a known slot.
- *  With `anyPromise` (GATE_DAY_ONLY_PROMISE) ANY resolved promise counts: a day-only promise or an unknown window
- *  also freezes the visit, because the customer was still told that day. A withdrawn promise never counts (header). `conn` may be a knex or a transaction. */
-async function loadToldVisitIds(conn, ids, now = new Date(), { anyPromise = false } = {}) {
+/** Set of the given ids whose communicated window (the visit's own latest promise, or its stop's) locks the visit
+ *  against automatic moves on its current date (`sameDateOnly: true` by default so stale reminders from missed or
+ *  rebooked dates do not freeze the new date). Delivered 72-hour day-only reminders (`tier === 'reminder72h'`) lock
+ *  the date even when `anyPromise` is false, while pre-72h day-only confirmations stay movable (W20). With
+ *  `anyPromise` (GATE_DAY_ONLY_PROMISE) ANY resolved promise counts. A withdrawn promise never counts (header). */
+async function loadToldVisitIds(conn, ids, now = new Date(), { anyPromise = false, sameDateOnly = true } = {}) {
   if (!ids || ids.length === 0) return new Set();
-  const promises = await resolvePromises(conn, ids, now);
+  const promises = await resolvePromises(conn, ids, now, { sameDateOnly });
   return new Set(ids.filter((id) => {
     const promise = promises.get(id);
-    return !!promise && promise.withdrawn !== true && (anyPromise || promise.start_at != null);
+    return !!promise && promise.withdrawn !== true
+      && (anyPromise || promise.start_at != null || promise.tier === 'reminder72h');
   }));
 }
 
