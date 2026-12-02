@@ -649,7 +649,7 @@ export default function AdminTwoStepPage() {
     <main className="admin-auth-page" style={authPageStyle}>
       <div style={{ maxWidth: 440, width: '100%' }}>
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
-          <img src="/waves-logo.png" alt="Waves" style={{ height: 48, marginBottom: 12 }} />
+          <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 48, marginBottom: 12 }} />
           <h1 style={{ fontSize: 22, fontWeight: 500, margin: 0, color: AUTH.text }}>Two-step sign-in</h1>
           {held && (
             <p style={{ fontSize: 14, lineHeight: 1.5, color: AUTH.text, margin: '8px 0 0' }}>

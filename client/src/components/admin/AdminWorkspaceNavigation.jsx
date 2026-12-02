@@ -70,7 +70,7 @@ export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, 
   const { groups, darkMode, setDarkMode } = navigation;
   return <UiSurface density="compact" className="flex min-h-0 flex-1 flex-col text-zinc-900">
     <div className="flex shrink-0 items-center gap-2 border-b border-zinc-200 px-3 py-3">
-      <img src="/waves-logo.png" alt="Waves" className="h-7" />
+      <img src="/waves-logo-ui.png" alt="Waves" className="h-7" />
       <span className="text-16 font-medium" aria-hidden>Waves</span>
       <span className="flex-1" />
       <NotificationBell type="admin" sessionReady={sessionReady} />

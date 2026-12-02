@@ -44,6 +44,8 @@ function runLoaders(key, loaders = LOADERS) {
   return true;
 }
 
+const TODAY_ROUTE_RE = /^\/admin\/today(?:\/|$)/;
+
 export function routePreloadKeyForPath(pathname, { isMobile = false } = {}) {
   const path = routerPath(pathname).toLowerCase().replace(/\/+$/, '') || '/';
   if (path === '/admin') return isMobile ? 'schedule' : 'dashboard';
@@ -52,7 +54,7 @@ export function routePreloadKeyForPath(pathname, { isMobile = false } = {}) {
   if (path === '/admin/pipeline' || path === '/admin/estimates' || path === '/admin/leads') return 'quotes';
   if (path === '/admin/customers' || path === '/admin/customers/new') return 'customers';
   if (path === '/admin/dashboard') return 'dashboard';
-  if (path === '/admin/today' || path.startsWith('/admin/today/')) return 'today';
+  if (TODAY_ROUTE_RE.test(path)) return 'today';
   return null;
 }
 
