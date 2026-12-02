@@ -109,20 +109,48 @@ function witnessChangeSignature(commitment, evidence, { eventOnly = false } = {}
 const NON_LIVE_VISIT = new Set(['cancelled', 'canceled', 'no_show', 'skipped']);
 const ESTIMATE_RECORD_TYPES = new Set(['estimate', 'email_delivery', 'email_reply']);
 const CONFIRM_RECORD_TYPES = new Set(['email_delivery', 'email_reply', 'sms']);
+const CONFIRMATION_TRIGGER_RE = /^(?:appointment\.(?:confirmation(?:_day)?|rescheduled)|appointment_confirmation|reschedule_series_confirmation):(.+)$/i;
+
+function isLiveVisitAtProperty(visit, propertyId) {
+  if (!visit || visit.type !== 'visit') return false;
+  if (NON_LIVE_VISIT.has(String(visit.status || '').toLowerCase())) return false;
+  return !propertyId || String(visit.property_id || '') === String(propertyId);
+}
+
+function isConfirmationEmailDelivery(commitment, record, records = []) {
+  if (!record || record.type !== 'email_delivery') return false;
+  const match = CONFIRMATION_TRIGGER_RE.exec(String(record.trigger_event_id || '').trim());
+  const targetId = match ? String(match[1] || '').trim().toLowerCase() : '';
+  if (!targetId) return false;
+  const ctx = commitment?.sms_context || {};
+  if (ctx.scheduled_service_id) {
+    return targetId === String(ctx.scheduled_service_id).trim().toLowerCase();
+  }
+  const customerId = ctx.customer_id ? String(ctx.customer_id).trim().toLowerCase() : '';
+  if (customerId && targetId === customerId) {
+    return !ctx.property_id || records.some((v) => isLiveVisitAtProperty(v, ctx.property_id));
+  }
+  const visitMatch = records.find((v) => v && v.type === 'visit' && String(v.id || '').trim().toLowerCase() === targetId);
+  if (visitMatch) return isLiveVisitAtProperty(visitMatch, ctx.property_id);
+  return !records.some((v) => v && v.type === 'visit');
+}
 
 const KIND_PROOF_MATCHERS = {
   send_estimate: (_c, r) => ESTIMATE_RECORD_TYPES.has(r.type),
   schedule_visit: (_c, r) => r.type === 'visit' && !NON_LIVE_VISIT.has(String(r.status || '').toLowerCase()),
   reschedule: (_c, r) => r.type === 'visit' && !NON_LIVE_VISIT.has(String(r.status || '').toLowerCase()),
-  send_appointment_confirmation: (_c, r) => CONFIRM_RECORD_TYPES.has(r.type),
+  send_appointment_confirmation: (c, r, records) => {
+    if (!CONFIRM_RECORD_TYPES.has(r.type)) return false;
+    return r.type === 'email_delivery' ? isConfirmationEmailDelivery(c, r, records) : true;
+  },
   send_report: (_c, r) => CONFIRM_RECORD_TYPES.has(r.type),
   technician_follow_up: (_c, r) => r.type === 'visit' && String(r.status || '').toLowerCase() === 'completed',
 };
 
-function recordMatchesHardKindProof(commitment, record) {
+function recordMatchesHardKindProof(commitment, record, records = []) {
   const kind = commitment?.kind;
   const matcher = KIND_PROOF_MATCHERS[kind];
-  if (matcher) return matcher(commitment, record);
+  if (matcher) return matcher(commitment, record, records);
   if (PAYMENT_WITNESS_KINDS.includes(kind) && commitment?.sms_context?.money_answerable === true) {
     return record.type === 'payment' || record.type === 'invoice';
   }
@@ -146,7 +174,7 @@ function evaluateHardDbProof(commitment, evidence, { eventOnly = false } = {}) {
   const matched = records.find((r) => (
     r && (!eventOnly || SYSTEM_EVENT_TYPES.includes(r.type))
     && admissibleWitness(r, commitment, records)
-    && recordMatchesHardKindProof(commitment, r)
+    && recordMatchesHardKindProof(commitment, r, records)
   ));
   if (matched) {
     return {

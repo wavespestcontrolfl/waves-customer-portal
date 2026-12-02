@@ -184,6 +184,87 @@ describe('sms-hard-proof-shadow (Opus change-only guard + 2-week hard DB proof)'
       record_type: 'email_delivery',
       record_id: 'del-1',
     });
+
+    const confirmCommitment = {
+      ...baseCommitment,
+      kind: 'send_appointment_confirmation',
+      evidence: [{ quote: 'Email confirmation to pat@example.com' }],
+    };
+    const unrelatedReceipt = evaluateHardDbProof(confirmCommitment, {
+      records: [{
+        ref: 'email_delivery:del-receipt',
+        type: 'email_delivery',
+        id: 'del-receipt',
+        status: 'delivered',
+        trigger_event_id: 'invoice_receipt:inv-99',
+        recipient_type: 'customer',
+        recipient_email_snapshot: 'pat@example.com',
+        sent_at: '2026-12-01T14:10:05Z',
+        delivered_at: '2026-12-01T14:10:10Z',
+        created_at: '2026-12-01T14:10:05Z',
+      }],
+      failures: [],
+    });
+    expect(unrelatedReceipt.verdict).toBe('open');
+
+    const otherPropConfirm = evaluateHardDbProof(confirmCommitment, {
+      records: [
+        {
+          ref: 'visit:v-other',
+          type: 'visit',
+          id: 'v-other',
+          status: 'confirmed',
+          property_id: 'prop-2',
+          created_at: '2026-12-01T14:05:00Z',
+        },
+        {
+          ref: 'email_delivery:del-other',
+          type: 'email_delivery',
+          id: 'del-other',
+          status: 'delivered',
+          trigger_event_id: 'appointment.confirmation:v-other',
+          recipient_type: 'customer',
+          recipient_email_snapshot: 'pat@example.com',
+          sent_at: '2026-12-01T14:10:05Z',
+          delivered_at: '2026-12-01T14:10:10Z',
+          created_at: '2026-12-01T14:10:05Z',
+        },
+      ],
+      failures: [],
+    });
+    expect(otherPropConfirm.verdict).toBe('open');
+
+    const matchingConfirm = evaluateHardDbProof(confirmCommitment, {
+      records: [
+        {
+          ref: 'visit:v-match',
+          type: 'visit',
+          id: 'v-match',
+          status: 'confirmed',
+          property_id: 'prop-1',
+          created_at: '2026-12-01T14:05:00Z',
+        },
+        {
+          ref: 'email_delivery:del-confirm',
+          type: 'email_delivery',
+          id: 'del-confirm',
+          status: 'delivered',
+          trigger_event_id: 'appointment.confirmation:v-match',
+          recipient_type: 'customer',
+          recipient_email_snapshot: 'pat@example.com',
+          sent_at: '2026-12-01T14:10:05Z',
+          delivered_at: '2026-12-01T14:10:10Z',
+          created_at: '2026-12-01T14:10:05Z',
+        },
+      ],
+      failures: [],
+    });
+    expect(matchingConfirm).toMatchObject({
+      verdict: 'fulfilled',
+      basis: 'hard_db_witness',
+      record_type: 'email_delivery',
+      record_id: 'del-confirm',
+    });
   });
 
   test('recordHardProofShadow writes one deduped audit_log row <= 96 chars and never throws', async () => {
