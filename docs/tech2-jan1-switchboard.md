@@ -24,7 +24,8 @@ Flip routing, capacity, and multi-tech conflict switches together in one Railway
   - Keep `GATE_TECH_ESTIMATES` off until paid property-lookup spend is explicitly approved for Tech #2 field quoting.
 
 ## Stage C — Before Jan 15 (First Payday)
-Flip payroll, commission, and scorecard switches only after verifying Tech #2's Team row and Mercury API key:
+Verify payroll core prerequisites first (`GATE_PAYROLL=true` and `GATE_PAYROLL_PAY_LINES=true` must be enabled so weekly commission and bonus lines attach to paychecks), verify Tech #2's Team row and Mercury API key, and verify expected pay lines on a draft pay run before finalizing the first paycheck:
+- `GATE_PAYROLL=true` and `GATE_PAYROLL_PAY_LINES=true` (payroll calculation and pay-line generation prerequisites).
 - `GATE_PAYROLL_PRODUCTION_SHARE=true` (hourly vs production-share weekly pay calculation).
 - `GATE_COMMISSION_SOLD_BY=true` and `GATE_PAYROLL_COMMISSION_LEDGER=true` (new-sale commission tracking on collected recurring accounts).
 - `GATE_PAYROLL_MERCURY_STATUS=true` and `GATE_PAYROLL_MERCURY_PAY=true` (after `MERCURY_API_KEY` is set and tested).

@@ -383,6 +383,7 @@ describe('ceo-brief service and route', () => {
         start: '2026-11-01',
         endDate: '2026-11-30',
         distinctVisits: true,
+        performedSourcesOnly: true,
         excludeInternalTests: true,
       }));
       expect(brief.funnelMetrics.callbackRateByTech30d).toEqual([

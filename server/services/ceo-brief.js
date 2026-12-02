@@ -596,6 +596,7 @@ async function loadCallbacksByTech30d(database, { thirtyDaysAgoEt, yesterdayEt }
         start: thirtyDaysAgoEt,
         endDate: yesterdayEt,
         distinctVisits: true,
+        performedSourcesOnly: true,
         excludeInternalTests: true,
       })
       : Promise.resolve(null),

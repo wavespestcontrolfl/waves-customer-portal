@@ -210,6 +210,12 @@ function formatMissingLine(visit, draftVisitIds, undeliveredVisitIds) {
   return `- ${label} (${missingEstimateTag(String(visit.id), draftVisitIds, undeliveredVisitIds)})`;
 }
 
+function unquotedAlertLink(dateEt, draftCount, count, customerIds) {
+  if (draftCount === count) return '/admin/estimates?filter=drafts';
+  if (customerIds.length === 1) return `/admin/customers?customerId=${encodeURIComponent(customerIds[0])}`;
+  return `/admin/schedule?date=${dateEt}`;
+}
+
 async function reconcileDate({ dateEt, assessmentsForDate, quotedVisitIds, draftVisitIds, undeliveredVisitIds, openKeySet, database, now }) {
   const key = dedupeKeyForDate(dateEt);
   const unquoted = assessmentsForDate.filter((row) => !quotedVisitIds.has(String(row.id)));
@@ -245,7 +251,7 @@ async function reconcileDate({ dateEt, assessmentsForDate, quotedVisitIds, draft
     action: count === 1 ? 'Send quote for finished assessment' : `Send quotes for ${count} finished assessments`,
     why: `${count} completed free assessment${count === 1 ? '' : 's'} still ${count === 1 ? 'has' : 'have'} no sent quote on file.`,
     severity: 'needs-you',
-    link: '/admin/estimates?filter=drafts',
+    link: unquotedAlertLink(dateEt, draftCount, count, customerIds),
     subject: { type: 'check', id: key },
     doneWhen: ALERT_DONE_WHEN,
     who: 'person',

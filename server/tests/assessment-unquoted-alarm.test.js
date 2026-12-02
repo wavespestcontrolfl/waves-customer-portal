@@ -144,7 +144,7 @@ describe('assessment-unquoted-alarm', () => {
     expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
     const [cat, spec, opts] = raiseAdminAlert.mock.calls[0];
     expect(cat).toBe(ALERT_CATEGORY);
-    expect(spec.link).toBe('/admin/estimates?filter=drafts');
+    expect(spec.link).toBe('/admin/schedule?date=2026-12-01');
     expect(spec.doneWhen).toBe(ALERT_DONE_WHEN);
     expect(spec.why.length).toBeLessThanOrEqual(110);
     expect(opts.dedupeKey).toBe(dedupeKeyForDate('2026-12-01'));
@@ -309,9 +309,29 @@ describe('assessment-unquoted-alarm', () => {
       raisedDates: 1,
     });
     expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(raiseAdminAlert.mock.calls[0][1].link).toBe('/admin/customers?customerId=cust-1');
     expect(raiseAdminAlert.mock.calls[0][2].metadata).toMatchObject({
       dateEt: '2026-11-30',
       visitIds: ['v-yest'],
     });
+  });
+
+  test('normalizes hour-only and compact timezone offsets identically to PostgreSQL', () => {
+    const expected = Date.parse('2026-12-01T19:00:00.000Z');
+    expect(effectiveQuoteSentMs({
+      source: 'manual',
+      created_at: '2026-12-01T18:00:00.000Z',
+      estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-01T14:00:00-05' } },
+    })).toBe(expected);
+    expect(effectiveQuoteSentMs({
+      source: 'manual',
+      created_at: '2026-12-01T18:00:00.000Z',
+      estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-01 19:00:00+00' } },
+    })).toBe(expected);
+    expect(effectiveQuoteSentMs({
+      source: 'manual',
+      created_at: '2026-12-01T18:00:00.000Z',
+      estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-01T14:00:00-0500' } },
+    })).toBe(expected);
   });
 });

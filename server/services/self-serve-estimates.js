@@ -187,7 +187,12 @@ function parseZonedDeliveryMs(value) {
   if (!ZONED_INSTANT_RE.test(trimmed)) return null;
   const [year, month, day] = trimmed.slice(0, 10).split('-').map(Number);
   if (new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) return null;
-  const ms = Date.parse(trimmed);
+  const normalized = trimmed
+    .replace(' ', 'T')
+    .replace(/ (Z|[+-]\d{2}(?::?\d{2})?)$/, '$1')
+    .replace(/([+-]\d{2})$/, '$1:00')
+    .replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+  const ms = Date.parse(normalized);
   return Number.isFinite(ms) ? ms : null;
 }
 
