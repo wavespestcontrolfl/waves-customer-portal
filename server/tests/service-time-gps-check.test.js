@@ -1,0 +1,129 @@
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const {
+  runMonthlyServiceTimeGpsCheck,
+  _private: { findServiceTimeDrifts, composeGpsDriftAlert },
+} = require('../services/scheduling/service-time-gps-check');
+
+describe('monthly GPS service-time drift check', () => {
+  test('ignores low-sample groups (n < 10) even when individual stops differ', () => {
+    const rows = Array.from({ length: 9 }, () => ({
+      service_type: 'Bee / Wasp Nest Removal Service',
+      gps_on_site_minutes: 55,
+      shared_stop_count: 1,
+    }));
+    const { drifts, summaries } = findServiceTimeDrifts(rows);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0].n).toBe(9);
+    expect(drifts).toHaveLength(0);
+  });
+
+  test('ignores minor jitter under 25% or under 8 minutes', () => {
+    const rows = [
+      ...Array.from({ length: 12 }, () => ({
+        service_type: 'Quarterly Pest Control Service', // planned 35m -> +6m (17%) stays quiet
+        gps_on_site_minutes: 41,
+        shared_stop_count: 1,
+      })),
+      ...Array.from({ length: 10 }, () => ({
+        service_type: 'Lawn Care Re-Service', // planned 15m -> +5m (33% but < 8m) stays quiet
+        gps_on_site_minutes: 20,
+        shared_stop_count: 1,
+      })),
+    ];
+    const { drifts } = findServiceTimeDrifts(rows);
+    expect(drifts).toHaveLength(0);
+  });
+
+  test('flags real drift when n >= 10, diff >= 8m, and ratio >= 25%', () => {
+    const rows = Array.from({ length: 11 }, () => ({
+      service_type: 'Quarterly Pest Control Service', // planned 35m -> median 48m (+13m, +37%)
+      gps_on_site_minutes: 48,
+      shared_stop_count: 1,
+    }));
+    const { drifts } = findServiceTimeDrifts(rows);
+    expect(drifts).toHaveLength(1);
+    expect(drifts[0]).toMatchObject({
+      key: 'quarterly_pest',
+      n: 11,
+      planMinutes: 35,
+      gpsMedian: 48,
+      diffMinutes: 13,
+    });
+    const alert = composeGpsDriftAlert(drifts, '2026-12');
+    expect(alert.items).toBe(1);
+    expect(alert.spec.area).toBe('Schedule');
+    expect(alert.detail).toContain('Quarterly Pest: GPS 48m vs plan 35m (+13m, n=11)');
+  });
+
+  test('separates quarterly pest callbacks (20m) from regular quarterly pest (35m) regardless of row order', () => {
+    const callbacks = Array.from({ length: 10 }, () => ({
+      service_type: 'Quarterly Pest Control Service',
+      is_callback: true,
+      gps_on_site_minutes: 20,
+      shared_stop_count: 1,
+    }));
+    const regulars = Array.from({ length: 10 }, () => ({
+      service_type: 'Quarterly Pest Control Service',
+      is_callback: false,
+      gps_on_site_minutes: 35,
+      shared_stop_count: 1,
+    }));
+    const a = findServiceTimeDrifts([...callbacks, ...regulars]);
+    const b = findServiceTimeDrifts([...regulars, ...callbacks]);
+    expect(a.drifts).toHaveLength(0);
+    expect(b.drifts).toHaveLength(0);
+    expect(a.summaries).toEqual(b.summaries);
+    expect(a.summaries.map((s) => `${s.key}:${s.planMinutes}`).sort()).toEqual([
+      'pest_reservice:20',
+      'quarterly_pest:35',
+    ]);
+  });
+
+  test('skips shared stops and un-tabled sized big jobs cleanly', () => {
+    const rows = [
+      ...Array.from({ length: 15 }, () => ({
+        service_type: 'Quarterly Pest Control Service',
+        gps_on_site_minutes: 10,
+        shared_stop_count: 2,
+      })),
+      ...Array.from({ length: 15 }, () => ({
+        service_type: 'Rodent Exclusion Service',
+        gps_on_site_minutes: 180,
+        shared_stop_count: 1,
+      })),
+    ];
+    const { drifts, summaries } = findServiceTimeDrifts(rows);
+    expect(summaries).toHaveLength(0);
+    expect(drifts).toHaveLength(0);
+  });
+
+  test('runMonthlyServiceTimeGpsCheck raises on drift and closes cleanly when clear', async () => {
+    const writeAlert = jest.fn(async (composed) => (composed.items ? 'raised' : 'clear'));
+    const stampSendMarker = jest.fn(async () => {});
+
+    const raised = await runMonthlyServiceTimeGpsCheck({
+      now: new Date('2026-12-01T12:27:00Z'),
+      sentThisMonth: async () => false,
+      loadVisits: async () => Array.from({ length: 12 }, () => ({
+        service_type: 'Monthly Pest Control Service',
+        gps_on_site_minutes: 40,
+        shared_stop_count: 1,
+      })),
+      writeAlert,
+      stampSendMarker,
+    });
+    expect(raised).toMatchObject({ sent: true, outcome: 'raised', driftCount: 1 });
+    expect(stampSendMarker).toHaveBeenCalledTimes(1);
+
+    const clear = await runMonthlyServiceTimeGpsCheck({
+      now: new Date('2027-01-01T12:27:00Z'),
+      sentThisMonth: async () => false,
+      loadVisits: async () => [],
+      writeAlert,
+      stampSendMarker,
+    });
+    expect(clear).toMatchObject({ sent: false, outcome: 'clear', driftCount: 0 });
+  });
+});

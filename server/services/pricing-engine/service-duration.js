@@ -280,7 +280,7 @@ function rodentExclusionV2Minutes(line = {}, context = {}) {
   if (totalWork > 0) {
     const highAccessMult = exclusionHighAccessMultiplier(line, context);
     return Math.round(
-      30 + c.stdPts * 10 + c.advPts * 18 * highAccessMult
+      20 + c.stdPts * 20 + c.advPts * 20 * highAccessMult
       + c.birdBoxes * 25 + c.softLF * 2 + c.hardLF * 3 + c.barrelEaveFt * 1.5,
     );
   }
@@ -298,7 +298,7 @@ function rodentExclusionLegacyMinutes(line = {}, context = {}) {
   const adv = nonNegativeNumber(p.advanced) + nonNegativeNumber(p.specialty);
   if (std + mod + adv > 0) {
     const highAccessMult = exclusionHighAccessMultiplier(line, context);
-    return Math.round(30 + std * 10 + mod * 14 + adv * 18 * highAccessMult);
+    return Math.round(20 + std * 20 + mod * 20 + adv * 20 * highAccessMult);
   }
   return wholeHomeFallbackMinutes(line, context);
 }
@@ -335,7 +335,7 @@ function bedBugOnSiteMinutes(line = {}) {
   if (explicitRooms == null && stamped) return Math.round(stamped);
   const rooms = explicitRooms ?? 1;
   const method = String(line.method || 'CHEMICAL').trim().toUpperCase();
-  const chemMinutes = Math.round(60 + Math.max(0, rooms - 1) * 45);
+  const chemMinutes = Math.round(37.5 + Math.max(0, rooms - 1) * 30);
   if (method === 'CHEMICAL' || !method) return chemMinutes;
   return Math.max(240, chemMinutes);
 }
@@ -358,27 +358,24 @@ function pluggingOnSiteMinutes(line = {}) {
 }
 
 function foamOnSiteMinutes(line = {}) {
+  const points = positiveNumber(line.points);
+  if (points) return Math.round(15 + points * 8);
   const explicit = positiveNumber(line.estimatedDurationMinutes)
     ?? positiveNumber(line.estimatedOnSiteMinutes);
   if (explicit) return Math.round(explicit);
   const hours = positiveNumber(line.laborHours) ?? positiveNumber(line.laborHrs);
-  if (hours) return Math.round(hours * 60);
-  const points = positiveNumber(line.points);
-  if (!points) return null;
-  const tiers = Array.isArray(SPECIALTY.foamDrill?.tiers) ? SPECIALTY.foamDrill.tiers : [];
-  const tier = tiers.find((t) => points <= t.maxPoints) || tiers[tiers.length - 1];
-  return tier && positiveNumber(tier.laborHrs) ? Math.round(tier.laborHrs * 60) : null;
+  return hours ? Math.round(hours * 60) : null;
 }
 
 function preSlabOnSiteMinutes(line = {}) {
+  const slabSqFt = positiveNumber(line.slabSqFt) ?? positiveNumber(line.measurements?.slabSqFt?.value);
+  if (slabSqFt) {
+    return Math.min(300, Math.round(15 + (slabSqFt / 100) * 2.0 + Math.floor(slabSqFt / 2000) * 10));
+  }
   const direct = positiveNumber(line.estimatedOnSiteMinutes);
   if (direct) return Math.round(direct);
   const hours = positiveNumber(line.laborHrs) ?? positiveNumber(line.laborHours);
-  if (hours) return Math.round(hours * 60);
-  const slabSqFt = positiveNumber(line.slabSqFt) ?? positiveNumber(line.measurements?.slabSqFt?.value);
-  if (!slabSqFt) return null;
-  const hrs = Math.min(5, Math.max(1, 0.5 + slabSqFt / 1500));
-  return Math.round(hrs * 60);
+  return hours ? Math.round(hours * 60) : null;
 }
 
 function boraCareOnSiteMinutes(line = {}) {
@@ -1111,6 +1108,85 @@ function inferHeldReservationServiceMode(holdRow = null) {
   return canonical && RECURRING_SERVICE_KEYS.has(canonical) ? 'recurring' : 'one_time';
 }
 
+function buildEstimatedLaborReport({
+  price,
+  onSiteMinutes,
+  laborRate = 35,
+  driveMinutes = 12,
+  materialCost = 0,
+} = {}) {
+  const rev = positiveNumber(price);
+  const onSite = positiveNumber(onSiteMinutes);
+  const rate = positiveNumber(laborRate);
+  if (!rev || !onSite || !rate) return null;
+  const drv = nonNegativeNumber(driveMinutes);
+  const mat = nonNegativeNumber(materialCost);
+  const laborCost = Math.round(((onSite / 60) * rate) * 100) / 100;
+  const driveCost = Math.round(((drv / 60) * rate) * 100) / 100;
+  const directCost = Math.round((laborCost + driveCost + mat) * 100) / 100;
+  const grossMargin = Math.round(((rev - directCost) / rev) * 1000) / 1000;
+  return {
+    estimatedOnSiteMinutes: Math.round(onSite),
+    estimatedDriveMinutes: Math.round(drv),
+    estimatedLaborCost: laborCost,
+    estimatedDriveCost: driveCost,
+    estimatedDirectCost: directCost,
+    estimatedGrossMargin: grossMargin,
+  };
+}
+
+function lineEffectiveMaterialCost(item = {}) {
+  return nonNegativeNumber(
+    item.allocatedProductCost ?? item.productCost ?? item.materialCost ?? item.materialPerVisit,
+  );
+}
+
+function lineEffectivePrice(item = {}) {
+  return nonNegativeNumber(item.priceAfterDiscount ?? item.price ?? item.total);
+}
+
+function resolveReportingDriveMinutes(driveMinutes) {
+  if (driveMinutes === null || driveMinutes === undefined || driveMinutes === '') return 12;
+  const parsed = Number(driveMinutes);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 12;
+}
+
+function sumExclusionLinePrice(lineItems) {
+  let total = 0;
+  for (const item of lineItems) {
+    if (item && !item.annual && inferCanonicalServiceKey(item) === 'rodent_exclusion') {
+      total += lineEffectivePrice(item);
+    }
+  }
+  return total;
+}
+
+function stampItemDurationLaborReport(item, exclusionTotalPrice, { laborRate, driveMinutes }) {
+  if (!item || typeof item !== 'object' || item.annual) return;
+  const mins = positiveNumber(item.estimatedOnSiteMinutes);
+  if (!mins) return;
+  const isExclusion = inferCanonicalServiceKey(item) === 'rodent_exclusion';
+  const price = isExclusion && exclusionTotalPrice > 0 ? exclusionTotalPrice : lineEffectivePrice(item);
+  const report = buildEstimatedLaborReport({
+    price,
+    onSiteMinutes: mins,
+    laborRate,
+    driveMinutes,
+    materialCost: lineEffectiveMaterialCost(item),
+  });
+  if (report) item.durationLaborReport = report;
+}
+
+function attachDurationLaborReports(lineItems = [], { laborRate = 35, driveMinutes = 12 } = {}) {
+  if (!Array.isArray(lineItems)) return lineItems;
+  const opts = { laborRate, driveMinutes: resolveReportingDriveMinutes(driveMinutes) };
+  const exclusionTotalPrice = sumExclusionLinePrice(lineItems);
+  for (const item of lineItems) {
+    stampItemDurationLaborReport(item, exclusionTotalPrice, opts);
+  }
+  return lineItems;
+}
+
 module.exports = {
   MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES,
   MULTI_DAY_THRESHOLD_MINUTES,
@@ -1122,6 +1198,8 @@ module.exports = {
   resolveDurationForMappedLine,
   evaluateMultiHourOfficeSchedule,
   stampLineItemDurations,
+  buildEstimatedLaborReport,
+  attachDurationLaborReports,
   multiHourMetadataFields,
   durationMetadataFields,
   mappedBigJobDurationFields,

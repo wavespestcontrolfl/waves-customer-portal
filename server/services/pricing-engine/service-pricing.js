@@ -1512,9 +1512,12 @@ function normalizeMosquitoAddOnCount(value, key) {
 // Per-visit cost model shared by the footprint pricer and the bedroom-band
 // pricer — fully allocated (on-site + drive time + chemicals).
 function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0 } = {}) {
+  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
   const chemCost = { bifenthrin: 0.97, taurus: 4.87, surfactant: 0.50 }; // per service; bifenthrin = 4 fl oz of LESCO Crosscheck Plus @ $30.90/gal (owner 2026-11-18)
   const materialPerVisit = (roachType === 'german' ? 15 : roachType === 'regular' ? 10 : chemCost.bifenthrin + chemCost.taurus + chemCost.surfactant);
-  const onSiteMin = frequency === 'monthly' ? 20 : 25;
+  const onSiteMin = frequency === 'monthly'
+    ? SERVICE_TIME_STANDARDS.monthlyPest.workMinutes
+    : SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes;
   const onSiteLaborCost = GLOBAL.LABOR_RATE * onSiteMin / 60;
   const driveLaborCost = GLOBAL.LABOR_RATE * reportingDriveMinutes() / 60;
   const directServiceCost = onSiteLaborCost + materialPerVisit; // no drive
@@ -8330,7 +8333,8 @@ function pricePreSlabTermiticide(input, options = {}) {
     productCost: roundMoney(allocatedProductCost),
     fullContainerProductCost: roundMoney(fullContainerProductCost),
     laborHrs: roundMoney(laborHrs),
-    estimatedOnSiteMinutes: Math.round(laborHrs * 60),
+    // Read-only calibrated duration by treated slabSqFt (never mutates laborCost or customer price).
+    estimatedOnSiteMinutes: require('./service-duration')._internals.preSlabOnSiteMinutes({ slabSqFt }),
     laborCost: roundMoney(laborCost),
     complianceAdminCost: roundMoney(complianceAdminCost),
     driveCost: roundMoney(driveCost),
@@ -10678,7 +10682,8 @@ function priceFoamDrill(points = 5, options = {}) {
   let price = Math.max(cfg.floor, Math.round(cost / cfg.marginDivisor));
   price = applyUrgency(price, urgency, afterHours, options.legacyUrgency === true);
   const label = foamDrillTierLabel(tier);
-  const estimatedOnSiteMinutes = Math.round(tier.laborHrs * 60);
+  // Read-only calibrated duration (~8 min/hole + 15m setup; never mutates tier cost or price).
+  const estimatedOnSiteMinutes = require('./service-duration')._internals.foamOnSiteMinutes({ points: pointCount });
   return {
     service: 'foam_drill',
     name: 'Termite Foam Service',

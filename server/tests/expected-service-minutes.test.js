@@ -319,7 +319,7 @@ describe('router minutes while the planning table is live', () => {
     ['a quarterly stop credits 35, not the catalog 45', stop('Quarterly Pest Control Service', { is_recurring: true }), 60, 35],
     // Owner 2026-11-26 per-service table: monthly pest plans 25.
     ['a monthly stop credits 25, not the catalog 32.5', stop('Monthly Pest Control Service', { is_recurring: true }), 60, 25],
-    ['a re-service (is_callback) credits 15', stop('Quarterly Pest Control Service', { is_callback: true }), 60, 15],
+    ['a re-service (is_callback) credits 20', stop('Quarterly Pest Control Service', { is_callback: true }), 60, 20],
     ['a long stored estimate is kept, clamped to its window', stop('Quarterly Pest + Termite Bait Station Service', { estimated_duration_minutes: 120 }), 120, 120],
     ['a service the table does not name keeps the catalog', stop('Bed Bug Treatment Service'), 60, 32.5],
     ['a mosquito stop credits the table 30, not the catalog 32.5', stop('Monthly Mosquito Control Service'), 60, 30],
@@ -328,12 +328,12 @@ describe('router minutes while the planning table is live', () => {
     expect(stopExpectedMinutesSync(row, windowMinutes)).toBe(minutes);
   });
 
-  test('the visit being booked plans at 45 for any service the table names, whatever its cadence', async () => {
-    expect(expectedMinutesSync({ serviceType: 'Pest Control', category: 'pest_control', windowMinutes: 60, newVisit: true })).toBe(45);
-    expect(expectedMinutesSync({ serviceType: 'Quarterly Pest Control Service', windowMinutes: 60, newVisit: true })).toBe(45);
-    // The estimate profile and a combined hold's category mix read the same 45.
-    expect(await expectedMinutesForServices(conn(), [{ label: 'Pest Control', service: 'pest_control' }], 60, { newVisit: true })).toBe(45);
-    expect(await expectedMinutesForServices(conn(), [{ category: 'pest_control', durationMinutes: 60 }], 60, { newVisit: true })).toBe(45);
+  test('the visit being booked plans at 40 for any service the table names, whatever its cadence', async () => {
+    expect(expectedMinutesSync({ serviceType: 'Pest Control', category: 'pest_control', windowMinutes: 60, newVisit: true })).toBe(40);
+    expect(expectedMinutesSync({ serviceType: 'Quarterly Pest Control Service', windowMinutes: 60, newVisit: true })).toBe(40);
+    // The estimate profile and a combined hold's category mix read the same 40.
+    expect(await expectedMinutesForServices(conn(), [{ label: 'Pest Control', service: 'pest_control' }], 60, { newVisit: true })).toBe(40);
+    expect(await expectedMinutesForServices(conn(), [{ category: 'pest_control', durationMinutes: 60 }], 60, { newVisit: true })).toBe(40);
     // A 30-minute window never plans more than its window.
     expect(expectedMinutesSync({ serviceType: 'Pest Control', windowMinutes: 30, newVisit: true })).toBe(30);
   });
@@ -341,8 +341,8 @@ describe('router minutes while the planning table is live', () => {
   test('the visit being booked keeps the catalog above the hour, for a service the table does not name, and without newVisit', () => {
     expect(expectedMinutesSync({ serviceKey: 'one_time_pest_control', serviceType: 'Pest Control', windowMinutes: 90, newVisit: true })).toBe(90);
     expect(expectedMinutesSync({ serviceType: 'Bed Bug Treatment Service', windowMinutes: 60, newVisit: true })).toBe(32.5);
-    // Owner 2026-11-26 per-service table: mosquito is named, so a new mosquito visit plans 45.
-    expect(expectedMinutesSync({ serviceType: 'Monthly Mosquito Control Service', windowMinutes: 60, newVisit: true })).toBe(45);
+    // Owner 2026-11-26 / 2026-12-02 per-service table: mosquito is named, so a new mosquito visit plans 40.
+    expect(expectedMinutesSync({ serviceType: 'Monthly Mosquito Control Service', windowMinutes: 60, newVisit: true })).toBe(40);
     expect(expectedMinutesSync({ serviceType: 'Quarterly Pest Control Service', windowMinutes: 60 })).toBe(45);
   });
 

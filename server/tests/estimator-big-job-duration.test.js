@@ -120,7 +120,7 @@ describe('calibrated estimator job durations (service-duration.js & pricers)', (
     expect(mixed.estimatedOnSiteMinutes).toBe(240);
   });
 
-  test('rodent exclusion V2 computes points/boxes/linear/barrel + 1.25x high access and never double-counts sections', () => {
+  test('rodent exclusion V2 computes 20m/pt + boxes/linear/barrel + 1.25x high access and never double-counts sections', () => {
     const excl = priceRodentExclusionV2({
       standardWireMeshPoints: 10,
       advancedWireMeshPoints: 4,
@@ -129,15 +129,15 @@ describe('calibrated estimator job durations (service-duration.js & pricers)', (
       meshConcreteLF: 10,
       stories: 2,
     });
-    // 30 + 10*10 + 4*18*1.25 + 2*25 + 20*2 + 10*3 = 30 + 100 + 90 + 50 + 40 + 30 = 340
-    expect(excl.estimatedOnSiteMinutes).toBe(340);
+    // 20 + 10*20 + 4*20*1.25 + 2*25 + 20*2 + 10*3 = 20 + 200 + 100 + 50 + 40 + 30 = 440
+    expect(excl.estimatedOnSiteMinutes).toBe(440);
     expect(excl.lineItems.length).toBeGreaterThanOrEqual(3);
     for (const row of excl.lineItems) {
-      expect(row.jobEstimatedOnSiteMinutes).toBe(340);
+      expect(row.jobEstimatedOnSiteMinutes).toBe(440);
     }
 
     const summary = estimateVisitDurationSummary({ engineResult: { lineItems: excl.lineItems } }, { serviceMode: 'one_time' });
-    expect(summary.onSiteMinutes).toBe(340);
+    expect(summary.onSiteMinutes).toBe(440);
     expect(summary.exceedsSelfBookCutoff).toBe(true);
   });
 
@@ -162,15 +162,19 @@ describe('calibrated estimator job durations (service-duration.js & pricers)', (
     expect(bora.estimatedOnSiteMinutes).toBe(Math.round(bora.laborHrs * 60));
     expect(bora.estimatedOnSiteMinutes).toBeGreaterThan(MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES);
 
-    const preslab = pricePreSlabTermiticide({ slabSqFt: 1200 });
-    expect(preslab.estimatedOnSiteMinutes).toBe(Math.round(preslab.laborHrs * 60));
+    const preslabSmall = pricePreSlabTermiticide({ slabSqFt: 632 });
+    const preslabMed = pricePreSlabTermiticide({ slabSqFt: 1200 });
+    const preslabLarge = pricePreSlabTermiticide({ slabSqFt: 2500 });
+    expect(preslabSmall.estimatedOnSiteMinutes).toBe(28); // 15 + 6.32*2 = 28 (small slab GPS calibration)
+    expect(preslabMed.estimatedOnSiteMinutes).toBe(39);   // 15 + 12*2 = 39
+    expect(preslabLarge.estimatedOnSiteMinutes).toBe(75); // 15 + 50 + 10 refill = 75
 
     const bb1 = priceBedBug(1, 'CHEMICAL');
     const bb2 = priceBedBug(2, 'CHEMICAL');
     const bb3 = priceBedBug(3, 'CHEMICAL');
-    expect(bb1.estimatedOnSiteMinutes).toBe(60);
-    expect(bb2.estimatedOnSiteMinutes).toBe(105);
-    expect(bb3.estimatedOnSiteMinutes).toBe(150);
+    expect(bb1.estimatedOnSiteMinutes).toBe(38);
+    expect(bb2.estimatedOnSiteMinutes).toBe(68);
+    expect(bb3.estimatedOnSiteMinutes).toBe(98);
 
     const dethatch = priceDethatching(5000, { grassType: 'bermuda', cleanupLevel: 'light' });
     expect(dethatch.estimatedOnSiteMinutes).toBe(Math.round(dethatch.timeMin));
@@ -184,12 +188,12 @@ describe('calibrated estimator job durations (service-duration.js & pricers)', (
     const foam5 = priceFoamDrill(5);
     const foam10 = priceFoamDrill(10);
     const foam15 = priceFoamDrill(15);
-    expect(foam5.estimatedOnSiteMinutes).toBe(60);
-    expect(foam10.estimatedOnSiteMinutes).toBe(90);
-    expect(foam15.estimatedOnSiteMinutes).toBe(120);
+    expect(foam5.estimatedOnSiteMinutes).toBe(55);  // 15 + 5*8
+    expect(foam10.estimatedOnSiteMinutes).toBe(95); // 15 + 10*8
+    expect(foam15.estimatedOnSiteMinutes).toBe(135); // 15 + 15*8
 
     const foamRec15 = priceRecurringFoam(15, { cadence: 'quarterly' });
-    expect(estimateLineOnSiteMinutes(foamRec15)).toBe(120);
+    expect(estimateLineOnSiteMinutes(foamRec15)).toBe(135);
 
     const ts = priceTreeShrub(baseProperty({ estimatedBedAreaSf: 8000, lotSqFt: 43560 }), { palmCount: 15 });
     expect(ts.estimatedOnSiteMinutes).toBe(Math.round(ts.onSiteMin));
@@ -284,7 +288,7 @@ describe('slot sizing under GATE_SCHEDULING_CAPACITY=plan (61–120m exact ceil1
     else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
   });
 
-  test('one-time 2-room bed bug chemical (105m) books 105m slot while routine pest stays 60m', () => {
+  test('one-time 2-room bed bug chemical (68m) books 75m slot while routine pest stays 60m', () => {
     const routineEst = {
       estimate_data: {
         oneTimeBreakdown: { items: [{ service: 'one_time_pest', name: 'One-Time Pest Control', price: 249 }] },
@@ -296,10 +300,10 @@ describe('slot sizing under GATE_SCHEDULING_CAPACITY=plan (61–120m exact ceil1
     const bedBug2Est = {
       estimate_data: {
         oneTimeBreakdown: { items: [{ service: 'bed_bug', name: 'Bed Bug Treatment', price: 795 }] },
-        engineResult: { lineItems: [{ service: 'bed_bug', rooms: 2, method: 'CHEMICAL', estimatedOnSiteMinutes: 105, price: 795 }] },
+        engineResult: { lineItems: [{ service: 'bed_bug', rooms: 2, method: 'CHEMICAL', estimatedOnSiteMinutes: 68, price: 795 }] },
       },
     };
-    expect(resolveEstimateSlotProfile(bedBug2Est, { serviceMode: 'one_time' }).durationMinutes).toBe(105);
+    expect(resolveEstimateSlotProfile(bedBug2Est, { serviceMode: 'one_time' }).durationMinutes).toBe(75);
   });
 
   test('recurring 1-acre lawn (91m) books 105m slot in plan mode while routine lawn stays 60m', () => {
@@ -517,12 +521,12 @@ describe('Codex Round 1 regressions (capacity=true catalog pass, authoritative c
       const bedBug2Est = {
         estimate_data: {
           oneTimeBreakdown: { items: [{ service: 'bed_bug', name: 'Bed Bug Treatment', price: 795 }] },
-          engineResult: { lineItems: [{ service: 'bed_bug', rooms: 2, method: 'CHEMICAL', estimatedOnSiteMinutes: 105, price: 795 }] },
+          engineResult: { lineItems: [{ service: 'bed_bug', rooms: 2, method: 'CHEMICAL', estimatedOnSiteMinutes: 68, price: 795 }] },
         },
       };
       const profile = await resolveCatalogSlotProfile(bedBug2Est, { serviceMode: 'one_time' });
-      expect(profile.durationMinutes).toBe(105);
-      expect(profile.services[0].durationMinutes).toBe(105);
+      expect(profile.durationMinutes).toBe(68);
+      expect(profile.services[0].durationMinutes).toBe(68);
 
       const bedBug1Est = {
         estimate_data: {
@@ -582,36 +586,36 @@ describe('Codex Round 1 regressions (capacity=true catalog pass, authoritative c
       services: { bedBug: { rooms: 2, method: 'CHEMICAL', severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' } },
     });
     const bedBug2Mapped = mapV1ToLegacyShape(bedBug2Engine);
-    expect(bedBug2Mapped.oneTime.specItems[0].estimatedOnSiteMinutes).toBe(105);
+    expect(bedBug2Mapped.oneTime.specItems[0].estimatedOnSiteMinutes).toBe(68);
     const mappedVerdict = evaluateMultiHourOfficeSchedule(
       { estimate_data: { result: bedBug2Mapped, engineResult: bedBug2Engine } },
       null,
       { serviceMode: 'one_time' },
     );
-    expect(mappedVerdict.onSiteMinutes).toBe(105);
+    expect(mappedVerdict.onSiteMinutes).toBe(68);
     expect(mappedVerdict.multiHourOfficeSchedule).toBe(false);
 
-    // 2. Revised 1-room -> 3-room bed bug in result beside stale 1-room engineResult -> 150m (>2h hold).
+    // 2. Revised 1-room -> 4-room bed bug in result beside stale 1-room engineResult -> 128m (>2h hold).
     const revisedUp = {
       estimate_data: {
         result: {
           oneTime: {
             items: [],
-            specItems: [{ service: 'bed_bug', name: 'Bed Bug Treatment', rooms: 3, estimatedOnSiteMinutes: 150, price: 1195 }],
+            specItems: [{ service: 'bed_bug', name: 'Bed Bug Treatment', rooms: 4, estimatedOnSiteMinutes: 128, price: 1195 }],
             total: 1195,
           },
-          specItems: [{ service: 'bed_bug', name: 'Bed Bug Treatment', rooms: 3, estimatedOnSiteMinutes: 150, price: 1195 }],
+          specItems: [{ service: 'bed_bug', name: 'Bed Bug Treatment', rooms: 4, estimatedOnSiteMinutes: 128, price: 1195 }],
         },
         engineResult: {
-          lineItems: [{ service: 'bed_bug', rooms: 1, method: 'CHEMICAL', estimatedOnSiteMinutes: 60, price: 450 }],
+          lineItems: [{ service: 'bed_bug', rooms: 1, method: 'CHEMICAL', estimatedOnSiteMinutes: 38, price: 450 }],
         },
       },
     };
     const upVerdict = evaluateMultiHourOfficeSchedule(revisedUp, null, { serviceMode: 'one_time' });
-    expect(upVerdict.onSiteMinutes).toBe(150);
+    expect(upVerdict.onSiteMinutes).toBe(128);
     expect(upVerdict.multiHourOfficeSchedule).toBe(true);
 
-    // 3. Revised 3-room -> 1-room bed bug in result beside stale 3-room engineResult -> 60m (no hold).
+    // 3. Revised 4-room -> 1-room bed bug in result beside stale 4-room engineResult -> 38m (no hold).
     const revisedDown = {
       estimate_data: {
         result: {
@@ -622,12 +626,12 @@ describe('Codex Round 1 regressions (capacity=true catalog pass, authoritative c
           },
         },
         engineResult: {
-          lineItems: [{ service: 'bed_bug', rooms: 3, method: 'CHEMICAL', estimatedOnSiteMinutes: 150, price: 1195 }],
+          lineItems: [{ service: 'bed_bug', rooms: 4, method: 'CHEMICAL', estimatedOnSiteMinutes: 128, price: 1195 }],
         },
       },
     };
     const downVerdict = evaluateMultiHourOfficeSchedule(revisedDown, null, { serviceMode: 'one_time' });
-    expect(downVerdict.onSiteMinutes).toBe(60);
+    expect(downVerdict.onSiteMinutes).toBe(38);
     expect(downVerdict.multiHourOfficeSchedule).toBe(false);
 
     // 4. SERVER-authoritative reprice replacing Bora-Care beside stale 3.3h engineResult -> never reads stale engineResult.
@@ -807,7 +811,7 @@ describe('Codex Round 3 regressions (synthetic primary one-time duration)', () =
       serviceZone: 'A',
       services: {
         pest: true,
-        bedBug: { rooms: 2, method: 'CHEMICAL', severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' },
+        bedBug: { rooms: 4, method: 'CHEMICAL', severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' },
       },
     });
     const pestLine = pestPlusBedBugEngine.lineItems.find((li) => li.service === 'pest_control');
@@ -822,13 +826,13 @@ describe('Codex Round 3 regressions (synthetic primary one-time duration)', () =
     const recurringVerdict = evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode: 'recurring' });
     expect(recurringVerdict.multiHourOfficeSchedule).toBe(false);
 
-    // One-time mode includes synthetic primary pest + 2-room bed bug (105m) -> > 120m hold!
+    // One-time mode includes synthetic primary pest + 4-room bed bug (128m) -> > 120m hold!
     const oneTimeVerdict = evaluateMultiHourOfficeSchedule(estimate, null, { serviceMode: 'one_time' });
-    expect(oneTimeVerdict.onSiteMinutes).toBe(pestMin + 105);
+    expect(oneTimeVerdict.onSiteMinutes).toBe(pestMin + 128);
     expect(oneTimeVerdict.multiHourOfficeSchedule).toBe(true);
 
-    // Smaller combo (pest + 1-room bed bug 60m = ~79m) stays self-bookable and reserves calibrated 90m slot in plan mode.
-    const pestPlus1RoomEngine = generateEstimate({
+    // Smaller combo (pest + 2-room bed bug 68m = ~87m) stays self-bookable and reserves calibrated 90m slot in plan mode.
+    const pestPlus2RoomEngine = generateEstimate({
       homeSqFt: 2000,
       footprint: 2000,
       lotSqFt: 10000,
@@ -837,19 +841,19 @@ describe('Codex Round 3 regressions (synthetic primary one-time duration)', () =
       serviceZone: 'A',
       services: {
         pest: true,
-        bedBug: { rooms: 1, method: 'CHEMICAL', severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' },
+        bedBug: { rooms: 2, method: 'CHEMICAL', severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' },
       },
     });
-    const mapped1Room = mapV1ToLegacyShape(pestPlus1RoomEngine);
-    const est1Room = {
+    const mapped2Room = mapV1ToLegacyShape(pestPlus2RoomEngine);
+    const est2Room = {
       show_one_time_option: true,
-      estimate_data: { result: mapped1Room, engineResult: pestPlus1RoomEngine },
+      estimate_data: { result: mapped2Room, engineResult: pestPlus2RoomEngine },
     };
-    const verdict1Room = evaluateMultiHourOfficeSchedule(est1Room, null, { serviceMode: 'one_time' });
-    expect(verdict1Room.onSiteMinutes).toBe(pestMin + 60);
-    expect(verdict1Room.multiHourOfficeSchedule).toBe(false);
-    expect(resolveEstimateSlotProfile(est1Room, { serviceMode: 'one_time' }).durationMinutes).toBe(
-      roundUpToQuarterHour(pestMin + 60),
+    const verdict2Room = evaluateMultiHourOfficeSchedule(est2Room, null, { serviceMode: 'one_time' });
+    expect(verdict2Room.onSiteMinutes).toBe(pestMin + 68);
+    expect(verdict2Room.multiHourOfficeSchedule).toBe(false);
+    expect(resolveEstimateSlotProfile(est2Room, { serviceMode: 'one_time' }).durationMinutes).toBe(
+      roundUpToQuarterHour(pestMin + 68),
     );
   });
 });
@@ -901,14 +905,14 @@ describe('Codex Round 4 regressions (non-combined recurring cutoff, exclusion ba
         roofStyle: 'barrel_tile',
         stories: 1,
       });
-      // 30 + 4*10 + 10*1.5 = 85m
-      expect(excl.estimatedOnSiteMinutes).toBe(85);
+      // 20 + 4*20 + 10*1.5 = 115m
+      expect(excl.estimatedOnSiteMinutes).toBe(115);
       const exclEst = {
         estimate_data: {
           oneTimeBreakdown: {
             items: [
-              { service: 'rodent_exclusion', name: 'Rodent Exclusion — Wire Mesh Points', price: 320, jobEstimatedOnSiteMinutes: 85 },
-              { service: 'rodent_exclusion', name: 'Barrel Tile Eave Closure', price: 250, jobEstimatedOnSiteMinutes: 85 },
+              { service: 'rodent_exclusion', name: 'Rodent Exclusion — Wire Mesh Points', price: 320, jobEstimatedOnSiteMinutes: 115 },
+              { service: 'rodent_exclusion', name: 'Barrel Tile Eave Closure', price: 250, jobEstimatedOnSiteMinutes: 115 },
             ],
           },
           engineResult: { lineItems: excl.lineItems },
@@ -916,7 +920,7 @@ describe('Codex Round 4 regressions (non-combined recurring cutoff, exclusion ba
       };
       const profile = await resolveCatalogSlotProfile(exclEst, { serviceMode: 'one_time' });
       expect(profile.services).toHaveLength(1);
-      expect(profile.durationMinutes).toBe(85);
+      expect(profile.durationMinutes).toBe(115);
     } finally {
       linkSpy.mockRestore();
       if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
@@ -1171,16 +1175,16 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
       roofStyle: 'barrel_tile',
       stories: 1,
     });
-    expect(excl.estimatedOnSiteMinutes).toBe(85);
+    expect(excl.estimatedOnSiteMinutes).toBe(115); // 20 + 4*20 + 10*1.5 = 115
     const exclEst = {
       id: 'est-excl-admin',
       onetime_total: excl.total,
       estimate_data: {
         oneTimeBreakdown: {
           items: [
-            { service: 'rodent_exclusion', name: 'Rodent Exclusion — Wire Mesh Points', price: 320, jobEstimatedOnSiteMinutes: 85 },
-            { service: 'rodent_exclusion', name: 'Barrel Tile Eave Closure', price: 395, jobEstimatedOnSiteMinutes: 85 },
-            { service: 'rodent_exclusion', name: 'Rodent Exclusion — Inspection', price: 150, jobEstimatedOnSiteMinutes: 85 },
+            { service: 'rodent_exclusion', name: 'Rodent Exclusion — Wire Mesh Points', price: 320, jobEstimatedOnSiteMinutes: 115 },
+            { service: 'rodent_exclusion', name: 'Barrel Tile Eave Closure', price: 395, jobEstimatedOnSiteMinutes: 115 },
+            { service: 'rodent_exclusion', name: 'Rodent Exclusion — Inspection', price: 150, jobEstimatedOnSiteMinutes: 115 },
           ],
         },
         engineResult: { lineItems: excl.lineItems },
@@ -1189,7 +1193,26 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
     const lines = adminCustomersPrivate.scheduleLinesFromEstimate(exclEst, serviceIndex);
     expect(lines).toHaveLength(3);
     expect(lines.map((l) => l.price)).toEqual(excl.lineItems.map((li) => li.price));
-    expect(lines.map((l) => l.duration)).toEqual([90, 0, 0]);
-    expect(lines.reduce((sum, l) => sum + (l.duration ?? 30), 0)).toBe(90);
+    expect(lines.map((l) => l.duration)).toEqual([120, 0, 0]);
+    expect(lines.reduce((sum, l) => sum + (l.duration ?? 30), 0)).toBe(120);
+  });
+
+  test('attaches read-only durationLaborReport on big-job quotes without mutating customer prices', () => {
+    const est = generateEstimate({
+      homeSqFt: 2200,
+      footprint: 2200,
+      lotSqFt: 8000,
+      stories: 1,
+      serviceZone: 'A',
+      services: { trenching: { perimeterLF: 200, concretePct: 25 } },
+    });
+    const trench = est.lineItems.find((li) => li.service === 'trenching');
+    expect(trench).toBeDefined();
+    expect(trench.estimatedOnSiteMinutes).toBe(240);
+    expect(trench.durationLaborReport).toBeDefined();
+    expect(trench.durationLaborReport.estimatedOnSiteMinutes).toBe(240);
+    expect(trench.durationLaborReport.estimatedDriveMinutes).toBe(12);
+    expect(trench.durationLaborReport.estimatedLaborCost).toBeGreaterThan(0);
+    expect(trench.durationLaborReport.estimatedGrossMargin).toBeGreaterThan(0);
   });
 });

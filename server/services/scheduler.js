@@ -11352,6 +11352,17 @@ function initScheduledJobs() {
   cron.schedule('22 7 1 * *', runMonthlyClosePacketTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('accounting-monthly-close-packet', runMonthlyClosePacketTick);
 
+  // =========================================================================
+  // MONTHLY, 1st at 7:27 AM ET — Read-only truck GPS vs planned-minutes drift
+  // check ($0, zero customer comms). Minute 27 unused elsewhere at 7 AM.
+  // =========================================================================
+  const runMonthlyServiceTimeGpsTick = () => runExclusive('service-time-gps-monthly', async () => {
+    const res = await require('./scheduling/service-time-gps-check').runMonthlyServiceTimeGpsCheck();
+    logger.info(`[service-time-gps-monthly] ${JSON.stringify(res)}`);
+  }).catch((err) => logger.error(`[service-time-gps-monthly] failed: ${err.message}`));
+  cron.schedule('27 7 1 * *', runMonthlyServiceTimeGpsTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('service-time-gps-monthly', runMonthlyServiceTimeGpsTick);
+
   // EVERY DAY at 6:05 PM ET — alert office if any completed free Waves Assessment
   // finished today with no sent quote ($0, zero customer comms).
   const runAssessmentUnquotedTick = () => runExclusive('assessment-unquoted-alarm', () => (

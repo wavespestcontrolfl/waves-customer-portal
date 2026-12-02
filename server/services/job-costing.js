@@ -68,6 +68,7 @@ const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-unit
 const { calculateInventoryCost } = require('./inventory-cost');
 const { storedThousandths } = require('./flagged-product-lines');
 const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('./labor-rate');
+const { SERVICE_TIME_STANDARDS, isSecondStopFollowUp } = require('./scheduling/service-time-standards');
 // GATE_STAMPED_ZERO_FREE (owner ruling 2026-09-28): read at call time through
 // billing-lane's one resolver (lazy, so no require cycle).
 const stampedZeroFreeLive = () => require('./billing-lane').stampedZeroFreeLive();
@@ -94,28 +95,39 @@ const ARRIVAL_EVENT_TOLERANCE_MS = 5 * 60000;
 // (bed bugs, exclusions, installations, trenching, Bora-Care, pre-slab, non-WDO inspections) keep
 // measured time. A measured result over staleSpanMinutes is a stale span and books the visit's
 // scheduled estimate instead.
+const BIG_JOB_MIN_MEASURED_MINUTES = 10;
+const BIG_JOB_MAX_MULTIPLIER_MIN_CAP = 120;
+const BIG_JOB_MAX_ESTIMATE_MULTIPLIER = 2;
+
 const JOB_COST_STANDARD = Object.freeze({
   specialtyRules: Object.freeze([
-    Object.freeze({ pattern: /mosquito.*misting.*refill|misting.*refill/i, minutes: 20 }),
-    Object.freeze({ pattern: /mosquito.*misting.*(?:plan|service|maint)/i, minutes: 25 }),
-    Object.freeze({ pattern: /mosquito/i, minutes: 30 }),
-    Object.freeze({ pattern: /palm\s*(?:injection|treatment)/i, minutes: 30 }),
-    Object.freeze({ pattern: /tree\s*(?:&|and)\s*shrub/i, minutes: 30 }),
-    Object.freeze({ pattern: /\bwdo\b.*inspection|wood[- ]destroying.*inspection|\bwdo_inspection\b/i, minutes: 35 }),
-    Object.freeze({ pattern: /\b(?:wasp|bee|hornet|yellow\s*jacket|stinging)\b/i, minutes: 30 }),
-    Object.freeze({ pattern: /german\s*(?:cock)?roach/i, minutes: 45 }),
-    Object.freeze({ pattern: /cockroach|\broach\b/i, minutes: 40 }),
-    Object.freeze({ pattern: /rodent.*trap.*(?:check|follow[- ]?up)|\btrap\s*check\b/i, minutes: 20 }),
-    Object.freeze({ pattern: /rodent.*trap/i, minutes: 45 }),
-    Object.freeze({ pattern: /rodent.*(?:bait|station|monitor)/i, minutes: 20 }),
-    Object.freeze({ pattern: /termite.*(?:bait|station|monitor)/i, minutes: 30 }),
-    Object.freeze({ pattern: /\bflea\b|\btick\b/i, minutes: 45 }),
-    Object.freeze({ pattern: /dead\s*(?:animal|rodent|wildlife)/i, minutes: 45 }),
-    Object.freeze({ pattern: /waves\s*assessment/i, minutes: 30 }),
+    Object.freeze({ pattern: /mosquito.*misting.*refill|misting.*refill/i, minutes: SERVICE_TIME_STANDARDS.mistingRefill.workMinutes }),
+    Object.freeze({ pattern: /mosquito.*misting.*(?:plan|service|maint)/i, minutes: SERVICE_TIME_STANDARDS.mistingServicePlan.workMinutes }),
+    Object.freeze({ pattern: /mosquito/i, minutes: SERVICE_TIME_STANDARDS.mosquito.workMinutes }),
+    Object.freeze({ pattern: /palm\s*(?:injection|treatment)/i, minutes: SERVICE_TIME_STANDARDS.palm.workMinutes }),
+    Object.freeze({ pattern: /tree\s*(?:&|and)\s*shrub/i, minutes: SERVICE_TIME_STANDARDS.treeShrub.workMinutes }),
+    Object.freeze({ pattern: /\bwdo\b.*inspection|wood[- ]destroying.*inspection|\bwdo_inspection\b/i, minutes: SERVICE_TIME_STANDARDS.wdoInspection.workMinutes }),
+    Object.freeze({ pattern: /\b(?:wasp|bee|hornet|yellow\s*jacket|stinging)\b/i, minutes: SERVICE_TIME_STANDARDS.stingingInsect.workMinutes }),
+    Object.freeze({ pattern: /german\s*(?:cock)?roach/i, minutes: SERVICE_TIME_STANDARDS.germanRoach.workMinutes, followUpMinutes: SERVICE_TIME_STANDARDS.germanRoachFollowUp.workMinutes }),
+    Object.freeze({ pattern: /cockroach|\broach\b/i, minutes: SERVICE_TIME_STANDARDS.cockroach.workMinutes, followUpMinutes: SERVICE_TIME_STANDARDS.cockroachFollowUp.workMinutes }),
+    Object.freeze({ pattern: /rodent.*trap.*(?:check|follow[- ]?up)|\btrap\s*check\b/i, minutes: SERVICE_TIME_STANDARDS.rodentCheck.workMinutes }),
+    Object.freeze({ pattern: /rodent.*trap/i, minutes: SERVICE_TIME_STANDARDS.rodentTrapping.workMinutes }),
+    Object.freeze({ pattern: /rodent.*(?:bait|station|monitor)/i, minutes: SERVICE_TIME_STANDARDS.rodentCheck.workMinutes }),
+    Object.freeze({ pattern: /termite.*(?:bait|station|monitor)/i, minutes: SERVICE_TIME_STANDARDS.rodentTermite.workMinutes }),
+    Object.freeze({ pattern: /\bflea\b|\btick\b/i, minutes: SERVICE_TIME_STANDARDS.fleaTick.workMinutes, followUpMinutes: SERVICE_TIME_STANDARDS.fleaTickFollowUp.workMinutes }),
+    Object.freeze({ pattern: /dead\s*(?:animal|rodent|wildlife)/i, minutes: SERVICE_TIME_STANDARDS.deadAnimal.workMinutes }),
+    Object.freeze({ pattern: /waves\s*assessment/i, minutes: SERVICE_TIME_STANDARDS.assessment.workMinutes }),
   ]),
   rules: Object.freeze([
-    Object.freeze({ pattern: /lawn care/i, minutes: 20 }),
-    Object.freeze({ pattern: /pest control/i, minutes: 25 }),
+    Object.freeze({ pattern: /lawn.*(?:re-?service|spot|fire\s*ant)/i, minutes: SERVICE_TIME_STANDARDS.lawnSpot.workMinutes }),
+    Object.freeze({ pattern: /^(?!.*fertiliz).*lawn.*weed/i, minutes: SERVICE_TIME_STANDARDS.lawnSpot.workMinutes }),
+    Object.freeze({ pattern: /lawn care|lawn.*fertiliz/i, minutes: SERVICE_TIME_STANDARDS.recurringLawn.workMinutes }),
+    Object.freeze({ pattern: /pest.*re-?service|\bpest\s+re-?service\b/i, minutes: SERVICE_TIME_STANDARDS.pestReService.workMinutes }),
+    Object.freeze({ pattern: /(?:bi[- ]?monthly|every\s*(?:2|two)\s*months|every\s*other\s*month).*pest|pest.*(?:bi[- ]?monthly|every\s*(?:2|two)\s*months|every\s*other\s*month)/i, minutes: SERVICE_TIME_STANDARDS.biMonthlyPest.workMinutes }),
+    Object.freeze({ pattern: /monthly.*pest/i, minutes: SERVICE_TIME_STANDARDS.monthlyPest.workMinutes }),
+    Object.freeze({ pattern: /one[- ]?time.*pest/i, minutes: SERVICE_TIME_STANDARDS.oneTimePest.workMinutes }),
+    Object.freeze({ pattern: /semi[- ]?annual.*pest/i, minutes: SERVICE_TIME_STANDARDS.semiannualPest.workMinutes }),
+    Object.freeze({ pattern: /pest control/i, minutes: SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes }),
   ]),
   excluded: /bed ?bug|\bexclusion\b|\bsanitation\b|\battic\b|\bcleanup\b|rodent.*cleanout|\binstall(?:ation)?\b|\bsetup\b|trench|bora[- ]?care|pre[- ]?slab/i,
   coreExcluded: /cockroach|roach|rodent|termite|mosquito|bed ?bug|flea|wasp|bee|wildlife|exclusion|inspection/i,
@@ -232,14 +244,18 @@ function techCostRatesOn() {
   }
 }
 
-// The standard on-job minutes for a service type name, or null when none applies.
-function standardLaborMinutesFor(serviceType) {
-  const name = String(serviceType || '');
+// The standard on-job minutes for a service type name (or visit row), or null when none applies.
+function standardLaborMinutesFor(svcOrType) {
+  const isRow = svcOrType && typeof svcOrType === 'object';
+  const name = String(isRow ? (svcOrType.service_type || '') : (svcOrType || ''));
   if (JOB_COST_STANDARD.excluded.test(name)) return null;
   if (/\binspection\b/i.test(name) && !/\bwdo\b|wood[- ]destroying/i.test(name)) return null;
+  const secondStop = isSecondStopFollowUp(svcOrType);
   const specialty = JOB_COST_STANDARD.specialtyRules.find((r) => r.pattern.test(name));
-  if (specialty) return specialty.minutes;
+  if (specialty) return secondStop && specialty.followUpMinutes ? specialty.followUpMinutes : specialty.minutes;
   if (JOB_COST_STANDARD.coreExcluded.test(name)) return null;
+  if (isRow && svcOrType.is_callback === true && /lawn/i.test(name)) return SERVICE_TIME_STANDARDS.lawnSpot.workMinutes;
+  if (isRow && svcOrType.is_callback === true && /pest/i.test(name)) return SERVICE_TIME_STANDARDS.pestReService.workMinutes;
   const rule = JOB_COST_STANDARD.rules.find((r) => r.pattern.test(name));
   return rule ? rule.minutes : null;
 }
@@ -776,23 +792,52 @@ function isFlaggedLedgerRow(flagged, row) {
       && stored != null && storedThousandths(d.amount) === stored));
 }
 
-// Standard labor (owner ruling 2026-10-31), applied to the measured result of
-// calcLaborCost. Order: an admin time-on-site correction (overrideLaborMinutes, resolved by the caller) wins;
-// else the standard for the service type of a completed visit, which replaces measured time, time entries,
-// backfill minutes and a combined-closeout allocation; else the measured result, where one over the
-// stale-span limit books the scheduled estimate (else 0). Pure: no I/O.
-function applyStandardLabor(measured, { svc, rate, overrideLaborMinutes, estimatedLaborMinutes }) {
+function guardBigJobMeasuredMinutes(svc, measuredMinutes, estimated) {
+  if (measuredMinutes > JOB_COST_STANDARD.staleSpanMinutes) {
+    logger.warn(`[job-costing] ${svc.id} — measured span over ${JOB_COST_STANDARD.staleSpanMinutes} minutes; costing the scheduled estimate`);
+    return estimated;
+  }
+  if (svc.status === 'completed' && estimated > 0) {
+    if (measuredMinutes > 0 && measuredMinutes < BIG_JOB_MIN_MEASURED_MINUTES && estimated >= BIG_JOB_MIN_MEASURED_MINUTES) {
+      logger.warn(`[job-costing] ${svc.id} — measured span under ${BIG_JOB_MIN_MEASURED_MINUTES} minutes on variable-duration job; costing the scheduled estimate`);
+      return estimated;
+    }
+    const maxPlausible = Math.max(BIG_JOB_MAX_MULTIPLIER_MIN_CAP, estimated * BIG_JOB_MAX_ESTIMATE_MULTIPLIER);
+    if (measuredMinutes > maxPlausible) {
+      logger.warn(`[job-costing] ${svc.id} — measured span (${measuredMinutes}m) over 2x scheduled estimate (${estimated}m); costing the scheduled estimate`);
+      return estimated;
+    }
+  }
+  return null;
+}
+
+// Standard labor (owner ruling 2026-10-31; clock-span guard 2026-12-02), applied to the measured result of
+// calcLaborCost. Order: an admin time-on-site correction (overrideLaborMinutes) wins; then the standard for
+// the service type of a completed visit; then explicit combined-packet allocations or backdated operator-entered
+// minutes stay untouched; else a clock-derived span outside (<10m, >max(120m, 2x estimate), or >staleSpanMinutes)
+// falls back to the scheduled estimate (else 0). Pure: no I/O.
+function applyStandardLabor(measured, {
+  svc,
+  rate,
+  overrideLaborMinutes,
+  estimatedLaborMinutes,
+  allocatedLaborMinutes,
+  untrustedLifecycleSpan = false,
+  explicitLaborMinutes = null,
+}) {
   const override = Number(overrideLaborMinutes);
   if (Number.isFinite(override) && override > 0) return measured;
   const priced = (minutes, laborEstimated) => ({
     laborMinutes: minutes, laborHours: minutes / 60, laborCost: round2((minutes / 60) * rate), laborEstimated,
   });
-  const standard = svc.status === 'completed' ? standardLaborMinutesFor(svc.service_type) : null;
+  const standard = svc.status === 'completed' ? standardLaborMinutesFor(svc) : null;
   if (standard != null) return priced(standard, false);
-  if (measured.laborMinutes <= JOB_COST_STANDARD.staleSpanMinutes) return measured;
+  if (allocatedLaborMinutes !== undefined) return measured;
+  const explicit = Number(explicitLaborMinutes);
+  if (untrustedLifecycleSpan && Number.isFinite(explicit) && explicit > 0) return measured;
   const estimated = Math.round(Number(estimatedLaborMinutes)) || 0;
-  logger.warn(`[job-costing] ${svc.id} — measured span over ${JOB_COST_STANDARD.staleSpanMinutes} minutes; costing the scheduled estimate`);
-  return priced(estimated, estimated > 0);
+  const guarded = guardBigJobMeasuredMinutes(svc, measured.laborMinutes, estimated);
+  return guarded != null ? priced(guarded, guarded > 0) : measured;
 }
 
 // `structuredNotes` is the visit's service record notes as the caller already loaded them (object or JSON text): no second read.
@@ -1104,7 +1149,15 @@ async function calculateJobCost(scheduledServiceId, db, {
   );
   const {
     laborCost: baseLaborCost, laborHours, laborEstimated, laborMinutes,
-  } = applyStandardLabor(measuredLabor, { svc, rate: laborRate, overrideLaborMinutes, estimatedLaborMinutes });
+  } = applyStandardLabor(measuredLabor, {
+    svc,
+    rate: laborRate,
+    overrideLaborMinutes,
+    estimatedLaborMinutes,
+    allocatedLaborMinutes,
+    untrustedLifecycleSpan,
+    explicitLaborMinutes,
+  });
   const { productsCost, breakdown } = record?.id
     ? await calcProductsCost(db, record.id, record.structured_notes)
     : { productsCost: 0, breakdown: [] };
