@@ -63,11 +63,11 @@ function git(cwd, args) {
 function runHook({ cwd = work, env = {}, pushes, timeout } = {}) {
   const tuples = pushes || [['refs/heads/feature', sha, 'refs/heads/feature']];
   const base = cleanEnv();
-  for (const key of ['SKIP_CODEX_REVIEW', 'CODEX_REVIEW_ROUND_LOG', 'CODEX_REVIEW_BASE', 'CODEX_REVIEW_MAX_DIFF_BYTES', 'CODEX_REVIEW_BLOCK_ROUNDS', 'CODEX_REVIEW_EFFORT', 'CODEX_REVIEW_CACHE']) delete base[key];
+  for (const key of ['SKIP_CODEX_REVIEW', 'CODEX_REVIEW_SCOPE', 'CODEX_REVIEW_ROUND_LOG', 'CODEX_REVIEW_BASE', 'CODEX_REVIEW_MAX_DIFF_BYTES', 'CODEX_REVIEW_BLOCK_ROUNDS', 'CODEX_REVIEW_EFFORT', 'CODEX_REVIEW_CACHE']) delete base[key];
   const result = spawnSync('bash', [HOOK, 'origin', 'unused-url'], {
     cwd, encoding: 'utf8', timeout,
     input: tuples.map(([localRef, localSha, remoteRef]) => `${localRef} ${localSha} ${remoteRef} ${ZERO}\n`).join(''),
-    env: { ...base, PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`, SKIP_CLAUDE_FALLBACK: '1', FAKE_CODEX_VERDICT: CLEAN, ...env },
+    env: { ...base, PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`, SKIP_CLAUDE_FALLBACK: '1', CODEX_REVIEW_SCOPE: 'all', FAKE_CODEX_VERDICT: CLEAN, ...env },
   });
   return { status: result.status, stderr: String(result.stderr || ''), timedOut: Boolean(result.error && result.error.code === 'ETIMEDOUT') };
 }
@@ -612,4 +612,14 @@ describe('pre-push round log', () => {
     }
     expect(fs.readFileSync(target, 'utf8')).toBe('untouched\n');
   }, 240000);
+
+  test('CODEX_REVIEW_SCOPE=high-risk skips local CLI audit on a low-risk diff without logging a round', () => {
+    const argsLog = path.join(root, 'scope-codex-args.log');
+    fs.rmSync(argsLog, { force: true });
+    const run = runHook({ env: { CODEX_REVIEW_SCOPE: 'high-risk', FAKE_CODEX_ARGS_LOG: argsLog } });
+    expect(run.status).toBe(0);
+    expect(run.stderr).toContain('low-risk diff');
+    expect(fs.existsSync(argsLog)).toBe(false);
+    expect(rounds()).toEqual([]);
+  }, 120000);
 });
