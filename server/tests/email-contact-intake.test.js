@@ -99,70 +99,70 @@ function setupDb({ firstResults = {}, limitResults = {}, updateResults = {} } = 
   return state;
 }
 
-const VALID_YAHOO_AUTH = 'mx.google.com; dkim=pass header.i=@yahoo.com header.s=s2048; spf=pass smtp.mailfrom=glasskathleena@yahoo.com; dmarc=pass header.from=yahoo.com';
-const VALID_EXAMPLE_AUTH = 'mx.google.com; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=jane@example.com; dmarc=pass header.from=example.com';
+const VALID_EXAMPLE_NET_AUTH = 'mx.google.com; dkim=pass header.i=@example.net header.s=s2048; spf=pass smtp.mailfrom=alex.rivera@example.net; dmarc=pass header.from=example.net';
+const VALID_EXAMPLE_COM_AUTH = 'mx.google.com; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=jane@example.com; dmarc=pass header.from=example.com';
 
 describe('email-contact-intake parsers', () => {
   test('parseExtractedPhones splits multi-phone strings with labels and normalizes to E.164', () => {
-    expect(parseExtractedPhones('810-343-1056 (Kathy); 941-203-2279 (Brooks)')).toEqual([
-      { phone: '+18103431056', label: 'Kathy' },
-      { phone: '+19412032279', label: 'Brooks' },
+    expect(parseExtractedPhones('810-555-0101 (Alex); 941-555-0102 (Jordan)')).toEqual([
+      { phone: '+18105550101', label: 'Alex' },
+      { phone: '+19415550102', label: 'Jordan' },
     ]);
-    expect(parseExtractedPhones('256-962-9988 (Samuel); 205-420-9630 (Alec)')).toEqual([
-      { phone: '+12569629988', label: 'Samuel' },
-      { phone: '+12054209630', label: 'Alec' },
+    expect(parseExtractedPhones('256-555-0111 (Sam); 205-555-0112 (Robin)')).toEqual([
+      { phone: '+12565550111', label: 'Sam' },
+      { phone: '+12055550112', label: 'Robin' },
     ]);
-    expect(parseExtractedPhones('(941) 290-1772; (941) 713-6512')).toEqual([
-      { phone: '+19412901772', label: null },
-      { phone: '+19417136512', label: null },
+    expect(parseExtractedPhones('(941) 555-0121; (941) 555-0122')).toEqual([
+      { phone: '+19415550121', label: null },
+      { phone: '+19415550122', label: null },
     ]);
-    expect(parseExtractedPhones('Kathy: 810-343-1056, Brooks: 941-203-2279')).toEqual([
-      { phone: '+18103431056', label: 'Kathy' },
-      { phone: '+19412032279', label: 'Brooks' },
+    expect(parseExtractedPhones('Alex: 810-555-0101, Jordan: 941-555-0102')).toEqual([
+      { phone: '+18105550101', label: 'Alex' },
+      { phone: '+19415550102', label: 'Jordan' },
     ]);
-    expect(extractedPhoneLast10s('810-343-1056 (Kathy); 941-203-2279 (Brooks)')).toEqual([
-      '8103431056',
-      '9412032279',
+    expect(extractedPhoneLast10s('810-555-0101 (Alex); 941-555-0102 (Jordan)')).toEqual([
+      '8105550101',
+      '9415550102',
     ]);
   });
 
   test('parseExtractedPhones ignores generic labels, extensions, order IDs, impossible NANP, and Waves own lines', () => {
-    expect(parseExtractedPhones('941-555-1234 (cell); 941-555-2222 ext 104')).toEqual([
-      { phone: '+19415551234', label: null },
-      { phone: '+19415552222', label: null },
+    expect(parseExtractedPhones('941-555-0131 (cell); 941-555-0132 ext 104')).toEqual([
+      { phone: '+19415550131', label: null },
+      { phone: '+19415550132', label: null },
     ]);
-    expect(parseExtractedPhones('810-343-1056, or 941-203-2279')).toEqual([
-      { phone: '+18103431056', label: null },
-      { phone: '+19412032279', label: null },
+    expect(parseExtractedPhones('810-555-0101, or 941-555-0102')).toEqual([
+      { phone: '+18105550101', label: null },
+      { phone: '+19415550102', label: null },
     ]);
-    expect(parseExtractedPhones('19415551234')).toEqual([{ phone: '+19415551234', label: null }]);
-    expect(parseExtractedPhones('Order 941555123499')).toEqual([]);
-    expect(parseExtractedPhones('(941) 297-5749; 941-555-4321')).toEqual([
-      { phone: '+19415554321', label: null },
+    expect(parseExtractedPhones('19415550133')).toEqual([{ phone: '+19415550133', label: null }]);
+    expect(parseExtractedPhones('Order 941555013399')).toEqual([]);
+    expect(parseExtractedPhones('(941) 297-5749; 941-555-0134')).toEqual([
+      { phone: '+19415550134', label: null },
     ]);
-    expect(parseExtractedPhones('120-555-1234; +44 20 7946 0958')).toEqual([
+    expect(parseExtractedPhones('120-555-0135; +44 20 7946 0958')).toEqual([
       { phone: '+442079460958', label: null },
     ]);
-    expect(parseExtractedPhones('(941) 555-1234; +1 941-555-1234')).toEqual([
-      { phone: '+19415551234', label: null },
+    expect(parseExtractedPhones('(941) 555-0136; +1 941-555-0136')).toEqual([
+      { phone: '+19415550136', label: null },
     ]);
   });
 
   test('parseExtractedPersonName keeps role notes and secondary contacts out of last_name', () => {
-    expect(parseExtractedPersonName('Billy Walker (assistant to homeowner Kunal Singh)')).toEqual({
-      firstName: 'Billy',
-      lastName: 'Walker',
-      note: 'assistant to homeowner Kunal Singh',
+    expect(parseExtractedPersonName('Casey Morgan (assistant to homeowner Pat Quinn)')).toEqual({
+      firstName: 'Casey',
+      lastName: 'Morgan',
+      note: 'assistant to homeowner Pat Quinn',
     });
-    expect(parseExtractedPersonName('Kathy (Kathleen) Glass')).toEqual({
-      firstName: 'Kathy',
-      lastName: 'Glass',
+    expect(parseExtractedPersonName('Alex (Alexander) Rivera')).toEqual({
+      firstName: 'Alex',
+      lastName: 'Rivera',
       note: null,
     });
-    expect(parseExtractedPersonName('Samuel Calligaris (PE); primary contact Alec Marsch (Property Manager)')).toEqual({
-      firstName: 'Samuel',
-      lastName: 'Calligaris',
-      note: 'PE; primary contact Alec Marsch (Property Manager)',
+    expect(parseExtractedPersonName('Sam Ellis (PE); primary contact Robin Park (Property Manager)')).toEqual({
+      firstName: 'Sam',
+      lastName: 'Ellis',
+      note: 'PE; primary contact Robin Park (Property Manager)',
     });
     expect(parseExtractedPersonName('(homeowner)', 'Jane Doe')).toEqual({
       firstName: 'Jane',
@@ -172,16 +172,16 @@ describe('email-contact-intake parsers', () => {
   });
 
   test('parseExtractedAddressFields structures street/city/state/zip without polluting street with city-only or bare zip', () => {
-    expect(parseExtractedAddressFields('9110 Erie Ln, Parrish 34219', parseExtractedAddress)).toEqual({
-      address: '9110 Erie Ln',
+    expect(parseExtractedAddressFields('9110 Maple Ln, Parrish 34219', parseExtractedAddress)).toEqual({
+      address: '9110 Maple Ln',
       city: 'Parrish',
       state: null,
       zip: '34219',
     });
     expect(
-      parseExtractedAddressFields('15250 Clearlake Ave, Lakewood Ranch, FL 34211 (Waterside neighborhood)', parseExtractedAddress)
+      parseExtractedAddressFields('15250 Palmwood Ave, Lakewood Ranch, FL 34211 (Example Village)', parseExtractedAddress)
     ).toEqual({
-      address: '15250 Clearlake Ave',
+      address: '15250 Palmwood Ave',
       city: 'Lakewood Ranch',
       state: 'FL',
       zip: '34211',
@@ -216,8 +216,8 @@ describe('email-contact-intake parsers', () => {
       state: null,
       zip: null,
     });
-    expect(parseExtractedAddressFields('11918 Seabrook', parseExtractedAddress)).toEqual({
-      address: '11918 Seabrook',
+    expect(parseExtractedAddressFields('11918 Bayview Dr', parseExtractedAddress)).toEqual({
+      address: '11918 Bayview Dr',
       city: null,
       state: null,
       zip: null,
@@ -231,36 +231,61 @@ describe('email-contact-intake parsers', () => {
   });
 
   test('pickSecondaryContact requires a primary phone and skips numbers already stored on the account', () => {
-    const phones = parseExtractedPhones('810-343-1056 (Kathy); 941-203-2279 (Brooks)');
+    const phones = parseExtractedPhones('810-555-0101 (Alex); 941-555-0102 (Jordan)');
     expect(pickSecondaryContact(phones, null, null)).toBeNull();
-    expect(pickSecondaryContact(phones, '+18103431056', null)).toEqual({
-      phone: '+19412032279',
-      name: 'Brooks',
+    expect(pickSecondaryContact(phones, '+18105550101', null)).toEqual({
+      phone: '+19415550102',
+      name: 'Jordan',
     });
-    expect(pickSecondaryContact(phones, '+18103431056', null, ['(941) 203-2279'])).toBeNull();
-    expect(pickSecondaryContact(phones, '+18103431056', '+19415550000')).toBeNull();
+    expect(pickSecondaryContact(phones, '+18105550101', null, ['(941) 555-0102'])).toBeNull();
+    expect(pickSecondaryContact(phones, '+18105550101', '+19415550199')).toBeNull();
   });
 
-  test('buildLeadBackfillPatch fills only blank fields and refuses mismatched city/zip', () => {
-    const phones = parseExtractedPhones('810-343-1056 (Kathy); 941-203-2279 (Brooks)');
-    const addr = parseExtractedAddressFields('9110 Erie Ln, Parrish 34219', parseExtractedAddress);
+  test('buildLeadBackfillPatch fills only blank fields and requires matching normalized street identity', () => {
+    const phones = parseExtractedPhones('810-555-0101 (Alex); 941-555-0102 (Jordan)');
+    const addr = parseExtractedAddressFields('9110 Maple Ln, Parrish 34219', parseExtractedAddress);
     const patch = buildLeadBackfillPatch(
       { phone: null, address: null, city: null, zip: null, extracted_data: null },
       { phones, address: addr },
     );
     expect(patch).toEqual({
-      phone: '+18103431056',
-      address: '9110 Erie Ln',
+      phone: '+18105550101',
+      address: '9110 Maple Ln',
       city: 'Parrish',
       zip: '34219',
-      extracted_data: JSON.stringify({ secondary_contact: { phone: '+19412032279', name: 'Brooks' } }),
+      extracted_data: JSON.stringify({ secondary_contact: { phone: '+19415550102', name: 'Jordan' } }),
     });
 
+    // Different city refuses to splice street/zip onto existing city.
     const conflictPatch = buildLeadBackfillPatch(
-      { phone: '+18103431056', address: null, city: 'Sarasota', zip: null, extracted_data: null },
+      { phone: '+18105550101', address: null, city: 'Sarasota', zip: null, extracted_data: null },
       { phones: [phones[0]], address: addr },
     );
     expect(conflictPatch).toEqual({});
+
+    // Same house number on a DIFFERENT street never copies locality fields.
+    const differentStreetAddr = parseExtractedAddressFields('123 Oak Ave, Sarasota, FL 34236', parseExtractedAddress);
+    const differentStreetPatch = buildLeadBackfillPatch(
+      { phone: '+18105550101', address: '123 Main St', city: null, zip: null, extracted_data: null },
+      { phones: [phones[0]], address: differentStreetAddr },
+    );
+    expect(differentStreetPatch).toEqual({});
+
+    // Same street with long/short suffix variation matches and backfills blank locality fields.
+    const sameStreetLongSuffix = parseExtractedAddressFields('123 Main Street, Sarasota, FL 34236', parseExtractedAddress);
+    const sameStreetPatch = buildLeadBackfillPatch(
+      { phone: '+18105550101', address: '123 Main St', city: null, zip: null, extracted_data: null },
+      { phones: [phones[0]], address: sameStreetLongSuffix },
+    );
+    expect(sameStreetPatch).toEqual({ city: 'Sarasota', zip: '34236' });
+
+    // Different apartment unit on the same street never backfills locality fields.
+    const differentUnitAddr = parseExtractedAddressFields('123 Main St, Apt 9, Sarasota, FL 34236', parseExtractedAddress);
+    const differentUnitPatch = buildLeadBackfillPatch(
+      { phone: '+18105550101', address: '123 Main St, Apt 4', city: null, zip: null, extracted_data: null },
+      { phones: [phones[0]], address: differentUnitAddr },
+    );
+    expect(differentUnitPatch).toEqual({});
   });
 });
 
@@ -279,9 +304,9 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
         id: 'email-10',
         gmail_id: 'g-10',
         gmail_thread_id: 't-10',
-        from_address: 'billy@example.com',
-        from_name: 'Billy Walker',
-        subject: 'Pest quote for Waterside home',
+        from_address: 'casey.morgan@example.com',
+        from_name: 'Casey Morgan',
+        subject: 'Pest quote for home',
         received_at: new Date('2026-12-01T18:00:00Z'),
       },
       {
@@ -289,10 +314,10 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
         confidence: 0.96,
         summary: 'Assistant requesting quote',
         extracted: {
-          person_name: 'Billy Walker (assistant to homeowner Kunal Singh)',
-          email: 'billy@example.com',
-          phone: '810-343-1056 (Billy); 941-203-2279 (Kunal)',
-          address: '15250 Clearlake Ave, Lakewood Ranch, FL 34211 (Waterside neighborhood)',
+          person_name: 'Casey Morgan (assistant to homeowner Pat Quinn)',
+          email: 'casey.morgan@example.com',
+          phone: '810-555-0101 (Casey); 941-555-0102 (Pat)',
+          address: '15250 Palmwood Ave, Lakewood Ranch, FL 34211 (Example Village)',
           service_interest: 'general pest control',
         },
       },
@@ -301,17 +326,17 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
     expect(result.action).toBe('lead_created');
     const [leadInsert] = state.inserts.filter((i) => i.table === 'leads');
     expect(leadInsert.row).toMatchObject({
-      first_name: 'Billy',
-      last_name: 'Walker',
-      email: 'billy@example.com',
-      phone: '+18103431056',
-      address: '15250 Clearlake Ave',
+      first_name: 'Casey',
+      last_name: 'Morgan',
+      email: 'casey.morgan@example.com',
+      phone: '+18105550101',
+      address: '15250 Palmwood Ave',
       city: 'Lakewood Ranch',
       zip: '34211',
     });
     expect(JSON.parse(leadInsert.row.extracted_data)).toEqual({
-      secondary_contact: { phone: '+19412032279', name: 'Kunal' },
-      name_note: 'assistant to homeowner Kunal Singh',
+      secondary_contact: { phone: '+19415550102', name: 'Pat' },
+      name_note: 'assistant to homeowner Pat Quinn',
     });
   });
 
@@ -342,35 +367,83 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
   test('multi-phone inquiry matches existing customer across all extracted phones (primary and secondary_phone)', async () => {
     const state = setupDb({
       firstResults: {
-        customers: [null, { id: 'cust-kathy' }],
+        customers: [null, { id: 'cust-alex' }],
       },
     });
     const result = await handleLeadInquiry(
       {
         id: 'email-12',
         from_address: 'newaddr@example.com',
-        from_name: 'Kathy',
-        subject: 'Drywood termites',
+        from_name: 'Alex',
+        subject: 'Termite inspection',
         received_at: new Date('2026-12-01T18:00:00Z'),
       },
       {
         category: 'lead_inquiry',
         confidence: 0.95,
         extracted: {
-          phone: '810-343-1056 (Kathy); 941-203-2279 (Brooks)',
-          address: '9110 Erie Ln, Parrish 34219',
+          phone: '810-555-0101 (Alex); 941-555-0102 (Jordan)',
+          address: '9110 Maple Ln, Parrish 34219',
         },
       },
     );
 
-    expect(result).toEqual({ action: 'skipped_existing_customer', customerId: 'cust-kathy' });
+    expect(result).toEqual({ action: 'skipped_existing_customer', customerId: 'cust-alex' });
     const customerPhoneRaws = state.raws.filter(
       (r) => r.table === 'customers' && String(r.sql).includes('RIGHT(')
     );
     expect(customerPhoneRaws.length).toBeGreaterThanOrEqual(2);
-    expect(customerPhoneRaws[0].bindings).toEqual(['8103431056', '9412032279']);
+    expect(customerPhoneRaws[0].bindings).toEqual(['8105550101', '9415550102']);
     expect(customerPhoneRaws[1].sql).toContain('secondary_phone');
-    expect(customerPhoneRaws[1].bindings).toEqual(['8103431056', '9412032279']);
+    expect(customerPhoneRaws[1].bindings).toEqual(['8105550101', '9415550102']);
+  });
+
+  test('follow-up linked to open lead preserves ALL extracted phones for the quote-draft customer guard', async () => {
+    process.env.GATE_EMAIL_QUOTE_DRAFTS = 'true';
+    const existingLead = {
+      id: 'lead-60',
+      email: 'prospect@example.com',
+      phone: null,
+      address: null,
+      city: null,
+      zip: null,
+      customer_id: null,
+    };
+    const state = setupDb({
+      firstResults: {
+        leads: [existingLead, existingLead],
+        lead_activities: [null],
+        // Follow-up customer guard: email lookup misses, multi-phone lookup hits live customer on the 2nd phone.
+        customers: [null, { id: 'cust-live-second-phone' }],
+      },
+    });
+
+    const result = await handleLeadInquiry(
+      {
+        id: 'email-60',
+        from_address: 'prospect@example.com',
+        from_name: 'Prospect',
+        received_at: new Date('2026-12-01T18:00:00Z'),
+      },
+      {
+        category: 'lead_inquiry',
+        confidence: 0.95,
+        extracted: {
+          email: 'prospect@example.com',
+          phone: '810-555-0101 (Prospect); 941-555-0102 (Spouse)',
+          address: '9110 Maple Ln, Parrish, FL 34219',
+          service_interest: 'general pest control',
+        },
+      },
+    );
+
+    expect(result).toEqual({ action: 'linked_to_existing_lead', leadId: 'lead-60' });
+    expect(result.estimateId).toBeUndefined();
+    const customerPhoneRaws = state.raws.filter(
+      (r) => r.table === 'customers' && String(r.sql).includes('RIGHT(')
+    );
+    expect(customerPhoneRaws.length).toBeGreaterThanOrEqual(2);
+    expect(customerPhoneRaws[0].bindings).toEqual(['8105550101', '9415550102']);
   });
 
   test('linked_to_existing_lead backfills blank lead + linked customer fields only with strict aligned auth and matching email ownership', async () => {
@@ -392,10 +465,10 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
           {
             id: 'cust-50',
             email: 'jane@example.com',
-            phone: '+18103431056',
+            phone: '+18105550101',
             secondary_phone: null,
             secondary_contact_name: null,
-            address_line1: '9110 Erie Ln',
+            address_line1: '9110 Maple Ln',
             city: null,
             state: null,
             zip: null,
@@ -410,7 +483,7 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
         id: 'email-50',
         from_address: 'jane@example.com',
         from_name: 'Jane',
-        authentication_results: VALID_EXAMPLE_AUTH,
+        authentication_results: VALID_EXAMPLE_COM_AUTH,
         received_at: new Date('2026-12-01T18:00:00Z'),
       },
       {
@@ -418,8 +491,8 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
         confidence: 0.94,
         extracted: {
           email: 'jane@example.com',
-          phone: '810-343-1056 (Jane); 941-203-2279 (Brooks)',
-          address: '9110 Erie Ln, Parrish, FL 34219',
+          phone: '810-555-0101 (Jane); 941-555-0102 (Jordan)',
+          address: '9110 Maple Lane, Parrish, FL 34219',
         },
       },
     );
@@ -427,8 +500,8 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
     expect(result).toEqual({ action: 'linked_to_existing_lead', leadId: 'lead-50' });
     const leadUpdate = state.updates.find((u) => u.table === 'leads');
     expect(leadUpdate.patch).toMatchObject({
-      phone: '+18103431056',
-      address: '9110 Erie Ln',
+      phone: '+18105550101',
+      address: '9110 Maple Lane',
       city: 'Parrish',
       zip: '34219',
     });
@@ -437,8 +510,8 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
       city: 'Parrish',
       state: 'FL',
       zip: '34219',
-      secondary_phone: '+19412032279',
-      secondary_contact_name: 'Brooks',
+      secondary_phone: '+19415550102',
+      secondary_contact_name: 'Jordan',
     });
     expect(custUpdate.patch.phone).toBeUndefined();
     expect(custUpdate.patch.address_line1).toBeUndefined();
@@ -448,8 +521,8 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
   test('linked_to_existing_lead refuses to backfill when authenticated sender does not own liveLead.email', async () => {
     const victimLead = {
       id: 'lead-51',
-      email: 'victim@yahoo.com',
-      phone: '+19415551234',
+      email: 'victim@example.org',
+      phone: '+19415550144',
       address: null,
       city: null,
       zip: null,
@@ -466,14 +539,14 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
       {
         id: 'email-51',
         from_address: 'attacker@example.com',
-        authentication_results: VALID_EXAMPLE_AUTH,
+        authentication_results: VALID_EXAMPLE_COM_AUTH,
         received_at: new Date('2026-12-01T18:00:00Z'),
       },
       {
         category: 'lead_inquiry',
         confidence: 0.95,
         extracted: {
-          phone: '941-555-1234; 941-555-9999 (Attacker)',
+          phone: '941-555-0144; 941-555-0199 (Attacker)',
           address: '999 Fake Rd, Sarasota, FL 34236',
         },
       },
@@ -482,33 +555,33 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
     expect(state.updates.filter((u) => u.table === 'leads')).toHaveLength(0);
   });
 
-  test('handleCustomerRequest backfills Kathy + Brooks secondary contact with strict aligned auth and never overwrites existing fields', async () => {
-    const kathyRow = {
-      id: 'cust-kathy',
-      email: 'glasskathleena@yahoo.com',
-      phone: '+18103431056',
+  test('handleCustomerRequest backfills secondary contact with strict aligned auth and never overwrites existing fields', async () => {
+    const alexRow = {
+      id: 'cust-alex',
+      email: 'alex.rivera@example.net',
+      phone: '+18105550101',
       secondary_phone: null,
       secondary_contact_name: null,
-      address_line1: '9110 Erie Ln',
+      address_line1: '9110 Maple Ln',
       city: 'Parrish',
       state: 'FL',
       zip: '34219',
     };
     const state = setupDb({
-      limitResults: { customers: [[kathyRow]] },
+      limitResults: { customers: [[alexRow]] },
       firstResults: {
-        customers: [kathyRow, null], // forUpdate row, then conflict check -> null
+        customers: [alexRow, null], // forUpdate row, then conflict check -> null
       },
     });
 
     await handleCustomerRequest(
       {
-        id: 'email-kathy',
-        gmail_id: 'g-kathy',
-        gmail_thread_id: 't-kathy',
-        from_address: 'glasskathleena@yahoo.com',
-        from_name: 'Kathleen Glass',
-        authentication_results: VALID_YAHOO_AUTH,
+        id: 'email-alex',
+        gmail_id: 'g-alex',
+        gmail_thread_id: 't-alex',
+        from_address: 'alex.rivera@example.net',
+        from_name: 'Alexander Rivera',
+        authentication_results: VALID_EXAMPLE_NET_AUTH,
         subject: 'Termites',
         received_at: new Date('2026-12-01T23:49:00Z'),
       },
@@ -516,10 +589,10 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
         category: 'customer_request',
         confidence: 0.95,
         extracted: {
-          person_name: 'Kathy (Kathleen) Glass',
-          email: 'glasskathleena@yahoo.com',
-          phone: '810-343-1056 (Kathy); 941-203-2279 (Brooks)',
-          address: '9110 Erie Ln, Parrish 34219',
+          person_name: 'Alex (Alexander) Rivera',
+          email: 'alex.rivera@example.net',
+          phone: '810-555-0101 (Alex); 941-555-0102 (Jordan)',
+          address: '9110 Maple Ln, Parrish 34219',
         },
       },
     );
@@ -527,17 +600,17 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
     const custUpdates = state.updates.filter((u) => u.table === 'customers');
     expect(custUpdates).toHaveLength(1);
     expect(custUpdates[0].patch).toMatchObject({
-      secondary_phone: '+19412032279',
-      secondary_contact_name: 'Brooks',
+      secondary_phone: '+19415550102',
+      secondary_contact_name: 'Jordan',
     });
     expect(custUpdates[0].patch.phone).toBeUndefined();
     expect(custUpdates[0].patch.address_line1).toBeUndefined();
     expect(custUpdates[0].patch.service_contact_phone).toBeUndefined();
   });
 
-  test('backfillCustomerBlankFields skips phones held by another customer, skips unaligned auth, and skips third-party extracted emails', async () => {
-    const phones = parseExtractedPhones('810-343-1056 (Kathy); 941-203-2279 (Brooks)');
-    const addr = parseExtractedAddressFields('9110 Erie Ln, Parrish 34219', parseExtractedAddress);
+  test('backfillCustomerBlankFields enforces conflict checks, strict auth, email ownership, and street identity', async () => {
+    const phones = parseExtractedPhones('810-555-0101 (Alex); 941-555-0102 (Jordan)');
+    const addr = parseExtractedAddressFields('9110 Maple Ln, Parrish 34219', parseExtractedAddress);
 
     // 1. Phone belongs to another customer -> skip secondary_phone write.
     const stateConflict = setupDb({
@@ -545,11 +618,11 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
         customers: [
           {
             id: 'cust-1',
-            email: 'glasskathleena@yahoo.com',
-            phone: '+18103431056',
+            email: 'alex.rivera@example.net',
+            phone: '+18105550101',
             secondary_phone: null,
             secondary_contact_name: null,
-            address_line1: '9110 Erie Ln',
+            address_line1: '9110 Maple Ln',
             city: 'Parrish',
             state: 'FL',
             zip: '34219',
@@ -560,8 +633,8 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
     });
     const conflictRes = await backfillCustomerBlankFields(
       'cust-1',
-      { from_address: 'glasskathleena@yahoo.com', authentication_results: VALID_YAHOO_AUTH },
-      { phones, address: addr, extractedEmail: 'glasskathleena@yahoo.com' },
+      { from_address: 'alex.rivera@example.net', authentication_results: VALID_EXAMPLE_NET_AUTH },
+      { phones, address: addr, extractedEmail: 'alex.rivera@example.net' },
       { automatedSender: false, confidence: 0.95, minConfidence: 0.7 },
     );
     expect(conflictRes).toEqual({ updated: false, fields: [] });
@@ -571,8 +644,8 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
     const stateUnauth = setupDb();
     const unauthRes = await backfillCustomerBlankFields(
       'cust-1',
-      { from_address: 'glasskathleena@yahoo.com', authentication_results: 'mx.google.com; spf=fail; dkim=fail' },
-      { phones, address: addr, extractedEmail: 'glasskathleena@yahoo.com' },
+      { from_address: 'alex.rivera@example.net', authentication_results: 'mx.google.com; spf=fail; dkim=fail' },
+      { phones, address: addr, extractedEmail: 'alex.rivera@example.net' },
       { automatedSender: false, confidence: 0.95, minConfidence: 0.7 },
     );
     expect(unauthRes).toEqual({ updated: false, fields: [] });
@@ -582,11 +655,39 @@ describe('handleLeadInquiry & handleCustomerRequest contact intake integration',
     const stateThirdParty = setupDb();
     const thirdPartyRes = await backfillCustomerBlankFields(
       'cust-1',
-      { from_address: 'glasskathleena@yahoo.com', authentication_results: VALID_YAHOO_AUTH },
-      { phones, address: addr, extractedEmail: 'tenant@gmail.com' },
+      { from_address: 'alex.rivera@example.net', authentication_results: VALID_EXAMPLE_NET_AUTH },
+      { phones, address: addr, extractedEmail: 'tenant@example.org' },
       { automatedSender: false, confidence: 0.95, minConfidence: 0.7 },
     );
     expect(thirdPartyRes).toEqual({ updated: false, fields: [] });
     expect(stateThirdParty.firstTables).toHaveLength(0);
+
+    // 4. Same house number on a DIFFERENT street never copies locality onto existing customer address_line1.
+    const diffStreetAddr = parseExtractedAddressFields('123 Oak Ave, Sarasota, FL 34236', parseExtractedAddress);
+    const stateDiffStreet = setupDb({
+      firstResults: {
+        customers: [
+          {
+            id: 'cust-2',
+            email: 'alex.rivera@example.net',
+            phone: '+18105550101',
+            secondary_phone: '+19415550102',
+            secondary_contact_name: 'Jordan',
+            address_line1: '123 Main St',
+            city: null,
+            state: null,
+            zip: null,
+          },
+        ],
+      },
+    });
+    const diffStreetRes = await backfillCustomerBlankFields(
+      'cust-2',
+      { from_address: 'alex.rivera@example.net', authentication_results: VALID_EXAMPLE_NET_AUTH },
+      { phones: [phones[0]], address: diffStreetAddr, extractedEmail: 'alex.rivera@example.net' },
+      { automatedSender: false, confidence: 0.95, minConfidence: 0.7 },
+    );
+    expect(diffStreetRes).toEqual({ updated: false, fields: [] });
+    expect(stateDiffStreet.updates.filter((u) => u.table === 'customers')).toHaveLength(0);
   });
 });

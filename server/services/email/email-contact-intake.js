@@ -1,7 +1,12 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const TWILIO_NUMBERS = require('../../config/twilio-numbers');
-const { parseRawAddress } = require('../../utils/address-normalizer');
+const {
+  parseRawAddress,
+  normalizeStreetLine,
+  splitStreetLineUnit,
+  premiseUnitKey,
+} = require('../../utils/address-normalizer');
 const {
   toE164,
   isLikelyE164,
@@ -96,7 +101,7 @@ function normalizeCandidatePhone(rawChunk, isOwnNumber) {
 /**
  * Extracts all valid, deduplicated E.164 phone numbers (plus any adjacent
  * person name label) from a classifier phone string such as:
- *   "810-343-1056 (Kathy); 941-203-2279 (Brooks)"
+ *   "941-555-0101 (Alex); 941-555-0102 (Jordan)"
  * Filters out Waves's own numbers and impossible NANP numbers.
  */
 function parseExtractedPhones(rawPhone, { isOwnNumber = defaultIsOwnNumber } = {}) {
@@ -167,7 +172,7 @@ function parseSingleNameCandidate(rawText) {
   if (segments.length > 1) {
     notes.push(...segments.slice(1));
   }
-  // Remove inline nickname parentheses ("Kathy (Kathleen) Glass" -> "Kathy Glass").
+  // Remove inline nickname parentheses ("Alex (Alexander) Rivera" -> "Alex Rivera").
   primary = primary.replace(INLINE_PAREN_RE, ' ').replace(/\s+/g, ' ').trim();
   const parts = primary.split(' ').filter(Boolean);
   const firstName = (parts[0] || '').slice(0, 100);
@@ -178,7 +183,7 @@ function parseSingleNameCandidate(rawText) {
 
 /**
  * Cleans classifier person names so role notes or secondary contacts never get
- * dumped into `leads.last_name` (e.g. "Billy Walker (assistant to homeowner Kunal Singh)").
+ * dumped into `leads.last_name` (e.g. "Casey Morgan (assistant to homeowner Pat Quinn)").
  */
 function parseExtractedPersonName(rawName, fallbackFromName = '') {
   const primary = parseSingleNameCandidate(rawName);
@@ -275,9 +280,15 @@ function pickSecondaryContact(parsedPhones, existingPrimaryPhone, existingSecond
   return { phone: candidate.phone, name: candidate.label || null };
 }
 
-function streetNumberOf(value) {
-  const m = String(value || '').trim().match(/^(\d+)/);
-  return m ? m[1] : null;
+function canonicalStreetKey(rawStreet) {
+  const firstSegment = String(rawStreet || '').split(',')[0].trim();
+  if (!firstSegment) return '';
+  const { street } = splitStreetLineUnit(firstSegment);
+  return normalizeStreetLine(street || firstSegment)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function hasDigitStreet(value) {
@@ -333,10 +344,14 @@ function isBlank(value) {
 function matchesExistingStreet(liveRecord, streetCol, parsedAddr) {
   const existingStreet = liveRecord[streetCol];
   if (isBlank(existingStreet)) return true;
-  const existingNum = streetNumberOf(existingStreet);
-  if (!existingNum) return true;
-  const parsedNum = streetNumberOf(parsedAddr.address);
-  return Boolean(parsedNum && parsedNum === existingNum);
+  const existingKey = canonicalStreetKey(existingStreet);
+  const parsedKey = canonicalStreetKey(parsedAddr.address);
+  if (!existingKey || !parsedKey || existingKey !== parsedKey) return false;
+  const existingLine2 = streetCol === 'address_line1' ? liveRecord.address_line2 : '';
+  const existingUnit = premiseUnitKey(existingStreet, existingLine2);
+  const parsedUnit = premiseUnitKey(parsedAddr.address, '');
+  if (existingUnit && parsedUnit && existingUnit !== parsedUnit) return false;
+  return true;
 }
 
 function buildAddressColumnPatch(liveRecord, streetCol, parsedAddr, { includeState = false } = {}) {

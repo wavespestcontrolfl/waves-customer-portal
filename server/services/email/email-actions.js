@@ -96,7 +96,7 @@ function parseExtractedAddress(raw) {
     line1Parts.push(rest.shift());
   }
   // Extract ZIP from tail segments only so 5-digit SWFL house numbers
-  // ("15250 Clearlake Ave", "11918 Seabrook") are never read as the ZIP.
+  // ("15250 Palmwood Ave", "11918 Bayview Dr") are never read as the ZIP.
   const tailZips = rest.join(' ').match(/\b\d{5}\b/g);
   const trailingSingleZip = !rest.length ? text.match(/\s(\d{5})(?:-\d{4})?\s*$/) : null;
   const zip = (tailZips && tailZips[tailZips.length - 1]) || (trailingSingleZip ? trailingSingleZip[1] : null);
@@ -1040,12 +1040,16 @@ async function handleLeadInquiry(email, classification) {
       address: cleanedAddress || formatLeadAddressForDraft(effectiveLead) || null,
       service_interest: extracted.service_interest || effectiveLead.service_interest || null,
     };
+    const customerGuardExtracted = {
+      ...mergedExtracted,
+      phone: [extracted.phone, effectiveLead.phone].filter(Boolean).join('; ') || null,
+    };
     let followUpCustomerMatch = { live: null, inactive: null };
     if (emailQuoteDraftsEnabled()
       && Number.isFinite(followUpConfidence)
       && followUpConfidence >= leadMinConfidence()) {
       try {
-        followUpCustomerMatch = await findExistingCustomerForLead(email, mergedExtracted);
+        followUpCustomerMatch = await findExistingCustomerForLead(email, customerGuardExtracted);
       } catch (e) {
         // Unknown customer state must not price as a prospect — skip.
         followUpCustomerMatch = { live: true, inactive: null };
