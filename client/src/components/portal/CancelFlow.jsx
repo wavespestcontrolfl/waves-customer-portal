@@ -77,6 +77,7 @@ export function acceptLabel(action, familyLabel) {
     case 'set_preferences': return 'Update my service days';
     case 'transfer_request': return 'Transfer WaveGuard to my new home';
     case 'configure_services': return 'Keep the services I still want';
+    case 'cadence_or_pause': return 'Ask the office about a pause or schedule change';
     default: return null;
   }
 }

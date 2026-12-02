@@ -587,6 +587,36 @@ describe('email-division eligibility', () => {
     });
   });
 
+  test('CAP_WEEKLY_TOTAL blocks a 3rd marketing email in 7 days across lanes while relationship emails stay exempt', async () => {
+    const blocked = await evalWith({
+      ledger: [chain({
+        result: [
+          { sent_at: new Date(NOW.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString() },
+          { sent_at: new Date(NOW.getTime() - 4 * 24 * 60 * 60 * 1000).toISOString() },
+        ],
+      })],
+    }, { stream: 'lifecycle', marketingClass: 'marketing', emailKey: 'lc.pest_tip' });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.reason).toBe(REASONS.CAP_WEEKLY_TOTAL);
+
+    const underCap = await evalWith({
+      ledger: [chain({
+        result: [{ sent_at: new Date(NOW.getTime() - 2 * 24 * 60 * 60 * 1000).toISOString() }],
+      })],
+    }, { stream: 'lifecycle', marketingClass: 'marketing', emailKey: 'lc.pest_tip' });
+    expect(underCap.ok).toBe(true);
+
+    const rel = await evalWith({
+      tables: {
+        customers: chain({ first: customerRow() }),
+        messaging_suppression: chain({ first: undefined }),
+        email_suppressions: chain({ result: [] }),
+        notification_prefs: chain({ first: { email_enabled: true } }),
+      },
+    }, { stream: 'lifecycle', marketingClass: 'relationship', emailKey: 'lc.welcome' });
+    expect(rel.ok).toBe(true);
+  });
+
   test('LOOKUP_FAILED on an unrecognized stream (never falls through to an allow)', async () => {
     const r = await eligibleForEmail({ customerId: 'cust-1', stream: 'bogus', marketingClass: 'relationship', emailKey: 'x', now: NOW });
     expect(r.ok).toBe(false);
