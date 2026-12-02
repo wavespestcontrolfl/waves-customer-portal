@@ -87,71 +87,11 @@ class HealthScorer {
     return { upsellCount: upsellOpps.length, nextAction, hadRow: !!row };
   }
 
-  async identifyUpsells(customer) {
-    const opps = [];
-
-    try {
-      const currentServices = await db('service_records')
-        .where('customer_id', customer.id)
-        .where('service_date', '>', new Date(Date.now() - 365 * 86400000))
-        .select('service_type')
-        .groupBy('service_type');
-
-      const hasService = new Set(currentServices.map(s => (s.service_type || '').toLowerCase()));
-      const month = new Date().getMonth();
-
-      // Pest but no lawn
-      if (Array.from(hasService).some(s => s.includes('pest')) && !Array.from(hasService).some(s => s.includes('lawn') || s.includes('turf'))) {
-        opps.push({ service: 'lawn_care', reason: 'Has pest but no lawn — bundling saves 15% with WaveGuard Gold', confidence: 0.7, monthly_value: 72.50, trigger: 'service_pattern' });
-      }
-
-      // Lawn but no pest
-      if (Array.from(hasService).some(s => s.includes('lawn') || s.includes('turf')) && !Array.from(hasService).some(s => s.includes('pest'))) {
-        opps.push({ service: 'pest_control', reason: 'Has lawn but no pest — Silver saves 10%', confidence: 0.7, monthly_value: 39.50, trigger: 'service_pattern' });
-      }
-
-      // Multi-service, no mosquito, peak season
-      if (currentServices.length >= 2 && !Array.from(hasService).some(s => s.includes('mosquito')) && month >= 2 && month <= 9) {
-        opps.push({ service: 'mosquito_control', reason: 'Peak mosquito season + multi-service customer = easy Gold tier add', confidence: 0.6, monthly_value: 49, trigger: 'seasonal' });
-      }
-
-      // No termite protection
-      if (Array.from(hasService).some(s => s.includes('pest')) && !Array.from(hasService).some(s => s.includes('termite'))) {
-        opps.push({ service: 'termite_monitoring', reason: 'Every SWFL home should have termite monitoring', confidence: 0.5, monthly_value: 35, trigger: 'service_pattern' });
-      }
-
-      // Tier upgrade
-      const svcCount = currentServices.length;
-      if (customer.waveguard_tier === 'Bronze' && svcCount >= 2) {
-        opps.push({ service: 'tier_upgrade_silver', reason: `Has ${svcCount} services on Bronze — Silver saves 10%`, confidence: 0.8, monthly_value: parseFloat(customer.monthly_rate || 0) * 0.1, trigger: 'tier_upgrade' });
-      } else if (customer.waveguard_tier === 'Silver' && svcCount >= 3) {
-        opps.push({ service: 'tier_upgrade_gold', reason: `Has ${svcCount} services on Silver — Gold saves 15%`, confidence: 0.8, monthly_value: parseFloat(customer.monthly_rate || 0) * 0.15, trigger: 'tier_upgrade' });
-      }
-
-      // Save to upsell_opportunities table
-      for (const opp of opps) {
-        const exists = await db('upsell_opportunities')
-          .where('customer_id', customer.id)
-          .where('recommended_service', opp.service)
-          .where('status', 'identified')
-          .first();
-
-        if (!exists) {
-          await db('upsell_opportunities').insert({
-            customer_id: customer.id,
-            recommended_service: opp.service,
-            reason: opp.reason,
-            confidence: opp.confidence,
-            estimated_monthly_value: opp.monthly_value,
-            estimated_close_probability: opp.confidence * 0.6,
-            trigger: opp.trigger,
-            status: 'identified',
-          });
-        }
-      }
-    } catch { /* service_records may not exist for all customers */ }
-
-    return opps;
+  // Retired 2026-12-01 (owner "do whatever you rec", Build 3): upsell_opportunities
+  // has no live UI consumer and its legacy mosquito/termite rules conflict with the
+  // 2026-11-21 pest + lawn ladder. Keep returning [] without scanning or inserting.
+  async identifyUpsells() {
+    return [];
   }
 
   // Risk vocabulary is the canonical engine's: low / moderate / high / critical.

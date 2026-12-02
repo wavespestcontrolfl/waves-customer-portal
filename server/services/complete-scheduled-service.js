@@ -3,6 +3,7 @@ const Joi = require('joi');
 const db = require('../models/db');
 const { savepointRead, failSoftRead, savepointScope } = require('../utils/savepoint-read');
 const { storeNextVisitNote } = require('./next-visit-note');
+const { recordFieldSpotFlag } = require('./field-spot-flag');
 const smsTemplatesRouter = require('../routes/admin-sms-templates');
 const { sendLawnWateringSms } = require('../services/service-report/lawn-watering-sms');
 const { storeLawnWateringYieldNote } = require('../services/service-report/lawn-watering-yield-note');
@@ -3555,6 +3556,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     : null;
   let completionAttempt = null;
   let legacyVisitToDissolve = null;
+  let spotFlagCreated = null;
   let markedSucceeded = false;
   let durableCompletionCommitted = false;
   try {
@@ -3570,6 +3572,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // services/next-visit-note.js), inside the completion transaction.
       nextVisitAdjustmentNote,
       nextVisitId,
+      fieldSpotFlag,
       customerConcernText,
       customerRecap,
       visitOutcome = 'completed',
@@ -9673,6 +9676,11 @@ async function completeScheduledService(completionInput, packetContext = null) {
           completed: { id: svc.id, customerId: svc.customer_id, date: svc.scheduled_date },
           note: nextVisitAdjustmentNote,
           nextVisitId,
+          actor: completionInput.actor,
+        });
+        spotFlagCreated = await recordFieldSpotFlag(trx, {
+          completed: { id: svc.id, customerId: svc.customer_id, date: svc.scheduled_date },
+          spotFlag: fieldSpotFlag,
           actor: completionInput.actor,
         });
 
@@ -17068,6 +17076,26 @@ async function completeScheduledService(completionInput, packetContext = null) {
       } catch (e) {
         if (packetEffects) throw e;
         logger.error(`[dispatch] triggerNotification job_complete failed: ${e.message}`);
+      }
+
+      if (spotFlagCreated?.status === 'created') {
+        try {
+          const { triggerNotification } = require('../services/notification-triggers');
+          await triggerNotification('new_lead', {
+            leadId: spotFlagCreated.leadId,
+            customerId: spotFlagCreated.customerId,
+            name: spotFlagCreated.customerName,
+            source: 'Tech Spot & Flag',
+            area: spotFlagCreated.area,
+            zip: spotFlagCreated.zip,
+            service: spotFlagCreated.service,
+            phone: spotFlagCreated.phone,
+            message: spotFlagCreated.note || undefined,
+            title: 'Field spot & flag',
+          });
+        } catch (e) {
+          logger.warn(`[dispatch] triggerNotification new_lead failed for spot-flag ${spotFlagCreated.leadId}: ${e.message}`);
+        }
       }
     }
 

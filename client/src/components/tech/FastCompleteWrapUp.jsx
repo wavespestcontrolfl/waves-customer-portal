@@ -28,6 +28,8 @@ import {
 } from '../../lib/completion-review-timing';
 import {
   REENTRY_MAX,
+  SPOT_FLAG_CHOICES,
+  SPOT_FLAG_NOTE_MAX,
   adjustedTimeProblem,
   customTimeProblem,
   previewRecheckWanted,
@@ -45,7 +47,7 @@ import '../../styles/tech-workflow.css';
 // The steppers' step, the full form's.
 const REENTRY_STEPS = { exterior: 5, interior: 15 };
 const NEXT_VISIT_DATE = { weekday: 'short', month: 'short', day: 'numeric' };
-const INITIAL_CHOICE = { sendSms: true, includePayLink: true, requestReview: true, reviewOptOutReason: null, reviewTiming: REVIEW_TIMING_DEFAULT, reviewCustomAt: '', adjusted: '', nextVisitNote: '' };
+const INITIAL_CHOICE = { sendSms: true, includePayLink: true, requestReview: true, reviewOptOutReason: null, reviewTiming: REVIEW_TIMING_DEFAULT, reviewCustomAt: '', adjusted: '', nextVisitNote: '', spotFlag: null };
 
 // `gate` is the context's `wrapUp`. Without it, the section is not `enabled`: nothing is
 // read, drawn or sent, and `fields(fallback)` is the fallback the sheet always posted. `applicationsRecorded`: the sheet
@@ -259,6 +261,68 @@ function NextVisitBlock({ nextVisit, note, onNote }) {
   );
 }
 
+function SpotFlagBlock({ spotFlag, onChange }) {
+  const [open, setOpen] = useState(Boolean(spotFlag?.serviceKey));
+  const selectedKey = spotFlag?.serviceKey || '';
+  const note = spotFlag?.note || '';
+
+  return (
+    <div className="tech-wrapup-block">
+      <span className="tech-product-editor-label">Spot &amp; flag for office</span>
+      {!open ? (
+        <Button type="button" variant="secondary" className="tech-visit-action" onClick={() => setOpen(true)}>
+          Spot &amp; flag for office
+        </Button>
+      ) : (
+        <>
+          <p className="tech-visit-muted">Creates an office lead only. Nothing is sent to the customer and no price is shown.</p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {SPOT_FLAG_CHOICES.map((option) => {
+              const active = selectedKey === option.key;
+              return (
+                <button
+                  key={option.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onChange({ serviceKey: option.key, note })}
+                  className={active ? 'ui-choice-chip ui-choice-chip-selected' : 'ui-choice-chip'}
+                  style={{ fontSize: 14, minHeight: 40, padding: '0 12px' }}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+          {selectedKey ? (
+            <Input
+              className="tech-visit-control"
+              type="text"
+              aria-label="Spot and flag note"
+              maxLength={SPOT_FLAG_NOTE_MAX}
+              value={note}
+              placeholder="What did you spot? (optional, office only)"
+              onChange={(e) => onChange({ serviceKey: selectedKey, note: e.target.value })}
+            />
+          ) : null}
+          <div>
+            <Button
+              type="button"
+              variant="secondary"
+              className="tech-visit-action"
+              onClick={() => {
+                onChange(null);
+                setOpen(false);
+              }}
+            >
+              Clear
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function FastCompleteWrapUp({ wrapUp }) {
   if (!wrapUp?.enabled) return null;
   const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner } = wrapUp.view;
@@ -277,6 +341,7 @@ export default function FastCompleteWrapUp({ wrapUp }) {
       </Toggle>
       {willReview && <ReviewTiming choice={choice} set={set} hint={hint} />}
       {nextVisit && <NextVisitBlock nextVisit={nextVisit} note={choice.nextVisitNote} onNote={set('nextVisitNote')} />}
+      <SpotFlagBlock spotFlag={choice.spotFlag} onChange={set('spotFlag')} />
       {notice && <p className="tech-visit-feedback" role="alert">{notice}</p>}
     </section>
   );

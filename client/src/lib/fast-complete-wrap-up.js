@@ -16,6 +16,14 @@ import { completionInvoicePrediction } from './completion-invoice-prediction';
 import { nextVisitNoteFields } from './completion-next-visit-note';
 
 export const REENTRY_MAX = 1440;
+export const SPOT_FLAG_NOTE_MAX = 300;
+export const SPOT_FLAG_CHOICES = [
+  { key: 'lawn_care', label: 'Lawn Care' },
+  { key: 'pest_control', label: 'Pest Control' },
+  { key: 'tree_shrub', label: 'Tree & Shrub' },
+  { key: 'other', label: 'Other yard issue' },
+];
+const SPOT_FLAG_KEY_SET = new Set(SPOT_FLAG_CHOICES.map((c) => c.key));
 export const ADJUSTED_RANGE_MESSAGE = 'Adjusted time on site must be 1–720 minutes.';
 export const REVIEW_TIME_MISSING_MESSAGE = 'Choose a review request time.';
 
@@ -70,10 +78,25 @@ const payLinkPosted = ({ noPayLink, willInvoice, sendSms, includePayLink }) => (
 // requestReview:true, and only where the sheet asks `reviewMarker`.
 const reviewMarkerFields = ({ reviewMarker, willReview }) => (reviewMarker && willReview ? { wrapUpReviewAsk: true } : {});
 
+export function spotFlagFields(spotFlag) {
+  if (!spotFlag || typeof spotFlag !== 'object') return {};
+  const serviceKey = typeof spotFlag.serviceKey === 'string' ? spotFlag.serviceKey.trim() : '';
+  if (!SPOT_FLAG_KEY_SET.has(serviceKey)) return {};
+  const note = typeof spotFlag.note === 'string'
+    ? spotFlag.note.replace(/\s+/g, ' ').trim().slice(0, SPOT_FLAG_NOTE_MAX)
+    : '';
+  return {
+    fieldSpotFlag: {
+      serviceKey,
+      ...(note ? { note } : {}),
+    },
+  };
+}
+
 // The body fragment. Untouched it is the four customer-text flags the sheets always posted; every
 // other key appears only when the tech changed it (the next-visit note: lib/completion-next-visit-note.js). `adjusted` is the admin's typed minutes ('' for
 // anyone else): blank sends nothing (the server measures check-in to Complete), a number overrides.
-export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview, firstAsk, reviewOptOutReason, reviewTiming, reviewCustomAt, adjusted, ext, int, seeds, omitAutoTiming, noPayLink, reviewMarker, nextVisitNote, nextVisit }) {
+export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview, firstAsk, reviewOptOutReason, reviewTiming, reviewCustomAt, adjusted, ext, int, seeds, omitAutoTiming, noPayLink, reviewMarker, nextVisitNote, nextVisit, spotFlag }) {
   const timing = { willReview, reviewTiming, reviewCustomAt };
   return {
     sendCompletionSms: sendSms,
@@ -85,6 +108,7 @@ export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview,
     ...completionTimeOnSiteBody({ backfill: false, adjustedMinutes: adjusted, elapsed: '', preparing: true }),
     ...reentryFields({ ext, int, seeds }),
     ...nextVisitNoteFields({ nextVisitNote, nextVisit }),
+    ...spotFlagFields(spotFlag),
   };
 }
 

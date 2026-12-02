@@ -447,3 +447,34 @@ describe('next scheduled visit', () => {
     expect(screen.queryByText('Next scheduled visit')).toBeNull();
   });
 });
+
+describe('spot & flag for office', () => {
+  test('stays collapsed by default without adding fieldSpotFlag to fields() or showing any prices', async () => {
+    await show();
+    expect(screen.getByRole('button', { name: 'Spot & flag for office' })).toBeTruthy();
+    expect(screen.queryByLabelText('Spot and flag note')).toBeNull();
+    expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
+    expect(document.body.textContent).not.toMatch(/\$/);
+  });
+
+  test('selecting a service and optional note posts fieldSpotFlag, and Clear removes it', async () => {
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: 'Spot & flag for office' }));
+    expect(screen.getByText(/Creates an office lead only\. Nothing is sent to the customer and no price is shown\./)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
+    const noteInput = screen.getByLabelText('Spot and flag note');
+    expect(noteInput.maxLength).toBe(300);
+    fireEvent.change(noteInput, { target: { value: '  Chinch bugs near curb  ' } });
+
+    expect(wrapUp.fields()).toEqual({
+      ...FOUR_FLAGS,
+      fieldSpotFlag: { serviceKey: 'lawn_care', note: 'Chinch bugs near curb' },
+    });
+    expect(document.body.textContent).not.toMatch(/\$/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
+    expect(screen.getByRole('button', { name: 'Spot & flag for office' })).toBeTruthy();
+  });
+});
