@@ -1,6 +1,5 @@
-// GATE_CALL_EXTRACTION_V1_FALLBACK: the V1 extractor (extractCallData) ran on
-// Gemini alone. 2026-10-21: Gemini answered HTTP 402 "prepayment credits are
-// depleted" and 19 of 19 recorded calls failed three attempts. Gate on, a
+// Call extraction V1 backup: 2026-10-21 Gemini answered HTTP 402 "prepayment
+// credits are depleted" and 19 of 19 recorded calls failed three attempts. A
 // PROVIDER failure of the Gemini leg retries the same prompt on Claude, then
 // OpenAI, through the real dispatcher (llm/call.js); the answer takes the same
 // normalizeCallExtraction tail. No real API call: global.fetch and the
@@ -66,7 +65,6 @@ beforeEach(() => {
   process.env.GEMINI_API_KEY = 'test-gemini';
   process.env.ANTHROPIC_API_KEY = 'test-anthropic';
   process.env.OPENAI_API_KEY = 'test-openai';
-  delete process.env.GATE_CALL_EXTRACTION_V1_FALLBACK;
 });
 afterAll(() => {
   process.env = savedEnv;
@@ -91,7 +89,6 @@ describe('backup route', () => {
     expect(lane).toBeTruthy();
     expect(lane.fallback).toBeTruthy();
 
-    process.env.GATE_CALL_EXTRACTION_V1_FALLBACK = 'true';
     installFetch({ gemini: () => geminiHttp(402) });
     mockAnthropicCreate.mockResolvedValue(claudeOk(GOOD));
     await extractCallData(TRANSCRIPT, PHONE, {});
@@ -102,8 +99,7 @@ describe('backup route', () => {
   });
 });
 
-describe('gate on', () => {
-  beforeEach(() => { process.env.GATE_CALL_EXTRACTION_V1_FALLBACK = 'true'; });
+describe('backup fallback behavior', () => {
 
   test('Gemini 402 -> Claude serves the same normalized output; provider recorded; warn logged', async () => {
     installFetch({ gemini: () => geminiHttp(402, '{"error":"prepayment credits are depleted"}') });
@@ -266,41 +262,6 @@ describe('gate on', () => {
   });
 });
 
-describe('gate off (or not exactly "true"): byte-identical to before', () => {
-  test.each([[undefined], ['1'], ['TRUE'], ['false']])('GATE=%s: Gemini 402 throws, no backup request', async (value) => {
-    if (value !== undefined) process.env.GATE_CALL_EXTRACTION_V1_FALLBACK = value;
-    installFetch({ gemini: () => geminiHttp(402, '{"error":"prepayment credits are depleted"}'), openai: () => openaiOk(GOOD) });
-    mockAnthropicCreate.mockResolvedValue(claudeOk(GOOD));
-    const providerMeta = {};
-    await expect(extractCallData(TRANSCRIPT, PHONE, { providerMeta })).rejects.toThrow(/^Gemini HTTP 402: /);
-    expect(mockAnthropicCreate).not.toHaveBeenCalled();
-    expect(openaiCalls()).toHaveLength(0);
-    expect(providerMeta).toEqual({});
-  });
-
-  test('missing GEMINI_API_KEY throws before any request', async () => {
-    delete process.env.GEMINI_API_KEY;
-    installFetch({ gemini: () => geminiOk(GOOD) });
-    await expect(extractCallData(TRANSCRIPT, PHONE, {})).rejects.toThrow('GEMINI_API_KEY not configured');
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(mockAnthropicCreate).not.toHaveBeenCalled();
-  });
-
-  test('invalid JSON twice returns the stub with no backup', async () => {
-    installFetch({ gemini: () => geminiText('nope') });
-    mockAnthropicCreate.mockResolvedValue(claudeOk(GOOD));
-    const out = await extractCallData(TRANSCRIPT, PHONE, {});
-    expect(out.call_summary).toBe(EXTRACTION_INVALID_JSON_SUMMARY);
-    expect(mockAnthropicCreate).not.toHaveBeenCalled();
-  });
-
-  test('Gemini OK is unchanged', async () => {
-    installFetch({ gemini: () => geminiOk(GOOD) });
-    const out = await extractCallData(TRANSCRIPT, PHONE, {});
-    expect(out.first_name).toBe('Pat');
-  });
-});
-
 // A backup read that classifies the call as spam, a non-workable voicemail or a
 // V2 hard veto finalizes before the common write, which is where
 // metadata.processing_timings is stamped; those two writes stamp it themselves.
@@ -308,7 +269,7 @@ describe('early finalization keeps the backup provider record', () => {
   const { v1BackupTimingsJson } = _test;
   const opts = { processingStartedAt: new Date(Date.now() - 5000), procGeneration: 3 };
 
-  test('no backup served -> null, so both early writes stay unchanged with the gate off', () => {
+  test('no backup served -> null, so both early writes stay unchanged', () => {
     expect(v1BackupTimingsJson({ extraction_v1_ms: 900 }, opts)).toBeNull();
   });
 
