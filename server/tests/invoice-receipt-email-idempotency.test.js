@@ -332,4 +332,62 @@ describe('sendReceiptEmail idempotency', () => {
       error: 'Receipt ownership changed before provider handoff',
     });
   });
+
+  test('appends $0-fee bank Auto Pay invite on paid receipts for non-AutoPay recurring holders only', async () => {
+    const recurringCardOnFile = require('../services/recurring-card-on-file');
+    const optOutSpy = jest.spyOn(recurringCardOnFile, 'explicitAutopayDisable').mockResolvedValue(false);
+
+    try {
+      const withCustomer = (custPatch) => {
+        db.mockImplementation((table) => {
+          if (table === 'invoices') return chain({ first: invoiceRow });
+          if (table === 'customers') {
+            return chain({
+              first: {
+                id: 'cust-1',
+                first_name: 'Pat',
+                email: 'customer@example.com',
+                active: true,
+                monthly_rate: '45.00',
+                autopay_enabled: false,
+                ...custPatch,
+              },
+            });
+          }
+          if (table === 'notification_prefs') return chain({ first: null });
+          if (table === 'payments') return chain({ first: null });
+          if (table === 'invoice_attachments') return chain({ first: { count: 0 } });
+          throw new Error(`Unexpected db table: ${table}`);
+        });
+      };
+
+      withCustomer({ autopay_enabled: false });
+      EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true, message: { provider_message_id: 'sg-ach' } });
+      await sendReceiptEmail('inv-1');
+      expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend.text).toContain('$0-fee bank Auto Pay');
+
+      withCustomer({ autopay_enabled: true });
+      EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true, message: { provider_message_id: 'sg-ap' } });
+      await sendReceiptEmail('inv-1');
+      expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend).toBeUndefined();
+
+      withCustomer({ monthly_rate: '0' });
+      EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true, message: { provider_message_id: 'sg-1x' } });
+      await sendReceiptEmail('inv-1');
+      expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend).toBeUndefined();
+
+      withCustomer({ billing_mode: 'annual_prepay' });
+      EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true, message: { provider_message_id: 'sg-annual' } });
+      await sendReceiptEmail('inv-1');
+      expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend).toBeUndefined();
+
+      optOutSpy.mockResolvedValueOnce(true);
+      withCustomer({ autopay_enabled: false });
+      EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true, message: { provider_message_id: 'sg-off' } });
+      await sendReceiptEmail('inv-1');
+      expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend).toBeUndefined();
+    } finally {
+      optOutSpy.mockRestore();
+    }
+  });
 });

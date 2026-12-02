@@ -3023,13 +3023,24 @@ function windowLabel(batch) {
   return `anniversaries ${fmt(from)} – ${fmt(to)}`;
 }
 
-function composeBatchEmail({ batchKey, rows, summary, batch = null }) {
+const DEFAULT_ALERT_MIN_ANNUAL_CENTS = 25000;
+
+function alertMinAnnualCents(env = process.env) {
+  const raw = env?.RATE_REVIEW_ALERT_MIN_ANNUAL_CENTS;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return DEFAULT_ALERT_MIN_ANNUAL_CENTS;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : DEFAULT_ALERT_MIN_ANNUAL_CENTS;
+}
+
+function composeBatchEmail({ batchKey, rows, summary, batch = null, env = process.env }) {
   const window = windowLabel(batch);
   const label = window ? `${monthLabel(batchKey)} batch (${window})` : `${monthLabel(batchKey)} batch`;
   const decide = summary.green + summary.exception;
   const sumAnnual = (list) => list.reduce((total, r) => total + (Number(r.annual_delta_cents) || 0), 0);
+  const positiveAnnual = (list) => list.reduce((total, r) => total + Math.max(0, Number(r.annual_delta_cents) || 0), 0);
   const green = rows.filter((r) => r.status === 'green');
   const approved = rows.filter((r) => r.status === 'approved');
+  const exceptions = rows.filter((r) => r.status === 'exception');
   const sentRows = rows.filter((r) => SENT_STATUSES.includes(r.status));
   // Pending proposals (green) and decisions already taken (approved) are
   // separate money: the subject and the "if all approved" figure are green
@@ -3037,9 +3048,18 @@ function composeBatchEmail({ batchKey, rows, summary, batch = null }) {
   const greenDollars = dollars(sumAnnual(green));
   const approvedDollars = dollars(sumAnnual(approved));
   const approvedNote = approved.length ? `, ${approved.length} approved (+${approvedDollars}/yr, waiting to send)` : '';
-  const subject = decide > 0
-    ? `ACT: Rate review — ${label} · ${summary.green} green · ${summary.exception} exception${summary.exception === 1 ? '' : 's'} · +${greenDollars}/yr`
-    : `OK: Rate review — ${label}: nothing to decide (${approved.length ? `${approved.length} approved, ` : ''}${summary.no_change} no-change, ${summary.skipped} skipped)`;
+  const realAnnualLiftCents = positiveAnnual(green) + positiveAnnual(exceptions);
+  const minAnnualCents = alertMinAnnualCents(env);
+  const quietLowImpact = decide > 0 && approved.length === 0 && realAnnualLiftCents < minAnnualCents;
+  const minThresholdDollars = Math.round(minAnnualCents / 100);
+  let subject;
+  if (decide === 0) {
+    subject = `OK: Rate review — ${label}: nothing to decide (${approved.length ? `${approved.length} approved, ` : ''}${summary.no_change} no-change, ${summary.skipped} skipped)`;
+  } else if (quietLowImpact) {
+    subject = `OK: Rate review — ${label}: below $${minThresholdDollars}/yr threshold (+${dollars(realAnnualLiftCents)}/yr, logged only)`;
+  } else {
+    subject = `ACT: Rate review — ${label} · ${summary.green} green · ${summary.exception} exception${summary.exception === 1 ? '' : 's'} · +${greenDollars}/yr`;
+  }
   const link = `${adminPortalUrl()}/admin/pricing-logic?area=rate-review&batch=${batchKey}`;
   const unitFor = (row) => (row.rate_unit === 'month' ? '/mo' : '/application');
   const describe = (row) => {
@@ -3055,7 +3075,6 @@ function composeBatchEmail({ batchKey, rows, summary, batch = null }) {
     return `${name} — ${row.family_key.replace(/_/g, ' ')} ${row.cadence.replace(/_/g, ' ')} · band ${row.band || '—'} · ${move}${list}${rph}${flags}`;
   };
   const section = (title, list) => (list.length ? [`${title} (${list.length})`, ...list.map((r) => `- ${describe(r)}`), ''] : []);
-  const exceptions = rows.filter((r) => r.status === 'exception');
   const noChange = rows.filter((r) => r.status === 'no_change');
   const skipped = rows.filter((r) => r.status === 'skipped');
   const standing = sentRows.length
@@ -3078,12 +3097,31 @@ function composeBatchEmail({ batchKey, rows, summary, batch = null }) {
     `<p><a href="${esc(link)}">Open the rate review batch</a></p>`,
   ].join('\n');
   const approvedHeadline = approved.length ? `, ${approved.length} approved` : '';
-  const headline = decide > 0 ? `Rate review — ${monthLabel(batchKey)}: ${summary.green} green, ${summary.exception} exceptions${approvedHeadline}` : `Rate review — ${monthLabel(batchKey)}: nothing to decide${approvedHeadline}`;
-  const summaryLine = decide > 0
-    ? `+${greenDollars}/yr proposed across ${summary.green} accounts; ${summary.exception} need a look.${approved.length ? ` ${approved.length} approved (+${approvedDollars}/yr) wait to send.` : ''}`
-    : `${summary.rows} lines ranked, none need a decision.${approved.length ? ` ${approved.length} approved (+${approvedDollars}/yr) wait to send.` : ''}`;
+  let headline;
+  let summaryLine;
+  if (decide === 0) {
+    headline = `Rate review — ${monthLabel(batchKey)}: nothing to decide${approvedHeadline}`;
+    summaryLine = `${summary.rows} lines ranked, none need a decision.${approved.length ? ` ${approved.length} approved (+${approvedDollars}/yr) wait to send.` : ''}`;
+  } else if (quietLowImpact) {
+    headline = `Rate review — ${monthLabel(batchKey)}: below $${minThresholdDollars}/yr threshold`;
+    summaryLine = `+${dollars(realAnnualLiftCents)}/yr total lift is below the $${minThresholdDollars}/yr alert threshold (logged only).`;
+  } else {
+    headline = `Rate review — ${monthLabel(batchKey)}: ${summary.green} green, ${summary.exception} exceptions${approvedHeadline}`;
+    summaryLine = `+${greenDollars}/yr proposed across ${summary.green} accounts; ${summary.exception} need a look.${approved.length ? ` ${approved.length} approved (+${approvedDollars}/yr) wait to send.` : ''}`;
+  }
   const itemKeys = rows.map((r) => `${r.customer_id}:${r.family_key}:${r.status}`);
-  return { subject, text, html, headline, summary: summaryLine, link: `/admin/pricing-logic?area=rate-review&batch=${batchKey}`, itemKeys, decide };
+  return {
+    subject,
+    text,
+    html,
+    headline,
+    summary: summaryLine,
+    link: `/admin/pricing-logic?area=rate-review&batch=${batchKey}`,
+    itemKeys,
+    decide: quietLowImpact ? 0 : decide,
+    quietLowImpact,
+    realAnnualLiftCents,
+  };
 }
 
 // One email per batch: the marker lives on the batch row itself.

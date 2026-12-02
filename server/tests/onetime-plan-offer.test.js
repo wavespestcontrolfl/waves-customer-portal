@@ -2651,4 +2651,61 @@ describe('GATE_ONETIME_PLAN_OFFER=live', () => {
       expect(whereIns.some(([, , vals]) => Array.isArray(vals) && vals.length === 2 && vals.includes('one_time_pest_control'))).toBe(true);
     });
   });
+
+  describe('recent sent recurring estimate guard (expired/declined staff recurring quote)', () => {
+    const isRecentSentRead = (query) => called(query, 'whereIn', 'status', ['sent', 'viewed', 'expired', 'declined', 'accepted']);
+    const recentSentDb = (rows) => (query) => (isRecentSentRead(query) ? rows : []);
+
+    test('holds when staff already sent a recurring estimate that expired inside the 30-day window', async () => {
+      const expiredStaffQuote = { id: 'est-staff-1', status: 'expired', monthly_total: '35.00', estimate_data: {} };
+      const deps = liveWorld({ tables: { estimates: recentSentDb([expiredStaffQuote]) } });
+      const summary = await run(deps);
+      expect(summary.held).toBe(1);
+      expect(summary.sent).toBe(0);
+      expect(summary.reasons).toEqual({ recent_recurring_estimate: 1 });
+      expect(deps.mintPlanStartEstimate).not.toHaveBeenCalled();
+
+      const { heldByOpenEstimate } = require('../services/onetime-plan-offer');
+      expect(await heldByOpenEstimate(fakeDb({ estimates: recentSentDb([expiredStaffQuote]) }), {
+        customerId: 'cust-1', jobId: 'job-1', now: NOW,
+      })).toBe(true);
+    });
+
+    test('holds when staff sent a recurring estimate that was declined inside the 30-day window', async () => {
+      const declinedStaffQuote = { id: 'est-staff-2', status: 'declined', annual_total: '420.00', estimate_data: {} };
+      const deps = liveWorld({ tables: { estimates: recentSentDb([declinedStaffQuote]) } });
+      const summary = await run(deps);
+      expect(summary.held).toBe(1);
+      expect(summary.reasons).toEqual({ recent_recurring_estimate: 1 });
+    });
+
+    test('does not hold on a sent one-time-only quote or this job\'s own plan_start offer', async () => {
+      const ownOffer = {
+        id: 'est-own',
+        status: 'sent',
+        monthly_total: '35.00',
+        estimate_data: {
+          planStart: {
+            offer: {
+              jobId: 'job-1',
+              endsAt: '2026-12-20T05:00:00.000Z',
+              firstVisitFrom: '2026-11-29',
+            },
+          },
+        },
+      };
+      const { heldByOpenEstimate } = require('../services/onetime-plan-offer');
+      expect(await heldByOpenEstimate(fakeDb({ estimates: recentSentDb([ownOffer]) }), {
+        customerId: 'cust-1', jobId: 'job-1', now: NOW,
+      })).toBe(false);
+
+      // Verify the SQL filter requires recurring totals (> 0 monthly or annual), excluding one-time-only quotes.
+      const deps = liveWorld({ tables: { estimates: recentSentDb([]) } });
+      await run(deps);
+      const read = deps.db.queriesOf('estimates').find(isRecentSentRead);
+      expect(called(read, 'whereRaw', '(COALESCE(monthly_total, 0) > 0 OR COALESCE(annual_total, 0) > 0)')).toBe(true);
+      expect(called(read, 'whereNotNull', 'sent_at')).toBe(true);
+      expect(called(read, 'whereNull', 'archived_at')).toBe(true);
+    });
+  });
 });

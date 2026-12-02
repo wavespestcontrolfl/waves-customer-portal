@@ -1234,6 +1234,12 @@ async function sendReceiptEmail(invoiceId, options = {}) {
     }
   }
 
+  // Quiet $0-fee bank Auto Pay nudge on paid receipts for active recurring
+  // account holders not yet on Auto Pay (fail-closed so a lookup issue never drops a receipt).
+  const receiptBodyAppend = await require('./doc-offer-email-line').buildReceiptAppend({
+    offerLine, invoice, customer, recipientEmail: recipient.email, domain, database: db, logger,
+  });
+
   if (sendgrid.isConfigured()) {
     const receiptHandoff = { boundaryBlock: null, handoffStarted: false, providerAccepted: false };
     try {
@@ -1253,7 +1259,7 @@ async function sendReceiptEmail(invoiceId, options = {}) {
         },
         recipientType: 'customer',
         recipientId: invoice.customer_id || null,
-        ...(offerLine ? { bodyAppend: offerLine } : {}),
+        ...(receiptBodyAppend ? { bodyAppend: receiptBodyAppend } : {}),
         triggerEventId: `invoice_receipt:${invoice.id}`,
         idempotencyKey,
         categories: ['invoice_receipt'],
