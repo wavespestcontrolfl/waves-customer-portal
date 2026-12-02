@@ -144,8 +144,8 @@ function evaluateHardDbProof(commitment, evidence, { eventOnly = false } = {}) {
     };
   }
   const matched = records.find((r) => (
-    r && !SYSTEM_EVENT_TYPES.includes(r.type)
-    && admissibleWitness(r, commitment, { eventOnly })
+    r && (!eventOnly || SYSTEM_EVENT_TYPES.includes(r.type))
+    && admissibleWitness(r, commitment, records)
     && recordMatchesHardKindProof(commitment, r)
   ));
   if (matched) {

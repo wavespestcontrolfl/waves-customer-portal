@@ -118,6 +118,72 @@ describe('sms-hard-proof-shadow (Opus change-only guard + 2-week hard DB proof)'
       },
     );
     expect(cancelledVisit.verdict).toBe('open');
+
+    const bookedVisit = evaluateHardDbProof(
+      { ...baseCommitment, kind: 'schedule_visit' },
+      {
+        records: [{
+          ref: 'visit:v-2',
+          type: 'visit',
+          id: 'v-2',
+          status: 'confirmed',
+          booked_at: '2026-12-01T14:10:00Z',
+          created_at: '2026-12-01T14:10:00Z',
+          property_id: 'prop-1',
+        }],
+        failures: [],
+      },
+      { eventOnly: true },
+    );
+    expect(bookedVisit).toMatchObject({
+      verdict: 'fulfilled',
+      basis: 'hard_db_witness',
+      record_type: 'visit',
+      record_id: 'v-2',
+    });
+
+    const eventOnlyEst = evaluateHardDbProof(baseCommitment, withEstimate, { eventOnly: true });
+    expect(eventOnlyEst.verdict).toBe('open');
+
+    const namedEmailCommitment = {
+      ...baseCommitment,
+      kind: 'send_estimate',
+      evidence: [{ quote: 'Email estimate to pat@example.com today' }],
+    };
+    const estUuid = '11111111-1111-4111-8111-111111111111';
+    const withLinkedDelivery = evaluateHardDbProof(namedEmailCommitment, {
+      records: [
+        {
+          ref: 'email_delivery:del-1',
+          type: 'email_delivery',
+          id: 'del-1',
+          status: 'delivered',
+          trigger_event_id: `estimate_delivery:${estUuid}`,
+          recipient_type: 'customer',
+          recipient_email_snapshot: 'pat@example.com',
+          sent_at: '2026-12-01T14:10:05Z',
+          delivered_at: '2026-12-01T14:10:10Z',
+          created_at: '2026-12-01T14:10:05Z',
+        },
+        {
+          ref: `estimate:${estUuid}`,
+          type: 'estimate',
+          id: estUuid,
+          status: 'sent',
+          sent_at: '2026-12-01T14:10:00Z',
+          handed_off_at: '2026-12-01T14:10:05Z',
+          created_at: '2026-12-01T14:10:00Z',
+          property_id: 'prop-1',
+        },
+      ],
+      failures: [],
+    });
+    expect(withLinkedDelivery).toMatchObject({
+      verdict: 'fulfilled',
+      basis: 'hard_db_witness',
+      record_type: 'email_delivery',
+      record_id: 'del-1',
+    });
   });
 
   test('recordHardProofShadow writes one deduped audit_log row <= 96 chars and never throws', async () => {
