@@ -81,6 +81,36 @@ describe('createDeepMessage', () => {
     ]);
     expect(withSystemCache({ system: '' }).system).toBe('');
     expect(withSystemCache({ messages: [] }).system).toBeUndefined();
+    expect(withSystemCache({ system: 'SYS' }, 'none')).toEqual({ system: 'SYS' });
+    expect(withSystemCache({ system: 'SYS' }, '1h').system).toEqual([
+      { type: 'text', text: 'SYS', cache_control: { type: 'ephemeral', ttl: '1h' } },
+    ]);
+  });
+
+  test('cacheTtl none skips system cache_control and never leaks cacheTtl onto SDK wire params on raw or jsonSchema paths', async () => {
+    const client = clientReturning({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] });
+    await createDeepMessage(client, {
+      laneId: 'intent_composer',
+      cacheTtl: 'none',
+      max_tokens: 4096,
+      system: 'SYS',
+      messages: [{ role: 'user', content: 'q' }],
+    });
+    const req = client.messages.create.mock.calls[0][0];
+    expect(req.system).toBe('SYS');
+    expect('cacheTtl' in req).toBe(false);
+
+    mockDispatchWithFallback.mockResolvedValue({ ok: true, json: { ok: true } });
+    await createDeepMessage(
+      null,
+      { laneId: 'intent_composer', cacheTtl: 'none', max_tokens: 1000, system: 'SYS', messages: [{ role: 'user', content: 'q' }] },
+      { jsonSchema: { type: 'object' } },
+    );
+    expect(mockDispatchWithFallback).toHaveBeenCalledWith(
+      expect.any(Object),
+      expect.objectContaining({ cacheTtl: 'none', system: 'SYS' }),
+      expect.any(Object),
+    );
   });
 
   test('MODELS.ANTHROPIC_EFFORT is a default: caller format survives, a caller effort wins, non-effort models never see it', () => {

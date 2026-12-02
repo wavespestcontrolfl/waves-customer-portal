@@ -9871,6 +9871,22 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // HOURLY (:15 ET) — Intraday runaway-loop AI spend check (same
+  // GATE_LLM_COST_TRACKING + GATE_LLM_CALL_LEDGER gates). Alerts within an hour
+  // when a lane spikes in calls and dollars today vs its 7-day average.
+  // =========================================================================
+  cron.schedule('15 * * * *', async () => {
+    try {
+      await runExclusive('llm-cost-intraday-check', async () => {
+        const { runIntradayLlmCostCheck } = require('./llm-cost');
+        const result = await runIntradayLlmCostCheck();
+        if (result.raised) logger.info(`[llm-cost] intraday runaway alert raised: ${result.spikes} lane(s)`);
+        if (result.reason === 'alert_not_persisted') throw new Error('intraday spend spike item was not persisted');
+      });
+    } catch (e) { logger.error(`[llm-cost] intraday spend check failed: ${e.message}`); }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // DAILY 8:05 AM ET — Typed-decisions review list (shadow lane, dark).
   // Raises ONE FYI row in Claude's queue, never the owner's bell (owner
   // 2026-11-02), listing the AI-test cases still ungraded (up to 8 where
@@ -11372,6 +11388,22 @@ function initScheduledJobs() {
   }).catch((err) => logger.error(`[accounting-monthly-close-packet] failed: ${err.message}`));
   cron.schedule('22 7 1 * *', runMonthlyClosePacketTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('accounting-monthly-close-packet', runMonthlyClosePacketTick);
+
+  // EVERY DAY at 6:05 PM ET — alert office if any completed free Waves Assessment
+  // finished today with no sent quote ($0, zero customer comms).
+  const runAssessmentUnquotedTick = () => runExclusive('assessment-unquoted-alarm', () => (
+    require('./assessment-unquoted-alarm').runAssessmentUnquotedAlarm()
+  )).catch((err) => logger.error(`[assessment-unquoted-alarm] failed: ${err.message}`));
+  cron.schedule('5 18 * * *', runAssessmentUnquotedTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('assessment-unquoted-alarm', runAssessmentUnquotedTick);
+
+  // EVERY DAY at 6:15 PM ET — queue internal office follow-up check-in after
+  // a recurring customer's first visit with a new technician ($0, zero customer comms).
+  const runTechHandoffCheckinTick = () => runExclusive('tech-handoff-checkin', () => (
+    require('./tech-handoff-checkin').runTechHandoffCheckin()
+  )).catch((err) => logger.error(`[tech-handoff-checkin] failed: ${err.message}`));
+  cron.schedule('15 18 * * *', runTechHandoffCheckinTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
 
   logger.info('Scheduled jobs initialized');
 }

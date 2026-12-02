@@ -7661,21 +7661,6 @@ season copy from it and never derives an interval itself. The `cadence`
 interval line and projected `months` the entry carried from #3755 were
 dropped on 2026-09-06 once the page stopped reading them (owner
 2026-09-05: education, not a schedule).
-`/data` carries an optional top-level `lawnLimits` block behind
-`GATE_ESTIMATE_LAWN_LIMITS` (prod dark): `{ heading, paragraphs: [{ key,
-text }] }` on a recurring lawn estimate only. `key` is `always`, one grass
-name (carpetgrass, bahiagrass, bermudagrass, torpedograss, dallisgrass) or
-`virus_streaks`, from the customer's turf profile flags. Fixed owner copy
-(`services/estimate-lawn-limits.js`), no prices, no customer data. The key is
-ABSENT with the gate off and on any non-lawn estimate. The React page and the
-browser-rendered PDF print it as given; the legacy server page and the pdfkit
-PDF print the same module's text.
-An accepted, declined, expired or otherwise terminal estimate carries only the
-block stored in `estimate_data.lawnLimitsAtAccept` when it was accepted (absent
-if none was stored), never the live profile.
-`/data` also carries `lawnLimitsHash` beside the block; `PUT /:token/accept` takes it back as
-`lawnLimitsHash` and answers 409 `LAWN_LIMITS_STALE` when the live block's hash differs
-(gate on only; no block on both sides matches).
 `/data` carries an optional top-level `beforeYouBook` block: `{ title, sections: [{ key,
 heading, lines: [text] }], closing: text|null }`, the answer-book sections that apply
 to this estimate, already chosen and trimmed to one printed page by
@@ -7905,7 +7890,12 @@ gate, 24h expiry with 410, access-count audit, 30/15min limiter,
 typed report or belongs to a WDO project with an active report payment
 hold (`report_hold_status IN ('held', 'releasing')`); a visit that carries
 the technician's own note prints the web report's screened form lists,
-never the merged note lists or `ai_report`).
+never the merged note lists or `ai_report`). Authenticated `GET /api/documents`
+(`routes/documents.js`, including `listContactServiceReports`) additionally
+includes `appliedProducts` (capped at 40 unique products from visible,
+unsuppressed completed visits with `https://` Label/SDS links; `appliedProducts: []`
+for withheld contacts); `/api/documents/shared/:token` auth, gates, rate limit,
+headers, and payload are unchanged.
 `POST /api/stripe/terminal/validate-handoff` (machine-to-machine burn of
 the 60s single-use handoff JWT — the token IS the auth; see the atomic
 terminal-handoff burn rule in AGENTS.md. THIRD-PARTY BILL-TO WITHDRAWAL &

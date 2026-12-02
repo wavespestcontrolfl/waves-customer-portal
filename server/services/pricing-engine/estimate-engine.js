@@ -1349,6 +1349,35 @@ function palmReplayOverridesFor(input) {
   };
 }
 
+function resolveTermiteBaitPlanAndRental(requestedPlan, ownership, replayed, { planGateOn, rentalGateOn }) {
+  const replayedQuarterly = replayed?.plan === 'quarterly';
+  if (!replayedQuarterly && (planGateOn || replayed?.plan === 'annual_protection') && requestedPlan === 'annual_protection') {
+    return { plan: 'annual_protection', isAnnual: true, ownership: 'own' };
+  }
+  if (!replayedQuarterly && (replayed?.plan === 'annual_monitoring' || requestedPlan === 'annual_monitoring')) {
+    return { plan: 'annual_monitoring', isAnnual: true, ownership: 'own' };
+  }
+  return {
+    plan: null,
+    isAnnual: false,
+    ownership: rentalGateOn && String(ownership || '').toLowerCase() === 'rent' ? 'rent' : 'own',
+  };
+}
+
+function buildTermiteBaitPricingArgs(termiteOptions, input, modifiers, gates) {
+  const replayed = input?.termitePricingKnobs && typeof input.termitePricingKnobs === 'object' ? input.termitePricingKnobs : null;
+  const resolved = resolveTermiteBaitPlanAndRental(String(termiteOptions.plan || '').toLowerCase(), termiteOptions.ownership, replayed, gates);
+  return {
+    ...termiteOptions,
+    system: resolved.isAnnual ? 'trelona' : (termiteOptions.system || 'trelona'),
+    monitoringTier: termiteOptions.monitoringTier || 'basic',
+    ownership: resolved.ownership,
+    plan: resolved.plan,
+    modifiers,
+    knobs: replayed,
+  };
+}
+
 function generateEstimate(input) {
   const services = input.services || {};
   // Lawn cost-floor ENFORCEMENT arm state (owner ruling 2026-07-17: floors
@@ -2093,48 +2122,14 @@ function generateEstimate(input) {
       }
     } else {
       const termiteOptions = serviceOptions(termiteBaitService);
-      // Station rental (owner 2026-07-26) is dark-shipped like the bond
-      // rider: with GATE_TERMITE_STATION_RENTAL off, a 'rent' request is
-      // ignored and the program prices as outright purchase, exactly as it
-      // did before this lane. Kill = unset the var.
-      const rentalGateOn = ['1', 'true', 'on'].includes(String(process.env.GATE_TERMITE_STATION_RENTAL || '').toLowerCase());
-      // Annual protection plan (ruling A-1 = P1) requires both its own gate
-      // and the online term-aware cancellation gate. Otherwise a fresh plan
-      // request prices as today's quarterly program. On the plan, rental
-      // and the bond rider are retired (plan §A2).
-      const planGateOn = termiteAnnualPlanSelectionEnabled();
-      // An ALREADY-ISSUED plan keeps replaying as the plan after the gate is
-      // unset: the stamped snapshot (server-derived replay signal, never a
-      // browser value) is the evidence; the gate governs FRESH selections
-      // only. Unsetting the var stops new plan quotes, it does not reprice
-      // in-flight contracts to the quarterly program (codex #4424 r2 P0).
-      const replayedPlan = input.termitePricingKnobs && typeof input.termitePricingKnobs === 'object'
-        && input.termitePricingKnobs.plan === 'annual_protection';
-      // The stored RESULT also stamps quarterly. That negative evidence must
-      // outrank a later live gate: a request made while the gate was off can
-      // legitimately retain plan='annual_protection' in its stored inputs,
-      // but the issued quote was still install + four quarterly checks.
-      const replayedQuarterly = input.termitePricingKnobs && typeof input.termitePricingKnobs === 'object'
-        && input.termitePricingKnobs.plan === 'quarterly';
-      const wantsAnnualPlan = !replayedQuarterly && (planGateOn || replayedPlan)
-        && String(termiteOptions.plan || '').toLowerCase() === 'annual_protection';
-      const wantsRental = !wantsAnnualPlan && rentalGateOn && String(termiteOptions.ownership || '').toLowerCase() === 'rent';
-      const result = priceTermiteBait(property, {
-        ...termiteOptions,
-        // The annual plan is Trelona-only (company-owned ATBS stations at the
-        // label 15-ft spacing); a legacy Advance request cannot ride it.
-        system: wantsAnnualPlan ? 'trelona' : (termiteOptions.system || 'trelona'),
-        monitoringTier: termiteOptions.monitoringTier || 'basic',
-        ownership: wantsRental ? 'rent' : 'own',
-        plan: wantsAnnualPlan ? 'annual_protection' : null,
-        modifiers,
-        // Quote-time station-cost snapshot replayed from a stored estimate
-        // (estimate-tree-shrub-knob-replay#termiteKnobSignalForReplay, set
-        // by both authoritative replay paths). Server-derived only — a
-        // service-line `knobs` value from a stored/browser input is ignored,
-        // exactly like `modifiers` above. Absent on fresh quotes.
-        knobs: input.termitePricingKnobs && typeof input.termitePricingKnobs === 'object' ? input.termitePricingKnobs : null,
-      });
+      const result = priceTermiteBait(
+        property,
+        buildTermiteBaitPricingArgs(termiteOptions, input, modifiers, {
+          planGateOn: termiteAnnualPlanSelectionEnabled(),
+          rentalGateOn: ['1', 'true', 'on'].includes(String(process.env.GATE_TERMITE_STATION_RENTAL || '').toLowerCase()),
+        }),
+      );
+      const wantsRental = result.ownership === 'rent';
       result.annual = Math.round(result.annual);
       result.monthly = Math.round(result.annual / 12 * 100) / 100;
       // perApp re-derives from the FINAL rounded annual so the displayed
@@ -2197,7 +2192,7 @@ function generateEstimate(input) {
         // client-side, so picking a term while dark trips the pricing-drift
         // flag on that draft (visible only to staff; harmless nudge that the
         // gate is off).
-        const bondGateOn = !wantsAnnualPlan && ['1', 'true', 'on'].includes(String(process.env.GATE_TERMITE_BOND_OPTION || '').toLowerCase());
+        const bondGateOn = result.plan !== 'annual_protection' && result.plan !== 'annual_monitoring' && ['1', 'true', 'on'].includes(String(process.env.GATE_TERMITE_BOND_OPTION || '').toLowerCase());
         if (bondGateOn) {
           const bondTerm = termiteOptions.bondTerm;
           if (bondTerm) {

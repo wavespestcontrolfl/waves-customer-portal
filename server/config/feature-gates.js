@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_CALL_LIVE_COPILOT_ACTIONS=true (owner 2026-12-02 "go moonshot 2": enables inline 1-click route slot booking, flexible-time range booking, and inline draft quote preview/send directly inside the Admin Live Call Co-Pilot panel via canonical schedule & estimate handlers, [$0 extra AI spend]. Has a gate because CSR clicks can create confirmed visits and send booking/estimate confirmations. Read at call time via callLiveCopilotActionsLive(), strict 'true', dark by default. Off = existing new-tab links and endpoints return 409. Kill = unset.)
  *   GATE_CALL_FLEX_TIME_AUTO_BOOK=true (owner 2026-12-01 mouse call ruling: auto-books confirmed/agreed phone appointments that set a day or date range plus a flexible time window like "all day", "morning", or "afternoon" via findAvailableSlots + auto-dispatch capability rules inside the agreed window, stamping customer_asked_time=false for routine visits and true for Waves Assessments, while failing closed to office triage on conditional callbacks or missing slots. Has a gate because it creates scheduled visits and triggers confirmation texts. Read at call time via callFlexTimeAutoBookLive(), strict 'true', dark by default. Off = flex-time calls remain in not_confirmed/confirmed_without_start_time triage byte-identically to before. Kill = unset.)
  *   GATE_INTEGRITY_PROPOSAL_BUTTONS=true (owner 2026-11-29 + 2026-12-02 Option A rescope, $0/mo, zero customer texts: enables Account Integrity Phase 3 across three portal surfaces — [1] Option A unbilled-arrived callout + "Open closeout" link on Dispatch Action Queue "Visit not closed out" cards, [2] Morning Bell 1-tap loyalty tier-badge sync [max 6/day, label only, zero price edits], and [3] Data Hygiene API explicit-dollar visit base-price fix [with 1-click Undo before invoicing; recurring slot booking split to follow-up PR]. Has a gate because it mutates customer tiers and visit prices. Read at call time via integrityProposalButtonsLive(), strict 'true', dark by default. Off = Action Queue cards unchanged, zero bells raised, and Phase 3 Data Hygiene approve/scan paths refuse 409. Kill = unset.)
  *   GATE_CALL_MARIN_POST_PROCESS=true (owner 2026-12-01 "go fixes": admits completed non-sandbox GPT-Live Marin AI calls [answered_by='ai_agent', transcription_provider='conversation_relay', no recording_url, gpt_live.close_reason set, duration_seconds > 10, created_at within last 48h] into call-recording-processor.js's 5-min sweep after a 10-min settle window so V2 extraction, estimator draft creation, episode reconciliation, and Call-to-Truck briefs run using the already-scrubbed Marin transcript [$0 transcription, ~$0.15/call extraction]. Reuses metadata.relay_lead_id, skips Step 4 auto-booking [marin_live_handles_booking] to avoid double-booking, and sends zero customer SMS or emails [post-call wrap-up SMS stays permanently OFF]. Has a gate because enabling it adds AI extraction spend on AI-answered calls and provides an instant kill switch. Read at call time via callMarinPostProcessLive(), strict 'true', dark by default. Off = Marin calls remain untouched by the sweep byte-identically to before. Kill = unset.)
@@ -73,7 +74,6 @@
  *   GATE_NEWSLETTER_CLICK_BOUND=true (security audit run 2, 2026-10-22: the newsletter event link /api/public/newsletter/e/:token/:eventId redirects to the event's URL only when the token is a real delivery and the event is in that send's lineup (locked or alternate ids); any other pair goes to the homepage, so the portal host is not an open redirect; the target is the URL the send carried (newsletter_sends.event_url_snapshot, written at send time). Read at call time via newsletterClickBoundLive(), strict 'true', dark by default; off = redirect exactly as before. Sends nothing.)
  *   GATE_NEWSLETTER_AUTO_SEND=true (owner 2026-10-30, option A: the weekly issue sends itself Thursday at 6:00 AM ET once the automatic checks pass (day moved from Tuesday, owner 2026-11-26). The Wednesday proof step queues it and emails the owner an FYI copy; the first 3 weekly issues go only to readers who opened a Waves email in the last 90 days, then to every active reader; a HOLD reply or Cancel schedule in History skips that week. The inactive-reader check-in email also queues itself. Needs GATE_NEWSLETTER_PROOF_APPROVAL on. Read at call time via newsletterAutoSendLive(), strict 'true', dark by default; off = the issue waits for an APPROVED reply, as before. Emails the list.)
  *   GATE_PEST_INSIDER_AUTO_SEND=true (owner 2026-11-19 build go, Waves Pest Insider: an issue the planner built the Wednesday before its 1st- or 3rd-Thursday send date becomes a draft for its warm audience; the proof step emails the owner an FYI copy and queues it, and it sends itself Thursday at 7:00 AM ET (only until 10:00 AM ET). A HOLD reply or Cancel schedule in History skips that issue. Needs GATE_NEWSLETTER_PROOF_APPROVAL on and NEWSLETTER_PROOF_APPROVERS set. Read at call time via pestInsiderAutoSendLive(), strict 'true', dark by default; off = the planner only records a shadow row, and a queued issue stays unsent. Emails the list.)
- *   GATE_ESTIMATE_LAWN_LIMITS=true (owner 2026-10-22: a recurring lawn estimate says in writing what the program can and can't fix, and the office can flag other grasses (carpetgrass, bahiagrass, bermudagrass, torpedograss, dallisgrass) and suspected virus streaks on the lawn's turf profile; each flag adds one line to the estimate page, the estimate PDF and the pdfkit fallback. The tech sheet warns when Celsius WG is picked on a carpetgrass lawn. Read at call time via estimateLawnLimitsLive(), strict 'true', dark by default; off = every estimate, turf profile and tech sheet output exactly as before. Sends nothing and prints no prices.)
  *   GATE_CAGE_TWO_SIZES=true (owner 2026-11-19, reply "cage 1000": the pool cage size has two sizes, Medium for a cage up to 1,000 sq ft and Large above, in place of Small, Medium, Large and Oversized. The property lookup sizes a county-measured cage that way, the satellite answer maps Small, Medium and Large to Medium and Oversized to Large, and the estimate tool offers only Medium and Large. The 2,000 sq ft Medium office start no longer applies while this is on. Not changed: any saved estimate keeps its saved size and price; the price of each size; the satellite prompt; every automatic customer price (website quote, service-report offer card, restart offer) keeps today's manual-quote hold for a cage that today's four sizes call Large or Oversized. It has a gate because it changes a starting price. Read at call time via cageTwoSizesLive(), strict 'true', dark by default; off or unset = four sizes exactly as before.)
  *   GATE_PEST_PRICE_PHOTO_FACTS=true (owner 2026-11-21, reply "1, 2": an automatic pest price keeps the three photo facts it reads, shrubs, landscape complexity and near water, when the property lookup's only doubt is the lawn area. Today a lawn-area flag drops all three and the price uses "moderate, moderate, no water"; the estimate tool keeps them. Applies to every price from the customer price path: the plan offer after a one-time job, the plan card in the customer portal, the offer card on the service report, the plan start and the one-tap purchase. Pest only: mosquito, lawn, tree and shrub and termite lines keep today's facts. A one-time pest price shown beside the plan is the plan's quarterly rate times a multiplier, so it follows the plan price; a one-time job priced alone does not change. Still dropped: a weak photo (grade under 60 or no grade), a photo that conflicts with county records, a lookup with no lawn number from the photo, a lookup with any other flag (wrong address, a lot shared by a development, a doubted home size, a flag on a pool, shrub, tree or landscape read), and any one fact the AI providers disagreed on. Not changed: the estimate tool, the website quote, any saved estimate. It has a gate because it changes a price. Read at call time via pestPricePhotoFactsLive(), strict 'true', dark by default; off or unset = today's prices.)
  *   GATE_CARD_ON_FILE_REMINDER=shadow|true (owner 2026-11-24, "go with your recs": a customer whose last usable payment method was removed, or whose card expired, gets one "add a card" email 3 days later, only when they still have no usable payment method, still have an upcoming self-pay visit (not payer-billed, not commercial bill_by_invoice, and not covered by prepay), are active, are not paid up on an annual prepay for that visit, have no active email suppression, and were not sent this email in the last 30 days. Every one of these is checked again at send time. A customer who turned Auto Pay off on purpose and kept a card is never emailed. The email link opens the billing tab's Add card form in save-only mode: saving the card never turns Auto Pay on. Runs inside the daily 10:05 AM lifecycle email sweep. Values: shadow = decide and record who would get it (card_on_file_reminders rows with outcome shadow), send nothing; true = send. Strict: exactly 'shadow' or 'true' (trimmed, any case), read at call time via cardOnFileReminderMode(). Anything else = off, no query. Removal triggers read payment.method_removed email rows or autopay_log payment_method_removed events. Kill: unset)
@@ -2018,6 +2018,10 @@ const gates = {
   // Live call assist (owner 2026-11-16 "ok build all"): services/live-call-assist.js shows the ask, price and open times on
   // the Live call panel. Haiku spend and a possible paid geocode: owner flip.
   callLiveAssist: process.env.GATE_CALL_LIVE_ASSIST === 'true',
+
+  // Live Call Co-Pilot 2.0 inline booking + draft quote preview/send (Moonshot 2, owner 2026-12-02 "go moonshot 2").
+  // Strict 'true', read at call time via callLiveCopilotActionsLive(); dark by default. Off = endpoints 409 + read-only links.
+  callLiveCopilotActions: process.env.GATE_CALL_LIVE_COPILOT_ACTIONS === 'true',
 
   // Ads Budget Live Push — allow the 2-hourly capacity-based budget cron
   // (BudgetManager.adjustBudgets) to push its budget changes to the Google
@@ -5320,16 +5324,6 @@ function ibToolSearchLive() {
   return process.env.GATE_IB_TOOL_SEARCH === 'true';
 }
 
-// GATE_IB_FAST_MODE read at CALL time — strict `=== 'true'`, dark. SPEND GATE:
-// Opus fast mode bills at a premium rate. On, the Intelligence Bar's Anthropic
-// call asks for `speed: "fast"` (beta fast-mode-2026-02-01) when the served
-// model supports it (services/intelligence-bar/fast-mode.js), and retries once
-// at standard speed on a 429 or an unsupported-speed 400. Off = today's
-// request, byte for byte. Kill: unset.
-function ibFastModeLive() {
-  return process.env.GATE_IB_FAST_MODE === 'true';
-}
-
 // GATE_IB_BILLING_MODE_EDIT read at CALL time — strict `=== 'true'`, dark.
 // The Intelligence Bar's update_customer billing type + per-application fee
 // edit (services/intelligence-bar/billing-mode-change.js). Kill: unset.
@@ -5485,15 +5479,6 @@ function newsletterClickBoundLive() {
 // Off = the issue waits for an APPROVED reply. Emails the list.
 function newsletterAutoSendLive() {
   return process.env.GATE_NEWSLETTER_AUTO_SEND === 'true';
-}
-
-// GATE_ESTIMATE_LAWN_LIMITS read at CALL time — strict `=== 'true'`, dark by
-// default (owner 2026-10-22). services/estimate-lawn-limits.js: the "What we
-// can and can't fix" block on a recurring lawn estimate, the two turf profile
-// flags (other_grasses, virus_streaks_suspected) and the Celsius WG warning on
-// the lawn Fast Complete sheet. Off = every output is byte-identical to before.
-function estimateLawnLimitsLive() {
-  return process.env.GATE_ESTIMATE_LAWN_LIMITS === 'true';
 }
 
 // GATE_CAGE_TWO_SIZES read at CALL time — strict `=== 'true'`, dark by default
@@ -7007,6 +6992,16 @@ function logGateStatus() {
       : '  ↳ Lock Screen visit card allowlist configured but has no valid ids → nobody');
     if (cardAllow.invalidCount) console.log(`  ↳ Lock Screen visit card allowlist ignored ${cardAllow.invalidCount} malformed entr${cardAllow.invalidCount === 1 ? 'y' : 'ies'}`);
   }
+  const envAudit = auditGateEnv();
+  if (envAudit.unknown.length) {
+    console.warn(`[feature-gates] WARN unknown/retired GATE_* env var(s): ${envAudit.unknown.join(', ')}`);
+  }
+  if (envAudit.blank.length) {
+    console.warn(`[feature-gates] WARN blank GATE_* env var(s): ${envAudit.blank.join(', ')}`);
+  }
+  if (envAudit.invalid.length) {
+    console.warn(`[feature-gates] WARN invalid GATE_* value(s): ${envAudit.invalid.join(', ')}`);
+  }
 }
 
 // Known GATE_* Railway variable names, for the Intelligence Bar's
@@ -7096,6 +7091,84 @@ function knownGateCatalog() {
   }
   gateCatalogCache = catalog;
   return catalog;
+}
+
+const NON_TRUE_MODE_GATES = Object.freeze({
+  GATE_TRUCK_CLOCK_IN: { values: new Set(['off', 'shadow', 'start']) },
+  GATE_ALERT_CATALOG: { values: new Set(['off', 'watch']) },
+  GATE_ONETIME_PLAN_OFFER: { values: new Set(['off', 'shadow', 'live']), caseSensitive: true },
+  GATE_REVIEW_AUTO_REPLY: { values: new Set(['off', 'shadow', 'auto']) },
+  GATE_VISIT_ACCESS_FLAGS: { values: new Set(['off', 'shadow', 'on']) },
+  GATE_ASK_WAVES_JEV_CHECK: { values: new Set(['off', 'shadow', 'enforce']) },
+  GATE_CALL_CONFERENCE_PATH: { values: new Set(['off', 'test', 'true']) },
+  GATE_SCHEDULING_CAPACITY: { values: new Set(['false', 'plan', 'true', '1', 'on', 'off', '0']) },
+});
+const STRICT_BOOLEAN_VALUES = new Set(['true', 'false']);
+const LOOSE_BOOLEAN_VALUES = new Set(['true', 'false', '1', '0', 'on', 'off']);
+let indexGateSetCache = null;
+
+function knownIndexGateSet() {
+  if (indexGateSetCache) return indexGateSetCache;
+  const set = new Set();
+  try {
+    const indexPath = require('path').resolve(__dirname, '../../docs/gate-index.md');
+    const doc = require('fs').readFileSync(indexPath, 'utf8');
+    for (const m of doc.matchAll(/^- `(GATE_[A-Z0-9_]+)`/gm)) {
+      if (!RETIRED.has(m[1])) set.add(m[1]);
+    }
+  } catch {
+    // Fallback gracefully if docs/gate-index.md is absent in a stripped runtime.
+  }
+  indexGateSetCache = set;
+  return set;
+}
+
+function isValidGateEnvValue(name, str, entry) {
+  if (str !== str.trim()) return false;
+  const modeRule = NON_TRUE_MODE_GATES[name];
+  if (modeRule) {
+    const candidate = modeRule.caseSensitive ? str : str.toLowerCase();
+    return modeRule.values.has(candidate);
+  }
+  if (!entry || !entry.boolean) return true;
+  if (entry.reader === 'loose') return LOOSE_BOOLEAN_VALUES.has(str.toLowerCase());
+  return STRICT_BOOLEAN_VALUES.has(str);
+}
+
+// Read-only startup/env audit: flags unknown or retired GATE_* variables,
+// blank values (e.g. `GATE_X=`), and invalid values for boolean or mode-only
+// gates using each gate's reader semantics (`strict` vs `loose`, no trimming).
+function auditGateEnv(env = process.env, extraKnownGates = null) {
+  const catalog = knownGateCatalog();
+  const known = new Set([...catalog.keys(), ...knownIndexGateSet()]);
+  if (extraKnownGates) {
+    for (const name of extraKnownGates) {
+      if (!RETIRED.has(name)) known.add(name);
+    }
+  }
+  const unknown = [];
+  const blank = [];
+  const invalid = [];
+
+  for (const name of Object.keys(env || {}).sort()) {
+    if (!name.startsWith('GATE_')) continue;
+    const raw = env[name];
+    if (raw === undefined) continue;
+    const str = String(raw);
+    if (str.trim() === '') {
+      blank.push(name);
+      continue;
+    }
+    if (RETIRED.has(name) || !known.has(name)) {
+      unknown.push(name);
+      continue;
+    }
+    if (!isValidGateEnvValue(name, str, catalog.get(name))) {
+      invalid.push(`${name}=${str}`);
+    }
+  }
+
+  return { unknown, blank, invalid };
 }
 
 // GATE_OUTLINK_TRACKING read at CALL time — strict `=== 'true'`, same
@@ -8098,8 +8171,6 @@ module.exports.ibGeneralReadLive = ibGeneralReadLive;
 module.exports.ibGeneralEditLive = ibGeneralEditLive;
 // GATE_IB_TOOL_SEARCH reader, on its own line so gate PRs never conflict.
 module.exports.ibToolSearchLive = ibToolSearchLive;
-// GATE_IB_FAST_MODE reader, on its own line so gate PRs never conflict.
-module.exports.ibFastModeLive = ibFastModeLive;
 // GATE_IB_BILLING_MODE_EDIT reader, on its own line so gate PRs never conflict.
 module.exports.ibBillingModeEditLive = ibBillingModeEditLive;
 // GATE_AIO_GAP_SWEEP_MONTHLY reader, on its own line so gate PRs never conflict.
@@ -8224,17 +8295,6 @@ module.exports.oneTapReportLive = oneTapReportLive;
 module.exports.awayWatchLive = awayWatchLive;
 // GATE_SMS_BARE_YES_REPLY reader, on its own line so gate PRs never conflict.
 module.exports.smsBareYesReplyLive = smsBareYesReplyLive;
-
-// GATE_ALERT_EXPLAINER read at CALL time, strict `=== 'true'`, dark in every environment (owner 2026-11-02: "I want the
-// show full text to be a brief description that I can understand ... if it's a customer, the customer needs to be
-// named"). On, the admin bell names the customer an alert is about and its "Show full text" becomes "What to do": a
-// plain-words summary (what happened, the steps, who fixes it) an AI writes the first time it is opened and saves on the
-// row (services/admin-alert-explainer.js). Off = the bell is as before and the explain route answers 404.
-function alertExplainerLive() {
-  return process.env.GATE_ALERT_EXPLAINER === 'true';
-}
-// GATE_ALERT_EXPLAINER reader, on its own line so gate PRs never conflict.
-module.exports.alertExplainerLive = alertExplainerLive;
 
 // GATE_ALERT_CATALOG reader, on its own line so gate PRs never conflict.
 module.exports.alertCatalogMode = alertCatalogMode;
@@ -8366,8 +8426,6 @@ module.exports.backlinkSignupUrlGuardLive = backlinkSignupUrlGuardLive;
 module.exports.newsletterClickBoundLive = newsletterClickBoundLive;
 // GATE_NEWSLETTER_AUTO_SEND reader, on its own line so gate PRs never conflict.
 module.exports.newsletterAutoSendLive = newsletterAutoSendLive;
-// GATE_ESTIMATE_LAWN_LIMITS reader, on its own line so gate PRs never conflict.
-module.exports.estimateLawnLimitsLive = estimateLawnLimitsLive;
 // GATE_CAGE_TWO_SIZES reader, on its own line so gate PRs never conflict.
 module.exports.cageTwoSizesLive = cageTwoSizesLive;
 // GATE_PEST_PRICE_PHOTO_FACTS reader, on its own line so gate PRs never conflict.
@@ -9226,6 +9284,14 @@ function callFlexTimeAutoBookLive() {
 }
 module.exports.callFlexTimeAutoBookLive = callFlexTimeAutoBookLive;
 
+// GATE_CALL_LIVE_COPILOT_ACTIONS read at CALL time (Moonshot 2, owner 2026-12-02 "go moonshot 2"): strict 'true', dark by default.
+// Enables inline 1-click booking, flex-time auto-dispatch booking, and draft quote preview/send from Admin Live Call Co-Pilot.
+// Off = panel keeps existing new-tab links and action endpoints refuse 409. Kill = unset (no redeploy).
+function callLiveCopilotActionsLive() {
+  return process.env.GATE_CALL_LIVE_COPILOT_ACTIONS === 'true';
+}
+module.exports.callLiveCopilotActionsLive = callLiveCopilotActionsLive;
+
 // GATE_INTEGRITY_PROPOSAL_BUTTONS read at CALL time (owner 2026-11-29 + 2026-12-02 Option A rescope, $0/mo, zero immediate customer texts):
 // strict 'true', dark by default. Enables Account Integrity Phase 3 across Option A Dispatch Action Queue unbilled-arrived
 // callout + "Open closeout" link, Morning Bell 1-tap loyalty tier-badge sync (max 6/day, label only), and Data Hygiene API
@@ -9236,3 +9302,4 @@ function integrityProposalButtonsLive() {
 }
 // GATE_INTEGRITY_PROPOSAL_BUTTONS reader, on its own line so gate PRs never conflict.
 module.exports.integrityProposalButtonsLive = integrityProposalButtonsLive;
+module.exports.auditGateEnv = auditGateEnv;

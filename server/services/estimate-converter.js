@@ -4373,9 +4373,21 @@ function foldTermiteRentalIntoBait(services = []) {
 //                                action on station title)
 // Read from the UNfiltered recurring lines — conversion drops the rental
 // rider from its service set before scheduling, so this must run first.
-function termiteStationsRentedUpdate(recurringServices = [], { suppressRecurringConversion = false } = {}) {
+function isWavesOwnedTermiteBaitLine(svc, estimateData = null) {
+  if (recurringServiceKey(svc) !== 'termite_bait') return false;
+  if (String(svc?.stationsOwnedBy || '').toLowerCase() === 'waves') return true;
+  if (String(svc?.plan || '').toLowerCase() === 'annual_monitoring') return true;
+  const tmBait = estimateData?.result?.results?.tmBait || estimateData?.results?.tmBait;
+  if (!tmBait || typeof tmBait !== 'object') return false;
+  return String(tmBait.stationsOwnedBy || '').toLowerCase() === 'waves'
+    || String(tmBait.plan || '').toLowerCase() === 'annual_monitoring';
+}
+
+function termiteStationsRentedUpdate(recurringServices = [], { suppressRecurringConversion = false, estimateData = null } = {}) {
   if (suppressRecurringConversion) return {};
-  if (recurringServices.some(isTermiteStationRentalLine)) return { termite_stations_rented: true };
+  if (recurringServices.some((svc) => isTermiteStationRentalLine(svc) || isWavesOwnedTermiteBaitLine(svc, estimateData))) {
+    return { termite_stations_rented: true };
+  }
   if (recurringServices.some((svc) => recurringServiceKey(svc) === 'termite_bait')) {
     return { termite_stations_rented: false };
   }
@@ -4467,6 +4479,17 @@ function seedingFamilyKey(svc = {}, parentRow = {}) {
   return key;
 }
 
+function isAnnualMonitoringTermiteLine(svc = {}, parentRow = {}) {
+  return seedingFamilyKey(svc, parentRow) === 'termite_bait'
+    && String(svc?.plan || '').toLowerCase() === 'annual_monitoring'
+    && visitsPerYearForRecurringService(svc) === 1;
+}
+
+function supportsTermiteBaitSeeding(svc, parentRow, pattern) {
+  if (pattern === 'quarterly' && visitsPerYearForRecurringService(svc) === 4) return true;
+  return pattern === 'annual' && isAnnualMonitoringTermiteLine(svc, parentRow);
+}
+
 function supportsConverterFollowUpSeeding(svc = {}, parentRow = {}, pattern = null, acceptedPlanFrequency = null) {
   const key = seedingFamilyKey(svc, parentRow);
   if (key === 'pest_control') {
@@ -4496,9 +4519,9 @@ function supportsConverterFollowUpSeeding(svc = {}, parentRow = {}, pattern = nu
   // frequency (not from the row), and seeding those would break the
   // legacy-preservation contract — no visitsPerYear, no series; office
   // schedules follow-ups and the flat-monthly-derived fee stands.
-  if (key === 'termite_bait') {
-    return pattern === 'quarterly' && visitsPerYearForRecurringService(svc) === 4;
-  }
+  // Annual monitoring (owner 2026-12-02) has 1 annual inspection/year and
+  // seeds an annual follow-up inspection ~12 months after install.
+  if (key === 'termite_bait') return supportsTermiteBaitSeeding(svc, parentRow, pattern);
   // Tree & Shrub programs (owner six-visit mandate; T&S audit 2026-07-18 P1:
   // a sold program produced ONE visit and no series). The 6x Standard accept
   // restamps to the bi-monthly catalog row and the 4x Light downsell to
@@ -4954,6 +4977,7 @@ function converterFollowUpSeedingPattern(svc = {}, parentRow = {}, fallbackFrequ
 // for the series). Gate off, or any other line: the derived cadence is
 // returned unchanged.
 function annualPrepayCoverageCadence(svc = {}, fallbackFrequency, acceptedPlanFrequency = null) {
+  if (isAnnualMonitoringTermiteLine(svc)) return 'annual';
   const derived = derivedAnnualPrepayCoverageCadence(svc, fallbackFrequency, acceptedPlanFrequency);
   if (derived !== 'every_6_weeks') return derived;
   return RecurringAppointmentSeeder.lawnRoundsSeriesPattern({ ...svc, pattern: derived, intervalDays: null }).pattern;
@@ -5101,6 +5125,10 @@ async function rolledSeasonalFirstDate(baseDateStr) {
   return out;
 }
 
+const annualMonitoringSeedOpts = (svc, parentRow, pattern) => (
+  pattern === 'annual' && isAnnualMonitoringTermiteLine(svc, parentRow) ? { plannedCount: 2 } : {}
+);
+
 async function seedRecurringFollowUpsForParent(database, parentRow, svc = {}, opts = {}) {
   const pattern = converterFollowUpSeedingPattern(svc, parentRow, opts.fallbackFrequency, opts.acceptedPlanFrequency);
   if (!pattern) return { pattern: null, insertedCount: 0, insertedRows: [] };
@@ -5132,6 +5160,9 @@ async function seedRecurringFollowUpsForParent(database, parentRow, svc = {}, op
     // with annual prepay mints a lawn_rounds_9 term for it
     // (annualPrepayCoverageCadence).
     visitsPerYear,
+    // Annual termite monitoring runs 1 standalone inspection per year (~12 months
+    // after station installation), so pass plannedCount=2 to seed the Month-12 check.
+    ...annualMonitoringSeedOpts(svc, parentRow, pattern),
     skipWeekends: true,
     weekendShift: 'forward',
     durationMinutes: serviceDurationMinutes || parentRow?.estimated_duration_minutes || undefined,
@@ -5778,6 +5809,33 @@ function assertMoveEstimateNotAnnualPrepay(billingTerm, estimateData) {
   throw err;
 }
 
+function isPromotableTermiteLine(line = {}) {
+  const key = String(recurringServiceKey(line) || '');
+  if (key !== 'termite_bait' && !key.startsWith('termite_bond')) return false;
+  return visitsPerYearForRecurringService(line) === 4 || (key === 'termite_bait' && isAnnualMonitoringTermiteLine(line));
+}
+
+function buildPromotedTermiteUnit(line = {}) {
+  const isBond = String(recurringServiceKey(line) || '').startsWith('termite_bond');
+  const isAnnual = !isBond && isAnnualMonitoringTermiteLine(line);
+  return {
+    service: {
+      name: line.name || line.serviceName || line.service_name || (isBond ? 'Termite Bond' : 'Termite Bait'),
+      ...(isAnnual
+        ? { plan: 'annual_monitoring', frequency: 'annual', visitsPerYear: 1 }
+        : { frequency: 'quarterly', visitsPerYear: 4 }),
+      ...(line.estimatedOnSiteMinutes != null ? { estimatedOnSiteMinutes: line.estimatedOnSiteMinutes } : {}),
+    },
+    // Bond rows resolve their own catalog identity (internal-only
+    // billing-rider completion profile); bait resolves the station
+    // service.
+    catalogServiceKey: isBond ? (line.service || null) : 'termite_bait',
+    // The scheduling shape above is name/cadence only; the split
+    // below prices from the accepted LINE (codex #3938 r1 P1).
+    pricingLine: line,
+  };
+}
+
 const EstimateConverter = {
   /**
    * Convert an accepted estimate into an active customer with scheduled services.
@@ -6016,7 +6074,7 @@ const EstimateConverter = {
     // Read BEFORE the filter drops the line — this is the only signal that
     // the sold program rents its stations, and it has to outlive conversion
     // (see the customers.termite_stations_rented stamp below).
-    const stationsRentedPatch = termiteStationsRentedUpdate(recurringServices, { suppressRecurringConversion });
+    const stationsRentedPatch = termiteStationsRentedUpdate(recurringServices, { suppressRecurringConversion, estimateData });
     // FAIL-CLOSED money guard: annual-prepay coverage is a per-TERM fact and an
     // annual_prepay_terms row carries exactly ONE coverage service
     // (coverage_service_type / coverage_visit_count / coverage_cadence). A
@@ -6908,13 +6966,9 @@ const EstimateConverter = {
                 }
                 continue;
               }
-              if ((key === 'termite_bait' || key.startsWith('termite_bond'))
-                && visitsPerYearForRecurringService(svc) === 4) {
-                const isBond = key.startsWith('termite_bond');
-                await addUnit(
-                  svc.name || svc.serviceName || svc.service_name || (isBond ? 'Termite Bond' : 'Termite Bait'),
-                  isBond ? (svc.service || null) : 'termite_bait',
-                );
+              if (isPromotableTermiteLine(svc)) {
+                const unit = buildPromotedTermiteUnit(svc);
+                await addUnit(unit.service.name, unit.catalogServiceKey);
                 continue;
               }
               if (RecurringAppointmentSeeder.serviceKeyFor(svc) === 'mosquito') {
@@ -7050,32 +7104,8 @@ const EstimateConverter = {
         // rodent promotion above; all other remaining lines keep the
         // adjudicated 2026-06-12 semantic (owner decision).
         const promotedTermiteUnits = (remaining || [])
-          .filter((line) => {
-            const key = String(recurringServiceKey(line) || '');
-            // Bond riders promote too (codex #2915 r2): when the pest route
-            // consumed the bait line, the bond stays in `remaining` — billed
-            // but otherwise never scheduled, so no visit ever carries
-            // "Termite Bond" and the lifecycle sync never mints the warranty.
-            return (key === 'termite_bait' || key.startsWith('termite_bond'))
-              && visitsPerYearForRecurringService(line) === 4;
-          })
-          .map((line) => {
-            const isBond = String(recurringServiceKey(line) || '').startsWith('termite_bond');
-            return {
-              service: {
-                name: line.name || line.serviceName || line.service_name || (isBond ? 'Termite Bond' : 'Termite Bait'),
-                frequency: 'quarterly',
-                visitsPerYear: 4,
-              },
-              // Bond rows resolve their own catalog identity (internal-only
-              // billing-rider completion profile); bait resolves the station
-              // service.
-              catalogServiceKey: isBond ? (line.service || null) : 'termite_bait',
-              // The scheduling shape above is name/cadence only; the split
-              // below prices from the accepted LINE (codex #3938 r1 P1).
-              pricingLine: line,
-            };
-          });
+          .filter(isPromotableTermiteLine)
+          .map(buildPromotedTermiteUnit);
         // Mosquito promotion (codex r16 P1): a recurring mosquito line beside
         // a non-combining plan (pest + mosquito share no cadence route) sits
         // in `remaining` and — per the adjudicated 2026-06-12 semantic — was
@@ -9807,6 +9837,8 @@ module.exports.durationMinutesForRecurringService = durationMinutesForRecurringS
 module.exports.remainingUnitCatalogKey = remainingUnitCatalogKey;
 module.exports.seedFamilyForReservedIdentity = seedFamilyForReservedIdentity;
 module.exports.supportsConverterFollowUpSeeding = supportsConverterFollowUpSeeding;
+module.exports.isPromotableTermiteLine = isPromotableTermiteLine;
+module.exports.buildPromotedTermiteUnit = buildPromotedTermiteUnit;
 // The phone-yes card names the plan by the cadence this rule seeds (call-phone-yes-accept.js planTermsOf).
 module.exports.converterFollowUpSeedingPattern = converterFollowUpSeedingPattern;
 module.exports.resolveFirstApplicationAmount = resolveFirstApplicationAmount;

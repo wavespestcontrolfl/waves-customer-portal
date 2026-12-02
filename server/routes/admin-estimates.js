@@ -673,6 +673,15 @@ function scheduledSendReceipt(row) {
   return (Array.isArray(attempts) ? attempts : []).findLast((entry) => entry.scheduleReview?.scheduledAt === scheduledAt) || null;
 }
 
+function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, priorAttempts, scheduledAtIso }) {
+  if (idempotencyKey) return idempotencyKey;
+  const hadPriorSlotCc = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.ccEmails?.length > 0);
+  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc) {
+    return crypto.randomUUID();
+  }
+  return null;
+}
+
 // The palm options for a row the send pipeline already claimed or scheduled.
 // A count the request carried, or the row's own schedule recorded, is checked
 // again on the row; only a row with no count (scheduled before this check)
@@ -1352,9 +1361,70 @@ async function buildEstimateSendPreview(estimate) {
   };
 }
 
+const ESTIMATE_CC_MAX_COUNT = 5;
+const ESTIMATE_CC_EMAIL_MAX_LENGTH = 200;
+const ESTIMATE_CC_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function parseEstimateCcInput(raw) {
+  if (raw == null || raw === '') return { list: [] };
+  const items = Array.isArray(raw)
+    ? raw.flatMap((v) => (typeof v === 'string' ? v.split(/[,;]/) : [v]))
+    : (typeof raw === 'string' ? raw.split(/[,;]/) : null);
+  if (!items) return { error: 'CC must be one or more email addresses.', code: 'INVALID_CC_EMAIL' };
+  const seen = new Set();
+  for (const entry of items) {
+    if (typeof entry !== 'string') return { error: 'CC must be one or more email addresses.', code: 'INVALID_CC_EMAIL' };
+    const clean = entry.trim().toLowerCase();
+    if (!clean) continue;
+    if (clean.length > ESTIMATE_CC_EMAIL_MAX_LENGTH) {
+      return { error: `Each CC email address must be ${ESTIMATE_CC_EMAIL_MAX_LENGTH} characters or fewer.`, code: 'INVALID_CC_EMAIL' };
+    }
+    if (!ESTIMATE_CC_EMAIL_RE.test(clean)) return { error: `Invalid CC email address: ${entry.trim()}`, code: 'INVALID_CC_EMAIL' };
+    seen.add(clean);
+  }
+  const list = [...seen];
+  if (list.length > ESTIMATE_CC_MAX_COUNT) return { error: `You can CC up to ${ESTIMATE_CC_MAX_COUNT} email addresses.`, code: 'INVALID_CC_EMAIL' };
+  return { list };
+}
+
+function ccSpread(list, key = 'cc') {
+  return Array.isArray(list) && list.length ? { [key]: list } : {};
+}
+
+function throwCcValidationError(message, code) {
+  throw Object.assign(new Error(message), { statusCode: 400, code });
+}
+
+function assertValidEstimateSendCc({ ccEmail, ccEmails, sendMethod, customerEmail }) {
+  const single = parseEstimateCcInput(ccEmail);
+  if (single.error) throwCcValidationError(single.error, single.code);
+  const multi = parseEstimateCcInput(ccEmails);
+  if (multi.error) throwCcValidationError(multi.error, multi.code);
+  const ccList = [...new Set([...single.list, ...multi.list])];
+  if (ccList.length > ESTIMATE_CC_MAX_COUNT) {
+    throwCcValidationError(`You can CC up to ${ESTIMATE_CC_MAX_COUNT} email addresses.`, 'INVALID_CC_EMAIL');
+  }
+  if (!ccList.length) return { ccList: [], ccField: {}, ccBinding: [] };
+  if (sendMethod === 'sms') {
+    throwCcValidationError('CC email can only be used when sending by email.', 'CC_REQUIRES_EMAIL');
+  }
+  const primary = String(customerEmail || '').trim().toLowerCase();
+  if (primary && ccList.includes(primary)) {
+    throwCcValidationError("CC email cannot match the customer's email address.", 'INVALID_CC_EMAIL');
+  }
+  return { ccList, ccField: ccSpread(ccList, 'ccEmails'), ccBinding: [ccList] };
+}
+
+function normalizeSendCcList(cc, toEmail) {
+  if (!Array.isArray(cc) || !cc.length) return [];
+  const primary = String(toEmail || '').trim().toLowerCase();
+  return [...new Set(cc.map((e) => String(e || '').trim().toLowerCase()).filter((e) => e && e !== primary))];
+}
+
 // updated (GATE_ESTIMATE_UPDATED_WORDING): send the updated-estimate email (template estimate.updated_delivery, or the
 // SMTP copy that says "updated"). The caller sets it only when that template can send, or from the review.
-async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idempotencyKey, attachments = [], pdf, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, average = null, updated = false, noVisitLine }) {
+async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idempotencyKey, attachments = [], pdf, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, average = null, updated = false, noVisitLine, cc }) {
+  const ccField = ccSpread(normalizeSendCcList(cc, estimate.customer_email));
   const provider = sendgrid.isConfigured() ? 'sendgrid' : 'smtp';
   const templateKey = deliveryTemplateKey(proposalMode, updated);
   const isUpdated = templateKey === updatedWording.UPDATED_EMAIL_TEMPLATE_KEY;
@@ -1372,6 +1442,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idem
         ...(versionId ? { versionId } : {}),
         ...(expectedContentHash ? { expectedContentHash } : {}),
         to: estimate.customer_email,
+        ...ccField,
         payload: estimateEmailPayload({ estimate, firstName, viewUrl, priceLine, proposalMode, pdfNote: pdfPieces.note, average, noVisitLine }),
         recipientType: estimate.customer_id ? 'customer' : 'lead',
         recipientId: estimate.customer_id || null,
@@ -1388,7 +1459,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idem
       if (result.blocked) {
         return { ok: false, blocked: true, error: result.reason || 'Email suppressed', template: templateKey };
       }
-      return { ok: !!result.sent, providerAttempted: result.providerAttempted === true, providerAccepted: result.providerAccepted === true, messageId: result.message?.provider_message_id || null, template: templateKey , ...pdfPieces.resultExtras(result) };
+      return { ok: !!result.sent, providerAttempted: result.providerAttempted === true, providerAccepted: result.providerAccepted === true, messageId: result.message?.provider_message_id || null, template: templateKey, ...ccField, ...pdfPieces.resultExtras(result) };
     } catch (err) {
       if (versionId || !canFallbackFromTemplateEmailError(err)) {
         throw err;
@@ -1454,12 +1525,13 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idem
   await transporter.sendMail({
     from: '"Waves Pest Control, LLC" <contact@wavespestcontrol.com>',
     to: estimate.customer_email,
+    ...ccField,
     subject: smtpSubject,
     html,
     text,
     ...(smtpAttachments.length ? { attachments: smtpAttachments } : {}),
   });
-  return { ok: true, providerAttempted: true, providerAccepted: true, provider: 'smtp_fallback' };
+  return { ok: true, providerAttempted: true, providerAccepted: true, provider: 'smtp_fallback', ...ccField };
 }
 
 // Estimates are an owner/admin-only sales & pricing surface. Technicians use
@@ -1912,7 +1984,13 @@ async function sendEstimateHandler(req, res, next) {
     if (idempotencyKey && !/^[A-Za-z0-9_.:-]{1,120}$/.test(idempotencyKey)) {
       return res.status(400).json({ error: 'Invalid send attempt identifier' });
     }
-    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null]);
+    const { ccList, ccField, ccBinding } = assertValidEstimateSendCc({
+      ccEmail: req.body?.ccEmail,
+      ccEmails: req.body?.ccEmails,
+      sendMethod,
+      customerEmail: estimate.customer_email,
+    });
+    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...ccBinding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);
     if (previousAttempt) {
@@ -1987,13 +2065,12 @@ async function sendEstimateHandler(req, res, next) {
       // re-sends — duplicate customer texts) or overwrite a concurrent
       // accept (money-bearing state lost, and the row re-enters the send
       // pipeline on a committed conversion).
-      const scheduleResult = { success: true, scheduled: true, scheduledAt: scheduledTime.toISOString() };
+      const scheduleResult = { success: true, scheduled: true, scheduledAt: scheduledTime.toISOString(), ...ccField };
       // A deliberate resend acknowledges only the uncertain attempts staff
       // reviewed now, not a later handoff that may fail before the cron runs.
       const acknowledgedUncertainAttemptKeys = req.body?.acknowledgeUncertainSend === true
         ? (Array.isArray(attempts) ? attempts : []).filter((entry) => entry.startedAt && !entry.result).map((entry) => entry.key)
         : [];
-      const scheduledAttemptKey = idempotencyKey || (acknowledgedUncertainAttemptKeys.length || pinnedPalmCount != null ? crypto.randomUUID() : null);
       const scheduleOutcome = await db.transaction(async (trx) => {
         if (estimate.estimate_group_id) {
           await trx.raw(
@@ -2016,9 +2093,20 @@ async function sendEstimateHandler(req, res, next) {
         assertSatellitePalmCountTyped(lockedRow, { confirmedPalmCount });
         const lockedData = parseEstimateData(lockedRow?.estimate_data) || {};
         const priorAttempts = Array.isArray(lockedData.manualSendAttempts) ? lockedData.manualSendAttempts : [];
-        const receipt = scheduledAttemptKey ? {
-          key: scheduledAttemptKey, binding: attemptBinding, scheduleResult, channels: {},
-          scheduleReview: { scheduledAt: scheduledTime.toISOString(), reviewedMessages, reviewedOffer: req.body?.expectedEditVersion ? estimateOfferVersion(lockedRow) : null, reviewedGroupVersions: req.body?.groupVersions || null, acknowledgedUncertainAttemptKeys, confirmedPalmCount: pinnedPalmCount },
+        const effectiveAttemptKey = scheduledAttemptKeyFor(idempotencyKey, {
+          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
+        });
+        const receipt = effectiveAttemptKey ? {
+          key: effectiveAttemptKey, binding: attemptBinding, scheduleResult, channels: {},
+          scheduleReview: {
+            scheduledAt: scheduledTime.toISOString(),
+            reviewedMessages,
+            reviewedOffer: req.body?.expectedEditVersion ? estimateOfferVersion(lockedRow) : null,
+            reviewedGroupVersions: req.body?.groupVersions || null,
+            acknowledgedUncertainAttemptKeys,
+            confirmedPalmCount: pinnedPalmCount,
+            ...ccField,
+          },
         } : null;
         const claimed = await trx('estimates')
           .where({ id: estimate.id })
@@ -2169,6 +2257,7 @@ async function sendEstimateHandler(req, res, next) {
           reviewedOffer: req.body?.expectedEditVersion ? estimateOfferVersion(estimate) : null,
           reviewedEditVersion: req.body?.expectedEditVersion || null,
           reviewedGroupVersions: req.body?.groupVersions || null,
+          ...ccField,
         },
       );
     } catch (e) {
@@ -3707,9 +3796,10 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             onDispatch: () => { emailDispatchStarted = true; },
             estimateIds: deliveryEstimateIds,
             updated: emailUpdated,
+            ...ccSpread(options.ccEmails),
           });
           channels.email = result.ok
-            ? { ok: true, providerAttempted: result.providerAttempted, providerAccepted: result.providerAccepted, provider: result.template || result.provider || 'email' }
+            ? { ok: true, providerAttempted: result.providerAttempted, providerAccepted: result.providerAccepted, provider: result.template || result.provider || 'email', ...ccSpread(result.cc) }
             : { ok: false, error: result.error || 'Email send failed' };
           pdfCopy.annotate(channels.email, result);
           if (result.ok && result.providerAccepted) {
@@ -5857,11 +5947,8 @@ router.get('/:id/proposal.pdf', async (req, res, next) => {
       }
     }
     const { acceptanceRecordForEstimate } = require('../services/estimate-acceptance-record');
-    // GATE_ESTIMATE_LAWN_LIMITS: the same "What we can and can't fix" copy the customer's download prints.
-    const lawnLimits = await require('../services/estimate-lawn-limits').lawnLimitsForEstimate(estimate);
     generateEstimateProposalPDF(estimate, res, {
       ...(await (sentOfferView ? billing.resolveFrozenBillingContext : billing.resolveProposalBillingContext)(estimate)),
-      ...(lawnLimits ? { lawnLimits } : {}),
       // Same recorded acceptance the customer's download carries (strict: an
       // accepted document is never produced without its record).
       acceptance: await acceptanceRecordForEstimate(estimate, { strict: true }),

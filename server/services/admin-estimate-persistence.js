@@ -1625,6 +1625,8 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   guardLawnOneLaneOnClientFallbackSave(estimateData, { storedEstimateData });
   // Termite bait % discount exclusion (owner 2026-11-28): refuse stale browser previews that apply a retired % discount to termite bait, and keep legacyTermiteBaitPercentDiscount server-derived.
   guardTermiteBaitPctExclusionOnClientFallbackSave(estimateData, { storedEstimateData });
+  // Annual termite monitoring requires authoritative server pricing (sole dollar authority).
+  guardTermiteAnnualMonitoringOnClientFallbackSave(estimateData);
   // No server price, so the client's totals are stored: the returning-customer rule only confirms what those
   // totals already say (returningWaiverForUnpricedSave). A result priced without the fee by the rule (a fresh
   // preview, or a reopened estimate's stored result), for a customer the rule no longer waives, would store
@@ -2541,6 +2543,28 @@ function guardTermiteBaitPctExclusionOnClientFallbackSave(estimateData, { stored
     throw errorWithStatus('This preview applied a retired percentage discount to Termite Bait — reload the page and regenerate the estimate before saving.', 409);
   }
   stampTermiteBaitPctExclusionFlag(estimateData, legacy);
+}
+
+function saveHoldsAnnualMonitoringTermite(estimateData) {
+  const seen = new Set();
+  const walk = (node) => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return false;
+    seen.add(node);
+    if (Array.isArray(node)) return node.some(walk);
+    if (String(node.plan || '').toLowerCase() === 'annual_monitoring'
+      || String(node.monitoringModel || '').toLowerCase() === 'annual_monitoring') {
+      return true;
+    }
+    return Object.entries(node).some(([key, value]) => !SPECIALTY_SAVE_INPUT_CARRIER_KEY.test(key) && walk(value));
+  };
+  return walk(estimateData);
+}
+
+// Sole dollar authority (AGENTS.md): the browser cannot persist an annual_monitoring
+// termite price under CLIENT_FALLBACK (same fail-closed posture as specialty / lawn / rodent guarantee).
+function guardTermiteAnnualMonitoringOnClientFallbackSave(estimateData) {
+  if (!saveHoldsAnnualMonitoringTermite(estimateData)) return;
+  throw errorWithStatus('This estimate has a termite annual monitoring price the browser cannot set — reload the page and regenerate the estimate so the server prices it.', 409);
 }
 
 // Client-priced saves can't server-recompute (the legacy builder ships no
@@ -4729,6 +4753,7 @@ module.exports = {
   assertNoDarkTermiteBondPayload,
   assertNoDarkTermiteRentalPayload,
   assertLiveTermiteRentalRates,
+  guardTermiteAnnualMonitoringOnClientFallbackSave,
   buildEstimatePersistenceFields,
   createOrReuseAdminEstimate,
   ensureEstimateGroupId,

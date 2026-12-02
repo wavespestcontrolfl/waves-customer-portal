@@ -65,28 +65,14 @@ they agree on one person. The promise chaser, a text to a website line and a voi
 2026-11-04, "it should be the name of the person rather than just the number, if possible, if we have it on file"). Where an
 alert is about a visit or an invoice, the link opens that visit or invoice, not a list page.
 
-**The bell names the customer and says what to do** (owner 2026-11-02, `GATE_ALERT_EXPLAINER`, admin logins
-only). Many rows still never name the customer (an older raw emitter, an ops check), and a long body cut into
-`detail` read back as raw check output. Two things cover every row, whatever its emitter wrote:
+**The bell names the customer** (admin logins only). Many rows still never name the customer (an older raw emitter, an ops check):
 - The bell list serves the customer a row is about (`customer: { id, name }`), read by
   `server/services/admin-alert-customer.js` from the record behind it: a customer id (subject, top level,
   trigger payload, SMS thread, a customer page link), else the visit, estimate, invoice, lead or call it names,
   in one query per table for the page. An estimate or lead with no customer keeps its own name. The bell shows
   "Customer: Name" under the title unless the title already carries the whole name. For an admin login the bell
-  list always gets this line (owner 2026-11-05), even while `GATE_ALERT_EXPLAINER` stays off: the same name
-  read (a database read, no AI call) adds `customer` and nothing else to each row, so there is no "What to do"
-  button and the row keeps "Show full text". Only the bell list gets names; the done list does not.
-- "Show full text" becomes **What to do**: what happened, one to three steps, and whether the owner or Claude
-  fixes it. `server/services/admin-alert-explainer.js` asks an AI for it the first time an admin opens it
-  (`POST /api/admin/notifications/:id/explain`, `TEXT_POLICIES.routineAnswer`, lane `alert_explainer`), from the
-  row's title, body, detail and page (phone numbers, emails and street addresses masked, as in every bell body) and
-  the customer's name, and saves it on the row (`notifications.explainer`)
-  for the content version it was written from. The summary is not part of the version, so saving it never
-  fences a Done or a tap; a row whose text changes gets a new one. A stamped `who` decides the fixer. When both
-  providers fail the panel shows the row's own words, marked as such, nothing is saved, and the row is not asked
-  about again for a minute. The original text
-  stays one tap further ("Show original text"). Emitters change nothing: a good headline and why still matter,
-  because the bell is read before anything is opened.
+  list always gets this line (owner 2026-11-05): the name read (a database read, no AI call) adds `customer`
+  to each row, and the row keeps "Show full text". Only the bell list gets names; the done list does not.
 
 ### A ninth part: Buttons (optional; owner 2026-10-29)
 
@@ -513,8 +499,8 @@ launcher opens one Claude tab per `broken` queue row.
 **Send to Claude from the bell** (owner 2026-11-02: "for the stuff that needs to be fixed ... we need to be able to send
 that back to terminal, open a terminal session, to have Claude fix that"; scope narrowed to "A" below;
 owner 2026-11-03: "this should have been for sending to terminal, and opening a session to
-fix issues we run into, errors, etc, it should be for any issue", so the button does not need `GATE_ALERT_EXPLAINER`).
-Every bell row the list below permits carries a **Send to Claude** button, under its text or its "What to do" panel, with an
+fix issues we run into, errors, etc, it should be for any issue").
+Every bell row the list below permits carries a **Send to Claude** button, under its text, with an
 optional note (500 characters) and a 10-second Undo. The button shows only on an alert whose words our own code wrote (owner 2026-11-02, "A": a Claude terminal tab can change code, and
 a customer's words had reached alerts with no contact mark, such as a service request typed in the portal). Offered on:
 a system alert (`system`, `inventory`, `llm_cost`, `agents`, `token_alert`) or a Mac ops check digest (`ops_digest` with
@@ -602,8 +588,8 @@ the other order (a two-part one, from a panel left open across a deploy) restart
 | Stale-rule check (owner request 2026-11-24, no gate): a hold bell is one that says the system held or skipped an action for a person; staff that keep closing the same one by hand mean its rule may be out of date (the 08-24 first-visit setup-fee hold rang 5 times in 60 days after the 09-30 ruling said to bill it). Tuesdays 9:40 AM ET, `server/services/stale-rule-check.js` reads the last 60 days of admin bells (read only), keeps those whose title, body or detail matches `HOLD_MATCHERS` (the one list to extend; not ops_digest or system rows, payment-failed or job-failure titles, or its own `rule-check:` bells), groups them by a normalized title (text after a colon, digits, money and names removed) and flags a group of 3 or more with at least half handled (done and `done_by` not one of `NON_RESOLUTION_CLOSERS`: quiet-72h, retention, episodes, supersede, promise-age-out; so a person, `claude`, `relevance` (subject moved on) or a subject closer such as `setup-fee-alert` counts; an open row, a NULL closer or a bare read does not). It rings ONE System bell a week (dedupeKey `rule-check:<ISO week>`, detail lists each group with counts and dates) and nothing when no group is flagged. | `runStaleRuleCheck` in `server/services/stale-rule-check.js`; `runExclusive('stale-rule-check')` in `server/services/scheduler.js` | enforced |
 | Catalog (owner 2026-10-29, step D1): every `TRIGGER_REGISTRY` type declares a `rule`: area, severity, who, and either `doneWhen` + `closedBy` (the module that marks its rows done) or `expiryDays` (30 for needs-you and broken, 7 for fyi; only the retention sweep closes it). Severity `fyi` replaces the old `informational` flag. In watch mode a muted alert is countable: when the bell policy silences an admin row, one `audit_log` row per Eastern day per distinct alert records its category, trigger key and digit-free title stem, and for a composer alert its declared area, severity and who, with its kind (the dedupe key's class prefix). Nothing is refused | `server/tests/admin-alert-catalog-contract.test.js` fails a type with no valid rule; `auditBellPolicyMuted` in `server/services/audit-log.js`, called at both silence points (`NotificationService.create`, and `triggerNotification`, which checks the policy itself and returns before create), action `notification.bell_policy.muted` | contract enforced; watch mode behind `GATE_ALERT_CATALOG=watch` (dark by default) |
 | Customer declaration (owner 2026-10-29, "small" E1): a registry `rule` or a composed spec may declare `contact: true` (a customer reached us) or `promise: true` (a follow-up we owe a customer): only `true`, never both, and only on a `needs-you` type for a person. A declared alert rings whatever the bell policy's later steps say (a site's explicit `bell: false` still wins), and a customer's failed invoice payment (`bill_payment_error`) rings beside `payment_failed` | `bellAllowed` in `server/services/notification-bell-policy.js` (step 1b), fed by `triggerNotification` (the type's rule; its bell write then carries `bell: true`) and `NotificationService.create` (the row's metadata); the shape is checked by `server/tests/admin-alert-catalog-contract.test.js` and `composeAdminAlert` | enforced (requires `GATE_ADMIN_BELL_POLICY`, the policy it changes) |
-| Body over 110 chars moves to `detail`, read from the bell's "Show full text" (with `GATE_ALERT_EXPLAINER` on: "What to do", the original under "Show original text") | `notification-service.js`, kill switch `ADMIN_BODY_GUARD_ALL` | enforced, all categories |
-| The bell names the customer a row is about, and "What to do" explains it in plain words (section 2) | `server/services/admin-alert-customer.js`, `server/services/admin-alert-explainer.js`, `POST /api/admin/notifications/:id/explain`, admin role only | enforced: the customer line always; "What to do" while `GATE_ALERT_EXPLAINER` is on (dark by default) |
+| Body over 110 chars moves to `detail`, read from the bell's "Show full text" | `notification-service.js`, kill switch `ADMIN_BODY_GUARD_ALL` | enforced, all categories |
+| The bell names the customer a row is about (section 2) | `server/services/admin-alert-customer.js`, admin role only | enforced: the customer line always |
 | Send to Claude (section 5): a bell alert our own code wrote (system with no customer, marked Claude's, or a reviewed check class) can be moved to Claude's queue from the bell with an optional note, and un-sent for 10 seconds (`POST /api/admin/notifications/:id/unsend-from-claude`, while no Mac tab has started on it); fenced on the served version and the alert's dedupe lock; a refresh keeps an open sent row in Claude's queue; `needs-me` gives each alert's customer id and marks sent rows | `server/services/admin-alert-send-to-claude.js` behind `POST /api/admin/notifications/:id/send-to-claude` (admin only), `keepSentToClaude` in `server/services/admin-alert-routing.js`, `withCustomers` in `server/services/needs-me.js` | live (no explainer gate); `needs-me` adds customer ids |
 | Buttons (section 2, part 9): only a button the row carries runs; its handler reads the record again; a tap is admin only, claims the row against the version the bell served (one tap at a time), is recorded on the row, and closes it | `server/services/admin-alert-buttons.js` (`withAlertButtons`, `runAlertButton`) behind `POST /api/admin/notifications/:id/actions/:actionId`; the shape is checked by `composeAdminAlert` | enforced (`referral_inbound` and `call_back` always; `call_back` is the one kind that leaves its row open) |
 

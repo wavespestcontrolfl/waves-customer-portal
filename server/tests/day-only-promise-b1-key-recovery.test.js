@@ -54,7 +54,7 @@ const events = (conn) => detector.loadPromiseEvents(conn, ['s1'], { now: NOW });
 describe('per-service key recovery', () => {
   test('a day segment is recovered as a day promise: no slot, level day, the email\'s send time', async () => {
     const [event] = await events(fakeConn({ direct: [directRow('day-2026-11-15')] }));
-    expect(event).toEqual({ visit_id: 's1', start_at: null, level: 'day', grouped: false, communicated_at: '2026-11-10T14:00:00Z', source: 'email', source_id: 'em-1' });
+    expect(event).toEqual({ visit_id: 's1', start_at: null, level: 'day', promised_date: '2026-11-15', grouped: false, communicated_at: '2026-11-10T14:00:00Z', source: 'email', source_id: 'em-1' });
   });
 
   test('a numeric key is exactly as before: a known slot, no level key', async () => {
@@ -179,13 +179,16 @@ describe('guard_slot_ms and promised_date are not promises', () => {
     expect(event).not.toHaveProperty('level');
   });
 
-  test('neither guard field is in the reader\'s SQL', async () => {
+  test('neither guard field is in the reader\'s SQL or slot resolution', async () => {
     const conn = fakeConn();
     await events(conn);
     const text = JSON.stringify(conn.wheres['messaging_audit_log as a']);
     expect(text).not.toMatch(/guard_slot_ms|promised_date/);
     const src = require('fs').readFileSync(require.resolve('../services/no-show-detector'), 'utf8');
-    expect(src).not.toMatch(/guard_slot_ms|promised_date/);
+    expect(src).not.toMatch(/->+['"](?:guard_slot_ms|promised_date)['"]/);
+    const slotLine = src.split('\n').find((line) => line.includes('const slotOf ='));
+    expect(slotLine).toContain('rendered_slot_ms');
+    expect(slotLine).not.toMatch(/guard_slot_ms|promised_date/);
   });
 
   test('levels: a day-only text with a guard slot reads day', async () => {

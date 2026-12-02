@@ -821,10 +821,127 @@ describe('test records and junk leads (owner 2026-11-19)', () => {
       dbMock.raw = savedRaw;
     }
     expect(selected).toEqual(expect.arrayContaining([
+      'e.annual_total as estimate_annual_total',
+      'e.monthly_total as estimate_monthly_total',
+      'e.accepted_service_mode as estimate_accepted_service_mode',
+      'e.show_one_time_option as estimate_show_one_time_option',
       'l.customer_id as lead_customer_id',
       'lc.email as lead_customer_email', 'lc.phone as lead_customer_phone',
       'lc.first_name as lead_customer_first_name', 'lc.last_name as lead_customer_last_name',
     ]));
+  });
+
+  test('uploads Year-1 ACV for first recurring visit, skips repeat visits, and guards one-time/ambiguous/voided rows', () => {
+    const baseJob = {
+      id: 'ea-rec-1',
+      estimate_id: 'est-rec-1',
+      customer_id: 'cust-1',
+      service_record_id: 'sr-1',
+      service_date: '2026-12-01',
+      customer_email: 'homeowner@example.com',
+      customer_phone: '9415550100',
+    };
+
+    // Recurring plan Visit #1 uploads Year-1 annual_total instead of single visit invoice.
+    const firstVisit = mapCompletedJobCandidate({
+      ...baseJob,
+      invoice_total: '103.00',
+      estimate_annual_total: '412.00',
+      estimate_monthly_total: '34.33',
+      estimate_accepted_service_mode: 'recurring',
+      estimate_show_one_time_option: true,
+      is_first_estimate_actual: true,
+      has_voided_invoice: false,
+    });
+    expect(firstVisit.conversionValue).toBe(412);
+    expect(firstVisit.metadata.valueSource).toBe('recurring_year1_acv');
+    expect(skipReason(firstVisit)).toBeNull();
+
+    // Monthly AutoPay Visit #1 with no per-visit invoice still uploads Year-1 ACV when not voided.
+    const autopayFirst = mapCompletedJobCandidate({
+      ...baseJob,
+      invoice_total: null,
+      estimate_annual_total: null,
+      estimate_monthly_total: '45.00',
+      estimate_accepted_service_mode: 'recurring',
+      is_first_estimate_actual: true,
+      has_voided_invoice: false,
+    });
+    expect(autopayFirst.conversionValue).toBe(540);
+    expect(skipReason(autopayFirst)).toBeNull();
+
+    // Higher paid first invoice (e.g. bundled add-on + setup fee) is never under-reported.
+    const higherInvoice = mapCompletedJobCandidate({
+      ...baseJob,
+      invoice_total: '520.00',
+      estimate_annual_total: '412.00',
+      estimate_accepted_service_mode: 'recurring',
+      is_first_estimate_actual: true,
+    });
+    expect(higherInvoice.conversionValue).toBe(520);
+
+    // Voided/refunded Visit #1 with no active invoice must NOT upload Year-1 ACV.
+    const voidedFirst = mapCompletedJobCandidate({
+      ...baseJob,
+      invoice_total: null,
+      estimate_annual_total: '412.00',
+      estimate_accepted_service_mode: 'recurring',
+      is_first_estimate_actual: true,
+      has_voided_invoice: true,
+    });
+    expect(voidedFirst.conversionValue).toBeNull();
+    expect(voidedFirst.metadata.valueSource).toBe('voided_invoice');
+    expect(skipReason(voidedFirst)).toBe('missing_conversion_value');
+
+    // Visit #2+ on the same recurring estimate is skipped as recurring_repeat_visit.
+    const repeatVisit = mapCompletedJobCandidate({
+      ...baseJob,
+      id: 'ea-rec-2',
+      service_record_id: 'sr-2',
+      invoice_total: '103.00',
+      estimate_annual_total: '412.00',
+      estimate_accepted_service_mode: 'recurring',
+      is_first_estimate_actual: false,
+    });
+    expect(repeatVisit.recurringRepeatVisit).toBe(true);
+    expect(repeatVisit.conversionValue).toBeNull();
+    expect(skipReason(repeatVisit)).toBe('recurring_repeat_visit');
+    expect(summarizeCandidates([firstVisit, repeatVisit]).counts).toMatchObject({
+      eligible: 1,
+      recurringRepeatVisit: 1,
+      skipped: 1,
+    });
+
+    // Accepted one-time job stays strictly on invoice_total.
+    const oneTime = mapCompletedJobCandidate({
+      ...baseJob,
+      invoice_total: '299.00',
+      estimate_annual_total: '400.00',
+      estimate_accepted_service_mode: 'one_time',
+      estimate_show_one_time_option: true,
+      is_first_estimate_actual: true,
+    });
+    expect(oneTime.conversionValue).toBe(299);
+    expect(oneTime.metadata.valueSource).toBe('invoice_total');
+
+    // Legacy row with null accepted_service_mode AND show_one_time_option=true fails closed to invoice_total.
+    const ambiguousLegacy = mapCompletedJobCandidate({
+      ...baseJob,
+      invoice_total: '271.92',
+      estimate_annual_total: '480.00',
+      estimate_accepted_service_mode: null,
+      estimate_show_one_time_option: true,
+      is_first_estimate_actual: true,
+    });
+    expect(ambiguousLegacy.conversionValue).toBe(271.92);
+    expect(ambiguousLegacy.metadata.valueSource).toBe('invoice_total');
+
+    // Dedupe preserves recurringRepeatVisit across siblings.
+    const [merged] = dedupeCandidatesByTransaction([
+      { transactionId: 't-rec', email: 'a@x.com', phone: '9415550100', eventTimestamp: '2026-12-01T16:00:00Z' },
+      { transactionId: 't-rec', recurringRepeatVisit: true },
+    ]);
+    expect(merged.recurringRepeatVisit).toBe(true);
   });
 
   test('summarizeCandidates counts internal_test and skips it', () => {

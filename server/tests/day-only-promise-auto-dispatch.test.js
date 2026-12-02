@@ -134,11 +134,11 @@ const skipCodes = () => audit.logDecision.mock.calls.map((c) => c[1]).filter((d)
 const tiers = (over = {}) => runAutoDispatch({ mode: 'apply', routeTiersEnabled: true, ...over });
 const flex = (over = {}) => runAutoDispatch({ mode: 'apply', flexTierEnabled: true, ...over });
 
-const SLOT = '2026-11-12T14:00:00.000Z';
+const STALE_SLOT = '2026-11-12T14:00:00.000Z';
 const promise = (over = {}) => ({ visit_id: 's1', start_at: null, communicated_at: '2020-01-01T00:00:00Z', source: 'message', source_id: 1, ...over });
 const dayPromise = () => detector.loadPromiseEvents.mockResolvedValue([promise({ level: 'day' })]);
 const unknownPromise = () => detector.loadPromiseEvents.mockResolvedValue([promise()]);
-const hourPromise = () => detector.loadPromiseEvents.mockResolvedValue([promise({ start_at: SLOT })]);
+const hourPromise = () => detector.loadPromiseEvents.mockResolvedValue([promise({ start_at: visit.iso })]);
 
 describe.each([['tiers', tiers, false], ['flex', flex, true]])('%s mode', (_name, go, moves) => {
   test('owner 2026-11-26 (W20): a visit 30 h out whose latest promise is day-only is NOT frozen at evaluation', async () => {
@@ -159,11 +159,29 @@ describe.each([['tiers', tiers, false], ['flex', flex, true]])('%s mode', (_name
 
   test('an explicit hour-window promise sent between pass 1 and apply still freezes the move', async () => {
     setup(30, [reminderRow(30, {}), reminderRow(30, {})]);
-    detector.loadPromiseEvents.mockResolvedValueOnce([]).mockResolvedValue([promise({ start_at: SLOT })]);
+    detector.loadPromiseEvents.mockResolvedValueOnce([]).mockResolvedValue([promise({ start_at: visit.iso })]);
     const res = await go();
     expect(res.changed).toBe(0);
     expect(apply.applyAutoDispatchMove).not.toHaveBeenCalled();
     if (moves) expect(skipCodes()).toContain('REMINDER_SENT_FROZEN');
+  });
+
+  test('stale off-date hour promise from an older date does NOT freeze the rebooked visit', async () => {
+    setup(30, [reminderRow(30, {})]);
+    detector.loadPromiseEvents.mockResolvedValue([promise({ start_at: STALE_SLOT })]);
+    const res = await go();
+    expect(skipCodes()).not.toContain('REMINDER_SENT_FROZEN');
+    if (moves) expect(res.changed).toBe(1);
+  });
+
+  test('delivered 72h day-only reminder for current date DOES freeze the visit', async () => {
+    setup(30, [reminderRow(30, {})]);
+    detector.loadPromiseEvents.mockResolvedValue([
+      promise({ level: 'day', tier: 'reminder72h', communicated_at: new Date(Date.now() - 24 * HOUR).toISOString() }),
+    ]);
+    const res = await go();
+    expect(skipCodes()).toContain('REMINDER_SENT_FROZEN');
+    expect(res.changed).toBe(0);
   });
 
   test('no promise at all, or a known slot with no day mark, behaves as PR 1 (no promise = movable, slot = frozen)', async () => {

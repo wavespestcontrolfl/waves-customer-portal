@@ -252,6 +252,7 @@ function candidateHasUserData(candidate) {
 // survive. Shared with the Meta lane.
 function exclusionReason(candidate) {
   if (candidate.internalTest) return 'internal_test';
+  if (candidate.recurringRepeatVisit) return 'recurring_repeat_visit';
   return null;
 }
 
@@ -367,7 +368,11 @@ function mergeClickKeys(into, from) {
 
 function mergeExclusions(winner, a, b) {
   const internalTest = !!(a.internalTest || b.internalTest);
-  return !!winner.internalTest === internalTest ? winner : { ...winner, internalTest };
+  const recurringRepeatVisit = !!(a.recurringRepeatVisit || b.recurringRepeatVisit);
+  if (!!winner.internalTest === internalTest && !!winner.recurringRepeatVisit === recurringRepeatVisit) {
+    return winner;
+  }
+  return { ...winner, internalTest, recurringRepeatVisit };
 }
 
 function dedupeCandidatesByTransaction(candidates = []) {
@@ -493,33 +498,122 @@ function jobIsInternalTest(row) {
   });
 }
 
-function mapCompletedJobCandidate(row) {
-  const invoiceTotal = number(row.invoice_total);
-  const eventTimestamp = toRfc3339(row.service_date || row.completed_at || row.updated_at || row.created_at);
+function roundMoney(value) {
+  return Math.round(value * 100) / 100;
+}
+
+// Year-1 Annual Contract Value (ACV) for recurring plan wins (owner 2026-12-02).
+// Recurring estimates with show_one_time_option=true carry the unaccepted
+// one-time price in onetime_total, so ACV reads annual_total (or monthly_total * 12)
+// only and never adds onetime_total. Legacy rows where accepted_service_mode is
+// null AND show_one_time_option=true are ambiguous and fail closed to invoice_total.
+function recurringYear1ContractValue(row) {
+  const mode = String(row.estimate_accepted_service_mode || '').trim().toLowerCase();
+  if (mode === 'one_time') return 0;
+  if (!mode && row.estimate_show_one_time_option === true) return 0;
+  const annualTotal = number(row.estimate_annual_total);
+  if (annualTotal > 0) return roundMoney(annualTotal);
+  const monthlyTotal = number(row.estimate_monthly_total);
+  if (monthlyTotal > 0) return roundMoney(monthlyTotal * 12);
+  return 0;
+}
+
+function completedJobConversionValue(row) {
+  const invoiceTotal = roundMoney(number(row.invoice_total));
+  const recurringYear1 = recurringYear1ContractValue(row);
+  if (recurringYear1 > 0) {
+    if (row.is_first_estimate_actual === false) {
+      return {
+        conversionValue: null,
+        valueSource: 'recurring_repeat_visit',
+        recurringRepeatVisit: true,
+        recurringYear1Value: recurringYear1,
+      };
+    }
+    if (invoiceTotal <= 0 && row.has_voided_invoice === true) {
+      return {
+        conversionValue: null,
+        valueSource: 'voided_invoice',
+        recurringRepeatVisit: false,
+        recurringYear1Value: recurringYear1,
+      };
+    }
+    return {
+      conversionValue: roundMoney(Math.max(recurringYear1, invoiceTotal)),
+      valueSource: 'recurring_year1_acv',
+      recurringRepeatVisit: false,
+      recurringYear1Value: recurringYear1,
+    };
+  }
+  return {
+    conversionValue: invoiceTotal > 0 ? invoiceTotal : null,
+    valueSource: invoiceTotal > 0 ? 'invoice_total' : 'missing_invoice_total',
+    recurringRepeatVisit: false,
+    recurringYear1Value: 0,
+  };
+}
+
+function completedJobMetadata(row, valueDecision) {
+  return {
+    invoiceStatus: row.invoice_status || null,
+    serviceLine: row.service_line || null,
+    valueSource: valueDecision.valueSource,
+    ...(valueDecision.recurringYear1Value > 0 ? { recurringYear1Value: valueDecision.recurringYear1Value } : {}),
+  };
+}
+
+function completedJobClickKeys(row) {
+  return {
+    gclid: row.gclid || null,
+    wbraid: row.wbraid || null,
+    gbraid: row.gbraid || null,
+    // Meta match keys (from the lead; ignored by the Google upload).
+    fbclid: row.fbclid || null,
+    fbc: row.fbc || null,
+    fbp: row.fbp || null,
+  };
+}
+
+function completedJobContact(row) {
   const leadEmail = row.lead_email || null;
   const leadPhone = row.lead_phone || null;
   const customerEmail = row.customer_email || null;
   const customerPhone = row.customer_phone || null;
-  const leadId = row.lead_id || estimateLeadId(row.estimate_data);
-  const jobSources = [
+  const identitySources = [
     { email: customerEmail, phone: customerPhone, firstName: row.customer_first_name, lastName: row.customer_last_name, city: row.customer_city, state: row.customer_state, zip: row.customer_zip },
     { email: leadEmail, phone: leadPhone, firstName: row.lead_first_name, lastName: row.lead_last_name, city: row.lead_city, zip: row.lead_zip },
   ];
   return {
+    ...matchFields.identityForContact({ email: leadEmail || customerEmail, phone: leadPhone || customerPhone }, ...identitySources),
+    identitySources,
+    email: leadEmail || customerEmail || null,
+    phone: leadPhone || customerPhone || null,
+    consentIdentifiers: [
+      { email: leadEmail, phone: leadPhone },
+      { email: customerEmail, phone: customerPhone },
+    ],
+    suppressionIdentifiers: [{ email: row.lead_customer_email, phone: row.lead_customer_phone }],
+  };
+}
+
+function mapCompletedJobCandidate(row) {
+  const valueDecision = completedJobConversionValue(row);
+  const eventTimestamp = toRfc3339(row.service_date || row.completed_at || row.updated_at || row.created_at);
+  return {
     internalTest: jobIsInternalTest(row),
+    recurringRepeatVisit: valueDecision.recurringRepeatVisit,
     // The customer record is canonical for a completed job and the lead the
     // fallback, but only a source that is the same person as the uploaded
-    // email/phone below may supply the name/address.
-    ...matchFields.identityForContact({ email: leadEmail || customerEmail, phone: leadPhone || customerPhone }, ...jobSources),
-    // See mapLeadCandidate: re-picked after a consent phone swap, never sent.
-    identitySources: jobSources,
+    // email/phone may supply the name/address. Consent checks read every
+    // linked identifier (lead, customer, and lead's customer).
+    ...completedJobContact(row),
     // Only the LIVE joined lead (row.lead_id) keys external_id: a mirrored
     // estimate lead_id may point at a deleted lead no Lead event shares.
     externalId: matchFields.externalIdFor({ customerId: row.customer_id, leadId: row.lead_id }),
     conversionType: 'completed_job_revenue',
     sourceTable: 'estimate_actuals',
     sourceId: row.id,
-    leadId,
+    leadId: row.lead_id || estimateLeadId(row.estimate_data),
     estimateId: row.estimate_id || null,
     customerId: row.customer_id || null,
     // The estimate lead can belong to another customer: consent reads that
@@ -532,34 +626,10 @@ function mapCompletedJobCandidate(row) {
     eventTimestamp,
     eventSource: 'WEB',
     transactionId: `waves_completed_job:${row.service_record_id || row.id}`,
-    conversionValue: invoiceTotal > 0 ? invoiceTotal : null,
+    conversionValue: valueDecision.conversionValue,
     currency: DEFAULT_CURRENCY,
-    gclid: row.gclid || null,
-    wbraid: row.wbraid || null,
-    gbraid: row.gbraid || null,
-    // Meta match keys (from the lead; ignored by the Google upload).
-    fbclid: row.fbclid || null,
-    fbc: row.fbc || null,
-    fbp: row.fbp || null,
-    email: leadEmail || customerEmail || null,
-    phone: leadPhone || customerPhone || null,
-    // EVERY linked contact identifier, for person-level consent checks. The
-    // upload hashes only the collapsed email/phone pick above — but an
-    // opt-out on ANY linked identifier (e.g. the customer's current email
-    // when a stale lead email won the pick) opts the PERSON out, and the
-    // stale identifiers must not upload either. Never uploaded itself.
-    consentIdentifiers: [
-      { email: leadEmail, phone: leadPhone },
-      { email: customerEmail, phone: customerPhone },
-    ],
-    // The estimate lead's own customer's current contact: an opt-out there opts
-    // the lead's person out. Opt-out check only: never promoted, never uploaded.
-    suppressionIdentifiers: [{ email: row.lead_customer_email, phone: row.lead_customer_phone }],
-    metadata: {
-      invoiceStatus: row.invoice_status || null,
-      serviceLine: row.service_line || null,
-      valueSource: invoiceTotal > 0 ? 'invoice_total' : 'missing_invoice_total',
-    },
+    ...completedJobClickKeys(row),
+    metadata: completedJobMetadata(row, valueDecision),
   };
 }
 
@@ -620,10 +690,46 @@ async function collectQualifiedLeadCandidates({ since, endDate, limit = MAX_LIMI
   return applyMarketingConsent('qualified_lead', rows.map(mapLeadCandidate));
 }
 
+const VOIDED_INVOICE_STATUSES = ['void', 'refunded', 'canceled', 'cancelled'];
+const VOIDED_INVOICE_LIST = VOIDED_INVOICE_STATUSES.map((s) => `'${s}'`).join(', ');
+
+const HAS_VOIDED_INVOICE_SQL = `EXISTS (
+  SELECT 1 FROM invoices iv
+  WHERE iv.service_record_id = ea.service_record_id
+    AND iv.status IN (${VOIDED_INVOICE_LIST})
+) as has_voided_invoice`;
+
+// First non-voided completed visit per estimate earns the Year-1 ACV upload;
+// later visits on the same recurring estimate are skipped so ad platforms never
+// double-count recurring renewals or bundled multi-service visits.
+const IS_FIRST_ESTIMATE_ACTUAL_SQL = `NOT EXISTS (
+  SELECT 1 FROM estimate_actuals ea_prev
+  WHERE ea_prev.estimate_id = ea.estimate_id
+    AND (
+      ea_prev.service_date < ea.service_date
+      OR (ea_prev.service_date = ea.service_date AND (
+        ea_prev.created_at < ea.created_at
+        OR (ea_prev.created_at = ea.created_at AND ea_prev.id < ea.id)
+      ))
+    )
+    AND NOT (
+      EXISTS (
+        SELECT 1 FROM invoices iv_v
+        WHERE iv_v.service_record_id = ea_prev.service_record_id
+          AND iv_v.status IN (${VOIDED_INVOICE_LIST})
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM invoices iv_a
+        WHERE iv_a.service_record_id = ea_prev.service_record_id
+          AND iv_a.status NOT IN (${VOIDED_INVOICE_LIST})
+      )
+    )
+) as is_first_estimate_actual`;
+
 function invoiceRollupSubquery() {
   const invoiceOrder = 'updated_at DESC NULLS LAST, created_at DESC NULLS LAST, id DESC';
   return db('invoices')
-    .whereNotIn('status', ['void', 'refunded', 'canceled', 'cancelled'])
+    .whereNotIn('status', VOIDED_INVOICE_STATUSES)
     .whereNotNull('service_record_id')
     .select(
       'service_record_id',
@@ -678,6 +784,12 @@ async function collectCompletedJobCandidates({ since, endDate, limit = MAX_LIMIT
       'ea.created_at',
       'ea.updated_at',
       'e.estimate_data',
+      'e.annual_total as estimate_annual_total',
+      'e.monthly_total as estimate_monthly_total',
+      'e.accepted_service_mode as estimate_accepted_service_mode',
+      'e.show_one_time_option as estimate_show_one_time_option',
+      db.raw(HAS_VOIDED_INVOICE_SQL),
+      db.raw(IS_FIRST_ESTIMATE_ACTUAL_SQL),
       'l.id as lead_id',
       'l.customer_id as lead_customer_id',
       'lc.email as lead_customer_email',
@@ -885,6 +997,7 @@ function summarizeCandidates(candidates, existingByTransaction = new Map()) {
     missingEventTimestamp: 0,
     consentSuppressed: 0,
     internalTest: 0,
+    recurringRepeatVisit: 0,
     skipped: 0,
   };
   const rows = candidates.map((candidate) => {
@@ -898,6 +1011,7 @@ function summarizeCandidates(candidates, existingByTransaction = new Map()) {
     if (reason === 'missing_conversion_value') counts.missingConversionValue += 1;
     if (reason === 'missing_event_timestamp') counts.missingEventTimestamp += 1;
     if (reason === 'internal_test') counts.internalTest += 1;
+    if (reason === 'recurring_repeat_visit') counts.recurringRepeatVisit += 1;
     if (!reason && !priorReason) counts.eligible += 1;
     if (reason || priorReason) counts.skipped += 1;
     return {

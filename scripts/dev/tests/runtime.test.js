@@ -13,38 +13,38 @@ function runAs(version, code) {
 }
 
 test('runtime accepts the CI major from the patched minimum and rejects older patches or other majors', () => {
-  for (const version of ['24.22.1', '24.22.2', '24.30.0']) {
+  for (const version of ['26.14.0', '26.14.1', '26.30.0']) {
     const result = runAs(version, "require('./scripts/dev/runtime').checkRuntime(process.cwd())");
     assert.equal(result.status, 0, result.stderr);
   }
-  for (const version of ['20.20.2', '22.23.4', '24.0.0', '24.21.9', '24.22.0', '26.13.0']) {
+  for (const version of ['20.20.2', '22.23.4', '24.23.0', '26.0.0', '26.13.0', '26.13.9', '28.0.0']) {
     const result = runAs(version, "require('./scripts/dev/runtime').checkRuntime(process.cwd())");
     assert.equal(result.status, 1);
     assert.match(result.stderr, /nvm install && nvm use/);
-    assert.match(result.stderr, /minimum 24\.22\.1/);
+    assert.match(result.stderr, /minimum 26\.14\.0/);
     assert.match(result.stderr, new RegExp(`Node ${version.replaceAll('.', '\\.')}`));
   }
 });
 
 test('doctor rejects a mismatched runtime before dependency, port or database checks', () => {
-  const result = runAs('26.8.1', `require('./scripts/dev/doctor').doctor({root:process.cwd()})
+  const result = runAs('24.23.0', `require('./scripts/dev/doctor').doctor({root:process.cwd()})
     .catch(error => { console.error(error.message); process.exitCode = 1; });`);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /does not match this checkout's Node 24/);
+  assert.match(result.stderr, /does not match this checkout's Node 26/);
 });
 
 test('worktree creation rejects a mismatched runtime before fetch, branch creation or install', () => {
-  const result = runAs('26.8.1', `require('node:child_process').spawnSync = () => { throw new Error('UNEXPECTED MUTATION'); };
+  const result = runAs('24.23.0', `require('node:child_process').spawnSync = () => { throw new Error('UNEXPECTED MUTATION'); };
     process.argv = [process.execPath, 'scripts/dev/worktree.js', 'create', 'runtime-test'];
     require('./scripts/dev/worktree');`);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /does not match this checkout's Node 24/);
+  assert.match(result.stderr, /does not match this checkout's Node 26/);
   assert.doesNotMatch(result.stderr, /UNEXPECTED MUTATION/);
 });
 
 
 test('migration rejects an unsupported runtime before reading database credentials or spawning Knex', () => {
-  const result = runAs('26.8.1', `
+  const result = runAs('24.23.0', `
     const context = require('./scripts/dev/context');
     context.readContext = () => ({ root: process.cwd() });
     context.childEnvironment = () => { throw new Error('UNEXPECTED DATABASE READ'); };
@@ -52,7 +52,7 @@ test('migration rejects an unsupported runtime before reading database credentia
     process.argv = [process.execPath, 'scripts/dev/run.js', 'migrate'];
     require('./scripts/dev/run');`);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /does not match this checkout's Node 24/);
+  assert.match(result.stderr, /does not match this checkout's Node 26/);
   assert.doesNotMatch(result.stderr, /UNEXPECTED/);
 });
 

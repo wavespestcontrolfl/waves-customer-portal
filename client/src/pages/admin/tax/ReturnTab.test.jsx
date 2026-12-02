@@ -107,7 +107,10 @@ it('Save year posts the typed amounts: a blank amount as 0, a blank carry-in as 
   const put = calls.find((c) => c.method === 'PUT');
   expect(put.url).toContain(`/tax-years/${YEAR}`);
   expect(put.body).toEqual({
-    filing_status: 'mfj', other_income: '1200.50', estimates_paid: '0', nol_in: null, qbi_loss_in: '0',
+    filing_status: 'mfj', other_income: '1200.50', estimates_paid: '0',
+    outside_gross_receipts: '0', outside_processing_fees: '0', other_schedule_c_income: '0',
+    startup_amortization: '0', prior_macrs_other: '0',
+    nol_in: null, qbi_loss_in: '0',
     sec179_carry_in: null, home_office_carry_in: null, notes: '',
   });
 });
@@ -198,4 +201,58 @@ it('a save the server refuses shows its message', async () => {
   fireEvent.change(screen.getByLabelText('Other income'), { target: { value: '50junk' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save year' }));
   await screen.findByText(/other_income must be an amount/);
+});
+
+it('renders the FreeTaxUSA entry sheet and sends outside sales and filing adjustments on Save year', async () => {
+  ret = {
+    ...ret,
+    entry_sheet: {
+      tax_year: YEAR,
+      filing_status: 'single',
+      schedule_c: {
+        lines: [
+          { line: '1', label: 'Gross receipts', amount: 160000 },
+          { line: '7', label: 'Gross income', amount: 160000 },
+          { line: '28', label: 'Total expenses before business use of home', amount: 85000 },
+          { line: '29', label: 'Tentative profit or (loss)', amount: 75000 },
+          { line: '30', label: 'Business use of home', amount: 5000 },
+          { line: '31', label: 'Net profit or (loss)', amount: 70000 },
+        ],
+        books_gross_receipts: 150000,
+        outside_gross_receipts: 10000,
+        other_schedule_c_income: 0,
+        outside_processing_fees: 250,
+        startup_amortization: 200,
+      },
+      form_8829: {
+        method: 'actual', sq_ft: 200, home_sq_ft: 1000, months: 12, business_pct: 20,
+        rent: 12000, utilities: 1200, insurance: 300, other: 500,
+        current_year_full: 2800, carry_in: 2200, allowed: 5000, carry_out: 0,
+      },
+      form_4562: {
+        equipment_regular_depreciation: 0, prior_macrs_other: 38.4, regular_depreciation_total: 38.4,
+        sec179_elected: 0, sec179_carry_in: 0, sec179_allowed: 0, sec179_carry_out: 0, startup_amortization: 200,
+      },
+      form_1040: {
+        schedule_c_net_profit: 70000, other_income: 0, half_se_deduction: 4500, nol_deduction: 0, agi: 65500,
+        standard_deduction: 16100, qbi_deduction: 0, taxable_income: 49400, income_tax: 6000, se_tax: 9000,
+        additional_medicare_tax: 0, total_tax: 15000, estimates_paid: 0, balance_due: 15000, refund: 0,
+      },
+      carryovers_out: { nol: 0, qbi_loss: 0, sec179: 0, home_office: 0 },
+    },
+  };
+  render(<ReturnTab />);
+  const sheet = await screen.findByTestId('entry-sheet');
+  expect(sheet).toHaveTextContent(`${YEAR} FreeTaxUSA entry sheet`);
+  expect(sheet).toHaveTextContent('Line 1 breakdown: $150,000.00 portal books + $10,000.00 outside gross receipts.');
+  expect(sheet).toHaveTextContent('Form 8829 Home Office (actual)');
+  fireEvent.change(screen.getByLabelText('Outside gross receipts (Line 1)'), { target: { value: '10000' } });
+  fireEvent.change(screen.getByLabelText('Start-up amortization (Other expenses)'), { target: { value: '200' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save year' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  expect(calls.find((c) => c.method === 'PUT').body).toMatchObject({
+    outside_gross_receipts: '10000',
+    startup_amortization: '200',
+  });
+  expect(sheet).toHaveTextContent(`Start-up amortization (IRC 195, included in Line ${YEAR >= 2025 ? '27b' : '27a'}): $200.00`);
 });

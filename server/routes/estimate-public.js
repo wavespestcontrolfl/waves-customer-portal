@@ -166,10 +166,6 @@ const {
 const featureGates = require('../config/feature-gates');
 const SignupSingleEmail = require('../services/signup-single-email');
 const { resolveLawnCareRecurringPlanByCount } = require('../services/self-booking-plan-sync');
-const {
-  lawnLimitsBlock, lawnLimitsForEstimate, lawnLimitsToStampAtAccept, stampLawnLimitsAtAccept,
-  lawnLimitsHash, lawnLimitsAttestationStale,
-} = require('../services/estimate-lawn-limits');
 const { beforeYouBookBlock } = require('../services/estimate-before-you-book');
 const { mistingLayoutDocBlock } = require('../services/misting-layouts');
 const { roofPointsDocBlock } = require('../services/estimate-roof-points');
@@ -7845,11 +7841,6 @@ ${shellTopBar()}
   </section>
   `}
 
-  ${opts.lawnLimits?.heading && Array.isArray(opts.lawnLimits.paragraphs) && opts.lawnLimits.paragraphs.length ? `<div class="card" data-lawn-limits="true">
-    <h2>${escapeHtml(opts.lawnLimits.heading)}</h2>
-    ${opts.lawnLimits.paragraphs.map((p) => `<p class="ai-blurb" data-lawn-limit="${escapeHtml(p.key)}">${escapeHtml(p.text)}</p>`).join('\n    ')}
-  </div>` : ''}
-
   ${quoteRequired || isOneTimeOnly || commercialManualAccept ? '' : `<div class="card" data-mode-only="recurring">
     <h2>${escapeHtml(pageCopy.perksHeading)}</h2>
     <p class="ai-blurb">${escapeHtml(pageCopy.perksBody)}</p>
@@ -7971,7 +7962,6 @@ ${shellQuestionsBar()}
   const TOKEN = ${safeJsonForScript(token)};
   const API = '/api/estimates/' + encodeURIComponent(TOKEN);
   const ESTIMATE_ASK_TOKEN = ${safeJsonForScript(estimateAskToken)};
-  const LAWN_LIMITS_HASH = ${safeJsonForScript(lawnLimitsHash(opts.lawnLimits || null))};
   const DEFAULT_RECURRING_FREQUENCY = ${safeJsonForScript(selectedRecurringFrequencyKey)};
   const INITIAL_SERVICE_MODE = ${safeJsonForScript(isOneTimeOnly ? 'one_time' : 'recurring')};
   const REQUIRE_PAYMENT_SETUP_BEFORE_SLOTS = ${safeJsonForScript(requirePaymentSetupBeforeSlots)};
@@ -8611,7 +8601,6 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
     try {
       const payload = { serviceMode: 'recurring' };
       if (isPrepay) payload.paymentMethodPreference = 'prepay_annual';
-      if (LAWN_LIMITS_HASH) payload.lawnLimitsHash = LAWN_LIMITS_HASH;
       const r = await fetch(API + '/accept', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -9073,7 +9062,6 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
         payload.selectedFrequency = DEFAULT_RECURRING_FREQUENCY;
       }
       if (setupFeePromiseShown()) payload.setupFeeAfterFirstVisitShown = true;
-      if (LAWN_LIMITS_HASH) payload.lawnLimitsHash = LAWN_LIMITS_HASH;
       const r = await fetch(API + '/accept', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -9097,13 +9085,6 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
         toast(data.error || 'This account already has an active annual prepay plan. Please call or text us to adjust your coverage.');
         if (btn) btn.disabled = false;
         setBookingChoiceControlsDisabled(false);
-        return;
-      }
-      if (r.status === 409 && data.code === 'LAWN_LIMITS_STALE') {
-        // The lawn limits copy moved since this page loaded: nothing was booked. Reload so the
-        // page shows what the accept will record.
-        toast(data.error || 'This estimate was refreshed. Please reload the page and review it before accepting.');
-        setTimeout(() => location.reload(), 1200);
         return;
       }
       if (r.status === 409 && data.code === 'SETUP_FEE_TERMS_REFRESH') {
@@ -10202,8 +10183,6 @@ async function handleEstimateView(req, res, next) {
 
     let rateReviewTermsRendered = false;
     const legacyGreetingFirstName = await resolveEstimateGreetingFirstName(estimate, contact);
-    // GATE_ESTIMATE_LAWN_LIMITS: the same "What we can and can't fix" copy as /data (null = nothing printed).
-    const legacyLawnLimits = await lawnLimitsForEstimate(estimate);
     const renderLegacyPage = (renderOpts = {}) => renderEstimatePageHtml(req.params.token, {
       id: estimate.id,
       // The page's guarantee rule, decided from the same normalized rows the
@@ -10265,7 +10244,6 @@ async function handleEstimateView(req, res, next) {
       committed: estimate.status === 'accepted' || !!estimate.price_locked_at,
     }), {
       showYourWork,
-      ...(legacyLawnLimits ? { lawnLimits: legacyLawnLimits } : {}),
       prepayBaseRate,
       monthlyBilledEstimate,
       payAfterFirstVisitCopy,
@@ -11124,20 +11102,6 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       return res.status(409).json({
         error: 'This estimate was refreshed. Please reload the page and review the updated terms before accepting.',
         code: 'TERMS_VERSION_STALE',
-      });
-    }
-
-    // GATE_ESTIMATE_LAWN_LIMITS: the "What we can and can't fix" block as it reads at acceptance
-    // (null = none). Two uses: the render-bound attestation below, and the copy frozen onto the
-    // estimate in the accept transaction (terminal rows print only that stored block). Read before
-    // the transaction opens. The tab echoes the hash /data served with its block; a different
-    // block now (flags edited, copy changed, an old tab with no hash beside a block) is the same
-    // reloadable 409 as a stale terms version, before any write. Gate off: no check.
-    const lawnLimitsAtAccept = await lawnLimitsToStampAtAccept(estimate);
-    if (lawnLimitsAttestationStale(lawnLimitsAtAccept, req.body?.lawnLimitsHash)) {
-      return res.status(409).json({
-        error: 'This estimate was refreshed. Please reload the page and review the updated terms before accepting.',
-        code: 'LAWN_LIMITS_STALE',
       });
     }
 
@@ -13219,7 +13183,6 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           ),
         });
       }
-      await stampLawnLimitsAtAccept(trx, estimate.id, lawnLimitsAtAccept);
       if (recordAcceptanceTerms) {
         const [acceptanceRow] = await trx('estimate_acceptances').insert({
           estimate_id: estimate.id,
@@ -17539,8 +17502,11 @@ function isTermiteBondRow(svc = {}) {
 // #2915 r3 — reading only the v1 spot left engine-backed estimates with a
 // priced snapshot but no selector).
 function termiteBondOptionsFromEstimateData(parsedData = {}) {
-  const v1 = parsedData?.result?.results?.tmBait?.bondOptions;
-  if (Array.isArray(v1) && v1.length) return v1;
+  const plan = require('../services/estimate-termite-program-rows').pricedTermiteProgram(parsedData);
+  if (['annual_monitoring', 'annual_protection'].includes(plan)) return null;
+  const v1 = [parsedData?.result?.results?.tmBait?.bondOptions, parsedData?.results?.tmBait?.bondOptions]
+    .find((list) => Array.isArray(list) && list.length);
+  if (v1) return v1;
   const lineLists = [parsedData?.engineResult?.lineItems, parsedData?.result?.lineItems];
   for (const lineItems of lineLists) {
     if (!Array.isArray(lineItems)) continue;
@@ -27972,8 +27938,7 @@ function attachTermiteBondSelector(services = [], estData = {}) {
   // Both persisted shapes (v1-mapped stats OR the raw engine bait line) —
   // codex #2915 r3: engine-backed estimates carry the snapshot on the line
   // item, and reading only the v1 spot left them selector-less.
-  const options = termiteBondOptionsFromEstimateData(estData)
-    || (Array.isArray(estData?.results?.tmBait?.bondOptions) ? estData.results.tmBait.bondOptions : null);
+  const options = termiteBondOptionsFromEstimateData(estData);
   const section = (services || []).find((s) => s?.key === 'termite_bait');
   if (!section) return services;
   // Raw engine payloads keep their rows under engineResult (same root
@@ -31728,12 +31693,9 @@ router.get('/:token/pdf', estimatePdfLimiter, async (req, res, next) => {
     }
     // Lazy require: pdfkit only loads when a PDF is actually requested.
     const { generateEstimateProposalPDF } = require('../services/pdf/estimate-pdf');
-    // GATE_ESTIMATE_LAWN_LIMITS: the same "What we can and can't fix" copy the page prints (null = nothing printed).
-    const lawnLimits = await lawnLimitsForEstimate(documentEstimate);
     generateEstimateProposalPDF(documentEstimate, res, {
       ...documentBilling,
       ...(withholdRateReviewTerms ? { withholdRateReviewTerms: true } : {}),
-      ...(lawnLimits ? { lawnLimits } : {}),
       // The recorded acceptance rides the fallback too (pre-push Codex P1):
       // a downloaded accepted document must never omit its record.
       acceptance: await acceptanceRecordForEstimate(documentEstimate, { strict: true }),
@@ -32445,8 +32407,7 @@ router.get('/:token/warranty-comparison/pdf', dataLimiter, async (req, res, next
     // along so a quote the replay can't reproduce (customer-selected tier,
     // or a tier-discount config change after send) fails the sheet closed
     // instead of misprinting discounted figures.
-    const storedBondSnapshot = termiteBondOptionsFromEstimateData(estData)
-      || (Array.isArray(estData?.results?.tmBait?.bondOptions) ? estData.results.tmBait.bondOptions : null);
+    const storedBondSnapshot = termiteBondOptionsFromEstimateData(estData);
     const { persistedTermiteQuoteFromEstimateData } = require('../services/termite-warranty-comparison');
     const persistedQuote = persistedTermiteQuoteFromEstimateData(estData);
     if (!persistedQuote) return notFound();
@@ -33424,12 +33385,6 @@ async function composeEstimateDataPayload(estimate, {
       // an interval itself. A frequency with no catalog plan is omitted and
       // renders nothing; the key is absent when nothing resolves.
       ...lawnCalendarBlock(pricingBundle.services),
-      // "What we can and can't fix" (GATE_ESTIMATE_LAWN_LIMITS): the owner's fixed lawn
-      // paragraph plus one line per flag on the customer's turf profile, from the one
-      // copy module the PDF fallback also prints. Recurring lawn estimates only; the
-      // key is absent otherwise (and with the gate off), so those responses stay
-      // byte-identical. Copy only: no prices.
-      ...(await lawnLimitsBlock(estimate)),
       // "Before you book" page: the answer-book sections that apply to this estimate, already
       // chosen and trimmed to one page by the same module the pdfkit PDF uses. Only the document
       // render (EstimateProposalDocument) prints it. The key is absent on an accepted, declined or
@@ -34867,5 +34822,7 @@ async function projectPrepayAcceptCredits(estimate, customerId, projectedDue, co
 }
 
 module.exports.oneTimeChoiceClassificationItems = oneTimeChoiceClassificationItems;
+module.exports.termiteBondOptionsFromEstimateData = termiteBondOptionsFromEstimateData;
+module.exports.applySelectedTermiteBondToEstimateData = applySelectedTermiteBondToEstimateData;
 module.exports.projectPrepayAcceptCredits = projectPrepayAcceptCredits;
 module.exports.closeAnnualPrepayOnBundle = closeAnnualPrepayOnBundle;

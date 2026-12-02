@@ -190,8 +190,11 @@ function latestPromises(events, now = new Date()) {
     // row that predates rendered_slot_ms (unknown) and once recovered from
     // the message row's own key (known), and keeping the unknown copy threw
     // away the window that recovery exists to restore (codex P1 round 14).
-    const tie = prior && instant(prior.communicated_at) === at
-      && prior.start_at == null && event.start_at != null;
+    const isDayLock = (p) => p && p.start_at == null && p.withdrawn !== true && p.tier === 'reminder72h' && p.level === 'day';
+    const tie = prior && instant(prior.communicated_at) === at && (
+      (prior.start_at == null && event.start_at != null)
+      || (prior.start_at == null && event.start_at == null && !isDayLock(prior) && isDayLock(event))
+    );
     if (!prior || instant(prior.communicated_at) < at || tie) byVisit.set(String(event.visit_id), event);
   }
   return byVisit;
@@ -223,6 +226,77 @@ function reminderTier(value) {
 
 // Read the immutable time rendered into the communication. The current
 // scheduled time is deliberately never used as proof of what we promised.
+function groupedEmailFallback(r) {
+  const dayOnly = r.day_only === true;
+  const occ = String(r.occurrence || '');
+  return {
+    visit_id: r.visit_id,
+    start_at: null,
+    ...(dayOnly ? { level: 'day' } : {}),
+    ...(r.tier ? { tier: reminderTier(r.tier) } : {}),
+    ...(dayOnly && occ ? { promised_date: occ } : {}),
+    communicated_at: r.sent_at,
+    source: 'email',
+    source_id: r.id,
+  };
+}
+
+function directEmailFallback(r) {
+  const dayMatch = /^day-(\d{4}-\d{2}-\d{2})$/.exec(String(r.slot_ms));
+  const tier = r.tier ? { tier: reminderTier(r.tier) } : {};
+  return dayMatch
+    ? { visit_id: r.visit_id, start_at: null, level: 'day', promised_date: dayMatch[1], ...tier,
+      grouped: r.stop_wide === true, communicated_at: r.sent_at, source: 'email', source_id: r.id }
+    : { visit_id: r.visit_id, start_at: new Date(Number(r.slot_ms)).toISOString(), ...tier,
+      grouped: r.stop_wide === true, communicated_at: r.sent_at, source: 'email', source_id: r.id };
+}
+
+function promisedDateFromKeys(emKey, claimKey) {
+  const m = /:day-(\d{4}-\d{2}-\d{2})(?::|$)/.exec(String(emKey || ''))
+    || /:visit:[^:]+:[^:]+:(\d{4}-\d{2}-\d{2}):day(?::|$)/.exec(String(emKey || ''))
+    || /^[^:]+:reminder_[^:]+:(\d{4}-\d{2}-\d{2})(?::|$)/.exec(String(claimKey || ''));
+  return m ? m[1] : null;
+}
+
+function sameFallbackMeta(a, b) {
+  return a.tier === b.tier && a.level === b.level && a.promised_date === b.promised_date;
+}
+
+function addFallbackMatch(map, key, fb) {
+  if (!map.has(key)) map.set(key, fb);
+  else if (map.get(key) && !sameFallbackMeta(map.get(key), fb)) map.set(key, null);
+}
+
+function mergeEmailFallbackDates(noticeEvents, fallbacks, emailIds) {
+  const byId = new Map();
+  const bySend = new Map();
+  for (const fb of fallbacks) {
+    if (fb.source_id != null) byId.set(String(fb.source_id), fb);
+    const at = instant(fb.communicated_at);
+    if (!fb.visit_id || !Number.isFinite(at) || (!fb.promised_date && !fb.tier && !fb.level)) continue;
+    if (fb.tier) addFallbackMatch(bySend, `${fb.visit_id}:${at}:${fb.tier}`, fb);
+    addFallbackMatch(bySend, `${fb.visit_id}:${at}`, fb);
+  }
+  if (!byId.size && !bySend.size) return noticeEvents;
+  return noticeEvents.map((e) => {
+    if (e.source !== 'email') return e;
+    const emailId = emailIds.get(e);
+    const sendKey = e.tier
+      ? `${e.visit_id}:${instant(e.communicated_at)}:${e.tier}`
+      : `${e.visit_id}:${instant(e.communicated_at)}`;
+    const match = (emailId != null ? byId.get(String(emailId)) : null)
+      || (emailId == null ? bySend.get(sendKey) : null);
+    if (!match || (e.tier && match.tier && e.tier !== match.tier)) return e;
+    const dayLevel = e.start_at == null && !e.level && match.level === 'day' ? { level: 'day' } : {};
+    const effectiveDay = e.start_at == null && (e.level === 'day' || match.level === 'day');
+    return {
+      ...e,
+      ...(!e.tier && match.tier ? { tier: match.tier } : {}),
+      ...dayLevel,
+      ...(effectiveDay && !e.promised_date && match.promised_date ? { promised_date: match.promised_date } : {}),
+    };
+  });
+}
 async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
   if (!visitIds.length) return [];
   // No lower time bound — scoped by the candidate visit ids instead (codex
@@ -401,7 +475,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       // which is what lets it supersede each member's own confirmation
       // (codex P1 round 24).
       .select('ci.id', 'ci.metadata', 'ci.created_at', 'em.sent_at as provider_sent_at',
-        'em.idempotency_key as em_key'),
+        'em.id as em_id', 'em.idempotency_key as em_key'),
     () => conn('audit_log as al')
       // A fallback row minted when the messaging audit insert failed carries
       // the provider sid it was accepted under, so the carrier's LATER word
@@ -470,6 +544,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       .whereNotNull('sent_at').where('sent_at', '<=', now)
       .select('id', 'sent_at', conn.raw("split_part(idempotency_key, ':', 2) as visit_id"),
         conn.raw("split_part(idempotency_key, ':', 3) as slot_ms"),
+        conn.raw("split_part(idempotency_key, ':', 1) as tier"),
         conn.raw("split_part(idempotency_key, ':', 5) = 'stop' as stop_wide")),
     // The GROUPED reminder's key has a different shape:
     // `appointment.reminder_<kind>:visit:<service_visits id>:<effect>:<date>`
@@ -657,27 +732,48 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
   // day promise like an unknown window: no no-show alert until the 24-hour text records the real window. An
   // unmarked row gets no `level` key at all, so every existing event keeps its exact shape.
   const levelOf = (metadata) => (metadata?.promise_level === 'day' ? { level: 'day' } : {});
+  const promisedDateOf = (metadata, emKey) => {
+    if (metadata?.promise_level !== 'day') return {};
+    if (metadata.promised_date != null && metadata.promised_date !== '') {
+      return { promised_date: String(metadata.promised_date) };
+    }
+    const rawGuard = metadata.guard_slot_ms;
+    const guard = rawGuard === '' || rawGuard == null ? NaN : Number(rawGuard);
+    if (Number.isFinite(guard) && guard > 0) {
+      const guardAt = new Date(guard);
+      const day = Number.isNaN(guardAt.getTime()) ? null : etDateString(guardAt);
+      if (day) return { promised_date: day };
+    }
+    const fromKey = promisedDateFromKeys(emKey, metadata?.notificationEventKey);
+    return fromKey ? { promised_date: fromKey } : {};
+  };
   // The pick hand-off text (PICK_HANDOFF_MESSAGE_TYPE_PREFIX): `withdrawn: true`. Every other event keeps its exact shape.
   const withdrawnOf = (metadata) => (String(metadata?.original_message_type || '').startsWith(PICK_HANDOFF_MESSAGE_TYPE_PREFIX)
     ? { withdrawn: true } : {});
+  const emailIds = new WeakMap();
   const noticeEvents = [
     ...messages.map((r) => ({ visit_id: r.appointment_id || r.metadata?.scheduled_service_id,
-      start_at: slotOf(r.metadata), ...levelOf(r.metadata), ...withdrawnOf(r.metadata),
+      start_at: slotOf(r.metadata), ...levelOf(r.metadata), ...promisedDateOf(r.metadata), ...withdrawnOf(r.metadata),
       tier: reminderTier(r.purpose || r.metadata?.original_message_type),
       // notificationEventKey is the visit-effect claim the GROUPED send was
       // made under (appointment-reminders.js): it marks copy that speaks for
       // the whole stop, not just this member's own service.
       grouped: !!r.metadata?.notificationEventKey,
       communicated_at: r.sent_at, source: 'message', source_id: r.id })),
-    ...emails.map((r) => ({ visit_id: r.metadata?.scheduled_service_id, start_at: slotOf(r.metadata),
-      ...levelOf(r.metadata), tier: reminderTier(r.metadata?.event_type),
-      grouped: String(r.em_key || '').includes(':visit:') || !!r.metadata?.notificationEventKey,
-      // The retry's send time when there is one (see the select above), then
-      // the interaction row's own snapshot, then its insert time. A promise
-      // the customer heard on a retry must not be ordered at the moment the
-      // first attempt failed — an intervening reminder would otherwise look
-      // newer than it (codex P1 round 6).
-      communicated_at: r.provider_sent_at || r.metadata?.sent_at || r.created_at, source: 'email', source_id: r.id })),
+    ...emails.map((r) => {
+      const ev = { visit_id: r.metadata?.scheduled_service_id, start_at: slotOf(r.metadata),
+        ...levelOf(r.metadata), ...promisedDateOf(r.metadata, r.em_key), tier: reminderTier(r.metadata?.event_type),
+        grouped: String(r.em_key || '').includes(':visit:') || !!r.metadata?.notificationEventKey,
+        // The retry's send time when there is one (see the select above), then
+        // the interaction row's own snapshot, then its insert time. A promise
+        // the customer heard on a retry must not be ordered at the moment the
+        // first attempt failed — an intervening reminder would otherwise look
+        // newer than it (codex P1 round 6).
+        communicated_at: r.provider_sent_at || r.metadata?.sent_at || r.created_at, source: 'email', source_id: r.id };
+      const eid = r.em_id || r.metadata?.email_message_id;
+      if (eid != null) emailIds.set(ev, eid);
+      return ev;
+    }),
   ];
   // The per-service recovery keeps its own window (the key carries the slot),
   // so it is only dropped when the interaction row already provided one for
@@ -730,18 +826,13 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       .map(sendKey));
     return groupedEmails
       .filter((r) => !recoveredSends.has(sendKey(r)))
-      .map((r) => ({ visit_id: r.visit_id, start_at: null, ...(r.day_only === true ? { level: 'day' } : {}),
-        communicated_at: r.sent_at, source: 'email', source_id: r.id }));
+      .map(groupedEmailFallback);
   })();
   // A key whose segment 3 is `day-<date>` was a day-only email: a day promise, no slot (never an invented hour).
-  const directEmailFallbacks = directEmails.map((r) => (/^day-/.test(String(r.slot_ms))
-    ? { visit_id: r.visit_id, start_at: null, level: 'day', grouped: r.stop_wide === true, communicated_at: r.sent_at,
-      source: 'email', source_id: r.id }
-    : { visit_id: r.visit_id,
-      start_at: new Date(Number(r.slot_ms)).toISOString(), grouped: r.stop_wide === true, communicated_at: r.sent_at,
-      source: 'email', source_id: r.id }));
+  const directEmailFallbacks = directEmails.map(directEmailFallback);
+  const mergedNotices = mergeEmailFallbackDates(noticeEvents, [...groupedFallbacks, ...directEmailFallbacks], emailIds);
   return [
-    ...noticeEvents,
+    ...mergedNotices,
     ...calls.map((r) => ({ visit_id: r.resource_id, start_at: r.metadata?.start_at, ...levelOf(r.metadata),
       grouped: r.metadata?.stop_wide === true,
       communicated_at: r.metadata?.communicated_at || r.created_at, source: 'call', source_id: r.id })),
@@ -1117,7 +1208,7 @@ function byVisit(events = []) {
 // `keep` (optional, told-visits sameDateOnly): a test on each still-standing candidate, run AFTER every supersession
 // rule below and before the withdrawal fallback and the newest/earliest choice, so a dropped candidate never revives an
 // older promise it replaced.
-function stopPromise(members = [], eventsByVisit = new Map(), now = new Date(), { keep = null } = {}) {
+function stopPromise(members = [], eventsByVisit = new Map(), now = new Date(), { keep = null, onCandidates = null } = {}) {
   // The full event list per member, not just each member's latest: a grouped
   // send stops being anyone's latest as soon as one member gets a later
   // per-service notice, and the supersession below would then be invisible —
@@ -1168,6 +1259,7 @@ function stopPromise(members = [], eventsByVisit = new Map(), now = new Date(), 
   const standing = newestGrouped ? [...(stillHolding ? [newestGrouped] : []), ...after] : latestHeld;
   const own = withoutWithdrawn(keep ? standing.filter(keep) : standing);
   if (!own.length) return null;
+  if (onCandidates) onCandidates(own);
   // An UNKNOWN window still wins when it is the newest thing the customer
   // heard: that is the legacy move-notice rule — coverage became unknown and
   // nothing has replaced it.

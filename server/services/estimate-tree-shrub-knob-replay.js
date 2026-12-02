@@ -295,7 +295,7 @@ function storedTermiteResult(estData = {}) {
     // Stored-result evidence owns program identity. Leave older rows without
     // a program stamp alone: they predate annual-plan requests, while every
     // priced quote created by this lane persists quarterly or annual here.
-    plan: ['annual_protection', 'quarterly'].includes(storedPlan) ? storedPlan : null,
+    plan: ['annual_protection', 'annual_monitoring', 'quarterly'].includes(storedPlan) ? storedPlan : null,
     planTerms: (mapped ? m.planTerms : r.planTerms) || null,
     planLabel: (mapped ? m.planLabel : r.planLabel) || null,
     system,
@@ -533,12 +533,14 @@ function termiteKnobSignalForReplay(estData = {}) {
   const stampedCost = stamp ? Number(stamp.stationCost) : NaN;
   if (Number.isFinite(stampedCost) && stampedCost > 0) {
     const knob = (key) => (Number.isFinite(Number(stamp[key])) ? Number(stamp[key]) : PRE_STAMP_TERMITE_INSTALL_KNOBS[key]);
-    const planKnobs = stored.plan === 'annual_protection'
+    const planKnobs = (stored.plan === 'annual_protection' || stored.plan === 'annual_monitoring')
       ? {
-        plan: 'annual_protection', setupPerStation: knob('setupPerStation'), annualBase: knob('annualBase'),
+        plan: stored.plan, setupPerStation: knob('setupPerStation'), annualBase: knob('annualBase'),
         annualStep: knob('annualStep'), bracketStations: knob('bracketStations'), bracketFloor: knob('bracketFloor'),
-        coverageMonths: stored.planTerms?.coverageMonths, visitsPerYear: stored.planTerms?.visitsPerYear,
-        label: stored.planLabel,
+        ...(stored.plan === 'annual_protection' ? {
+          coverageMonths: stored.planTerms?.coverageMonths, visitsPerYear: stored.planTerms?.visitsPerYear,
+          label: stored.planLabel,
+        } : {}),
       }
       : (stored.plan === 'quarterly' ? { plan: 'quarterly' } : {});
     return {

@@ -79,16 +79,24 @@ const inRange = (value, [low, high]) => Number.isFinite(value) && value >= low &
 // Only carry propertyType into lead drafts when the field itself has authoritative county/assessor/cadastral/verified
 // provenance and no propertyType verify flag on the lookup (satellite/listing-only guesses stay unverified).
 const TRUSTED_PROPERTY_TYPE_SOURCES = new Set(['county', 'assessor', 'cadastral', 'verified']);
+function propertyTypeEvidenceIsTrusted(stored) {
+  const entries = Array.isArray(stored) ? stored : [stored];
+  if (entries.length === 0) return false;
+  return entries.every((entry) => {
+    if (!entry || typeof entry !== 'object' || entry.fieldVerify === true) return false;
+    const src = String(entry.sourceType || '').trim().toLowerCase();
+    return TRUSTED_PROPERTY_TYPE_SOURCES.has(src);
+  });
+}
+
 function trustedCountyPropertyType(propertyRecord, enriched) {
   const raw = String(propertyRecord?.propertyType || '').trim();
   if (!SINGLE_FAMILY_LABEL.test(raw)) return null;
   if (!recordPropertyTypeIsTrustworthy(propertyRecord)) return null;
   if (enriched && !lookupPropertyTypeIsTrustworthy({ ...enriched, propertyType: raw })) return null;
-  const ev = propertyRecord._fieldEvidence?.propertyType;
-  if (ev) {
-    const src = String(ev.sourceType || '').trim().toLowerCase();
-    if (!TRUSTED_PROPERTY_TYPE_SOURCES.has(src) || ev.fieldVerify === true) return null;
-    return raw;
+  const stored = propertyRecord._fieldEvidence?.propertyType;
+  if (stored != null) {
+    return propertyTypeEvidenceIsTrusted(stored) ? raw : null;
   }
   if (propertyRecord._propertyTypeSource != null) {
     const directSource = String(propertyRecord._propertyTypeSource).trim().toLowerCase();

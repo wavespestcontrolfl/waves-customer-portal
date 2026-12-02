@@ -392,6 +392,21 @@ async function candidateMatchesLineMap(slot, opts) {
   return { ok: String(pick.technicianId) === String(slot.technicianId) };
 }
 
+async function candidateClearOfCommitOccupancy(picked, opts) {
+  if (!opts.respectCommitOccupancy) return true;
+  const checkConflicts = opts.findConflictingVisitsFn || require('./scheduling/occupancy').findConflictingVisits;
+  const { ADMIN_OCCUPANCY_EXCLUDE_STATUSES } = require('./scheduling/window-rules');
+  const conflicts = await checkConflicts({
+    db: opts.conn || db,
+    date: picked.date,
+    windowStart: picked.windowStart,
+    windowEnd: picked.windowEnd,
+    excludeStatuses: ADMIN_OCCUPANCY_EXCLUDE_STATUSES,
+    technicianId: picked.technicianId || null,
+  });
+  return !Array.isArray(conflicts) || conflicts.length === 0;
+}
+
 /**
  * Pick the highest-ranked auto-dispatch slot inside `[dateFrom, dateTo]` and `preferredTimeOfDay` bounds,
  * clamping past ranges to today ET, emitting hourly candidates, preserving full service duration ends,
@@ -447,7 +462,9 @@ async function selectAutoDispatchSlotForFlexCall(opts = {}) {
     if (!picked) continue;
     const lineCheck = await candidateMatchesLineMap(picked, lineCtx);
     if (lineCheck.fatal) return { slot: null, reason: lineCheck.reason };
-    if (lineCheck.ok) return { slot: picked, reason: 'selected' };
+    if (!lineCheck.ok) continue;
+    if (!(await candidateClearOfCommitOccupancy(picked, opts))) continue;
+    return { slot: picked, reason: 'selected' };
   }
   return { slot: null, reason: 'no_eligible_slot' };
 }

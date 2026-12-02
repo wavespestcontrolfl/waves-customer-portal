@@ -83,7 +83,7 @@ describe('deploy/portal.Dockerfile', () => {
   });
 
   test('keeps the steps of the Nixpacks plan it replaced and caches install + Playwright layers', () => {
-    expect(instructions[0]).toMatch(/^FROM node:24-/);
+    expect(instructions[0]).toMatch(/^FROM node:26-/);
     expect(dockerfile).toMatch(/NODE_ENV=production/);
     expect(dockerfile).toMatch(/apt-get install[^\n]*\bffmpeg\b/);
     expect(dockerfile).toMatch(/npm ci --include=dev/);
@@ -129,7 +129,7 @@ describe('deploy/portal.Dockerfile', () => {
   });
 
   test('stops on a Node older than the patched floor, before npm ci', () => {
-    // scripts/dev/runtime.js holds the floor (24.22.1, CVE-2026-111497); node:24-bookworm is a moving tag.
+    // scripts/dev/runtime.js holds the floor (26.14.0); node:26-bookworm is a moving tag.
     const check = instructions.findIndex((line) => line.includes("require('./scripts/dev/runtime').checkRuntime('/app')"));
     const copyRuntime = instructions.findIndex((line) => line.startsWith('COPY ') && line.includes('scripts/dev/runtime.js'));
     const copyNvmrc = instructions.findIndex((line) => line.startsWith('COPY ') && line.includes('.nvmrc'));

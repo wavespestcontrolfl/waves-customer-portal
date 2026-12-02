@@ -621,6 +621,7 @@ class CSRCoach {
       jsonMode: true,
       jsonSchema: CSR_SCORE_SCHEMA,
       timeoutMs: CSR_SCORE_TIMEOUT_MS,
+      cacheTtl: 'none',
       system: `You score customer service calls for Waves Pest Control, a pest control and lawn care company in Southwest Florida.
 
 SCORING — 16 POINTS TOTAL:

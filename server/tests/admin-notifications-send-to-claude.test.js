@@ -24,11 +24,7 @@ jest.mock('../services/admin-unread', () => ({
   getUnreadCountForAdmin: jest.fn(),
 }));
 jest.mock('../services/admin-alert-buttons', () => ({ withAlertButtons: jest.fn(async (rows) => rows), runAlertButton: jest.fn() }));
-jest.mock('../services/admin-alert-explainer', () => ({
-  explainerLive: jest.fn(() => true),
-  withExplainerFields: jest.fn(async (rows) => rows),
-  explainAdminAlert: jest.fn(),
-}));
+jest.mock('../services/admin-alert-customer', () => ({ customersForAlerts: jest.fn(async () => new Map()) }));
 jest.mock('../services/admin-alert-send-to-claude', () => ({
   cleanNote: jest.requireActual('../services/admin-alert-send-to-claude').cleanNote,
   withSendToClaudeFields: jest.fn((rows) => rows),
@@ -52,7 +48,6 @@ jest.mock('../middleware/admin-auth', () => ({
   requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
 }));
 
-const { explainerLive } = require('../services/admin-alert-explainer');
 const {
   sendAdminAlertToClaude, unsendAdminAlertFromClaude, withSendToClaudeFields,
 } = require('../services/admin-alert-send-to-claude');
@@ -86,7 +81,6 @@ const unsend = (base, { who = 'admin', id = ID, body = { at: AT } } = {}) => fet
 
 beforeEach(() => {
   jest.clearAllMocks();
-  explainerLive.mockReturnValue(false);
 });
 
 test('an admin send reaches the sender with the version (lower case), the sender and the caller\'s scope; the answer carries the send\'s time', async () => {
@@ -98,8 +92,7 @@ test('an admin send reaches the sender with the version (lower case), the sender
   expect(sendAdminAlertToClaude).toHaveBeenCalledWith(ID, { version: 'a'.repeat(32), by: 'admin-1', role: 'admin', technicianId: 'admin-1', note: null });
 });
 
-test('the send gate alone opens the route: the explainer gate is not needed', async () => {
-  explainerLive.mockReturnValue(false);
+test('the send gate alone opens the route', async () => {
   await withServer(async (base) => {
     expect((await send(base)).status).toBe(200);
   });

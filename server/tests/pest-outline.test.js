@@ -112,7 +112,7 @@ describe('the Pest Control packet', () => {
     expect(result.content.title).toBe('Your Waves Pest Control Program Overview');
     expect(result.meta).toEqual(expect.objectContaining({
       serviceLine: 'pest_control',
-      contentLibraryVersion: 'pest-v1-copy-1',
+      contentLibraryVersion: 'pest-v1-copy-2',
       protocolVersion: PROTOCOLS.pest.version ?? null,
     }));
     expect(result.inputSnapshot).toEqual(expect.objectContaining({ serviceLine: 'pest_control', planScope: { interior: true, sweep: true } }));
@@ -149,11 +149,14 @@ describe('the plan’s opt-outs', () => {
   });
 
   test('an exterior-only plan reads no inside promise anywhere and no inside product', async () => {
+    const fullWords = allText(await build()).join(' ');
+    expect(fullWords).toContain('For the first visit, please have an adult home.');
+
     const result = await build({ preferences: PLANS.exteriorOnly });
     const words = allText(result).join(' ');
     expect(section(result, 'pest_program').visual.items[0].title).toBe('Outside only');
     expect(words).toContain('Your plan is exterior-only');
-    expect(words).not.toMatch(/the inside is yours|treats the outside and the inside|On your first visit and whenever you ask|the inside, when you want it|For the inside on later visits/);
+    expect(words).not.toMatch(/please have an adult home|the inside is yours|treats the outside and the inside|On your first visit and whenever you ask|the inside, when you want it|For the inside on later visits/i);
     expect(section(result, 'treatment_categories').visual.items.map((i) => i.label)).not.toContain('Inside');
     expect(section(result, 'products').visual.items.map((i) => i.label)).toEqual(['Outside band', 'Bait']);
   });

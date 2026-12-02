@@ -80,6 +80,8 @@ async function main() {
         if (url.pathname === '/api/health') return route.fulfill({ json: { gates: {} } });
         if (url.pathname === '/api/admin/schedule/recurring-alerts') return route.fulfill({ json: { alerts: [] } });
         if (url.pathname === '/api/admin/schedule') return route.fulfill({ json: { services: [], technicians: [], summary: {} } });
+        if (url.pathname === '/api/admin/schedule/reminders') return route.fulfill({ json: { reminders: [] } });
+        if (url.pathname === '/api/admin/schedule/reminders/teammates') return route.fulfill({ json: { teammates: [] } });
         if (url.pathname === '/api/admin/dispatch/products/catalog') return route.fulfill({ json: { products: [] } });
         if (url.pathname === '/api/dispatch/jobs') return route.fulfill({ json: { jobs: [] } });
         if (url.pathname === '/api/dispatch/insights') return route.fulfill({ json: { summary: {}, days: [], insights: [], stats: {} } });

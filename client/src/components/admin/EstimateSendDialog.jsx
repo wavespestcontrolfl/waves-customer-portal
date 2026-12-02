@@ -4,12 +4,45 @@ import { ActionFeedback, Button, Checkbox, Field, Input, Radio, UiSurface } from
 import useModalFocus from "../../hooks/useModalFocus";
 import { etDatetimeLocalToISO } from "../../lib/timezone";
 import { adminLoginUrl } from "../../utils/admin-fetch";
+import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const SendContext = createContext(null);
 const headers = () => ({ "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}` });
 const CHANNEL_LABELS = { sms: "Text message", email: "Email", both: "Text message and email" };
 const palmsLabel = (count) => `${count} palm${count === 1 ? "" : "s"}`;
+const CC_MAX_COUNT = 5;
+const CC_EMAIL_MAX_LENGTH = 200;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function parseCcEmails(raw, primaryEmail) {
+  if (!raw || !raw.trim()) return { list: [] };
+  const seen = new Set();
+  for (const part of raw.split(/[,;]/)) {
+    const clean = part.trim().toLowerCase();
+    if (!clean) continue;
+    if (clean.length > CC_EMAIL_MAX_LENGTH) return { error: `Each CC email address must be ${CC_EMAIL_MAX_LENGTH} characters or fewer.` };
+    if (!EMAIL_RE.test(clean)) return { error: `Enter valid CC email addresses (${part.trim()} is invalid).` };
+    seen.add(clean);
+  }
+  const list = [...seen];
+  if (list.length > CC_MAX_COUNT) return { error: `You can CC up to ${CC_MAX_COUNT} email addresses.` };
+  const primary = String(primaryEmail || "").trim().toLowerCase();
+  if (primary && list.includes(primary)) return { error: "Remove the customer's email from CC — they are already the main recipient." };
+  return { list };
+}
+
+function channelOutcomeLine(channel, result, preview) {
+  const baseRecipient = channel === "sms"
+    ? preview.customerPhone
+    : `${preview.customerEmail}${result.cc?.length ? ` (CC: ${result.cc.join(", ")})` : ""}`;
+  const statusText = result.uncertain
+    ? "provider outcome uncertain; check delivery records before resending"
+    : result.ok && result.real !== false
+      ? "provider accepted; delivery not confirmed"
+      : result.error || "not sent";
+  return `${CHANNEL_LABELS[channel]} to ${baseRecipient}: ${statusText}.`;
+}
 
 async function parseJsonReceipt(response) {
   try { return { ok: true, data: await response.json() }; } catch { return { ok: false, data: {} }; }
@@ -49,7 +82,7 @@ function classifySendResponse(response, parsed, isRetry) {
   };
 }
 
-function validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt }) {
+function validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt, method, ccInput }) {
   let scheduled = null;
   if (scheduledAt && !hasAttempt) {
     // The portal is Eastern-only. An offset supplied by the selected date's
@@ -73,7 +106,13 @@ function validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt }) {
       };
     }
   }
-  return { scheduled, confirmedPalmCount };
+  let ccEmails = [];
+  if (!hasAttempt && (method === "email" || method === "both")) {
+    const ccParsed = parseCcEmails(ccInput, preview.customerEmail);
+    if (ccParsed.error) return { error: ccParsed.error };
+    ccEmails = ccParsed.list;
+  }
+  return { scheduled, confirmedPalmCount, ccEmails };
 }
 
 export function useEstimateSend() {
@@ -104,10 +143,23 @@ export function EstimateSendProvider({ children }) {
   </SendContext.Provider>;
 }
 
+function EstimateSendOutcome({ outcome, preview }) {
+  const scheduledCc = outcome.ccEmails?.length ? ` (CC: ${outcome.ccEmails.join(", ")})` : "";
+  return (
+    <div role="status" className="border-t border-zinc-200 pt-4 space-y-2">
+      {outcome.scheduled && <p>Scheduled for {new Date(outcome.scheduledAt).toLocaleString("en-US", { timeZone: "America/New_York" })} Eastern{scheduledCc}. No provider handoff yet.</p>}
+      {Object.entries(outcome.channels || {}).map(([channel, result]) => <p key={channel}>{channelOutcomeLine(channel, result, preview)}</p>)}
+      {outcome.groupPublicationFailures > 0 && <p className="text-alert-fg">{outcome.groupPublicationFailures} grouped properties were not published. Review the group before another send.</p>}
+      {outcome.replayed && <p className="text-14">This is the recorded outcome of the earlier attempt. No new message was sent.</p>}
+    </div>
+  );
+}
+
 export default function EstimateSendDialog({ request, onClose }) {
   const [preview, setPreview] = useState(null);
   const [method, setMethod] = useState("");
   const [scheduledAt, setScheduledAt] = useState("");
+  const [ccInput, setCcInput] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
   const [palmCount, setPalmCount] = useState("");
   const [busy, setBusy] = useState(false);
@@ -139,8 +191,12 @@ export default function EstimateSendDialog({ request, onClose }) {
 
   async function send() {
     if (inFlight.current || !preview || !method || outcome) return;
+    if (isBrowserOffline()) {
+      setError(offlineBlockMessage("quote_send"));
+      return;
+    }
     const isRetry = Boolean(attempt.current);
-    const validated = validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt: isRetry });
+    const validated = validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt: isRetry, method, ccInput });
     if (validated.error) { setError(validated.error); return; }
     inFlight.current = true;
     sendingLabel.current = submitLabel;
@@ -155,6 +211,7 @@ export default function EstimateSendDialog({ request, onClose }) {
       idempotencyKey: crypto.randomUUID(), acknowledgeEngineReview: acknowledged,
       acknowledgeUncertainSend: acknowledged,
       ...(validated.confirmedPalmCount != null ? { confirmedPalmCount: validated.confirmedPalmCount } : {}),
+      ...(validated.ccEmails?.length ? { ccEmails: validated.ccEmails } : {}),
     };
     try {
       const response = await fetch(`${API_BASE}/admin/estimates/${request.id}/send`, {
@@ -190,6 +247,7 @@ export default function EstimateSendDialog({ request, onClose }) {
   // The saved phone is a US-shaped number that can never be texted: refuse here
   // (the server refuses too), and point the operator at the contact to fix.
   const smsBlocked = !!preview?.smsBlockReason && method !== "email";
+  const ccOffered = ["email", "both"].includes(method);
   const stale = request.expectedEditVersion && preview?.editVersion && request.expectedEditVersion !== preview.editVersion;
   const notice = [request.warning, preview?.requiresEngineReview ? preview.blockReason : "", preview?.uncertainAttempt ? "An earlier send has an uncertain outcome. Check the conversation and email delivery records; another send could duplicate it." : ""].filter(Boolean).join(" ");
   const needsAcknowledgment = !!notice;
@@ -228,14 +286,10 @@ export default function EstimateSendDialog({ request, onClose }) {
             <p className="text-14 text-ink-secondary">Delivery replaces the full estimate URL with a tracked secure link to the same offer.</p>
           </div>}
           <Field label="Send later (Eastern time, optional)"><Input aria-label="Send later in Eastern time" type="datetime-local" disabled={locked} value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} /></Field>
+          {ccOffered && <Field label="CC (optional)" help="Separate multiple addresses with commas. Each person gets a copy of this estimate email for this send only."><Input aria-label="CC (optional)" type="text" inputMode="email" autoComplete="off" disabled={locked} placeholder="name@example.com, second@example.com" value={ccInput} onChange={(e) => { setCcInput(e.target.value); setError(""); }} /></Field>}
           {preview.satellitePalmCount != null && <Field label="Palms you counted on the aerial photo" help="The satellite count can be too high. Count a clump or a multi-trunk palm as one palm." required><Input type="text" inputMode="numeric" autoComplete="off" disabled={locked} value={palmCount} onChange={(e) => { setPalmCount(e.target.value.replace(/\D/g, "").slice(0, 4)); setError(""); }} /></Field>}
           {needsAcknowledgment && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} /><span>{notice} I reviewed this warning and authorize this send.</span></label>}
-          {outcome && <div role="status" className="border-t border-zinc-200 pt-4 space-y-2">
-            {outcome.scheduled && <p>Scheduled for {new Date(outcome.scheduledAt).toLocaleString("en-US", { timeZone: "America/New_York" })} Eastern. No provider handoff yet.</p>}
-            {Object.entries(outcome.channels || {}).map(([channel, result]) => <p key={channel}>{CHANNEL_LABELS[channel]} to {channel === "sms" ? preview.customerPhone : preview.customerEmail}: {result.uncertain ? "provider outcome uncertain; check delivery records before resending" : result.ok && result.real !== false ? "provider accepted; delivery not confirmed" : result.error || "not sent"}.</p>)}
-            {outcome.groupPublicationFailures > 0 && <p className="text-alert-fg">{outcome.groupPublicationFailures} grouped properties were not published. Review the group before another send.</p>}
-            {outcome.replayed && <p className="text-14">This is the recorded outcome of the earlier attempt. No new message was sent.</p>}
-          </div>}
+          {outcome && <EstimateSendOutcome outcome={outcome} preview={preview} />}
           <div className="ui-record-actions border-t border-zinc-200 pt-4">
             {!outcome && <Button loading={busy} disabled={!method || busy || blocked || stale || smsBlocked || (needsAcknowledgment && !acknowledged)} onClick={send}>{busy ? sendingLabel.current : submitLabel}</Button>}
             {preview.customerUrl && <Button variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(preview.customerUrl); setCopied(true); } catch { setError("Copy failed. Open the saved preview to access the link."); } }}>{copied ? "Link copied" : "Copy secure estimate link"}</Button>}

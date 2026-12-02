@@ -269,8 +269,14 @@ function hasHighPriorityDimensionFlag(enriched) {
 function recordPropertyTypeIsTrustworthy(record) {
   if (!record || !record.propertyType) return false;
   if (String(record._propertyTypeSource || '').trim().toLowerCase() === 'satellite') return false;
-  const ev = record._fieldEvidence?.propertyType;
-  if (!ev) return true;
+  const stored = record._fieldEvidence?.propertyType;
+  if (!stored) return true;
+  if (Array.isArray(stored)) {
+    if (stored.length === 0) return false;
+    if (stored.some((entry) => String(entry?.sourceType || '').trim().toLowerCase() === 'satellite')) return false;
+  }
+  const ev = firstStructuralEvidence(stored);
+  if (!ev) return false;
   const sourceType = String(ev.sourceType || '').trim().toLowerCase();
   if (sourceType === 'satellite') return false;
   return !(sourceType === '' || sourceType === 'unknown' || sourceType === 'generic');

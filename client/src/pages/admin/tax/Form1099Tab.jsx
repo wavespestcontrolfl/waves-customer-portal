@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   CardBody,
+  Input,
   Select,
   Table,
   THead,
@@ -15,9 +16,9 @@ import {
 } from "../../../components/ui";
 import { etParts } from "../../../lib/timezone";
 
-// 1099-NEC list: who was paid enough for the year to need
-// a 1099-NEC, from contract labor and legal and professional expenses in the
-// books. Reads the books only; no writes. Same shared V2 primitives and fetch idiom as ReturnTab.
+// 1099-NEC and 1099-MISC Box 1 (Rents) worksheets with $0 W-9 and filing-status
+// tracking. Reads expenses/bank feeds and writes only tracking metadata to
+// tax_1099_payees (no paid e-file API or customer/vendor emails).
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const FIRST_YEAR = 2024;
@@ -74,25 +75,146 @@ const CHANNEL = {
 const channelWord = (c) => CHANNEL[c] || "Not clear";
 const channelsText = (list) => (list?.length ? list.map(channelWord).join(", ") : "Not clear");
 
-const SCHEDULE_C = { "11": "Contract labor", "17": "Legal and professional" };
+const SCHEDULE_C = {
+  "8": "Advertising",
+  "11": "Contract labor",
+  "17": "Legal and professional",
+  "20b": "Rent (business property)",
+  "21": "Repairs and maintenance",
+};
 
-function PayeeRows({ payee, threshold, open, onToggle }) {
+const ENTITY_OPTIONS = [
+  ["unknown", "Entity unknown"],
+  ["individual", "Individual / Sole prop"],
+  ["llc_disregarded", "Single-member LLC"],
+  ["partnership", "Partnership / Multi-LLC"],
+  ["s_corp", "S-Corp"],
+  ["c_corp", "C-Corp"],
+];
+
+const W9_OPTIONS = [
+  ["needed", "W-9 needed"],
+  ["requested", "W-9 requested"],
+  ["received", "W-9 received"],
+  ["exempt_corp", "Exempt corporation"],
+];
+
+const W9_LABELS = Object.fromEntries(W9_OPTIONS);
+
+function PayeeTrackerForm({ year, formType, payee, busy, onSave }) {
+  const t = payee.tracking || {};
+  const [form, setForm] = useState({
+    display_name: t.display_name || "",
+    entity_type: t.entity_type || "unknown",
+    w9_status: t.w9_status || "needed",
+    w9_received_on: t.w9_received_on || "",
+    filed_on: t.filed_on || "",
+    notes: t.notes || "",
+  });
+  const set = (k) => (e) => setForm((prev) => ({ ...prev, [k]: e.target.value }));
+  const submit = (e) => {
+    e.preventDefault();
+    onSave({
+      tax_year: year,
+      form_type: formType,
+      payee_key: payee.key,
+      display_name: form.display_name || null,
+      entity_type: form.entity_type,
+      w9_status: form.w9_status,
+      w9_received_on: form.w9_received_on || null,
+      filed_on: form.filed_on || null,
+      notes: form.notes || null,
+    });
+  };
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-2 pt-2 border-t border-surface-border" data-testid={`tracker-${formType}-${payee.key}`}>
+      <div className="flex flex-wrap gap-2">
+        <Select aria-label={`Entity type for ${payee.name}`} className="flex-1 min-w-[160px]" value={form.entity_type} onChange={set("entity_type")} disabled={busy}>
+          {ENTITY_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </Select>
+        <Select aria-label={`W-9 status for ${payee.name}`} className="flex-1 min-w-[160px]" value={form.w9_status} onChange={set("w9_status")} disabled={busy}>
+          {W9_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </Select>
+        <Input aria-label={`Legal name for ${payee.name}`} placeholder="Legal name on W-9 (optional)" className="flex-1 min-w-[180px]" value={form.display_name} onChange={set("display_name")} disabled={busy} />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Input aria-label={`W-9 received date for ${payee.name}`} placeholder="W-9 received YYYY-MM-DD" className="flex-1 min-w-[160px]" value={form.w9_received_on} onChange={set("w9_received_on")} disabled={busy} />
+        <Input aria-label={`Filed date for ${payee.name}`} placeholder="Filed date YYYY-MM-DD" className="flex-1 min-w-[160px]" value={form.filed_on} onChange={set("filed_on")} disabled={busy} />
+        <Input aria-label={`Notes for ${payee.name}`} placeholder="W-9 / filing notes (optional)" className="flex-1 min-w-[180px]" value={form.notes} onChange={set("notes")} disabled={busy} />
+      </div>
+      <div>
+        <Button type="submit" size="sm" variant="primary" disabled={busy}>Save W-9 / filing</Button>
+      </div>
+    </form>
+  );
+}
+
+function PayeeStatusCell({ payee, formType, threshold, open, trackOpen, onToggle, onToggleTrack }) {
+  const tracking = payee.tracking;
+  const needsBadge = formType === "1099-MISC" ? "Needs a 1099-MISC" : "Needs a 1099-NEC";
+  return (
+    <div className="flex flex-col gap-1 items-start">
+      {payee.needs_1099 ? (
+        payee.exempt_corp
+          ? <Badge>Exempt corp</Badge>
+          : <Badge tone="strong">{needsBadge}</Badge>
+      ) : (
+        <span className="text-sm text-ink-secondary">Under {money(threshold)}</span>
+      )}
+      {tracking?.filed_on && <span className="text-sm text-ink-secondary">Filed {readableDate(tracking.filed_on)}</span>}
+      {!tracking?.filed_on && tracking && payee.needs_1099 && !payee.exempt_corp && (
+        <span className="text-sm text-ink-secondary">{W9_LABELS[tracking.w9_status] || "W-9 needed"}</span>
+      )}
+      {payee.unresolved && <span className="text-sm text-ink-secondary">Payee not in the bank text: check who you paid</span>}
+      {payee.unclear_method && <span className="text-sm text-ink-secondary">Check how you paid</span>}
+      {payee.needs_settlement_review && (
+        <span className="text-sm text-ink-secondary">
+          Includes Venmo, Cash App or PayPal ({money(payee.app_review_total)}): confirm non-business transfer before filing
+        </span>
+      )}
+      {payee.needs_attorney_review && (
+        <span className="text-sm text-ink-secondary">
+          Line 17 payment: confirm whether attorney/legal (not corp-exempt) or accounting/CPA
+        </span>
+      )}
+      <div className="flex flex-wrap gap-1">
+        <Button variant="ghost" size="sm" aria-expanded={open} onClick={onToggle}>
+          {open ? "Hide payments" : "Show payments"}
+        </Button>
+        {!payee.unresolved && (
+          <Button variant="ghost" size="sm" aria-expanded={trackOpen} onClick={onToggleTrack}>
+            {trackOpen ? "Close W-9" : "Track W-9"}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PayeeRows({ year, formType, payee, threshold, open, trackOpen, busy, onToggle, onToggleTrack, onSaveTracking }) {
+  const displayName = payee.tracking?.display_name || payee.name;
   return (
     <>
       <TR>
-        <TD className="font-medium">{payee.name}</TD>
+        <TD className="font-medium">
+          <div>{displayName}</div>
+          {payee.tracking?.display_name && payee.tracking.display_name !== payee.name && (
+            <div className="text-xs text-ink-secondary">Bank text: {payee.name}</div>
+          )}
+        </TD>
         <TD className="text-right whitespace-nowrap">{money(payee.total)}</TD>
         <TD className="text-right">{payee.count}</TD>
         <TD>{channelsText(payee.channels)}</TD>
         <TD>
-          <div className="flex flex-col gap-1 items-start">
-            {payee.needs_1099 ? <Badge tone="strong">Needs a 1099-NEC</Badge> : <span className="text-sm text-ink-secondary">Under {money(threshold)}</span>}
-            {payee.unresolved && <span className="text-sm text-ink-secondary">Payee not in the bank text: check who you paid</span>}
-            {payee.unclear_method && <span className="text-sm text-ink-secondary">Check how you paid</span>}
-            <Button variant="ghost" size="sm" aria-expanded={open} onClick={onToggle}>
-              {open ? "Hide payments" : "Show payments"}
-            </Button>
-          </div>
+          <PayeeStatusCell
+            payee={payee}
+            formType={formType}
+            threshold={threshold}
+            open={open}
+            trackOpen={trackOpen}
+            onToggle={onToggle}
+            onToggleTrack={onToggleTrack}
+          />
         </TD>
       </TR>
       {open && (
@@ -112,7 +234,52 @@ function PayeeRows({ payee, threshold, open, onToggle }) {
           </TD>
         </TR>
       )}
+      {trackOpen && (
+        <TR>
+          <TD colSpan={5}>
+            <PayeeTrackerForm year={year} formType={formType} payee={payee} busy={busy} onSave={onSaveTracking} />
+          </TD>
+        </TR>
+      )}
     </>
+  );
+}
+
+function PayeeTable({ year, formType, payees, threshold, openKey, trackKey, busy, setOpenKey, setTrackKey, onSaveTracking }) {
+  return (
+    <div className="overflow-x-auto max-w-full">
+      <Table>
+        <THead>
+          <TR>
+            <TH>Payee</TH>
+            <TH className="text-right">Paid</TH>
+            <TH className="text-right">Payments</TH>
+            <TH>How paid</TH>
+            <TH>Status</TH>
+          </TR>
+        </THead>
+        <TBody>
+          {payees.map((p) => {
+            const rowKey = `${formType}:${p.key}`;
+            return (
+              <PayeeRows
+                key={rowKey}
+                year={year}
+                formType={formType}
+                payee={p}
+                threshold={threshold}
+                open={openKey === rowKey}
+                trackOpen={trackKey === rowKey}
+                busy={busy}
+                onToggle={() => setOpenKey(openKey === rowKey ? null : rowKey)}
+                onToggleTrack={() => setTrackKey(trackKey === rowKey ? null : rowKey)}
+                onSaveTracking={onSaveTracking}
+              />
+            );
+          })}
+        </TBody>
+      </Table>
+    </div>
   );
 }
 
@@ -121,7 +288,10 @@ export default function Form1099Tab() {
   const [year, setYear] = useState(thisYear - 1);
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [busy, setBusy] = useState(false);
   const [openKey, setOpenKey] = useState(null);
+  const [trackKey, setTrackKey] = useState(null);
   // only the newest year's answer may land: a slow answer for a year the
   // owner already left must not fill the screen under the new year
   const seq = useRef(0);
@@ -130,17 +300,38 @@ export default function Form1099Tab() {
     const mine = ++seq.current;
     setData(null);
     setError("");
+    setSaveError("");
     setOpenKey(null);
+    setTrackKey(null);
     adminFetch(`${T}/worksheets/1099?year=${year}`)
       .then((d) => { if (mine === seq.current) setData(d); })
       .catch((e) => { if (mine === seq.current) setError(e.message); });
   }, [year]);
   useEffect(() => { load(); }, [load]);
 
+  const saveTracking = async (payload) => {
+    if (busy) return;
+    const saveSeq = seq.current;
+    setBusy(true);
+    setSaveError("");
+    try {
+      await adminFetch(`${T}/worksheets/1099/payee`, { method: "PUT", body: JSON.stringify(payload) });
+      if (saveSeq === seq.current) {
+        setTrackKey(null);
+        load();
+      }
+    } catch (e) {
+      if (saveSeq === seq.current) setSaveError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const years = [];
   for (let y = thisYear; y >= FIRST_YEAR; y -= 1) years.push(y);
   const left = data?.left_out;
   const inbox = data?.inbox_pending;
+  const miscPayees = Array.isArray(data?.misc_payees) ? data.misc_payees : [];
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
@@ -153,6 +344,7 @@ export default function Form1099Tab() {
             </Select>
           </div>
           {error && <ActionFeedback error>{error}</ActionFeedback>}
+          {saveError && <ActionFeedback error>{saveError}</ActionFeedback>}
           {!data && !error && <div className="text-sm text-ink-secondary">Loading the list…</div>}
           {data && (
             <>
@@ -164,23 +356,34 @@ export default function Form1099Tab() {
                   No contract labor or legal and professional payments for {year} that need a 1099 check.
                 </div>
               ) : (
-                <div className="overflow-x-auto max-w-full">
-                  <Table>
-                    <THead>
-                      <TR>
-                        <TH>Payee</TH>
-                        <TH className="text-right">Paid</TH>
-                        <TH className="text-right">Payments</TH>
-                        <TH>How paid</TH>
-                        <TH>Status</TH>
-                      </TR>
-                    </THead>
-                    <TBody>
-                      {data.payees.map((p) => (
-                        <PayeeRows key={p.key} payee={p} threshold={data.threshold} open={openKey === p.key} onToggle={() => setOpenKey(openKey === p.key ? null : p.key)} />
-                      ))}
-                    </TBody>
-                  </Table>
+                <PayeeTable
+                  year={year}
+                  formType="1099-NEC"
+                  payees={data.payees}
+                  threshold={data.threshold}
+                  openKey={openKey}
+                  trackKey={trackKey}
+                  busy={busy}
+                  setOpenKey={setOpenKey}
+                  setTrackKey={setTrackKey}
+                  onSaveTracking={saveTracking}
+                />
+              )}
+              {miscPayees.length > 0 && (
+                <div className="flex flex-col gap-2 pt-3 border-t border-surface-border" data-testid="misc-section">
+                  <strong>1099-MISC Box 1 (Rents)</strong>
+                  <PayeeTable
+                    year={year}
+                    formType="1099-MISC"
+                    payees={miscPayees}
+                    threshold={data.threshold}
+                    openKey={openKey}
+                    trackKey={trackKey}
+                    busy={busy}
+                    setOpenKey={setOpenKey}
+                    setTrackKey={setTrackKey}
+                    onSaveTracking={saveTracking}
+                  />
                 </div>
               )}
               <div className="flex flex-col gap-1 text-sm text-ink-secondary">

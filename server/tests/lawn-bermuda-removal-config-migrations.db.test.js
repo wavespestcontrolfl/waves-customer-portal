@@ -125,7 +125,11 @@ describeDb('lawn bermuda removal config migrations (PostgreSQL)', () => {
         const row = () => trx('products_catalog').where({ name: NIS }).first('rate_unit', 'label_source_note');
         const events = (action) => trx('audit_log').where({ action });
         // The state 20261005130000 left.
-        await trx('products_catalog').where({ name: NIS }).update({ rate_unit: 'fl oz' });
+        await trx('products_catalog').where({ name: NIS }).update({
+          rate_unit: 'fl oz',
+          content_status: 'draft',
+          customer_visibility: 'internal_only',
+        });
         const seededBefore = (await events(SEEDED)).length;
         const original = (await events(SEEDED)).map((event) => event.id);
         await surfactantToken.up(trx);

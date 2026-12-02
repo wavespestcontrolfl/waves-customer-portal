@@ -27,10 +27,9 @@ jest.mock('../services/admin-alert-buttons', () => ({
   withAlertButtons: jest.fn(async (rows) => rows),
   runAlertButton: jest.fn(async () => ({ status: 200, body: { success: true } })),
 }));
-jest.mock('../services/admin-alert-explainer', () => ({
-  explainerLive: jest.fn(() => false),
-  withExplainerFields: jest.fn(async (rows) => rows),
-  explainAdminAlert: jest.fn(),
+jest.mock('../services/admin-alert-customer', () => ({
+  customersForAlerts: jest.fn(async () => new Map()),
+  alertRecordRefs: jest.requireActual('../services/admin-alert-customer').alertRecordRefs,
 }));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => {

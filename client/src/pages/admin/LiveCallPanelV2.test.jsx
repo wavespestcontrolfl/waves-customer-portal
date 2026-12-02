@@ -320,6 +320,235 @@ describe("LiveCallPanelV2", () => {
       .toBe("/admin/dispatch?tab=schedule&book=1&customer=cust-1");
   });
 
+  it("renders battlecards and Moonshot 2 inline 1-click booking, flex booking, and draft quote preview/send when actions_enabled is true", async () => {
+    const activeCall = {
+      ...call(lines(2)),
+      copilot: {
+        actions_enabled: true,
+        action_context: {
+          customer_id: "cust-1",
+          customer_name: "Casey Sample",
+          address: "123 Maplewood Rd, Bradenton, 34202",
+          property_id: "prop-1",
+          property_ambiguous: false,
+          is_commercial: false,
+          service_id: "svc-1",
+          service_type: "One-Time Pest Control Service",
+          service_interest: "One-Time Pest Control Service",
+          open_estimate_id: "est-draft-9",
+          open_estimate_status: "draft",
+        },
+        route_slot_options: [
+          { date: "2026-12-02", window_start: "09:00", window_end: "10:00", technician_id: "tech-1", label: "Wed Dec 2 at 9 AM" },
+        ],
+        battlecards: [
+          { key: "pet_safety", title: "Pets & Family Safety", script: "Treated areas must dry completely before normal family and pet re-entry; wait for technician drying clearance and follow product label directions." },
+        ],
+        checklist: [{ key: "time_preference", label: "Time Preference", ok: false }],
+      },
+    };
+    let bookCount = 0;
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).endsWith("/live")) return answer([activeCall]);
+      if (String(url).endsWith("/book")) {
+        bookCount += 1;
+        const appt = bookCount === 1
+          ? { id: `svc-${bookCount}`, date: "2026-12-02", confirmation: true }
+          : { id: `svc-${bookCount}`, date: "2026-12-03", confirmation: false };
+        const bookedSlot = bookCount === 1
+          ? { date: "2026-12-02", window_start: "09:00", window_end: "10:00", technician_id: "tech-1" }
+          : { date: "2026-12-03", window_start: "14:00", window_end: "15:00", technician_id: "tech-2" };
+        const warnings = bookCount === 2 ? ["Confirm card on file"] : [];
+        return { ok: true, status: 201, json: async () => ({ id: `svc-${bookCount}`, appointments: [appt], booked_slot: bookedSlot, warnings }) };
+      }
+      if (String(url).includes("/send-preview")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: "est-draft-9",
+            customerName: "Casey Sample",
+            customerEmail: "casey@example.com",
+            customerPhone: "+19415550101",
+            address: "123 Maplewood Rd, Bradenton, 34202",
+            editVersion: "v1",
+            messageVersion: "mv1",
+            messages: {
+              sms: "Waves Pest Control: Your quote is ready to review.",
+              email: { subject: "Your Waves Quote", text: "Hi Casey, here is your draft pest quote for review." },
+            },
+          }),
+        };
+      }
+      if (String(url).endsWith("/send")) {
+        return { ok: true, status: 200, json: async () => ({ sent: true, partialFailure: true, failedChannels: ["sms"] }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<LiveCallPanelV2 />);
+    await flush();
+
+    expect(screen.getByTestId("live-call-battlecards")).toHaveTextContent("dry completely");
+
+    // 1. Inline exact slot confirm-and-book sends idempotencyKey and reads booked_slot date/window
+    fireEvent.click(screen.getByRole("button", { name: "Book Wed Dec 2 at 9 AM" }));
+    expect(screen.getByTestId("live-call-inline-book")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Confirm & Book" }));
+    });
+    await flush();
+    expect(screen.getByTestId("live-call-book-success")).toHaveTextContent("Booked 2026-12-02 at 09:00");
+
+    // 2. Flex-time range booking panel sends idempotencyKey and reads booked_slot date/window
+    fireEvent.click(screen.getByTestId("live-call-flex-book-toggle"));
+    expect(screen.getByTestId("live-call-flex-book")).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Find & Book Best Slot" }));
+    });
+    await flush();
+    const bookCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/book"));
+    expect(bookCalls).toHaveLength(2);
+    expect(JSON.parse(bookCalls[0][1].body)).toMatchObject({
+      expectedCustomerId: "cust-1",
+      expectedPropertyId: "prop-1",
+    });
+    expect(JSON.parse(bookCalls[0][1].body).idempotencyKey).toMatch(/^livecall-/);
+    expect(JSON.parse(bookCalls[1][1].body)).toMatchObject({
+      flexMode: true,
+      serviceType: "One-Time Pest Control Service",
+      expectedCustomerId: "cust-1",
+      expectedPropertyId: "prop-1",
+    });
+    expect(JSON.parse(bookCalls[1][1].body).idempotencyKey).toMatch(/^livecall-/);
+    expect(screen.getByTestId("live-call-book-success")).toHaveTextContent("Booked 2026-12-03 at 14:00");
+    expect(screen.getByTestId("live-call-book-success")).toHaveTextContent("Confirm card on file");
+
+    // 3. Inline draft quote preview + send renders SMS/email snippets, carries idempotencyKey, and surfaces partialFailure
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("live-call-inline-quote-preview"));
+    });
+    await flush();
+    const previewPanel = screen.getByTestId("live-call-quote-preview-panel");
+    expect(previewPanel).toHaveTextContent("Subject: Your Waves Quote");
+    expect(previewPanel).toHaveTextContent("draft pest quote for review");
+    expect(previewPanel).toHaveTextContent("SMS: Waves Pest Control: Your quote is ready to review.");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send Quote Now" }));
+    });
+    await flush();
+    const sendCall = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/send"));
+    expect(JSON.parse(sendCall[1].body).idempotencyKey).toMatch(/^livecall-/);
+    expect(screen.getByTestId("live-call-quote-partial")).toHaveTextContent("failed: sms");
+  });
+
+  it("blocks inline quote send when uncertainAttempt is true", async () => {
+    const callWithDraft = {
+      ...call(lines(2)),
+      copilot: {
+        actions_enabled: true,
+        action_context: { customer_id: "cust-1", open_estimate_id: "est-draft-9", open_estimate_status: "draft" },
+        route_slot_options: [],
+        checklist: [],
+      },
+    };
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).endsWith("/live")) return answer([callWithDraft]);
+      if (String(url).includes("/send-preview")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: "est-draft-9",
+            customerName: "Casey Sample",
+            uncertainAttempt: true,
+            editVersion: "v1",
+            messageVersion: "mv1",
+            messages: { sms: "Waves Pest Control", email: { subject: "Quote" } },
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<LiveCallPanelV2 />);
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("live-call-inline-quote-preview"));
+    });
+    await flush();
+    expect(screen.getByTestId("live-call-quote-preview-panel")).toHaveTextContent("prior send may already have been delivered");
+    expect(screen.queryByRole("button", { name: "Send Quote Now" })).not.toBeInTheDocument();
+  });
+
+  it("retains pending flex attempt key across network error + reopen and invalidates open panel on poll target drift", async () => {
+    const baseCall = {
+      ...call(lines(2)),
+      copilot: {
+        actions_enabled: true,
+        action_context: {
+          customer_id: "cust-1",
+          property_id: "prop-1",
+          service_id: "svc-1",
+          service_type: "One-Time Pest Control Service",
+        },
+        route_slot_options: [{ date: "2026-12-02", window_start: "09:00", label: "Wed Dec 2 at 9 AM" }],
+        checklist: [],
+      },
+    };
+    const relinkedCall = {
+      ...baseCall,
+      copilot: {
+        ...baseCall.copilot,
+        action_context: { ...baseCall.copilot.action_context, customer_id: "cust-2", property_id: "prop-2" },
+      },
+    };
+    let livePoll = 0;
+    let bookAttempt = 0;
+    const flexKeys = [];
+    const fetchMock = vi.fn(async (url, opts) => {
+      if (String(url).endsWith("/live")) {
+        livePoll += 1;
+        return answer([livePoll >= 3 ? relinkedCall : baseCall]);
+      }
+      if (String(url).endsWith("/book")) {
+        bookAttempt += 1;
+        flexKeys.push(JSON.parse(opts.body).idempotencyKey);
+        if (bookAttempt === 1) throw new Error("timeout");
+        return { ok: true, status: 201, json: async () => ({ id: "svc-replayed", booked_slot: { date: "2026-12-02", window_start: "14:00" } }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<LiveCallPanelV2 />);
+    await flush();
+
+    // Open Flex Book, fail with network error, Cancel, reopen -> must reuse identical idempotencyKey
+    fireEvent.click(screen.getByTestId("live-call-flex-book-toggle"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Find & Book Best Slot" }));
+    });
+    await flush();
+    expect(screen.getByTestId("live-call-book-error")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByTestId("live-call-flex-book-toggle"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Find & Book Best Slot" }));
+    });
+    await flush();
+    expect(flexKeys).toHaveLength(2);
+    expect(flexKeys[0]).toBe(flexKeys[1]);
+
+    // Open Inline Book panel while cust-1 is active, then advance poll -> customer relinks -> open panel closes automatically
+    fireEvent.click(screen.getByRole("button", { name: "Book Wed Dec 2 at 9 AM" }));
+    expect(screen.getByTestId("live-call-inline-book")).toBeInTheDocument();
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    await flush();
+    expect(screen.queryByTestId("live-call-inline-book")).not.toBeInTheDocument();
+  });
+
   it("formats the running time as m:ss", () => {
     expect(elapsedLabel("2026-11-17T15:00:00.000Z", Date.parse("2026-11-17T15:57:05.000Z"))).toBe("57:05");
     expect(elapsedLabel("2026-11-17T15:03:00.000Z", NOW.getTime())).toBe("0:00");

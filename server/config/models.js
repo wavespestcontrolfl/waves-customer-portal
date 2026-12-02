@@ -167,18 +167,8 @@ function anthropicSupportsMidConversationTools(model) {
 
 // Fast mode's list price as a multiple of the model's standard per-token rates
 // (Anthropic's published fast-mode rates are exactly 2x for these two). The
-// cost report (llm-cost priceFor) prices a "<model>-fast" ledger row with it.
+// cost report (llm-cost priceFor) prices a historical "<model>-fast" ledger row with it.
 const ANTHROPIC_FAST_MODE_PRICE_MULTIPLIER = Object.freeze({ 'claude-opus-5-5': 2, 'claude-opus-5': 2 });
-
-// Does `model` get the Claude API's fast mode (`speed: "fast"` with the
-// fast-mode-2026-02-01 beta)? Only a model whose fast-mode price is known
-// above, so every fast call is priced and the spend alerts see it (Codex #7603
-// security review: Opus 4.8 accepts fast mode but has no price here, so it
-// stays at standard speed). Exact ids: an unknown id is NOT supported (fail
-// closed: the caller sends the ordinary standard-speed request).
-function anthropicSupportsFastMode(model) {
-  return Object.hasOwn(ANTHROPIC_FAST_MODE_PRICE_MULTIPLIER, String(model || ''));
-}
 
 // NARROWER than the floor above on purpose: bare Opus 5 (`claude-opus-5`)
 // thinks by default (ANTHROPIC_THINKING_FLOOR_RE) but still ACCEPTS
@@ -967,7 +957,6 @@ module.exports = {
   anthropicThinksByDefault,
   anthropicSupportsToolSearch,
   anthropicSupportsMidConversationTools,
-  anthropicSupportsFastMode,
   ANTHROPIC_FAST_MODE_PRICE_MULTIPLIER,
   ANTHROPIC_THINKING_REQUIRED_RE,
   anthropicThinkingAlwaysOn,

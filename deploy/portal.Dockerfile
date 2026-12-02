@@ -12,14 +12,14 @@
 # repo root with Nixpacks and would switch builders too.
 #
 # Same plan as the Nixpacks build it replaces (docs/DEPLOYMENT.md):
-#   setup    Node 24, npm, ffmpeg (nixpacks.toml)
+#   setup    Node 26, npm, ffmpeg (nixpacks.toml)
 #   install  npm ci, every workspace, dev dependencies included
 #   build    npm run build && npx playwright install --with-deps chromium
 #   start    the service start command, node server/index.js
 #            (pre-deploy command: npm run db:migrate)
 # server/tests/portal-dockerfile.test.js keeps those steps and the ARG list.
 
-FROM node:24-bookworm
+FROM node:26-bookworm
 
 # NODE_ENV=production as Nixpacks set it (Railway sets it again at runtime;
 # feature-gates.js treats any other value as non-production). The Nixpacks
@@ -51,10 +51,9 @@ COPY packages/irrigation-runtime/package.json ./packages/irrigation-runtime/pack
 COPY packages/lawn-cost-floor/package.json ./packages/lawn-cost-floor/package.json
 COPY packages/report-redaction/package.json ./packages/report-redaction/package.json
 
-# Node floor: node:24-bookworm is a moving tag, so a stale cached base image
-# could hold a Node 24 release older than 24.22.1, the October 21, 2026
-# security fix (CVE-2026-111497). scripts/dev/runtime.js holds the floor and
-# .nvmrc the major; the build stops here, before npm ci, on any older Node.
+# Node floor: node:26-bookworm is a moving tag, so a stale cached base image
+# could hold a Node 26 release older than 26.14.0. scripts/dev/runtime.js holds
+# the floor and .nvmrc the major; the build stops here, before npm ci, on any older Node.
 RUN node -e "console.log('node', require('./scripts/dev/runtime').checkRuntime('/app'))"
 
 # --include=dev: with NODE_ENV=production npm would skip the dev dependencies

@@ -85,8 +85,8 @@ import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import {
-  CollapsibleExtras, CollapsibleWrapUp, FastActivitySection, NoteStarterChips, StopClockBadge,
-  activityCompletionFields, activityObservationFields, applyActivityChoice, applyFindingChip, pestStarterNotes,
+  CollapsibleExtras, CollapsibleWrapUp, FastActivitySection, LastTechHandoffStrip, NoteStarterChips, StopClockBadge,
+  activityCompletionFields, activityObservationFields, applyActivityChoice, applyFindingChip, handoffFromContext, pestStarterNotes,
 } from './FastCompleteSpeedParts';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
@@ -561,6 +561,7 @@ function useFastCompleteContext({
           wrapUp: wrapUpGateOf(data),
           oneTap: oneTapGateOf(data),
           stockAdvisory: stockAdvisoryOf(data),
+          lastTechHandoff: handoffFromContext(data),
           rating: {
             allowed: rates,
             scaleLabels: ratingContract?.scaleLabels || null,
@@ -2485,6 +2486,7 @@ function VisitStep({
           <StopClockBadge since={service.onSiteAt} standardMinutes={25} />
         </div>
         <fieldset className="tech-visit-form" disabled={locked}>
+          <LastTechHandoffStrip handoff={ctx.lastTechHandoff} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
           {visitPromises.available && visitPromises.promises.length > 0 && (
             <PromisesSection
