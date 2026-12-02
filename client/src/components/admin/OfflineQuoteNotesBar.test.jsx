@@ -231,4 +231,20 @@ describe('Offline Core Mode hard blocks and schedule snapshot fallback', () => {
     expect(res.scheduleData.services[0].id).toBe('stop-renewed');
     expect(localStorage.getItem(ADMIN_OFFLINE_SCHEDULE_CACHE_KEY)).toContain('stop-renewed');
   });
+
+  it('accepts verified sessions when optional waves_admin_user is absent from storage', async () => {
+    const today = etDateString(Date.now());
+    localStorage.removeItem('waves_admin_user');
+    const res = await fetchScheduleWithOfflineFallback({
+      date: today,
+      staffId: 'admin-1',
+      role: 'admin',
+      loadLive: async () => [
+        { date: today, services: [{ id: 'stop-no-profile-cache', status: 'pending' }], techSummary: [] },
+        { products: [] },
+      ],
+    });
+    expect(res.sessionEnded).toBe(false);
+    expect(res.scheduleData.services[0].id).toBe('stop-no-profile-cache');
+  });
 });

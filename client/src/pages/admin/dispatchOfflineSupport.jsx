@@ -52,11 +52,15 @@ function isSameActiveStaffSession({ startToken, startEpoch, staffId, role }) {
   if (!startToken || getStaffDeviceDataEpoch() !== startEpoch) return false;
   const liveToken = getAdminAuthToken();
   if (!liveToken) return false;
-  const currentUser = getAdminUser();
-  if (!currentUser?.id || String(currentUser.id) !== String(staffId)) return false;
-  if (role && currentUser.role && currentUser.role !== role) return false;
+  // waves_admin_user is optional (useStaffSession removes it when localStorage
+  // is full while keeping the verified identity in React context). Only reject
+  // on an explicit cached-profile mismatch.
+  const cachedUser = getAdminUser();
+  if (cachedUser?.id && String(cachedUser.id) !== String(staffId)) return false;
+  if (cachedUser?.role && role && cachedUser.role !== role) return false;
   if (liveToken === startToken) return true;
-  return isSameStaffSessionRenewal(startToken, liveToken, currentUser);
+  const verifiedUser = staffId ? { id: staffId } : cachedUser;
+  return isSameStaffSessionRenewal(startToken, liveToken, verifiedUser);
 }
 
 // Wraps Schedule's live load with a bounded timeout so dead-zone cellular never
