@@ -90,7 +90,7 @@ function fakeConn({
       return b;
     }
     if (name === 'leads') {
-      const b = { whereIn: () => b, select: () => Promise.resolve(leadRows) };
+      const b = { whereIn: () => b, whereNull: () => b, select: () => Promise.resolve(leadRows) };
       return b;
     }
     if (name === 'customers') {
@@ -474,6 +474,17 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
       weekly_stops: 24,
       zips: ['34201', '34202', '34211'],
     });
+
+    const unstaffed = {
+      ...rec,
+      pest_route_fill_window: { ...rec.pest_route_fill_window, has_open_staffed_day: false },
+    };
+    expect(routeFill.decideLine(unstaffed, 'pest')).toMatchObject({
+      line: 'pest',
+      budget_mode: 'stop',
+      phase: 'unscheduled',
+      zips: [],
+    });
   });
 
   test('Phase 2 (38..43 weekly stops) uses 4-workday open_day_zips', () => {
@@ -535,5 +546,37 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
     mockGoogle.readCampaignGeoTargets.mockResolvedValueOnce(shows([], { biddingStrategyType: 'TARGET_SPEND', cpcBidCeilingDollars: 15 }));
     const ok = await routeFill.recordRun({ now: NOW, conn: fakeConn().conn });
     expect(entryOf(ok, 'c-pest')).toMatchObject({ budget_mode: 'base', targets: { ok: true } });
+  });
+
+  test('CPA guard excludes name-only internal test contacts and repeat bookings, and stays silent in shadow mode', async () => {
+    const { conn } = fakeConn({
+      spendRows: [{ cost: '850.00' }],
+      attrRows: [
+        // Name-only internal test contact ("Adam Martinez")
+        { customer_id: 'cust-test', lead_id: 'lead-1', lead_date: '2026-11-10', self_booked_appointment_id: null },
+        // Repeat self-booking with gclid and no lead_id
+        { customer_id: 'cust-repeat', lead_id: null, lead_date: '2026-11-11', self_booked_appointment_id: 'appt-1', gclid: 'gclid-1' },
+        // Prior customer organic repeat self-booking
+        { customer_id: 'cust-old', lead_id: null, lead_date: '2026-11-12', self_booked_appointment_id: 'appt-2' },
+      ],
+      leadRows: [{ id: 'lead-1', customer_id: 'cust-test' }],
+      customerRows: [
+        { id: 'cust-test', first_name: 'Adam', last_name: 'Martinez', phone: '+19415550111', email: 'test@example.com', created_at: '2026-11-10T10:00:00Z' },
+        { id: 'cust-repeat', first_name: 'Existing', last_name: 'Client', phone: '+19415550112', email: 'ex@example.com', created_at: '2026-11-11T10:00:00Z' },
+        { id: 'cust-old', first_name: 'Older', last_name: 'Client', phone: '+19415550113', email: 'old@example.com', created_at: '2026-06-01T10:00:00Z' },
+      ],
+      invoiceRows: [
+        { customer_id: 'cust-test', paid_at: '2026-11-11T15:00:00Z', created_at: '2026-11-11T15:00:00Z' },
+        { customer_id: 'cust-repeat', paid_at: '2026-11-12T15:00:00Z', created_at: '2026-11-12T15:00:00Z' },
+        { customer_id: 'cust-old', paid_at: '2026-11-13T15:00:00Z', created_at: '2026-11-13T15:00:00Z' },
+      ],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+    expect(entryOf(out, 'c-pest')).toMatchObject({
+      budget_mode: 'stop',
+      zips: [],
+      cpa_guard: { tripped: true, spend: 850, wonCustomers: 0, costPerWon: null },
+    });
+    expect(mockRaiseAdminAlert).not.toHaveBeenCalled();
   });
 });

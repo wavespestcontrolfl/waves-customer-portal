@@ -124,7 +124,7 @@ function fakeConn({
       return b;
     }
     if (name === 'leads') {
-      const b = { whereIn: () => b, select: () => Promise.resolve(leadRows) };
+      const b = { whereIn: () => b, whereNull: () => b, select: () => Promise.resolve(leadRows) };
       return b;
     }
     if (name === 'customers') {
@@ -581,6 +581,24 @@ describe('route-fill live push guards and flows', () => {
       expect.objectContaining({ action: 'Pause Route Fill search ad', severity: 'needs-you' }),
       { dedupeKey: 'ads-route-fill:cpa-guard:c-pest:2026-11' },
     );
+  });
+
+  test('CPA guard skips owner alert when live stop push is blocked by budget hold', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
+    const { conn } = fakeConn({
+      campaigns: [campaign({
+        budget_mode: 'base',
+        daily_budget_base: 50,
+        daily_budget_current: 50,
+        metadata: { route_line: 'pest', budget_hold: { mode: 'base', until: '2026-11-25' } },
+      })],
+      spendRows: [{ cost: '850.00' }],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.campaigns[0].push_skipped).toBe('budget_hold');
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+    expect(mockRaiseAdminAlert).not.toHaveBeenCalled();
   });
 
   test('CPA guard DB error fails closed with zero live writes', async () => {

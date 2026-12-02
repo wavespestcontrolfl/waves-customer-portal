@@ -91,6 +91,17 @@ function routeLineOf(campaign) {
 function decidePestTwoPhase(record, window) {
   const daysCount = (window.workdays || []).length;
   const stops = Number(window.weekly_stops || 0);
+  if (window.has_open_staffed_day === false) {
+    return {
+      line: 'pest',
+      budget_mode: 'stop',
+      phase: stops >= FLOOR_WEEKLY_STOPS ? 'floor' : 'unscheduled',
+      weekly_stops: stops,
+      zips: [],
+      areas: [],
+      reason: `Route rule: no staffed open pest workday across next ${daysCount} workdays (${stops} weekly stops)`,
+    };
+  }
   if (stops >= FLOOR_WEEKLY_STOPS) {
     return {
       line: 'pest',
@@ -292,19 +303,40 @@ const compactCampaign = (c) => {
   return out;
 };
 
+const CLICK_ID_FIELDS = ['gclid', 'wbraid', 'gbraid', 'fbclid', 'fbc'];
+
+function isRepeatAttribution(row, customer) {
+  if (!row.self_booked_appointment_id || row.lead_id) return false;
+  if (CLICK_ID_FIELDS.some((k) => row[k])) return true;
+  return Boolean(customer?.created_at) && etDateString(new Date(customer.created_at)) < dateOnlyString(row.lead_date);
+}
+
+function resolveAttributionCustomerId(row, leadCustomerById) {
+  return row.customer_id || (row.lead_id ? leadCustomerById.get(String(row.lead_id)) : null);
+}
+
 async function loadLeadCustomerMap(conn, attrRows) {
   const leadIds = [...new Set(attrRows.filter((r) => !r.customer_id && r.lead_id).map((r) => r.lead_id))];
   if (!leadIds.length) return new Map();
-  const leads = await conn('leads').whereIn('id', leadIds).select('id', 'customer_id');
+  const leads = await conn('leads').whereIn('id', leadIds).whereNull('deleted_at').select('id', 'customer_id');
   return new Map(leads.map((l) => [String(l.id), l.customer_id ? String(l.customer_id) : null]));
 }
 
-function firstLeadDayByCustomer(attrRows, leadCustomerById) {
+function firstAcquisitionDayByCustomer(attrRows, leadCustomerById, customerMap) {
   const earliestByCustomer = new Map();
   for (const row of attrRows) {
-    const custId = row.customer_id || (row.lead_id ? leadCustomerById.get(String(row.lead_id)) : null);
+    const custId = resolveAttributionCustomerId(row, leadCustomerById);
     if (!custId) continue;
     const key = String(custId);
+    const customer = customerMap.get(key);
+    if (!customer || isInternalTestContact({
+      customerId: customer.id,
+      firstName: customer.first_name,
+      lastName: customer.last_name,
+      phone: customer.phone,
+      email: customer.email,
+    })) continue;
+    if (isRepeatAttribution(row, customer)) continue;
     const day = dateOnlyString(row.lead_date);
     if (!earliestByCustomer.has(key) || day < earliestByCustomer.get(key)) {
       earliestByCustomer.set(key, day);
@@ -317,16 +349,20 @@ async function countWonCustomers(conn, campaignId, sinceDay) {
   const attrRows = await conn('ad_service_attribution')
     .where('campaign_id', campaignId)
     .where('lead_date', '>=', sinceDay)
-    .select('customer_id', 'lead_id', 'lead_date');
+    .select('customer_id', 'lead_id', 'lead_date', 'self_booked_appointment_id', ...CLICK_ID_FIELDS);
   if (!attrRows.length) return 0;
   const leadCustMap = await loadLeadCustomerMap(conn, attrRows);
-  const earliestByCustomer = firstLeadDayByCustomer(attrRows, leadCustMap);
-  const customerIds = [...earliestByCustomer.keys()];
-  if (!customerIds.length) return 0;
+  const rawCustomerIds = [...new Set(attrRows
+    .map((row) => resolveAttributionCustomerId(row, leadCustMap))
+    .filter(Boolean)
+    .map(String))];
+  if (!rawCustomerIds.length) return 0;
   const customers = await conn('customers')
-    .whereIn('id', customerIds)
-    .select('id', 'first_name', 'last_name', 'phone', 'email');
-  const realIds = customers.filter((c) => !isInternalTestContact(c)).map((c) => String(c.id));
+    .whereIn('id', rawCustomerIds)
+    .select('id', 'first_name', 'last_name', 'phone', 'email', 'created_at');
+  const customerMap = new Map(customers.map((c) => [String(c.id), c]));
+  const earliestByCustomer = firstAcquisitionDayByCustomer(attrRows, leadCustMap, customerMap);
+  const realIds = [...earliestByCustomer.keys()];
   if (!realIds.length) return 0;
   const paidInvoices = await conn('invoices')
     .whereIn('customer_id', realIds)
@@ -582,7 +618,6 @@ async function applyCpaGuards(conn, picked, problems, now) {
       decision.areas = [];
       decision.cpa_guard = cpaGuard;
       decision.reason = `CPA guard: $${cpaGuard.spend} spent with ${cpaGuard.wonCustomers} won customer(s) (> $${CPA_GUARD_MAX_COST_PER_WON_DOLLAR}/won)`;
-      await notifyCpaGuardTripped(campaign, now);
     } catch (err) {
       decision.budget_mode = null;
       decision.zips = [];
@@ -619,6 +654,13 @@ async function applyLivePushes(conn, evaluated, run, problems, now) {
     if (pushResult.skipped) item.entry.push_skipped = pushResult.skipped;
     if (pushResult.attempted && pushResult.ok === false) {
       problems.push(`${item.campaign.campaign_name}: live push failed (${pushResult.error || 'unknown error'})`);
+      continue;
+    }
+    if (pushResult.attempted && pushResult.ok === true
+      && item.decision.cpa_guard?.tripped
+      && pushResult.budget?.mode === 'stop'
+      && pushResult.budget?.changed) {
+      await notifyCpaGuardTripped(item.campaign, now);
     }
   }
 }

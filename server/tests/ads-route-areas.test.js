@@ -810,7 +810,14 @@ describe('two-phase pest Route Fill helpers', () => {
       workdays, stops, territory, homeTechId: T1, weekdayLimit: 12,
     });
     expect(win.weekly_stops).toBe(40);
+    expect(win.has_open_staffed_day).toBe(true);
     expect(win.open_day_areas).toEqual(['ranch']);
     expect(win.open_day_zips).toEqual(['34202', '34211']);
+
+    const allBlackout = evaluatePestRouteFillWindow({
+      workdays, stops: [], territory, homeTechId: T1, weekdayLimit: 12, blackout: new Set(workdays),
+    });
+    expect(allBlackout.has_open_staffed_day).toBe(false);
+    expect(allBlackout.open_day_zips).toEqual([]);
   });
 });

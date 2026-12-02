@@ -367,6 +367,7 @@ function evaluatePestRouteFillWindow({
   return {
     workdays,
     weekly_stops: weeklyStops,
+    has_open_staffed_day: hasStaffedOpenDay,
     open_day_zips: [...openZips].sort(),
     open_day_areas: [...openAreas].sort(),
   };
