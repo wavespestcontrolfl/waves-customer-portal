@@ -5,7 +5,7 @@ runner installs no packages and performs no migrations at startup.
 
 ## Fresh checkout
 
-The root `.nvmrc` selects Node 20 for development and all jobs in the main CI
+The root `.nvmrc` selects Node 26 for development and all jobs in the main CI
 workflow. Use your version manager to select it before installing dependencies.
 With nvm already installed, select the Node version, install dependencies, and start the frontend using the block for your environment (on the owner's multi-session Mac, never run bare `npm ci` — the wrapper fails closed if unavailable):
 
@@ -31,10 +31,10 @@ nvm install \
   && npm run dev:managed-client
 ```
 
-The file selects a major line, not an exact patch; Node 24.22.1 is the minimum
-(the October 21, 2026 security release; deploy/portal.Dockerfile runs the same
+The file selects a major line, not an exact patch; Node 26.14.0 is the minimum
+(deployed in `deploy/portal.Dockerfile`, which runs the same
 check). Doctor reports the actual Node version and rejects a different major or
-an older 24.x runtime with instructions to switch and reinstall dependencies. Worktree
+an older 26.x runtime with instructions to switch and reinstall dependencies. Worktree
 setup and creation use the same check; creation checks before fetching or
 creating the checkout and again against the new checkout before `npm ci`.
 Status and stop remain usable after changing Node versions.

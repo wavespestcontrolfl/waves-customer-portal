@@ -206,7 +206,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
-          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 24.22.1
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
       - parallel:
           - name: Migrate from an empty database
@@ -530,7 +530,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
-          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 24.22.1
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
       - parallel:
           - name: Migrate the first server
@@ -950,7 +950,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
-          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 24.22.1
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
       - parallel:
           - name: Migrate the first server
@@ -1021,7 +1021,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
-          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 24.22.1
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
       - name: Server tests (no DB — golden masters keep in-memory semantics)
         working-directory: server
@@ -1056,7 +1056,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
-          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 24.22.1
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
       - name: Worktree and managed startup checks
         run: npm run test:dev-workflow
@@ -1090,7 +1090,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
-          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 24.22.1
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
       - name: Client tests (vitest)
         working-directory: client
@@ -1111,7 +1111,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
-          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 24.22.1
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
           cache: npm
       - run: npm ci
       - run: npm run test:qa-workflow
@@ -1166,7 +1166,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
-          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 24.22.1
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
           cache: npm
       - run: npm ci
       # No --with-deps: ubuntu-24.04 already has every library Chromium needs,
@@ -1220,7 +1220,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
-          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 24.22.1
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
           cache: npm
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -1250,7 +1250,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
-          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 24.22.1
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
           cache: npm
       - name: Verify pinned iOS toolchain
         run: |
@@ -1296,7 +1296,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: '.nvmrc'
-          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 24.22.1
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
       - name: Blog schema vendor check
         run: npm run verify:blog-schema

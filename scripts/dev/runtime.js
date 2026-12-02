@@ -6,9 +6,10 @@ const { execFileSync } = require('node:child_process');
 
 // Oldest release allowed on a Node major that .nvmrc can select. Node 24.22.1 is
 // the October 21, 2026 security release (CVE-2026-111497, a Brotli decoder
-// out-of-bounds write). deploy/portal.Dockerfile runs this same check, so the
+// out-of-bounds write); Node 26.14.0 is the December 2026 release line pinned
+// for production and CI. deploy/portal.Dockerfile runs this same check, so the
 // production image cannot build below it.
-const MINIMUM_RELEASE = { 24: '24.22.1' };
+const MINIMUM_RELEASE = { 24: '24.22.1', 26: '26.14.0' };
 
 function minimumFor(selected) {
   return MINIMUM_RELEASE[selected] || `${selected}.0.0`;

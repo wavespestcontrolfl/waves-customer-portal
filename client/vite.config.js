@@ -79,6 +79,10 @@ export default defineConfig({
   // every customer surface.
   test: {
     setupFiles: ['./src/test-setup.js'],
+    poolOptions: {
+      threads: { execArgv: ['--no-webstorage'] },
+      forks: { execArgv: ['--no-webstorage'] },
+    },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json-summary'],

@@ -30,7 +30,7 @@ Production is deployed by Railway from the GitHub `main` branch for
 - seo-pipeline-worker builder: Dockerfile `deploy/seo-worker.Dockerfile`,
   selected by the service variable
   `RAILWAY_DOCKERFILE_PATH=deploy/seo-worker.Dockerfile` on that service only.
-  It has the same Node 24 base and Node floor check as the portal, plus
+  It has the same Node 26 base and Node floor check as the portal, plus
   ffmpeg. It drops the Nixpacks build step (`npm run build`, the client
   bundle, which the worker never serves). As under Nixpacks, it has no
   browser. Its CMD is the worker script. Nixpacks pinned the worker to Node
