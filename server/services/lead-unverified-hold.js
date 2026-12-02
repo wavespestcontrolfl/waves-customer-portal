@@ -94,7 +94,7 @@ async function ringHeldLead({ lead, name, serviceInterest }) {
  * @returns {Promise<{held: boolean, leadId?: string, deduped?: boolean, reason?: string}>}
  *   held:false means the submission is not holdable and the caller keeps its 403.
  */
-async function holdUnverifiedLead({ intake, leadSourceId = null, reason = 'missing_token', commercialFields = {} }) {
+async function holdUnverifiedLead({ intake, leadSourceId = null, walkupTech = null, reason = 'missing_token', commercialFields = {} }) {
   const phone = holdPhone(intake.rawPhone);
   const firstName = String(intake.firstName || '').trim();
   // Same floor the verified path enforces before it writes: a reachable phone
@@ -115,6 +115,7 @@ async function holdUnverifiedLead({ intake, leadSourceId = null, reason = 'missi
   const quizNote = quizNoteLine(intake.quiz, intake.timeline);
   const noteLines = [
     intake.signHost ? `Saw our yard sign at: ${intake.signHost} (neighbor page; that home gets a $25 thank-you credit after a new customer's first service).` : '',
+    walkupTech ? `Walk-up QR scanned on site with ${walkupTech.name}.` : '',
     quizNote ? `${quizNote}.` : '',
     extraProperties.length
       ? `Visitor also asked to cover: ${extraProperties.map((p) => formatAddress({ line1: p.address_line1, line2: p.address_line2, city: p.city, state: p.state, zip: p.zip })).join('; ')}.`
@@ -145,6 +146,7 @@ async function holdUnverifiedLead({ intake, leadSourceId = null, reason = 'missi
     ...(intake.additionalProperties && intake.additionalProperties.length
       ? { additional_properties: intake.additionalProperties } : {}),
     ...(intake.signHost ? { sign_host: intake.signHost } : {}),
+    ...(walkupTech ? { walkup_tech: { id: walkupTech.id, name: walkupTech.name } } : {}),
     // The quiz pages' tap answers (services/lead-quiz.js), as on the verified path.
     ...(intake.quiz ? { quiz: intake.quiz } : {}),
     source_evidence: intake.sourceEvidence || null,
@@ -189,6 +191,7 @@ async function holdUnverifiedLead({ intake, leadSourceId = null, reason = 'missi
       heard_about: intake.heardAbout || null,
       heard_about_prompt: intake.heardAboutPrompt || null,
       is_residential: true,
+      ...(walkupTech ? { assigned_to: walkupTech.id } : {}),
       ...commercialFields,
     }).returning('*');
 

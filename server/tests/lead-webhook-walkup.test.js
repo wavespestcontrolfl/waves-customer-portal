@@ -212,12 +212,14 @@ describe('resolveWalkupTech, resolveWalkupLeadSourceId & walkupBellSource', () =
       fallbackId: 'ls-site',
     })).resolves.toBe('ls-field-obs');
 
-    await expect(resolveWalkupLeadSourceId({
-      walkupTech: { id: TECH_UUID, name: 'Jordan Lee' },
-      utmSource: 'tech_walkup',
-      leadSource: { source: 'google_ads' },
-      fallbackId: 'ls-gads',
-    })).resolves.toBe('ls-gads');
+    for (const preserved of ['google_ads', 'door_hanger', 'tech_badge', 'business_card', 'yard_sign']) {
+      await expect(resolveWalkupLeadSourceId({
+        walkupTech: { id: TECH_UUID, name: 'Jordan Lee' },
+        utmSource: 'tech_walkup',
+        leadSource: { source: preserved },
+        fallbackId: `ls-${preserved}`,
+      })).resolves.toBe(`ls-${preserved}`);
+    }
   });
 
   test('walkupBellSource uses first name only and lets quizName win', () => {

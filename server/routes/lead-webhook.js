@@ -319,6 +319,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           && isHoldableTokenlessPost(req)) {
           try {
             const heldIntake = buildLeadWebhookIntake(body);
+            const holdAttr = await resolveUnverifiedHoldAttribution(heldIntake);
             const held = await holdUnverifiedLead({
               intake: heldIntake,
               // Same deterministic commercial verdict the verified path
@@ -328,7 +329,8 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
                 body,
                 serviceInterest: heldIntake.serviceInterest,
               })),
-              leadSourceId: await resolveLeadSourceId(heldIntake.leadSource, heldIntake.utmContent),
+              leadSourceId: holdAttr.leadSourceId,
+              ...(holdAttr.walkupTech ? { walkupTech: holdAttr.walkupTech } : {}),
               reason: turnstile.reason,
             });
             if (held.held) return res.status(200).json({ success: true });
@@ -1795,9 +1797,8 @@ function normalizeSignHost(value) {
 }
 
 const WALKUP_TECH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const WALKUP_PRESERVE_SOURCE_TYPES = new Set([
+const WALKUP_PRESERVE_NON_PRINT_SOURCES = new Set([
   'google_ads', 'facebook', 'google_business',
-  'business_card', 'yard_sign', 'new_home_postcard', 'print_other',
 ]);
 
 function normalizeWalkupTechId(value) {
@@ -1821,7 +1822,9 @@ async function resolveWalkupTech(techId) {
 
 async function resolveWalkupLeadSourceId({ walkupTech, utmSource, leadSource, fallbackId }) {
   const isWalkup = Boolean(walkupTech) || String(utmSource || '').trim().toLowerCase() === 'tech_walkup';
-  if (!isWalkup || WALKUP_PRESERVE_SOURCE_TYPES.has(leadSource?.source)) return fallbackId;
+  const sourceKey = leadSource?.source;
+  const preserveExisting = WALKUP_PRESERVE_NON_PRINT_SOURCES.has(sourceKey) || Boolean(printSourceByKey(sourceKey));
+  if (!isWalkup || preserveExisting) return fallbackId;
   try {
     const row = await db('lead_sources')
       .where({ channel: 'field_observation', is_active: true })
@@ -1831,6 +1834,18 @@ async function resolveWalkupLeadSourceId({ walkupTech, utmSource, leadSource, fa
     logger.warn(`[lead-webhook] walkup lead source lookup failed: ${err.message}`);
     return fallbackId;
   }
+}
+
+async function resolveUnverifiedHoldAttribution(heldIntake) {
+  const walkupTech = await resolveWalkupTech(heldIntake.walkupTechId);
+  const baseLeadSourceId = await resolveLeadSourceId(heldIntake.leadSource, heldIntake.utmContent);
+  const leadSourceId = await resolveWalkupLeadSourceId({
+    walkupTech,
+    utmSource: heldIntake.utmSource,
+    leadSource: heldIntake.leadSource,
+    fallbackId: baseLeadSourceId,
+  });
+  return { walkupTech, leadSourceId };
 }
 
 function walkupBellSource({ walkupTech, quiz, leadSource }) {
