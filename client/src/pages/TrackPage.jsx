@@ -352,7 +352,16 @@ function Card({ children, accent }) {
   );
 }
 
-function TechBlock({ tech, size = 'md' }) {
+function FirstVisitNote({ tech, marginTop = 2 }) {
+  if (!tech?.isNewTechForCustomer || !tech?.firstName) return null;
+  return (
+    <div style={{ fontSize: 14, color: TRACK_SURFACE.body, marginTop }}>
+      First visit with {tech.firstName}. Glad to care for your home.
+    </div>
+  );
+}
+
+function TechBlock({ tech, size = 'md', showHandoff = false }) {
   const px = size === 'lg' ? 96 : 64;
   if (!tech) {
     return (
@@ -390,6 +399,7 @@ function TechBlock({ tech, size = 'md' }) {
         <div style={{ fontSize: size === 'lg' ? 22 : 18, fontWeight: 600, color: TRACK_SURFACE.text }}>
           {tech.firstName || 'Your technician'}
         </div>
+        {showHandoff ? <FirstVisitNote tech={tech} marginTop={2} /> : null}
       </div>
     </div>
   );
@@ -657,6 +667,7 @@ function ScheduledCard({ data }) {
       <div style={{ fontSize: 16, color: TRACK_SURFACE.body, marginTop: 12, lineHeight: 1.5 }}>
         You'll get a text as soon as {techFirst} is on the way.
       </div>
+      <FirstVisitNote tech={data.tech} marginTop={8} />
       <ClientMeta data={data} />
       <PrepLink data={data} />
     </Card>
@@ -737,7 +748,7 @@ function EnRouteCard({ data }) {
           marginTop: 24, paddingTop: 20,
           borderTop: `1px solid ${TRACK_SURFACE.border}`,
         }}>
-          <TechBlock tech={data.tech} size="lg" />
+          <TechBlock tech={data.tech} size="lg" showHandoff />
         </div>
 
         <ClientMeta data={data} />
@@ -761,7 +772,7 @@ function OnPropertyCard({ data }) {
   const elapsed = useElapsed(data.arrivedAt);
   return (
     <Card accent={COLORS.green}>
-      <TechBlock tech={data.tech} size="lg" />
+      <TechBlock tech={data.tech} size="lg" showHandoff />
       <h1 style={{ fontSize: 22, fontWeight: 600, lineHeight: 1.3, margin: '20px 0 0' }}>
         {techFirst} is servicing your property.
       </h1>

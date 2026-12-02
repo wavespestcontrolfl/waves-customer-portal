@@ -1248,4 +1248,18 @@ router.delete('/blocked/:phone', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /voicemail-desk — ranked voicemail desk (lead/customer/vendor/spam + hourly ET breakdown)
+router.get('/voicemail-desk', adminAuthenticate, requireAdmin, async (req, res, next) => {
+  try {
+    const { listVoicemailDesk } = require('../services/voicemail-desk');
+    const data = await listVoicemailDesk({
+      days: req.query.days,
+      limit: req.query.limit,
+    });
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;

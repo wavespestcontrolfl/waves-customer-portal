@@ -82,6 +82,7 @@ const BACKFILL_CHUNK_MONTHS = 6;
 const poolSyncStartIso = () => process.env.POOL_PERMIT_SYNC_START || '2023-01-01';
 const constructionSyncStartIso = () => process.env.CONSTRUCTION_PERMIT_SYNC_START || '2024-01-01';
 const USER_AGENT = 'Mozilla/5.0 (WavesPortal pool-permit-sync)';
+const resolveUserAgent = () => process.env.COUNTY_LOOKUP_UA || USER_AGENT;
 
 function positiveIntEnv(name, fallback, { allowZero = false } = {}) {
   const raw = process.env[name];
@@ -142,7 +143,8 @@ const networkErrorCode = (err) => err?.cause?.code || err?.code || err?.name || 
 // unread instead of following it, so the caller can space each hop.
 async function fetchWithSession(url, { cookies, body, timeoutMs, referer, step, redirect = 'follow' }) {
   const headers = {
-    'User-Agent': USER_AGENT,
+    'User-Agent': resolveUserAgent(),
+    'Accept-Language': 'en-US,en;q=0.9',
     Referer: referer,
     Origin: 'https://aca-prod.accela.com',
   };

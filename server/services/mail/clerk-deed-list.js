@@ -24,8 +24,9 @@
 
 const { parse } = require('parse5');
 
-// Same style as manatee-permit-sync.js: a plain browser-like agent with the job's name in it.
+// Same style as manatee-permit-sync.js: self-identifying fallback, overridable via COUNTY_LOOKUP_UA.
 const USER_AGENT = 'Mozilla/5.0 (WavesPortal mail-new-home-list)';
+const resolveUserAgent = () => process.env.COUNTY_LOOKUP_UA || USER_AGENT;
 const BASE_URL = 'https://records.manateeclerk.com/OfficialRecords/Search/Day';
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 30000;
@@ -350,7 +351,11 @@ async function fetchDayList(isoDate, { fetchImpl = fetch, timeoutMs = DEFAULT_TI
       // site can supply the page.
       redirect: 'manual',
       signal: controller.signal,
-      headers: { 'User-Agent': USER_AGENT, Accept: 'text/html' },
+      headers: {
+        'User-Agent': resolveUserAgent(),
+        Accept: 'text/html',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
     });
     status = res.status;
     if (status === 200) body = await readCapped(res);

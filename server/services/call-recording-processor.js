@@ -8989,6 +8989,22 @@ function advisoryBookingAddressHoldFields({ enforceModeActive, customerValidatio
   ];
 }
 
+// A malformed non-empty primary must not shadow a VALID captured or slot
+// address (#3144 item 1): the appointment-email resolver skips invalid
+// addresses and would deliver to the slot, so the email advisory would be a
+// false office task. First valid address wins; with none valid the old
+// first-non-empty chain is kept so the advisory still fires.
+function pickBookingEmail(customer, extracted, slotEmail) {
+  const valid = [
+    customer.email,
+    extracted.email,
+    customer.service_contact_email,
+    customer.service_contact2_email,
+    customer.service_contact3_email,
+  ].find((e) => EMAIL_RE.test(String(e || '').trim().toLowerCase()));
+  return valid || customer.email || extracted.email || slotEmail || null;
+}
+
 function validatePhoneCallAppointmentCustomer(customer = {}, extracted = {}, callerPhone = null) {
   // A service-contact slot email satisfies the email requirement: it is a
   // deliverable account email (appointment-email's resolveRecipients includes
@@ -9015,7 +9031,7 @@ function validatePhoneCallAppointmentCustomer(customer = {}, extracted = {}, cal
     firstName: customer.first_name || extracted.first_name || null,
     lastName: customer.last_name || extracted.last_name || null,
     phone: customer.phone || extracted.phone || callerPhone || null,
-    email: customer.email || extracted.email || slotEmail || null,
+    email: pickBookingEmail(customer, extracted, slotEmail),
     streetAddress: customer.address_line1 || extracted.address_line1 || null,
     city: customer.city || extracted.city || null,
     state: customer.state || extracted.state || null,

@@ -1143,6 +1143,43 @@ describe('convertLeadFromEvent (backfill resolver)', () => {
     });
   });
 
+  describe('tech_spot_flag exclusion: field spot-flag cross-sell leads never convert from generic service completion', () => {
+    const customer = { id: 'c1', phone: '+19415550100', member_since: '2026-12-01' };
+    const spotFlag = { id: 'Lspot', status: 'new', lead_type: 'tech_spot_flag', first_contact_at: '2026-12-01T14:00:00Z' };
+
+    test('customer-link tier: completing a same-day service does not auto-win a tech_spot_flag lead', async () => {
+      const markConverted = jest.fn().mockResolvedValue(true);
+      const database = makeConvertDb({ customer, customerOpenLeads: [{ ...spotFlag, customer_id: 'c1' }] });
+      const result = await convertLeadFromEvent({
+        source: 'service_completed', customerId: 'c1', database, leadAttributionService: { markConverted },
+      });
+      expect(result).toEqual({ converted: false, reason: 'no_open_lead' });
+      expect(markConverted).not.toHaveBeenCalled();
+    });
+
+    test('contact-fallback tier: matching contact details do not convert a tech_spot_flag lead', async () => {
+      const markConverted = jest.fn().mockResolvedValue(true);
+      const database = makeConvertDb({ customer, contactLeads: [{ ...spotFlag, customer_id: null }] });
+      const result = await convertLeadFromEvent({
+        source: 'service_completed', customerId: 'c1', database, leadAttributionService: { markConverted },
+      });
+      expect(result).toEqual({ converted: false, reason: 'no_open_lead' });
+      expect(markConverted).not.toHaveBeenCalled();
+    });
+
+    test('estimate-link tier: a tech_spot_flag lead explicitly attached to an estimate still converts', async () => {
+      const markConverted = jest.fn().mockResolvedValue(true);
+      const database = makeConvertDb({
+        estimate: { id: 'e-spot', customer_id: 'c1' },
+        leadsByEstimate: [{ ...spotFlag, estimate_id: 'e-spot', status: 'estimate_sent' }],
+      });
+      const result = await convertLeadFromEvent({
+        source: 'estimate_accepted', estimateId: 'e-spot', database, leadAttributionService: { markConverted },
+      });
+      expect(result).toMatchObject({ converted: true, leadIds: ['Lspot'] });
+    });
+  });
+
   test('enforceOriginating converts a contact lead first contacted before the customer signed up', async () => {
     const markConverted = jest.fn().mockResolvedValue(true);
     const database = makeConvertDb({

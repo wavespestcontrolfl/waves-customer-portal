@@ -1229,4 +1229,21 @@ describe('optional Palms block (owner 2026-10-23)', () => {
     expect(shown('Palm types seen')).toEqual(byKey.palm_types_seen.options);
     expect(shown('Palm symptoms seen')).toEqual(byKey.palm_symptoms.options);
   });
+
+  test('Phase 1A: explicit Apply this month\'s mix button prints eligible names and activates them in 1 tap', async () => {
+    const request = makeRequest();
+    await readyVisit(request);
+    const applyBtn = screen.getByRole('button', { name: /Apply this month’s mix:/ });
+    expect(applyBtn.textContent).toContain('Chelated Iron Plus');
+    fireEvent.click(applyBtn);
+    expect(screen.queryByRole('button', { name: /Apply this month’s mix:/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Chelated Iron Plus/ }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  test('Phase 1A: Spray mix gallons presets fill the sprayGallons input in 1 tap', async () => {
+    await readyVisit(makeRequest());
+    fireEvent.click(screen.getByRole('button', { name: /^Chelated Iron Plus/ }));
+    fireEvent.click(screen.getByRole('button', { name: '15 gal' }));
+    expect(screen.getByLabelText('Spray mix used (gallons, office only)').value).toBe('15');
+  });
 });

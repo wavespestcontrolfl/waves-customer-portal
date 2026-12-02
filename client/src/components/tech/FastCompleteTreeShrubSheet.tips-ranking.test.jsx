@@ -70,6 +70,7 @@ async function openSheet(context) {
   const request = makeRequest(context);
   render(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} />);
   await screen.findByRole('button', { name: /^Chelated Iron Plus/ });
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Tip for the customer' }));
   await screen.findByLabelText('Search tips');
   return request;
 }

@@ -7,7 +7,9 @@
  * calls, zero automatic customer messages, and zero visit moves.
  */
 const db = require('../../models/db');
+const logger = require('../logger');
 const { buildOpenBlocksSnapshot, _internals: { dayLabel, clock, span } } = require('./open-blocks-alert');
+const { matchWinbackToBlocks } = require('./fill-winback-candidates');
 
 const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || '';
 
@@ -129,6 +131,16 @@ async function getOpenHoursBoard({ conn = db, now = new Date() } = {}) {
   const allItems = rawByBlock.flat();
   const ctxMap = allItems.length ? await loadCandidateContext(conn, allItems) : { estimate: new Map(), lead: new Map(), visit: new Map() };
 
+  let winback = {
+    byBlock: listed.map(() => []),
+    counts: { expiredQuotesChecked: 0, expiredQuotesFitted: 0, lapsedChecked: 0, lapsedFitted: 0 },
+  };
+  try {
+    winback = await matchWinbackToBlocks(conn, listed, now);
+  } catch (err) {
+    logger.warn(`[open-hours-board] winback match skipped (${err.message})`);
+  }
+
   const blocks = listed.map((block, i) => {
     const endMin = block.end != null ? block.end : Number(block.start) + Number(block.min);
     return {
@@ -144,6 +156,7 @@ async function getOpenHoursBoard({ conn = db, now = new Date() } = {}) {
       openSpan: span(block.min),
       source: block.source || null,
       candidates: (rawByBlock[i] || []).map((item) => formatItem(item, block, ctxMap)),
+      winbackCandidates: winback.byBlock[i] || [],
     };
   });
 
@@ -163,6 +176,7 @@ async function getOpenHoursBoard({ conn = db, now = new Date() } = {}) {
       visitsChecked: fill.visits.checked,
       visitsFitted: fill.visits.fitted,
       rainLeftOut: fill.rain?.leftOut || 0,
+      ...winback.counts,
     } : null,
     blocks,
   };

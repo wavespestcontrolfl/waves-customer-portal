@@ -1602,7 +1602,7 @@ function applyLockedServiceContactCompaction(updates, contactPatch, ibRoles, loc
 }
 
 function applyCustomerListFilters(query, filters, healthColumns) {
-  const { search, stage, tier, tag, source, area, city, cards, hasBalance, lastVisited, searchHomes } = filters;
+  const { search, stage, tier, tag, source, area, city, cards, hasBalance, lastVisited, homeNotes, searchHomes } = filters;
   if (search) query = applyCustomerSearchFilter(query, search, { homes: searchHomes === true });
   if (stage) query = query.where('pipeline_stage', stage);
   if (tier === 'none') query = query.whereNull('waveguard_tier');
@@ -1621,6 +1621,9 @@ function applyCustomerListFilters(query, filters, healthColumns) {
     query = query.whereNotExists(function () {
       this.select(db.raw('1')).from('payment_methods').whereRaw('payment_methods.customer_id = customers.id');
     });
+  }
+  if (homeNotes === 'missing' || homeNotes === 'has') {
+    query = require('../services/home-note').applyHomeNotesFilter(query, homeNotes);
   }
   if (hasBalance === 'true' || hasBalance === true) {
     const { applyOpenSelfPayPredicates } = require('../services/open-balance');
@@ -2800,7 +2803,7 @@ router.get('/', async (req, res, next) => {
     // working large customer bases.
     const {
       search, stage, tier, tag, source, area, city,
-      cards, hasBalance, lastVisited,
+      cards, hasBalance, lastVisited, homeNotes,
       sort = 'name', order = 'asc',
     } = req.query;
     const page = Math.max(1, parseInt(req.query.page) || 1);
@@ -2831,7 +2834,7 @@ router.get('/', async (req, res, next) => {
     if (healthValidation.error) return res.status(400).json({ error: 'Invalid health or retention filter' });
     // searchHomes: an office search also matches a customer's other homes;
     // techSafeListFilters drops it (a tech must not see sibling homes).
-    const allFilters = { searchHomes: true, search, stage, tier, tag, source, area, city, cards, hasBalance, lastVisited, ...healthValidation.value, retentionSince: new Date(Date.now() - 30 * 86400000) };
+    const allFilters = { searchHomes: true, search, stage, tier, tag, source, area, city, cards, hasBalance, lastVisited, homeNotes, ...healthValidation.value, retentionSince: new Date(Date.now() - 30 * 86400000) };
     const filters = isTechRequest ? techSafeListFilters(allFilters) : allFilters;
     const effectiveSort = isTechRequest ? techSafeSort(sort) : sort;
     const healthColumns = await getHealthScoreColumns();

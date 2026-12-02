@@ -7,6 +7,83 @@ const PaymentLifecycleEmail = require('../payment-lifecycle-email');
 const { billingChannelAllowed } = require('../billing-delivery-channels');
 const { previouslySettledBillingLegs } = require('../messaging/billing-channel-routing');
 
+function isFreshEmailDelivery(emailResult) {
+  return Boolean(
+    emailResult && emailResult.ok === true && !emailResult.deduped
+    && !emailResult.skipped && emailResult.deliveryOutcome !== 'not_sent',
+  );
+}
+
+async function deliverExpiryNotice({ card, customer, reminderStage, notificationEventKey, expLabel, emailPromise }) {
+  const { isHoldSuppression } = require('../collections/collection-hold');
+  const body = await renderSmsTemplate(
+    'payment_method_expiry',
+    {
+      first_name: customer.first_name || 'there',
+      card_brand: (card.card_brand || 'payment').trim(),
+      last_four: card.last_four,
+      exp_date: expLabel,
+    },
+    { workflow: 'payment_method_expiry', entity_type: 'payment_method', entity_id: card.id || card.payment_method_id },
+  );
+
+  if (!body) {
+    // payment_method_expiry stays intentionally inactive (owner ruling 2026-09-26):
+    // skip SMS quietly without hitting sendCustomerMessage's body-required contract error.
+    logger.info(`[payment-expiry] payment_method_expiry SMS template inactive/missing; skipping SMS for card ${card.id}`);
+    const emailResult = await emailPromise;
+    if (isHoldSuppression(emailResult) || !isFreshEmailDelivery(emailResult)) {
+      return { shouldAlert: false, deliveredChannel: null };
+    }
+    return { shouldAlert: true, deliveredChannel: 'email' };
+  }
+
+  const sendResult = await sendCustomerMessage({
+    to: customer.phone,
+    body,
+    channel: 'sms',
+    audience: 'customer',
+    purpose: 'autopay',
+    customerId: card.customer_id,
+    entryPoint: 'payment_expiry_workflow',
+    metadata: {
+      original_message_type: 'payment_expiry',
+      billingDeliveryCategory: 'billing',
+      notificationEventKey,
+      billing_mode_at_send: require('../billing-lane').resolveBillingLane(customer).mode,
+      customerLocationId: customer.location_id,
+      payment_method_id: card.id,
+      expiry_month: String(card.exp_month),
+      expiry_year: String(card.exp_year),
+      expiry_stage: reminderStage,
+    },
+    hasEmailLeg: reminderStage !== '60_day',
+  });
+  if (isHoldSuppression(sendResult)) {
+    // Dispute hold: the notice waits (no alert row, no interaction stamped; the next sweep
+    // re-tries); the email leg is gated at its own lifecycle boundary.
+    await emailPromise;
+    return { shouldAlert: false, deliveredChannel: null };
+  }
+  if (sendResult.blocked || sendResult.sent === false) {
+    throw new Error(`payment expiry SMS blocked: ${sendResult.code || sendResult.reason || 'unknown'}`);
+  }
+
+  const emailResult = await emailPromise;
+  // The App bell (including one with no native push acceptance) may
+  // have been visible before this sweep. Repairing that old event is
+  // not a new alert, interaction, or notification count; an external
+  // lifecycle Email accepted now remains a fresh independent reach.
+  if (previouslySettledBillingLegs([sendResult, emailResult])) {
+    return { shouldAlert: false, deliveredChannel: null };
+  }
+
+  const deliveredChannel = sendResult.deduped
+    ? 'email'
+    : (['sms', 'email', 'push'].includes(sendResult.channel) ? sendResult.channel : 'sms');
+  return { shouldAlert: true, deliveredChannel };
+}
+
 class PaymentExpiry {
   /**
    * Check for credit cards expiring this month or next month.
@@ -298,56 +375,16 @@ class PaymentExpiry {
 
         const expLabel = `${String(card.exp_month).padStart(2, '0')}/${card.exp_year}`;
         const brandLabel = card.card_brand ? `${card.card_brand} ` : '';
-        const cardLabel = card.card_brand ? `${card.card_brand} card` : 'card';
 
-        const body = await renderSmsTemplate(
-          'payment_method_expiry',
-          {
-            first_name: customer.first_name || 'there',
-            card_brand: (card.card_brand || 'payment').trim(),
-            last_four: card.last_four,
-            exp_date: expLabel,
-          },
-          { workflow: 'payment_method_expiry', entity_type: 'payment_method', entity_id: card.id || card.payment_method_id }
-        );
-
-        const sendResult = await sendCustomerMessage({
-          to: customer.phone,
-          body,
-          channel: 'sms',
-          audience: 'customer',
-          purpose: 'autopay',
-          customerId: card.customer_id,
-          entryPoint: 'payment_expiry_workflow',
-          metadata: {
-            original_message_type: 'payment_expiry',
-            billingDeliveryCategory: 'billing',
-            notificationEventKey,
-            billing_mode_at_send: require('../billing-lane').resolveBillingLane(customer).mode,
-            customerLocationId: customer.location_id,
-            payment_method_id: card.id,
-            expiry_month: String(card.exp_month),
-            expiry_year: String(card.exp_year),
-            expiry_stage: reminderStage,
-          },
-          hasEmailLeg: reminderStage !== '60_day',
+        const { shouldAlert, deliveredChannel } = await deliverExpiryNotice({
+          card,
+          customer,
+          reminderStage,
+          notificationEventKey,
+          expLabel,
+          emailPromise,
         });
-        if (require('../collections/collection-hold').isHoldSuppression(sendResult)) {
-          // Dispute hold: the notice waits (no alert row, no interaction stamped; the next sweep
-          // re-tries); the email leg is gated at its own lifecycle boundary.
-          await emailPromise;
-          continue;
-        }
-        if (sendResult.blocked || sendResult.sent === false) {
-          throw new Error(`payment expiry SMS blocked: ${sendResult.code || sendResult.reason || 'unknown'}`);
-        }
-
-        const emailResult = await emailPromise;
-        // The App bell (including one with no native push acceptance) may
-        // have been visible before this sweep. Repairing that old event is
-        // not a new alert, interaction, or notification count; an external
-        // lifecycle Email accepted now remains a fresh independent reach.
-        if (previouslySettledBillingLegs([sendResult, emailResult])) continue;
+        if (!shouldAlert) continue;
 
         // Create inventory_alerts entry for dashboard visibility
         await db('inventory_alerts').insert({
@@ -359,9 +396,6 @@ class PaymentExpiry {
           reference_type: 'customer',
           status: 'active',
         });
-
-        const deliveredChannel = sendResult.deduped ? 'email' : ['sms', 'email', 'push'].includes(sendResult.channel)
-          ? sendResult.channel : 'sms';
         await db('customer_interactions').insert({
           customer_id: card.customer_id,
           interaction_type: `${deliveredChannel}_outbound`,

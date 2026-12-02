@@ -122,17 +122,28 @@ async function classifyEmail(email) {
       confidence: result.confidence,
     };
 
-    // Update email record
+    // Update email record. For regulatory mail, durably stage
+    // auto_action='regulatory_alert_pending' in the same write so a transient
+    // notification failure (or crash before executeAutoAction runs) is picked
+    // up by syncEmails's sweepPendingRegulatoryAlerts instead of losing the alert.
+    const stageRegulatoryPending = validated.category === 'regulatory'
+      && !/^spam_/.test(email.auto_action || '')
+      && email.auto_action !== 'regulatory_alerted'
+      && email.auto_action !== 'regulatory_alert_suppressed';
     await db('emails').where({ id: email.id }).update({
       classification: validated.category,
       classification_confidence: validated.confidence,
       extracted_data: JSON.stringify(validated),
+      ...(stageRegulatoryPending ? { auto_action: 'regulatory_alert_pending' } : {}),
       updated_at: new Date(),
     });
 
     // Execute auto-actions
     const { executeAutoAction } = require('./email-actions');
-    await executeAutoAction(email, validated);
+    const actionEmail = stageRegulatoryPending
+      ? { ...email, auto_action: 'regulatory_alert_pending' }
+      : email;
+    await executeAutoAction(actionEmail, validated);
 
     logger.info(`[email-classifier] ${email.id}: ${validated.category} (${validated.confidence})`);
     return validated;

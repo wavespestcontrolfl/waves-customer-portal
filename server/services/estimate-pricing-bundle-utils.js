@@ -91,6 +91,43 @@ function planStartSnapshotMatchesTotals(bundle, estimate, estData) {
     && moneyCents(perApplication.amount) * perApplication.visits === annual;
 }
 
+// A plan-restart quote (estimates.source 'plan_restart') hits the same
+// monthly x 12 rounding gap on quarterly plans (e.g. 4 x $95 = $380/yr while
+// $31.67 x 12 = $380.04, 4 cents over pricingBundleMatchesEstimateTotals's
+// 1-cent tolerance). Accept the frozen snapshot when it carries the row's
+// monthly to the cent and the per-application visit totals sum to the row's
+// annual total to the cent.
+function planRestartSnapshotMatchesTotals(bundle, estimate, estData) {
+  if (estimate?.source !== 'plan_restart') return false;
+  const families = estData?.planRestart?.families;
+  if (!Array.isArray(families) || !families.length) return false;
+  const monthly = moneyCents(estimate.monthly_total);
+  const annual = moneyCents(estimate.annual_total);
+  if (!(monthly > 0) || !(annual > 0)) return false;
+  if (families.length === 1) {
+    const entry = openingEntryForService(bundle, families[0]);
+    const perApplication = displayedPerApplication(entry);
+    return Boolean(perApplication)
+      && moneyCents(entry.monthly) === monthly
+      && moneyCents(perApplication.amount) * perApplication.visits === annual;
+  }
+  const frequencies = Array.isArray(bundle?.frequencies) ? bundle.frequencies : [];
+  return frequencies.some((freq) => {
+    if (!freq || freq.quoteRequired === true || Number(freq.lowConfidenceRangePct) > 0) return false;
+    if (moneyCents(freq.monthly) !== monthly) return false;
+    const rows = Array.isArray(freq.perServiceTreatments) ? freq.perServiceTreatments : [];
+    if (!rows.length) return false;
+    let sumCents = 0;
+    for (const row of rows) {
+      const priceCents = moneyCents(row?.displayPrice ?? row?.perTreatment);
+      const visits = Number(row?.visitsPerYear);
+      if (!(priceCents > 0) || !Number.isFinite(visits) || !(visits > 0)) return false;
+      sumCents += priceCents * visits;
+    }
+    return sumCents === annual;
+  });
+}
+
 // Curve provenance for an UNSTAMPED pest replay (codex #2966 r7-r9 P1s,
 // extended to the public read path 2026-07-28): stored engineInputs and
 // persisted Admin-V2 engineRequests predate version stamping, and agent
@@ -140,5 +177,6 @@ module.exports = {
   openingEntryForService,
   displayedPerApplication,
   planStartSnapshotMatchesTotals,
+  planRestartSnapshotMatchesTotals,
   resolveStoredPestPricingVersion,
 };

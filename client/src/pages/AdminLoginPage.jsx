@@ -252,7 +252,7 @@ export default function AdminLoginPage() {
     <main className="admin-auth-page" style={authPageStyle}>
       <div style={{ maxWidth: 400, width: '100%' }}>
         <div style={{ textAlign: 'center', marginBottom: 32 }}>
-          <img src="/waves-logo.png" alt="Waves" style={{ height: 48, marginBottom: 12 }} />
+          <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 48, marginBottom: 12 }} />
           <div style={{ fontSize: 18, fontWeight: 500, color: AUTH.text }}>Staff Portal</div>
           <div style={{ fontSize: 14, color: AUTH.muted, marginTop: 4 }}>Waves Pest Control Admin</div>
         </div>

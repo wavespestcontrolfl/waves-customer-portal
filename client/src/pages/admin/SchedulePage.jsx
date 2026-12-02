@@ -60,6 +60,7 @@ import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
 import HomeNoteSection from "../tech/HomeNoteSection";
+import VisitTextsSection from "../tech/VisitTextsSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
 
@@ -1266,17 +1267,11 @@ function completionDraftScope() {
 // lands and clears it on success; DispatchPageV2's completion-open gates
 // honor it for completed visits. Exported for DispatchPageV2 — one key
 // derivation, no drift.
-export function completionResumeOwedKey(serviceId) {
-  return `waves_completion_resume_owed_${serviceId}`;
-}
-
-export function completionResumeOwed(serviceId) {
-  try {
-    return localStorage.getItem(completionResumeOwedKey(serviceId)) === "1";
-  } catch {
-    return false;
-  }
-}
+import {
+  completionResumeOwedKey,
+  completionResumeOwed,
+} from "../../lib/completionResumeOwed";
+export { completionResumeOwedKey, completionResumeOwed };
 
 // The committed body persists BESIDE the marker, byte-for-byte and photos
 // included (#3745 r4 / #3772 r3 P1): a panel reopened after a reload used to
@@ -7572,7 +7567,19 @@ export function JobCardCustomerRequest({ request, D }) {
 // The customer's own texts from the 14 days up to the visit's day (same
 // gate). null = the history could not be read — said so, never shown as
 // "no texts".
-export function JobCardCustomerTexts({ texts, D }) {
+export function JobCardCustomerTexts({ texts, card = null, visitTextsRequest = adminFetch, D }) {
+  if (card?.visitTexts === true && card.customerId && card.scheduledDate) {
+    return (
+      <VisitTextsSection
+        key={`visit-texts:${card.serviceId}`}
+        service={{ id: card.serviceId, customerId: card.customerId, scheduledDate: card.scheduledDate }}
+        byService={{ [card.serviceId]: { brief: { visitTexts: true } } }}
+        request={visitTextsRequest}
+        framed
+        colors={{ card: D.card, border: D.border, text: D.text, muted: D.muted }}
+      />
+    );
+  }
   if (texts === undefined || (Array.isArray(texts) && texts.length === 0)) return null;
   return (
     <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
@@ -7687,7 +7694,7 @@ function JobCardMixSection({ card, lawn, D }) {
 // holds the "Use" ticks. Only a card the server marks `planOption` (the primary lawn plan's "if needed" line) gets a
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
-export function JobCardTab({ card, loading, error, D, lawn = null }) {
+export function JobCardTab({ card, loading, error, D, lawn = null, visitTextsRequest }) {
   if (loading) {
     return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
   }
@@ -7698,13 +7705,13 @@ export function JobCardTab({ card, loading, error, D, lawn = null }) {
   return (
     <div>
       <JobCardStrip strip={card.strip} D={D} />
-      <HomeNoteSection key={card.serviceId} request={adminFetch} serviceId={card.serviceId} framed />
+      <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} framed />
       {card.paragraph?.text && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
       )}
       <JobCardAwayWatch lines={card.awayWatch?.lines} D={D} />
       <JobCardCustomerRequest request={card.notes?.customerRequest} D={D} />
-      <JobCardCustomerTexts texts={card.notes?.customerTexts} D={D} />
+      <JobCardCustomerTexts texts={card.notes?.customerTexts} card={card} visitTextsRequest={visitTextsRequest} D={D} />
       <JobCardPrepPhotos serviceId={card.serviceId} submissions={card.notes?.prepPhotos} D={D} />
       {card.notes?.chemicalSensitivity && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 8px" }}>Chemical sensitivity: {card.notes.chemicalSensitivity}</p>

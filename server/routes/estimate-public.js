@@ -139,6 +139,7 @@ const {
 const {
   pricingBundleMatchesEstimateTotals,
   planStartSnapshotMatchesTotals,
+  planRestartSnapshotMatchesTotals,
   resolveStoredPestPricingVersion,
 } = require('../services/estimate-pricing-bundle-utils');
 const {
@@ -9787,8 +9788,10 @@ async function handleEstimateView(req, res, next) {
           .evaluateMultiHourOfficeSchedule(estimate, estData, { serviceMode: 'recurring' }).multiHourOfficeSchedule;
       })()
       && await (async () => {
+        const viewMembership = buildEstimateMembershipContext(estimate);
         const viewPolicy = await RecurringCards.resolveRecurringCardPolicyForEstimate({
           estimate,
+          membership: viewMembership,
           treatAsOneTime: false,
           billByInvoice: effectiveInvoiceMode,
           paymentMethodPreference: null,
@@ -30931,7 +30934,8 @@ function sentSnapshotServesAsIs(snapshotBundle, estimate, estData) {
       // A plan-start quote's opening entry can carry its totals where no
       // entry is within a cent of both (quarterly pest: monthly x 12 is
       // not the per-application total); see the helper.
-      || planStartSnapshotMatchesTotals(snapshotBundle, estimate, estData))
+      || planStartSnapshotMatchesTotals(snapshotBundle, estimate, estData)
+      || planRestartSnapshotMatchesTotals(snapshotBundle, estimate, estData))
     // Snapshots that violate the lawn program policy (retired Quarterly
     // cadence, or an itemized lawn price below the program minimum) must NOT
     // short-circuit — they re-derive through the clamped ladder builders so

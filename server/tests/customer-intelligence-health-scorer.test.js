@@ -90,7 +90,31 @@ describe('health-scorer enrichment (customer_health_scores)', () => {
 
     // LTV uses the canonical row's churn_probability: 100*12*(1-0.55) = 540.
     expect(written.lifetime_value_estimate).toBeCloseTo(540);
-    expect(result).toMatchObject({ hadRow: true });
+    expect(written.upsell_opportunities).toBe('[]');
+    expect(db.mock.calls.some(([table]) => table === 'upsell_opportunities')).toBe(false);
+    expect(result).toMatchObject({ hadRow: true, upsellCount: 0 });
+  });
+
+  test('retires dead upsell_opportunities writer — zero service_records scans or upsell inserts', async () => {
+    const row = { id: 'row-2', customer_id: 'c2', churn_risk: 'low', churn_probability: '0.10', score_trend: 'stable' };
+    const updateChain = makeChain(undefined);
+    const serviceChain = makeChain(undefined, [{ service_type: 'Pest Control' }]);
+    const upsellChain = makeChain(undefined, []);
+
+    wireDb({
+      customers: [makeChain(customer)],
+      customer_health_scores: [makeChain(row), updateChain],
+      customer_signals: [makeChain(undefined, [])],
+      service_records: [serviceChain],
+      upsell_opportunities: [upsellChain],
+    });
+
+    const result = await healthScorer.enrichCustomer('c2');
+
+    expect(upsellChain.insert).not.toHaveBeenCalled();
+    expect(db.mock.calls.some(([table]) => table === 'upsell_opportunities')).toBe(false);
+    expect(db.mock.calls.some(([table]) => table === 'service_records')).toBe(false);
+    expect(result).toMatchObject({ upsellCount: 0, nextAction: 'MAINTAIN: Healthy customer — continue standard service' });
   });
 
   test('skips the write when no canonical row exists yet', async () => {

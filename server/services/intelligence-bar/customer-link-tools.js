@@ -106,7 +106,13 @@ const LINK_FACT_FIELDS = ['balance', 'estimate', 'appointment', 'prep', 'report'
 const PORTAL_LINKS = [
   { name: 'Portal login', url: 'https://portal.wavespestcontrol.com/login', clause: 'Manage your account and appointments here', keywords: 'portal login account app sign in manage' },
   { name: 'Cancel plan link', url: 'https://portal.wavespestcontrol.com/login?next=%2F%3Ftab%3Dplan', clause: 'You can review or cancel your plan from your account here', keywords: 'cancel cancellation stop plan end service quit' },
-].map((link) => ({ ...link, category: 'customer' }));
+  { name: 'Member self-booking (all services)', url: 'https://portal.wavespestcontrol.com/book', clause: 'Pick a date and time for your visit here', keywords: 'book booking schedule member existing customer waveguard self-book visit', category: 'booking' },
+  { name: 'Member book — Rodent', url: 'https://portal.wavespestcontrol.com/book?service=rodent', clause: 'Pick a time for your rodent visit here', keywords: 'book booking schedule member rodent mice mouse rat trap exclusion', category: 'booking' },
+  { name: 'Member book — Pest Control', url: 'https://portal.wavespestcontrol.com/book?service=pest_control', clause: 'Pick a time for your pest control visit here', keywords: 'book booking schedule member pest control ant roach bug spider', category: 'booking' },
+  { name: 'Member book — Lawn Care', url: 'https://portal.wavespestcontrol.com/book?service=lawn_care', clause: 'Pick a time for your lawn care visit here', keywords: 'book booking schedule member lawn turf grass weed fertilizer', category: 'booking' },
+  { name: 'Member book — Mosquito', url: 'https://portal.wavespestcontrol.com/book?service=mosquito', clause: 'Pick a time for your mosquito visit here', keywords: 'book booking schedule member mosquito barrier yard', category: 'booking' },
+  { name: 'Member book — Termite', url: 'https://portal.wavespestcontrol.com/book?service=termite', clause: 'Pick a time for your termite inspection here', keywords: 'book booking schedule member termite inspection wdo bait', category: 'booking' },
+].map((link) => ({ category: 'customer', ...link }));
 // The sheet's groups (InsertLinkSheet LINK_GROUP_ORDER) this tool searches.
 const LIBRARY_CATEGORIES = ['customer', 'reviews', 'booking', 'app', 'website', 'social'];
 const LIBRARY_CATEGORY_LABELS = { customer: 'For this customer', reviews: 'Reviews', booking: 'Booking & quotes', app: 'Waves app', website: 'Website', social: 'Social' };

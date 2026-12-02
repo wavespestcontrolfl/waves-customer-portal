@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ActionFeedback, Card, CardBody, UiSurface } from "../../components/ui";
+import { lazyPanel } from "../../components/LazyPanel";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useFeatureFlag } from "../../hooks/useFeatureFlag";
-import AiChartsPanel from "../../components/dashboard/AiChartsPanel";
 import useDashboardData from "./dashboard/useDashboardData";
 import { isForbiddenError, isRateLimitError } from "../../utils/admin-fetch";
 import DashboardJumpNav from "./dashboard/DashboardJumpNav";
 import TodaySection from "./dashboard/sections/TodaySection";
-import GrowthSection from "./dashboard/sections/GrowthSection";
-import ProfitSection from "./dashboard/sections/ProfitSection";
-import RetentionSection from "./dashboard/sections/RetentionSection";
-import CashSection from "./dashboard/sections/CashSection";
+
+const AiChartsPanel = lazyPanel(() => import("../../components/dashboard/AiChartsPanel"));
+const GrowthSection = lazyPanel(() => import("./dashboard/sections/GrowthSection"));
+const ProfitSection = lazyPanel(() => import("./dashboard/sections/ProfitSection"));
+const RetentionSection = lazyPanel(() => import("./dashboard/sections/RetentionSection"));
+const CashSection = lazyPanel(() => import("./dashboard/sections/CashSection"));
 
 // The command-center sections, in page order. Each answers one owner question;
 // the jump-nav pills scroll to these anchors.
@@ -219,7 +221,9 @@ export default function DashboardPageV2() {
           keeps the prompt, the preview and a request still in flight. */}
       {aiChartsEnabled && (
         <div className="mb-5" hidden={!sectionVisible("today")}>
-          <AiChartsPanel active={sectionVisible("today")} />
+          <Suspense fallback={null}>
+            <AiChartsPanel active={sectionVisible("today")} />
+          </Suspense>
         </div>
       )}
 
@@ -230,6 +234,7 @@ export default function DashboardPageV2() {
         </ActionFeedback>
       )}
 
+      <Suspense fallback={<div className="py-6 text-center text-14 text-ink-secondary">Loading section…</div>}>
       {sectionVisible("growth") && (
         <GrowthSection
           data={data}
@@ -305,6 +310,7 @@ export default function DashboardPageV2() {
           {...kpiStripProps}
         />
       )}
+      </Suspense>
       </UiSurface>
     </DashboardAccessState>
   );

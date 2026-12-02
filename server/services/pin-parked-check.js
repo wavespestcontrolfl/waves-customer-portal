@@ -212,10 +212,8 @@ async function recordSuggestion(conn, visit, verdict) {
       // transaction, so its own "close the suggestion" step runs after the insert below, never before it.
       const customer = await trx('customers').where({ id: visit.customer_id }).whereNull('deleted_at').first();
       if (!customer) return { skipped: 'customer_gone' };
-      const [review, primary] = await Promise.all([
-        trx('customer_geocode_reviews').where({ customer_id: customer.id }).first(),
-        trx('customer_properties').where({ customer_id: customer.id, active: true, is_primary: true }).first(),
-      ]);
+      const review = await trx('customer_geocode_reviews').where({ customer_id: customer.id }).first();
+      const primary = await trx('customer_properties').where({ customer_id: customer.id, active: true, is_primary: true }).first();
       // The panel's own view of the customer: this is the pin staff see, verify and replace.
       const shown = effectiveCustomer(customer, primary);
       if (BLOCKED_REVIEW.includes(effectiveReview(shown, review).status)) return { skipped: 'review_settled' };

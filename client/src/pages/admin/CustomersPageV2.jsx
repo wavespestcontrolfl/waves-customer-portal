@@ -35,12 +35,12 @@ import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 // - Quick-add (POST /admin/customers) — phone duplicate check returns
 //   409. Confirm the modal surfaces the conflict cleanly with a
 //   "merge with existing?" path or a clear error.
-import { useState, useEffect, useRef, useId } from "react";
+import { Suspense, useState, useEffect, useRef, useId } from "react";
 import { useLocation, useSearchParams, useNavigate } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
-import { MissingPanelCode } from "../../components/LazyPanel";
+import { MissingPanelCode, lazyPanel } from "../../components/LazyPanel";
 import { isChunkError, trackStaffImport } from "../../lib/staleChunkReload";
 import {
   Filter,
@@ -53,14 +53,30 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import Customer360Profile from "../../components/admin/Customer360ProfileV2";
 import Customer360Workspace from "../../components/admin/Customer360Workspace";
 import CustomerDirectoryTable from "../../components/admin/CustomerDirectoryTable";
 import CustomerGeocodeReviewPanel, { confirmDiscardDraft } from "../../components/admin/CustomerGeocodeReviewPanel";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import MobileNewCustomerSheet from "../../components/admin/MobileNewCustomerSheet";
 import AddressAutocomplete from "../../components/AddressAutocomplete";
+
+const Customer360Profile = lazyPanel(
+  () => import("../../components/admin/Customer360ProfileV2"),
+  { dialog: "Customer profile" },
+);
+const MobileNewCustomerSheetLazy = lazyPanel(
+  () => import("../../components/admin/MobileNewCustomerSheet"),
+  { dialog: "New customer" },
+);
+
+function MobileNewCustomerSheet({ open, ...props }) {
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <MobileNewCustomerSheetLazy open {...props} />
+    </Suspense>
+  );
+}
 import useIsMobile from "../../hooks/useIsMobile";
 import useCustomerEditor from "./useCustomerEditor";
 import {
@@ -1206,10 +1222,12 @@ function customerTableMode(searchParams, { view, workspaceMode }) {
   const tableControlsRequested = searchParams.get("tableControls") !== "0";
   const workspaceTableControls = tableControlsRequested && workspaceMode;
   const healthRisk = searchParams.get("healthRisk");
+  const homeNotes = searchParams.get("homeNotes");
   return {
     tableControlsEnabled: workspaceTableControls && view === "directory",
     savedViewsEnabled: searchParams.get("savedViews") === "1" && workspaceTableControls,
     explicitHealthRisk: CUSTOMER_HEALTH_RISKS.has(healthRisk) ? healthRisk : null,
+    explicitHomeNotes: homeNotes === "missing" || homeNotes === "has" ? homeNotes : null,
   };
 }
 
@@ -1755,6 +1773,8 @@ function CustomerFiltersDialog({
   setFilterLastVisited,
   filterCards,
   setFilterCards,
+  filterHomeNotes,
+  setFilterHomeNotes,
   filterStage,
   setFilterStage,
   filterHasBalance,
@@ -1854,6 +1874,27 @@ function CustomerFiltersDialog({
             </FilterPill>{" "}
           </div>{" "}
         </div>{" "}
+        <div className="mb-4">
+          {" "}
+          <div className="text-14 font-medium text-ink-secondary mb-1.5">
+            House notes
+          </div>{" "}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {[
+              { v: "all", l: "Any" },
+              { v: "missing", l: "Missing note" },
+              { v: "has", l: "Has note" },
+            ].map((o) => (
+              <FilterPill
+                key={o.v}
+                active={filterHomeNotes === o.v}
+                onClick={() => setFilterHomeNotes(o.v)}
+              >
+                {o.l}
+              </FilterPill>
+            ))}
+          </div>{" "}
+        </div>{" "}
           </>
         )}
         <div>
@@ -1892,6 +1933,7 @@ function CustomerFiltersDialog({
               (current) => {
                 const next = new URLSearchParams(current);
                 next.delete("healthRisk");
+                next.delete("homeNotes");
                 return next;
               },
               { replace: true },
@@ -1900,6 +1942,7 @@ function CustomerFiltersDialog({
             setFilterStage("all");
             setFilterLastVisited("all");
             setFilterCards("all");
+            setFilterHomeNotes("all");
             setFilterHasBalance(false);
           }}
         >
@@ -1965,16 +2008,18 @@ function CustomersOverlayPage({
       {children}
       {overlays}
       {selectedId && (
-        <Customer360Profile
-          key={`${selectedId}:${tabKey}`}
-          initialTab={initialTab}
-          customerId={selectedId}
-          onSelectCustomer={onSelect}
-          onClose={onClose}
-          onCustomerMutation={onCustomerMutation}
-          onDraftActiveChange={onDraftActiveChange}
-          feedbackEnabled={feedbackEnabled}
-        />
+        <Suspense fallback={null}>
+          <Customer360Profile
+            key={`${selectedId}:${tabKey}`}
+            initialTab={initialTab}
+            customerId={selectedId}
+            onSelectCustomer={onSelect}
+            onClose={onClose}
+            onCustomerMutation={onCustomerMutation}
+            onDraftActiveChange={onDraftActiveChange}
+            feedbackEnabled={feedbackEnabled}
+          />
+        </Suspense>
       )}
     </UiSurface>
   );
@@ -2120,6 +2165,7 @@ export default function CustomersPageV2() {
     tableControlsEnabled,
     savedViewsEnabled,
     explicitHealthRisk,
+    explicitHomeNotes,
   } = customerTableMode(searchParams, customerRoute);
   const customerProfileRoute = customerRoute.comms
     ? { initialTab: "comms", tabKey: location.key }
@@ -2130,14 +2176,26 @@ export default function CustomersPageV2() {
     defaults: CUSTOMER_TABLE_VIEW_DEFAULTS,
     normalize: normalizeCustomerTableViewState,
     initialState: (loaded) => {
-      if (!explicitHealthRisk) return loaded;
-      const changed = loaded.healthFilters.healthRisk !== explicitHealthRisk;
-      return {
-        ...loaded,
-        healthFilters: { ...loaded.healthFilters, healthRisk: explicitHealthRisk },
-        page: changed ? 1 : loaded.page,
-        scrollTop: changed ? 0 : loaded.scrollTop,
-      };
+      let next = loaded;
+      if (explicitHealthRisk) {
+        const changed = next.healthFilters.healthRisk !== explicitHealthRisk;
+        next = {
+          ...next,
+          healthFilters: { ...next.healthFilters, healthRisk: explicitHealthRisk },
+          page: changed ? 1 : next.page,
+          scrollTop: changed ? 0 : next.scrollTop,
+        };
+      }
+      if (isAdmin && explicitHomeNotes) {
+        const changed = next.filterHomeNotes !== explicitHomeNotes;
+        next = {
+          ...next,
+          filterHomeNotes: explicitHomeNotes,
+          page: changed ? 1 : next.page,
+          scrollTop: changed ? 0 : next.scrollTop,
+        };
+      }
+      return next;
     },
   });
   const { state: tableState, setState: setTableState } = savedViewController;
@@ -2151,6 +2209,7 @@ export default function CustomersPageV2() {
     filterHasBalance,
     filterLastVisited,
     filterCards,
+    filterHomeNotes,
     page,
     pageSize: selectedPageSize,
     visibleColumns,
@@ -2169,6 +2228,7 @@ export default function CustomersPageV2() {
   const setFilterHasBalance = (value) => setTableField("filterHasBalance", value);
   const setFilterLastVisited = (value) => setTableField("filterLastVisited", value);
   const setFilterCards = (value) => setTableField("filterCards", value);
+  const setFilterHomeNotes = (value) => setTableField("filterHomeNotes", value);
   const setVisibleColumns = (value) => setTableField("visibleColumns", value, { resetPage: false });
   const setPage = (value) => setTableState((current) => ({
     ...current,
@@ -2453,6 +2513,8 @@ export default function CustomersPageV2() {
     if (filterHasBalance) params.set("hasBalance", "true");
     if (filterLastVisited !== "all")
       params.set("lastVisited", filterLastVisited);
+    if (isAdmin && filterHomeNotes !== "all")
+      params.set("homeNotes", filterHomeNotes);
     if (isAdmin) {
       for (const [key, value] of Object.entries(healthFilters)) {
         if (value !== "") params.set(key, value);
@@ -2546,6 +2608,22 @@ export default function CustomersPageV2() {
     }));
   }, [explicitHealthRisk, setTableState, tableState.healthFilters.healthRisk]);
 
+  const activeUrlHomeNotes = isAdmin ? explicitHomeNotes : null;
+  const explicitHomeNotesRef = useRef(activeUrlHomeNotes);
+  useEffect(() => {
+    const previous = explicitHomeNotesRef.current;
+    explicitHomeNotesRef.current = activeUrlHomeNotes;
+    if (activeUrlHomeNotes === previous) return;
+    const nextHomeNotes = activeUrlHomeNotes || "all";
+    if (tableState.filterHomeNotes === nextHomeNotes) return;
+    setTableState((current) => ({
+      ...current,
+      filterHomeNotes: nextHomeNotes,
+      page: 1,
+      scrollTop: 0,
+    }));
+  }, [activeUrlHomeNotes, setTableState, tableState.filterHomeNotes]);
+
   // The shared controller normalizes every write into fresh object/array
   // identities. Only request-bearing values belong in this stable key, so a
   // scroll or column write cannot refetch or reset pagination.
@@ -2556,6 +2634,7 @@ export default function CustomersPageV2() {
     filterCards,
     filterHasBalance,
     filterLastVisited,
+    filterHomeNotes,
     healthFilters.healthGrade,
     healthFilters.healthRisk,
     healthFilters.minHealthScore,
@@ -2685,7 +2764,7 @@ export default function CustomersPageV2() {
   const activeFilterCount =
     [filterTier, filterLastVisited].filter((value) => value !== "all").length +
     (isAdmin
-      ? [filterStage, filterCards].filter((value) => value !== "all").length +
+      ? [filterStage, filterCards, filterHomeNotes].filter((value) => value !== "all").length +
         Number(filterHasBalance) +
         Object.values(healthFilters).filter((value) => value !== "").length
       : 0);
@@ -2699,6 +2778,7 @@ export default function CustomersPageV2() {
       filterStage: "all",
       filterLastVisited: "all",
       filterCards: "all",
+      filterHomeNotes: "all",
       filterHasBalance: false,
       page: 1,
       scrollTop: 0,
@@ -2707,6 +2787,7 @@ export default function CustomersPageV2() {
       (current) => {
         const next = new URLSearchParams(current);
         next.delete("healthRisk");
+        next.delete("homeNotes");
         return next;
       },
       { replace: true },
@@ -2762,6 +2843,8 @@ export default function CustomersPageV2() {
             setFilterLastVisited={setFilterLastVisited}
             filterCards={filterCards}
             setFilterCards={setFilterCards}
+            filterHomeNotes={filterHomeNotes}
+            setFilterHomeNotes={setFilterHomeNotes}
             filterStage={filterStage}
             setFilterStage={setFilterStage}
             filterHasBalance={filterHasBalance}

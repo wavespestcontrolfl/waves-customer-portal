@@ -1603,6 +1603,10 @@ function initScheduledJobs() {
         // fails the sync job.
         await require('./zelle-notice-reconciler').reconcileZelleBankFeed()
           .catch((err) => logger.error(`[zelle-notice] hourly bank-feed pass failed: ${err.message}`));
+        // Owner-only large (>=$250) and 24h duplicate business card spend alerts
+        // (owner ruling 2026-12-01, "build all"). Isolated: never fails Plaid sync.
+        await require('./card-spend-alerts').runCardSpendSpikeAlerts()
+          .catch((err) => logger.error(`[card-spend-alerts] hourly spike pass failed: ${err.message}`));
       });
     } catch (err) {
       logger.error(`[plaid-sync] hourly sync failed: ${err.message}`);
@@ -2240,6 +2244,21 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`[monthly-financial-snapshot] cron failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 7:10 AM ET — Morning CEO Brief + Graduation Scoreboard. Internal
+  // admin bell only (never texts/emails customers; $0 DB read).
+  // =========================================================================
+  cron.schedule('10 7 * * *', async () => {
+    try {
+      await runExclusive('ceo-brief-morning', async () => {
+        const { postMorningCeoBrief } = require('./ceo-brief');
+        await postMorningCeoBrief();
+      });
+    } catch (err) {
+      logger.error(`[ceo-brief] morning cron failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
@@ -5288,20 +5307,6 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // EVERY 15 MIN — Call follow-up autopilot warm-lead rescue SMS (PR C2).
-  // Ships 100% DARK behind GATE_CALL_FOLLOWUP_AUTOPILOT; exits BEFORE acquiring DB lock while off.
-  cron.schedule('*/15 * * * *', async () => {
-    if (require('../config/feature-gates').callFollowupAutopilotLive?.() !== true) return;
-    try {
-      await runExclusive('call-followup-autopilot', async () => {
-        const { runCallFollowupAutopilot } = require('./call-followup-autopilot');
-        await runCallFollowupAutopilot();
-      });
-    } catch (err) {
-      logger.error(`[call-followup-autopilot] tick failed: ${err.code || err.name || 'error'}`);
-    }
-  }, { timezone: 'America/New_York' });
-
   // EVERY MIN — booked lead calls: the
   // 15-minute reminder, the press-1 ring at the booked time, and the 8 AM
   // bell for a time question never answered (lead-callback-scheduler.js).
@@ -6269,6 +6274,22 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY 6:00PM ET — Owner-only business card daily spend digest (owner ruling
+  // 2026-12-01, "build all"). Summarizes approved-account Plaid debits staged in
+  // the last 24h; silent when zero new charges posted. Zero customer comms.
+  // =========================================================================
+  cron.schedule('0 18 * * *', async () => {
+    try {
+      await runExclusive('card-spend-daily-digest', async () => {
+        const result = await require('./card-spend-alerts').runCardSpendDailyDigest();
+        logger.info(`Card spend daily digest: ${result.count ?? 0} charge(s) (${result.skipped || (result.sent ? 'sent' : 'deduped')})`);
+      });
+    } catch (err) {
+      logger.error(`Card spend daily digest failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // DAILY 7:43AM — Cash forecast low week. Owner 2026-11-04 D4 A: one standing owner-only bell when a week
   // of the next 13 ends below the owner's floor on the expected line. Rings only when
   // a low week first appears and closes itself when no week is below the floor.
@@ -7147,6 +7168,7 @@ function initScheduledJobs() {
             ...claimMeta,
             scheduled_sms_log_id: msg.id,
             customer_id: msg.customer_id,
+            resolved_to_phone: toPhone,
           };
           const replayRegistry = require('./messaging/deferred-replay-registry');
           const replayHandoffMeta = { ...claimMeta,
@@ -8581,14 +8603,17 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // SUNDAY 7AM — Weekly Tax Advisor report
+  // SUNDAY 7AM — Weekly Tax Advisor report (owner spend approved 2026-12-02:
+  // ~$0.75-$1.25/mo for weekly MODELS.FLAGSHIP + Anthropic web_search run)
   // =========================================================================
   cron.schedule('0 7 * * 0', async () => {
     try {
-      const TaxAdvisor = require('./tax-advisor');
-      const advisor = new TaxAdvisor();
-      await advisor.generateWeeklyReport();
-      logger.info('Tax Advisor weekly report generated');
+      // runExclusive: a deploy overlap must not run the paid analysis twice.
+      await runExclusive('tax-advisor-weekly', async () => {
+        const TaxAdvisor = require('./tax-advisor');
+        await TaxAdvisor.generateWeeklyReport();
+        logger.info('Tax Advisor weekly report generated');
+      });
     } catch (err) {
       logger.error(`Tax Advisor failed: ${err.message}`);
     }
@@ -10239,6 +10264,18 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`Payment expiry check failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 6:05 PM — Closeout & Cash-Leak Sweeper (internal only, $0)
+  // =========================================================================
+  cron.schedule('5 18 * * *', async () => {
+    try {
+      const { runCloseoutSweep } = require('./closeout-sweeper');
+      await runExclusive('closeout-sweeper', () => runCloseoutSweep());
+    } catch (err) {
+      logger.error(`[closeout-sweeper] tick failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

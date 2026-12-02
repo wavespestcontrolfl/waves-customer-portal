@@ -46,7 +46,7 @@ export default function AdminForgotPasswordPage() {
     <main className="admin-auth-page" style={authPageStyle}>
       <div style={{ maxWidth: 440, width: '100%' }}>
         <div style={{ textAlign: 'center', marginBottom: 28 }}>
-          <img src="/waves-logo.png" alt="Waves" style={{ height: 48, marginBottom: 12 }} />
+          <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 48, marginBottom: 12 }} />
           <h1 style={authTitleStyle}>
             {location.state?.resetRequired ? 'Reset required' : 'Reset staff password'}
           </h1>

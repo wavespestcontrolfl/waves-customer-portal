@@ -1,0 +1,412 @@
+'use strict';
+
+/**
+ * 7:10 AM ET CEO Brief & Graduation Scoreboard (PR 3).
+ *
+ * Read-only daily executive digest answering four operational questions:
+ *   1. Tech #2 Mon-Thu billable pest stops booked vs the 48/wk target.
+ *   2. Yesterday's autonomous `agent_runs` wins grouped by workflow.
+ *   3. Canonical SMS Graduation Scoreboard via `sms-graduation.js`
+ *      (`computeReadiness` + `rollupSuggestOutcomes`, cohort + backstop aware).
+ *   4. Up to 5 owner-actionable open exceptions (excluding Activity-only alerts).
+ */
+
+const db = require('../models/db');
+const logger = require('./logger');
+const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { applyAssignable } = require('./technician-eligibility');
+const { isInternalTestCustomerId } = require('./internal-test-customers');
+const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
+const { classifyServiceCategory } = require('./auto-dispatch/service-category');
+const { THRESHOLDS } = require('./sms-graduation');
+const NotificationService = require('./notification-service');
+
+const WEEKLY_TECH2_PEST_TARGET = 48;
+const GRADUATION_TARGET_REVIEWS = THRESHOLDS.suggestToAutosend.minDecided;
+const GRADUATION_MIN_APPROVAL_PCT = Math.round(THRESHOLDS.suggestToAutosend.minAcceptedRate * 100);
+const MAX_EXCEPTIONS = 5;
+
+const EXCLUDED_VISIT_STATUSES = Object.freeze(['cancelled', 'canceled', 'rescheduled', 'skipped']);
+
+function monThuRangeForDate(dateEt) {
+  const [y, m, d] = String(dateEt).split('-').map(Number);
+  const noonUtc = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  const dow = noonUtc.getUTCDay();
+  const offsetToMon = dow === 0 ? -6 : 1 - dow;
+  const monday = addETDays(noonUtc, offsetToMon);
+  const thursday = addETDays(monday, 3);
+  return {
+    startDate: etDateString(monday),
+    endDate: etDateString(thursday),
+  };
+}
+
+function etDayBounds(dateEt) {
+  const start = parseETDateTime(`${dateEt}T00:00:00`);
+  const noon = parseETDateTime(`${dateEt}T12:00:00`);
+  const nextDate = etDateString(addETDays(noon, 1));
+  const end = parseETDateTime(`${nextDate}T00:00:00`);
+  return { start, end };
+}
+
+function resolveTech2ConfigId(env = process.env) {
+  const raw = env?.CEO_BRIEF_TECH2_ID ?? env?.TECH_2_TECHNICIAN_ID ?? env?.SECOND_TECH_ID ?? '';
+  const trimmed = String(raw).trim();
+  return trimmed || null;
+}
+
+function pickTechNumber2(rows, env = process.env) {
+  if (!Array.isArray(rows) || !rows.length) return { tech: null, seatStatus: 'unassigned' };
+  const explicitId = resolveTech2ConfigId(env);
+  const nonAdmin = rows.filter((r) => String(r.role || '').toLowerCase() !== 'admin');
+  if (explicitId) {
+    const matched = rows.find((r) => String(r.id) === explicitId) || null;
+    return matched ? { tech: matched, seatStatus: 'assigned' } : { tech: null, seatStatus: 'unassigned' };
+  }
+  if (nonAdmin.length === 1) return { tech: nonAdmin[0], seatStatus: 'assigned' };
+  if (nonAdmin.length > 1) return { tech: null, seatStatus: 'ambiguous' };
+  return { tech: null, seatStatus: 'unassigned' };
+}
+
+function isBillablePestStop(row) {
+  if (!row || isInternalTestCustomerId(row.customer_id)) return false;
+  if (isAlwaysFreeServiceType(row.service_type)) return false;
+  if (isConsultationServiceType(row.service_type) && !(Number(row.estimated_price) > 0)) return false;
+  return classifyServiceCategory(row.service_type) !== 'lawn';
+}
+
+function countDistinctPestStops(rows) {
+  const seen = new Set();
+  for (const row of rows || []) {
+    if (!isBillablePestStop(row)) continue;
+    const key = row.visit_id ? `visit:${row.visit_id}` : `row:${row.id}`;
+    seen.add(key);
+  }
+  return seen.size;
+}
+
+async function loadTech2MonThuPest(database, weekRange, env = process.env) {
+  const assignable = await applyAssignable(database('technicians'))
+    .select('id', 'name', 'role')
+    .orderBy('id', 'asc');
+  const { tech: tech2, seatStatus } = pickTechNumber2(assignable, env);
+  if (!tech2) {
+    return {
+      technicianId: null,
+      name: null,
+      seatStatus,
+      monThuPestStops: 0,
+      target: WEEKLY_TECH2_PEST_TARGET,
+      gapToTarget: WEEKLY_TECH2_PEST_TARGET,
+      utilizationPct: 0,
+      weekRange,
+    };
+  }
+  const rows = await database('scheduled_services')
+    .where('technician_id', tech2.id)
+    .where('scheduled_date', '>=', weekRange.startDate)
+    .where('scheduled_date', '<=', weekRange.endDate)
+    .whereNotIn('status', EXCLUDED_VISIT_STATUSES)
+    .select('id', 'visit_id', 'customer_id', 'service_type', 'scheduled_date', 'estimated_price');
+  const monThuPestStops = countDistinctPestStops(rows);
+  return {
+    technicianId: tech2.id,
+    name: tech2.name || null,
+    seatStatus,
+    monThuPestStops,
+    target: WEEKLY_TECH2_PEST_TARGET,
+    gapToTarget: Math.max(0, WEEKLY_TECH2_PEST_TARGET - monThuPestStops),
+    utilizationPct: Math.round((monThuPestStops / WEEKLY_TECH2_PEST_TARGET) * 1000) / 10,
+    weekRange,
+  };
+}
+
+function summarizeYesterdayRuns(rows) {
+  const byWorkflow = new Map();
+  const erroredRuns = [];
+  let totalSucceeded = 0;
+  let totalErrored = 0;
+
+  for (const row of rows || []) {
+    const wf = row.workflow_id || 'unknown';
+    const entry = byWorkflow.get(wf) || { workflowId: wf, total: 0, succeeded: 0, errored: 0 };
+    entry.total += 1;
+    if (row.result === 'succeeded') {
+      entry.succeeded += 1;
+      totalSucceeded += 1;
+    } else if (row.result === 'errored' || row.result === 'timed_out') {
+      entry.errored += 1;
+      totalErrored += 1;
+      erroredRuns.push(row);
+    }
+    byWorkflow.set(wf, entry);
+  }
+
+  const workflows = [...byWorkflow.values()].sort((a, b) => b.total - a.total);
+  return { workflows, totalRuns: (rows || []).length, totalSucceeded, totalErrored, erroredRuns };
+}
+
+async function loadYesterdayAgentWins(database, yesterdayEt) {
+  const { start, end } = etDayBounds(yesterdayEt);
+  const rows = await database('agent_runs')
+    .where('started_at', '>=', start)
+    .where('started_at', '<', end)
+    .whereNotNull('workflow_id')
+    .select('workflow_id', 'result', 'error_message', 'link', 'summary', 'source_run_id', 'started_at');
+  const summary = summarizeYesterdayRuns(rows);
+  return { date: yesterdayEt, ...summary };
+}
+
+function buildIntentMap({ rows, seenIntents, outcomeRollup, suggestMode }) {
+  const byIntent = new Map();
+  const ensure = (rawIntent) => {
+    const intent = rawIntent || 'GENERAL';
+    if (!byIntent.has(intent)) {
+      byIntent.set(intent, {
+        intent,
+        mode: 'shadow',
+        locked: suggestMode.isEscalationIntent(intent),
+        cohort: { accepted: 0, corrected: 0, ignored: 0 },
+      });
+    }
+    return byIntent.get(intent);
+  };
+  for (const row of rows || []) {
+    const b = ensure(row.intent);
+    b.mode = b.locked ? 'shadow' : (row.mode || 'shadow');
+  }
+  for (const intent of seenIntents || []) ensure(intent);
+  for (const [intent, entry] of outcomeRollup.entries()) {
+    ensure(intent).cohort = entry.cohort;
+  }
+  return byIntent;
+}
+
+function resolveScoreboardReadiness(locked, mode, verdict) {
+  if (mode === 'auto_send') {
+    const activeHealth = verdict?.autoSendHealth || null;
+    const blockers = activeHealth?.blockers || (activeHealth ? [] : ['Auto-send health unavailable.']);
+    return { ready: Boolean(!locked && activeHealth?.sendReady), autoSendHealth: activeHealth, blockers };
+  }
+  return {
+    ready: Boolean(!locked && verdict?.eligible),
+    autoSendHealth: null,
+    blockers: verdict?.blockers || [],
+  };
+}
+
+function formatScoreboardEntry(b, verdict, workflow, targetConfig) {
+  const accepted = b.cohort.accepted || 0;
+  const corrected = b.cohort.corrected || 0;
+  const ignored = b.cohort.ignored || 0;
+  const reviewed = accepted + corrected + ignored;
+  const approvalPct = reviewed > 0 ? Math.round((accepted / reviewed) * 1000) / 10 : null;
+  const status = resolveScoreboardReadiness(b.locked, b.mode, verdict);
+  return {
+    workflow,
+    intent: b.intent,
+    mode: b.mode,
+    locked: b.locked,
+    accepted,
+    corrected,
+    ignored,
+    reviewed,
+    targetReviews: targetConfig.minDecided,
+    approvalPct,
+    targetApprovalPct: Math.round(targetConfig.minAcceptedRate * 100),
+    nextRung: verdict?.nextRung || null,
+    eligibleFor: verdict?.eligibleFor || null,
+    ...status,
+  };
+}
+
+function formatScoreboardEntries(byIntent, readiness, workflow) {
+  const t = THRESHOLDS.suggestToAutosend;
+  return [...byIntent.values()]
+    .map((b) => formatScoreboardEntry(b, readiness.get(b.intent) || null, workflow, t))
+    .sort((a, b) => b.reviewed - a.reviewed || a.intent.localeCompare(b.intent));
+}
+
+async function resolveCohortAndPin(database, graduation) {
+  const judgeCohort = graduation.resolveCohortVersions();
+  let voiceProfilePin = '__unresolved__';
+  try {
+    voiceProfilePin = await graduation.resolveVoiceProfilePin({ dbi: database });
+  } catch (err) {
+    logger.warn(`[ceo-brief] voice-profile pin failed: ${err?.message}`);
+  }
+  return { judgeCohort, voiceProfilePin };
+}
+
+async function loadGraduationScoreboard(database) {
+  const suggestMode = require('./sms-suggest-mode');
+  const graduation = require('./sms-graduation');
+  const { judgeCohort, voiceProfilePin } = await resolveCohortAndPin(database, graduation);
+  const [rows, seenIntents, outcomes] = await Promise.all([
+    database('sms_intent_modes').select('intent', 'mode').orderBy('intent', 'asc'),
+    database('message_drafts').whereNotNull('intent').distinct('intent').pluck('intent'),
+    database({ a: 'agent_decisions' })
+      .leftJoin({ md: 'message_drafts' }, 'md.id', 'a.entity_id')
+      .where('a.workflow', suggestMode.SUGGEST_WORKFLOW)
+      .select('a.detected_intent as intent', 'a.status', 'a.prompt_version')
+      .select(database.raw("md.intended_actions::jsonb->>'voice_profile_version' as voice_profile_version"))
+      .count('* as count')
+      .groupBy('a.detected_intent', 'a.status', 'a.prompt_version', database.raw("md.intended_actions::jsonb->>'voice_profile_version'")),
+  ]);
+  const outcomeRollup = graduation.rollupSuggestOutcomes(outcomes, judgeCohort, voiceProfilePin);
+  const byIntent = buildIntentMap({ rows, seenIntents, outcomeRollup, suggestMode });
+  const readiness = await graduation.computeReadiness({
+    intents: [...byIntent.values()].map((b) => ({ intent: b.intent, mode: b.mode, locked: b.locked, suggest: b.cohort })),
+    dbi: database,
+  });
+  return formatScoreboardEntries(byIntent, readiness, suggestMode.SUGGEST_WORKFLOW);
+}
+
+function formatRunException(row) {
+  return {
+    source: 'agent_run',
+    title: row.workflow_id || 'autonomous run',
+    detail: row.error_message || row.summary?.title || 'Autonomous run errored.',
+    severity: 'broken',
+    link: row.link || '/admin/agents',
+    createdAt: row.started_at || null,
+  };
+}
+
+function formatAlertException(row) {
+  const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
+  return {
+    source: 'admin_alert',
+    title: row.title || meta.area || 'Admin alert',
+    detail: row.body || null,
+    severity: meta.severity || 'needs-you',
+    link: row.link || '/admin/agents',
+    createdAt: row.created_at || null,
+  };
+}
+
+async function loadOpenExceptions(database, erroredRuns = []) {
+  const alertRows = await NotificationService._private.excludeActivityOnlyFromBell(
+    database('notifications')
+      .where({ recipient_type: 'admin' })
+      .whereNull('done_at')
+      .whereRaw("metadata->>'autoCleared' IS DISTINCT FROM 'true'")
+      .whereRaw("metadata->>'severity' IN ('broken', 'needs-you')"),
+  )
+    .orderBy('created_at', 'desc')
+    .limit(MAX_EXCEPTIONS)
+    .select('id', 'title', 'body', 'link', 'metadata', 'created_at');
+
+  const items = [
+    ...erroredRuns.map(formatRunException),
+    ...alertRows.map(formatAlertException),
+  ];
+  return items.slice(0, MAX_EXCEPTIONS);
+}
+
+async function safeSection(label, fn, fallback) {
+  try {
+    return await fn();
+  } catch (err) {
+    logger.warn(`[ceo-brief] ${label} read failed: ${err?.code || err?.message}`);
+    return fallback;
+  }
+}
+
+function buildDetailText(brief) {
+  const { techNumber2: t2, yesterdayWins: y, graduationScoreboard: grad, exceptions } = brief;
+  const readyCount = grad.filter((g) => g.ready).length;
+  const t2Line = t2.technicianId
+    ? `Tech #2 Mon-Thu pest: ${t2.monThuPestStops}/${t2.target} stops (${t2.gapToTarget} open, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`
+    : `Tech #2 Mon-Thu pest: seat ${t2.seatStatus || 'unassigned'} (0/${t2.target} stops, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`;
+  const lines = [
+    t2Line,
+    `Yesterday auto runs: ${y.totalSucceeded} succeeded, ${y.totalErrored} errored across ${y.workflows.length} lanes.`,
+    `Graduation scoreboard: ${readyCount}/${grad.length} intents meet readiness checks.`,
+    `Open exceptions: ${exceptions.length}/${MAX_EXCEPTIONS}.`,
+  ];
+  for (const ex of exceptions) {
+    lines.push(`- ${ex.title}: ${ex.detail || 'needs attention'}`);
+  }
+  return lines.join('\n');
+}
+
+function formatBriefWhy(brief) {
+  const t2 = brief.techNumber2;
+  const y = brief.yesterdayWins;
+  if (!t2.technicianId) {
+    return `Tech #2 seat is ${t2.seatStatus || 'unassigned'}; ${y.totalSucceeded} auto runs succeeded yesterday.`;
+  }
+  const line = `Tech #2 has ${t2.monThuPestStops} of ${t2.target} weekly pest stops and auto lanes closed ${y.totalSucceeded} runs yesterday.`;
+  if (line.length <= 110) return line;
+  return `Tech #2 at ${t2.monThuPestStops}/${t2.target} pest stops; ${y.totalSucceeded} auto runs succeeded yesterday.`;
+}
+
+async function buildCeoBrief({ database = db, now = new Date() } = {}) {
+  const briefDate = etDateString(now);
+  const yesterdayDate = etDateString(addETDays(parseETDateTime(`${briefDate}T12:00:00`), -1));
+  const weekRange = monThuRangeForDate(briefDate);
+
+  const [techNumber2, yesterdayData, graduationScoreboard] = await Promise.all([
+    safeSection('tech2', () => loadTech2MonThuPest(database, weekRange), {
+      technicianId: null, name: null, monThuPestStops: 0, target: WEEKLY_TECH2_PEST_TARGET, gapToTarget: WEEKLY_TECH2_PEST_TARGET, utilizationPct: 0, weekRange,
+    }),
+    safeSection('yesterday-wins', () => loadYesterdayAgentWins(database, yesterdayDate), {
+      date: yesterdayDate, workflows: [], totalRuns: 0, totalSucceeded: 0, totalErrored: 0, erroredRuns: [],
+    }),
+    safeSection('graduation', () => loadGraduationScoreboard(database), []),
+  ]);
+
+  const exceptions = await safeSection(
+    'exceptions',
+    () => loadOpenExceptions(database, yesterdayData.erroredRuns || []),
+    [],
+  );
+
+  const { erroredRuns: _omit, ...yesterdayWins } = yesterdayData;
+  const brief = {
+    briefDate,
+    yesterdayDate,
+    techNumber2,
+    yesterdayWins,
+    graduationScoreboard,
+    exceptions,
+    maxExceptions: MAX_EXCEPTIONS,
+  };
+  brief.detailText = buildDetailText(brief);
+  return brief;
+}
+
+async function postMorningCeoBrief({ database = db, now = new Date() } = {}) {
+  const brief = await buildCeoBrief({ database, now });
+  const why = formatBriefWhy(brief);
+  const { raiseAdminAlert } = require('./admin-alert-compose');
+  const alert = await raiseAdminAlert('system', {
+    area: 'System',
+    action: 'review morning CEO brief',
+    why,
+    severity: 'fyi',
+    link: '/admin/agents',
+    subject: { type: 'check', id: `ceo-brief:${brief.briefDate}` },
+    doneWhen: 'ceo_brief_reviewed',
+    who: 'person',
+  }, {
+    fyiRow: true,
+    detail: brief.detailText,
+    dedupeKey: `ceo-brief:${brief.briefDate}`,
+    dedupeOpenOnly: false,
+    metadata: { source: 'ceo-brief', briefDate: brief.briefDate },
+  });
+  return { brief, alert };
+}
+
+module.exports = {
+  WEEKLY_TECH2_PEST_TARGET,
+  GRADUATION_TARGET_REVIEWS,
+  GRADUATION_MIN_APPROVAL_PCT,
+  MAX_EXCEPTIONS,
+  monThuRangeForDate,
+  pickTechNumber2,
+  buildCeoBrief,
+  postMorningCeoBrief,
+};

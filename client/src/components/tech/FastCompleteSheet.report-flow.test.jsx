@@ -137,7 +137,7 @@ describe('a report-flow sheet routed from a stale schedule row', () => {
   });
 });
 
-async function generate({ note = NOTE, rating = '3, moderate' } = {}) {
+async function generate({ note = NOTE, rating = 'No (All clear)' } = {}) {
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: note } });
   if (rating) fireEvent.click(screen.getByRole('button', { name: rating }));
   // Generate holds (disabled, its reason in the footer) while the visit's
@@ -189,9 +189,8 @@ describe('the visit step', () => {
     expect(screen.getByRole('button', { name: 'Home — spoke with them' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: 'Not home — full access' }).getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByRole('button', { name: 'Not home — partial access' }).getAttribute('aria-pressed')).toBe('false');
-    const tracker = screen.getByRole('group', { name: 'Pest activity' });
-    expect(within(tracker).getAllByRole('button').map((button) => button.textContent)).toEqual(['1', '2', '3', '4', '5']);
-    expect(screen.getByText('1 = very low · 2 = low · 3 = moderate · 4 = elevated · 5 = high')).toBeTruthy();
+    const tracker = screen.getByRole('group', { name: 'Activity found' });
+    expect(within(tracker).getAllByRole('button').map((button) => button.textContent)).toEqual(['No (All clear)', 'Yes (Activity found)']);
     // The products as one line, opened on Edit.
     expect(screen.getByText(/Taurus SC 1.6 fl oz · LESCO Crosscheck Plus 2.5 fl oz/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
@@ -208,34 +207,46 @@ describe('the visit step', () => {
     expect(screen.queryByText(/LESCO Crosscheck/)).toBeNull();
   });
 
-  test('the tracker holds the report until a rating is picked', async () => {
+  test('the activity section holds the report until No or Yes is picked', async () => {
     await openSheet(makeRequest());
-    expect(screen.getByText('Pick the pest activity, 1 to 5.')).toBeTruthy();
+    expect(screen.getByText('Pick whether pest activity was found.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: '2, low' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false);
   });
 
-  test('a first visit opens the tracker at 5 and sends it as the untouched prefill', async () => {
+  test('a first visit no longer prefills a 1-5 score and sends clientPestRating: 0 on All clear', async () => {
     const request = makeRequest({ rating: { allowed: true, firstVisit: true, scaleLabels: null } });
     await openSheet(request);
-    expect(screen.getByRole('button', { name: '5, high' }).getAttribute('aria-pressed')).toBe('true');
-    await generate({ rating: null });
-    // The untouched 5 is a scoring default, never an observed finding for the
-    // report writer (codex local r28 on #5538).
+    expect(screen.queryByRole('button', { name: '5, high' })).toBeNull();
+    await generate();
     expect(request.bodies('/generate-report')[0].pestActivityRating).toBeNull();
+    expect(request.bodies('/generate-report')[0].observations).toEqual(['No visible pest activity observed (all clear).']);
     fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
-    expect(body.clientPestRating).toBe(5);
-    expect(body.clientPestRatingPrefilled).toBe(true);
+    expect(body.clientPestRating).toBe(0);
+    expect(body).not.toHaveProperty('clientPestRatingPrefilled');
+    expect(body).not.toHaveProperty('observations');
   });
 
-  test('choosing the first visit\'s 5 itself reaches the report writer (codex local r28 on #5538)', async () => {
-    const request = makeRequest({ rating: { allowed: true, firstVisit: true, scaleLabels: null } });
+  test('tapping Yes (Activity found) opens Pest and Zone chips and carries observation into writer and completion', async () => {
+    const request = makeRequest();
     await openSheet(request);
-    await generate({ rating: '5, high' });
-    expect(request.bodies('/generate-report')[0].pestActivityRating).toBe(5);
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
+    fireEvent.click(screen.getByRole('button', { name: 'Yes (Activity found)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Foundation' }));
+    expect(screen.getByLabelText('Tell me about the visit').value).toContain('Activity noted: Ants at foundation.');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
+    await screen.findByText('Report the customer will see');
+    expect(request.bodies('/generate-report')[0].observations).toEqual(['Activity noted: Ants at foundation.']);
+    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await screen.findByTestId('fast-complete-sent');
+    expect(request.bodies('/complete')[0].observations).toEqual(['Activity noted: Ants at foundation.']);
+    expect(request.bodies('/complete')[0].clientPestRatingCleared).toBe(true);
+    expect(request.bodies('/complete')[0]).not.toHaveProperty('clientPestRating');
   });
 
   test('a stock at zero holds the report, and Check stock on the visit step re-reads it', async () => {
@@ -243,7 +254,7 @@ describe('the visit step', () => {
     const products = () => CATALOG.map((p) => (p.id === 'taurus' ? { ...p, inventory_unit: 'fl_oz', inventory_on_hand: stock } : p));
     await openSheet(makeRequest({ products }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
     expect(screen.getByText('Taurus SC shows 0 in stock. Update inventory or remove it.')).toBeTruthy();
     const generateButton = screen.getByRole('button', { name: 'Generate AI report' });
     expect(generateButton.disabled).toBe(true);
@@ -271,9 +282,11 @@ describe('the visit step', () => {
     expect(request.bodies('/complete')).toHaveLength(1);
   });
 
-  test('the tracker reads the server\'s scale labels', async () => {
+  test('the activity section ignores legacy scale labels and renders No / Yes', async () => {
     await openSheet(makeRequest({ rating: { allowed: true, scaleLabels: ['None', 'Barely', 'Some', 'Moderate', 'A lot', 'Severe'] } }));
-    expect(screen.getByRole('button', { name: '5, severe' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'No (All clear)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Yes (Activity found)' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '5, severe' })).toBeNull();
   });
 });
 
@@ -300,7 +313,7 @@ describe('generate and read', () => {
       scheduledServiceId: 'svc-1',
       serviceNotes: NOTE,
       customerInteraction: 'Customer not home — partial access',
-      pestActivityRating: 3,
+      pestActivityRating: null,
       includeCustomerComms: true,
       technicianName: 'Adam',
       serviceDate: 'October 1, 2026',
@@ -331,6 +344,7 @@ describe('generate and read', () => {
     // The server's reader heard ants, and a tip is tagged for ants: nothing is suggested for it.
     const request = makeRequest({ tips, facts: { ...FACTS, pests: ['ghost ants'] } });
     await openSheet(request);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Tip & blog post' }));
     fireEvent.change(await screen.findByLabelText('Search tips'), { target: { value: 'porch' } });
     fireEvent.click(screen.getByRole('button', { name: /Warm porch bulbs/ }));
     await generate({ note: 'Treated the kitchen and around the outside of the house.' });
@@ -356,7 +370,7 @@ describe('generate and read', () => {
   test('a failed write says so and offers to try again', async () => {
     await openSheet(makeRequest({ report: Object.assign(new Error('Writer is busy.'), { status: 503 }) }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     expect(await screen.findByText('Writer is busy. Try again.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
@@ -377,7 +391,7 @@ describe('generate and read', () => {
     await screen.findByText(/Taurus SC 1.6 fl oz/);
     expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await screen.findByText('Writer is busy. Try again.');
     // The form tells the header one render later.
@@ -415,7 +429,7 @@ describe('generate and read', () => {
     const request = makeRequest({ promises: () => new Promise(() => {}) });
     await openSheet(request);
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
     expect(screen.getByText('Loading promises…')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
   });
@@ -459,10 +473,10 @@ describe('generate and read', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
-    fireEvent.click(screen.getByRole('button', { name: '4, elevated' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes (Activity found)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
-    expect(request.bodies('/generate-report')[1]).toMatchObject({ pestActivityRating: 4, fresh: true });
+    expect(request.bodies('/generate-report')[1]).toMatchObject({ pestActivityRating: null, fresh: true });
     expect(await screen.findByRole('button', { name: 'Complete & send' })).toBeTruthy();
   });
 
@@ -513,7 +527,7 @@ describe('generate and read', () => {
     const request = makeRequest({ photos: () => (reads++ === 0 ? firstRead.then(() => ({ photos: list })) : { photos: list }) });
     await openSheet(request);
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
     expect(screen.getByText('Loading photos…')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
     releasePhotos();
@@ -668,12 +682,13 @@ describe('complete and send', () => {
       reportDraftBase: REPORT,
       areasServiced: ['Inside', 'Outside'],
       customerInteraction: 'not_home_partial_access',
-      clientPestRating: 3,
       sendCompletionSms: true,
       includePayLink: true,
       requestReview: true,
       techTips: null,
+      clientPestRating: 0,
     });
+    expect(body).not.toHaveProperty('observations');
     expect(body).not.toHaveProperty('clientPestRatingPrefilled');
     expect(body).not.toHaveProperty('customerRecapMode');
     expect(body.expectedVisit).toBeTruthy();
@@ -1237,6 +1252,7 @@ describe('the Waves blog post', () => {
   test('a post picked from the search shows under the report and rides the completion', async () => {
     const request = makeRequest({ blog: offered, complete: [{ success: true, completionSmsStatus: 'sent' }] });
     await openSheet(request);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Tip & blog post' }));
     fireEvent.change(await screen.findByLabelText('Search the Waves blog'), { target: { value: 'ghost ants' } });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(POST.title) }));
     expect(screen.getByText('1 picked')).toBeTruthy();
@@ -1251,6 +1267,7 @@ describe('the Waves blog post', () => {
   test('Remove takes the pick back off', async () => {
     const request = makeRequest({ blog: offered });
     await openSheet(request);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Tip & blog post' }));
     fireEvent.change(await screen.findByLabelText('Search the Waves blog'), { target: { value: 'ghost ants' } });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(POST.title) }));
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
@@ -1337,7 +1354,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     await openSheet(makeRequest({ photos: staged.photos, photoChange: staged.photoChange }), NOTE_BOX);
     await screen.findByText('Counter edge');
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Describe photo 1' }));
     expect(await screen.findByText('Save or cancel the photo description first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
@@ -1410,7 +1427,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     // The box shows the changes the server took, but an unread visit holds
     // the report until a read lands (codex local r2 on #5624).
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
     expect(await screen.findByText('Read the photos again first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
     online = true;
@@ -1440,11 +1457,10 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
 
   test('a photo the manager added holds the send until the visit\'s photos are read (codex local r2 on #5624)', async () => {
     const staged = stagedPhotos();
-    let reads = 0;
     let online = true;
     const offline = () => Object.assign(new Error('Failed to fetch'), { status: 0 });
     const request = makeRequest({
-      photos: () => { reads += 1; if (!online) throw offline(); return staged.photos(); },
+      photos: () => { if (!online) throw offline(); return staged.photos(); },
       photoChange: staged.photoChange,
     });
     await openSheet(request, NOTE_BOX);
@@ -1478,7 +1494,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     await openSheet(request, NOTE_BOX);
     expect(await screen.findByText('Couldn’t read the visit’s photos. Check the connection.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
     expect(screen.getByText('Read the photos again first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
     online = true;
@@ -1507,7 +1523,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     expect(screen.getByText('Counter edge')).toBeTruthy();
     expect(screen.getByText('Ants along the slider track')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-    fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
     expect(screen.getByText('Read the photos again first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
   });

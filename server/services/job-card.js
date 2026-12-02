@@ -2279,8 +2279,6 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const facts = await loadJobCardFacts(serviceId, dbh, deps, { displayContext: !readinessOnly });
   if (!facts) return null;
   const protocols = deps.protocols || require('../config/protocols.json');
-  // GATE_AWAY_WATCH: the tech lines for a visit inside the member's away window (null when off or outside it).
-  const awayWatch = readinessOnly ? null : await awayWatchCardLines(dbh, serviceId);
 
   // The spray-check limits are judged from the appointment start.
   const serviceInstant = serviceDayInstant(facts.scheduledDate, now, facts.windowStart);
@@ -2329,7 +2327,10 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     // the never-fatal read live in truck-kit.js).
     return require('./truck-kit').addReadinessToolIssue(readiness, facts, dbh);
   }
-  const packSizes = await loadPackSizes(dbh, products.map((p) => p.id));
+  const [awayWatch, packSizes] = await Promise.all([
+    awayWatchCardLines(dbh, serviceId),
+    loadPackSizes(dbh, products.map((p) => p.id)),
+  ]);
   // A chemical area add-on's card also says how many applications of its product the property has had in 12 months.
   const cards = await require('./area-addon-limits').attachLimitUse(
     await buildProductCards({ facts, lines: cardLines, verdicts: sprayCheck.verdicts, packSizes, blocked: blocks.length > 0, tankReason: tank.calibrated ? null : tank.reason, includePricing, dbh }),
@@ -2348,6 +2349,8 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     enabled: true,
     serviceId: facts.serviceId,
     customerId: facts.customerId,
+    scheduledDate: facts.scheduledDate,
+    ...(require('../config/feature-gates').techVisitTextsLive() ? { visitTexts: true } : {}),
     serviceLine: facts.serviceLine,
     hideTank: nonSpray,
     hideSprayCheck: nonSpray,

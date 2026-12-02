@@ -173,32 +173,11 @@ describe('scoreCall — end to end', () => {
     expect(request.text).not.toContain('941-555-0142');
   });
 
-  test('stores the model text unchanged and warns (no digits) for an owned number in a call_back task', async () => {
-    const action = 'Call Pat at 941-318-7612 today. Do not call (941) 297-2817. Say: "call us at 941-318-7612."';
-    await run('call_back', action);
-    expect(mockInserts.ai_follow_up_tasks.recommended_action).toBe(action);
-    expect(logger.warn).toHaveBeenCalledTimes(1);
-    const line = logger.warn.mock.calls[0][0];
-    expect(line).toContain('ai_follow_up_tasks-1');
-    expect(line).not.toMatch(/\d{3}[-.\s)]*\d{3}[-.\s]*\d{4}/);
-  });
-
-  test('stores a send_sms script unchanged and does not warn', async () => {
-    const action = 'Text the caller: "Please call us at 941-318-7612 to book."';
-    await run('send_sms', action);
-    expect(mockInserts.ai_follow_up_tasks.recommended_action).toBe(action);
-    expect(logger.warn).not.toHaveBeenCalled();
-  });
-
-  test('does not warn for a call_back task with a customer number', async () => {
+  test('records the CSR score without inserting noisy ai_follow_up_tasks rows (2026-12-01 kill-list ruling)', async () => {
     const action = 'Call Pat at 941-555-0199 today.';
     await run('call_back', action);
-    expect(mockInserts.ai_follow_up_tasks.recommended_action).toBe(action);
+    expect(mockInserts.csr_call_scores).toBeDefined();
+    expect(mockInserts.ai_follow_up_tasks).toBeUndefined();
     expect(logger.warn).not.toHaveBeenCalled();
-  });
-
-  test('a throwing logger never breaks the insert', async () => {
-    logger.warn.mockImplementationOnce(() => { throw new Error('log down'); });
-    await expect(run('call_back', 'Call Pat at 941-318-7612.')).resolves.toBeDefined();
   });
 });

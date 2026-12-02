@@ -1103,7 +1103,7 @@ jobs:
     # Match package-lock.json so Chromium, WebKit and their system libraries
     # are ready before the previews start. Update the image when Playwright changes.
     container:
-      image: mcr.microsoft.com/playwright:v1.59.1-noble-amd64@sha256:eac9b0a5312cdab40ee8c2429df5bf19bffdccf8f3bf3c42268e173f97541645
+      image: mcr.microsoft.com/playwright:v1.65.1-noble-amd64@sha256:766137e2d9caad4744187e53cdc89320ba6f2eb57cff097374020944b44dd0a9
       options: --user 1001
     timeout-minutes: 15
     steps:

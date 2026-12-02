@@ -1,12 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// DispatchPageV2 pulls the whole SchedulePage module for CompletionPanel;
-// only the resume-marker reader matters for this predicate.
-vi.mock("./SchedulePage", () => ({
-  CompletionPanel: () => null,
-  RescheduleModal: () => null,
-  EditServiceModal: () => null,
-  ProtocolPanel: () => null,
+vi.mock("../../lib/completionResumeOwed", () => ({
   completionResumeOwed: (id) => id === "svc-resume",
 }));
 

@@ -184,12 +184,28 @@ function byteCap(limit) {
   });
 }
 
-async function proxy(req, res) {
-  // Body fully buffered — the upload deadline no longer applies.
+function clearUploadGuards(res) {
   if (res.locals.ingestUploadTimer) {
     clearTimeout(res.locals.ingestUploadTimer);
     res.locals.ingestUploadTimer = null;
   }
+  if (res.locals.ingestUploadClose) {
+    res.off('close', res.locals.ingestUploadClose);
+    res.locals.ingestUploadClose = null;
+  }
+}
+
+// Node's stream pipeline attaches 7 internal close listeners to `res` on top
+// of morgan/Sentry/onClientGone, which exceeds EventEmitter's default of 10.
+function ensurePipelineListenerBudget(res) {
+  if (typeof res.setMaxListeners === 'function' && typeof res.getMaxListeners === 'function') {
+    res.setMaxListeners(Math.max(res.getMaxListeners(), 16));
+  }
+}
+
+async function proxy(req, res) {
+  // Body fully buffered — the upload deadline and buffering close guard no longer apply.
+  clearUploadGuards(res);
   let target;
   try {
     target = resolveUpstreamTarget(req);
@@ -246,6 +262,7 @@ async function proxy(req, res) {
     // pipeline() resolves only when `res` has finished, and rejects when
     // either end goes away — so the slot (released in finally) outlives the
     // downstream write, and a premature client close cancels upstream.
+    ensurePipelineListenerBudget(res);
     await pipeline(Readable.fromWeb(upstream.body), cap, res);
   } catch (e) {
     if (sizeExceeded) {
@@ -312,7 +329,9 @@ router.use((req, res, next) => {
   // reaches proxy() and may not raise a parser error either — release here.
   // proxy() takes over the slot lifecycle once the body is in (req.complete),
   // so this only acts on the buffering phase.
-  res.once('close', () => { if (!req.complete) releaseSlot(res); });
+  const onUploadClose = () => { if (!req.complete) releaseSlot(res); };
+  res.locals.ingestUploadClose = onUploadClose;
+  res.once('close', onUploadClose);
   return next();
 });
 
@@ -325,6 +344,7 @@ router.all('*', proxy);
 // express.raw's oversize error carries status 413; anything else is ours.
  
 router.use((err, req, res, next) => {
+  clearUploadGuards(res);
   releaseSlot(res);
   if (!res.headersSent && !res.destroyed) res.status(err && err.status ? err.status : 502).end();
 });

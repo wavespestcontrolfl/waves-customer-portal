@@ -75,6 +75,7 @@
 
 const db = require('../../models/db');
 const logger = require('../logger');
+const { dateOnlyString } = require('../../utils/date-only');
 const { SCHEDULED_SMS_MAX_ATTEMPTS } = require('./scheduled-sms-limits');
 
 // Sequence-ending states a customer REPLY produces — 'completed' is the
@@ -1717,6 +1718,37 @@ const REGISTRY = {
   // fresh read: the gate is still on, the visit is live and ahead in the same slot, the person is still on it and has
   // not declined since. An unreadable answer holds the row for a retry. A replay that ends without a send gives the
   // delivery claim back. The marker keeps a worker that predates this entry from sending the frozen body unchecked.
+  // Early-morning / evening batch rain-out texts (services/rain-out-batch.js,
+  // GATE_RAINOUT_BATCH_MOVER): held until 07:30 ET so a 6:05 AM office commit
+  // never wakes customers. Rechecks that the visit is still upcoming at the
+  // exact moved slot, dispatches via sendCustomerMessage once inside 07:30-20:00
+  // ET with operator approval provenance, and marks the reschedule notice sent.
+  rain_out_batch_deferred: {
+    async recheck(meta) {
+      if (!meta.scheduled_service_id) return { eligible: false, reason: 'service-missing' };
+      const visit = await visitStillUpcoming(meta.scheduled_service_id, 'rain-out-batch', slotPinFor(meta));
+      if (visit.eligible === false) return visit;
+      if (meta.is_pick_link === true) return pickHandoffStillPending(meta.scheduled_service_id);
+      return meta.promise_level === 'day' ? dayPromiseStillValid(meta) : { eligible: true };
+    },
+    async dispatch(meta) {
+      return require('../rain-out-batch').replayDeferredBatchSms(meta);
+    },
+    async finalize(meta) {
+      if (!meta.scheduled_service_id || meta.is_pick_link === true) return;
+      const expectSchedule = batchDeferredExpectSchedule(meta);
+      if (!expectSchedule) return;
+      try {
+        await require('../appointment-reminders').markRescheduleNoticeSent(
+          [meta.scheduled_service_id],
+          { expectSchedule },
+        );
+      } catch (err) {
+        logger.warn(`[deferred-replay] rain-out-batch reminder mark failed for ${meta.scheduled_service_id}: ${err.message}`);
+      }
+    },
+  },
+
   visit_text_recipient_deferred: {
     // The WHOLE recheck runs inside the module's exhausted-replay guard: a read that fails at ANY step (the visit, the
     // person, the day promise) on the last attempt raises the staff bell once; earlier attempts just hold for a retry.
@@ -1955,6 +1987,14 @@ function slotPinFor(meta) {
   return meta.promise_level === 'day' ? { ...meta, slot_window_start: undefined } : meta;
 }
 
+function batchDeferredExpectSchedule(meta) {
+  const date = dateOnlyString(meta?.slot_scheduled_date);
+  if (!date) return null;
+  if (meta?.promise_level === 'day') return { date };
+  const start = meta?.slot_window_start ? String(meta.slot_window_start).slice(0, 5) : null;
+  return start ? { date, windowStart: start } : { date };
+}
+
 // A queued DAY-ONLY body (GATE_DAY_ONLY_PROMISE, queueHeldNoticeContacts stores promise_level 'day' with it) is
 // revalidated at replay time through the same chokepoint a bounce recovery uses (appointment-reminders.js
 // revalidateDelayedDaySend): a promise newer than the original send (the 24-hour text delivered the window) supersedes it,
@@ -1985,6 +2025,25 @@ async function dayPromiseStillValid(meta) {
     return { eligible: false, reason: verdict === 'suppress' ? 'day-promise-superseded' : 'day-promise-no-longer-valid' };
   } catch (err) {
     return failClosed('notice-contact-day-promise', meta.scheduled_service_id, err);
+  }
+}
+
+async function pickHandoffStillPending(serviceId) {
+  try {
+    const row = await db('scheduled_services')
+      .where({ id: serviceId })
+      .first('window_start', 'customer_pick_by');
+    if (!row) return { eligible: false, reason: 'service-missing' };
+    if (row.window_start != null || !row.customer_pick_by) {
+      return { eligible: false, reason: 'pick-handoff-settled' };
+    }
+    const pickByMs = Date.parse(row.customer_pick_by);
+    if (Number.isFinite(pickByMs) && pickByMs <= Date.now()) {
+      return { eligible: false, reason: 'pick-handoff-expired' };
+    }
+    return { eligible: true };
+  } catch (err) {
+    return failClosed('rain-out-batch', serviceId, err);
   }
 }
 

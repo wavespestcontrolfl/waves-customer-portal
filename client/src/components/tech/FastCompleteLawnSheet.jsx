@@ -110,7 +110,8 @@ import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
-import FastCompleteWrapUp, { useWrapUp } from './FastCompleteWrapUp';
+import { useWrapUp } from './FastCompleteWrapUp';
+import { CollapsibleExtras, CollapsibleWrapUp, LAWN_STARTER_NOTES, NoteStarterChips, StopClockBadge } from './FastCompleteSpeedParts';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
@@ -2118,9 +2119,13 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
       <div className="tech-visit-body" {...picker.coverProps}>
         <CustomerContact service={service} visit={ctx.visit} request={request} />
         <SheetAccessCodes service={service} />
-        <TimeOnSite since={service?.onSiteAt} />
+        <div className="tech-visit-section-head">
+          <TimeOnSite since={service?.onSiteAt} />
+          <StopClockBadge service={service} standardMinutes={20} />
+        </div>
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
         <fieldset className="tech-visit-form" disabled={locked}>
+          <NoteStarterChips chips={LAWN_STARTER_NOTES} note={form.note} locked={locked} onChange={(value) => setField('note', value)} />
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <section className="tech-visit-choice-section">
             <div className="tech-visit-section-head">
@@ -2173,33 +2178,35 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
             </ChoiceSection>
           )}
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => setField('customerHome', value)} />
-          {tipsAvailable && (
-            <TipSection
-              quiet
-              library={tips}
-              tipId={form.tipId}
-              customTip={form.customTip}
-              locked={locked}
-              onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-              onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
-              mic={{ serviceId: service?.id, onPendingChange: dictating.tip }}
-            />
-          )}
-          {blog.available && (
-            <BlogPostSection quiet search={blog.search} value={form.blogPost} locked={locked} onChange={(post) => setField('blogPost', post)} />
-          )}
-          {service.traceEligible !== false && (
-            <section className="tech-visit-choice-section" aria-label="Treatment zone map">
-              <div className="tech-visit-section-head">
-                <h3 className="tech-visit-section-title">Treatment zone map</h3>
-                {traced && <span className="tech-visit-muted">Saved</span>}
-              </div>
-              <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked || dictationPending} onClick={openTracer}>
-                {traced ? 'Change the treated lawn outline' : 'Outline the treated lawn'}
-              </Button>
-            </section>
-          )}
-          <FastCompleteWrapUp wrapUp={wrapUp} />
+          <CollapsibleExtras title="Tip, blog & zone map" summary="Optional tip, blog & zone map" activeValues={[form.tipId, form.customTip, form.blogPost, traced]} locked={locked} busy={dictationPending}>
+            {tipsAvailable && (
+              <TipSection
+                quiet
+                library={tips}
+                tipId={form.tipId}
+                customTip={form.customTip}
+                locked={locked}
+                onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
+                onCustom={(value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId }))}
+                mic={{ serviceId: service?.id, onPendingChange: dictating.tip }}
+              />
+            )}
+            {blog.available && (
+              <BlogPostSection quiet search={blog.search} value={form.blogPost} locked={locked} onChange={(post) => setField('blogPost', post)} />
+            )}
+            {service.traceEligible !== false && (
+              <section className="tech-visit-choice-section" aria-label="Treatment zone map">
+                <div className="tech-visit-section-head">
+                  <h3 className="tech-visit-section-title">Treatment zone map</h3>
+                  {traced && <span className="tech-visit-muted">Saved</span>}
+                </div>
+                <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked || dictationPending} onClick={openTracer}>
+                  {traced ? 'Change the treated lawn outline' : 'Outline the treated lawn'}
+                </Button>
+              </section>
+            )}
+          </CollapsibleExtras>
+          <CollapsibleWrapUp wrapUp={wrapUp} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
       </div>

@@ -6,17 +6,21 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PublicBookingPage from './PublicBookingPage';
 
-vi.mock('../components/AddressAutocomplete', () => ({
-  default: ({ value, onChange, onSelect, placeholder }) => (
-    <>
-      <input aria-label="Service address" value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
-      <button type="button" onClick={() => onSelect?.({
-        line1: '123 Main St', line2: 'Apt A', formatted: '123 Main St Apt A, Sarasota, FL 34236',
-        city: 'Sarasota', state: 'FL', zip: '34236', lat: 27.34, lng: -82.53,
-      })}>Choose address with Apt A</button>
-    </>
-  ),
-}));
+vi.mock('../components/AddressAutocomplete', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    default: ({ value, onChange, onSelect, placeholder }) => (
+      <>
+        <input aria-label="Service address" value={value} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
+        <button type="button" onClick={() => onSelect?.({
+          line1: '123 Main St', line2: 'Apt A', formatted: '123 Main St Apt A, Sarasota, FL 34236',
+          city: 'Sarasota', state: 'FL', zip: '34236', lat: 27.34, lng: -82.53,
+        })}>Choose address with Apt A</button>
+      </>
+    ),
+  };
+});
 vi.mock('../components/brand', async (importOriginal) => ({ ...(await importOriginal()), WavesShell: ({ children }) => <div>{children}</div> }));
 vi.mock('../components/BrandFooter', () => ({ default: () => null }));
 vi.mock('../components/booking/WavesAIScheduleSearch', () => ({

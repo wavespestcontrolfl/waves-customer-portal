@@ -195,12 +195,13 @@ it('keeps a reopened draft open when a cancelled booking finishes in the backgro
   await waitFor(() => expect(setOpenCreateHandler).toHaveBeenCalled());
 
   act(() => setOpenCreateHandler.mock.calls.at(-1)[0]());
+  await waitFor(() => expect(appointmentModalState.props).not.toBeNull());
   const firstOnCreated = appointmentModalState.props.onCreated;
   act(() => appointmentModalState.props.onClose());
   fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
   await screen.findByText(/Next day/);
   act(() => setOpenCreateHandler.mock.calls.at(-1)[0]());
-  expect(screen.getByRole('dialog')).toHaveTextContent('2026-10-01');
+  expect(await screen.findByRole('dialog')).toHaveTextContent('2026-10-01');
 
   act(() => firstOnCreated({ id: 'created' }, { background: true }));
   expect(screen.getByRole('dialog')).toHaveTextContent('2026-10-01');

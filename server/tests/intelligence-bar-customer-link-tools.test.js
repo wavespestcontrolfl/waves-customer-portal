@@ -141,6 +141,25 @@ describe('search_quick_links', () => {
       .toEqual(['Portal login', 'App Store (iPhone)']);
   });
 
+  test('member self-booking quick links ride under booking with the same url and clause as the composers\' sheet', async () => {
+    const result = await executeCustomerLinkTool('search_quick_links', { category: 'booking' }, { isAdmin: true });
+    expect(result.links.map((l) => l.name)).toEqual([
+      'Member self-booking (all services)',
+      'Member book — Rodent',
+      'Member book — Pest Control',
+      'Member book — Lawn Care',
+      'Member book — Mosquito',
+      'Member book — Termite',
+    ]);
+    const clientSource = require('fs').readFileSync(require('path').join(__dirname, '../../client/src/lib/composerLinks.js'), 'utf8');
+    for (const link of result.links) {
+      expect(clientSource).toContain(`url: "${link.url.replace(/^https:\/\//, '')}"`);
+      expect(clientSource).toContain(`clause: "${link.line.split(': https://')[0]}"`);
+    }
+    const rodent = await executeCustomerLinkTool('search_quick_links', { query: 'rodent' }, { isAdmin: true });
+    expect(rodent.links.map((l) => l.url)).toEqual(['https://portal.wavespestcontrol.com/book?service=rodent']);
+  });
+
   test('an unreadable library is a plain error, never a throw', async () => {
     linkLibrary.listLinks.mockRejectedValue(new Error('db down'));
     expect(await executeCustomerLinkTool('search_quick_links', { query: 'app' }, { isAdmin: true })).toEqual({ error: expect.stringMatching(/Quick Links library/) });

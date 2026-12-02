@@ -701,6 +701,17 @@ async function processSingleCallEstimate({ database, estimate, config, now, send
     sendEstimateNow,
   });
   results[outcome] += 1;
+  if (outcome === 'sent' || outcome === 'failed') {
+    await require('../agent-control/auto-run-recorder').recordAutonomousRun({
+      workflowId: 'call_estimate_auto_send',
+      sourceRunId: `call-est:${estimate.id}`,
+      idempotencyKey: `call-est:${estimate.id}`,
+      result: outcome === 'sent' ? 'succeeded' : 'errored',
+      disposition: outcome === 'sent' ? 'applied' : 'rejected',
+      summary: `Call-promised quote ${outcome} (${estimate.id})`,
+      link: `/admin/estimates?estimateId=${estimate.id}`,
+    });
+  }
 }
 
 async function processCallEstimateAutoSendBatch({

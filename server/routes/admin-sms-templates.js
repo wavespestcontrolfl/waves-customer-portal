@@ -502,6 +502,10 @@ router.isTemplateActive = async function(messageType, { database = db, requireRo
   } catch { return !requireRow; }
 };
 
+const notifyInactiveTemplate = (opts) => {
+  if (typeof opts?.onInactive === 'function') opts.onInactive();
+};
+
 // Get template body by key (returns null if disabled)
 router.getTemplate = async function(templateKey, vars = {}, context = {}, opts = {}) {
   const audit = opts.audit === false ? () => {} : auditSmsTemplateIssue;
@@ -529,6 +533,7 @@ router.getTemplate = async function(templateKey, vars = {}, context = {}, opts =
       // skip the send silently instead of flooding the template-issues feed
       // (owner directive 2026-07-06). missing/unresolved/render errors below
       // still audit because those ARE defects.
+      notifyInactiveTemplate(opts);
       return null;
     }
     // opts.noVariants: callers whose flow contracts on ONE exact body (the

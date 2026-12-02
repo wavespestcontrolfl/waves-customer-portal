@@ -812,6 +812,9 @@ async function supersedeUnmatchedRow(trx, rowId, values) {
     // money fields: the row keeps the bank wording it had.
     original_description: values.original_description !== undefined ? values.original_description : (old.original_description || null),
     suggestion: Object.keys(carried).length ? carried : null,
+    // Keep original first-seen timestamp across replacements so description/amount
+    // corrections never re-enter the 24h daily spend digest on a later day.
+    ...(old.created_at ? { created_at: old.created_at } : {}),
   }).returning(['id']);
   return row.id;
 }

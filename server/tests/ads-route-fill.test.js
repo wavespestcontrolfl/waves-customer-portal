@@ -5,11 +5,14 @@
 // count a change that would empty a campaign's location list.
 
 jest.mock('../services/logger', () => ({ error: jest.fn(), warn: jest.fn(), info: jest.fn() }));
+const mockRaiseAdminAlert = jest.fn(async () => ({ id: 'alert-1' }));
+jest.mock('../services/admin-alert-compose', () => ({ raiseAdminAlert: mockRaiseAdminAlert }));
 
 const mockBuild = jest.fn();
 const mockLoadInput = jest.fn();
 jest.mock('../services/ads/route-areas', () => ({
   LINES: { pest: 'general', lawn: 'lawn' },
+  CORE_CORRIDOR_AREAS: ['bradenton_west', 'north_river', 'ranch', 'sarasota', 'university'],
   buildRouteAreas: mockBuild,
   loadRouteAreasInput: mockLoadInput,
 }));
@@ -53,7 +56,17 @@ const group = (id) => ({ resourceName: `customers/1/campaignCriteria/9~${id}`, t
 const shows = (targets, over = {}) => ({ search: true, presenceOnly: true, targets, ...over });
 
 /** A knex stand-in: ad_campaigns rows, a system_settings store, and a transaction that rolls back on a throw. */
-function fakeConn({ campaigns = [campaign()], settings = {}, failKey = null } = {}) {
+function fakeConn({
+  campaigns = [campaign()],
+  settings = {},
+  failKey = null,
+  spendRows = [],
+  attrRows = [],
+  leadRows = [],
+  customerRows = [],
+  invoiceRows = [],
+  failSpend = false,
+} = {}) {
   const store = { ...settings };
   const state = { tables: [], filters: [] };
   const table = (target) => (name) => {
@@ -63,6 +76,29 @@ function fakeConn({ campaigns = [campaign()], settings = {}, failKey = null } = 
         where: (col, v) => { state.filters.push([col, v]); return b; },
         then: (resolve, reject) => Promise.resolve(campaigns).then(resolve, reject),
       };
+      return b;
+    }
+    if (name === 'ad_performance_daily') {
+      const b = {
+        where: () => b,
+        select: () => (failSpend ? Promise.reject(new Error('spend read failed')) : Promise.resolve(spendRows)),
+      };
+      return b;
+    }
+    if (name === 'ad_service_attribution') {
+      const b = { where: () => b, select: () => Promise.resolve(attrRows) };
+      return b;
+    }
+    if (name === 'leads') {
+      const b = { whereIn: () => b, whereNull: () => b, select: () => Promise.resolve(leadRows) };
+      return b;
+    }
+    if (name === 'customers') {
+      const b = { whereIn: () => b, select: () => Promise.resolve(customerRows) };
+      return b;
+    }
+    if (name === 'invoices') {
+      const b = { whereIn: () => b, where: () => b, select: () => Promise.resolve(invoiceRows) };
       return b;
     }
     if (name === 'system_settings') {
@@ -416,5 +452,144 @@ describe('recordRouteFill (the cron step)', () => {
     expect(logger.error).toHaveBeenCalledWith('[ads-route-fill] tick 2026-11-23T10: Waves Fill - Pest (route): Google did not answer the location read');
     expect(logger.error).toHaveBeenCalledWith('[ads-route-fill] tick 2026-11-23T10: the run was not saved: write refused');
     expect(store).toEqual({});
+  });
+});
+
+describe('two-phase Route Fill 38/44 ruling and guards', () => {
+  test('Phase 1 (<38 weekly stops) holds static Core Corridor ZIPs', () => {
+    const rec = {
+      ...record(),
+      core_corridor_zips: ['34201', '34202', '34211'],
+      pest_route_fill_window: {
+        workdays: ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'],
+        weekly_stops: 24,
+        open_day_zips: ['34202'],
+        open_day_areas: ['ranch'],
+      },
+    };
+    expect(routeFill.decideLine(rec, 'pest')).toMatchObject({
+      line: 'pest',
+      budget_mode: 'base',
+      phase: 'core_corridor',
+      weekly_stops: 24,
+      zips: ['34201', '34202', '34211'],
+    });
+
+    const unstaffed = {
+      ...rec,
+      pest_route_fill_window: { ...rec.pest_route_fill_window, has_open_staffed_day: false },
+    };
+    expect(routeFill.decideLine(unstaffed, 'pest')).toMatchObject({
+      line: 'pest',
+      budget_mode: 'stop',
+      phase: 'unscheduled',
+      zips: [],
+    });
+  });
+
+  test('Phase 2 (38..43 weekly stops) uses 4-workday open_day_zips', () => {
+    const rec = {
+      ...record(),
+      core_corridor_zips: ['34201', '34202', '34211'],
+      pest_route_fill_window: {
+        workdays: ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'],
+        weekly_stops: 39,
+        open_day_zips: ['34202', '34211'],
+        open_day_areas: ['ranch'],
+      },
+    };
+    expect(routeFill.decideLine(rec, 'pest')).toMatchObject({
+      line: 'pest',
+      budget_mode: 'base',
+      phase: 'dynamic_zips',
+      weekly_stops: 39,
+      zips: ['34202', '34211'],
+      areas: ['ranch'],
+    });
+  });
+
+  test('Floor (>=44 weekly stops) drops to stop mode', () => {
+    const rec = {
+      ...record(),
+      core_corridor_zips: ['34201', '34202', '34211'],
+      pest_route_fill_window: {
+        workdays: ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'],
+        weekly_stops: 44,
+        open_day_zips: [],
+        open_day_areas: [],
+      },
+    };
+    expect(routeFill.decideLine(rec, 'pest')).toMatchObject({
+      line: 'pest',
+      budget_mode: 'stop',
+      phase: 'floor',
+      weekly_stops: 44,
+      zips: [],
+    });
+  });
+
+  test('Maximize Clicks CPC cap missing or above $15 fails pre-flight; <= $15 passes', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValueOnce(shows([], { biddingStrategyType: 'TARGET_SPEND', cpcBidCeilingDollars: 18 }));
+    const over = await routeFill.recordRun({ now: NOW, conn: fakeConn().conn });
+    expect(entryOf(over, 'c-pest')).toMatchObject({
+      budget_mode: null,
+      targets: { ok: false, error: 'the campaign Maximize Clicks CPC cap is missing or above $15: set it in Google Ads' },
+    });
+
+    mockGoogle.readCampaignGeoTargets.mockResolvedValueOnce(shows([], { biddingStrategyType: 'TARGET_SPEND', cpcBidCeilingDollars: null }));
+    const missing = await routeFill.recordRun({ now: NOW, conn: fakeConn().conn });
+    expect(entryOf(missing, 'c-pest')).toMatchObject({
+      budget_mode: null,
+      targets: { ok: false, error: 'the campaign Maximize Clicks CPC cap is missing or above $15: set it in Google Ads' },
+    });
+
+    mockGoogle.readCampaignGeoTargets.mockResolvedValueOnce(shows([], { biddingStrategyType: 'TARGET_SPEND', cpcBidCeilingDollars: 15 }));
+    const ok = await routeFill.recordRun({ now: NOW, conn: fakeConn().conn });
+    expect(entryOf(ok, 'c-pest')).toMatchObject({ budget_mode: 'base', targets: { ok: true } });
+  });
+
+  test('CPA guard excludes name-only internal test contacts and repeat bookings, and stays silent in shadow mode', async () => {
+    const { conn } = fakeConn({
+      spendRows: [{ cost: '850.00' }],
+      attrRows: [
+        // Name-only internal test contact ("Adam Martinez")
+        { customer_id: 'cust-test', lead_id: 'lead-1', lead_date: '2026-11-10', self_booked_appointment_id: null },
+        // Soft-deleted lead even when customer_id is already populated
+        { customer_id: 'cust-deleted-lead', lead_id: 'lead-deleted', lead_date: '2026-11-10', self_booked_appointment_id: null },
+        // Reassigned lead: attribution snapshot points to a paid account, but lead now points to an unpaid customer
+        { customer_id: 'cust-old-paid', lead_id: 'lead-reassigned', lead_date: '2026-11-10', self_booked_appointment_id: null },
+        // Repeat self-booking with gclid and no lead_id
+        { customer_id: 'cust-repeat', lead_id: null, lead_date: '2026-11-11', self_booked_appointment_id: 'appt-1', gclid: 'gclid-1' },
+        // Prior customer organic repeat self-booking
+        { customer_id: 'cust-old', lead_id: null, lead_date: '2026-11-12', self_booked_appointment_id: 'appt-2' },
+      ],
+      leadRows: [
+        { id: 'lead-1', customer_id: 'cust-test', deleted_at: null },
+        { id: 'lead-deleted', customer_id: 'cust-deleted-lead', deleted_at: '2026-11-11T00:00:00Z' },
+        { id: 'lead-reassigned', customer_id: 'cust-reassigned-unpaid', deleted_at: null },
+      ],
+      customerRows: [
+        { id: 'cust-test', first_name: 'Adam', last_name: 'Martinez', phone: '+19415550111', email: 'test@example.com', created_at: '2026-11-10T10:00:00Z' },
+        { id: 'cust-deleted-lead', first_name: 'Deleted', last_name: 'Lead', phone: '+19415550114', email: 'del@example.com', created_at: '2026-11-10T10:00:00Z' },
+        { id: 'cust-old-paid', first_name: 'Former', last_name: 'Account', phone: '+19415550115', email: 'oldpaid@example.com', created_at: '2026-11-10T10:00:00Z' },
+        { id: 'cust-reassigned-unpaid', first_name: 'Real', last_name: 'Lead', phone: '+19415550116', email: 'real@example.com', created_at: '2026-11-10T10:00:00Z' },
+        { id: 'cust-repeat', first_name: 'Existing', last_name: 'Client', phone: '+19415550112', email: 'ex@example.com', created_at: '2026-11-11T10:00:00Z' },
+        { id: 'cust-old', first_name: 'Older', last_name: 'Client', phone: '+19415550113', email: 'old@example.com', created_at: '2026-06-01T10:00:00Z' },
+      ],
+      invoiceRows: [
+        { customer_id: 'cust-test', paid_at: '2026-11-11T15:00:00Z', created_at: '2026-11-11T15:00:00Z' },
+        { customer_id: 'cust-deleted-lead', paid_at: '2026-11-11T15:00:00Z', created_at: '2026-11-11T15:00:00Z' },
+        { customer_id: 'cust-old-paid', paid_at: '2026-11-11T15:00:00Z', created_at: '2026-11-11T15:00:00Z' },
+        { customer_id: 'cust-repeat', paid_at: '2026-11-12T15:00:00Z', created_at: '2026-11-12T15:00:00Z' },
+        { customer_id: 'cust-old', paid_at: '2026-11-13T15:00:00Z', created_at: '2026-11-13T15:00:00Z' },
+      ],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+    expect(entryOf(out, 'c-pest')).toMatchObject({
+      budget_mode: 'stop',
+      zips: [],
+      cpa_guard: { tripped: true, spend: 850, wonCustomers: 0, costPerWon: null },
+    });
+    expect(mockRaiseAdminAlert).not.toHaveBeenCalled();
   });
 });

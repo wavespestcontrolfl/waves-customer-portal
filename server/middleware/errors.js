@@ -150,8 +150,31 @@ function notFoundBody(req) {
   return { error: `Route not found: ${req.method} ${full}` };
 }
 
+// Sentry Express error-handler filter: client input errors (Joi 400s,
+// operational 4xxs, explicit 4xx status errors) are handled by errorHandler
+// and should not page Sentry as server crashes.
+function shouldCaptureSentryError(err) {
+  if (!err) return false;
+  if (err.isJoi) return false;
+  if (err.isOperational) {
+    const status = Number(err.statusCode || err.status || 400);
+    return status >= 500;
+  }
+  const status = Number(err.status ?? err.statusCode);
+  if (Number.isFinite(status) && status >= 400 && status < 500) return false;
+  return true;
+}
+
 function notFound(req, res) {
   res.status(404).json(notFoundBody(req));
 }
 
-module.exports = { errorHandler, uploadHangUp, isUploadHangUp, notFound, notFoundBody, redactSensitiveBody };
+module.exports = {
+  errorHandler,
+  uploadHangUp,
+  isUploadHangUp,
+  shouldCaptureSentryError,
+  notFound,
+  notFoundBody,
+  redactSensitiveBody,
+};

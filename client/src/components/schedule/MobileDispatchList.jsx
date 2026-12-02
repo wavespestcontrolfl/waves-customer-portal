@@ -11,8 +11,6 @@
 // against America/New_York — the business is in SW Florida. No UTC.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, MapPin, ShieldCheck } from 'lucide-react';
-import WavesMark from '../brand/WavesMark';
 import { Badge } from '../ui';
 import { serviceColor } from '../../lib/service-colors';
 import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib/timezone';
@@ -25,6 +23,7 @@ import { formatTimeWindow } from './timeWindow';
 import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
 import { paidReportNotSent } from './visitInvoice';
 import { directionsHref } from '../../lib/directionsHref';
+import { customerMessageHref } from './customerMessageHref';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -220,19 +219,39 @@ function dayDriveLabel(services) {
   return h ? `~${h}h ${m}m` : `~${m}m`;
 }
 
-// The word under a card button's icon.
+// One-word label for a stop card action button.
 function ButtonLabel({ children }) {
   return <span className="block max-w-full text-center leading-tight" style={{ fontSize: 14 }}>{children}</span>;
 }
 
-function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, owesCompletion, technicians = [], canAssign = true, onQuickAction, onRefresh }) {
+function MessageStopButton({ service, onMessage, requireCustomerId, className, style }) {
+  if (!onMessage || !customerMessageHref(service, { requireCustomerId })) return null;
+  const label = String(service?.customerName || '').trim();
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onMessage(service);
+      }}
+      className={className}
+      style={style}
+      title="Message customer"
+      aria-label={label ? `Message ${label}` : 'Message customer'}
+    >
+      <ButtonLabel>Message</ButtonLabel>
+    </button>
+  );
+}
+
+function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians = [], canAssign = true, onQuickAction, onRefresh }) {
   const name = String(service.customerName || '').trim();
   const customerMissing = !name;
   const needsAttention =
     service.status === 'skipped' || !service.technicianId || customerMissing;
 
   const accent = needsAttention
-    ? '#C0392B'
+    ? '#C8312F'
     : service.status === 'completed'
     ? '#A1A1AA'
     : serviceColor(service.serviceType).bg;
@@ -274,18 +293,25 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
     Boolean(service.customerId || service.customer_id);
   const showEnRoute = Boolean(onEnRoute) && canMarkEnRoute(service);
   const showNavigate = Boolean(service.address);
+  const showMessage = Boolean(onMessage && customerMessageHref(service, { requireCustomerId: !canAssign }));
   // Only admins with a technician list can reassign stops (P1-10: prevents
   // Tech #2 from seeing a primary Tech picker that 403s on select).
   const canAssignTechnician = Boolean(canAssign && technicians?.length);
-  const hasActions =
-    canAssignTechnician || showProtocol || showAudit || showEnRoute || showNavigate;
+  const hasActions = [
+    canAssignTechnician,
+    showProtocol,
+    showAudit,
+    showEnRoute,
+    showMessage,
+    showNavigate,
+  ].some(Boolean);
 
-  // Icon over a one-word label (owner 2026-10-05), so a new tech can tell
-  // the buttons apart.
   const actionBtnClass =
-    'inline-flex flex-col items-center justify-center border-hairline border-solid border-zinc-300 rounded-xs text-zinc-700 bg-white hover:bg-zinc-50 active:bg-zinc-100 font-medium';
+    'inline-flex flex-col items-center justify-center border-hairline border-solid border-zinc-300 rounded-xs text-zinc-900 bg-white hover:bg-zinc-50 active:bg-zinc-100 font-bold u-focus-ring';
+  const messageBtnClass =
+    'inline-flex flex-col items-center justify-center border-hairline border-solid border-[#065A8C] rounded-xs text-[#065A8C] bg-white hover:bg-zinc-50 active:bg-zinc-100 font-bold u-focus-ring';
   const primaryBtnClass =
-    'inline-flex flex-col items-center justify-center border-hairline border-solid border-zinc-900 rounded-xs text-white bg-zinc-900 hover:bg-zinc-800 font-medium';
+    'inline-flex flex-col items-center justify-center border-hairline border-solid border-[#065A8C] rounded-xs text-white bg-[#065A8C] hover:bg-[#054A73] font-bold u-focus-ring';
   const btnStyle = { height: 56, gap: 2, flex: '1 1 72px', minWidth: 72 };
 
   return (
@@ -311,7 +337,7 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
           className="block w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring"
         >
           <span className="flex items-baseline gap-2 flex-wrap">
-            <span className={'font-medium ' + (done ? 'text-ink-tertiary' : 'text-zinc-900')} style={{ fontSize: 15 }}>
+            <span className={'font-bold ' + (done ? 'text-ink-tertiary' : 'text-zinc-900')} style={{ fontSize: 16 }}>
               {displayName}
             </span>
             {done && <Badge tone="neutral" density="comfortable">Done</Badge>}
@@ -329,7 +355,7 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
             )}
             {(service.prepaidAmount ?? service.checkoutPrepaidCredit) != null && Number(service.prepaidAmount ?? service.checkoutPrepaidCredit) > 0 && (
               <span
-                className="inline-flex items-center rounded-full uppercase tracking-label font-medium"
+                className="inline-flex items-center rounded-xs font-bold"
                 style={{
                   minHeight: 24,
                   padding: '2px 8px',
@@ -393,7 +419,7 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
                   className={primaryBtnClass}
                   style={{ ...btnStyle, fontSize: 14 }}
                   title={service.technicianName
-                    ? `${service.technicianName} — tap to reassign`
+                    ? `${service.technicianName}, tap to reassign`
                     : 'Assign technician'}
                   aria-label={service.technicianName
                     ? `Technician: ${service.technicianName}`
@@ -427,7 +453,6 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
                 title="Protocol"
                 aria-label="Protocol"
               >
-                <BookOpen size={16} strokeWidth={1.75} />
                 <ButtonLabel>Protocol</ButtonLabel>
               </button>
             )}
@@ -440,7 +465,6 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
                 title="View completion audit"
                 aria-label="View completion audit"
               >
-                <ShieldCheck size={16} strokeWidth={1.75} />
                 <ButtonLabel>Audit</ButtonLabel>
               </button>
             )}
@@ -453,10 +477,16 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
                 title="Tech En Route"
                 aria-label="Tech En Route"
               >
-                <WavesMark size={16} fill="#009CDE" title="Waves logo" />
                 <ButtonLabel>En route</ButtonLabel>
               </button>
             )}
+            <MessageStopButton
+              service={service}
+              onMessage={onMessage}
+              requireCustomerId={!canAssign}
+              className={messageBtnClass}
+              style={btnStyle}
+            />
             {showNavigate && (
               <a
                 href={directionsHref(service.address, service.gateWaypoint)}
@@ -468,7 +498,6 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
                 title="Open in Google Maps"
                 aria-label={`Open ${service.address} in Google Maps`}
               >
-                <MapPin size={16} strokeWidth={1.75} />
                 <ButtonLabel>Map</ButtonLabel>
               </a>
             )}
@@ -507,7 +536,7 @@ function OpenHourRow({ hour, onBook, free }) {
         aria-description={names.length ? `Free: ${names.join(', ')}` : undefined}
         title={names.length ? `Free: ${names.join(', ')}` : undefined}
       >
-        <span className="u-nums font-medium text-zinc-900" style={{ fontSize: 14, minWidth: 92 }}>
+        <span className="u-nums font-bold text-zinc-900" style={{ fontSize: 14, minWidth: 92 }}>
           {formatOpenRow(hour)}
         </span>
         {free && free.length > 0 && (
@@ -515,7 +544,7 @@ function OpenHourRow({ hour, onBook, free }) {
             {free.slice(0, 3).map((t) => (
               <span
                 key={t.id}
-                className="inline-flex items-center justify-center rounded-full bg-zinc-900 text-white font-medium u-nums"
+                className="inline-flex items-center justify-center rounded-xs bg-zinc-900 text-white font-bold u-nums"
                 style={{ minWidth: 28, height: 24, padding: '0 6px', fontSize: 14 }}
               >
                 {techInitials(t.name)}
@@ -525,7 +554,7 @@ function OpenHourRow({ hour, onBook, free }) {
           </span>
         )}
         <span className="text-ink-tertiary" style={{ fontSize: 14 }}>Open</span>
-        <span className="ml-auto font-medium text-ink-secondary" style={{ fontSize: 14 }}>+ Book</span>
+        <span className="ml-auto font-bold text-[#065A8C]" style={{ fontSize: 14 }}>+ Book</span>
       </button>
     </div>
   );
@@ -548,7 +577,7 @@ function withOpenHours(sorted, openHours) {
   return rows;
 }
 
-function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute, onProtocol, onViewAudit, owesCompletion, technicians, canAssign = true, onQuickAction, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
+function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onQuickAction, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
   const sorted = useMemo(() => sortByWindow(services || []), [services]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
@@ -596,7 +625,7 @@ function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute,
   return (
     <section>
       <header
-        className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 flex flex-wrap items-center justify-between u-nums font-medium text-zinc-900"
+        className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 flex flex-wrap items-center justify-between u-nums font-bold text-zinc-900"
         style={{ padding: '8px 14px', minHeight: 44, fontSize: 14, gap: 8 }}
       >
         {/* A week section names its day and carries that day's rain chance
@@ -605,7 +634,7 @@ function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute,
             with a forecast, like the stops (owner 2026-11-02), alert-red
             from 50%. */}
         <span className="flex items-center min-w-0" style={{ gap: 8 }}>
-          {weekDay && <span className="uppercase tracking-label">{headerLabel(dateStr)}</span>}
+          {weekDay && <span>{headerLabel(dateStr)}</span>}
           {weekDay && rainChance != null && (
             <span className={rainChance >= 50 ? 'text-alert-fg' : undefined} title={`${rainChance}% chance of rain`}>
               {rainChance}% rain
@@ -635,6 +664,7 @@ function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute,
             onEnRoute={onEnRoute}
             onProtocol={onProtocol}
             onViewAudit={onViewAudit}
+            onMessage={onMessage}
             owesCompletion={owesCompletion}
             technicians={technicians}
             canAssign={canAssign}
@@ -660,7 +690,7 @@ function DaySegment({ dateStr, services, weekDay, rainChance, onEdit, onEnRoute,
   );
 }
 
-export default function MobileDispatchList({ mode, date, services, refreshKey, onEdit, onEnRoute, onProtocol, onViewAudit, owesCompletion, technicians, canAssign = true, onQuickAction, onRefresh, onCreateSlot, bookingHours }) {
+export default function MobileDispatchList({ mode, date, services, refreshKey, onEdit, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onQuickAction, onRefresh, onCreateSlot, bookingHours }) {
   const [weekData, setWeekData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -720,6 +750,7 @@ export default function MobileDispatchList({ mode, date, services, refreshKey, o
           onEnRoute={onEnRoute ? handleEnRoute : undefined}
           onProtocol={onProtocol}
           onViewAudit={onViewAudit}
+          onMessage={onMessage}
           owesCompletion={owesCompletion}
           technicians={technicians}
           canAssign={canAssign}
@@ -735,7 +766,7 @@ export default function MobileDispatchList({ mode, date, services, refreshKey, o
   if (loading && !weekData) {
     return (
       <div className="py-10 text-center text-14 text-ink-secondary">
-        Loading week…
+        Loading week
       </div>
     );
   }
@@ -759,6 +790,7 @@ export default function MobileDispatchList({ mode, date, services, refreshKey, o
           onEnRoute={onEnRoute ? handleEnRoute : undefined}
           onProtocol={onProtocol}
           onViewAudit={onViewAudit}
+          onMessage={onMessage}
           owesCompletion={owesCompletion}
           technicians={technicians}
           canAssign={canAssign}

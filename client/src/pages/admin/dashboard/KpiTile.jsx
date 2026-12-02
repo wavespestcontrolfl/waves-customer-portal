@@ -5,7 +5,7 @@ import {
   KpiDivergingBar,
   KpiRing,
   Sparkline,
-} from "../../../components/dashboard/charts";
+} from "../../../components/dashboard/chartPrimitives";
 import { kpiTargetTone } from "@kpi-targets";
 import { resolveTargetDef } from "./kpi-targets";
 

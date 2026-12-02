@@ -331,19 +331,39 @@ const INVOICE_PROPERTY_SQL = `COALESCE(
     LEFT JOIN estimates se ON se.id = sfc.estimate_id WHERE sfc.invoice_id = invoices.id LIMIT 1),
   (SELECT pe.property_id FROM annual_prepay_terms apt JOIN estimates pe ON pe.id = apt.source_estimate_id
     WHERE apt.prepay_invoice_id = invoices.id LIMIT 1))`;
+// A Knex transaction pins a single pg client; run query thunks sequentially on
+// trx to avoid pg@9.0's concurrent client.query() deprecation warning while
+// keeping pool reads parallel.
+const isTxConn = (conn) => Boolean(conn && conn.isTransaction);
+async function runQueries(conn, thunks) {
+  if (!isTxConn(conn)) return Promise.all(thunks.map((fn) => fn()));
+  const out = [];
+  for (const fn of thunks) out.push(await fn());
+  return out;
+}
+async function runQueriesSettled(conn, thunks) {
+  if (!isTxConn(conn)) return Promise.allSettled(thunks.map((fn) => fn()));
+  const out = [];
+  for (const fn of thunks) {
+    try { out.push({ status: 'fulfilled', value: await fn() }); }
+    catch (reason) { out.push({ status: 'rejected', reason }); }
+  }
+  return out;
+}
+
 // A payer-billed invoice (payer_id set) went to the payer, not to the
 // customer the promise was made to, so it is never evidence here (the same
 // rule as the payment leg's invoices, payer_id IS NULL).
-const invoiceRecords = (conn, customerId, after, now, scopedProperty) => Promise.all([
-  conn('invoices').where({ customer_id: customerId }).whereNull('payer_id')
+const invoiceRecords = (conn, customerId, after, now, scopedProperty) => runQueries(conn, [
+  () => conn('invoices').where({ customer_id: customerId }).whereNull('payer_id')
     .where('sent_at', '>', after).where('sent_at', '<=', now).orderBy('sent_at', 'desc').limit(LIMIT + 1)
     .select('id', 'status', 'sent_at', 'title', 'service_type', 'scheduled_service_id', 'invoice_number', 'total', 'line_items',
       conn.raw('EXISTS (SELECT 1 FROM annual_prepay_terms apt WHERE apt.prepay_invoice_id = invoices.id) AS annual_prepay'),
       conn.raw(`${INVOICE_PROPERTY_SQL} AS property_id`)),
-  scopedProperty
+  () => (scopedProperty
     ? conn('customer_properties').where({ customer_id: customerId }).limit(2).pluck('id')
       .then((ids) => (ids.length === 1 && ids[0] === scopedProperty ? scopedProperty : null))
-    : null,
+    : null),
 ]).then(([rows, soleProperty]) => rows.map(({ line_items: lineItems, annual_prepay: annualPrepay, ...row }) => ({ ...row,
   property_id: row.property_id || soleProperty,
   text: invoiceText({ ...row, line_items: lineItems, annual_prepay: annualPrepay }) })));
@@ -360,7 +380,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
   const sources = {
     // codex #4331 P2 (structural pass): an unresolved review-ask reservation
     // must not read as fulfillment evidence for an unrelated commitment.
-    sms: excludeUnresolvedSendReservations(conn('sms_log').where({ customer_id: customerId, direction: 'outbound' }))
+    sms: () => excludeUnresolvedSendReservations(conn('sms_log').where({ customer_id: customerId, direction: 'outbound' }))
       .modify(toPeer)
       .where('created_at', '>', after).where('created_at', '<=', now).orderBy('created_at', 'desc').limit(LIMIT + 1)
       .select('id', 'status', 'message_type', 'message_body', 'created_at', 'from_phone',
@@ -378,7 +398,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         // property: a later property switch must not re-scope a delivered
         // notice (Codex #4816 r49). Null when the sender stamped none.
         conn.raw("sms_log.metadata->>'property_id' as linked_property_id")),
-    call: (async () => {
+    call: async () => {
       // A text call-back ask also reads the calls in that a person answered
       // (textCallbackAsk). Every other ask reads outbound calls only, with
       // exactly the fields it read before, so its evidence hash is unchanged.
@@ -422,8 +442,8 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
       // card attempt its mark: every other row keeps exactly its old fields.
       return callIn ? rows.map(({ direction, answered_by: answeredBy, card_attempt: card, ...row }) => ({ ...row,
         ...(direction === 'inbound' ? { direction, answered_by: answeredBy } : {}), ...(card ? { card_attempt: true } : {}) })) : rows;
-    })(),
-    email: conn('emails').where({ customer_id: customerId }).where('received_at', '>', after)
+    },
+    email: () => conn('emails').where({ customer_id: customerId }).where('received_at', '>', after)
       .where('received_at', '<=', now).orderBy('received_at', 'desc').limit(LIMIT + 1)
       .select('id', 'label_ids', 'body_text', 'subject', 'has_attachments', 'received_at'),
     // A Gmail SENT row (a person's reply, never an automated send — see
@@ -438,7 +458,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
     // header value, never a bare address); emailCustomerLink is
     // still the authoritative check below, so an ambiguous thread, or a
     // substring hit that does not truly resolve, never counts.
-    email_reply: (async () => {
+    email_reply: async () => {
       // Dark until the email lane is live: with its gate off (or no
       // activation time), staff Gmail sends are no evidence for anything,
       // so the live SMS lane behaves exactly as before; once on, only sends
@@ -468,7 +488,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         // older valid reply, and raw overflow is reported as truncation.
         .orderBy('er.received_at', 'desc').limit(EMAIL_REPLY_RAW_LIMIT + 1)
         .select('er.id', 'er.gmail_thread_id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.body_text', 'er.body_html', 'er.subject', 'er.received_at');
-      const resolved = await Promise.all(candidates.map(async (row) => ({
+      const resolved = await runQueries(conn, candidates.map((row) => async () => ({
         row, linkedCustomerId: (await emailCustomerLink(conn, row)).customerId,
       })));
       // The same quote/signature strip intake uses: a reply's own words are
@@ -491,10 +511,10 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
       }
       rows.truncated = candidates.length > EMAIL_REPLY_RAW_LIMIT || rows.length > LIMIT;
       return rows;
-    })(),
+    },
     // Unowned commercial proposals are sent to the lead, not the customer
     // row; their delivery emails are reached through the estimate they name.
-    email_delivery: conn('email_messages').where(function addressee() {
+    email_delivery: () => conn('email_messages').where(function addressee() {
       this.where({ recipient_type: 'customer', recipient_id: customerId })
         .orWhereIn('trigger_event_id', conn('estimates').modify((q) => whereEstimateCustomerOwnership(q, customerId))
           .select(conn.raw("'estimate_delivery:' || id")));
@@ -504,7 +524,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
           .orWhere((q) => q.where('delivered_at', '>', after).where('delivered_at', '<=', now));
       }).orderByRaw('COALESCE(delivered_at, sent_at) DESC').limit(LIMIT + 1)
       .select('id', 'status', 'trigger_event_id', 'recipient_type', 'recipient_id', 'recipient_email_snapshot', 'text_snapshot', 'subject_snapshot', 'sent_at', 'delivered_at', 'opened_at', 'clicked_at', 'bounced_at', 'created_at'),
-    estimate: conn('estimates').modify((q) => whereEstimateCustomerOwnership(q, customerId))
+    estimate: () => conn('estimates').modify((q) => whereEstimateCustomerOwnership(q, customerId))
       // GATE_PROMISE_RECORD_EVIDENCE: an estimate the customer accepted after
       // the ask also counts for a send_estimate ask, sent before it or not.
       .modify((q) => (extendedEvidence(commitment) && commitment.kind === 'send_estimate'
@@ -516,11 +536,11 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         })
         : handedOffWithin(q, after, now))).orderByRaw(handoffOrder(conn, after, now)).limit(LIMIT + 1)
       .select(...HANDOFF_COLS(conn), 'property_id', 'service_interest', 'address'),
-    invoice: extendedEvidence(commitment) && staffPromise(commitment)
+    invoice: () => (extendedEvidence(commitment) && staffPromise(commitment)
       ? invoiceRecords(conn, customerId, after, now, commitment.sms_context?.property_id || null)
       : conn('invoices').where({ customer_id: customerId }).where('sent_at', '>', after)
         .where('sent_at', '<=', now).orderBy('sent_at', 'desc').limit(LIMIT + 1)
-        .select('id', 'status', 'sent_at', 'title', 'service_type', 'scheduled_service_id'),
+        .select('id', 'status', 'sent_at', 'title', 'service_type', 'scheduled_service_id')),
     // R2 (owner ruling 2026-09-25): a payment question is answered by money
     // actually landing, not by a staff reply — a settled payment toward one
     // of the customer's invoices, money tied to no invoice, or a received
@@ -532,7 +552,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
     // P1, payment-row lock order; Codex round 1 #4996: P1-A manual-payment
     // linkage, P1-C settlement time, P2 exact-match preference, P2 estimate
     // deposits).
-    payment: (() => {
+    payment: () => {
       // How a paid `payments` row settled (not merely created) after the
       // request is tied to an invoice — exact metadata naming it, OR the one
       // durable link a manually recorded self-pay settlement leaves (below),
@@ -577,11 +597,11 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
       // property being added or moved to the customer waits on (its foreign
       // key), so this cannot change under a close (Codex #4996 r11).
       const scopedProperty = commitment.sms_context?.property_id || null;
-      const onlyProperty = scopedProperty
+      const loadOnlyProperty = () => (scopedProperty
         ? conn('customer_properties').where({ customer_id: customerId }).limit(2).pluck('id')
           .then((ids) => (ids.length === 1 && ids[0] === scopedProperty ? scopedProperty : null))
-        : null;
-      return Promise.all([
+        : null);
+      return runQueries(conn, [
         // Every settled payment toward one of this customer's invoices, one
         // record each: two installments after the question are two answers,
         // never one kept and one dropped (pre-push audit); paid in full or
@@ -600,7 +620,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         // the row names first, then the manual stamp, then a shared
         // PaymentIntent. A metadata key the row lacks compares as NULL, which
         // DESC would sort first, so each link ranks as true or false.
-        conn.select('*').from(conn('payments as p')
+        () => conn.select('*').from(conn('payments as p')
           .joinRaw(`JOIN invoices pinv ON pinv.customer_id = p.customer_id AND pinv.payer_id IS NULL
             AND (${exactMatchSql} OR ${manualMatchSql} OR ${sharedPiSql})`)
           .leftJoin('scheduled_services as pinv_visit', 'pinv_visit.id', 'pinv.scheduled_service_id')
@@ -647,7 +667,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         // Never a row the invoice leg claims, through the
         // manual-settlement stamp (Codex round 1 P1-A) or a shared
         // PaymentIntent: no double count.
-        conn('payments as lp').leftJoin('payment_methods as lp_method', 'lp_method.id', 'lp.payment_method_id')
+        () => conn('payments as lp').leftJoin('payment_methods as lp_method', 'lp_method.id', 'lp.payment_method_id')
           .where({ 'lp.customer_id': customerId })
           .whereRaw(paymentEvidenceRow('lp'))
           .whereRaw(namesNoInvoice('lp'))
@@ -673,14 +693,14 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         // (estimate-deposits.js) — customer-scoped the same way the
         // `estimate` source is; pending, refunding and refunded deposits
         // never match. received_at is the Stripe settlement moment.
-        conn('estimate_deposits as ed').join('estimates', 'estimates.id', 'ed.estimate_id')
+        () => conn('estimate_deposits as ed').join('estimates', 'estimates.id', 'ed.estimate_id')
           .modify((q) => whereEstimateCustomerOwnership(q, customerId))
           .whereIn('ed.status', ['received', 'credited']).whereRaw('ed.refunded_amount < ed.amount')
           .where('ed.received_at', '>', after).where('ed.received_at', '<=', now)
           .orderBy('ed.received_at', 'desc').limit(LIMIT + 1)
           .select('ed.id', 'ed.estimate_id', 'ed.amount', 'ed.card_surcharge', 'ed.refunded_amount', 'ed.received_at',
             'estimates.property_id as property_id', 'estimates.service_interest'),
-        onlyProperty,
+        loadOnlyProperty,
       ]).then(([invoicePayments, ledger, deposits, soleProperty]) => {
         // The tender columns reach the model only through tenderText.
         const untendered = ({ method_type: _type, card_brand: _brand, last_four: _lastFour, method: _method, ...row }) => row;
@@ -715,8 +735,8 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         merged.truncated = floors.length > 0;
         return merged;
       });
-    })(),
-    visit: conn('scheduled_services').where({ customer_id: customerId })
+    },
+    visit: () => conn('scheduled_services').where({ customer_id: customerId })
       .where('created_at', '<=', now)
       .modify((q) => { if (commitment.sms_context?.property_id) q.where({ property_id: commitment.sms_context.property_id }); })
       .where(function relevantActivity() {
@@ -775,7 +795,7 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
             AND h.transitioned_at > ? AND h.transitioned_at <= ?) as transitioned_at`, [after, now])),
   };
   const entries = Object.entries(sources);
-  const results = await Promise.allSettled(entries.map(([, query]) => query));
+  const results = await runQueriesSettled(conn, entries.map(([, run]) => run));
   const records = [];
   const failures = [];
   results.forEach((result, index) => {
