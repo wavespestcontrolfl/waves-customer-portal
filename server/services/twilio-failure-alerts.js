@@ -2,7 +2,8 @@ const db = require('../models/db');
 const crypto = require('crypto');
 const logger = require('./logger');
 const { triggerNotification } = require('./notification-triggers');
-const { toE164, isLikelyE164 } = require('../utils/phone');
+const { toE164, isLikelyE164, phoneMatchDigits } = require('../utils/phone');
+const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 
 const FAILURE_STATUSES = new Set([
   'failed',
@@ -55,6 +56,41 @@ function isFailureStatus(status) {
   return FAILURE_STATUSES.has(String(status || '').toLowerCase());
 }
 
+function cleanFallbackEmail(value) {
+  const email = typeof value === 'string' ? value.trim() : '';
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
+}
+
+function parseAlertPhoneDigits(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return { matchDigits: [], partyKey: null };
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) return { matchDigits: [], partyKey: null };
+  if (trimmed.startsWith('+')) {
+    const e164 = toE164(trimmed);
+    if (!e164 || !isLikelyE164(e164)) return { matchDigits: [], partyKey: null };
+    return { matchDigits: phoneMatchDigits(e164), partyKey: e164.slice(1) };
+  }
+  // International exit prefix "00" (e.g. "0044 7700 900123")
+  if (trimmed.startsWith('00') && /^00[1-9]\d{7,14}$/.test(digits)) {
+    const e164 = `+${digits.slice(2)}`;
+    return { matchDigits: phoneMatchDigits(e164), partyKey: digits.slice(2) };
+  }
+  // Trunk-zero national (e.g. UK "07700 900123", AU "0412 345 678"),
+  // bare country-coded non-US (11..15 digits starting 2-9, e.g. "44 7700 900123"),
+  // or overlong 1-prefixed (12..15 digits): never slice last 10 or force "+1".
+  if (/^0\d{9,14}$/.test(digits) || (digits.length >= 11 && digits.length <= 15 && /^[2-9]/.test(digits)) || (digits.length >= 12 && digits.length <= 15 && digits[0] === '1')) {
+    return { matchDigits: [digits], partyKey: digits };
+  }
+  const e164 = toE164(trimmed);
+  if (!e164 || !isLikelyE164(e164)) return { matchDigits: [], partyKey: null };
+  return { matchDigits: phoneMatchDigits(e164), partyKey: e164.slice(1) };
+}
+
+function lookupMatchDigits(raw) {
+  return parseAlertPhoneDigits(raw).matchDigits;
+}
+
 // The party we might be spamming Adam about. Inbound traffic carries the
 // caller in `from` and one of our own business lines in `to` — keying on `to`
 // would collapse EVERY inbound failure into one key and a single webhook
@@ -67,65 +103,96 @@ function remotePartyDigits(direction, from, to) {
   const dir = String(direction || '').toLowerCase();
   if (dir !== 'inbound' && dir !== 'outbound') return null;
   const raw = dir === 'inbound' ? from : to;
-  if (!raw) return null;
-  // Canonicalize before hashing: send paths pass stored/caller-supplied
-  // formats ("(941) 555-1234") while provider callbacks pass E.164 — without
-  // one canonical form the same party would hash to different keys. toE164
-  // returns the raw input on garbage ("anonymous", "client:foo"); gate on
-  // isLikelyE164 so those take the per-event fallback.
-  const e164 = toE164(raw);
-  if (!e164 || !isLikelyE164(e164)) return null;
-  return String(e164).replace(/\D/g, '');
+  return raw ? parseAlertPhoneDigits(raw).partyKey : null;
+}
+
+const CUSTOMER_PHONE_COLS = [
+  'phone',
+  'secondary_phone',
+  'service_contact_phone',
+  'service_contact2_phone',
+  'service_contact3_phone',
+];
+
+async function findSingleLiveCustomerByDigits(matchDigits) {
+  const { whereLiveCustomer } = require('./customer-stages');
+  const matches = await whereLiveCustomer(db('customers'))
+    .where(function anyContactSlot() {
+      for (const col of CUSTOMER_PHONE_COLS) {
+        this.orWhereRaw(`regexp_replace(COALESCE(${col}, ''), '[^0-9]', '', 'g') = ANY(?)`, [matchDigits]);
+      }
+    })
+    .orderBy('updated_at', 'desc')
+    .limit(2);
+  if (!Array.isArray(matches)) return { status: 'none' };
+  if (matches.length > 1) return { status: 'ambiguous' };
+  if (matches.length === 0) return { status: 'none' };
+  const row = matches[0];
+  // Offer the account's primary email ONLY when the failed SMS targeted the
+  // account's primary phone — a failure on a secondary/service-contact phone
+  // (e.g. a tenant) must not direct staff to email the property owner.
+  const primaryDigits = String(row.phone || '').replace(/\D/g, '');
+  const primaryMatched = Boolean(primaryDigits && matchDigits.includes(primaryDigits));
+  return {
+    status: 'matched',
+    party: {
+      name: [row.first_name, row.last_name].filter(Boolean).join(' ') || null,
+      customerId: row.id || null,
+      leadId: null,
+      email: primaryMatched ? cleanFallbackEmail(row.email) : null,
+    },
+  };
+}
+
+async function findSingleOpenLeadByDigits(matchDigits) {
+  const matches = await db('leads')
+    .whereNull('deleted_at')
+    .whereNull('converted_at')
+    .whereIn('status', OPEN_LEAD_STATUSES)
+    .whereRaw("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ANY(?)", [matchDigits])
+    .orderBy('updated_at', 'desc')
+    .limit(2);
+  if (!Array.isArray(matches) || matches.length !== 1) return null;
+  const lead = matches[0];
+  return {
+    name: [lead.first_name, lead.last_name].filter(Boolean).join(' ') || null,
+    customerId: null,
+    leadId: lead.id || null,
+    email: cleanFallbackEmail(lead.email),
+  };
 }
 
 // Who is on the other end of the failed call/message. Owner ruling (Adam,
 // 2026-07-30): the admin bell must show the real number and, when the phone
-// maps to exactly one live customer, their name and record id — fully masked
-// alerts were untriageable. Log lines keep masking (maskPhone/maskSid); only
-// the notification payload is enriched. Any lookup error degrades to a
-// nameless alert, never a suppressed one.
+// maps to exactly one live customer (or, failing that, one unambiguous open
+// lead), their name, record id, and email fallback when SMS cannot reach the
+// number. Full digit-set matching prevents international numbers from
+// suffix-colliding with unrelated NANP accounts. Any lookup error degrades to
+// a nameless alert, never a suppressed or misdirected one.
 async function resolveRemoteParty(direction, from, to) {
+  const empty = { name: null, customerId: null, leadId: null, email: null };
   const dir = String(direction || '').toLowerCase();
-  if (dir !== 'inbound' && dir !== 'outbound') return null;
+  if (dir !== 'inbound' && dir !== 'outbound') return empty;
   const raw = dir === 'inbound' ? from : to;
-  const e164 = toE164(raw);
-  if (!e164 || !isLikelyE164(e164)) return null;
-  const digits = String(e164).replace(/\D/g, '');
-  const party = { name: null, customerId: null };
-  // Last-10 matching is a NANP convention — a non-NANP caller (+44 20 7946
-  // 0958) shares its last ten digits with an unrelated US number (+1 207 946
-  // 0958) and would falsely name that customer. toE164 preserves foreign
-  // country codes, so gate on them: international callers stay nameless (the
-  // real number still shows in the alert body).
-  if (String(e164).startsWith('+') && !String(e164).startsWith('+1')) return party;
+  const matchDigits = lookupMatchDigits(raw);
+  if (!matchDigits.length) return empty;
   try {
-    // Match every customer contact slot, not just the primary phone — the
-    // pipeline records spouses/tenants into the service-contact slots (same
-    // column set as call-recording-processor's CONTACT_MATCH_PHONE_COLS).
-    // LIVE customers only (whereLiveCustomer — customers.active is true for
-    // leads too, so a bare deleted_at check would let a stale lead/churned
-    // row suppress or mislabel the one live match). Enrich only an
-    // UNAMBIGUOUS match: two live customers sharing the number stay nameless
-    // rather than naming the wrong one.
-    const { whereLiveCustomer } = require('./customer-stages');
-    const key = digits.slice(-10);
-    const phoneCols = ['phone', 'service_contact_phone', 'service_contact2_phone', 'service_contact3_phone'];
-    const matches = await whereLiveCustomer(db('customers'))
-      .where(function anyContactSlot() {
-        for (const col of phoneCols) {
-          this.orWhereRaw(`RIGHT(regexp_replace(COALESCE(${col}, ''), '[^0-9]', '', 'g'), 10) = ?`, [key]);
-        }
-      })
-      .orderBy('updated_at', 'desc')
-      .limit(2);
-    if (Array.isArray(matches) && matches.length === 1) {
-      party.name = [matches[0].first_name, matches[0].last_name].filter(Boolean).join(' ') || null;
-      party.customerId = matches[0].id || null;
-    }
+    const customerHit = await findSingleLiveCustomerByDigits(matchDigits);
+    if (customerHit.status === 'matched') return customerHit.party;
+    if (customerHit.status === 'ambiguous') return empty;
   } catch (err) {
-    logger.warn(`[twilio-alerts] remote-party lookup failed: ${err.message}`);
+    // Fail closed on customer lookup error: do not fall through to leads when
+    // customer ownership could not be verified.
+    logger.warn(`[twilio-alerts] remote-party customer lookup failed: ${err.message}`);
+    return empty;
   }
-  return party;
+  try {
+    const leadParty = await findSingleOpenLeadByDigits(matchDigits);
+    if (leadParty) return leadParty;
+  } catch (err) {
+    logger.warn(`[twilio-alerts] remote-party lead lookup failed: ${err.message}`);
+  }
+  return empty;
 }
 
 // Atomically claim the alert window for this key. Exactly one concurrent
@@ -262,7 +329,10 @@ async function runAlert(dedupeKey, notification, attempt = 0) {
 
   let result;
   try {
-    result = await triggerNotification('twilio_failure', notification.payload);
+    const isLeadOnlyAlert = Boolean(notification.payload?.leadId && !notification.payload?.customerId);
+    result = isLeadOnlyAlert
+      ? await triggerNotification('twilio_failure', notification.payload, { adminOnly: true })
+      : await triggerNotification('twilio_failure', notification.payload);
   } catch (err) {
     if (claim.owned) await releaseAlertWindow(dedupeKey, claim.claimedAt);
     throw err;
@@ -300,6 +370,7 @@ async function alertTwilioFailure(input = {}) {
     link,
   } = input;
 
+  const normalizedCode = errorCode == null || errorCode === '' ? undefined : String(errorCode);
   const normalizedStatus = String(status || 'failed').toLowerCase();
   // Key on the remote party, not the event: repeat failures reaching the same
   // number collapse to one alert per window regardless of SID (a fresh SID per
@@ -313,8 +384,8 @@ async function alertTwilioFailure(input = {}) {
   // those alerting every time, which is the fail-open direction.
   const eventId = sid || `evt:${crypto.randomUUID()}`;
   const rawDedupeKey = input.dedupeKey || (remoteDigits
-    ? ['twilio', channel || 'unknown', direction || 'unknown', `party:${remoteDigits}`, errorCode || 'no-code'].join(':')
-    : ['twilio', channel || 'unknown', direction || 'unknown', phase || 'unknown', eventId, normalizedStatus, errorCode || 'no-code'].join(':'));
+    ? ['twilio', channel || 'unknown', direction || 'unknown', `party:${remoteDigits}`, normalizedCode || 'no-code'].join(':')
+    : ['twilio', channel || 'unknown', direction || 'unknown', phase || 'unknown', eventId, normalizedStatus, normalizedCode || 'no-code'].join(':'));
   const dedupeKey = publicDedupeKey(rawDedupeKey);
   const safeErrorMessage = sanitizeFailureText(errorMessage);
   const remote = await resolveRemoteParty(direction, from, to);
@@ -322,7 +393,7 @@ async function alertTwilioFailure(input = {}) {
   const notification = {
     logLine:
       `[twilio-alerts] channel=${channel || 'unknown'} direction=${direction || 'unknown'} phase=${phase || 'unknown'} ` +
-      `status=${normalizedStatus} sid=${maskSid(sid)} errorCode=${errorCode || 'none'} ` +
+      `status=${normalizedStatus} sid=${maskSid(sid)} errorCode=${normalizedCode || 'none'} ` +
       `from=${maskPhone(from)} to=${maskPhone(to)}`,
     payload: {
       channel,
@@ -330,14 +401,16 @@ async function alertTwilioFailure(input = {}) {
       phase,
       status: normalizedStatus,
       sidMasked: maskSid(sid),
-      errorCode,
+      errorCode: normalizedCode,
       errorMessage: safeErrorMessage,
       fromMasked: maskPhone(from),
       toMasked: maskPhone(to),
       fromPhone: from || null,
       toPhone: to || null,
-      remoteName: remote?.name || null,
-      customerId: remote?.customerId || null,
+      remoteName: remote.name,
+      customerId: remote.customerId,
+      leadId: remote.leadId,
+      fallbackEmail: remote.email,
       link,
       dedupeKey,
     },
@@ -365,4 +438,8 @@ module.exports = {
   maskPhone,
   publicDedupeKey,
   sanitizeFailureText,
+  _test: {
+    lookupMatchDigits,
+    resolveRemoteParty,
+  },
 };

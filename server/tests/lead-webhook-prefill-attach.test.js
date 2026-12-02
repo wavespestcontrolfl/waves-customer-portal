@@ -215,7 +215,8 @@ describe('attachOpenCallLeadByPhone — candidate gate', () => {
     // proves the prospect is responding to THAT lead.
     const { builder } = state.selects[0];
     expect(builder.wheres).toContainEqual({ first_contact_channel: 'call' });
-    expect(builder.whereRaws[0][1]).toEqual(['9415550101']);
+    expect(builder.whereRaws[0][0]).toContain("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ANY(?)");
+    expect(builder.whereRaws[0][1]).toEqual([['19415550101', '9415550101']]);
     expect(builder.whereIns).toContainEqual(['status', ['new', 'contacted', 'estimate_sent', 'estimate_viewed']]);
     expect(builder.whereNotIns).toHaveLength(0);
     expect(builder.whereNulls).toContain('converted_at');
@@ -295,7 +296,8 @@ describe('attachOpenCallLeadByPhone — attach semantics', () => {
     // the UPDATE's WHERE so a concurrent claim/edit makes the UPDATE miss.
     expect(builder.wheres).toContainEqual({ id: CALL_LEAD_ID });
     expect(builder.whereRaws.some(([sql, bindings]) =>
-      sql.includes("RIGHT(regexp_replace(COALESCE(phone") && bindings[0] === '9415550101')).toBe(true);
+      sql.includes("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ANY(?)")
+      && Array.isArray(bindings[0]) && bindings[0].includes('19415550101') && bindings[0].includes('9415550101'))).toBe(true);
     expect(builder.wheres).toContainEqual({ first_contact_channel: 'call' });
     expect(builder.whereIns).toContainEqual(['status', ['new', 'contacted', 'estimate_sent', 'estimate_viewed']]);
     expect(builder.whereNulls).toContain('converted_at');

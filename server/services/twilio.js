@@ -1859,6 +1859,7 @@ const TwilioService = {
           direction: "outbound",
           phase: "send_api",
           status: "failed",
+          errorCode: err.code,
           errorMessage: providerError,
           from: attemptedFrom,
           to,
