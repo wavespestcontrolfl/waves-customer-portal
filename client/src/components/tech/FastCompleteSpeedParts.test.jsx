@@ -18,6 +18,7 @@ import {
   applyActivityChoice,
   applyFindingChip,
   buildFindingSentence,
+  pestActivityRated,
   toggleNoteSentence,
   usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
@@ -253,6 +254,12 @@ describe('Phase 1 off-switch behavior on shared speed parts', () => {
     expect(screen.queryByRole('button', { name: 'Edit Tip & blog post' })).toBeNull();
     expect(screen.getByText('Unwrapped extras body')).toBeTruthy();
     expect(container.textContent).toContain('Unwrapped extras body');
+  });
+
+  test('pestActivityRated excludes untouched first-visit prefill and includes explicit ratings', () => {
+    expect(pestActivityRated({ phase1: false, ratingAllowed: true, form: { rating: 5, ratingPrefilled: true } })).toBe(false);
+    expect(pestActivityRated({ phase1: false, ratingAllowed: true, form: { rating: 5, ratingPrefilled: false } })).toBe(true);
+    expect(pestActivityRated({ phase1: true, ratingAllowed: true, form: { activityFound: 'no' } })).toBe(true);
   });
 });
 

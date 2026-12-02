@@ -378,7 +378,7 @@ export function pestActivityMissingHold({ phase1, ratingAllowed, form }) {
 
 export function pestActivityRated({ phase1, ratingAllowed, form }) {
   if (!ratingAllowed) return false;
-  return phase1 ? Boolean(form?.activityFound) : Number.isInteger(form?.rating);
+  return phase1 ? Boolean(form?.activityFound) : !form?.ratingPrefilled && Number.isInteger(form?.rating);
 }
 
 export function pestWriterActivityFields({ phase1, ratingAllowed, form }) {
