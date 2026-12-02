@@ -8578,8 +8578,7 @@ function initScheduledJobs() {
   cron.schedule('0 7 * * 0', async () => {
     try {
       const TaxAdvisor = require('./tax-advisor');
-      const advisor = new TaxAdvisor();
-      await advisor.generateWeeklyReport();
+      await TaxAdvisor.generateWeeklyReport();
       logger.info('Tax Advisor weekly report generated');
     } catch (err) {
       logger.error(`Tax Advisor failed: ${err.message}`);

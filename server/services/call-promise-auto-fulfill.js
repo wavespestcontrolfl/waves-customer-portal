@@ -319,10 +319,10 @@ async function claimCommitmentAttempt(database, commitmentId, kind) {
     if (typeof trx.raw === 'function') {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', [AUDIT_ACTION_ATTEMPT, String(commitmentId)]);
     }
-    const [live, prior] = await Promise.all([
-      trx('call_commitments').where({ id: commitmentId, status: 'open' }).whereNull('human_state').first('id'),
-      trx('audit_log').where({ resource_type: 'call_commitment', resource_id: commitmentId, action: AUDIT_ACTION_ATTEMPT }).first('id'),
-    ]);
+    const live = await trx('call_commitments').where({ id: commitmentId, status: 'open' }).whereNull('human_state').first('id');
+    const prior = live
+      ? await trx('audit_log').where({ resource_type: 'call_commitment', resource_id: commitmentId, action: AUDIT_ACTION_ATTEMPT }).first('id')
+      : null;
     if (!live || prior) return null;
     const inserted = await trx('audit_log').insert({
       actor_type: 'system',

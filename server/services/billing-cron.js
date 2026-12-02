@@ -209,16 +209,37 @@ function resolveSmsAmount(value) {
 }
 
 // Render customer billing SMS from the editable template table.
+// Returns null (without throwing) when the template row is intentionally
+// disabled (is_active === false, e.g. autopay_* texts kept off per owner
+// ruling 2026-09-26). Missing rows, unresolved placeholders, and render
+// exceptions still throw so genuine defects are logged as errors.
 async function renderTemplate(templateKey, vars, context = {}) {
+  let inactive = false;
   try {
     if (typeof smsTemplatesRouter.getTemplate === 'function') {
-      const body = await smsTemplatesRouter.getTemplate(templateKey, vars, context);
+      const body = await smsTemplatesRouter.getTemplate(
+        templateKey,
+        vars,
+        context,
+        { onInactive: () => { inactive = true; } },
+      );
       if (body && !body.includes('{first_name}')) return body;
     }
   } catch (err) {
     throw new Error(`SMS template ${templateKey} could not be rendered: ${err.message}`);
   }
+  if (inactive) return null;
   throw new Error(`SMS template ${templateKey} is missing or inactive`);
+}
+
+// Shared guard for the five autopay SMS sites: skip quietly when renderTemplate
+// returned null for an intentionally inactive template (owner ruling 2026-09-26).
+async function sendBillingSmsIfRendered(params) {
+  if (params.body === null) {
+    logger.info(`[billing-cron] Skipping ${params.messageType} SMS (template inactive) for customer id=${params.customer.id}`);
+    return { sent: false, skipped: true, reason: 'template_inactive' };
+  }
+  return sendCustomerBillingSms(params);
 }
 
 // ---------------------------------------------------------------------------
@@ -813,7 +834,7 @@ const BillingCron = {
             { first_name: customer.first_name, amount: amountText, receipt_line: receiptLine },
             { workflow: 'monthly_billing_success', entity_type: 'customer', entity_id: customer.id },
           );
-          await sendCustomerBillingSms({
+          await sendBillingSmsIfRendered({
             customer,
             body,
             purpose: 'payment_receipt',
@@ -1001,7 +1022,7 @@ const BillingCron = {
             { first_name: customer.first_name, amount: amountText, update_card_url: BILLING_PORTAL_URL },
             { workflow: 'monthly_billing_failure', entity_type: 'customer', entity_id: customer.id },
           );
-          await sendCustomerBillingSms({
+          await sendBillingSmsIfRendered({
             customer,
             body,
             purpose: 'payment_failure',
@@ -1703,7 +1724,7 @@ const BillingCron = {
               { first_name: customer.first_name, amount: amountText, update_card_url: BILLING_PORTAL_URL },
               { workflow: 'autopay_retry_final_failed', entity_type: 'payment', entity_id: payment.id },
             );
-            await sendCustomerBillingSms({
+            await sendBillingSmsIfRendered({
               customer,
               body,
               purpose: 'payment_failure',
@@ -1903,7 +1924,7 @@ const BillingCron = {
               { first_name: customer.first_name, amount: amountText, update_card_url: BILLING_PORTAL_URL },
               { workflow: 'autopay_retry_failed', entity_type: 'payment', entity_id: payment.id },
             );
-            await sendCustomerBillingSms({
+            await sendBillingSmsIfRendered({
               customer,
               body,
               purpose: 'payment_failure',
@@ -2088,7 +2109,7 @@ const BillingCron = {
           { first_name: customer.first_name, amount: amountText, receipt_line: receiptLine },
           { workflow: 'autopay_retry_success', entity_type: 'payment', entity_id: payment.id },
         );
-        await sendCustomerBillingSms({
+        await sendBillingSmsIfRendered({
           customer,
           body,
           purpose: 'payment_receipt',
