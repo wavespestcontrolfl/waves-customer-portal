@@ -764,7 +764,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     const leadFallbackDeadline = leadAgentConfigured
       // Counted from the request's arrival, so awaited work before this point
       // (the owner alert's provider calls) cannot stretch the lead's minute.
-      ? createLeadFallbackDeadline(sendFallbackAutoReply, Math.max(0, LEAD_AGENT_FALLBACK_AFTER_MS - (Date.now() - leadReceivedAt.getTime())))
+      ? createLeadFallbackDeadline(sendFallbackAutoReply, Math.max(0, LEAD_AGENT_FALLBACK_AFTER_MS - (Date.now() - leadReceivedAt.getTime())), { smsEligible: isSmsEligible })
       : null;
     // Push + bell notification for admins fires AFTER the lead row is
     // created (below) so the bell can deep-link the real lead id —
@@ -2265,7 +2265,8 @@ async function seedLeadIntakeState(customerId) {
 // then on). Until settleLeadResponseAgentRun takes it over, the deadline
 // sends the fallback itself (the agent was never started) and drops the
 // registration; after takeOver it only signals, so there is one timer.
-function createLeadFallbackDeadline(sendFallback, ms) {
+function createLeadFallbackDeadline(sendFallback, ms, { smsEligible = true } = {}) {
+  if (!smsEligible) return null;
   pendingLeadFallbacks.set(sendFallback, null);
   let owned = false;
   let fired = false;
@@ -2296,6 +2297,7 @@ function createLeadFallbackDeadline(sendFallback, ms) {
 async function settleLeadResponseAgentRun({ agentConfigured, smsEligible = true, processLead, sendFallback, onError, deadline = null, fallbackAfterMs = LEAD_AGENT_FALLBACK_AFTER_MS }) {
   if (smsEligible === false) {
     deadline?.cancel();
+    if (pendingLeadFallbacks.get(sendFallback) === null) pendingLeadFallbacks.delete(sendFallback);
     return null;
   }
   if (!agentConfigured) {

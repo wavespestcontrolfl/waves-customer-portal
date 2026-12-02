@@ -126,19 +126,24 @@ describe('normalizeLeadWebhookPhone', () => {
     expect(db).not.toHaveBeenCalled();
   });
 
-  test('settleLeadResponseAgentRun skips agent and cancels deadline when smsEligible is false', async () => {
+  test('settleLeadResponseAgentRun skips agent, cancels deadline, and clears pendingLeadFallbacks when smsEligible is false', async () => {
+    const { createLeadFallbackDeadline, pendingLeadFallbacks } = webhookTest;
     const processLead = jest.fn();
     const sendFallback = jest.fn();
-    const cancel = jest.fn();
+    expect(createLeadFallbackDeadline(sendFallback, 60000, { smsEligible: false })).toBeNull();
+    expect(pendingLeadFallbacks.has(sendFallback)).toBe(false);
+
+    const registered = createLeadFallbackDeadline(sendFallback, 60000);
+    expect(pendingLeadFallbacks.has(sendFallback)).toBe(true);
     await expect(settleLeadResponseAgentRun({
       agentConfigured: true,
       smsEligible: false,
       processLead,
       sendFallback,
-      deadline: { reached: new Promise(() => {}), cancel },
+      deadline: registered.takeOver(),
       onError: jest.fn(),
     })).resolves.toBeNull();
-    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(pendingLeadFallbacks.has(sendFallback)).toBe(false);
     expect(processLead).not.toHaveBeenCalled();
     expect(sendFallback).not.toHaveBeenCalled();
   });
