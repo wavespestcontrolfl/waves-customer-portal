@@ -138,27 +138,28 @@ function recordNodeContract(node, snap) {
   }
 }
 
+function expressRouteBase(node) {
+  if (node.type !== 'CallExpression') return null;
+  const callee = node.callee;
+  if (!callee || callee.type !== 'MemberExpression') return null;
+  const obj = callee.object;
+  if (!obj || obj.type !== 'Identifier' || (obj.name !== 'router' && obj.name !== 'app')) return null;
+  const method = propertyKeyString(callee.property);
+  const arg0 = node.arguments && node.arguments[0];
+  if (!method || !HTTP_METHODS.has(method) || !arg0 || arg0.type !== 'Literal') return null;
+  if (typeof arg0.value !== 'string' || !arg0.value.startsWith('/')) return null;
+  return `${method.toUpperCase()} ${arg0.value}`;
+}
+
 function routeScopeLabel(node, counts) {
-  if (node.type === 'CallExpression' && node.callee && node.callee.type === 'MemberExpression') {
-    const obj = node.callee.object;
-    const isExpressObj = obj && obj.type === 'Identifier' && (obj.name === 'router' || obj.name === 'app');
-    const method = propertyKeyString(node.callee.property);
-    const arg0 = node.arguments && node.arguments[0];
-    if (isExpressObj && method && HTTP_METHODS.has(method) && arg0 && arg0.type === 'Literal'
-        && typeof arg0.value === 'string' && arg0.value.startsWith('/')) {
-      const base = `${method.toUpperCase()} ${arg0.value}`;
-      const n = (counts.get(base) || 0) + 1;
-      counts.set(base, n);
-      return `${base}#${n}`;
-    }
+  let base = expressRouteBase(node);
+  if (!base && (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression') && node.id && node.id.name) {
+    base = `fn:${node.id.name}`;
   }
-  if ((node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression') && node.id && node.id.name) {
-    const base = `fn:${node.id.name}`;
-    const n = (counts.get(base) || 0) + 1;
-    counts.set(base, n);
-    return `${base}#${n}`;
-  }
-  return null;
+  if (!base) return null;
+  const n = (counts.get(base) || 0) + 1;
+  counts.set(base, n);
+  return `${base}#${n}`;
 }
 
 function emptySnap() {
