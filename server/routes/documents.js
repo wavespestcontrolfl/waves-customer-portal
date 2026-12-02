@@ -34,6 +34,7 @@ const { applyCustomerVisibleServiceRecordFilter } = require('../services/pest-pr
 const {
   WAVES_PRODUCTS_SAFETY_URL,
 } = require('../constants/business');
+const { listPortalAppliedProducts } = require('../services/portal-applied-products');
 const PhotoService = require('../services/photos');
 const { PDF_COLORS } = require('../services/pdf/pdf-tokens');
 const {
@@ -901,8 +902,31 @@ async function unsuppressedStoredDocs(docs) {
   return visible;
 }
 
+async function loadAppliedProductsForQuery(queryBuilder) {
+  try {
+    const records = await queryBuilder
+      .select(
+        'service_records.id',
+        'service_records.structured_notes',
+        'service_records.scheduled_service_id',
+        'service_records.service_type',
+        'service_records.report_template_version',
+      )
+      .orderBy('service_records.service_date', 'desc')
+      .limit(500);
+    const visible = await unsuppressedServiceReports(records);
+    return await listPortalAppliedProducts({
+      visibleRecordIds: visible.map((r) => r.id).filter(Boolean),
+      database: db,
+    });
+  } catch (err) {
+    logger.warn(`[documents] applied products lookup skipped: ${err.message}`);
+    return [];
+  }
+}
+
 async function listContactServiceReports(req, res) {
-  if (await contactReportsWithheld(req)) return res.json({ documents: {}, total: 0 });
+  if (await contactReportsWithheld(req)) return res.json({ documents: {}, total: 0, appliedProducts: [] });
   const page = documentPageBounds(req.query);
   const [serviceRecordCols, projectCols] = await Promise.all([
     db('service_records').columnInfo().catch(() => ({})),
@@ -913,7 +937,10 @@ async function listContactServiceReports(req, res) {
   const visibleServices = await unsuppressedServiceReports(services);
   const reports = await serviceReportEntries(visibleServices, { contactOnly: true });
   const [{ count }] = await completedServiceReportsQuery(req.customerId, serviceRecordCols, scope, projectCols).count('service_records.id as count');
-  return res.json({ documents: groupDocumentsByType(reports), total: Math.max(0, parseInt(count, 10) || 0) });
+  const appliedProducts = await loadAppliedProductsForQuery(
+    completedServiceReportsQuery(req.customerId, serviceRecordCols, scope, projectCols),
+  );
+  return res.json({ documents: groupDocumentsByType(reports), total: Math.max(0, parseInt(count, 10) || 0), appliedProducts });
 }
 
 // =========================================================================
@@ -1075,8 +1102,11 @@ router.get('/', authenticate, async (req, res, next) => {
     }
     const allDocs = [...formattedDocs, ...autoGenDocs, ...projectDocs, ...annualPlanDocs, ...contractDocs];
     const totalOnFile = (parseInt(storedDocCount, 10) || 0) + (parseInt(serviceReportCount, 10) || 0) + projectDocs.length + annualPlanDocs.length + contractCount;
+    const appliedProducts = await loadAppliedProductsForQuery(
+      completedServiceReportsQuery(req.customerId, serviceRecordCols, null, projectCols),
+    );
 
-    res.json({ documents: groupDocumentsByType(allDocs), total: totalOnFile });
+    res.json({ documents: groupDocumentsByType(allDocs), total: totalOnFile, appliedProducts });
   } catch (err) {
     next(err);
   }

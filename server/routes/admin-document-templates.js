@@ -16,7 +16,9 @@ const {
 } = require('../services/contracts');
 const {
   assertTemplateSignatureMode,
+  assertTreatmentOutlineCopy,
   buildCustomerDocumentContext,
+  isTreatmentOutlineTemplate,
   jsonb,
   lockActiveVersionForIssue,
   renderDocumentTemplate,
@@ -31,6 +33,13 @@ const {
 } = require('../services/document-template-bulk-send');
 
 router.use(adminAuthenticate, requireAdmin);
+
+function sendRouteError(res, err, next) {
+  if (!err?.status) return next(err);
+  const body = { error: err.message };
+  if (Array.isArray(err.violations) && err.violations.length) body.violations = err.violations;
+  return res.status(err.status).json(body);
+}
 
 function clampLimit(value, fallback = 100) {
   const n = Number(value);
@@ -172,6 +181,7 @@ router.post('/', async (req, res, next) => {
       variables: req.body?.versionVariables || req.body?.variables,
       requiredFields: req.body?.requiredFields,
     });
+    assertTreatmentOutlineCopy(templatePayload, versionPayload);
 
     const result = await db.transaction(async (trx) => {
       const existing = await trx('document_templates').where({ template_key: templatePayload.template_key }).first();
@@ -211,62 +221,86 @@ router.post('/', async (req, res, next) => {
       version: serializeVersion(result.version),
     });
   } catch (err) {
-    if (err.status) return res.status(err.status).json({ error: err.message });
-    next(err);
+    sendRouteError(res, err, next);
   }
 });
 
+async function assertOutlineCategoryChangeSafe(trx, template, payload) {
+  const nextMeta = {
+    category: payload.category || template.category,
+    document_type: payload.document_type || template.document_type,
+    requires_signature: Object.prototype.hasOwnProperty.call(payload, 'requires_signature')
+      ? payload.requires_signature
+      : template.requires_signature !== false,
+  };
+  assertTemplateSignatureMode(nextMeta);
+  if (!isTreatmentOutlineTemplate(nextMeta)) return;
+
+  // Allow staff to deactivate/archive an outline that still holds legacy wording,
+  // while blocking activation or recategorization into an uncompliant outline.
+  const nextStatus = payload.status || template.status;
+  if (nextStatus !== 'active' && isTreatmentOutlineTemplate(template)) return;
+  if (!template.active_version_id) return;
+
+  const activeVersion = await trx('document_template_versions')
+    .where({ id: template.active_version_id })
+    .first('title', 'body', 'signer_disclosure');
+  if (activeVersion) assertTreatmentOutlineCopy(nextMeta, activeVersion);
+}
+
 router.put('/:key', async (req, res, next) => {
   try {
-    const existing = await db('document_templates')
-      .whereNot('audience', 'staff')
-      .where({ template_key: req.params.key })
-      .first('id', 'category', 'document_type', 'requires_signature');
-    if (!existing) return res.status(404).json({ error: 'Document template not found' });
-
     const payload = validateTemplatePayload(req.body || {}, { partial: true });
     delete payload.template_key;
-    assertTemplateSignatureMode({
-      category: payload.category || existing.category,
-      document_type: payload.document_type || existing.document_type,
-      requires_signature: Object.prototype.hasOwnProperty.call(payload, 'requires_signature')
-        ? payload.requires_signature
-        : existing.requires_signature !== false,
-    });
     if (payload.variables) payload.variables = jsonb(payload.variables, []);
     if (payload.tags) payload.tags = jsonb(payload.tags, []);
     if (payload.reminder_schedule_days) payload.reminder_schedule_days = jsonb(payload.reminder_schedule_days, [1, 3, -1]);
     payload.updated_by = req.technicianId || null;
     payload.updated_at = new Date();
 
-    const [updated] = await db('document_templates')
-      .where({ template_key: req.params.key })
-      .update(payload)
-      .returning('*');
+    const updated = await db.transaction(async (trx) => {
+      const existing = await trx('document_templates')
+        .whereNot('audience', 'staff')
+        .where({ template_key: req.params.key })
+        .forUpdate()
+        .first('id', 'category', 'document_type', 'requires_signature', 'status', 'active_version_id');
+      if (!existing) return null;
+      await assertOutlineCategoryChangeSafe(trx, existing, payload);
+      const [row] = await trx('document_templates')
+        .where({ id: existing.id })
+        .update(payload)
+        .returning('*');
+      return row || null;
+    });
     if (!updated) return res.status(404).json({ error: 'Document template not found' });
     const loaded = await loadTemplateByKey(req.params.key);
     res.json({ template: serializeTemplate(loaded.template, loaded.activeVersion) });
   } catch (err) {
-    if (err.status) return res.status(err.status).json({ error: err.message });
-    next(err);
+    sendRouteError(res, err, next);
   }
 });
 
 router.post('/:key/versions', async (req, res, next) => {
   try {
-    const loaded = await loadTemplateByKey(req.params.key);
-    if (!loaded) return res.status(404).json({ error: 'Document template not found' });
     const payload = validateVersionPayload(req.body || {});
     const publish = req.body?.publish !== false;
     const version = await db.transaction(async (trx) => {
-      // Serialize version-number allocation on the template row: the v2
-      // compliance migration locks it the same way before computing
-      // MAX(version_number)+1, so concurrent allocators can't pick the
-      // same number and abort on the unique constraint.
-      await trx('document_templates').where({ id: loaded.template.id }).forUpdate().first('id');
-      const versionNumber = await nextVersionNumber(loaded.template.id, trx);
+      // Lock the template row FIRST so concurrent PUT recategorization cannot
+      // slip between category validation and version insert/activation.
+      const lockedTemplate = await trx('document_templates')
+        .whereNot('audience', 'staff')
+        .where({ template_key: req.params.key })
+        .forUpdate()
+        .first('id', 'template_key', 'category', 'document_type');
+      if (!lockedTemplate) {
+        const notFoundErr = new Error('Document template not found');
+        notFoundErr.status = 404;
+        throw notFoundErr;
+      }
+      assertTreatmentOutlineCopy(lockedTemplate, payload);
+      const versionNumber = await nextVersionNumber(lockedTemplate.id, trx);
       const [row] = await trx('document_template_versions').insert({
-        template_id: loaded.template.id,
+        template_id: lockedTemplate.id,
         version_number: versionNumber,
         title: payload.title,
         body: payload.body,
@@ -277,7 +311,7 @@ router.post('/:key/versions', async (req, res, next) => {
         published_at: publish ? trx.fn.now() : null,
       }).returning('*');
       if (publish) {
-        await trx('document_templates').where({ id: loaded.template.id }).update({
+        await trx('document_templates').where({ id: lockedTemplate.id }).update({
           active_version_id: row.id,
           status: 'active',
           updated_by: req.technicianId || null,
@@ -292,8 +326,7 @@ router.post('/:key/versions', async (req, res, next) => {
       version: serializeVersion(version),
     });
   } catch (err) {
-    if (err.status) return res.status(err.status).json({ error: err.message });
-    next(err);
+    sendRouteError(res, err, next);
   }
 });
 
@@ -305,12 +338,13 @@ router.post('/versions/:id/publish', async (req, res, next) => {
       const template = await trx('document_templates')
         .where({ id: version.template_id })
         .forUpdate()
-        .first('id', 'active_version_id', 'status', 'audience');
+        .first('id', 'active_version_id', 'status', 'audience', 'category', 'document_type');
       if (template?.audience === 'staff') {
         const error = new Error('Document template version not found');
         error.status = 404;
         throw error;
       }
+      assertTreatmentOutlineCopy(template, version);
       // Idempotent re-publish of the already-active version is a no-op:
       // published_at is the ROLLOUT moment (the termite reconciliation
       // reads it as its lower bound), so advancing it without an actual
@@ -342,8 +376,7 @@ router.post('/versions/:id/publish', async (req, res, next) => {
     const freshVersion = await db('document_template_versions').where({ id: version.id }).first();
     res.json({ template: serializeTemplate(loaded.template, loaded.activeVersion), version: serializeVersion(freshVersion || version) });
   } catch (err) {
-    if (err.status) return res.status(err.status).json({ error: err.message });
-    next(err);
+    sendRouteError(res, err, next);
   }
 });
 
@@ -355,7 +388,11 @@ router.post('/:key/preview', async (req, res, next) => {
     // staff see the text they are editing; with no draft this renders the
     // active saved version. A preview writes nothing.
     const draft = req.body?.draft && typeof req.body.draft === 'object'
-      ? { title: String(req.body.draft.title ?? ''), body: String(req.body.draft.body ?? '') }
+      ? {
+        title: String(req.body.draft.title ?? ''),
+        body: String(req.body.draft.body ?? ''),
+        signerDisclosure: String(req.body.draft.signerDisclosure ?? req.body.draft.signer_disclosure ?? ''),
+      }
       : null;
     if (!draft && !loaded.activeVersion) return res.status(409).json({ error: 'Document template has no active version' });
     const context = req.body?.context || req.body?.values || {};
@@ -365,7 +402,9 @@ router.post('/:key/preview', async (req, res, next) => {
       context,
     });
     res.json({ rendered });
-  } catch (err) { next(err); }
+  } catch (err) {
+    sendRouteError(res, err, next);
+  }
 });
 
 router.post('/:key/bulk-preview', async (req, res, next) => {
@@ -409,8 +448,7 @@ router.post('/:key/issue-preview', async (req, res, next) => {
     }
     res.json({ body: rendered.body, renderHash: renderHash(rendered.body), warnings });
   } catch (err) {
-    if (err.status) return res.status(err.status).json({ error: err.message });
-    next(err);
+    sendRouteError(res, err, next);
   }
 });
 
@@ -626,8 +664,7 @@ router.post('/:key/contracts', async (req, res, next) => {
       rendered: contract.liveRendered,
     });
   } catch (err) {
-    if (err.status) return res.status(err.status).json({ error: err.message });
-    next(err);
+    sendRouteError(res, err, next);
   }
 });
 

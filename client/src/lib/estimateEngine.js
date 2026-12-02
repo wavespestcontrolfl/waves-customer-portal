@@ -881,6 +881,39 @@ export function applyServerTermiteMonitoringPricingConfig(config) {
   return { ...TERMITE_MONITORING };
 }
 
+// Annual monitoring plan knobs — DB-tunable via pricing_config.termite_annual_plan
+// (mirrored in db-bridge.js). Keeps browser fallback previews and snapshots
+// aligned with server pricing.
+const TERMITE_ANNUAL_PLAN_DEFAULTS = Object.freeze({
+  setupPerStation: 30,
+  annualBase: 249,
+  annualStep: 50,
+  bracketStations: 5,
+  bracketFloor: 10,
+});
+let TERMITE_ANNUAL_PLAN = { ...TERMITE_ANNUAL_PLAN_DEFAULTS };
+
+const TERMITE_ANNUAL_PLAN_KNOBS = [
+  ['setupPerStation', 'setup_per_station', (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v) * 100) / 100 : null)],
+  ['annualBase', 'annual_base', (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v) * 100) / 100 : null)],
+  ['annualStep', 'annual_step', (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.round(Number(v) * 100) / 100 : null)],
+  ['bracketStations', 'bracket_stations', (v) => (Number.isInteger(Number(v)) && Number(v) >= 1 ? Number(v) : null)],
+  ['bracketFloor', 'bracket_floor', (v) => (Number.isInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null)],
+];
+
+export function applyServerTermiteAnnualPlanPricingConfig(config) {
+  const ap = config && typeof config === 'object' && !Array.isArray(config) ? config : null;
+  const next = { ...TERMITE_ANNUAL_PLAN_DEFAULTS };
+  if (ap) {
+    for (const [camel, snake, parse] of TERMITE_ANNUAL_PLAN_KNOBS) {
+      const parsed = firstParsed(parse, ap, [snake, camel]);
+      if (parsed != null) next[camel] = parsed;
+    }
+  }
+  TERMITE_ANNUAL_PLAN = next;
+  return { ...TERMITE_ANNUAL_PLAN };
+}
+
 // Mirrors server termiteMonitoringMonthlyForStations exactly.
 function termiteMonitoringMonthly(stations) {
   const m = TERMITE_MONITORING;
@@ -1924,6 +1957,106 @@ function calcLawnFloorPrice(sf, grassType, visits, opts = {}) {
 
 /* ── main engine ────────────────────────────────────────────── */
 
+function buildTermiteClientKnobSnapshot(tmSystem, TI, isAnnualMonitoring) {
+  const ap = TERMITE_ANNUAL_PLAN;
+  return {
+    system: tmSystem,
+    stationCost: tmSystem === 'advance' ? TI.advanceStationCost : TI.trelonaStationCost,
+    stationCostSource: tmSystem === 'advance' ? 'config' : TI.trelonaStationCostSource,
+    laborMaterial: TI.laborMaterial,
+    misc: TI.misc,
+    installMultiplier: TI.multiplier,
+    minStations: TI.minStations,
+    ...(isAnnualMonitoring ? { plan: 'annual_monitoring', setupPerStation: ap.setupPerStation, annualBase: ap.annualBase, annualStep: ap.annualStep, bracketStations: ap.bracketStations, bracketFloor: ap.bracketFloor } : {}),
+  };
+}
+
+function buildTermiteClientServiceRows({ monMonthly, isAnnualMonitoring, annualPlanFee, tmBond, rental }) {
+  const rows = [{
+    name: 'Termite Bait',
+    service: 'termite_bait',
+    mo: monMonthly,
+    perTreatment: isAnnualMonitoring ? annualPlanFee : Math.round(monMonthly * 3 * 100) / 100,
+    visitsPerYear: isAnnualMonitoring ? 1 : 4,
+    ...(isAnnualMonitoring ? { plan: 'annual_monitoring', stationsOwnedBy: 'waves', annual: annualPlanFee, detail: 'Annual station protection (1 annual inspection + quick check on bundled pest visits; signed retreatment-only PDF)' } : {}),
+    countsTowardWaveGuardTier: true,
+    waveGuardTierEligible: true,
+    discountable: false,
+    discountEligible: false,
+    waveGuardDiscountEligible: false,
+    excludeFromPctDiscount: true,
+    legacyTermiteBaitPercentDiscount: false,
+  }];
+  if (tmBond) {
+    rows.push({
+      name: tmBond.name, service: tmBond.serviceKey, bondTerm: tmBond.key, bondYears: tmBond.years,
+      mo: tmBond.monthly, perTreatment: tmBond.perApp, visitsPerYear: 4, annual: tmBond.annual,
+      discountable: false, discountEligible: false, waveGuardDiscountEligible: false, countsTowardWaveGuardTier: false,
+    });
+  }
+  if (rental) {
+    rows.push({
+      name: 'Termite Station Rental', service: 'termite_station_rental', mo: rental.monthly,
+      perTreatment: rental.perApp, visitsPerYear: 4, annual: rental.annual, retailValue: rental.retailValue,
+      discountable: false, discountEligible: false, waveGuardDiscountEligible: false, countsTowardWaveGuardTier: false,
+    });
+  }
+  return rows;
+}
+
+function buildTermiteClientMeasureFields({ fpEff, perim, termiteFootprintSqFt, termitePerimeterLF }) {
+  return {
+    footprintSqFt: { value: fpEff || null, source: termiteFootprintSqFt ? 'manual_override' : 'property_footprint' },
+    perimeterLF: { value: perim, source: termitePerimeterLF ? 'manual_override' : 'computed_from_footprint' },
+  };
+}
+
+function buildTermiteClientMaterialSource(tmSystem, TI) {
+  return {
+    station: tmSystem === 'advance' ? 'config' : TI.trelonaStationCostSource,
+    cartridge: tmSystem === 'trelona' ? TI.cartridgeCostSource : 'none',
+  };
+}
+
+function resolveTermiteClientPricing(perim, tmSystem, isAnnualMonitoring, TI) {
+  const ap = TERMITE_ANNUAL_PLAN;
+  const staAdv = Math.max(TI.minStations, Math.ceil(perim / 10));
+  const staTre = Math.max(TI.minStations, Math.ceil(perim / 15));
+  const sta = tmSystem === 'advance' ? staAdv : staTre;
+  const annualSetupFee = Math.round(sta * ap.setupPerStation);
+  const annualBrackets = Math.max(0, Math.ceil((sta - ap.bracketFloor) / ap.bracketStations));
+  const annualPlanFee = Math.round(ap.annualBase + annualBrackets * ap.annualStep);
+  const ai = isAnnualMonitoring ? annualSetupFee : Math.round((staAdv * (TI.advanceStationCost + TI.laborMaterial + TI.misc)) * TI.multiplier);
+  const ti = isAnnualMonitoring ? annualSetupFee : Math.round((staTre * (TI.trelonaStationCost + TI.laborMaterial + TI.misc)) * TI.multiplier);
+  const monMonthly = isAnnualMonitoring ? Math.round((annualPlanFee / 12) * 100) / 100 : termiteMonitoringMonthly(sta);
+  return { sta, ai, ti, monMonthly, annualSetupFee, annualPlanFee };
+}
+
+function buildTermiteBaitClientQuote({ perim, fpEff, termiteFootprintSqFt, termitePerimeterLF, termiteBaitSystem, termiteBondTerm, termiteOwnership, termitePlan }) {
+  const tmPlan = String(termitePlan || '').toLowerCase() === 'annual_monitoring' ? 'annual_monitoring' : 'quarterly';
+  const isAnnualMonitoring = tmPlan === 'annual_monitoring';
+  const tmSystem = isAnnualMonitoring ? 'trelona' : (termiteBaitSystem || 'trelona');
+  const TI = TERMITE_INSTALL;
+  const { sta, ai, ti, monMonthly, annualSetupFee, annualPlanFee } = resolveTermiteClientPricing(perim, tmSystem, isAnnualMonitoring, TI);
+  const rentsStations = !isAnnualMonitoring && String(termiteOwnership || '').toLowerCase() === 'rent';
+  const bondOptions = isAnnualMonitoring ? [] : termiteBondOptionsTable();
+  const tmBond = isAnnualMonitoring ? null : (bondOptions.find((o) => o.key === termiteBondTerm) || null);
+  const rental = rentsStations ? termiteStationRentalLine(tmSystem === 'advance' ? ai : ti) : null;
+  const tmBait = {
+    selectedSystem: tmSystem, system: tmSystem, selectedMonitoringTier: 'basic', monitoringTier: 'basic',
+    monMonthly, ai, ti, bmo: monMonthly, pmo: monMonthly, perim, sta, plan: tmPlan,
+    ...(isAnnualMonitoring ? { setupFee: annualSetupFee, setupPerStation: TERMITE_ANNUAL_PLAN.setupPerStation, annualFee: annualPlanFee, visitsPerYear: 1 } : {}),
+    measurements: buildTermiteClientMeasureFields({ fpEff, perim, termiteFootprintSqFt, termitePerimeterLF }),
+    pricingKnobs: buildTermiteClientKnobSnapshot(tmSystem, TI, isAnnualMonitoring),
+    materialCostSource: buildTermiteClientMaterialSource(tmSystem, TI),
+    bondOptions, selectedBondTerm: tmBond?.key ?? null,
+    ownership: rentsStations ? 'rent' : 'own',
+    stationsOwnedBy: (isAnnualMonitoring || rentsStations) ? 'waves' : 'customer',
+    ...(rental ? { rented: true, stationRental: rental } : {}),
+  };
+  return { tmBait, tmBond, services: buildTermiteClientServiceRows({ monMonthly, isAnnualMonitoring, annualPlanFee, tmBond, rental }) };
+}
+
 export function calculateEstimate(inputs) {
   assertNoAreaAddOns(inputs);
   const {
@@ -1980,6 +2113,7 @@ export function calculateEstimate(inputs) {
     termiteMonitoringTier,
     termiteBondTerm,
     termiteOwnership,
+    termitePlan,
     trenchingPerimeterLF: _trenchingPerimeterLF,
     trenchingConcreteLF: _trenchingConcreteLF,
     trenchingDirtLF: _trenchingDirtLF,
@@ -2938,136 +3072,19 @@ export function calculateEstimate(inputs) {
     const perim = termitePerimeterLF || (fpEff > 0 ? Math.round(4 * Math.sqrt(fpEff) * pm) : 0);
     if (perim > 0) {
       hasRec = true;
-      // Label-driven spacing per system (owner 2026-07-28): Advance-class
-      // 10 ft, Trelona 15 ft — so each system's install prices off ITS OWN
-      // station count. Menu is Trelona-only; Advance stays computable for
-      // replaying old estimates.
-      const tmSystem = termiteBaitSystem || 'trelona';
-      // Install basis from the live server config + catalog link
-      // (applyServerTermiteInstallPricingConfig), never a baked literal —
-      // this preview is a CLIENT_FALLBACK save candidate and must price and
-      // stamp what the server prices (codex #4313 r1 P1).
-      const TI = TERMITE_INSTALL;
-      const staAdv = Math.max(TI.minStations, Math.ceil(perim / 10));
-      const staTre = Math.max(TI.minStations, Math.ceil(perim / 15));
-      const sta = tmSystem === 'advance' ? staAdv : staTre;
-      const ai = Math.round((staAdv * (TI.advanceStationCost + TI.laborMaterial + TI.misc)) * TI.multiplier);
-      const ti = Math.round((staTre * (TI.trelonaStationCost + TI.laborMaterial + TI.misc)) * TI.multiplier);
-      // Bracketed by the selected system's station count; the retired
-      // Basic/Premier tier input no longer changes price (bmo/pmo kept for
-      // legacy readers, both stamped with the bracket monthly).
-      const monMonthly = termiteMonitoringMonthly(sta);
-      const bmo = monMonthly;
-      const pmo = monMonthly;
-      R.tmBait = {
-        selectedSystem: tmSystem,
-        system: tmSystem,
-        selectedMonitoringTier: 'basic',
-        monitoringTier: 'basic',
-        monMonthly,
-        ai,
-        ti,
-        bmo,
-        pmo,
+      const builtTermite = buildTermiteBaitClientQuote({
         perim,
-        sta,
-        measurements: {
-          footprintSqFt: { value: fpEff || null, source: termiteFootprintSqFt ? 'manual_override' : 'property_footprint' },
-          perimeterLF: { value: perim, source: termitePerimeterLF ? 'manual_override' : 'computed_from_footprint' },
-        },
-        // Quote-time station-cost snapshot — the server's pricingKnobs shape
-        // (plan §A1 replay rule). A CLIENT_FALLBACK save persists this
-        // envelope, and the replay reader treats an UNSTAMPED termite result
-        // as pre-A1 ($22.05); stamping here keeps a new $24 quote at $24.
-        pricingKnobs: {
-          system: tmSystem,
-          stationCost: tmSystem === 'advance' ? TI.advanceStationCost : TI.trelonaStationCost,
-          stationCostSource: tmSystem === 'advance' ? 'config' : TI.trelonaStationCostSource,
-          laborMaterial: TI.laborMaterial,
-          misc: TI.misc,
-          installMultiplier: TI.multiplier,
-          minStations: TI.minStations,
-        },
-        materialCostSource: {
-          station: tmSystem === 'advance' ? 'config' : TI.trelonaStationCostSource,
-          cartridge: tmSystem === 'trelona' ? TI.cartridgeCostSource : 'none',
-        },
-      };
-      wgServices.push({
-        // Tiers are retired (owner 2026-07-28) — no tier suffix, and the
-        // row bills the SAME bracket monthly the aggregates use (a flat
-        // 35/65 here would persist a row that disagrees with monthlyTotal,
-        // and acceptance/conversion bill from these rows).
-        name: 'Termite Bait',
-        service: 'termite_bait',
-        mo: monMonthly,
-        // Quarterly station checks, billed per application (owner
-        // 2026-07-20) — mirrors server priceTermiteBait visitsPerYear/perApp
-        // (perApp = monthly × 3, exact by construction).
-        perTreatment: Math.round(monMonthly * 3 * 100) / 100,
-        visitsPerYear: 4,
-        countsTowardWaveGuardTier: true,
-        waveGuardTierEligible: true,
-        discountable: false,
-        discountEligible: false,
-        waveGuardDiscountEligible: false,
-        excludeFromPctDiscount: true,
-        legacyTermiteBaitPercentDiscount: false,
+        fpEff,
+        termiteFootprintSqFt,
+        termitePerimeterLF,
+        termiteBaitSystem,
+        termiteBondTerm,
+        termiteOwnership,
+        termitePlan,
       });
-      // Bond rider (owner 2026-07-20) — mirrors server priceTermiteBond +
-      // the engine's quote-time bondOptions snapshot. Fixed quarterly rate
-      // per term on the shared quarterly check; NOT tier-counted, NOT
-      // bundle-discountable. Rates come from the live DB-synced table
-      // (applyServerTermiteBondPricingConfig), never a baked literal.
-      const TERMITE_BOND_OPTIONS = termiteBondOptionsTable();
-      R.tmBait.bondOptions = TERMITE_BOND_OPTIONS;
-      const tmBond = TERMITE_BOND_OPTIONS.find((o) => o.key === termiteBondTerm) || null;
-      R.tmBait.selectedBondTerm = tmBond ? tmBond.key : null;
-      if (tmBond) {
-        R.tmBond = tmBond;
-        wgServices.push({
-          name: tmBond.name,
-          service: tmBond.serviceKey,
-          bondTerm: tmBond.key,
-          bondYears: tmBond.years,
-          mo: tmBond.monthly,
-          perTreatment: tmBond.perApp,
-          visitsPerYear: 4,
-          annual: tmBond.annual,
-          discountable: false,
-          discountEligible: false,
-          waveGuardDiscountEligible: false,
-          countsTowardWaveGuardTier: false,
-        });
-      }
-      // Station rental (owner 2026-07-26) — mirrors the server: renting
-      // zeroes the one-time install (see tmInstall below, which reads
-      // R.tmBait.rented) and recovers it as its own per-application line.
-      // NOT tier-counted and NOT bundle-discountable: this is hardware cost
-      // recovery on stations Waves still owns.
-      const rentsStations = String(termiteOwnership || '').toLowerCase() === 'rent';
-      R.tmBait.ownership = rentsStations ? 'rent' : 'own';
-      R.tmBait.stationsOwnedBy = rentsStations ? 'waves' : 'customer';
-      if (rentsStations) {
-        const rental = termiteStationRentalLine(tmSystem === 'advance' ? ai : ti);
-        if (rental) {
-          R.tmBait.rented = true;
-          R.tmBait.stationRental = rental;
-          wgServices.push({
-            name: 'Termite Station Rental',
-            service: 'termite_station_rental',
-            mo: rental.monthly,
-            perTreatment: rental.perApp,
-            visitsPerYear: 4,
-            annual: rental.annual,
-            retailValue: rental.retailValue,
-            discountable: false,
-            discountEligible: false,
-            waveGuardDiscountEligible: false,
-            countsTowardWaveGuardTier: false,
-          });
-        }
-      }
+      R.tmBait = builtTermite.tmBait;
+      if (builtTermite.tmBond) R.tmBond = builtTermite.tmBond;
+      wgServices.push(...builtTermite.services);
     } else {
       R.tmBait = {
         quoteRequired: true,
@@ -3877,13 +3894,14 @@ export function calculateEstimate(inputs) {
   }
   if (R.tmBait && !R.tmBait.quoteRequired && !R.tmBait.requiresMeasurement) {
     // Bracketed station-check monthly off the priced system's station count
-    // (owner 2026-07-28) — the flat tier literals are retired.
+    // (owner 2026-07-28) — or whole-dollar annualFee under annual_monitoring.
     const termiteMonthly = R.tmBait.monMonthly ?? termiteMonitoringMonthly(R.tmBait.sta);
+    const termiteAnnual = R.tmBait.annualFee ?? (termiteMonthly * 12);
     ac++;
-    ra += termiteMonthly * 12;
+    ra += termiteAnnual;
     // Owner ruling 2026-11-28: termite_bait counts toward WaveGuard tier (ac++),
     // but receives 0% tier/bundle percentage discount on new quotes.
-    lineItems.push({ name: 'Termite Bait', service: 'termite_bait', ann: termiteMonthly * 12, discountable: false });
+    lineItems.push({ name: 'Termite Bait', service: 'termite_bait', ann: termiteAnnual, discountable: false });
     // Bond rider: in the recurring totals, no tier count (no ac++), no
     // bundle % discount — mirrors server excludedFromPercentDiscount.
     if (R.tmBond) {

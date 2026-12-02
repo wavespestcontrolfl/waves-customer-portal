@@ -1663,6 +1663,7 @@ function SheetBody({ service, request, catalog, catalogError, ctx, propertyAreas
   }
   if (submission.recovering) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">Checking for an unfinished completion…</ActionFeedback>;
   if (submission.restored) return <RecoveredCompletion submission={submission} />;
+  if (service.recoveryOnly && submission.staged) return <StagedSheetBody submission={submission} />;
   if (service.recoveryOnly) return <RecoveryOnlyView submission={submission} />;
   const refusal = refusalWithoutContext(submission, ctx);
   if (refusal) return refusal;

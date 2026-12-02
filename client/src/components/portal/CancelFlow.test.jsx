@@ -23,7 +23,7 @@ vi.mock('../../utils/api', () => {
 vi.mock('../brand/CustomerDialogHost', () => ({ showCustomerAlert: vi.fn(), showCustomerConfirm: vi.fn() }));
 
 import api from '../../utils/api';
-import CancelFlow from './CancelFlow';
+import CancelFlow, { acceptLabel } from './CancelFlow';
 
 const styles = {
   muted: '#475569',
@@ -471,5 +471,9 @@ describe('gate off', () => {
       subject: 'Cancel WaveGuard Silver plan',
       description: 'Customer requested cancellation. Reason: Cost. Details: None',
     });
+  });
+
+  it('provides an explicit accept button label for cadence_or_pause cards', () => {
+    expect(acceptLabel({ type: 'cadence_or_pause' })).toBe('Ask the office about a pause or schedule change');
   });
 });

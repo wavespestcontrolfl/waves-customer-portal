@@ -483,6 +483,31 @@ describe('opening the sheet', () => {
     expect(onFullForm).not.toHaveBeenCalled();
   });
 
+  test('renders Undo / Edit and Send now when a recoveryOnly lawn visit has an active staged hold', async () => {
+    const request = makeRequest({
+      ctx: context({
+        undoSend: {
+          enabled: true,
+          acceptNew: true,
+          holdSeconds: 60,
+          directAllowed: true,
+          pending: {
+            id: 'stg-lawn-recovery',
+            status: 'pending',
+            idempotencyKey: 'k-lawn-recovery',
+            sendAfter: new Date(Date.now() + 45_000).toISOString(),
+            submittedBody: { idempotencyKey: 'k-lawn-recovery', technicianNotes: 'Lawn recovery note' },
+          },
+        },
+      }),
+    });
+    render(<FastCompleteLawnSheet service={{ id: 'svc-lawn', customerName: 'Saved completion', serviceType: 'Lawn visit', recoveryOnly: true }}
+      request={request} catalog={CATALOG} onClose={() => {}} />);
+    await screen.findByRole('button', { name: /Undo \/ Edit/i });
+    expect(screen.getByRole('button', { name: /Send now/i })).toBeTruthy();
+    expect(screen.queryByText(/No saved completion is left for this visit/)).toBeNull();
+  });
+
   test('a visit that changed since the schedule loaded is named, not completed', async () => {
     const request = makeRequest({ ctx: context({ service: { ...VISIT, propertyId: 'prop-other' } }) });
     render(<FastCompleteLawnSheet service={SERVICE} request={request} catalog={CATALOG} onClose={() => {}} />);

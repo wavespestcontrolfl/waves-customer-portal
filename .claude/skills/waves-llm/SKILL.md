@@ -282,6 +282,12 @@ service.
   `INTELLIGENCE_BAR_MODEL` / `INTELLIGENCE_BAR_TECH_MODEL` (default
   FLAGSHIP).
 
+## 5b. Gemini 4 & Strict Tool Schemas
+
+When wiring or updating any Gemini 4 tool loop or custom agent:
+- Put each tool usage rule **once** inside its JSON schema (`type`, `enum`, `required`, `additionalProperties: false`) instead of repeating tool rules in the system prompt or adding brittle few-shot call examples.
+- Keep tool outputs bounded (write large raw logs or payloads to a file/summary rather than dumping huge blobs into conversation turns).
+
 ## 6. Checklist for a new LLM call site
 
 1. Pick the tier by job (table above); import from `models.js`.

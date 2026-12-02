@@ -205,4 +205,87 @@ describe("termite station rental — client fallback engine", () => {
     expect(calculateEstimate(termiteInput({ termiteOwnership: "RENT" })).results.tmBait.ownership)
       .toBe("rent");
   });
+
+  it("prices annual_monitoring at $30/sta setup and $249/$299/$349/yr without rental or bond", () => {
+    // 2,000 sf standard perimeter -> 15 Trelona stations: $450 setup + $299/yr.
+    const annual = calculateEstimate(termiteInput({
+      homeSqFt: 2000,
+      termiteBaitComplexity: "standard",
+      termiteBaitSystem: "trelona",
+      termitePlan: "annual_monitoring",
+      termiteOwnership: "rent",
+      termiteBondTerm: "1yr",
+    }));
+    expect(annual.results.tmBait).toMatchObject({
+      plan: "annual_monitoring",
+      sta: 15,
+      ti: 450,
+      setupFee: 450,
+      setupPerStation: 30,
+      annualFee: 299,
+      visitsPerYear: 1,
+      ownership: "own",
+      stationsOwnedBy: "waves",
+    });
+    expect(annual.results.tmBait.stationRental).toBeUndefined();
+    expect(annual.results.tmBait.bondOptions).toEqual([]);
+    expect(annual.results.tmBond).toBeUndefined();
+    expect(annual.oneTime.total).toBe(450);
+    expect(annual.recurring.annualTotal).toBe(299);
+    expect(annual.recurring.services).toHaveLength(1);
+    expect(annual.recurring.services[0]).toMatchObject({
+      service: "termite_bait",
+      plan: "annual_monitoring",
+      stationsOwnedBy: "waves",
+      visitsPerYear: 1,
+      perTreatment: 299,
+      annual: 299,
+    });
+  });
+
+  it("applies server-synced termite_annual_plan config to annual_monitoring quotes and resets cleanly on null", async () => {
+    const { applyServerTermiteAnnualPlanPricingConfig } = await import("./estimateEngine");
+    try {
+      applyServerTermiteAnnualPlanPricingConfig({
+        setup_per_station: 35,
+        annual_base: 279,
+        annual_step: 60,
+        bracket_stations: 5,
+        bracket_floor: 10,
+      });
+      const updated = calculateEstimate(termiteInput({
+        homeSqFt: 2000,
+        termiteBaitComplexity: "standard",
+        termiteBaitSystem: "trelona",
+        termitePlan: "annual_monitoring",
+      }));
+      expect(updated.results.tmBait).toMatchObject({
+        sta: 15,
+        ti: 525,
+        setupFee: 525,
+        setupPerStation: 35,
+        annualFee: 339,
+      });
+      expect(updated.results.tmBait.pricingKnobs).toMatchObject({
+        plan: "annual_monitoring",
+        setupPerStation: 35,
+        annualBase: 279,
+        annualStep: 60,
+        bracketStations: 5,
+        bracketFloor: 10,
+      });
+      expect(updated.oneTime.total).toBe(525);
+      expect(updated.recurring.annualTotal).toBe(339);
+    } finally {
+      applyServerTermiteAnnualPlanPricingConfig(null);
+    }
+    const reset = calculateEstimate(termiteInput({
+      homeSqFt: 2000,
+      termiteBaitComplexity: "standard",
+      termiteBaitSystem: "trelona",
+      termitePlan: "annual_monitoring",
+    }));
+    expect(reset.results.tmBait.setupFee).toBe(450);
+    expect(reset.results.tmBait.annualFee).toBe(299);
+  });
 });

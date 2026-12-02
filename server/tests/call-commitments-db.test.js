@@ -982,7 +982,7 @@ maybeDescribe('call_commitments (live Postgres)', () => {
     await cc.upsertCommitments(db, newCall, [
       { party: 'waves', kind: 'callback', description: 'due tomorrow', due_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(), evidence: [] },
       { party: 'waves', kind: 'send_estimate', description: 'stated overdue', due_at: new Date(Date.now() - 3600 * 1000).toISOString(), evidence: [] },
-      { party: 'customer', kind: 'send_photos', description: 'customer side', evidence: [] },
+      { party: 'customer', kind: 'send_photos', description: 'customer side', due_at: new Date(Date.now() - 48 * 3600 * 1000).toISOString(), evidence: [] },
     ], { generation: 1 });
 
     const waves = await cc.listOpenCommitments(db, { party: 'waves', customerId: cust.id });
@@ -994,6 +994,8 @@ maybeDescribe('call_commitments (live Postgres)', () => {
     expect(waves[0]).toMatchObject({ customer_first_name: 'Owed', call_started_at: expect.any(Date) });
     const all = await cc.listOpenCommitments(db, { customerId: cust.id });
     expect(all).toHaveLength(4);
+    expect(all.map((r) => r.description)).toEqual(['implicit overdue (old call, no due)', 'stated overdue', 'customer side', 'due tomorrow']);
+    expect(all.find((r) => r.description === 'customer side').overdue).toBe(false);
     const byLead = await cc.listOpenCommitments(db, { leadId: '11111111-2222-4333-8444-555555555555' });
     expect(byLead.map((r) => r.description)).toEqual(['implicit overdue (old call, no due)']);
     // A relay call that reused the lead is stamped relay_lead_id, not lead_id.

@@ -9546,6 +9546,35 @@ async function officeReserviceFold({ req, customerId, serviceKey, isRecurring, i
   });
 }
 
+function throwIfBookingConflict(approvedBooking, rejectOnConflict) {
+  if (approvedBooking) throw approvedBookingChanged('Another visit now holds a planned time.');
+  if (rejectOnConflict) {
+    throw Object.assign(httpError(409, 'Another visit now holds this time slot. Pick a fresh slot.'), { code: 'SLOT_ALREADY_TAKEN' });
+  }
+}
+
+async function assertNoDuplicateAttemptMarker(trx, customerId, marker) {
+  if (!marker) return;
+  const existing = await trx('scheduled_services')
+    .where({ customer_id: customerId })
+    .whereNot('status', 'cancelled')
+    .whereRaw("POSITION(? IN COALESCE(internal_notes, '')) > 0", [marker])
+    .orderBy('created_at', 'desc')
+    .first('id');
+  if (!existing) return;
+  const err = new Error('Booking attempt already committed.');
+  err.isOperational = true;
+  err.status = 409;
+  err.code = 'DUPLICATE_BOOKING_ATTEMPT';
+  throw err;
+}
+
+function stampCallLogSource(insertData, cols, sourceCallLogId) {
+  if (cols.source_call_log_id && sourceCallLogId && !insertData.source_call_log_id) {
+    insertData.source_call_log_id = sourceCallLogId;
+  }
+}
+
 async function scheduleCreateHandler(req, res, next) {
   try {
     const {
@@ -10515,6 +10544,7 @@ async function scheduleCreateHandler(req, res, next) {
       // the same lock in the same position, so the #3011 customer-row →
       // series-advisory order below is unchanged relative to it.
       await lockCustomerComms(trx, customerId);
+      await assertNoDuplicateAttemptMarker(trx, customerId, req.attemptIdempotencyMarker);
       // An approved booking carries no inspection credit: the credit lock is taken here (comms -> credit -> customer row, as
       // create_appointment takes it), and an open offer, paused ones included, is a change since the card.
       if (approvedBooking) {
@@ -10765,6 +10795,7 @@ async function scheduleCreateHandler(req, res, next) {
       if (cols.primary_line_price && pricing.primaryBase != null) insertData.primary_line_price = pricing.primaryBase;
       if (cols.urgency) insertData.urgency = urgency || 'routine';
       if (cols.internal_notes && internalNotes) insertData.internal_notes = internalNotes;
+      stampCallLogSource(insertData, cols, req.sourceCallLogId);
       if (cols.is_callback) insertData.is_callback = resolvedIsCallback || false;
       Object.assign(insertData, askedTimeStamp(cols, customerAskedTime));
       if (officeCustomerRequest && cols.customer_request && cols.customer_request_source) {
@@ -10824,8 +10855,8 @@ async function scheduleCreateHandler(req, res, next) {
           technicianId: insertData.technician_id || null,
         });
         if (adminCreateClash.length) {
-          // An approved card was shown with no overlap: a visit holding a planned slot now is a change since the card.
-          if (approvedBooking) throw approvedBookingChanged('Another visit now holds a planned time.');
+          // An approved card or live-call slot expects an open window: roll back cleanly on overlap.
+          throwIfBookingConflict(approvedBooking, req.rejectOnConflict);
           bookingWarnings.push(slotOverlapWarning(dateOnly(scheduledDate)));
         }
       }
@@ -11861,9 +11892,19 @@ async function scheduleCreateHandler(req, res, next) {
 // prime (as router.use above does, failures ignored), then the handler with
 // the only request fields it reads, and resolves the reply it would send:
 // { status, json }. An error the handler passes to next() rejects.
-async function createScheduleBooking({ body, actor, approvedBooking = null }) {
+async function createScheduleBooking({
+  body, actor, approvedBooking = null, rejectOnConflict = false, attemptIdempotencyMarker = null, sourceCallLogId = null,
+}) {
   await primePercentDiscountExclusions().catch(() => {});
-  const req = { body, technicianId: actor.technicianId, technician: { name: actor.technicianName }, ...(approvedBooking ? { approvedBooking } : {}) };
+  const req = {
+    body,
+    technicianId: actor.technicianId,
+    technician: { name: actor.technicianName },
+    ...(approvedBooking ? { approvedBooking } : {}),
+    ...(rejectOnConflict ? { rejectOnConflict: true } : {}),
+    attemptIdempotencyMarker,
+    sourceCallLogId,
+  };
   return new Promise((resolve, reject) => {
     const res = {
       statusCode: 200,

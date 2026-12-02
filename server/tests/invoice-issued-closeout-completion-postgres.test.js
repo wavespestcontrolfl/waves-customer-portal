@@ -1102,4 +1102,43 @@ postgres('invoice issued ⇒ visit completed through the canonical completion (P
     expect(chargeInvoiceWithSavedCard).not.toHaveBeenCalled();
     expect(await mockPg('invoices').where({ customer_id: f.customerId })).toHaveLength(1);
   });
+
+  test('past-day Tap-to-Pay rule: an en_route visit paid in person on its visit day closes quietly the next day without texts or reports', async () => {
+    await fixture({ serviceType: 'Fixture Quarterly Pest Control Service' });
+    await mockPg('scheduled_services').where({ id: f.serviceId }).update({ status: 'en_route' });
+    await mockPg('invoices').where({ id: f.invoiceId }).update({
+      status: 'paid',
+      payment_method: 'card_present',
+      paid_at: new Date(`${f.day}T18:00:00Z`),
+    });
+    const out = await closeOutVisitForIssuedInvoice({ invoiceId: f.invoiceId, trigger: 'paid', actorTechnicianId: null, conn: mockPg });
+    expect(out).toMatchObject({ closed: true, visitId: f.serviceId, resumed: false });
+    const visit = await mockPg('scheduled_services').where({ id: f.serviceId }).first();
+    expect(visit.status).toBe('completed');
+    const history = await mockPg('job_status_history').where({ job_id: f.serviceId, from_status: 'en_route', to_status: 'completed' });
+    expect(history).toHaveLength(1);
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(ReviewService.enrollPostService).not.toHaveBeenCalled();
+  });
+
+  test('past-day Tap-to-Pay rule: the locked recheck refuses an invoice reopened back to sent even with retained card_present method', async () => {
+    await fixture({ serviceType: 'Fixture Quarterly Pest Control Service' });
+    await mockPg('scheduled_services').where({ id: f.serviceId }).update({ status: 'en_route' });
+    await mockPg('invoices').where({ id: f.invoiceId }).update({
+      status: 'sent',
+      payment_method: 'card_present',
+      paid_at: new Date(`${f.day}T18:00:00Z`),
+    });
+    const { completeScheduledService } = require('../services/complete-scheduled-service');
+    const idempotencyKey = `invoice-issued:${f.invoiceId}`;
+    const out = await completeScheduledService({
+      serviceId: f.serviceId,
+      body: { visitOutcome: 'completed', backfill: true, sendCompletionSms: false, requestReview: false, invoiceAlreadySent: true, idempotencyKey },
+      actor: { techRole: 'admin', technicianId: null, technician: null },
+      idempotencyKey,
+      issuedInvoiceCloseout: { invoiceId: f.invoiceId, trigger: 'paid' },
+    });
+    expect(out).toMatchObject({ status: 409, body: { code: 'issued_visit_in_progress' } });
+    expect((await mockPg('scheduled_services').where({ id: f.serviceId }).first()).status).toBe('en_route');
+  });
 });

@@ -7,6 +7,7 @@
  *
  * Set these as environment variables on Railway:
  *   GATE_FAST_COMPLETE_UNDO_SEND=true (hold fast-complete send and auto-billing 60s for Undo / Edit)
+ *   GATE_CALL_LIVE_COPILOT_ACTIONS=true (owner 2026-12-02 "go moonshot 2": enables inline 1-click route slot booking, flexible-time range booking, and inline draft quote preview/send directly inside the Admin Live Call Co-Pilot panel via canonical schedule & estimate handlers, [$0 extra AI spend]. Has a gate because CSR clicks can create confirmed visits and send booking/estimate confirmations. Read at call time via callLiveCopilotActionsLive(), strict 'true', dark by default. Off = existing new-tab links and endpoints return 409. Kill = unset.)
  *   GATE_CALL_FLEX_TIME_AUTO_BOOK=true (owner 2026-12-01 mouse call ruling: auto-books confirmed/agreed phone appointments that set a day or date range plus a flexible time window like "all day", "morning", or "afternoon" via findAvailableSlots + auto-dispatch capability rules inside the agreed window, stamping customer_asked_time=false for routine visits and true for Waves Assessments, while failing closed to office triage on conditional callbacks or missing slots. Has a gate because it creates scheduled visits and triggers confirmation texts. Read at call time via callFlexTimeAutoBookLive(), strict 'true', dark by default. Off = flex-time calls remain in not_confirmed/confirmed_without_start_time triage byte-identically to before. Kill = unset.)
  *   GATE_CALL_MARIN_POST_PROCESS=true (owner 2026-12-01 "go fixes": admits completed non-sandbox GPT-Live Marin AI calls [answered_by='ai_agent', transcription_provider='conversation_relay', no recording_url, gpt_live.close_reason set, duration_seconds > 10, created_at within last 48h] into call-recording-processor.js's 5-min sweep after a 10-min settle window so V2 extraction, estimator draft creation, episode reconciliation, and Call-to-Truck briefs run using the already-scrubbed Marin transcript [$0 transcription, ~$0.15/call extraction]. Reuses metadata.relay_lead_id, skips Step 4 auto-booking [marin_live_handles_booking] to avoid double-booking, and sends zero customer SMS or emails [post-call wrap-up SMS stays permanently OFF]. Has a gate because enabling it adds AI extraction spend on AI-answered calls and provides an instant kill switch. Read at call time via callMarinPostProcessLive(), strict 'true', dark by default. Off = Marin calls remain untouched by the sweep byte-identically to before. Kill = unset.)
  *   GATE_COMMERCIAL_REPORT_MODE=true (owner 2026-11-27 "go all, optional photo, capa ready", Phase 3: enables Commercial Partner Mode on live commercial service reports — audit header with FDACS #JB351547, EPA/SDS web packet from products_catalog, business-only copy with zero pet/homeowner/cross-sell/referral wording, exceptions-first facility station map, read-only CAPA tracker, and revocable read-only health-inspector link via POST /api/reports/:token/inspector-link + GET /api/reports/inspector/:inspectorToken/data. Has a gate because it exposes new public tokenized inspector routes and changes live commercial report views. Simple emailed PDF and legal WDO/pre-slab documents stay untouched. Read at call time via commercialReportModeLive(), strict 'true', dark by default. Off = commercial reports render identically to before and inspector routes return uniform 404. Kill = unset.)
@@ -2018,6 +2019,10 @@ const gates = {
   // Live call assist (owner 2026-11-16 "ok build all"): services/live-call-assist.js shows the ask, price and open times on
   // the Live call panel. Haiku spend and a possible paid geocode: owner flip.
   callLiveAssist: process.env.GATE_CALL_LIVE_ASSIST === 'true',
+
+  // Live Call Co-Pilot 2.0 inline booking + draft quote preview/send (Moonshot 2, owner 2026-12-02 "go moonshot 2").
+  // Strict 'true', read at call time via callLiveCopilotActionsLive(); dark by default. Off = endpoints 409 + read-only links.
+  callLiveCopilotActions: process.env.GATE_CALL_LIVE_COPILOT_ACTIONS === 'true',
 
   // Ads Budget Live Push — allow the 2-hourly capacity-based budget cron
   // (BudgetManager.adjustBudgets) to push its budget changes to the Google
@@ -7005,6 +7010,16 @@ function logGateStatus() {
       : '  ↳ Lock Screen visit card allowlist configured but has no valid ids → nobody');
     if (cardAllow.invalidCount) console.log(`  ↳ Lock Screen visit card allowlist ignored ${cardAllow.invalidCount} malformed entr${cardAllow.invalidCount === 1 ? 'y' : 'ies'}`);
   }
+  const envAudit = auditGateEnv();
+  if (envAudit.unknown.length) {
+    console.warn(`[feature-gates] WARN unknown/retired GATE_* env var(s): ${envAudit.unknown.join(', ')}`);
+  }
+  if (envAudit.blank.length) {
+    console.warn(`[feature-gates] WARN blank GATE_* env var(s): ${envAudit.blank.join(', ')}`);
+  }
+  if (envAudit.invalid.length) {
+    console.warn(`[feature-gates] WARN invalid GATE_* value(s): ${envAudit.invalid.join(', ')}`);
+  }
 }
 
 // Known GATE_* Railway variable names, for the Intelligence Bar's
@@ -7094,6 +7109,84 @@ function knownGateCatalog() {
   }
   gateCatalogCache = catalog;
   return catalog;
+}
+
+const NON_TRUE_MODE_GATES = Object.freeze({
+  GATE_TRUCK_CLOCK_IN: { values: new Set(['off', 'shadow', 'start']) },
+  GATE_ALERT_CATALOG: { values: new Set(['off', 'watch']) },
+  GATE_ONETIME_PLAN_OFFER: { values: new Set(['off', 'shadow', 'live']), caseSensitive: true },
+  GATE_REVIEW_AUTO_REPLY: { values: new Set(['off', 'shadow', 'auto']) },
+  GATE_VISIT_ACCESS_FLAGS: { values: new Set(['off', 'shadow', 'on']) },
+  GATE_ASK_WAVES_JEV_CHECK: { values: new Set(['off', 'shadow', 'enforce']) },
+  GATE_CALL_CONFERENCE_PATH: { values: new Set(['off', 'test', 'true']) },
+  GATE_SCHEDULING_CAPACITY: { values: new Set(['false', 'plan', 'true', '1', 'on', 'off', '0']) },
+});
+const STRICT_BOOLEAN_VALUES = new Set(['true', 'false']);
+const LOOSE_BOOLEAN_VALUES = new Set(['true', 'false', '1', '0', 'on', 'off']);
+let indexGateSetCache = null;
+
+function knownIndexGateSet() {
+  if (indexGateSetCache) return indexGateSetCache;
+  const set = new Set();
+  try {
+    const indexPath = require('path').resolve(__dirname, '../../docs/gate-index.md');
+    const doc = require('fs').readFileSync(indexPath, 'utf8');
+    for (const m of doc.matchAll(/^- `(GATE_[A-Z0-9_]+)`/gm)) {
+      if (!RETIRED.has(m[1])) set.add(m[1]);
+    }
+  } catch {
+    // Fallback gracefully if docs/gate-index.md is absent in a stripped runtime.
+  }
+  indexGateSetCache = set;
+  return set;
+}
+
+function isValidGateEnvValue(name, str, entry) {
+  if (str !== str.trim()) return false;
+  const modeRule = NON_TRUE_MODE_GATES[name];
+  if (modeRule) {
+    const candidate = modeRule.caseSensitive ? str : str.toLowerCase();
+    return modeRule.values.has(candidate);
+  }
+  if (!entry || !entry.boolean) return true;
+  if (entry.reader === 'loose') return LOOSE_BOOLEAN_VALUES.has(str.toLowerCase());
+  return STRICT_BOOLEAN_VALUES.has(str);
+}
+
+// Read-only startup/env audit: flags unknown or retired GATE_* variables,
+// blank values (e.g. `GATE_X=`), and invalid values for boolean or mode-only
+// gates using each gate's reader semantics (`strict` vs `loose`, no trimming).
+function auditGateEnv(env = process.env, extraKnownGates = null) {
+  const catalog = knownGateCatalog();
+  const known = new Set([...catalog.keys(), ...knownIndexGateSet()]);
+  if (extraKnownGates) {
+    for (const name of extraKnownGates) {
+      if (!RETIRED.has(name)) known.add(name);
+    }
+  }
+  const unknown = [];
+  const blank = [];
+  const invalid = [];
+
+  for (const name of Object.keys(env || {}).sort()) {
+    if (!name.startsWith('GATE_')) continue;
+    const raw = env[name];
+    if (raw === undefined) continue;
+    const str = String(raw);
+    if (str.trim() === '') {
+      blank.push(name);
+      continue;
+    }
+    if (RETIRED.has(name) || !known.has(name)) {
+      unknown.push(name);
+      continue;
+    }
+    if (!isValidGateEnvValue(name, str, catalog.get(name))) {
+      invalid.push(`${name}=${str}`);
+    }
+  }
+
+  return { unknown, blank, invalid };
 }
 
 // GATE_OUTLINK_TRACKING read at CALL time — strict `=== 'true'`, same
@@ -9228,3 +9321,12 @@ function callFlexTimeAutoBookLive() {
   return process.env.GATE_CALL_FLEX_TIME_AUTO_BOOK === 'true';
 }
 module.exports.callFlexTimeAutoBookLive = callFlexTimeAutoBookLive;
+
+// GATE_CALL_LIVE_COPILOT_ACTIONS read at CALL time (Moonshot 2, owner 2026-12-02 "go moonshot 2"): strict 'true', dark by default.
+// Enables inline 1-click booking, flex-time auto-dispatch booking, and draft quote preview/send from Admin Live Call Co-Pilot.
+// Off = panel keeps existing new-tab links and action endpoints refuse 409. Kill = unset (no redeploy).
+function callLiveCopilotActionsLive() {
+  return process.env.GATE_CALL_LIVE_COPILOT_ACTIONS === 'true';
+}
+module.exports.callLiveCopilotActionsLive = callLiveCopilotActionsLive;
+module.exports.auditGateEnv = auditGateEnv;

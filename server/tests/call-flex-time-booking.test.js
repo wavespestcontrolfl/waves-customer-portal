@@ -622,6 +622,38 @@ describe('selectAutoDispatchSlotForFlexCall', () => {
       slot: { date: '2026-12-04', windowStart: '11:00' },
     });
   });
+
+  test('skips flex candidates blocked by commit-time occupancy (including unassigned visits) when respectCommitOccupancy is true', async () => {
+    const findConflictingVisitsFn = jest.fn(async ({ date, windowStart }) => (
+      date === '2026-12-02' && windowStart === '09:00'
+        ? [{ id: 'unassigned-clash-1', technician_id: null }]
+        : []
+    ));
+    const res = await selectAutoDispatchSlotForFlexCall({
+      lat: 27.49,
+      lng: -82.55,
+      dateFrom: '2026-12-02',
+      dateTo: '2026-12-03',
+      preferredTimeOfDay: 'any',
+      respectCommitOccupancy: true,
+      findConflictingVisitsFn,
+      now: new Date('2026-12-01T17:00:00.000Z'),
+      capabilityCategoryFn: () => 'pest',
+      loadCapabilityMapFn: async () => new Map(),
+      makeCapabilityFnImpl: () => () => 'qualified',
+      findAvailableSlotsFn: async () => ({
+        slots: [
+          { rank: 1, date: '2026-12-02', start_time: '09:00', end_time: '10:00', technician: { id: 'tech-1' } },
+          { rank: 2, date: '2026-12-02', start_time: '11:00', end_time: '12:00', technician: { id: 'tech-1' } },
+        ],
+      }),
+    });
+    expect(findConflictingVisitsFn).toHaveBeenCalledTimes(2);
+    expect(res).toMatchObject({
+      reason: 'selected',
+      slot: { date: '2026-12-02', windowStart: '11:00', technicianId: 'tech-1' },
+    });
+  });
 });
 
 describe('call-recording-processor wiring contracts', () => {

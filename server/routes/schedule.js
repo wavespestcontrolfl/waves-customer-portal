@@ -7,6 +7,22 @@ const logger = require('../services/logger');
 const NotificationService = require('../services/notification-service');
 const { normalizeServiceType } = require('../utils/service-normalizer');
 const { qualifyingKeysForRow } = require('../services/waveguard-existing-services');
+const { normalizePropertyType } = require('../services/pricing-engine/commercial-helpers');
+const { isCommercialServiceRow } = require('../services/self-booking-plan-sync');
+
+function isCommercialScheduledVisit(row = {}, scope = null, customer = null) {
+  const propType = row.property_property_type
+    || row.property_occupancy_type
+    || scope?.property?.property_type
+    || scope?.property?.occupancy_type
+    || customer?.property_type;
+  if (normalizePropertyType(propType) === 'commercial') return true;
+  return isCommercialServiceRow({
+    service_type: row.service_type,
+    service_key: row.catalog_service_key,
+    service_name: row.catalog_service_name,
+  });
+}
 
 // Portal coverage flag for one upcoming row — the SAME guard chain the tier
 // evidence loaders run (codex #3591 r39 P2): a commercial row or a NON-bait
@@ -243,12 +259,15 @@ router.get('/', async (req, res, next) => {
       // P1): a stale service_type label ("Rodent Trapping" on a row
       // repointed to rodent_bait_quarterly) must not decide coverage.
       .leftJoin('services as catalog_svc', 'scheduled_services.service_id', 'catalog_svc.id')
+      .leftJoin('customer_properties as prop', 'scheduled_services.property_id', 'prop.id')
       .select(
         'scheduled_services.*',
         'technicians.name as technician_name',
         'catalog_svc.service_key as catalog_service_key',
         'catalog_svc.name as catalog_service_name',
-        'catalog_svc.billing_type as catalog_billing_type'
+        'catalog_svc.billing_type as catalog_billing_type',
+        'prop.property_type as property_property_type',
+        'prop.occupancy_type as property_occupancy_type'
       )
       .orderBy('scheduled_services.scheduled_date', 'asc');
     // The visit list itself is unchanged: in-progress rows (loaded for the
@@ -400,6 +419,7 @@ router.get('/', async (req, res, next) => {
         serviceType: normalizeServiceType(s.service_type),
         status: s.status,
         technician: s.technician_name,
+        isCommercial: isCommercialScheduledVisit(s, scope, req.customer),
         customerConfirmed: s.customer_confirmed,
         confirmedAt: s.confirmed_at,
         // scheduled_services.notes is staff/automation scratch (migration

@@ -47,7 +47,8 @@ beforeEach(() => {
   localStorage.setItem('waves_admin_token', 'test-token');
   vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
     const u = String(url);
-    calls.push({ url: u, method: opts.method || 'GET' });
+    calls.push({ url: u, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : undefined });
+    if (u.includes('/worksheets/1099/payee')) return json({ ok: true });
     if (u.includes('/worksheets/1099')) return listError ? json({ error: listError }, false) : json(list);
     return json({});
   }));
@@ -129,4 +130,42 @@ it('a failed read shows the server error text', async () => {
   render(<Form1099Tab />);
   await screen.findByText('the 1099 list needs a year from 2024');
   expect(screen.queryByText('Pat Example')).toBeNull();
+});
+
+it('shows 1099-MISC rent payees and saves W-9/filing status via PUT', async () => {
+  list = {
+    ...list,
+    misc_payees: [{
+      key: 'jordan landlord',
+      name: 'Jordan Landlord',
+      form_type: '1099-MISC',
+      box: 'Box 1 (Rents)',
+      total: 3500,
+      count: 7,
+      channels: ['zelle'],
+      lines: ['20b'],
+      needs_1099: true,
+      exempt_corp: false,
+      filing_required: true,
+      unclear_method: false,
+      tracking: { display_name: null, entity_type: 'unknown', w9_status: 'needed', w9_received_on: null, filed_on: null, notes: null },
+      payments: [{ expense_id: 'r1', date: `${LAST_YEAR}-06-01`, amount: 500, channel: 'zelle', line: '20b', category: 'Rent', text: 'ZELLE TO JORDAN LANDLORD' }],
+    }],
+  };
+  render(<Form1099Tab />);
+  await screen.findByText('1099-MISC Box 1 (Rents)');
+  const row = screen.getByText('Jordan Landlord').closest('tr');
+  expect(row).toHaveTextContent('Needs a 1099-MISC');
+  const trackBtns = screen.getAllByRole('button', { name: 'Track W-9' });
+  fireEvent.click(trackBtns[trackBtns.length - 1]);
+  fireEvent.change(screen.getByLabelText('W-9 status for Jordan Landlord'), { target: { value: 'requested' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save W-9 / filing' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.url.includes('/worksheets/1099/payee'))).toBe(true));
+  const putCall = calls.find((c) => c.method === 'PUT');
+  expect(putCall.body).toMatchObject({
+    tax_year: LAST_YEAR,
+    form_type: '1099-MISC',
+    payee_key: 'jordan landlord',
+    w9_status: 'requested',
+  });
 });

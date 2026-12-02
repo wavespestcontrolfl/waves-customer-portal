@@ -22,6 +22,7 @@ vi.mock("./admin/GlobalCommandPalette", async () => {
 
 import AdminLayoutV2 from "./AdminLayoutV2";
 import { AUTH_CHECK_TIMEOUT_MS } from "../hooks/useStaffSession";
+import { STAFF_OFFLINE_PASS_VERSION, etDateString } from "../lib/adminAuth";
 import TechNavigationLock from "./tech/TechNavigationLock";
 import { FLAGS_FETCH_TIMEOUT_MS } from "../hooks/useFeatureFlag";
 
@@ -41,10 +42,13 @@ it("opens the saved route when the staff check and the flag read both hang", asy
   Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
   vi.useFakeTimers({ shouldAdvanceTime: true });
   localStorage.setItem("waves_admin_token", staffJwt());
+  const now = Date.now();
   localStorage.setItem("waves_tech_offline_pass", JSON.stringify({
-    v: 2,
+    v: STAFF_OFFLINE_PASS_VERSION,
     binding: "fixture-signature",
     profile: { id: "tech-1", name: "River Tech", role: "technician" },
+    verifiedAt: now,
+    verifiedEtDate: etDateString(now),
   }));
   // Every request hangs until its own abort fires.
   vi.stubGlobal("fetch", vi.fn((_url, options = {}) => new Promise((_, reject) => {

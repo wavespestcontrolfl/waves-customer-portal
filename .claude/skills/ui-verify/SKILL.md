@@ -27,7 +27,8 @@ on exercising real customer records or payment flows with live credentials.
 
 ## Procedure
 
-1. Run the app in the background and navigate to the changed page with the
+1. If the owner attached a reference screenshot or screen recording, open and inspect it first to lock the target layout, spacing, and hierarchy.
+2. Run the app in the background and navigate to the changed page with the
    available browser tool or existing QA script. For client-only changes
    use `npm run dev:managed-client` after `worktree:setup` and frontend
    `dev:doctor` (or standalone `dev:client`). Full managed `dev` checks

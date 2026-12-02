@@ -1,5 +1,6 @@
 import React from "react";
 import { mixTable } from "../../lib/protocol-mix-amounts";
+import { formatGenericTag } from "../../lib/approved-product-generics";
 
 function productMatchForRow(row, products) {
   if (row && Object.prototype.hasOwnProperty.call(row, "productId")) {
@@ -79,7 +80,10 @@ export default function ProtocolMixTable({ mixRates, sprayers, products = null }
             {rows.map((row, index) => (
               <tr key={`${row.product}-${index}`} className="border-t border-hairline border-zinc-100 align-top">
                 <th scope="row" className="px-3 py-1.5 text-left font-normal">
-                  <div className="font-medium">{row.product}</div>
+                  <div className="font-medium">
+                    {row.product}
+                    {row.generic ? <span className="font-normal text-ink-secondary">{formatGenericTag(row.generic)}</span> : null}
+                  </div>
                   {row.condition ? <div>{row.condition}</div> : null}
                   <div className="text-ink-tertiary">{row.where}</div>
                 </th>

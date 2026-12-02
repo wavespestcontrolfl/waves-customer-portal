@@ -86,6 +86,7 @@ const REASONS = {
   TEMPLATE_KEY_MISMATCH: 'TEMPLATE_KEY_MISMATCH',
   CAP_WEEKLY_BROADCAST: 'CAP_WEEKLY_BROADCAST',
   CAP_WEEKLY_ALERT: 'CAP_WEEKLY_ALERT',
+  CAP_WEEKLY_TOTAL: 'CAP_WEEKLY_TOTAL',
   CAP_SAME_PEST_14D: 'CAP_SAME_PEST_14D',
   CAP_SAME_DAY: 'CAP_SAME_DAY',
   RECENT_HUMAN_CONTACT: 'RECENT_HUMAN_CONTACT',
@@ -374,6 +375,15 @@ async function checkRelationship(ctx) {
   return eligible ? null : REASONS.RELATIONSHIP_NOT_ELIGIBLE;
 }
 
+const DEFAULT_WEEKLY_MARKETING_CAP = 2;
+
+function resolveWeeklyMarketingCap(override, env = process.env) {
+  const raw = override !== undefined ? override : env?.EMAIL_WEEKLY_MARKETING_CAP;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return DEFAULT_WEEKLY_MARKETING_CAP;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : DEFAULT_WEEKLY_MARKETING_CAP;
+}
+
 async function checkCaps(ctx) {
   if (ctx.marketingClass !== 'marketing') return null;
   const {
@@ -399,13 +409,15 @@ async function checkCaps(ctx) {
     if (row) return REASONS.CAP_SAME_PEST_14D;
   }
 
+  // Single 7-day read covers both the same-day ET cap and the cross-lane weekly marketing cap.
   const todayEt = etDateString(nowDate);
-  const twoDaysAgo = new Date(nowDate.getTime() - 2 * DAY_MS);
-  const sentToday = await database('marketing_email_ledger')
+  const sevenDaysAgo = new Date(nowDate.getTime() - 7 * DAY_MS);
+  const recentMarketing = await database('marketing_email_ledger')
     .where({ customer_id: customerId, status: 'sent', marketing_class: 'marketing' })
-    .where('sent_at', '>', twoDaysAgo)
+    .where('sent_at', '>', sevenDaysAgo)
     .select('sent_at');
-  if (sentToday.some((row) => etDateString(new Date(row.sent_at)) === todayEt)) return REASONS.CAP_SAME_DAY;
+  if (recentMarketing.some((row) => etDateString(new Date(row.sent_at)) === todayEt)) return REASONS.CAP_SAME_DAY;
+  if (recentMarketing.length >= resolveWeeklyMarketingCap(ctx.weeklyMarketingCap)) return REASONS.CAP_WEEKLY_TOTAL;
 
   return null;
 }

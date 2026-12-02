@@ -80,10 +80,11 @@ describe('My Plan tree & shrub card does not invent the retired quarterly cadenc
     // — wait on the summary line, then assert on the unambiguous applications count.
     expect(await screen.findByText(/4 services bundled under WaveGuard Platinum/)).toBeInTheDocument();
     expect(screen.getAllByText('Tree & Shrub').length).toBeGreaterThan(0);
-    expect(screen.getByText('0/0 applications')).toBeInTheDocument();
+    expect(screen.getAllByText('0/0 applications')).toHaveLength(2);
     expect(screen.queryByText('4/4 applications')).not.toBeInTheDocument();
-    // pest_control and lawn_care keep their own (unaffected) 4-month fallbacks.
-    expect(screen.getAllByText('0/4 applications')).toHaveLength(2);
+    // pest_control keeps its quarterly 4-month fallback; lawn_care and tree_shrub
+    // show only real scheduled/completed months.
+    expect(screen.getAllByText('0/4 applications')).toHaveLength(1);
   });
 });
 

@@ -76,6 +76,24 @@ export function isFieldPath(pathname) {
   return path === "/admin/today" || path.startsWith("/admin/today/");
 }
 
+const OFFLINE_CORE_PREFIXES = [
+  "/admin/today",
+  "/admin/schedule",
+  "/admin/dispatch",
+  "/admin/quotes",
+  "/admin/estimates",
+  "/admin/pipeline",
+  "/admin/more",
+];
+
+// Core phone/field routes allowed to open under the bounded offline pass
+// (same-day ET verified, 12-hour hard cap). Office-only routes (Dashboard,
+// Billing, Customers, Messages, Settings, Agents) keep the online-only check.
+export function isOfflineCorePath(pathname) {
+  const path = routerPath(pathname);
+  return OFFLINE_CORE_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
 export function isAdminPath(pathname) {
   const path = routerPath(pathname);
   return path === "/admin" || path.startsWith("/admin/");

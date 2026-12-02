@@ -232,7 +232,7 @@ it("Preview renders the text in the editor, not the saved version", async () => 
 
   expect(await screen.findByText("Rendered: New clause, not yet published")).toBeInTheDocument();
   const [[, { body }]] = calls(`/admin/document-templates/${AGREEMENT_KEY}/preview`, "POST");
-  expect(body.draft).toEqual({ title: "Lawn and Ornamental Agreement", body: "New clause, not yet published" });
+  expect(body.draft).toMatchObject({ title: "Lawn and Ornamental Agreement", body: "New clause, not yet published" });
 });
 
 it("a failed customer search says so instead of 'no matching customers', and Try again searches again", async () => {

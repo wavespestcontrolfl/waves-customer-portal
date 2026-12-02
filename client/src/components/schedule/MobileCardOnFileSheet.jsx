@@ -8,6 +8,7 @@ import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getAdminUser } from "../../lib/adminAuth";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
+import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
 import { useCollectionHold } from "../../hooks/useCollectionHold";
 import { CollectionHoldStatus } from "../admin/CollectionHoldNotice";
 import {
@@ -214,6 +215,10 @@ export default function MobileCardOnFileSheet({
 
   async function handleCharge(card) {
     if (chargingRef.current || chargingId || chargeBlocked || holdUnknown) return;
+    if (isBrowserOffline()) {
+      setError(offlineBlockMessage("charge"));
+      return;
+    }
     chargingRef.current = true;
     setChargingId(card.id);
     setError(null);

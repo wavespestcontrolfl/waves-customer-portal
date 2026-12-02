@@ -425,6 +425,78 @@ const SERVICE_DETAILS_COPY = {
     ctaPlacement: 'closing_only',
     ctaMicro: 'A written termite agreement covers every installation \u2014 it states your coverage, warranty type, renewal, and exclusions in plain terms.',
     illustrations: ['station_map'],
+    // Plan-aware override for annual_monitoring quotes (1 annual inspection + quick
+    // check on bundled pest visits; Waves-owned stations with $30/sta setup).
+    annualMonitoring: {
+      systemBox: {
+        heading: 'Your system at a glance',
+        rows: [
+          ['System', 'Trelona\u00ae ATBS Annual Bait Stations (BASF)'],
+          ['Stations target', 'Subterranean termites (incl. Formosan)'],
+          ['Agreement covers', 'Subterranean and Formosan termites'],
+          ['Active ingredient', 'Novaluron 0.5%'],
+          ['EPA Registration No.', '499-557'],
+          ['Signal word', 'CAUTION'],
+          ['Standard station checks', '1 standalone annual inspection per year (+ quick visual checks during bundled pest visits)'],
+          ['Required for coverage', 'Annual inspection + current payments'],
+          ['Retreatment', 'As your signed agreement or bond states. New agreements cover retreatment only, with no damage repair'],
+          ['Transferable', 'Yes \u2014 to a new homeowner ($250 + transfer inspection)'],
+          ['Station ownership', 'Waves-owned \u2014 installed and maintained as part of your annual protection program'],
+        ],
+        note: 'Your signed termite agreement controls the covered structures, covered organisms, warranty type, renewal, limitations, and exclusions — this guide explains how the program works.',
+      },
+      included: [
+        'Trelona\u00ae ATBS bait stations installed in accessible soil around the covered structure',
+        'An installation report with the actual station count and locations',
+        'Annual inspection of every accessible station (plus quick visual checks during bundled pest visits), documented every time',
+        'Bait replacement when consumption or condition meets the manufacturer\u2019s criteria',
+      ],
+      process: [
+        'We install Trelona\u00ae ATBS Annual Bait Stations in accessible soil around the perimeter of the covered structure. Placement follows the product label and your property\u2019s realities — construction features, utilities, hardscape, moisture, and safe access — and your installation report shows the actual number and location of every station, including any perimeter sections that could not be accessed.',
+        'The stations stay Waves property. You pay a one-time setup fee and an annual protection fee — and if you ever end the program, we come pull them back out. Your inspection and activity history stays in your app either way.',
+        'How the bait works: foraging termites discover and feed on the novaluron bait, which interferes with the termite molting process; effects spread through the colony via continued feeding and normal colony behavior. Bait control is intentionally not instantaneous — discovery and colony impact vary with colony location, competing food, soil moisture, season, and other site conditions. No honest bait program promises a colony-elimination date.',
+        'We check every accessible station annually (plus quick visual checks during bundled pest visits) and document each check in your service report: station condition, any activity found, and bait consumption. Cartridges are replaced when consumption or condition meets the manufacturer\u2019s replacement criteria — such as more than a third of the bait consumed or excessive decay — not simply because a calendar date passed. Intact cartridges stay effective for years.',
+        'If activity is found, we document it with photos, evaluate consumption, inspect accessible areas of the covered structure, replace bait per the label criteria, and determine whether additional stations, an earlier follow-up visit, or a localized supplemental treatment is the right call.',
+      ],
+      faq: [
+        {
+          q: 'Bait stations or tenting — which do I need?',
+          a: 'They solve different termites. Bait stations target SUBTERRANEAN termites — the soil-dwelling colonies that attack from under and around your home. DRYWOOD termites live inside the wood itself and need a different strategy: depending on the location and extent of activity, that can mean whole-structure fumigation (tenting) or an appropriate localized treatment. Waves does not perform structural fumigation — if we find evidence consistent with drywood termites, we document it and point you to the right treatment instead of selling you the wrong one.',
+        },
+        {
+          q: 'How long does installation take, and is it disruptive?',
+          a: 'Standard exterior installation is typically completed in a single visit, normally entirely outside — no need to leave the home. Certain construction types, crawlspaces, or hardscape conditions can require additional access or separately authorized work; anything like that gets explained before work begins.',
+        },
+        {
+          q: 'What are the term options, and what happens if I sell the house?',
+          a: 'Your annual protection agreement renews yearly and is transferable to a new homeowner with a transfer inspection and a $250 transfer fee, which is a genuine selling point when you list the house: the buyer inherits active termite protection with its history documented in the app.',
+        },
+        {
+          q: 'Do I own the bait stations, or am I renting them?',
+          a: 'The Trelona\u00ae stations stay Waves property as part of your annual protection program. You pay a one-time setup fee and an annual protection fee rather than buying the hardware outright; if you ever end the program, we remove the stations, while your inspection and activity history stays in your app.',
+        },
+        {
+          q: 'Are the stations safe around kids and pets?',
+          a: 'The stations are engineered for exactly that worry: the bait sits below grade inside a secured, tamper-resistant housing — a curious kid or dog meets a plastic device, not the active material. The bait chemistry (novaluron) inhibits chitin synthesis, the insect exoskeleton-building process; mammals do not synthesize chitin. There is no spray and no drying period with a station-only installation. Just never open, move, bury, or cover a station — and call us if one is ever exposed or damaged.',
+        },
+        {
+          q: 'Does the bait get old? What keeps the system honest?',
+          a: 'Replacement is condition-based, not calendar-based. At each annual check we evaluate activity, consumption, moisture, decay, and station condition, and we replace cartridges when the manufacturer\u2019s criteria are met. Every check lands in your service report — including when we found NO activity — so you can see the system being maintained rather than taking it on faith.',
+        },
+        {
+          q: 'What does finding termites in a station actually mean?',
+          a: 'It means foraging termites discovered and are feeding on the bait — which is the system doing its job, not failing. It does not by itself prove termites are absent from the structure or that feeding elsewhere has stopped, so we also inspect accessible areas of the covered structure, document station and structural findings separately, and decide whether additional stations, an earlier follow-up, or a localized supplemental treatment is appropriate. What\u2019s included versus separately quoted is spelled out in your written agreement.',
+        },
+        {
+          q: 'What exactly does the agreement cover?',
+          a: 'Your signed agreement covers subterranean termites, including Formosan. It does not cover drywood termites, powderpost beetles or old house borers; drywood treatment such as Bora-Care\u00ae is quoted separately. Retreatment terms are the ones in your signed agreement or bond. New agreements cover retreatment only, with no damage repair; a bond signed earlier follows its own terms.',
+        },
+        {
+          q: 'What does the agreement NOT cover?',
+          a: 'Drywood termites, powderpost beetles, old house borers and other wood-destroying organisms; damage that existed before coverage began; repair of termite damage on new agreements (a bond signed earlier follows its own terms); detached structures (sheds, fences, decks) unless added in writing; and whole-structure fumigation. Keeping coverage active requires the annual inspection, current payments, and reasonable property conditions \u2014 no wood-to-soil contact, moisture problems addressed, and access for inspections. Your signed agreement is the authority; read it and ask us anything unclear.',
+        },
+      ],
+    },
   },
   // Lawn guide revised 2026-09-30 from the owner-approved prep & service guide
   // (lawn-care-prep-guide-draft-20260929): a prep guide — what you do, what we
@@ -1051,6 +1123,32 @@ function resolveSections(sections, { lawnScope, bermuda, mechanicalOnly = false 
 // options.mechanicalOnly (one-time only): every one-time lawn row is plugging,
 // dethatching, or top dressing — work that applies no product — so the guide
 // carries no product images and no "Products we may use" section.
+function estimateTermitePlan(estimate = {}) {
+  const raw = estimate && estimate.estimate_data;
+  if (!raw) return 'quarterly';
+  let data = raw;
+  if (typeof raw === 'string') {
+    try { data = JSON.parse(raw); } catch (_err) { return 'quarterly'; }
+  }
+  if (!data || typeof data !== 'object') return 'quarterly';
+  const program = require('./estimate-termite-program-rows').pricedTermiteProgram(data);
+  if (program) return program;
+  const rows = [
+    ...(Array.isArray(data?.result?.recurring?.services) ? data.result.recurring.services : []),
+    ...(Array.isArray(data?.recurring?.services) ? data.recurring.services : []),
+  ];
+  const tbRow = rows.find((svc) => String(svc?.service || '').toLowerCase() === 'termite_bait');
+  return String(tbRow?.plan || 'quarterly').toLowerCase();
+}
+
+function resolveTermiteAnnualMonitoringCopy(serviceKey, copy, estimate) {
+  const { annualMonitoring, ...standardCopy } = copy;
+  if (serviceKey === 'termite_bait' && annualMonitoring && estimateTermitePlan(estimate) === 'annual_monitoring') {
+    return { ...standardCopy, ...annualMonitoring };
+  }
+  return standardCopy;
+}
+
 async function buildServiceDetailsContent(serviceKey, estimate = {}, options = {}) {
   const baseCopy = SERVICE_DETAILS_COPY[serviceKey];
   if (!baseCopy) return null;
@@ -1061,7 +1159,8 @@ async function buildServiceDetailsContent(serviceKey, estimate = {}, options = {
   // estimate-service-details.test.js scans every rendered field of the
   // one-time guide for recurring-program promises.
   const { oneTime: oneTimeCopy, ...recurringCopy } = baseCopy;
-  const copy = lawnScope === 'one_time' ? { ...recurringCopy, ...oneTimeCopy } : recurringCopy;
+  const scopedCopy = lawnScope === 'one_time' ? { ...recurringCopy, ...oneTimeCopy } : recurringCopy;
+  const copy = resolveTermiteAnnualMonitoringCopy(serviceKey, scopedCopy, estimate);
   // Ownership-marked entries (systemBox rows, process steps, FAQ) keep only
   // the variant matching this estimate; unmarked entries always render. The
   // marker never reaches renderers.

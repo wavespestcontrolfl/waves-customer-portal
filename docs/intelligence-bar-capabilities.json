@@ -276,6 +276,30 @@
       "status": "unmapped"
     },
     {
+      "id": "01e6dfb23cdf45ac53bf5425",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
+        "line": 479,
+        "handler": "CalendarRemindersStrip"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/schedule/reminders",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "jBe9vGm_6fd8O3FQdS6eYk5CMf8t0gP67PJ1_C0VY98",
+      "evidence": [
+        "server/tests/calendar-reminders.test.js",
+        "client/src/components/schedule/CalendarRemindersStrip.test.jsx"
+      ],
+      "exception": {
+        "review": "Non-blocking Calendar Reminders & Drive-Bys V1 (bell-first): tested in server/tests/calendar-reminders.test.js and client/src/components/schedule/CalendarRemindersStrip.test.jsx",
+        "reason": "Reads GET /admin/schedule/reminders for Schedule Day view and Tech Today without blocking booking slots."
+      }
+    },
+    {
       "id": "01eb82b1673deee929a0f25c",
       "module": "SEOPage.jsx",
       "ui": {
@@ -5140,7 +5164,7 @@
       "module": "DocumentTemplatesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/DocumentTemplatesPage.jsx",
-        "line": 574,
+        "line": 649,
         "handler": "runPreview"
       },
       "operation": {
@@ -5149,10 +5173,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "3jzL70jU5FIlLBI5T206fbjRMJ79UYDF29r-_UzviVM",
+      "reviewedFingerprint": "sI1vWX-dfjWtvorWiI58t2agXw7Vgwo1HdJ63LWGfmU",
       "exception": {
-        "review": "Contracts audit fixes 2026-10-30 (branch fix/contracts-audit-templates-20261030); DocumentTemplatesPage.issue-bulk + admin-document-templates-preview-draft tests",
-        "reason": "Read-only render: the request now also carries the editor draft (title and body) so Preview shows the text being edited, unsaved edits included. The route renders it with the sample context and writes nothing. No Intelligence Bar parity is claimed."
+        "review": "Contracts audit fixes 2026-10-30 (branch fix/contracts-audit-templates-20261030) + big-job treatment outlines 2026-12-02 (PR #9106); DocumentTemplatesPage.issue-bulk + DocumentTemplatesPage.outline-category + admin-document-templates-preview-draft tests",
+        "reason": "Read-only render: the request now carries the editor draft (title, body, and signerDisclosure) so Preview renders and validates the text being edited, unsaved edits included. The route writes nothing. No Intelligence Bar parity is claimed."
       }
     },
     {
@@ -8249,6 +8273,27 @@
       }
     },
     {
+      "id": "31c65e1636052a7f1279f0c3",
+      "module": "tax",
+      "ui": {
+        "file": "client/src/pages/admin/tax/Form1099Tab.jsx",
+        "line": 318,
+        "handler": "saveTracking"
+      },
+      "operation": {
+        "method": "PUT",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "baselineFingerprint": "gqfpdtDRyNuctjkf7Ucq925TJv5uODej9B31_y1PCPE",
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "gqfpdtDRyNuctjkf7Ucq925TJv5uODej9B31_y1PCPE",
+      "exception": {
+        "review": "Tax Step 3 1099 W-9/filing tracker (under GATE_BANK_IMPORT); server/tests/admin-tax-worksheets-routes.test.js + tax-worksheets.test.js + client Form1099Tab.test.jsx",
+        "reason": "New admin Tax > Reports > 1099s PUT /admin/tax/worksheets/1099/payee status save (W-9 status, entity type, legal name, filed date in tax_1099_payees). The Intelligence Bar has no 1099 tool yet: parity unverified, not claimed. Admin-only, under GATE_BANK_IMPORT; $0 local tracking only, nothing sent or filed."
+      }
+    },
+    {
       "id": "31df2cc2521b6f34aa588776",
       "module": "PricingLogicPanel.jsx",
       "ui": {
@@ -9556,6 +9601,31 @@
       "status": "unmapped"
     },
     {
+      "id": "392d8fbad2fa1c0da11b6f52",
+      "module": "LiveCallPanelV2.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/LiveCallPanelV2.jsx",
+        "line": 58,
+        "handler": "postLiveEstimateSend"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/call-recordings/live/:param/estimate/:param/send",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "NHkkReu6vFnOm8bjgoNhYvmRpwatIS7AzbhzGR561Cw",
+      "evidence": [
+        "client/src/pages/admin/LiveCallPanelV2.test.jsx",
+        "server/tests/admin-call-recordings-live.test.js",
+        "server/tests/live-call-copilot-actions.test.js"
+      ],
+      "exception": {
+        "review": "Moonshot 2 live-call co-pilot actions (GATE_CALL_LIVE_COPILOT_ACTIONS): server tests in live-call-copilot-actions.test.js and admin-call-recordings-live.test.js plus LiveCallPanelV2.test.jsx",
+        "reason": "Admin-only POST /admin/call-recordings/live/:id/estimate/:estimateId/send (409 while gate off, 403 IDOR ownership guard) delegates verified draft quote sends to canonical sendEstimateFromBar; Intelligence Bar send_estimate already covers standalone sends."
+      }
+    },
+    {
       "id": "397b35547ee1cec96ba023e8",
       "module": "KnowledgePage.jsx",
       "ui": {
@@ -10207,6 +10277,30 @@
       },
       "baselineFingerprint": "DbgnVzjub5imIfXGugg6d6SVZGMmo7cU9v4q-9E9rlw",
       "status": "unmapped"
+    },
+    {
+      "id": "3e9ddf7ed585f81d3426e872",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
+        "line": 524,
+        "handler": "handleCreate"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/schedule/reminders",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "cA8N6SCvFdtDlfOEkJ_ayoZLrlu19IE9rZSf2l6ecdc",
+      "evidence": [
+        "server/tests/calendar-reminders.test.js",
+        "client/src/components/schedule/CalendarRemindersStrip.test.jsx"
+      ],
+      "exception": {
+        "review": "Non-blocking Calendar Reminders & Drive-Bys V1 (bell-first): tested in server/tests/calendar-reminders.test.js and client/src/components/schedule/CalendarRemindersStrip.test.jsx",
+        "reason": "Creates non-blocking reminder/drive-by via POST /admin/schedule/reminders (tech teammate assignments queue behind pending_approval bell)."
+      }
     },
     {
       "id": "3ea94df8b9ba1527dcb78e25",
@@ -14086,6 +14180,31 @@
       },
       "baselineFingerprint": "_Jg8Fi3O3I22N15ZoIPBiPLVFcQLUNIsznAvnKfo7tg",
       "status": "unmapped"
+    },
+    {
+      "id": "55a4561f00b85d90eabda742",
+      "module": "LiveCallPanelV2.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/LiveCallPanelV2.jsx",
+        "line": 39,
+        "handler": "postLiveBook"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/call-recordings/live/:param/book",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "BlRQXqYOTYayDnz7ysKJR0Uh44Ye5ysiyYpBPfbYv2Y",
+      "evidence": [
+        "client/src/pages/admin/LiveCallPanelV2.test.jsx",
+        "server/tests/admin-call-recordings-live.test.js",
+        "server/tests/live-call-copilot-actions.test.js"
+      ],
+      "exception": {
+        "review": "Moonshot 2 live-call co-pilot actions (GATE_CALL_LIVE_COPILOT_ACTIONS): server tests in live-call-copilot-actions.test.js and admin-call-recordings-live.test.js plus LiveCallPanelV2.test.jsx",
+        "reason": "Admin-only POST /admin/call-recordings/live/:id/book (409 while GATE_CALL_LIVE_COPILOT_ACTIONS is off) delegates exact or flex-window live-call bookings directly to canonical createScheduleBooking; Intelligence Bar create_appointment already covers standalone booking."
+      }
     },
     {
       "id": "55a8f5cb6dd0c2a821b184c2",
@@ -32983,6 +33102,31 @@
       "status": "unmapped"
     },
     {
+      "id": "c5c852f7a0263810a59cc51a",
+      "module": "LiveCallPanelV2.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/LiveCallPanelV2.jsx",
+        "line": 49,
+        "handler": "fetchLiveEstimatePreview"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/call-recordings/live/:param/estimate/:param/send-preview",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "ymy5fwFW4-pIIhML94YTvbqZbZBTpKNQUticpM-xytk",
+      "evidence": [
+        "client/src/pages/admin/LiveCallPanelV2.test.jsx",
+        "server/tests/admin-call-recordings-live.test.js",
+        "server/tests/live-call-copilot-actions.test.js"
+      ],
+      "exception": {
+        "review": "Moonshot 2 live-call co-pilot actions (GATE_CALL_LIVE_COPILOT_ACTIONS): server tests in live-call-copilot-actions.test.js and admin-call-recordings-live.test.js plus LiveCallPanelV2.test.jsx",
+        "reason": "Read-only admin GET /admin/call-recordings/live/:id/estimate/:estimateId/send-preview (409 while gate off, 403 IDOR ownership guard) previews a linked live-call draft quote via canonical estimateSendPreviewForBar."
+      }
+    },
+    {
       "id": "c6254a7f2d3a0ebd29283db6",
       "module": "AgentShadowDraftsPage.jsx",
       "ui": {
@@ -33574,6 +33718,30 @@
       },
       "baselineFingerprint": "0FiwoL09au_oOWR1ImrjIO5dyn7zgIl-O-buAiVc-6g",
       "status": "unmapped"
+    },
+    {
+      "id": "c965ba0c85d83e214aa29f94",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
+        "line": 559,
+        "handler": "handleStatusChange"
+      },
+      "operation": {
+        "method": "PATCH",
+        "endpoint": "/admin/schedule/reminders/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "QnsIRtAJ1T2CnnAQdsEvWmP8Ji9ZeObbubDu56VU2iM",
+      "evidence": [
+        "server/tests/calendar-reminders.test.js",
+        "client/src/components/schedule/CalendarRemindersStrip.test.jsx"
+      ],
+      "exception": {
+        "review": "Non-blocking Calendar Reminders & Drive-Bys V1 (bell-first): tested in server/tests/calendar-reminders.test.js and client/src/components/schedule/CalendarRemindersStrip.test.jsx",
+        "reason": "Updates status (completed/dismissed/active) on own or pending reminders via PATCH /admin/schedule/reminders/:id."
+      }
     },
     {
       "id": "c9995b8d419efb08d7e23202",
@@ -40399,6 +40567,30 @@
       "status": "unmapped"
     },
     {
+      "id": "f14e9912aaf2d99b0fdad94d",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
+        "line": 511,
+        "handler": "CalendarRemindersStrip"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/schedule/reminders/teammates",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "BRalE9KlX-iVMVophn_VvNEmVYxhZztP-sM9hJWrevY",
+      "evidence": [
+        "server/tests/calendar-reminders.test.js",
+        "client/src/components/schedule/CalendarRemindersStrip.test.jsx"
+      ],
+      "exception": {
+        "review": "Non-blocking Calendar Reminders & Drive-Bys V1 (bell-first): tested in server/tests/calendar-reminders.test.js and client/src/components/schedule/CalendarRemindersStrip.test.jsx",
+        "reason": "Loads active teammate first-name options from GET /admin/schedule/reminders/teammates inside the strip form."
+      }
+    },
+    {
       "id": "f1523826ca9c93ab3de36792",
       "module": "pipeline",
       "ui": {
@@ -40542,6 +40734,30 @@
       },
       "baselineFingerprint": "LhxZJE3YYWSV0ozrrFxwkDiAkt6mfaXKIiALXtDi87A",
       "status": "unmapped"
+    },
+    {
+      "id": "f217fef5ea9558bee199e127",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
+        "line": 542,
+        "handler": "handleApprove"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/schedule/reminders/:param/approve",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "9gatU7hl68sZr2761MWNIayukkHGAD3Y9BnS7h-tN8M",
+      "evidence": [
+        "server/tests/calendar-reminders.test.js",
+        "client/src/components/schedule/CalendarRemindersStrip.test.jsx"
+      ],
+      "exception": {
+        "review": "Non-blocking Calendar Reminders & Drive-Bys V1 (bell-first): tested in server/tests/calendar-reminders.test.js and client/src/components/schedule/CalendarRemindersStrip.test.jsx",
+        "reason": "Admin-only POST /admin/schedule/reminders/:id/approve decides pending teammate reminder requests and closes the standing admin bell."
+      }
     },
     {
       "id": "f21b3b280439f9e3b0705552",
