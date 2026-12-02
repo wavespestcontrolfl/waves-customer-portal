@@ -478,7 +478,8 @@ function isDurableRecurringStartEvent(row) {
     return hasRecurringRate && !hasPriorKeys && !hasPriorRate;
   }
   if (row?.action === 'waveguard_plan_aligned') {
-    return meta?.updates?.pipeline_stage === 'active_customer';
+    const u = meta?.updates || {};
+    return Number(u.monthly_rate) > 0 || u.active === true || Boolean(u.member_since);
   }
   return false;
 }
@@ -521,9 +522,8 @@ function collectAddedKeys30d(conversionRows, startEventRows) {
   for (const c of conversionRows || []) {
     if (!isRecurringRateRow(c)) continue;
     const cid = String(c.id);
-    const day = dateKeyOf(c.member_since);
-    if (day) addedKeys.add(`${cid}:${day}`);
-    else if (!customersWithStartEvent.has(cid)) addedKeys.add(`${cid}:conversion`);
+    if (customersWithStartEvent.has(cid)) continue;
+    addedKeys.add(`${cid}:${dateKeyOf(c.member_since) || 'conversion'}`);
   }
   return addedKeys;
 }
@@ -541,9 +541,8 @@ function collectChurnedKeys30d(churnedRows, committedCancelRows) {
   for (const c of churnedRows || []) {
     if (!isRecurringRateRow(c)) continue;
     const cid = String(c.id);
-    const day = dateKeyOf(c.churned_at);
-    if (day) churnedKeys.add(`${cid}:${day}`);
-    else if (!customersWithCancelCase.has(cid)) churnedKeys.add(`${cid}:churned`);
+    if (customersWithCancelCase.has(cid)) continue;
+    churnedKeys.add(`${cid}:${dateKeyOf(c.churned_at) || 'churned'}`);
   }
   return churnedKeys;
 }

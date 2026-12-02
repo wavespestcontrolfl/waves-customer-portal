@@ -303,7 +303,9 @@ describe('ceo-brief service and route', () => {
           // Longtime one-time customer starting recurring plan via estimate -> counted!
           { customer_id: 'cust-upgrade', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 49, priorQualifyingKeys: [], addOnPreservedRateBase: 0 }), created_at: '2026-11-30T16:00:00.000Z' },
           // Churned customer restarting plan via self-booking alignment -> counted!
-          { customer_id: 'cust-restart', action: 'waveguard_plan_aligned', metadata: { updates: { pipeline_stage: 'active_customer', waveguard_tier: 'Bronze' } }, created_at: '2026-11-28T16:00:00.000Z' },
+          { customer_id: 'cust-restart', action: 'waveguard_plan_aligned', metadata: { updates: { active: true, pipeline_stage: 'active_customer', waveguard_tier: 'Bronze' } }, created_at: '2026-11-28T16:00:00.000Z' },
+          // Existing active/paying member normalizing stage from at_risk/won -> NOT counted!
+          { customer_id: 'cust-stage-norm', action: 'waveguard_plan_aligned', metadata: { updates: { pipeline_stage: 'active_customer' } }, created_at: '2026-11-29T16:00:00.000Z' },
           // Established member accepting a same-family unpriced or grouped re-quote -> NOT counted!
           { customer_id: 'cust-requote', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 59, priorQualifyingKeys: ['pest_control'], addOnPreservedRateBase: 0 }), created_at: '2026-11-30T16:00:00.000Z' },
           // Established multi-plan member adding a second family -> NOT counted!
@@ -420,28 +422,36 @@ describe('ceo-brief service and route', () => {
     expect(brief.detailText).toContain('Same-day quotes sent (7d): 100% (1/1).');
   });
 
-  test('counts distinct start, cancel, and restart transitions per customer within 30d without double-counting same-day member_since', async () => {
+  test('treats member_since as fallback when durable start events exist and counts distinct transitions cleanly', async () => {
     jest.dontMock('../services/ceo-brief');
     jest.resetModules();
     const { buildCeoBrief } = require('../services/ceo-brief');
     const now = new Date('2026-12-01T12:10:00.000Z');
+    let customerCall = 0;
     const database = jest.fn((table) => {
       if (table === 'customers') {
-        // Simulates customer conversionRows (member_since matches Nov 2 start) while churnedRows relies on cancellation_cases.
-        return makeChain([
-          { id: 'cust-cycle', monthly_rate: '49.00', churn_mrr: null, member_since: '2026-11-02', churned_at: null },
-        ]);
+        customerCall += 1;
+        // First query is conversionRows (CONVERSION_DATE_SQL); second query is churnedRows (.whereNotNull('churned_at')).
+        if (customerCall === 1) {
+          return makeChain([
+            // Bought one-time Nov 2 (member_since) and activated recurring Nov 25 (estimate_converted) -> 1 add (NOT 2)!
+            { id: 'cust-onetime-to-plan', monthly_rate: '49.00', churn_mrr: null, member_since: '2026-11-02', churned_at: null },
+            // Manual admin recurring conversion with no activity_log event -> fallback counts 1 add via member_since!
+            { id: 'cust-admin-manual', monthly_rate: '59.00', churn_mrr: null, member_since: '2026-11-18', churned_at: null },
+          ]);
+        }
+        return makeChain([]);
       }
       if (table === 'activity_log') {
         return makeChain([
-          // Nov 2 initial start (same ET date as member_since -> deduped to 1 add) + Nov 25 restart (distinct date -> 2nd add).
+          { customer_id: 'cust-onetime-to-plan', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 49, priorQualifyingKeys: [], addOnPreservedRateBase: 0 }), created_at: '2026-11-25T16:00:00.000Z' },
+          // Distinct start Nov 2 + cancel Nov 10 + restart Nov 25 -> +2 added, -1 churned.
           { customer_id: 'cust-cycle', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 49, priorQualifyingKeys: [], addOnPreservedRateBase: 0 }), created_at: '2026-11-02T16:00:00.000Z' },
           { customer_id: 'cust-cycle', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 49, priorQualifyingKeys: [], addOnPreservedRateBase: 0 }), created_at: '2026-11-25T16:00:00.000Z' },
         ]);
       }
       if (table === 'cancellation_cases') {
         return makeChain([
-          // Nov 10 committed cancel -> 1 churn.
           { customer_id: 'cust-cycle', scope: [], snapshot: JSON.stringify({ tier_before: 'Bronze', monthly_rate_before: 49 }), updated_at: '2026-11-10T16:00:00.000Z' },
         ]);
       }
@@ -449,6 +459,6 @@ describe('ceo-brief service and route', () => {
     });
 
     const brief = await buildCeoBrief({ database, now });
-    expect(brief.funnelMetrics.netRecurringAdds30d).toEqual({ added: 2, churned: 1, net: 1 });
+    expect(brief.funnelMetrics.netRecurringAdds30d).toEqual({ added: 4, churned: 1, net: 3 });
   });
 });
