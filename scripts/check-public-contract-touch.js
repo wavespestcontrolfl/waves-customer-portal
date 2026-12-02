@@ -10,7 +10,6 @@
  *
  * Bypass: SKIP_PUBLIC_CONTRACT_CHECK=1 git push
  */
-const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const acorn = require('acorn');
@@ -71,13 +70,92 @@ function extractRouterAllowedSuffixes(allowlist) {
   return byRouter;
 }
 
+function walkAstNodes(node, visitor) {
+  if (!node || typeof node !== 'object') return;
+  visitor(node);
+  for (const val of Object.values(node)) {
+    const items = Array.isArray(val) ? val : [val];
+    for (const item of items) {
+      if (item && typeof item.type === 'string') walkAstNodes(item, visitor);
+    }
+  }
+}
+
+function extractRequireSpec(node) {
+  if (!node) return null;
+  if (node.type === 'MemberExpression') return extractRequireSpec(node.object);
+  if (node.type !== 'CallExpression') return null;
+  if (!node.callee || node.callee.type !== 'Identifier' || node.callee.name !== 'require') return null;
+  const arg0 = node.arguments && node.arguments[0];
+  const spec = arg0 && arg0.type === 'Literal' && typeof arg0.value === 'string' ? arg0.value : null;
+  return spec && (spec.startsWith('./') || spec.startsWith('../')) ? spec : null;
+}
+
+function bindPatternNames(idNode, spec, bindings) {
+  if (!idNode) return;
+  if (idNode.type === 'Identifier') {
+    bindings.set(idNode.name, spec);
+    return;
+  }
+  if (idNode.type !== 'ObjectPattern') return;
+  for (const prop of idNode.properties || []) {
+    if (prop.type === 'Property' && prop.value && prop.value.type === 'Identifier') {
+      bindings.set(prop.value.name, spec);
+    }
+  }
+}
+
+function collectIndexRequireBindings(ast) {
+  const bindings = new Map();
+  walkAstNodes(ast, (node) => {
+    if (node.type !== 'VariableDeclarator') return;
+    const spec = extractRequireSpec(node.init);
+    if (spec) bindPatternNames(node.id, spec, bindings);
+  });
+  return bindings;
+}
+
+function collectNodeSpecsAndIds(argNode, bindings, specs) {
+  walkAstNodes(argNode, (node) => {
+    const spec = extractRequireSpec(node);
+    if (spec) specs.add(spec);
+    if (node.type === 'Identifier' && bindings.has(node.name)) {
+      specs.add(bindings.get(node.name));
+    }
+  });
+}
+
+function pathMatchesPrefixes(routePath, prefixes) {
+  return Boolean(routePath) && prefixes.some(
+    (p) => routePath === p || routePath.startsWith(`${p}/`) || p.startsWith(`${routePath}/`),
+  );
+}
+
+function extractIndexPublicRequires(sourceText, indexPrefixes) {
+  if (!sourceText || !indexPrefixes || indexPrefixes.length === 0) return [];
+  const ast = parseScriptAst(sourceText);
+  const bindings = collectIndexRequireBindings(ast);
+  const specs = new Set();
+  walkAstNodes(ast, (node) => {
+    const bases = expressRouteBases(node);
+    if (bases.length === 0) return;
+    const hasMatch = bases.some((b) => pathMatchesPrefixes(b.replace(/^\S+\s+/, ''), indexPrefixes));
+    if (!hasMatch) return;
+    for (const arg of (node.arguments || []).slice(1)) {
+      collectNodeSpecsAndIds(arg, bindings, specs);
+    }
+  });
+  return [...specs];
+}
+
 /**
- * Build { watched: Map<relPath, Set<owner>>, indexPrefixes: string[] }.
- * Includes server/index.js (filtered by allowlisted mount prefixes) without
- * expanding its require() list onto unrelated admin routes.
+ * Build Map<relPath, Set<owner>> covering allowlisted routers, their relative
+ * `require` modules, and relative modules mounted on allowlisted paths inside
+ * server/index.js (without expanding unrelated admin requires in server/index.js).
  */
 function buildPublicSurfaceMap(allowlist, readFileFn, existsFn) {
   const routers = [...new Set((allowlist && allowlist.mounts || []).map((m) => m.router).filter(Boolean))];
+  const indexPrefixes = extractIndexAllowlistPrefixes(allowlist);
   const watched = new Map();
   const add = (file, owner) => {
     if (!watched.has(file)) watched.set(file, new Set());
@@ -86,10 +164,12 @@ function buildPublicSurfaceMap(allowlist, readFileFn, existsFn) {
 
   for (const router of routers) {
     add(router, router);
-    if (router === 'server/index.js') continue;
     const text = readFileFn(router);
     if (!text) continue;
-    for (const spec of extractRelativeRequires(text)) {
+    const specs = router === 'server/index.js'
+      ? extractIndexPublicRequires(text, indexPrefixes)
+      : extractRelativeRequires(text);
+    for (const spec of specs) {
       const resolved = resolveRelativeModule(router, spec, existsFn);
       if (resolved) add(resolved, router);
     }
@@ -212,7 +292,38 @@ function routeScopeLabels(node, counts) {
 }
 
 function emptySnap() {
-  return { gates: new Set(), statuses: new Set(), codes: new Set(), jsonKeys: new Set() };
+  return {
+    gates: new Set(),
+    statuses: new Set(),
+    codes: new Set(),
+    jsonKeys: new Set(),
+    middlewares: new Set(),
+  };
+}
+
+function formatMiddlewareArg(arg) {
+  if (!arg) return null;
+  if (arg.type === 'Identifier') return arg.name;
+  const reqSpec = extractRequireSpec(arg);
+  if (arg.type === 'CallExpression' && reqSpec) return `require('${reqSpec}')`;
+  if (arg.type === 'MemberExpression') {
+    const obj = formatMiddlewareArg(arg.object);
+    const prop = propertyKeyString(arg.property);
+    return obj && prop ? `${obj}.${prop}` : obj;
+  }
+  if (arg.type === 'CallExpression') {
+    const callee = formatMiddlewareArg(arg.callee);
+    return callee ? `${callee}()` : null;
+  }
+  return null;
+}
+
+function recordRouteMiddlewares(node, snap) {
+  if (!node || node.type !== 'CallExpression') return;
+  for (const arg of (node.arguments || []).slice(1)) {
+    const mw = formatMiddlewareArg(arg);
+    if (mw) snap.middlewares.add(mw);
+  }
 }
 
 function extractIndexAllowlistPrefixes(allowlist) {
@@ -237,7 +348,9 @@ function walkScopedAst(node, scopes, counts, byScope, authedScopes) {
   }
   for (const s of activeScopes) {
     if (!byScope.has(s)) byScope.set(s, emptySnap());
-    recordNodeContract(node, byScope.get(s));
+    const snap = byScope.get(s);
+    recordNodeContract(node, snap);
+    if (labels.length > 0) recordRouteMiddlewares(node, snap);
   }
 
   for (const val of Object.values(node)) {
@@ -251,16 +364,13 @@ function walkScopedAst(node, scopes, counts, byScope, authedScopes) {
   }
 }
 
-function matchesAllowlistedPrefix(scope, prefixes) {
-  const m = /^(?:USE|GET|POST|PUT|PATCH|DELETE|ALL)\s+(\/\S*?)#\d+$/.exec(scope);
-  if (!m) return false;
-  const routePath = m[1];
-  return prefixes.some((p) => routePath === p || routePath.startsWith(`${p}/`) || p.startsWith(`${routePath}/`));
-}
-
 function scopePathOf(scope) {
   const m = /^(?:USE|GET|POST|PUT|PATCH|DELETE|ALL)\s+(\/\S*?)#\d+$/.exec(scope);
   return m ? m[1] : null;
+}
+
+function matchesAllowlistedPrefix(scope, prefixes) {
+  return pathMatchesPrefixes(scopePathOf(scope), prefixes);
 }
 
 function extractScopedSnapshots(sourceText, fileRel = '', filterOpts = {}) {
@@ -300,6 +410,7 @@ function diffSingleScope(baseSnap, headSnap) {
   if (setsDiffer(baseSnap.statuses, headSnap.statuses)) reasons.push('4xx/5xx status codes changed');
   if (setsDiffer(baseSnap.codes, headSnap.codes)) reasons.push('error code literals changed');
   if (setsDiffer(baseSnap.jsonKeys, headSnap.jsonKeys)) reasons.push('.json() response keys changed');
+  if (setsDiffer(baseSnap.middlewares, headSnap.middlewares)) reasons.push('route middleware/handlers changed');
   return reasons;
 }
 
@@ -396,10 +507,6 @@ function main() {
     opts = parseArgs(process.argv.slice(2));
   } catch (e) {
     console.error(`[public-contract] note: ${e.message} — skipping.`);
-    return 0;
-  }
-  if (!fs.existsSync(path.join(REPO_ROOT, ALLOWLIST_REL))) {
-    console.error('[public-contract] allowlist missing — skipping.');
     return 0;
   }
 

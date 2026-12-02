@@ -10,15 +10,23 @@ const {
 describe('check-public-contract-touch', () => {
   const allowlist = {
     mounts: [
-      { router: 'server/index.js', mount: '/', routes: ['USE /api/estimates (darkEstimateRoutePreGuard#1)'] },
+      { router: 'server/index.js', mount: '/', routes: ['USE /api/estimates (darkEstimateRoutePreGuard#1)', 'USE /api/public/track'] },
       { router: 'server/routes/estimate-public.js', mount: '/api/estimates' },
       { router: 'server/routes/receipt-v2.js', mount: '/api/receipt' },
       { router: 'server/routes/auth.js', mount: '/api/auth', routes: ['POST /api/auth/login'] },
     ],
   };
   const files = {
-    'server/index.js': "require('./routes/admin-only');",
+    'server/index.js': [
+      "const adminRouter = require('./routes/admin-only');",
+      "const estGuard = require('./middleware/est-guard');",
+      "app.use('/api/admin', adminRouter);",
+      "app.use('/api/public/track', require('./middleware/track-public-preparser').trackPublicPreparser);",
+      "app.use('/api/estimates', estGuard);",
+    ].join('\n'),
     'server/routes/admin-only.js': 'router.get("/", fn);',
+    'server/middleware/track-public-preparser.js': 'module.exports = { trackPublicPreparser: (req, res, next) => next() };',
+    'server/middleware/est-guard.js': 'module.exports = (req, res, next) => next();',
     'server/routes/estimate-public.js': "const svc = require('../services/estimate-helper');\nconst eng = require('../services/pricing-engine');",
     'server/services/estimate-helper.js': 'module.exports = {};',
     'server/services/pricing-engine/index.js': 'module.exports = {};',
@@ -42,6 +50,18 @@ describe('check-public-contract-touch', () => {
     expect(watched.has('server/services/pricing-engine/index.js')).toBe(true);
     expect(watched.has('server/services/pricing-engine')).toBe(false);
     expect(watched.has('server/routes/admin-only.js')).toBe(false);
+    expect(watched.has('server/middleware/track-public-preparser.js')).toBe(true);
+    expect(watched.has('server/middleware/est-guard.js')).toBe(true);
+
+    const guardSwap = findContractTouchViolations(
+      ['server/index.js'],
+      () => 'app.use("/api/estimates", estimatePublicRoutes.darkEstimateRoutePreGuard);',
+      () => 'app.use("/api/estimates", estimatePublicRoutes.otherGuard);',
+      watched,
+      filterOpts,
+    );
+    expect(guardSwap).toHaveLength(1);
+    expect(guardSwap[0].sample).toContain('route middleware/handlers changed');
 
     const adminMount = findContractTouchViolations(
       ['server/index.js'],

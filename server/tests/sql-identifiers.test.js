@@ -88,6 +88,7 @@ describe('check-sql-identifiers', () => {
       "async function a() { return db('customers as c').select('c.email'); }",
       "async function b() { return db('invoices as c').select('c.email'); }",
       "async function c() { return db('customers as c').select('cc.email'); }",
+      "async function d() { return db('scheduled_services as ss').first('ss.id', 'ss.bogus_col'); }",
     ].join('\n');
     expect(checkSqlIdentifiersInSource('server/services/multi.js', invalid, schema)).toEqual([
       {
@@ -101,6 +102,12 @@ describe('check-sql-identifiers', () => {
         line: 3,
         kind: 'unknown-qualifier',
         message: "unknown qualifier 'cc.email' (bound aliases: c)",
+      },
+      {
+        file: 'server/services/multi.js',
+        line: 4,
+        kind: 'unknown-column',
+        message: "unknown column 'ss.bogus_col' (bound table(s): scheduled_services)",
       },
     ]);
   });

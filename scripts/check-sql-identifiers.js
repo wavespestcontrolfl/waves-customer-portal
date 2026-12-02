@@ -22,7 +22,7 @@ const TARGET_FILE_RE = /^server\/(?!tests\/|__tests__\/|models\/migrations\/|mod
 
 const KNEX_ROOTS = new Set(['db', 'trx', 'knex', 'conn']);
 const JOIN_METHODS = new Set(['join', 'leftJoin', 'rightJoin', 'innerJoin', 'fullOuterJoin', 'from']);
-const ALL_ARG_COL_METHODS = new Set(['select', 'groupBy']);
+const ALL_ARG_COL_METHODS = new Set(['select', 'groupBy', 'first', 'pluck', 'returning', 'count', 'min', 'max']);
 const FIRST_ARG_COL_METHODS = new Set([
   'where', 'andWhere', 'orWhere', 'whereNot',
   'whereIn', 'whereNotIn', 'whereNull', 'whereNotNull', 'orderBy',
