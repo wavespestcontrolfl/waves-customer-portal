@@ -11,6 +11,13 @@
  */
 
 const db = require('../models/db');
+const {
+  addDateOnlyDays,
+  dateOnlyString,
+  dateOnlyWeekday,
+  diffDateOnlyDays,
+  validDateOnly,
+} = require('../utils/date-only');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const {
   FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS,
@@ -20,7 +27,6 @@ const {
 
 const MAX_FLEX_RANGE_DAYS = 7;
 const SAME_DAY_BUFFER_MS = 60 * 60 * 1000;
-const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_HHMM_RE = /^(\d{2}):(\d{2})(?::\d{2})?$/;
 
 const TIME_OF_DAY_WINDOWS = Object.freeze({
@@ -70,21 +76,15 @@ function inferBoundsFromScheduling(scheduling) {
 }
 
 function dateDiffDays(dateFrom, dateTo) {
-  if (!DATE_ONLY_RE.test(String(dateFrom || '')) || !DATE_ONLY_RE.test(String(dateTo || ''))) return null;
-  const fromMs = Date.parse(`${dateFrom}T12:00:00Z`);
-  const toMs = Date.parse(`${dateTo}T12:00:00Z`);
-  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return null;
-  if (new Date(fromMs).toISOString().slice(0, 10) !== dateFrom) return null;
-  if (new Date(toMs).toISOString().slice(0, 10) !== dateTo) return null;
-  return Math.round((toMs - fromMs) / 86400000);
+  if (!validDateOnly(dateFrom) || !validDateOnly(dateTo)) return null;
+  return diffDateOnlyDays(dateFrom, dateTo);
 }
 
 function hasWeekendInRange(dateFrom, dateTo) {
   const diff = dateDiffDays(dateFrom, dateTo);
   if (diff == null || diff < 0) return false;
-  const startMs = Date.parse(`${dateFrom}T12:00:00Z`);
   for (let i = 0; i <= diff; i += 1) {
-    const day = new Date(startMs + i * 86400000).getUTCDay();
+    const day = dateOnlyWeekday(addDateOnlyDays(dateFrom, i));
     if (day === 0 || day === 6) return true;
   }
   return false;
@@ -176,8 +176,8 @@ function normalizeBlackoutDates(rawList) {
   if (!Array.isArray(rawList)) return [];
   const out = [];
   for (const item of rawList) {
-    const str = String(item || '').trim().slice(0, 10);
-    if (DATE_ONLY_RE.test(str) && dateDiffDays(str, str) === 0 && !out.includes(str)) out.push(str);
+    const str = dateOnlyString(typeof item === 'string' ? item.trim() : item);
+    if (validDateOnly(str) && !out.includes(str)) out.push(str);
   }
   return out;
 }
@@ -186,9 +186,8 @@ function allRangeDatesBlackedOut(dateFrom, dateTo, blackoutSet) {
   if (!blackoutSet || blackoutSet.size === 0) return false;
   const diff = dateDiffDays(dateFrom, dateTo);
   if (diff == null || diff < 0) return false;
-  const startMs = Date.parse(`${dateFrom}T12:00:00Z`);
   for (let i = 0; i <= diff; i += 1) {
-    const day = new Date(startMs + i * 86400000).toISOString().slice(0, 10);
+    const day = addDateOnlyDays(dateFrom, i);
     if (!blackoutSet.has(day)) return false;
   }
   return true;
@@ -218,7 +217,7 @@ function validateFlexDateWindow(scheduling, callDateET) {
   if (diff == null || diff < 0 || diff > MAX_FLEX_RANGE_DAYS) {
     return { ok: false, reason: 'invalid_or_wide_date_range' };
   }
-  if (callDateET && DATE_ONLY_RE.test(callDateET) && dateFrom < callDateET) {
+  if (validDateOnly(callDateET) && dateFrom < callDateET) {
     return { ok: false, reason: 'past_date_range' };
   }
   const blackoutDates = normalizeBlackoutDates(scheduling.blackout_dates);
@@ -317,8 +316,8 @@ function slotTechId(candidate) {
 
 function evaluateCandidateSlot(candidate, ctx) {
   if (!candidate) return null;
-  const slotDate = String(candidate.date || '').slice(0, 10);
-  if (!DATE_ONLY_RE.test(slotDate) || slotDate < ctx.searchDateFrom || slotDate > ctx.dateTo) return null;
+  const slotDate = dateOnlyString(candidate.date);
+  if (!validDateOnly(slotDate) || slotDate < ctx.searchDateFrom || slotDate > ctx.dateTo) return null;
   if (ctx.blackoutSet && ctx.blackoutSet.has(slotDate)) return null;
   const windowStart = normalizeHourWindowStart(candidate.window_start || candidate.start_time);
   if (!windowStart) return null;
@@ -461,10 +460,8 @@ async function resolveExistingFlexVisit(conn, callId) {
     .whereNot('status', 'cancelled')
     .orderBy('created_at', 'asc')
     .first('id', 'scheduled_date', 'window_start', 'window_end', 'technician_id');
-  if (!existing || !existing.scheduled_date || !existing.window_start) return null;
-  const dateStr = existing.scheduled_date instanceof Date
-    ? existing.scheduled_date.toISOString().slice(0, 10)
-    : String(existing.scheduled_date).slice(0, 10);
+  const dateStr = existing ? dateOnlyString(existing.scheduled_date) : null;
+  if (!existing || !validDateOnly(dateStr) || !existing.window_start) return null;
   const windowStart = normalizeHourWindowStart(existing.window_start) || String(existing.window_start).slice(0, 5);
   return {
     id: existing.id,
