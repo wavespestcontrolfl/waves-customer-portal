@@ -610,4 +610,48 @@ describe('route-fill live push guards and flows', () => {
     expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
     expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
   });
+
+  test('safety budget stop proceeds when Maximize Clicks CPC cap is invalid (CPA guard & 44-stop floor), while base is blocked', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)], {
+      biddingStrategyType: 'TARGET_SPEND',
+      cpcBidCeilingDollars: 20,
+    }));
+
+    // 1) Base restoration / geo changes stay blocked with preflight_failed
+    const baseRun = await routeFill.recordRun({
+      now: NOW,
+      conn: fakeConn({ campaigns: [campaign({ budget_mode: 'stop', daily_budget_base: 50, daily_budget_current: 0.5 })] }).conn,
+    });
+    expect(baseRun.campaigns[0].push_skipped).toBe('preflight_failed');
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+
+    // 2) 44-stop floor safety reduction still reduces budget to stop
+    mockBuild.mockReturnValueOnce({
+      ...record({ pest: [] }),
+      pest_route_fill_window: {
+        workdays: ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'],
+        weekly_stops: 44,
+        has_open_staffed_day: true,
+        open_day_zips: [],
+        open_day_areas: [],
+      },
+    });
+    const floorRun = await routeFill.recordRun({
+      now: NOW,
+      conn: fakeConn({ campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })] }).conn,
+    });
+    expect(floorRun.campaigns[0].push).toMatchObject({ attempted: true, ok: true, budget: { changed: true, mode: 'stop', amount: 0.5 } });
+
+    // 3) CPA guard trip still forces stop reduction and alerts owner
+    const cpaRun = await routeFill.recordRun({
+      now: NOW,
+      conn: fakeConn({
+        campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
+        spendRows: [{ cost: '850.00' }],
+      }).conn,
+    });
+    expect(cpaRun.campaigns[0].push).toMatchObject({ attempted: true, ok: true, budget: { changed: true, mode: 'stop', amount: 0.5 } });
+    expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
+  });
 });

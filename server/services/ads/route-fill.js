@@ -225,7 +225,8 @@ function hasInvalidMaximizeClicksCap(geoRead) {
   return cap == null || !Number.isFinite(Number(cap)) || Number(cap) > MAX_CLICK_CPC_CAP_DOLLARS;
 }
 
-async function countTargets(campaign, zips, geo) {
+async function countTargets(campaign, decision, geo) {
+  const zips = decision.zips || [];
   const unmapped = zips.filter((z) => !geo[z]);
   const wanted = zips.filter((z) => geo[z]).map((z) => geo[z]);
   const base = { ok: false, add: 0, remove: 0, unmapped };
@@ -243,10 +244,13 @@ async function countTargets(campaign, zips, geo) {
       return { targets: { ...base, error: 'the campaign location option is not "Presence": set it in Google Ads' }, diff: emptyDiff };
     }
     if (hasInvalidMaximizeClicksCap(geoRead)) {
-      return {
-        targets: { ...base, error: 'the campaign Maximize Clicks CPC cap is missing or above $15: set it in Google Ads' },
-        diff: emptyDiff,
-      };
+      if (decision.budget_mode !== 'stop') {
+        return {
+          targets: { ...base, error: 'the campaign Maximize Clicks CPC cap is missing or above $15: set it in Google Ads' },
+          diff: emptyDiff,
+        };
+      }
+      logger.warn(`[ads-route-fill] ${campaign.campaign_name}: Maximize Clicks CPC cap is missing or above $15; allowing safety stop reduction`);
     }
     // No ZIPs: only the campaign was checked. The list would be left as it is (an empty list shows everywhere).
     if (!wanted.length) return { targets: { ...base, ok: true, current: geoRead.targets.length }, diff: emptyDiff };
@@ -266,7 +270,7 @@ async function campaignTargets(campaign, decision, { geo, geoError }) {
   // Not linked to a Google campaign: neither Search nor "Presence" can be checked, so it is a failed check.
   if (!campaign.platform_campaign_id) return failed('the campaign has no Google campaign id');
   if (decision.zips.length && geoError) return failed(geoError);
-  return countTargets(campaign, decision.zips, geo);
+  return countTargets(campaign, decision, geo);
 }
 
 /** Lays the Google step's result over the decision. Returns the run's problem line for this campaign, or null. */
@@ -528,7 +532,7 @@ async function pushCampaignBudget(campaign, decision, budgetPlan, todayEt) {
 /** Pre-flight skip reason for one campaign before any Google Ads write, or null if eligible to push. */
 function livePushSkipReason({ campaign, decision, targets, diff }, { todayEt, lastPushDates, hasProblems, budgetPlan }) {
   if (campaign.status !== 'active') return 'campaign_not_active';
-  if (hasProblems || !targets.ok || !decision.budget_mode) return 'preflight_failed';
+  if ((decision.budget_mode !== 'stop' && hasProblems) || !targets.ok || !decision.budget_mode) return 'preflight_failed';
   if (hasActiveOwnerHold(campaign.metadata, todayEt)) return 'budget_hold';
   if (!lastPushDates) return 'daily_lock_unreadable';
   if (lastPushDates[campaign.id] === todayEt) return 'daily_limit_reached';
