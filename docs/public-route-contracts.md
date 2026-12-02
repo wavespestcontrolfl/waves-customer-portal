@@ -7905,7 +7905,12 @@ gate, 24h expiry with 410, access-count audit, 30/15min limiter,
 typed report or belongs to a WDO project with an active report payment
 hold (`report_hold_status IN ('held', 'releasing')`); a visit that carries
 the technician's own note prints the web report's screened form lists,
-never the merged note lists or `ai_report`).
+never the merged note lists or `ai_report`). Authenticated `GET /api/documents`
+(`routes/documents.js`, including `listContactServiceReports`) additionally
+includes `appliedProducts` (capped at 40 unique products from visible,
+unsuppressed completed visits with `https://` Label/SDS links; `appliedProducts: []`
+for withheld contacts); `/api/documents/shared/:token` auth, gates, rate limit,
+headers, and payload are unchanged.
 `POST /api/stripe/terminal/validate-handoff` (machine-to-machine burn of
 the 60s single-use handoff JWT — the token IS the auth; see the atomic
 terminal-handoff burn rule in AGENTS.md. THIRD-PARTY BILL-TO WITHDRAWAL &
