@@ -542,6 +542,116 @@ describe('syncBankFlows cutover & reversal behavior', () => {
     expect(preview.bank_flows.skipped).toBe(0);
     expect(preview.bank_flows.errors).toEqual([]);
   });
+
+  test('guards cross-bridge handoffs: blocks duplicate home-office refunds, holds old draw reversal until replacement expense exists, and queries bank_flow edits in syncExpenses', async () => {
+    const acc1010Id = '00000000-0000-4000-8000-000000001010';
+    const acc3100Id = '00000000-0000-4000-8000-000000003100';
+    const acc6000Id = '00000000-0000-4000-8000-000000006000';
+    const expCatId = '00000000-0000-4000-8000-000000007001';
+    const expReplId = '00000000-0000-4000-8000-000000000901';
+    const btRefundId = '00000000-0000-4000-8000-000000000902';
+    const btDrawWaitId = '00000000-0000-4000-8000-000000000903';
+    const expWaitId = '00000000-0000-4000-8000-000000000904';
+    const jeRefundActiveId = '00000000-0000-4000-8000-000000000905';
+
+    const accounts = [
+      { id: acc1010Id, code: '1010', name: 'Checking', sub_type: 'checking', active: true, plaid_account_id: null, expense_category_id: null },
+      { id: acc3100Id, code: '3100', name: 'Owner Draws', sub_type: 'equity', active: true, plaid_account_id: null, expense_category_id: null },
+      { id: acc6000Id, code: '6210', name: 'Supplies', sub_type: 'operating_expense', active: true, plaid_account_id: null, expense_category_id: expCatId, schedule_c_line: '22' },
+    ];
+
+    const makeScenarioConn = ({ replacementExpenseBooked, includeStaleRefundReversal = false }) => {
+      const queries = [];
+      const bankRows = [
+        { id: btRefundId, txn_date: '2026-12-04', amount: '20.00', direction: 'credit', description: 'HOME REFUND', account_label: 'chk', account_type: 'bank', status: 'refund_applied', matched_expense_id: null, suggestion: { refundAppliedTo: expReplId }, irs_line: '30', exp_updated_at: '2026-12-10T14:00:00Z' },
+      ];
+      const staleRemovedRefunds = includeStaleRefundReversal
+        ? [{ id: jeRefundActiveId, reversed_by_entry_id: null, entry_date: '2026-11-20', bt_updated_at: '2026-11-20T12:00:00Z', exp_updated_at: '2026-12-10T14:00:00Z' }]
+        : [];
+      const bookedDraws = [
+        { id: '00000000-0000-4000-8000-000000000906', reversed_by_entry_id: null, entry_date: '2026-12-02', bt_id: btDrawWaitId, bt_status: 'matched_expense', bt_direction: 'debit', bt_account_type: 'bank', bt_amount: '75.00', bt_description: 'HOME DEPOT', bt_suggestion: {}, bt_updated_at: '2026-12-02T12:00:00Z', ex_id: expWaitId, exp_updated_at: '2026-12-10T14:00:00Z', irs_line: '9', category_name: 'Supplies' },
+      ];
+      const makeBuilder = (table) => {
+        const state = { whereObj: null, hasJoin: false, hasLeftJoin: false, hasInnerJoin: false, rawSql: [] };
+        const subBase = {
+          from: (t) => { queries.push({ from: t }); return subChain; },
+          join: (t) => { queries.push({ join: t }); return subChain; },
+          whereIn: (_c, vals) => { queries.push({ table, whereIn: vals }); return subChain; },
+        };
+        const subChain = new Proxy(subBase, {
+          get(target, prop) {
+            if (prop === 'then') return undefined;
+            return prop in target ? target[prop] : () => subChain;
+          },
+        });
+        const base = {
+          from: (t) => { queries.push({ from: t }); return chain; },
+          leftJoin: () => { state.hasJoin = true; state.hasLeftJoin = true; return chain; },
+          join: (t) => { state.hasJoin = true; state.hasInnerJoin = true; queries.push({ join: t }); return chain; },
+          where: (a) => {
+            if (typeof a === 'function') { a.call(chain, chain); return chain; }
+            if (a && typeof a === 'object') state.whereObj = a;
+            return chain;
+          },
+          orWhere: (a) => { if (typeof a === 'function') a.call(chain, chain); return chain; },
+          whereExists: (fn) => { if (typeof fn === 'function') fn.call(subChain, subChain); return chain; },
+          whereIn: (_c, vals) => { queries.push({ table, whereIn: vals }); return chain; },
+          whereRaw: (sql) => { state.rawSql.push(String(sql)); return chain; },
+          orWhereRaw: (sql) => { state.rawSql.push(String(sql)); return chain; },
+          select: () => {
+            if (table === 'gl_accounts') return Promise.resolve(accounts);
+            if (table === 'gl_periods') return Promise.resolve([{ period_month: '2026-11' }]);
+            if (table === 'gl_reconciliations') return Promise.resolve([{ account_id: acc1010Id, cutover_date: '2026-12-01' }]);
+            if (table === 'bank_transactions as bt' && state.hasLeftJoin && !state.hasInnerJoin) return Promise.resolve(bankRows);
+            if (table === 'gl_journal_entries as e' && state.whereObj?.['e.source_type'] === 'expense_refund') {
+              return Promise.resolve(staleRemovedRefunds);
+            }
+            if (table === 'gl_journal_entries as e' && state.whereObj?.['e.source_type'] === 'bank_flow') {
+              return Promise.resolve(bookedDraws);
+            }
+            return Promise.resolve([]);
+          },
+          first: () => {
+            // Leave stale operating expense_refund UNREVERSED only when replacementExpenseBooked is false
+            if (table === 'gl_journal_entries' && state.whereObj?.source_type === 'expense_refund' && state.whereObj?.source_id === btRefundId) {
+              return Promise.resolve(replacementExpenseBooked ? null : { id: jeRefundActiveId });
+            }
+            if (table === 'gl_journal_entries' && state.whereObj?.source_type === 'expense' && state.whereObj?.source_id === expWaitId) {
+              return Promise.resolve(replacementExpenseBooked ? { id: '00000000-0000-4000-8000-000000000907' } : null);
+            }
+            return Promise.resolve(null);
+          },
+        };
+        const chain = new Proxy(base, {
+          get(target, prop) {
+            if (prop === 'then') return undefined;
+            return prop in target ? target[prop] : () => chain;
+          },
+        });
+        return chain;
+      };
+      const conn = (t) => makeBuilder(t);
+      conn.raw = (s) => s;
+      conn.schema = { hasTable: () => Promise.resolve(true), hasColumn: () => Promise.resolve(true) };
+      return { conn, queries };
+    };
+
+    const blocked = makeScenarioConn({ replacementExpenseBooked: false, includeStaleRefundReversal: false });
+    const blockedPreview = await syncSubledgersToGl({ fromDate: '2026-12-01', toDate: '2026-12-10', dryRun: true, conn: blocked.conn });
+    expect(blockedPreview.bank_flows.would_post).toBe(0);
+    expect(blockedPreview.bank_flows.would_reverse).toBe(0);
+    expect(blockedPreview.bank_flows.skipped).toBe(2);
+    expect(blocked.queries.some((q) => Array.isArray(q.whereIn) && q.whereIn.includes('expense_refund') && q.whereIn.includes('bank_flow'))).toBe(true);
+    expect(blocked.queries.some((q) => q.from === 'bank_transactions as btf')).toBe(true);
+
+    const ready = makeScenarioConn({ replacementExpenseBooked: true, includeStaleRefundReversal: true });
+    const readyPreview = await syncSubledgersToGl({ fromDate: '2026-12-01', toDate: '2026-12-10', dryRun: true, conn: ready.conn });
+    expect(readyPreview.expenses.would_reverse).toBe(1);
+    expect(readyPreview.expenses.errors).toEqual([]);
+    expect(readyPreview.bank_flows.would_post).toBe(1);
+    expect(readyPreview.bank_flows.would_reverse).toBe(1);
+    expect(readyPreview.bank_flows.skipped).toBe(0);
+  });
 });
 
 describe('reconciliation plaid_backed marker and /reconciliations/plaid-balances route', () => {
