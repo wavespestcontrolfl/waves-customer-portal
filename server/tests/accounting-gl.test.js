@@ -97,6 +97,8 @@ const {
   isRefundCreditRestorationRow,
   extractStripeDisputeTokens,
   buildExpenseSplits,
+  paymentAccountCodeForExpense,
+  refundFallbackAccountCode,
   buildInvoiceGlPayload,
   buildRefundedDepositRestorePayload,
   buildInvoiceDeltaEntry,
@@ -995,6 +997,169 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
       { accountId: 'acc-5200', accountCode: null, amountCents: 6000, scheduledServiceId: undefined },
       { accountCode: SYSTEM_CODES.OWNER_DRAWS, amountCents: 4000, memo: 'Shared bill personal share' },
     ]);
+  });
+
+  test('owner_paid and personal_card expenses credit 3000 Owner Contributions instead of 1010 Checking or 2000 Cards', () => {
+    expect(paymentAccountCodeForExpense('owner_paid')).toBe(SYSTEM_CODES.OWNER_EQUITY);
+    expect(paymentAccountCodeForExpense('personal_card')).toBe(SYSTEM_CODES.OWNER_EQUITY);
+    expect(paymentAccountCodeForExpense('personal')).toBe(SYSTEM_CODES.OWNER_EQUITY);
+    expect(paymentAccountCodeForExpense('owner_contribution')).toBe(SYSTEM_CODES.OWNER_EQUITY);
+    expect(paymentAccountCodeForExpense(' OWNER_PAID ')).toBe(SYSTEM_CODES.OWNER_EQUITY);
+    expect(paymentAccountCodeForExpense('card')).toBe(SYSTEM_CODES.CREDIT_CARD_PRIMARY);
+    expect(paymentAccountCodeForExpense('credit_card')).toBe(SYSTEM_CODES.CREDIT_CARD_PRIMARY);
+    expect(paymentAccountCodeForExpense('ach')).toBe(SYSTEM_CODES.CHECKING_PRIMARY);
+    expect(paymentAccountCodeForExpense('check')).toBe(SYSTEM_CODES.CHECKING_PRIMARY);
+    expect(paymentAccountCodeForExpense(null)).toBe(SYSTEM_CODES.CHECKING_PRIMARY);
+
+    const je = rules.buildExpenseEntry({
+      sourceId: 'exp-costco-monitor',
+      entryDate: '2026-10-22',
+      paymentAccountCode: paymentAccountCodeForExpense('owner_paid'),
+      paymentMethod: 'owner_paid',
+      splits: [{ accountCode: SYSTEM_CODES.OPEX_OFFICE_EXPENSES, amountCents: 24999 }],
+      memo: 'Costco — Home office monitor',
+    });
+    expect(je.lines).toEqual([
+      expect.objectContaining({ accountCode: SYSTEM_CODES.OPEX_OFFICE_EXPENSES, debitCents: 24999, creditCents: 0 }),
+      expect.objectContaining({ accountCode: SYSTEM_CODES.OWNER_EQUITY, debitCents: 0, creditCents: 24999 }),
+    ]);
+
+    const personalCard1099 = summarize1099VendorLines([
+      {
+        vendor_id: 'v-1',
+        entry_id: 'je-pc-1',
+        display_name: 'Contractor One',
+        legal_name: 'Contractor One',
+        entity_type: 'individual',
+        debit_cents: 250000,
+        credit_cents: 0,
+        payment_method: 'personal_card',
+        paid_by_credit_card: false,
+      },
+      {
+        vendor_id: 'v-2',
+        entry_id: 'je-op-1',
+        display_name: 'Contractor Two',
+        legal_name: 'Contractor Two',
+        entity_type: 'individual',
+        debit_cents: 250000,
+        credit_cents: 0,
+        payment_method: 'owner_paid',
+        paid_by_credit_card: false,
+      },
+    ], [], 200000);
+    const byId = Object.fromEntries(personalCard1099.vendors.map((v) => [v.id, v]));
+    expect(byId['v-1'].total_paid_cents).toBe(0);
+    expect(byId['v-1'].excluded_1099k_cents).toBe(250000);
+    expect(byId['v-1'].filing_required).toBe(false);
+    expect(byId['v-2'].total_paid_cents).toBe(250000);
+    expect(byId['v-2'].filing_required).toBe(true);
+  });
+
+  test('merchant refund of an owner_paid purchase into unmapped business checking debits 1010 Checking, never 3000 Owner Equity', async () => {
+    const emptyLookup = { byPlaidExternalId: new Map(), byAccountLabel: new Map() };
+    expect(resolveBankTxnGlAccount(
+      { plaid_account_id: null, account_label: 'Unmapped Checking', account_type: 'bank', payment_method: 'owner_paid' },
+      emptyLookup,
+      refundFallbackAccountCode({ account_type: 'bank', payment_method: 'owner_paid' }),
+    )).toEqual({ accountId: null, accountCode: SYSTEM_CODES.CHECKING_PRIMARY });
+    expect(resolveBankTxnGlAccount(
+      { plaid_account_id: null, account_label: 'Unmapped Legacy Bank', account_type: null, payment_method: 'personal_card' },
+      emptyLookup,
+      refundFallbackAccountCode({ account_type: null, payment_method: 'personal_card' }),
+    )).toEqual({ accountId: null, accountCode: SYSTEM_CODES.CHECKING_PRIMARY });
+    expect(resolveBankTxnGlAccount(
+      { plaid_account_id: null, account_label: 'Unmapped Checking', account_type: 'bank', payment_method: 'card' },
+      emptyLookup,
+      refundFallbackAccountCode({ account_type: 'bank', payment_method: 'card' }),
+    )).toEqual({ accountId: null, accountCode: SYSTEM_CODES.CHECKING_PRIMARY });
+    expect(resolveBankTxnGlAccount(
+      { plaid_account_id: null, account_label: 'Unmapped Biz Card', account_type: 'card', payment_method: 'owner_paid' },
+      emptyLookup,
+      refundFallbackAccountCode({ account_type: 'card', payment_method: 'owner_paid' }),
+    )).toEqual({ accountId: null, accountCode: SYSTEM_CODES.CREDIT_CARD_PRIMARY });
+
+    // End-to-end syncSubledgersToGl verification through syncSingleMerchantRefundRow:
+    // An owner_paid office expense refunded into an unmapped checking account must match
+    // an already-booked DR 1010 Checking / CR 6300 Office refund entry (0 adjustments).
+    const accounts = makeSyntheticAccounts();
+    const officeCatId = '00000000-0000-4000-8000-00000000c630';
+    const glAccountsWithCat = accounts.map((a) => (
+      a.code === SYSTEM_CODES.OPEX_OFFICE_EXPENSES
+        ? { ...a, expense_category_id: officeCatId }
+        : a
+    ));
+    const btRefId = '00000000-0000-4000-8000-00000000b630';
+    const expId = '00000000-0000-4000-8000-00000000e630';
+    const refConn = (table) => {
+      const state = { hasJoinExpenses: false, sourceType: null };
+      const chain = {
+        leftJoin: () => chain,
+        join: (t) => {
+          if (t === 'expenses as e') state.hasJoinExpenses = true;
+          return chain;
+        },
+        where: (arg) => {
+          if (arg && typeof arg === 'object' && arg['e.source_type']) state.sourceType = arg['e.source_type'];
+          return chain;
+        },
+        whereIn: () => chain,
+        whereNotIn: () => chain,
+        whereNull: () => chain,
+        whereNotNull: () => chain,
+        whereBetween: () => chain,
+        whereRaw: () => chain,
+        whereNot: () => chain,
+        whereExists: () => chain,
+        whereNotExists: () => chain,
+        orWhere: () => chain,
+        orWhereIn: () => chain,
+        orWhereRaw: () => chain,
+        orderBy: () => chain,
+        select: () => {
+          if (table === 'gl_accounts') return Promise.resolve(glAccountsWithCat);
+          if (table === 'bank_transactions as bt' && state.hasJoinExpenses) {
+            return Promise.resolve([{
+              id: btRefId,
+              status: 'refund_applied',
+              amount: '50.00',
+              txn_date: '2026-10-28',
+              plaid_account_id: null,
+              account_type: 'bank',
+              account_label: 'Unmapped Business Checking',
+              description: 'COSTCO REFUND',
+              suggestion: { refundAppliedTo: expId, refundAmount: 50 },
+              matched_at: '2026-10-28T12:00:00Z',
+              updated_at: '2026-10-28T12:00:00Z',
+              exp_id: expId,
+              category_id: officeCatId,
+              exp_description: 'Costco monitor',
+              exp_notes: null,
+              vendor_name: 'Costco',
+              payment_method: 'owner_paid',
+              scheduled_service_id: null,
+              exp_updated_at: '2026-10-28T12:00:00Z',
+            }]);
+          }
+          if (table === 'gl_journal_lines as l' && state.sourceType === 'expense_refund') {
+            return Promise.resolve([
+              { entry_id: 'je-ref-owner', reversed_by_entry_id: null, code: SYSTEM_CODES.CHECKING_PRIMARY, debit_cents: 5000, credit_cents: 0 },
+              { entry_id: 'je-ref-owner', reversed_by_entry_id: null, code: SYSTEM_CODES.OPEX_OFFICE_EXPENSES, debit_cents: 0, credit_cents: 5000 },
+            ]);
+          }
+          return Promise.resolve([]);
+        },
+        first: () => Promise.resolve(null),
+      };
+      return chain;
+    };
+    refConn.raw = (sql) => sql;
+    refConn.schema = { hasTable: () => Promise.resolve(true), hasColumn: () => Promise.resolve(true) };
+
+    const preview = await syncSubledgersToGl({ fromDate: '2026-10-01', toDate: '2026-10-31', dryRun: true, conn: refConn });
+    expect(preview.expenses.would_post).toBe(0);
+    expect(preview.expenses.would_adjust).toBe(0);
+    expect(preview.expenses.errors).toEqual([]);
   });
 
   test('payer statement receipts allocate A/R across child invoices and unused deposit refunds clear 2300 without P&L hit', () => {

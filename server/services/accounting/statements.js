@@ -1254,7 +1254,7 @@ async function getSalesTaxLiabilitySummary({ from = null, to = null, conn = db }
 function isExcluded1099Payment(row) {
   if (row.paid_by_credit_card) return true;
   const rawMethod = String(row.payment_method || '').trim().toLowerCase();
-  const normalizedMethod = (rawMethod === 'credit' || rawMethod === 'credit_card') ? 'card' : rawMethod;
+  const normalizedMethod = (rawMethod === 'credit' || rawMethod === 'credit_card' || rawMethod === 'personal_card') ? 'card' : rawMethod;
   const text = [row.line_memo, row.entry_memo, row.original_entry_memo, row.display_name].filter(Boolean).join(' ');
   const channel = paymentChannel(normalizedMethod, text);
   return EXCLUDED_1099_CHANNELS.has(channel);
