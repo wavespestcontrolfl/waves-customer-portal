@@ -92,12 +92,13 @@ function calendarDayDiff(fromYmd, toYmd) {
 }
 
 /** A 72-hour day-only reminder belongs to `visitDate` when its recorded `promised_date` matches `visitDate`
- *  exactly, or (when no `promised_date` is recorded) when sent 0–4 ET calendar days before it. Missing/unparseable
- *  dates fail closed (true). */
+ *  exactly, or (when no `promised_date` is recorded) when sent 0–4 ET calendar days before it. Missing or
+ *  unparseable dates fail closed (true). */
 function isReminder72hOnVisitDate(promise, visitDate) {
   if (!visitDate) return true;
-  if (YMD_RE.test(String(promise?.promised_date || ''))) {
-    return promise.promised_date === visitDate;
+  if (promise?.promised_date != null) {
+    const { validDateOnly } = require('../../utils/date-only');
+    return !validDateOnly(promise.promised_date) || promise.promised_date === visitDate;
   }
   if (!promise?.communicated_at) return true;
   const sentAt = new Date(promise.communicated_at);

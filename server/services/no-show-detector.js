@@ -2,6 +2,7 @@
 
 const { gateEnvValue } = require('../config/feature-gates');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { validDateOnly } = require('../utils/date-only');
 const { dateOnlyString } = require('../utils/date-only');
 // Lazy, like this file's other write-path requires (./dispatch-alerts,
 // ./tech-visit-notifications): audit-log.js requires ../models/db at module
@@ -225,12 +226,13 @@ function reminderTier(value) {
 // scheduled time is deliberately never used as proof of what we promised.
 function groupedEmailFallback(r) {
   const dayOnly = r.day_only === true;
+  const occ = String(r.occurrence || '');
   return {
     visit_id: r.visit_id,
     start_at: null,
     ...(dayOnly ? { level: 'day' } : {}),
     ...(r.tier ? { tier: reminderTier(r.tier) } : {}),
-    ...(dayOnly && /^\d{4}-\d{2}-\d{2}$/.test(String(r.occurrence || '')) ? { promised_date: r.occurrence } : {}),
+    ...(dayOnly && validDateOnly(occ) ? { promised_date: occ } : {}),
     communicated_at: r.sent_at,
     source: 'email',
     source_id: r.id,
@@ -240,8 +242,9 @@ function groupedEmailFallback(r) {
 function directEmailFallback(r) {
   const dayMatch = /^day-(\d{4}-\d{2}-\d{2})$/.exec(String(r.slot_ms));
   const tier = r.tier ? { tier: reminderTier(r.tier) } : {};
+  const promised = dayMatch && validDateOnly(dayMatch[1]) ? { promised_date: dayMatch[1] } : {};
   return dayMatch
-    ? { visit_id: r.visit_id, start_at: null, level: 'day', promised_date: dayMatch[1], ...tier,
+    ? { visit_id: r.visit_id, start_at: null, level: 'day', ...promised, ...tier,
       grouped: r.stop_wide === true, communicated_at: r.sent_at, source: 'email', source_id: r.id }
     : { visit_id: r.visit_id, start_at: new Date(Number(r.slot_ms)).toISOString(), ...tier,
       grouped: r.stop_wide === true, communicated_at: r.sent_at, source: 'email', source_id: r.id };
@@ -250,21 +253,30 @@ function directEmailFallback(r) {
 function promisedDateFromEmailKey(emKey) {
   const m = /:day-(\d{4}-\d{2}-\d{2})(?::|$)/.exec(String(emKey || ''))
     || /:visit:[^:]+:[^:]+:(\d{4}-\d{2}-\d{2}):day(?::|$)/.exec(String(emKey || ''));
-  return m ? m[1] : null;
+  return m && validDateOnly(m[1]) ? m[1] : null;
 }
 
-function mergeEmailFallbackDates(noticeEvents, fallbacks) {
+function sameFallbackMeta(a, b) {
+  return a.tier === b.tier && a.level === b.level && a.promised_date === b.promised_date;
+}
+
+function mergeEmailFallbackDates(noticeEvents, fallbacks, emailIds) {
+  const byId = new Map();
   const bySend = new Map();
   for (const fb of fallbacks) {
+    if (fb.source_id != null) byId.set(String(fb.source_id), fb);
     const at = instant(fb.communicated_at);
-    if (fb.visit_id && Number.isFinite(at) && (fb.promised_date || fb.tier || fb.level)) {
-      bySend.set(`${fb.visit_id}:${at}`, fb);
-    }
+    if (!fb.visit_id || !Number.isFinite(at) || (!fb.promised_date && !fb.tier && !fb.level)) continue;
+    const key = `${fb.visit_id}:${at}`;
+    if (!bySend.has(key)) bySend.set(key, fb);
+    else if (bySend.get(key) && !sameFallbackMeta(bySend.get(key), fb)) bySend.set(key, null);
   }
-  if (!bySend.size) return noticeEvents;
+  if (!byId.size && !bySend.size) return noticeEvents;
   return noticeEvents.map((e) => {
     if (e.source !== 'email') return e;
-    const match = bySend.get(`${e.visit_id}:${instant(e.communicated_at)}`);
+    const emailId = emailIds.get(e);
+    const match = (emailId != null ? byId.get(String(emailId)) : null)
+      || (emailId == null ? bySend.get(`${e.visit_id}:${instant(e.communicated_at)}`) : null);
     if (!match) return e;
     const dayLevel = e.start_at == null && !e.level && match.level === 'day' ? { level: 'day' } : {};
     const effectiveDay = e.start_at == null && (e.level === 'day' || match.level === 'day');
@@ -454,7 +466,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       // which is what lets it supersede each member's own confirmation
       // (codex P1 round 24).
       .select('ci.id', 'ci.metadata', 'ci.created_at', 'em.sent_at as provider_sent_at',
-        'em.idempotency_key as em_key'),
+        'em.id as em_id', 'em.idempotency_key as em_key'),
     () => conn('audit_log as al')
       // A fallback row minted when the messaging audit insert failed carries
       // the provider sid it was accepted under, so the carrier's LATER word
@@ -713,8 +725,8 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
   const levelOf = (metadata) => (metadata?.promise_level === 'day' ? { level: 'day' } : {});
   const promisedDateOf = (metadata, emKey) => {
     if (metadata?.promise_level !== 'day') return {};
-    if (/^\d{4}-\d{2}-\d{2}$/.test(String(metadata.promised_date || ''))) {
-      return { promised_date: metadata.promised_date };
+    if (metadata.promised_date != null && metadata.promised_date !== '') {
+      return { promised_date: String(metadata.promised_date) };
     }
     const rawGuard = metadata.guard_slot_ms;
     const guard = rawGuard === '' || rawGuard == null ? NaN : Number(rawGuard);
@@ -729,6 +741,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
   // The pick hand-off text (PICK_HANDOFF_MESSAGE_TYPE_PREFIX): `withdrawn: true`. Every other event keeps its exact shape.
   const withdrawnOf = (metadata) => (String(metadata?.original_message_type || '').startsWith(PICK_HANDOFF_MESSAGE_TYPE_PREFIX)
     ? { withdrawn: true } : {});
+  const emailIds = new WeakMap();
   const noticeEvents = [
     ...messages.map((r) => ({ visit_id: r.appointment_id || r.metadata?.scheduled_service_id,
       start_at: slotOf(r.metadata), ...levelOf(r.metadata), ...promisedDateOf(r.metadata), ...withdrawnOf(r.metadata),
@@ -738,15 +751,20 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       // the whole stop, not just this member's own service.
       grouped: !!r.metadata?.notificationEventKey,
       communicated_at: r.sent_at, source: 'message', source_id: r.id })),
-    ...emails.map((r) => ({ visit_id: r.metadata?.scheduled_service_id, start_at: slotOf(r.metadata),
-      ...levelOf(r.metadata), ...promisedDateOf(r.metadata, r.em_key), tier: reminderTier(r.metadata?.event_type),
-      grouped: String(r.em_key || '').includes(':visit:') || !!r.metadata?.notificationEventKey,
-      // The retry's send time when there is one (see the select above), then
-      // the interaction row's own snapshot, then its insert time. A promise
-      // the customer heard on a retry must not be ordered at the moment the
-      // first attempt failed — an intervening reminder would otherwise look
-      // newer than it (codex P1 round 6).
-      communicated_at: r.provider_sent_at || r.metadata?.sent_at || r.created_at, source: 'email', source_id: r.id })),
+    ...emails.map((r) => {
+      const ev = { visit_id: r.metadata?.scheduled_service_id, start_at: slotOf(r.metadata),
+        ...levelOf(r.metadata), ...promisedDateOf(r.metadata, r.em_key), tier: reminderTier(r.metadata?.event_type),
+        grouped: String(r.em_key || '').includes(':visit:') || !!r.metadata?.notificationEventKey,
+        // The retry's send time when there is one (see the select above), then
+        // the interaction row's own snapshot, then its insert time. A promise
+        // the customer heard on a retry must not be ordered at the moment the
+        // first attempt failed — an intervening reminder would otherwise look
+        // newer than it (codex P1 round 6).
+        communicated_at: r.provider_sent_at || r.metadata?.sent_at || r.created_at, source: 'email', source_id: r.id };
+      const eid = r.em_id || r.metadata?.email_message_id;
+      if (eid != null) emailIds.set(ev, eid);
+      return ev;
+    }),
   ];
   // The per-service recovery keeps its own window (the key carries the slot),
   // so it is only dropped when the interaction row already provided one for
@@ -803,7 +821,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
   })();
   // A key whose segment 3 is `day-<date>` was a day-only email: a day promise, no slot (never an invented hour).
   const directEmailFallbacks = directEmails.map(directEmailFallback);
-  const mergedNotices = mergeEmailFallbackDates(noticeEvents, [...groupedFallbacks, ...directEmailFallbacks]);
+  const mergedNotices = mergeEmailFallbackDates(noticeEvents, [...groupedFallbacks, ...directEmailFallbacks], emailIds);
   return [
     ...mergedNotices,
     ...calls.map((r) => ({ visit_id: r.resource_id, start_at: r.metadata?.start_at, ...levelOf(r.metadata),

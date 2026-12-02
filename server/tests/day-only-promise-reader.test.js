@@ -433,6 +433,21 @@ describe('loadPromiseFacts', () => {
         expect([...await loadToldVisitIds(fakeConn({ emails: [ciRow], directEmails: [emRow], members: [row('2026-12-04')] }), ['s1'], decNow)]).toEqual([]);
       }
     });
+
+    test('invalid calendar promised_date fails closed and two linked emails at same send time match by email_message_id', async () => {
+      const badDate = dayMsg('s1', {
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+        metadata: { promised_date: '2026-11-31' },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [badDate], members: [row('2026-12-10')] }), ['s1'], decNow)]).toEqual(['s1']);
+
+      const sentAt = '2026-11-30T13:45:00Z';
+      const ci = { id: 32, metadata: { scheduled_service_id: 's1', event_type: 'appointment.reminder_72h', promise_level: 'day', email_message_id: 'em-a' }, created_at: sentAt };
+      const emA = { id: 'em-a', sent_at: sentAt, visit_id: 's1', slot_ms: 'day-2026-12-03', tier: 'appointment_reminder_72h', stop_wide: false };
+      const emB = { id: 'em-b', sent_at: sentAt, visit_id: 's1', slot_ms: 'day-2026-12-04', tier: 'appointment_reminder_72h', stop_wide: false };
+      expect([...await loadToldVisitIds(fakeConn({ emails: [ci], directEmails: [emA, emB], members: [row('2026-12-03')] }), ['s1'], decNow)]).toEqual(['s1']);
+      expect([...await loadToldVisitIds(fakeConn({ emails: [ci], directEmails: [emA, emB], members: [row('2026-12-04')] }), ['s1'], decNow)]).toEqual([]);
+    });
   });
 });
 
