@@ -327,10 +327,11 @@ function isValidOnSiteTransition(event, jobId) {
 function corroboratedArrivalTime(row, onSiteEvents) {
   const arrivedMs = finiteDateMs(row?.arrived_at);
   if (arrivedMs == null) return null;
-  const rowEvents = (onSiteEvents || []).filter((e) => isValidOnSiteTransition(e, row.id));
-  if (rowEvents.length !== 1) return null;
   const schedStr = visitDateString(row.scheduled_date);
-  return matchesArrivalEvent(arrivedMs, rowEvents[0], schedStr) ? new Date(arrivedMs) : null;
+  const matching = (onSiteEvents || []).filter(
+    (e) => isValidOnSiteTransition(e, row.id) && matchesArrivalEvent(arrivedMs, e, schedStr),
+  );
+  return matching.length === 1 ? new Date(arrivedMs) : null;
 }
 
 function corroboratedServiceVisitArrival(serviceVisit, svc, onSiteEvents) {
@@ -357,10 +358,6 @@ async function loadStopDriveCandidates(db, svc, driveAllocation) {
   }
   let serviceVisit = null;
   if (svc.visit_id) {
-    try {
-      const groupRows = await db('scheduled_services').where({ visit_id: svc.visit_id }).select('*');
-      for (const row of Array.isArray(groupRows) ? groupRows : []) byId.set(row.id, row);
-    } catch { /* ignore */ }
     try {
       serviceVisit = await db('service_visits').where({ id: svc.visit_id }).first('en_route_at', 'arrived_at');
     } catch { /* ignore */ }

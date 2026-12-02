@@ -320,6 +320,50 @@ describe('standard job costing', () => {
       }))).drive_cost).toBe(0);
     });
 
+    test('a force-rescheduled job keeps GPS drive when a prior attempt also left an older on_site event', async () => {
+      const db = fakeDb({
+        ...withSvc({
+          en_route_at: '2026-10-20T13:51:00Z',
+          arrived_at: '2026-10-20T14:00:00Z', // 9 minutes on current attempt
+        }),
+        job_status_history: [
+          onSiteEvent('svc-1', '2026-10-15T14:00:00Z'), // prior attempt before reschedule
+          onSiteEvent('svc-1', '2026-10-20T14:00:00Z'), // current attempt
+        ],
+      });
+      expect((await cost(db)).drive_cost).toBe(5.25);
+    });
+
+    test('historical visit_id members excluded from the current closeout packet do not override current stop drive', async () => {
+      const current = {
+        ...SVC,
+        visit_id: 'visit-1',
+        en_route_at: '2026-10-20T13:51:00Z',
+        arrived_at: '2026-10-20T14:00:00Z', // 9 minutes
+      };
+      const historicalChild = {
+        ...SVC,
+        id: 'svc-old',
+        visit_id: 'visit-1',
+        scheduled_date: '2026-10-10',
+        en_route_at: '2026-10-10T10:00:00Z',
+        arrived_at: '2026-10-10T10:30:00Z', // 30 minutes from earlier stop
+      };
+      const db = fakeDb({
+        scheduled_services: [current, historicalChild],
+        ...withRecord({
+          structured_notes: { visitDriveCostAllocation: { version: 1, packetId: 'p-1', ownerServiceId: 'svc-1' } },
+        }),
+        visit_completion_packet_items: [{ packet_id: 'p-1', scheduled_service_id: 'svc-1' }],
+        service_visits: [{ id: 'visit-1', en_route_at: '2026-10-20T13:51:00Z', arrived_at: '2026-10-20T14:00:00Z' }],
+        job_status_history: [
+          onSiteEvent('svc-1', '2026-10-20T14:00:00Z'),
+          onSiteEvent('svc-old', '2026-10-10T10:30:00Z'),
+        ],
+      });
+      expect((await cost(db)).drive_cost).toBe(5.25); // 9 min, never 30 min from historical child
+    });
+
     test.each([
       ['under 1 minute', '2026-10-20T13:59:30Z', '2026-10-20T14:00:00Z', 'completed'],
       ['over 120 minutes', '2026-10-20T11:30:00Z', '2026-10-20T14:00:00Z', 'completed'],
