@@ -196,4 +196,85 @@ describe('saved estimate send confirmation',()=>{
    vi.useRealTimers();
   }
  });
+ it('shows CC only when email is selected, sends normalized ccEmails, and renders CC in immediate and scheduled outcomes',async()=>{
+  vi.useFakeTimers({shouldAdvanceTime:true});
+  vi.setSystemTime(new Date('2026-06-01T14:00:00Z'));
+  try{
+   const fetcher=vi.fn((url,opts)=>{
+    if(opts?.method!=='POST') return json(preview);
+    const body=JSON.parse(opts.body);
+    if(body.scheduledAt) return json({sent:true,scheduled:true,scheduledAt:body.scheduledAt,ccEmails:body.ccEmails});
+    return json({sent:true,channels:{email:{ok:true,real:true,cc:body.ccEmails}}});
+   });
+   vi.stubGlobal('fetch',fetcher);
+
+   const first=render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+   fireEvent.click(await screen.findByRole('radio',{name:'Text message',exact:true}));
+   expect(screen.queryByLabelText('CC (optional)')).not.toBeInTheDocument();
+
+   fireEvent.click(screen.getByRole('radio',{name:'Email',exact:true}));
+   const ccField=screen.getByLabelText('CC (optional)');
+   fireEvent.change(ccField,{target:{value:' Boss@Example.com , second@example.com, boss@example.com '}});
+   fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+   expect(await screen.findByText(/qa@example\.invalid \(CC: boss@example\.com, second@example\.com\): provider accepted/)).toBeInTheDocument();
+   const body1=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+   expect(body1.ccEmails).toEqual(['boss@example.com','second@example.com']);
+   first.unmount();
+
+   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+   fireEvent.click(await screen.findByRole('radio',{name:'Text message and email',exact:true}));
+   fireEvent.change(screen.getByLabelText('CC (optional)'),{target:{value:'team@example.com'}});
+   fireEvent.change(screen.getByLabelText('Send later in Eastern time'),{target:{value:'2026-06-01T10:05'}});
+   fireEvent.click(screen.getByRole('button',{name:'Confirm scheduled send'}));
+   expect(await screen.findByText(/\(CC: team@example\.com\)\. No provider handoff yet\./)).toBeInTheDocument();
+  }finally{
+   vi.useRealTimers();
+  }
+ });
+ it('blocks invalid, duplicate-primary, and >5 CC addresses, omits CC if switched to SMS, and unlocks on pre-dispatch 400',async()=>{
+  let posts=0;
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method!=='POST') return json(preview);
+   posts++;
+   if(posts===1) return json({error:'Invalid CC rejected by server'},400);
+   return json({sent:true,channels:{email:{ok:true,real:true,cc:['fixed@example.com']}}});
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  const ccField=screen.getByLabelText('CC (optional)');
+
+  fireEvent.change(ccField,{target:{value:'bad-email'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('valid CC email addresses');
+
+  fireEvent.change(ccField,{target:{value:'QA@example.invalid'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent("Remove the customer's email from CC");
+
+  fireEvent.change(ccField,{target:{value:'a@x.com,b@x.com,c@x.com,d@x.com,e@x.com,f@x.com'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('up to 5 email addresses');
+
+  // Switching to Text message omits invalid/stale CC input cleanly.
+  fireEvent.click(screen.getByRole('radio',{name:'Text message',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const firstBody=JSON.parse(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')[0][1].body);
+  expect(firstBody.sendMethod).toBe('sms');
+  expect(firstBody).not.toHaveProperty('ccEmails');
+
+  // After 400 unlock, user can switch back to Email, fix CC, and send with a fresh idempotencyKey.
+  expect(await screen.findByRole('alert')).toHaveTextContent('Invalid CC rejected by server');
+  fireEvent.click(screen.getByRole('radio',{name:'Email',exact:true}));
+  const unlockedCc=screen.getByLabelText('CC (optional)');
+  expect(unlockedCc).not.toBeDisabled();
+  fireEvent.change(unlockedCc,{target:{value:'fixed@example.com'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByText(/qa@example\.invalid \(CC: fixed@example\.com\)/)).toBeInTheDocument();
+  const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>JSON.parse(o.body));
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1].ccEmails).toEqual(['fixed@example.com']);
+  expect(bodies[1].idempotencyKey).not.toBe(bodies[0].idempotencyKey);
+ });
 });

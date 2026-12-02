@@ -3162,3 +3162,127 @@ describe('the Intelligence Bar adapters run the routes\' own handlers', () => {
     expect(email.sendTemplate).not.toHaveBeenCalled();
   });
 });
+
+describe('CC email on estimate send', () => {
+  test('immediate send forwards normalized cc array for ccEmail and ccEmails (string or array) on email and both', async () => {
+    row.status = 'draft';
+    const resSingle = await invoke('/:id/send', 'post', {
+      sendMethod: 'email',
+      ccEmail: ' Manager@Example.com ',
+    });
+    expect(resSingle.statusCode).toBe(200);
+    expect(email.sendTemplate.mock.calls[0][0].cc).toEqual(['manager@example.com']);
+    expect(resSingle.body.channels.email.cc).toEqual(['manager@example.com']);
+
+    row.status = 'draft';
+    const resMulti = await invoke('/:id/send', 'post', {
+      sendMethod: 'both',
+      ccEmails: ['One@Example.com', 'two@example.com, One@Example.com; three@example.com'],
+    });
+    expect(resMulti.statusCode).toBe(200);
+    expect(email.sendTemplate.mock.calls[1][0].cc).toEqual(['one@example.com', 'two@example.com', 'three@example.com']);
+    expect(resMulti.body.channels.email.cc).toEqual(['one@example.com', 'two@example.com', 'three@example.com']);
+  });
+
+  test('scheduled send persists ccEmails with or without idempotencyKey, delivers at execution, and never leaks to later non-CC schedule', async () => {
+    const slot = new Date(Date.now() + 86400000).toISOString();
+    row.status = 'draft';
+    const sched = await invoke('/:id/send', 'post', {
+      sendMethod: 'email',
+      scheduledAt: slot,
+      ccEmails: ['Boss@Example.com', 'acct@example.com'],
+    });
+    expect(sched.statusCode).toBe(200);
+    expect(sched.body).toMatchObject({ scheduled: true, ccEmails: ['boss@example.com', 'acct@example.com'] });
+    expect(dataOf().manualSendAttempts.at(-1).scheduleReview.ccEmails).toEqual(['boss@example.com', 'acct@example.com']);
+
+    row.status = 'sending';
+    row.scheduled_at = slot;
+    const delivered = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+    expect(delivered.sent).toBe(true);
+    expect(email.sendTemplate.mock.calls[0][0].cc).toEqual(['boss@example.com', 'acct@example.com']);
+    expect(delivered.channels.email.cc).toEqual(['boss@example.com', 'acct@example.com']);
+
+    // Rescheduling the exact same slot WITHOUT CC supersedes the prior CC review.
+    email.sendTemplate.mockClear();
+    row.status = 'draft';
+    const nextSched = await invoke('/:id/send', 'post', { sendMethod: 'email', scheduledAt: slot });
+    expect(nextSched.statusCode).toBe(200);
+    expect(nextSched.body.ccEmails).toBeUndefined();
+    expect(dataOf().manualSendAttempts.at(-1).scheduleReview.ccEmails).toBeUndefined();
+
+    row.status = 'sending';
+    row.scheduled_at = slot;
+    const noCcDelivered = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+    expect(noCcDelivered.sent).toBe(true);
+    expect(email.sendTemplate.mock.calls[0][0].cc).toBeUndefined();
+    expect(noCcDelivered.channels.email.cc).toBeUndefined();
+  });
+
+  test('refuses invalid CC inputs and SMS+CC with 400 before any provider call', async () => {
+    const cases = [
+      { body: { sendMethod: 'sms', ccEmail: 'cc@example.com' }, code: 'CC_REQUIRES_EMAIL' },
+      { body: { sendMethod: 'email', ccEmail: 'not-an-email' }, code: 'INVALID_CC_EMAIL' },
+      { body: { sendMethod: 'email', ccEmails: [123] }, code: 'INVALID_CC_EMAIL' },
+      { body: { sendMethod: 'email', ccEmails: 'a@x.com,b@x.com,c@x.com,d@x.com,e@x.com,f@x.com' }, code: 'INVALID_CC_EMAIL' },
+      { body: { sendMethod: 'email', ccEmail: `${'a'.repeat(195)}@x.com` }, code: 'INVALID_CC_EMAIL' },
+      { body: { sendMethod: 'email', ccEmail: 'RECIPIENT@example.invalid' }, code: 'INVALID_CC_EMAIL' },
+    ];
+    for (const c of cases) {
+      row.status = 'draft';
+      const res = await invoke('/:id/send', 'post', c.body);
+      expect(res.statusCode).toBe(400);
+      expect(res.body.code).toBe(c.code);
+    }
+    expect(email.sendTemplate).not.toHaveBeenCalled();
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('binds ccEmails into idempotencyKey: matching retry replays, mismatched CC returns 409', async () => {
+    row.status = 'draft';
+    const first = await invoke('/:id/send', 'post', {
+      sendMethod: 'email',
+      idempotencyKey: 'cc-idem-key',
+      ccEmails: ['cc1@example.com'],
+    });
+    expect(first.statusCode).toBe(200);
+    expect(email.sendTemplate).toHaveBeenCalledTimes(1);
+
+    const mismatch = await invoke('/:id/send', 'post', {
+      sendMethod: 'email',
+      idempotencyKey: 'cc-idem-key',
+      ccEmails: ['cc2@example.com'],
+    });
+    expect(mismatch.statusCode).toBe(409);
+
+    const replay = await invoke('/:id/send', 'post', {
+      sendMethod: 'email',
+      idempotencyKey: 'cc-idem-key',
+      ccEmails: ['cc1@example.com'],
+    });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body.replayed).toBe(true);
+    expect(email.sendTemplate).toHaveBeenCalledTimes(1);
+  });
+
+  test('SMTP fallback forwards cc and strips customer email if changed after scheduling', async () => {
+    const priorPassword = process.env.GOOGLE_SMTP_PASSWORD;
+    process.env.GOOGLE_SMTP_PASSWORD = 'synthetic-smtp-password';
+    sendgrid.isConfigured.mockReturnValue(false);
+    require('../services/email-fallback-gate').smtpFallbackAllowed.mockReturnValueOnce(true);
+    const sendMail = jest.fn(async () => ({}));
+    require('nodemailer').createTransport.mockReturnValueOnce({ sendMail });
+    try {
+      const result = await router.sendEstimateNow(structuredClone(row), 'email', {
+        callerPreClaimed: true,
+        ccEmails: ['recipient@example.invalid', 'Other@Example.com'],
+      });
+      expect(result.sent).toBe(true);
+      expect(sendMail.mock.calls[0][0].cc).toEqual(['other@example.com']);
+      expect(result.channels.email.cc).toEqual(['other@example.com']);
+    } finally {
+      if (priorPassword === undefined) delete process.env.GOOGLE_SMTP_PASSWORD;
+      else process.env.GOOGLE_SMTP_PASSWORD = priorPassword;
+    }
+  });
+});
