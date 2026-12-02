@@ -1204,8 +1204,15 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
       lotSqFt: 8000,
       stories: 1,
       serviceZone: 'A',
-      services: { trenching: { perimeterLF: 200, concretePct: 25 }, foam: { points: 10 }, topDressing: { depth: 'eighth' } },
+      services: { trenching: { perimeterLF: 200, concretePct: 25 }, foam: { points: 10 }, topDressing: { depth: 'eighth' }, boraCare: { atticSqFt: 2400 } },
     });
+    const boraLine = est.lineItems.find((li) => li.service === 'bora_care');
+    expect(boraLine).toBeDefined();
+    expect(boraLine.materialCost).toBeGreaterThan(0);
+    expect(boraLine.durationLaborReport.estimatedDirectCost).toBe(
+      Math.round((boraLine.durationLaborReport.estimatedLaborCost + boraLine.durationLaborReport.estimatedDriveCost + boraLine.materialCost) * 100) / 100,
+    );
+    expect(boraLine.durationLaborReport.estimatedGrossMargin).toBeLessThan(0.7);
     const trench = est.lineItems.find((li) => li.service === 'trenching');
     expect(trench).toBeDefined();
     expect(trench.estimatedOnSiteMinutes).toBe(240);

@@ -7933,10 +7933,12 @@ function computeBoraCareV2Metrics({ atticSqFt, surfaceSqFt, totalSqFt, surfaceOn
     const cap = isMultiDay ? basis.maxLaborHrsMultiDay : basis.maxLaborHrsStandard;
     laborHrs = Math.min(cap, (baseAtticHrs + refillHrs) * difficultyMultiplier);
   }
-  const cost = gallons * basis.galCost + laborHrs * basis.laborRate + basis.equipCost;
+  const materialCost = roundMoney(gallons * basis.galCost);
+  const cost = materialCost + laborHrs * basis.laborRate + basis.equipCost;
   const rawPrice = Math.round(cost / basis.marginDivisor);
   return {
     gallons,
+    materialCost,
     laborHrs,
     isMultiDay,
     cost,
@@ -8068,6 +8070,7 @@ function priceBoraCare(input, options = {}) {
       woodSurfaceSqFt: v2.woodSurfaceSqFt,
       finishedGallons: v2.finishedGallons,
       gallons: v2.gallons,
+      materialCost: v2.materialCost,
       laborHrs: Math.round(v2.laborHrs * 10) / 10,
       estimatedOnSiteMinutes: Math.round(v2.laborHrs * 60),
       isMultiDay: v2.isMultiDay,
@@ -8086,13 +8089,15 @@ function priceBoraCare(input, options = {}) {
     : surfaceOnly
       ? Math.min(6, totalSqFt / basis.surfaceLaborSqFtPerHour)
       : Math.min(6, Math.max(2, 1.5 + totalSqFt / 1000));
-  const cost = gallons * basis.galCost + laborHrs * basis.laborRate + basis.equipCost;
+  const materialCost = roundMoney(gallons * basis.galCost);
+  const cost = materialCost + laborHrs * basis.laborRate + basis.equipCost;
   const rawPrice = Math.round(cost / basis.marginDivisor);
   const { price, pricingKnobs } = finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, basis, rawPrice });
 
   return {
     ...baseResult,
     gallons,
+    materialCost,
     laborHrs: Math.round(laborHrs * 10) / 10,
     estimatedOnSiteMinutes: Math.round(laborHrs * 60),
     isMultiDay,

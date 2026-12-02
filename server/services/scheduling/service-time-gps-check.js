@@ -29,6 +29,7 @@ const MIN_DIFF_MINUTES = 8;
 const MIN_DIFF_RATIO = 0.25;
 const MIN_GPS_MINUTES = 2;
 const MAX_GPS_MINUTES = 480;
+const MAX_ROUTINE_ESTIMATE_MINUTES = 60;
 const MAX_DETAIL_LINES = 8;
 
 const SERVICE_BUCKET_RULES = [
@@ -55,6 +56,7 @@ const SERVICE_BUCKET_RULES = [
 ];
 
 function canonicalServiceBucket(row) {
+  if (Number(row.estimated_duration_minutes) > MAX_ROUTINE_ESTIMATE_MINUTES) return null;
   const planMinutes = tableMinutes(row);
   if (!(planMinutes > 0)) return null;
   const name = String(row.service_type || '');
@@ -185,6 +187,7 @@ async function loadRecentGpsVisits(now = new Date(), conn = db) {
     .where('vgl.shared_stop_count', 1)
     .where('vgl.service_date', '>=', fromDate)
     .whereBetween('vgl.gps_on_site_minutes', [MIN_GPS_MINUTES, MAX_GPS_MINUTES])
+    .where((q) => q.whereNull('ss.estimated_duration_minutes').orWhere('ss.estimated_duration_minutes', '<=', MAX_ROUTINE_ESTIMATE_MINUTES))
     .whereRaw(
       '(ss.visit_id IS NULL OR (SELECT COUNT(*) FROM scheduled_services ss2 WHERE ss2.visit_id = ss.visit_id AND ss2.status NOT IN (\'cancelled\', \'canceled\', \'no_show\', \'skipped\', \'rescheduled\')) <= 1)',
     )

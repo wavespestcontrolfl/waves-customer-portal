@@ -1136,9 +1136,12 @@ function buildEstimatedLaborReport({
 }
 
 function lineEffectiveMaterialCost(item = {}) {
-  return nonNegativeNumber(
+  const direct = nonNegativeNumber(
     item.allocatedProductCost ?? item.allocatedChemicalCost ?? item.productCost ?? item.materialCost ?? item.materialPerVisit,
   );
+  if (direct > 0) return direct;
+  const knobMaterial = positiveNumber(item.gallons) * positiveNumber(item.pricingKnobs?.galCost);
+  return knobMaterial > 0 ? Math.round(knobMaterial * 100) / 100 : 0;
 }
 
 function lineEffectivePrice(item = {}) {

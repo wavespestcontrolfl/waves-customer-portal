@@ -125,12 +125,18 @@ describe('monthly GPS service-time drift check', () => {
     ]);
   });
 
-  test('skips shared stops and un-tabled sized big jobs cleanly', () => {
+  test('skips shared stops, deliberately long (>60m) visits, and un-tabled sized big jobs cleanly', () => {
     const rows = [
       ...Array.from({ length: 15 }, () => ({
         service_type: 'Quarterly Pest Control Service',
         gps_on_site_minutes: 10,
         shared_stop_count: 2,
+      })),
+      ...Array.from({ length: 12 }, () => ({
+        service_type: 'Every 6 Weeks Lawn Care Service',
+        estimated_duration_minutes: 90,
+        gps_on_site_minutes: 90,
+        shared_stop_count: 1,
       })),
       ...Array.from({ length: 15 }, () => ({
         service_type: 'Rodent Exclusion Service',
