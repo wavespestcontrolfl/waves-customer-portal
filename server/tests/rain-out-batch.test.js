@@ -1756,16 +1756,17 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       deps: {
         rainOut: {
           MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+          PICK_TEMPLATE_KEY: 'rain_out_pick_v1',
           customerPickOffer: async () => ({ available: true }),
-          handOffToCustomer: async () => ({
-            ok: true,
-            dueDate: '2026-12-08',
-            textSent: false,
-            qualityDates: ['2026-12-01', '2026-12-08'],
-            needsAttention: [{ id: 'svc-r13-pick-day', code: 'CUSTOMER_NOT_TEXTED', message: 'Customer not texted — follow up manually', reason: 'send_failed' }],
-            results: [{ id: 'svc-r13-pick-day', ok: true, smsSent: false, smsReason: 'send_failed' }],
-          }),
+          pickDates: () => ({ dueDate: '2026-12-08', pickBy: new Date('2026-12-04T23:59:00Z') }),
+          preparePickText: async () => ({ ok: true, templateBody: 'Pick a day: {{link}}' }),
+          writeHandOff: async () => ({ ok: true, locked: pickStop }),
+          afterHandOffCommit: async () => {},
+          renderPickBody: async ({ url }) => `Pick a day: ${url}`,
+          fitPickBody: (b) => b,
         },
+        buildRescheduleLink: async () => ({ url: 'https://wavespestcontrol.com/l/abc123' }),
+        sendSms: async () => ({ sent: false, blocked: true, code: 'send_failed' }),
         loadDayStops: async () => [pickStop],
         loadGroupMembers: async () => [],
         loadReminderOffIds: async () => new Set(),
@@ -1883,5 +1884,135 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     expect(res.failedCount).toBe(0);
     expect(res.results[0]).toMatchObject({ id: 'svc-r14-sameday', ok: true, mode: 'moved', recovered: true, smsSent: true });
     expect(JSON.parse(conn._settings.get(claimKey)).state).toBe('done');
+  });
+
+  test('Codex Round 15: daytime Pick-Link persists pick_moved checkpoint before sending and recovers crashes both before and after send', async () => {
+    const pickStop = makeStop({ id: 'svc-r15-pick', first_name: 'Fibi', last_name: 'Rental', is_recurring: true });
+    const claimKey = RainOutBatch.stopClaimKey('batch-r15-pick', 'svc-r15-pick');
+    const eventKey = RainOutBatch.batchNotificationEventKey('batch-r15-pick', 'svc-r15-pick', true);
+
+    // 1. Daytime Pick-Link persists durable state='pick_moved' BEFORE sendSms runs
+    const conn = makeFakeConn();
+    let stateSeenAtSendTime = null;
+    const sendSmsSpy = jest.fn(async (payload) => {
+      stateSeenAtSendTime = JSON.parse(conn._settings.get(claimKey)).state;
+      conn._smsInserts.push({ id: 'sms-pick-r15', status: 'sent', metadata: JSON.stringify(payload.metadata) });
+      return { sent: true, providerMessageId: 'SM1234567890' };
+    });
+    const baseRainOut = {
+      MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+      PICK_TEMPLATE_KEY: 'rain_out_pick_v1',
+      customerPickOffer: async () => ({ available: true }),
+      pickDates: () => ({ dueDate: '2026-12-08', pickBy: new Date('2026-12-04T23:59:00Z') }),
+      preparePickText: async () => ({ ok: true, templateBody: 'Pick a day: {{link}}' }),
+      pickTemplateSnapshot: async () => 'Pick a day: {{link}}',
+      writeHandOff: jest.fn(async () => ({ ok: true, locked: pickStop })),
+      afterHandOffCommit: async () => {},
+      renderPickBody: async ({ url }) => `Pick a day: ${url}`,
+      fitPickBody: (b) => b,
+    };
+    const okRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r15-pick',
+      moves: [],
+      sendPickLinkIds: ['svc-r15-pick'],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rainOut: baseRainOut,
+        buildRescheduleLink: async () => ({ url: 'https://wavespestcontrol.com/l/r15' }),
+        sendSms: sendSmsSpy,
+        loadDayStops: async () => [pickStop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(stateSeenAtSendTime).toBe('pick_moved');
+    expect(okRes.pickHandoffCount).toBe(1);
+    expect(okRes.sentSmsCount).toBe(1);
+    expect(sendSmsSpy).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ notificationEventKey: eventKey }),
+    }));
+    expect(JSON.parse(conn._settings.get(claimKey)).state).toBe('done');
+
+    // 2. Crash AFTER writeHandOff + pick_moved + accepted SMS (before 'done') reconciles without resending
+    conn._settings.set(claimKey, JSON.stringify({
+      state: 'pick_moved',
+      mode: 'pick_link',
+      dueDate: '2026-12-08',
+      pickBy: '2026-12-04T23:59:00.000Z',
+      templateBody: 'Pick a day: {{link}}',
+      qualityDates: ['2026-12-01', '2026-12-08'],
+      reasonCode: 'weather_rain',
+      jobSnapshot: pickStop,
+      leaseToken: 'crashed-worker',
+      leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 1000).toISOString(),
+      at: new Date(MID_MORNING_ET.getTime() - 60000).toISOString(),
+    }));
+    sendSmsSpy.mockClear();
+    const deduped = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r15-pick',
+      moves: [],
+      sendPickLinkIds: ['svc-r15-pick'],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn,
+      deps: {
+        rainOut: baseRainOut,
+        buildRescheduleLink: async () => ({ url: 'https://wavespestcontrol.com/l/r15' }),
+        sendSms: sendSmsSpy,
+        loadDayStops: async () => [],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(sendSmsSpy).not.toHaveBeenCalled();
+    expect(deduped.sentSmsCount).toBe(1);
+    expect(deduped.results[0]).toMatchObject({ id: 'svc-r15-pick', recovered: true, deduplicatedNotice: true, smsSent: true });
+
+    // 3. Crash even BETWEEN writeHandOff and pick_moved (claim still 'in_progress', row now windowless on dueDate) still recovers & texts
+    const gapConn = makeFakeConn();
+    const gapKey = RainOutBatch.stopClaimKey('batch-r15-gap', 'svc-r15-pick');
+    gapConn._settings.set(gapKey, JSON.stringify({
+      state: 'in_progress',
+      batchKey: 'batch-r15-gap',
+      serviceId: 'svc-r15-pick',
+      leaseToken: 'crashed-worker',
+      leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 1000).toISOString(),
+      at: new Date(MID_MORNING_ET.getTime() - 60000).toISOString(),
+    }));
+    const gapSendSpy = jest.fn(async () => ({ sent: true, providerMessageId: 'SM9999999999' }));
+    const windowlessRow = { ...pickStop, scheduled_date: '2026-12-08', window_start: null, window_end: null };
+    const gapRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r15-gap',
+      moves: [],
+      sendPickLinkIds: ['svc-r15-pick'],
+      notifyCustomer: true,
+      now: MID_MORNING_ET,
+      conn: gapConn,
+      deps: {
+        rainOut: baseRainOut,
+        buildRescheduleLink: async () => ({ url: 'https://wavespestcontrol.com/l/r15-gap' }),
+        sendSms: gapSendSpy,
+        loadDayStops: async () => [],
+        loadStopById: async () => windowlessRow,
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+      },
+    });
+    expect(gapSendSpy).toHaveBeenCalledTimes(1);
+    expect(gapRes.pickHandoffCount).toBe(1);
+    expect(gapRes.sentSmsCount).toBe(1);
+    expect(gapRes.results[0]).toMatchObject({ id: 'svc-r15-pick', mode: 'pick_link', recovered: true, smsSent: true });
+    expect(JSON.parse(gapConn._settings.get(gapKey)).state).toBe('done');
   });
 });

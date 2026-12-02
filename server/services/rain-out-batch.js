@@ -33,6 +33,7 @@ const { loadActiveOutdoorHolds, saveOutdoorHold } = require('./scheduling/rain-o
 const { techScopedConfirmActive } = require('./scheduling/occupancy');
 const { buildRescheduleLink } = require('./reschedule-link');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
+const { isRealProviderSend } = require('./sms-auto-send');
 const { last10 } = require('./messaging/deferred-recipient-identity');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { promiseMetaOf } = require('./time-promise');
@@ -914,9 +915,12 @@ async function replayDeferredBatchSms(meta, {
 
 // ── Per-stop commit executors ──────────────────────────────────────────────
 
-async function buildPickLinkBody({ job, reasonCode, templateBody, now, pickBy, rainOut }) {
-  const built = await buildRescheduleLink(job.id, { customerId: job.customer_id, reuseExisting: true });
-  if (!built?.url || !job.phone) return null;
+async function buildPickLinkBody({
+  job, reasonCode, templateBody, now, pickBy, rainOut, buildLinkFn = buildRescheduleLink,
+}) {
+  if (!templateBody || !job?.phone) return null;
+  const built = await buildLinkFn(job.id, { customerId: job.customer_id, reuseExisting: true });
+  if (!built?.url) return null;
   return rainOut.fitPickBody(await rainOut.renderPickBody({
     service: job, reasonCode, url: built.url, templateBody, now, pickBy,
   }));
@@ -924,9 +928,9 @@ async function buildPickLinkBody({ job, reasonCode, templateBody, now, pickBy, r
 
 async function deliverDeferredOrImmediatePickText({
   job, reasonCode, templateBody, now, pickBy, dueDate, actorUserId, batchKey, conn, rainOut,
-  sendFn = sendCustomerMessage, claimCommit = null,
+  sendFn = sendCustomerMessage, buildLinkFn = buildRescheduleLink, claimCommit = null,
 }) {
-  const body = await buildPickLinkBody({ job, reasonCode, templateBody, now, pickBy, rainOut });
+  const body = await buildPickLinkBody({ job, reasonCode, templateBody, now, pickBy, rainOut, buildLinkFn });
   if (!body) return { sent: false, deferred: false, reason: 'pick_text_unavailable' };
   if (isInsideBatchTextWindow(now)) {
     const res = await sendFn({
@@ -949,7 +953,13 @@ async function deliverDeferredOrImmediatePickText({
         ...(actorUserId ? { adminUserId: String(actorUserId) } : {}),
       },
     });
-    return { sent: res?.sent === true, deferred: false, reason: res?.sent ? null : (res?.code || res?.reason || 'not_sent') };
+    if (res?.blocked || res?.sent === false) {
+      return { sent: false, deferred: false, reason: res.code || res.reason || 'blocked' };
+    }
+    if (!isRealProviderSend(res)) {
+      return { sent: false, deferred: false, reason: res?.providerMessageId || 'send_suppressed' };
+    }
+    return { sent: true, deferred: false, reason: null };
   }
   return queueDeferredBatchSms({
     conn,
@@ -988,27 +998,6 @@ function pickAttentionPatch({ job, smsSent, smsDeferred, leaseLost, keepRetryabl
   return { needsAttention: buildPickLinkNeedsAttention({ job, smsReason, rawAttention }) };
 }
 
-async function executeImmediatePickLink({ job, reasonCode, actorUserId, rainOut }) {
-  const res = await rainOut.handOffToCustomer({
-    serviceId: job.id, reasonCode, initiatedBy: 'admin', actorUserId, operatorInitiated: true,
-  });
-  if (!res?.ok) return { ok: false, id: String(job.id), reason: res?.reason || 'pick_handoff_failed' };
-  const smsSent = res.textSent === true;
-  const smsReason = smsSent ? null : (res.results?.[0]?.smsReason || res.needsAttention?.[0]?.reason || 'not_sent');
-  return {
-    ok: true,
-    id: String(job.id),
-    mode: 'pick_link',
-    newDate: res.dueDate,
-    newWindow: null,
-    smsSent,
-    smsDeferred: false,
-    smsReason,
-    ...pickAttentionPatch({ job, smsSent, smsDeferred: false, smsReason, rawAttention: res.needsAttention }),
-    qualityDates: res.qualityDates || [],
-  };
-}
-
 function formatPickCommitOutcome(job, dueDate, sms, qualityDates) {
   const smsSent = sms.sent === true;
   const smsDeferred = sms.deferred === true;
@@ -1030,7 +1019,7 @@ function formatPickCommitOutcome(job, dueDate, sms, qualityDates) {
   };
 }
 
-function formatDeferredPickLeaseLost(jobId, dueDate, qualityDates) {
+function formatPickLeaseLost(jobId, dueDate, qualityDates) {
   return {
     ok: true, id: String(jobId), mode: 'pick_link', leaseLost: true, newDate: dueDate, newWindow: null,
     smsSent: false, smsDeferred: false, smsReason: 'lease_lost', qualityDates,
@@ -1041,13 +1030,14 @@ async function safeDeliverPickText(args) {
   try {
     return await deliverDeferredOrImmediatePickText(args);
   } catch (err) {
-    logger.warn(`[rain-out-batch] deferred Pick-Link delivery failed after hand-off for ${args.job?.id}: ${err.message}`);
+    logger.warn(`[rain-out-batch] Pick-Link delivery failed after hand-off for ${args.job?.id}: ${err.message}`);
     return { sent: false, deferred: false, reason: 'pick_text_failed' };
   }
 }
 
-async function executeDeferredPickLink({
-  job, reasonCode, actorUserId, batchKey, deliveryNow, readNow, conn, rainOut, onPickWritten, getClaimCommit,
+async function executeDurablePickLink({
+  job, reasonCode, actorUserId, batchKey, deliveryNow, readNow, conn, rainOut,
+  onPickWritten, getClaimCommit, sendFn, buildLinkFn,
 }) {
   const { dueDate, pickBy } = rainOut.pickDates(deliveryNow);
   const prepared = await rainOut.preparePickText({ service: job, reasonCode, now: deliveryNow, pickBy });
@@ -1058,11 +1048,14 @@ async function executeDeferredPickLink({
   if (!written?.ok) return { ok: false, id: String(job.id), reason: written?.reason || 'state_changed' };
   await rainOut.afterHandOffCommit({ written, dueDate, actorUserId, initiatedBy: 'admin', reasonCode });
   const qualityDates = [dateOnlyString(job.scheduled_date), dueDate].filter(Boolean);
+  // Always persist durable 'pick_moved' checkpoint BEFORE attempting delivery
+  // (daytime or off-hours) so a crash before send recovers without losing the invite.
   if (onPickWritten && await onPickWritten({ dueDate, pickBy, templateBody: prepared.templateBody, qualityDates }) === false) {
-    return formatDeferredPickLeaseLost(job.id, dueDate, qualityDates);
+    return formatPickLeaseLost(job.id, dueDate, qualityDates);
   }
   const sms = await safeDeliverPickText({
     job, reasonCode, templateBody: prepared.templateBody, now: readNow(), pickBy, dueDate, actorUserId, batchKey, conn, rainOut,
+    sendFn, buildLinkFn,
     claimCommit: typeof getClaimCommit === 'function' ? getClaimCommit(dueDate) : null,
   });
   return formatPickCommitOutcome(job, dueDate, sms, qualityDates);
@@ -1070,7 +1063,7 @@ async function executeDeferredPickLink({
 
 async function executePickLinkStop({
   job, reasonCode, actorUserId, batchKey, notifyCustomer = true, now, getNow = null, conn, rainOut,
-  onPickWritten, getClaimCommit = null,
+  onPickWritten, getClaimCommit = null, sendFn = sendCustomerMessage, buildLinkFn = buildRescheduleLink,
 }) {
   if (notifyCustomer === false) {
     return { ok: false, id: String(job.id), reason: 'pick_link_requires_notify' };
@@ -1081,11 +1074,9 @@ async function executePickLinkStop({
   if (!offer?.available) {
     return { ok: false, id: String(job.id), reason: 'pick_link_ineligible', detail: offer?.unavailableReason || null };
   }
-  if (isInsideBatchTextWindow(deliveryNow)) {
-    return executeImmediatePickLink({ job, reasonCode, actorUserId, rainOut });
-  }
-  return executeDeferredPickLink({
-    job, reasonCode, actorUserId, batchKey, deliveryNow, readNow, conn, rainOut, onPickWritten, getClaimCommit,
+  return executeDurablePickLink({
+    job, reasonCode, actorUserId, batchKey, deliveryNow, readNow, conn, rainOut,
+    onPickWritten, getClaimCommit, sendFn, buildLinkFn,
   });
 }
 
@@ -1605,10 +1596,12 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
 async function tryCommitPickLinkStop(id, job, leaseState, ctx) {
   const {
     moveById, qualityDates, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now, getNow, conn, rainOut, claimLeaseMs,
+    sendSmsFn, buildLinkFn,
   } = ctx;
   const readNow = typeof getNow === 'function' ? getNow : () => now;
   const pickRes = await executePickLinkStop({
     job, reasonCode, actorUserId, batchKey: cleanBatchKey, notifyCustomer, now: readNow(), getNow: readNow, conn, rainOut,
+    sendFn: sendSmsFn, buildLinkFn,
     onPickWritten: async ({ dueDate, pickBy, templateBody, qualityDates: qDates }) => {
       const saved = await updateBatchStopRecord(conn, cleanBatchKey, id, {
         state: 'pick_moved', mode: 'pick_link', dueDate, pickBy, templateBody, qualityDates: qDates,
@@ -1761,7 +1754,22 @@ async function resumeMovedStop(id, claim, ex, ctx) {
   });
 }
 
-async function dispatchOrReconcilePickNotice({ conn, eventKey, job, ex, reasonCode, deliveryNow, actorUserId, cleanBatchKey, rainOut, claimCommit }) {
+async function loadPickTemplateBody(conn, rainOut) {
+  try {
+    if (typeof rainOut?.pickTemplateSnapshot === 'function') {
+      return await rainOut.pickTemplateSnapshot();
+    }
+    const key = rainOut?.PICK_TEMPLATE_KEY || 'rain_out_pick_v1';
+    const row = await conn('sms_templates').where({ template_key: key }).first('body', 'is_active');
+    return row && row.is_active !== false && row.body ? String(row.body) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function dispatchOrReconcilePickNotice({
+  conn, eventKey, job, ex, reasonCode, deliveryNow, actorUserId, cleanBatchKey, rainOut, claimCommit, sendSmsFn, buildLinkFn,
+}) {
   const prior = await reconcilePriorBatchNotice(conn, eventKey);
   if (prior.outcome === 'reconcile_failed') {
     return { sent: false, deferred: false, reason: 'notice_reconcile_failed', keepRetryable: true };
@@ -1776,14 +1784,19 @@ async function dispatchOrReconcilePickNotice({ conn, eventKey, job, ex, reasonCo
     };
   }
   if (!job) return { sent: false, deferred: false, reason: 'job_missing' };
+  const templateBody = ex.templateBody || await loadPickTemplateBody(conn, rainOut);
   return safeDeliverPickText({
-    job, reasonCode: ex.reasonCode || reasonCode, templateBody: ex.templateBody, now: deliveryNow,
+    job, reasonCode: ex.reasonCode || reasonCode, templateBody, now: deliveryNow,
     pickBy: ex.pickBy, dueDate: ex.dueDate, actorUserId, batchKey: cleanBatchKey, conn, rainOut, claimCommit,
+    sendFn: sendSmsFn, buildLinkFn,
   });
 }
 
 async function resumePickMovedStop(id, claim, ex, ctx) {
-  const { conn, cleanBatchKey, reasonCode, actorUserId, now, getNow, rainOut, claimLeaseMs, loadStopByIdFn, qualityDates } = ctx;
+  const {
+    conn, cleanBatchKey, reasonCode, actorUserId, now, getNow, rainOut, claimLeaseMs, loadStopByIdFn, qualityDates,
+    sendSmsFn, buildLinkFn,
+  } = ctx;
   const readNow = typeof getNow === 'function' ? getNow : () => now;
   const deliveryNow = readNow();
   const job = ex.jobSnapshot || await loadStopByIdFn(conn, id);
@@ -1794,7 +1807,8 @@ async function resumePickMovedStop(id, claim, ex, ctx) {
     casOpts: { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: deliveryNow, claimLeaseMs },
   };
   const sms = await dispatchOrReconcilePickNotice({
-    conn, eventKey: batchNotificationEventKey(cleanBatchKey, id, true), job, ex, reasonCode, deliveryNow, actorUserId, cleanBatchKey, rainOut, claimCommit,
+    conn, eventKey: batchNotificationEventKey(cleanBatchKey, id, true), job, ex, reasonCode, deliveryNow, actorUserId,
+    cleanBatchKey, rainOut, claimCommit, sendSmsFn, buildLinkFn,
   });
   const smsSent = sms.sent === true;
   const smsDeferred = sms.deferred === true;
@@ -1823,8 +1837,14 @@ async function resumePickMovedStop(id, claim, ex, ctx) {
   };
 }
 
+function isWindowlessPickHandOffRow(row, sourceDate) {
+  if (!row || row.window_start != null) return false;
+  const rowDate = dateOnlyString(row.scheduled_date);
+  return Boolean(rowDate && rowDate >= sourceDate);
+}
+
 async function resumeInProgressStop(id, claim, ctx) {
-  const { conn, cleanBatchKey, liveById, moveById, loadStopByIdFn } = ctx;
+  const { conn, cleanBatchKey, date, reasonCode, liveById, moveById, pickSet, loadStopByIdFn, rainOut, now, getNow } = ctx;
   const reqMove = moveById.get(id);
   const liveOnSource = liveById.get(id);
   const currentRow = liveOnSource || await loadStopByIdFn(conn, id).catch(() => null);
@@ -1840,6 +1860,15 @@ async function resumeInProgressStop(id, claim, ctx) {
       boardBroadcastBySeriesEffects: false,
     };
     return finishMovedStopNotification({ id, job: currentRow, target: reqMove.target, moved, claim, ctx, recovered: true });
+  }
+  if (!liveOnSource && pickSet.has(id) && isWindowlessPickHandOffRow(currentRow, date)) {
+    const readNow = typeof getNow === 'function' ? getNow : () => now;
+    const dueDate = dateOnlyString(currentRow.scheduled_date);
+    const { pickBy } = rainOut.pickDates(readNow());
+    return resumePickMovedStop(id, claim, {
+      dueDate, pickBy, templateBody: null, jobSnapshot: currentRow,
+      qualityDates: [date, dueDate].filter(Boolean), reasonCode,
+    }, ctx);
   }
   if (liveOnSource) return runPreChecksAndCommit(id, liveOnSource, claim, ctx);
   await releaseBatchStopClaim(conn, cleanBatchKey, id, claim.raw);
@@ -1947,6 +1976,8 @@ function resolveCommitDeps(deps) {
     syncReminderFn: deps.syncRescheduleReminder || defaultSyncRescheduleReminder,
     captureReminderGuardsFn: deps.captureReminderGuards || defaultCaptureReminderGuards,
     rearmReminderWindowsFn: deps.rearmReminderWindows || defaultRearmReminderWindows,
+    sendSmsFn: deps.sendSms || sendCustomerMessage,
+    buildLinkFn: deps.buildRescheduleLink || buildRescheduleLink,
     claimLeaseMs: Number.isFinite(deps.claimLeaseMs) && deps.claimLeaseMs > 0 ? deps.claimLeaseMs : DEFAULT_CLAIM_LEASE_MS,
   };
 }
@@ -2012,6 +2043,7 @@ async function commitBatchRainOut({
     rainOut: d.rainOut, rebooker: d.rebooker, loadStopByIdFn: d.loadStopByIdFn,
     applySeriesEffectsFn: d.applySeriesEffectsFn, syncReminderFn: d.syncReminderFn,
     captureReminderGuardsFn: d.captureReminderGuardsFn, rearmReminderWindowsFn: d.rearmReminderWindowsFn,
+    sendSmsFn: d.sendSmsFn, buildLinkFn: d.buildLinkFn,
     claimLeaseMs: d.claimLeaseMs,
     coveredIds: new Set(), partialStragglers: new Set(),
     forecastHealth: { degraded: false },
