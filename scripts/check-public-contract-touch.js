@@ -49,17 +49,26 @@ function extractRelativeRequires(sourceText) {
   return specs;
 }
 
-function extractIndexAllowlistPrefixes(allowlist) {
-  const prefixes = new Set();
+const AUTH_MIDDLEWARE_RE = /\b(?:authenticate|adminAuthenticate|requireAdmin|requireStaff|requireTech)\b/;
+
+function extractRouterAllowedSuffixes(allowlist) {
+  const byRouter = new Map();
   for (const m of (allowlist && allowlist.mounts) || []) {
-    if (m.mount && m.mount !== '/') prefixes.add(m.mount);
-    if (m.router !== 'server/index.js') continue;
+    if (!m.router || m.router === 'server/index.js') continue;
+    if (!byRouter.has(m.router)) byRouter.set(m.router, new Set());
+    const mount = String(m.mount || '').replace(/\/+$/, '');
     for (const r of m.routes || []) {
       const match = /^(?:USE|GET|POST|PUT|PATCH|DELETE|ALL)\s+(\/\S*)/.exec(String(r || ''));
-      if (match && match[1] !== '/') prefixes.add(match[1]);
+      if (!match) continue;
+      const fullPath = match[1];
+      byRouter.get(m.router).add(fullPath);
+      if (mount && fullPath.startsWith(mount)) {
+        const rel = fullPath.slice(mount.length) || '/';
+        byRouter.get(m.router).add(rel);
+      }
     }
   }
-  return [...prefixes].sort();
+  return byRouter;
 }
 
 /**
@@ -153,48 +162,94 @@ function recordNodeContract(node, snap) {
   }
 }
 
-function expressRouteBase(node) {
-  if (node.type !== 'CallExpression') return null;
+function expressRouteBases(node) {
+  if (node.type !== 'CallExpression') return [];
   const callee = node.callee;
-  if (!callee || callee.type !== 'MemberExpression') return null;
+  if (!callee || callee.type !== 'MemberExpression') return [];
   const obj = callee.object;
-  if (!obj || obj.type !== 'Identifier' || (obj.name !== 'router' && obj.name !== 'app')) return null;
+  if (!obj || obj.type !== 'Identifier' || (obj.name !== 'router' && obj.name !== 'app')) return [];
   const method = propertyKeyString(callee.property);
   const arg0 = node.arguments && node.arguments[0];
-  if (!method || !HTTP_METHODS.has(method) || !arg0 || arg0.type !== 'Literal') return null;
-  if (typeof arg0.value !== 'string' || !arg0.value.startsWith('/')) return null;
-  return `${method.toUpperCase()} ${arg0.value}`;
+  if (!method || !HTTP_METHODS.has(method) || !arg0) return [];
+  const paths = [];
+  if (arg0.type === 'Literal' && typeof arg0.value === 'string' && arg0.value.startsWith('/')) {
+    paths.push(arg0.value);
+  } else if (arg0.type === 'ArrayExpression') {
+    for (const el of arg0.elements || []) {
+      if (el && el.type === 'Literal' && typeof el.value === 'string' && el.value.startsWith('/')) {
+        paths.push(el.value);
+      }
+    }
+  }
+  return paths.map((p) => `${method.toUpperCase()} ${p}`);
 }
 
-function routeScopeLabel(node, counts) {
-  let base = expressRouteBase(node);
-  if (!base && (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression') && node.id && node.id.name) {
-    base = `fn:${node.id.name}`;
+function hasAuthMiddlewareArg(node) {
+  const args = (node && node.arguments) || [];
+  return args.slice(1, -1).some((a) => {
+    if (a.type === 'Identifier') return AUTH_MIDDLEWARE_RE.test(a.name);
+    if (a.type === 'CallExpression' && a.callee && a.callee.type === 'Identifier') {
+      return AUTH_MIDDLEWARE_RE.test(a.callee.name);
+    }
+    return false;
+  });
+}
+
+function routeScopeLabels(node, counts) {
+  const bases = expressRouteBases(node);
+  if (bases.length > 0) {
+    const authed = hasAuthMiddlewareArg(node);
+    return bases.map((base) => {
+      const n = (counts.get(base) || 0) + 1;
+      counts.set(base, n);
+      return { label: `${base}#${n}`, authed };
+    });
   }
-  if (!base) return null;
-  const n = (counts.get(base) || 0) + 1;
-  counts.set(base, n);
-  return `${base}#${n}`;
+  if ((node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression') && node.id && node.id.name) {
+    const base = `fn:${node.id.name}`;
+    const n = (counts.get(base) || 0) + 1;
+    counts.set(base, n);
+    return [{ label: `${base}#${n}`, authed: false }];
+  }
+  return [];
 }
 
 function emptySnap() {
   return { gates: new Set(), statuses: new Set(), codes: new Set(), jsonKeys: new Set() };
 }
 
-function walkScopedAst(node, scope, counts, byScope) {
+function extractIndexAllowlistPrefixes(allowlist) {
+  const prefixes = new Set();
+  for (const m of (allowlist && allowlist.mounts) || []) {
+    if (m.mount && m.mount !== '/') prefixes.add(m.mount);
+    if (m.router !== 'server/index.js') continue;
+    for (const r of m.routes || []) {
+      const match = /^(?:USE|GET|POST|PUT|PATCH|DELETE|ALL)\s+(\/\S*)/.exec(String(r || ''));
+      if (match && match[1] !== '/') prefixes.add(match[1]);
+    }
+  }
+  return [...prefixes].sort();
+}
+
+function walkScopedAst(node, scopes, counts, byScope, authedScopes) {
   if (!node || typeof node !== 'object') return;
-  const label = routeScopeLabel(node, counts);
-  const nextScope = label || scope;
-  if (!byScope.has(nextScope)) byScope.set(nextScope, emptySnap());
-  recordNodeContract(node, byScope.get(nextScope));
+  const labels = routeScopeLabels(node, counts);
+  const activeScopes = labels.length > 0 ? labels.map((l) => l.label) : scopes;
+  for (const item of labels) {
+    if (item.authed) authedScopes.add(item.label);
+  }
+  for (const s of activeScopes) {
+    if (!byScope.has(s)) byScope.set(s, emptySnap());
+    recordNodeContract(node, byScope.get(s));
+  }
 
   for (const val of Object.values(node)) {
     if (Array.isArray(val)) {
       for (const item of val) {
-        if (item && typeof item.type === 'string') walkScopedAst(item, nextScope, counts, byScope);
+        if (item && typeof item.type === 'string') walkScopedAst(item, activeScopes, counts, byScope, authedScopes);
       }
     } else if (val && typeof val.type === 'string') {
-      walkScopedAst(val, nextScope, counts, byScope);
+      walkScopedAst(val, activeScopes, counts, byScope, authedScopes);
     }
   }
 }
@@ -206,14 +261,31 @@ function matchesAllowlistedPrefix(scope, prefixes) {
   return prefixes.some((p) => routePath === p || routePath.startsWith(`${p}/`) || p.startsWith(`${routePath}/`));
 }
 
-function extractScopedSnapshots(sourceText, fileRel = '', indexPrefixes = []) {
+function scopePathOf(scope) {
+  const m = /^(?:USE|GET|POST|PUT|PATCH|DELETE|ALL)\s+(\/\S*?)#\d+$/.exec(scope);
+  return m ? m[1] : null;
+}
+
+function extractScopedSnapshots(sourceText, fileRel = '', filterOpts = {}) {
   const byScope = new Map();
   if (!sourceText) return byScope;
   const ast = parseScriptAst(sourceText);
-  walkScopedAst(ast, '(module)', new Map(), byScope);
+  const authedScopes = new Set();
+  walkScopedAst(ast, ['(module)'], new Map(), byScope, authedScopes);
+
+  const indexPrefixes = filterOpts.indexPrefixes || [];
   if (fileRel === 'server/index.js') {
     for (const scope of [...byScope.keys()]) {
       if (!matchesAllowlistedPrefix(scope, indexPrefixes)) byScope.delete(scope);
+    }
+    return byScope;
+  }
+
+  const routerPaths = filterOpts.routerAllowed && filterOpts.routerAllowed.get(fileRel);
+  if (routerPaths && routerPaths.size > 0) {
+    for (const scope of [...byScope.keys()]) {
+      const sp = scopePathOf(scope);
+      if (sp && !routerPaths.has(sp) && authedScopes.has(scope)) byScope.delete(scope);
     }
   }
   return byScope;
@@ -254,16 +326,16 @@ function diffScopedSnapshots(baseMap, headMap) {
   return notes;
 }
 
-function findContractTouchViolations(changedFiles, readBaseFn, readHeadFn, watchedMap, indexPrefixes = []) {
-  if ((changedFiles || []).includes(CONTRACTS_DOC)) return [];
+function findContractTouchViolations(changedFiles, readBaseFn, readHeadFn, watchedMap, filterOpts = {}, contractsDocExistsAtHead = true) {
+  if (contractsDocExistsAtHead && (changedFiles || []).includes(CONTRACTS_DOC)) return [];
   const violations = [];
   for (const file of changedFiles || []) {
     const owners = watchedMap.get(file);
     if (!owners) continue;
     try {
       const notes = diffScopedSnapshots(
-        extractScopedSnapshots(readBaseFn(file), file, indexPrefixes),
-        extractScopedSnapshots(readHeadFn(file), file, indexPrefixes),
+        extractScopedSnapshots(readBaseFn(file), file, filterOpts),
+        extractScopedSnapshots(readHeadFn(file), file, filterOpts),
       );
       if (notes.length > 0) {
         violations.push({ file, owners: [...owners].sort(), sample: notes.slice(0, 3).join('; ') });
@@ -285,9 +357,9 @@ function gitShow(rev, file) {
   }
 }
 
-function gitBlobSet(rev) {
+function gitBlobSet(rev, subdir = 'server/') {
   try {
-    const out = execFileSync('git', ['ls-tree', '-r', '--full-tree', '--name-only', rev, 'server/'], {
+    const out = execFileSync('git', ['ls-tree', '-r', '--full-tree', '--name-only', rev, subdir], {
       cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
     });
     return new Set(out.split('\n').map((s) => s.trim()).filter(Boolean));
@@ -296,13 +368,29 @@ function gitBlobSet(rev) {
   }
 }
 
+function mergeRouterPaths(a, b) {
+  const out = new Map();
+  for (const src of [a, b]) {
+    if (!src) continue;
+    for (const [k, s] of src.entries()) {
+      if (!out.has(k)) out.set(k, new Set());
+      for (const v of s) out.get(k).add(v);
+    }
+  }
+  return out;
+}
+
 function surfaceForRev(rev) {
   const raw = gitShow(rev, ALLOWLIST_REL);
-  if (!raw) return { map: new Map(), prefixes: [] };
+  if (!raw) return { map: new Map(), prefixes: [], routerAllowed: new Map() };
   const allowlist = JSON.parse(raw);
-  const blobs = gitBlobSet(rev);
+  const blobs = gitBlobSet(rev, 'server/');
   const map = buildPublicSurfaceMap(allowlist, (rel) => gitShow(rev, rel), (rel) => blobs.has(rel));
-  return { map, prefixes: extractIndexAllowlistPrefixes(allowlist) };
+  return {
+    map,
+    prefixes: extractIndexAllowlistPrefixes(allowlist),
+    routerAllowed: extractRouterAllowedSuffixes(allowlist),
+  };
 }
 
 function main() {
@@ -332,21 +420,30 @@ function main() {
     return 0;
   }
 
-  if (changed.includes(CONTRACTS_DOC) || !changed.some((f) => SERVER_JS_RE.test(f))) {
-    console.error('[public-contract] OK: no undocumented public-route contract touches.');
+  if (!changed.some((f) => SERVER_JS_RE.test(f))) {
+    console.error('[public-contract] OK: no changed server JS files.');
+    return 0;
+  }
+  const contractsExistsAtHead = gitBlobSet(opts.head, CONTRACTS_DOC).has(CONTRACTS_DOC);
+  if (contractsExistsAtHead && changed.includes(CONTRACTS_DOC)) {
+    console.error('[public-contract] OK: public-route-contracts.md updated.');
     return 0;
   }
 
   const baseInfo = surfaceForRev(mergeBase);
   const headInfo = surfaceForRev(opts.head);
   const watched = mergeSurfaceMaps(baseInfo.map, headInfo.map);
-  const prefixes = [...new Set([...baseInfo.prefixes, ...headInfo.prefixes])];
+  const filterOpts = {
+    indexPrefixes: [...new Set([...baseInfo.prefixes, ...headInfo.prefixes])],
+    routerAllowed: mergeRouterPaths(baseInfo.routerAllowed, headInfo.routerAllowed),
+  };
   const violations = findContractTouchViolations(
     changed,
     (rel) => gitShow(mergeBase, rel),
     (rel) => gitShow(opts.head, rel),
     watched,
-    prefixes,
+    filterOpts,
+    contractsExistsAtHead,
   );
   if (violations.length === 0) {
     console.error('[public-contract] OK: no undocumented public-route contract touches.');
@@ -369,6 +466,7 @@ module.exports = {
   CONTRACTS_DOC,
   buildPublicSurfaceMap,
   extractIndexAllowlistPrefixes,
+  extractRouterAllowedSuffixes,
   mergeSurfaceMaps,
   extractScopedSnapshots,
   diffScopedSnapshots,

@@ -139,6 +139,8 @@ function bindChainTables(calls, tables, aliasTables, ctes) {
     if (CTE_METHODS.has(method)) {
       const cte = stringLiteral(c.arguments[0]);
       if (cte) ctes.add(cte);
+    } else if (method === 'modify' || method === 'joinRaw') {
+      hasDynamicTable = true;
     } else if (JOIN_METHODS.has(method)) {
       const arg0 = stringLiteral(c.arguments[0]);
       if (arg0 === null) { hasDynamicTable = true; continue; }

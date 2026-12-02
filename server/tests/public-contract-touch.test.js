@@ -2,6 +2,7 @@ const {
   CONTRACTS_DOC,
   buildPublicSurfaceMap,
   extractIndexAllowlistPrefixes,
+  extractRouterAllowedSuffixes,
   mergeSurfaceMaps,
   findContractTouchViolations,
 } = require('../../scripts/check-public-contract-touch');
@@ -12,6 +13,7 @@ describe('check-public-contract-touch', () => {
       { router: 'server/index.js', mount: '/', routes: ['USE /api/estimates (darkEstimateRoutePreGuard#1)'] },
       { router: 'server/routes/estimate-public.js', mount: '/api/estimates' },
       { router: 'server/routes/receipt-v2.js', mount: '/api/receipt' },
+      { router: 'server/routes/auth.js', mount: '/api/auth', routes: ['POST /api/auth/login'] },
     ],
   };
   const files = {
@@ -21,13 +23,17 @@ describe('check-public-contract-touch', () => {
     'server/services/estimate-helper.js': 'module.exports = {};',
     'server/services/pricing-engine/index.js': 'module.exports = {};',
     'server/routes/receipt-v2.js': 'module.exports = {};',
+    'server/routes/auth.js': 'module.exports = {};',
   };
   const watched = buildPublicSurfaceMap(
     allowlist,
     (p) => files[p] || '',
     (p) => Object.prototype.hasOwnProperty.call(files, p),
   );
-  const prefixes = extractIndexAllowlistPrefixes(allowlist);
+  const filterOpts = {
+    indexPrefixes: extractIndexAllowlistPrefixes(allowlist),
+    routerAllowed: extractRouterAllowedSuffixes(allowlist),
+  };
 
   test('tracks allowlisted routes, directory/index.js requires, and only allowlisted public guards in server/index.js', () => {
     expect(watched.has('server/index.js')).toBe(true);
@@ -42,19 +48,40 @@ describe('check-public-contract-touch', () => {
       () => 'app.use("/api/estimates", guard);',
       () => 'app.use("/api/estimates", guard);\napp.use("/api/admin/new-tab", adminAuth, handler);',
       watched,
-      prefixes,
+      filterOpts,
     );
     expect(adminMount).toEqual([]);
 
-    const publicGuard = findContractTouchViolations(
+    const arrayGuard = findContractTouchViolations(
       ['server/index.js'],
-      () => 'app.use("/api/estimates", (req, res) => { if (!GATE_A) return res.status(404).json({ ok: false }); });',
-      () => 'app.use("/api/estimates", (req, res) => { if (!GATE_B) return res.status(404).json({ ok: false }); });',
+      () => 'app.use(["/api/estimates", "/api/other"], (req, res) => { if (!GATE_A) return res.status(404).json({ ok: false }); });',
+      () => 'app.use(["/api/estimates", "/api/other"], (req, res) => { if (!GATE_B) return res.status(404).json({ ok: false }); });',
       watched,
-      prefixes,
+      filterOpts,
     );
-    expect(publicGuard).toHaveLength(1);
-    expect(publicGuard[0].sample).toContain('USE /api/estimates#1');
+    expect(arrayGuard).toHaveLength(1);
+    expect(arrayGuard[0].sample).toContain('USE /api/estimates#1');
+
+    const authedRouteInMixedRouter = findContractTouchViolations(
+      ['server/routes/auth.js'],
+      () => 'router.get("/me", authenticate, (req, res) => res.json({ user: 1 }));',
+      () => 'router.get("/me", authenticate, (req, res) => res.json({ customer: 1 }));',
+      watched,
+      filterOpts,
+    );
+    expect(authedRouteInMixedRouter).toEqual([]);
+  });
+
+  test('blocks deleting contracts doc alongside route changes and detects array/literal routes', () => {
+    const deletedDoc = findContractTouchViolations(
+      ['server/routes/receipt-v2.js', CONTRACTS_DOC],
+      () => 'router.get("/:token", (req, res) => res.json({ ok: true }));',
+      () => 'router.get("/:token", (req, res) => res.json({ changed: true }));',
+      watched,
+      filterOpts,
+      false,
+    );
+    expect(deletedDoc).toHaveLength(1);
   });
 
   test('ignores req.get("Origin") header reads while detecting actual Express route registrations', () => {

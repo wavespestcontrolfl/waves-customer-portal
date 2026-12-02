@@ -105,9 +105,11 @@ describe('check-sql-identifiers', () => {
     ]);
   });
 
-  test('isLocalPgUrl permits localhost only', () => {
+  test('isLocalPgUrl permits localhost only and .modify() suppresses unknown qualifiers', () => {
     expect(isLocalPgUrl('postgresql://localhost/waves_test')).toBe(true);
     expect(isLocalPgUrl('postgresql://127.0.0.1:5432/waves_test')).toBe(true);
     expect(isLocalPgUrl('postgresql://prod.railway.app:5432/railway')).toBe(false);
+    const modSrc = "await db('customers').modify((q) => q.join('invoices as i', 'i.customer_id', 'customers.id')).select('i.total_cents');";
+    expect(checkSqlIdentifiersInSource('server/services/mod.js', modSrc, schema)).toEqual([]);
   });
 });
