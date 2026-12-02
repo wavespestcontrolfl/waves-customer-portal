@@ -119,4 +119,19 @@ describe('check-sql-identifiers', () => {
     const modSrc = "await db('customers').modify((q) => q.join('invoices as i', 'i.customer_id', 'customers.id')).select('i.total_cents');";
     expect(checkSqlIdentifiersInSource('server/services/mod.js', modSrc, schema)).toEqual([]);
   });
+
+  test('binds crossJoin table aliases cleanly and catches invalid crossJoin column refs', () => {
+    const crossOk = "await conn('customers as t').crossJoin('invoices as r').whereNotNull('r.total_cents').select('t.id');";
+    expect(checkSqlIdentifiersInSource('server/services/cross.js', crossOk, schema)).toEqual([]);
+
+    const crossBad = "await conn('customers as t').crossJoin('invoices as r').whereNotNull('r.bogus_col').select('t.id');";
+    expect(checkSqlIdentifiersInSource('server/services/cross.js', crossBad, schema)).toEqual([
+      {
+        file: 'server/services/cross.js',
+        line: 1,
+        kind: 'unknown-column',
+        message: "unknown column 'r.bogus_col' (bound table(s): invoices)",
+      },
+    ]);
+  });
 });

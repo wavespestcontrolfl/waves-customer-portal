@@ -258,12 +258,19 @@ function expressRouteBases(node) {
   if (!obj || obj.type !== 'Identifier' || (obj.name !== 'router' && obj.name !== 'app')) return [];
   const method = propertyKeyString(callee.property);
   if (!method || !HTTP_METHODS.has(method)) return [];
-  return extractLiteralPaths(node.arguments && node.arguments[0]).map((p) => `${method.toUpperCase()} ${p}`);
+  const arg0 = node.arguments && node.arguments[0];
+  const paths = extractLiteralPaths(arg0);
+  if (paths.length === 0 && method === 'use' && arg0) return ['USE /'];
+  return paths.map((p) => `${method.toUpperCase()} ${p}`);
+}
+
+function middlewareArgsOf(node) {
+  const args = (node && node.arguments) || [];
+  return extractLiteralPaths(args[0]).length > 0 ? args.slice(1) : args;
 }
 
 function hasAuthMiddlewareArg(node) {
-  const args = (node && node.arguments) || [];
-  return args.slice(1, -1).some((a) => {
+  return middlewareArgsOf(node).some((a) => {
     if (a.type === 'Identifier') return AUTH_MIDDLEWARE_RE.test(a.name);
     if (a.type === 'CallExpression' && a.callee && a.callee.type === 'Identifier') {
       return AUTH_MIDDLEWARE_RE.test(a.callee.name);
@@ -297,7 +304,7 @@ function emptySnap() {
     statuses: new Set(),
     codes: new Set(),
     jsonKeys: new Set(),
-    middlewares: new Set(),
+    middlewares: [],
   };
 }
 
@@ -320,9 +327,9 @@ function formatMiddlewareArg(arg) {
 
 function recordRouteMiddlewares(node, snap) {
   if (!node || node.type !== 'CallExpression') return;
-  for (const arg of (node.arguments || []).slice(1)) {
+  for (const arg of middlewareArgsOf(node)) {
     const mw = formatMiddlewareArg(arg);
-    if (mw) snap.middlewares.add(mw);
+    if (mw) snap.middlewares.push(mw);
   }
 }
 
@@ -404,13 +411,18 @@ function setsDiffer(a, b) {
   return false;
 }
 
+function arraysDiffer(a, b) {
+  if (a.length !== b.length) return true;
+  return a.some((v, i) => v !== b[i]);
+}
+
 function diffSingleScope(baseSnap, headSnap) {
   const reasons = [];
   if (setsDiffer(baseSnap.gates, headSnap.gates)) reasons.push('GATE_* reads changed');
   if (setsDiffer(baseSnap.statuses, headSnap.statuses)) reasons.push('4xx/5xx status codes changed');
   if (setsDiffer(baseSnap.codes, headSnap.codes)) reasons.push('error code literals changed');
   if (setsDiffer(baseSnap.jsonKeys, headSnap.jsonKeys)) reasons.push('.json() response keys changed');
-  if (setsDiffer(baseSnap.middlewares, headSnap.middlewares)) reasons.push('route middleware/handlers changed');
+  if (arraysDiffer(baseSnap.middlewares, headSnap.middlewares)) reasons.push('route middleware/handlers changed');
   return reasons;
 }
 

@@ -63,6 +63,26 @@ describe('check-public-contract-touch', () => {
     expect(guardSwap).toHaveLength(1);
     expect(guardSwap[0].sample).toContain('route middleware/handlers changed');
 
+    const reorderHits = findContractTouchViolations(
+      ['server/index.js'],
+      () => 'app.use("/api/estimates", darkGuard, limiter, handler);',
+      () => 'app.use("/api/estimates", limiter, darkGuard, handler);',
+      watched,
+      filterOpts,
+    );
+    expect(reorderHits).toHaveLength(1);
+    expect(reorderHits[0].sample).toContain('route middleware/handlers changed');
+
+    const pathlessUseDrop = findContractTouchViolations(
+      ['server/routes/receipt-v2.js'],
+      () => 'router.use(noStore);\nrouter.get("/:token", handler);',
+      () => 'router.get("/:token", handler);',
+      watched,
+      filterOpts,
+    );
+    expect(pathlessUseDrop).toHaveLength(1);
+    expect(pathlessUseDrop[0].sample).toContain('USE /#1: route removed');
+
     const adminMount = findContractTouchViolations(
       ['server/index.js'],
       () => 'app.use("/api/estimates", guard);',
