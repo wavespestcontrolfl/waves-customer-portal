@@ -125,4 +125,98 @@ describe('tech-handoff-checkin', () => {
     expect(suppressedRes.flagged).toBe(0);
     expect(suppressedRes.skipped).toBe(3);
   });
+
+  test('includes legacy null-flag series children while excluding callbacks, follow-ups, and boosters', async () => {
+    const now = new Date('2026-12-01T23:15:00.000Z');
+    const candidates = [
+      // Legacy recurring child with is_recurring: null and recurring_parent_id -> MUST trigger check-in!
+      {
+        id: 'visit-legacy-child',
+        customer_id: 'cust-legacy',
+        technician_id: 'tech-2',
+        scheduled_date: '2026-12-01',
+        window_start: '09:00',
+        completed_at: '2026-12-01T15:00:00.000Z',
+        is_recurring: null,
+        recurring_parent_id: 'root-legacy',
+        is_callback: false,
+        followup_included: false,
+        service_type: 'Quarterly Pest Control',
+        technician_name: 'Jordan Lee',
+        first_name: 'Legacy',
+        last_name: 'Member',
+      },
+      // Free callback, included follow-up, and explicit booster -> MUST NOT trigger!
+      {
+        id: 'visit-callback',
+        customer_id: 'cust-cb',
+        technician_id: 'tech-2',
+        scheduled_date: '2026-12-01',
+        window_start: '10:00',
+        completed_at: '2026-12-01T16:00:00.000Z',
+        is_recurring: true,
+        recurring_parent_id: 'root-cb',
+        is_callback: true,
+        followup_included: false,
+        service_type: 'Pest Re-Service',
+        technician_name: 'Jordan Lee',
+        first_name: 'Callback',
+        last_name: 'Only',
+      },
+      {
+        id: 'visit-followup',
+        customer_id: 'cust-fu',
+        technician_id: 'tech-2',
+        scheduled_date: '2026-12-01',
+        window_start: '11:00',
+        completed_at: '2026-12-01T17:00:00.000Z',
+        is_recurring: null,
+        recurring_parent_id: 'root-fu',
+        is_callback: false,
+        followup_included: true,
+        service_type: 'Included Follow-Up',
+        technician_name: 'Jordan Lee',
+        first_name: 'Follow',
+        last_name: 'Up',
+      },
+      {
+        id: 'visit-booster',
+        customer_id: 'cust-boost',
+        technician_id: 'tech-2',
+        scheduled_date: '2026-12-01',
+        window_start: '12:00',
+        completed_at: '2026-12-01T18:00:00.000Z',
+        is_recurring: false,
+        recurring_parent_id: 'root-boost',
+        is_callback: false,
+        followup_included: false,
+        service_type: 'Booster Treatment',
+        technician_name: 'Jordan Lee',
+        first_name: 'Boost',
+        last_name: 'Extra',
+      },
+    ];
+    const history = [
+      { id: 'prior-1', customer_id: 'cust-legacy', technician_id: 'tech-1', scheduled_date: '2026-09-01', window_start: '09:00', completed_at: '2026-09-01T14:00:00.000Z' },
+      { id: 'prior-2', customer_id: 'cust-cb', technician_id: 'tech-1', scheduled_date: '2026-09-01', window_start: '09:00', completed_at: '2026-09-01T14:00:00.000Z' },
+      { id: 'prior-3', customer_id: 'cust-fu', technician_id: 'tech-1', scheduled_date: '2026-09-01', window_start: '09:00', completed_at: '2026-09-01T14:00:00.000Z' },
+      { id: 'prior-4', customer_id: 'cust-boost', technician_id: 'tech-1', scheduled_date: '2026-09-01', window_start: '09:00', completed_at: '2026-09-01T14:00:00.000Z' },
+    ];
+
+    const database = jest.fn((table) => {
+      if (table === 'scheduled_services as s') return makeChain(candidates);
+      if (table === 'scheduled_services') return makeChain(history);
+      return makeChain([]);
+    });
+
+    const res = await runTechHandoffCheckin({ now, database });
+    expect(res).toEqual({
+      dateEt: '2026-12-01',
+      scanned: 1,
+      flagged: 1,
+      skipped: 0,
+    });
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(raiseAdminAlert.mock.calls[0][2].dedupeKey).toBe(`${DEDUPE_PREFIX}visit-legacy-child`);
+  });
 });

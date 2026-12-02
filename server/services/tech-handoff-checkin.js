@@ -13,6 +13,7 @@
 const defaultDb = require('../models/db');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
+const { isPlanSeriesRow } = require('./recurring-series-cancel-reseed');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 
 const DEDUPE_PREFIX = 'tech-handoff-checkin:';
@@ -40,7 +41,7 @@ async function loadRecentNonAdminRecurringVisits(database, sinceDateEt, todayEt)
     .where('s.scheduled_date', '>=', sinceDateEt)
     .where('s.scheduled_date', '<=', todayEt)
     .where('s.status', 'completed')
-    .where('s.is_recurring', true)
+    .whereRaw('(s.is_recurring = true OR (s.is_recurring IS NULL AND s.recurring_parent_id IS NOT NULL))')
     .whereNotNull('s.customer_id')
     .whereNotNull('s.technician_id')
     .whereRaw("LOWER(COALESCE(t.role, '')) <> 'admin'")
@@ -52,13 +53,16 @@ async function loadRecentNonAdminRecurringVisits(database, sinceDateEt, todayEt)
       's.window_start',
       's.completed_at',
       's.is_recurring',
+      's.recurring_parent_id',
+      's.is_callback',
+      's.followup_included',
       's.service_type',
       't.name as technician_name',
       'c.first_name',
       'c.last_name',
     );
   return rows
-    .filter((row) => !isInternalTestCustomerId(row.customer_id))
+    .filter((row) => isPlanSeriesRow(row) && !isInternalTestCustomerId(row.customer_id))
     .sort((a, b) => (visitOrderTuple(a) < visitOrderTuple(b) ? -1 : 1));
 }
 

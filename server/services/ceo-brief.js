@@ -443,7 +443,22 @@ function isDurableRecurringStartEvent(row) {
   return false;
 }
 
-function summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedRows }) {
+function isDurableWholeAccountChurnCase(row) {
+  const snap = parseActivityMetadata(row?.snapshot);
+  const tierBefore = snap?.outcome?.tierBefore ?? snap?.waveguard_tier ?? null;
+  const tierLower = tierBefore ? String(tierBefore).toLowerCase() : '';
+  const hadRecurringTier = Boolean(tierBefore && !['one-time', 'commercial', 'none'].includes(tierLower));
+  const hadRecurring = Number(snap?.monthly_rate) > 0 || hadRecurringTier;
+  if (!hadRecurring) return false;
+  if (snap?.outcome && Object.prototype.hasOwnProperty.call(snap.outcome, 'tierAfter')) {
+    const after = snap.outcome.tierAfter;
+    return after == null || String(after).toLowerCase() === 'one-time';
+  }
+  const scope = Array.isArray(row?.scope) ? row.scope : parseActivityMetadata(row?.scope);
+  return !Array.isArray(scope) || scope.length === 0;
+}
+
+function summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedRows, committedCancelRows }) {
   const addedIds = new Set();
   for (const c of conversionRows || []) {
     if (isRecurringRateRow(c)) addedIds.add(String(c.id));
@@ -457,6 +472,10 @@ function summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedR
   for (const c of churnedRows || []) {
     if (isRecurringRateRow(c)) churnedIds.add(String(c.id));
   }
+  for (const row of committedCancelRows || []) {
+    if (!row?.customer_id || isInternalTestCustomerId(row.customer_id)) continue;
+    if (isDurableWholeAccountChurnCase(row)) churnedIds.add(String(row.customer_id));
+  }
   return { added: addedIds.size, churned: churnedIds.size, net: addedIds.size - churnedIds.size };
 }
 
@@ -469,7 +488,7 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
   const since30d = parseETDateTime(`${thirtyDaysAgoEt}T00:00:00`);
   const todayStartEt = parseETDateTime(`${todayEt}T00:00:00`);
 
-  const [callRows, quoteRows, stop7dRows, conversionRows, startEventRows, churnedRows, stop30dRows, techRows] = await Promise.all([
+  const [callRows, quoteRows, stop7dRows, conversionRows, startEventRows, churnedRows, committedCancelRows, stop30dRows, techRows] = await Promise.all([
     whereNotSandboxCall(database('call_log'))
       .where('direction', 'inbound')
       .where('created_at', '>=', since7d)
@@ -502,6 +521,12 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
       .where('churned_at', '>=', thirtyDaysAgoEt)
       .where('churned_at', '<', todayEt)
       .select('id', 'monthly_rate', 'churn_mrr', 'churned_at'),
+    database('cancellation_cases')
+      .where('status', 'committed')
+      .where('updated_at', '>=', since30d)
+      .where('updated_at', '<', todayStartEt)
+      .whereNotNull('customer_id')
+      .select('customer_id', 'scope', 'snapshot', 'updated_at'),
     database('scheduled_services')
       .where('scheduled_date', '>=', thirtyDaysAgoEt)
       .where('scheduled_date', '<=', yesterdayEt)
@@ -515,7 +540,7 @@ async function loadFunnelMetrics(database, { todayEt, now }) {
     liveAnswerPct7d: summarizeInboundCalls7d(callRows),
     sameDayQuoteSendPct7d: summarizeSameDayQuotes7d(quoteRows),
     sameDayStopClosePct7d: summarizeSameDayStops7d(stop7dRows),
-    netRecurringAdds30d: summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedRows }),
+    netRecurringAdds30d: summarizeNetRecurringAdds30d({ conversionRows, startEventRows, churnedRows, committedCancelRows }),
     callbackRateByTech30d: summarizeCallbacksByTech(stop30dRows, techRows),
   };
 }

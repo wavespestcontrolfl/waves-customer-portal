@@ -314,6 +314,14 @@ describe('ceo-brief service and route', () => {
           { customer_id: 'cust-onetime', action: 'estimate_converted', metadata: JSON.stringify({ convertedMonthlyRate: 0, monthlyRate: 0, priorQualifyingKeys: [] }), created_at: '2026-11-30T16:00:00.000Z' },
         ]);
       }
+      if (table === 'cancellation_cases') {
+        return makeChain([
+          // cust-restart cancelled and restarted in 30d (churned_at cleared by restart) -> counted in both added & churned (net 0)!
+          { customer_id: 'cust-restart', scope: [], snapshot: JSON.stringify({ monthly_rate: 55, waveguard_tier: 'Bronze', outcome: { tierBefore: 'Bronze', tierAfter: null } }), updated_at: '2026-11-10T16:00:00.000Z' },
+          // Scoped partial cancellation still leaving Bronze -> NOT counted as whole-account churn!
+          { customer_id: 'cust-partial', scope: ['lawn_care'], snapshot: { monthly_rate: 95, waveguard_tier: 'Silver', outcome: { tierBefore: 'Silver', tierAfter: 'Bronze' } }, updated_at: '2026-11-12T16:00:00.000Z' },
+        ]);
+      }
       return makeChain([]);
     });
 
@@ -321,7 +329,7 @@ describe('ceo-brief service and route', () => {
     expect(brief.funnelMetrics.liveAnswerPct7d).toEqual({ answered: 1, total: 3, marinHandled: 1, pct: 33 });
     expect(brief.funnelMetrics.sameDayQuoteSendPct7d).toEqual({ sentSameDay: 4, total: 6, pct: 67 });
     expect(brief.funnelMetrics.sameDayStopClosePct7d).toEqual({ closedSameDay: 2, total: 4, pct: 50 });
-    expect(brief.funnelMetrics.netRecurringAdds30d).toEqual({ added: 4, churned: 2, net: 2 });
+    expect(brief.funnelMetrics.netRecurringAdds30d).toEqual({ added: 4, churned: 3, net: 1 });
     expect(brief.funnelMetrics.callbackRateByTech30d).toEqual([
       { technicianId: 't2', name: 'Jordan Lee', callbacks: 1, completed: 2, pct: 50 },
       { technicianId: 't1', name: 'Adam', callbacks: 0, completed: 1, pct: 0 },
@@ -329,7 +337,7 @@ describe('ceo-brief service and route', () => {
     expect(brief.detailText).toContain('Live answer (7d): 33% (1/3) (1 Marin handled).');
     expect(brief.detailText).toContain('Same-day quotes sent (7d): 67% (4/6).');
     expect(brief.detailText).toContain('Same-day stops closed (7d): 50% (2/4).');
-    expect(brief.detailText).toContain('Net recurring adds (30d): +2 (+4 added, -2 churned).');
+    expect(brief.detailText).toContain('Net recurring adds (30d): +1 (+4 added, -3 churned).');
     expect(brief.detailText).toContain('Callback rate by tech (30d): Jordan Lee 50% (1/2), Adam 0% (0/1).');
   });
 });

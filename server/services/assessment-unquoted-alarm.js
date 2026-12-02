@@ -61,6 +61,10 @@ async function loadAssessmentsInRange(database, fromDateEt, toDateEt) {
       's.id',
       's.customer_id',
       's.scheduled_date',
+      's.window_start',
+      's.arrived_at',
+      's.en_route_at',
+      's.completed_at',
       's.service_type',
       'svc.service_key as catalog_service_key',
       'svc.name as catalog_service_name',
@@ -82,21 +86,54 @@ function visitStartMsOf(visit) {
   return parseETDateTime(`${normalizeDateEt(visit.scheduled_date)}T00:00:00`).getTime();
 }
 
-function newestAssessmentOnOrBefore(customerAssessments, targetDateEt) {
-  let best = null;
+function parseOptionalTimestampMs(value) {
+  if (!value) return null;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+function visitTimeBoundary(visit) {
+  const dateEt = normalizeDateEt(visit.scheduled_date);
+  const startedMs = parseOptionalTimestampMs(visit.arrived_at) ?? parseOptionalTimestampMs(visit.en_route_at);
+  if (startedMs != null) {
+    return { dateEt, ms: startedMs, strict: true };
+  }
+  const win = String(visit.window_start || '').trim();
+  if (/^\d{2}:\d{2}(:\d{2})?$/.test(win)) {
+    const hhmmss = win.length === 5 ? `${win}:00` : win;
+    return { dateEt, ms: parseETDateTime(`${dateEt}T${hhmmss}`).getTime(), strict: false };
+  }
+  return { dateEt, ms: visitStartMsOf(visit), strict: false };
+}
+
+function isVisitEligibleForTimestamp(boundary, eventMs, eventDateEt) {
+  if (!boundary.dateEt || boundary.dateEt > eventDateEt) return false;
+  return boundary.strict ? eventMs > boundary.ms : eventMs >= boundary.ms;
+}
+
+function unambiguousAssessmentForTimestamp(customerAssessments, eventMs, eventDateEt) {
+  let best = [];
   let bestDate = '';
-  let bestId = '';
+  let bestMs = -Infinity;
   for (const visit of customerAssessments || []) {
-    const d = normalizeDateEt(visit.scheduled_date);
-    if (!d || d > targetDateEt) continue;
-    const vid = String(visit.id);
-    if (!best || d > bestDate || (d === bestDate && vid > bestId)) {
-      best = visit;
-      bestDate = d;
-      bestId = vid;
+    const boundary = visitTimeBoundary(visit);
+    if (!isVisitEligibleForTimestamp(boundary, eventMs, eventDateEt)) continue;
+    if (!best.length || boundary.dateEt > bestDate || (boundary.dateEt === bestDate && boundary.ms > bestMs)) {
+      best = [visit];
+      bestDate = boundary.dateEt;
+      bestMs = boundary.ms;
+    } else if (boundary.dateEt === bestDate && boundary.ms === bestMs) {
+      best.push(visit);
     }
   }
-  return best;
+  return best.length === 1 ? best[0] : null;
 }
 
 function attributeDeliveredEstimate(row, deliveredMs, custVisits, nowMs, quotedVisitIds) {
@@ -107,10 +144,8 @@ function attributeDeliveredEstimate(row, deliveredMs, custVisits, nowMs, quotedV
     if (target && deliveredMs >= visitStartMsOf(target)) quotedVisitIds.add(linkedId);
     return true;
   }
-  const target = newestAssessmentOnOrBefore(custVisits, etDateString(new Date(deliveredMs)));
-  if (target && deliveredMs >= visitStartMsOf(target)) {
-    quotedVisitIds.add(String(target.id));
-  }
+  const target = unambiguousAssessmentForTimestamp(custVisits, deliveredMs, etDateString(new Date(deliveredMs)));
+  if (target) quotedVisitIds.add(String(target.id));
   return true;
 }
 
@@ -122,12 +157,9 @@ function attributeDraftEstimate(row, custVisits, now, draftVisitIds) {
     return;
   }
   const parsedCreated = row.created_at ? Date.parse(row.created_at) : NaN;
-  const draftDateEt = Number.isFinite(parsedCreated) ? etDateString(new Date(parsedCreated)) : etDateString(now);
-  const target = newestAssessmentOnOrBefore(custVisits, draftDateEt);
-  if (!target) return;
-  if (!row.created_at || (Number.isFinite(parsedCreated) && parsedCreated >= visitStartMsOf(target))) {
-    draftVisitIds.add(String(target.id));
-  }
+  const eventMs = Number.isFinite(parsedCreated) ? parsedCreated : now.getTime();
+  const target = unambiguousAssessmentForTimestamp(custVisits, eventMs, etDateString(new Date(eventMs)));
+  if (target) draftVisitIds.add(String(target.id));
 }
 
 function buildQuoteSetsForAssessments(allAssessments, estimates, now) {

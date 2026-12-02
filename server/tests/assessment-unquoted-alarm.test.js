@@ -254,4 +254,34 @@ describe('assessment-unquoted-alarm', () => {
     });
     expect(raiseAdminAlert.mock.calls[1][2].detail).toContain('Two S. (no estimate created)');
   });
+
+  test('prevents morning quote from clearing afternoon assessment and leaves ambiguous same-day ties open', async () => {
+    const now = new Date('2026-12-01T23:05:00.000Z'); // 6:05 PM ET
+    const database = fakeDb({
+      scheduled: [
+        // Morning visit arrived 9:00 AM ET (14:00Z) and afternoon visit arrived 2:00 PM ET (19:00Z).
+        { id: 'v-am', customer_id: 'cust-1', scheduled_date: '2026-12-01', arrived_at: '2026-12-01T14:00:00.000Z', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Split', last_name: 'Day' },
+        { id: 'v-pm', customer_id: 'cust-1', scheduled_date: '2026-12-01', arrived_at: '2026-12-01T19:00:00.000Z', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Split', last_name: 'Day' },
+        // Two same-day visits with identical timestamps and one unlinked quote -> ambiguous tie leaves both open.
+        { id: 'v-tie-1', customer_id: 'cust-2', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Tie', last_name: 'Case' },
+        { id: 'v-tie-2', customer_id: 'cust-2', scheduled_date: '2026-12-01', service_type: 'Waves Assessment', catalog_service_key: 'lawn_inspection', catalog_service_name: 'Waves Assessment', first_name: 'Tie', last_name: 'Case' },
+      ],
+      estimates: [
+        // Unlinked quote sent at 10:00 AM ET (15:00Z) only clears v-am, leaving v-pm unquoted.
+        { customer_id: 'cust-1', status: 'sent', source: 'manual', created_at: '2026-12-01T14:30:00.000Z', estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-01T15:00:00.000Z' } } },
+        // Unlinked quote on ambiguous same-day tie cannot choose by UUID -> both v-tie-1 and v-tie-2 stay unquoted.
+        { customer_id: 'cust-2', status: 'sent', source: 'manual', created_at: '2026-12-01T16:00:00.000Z', estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-01T17:00:00.000Z' } } },
+      ],
+    });
+
+    const res = await runAssessmentUnquotedAlarm({ now, database });
+    expect(res).toMatchObject({
+      dateEt: '2026-12-01',
+      totalCompleted: 4,
+      unquotedCount: 3,
+      raised: true,
+    });
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(raiseAdminAlert.mock.calls[0][2].metadata.visitIds).toEqual(['v-pm', 'v-tie-1', 'v-tie-2']);
+  });
 });
