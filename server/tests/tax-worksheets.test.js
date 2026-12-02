@@ -292,10 +292,11 @@ describe('1099 list', () => {
       row({ expense_id: 'a2', amount: 9000, payment_method: 'card', vendor_name: 'Search Ads Network', bank_text: 'Search Ads Network', line: '8', category: 'Advertising' }),
       // Vendor-only ACH on line 8 stays in review rather than being dropped.
       row({ expense_id: 'a3', amount: 2200, payment_method: 'ach', vendor_name: 'Bay Print Co', bank_text: 'Bay Print Co', line: '8', category: 'Advertising' }),
-      // Venmo payment on line 21 flags for settlement review instead of auto-counting as needs_1099.
+      // Venmo payment on line 21 + tiny direct line 11 payment keeps Venmo out of reportableTotal.
       row({ expense_id: 'v1', amount: 2400, payment_method: 'ach', vendor_name: 'Venmo to Sam Repair', bank_text: 'Venmo to Sam Repair', line: '21', category: 'Repairs' }),
-      // Law firm on line 17 is never corp-exempt; CPA firm on line 17 can be corp-exempt.
-      row({ expense_id: 'l1', amount: 2500, vendor_name: 'Zelle money sent to River Law PC', bank_text: 'Zelle money sent to River Law PC', line: '17', category: 'Legal' }),
+      row({ expense_id: 'v2', amount: 1, payment_method: 'ach', vendor_name: 'Zelle money sent to Sam Repair', bank_text: 'Zelle money sent to Sam Repair', line: '11', category: 'Contract Labor' }),
+      // Law firm on line 17 is never corp-exempt even when memo mentions tax return; CPA firm on line 17 can be corp-exempt.
+      row({ expense_id: 'l1', amount: 2500, vendor_name: 'Zelle money sent to River Law PC', bank_text: 'River Law PC tax return representation', line: '17', category: 'Legal' }),
       row({ expense_id: 'c1', amount: 2600, vendor_name: 'Zelle money sent to Harbor CPA PC', bank_text: 'Zelle money sent to Harbor CPA PC', line: '17', category: 'Accounting & CPA' }),
     ], [
       { form_type: '1099-NEC', payee_key: 'acme studio llc', entity_type: 's_corp', w9_status: 'exempt_corp', display_name: 'Acme Studio Inc.' },
@@ -318,7 +319,7 @@ describe('1099 list', () => {
     expect(byName['River Law PC']).toMatchObject({ total: 2500, exempt_corp: false, filing_required: true });
     expect(byName['Harbor CPA PC']).toMatchObject({ total: 2600, exempt_corp: true, filing_required: false });
     expect(byName['Bay Print Co']).toMatchObject({ total: 2200, needs_1099: true, unclear_method: true });
-    expect(byName['Sam Repair']).toMatchObject({ total: 2400, direct_total: 0, app_review_total: 2400, needs_settlement_review: true, needs_1099: false });
+    expect(byName['Sam Repair']).toMatchObject({ total: 2401, direct_total: 1, app_review_total: 2400, needs_settlement_review: true, needs_1099: false });
     expect(byName['Search Ads Network']).toBeUndefined();
     // Card advertising (line 8) stays out completely without polluting payees or left_out.
     expect(r.left_out).toEqual({ count: 0, total: 0, by_channel: {} });

@@ -742,6 +742,14 @@ describe('gatherInputs and fileYear (database mocked)', () => {
         home_office_detail: { method: 'actual', sq_ft: 200, home_sq_ft: 1000, months: 12, rent: 12000, utilities: 1200, insurance: 300, other: 500 },
       }));
       expect(rShift.fingerprint).not.toBe(rOrig.fingerprint);
+      // Entry sheet combines regular depreciation + Section 179 into a single Schedule C Line 13 row.
+      const combined = computeReturn(inputs({
+        year: 2026, gross_receipts: 50000,
+        depreciation: { regular: 1000, sec179_elected: 2000 },
+      }));
+      expect(combined.entry_sheet.schedule_c.lines.filter((l) => l.line === '13')).toEqual([
+        { line: '13', label: 'Depreciation and section 179', amount: 3000 },
+      ]);
     });
   });
 });

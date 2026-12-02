@@ -230,11 +230,22 @@ function buildEntrySheet({
 }) {
   const otherLine = otherExpensesEntryLine(year);
   const incomeLines = scheduleC.filter((l) => l.line === '1' || l.line === '6');
-  const expenseItems = scheduleC
-    .filter((l) => !['1', '6', '30', '31'].includes(l.line))
-    .map((l) => (l.line === '27a'
+  const combinedLine13 = round2(regularDep + allowed179);
+  const expenseItems = [];
+  let line13Emitted = false;
+  for (const l of scheduleC) {
+    if (['1', '6', '30', '31'].includes(l.line)) continue;
+    if (l.line === '13') {
+      if (!line13Emitted && combinedLine13 > 0) {
+        expenseItems.push({ line: '13', label: SCHEDULE_C_LABELS[13], amount: combinedLine13 });
+        line13Emitted = true;
+      }
+      continue;
+    }
+    expenseItems.push(l.line === '27a'
       ? { line: otherLine, label: otherLine === '27b' ? 'Other expenses (Part V)' : l.label, amount: l.amount }
-      : l));
+      : l);
+  }
   const scheduleCLines = [
     ...incomeLines,
     { line: '7', label: 'Gross income', amount: grossIncome },

@@ -339,10 +339,13 @@ function classifyLine17Service(payments) {
   for (const p of payments) {
     if (p.line !== '17') continue;
     const sample = `${p.category || ''} ${p.text || ''}`;
-    const isAcct = ACCOUNTING_CPA_RE.test(sample);
-    const isAttorney = ATTORNEY_LEGAL_RE.test(sample) && !isAcct;
-    if (isAttorney) hasAttorney = true;
-    else if (!isAcct) hasAmbiguous = true;
+    // Explicit attorney/law-firm evidence always takes precedence even when
+    // the memo mentions tax returns or accounting matters.
+    if (ATTORNEY_LEGAL_RE.test(sample)) {
+      hasAttorney = true;
+    } else if (!ACCOUNTING_CPA_RE.test(sample)) {
+      hasAmbiguous = true;
+    }
   }
   return { hasAttorney, hasAmbiguous };
 }
@@ -355,9 +358,14 @@ function finalizePayees(bucket, { formType, box, threshold, trackingByKey }) {
         .filter((item) => !THIRD_PARTY_APP_CHANNELS.has(item.channel))
         .reduce((sum, item) => sum + item.amount, 0));
       const appReviewTotal = round2(p.total - directTotal);
-      const onlyExtraServiceLines = formType === '1099-NEC'
-        && p.lines.every((line) => SCHEDULE_C_1099_EXTRA_SERVICE_LINES.includes(line));
-      const reportableTotal = onlyExtraServiceLines ? directTotal : p.total;
+      // Exclude unconfirmed third-party app payments on extra service lines (8, 21)
+      // per payment so mixing with a small line 11/17 payment never flips them into filing_required.
+      const extraAppReviewTotal = formType === '1099-NEC'
+        ? round2(p.payments
+          .filter((item) => SCHEDULE_C_1099_EXTRA_SERVICE_LINES.includes(item.line) && THIRD_PARTY_APP_CHANNELS.has(item.channel))
+          .reduce((sum, item) => sum + item.amount, 0))
+        : 0;
+      const reportableTotal = round2(p.total - extraAppReviewTotal);
       const line17 = formType === '1099-NEC' ? classifyLine17Service(p.payments) : { hasAttorney: false, hasAmbiguous: false };
       const corpFlagged = tracking.w9_status === 'exempt_corp' || ['s_corp', 'c_corp'].includes(tracking.entity_type);
       // Attorneys / legal services on line 17 are never corp-exempt; incorporated
