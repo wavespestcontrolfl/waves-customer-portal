@@ -42,6 +42,7 @@ import { useSlotConflicts } from './useSlotConflicts';
 import NearbyPropertyVisitsNotice from './NearbyPropertyVisitsNotice';
 import HourTechCompare from './HourTechCompare';
 import AvailabilityStrip, { stripCoversRouteWarning } from './AvailabilityStrip';
+import BigJobDurationWarning from './BigJobDurationWarning';
 import { useBestTimes } from './useBestTimes';
 import {
   stackVisitDiscounts, stackablePresets, stackGroupConflict, isCustomAmountPreset, isCustomPercentagePreset,
@@ -6662,6 +6663,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                       Estimated {Math.round(((svc.estimatedOnSiteMinutes || svc.duration) / 60) * 10) / 10} hrs — consider splitting across multiple days
                     </div>
                   )}
+                  <BigJobDurationWarning
+                    serviceType={svc.name}
+                    durationMinutes={svc.duration ?? svc.default_duration_minutes ?? 30}
+                  />
                 </div>
 
                 <div style={{ position: 'relative' }}>

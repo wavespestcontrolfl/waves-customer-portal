@@ -6,7 +6,7 @@
  * or completed-visit job-costing standards.
  */
 
-const { RODENT, SPECIALTY } = require('./constants');
+const { BED_BUG, RODENT, SPECIALTY } = require('./constants');
 
 const MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES = 120;
 const MULTI_DAY_THRESHOLD_MINUTES = 480;
@@ -280,7 +280,7 @@ function rodentExclusionV2Minutes(line = {}, context = {}) {
   if (totalWork > 0) {
     const highAccessMult = exclusionHighAccessMultiplier(line, context);
     return Math.round(
-      30 + c.stdPts * 10 + c.advPts * 18 * highAccessMult
+      20 + c.stdPts * 20 + c.advPts * 20 * highAccessMult
       + c.birdBoxes * 25 + c.softLF * 2 + c.hardLF * 3 + c.barrelEaveFt * 1.5,
     );
   }
@@ -298,7 +298,7 @@ function rodentExclusionLegacyMinutes(line = {}, context = {}) {
   const adv = nonNegativeNumber(p.advanced) + nonNegativeNumber(p.specialty);
   if (std + mod + adv > 0) {
     const highAccessMult = exclusionHighAccessMultiplier(line, context);
-    return Math.round(30 + std * 10 + mod * 14 + adv * 18 * highAccessMult);
+    return Math.round(20 + std * 20 + mod * 20 + adv * 20 * highAccessMult);
   }
   return wholeHomeFallbackMinutes(line, context);
 }
@@ -335,7 +335,7 @@ function bedBugOnSiteMinutes(line = {}) {
   if (explicitRooms == null && stamped) return Math.round(stamped);
   const rooms = explicitRooms ?? 1;
   const method = String(line.method || 'CHEMICAL').trim().toUpperCase();
-  const chemMinutes = Math.round(60 + Math.max(0, rooms - 1) * 45);
+  const chemMinutes = Math.round(37.5 + Math.max(0, rooms - 1) * 30);
   if (method === 'CHEMICAL' || !method) return chemMinutes;
   return Math.max(240, chemMinutes);
 }
@@ -358,27 +358,24 @@ function pluggingOnSiteMinutes(line = {}) {
 }
 
 function foamOnSiteMinutes(line = {}) {
+  const points = positiveNumber(line.points);
+  if (points) return Math.round(15 + points * 8);
   const explicit = positiveNumber(line.estimatedDurationMinutes)
     ?? positiveNumber(line.estimatedOnSiteMinutes);
   if (explicit) return Math.round(explicit);
   const hours = positiveNumber(line.laborHours) ?? positiveNumber(line.laborHrs);
-  if (hours) return Math.round(hours * 60);
-  const points = positiveNumber(line.points);
-  if (!points) return null;
-  const tiers = Array.isArray(SPECIALTY.foamDrill?.tiers) ? SPECIALTY.foamDrill.tiers : [];
-  const tier = tiers.find((t) => points <= t.maxPoints) || tiers[tiers.length - 1];
-  return tier && positiveNumber(tier.laborHrs) ? Math.round(tier.laborHrs * 60) : null;
+  return hours ? Math.round(hours * 60) : null;
 }
 
 function preSlabOnSiteMinutes(line = {}) {
+  const slabSqFt = positiveNumber(line.slabSqFt) ?? positiveNumber(line.measurements?.slabSqFt?.value);
+  if (slabSqFt) {
+    return Math.min(300, Math.round(15 + (slabSqFt / 100) * 2.0 + Math.floor(slabSqFt / 2000) * 10));
+  }
   const direct = positiveNumber(line.estimatedOnSiteMinutes);
   if (direct) return Math.round(direct);
   const hours = positiveNumber(line.laborHrs) ?? positiveNumber(line.laborHours);
-  if (hours) return Math.round(hours * 60);
-  const slabSqFt = positiveNumber(line.slabSqFt) ?? positiveNumber(line.measurements?.slabSqFt?.value);
-  if (!slabSqFt) return null;
-  const hrs = Math.min(5, Math.max(1, 0.5 + slabSqFt / 1500));
-  return Math.round(hrs * 60);
+  return hours ? Math.round(hours * 60) : null;
 }
 
 function boraCareOnSiteMinutes(line = {}) {
@@ -1111,6 +1108,144 @@ function inferHeldReservationServiceMode(holdRow = null) {
   return canonical && RECURRING_SERVICE_KEYS.has(canonical) ? 'recurring' : 'one_time';
 }
 
+function buildEstimatedLaborReport({
+  price,
+  onSiteMinutes,
+  laborRate = 35,
+  driveMinutes = 12,
+  materialCost = 0,
+} = {}) {
+  const rev = positiveNumber(price);
+  const onSite = positiveNumber(onSiteMinutes);
+  const rate = positiveNumber(laborRate);
+  if (!rev || !onSite || !rate) return null;
+  const drv = nonNegativeNumber(driveMinutes);
+  const mat = nonNegativeNumber(materialCost);
+  const laborCost = Math.round(((onSite / 60) * rate) * 100) / 100;
+  const driveCost = Math.round(((drv / 60) * rate) * 100) / 100;
+  const directCost = Math.round((laborCost + driveCost + mat) * 100) / 100;
+  const grossMargin = Math.round(((rev - directCost) / rev) * 1000) / 1000;
+  return {
+    estimatedOnSiteMinutes: Math.round(onSite),
+    estimatedDriveMinutes: Math.round(drv),
+    estimatedLaborCost: laborCost,
+    estimatedDriveCost: driveCost,
+    estimatedDirectCost: directCost,
+    estimatedGrossMargin: grossMargin,
+  };
+}
+
+function lineEffectiveMaterialCost(item = {}) {
+  const direct = nonNegativeNumber(
+    item.allocatedProductCost ?? item.allocatedChemicalCost ?? item.productCost ?? item.materialCost ?? item.materialPerVisit,
+  );
+  const equipment = nonNegativeNumber(item.equipmentCost);
+  if (direct > 0 || equipment > 0) return Math.round((direct + equipment) * 100) / 100;
+  const knobMaterial = positiveNumber(item.gallons) * positiveNumber(item.pricingKnobs?.galCost);
+  return knobMaterial > 0 ? Math.round(knobMaterial * 100) / 100 : 0;
+}
+
+function lineEffectivePrice(item = {}) {
+  return nonNegativeNumber(item.manualFinalOneTime ?? item.priceAfterDiscount ?? item.price ?? item.total);
+}
+
+function resolveReportingDriveMinutes(driveMinutes) {
+  if (driveMinutes === null || driveMinutes === undefined || driveMinutes === '') return 12;
+  const parsed = Number(driveMinutes);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 12;
+}
+
+function sumExclusionLinePrice(lineItems) {
+  let total = 0;
+  for (const item of lineItems) {
+    if (item && !item.annual && inferCanonicalServiceKey(item) === 'rodent_exclusion') {
+      total += lineEffectivePrice(item);
+    }
+  }
+  return total;
+}
+
+function bedBugChemicalPackageMaterial(item, includedVisits, rooms) {
+  if (String(item.method || '').toUpperCase() !== 'CHEMICAL') return 0;
+  const chem = BED_BUG.chemical;
+  const v2Factor = includedVisits >= 2 ? chem.materialPerRoomVisit2Factor : 0;
+  const extraFactor = Math.max(0, includedVisits - 2) * chem.extraFollowUpMaterialFactor;
+  const raw = chem.materialPerRoomVisit1 * rooms * (1 + v2Factor + extraFactor);
+  return Math.round(raw * 100) / 100;
+}
+
+function bedBugSubcontractCost(item) {
+  if (String(item.equipment || '').toUpperCase() !== 'SUBCONTRACT') return 0;
+  return nonNegativeNumber(
+    item.subcontractCost ?? item.extra?.subcontractCost ?? item.treatmentLines?.[0]?.subcontractCost,
+  );
+}
+
+function bedBugPackageDurationInputs(item, firstVisitMinutes, driveMinutes, materialCost) {
+  const includedVisits = Math.max(1, Math.round(Number(item.includedVisits ?? item.extra?.includedVisits) || 1));
+  const rooms = Math.max(1, Number(item.rooms) || 1);
+  const hasPostInspection = (item.includePostInspection ?? item.extra?.includePostInspection) === true;
+  const followUpVisitMinutes = BED_BUG.chemical.visitMinutes.visit2.followUpBase
+    + Math.max(0, rooms - 1) * BED_BUG.chemical.visitMinutes.visit2.perExtraRoom;
+  const totalOnSite = firstVisitMinutes
+    + Math.max(0, includedVisits - 1) * followUpVisitMinutes
+    + (hasPostInspection ? 30 : 0);
+  const visitCount = includedVisits + (hasPostInspection ? 1 : 0);
+  const pkgMaterial = materialCost > 0 ? materialCost : bedBugChemicalPackageMaterial(item, includedVisits, rooms);
+  const subcontractCost = bedBugSubcontractCost(item);
+  const totalNonLabor = Math.round((pkgMaterial + subcontractCost) * 100) / 100;
+  return { onSiteMinutes: totalOnSite, driveMinutes: driveMinutes * visitCount, materialCost: totalNonLabor, visitCount };
+}
+
+function packageDurationReportInputs(item, firstVisitMinutes, driveMinutes) {
+  const materialCost = lineEffectiveMaterialCost(item);
+  const service = inferCanonicalServiceKey(item);
+  if (service === 'bed_bug') {
+    return bedBugPackageDurationInputs(item, firstVisitMinutes, driveMinutes, materialCost);
+  }
+  const visits = Math.max(1, Math.round(Number(item.includedVisits ?? item.extra?.includedVisits) || 1));
+  if (visits <= 1) {
+    return { onSiteMinutes: firstVisitMinutes, driveMinutes, materialCost, visitCount: 1 };
+  }
+  const followUpMinutes = Math.round(firstVisitMinutes * 0.5);
+  return {
+    onSiteMinutes: firstVisitMinutes + (visits - 1) * followUpMinutes,
+    driveMinutes: driveMinutes * visits,
+    materialCost,
+    visitCount: visits,
+  };
+}
+
+function stampItemDurationLaborReport(item, exclusionTotalPrice, { laborRate, driveMinutes }) {
+  if (!item || typeof item !== 'object' || item.annual) return;
+  const mins = positiveNumber(item.estimatedOnSiteMinutes);
+  if (!mins) return;
+  const isExclusion = inferCanonicalServiceKey(item) === 'rodent_exclusion';
+  const price = isExclusion && exclusionTotalPrice > 0 ? exclusionTotalPrice : lineEffectivePrice(item);
+  const pkg = packageDurationReportInputs(item, mins, driveMinutes);
+  const report = buildEstimatedLaborReport({
+    price,
+    onSiteMinutes: pkg.onSiteMinutes,
+    laborRate,
+    driveMinutes: pkg.driveMinutes,
+    materialCost: pkg.materialCost,
+  });
+  if (report) {
+    if (pkg.visitCount > 1) report.visitCount = pkg.visitCount;
+    item.durationLaborReport = report;
+  }
+}
+
+function attachDurationLaborReports(lineItems = [], { laborRate = 35, driveMinutes = 12 } = {}) {
+  if (!Array.isArray(lineItems)) return lineItems;
+  const opts = { laborRate, driveMinutes: resolveReportingDriveMinutes(driveMinutes) };
+  const exclusionTotalPrice = sumExclusionLinePrice(lineItems);
+  for (const item of lineItems) {
+    stampItemDurationLaborReport(item, exclusionTotalPrice, opts);
+  }
+  return lineItems;
+}
+
 module.exports = {
   MULTI_HOUR_SELF_BOOK_CUTOFF_MINUTES,
   MULTI_DAY_THRESHOLD_MINUTES,
@@ -1122,6 +1257,8 @@ module.exports = {
   resolveDurationForMappedLine,
   evaluateMultiHourOfficeSchedule,
   stampLineItemDurations,
+  buildEstimatedLaborReport,
+  attachDurationLaborReports,
   multiHourMetadataFields,
   durationMetadataFields,
   mappedBigJobDurationFields,

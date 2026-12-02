@@ -72,7 +72,7 @@ function contextFor(rows, at = CUSTOMER) {
     date: DATE, now: new Date(), grouped: false, prospective: true, rows,
     target: {
       id: '__candidate__', technician_id: TECH, scheduled_date: DATE, lat: at.lat, lng: at.lng,
-      estimated_duration_minutes: 60, service_type: 'Pest Control', route_order: null,
+      estimated_duration_minutes: 60, service_type: 'Rodent Trapping Service', route_order: null,
       created_at: new Date().toISOString(),
     },
   };

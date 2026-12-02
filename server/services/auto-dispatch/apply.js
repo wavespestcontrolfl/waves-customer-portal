@@ -405,6 +405,7 @@ const CO_VISIT_STOP_COLUMNS = [
   'scheduled_services.estimated_duration_minutes', 'scheduled_services.service_type',
   'scheduled_services.route_order', 'scheduled_services.created_at', 'scheduled_services.time_window',
   'scheduled_services.is_recurring', 'scheduled_services.is_callback',
+  'scheduled_services.followup_included', 'scheduled_services.notes',
   'scheduled_services.reservation_expires_at', 'scheduled_services.lat', 'scheduled_services.lng',
   'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
   'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',

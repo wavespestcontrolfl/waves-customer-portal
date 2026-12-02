@@ -69,6 +69,8 @@ function entryPlanned(row) {
     service_type: row.ss_service_type,
     is_recurring: row.ss_is_recurring,
     is_callback: row.ss_is_callback,
+    followup_included: row.ss_followup_included,
+    notes: row.ss_notes,
     window_start: row.ss_window_start,
     window_end: row.ss_window_end,
     estimated_duration_minutes: row.ss_estimated_duration_minutes,

@@ -1512,9 +1512,12 @@ function normalizeMosquitoAddOnCount(value, key) {
 // Per-visit cost model shared by the footprint pricer and the bedroom-band
 // pricer — fully allocated (on-site + drive time + chemicals).
 function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0 } = {}) {
+  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
   const chemCost = { bifenthrin: 0.97, taurus: 4.87, surfactant: 0.50 }; // per service; bifenthrin = 4 fl oz of LESCO Crosscheck Plus @ $30.90/gal (owner 2026-11-18)
   const materialPerVisit = (roachType === 'german' ? 15 : roachType === 'regular' ? 10 : chemCost.bifenthrin + chemCost.taurus + chemCost.surfactant);
-  const onSiteMin = frequency === 'monthly' ? 20 : 25;
+  const onSiteMin = frequency === 'monthly'
+    ? SERVICE_TIME_STANDARDS.monthlyPest.workMinutes
+    : SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes;
   const onSiteLaborCost = GLOBAL.LABOR_RATE * onSiteMin / 60;
   const driveLaborCost = GLOBAL.LABOR_RATE * reportingDriveMinutes() / 60;
   const directServiceCost = onSiteLaborCost + materialPerVisit; // no drive
@@ -7930,10 +7933,12 @@ function computeBoraCareV2Metrics({ atticSqFt, surfaceSqFt, totalSqFt, surfaceOn
     const cap = isMultiDay ? basis.maxLaborHrsMultiDay : basis.maxLaborHrsStandard;
     laborHrs = Math.min(cap, (baseAtticHrs + refillHrs) * difficultyMultiplier);
   }
-  const cost = gallons * basis.galCost + laborHrs * basis.laborRate + basis.equipCost;
+  const materialCost = roundMoney(gallons * basis.galCost);
+  const cost = materialCost + laborHrs * basis.laborRate + basis.equipCost;
   const rawPrice = Math.round(cost / basis.marginDivisor);
   return {
     gallons,
+    materialCost,
     laborHrs,
     isMultiDay,
     cost,
@@ -8065,6 +8070,7 @@ function priceBoraCare(input, options = {}) {
       woodSurfaceSqFt: v2.woodSurfaceSqFt,
       finishedGallons: v2.finishedGallons,
       gallons: v2.gallons,
+      materialCost: v2.materialCost,
       laborHrs: Math.round(v2.laborHrs * 10) / 10,
       estimatedOnSiteMinutes: Math.round(v2.laborHrs * 60),
       isMultiDay: v2.isMultiDay,
@@ -8083,13 +8089,15 @@ function priceBoraCare(input, options = {}) {
     : surfaceOnly
       ? Math.min(6, totalSqFt / basis.surfaceLaborSqFtPerHour)
       : Math.min(6, Math.max(2, 1.5 + totalSqFt / 1000));
-  const cost = gallons * basis.galCost + laborHrs * basis.laborRate + basis.equipCost;
+  const materialCost = roundMoney(gallons * basis.galCost);
+  const cost = materialCost + laborHrs * basis.laborRate + basis.equipCost;
   const rawPrice = Math.round(cost / basis.marginDivisor);
   const { price, pricingKnobs } = finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, basis, rawPrice });
 
   return {
     ...baseResult,
     gallons,
+    materialCost,
     laborHrs: Math.round(laborHrs * 10) / 10,
     estimatedOnSiteMinutes: Math.round(laborHrs * 60),
     isMultiDay,
@@ -8392,7 +8400,8 @@ function pricePreSlabTermiticide(input, options = {}) {
     productCost: roundMoney(allocatedProductCost),
     fullContainerProductCost: roundMoney(fullContainerProductCost),
     laborHrs: roundMoney(laborHrs),
-    estimatedOnSiteMinutes: Math.round(laborHrs * 60),
+    // Read-only calibrated duration by treated slabSqFt (never mutates laborCost or customer price).
+    estimatedOnSiteMinutes: require('./service-duration')._internals.preSlabOnSiteMinutes({ slabSqFt }),
     laborCost: roundMoney(laborCost),
     complianceAdminCost: roundMoney(complianceAdminCost),
     driveCost: roundMoney(driveCost),
@@ -9298,6 +9307,7 @@ function resolveHeatPrice(property, normalized, options = {}) {
     postInspectionDays: heat.postInspectionDays,
     heatScope: normalized.heatScope,
     equipment: normalized.equipment,
+    subcontractCost: normalized.subcontractCost,
     protocol,
     warnings,
   };
@@ -9314,6 +9324,7 @@ function resolveHeatPrice(property, normalized, options = {}) {
       roomBasedPrice: roundCurrency(roomBasedPrice),
       equipmentFee,
       vendorBasedPrice: vendorBasedPrice === undefined ? undefined : roundCurrency(vendorBasedPrice),
+      subcontractCost: normalized.subcontractCost,
       sqftBasedPrice: sqftBasedPrice === undefined ? undefined : roundCurrency(sqftBasedPrice),
       includedTreatmentEvents: heat.includedTreatmentEvents,
       includePostInspection: heat.includePostInspection,
@@ -9356,6 +9367,7 @@ function resolveHybridPrice(property, normalized) {
       postInspectionDays: BED_BUG.hybrid.postInspectionDays,
       heatScope: normalized.heatScope,
       equipment: normalized.equipment,
+      subcontractCost: normalized.subcontractCost,
       protocol,
       warnings,
       note,
@@ -9366,6 +9378,7 @@ function resolveHybridPrice(property, normalized) {
       residualAddOnBase,
       combinedBase: roundCurrency(combinedBase),
       heatBasePrice: roundCurrency(heatBase.basePrice),
+      subcontractCost: normalized.subcontractCost,
       includePostInspection: BED_BUG.hybrid.includePostInspection,
       postInspectionDays: BED_BUG.hybrid.postInspectionDays,
       protocol,
@@ -10045,24 +10058,23 @@ function priceTopDressing(lawnSqFt, depth = 'eighth', _hasRecurringLawn = false)
   const k = lawnEst / 1000;
   const cfg = SPECIALTY.topDressing[depth];
 
-  let price;
-  if (depth === 'eighth') {
-    const materialCost = k * 1.04 * cfg.sandRate + k * cfg.deliveryRate;
-    const laborMin = lawnEst / 130 + 30;
-    const laborCostVal = GLOBAL.LABOR_RATE * laborMin / 60;
-    price = Math.round((materialCost + laborCostVal) / cfg.marginDivisor);
-  } else {
-    const materialCost = k * 2.08 * cfg.sandRate + k * cfg.deliveryRate;
-    const laborMin = lawnEst / 130 * 1.5 + 45;
-    const laborCostVal = GLOBAL.LABOR_RATE * laborMin / 60;
-    price = Math.round((materialCost + laborCostVal) / cfg.marginDivisor);
-  }
+  const materialCost = depth === 'eighth'
+    ? (k * 1.04 * cfg.sandRate + k * cfg.deliveryRate)
+    : (k * 2.08 * cfg.sandRate + k * cfg.deliveryRate);
+  const laborMin = depth === 'eighth' ? (lawnEst / 130 + 30) : (lawnEst / 130 * 1.5 + 45);
+  const laborCostVal = GLOBAL.LABOR_RATE * laborMin / 60;
+  let price = Math.round((materialCost + laborCostVal) / cfg.marginDivisor);
   price = Math.max(cfg.floor, price);
 
-  const estimatedOnSiteMinutes = Math.round(
-    depth === 'eighth' ? (lawnEst / 130 + 30) : ((lawnEst / 130) * 1.5 + 45),
-  );
-  return { service: 'top_dressing', depth, lawnSqFt: Math.round(lawnEst), price, estimatedOnSiteMinutes };
+  const estimatedOnSiteMinutes = Math.round(laborMin);
+  return {
+    service: 'top_dressing',
+    depth,
+    lawnSqFt: Math.round(lawnEst),
+    price,
+    materialCost: roundMoney(materialCost),
+    estimatedOnSiteMinutes,
+  };
 }
 
 function normalizeDethatchingChoice(value, choices, fallback, warningCode) {
@@ -10674,12 +10686,14 @@ function pricePlugging(lawnSqFt, spacing = 12, options = {}) {
   price = applyUrgency(price, urgency, afterHours, options.legacyUrgency === true);
   const perSf = Math.round(price / Math.max(1, lawnSqFt) * 100) / 100;
   const estimatedOnSiteMinutes = Math.round((totalPlugs / cfg.laborPerPlugs) * 60);
+  const materialCost = roundMoney(totalPlugs * cfg.costPerPlug);
   return {
     service: 'plugging',
     name: 'Lawn Plugging Service',
     price,
     detail: `${label} | ${lawnSqFt.toLocaleString()} sf | ${totalPlugs.toLocaleString()} plugs | $${perSf}/sf`,
     lawnSqFt, spacing, totalPlugs, trays, perSf, label,
+    materialCost,
     estimatedOnSiteMinutes,
     ...(estimatedOnSiteMinutes > 480 ? { multiDay: true } : {}),
     sodWarning: spacing === 6,
@@ -10741,7 +10755,9 @@ function priceFoamDrill(points = 5, options = {}) {
   let price = Math.max(cfg.floor, Math.round(cost / cfg.marginDivisor));
   price = applyUrgency(price, urgency, afterHours, options.legacyUrgency === true);
   const label = foamDrillTierLabel(tier);
-  const estimatedOnSiteMinutes = Math.round(tier.laborHrs * 60);
+  // Read-only calibrated duration (~8 min/hole + 15m setup; never mutates tier cost or price).
+  const estimatedOnSiteMinutes = require('./service-duration')._internals.foamOnSiteMinutes({ points: pointCount });
+  const materialCost = Math.round((tier.cans * cfg.canCost + cfg.bitsCost) * 100) / 100;
   return {
     service: 'foam_drill',
     name: 'Termite Foam Service',
@@ -10749,6 +10765,7 @@ function priceFoamDrill(points = 5, options = {}) {
     detail: `${label} | ${tier.cans} can${tier.cans > 1 ? 's' : ''}`,
     points: pointCount, tier: label, cans: tier.cans,
     laborHours: tier.laborHrs,
+    materialCost,
     estimatedOnSiteMinutes,
   };
 }

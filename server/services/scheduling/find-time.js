@@ -458,6 +458,13 @@ function admitsCapacityCandidate(opts, outdoorHolds, { date, techId, start, dura
   return !blockedByOutdoorHold(outdoorHolds, { date, techId, start, durationMinutes, reject });
 }
 
+function prospectiveFollowUpFields(opts) {
+  return {
+    ...(opts && opts.followupIncluded === true ? { followup_included: true } : {}),
+    ...(opts && opts.notes ? { notes: opts.notes } : {}),
+  };
+}
+
 async function findCapacitySlots(opts) {
   const { dateFrom, dateTo, durationMinutes = 30, technicianId, topN = 10 } = opts;
   let query = applyAssignable(db('technicians'));
@@ -540,6 +547,7 @@ async function findCapacitySlots(opts) {
           service_type: opts.serviceType || opts.serviceKey || requestedServices.map(row => row.service_type).join(' '),
           ...(opts.isRecurring === true ? { is_recurring: true } : {}),
           ...(opts.isCallback === true ? { is_callback: true } : {}),
+          ...prospectiveFollowUpFields(opts),
           // Several services under one joined label name no single planning-minutes row (placedVisitMinutes).
           ...(requestedServices.length > 1 ? { combined_services: true } : {}) } }),
       });
@@ -1574,6 +1582,8 @@ const FIND_TIME_SERVICE_COLUMNS = [
   'scheduled_services.estimated_duration_minutes',
   'scheduled_services.is_recurring',
   'scheduled_services.is_callback',
+  'scheduled_services.followup_included',
+  'scheduled_services.notes',
   'scheduled_services.reservation_service_mix',
   'scheduled_services.lat as svc_lat',
   'scheduled_services.lng as svc_lng',

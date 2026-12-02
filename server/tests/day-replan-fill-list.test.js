@@ -701,10 +701,10 @@ describe('fillList', () => {
       dayStops({ [DAY]: [stop('first', '08:00')] });
       locations({ near: { lat: HQ.lat + 0.01, lng: HQ.lng } });
       const { conn } = fakeConn({ estimates: [estimate('near')] });
-      // One service: a one-time pest visit plans 45 minutes on site.
+      // One service: a one-time pest visit plans 40 minutes on site.
       slots.resolveCatalogSlotProfile.mockResolvedValue({ ...PROFILE, serviceLabel: 'One-Time Pest Control',
         services: [{ service: 'pest_control', label: 'One-Time Pest Control' }] });
-      expect((await fillList(conn, [morning], NOW)).byBlock[0][0]).toMatchObject({ length: 60, onSiteMin: 45 });
+      expect((await fillList(conn, [morning], NOW)).byBlock[0][0]).toMatchObject({ length: 60, onSiteMin: 40 });
       // The same pest service with lawn care on one visit: the whole 60 minutes.
       slots.resolveCatalogSlotProfile.mockResolvedValue({ ...PROFILE, reservationServiceMix: true, serviceLabel: 'Pest Control + Lawn Care',
         services: [{ service: 'pest_control', label: 'One-Time Pest Control' }, { service: 'lawn_care', label: 'Lawn Care' }] });

@@ -471,7 +471,7 @@ const CONFLICT_COLUMNS = [
   'is_recurring', 'recurring_parent_id', 'customer_confirmed',
   // Planning-minute input (planning-minutes.js), with service_type and
   // is_recurring above: stopCreditResolver credits a re-service at 15.
-  'is_callback',
+  'is_callback', 'followup_included', 'notes',
 ];
 
 // One log line each time a staff save's route check comes back with a warning

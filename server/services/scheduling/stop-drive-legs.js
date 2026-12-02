@@ -51,6 +51,8 @@ function simRow(s) {
     service_type: s.serviceTypeRaw || s.serviceType,
     is_recurring: s.isRecurring === true,
     is_callback: s.isCallback === true,
+    followup_included: s.followupIncluded === true || s.followup_included === true,
+    notes: s.notes ?? null,
     status: s.status,
     ramp_extra_minutes: normalizeRampMinutes(s.ramp_extra_minutes ?? s.rampExtraMinutes),
   };

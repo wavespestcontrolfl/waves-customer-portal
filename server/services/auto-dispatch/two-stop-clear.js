@@ -33,6 +33,7 @@
  */
 const db = require('../../models/db');
 const logger = require('../logger');
+const { isSecondStopFollowUp } = require('../scheduling/service-time-standards');
 const { autoDispatchSharedModelLive, multiTechConfirmLive, schedulingPlanMinutesOnly } = require('../../config/feature-gates');
 const { currentOrder } = require('../route-reorder-window-fit');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
@@ -325,6 +326,7 @@ function routeSignatureOf(rows) {
       r.service_type ?? '',
       r.is_recurring === true ? 1 : 0,
       r.is_callback === true ? 1 : 0,
+      isSecondStopFollowUp(r) ? 1 : 0,
       r.preserveCapacity === true ? 1 : 0,
       coordKey(r.geo || resolveGeo(r)),
     ].join(':'))
@@ -403,6 +405,8 @@ function syntheticRowFor(service, geo, cand, { planningExempt = false } = {}) {
     service_key_snapshot: service.service_key_snapshot,
     is_recurring: service.is_recurring,
     is_callback: service.is_callback,
+    followup_included: service.followup_included,
+    notes: service.notes,
     visit_id: null,
     lat: geo.lat,
     lng: geo.lng,
@@ -430,6 +434,8 @@ async function loadSameDestContext(destCache, { destTech, destDate, serviceB, ge
       service_type: serviceB.service_type,
       ...(serviceB.is_recurring === true ? { is_recurring: true } : {}),
       ...(serviceB.is_callback === true ? { is_callback: true } : {}),
+      followup_included: serviceB.followup_included,
+      notes: serviceB.notes,
     },
   });
   const shiftOf = await loadTechShifts(db, { technicianIds: [destTech], now: run.nowDate });
