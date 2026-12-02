@@ -2265,11 +2265,14 @@ async function commitBatchRainOut({
     conn, d, date, technicianId, resolvedBlock, cleanBatchKey, isPastSourceDate, existingClaimIds,
     requestedIds, moveById, pickSet, reasonCode, actorUserId, notifyCustomer, startNow, getNow, callList, qualityDates,
   });
-  for (const id of requestedIds) results.push(await commitOneStop(id, stopCtx));
-
+  // Persist the outdoor self-book hold BEFORE vacating stops off the washed-out
+  // route so freed hours cannot be self-booked while the batch runs or if a
+  // worker is interrupted mid-batch.
   const outdoorHold = await saveOptionalOutdoorHold({
     pauseOutdoorSelfBook, isPastSourceDate, date, resolvedBlock, technicianId, cleanBatchKey, actorUserId, conn, todayStr, saveHoldFn: d.saveHoldFn,
   });
+  for (const id of requestedIds) results.push(await commitOneStop(id, stopCtx));
+
   return summarizeBatchCommit({ cleanBatchKey, date, results, callList, outdoorHold, qualityDates });
 }
 

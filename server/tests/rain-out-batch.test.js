@@ -2687,4 +2687,75 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       else process.env.GATE_COLLECTIVE_SERIES_ANCHOR = prevSeriesGate;
     }
   });
+
+  test('Codex Round 21: persists outdoor hold before vacating stops and passes expectSchedule in deferred finalize', async () => {
+    // 1. Outdoor hold is written BEFORE rebooker.reschedule vacates the washed-out morning block
+    const order = [];
+    const stop = makeStop({ id: 'svc-r21-order', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
+    const res = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r21-hold-first',
+      moves: [{ serviceId: 'svc-r21-order', target: { date: '2026-12-02', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: false,
+      pauseOutdoorSelfBook: true,
+      now: MID_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: {
+        saveOutdoorHold: jest.fn(async () => {
+          order.push('save_hold');
+          return { date: '2026-12-01', startMin: 480, endMin: 780 };
+        }),
+        rebooker: {
+          reschedule: jest.fn(async () => {
+            order.push('reschedule');
+            return { ok: true };
+          }),
+        },
+        loadDayStops: async () => [stop],
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+      },
+    });
+    expect(res.ok).toBe(true);
+    expect(res.outdoorHoldActive).toBe(true);
+    expect(order).toEqual(['save_hold', 'reschedule']);
+
+    // 2. rain_out_batch_deferred.finalize passes expectSchedule for window & day-only notices, and skips Pick-Link rows
+    const { _registry } = require('../services/messaging/deferred-replay-registry');
+    const AppointmentReminders = require('../services/appointment-reminders');
+    const markSpy = jest.spyOn(AppointmentReminders, 'markRescheduleNoticeSent').mockResolvedValue({ updated: 1 });
+    try {
+      await _registry.rain_out_batch_deferred.finalize({
+        scheduled_service_id: 'svc-r21-win',
+        slot_scheduled_date: '2026-12-02',
+        slot_window_start: '08:00',
+      });
+      expect(markSpy).toHaveBeenLastCalledWith(['svc-r21-win'], {
+        expectSchedule: { date: '2026-12-02', windowStart: '08:00' },
+      });
+
+      await _registry.rain_out_batch_deferred.finalize({
+        scheduled_service_id: 'svc-r21-day',
+        slot_scheduled_date: '2026-12-02',
+        slot_window_start: '08:00',
+        promise_level: 'day',
+      });
+      expect(markSpy).toHaveBeenLastCalledWith(['svc-r21-day'], {
+        expectSchedule: { date: '2026-12-02' },
+      });
+
+      markSpy.mockClear();
+      await _registry.rain_out_batch_deferred.finalize({
+        scheduled_service_id: 'svc-r21-pick',
+        slot_scheduled_date: '2026-12-09',
+        is_pick_link: true,
+      });
+      expect(markSpy).not.toHaveBeenCalled();
+    } finally {
+      markSpy.mockRestore();
+    }
+  });
 });

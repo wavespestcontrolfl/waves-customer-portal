@@ -75,6 +75,7 @@
 
 const db = require('../../models/db');
 const logger = require('../logger');
+const { dateOnlyString } = require('../../utils/date-only');
 const { SCHEDULED_SMS_MAX_ATTEMPTS } = require('./scheduled-sms-limits');
 
 // Sequence-ending states a customer REPLY produces — 'completed' is the
@@ -1734,9 +1735,14 @@ const REGISTRY = {
       return require('../rain-out-batch').replayDeferredBatchSms(meta);
     },
     async finalize(meta) {
-      if (!meta.scheduled_service_id) return;
+      if (!meta.scheduled_service_id || meta.is_pick_link === true) return;
+      const expectSchedule = batchDeferredExpectSchedule(meta);
+      if (!expectSchedule) return;
       try {
-        await require('../appointment-reminders').markRescheduleNoticeSent([meta.scheduled_service_id]);
+        await require('../appointment-reminders').markRescheduleNoticeSent(
+          [meta.scheduled_service_id],
+          { expectSchedule },
+        );
       } catch (err) {
         logger.warn(`[deferred-replay] rain-out-batch reminder mark failed for ${meta.scheduled_service_id}: ${err.message}`);
       }
@@ -1979,6 +1985,14 @@ async function visitStillUpcoming(scheduledServiceId, label, slotSnapshot = null
 // partial delivery). A moved DATE still rejects. Window bodies keep the hour pin exactly.
 function slotPinFor(meta) {
   return meta.promise_level === 'day' ? { ...meta, slot_window_start: undefined } : meta;
+}
+
+function batchDeferredExpectSchedule(meta) {
+  const date = dateOnlyString(meta?.slot_scheduled_date);
+  if (!date) return null;
+  if (meta?.promise_level === 'day') return { date };
+  const start = meta?.slot_window_start ? String(meta.slot_window_start).slice(0, 5) : null;
+  return start ? { date, windowStart: start } : { date };
 }
 
 // A queued DAY-ONLY body (GATE_DAY_ONLY_PROMISE, queueHeldNoticeContacts stores promise_level 'day' with it) is

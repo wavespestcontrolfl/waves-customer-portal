@@ -6290,8 +6290,8 @@ const AppointmentReminders = {
   },
 
   expectedScheduleTime(expectSchedule) {
-    if (!(expectSchedule && expectSchedule.date)) return null;
-    const start = expectSchedule.windowStart ? String(expectSchedule.windowStart).slice(0, 5) : '08:00';
+    if (!(expectSchedule && expectSchedule.date && expectSchedule.windowStart)) return null;
+    const start = String(expectSchedule.windowStart).slice(0, 5);
     const parsed = parseETDateTime(`${String(expectSchedule.date)}T${start}`);
     return parsed && !Number.isNaN(parsed.getTime()) ? parsed : null;
   },
