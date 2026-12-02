@@ -6798,12 +6798,10 @@ runs before the claim chokepoint:
   care; otherwise a claim gets the reviewed label copy and price talk the
   price redirect. There is no regex floor on the visitor's words: routing
   follows the model's classification only.
-The model also returns `language` (`en` / `es`, the language of its reply,
-sent only while the gate is on); the reviewed copy follows it, and a missing
-value falls back to the Spanish-word detector on the visitor's active message,
-then the reply.
-The provider-failure fallback is unchanged (there is no model topic). Gate off:
-prompt, schema and replies are unchanged.
+The model also returns `language` (`en` / `es`, the language of its reply);
+the reviewed copy follows it, and a missing value falls back to the
+Spanish-word detector on the visitor's active message, then the reply.
+The provider-failure fallback has no model topic and stays unchanged.
 With `GATE_ASK_WAVES_EMERGENCY_CHECK` on (dark; `askWavesEmergencyCheckLive()`,
 #4899), every turn also runs a second opinion on `TEXT_POLICIES.fastStructured`,
 started alongside the answer (the answer waits for it at most 1.5 s after it is

@@ -1825,7 +1825,7 @@ describe('unit write-back', () => {
     expect(mockRecordCallProperty).not.toHaveBeenCalledWith(expect.objectContaining({ customerId: 'cust-B' }));
   });
 
-  test('gate OFF: card stamp only — no CRM writes', async () => {
+  test('missing CRM targets: card stamps and records skipped writeback with no CRM writes', async () => {
     mockIsEnabled.mockImplementation((key) => key === 'estimateClarifyAsks');
     const a = AWAITING();
     mockState.firstQueue = [a, a];
@@ -1833,13 +1833,13 @@ describe('unit write-back', () => {
     await result.repricePromise;
     expect(mockState.updates.find((u) => u.table === 'triage_items')).toBeDefined();
     expect(mockState.updates.find((u) => u.table === 'leads')).toBeUndefined();
+    expect(mockState.updates.find((u) => u.table === 'customers')).toBeUndefined();
     expect(mockRecordCallProperty).not.toHaveBeenCalled();
     expect(mockMaybeDraftEstimateForCall).not.toHaveBeenCalled();
-    // No fence on the call row either — gate off reads and writes nothing.
-    expect(mockState.updates.find((u) => u.table === 'call_log')).toBeUndefined();
+    expect(writeback()).toEqual(expect.objectContaining({ lead: 'skipped', customer: 'skipped' }));
   });
 
-  describe('approval-time evidence (gate ON)', () => {
+  describe('approval-time evidence', () => {
     const DRAFT = { id: 'draft-1', source_ref: 'clarify:7735550142' };
     const freshRow = (flags = {}) => ({
       id: 'draft-1', source_ref: 'clarify:7735550142', customer_id: 'cust-1', status: 'approved', sent_at: null,
