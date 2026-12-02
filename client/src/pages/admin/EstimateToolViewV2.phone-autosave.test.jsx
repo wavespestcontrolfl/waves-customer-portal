@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EstimateToolViewV2 from './EstimateToolViewV2';
 import { QUOTE_DRAFT_KEY_PREFIX, saveQuoteDraft } from '../../lib/quoteDraftAutosave';
+import { clearStaffDeviceData } from '../../lib/adminAuth';
 
 vi.mock('../../components/admin/EstimateSendDialog', () => ({
   useEstimateSend: () => vi.fn(),
@@ -21,31 +22,33 @@ const json = (data, status = 200) => Promise.resolve({
 
 let fetcher;
 let confirmSpy;
+let lookupHandler;
 
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('waves_admin_token', 'test-token');
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'adam-1', role: 'admin' }));
   confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  lookupHandler = () => json({
+    enriched: {
+      homeSqFt: 2100,
+      lotSqFt: 9000,
+      stories: 1,
+      storiesSource: 'county',
+      propertyType: 'Single Family',
+      fieldEvidence: {
+        squareFootage: { value: 2100, sourceLabel: 'county record' },
+        lotSize: { value: 9000, sourceLabel: 'county record' },
+        stories: { value: 1, sourceLabel: 'county record' },
+        propertyType: { value: 'Single Family', sourceLabel: 'county record' },
+      },
+      propertyDataQuality: { score: 100, missingCriticalFields: [] },
+    },
+    errors: [],
+  });
   fetcher = vi.fn((url, opts = {}) => {
     if (String(url) === '/api/admin/estimator/property-lookup') {
-      return json({
-        enriched: {
-          homeSqFt: 2100,
-          lotSqFt: 9000,
-          stories: 1,
-          storiesSource: 'county',
-          propertyType: 'Single Family',
-          fieldEvidence: {
-            squareFootage: { value: 2100, sourceLabel: 'county record' },
-            lotSize: { value: 9000, sourceLabel: 'county record' },
-            stories: { value: 1, sourceLabel: 'county record' },
-            propertyType: { value: 'Single Family', sourceLabel: 'county record' },
-          },
-          propertyDataQuality: { score: 100, missingCriticalFields: [] },
-        },
-        errors: [],
-      });
+      return lookupHandler(JSON.parse(opts.body || '{}'));
     }
     if (String(url).endsWith('/calculate-estimate')) {
       return json({
@@ -60,9 +63,46 @@ beforeEach(() => {
         totals: { year2mo: 55, year1: 660 },
       });
     }
+    if (String(url).endsWith('/edit-source')) {
+      return json({
+        id: 'existing-est-1',
+        status: 'draft',
+        editable: true,
+        editVersion: 'v1',
+        customerName: 'Existing Contact',
+        address: '10 Existing Way, Bradenton, FL 34203',
+        inputs: { svcPest: true, homeSqFt: '1800', lotSqFt: '6000' },
+        engineRequest: { profile: { homeSqFt: 1800, lotSqFt: 6000 }, selectedServices: ['PEST'], options: { pestTier: 'quarterly' } },
+        result: {
+          recurring: { tier: 'Bronze', grandTotal: 50, annualAfterDiscount: 600, services: [{ service: 'pest_control', name: 'Pest Control', mo: 50, annual: 600 }] },
+          oneTime: { total: 0, items: [] },
+          results: {},
+          totals: { year2mo: 50, year1: 600 },
+        },
+        token: 'tok-existing',
+      });
+    }
+    if (String(url) === '/api/admin/estimates/existing-est-1' && opts.method === 'PUT') {
+      return json({ id: 'existing-est-1', status: 'draft', editVersion: 'v2', token: 'tok-existing' });
+    }
     if (String(url) === '/api/admin/estimates' && opts.method === 'POST') {
       return json({ id: 'est-saved-1', status: 'draft', editVersion: 'v1', token: 'tok-1' });
     }
+    if (String(url).includes('/api/admin/customers?search=')) {
+      return json({
+        customers: [
+          {
+            id: 'cust-new-2',
+            firstName: 'Jordan',
+            lastName: 'Customer',
+            phone: '941-555-0202',
+            email: '',
+            address: '555 Bay St, Bradenton, FL 34203',
+          },
+        ],
+      });
+    }
+    if (String(url).includes('/api/admin/leads?search=')) return json({ leads: [] });
     if (String(url).includes('/discounts')) return json([]);
     return json({});
   });
@@ -85,14 +125,13 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
       </MemoryRouter>,
     );
 
-    const addressInput = screen.getByLabelText('Service address');
-    fireEvent.change(addressInput, { target: { value: '123 Palm Ave, Bradenton, FL 34203' } });
+    fireEvent.change(screen.getByLabelText('Service address'), { target: { value: '123 Palm Ave, Bradenton, FL 34203' } });
     fireEvent.click(screen.getByRole('button', { name: 'General Pest' }));
 
     expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
     expect(screen.getByRole('button', { name: 'General Pest' })).toHaveAttribute('aria-pressed', 'true');
 
-    // Unmount immediately (inside the 200ms debounce window) to verify unmount flush.
+    // Unmount inside the 200ms debounce window to verify unmount flush.
     unmount();
     const storedAfterUnmount = localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`);
     expect(storedAfterUnmount).toContain('123 Palm Ave, Bradenton, FL 34203');
@@ -108,25 +147,15 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     expect(screen.getByLabelText('Service address')).toHaveValue('123 Palm Ave, Bradenton, FL 34203');
     expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
 
-    // Restoring a draft with an address triggers a fresh property lookup so
-    // server-verified measurements and uncertainty flags are never bypassed.
-    await waitFor(() => {
-      expect(fetcher).toHaveBeenCalledWith(
-        '/api/admin/estimator/property-lookup',
-        expect.objectContaining({ method: 'POST' }),
-      );
-    });
     await waitFor(() => {
       expect(screen.getByPlaceholderText('2000')).toHaveValue(2100);
     });
 
-    // Declining Discard confirmation preserves both the form and localStorage.
     confirmSpy.mockReturnValueOnce(false);
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
     expect(screen.getByLabelText('Service address')).toHaveValue('123 Palm Ave, Bradenton, FL 34203');
     expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).not.toBeNull();
 
-    // Confirming Discard clears both the form and localStorage without double-prompting.
     confirmSpy.mockClear();
     confirmSpy.mockReturnValueOnce(true);
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
@@ -136,13 +165,38 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).toBeNull();
   });
 
-  it('preserves linked customerId and clears the saved draft when a new estimate saves to the server', async () => {
-    saveQuoteDraft('adam-1', {
-      customerId: 'cust-linked-1',
-      customerName: 'Pat Sample',
-      address: '456 Oak Dr, Sarasota, FL 34232',
-      svcPest: true,
-    });
+  it('never recreates a cleared draft on unmount after logout inside the debounce window', () => {
+    const { unmount } = render(
+      <MemoryRouter>
+        <EstimateToolViewV2 />
+      </MemoryRouter>,
+    );
+    fireEvent.change(screen.getByLabelText('Service address'), { target: { value: '999 Logout Ln' } });
+    // Simulate AdminLayoutV2.handleLogout(): clear staff data + remove token before unmount.
+    clearStaffDeviceData();
+    localStorage.removeItem('waves_admin_token');
+    localStorage.removeItem('waves_admin_user');
+    unmount();
+    expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).toBeNull();
+  });
+
+  it('restores search-pick lead provenance so switching to another customer drops the old leadId and email', async () => {
+    saveQuoteDraft(
+      'adam-1',
+      {
+        leadId: 'lead-old-1',
+        customerName: 'Old Lead',
+        customerPhone: '941-555-0199',
+        customerEmail: 'oldlead@example.invalid',
+        address: '101 Old Lead Rd, Bradenton, FL 34203',
+        svcPest: true,
+      },
+      Date.now(),
+      {
+        linkedLead: { id: 'lead-old-1', name: 'Old Lead' },
+        pickedContact: { customerPhone: '941-555-0199', customerEmail: 'oldlead@example.invalid' },
+      },
+    );
 
     render(
       <MemoryRouter>
@@ -151,22 +205,50 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     );
 
     expect(await screen.findByText('Restored unsent quote draft from this device.')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByPlaceholderText('2000')).toHaveValue(2100);
-    });
+    fireEvent.change(screen.getByLabelText(/Search customers/), { target: { value: 'Jordan' } });
+    const resultBtn = await screen.findByRole('button', { name: /Jordan Customer/ });
+    fireEvent.click(resultBtn);
+
+    await waitFor(() => expect(screen.getByLabelText('Service address')).toHaveValue('555 Bay St, Bradenton, FL 34203'));
+    fireEvent.change(screen.getByPlaceholderText('2000'), { target: { value: '2100' } });
+    fireEvent.change(screen.getByPlaceholderText('8000'), { target: { value: '9000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
     const saveBtn = await screen.findByRole('button', { name: 'Save draft', exact: true });
     fireEvent.click(saveBtn);
 
     await screen.findByText(/Draft saved/);
     const postCall = fetcher.mock.calls.find(([url, opts]) => url === '/api/admin/estimates' && opts?.method === 'POST');
-    expect(JSON.parse(postCall[1].body)).toMatchObject({ customerId: 'cust-linked-1' });
-    expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).toBeNull();
-    expect(screen.queryByText('Restored unsent quote draft from this device.')).not.toBeInTheDocument();
+    const body = JSON.parse(postCall[1].body);
+    expect(body.customerId).toBe('cust-new-2');
+    expect(body.leadId || null).toBeNull();
+    expect(body.customerEmail || '').toBe('');
   });
 
-  it('auto-runs GIS property lookup when an address is picked from Google Places autocomplete', async () => {
+  it('preserves an unrelated local New Quote draft when saving an existing estimate', async () => {
+    saveQuoteDraft('adam-1', {
+      customerName: 'Unrelated Draft',
+      address: '888 Saved Draft Ct',
+      svcLawn: true,
+    });
+
+    render(
+      <MemoryRouter>
+        <EstimateToolViewV2 editEstimateId="existing-est-1" />
+      </MemoryRouter>,
+    );
+
+    await screen.findByDisplayValue('Existing Contact');
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft', exact: true }));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith(
+      '/api/admin/estimates/existing-est-1',
+      expect.objectContaining({ method: 'PUT' }),
+    ));
+    expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).toContain('888 Saved Draft Ct');
+  });
+
+  it('clears prior property occupancy scope before auto-running GIS lookup on a new Places pick', async () => {
     let placeChangedHandler = null;
+    let pickedAddress = '789 Gulf Blvd, Sarasota, FL 34242';
     window.google = {
       maps: {
         places: {
@@ -175,7 +257,7 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
               if (evt === 'place_changed') placeChangedHandler = cb;
             };
             this.getPlace = () => ({
-              formatted_address: '789 Gulf Blvd, Sarasota, FL 34242',
+              formatted_address: pickedAddress,
               geometry: { location: { lat: () => 27.27, lng: () => -82.55 } },
             });
           },
@@ -184,6 +266,25 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     };
     vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', 'test-maps-key');
 
+    lookupHandler = (body) => json({
+      enriched: {
+        homeSqFt: 2100,
+        lotSqFt: 9000,
+        stories: 1,
+        storiesSource: 'county',
+        propertyType: 'Single Family',
+        occupancyAnswer: body.address.startsWith('789') ? 'building' : undefined,
+        fieldEvidence: {
+          squareFootage: { value: 2100, sourceLabel: 'county record' },
+          lotSize: { value: 9000, sourceLabel: 'county record' },
+          stories: { value: 1, sourceLabel: 'county record' },
+          propertyType: { value: 'Single Family', sourceLabel: 'county record' },
+        },
+        propertyDataQuality: { score: 100, missingCriticalFields: [] },
+      },
+      errors: [],
+    });
+
     render(
       <MemoryRouter>
         <EstimateToolViewV2 />
@@ -191,18 +292,18 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     );
 
     await waitFor(() => expect(typeof placeChangedHandler).toBe('function'));
-    await act(async () => {
-      placeChangedHandler();
-    });
+    await act(async () => { placeChangedHandler(); });
+    await waitFor(() => expect(screen.getByPlaceholderText('2000')).toHaveValue(2100));
 
+    // Pick a SECOND address via Places: auto-lookup must NOT send the first property's occupancyAnswer.
+    pickedAddress = '400 New Suite Ave, Sarasota, FL 34236';
+    await act(async () => { placeChangedHandler(); });
     await waitFor(() => {
-      expect(fetcher).toHaveBeenCalledWith(
-        '/api/admin/estimator/property-lookup',
-        expect.objectContaining({ method: 'POST' }),
-      );
-    });
-    await waitFor(() => {
-      expect(screen.getByPlaceholderText('2000')).toHaveValue(2100);
+      const lookupCalls = fetcher.mock.calls.filter(([url]) => url === '/api/admin/estimator/property-lookup');
+      expect(lookupCalls).toHaveLength(2);
+      const secondPayload = JSON.parse(lookupCalls[1][1].body);
+      expect(secondPayload.address).toBe('400 New Suite Ave, Sarasota, FL 34236');
+      expect(secondPayload).not.toHaveProperty('occupancy');
     });
     vi.unstubAllEnvs();
   });

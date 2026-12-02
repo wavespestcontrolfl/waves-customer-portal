@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe('quoteDraftAutosave', () => {
-  it('scopes drafts per staff account, preserves customer/lead IDs, and excludes lookup measurements and safety flags', () => {
+  it('scopes drafts per staff account, preserves customer/lead IDs and top-4 plan options, and excludes lookup measurements, specialty toggles, and safety flags', () => {
     localStorage.setItem('waves_admin_token', 'token-a');
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'staff-1', email: 'a@waves.test' }));
     const scopeA = quoteDraftStaffScope();
@@ -37,11 +37,17 @@ describe('quoteDraftAutosave', () => {
       stories: '1',
       propertyType: 'Single Family',
       svcPest: true,
+      svcOnetimeLawn: true,
+      otLawnType: 'FUNGICIDE',
+      lawnFreq: '12',
       bermudaSuppression: true,
       waiveWaveGuardSetupFee: true,
       _footprintUnknownLookup: true,
       _offerTiersDeclined: true,
-    }, 1000);
+    }, 1000, {
+      linkedLead: { id: 'lead-12', name: 'Pat Sample' },
+      pickedContact: { customerPhone: '941-555-0100', customerEmail: 'pat@example.invalid' },
+    });
     expect(saved).toBe(true);
 
     const restored = loadQuoteDraft(scopeA, 2000);
@@ -53,13 +59,19 @@ describe('quoteDraftAutosave', () => {
         propertyId: 'prop-7',
         address: '100 Palm Way, Bradenton, FL 34203',
         customerName: 'Pat Sample',
+        lawnFreq: '12',
         svcPest: true,
+      },
+      meta: {
+        linkedLead: { id: 'lead-12', name: 'Pat Sample' },
+        pickedContact: { customerPhone: '941-555-0100', customerEmail: 'pat@example.invalid' },
       },
     });
     expect(restored.form).not.toHaveProperty('homeSqFt');
     expect(restored.form).not.toHaveProperty('lotSqFt');
     expect(restored.form).not.toHaveProperty('stories');
     expect(restored.form).not.toHaveProperty('propertyType');
+    expect(restored.form).not.toHaveProperty('svcOnetimeLawn');
     expect(restored.form).not.toHaveProperty('bermudaSuppression');
     expect(restored.form).not.toHaveProperty('waiveWaveGuardSetupFee');
     expect(loadQuoteDraft('staff-2', 2000)).toBeNull();

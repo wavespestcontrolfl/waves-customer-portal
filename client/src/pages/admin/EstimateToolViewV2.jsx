@@ -2807,6 +2807,9 @@ export default function EstimateToolViewV2({
     ],
     form,
     setForm,
+    linkedLead,
+    setLinkedLead,
+    pickedContactRef,
     pendingAutoLookupRef,
     resetBlankForm: () => {
       const blank = buildDefaultEstimateForm();
@@ -3125,12 +3128,6 @@ export default function EstimateToolViewV2({
     setLookupStatus({ type: "", msg: "" });
     setSatelliteStatus({ type: "", msg: "" });
   }, [form.address]);
-  useAutoPropertyLookup({
-    editMode,
-    address: form.address,
-    pendingAddressRef: pendingAutoLookupRef,
-    onLookup: doLookup,
-  });
 
   const set = useCallback((key, val) => {
     setForm((f) => {
@@ -3421,6 +3418,13 @@ export default function EstimateToolViewV2({
   }, [customerSearch, token]);
 
   const [enrichedProfile, setEnrichedProfile] = useState(null);
+  useAutoPropertyLookup({
+    editMode,
+    address: form.address,
+    enrichedProfile,
+    pendingAddressRef: pendingAutoLookupRef,
+    onLookup: doLookup,
+  });
   const [existingCustomerMatch, setExistingCustomerMatch] = useState(null);
   // Customers whose street line matches the looked-up address. Surfaced as a
   // suggestion the operator links explicitly — never auto-applied. Two adults
