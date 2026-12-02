@@ -22,6 +22,9 @@ const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { isAssignable } = require('./technician-eligibility');
 const { INVOICE_BACKED_DISPOSITIONS, deadInvoiceStatuses } = require('./billing-recovery-bill');
+const { autopayActivePredicate } = require('./autopay-eligibility');
+const { isMembershipTier, membershipDuesCoverVisit, monthlyDuesCollected } = require('./billing-lane');
+const { NOTIFICATION_TYPE: OPEN_VISIT_NUDGE_TYPE, dedupeKeyFor: openVisitNudgeDedupeKey } = require('./tech-open-visit-nudge');
 
 const CLOSEOUT_DEDUPE_PREFIX = 'closeout-sweeper';
 const ARRIVAL_WINDOW_MINUTES = 120;
@@ -58,6 +61,29 @@ function isVisitWindowEnded(row, now = new Date()) {
   return Boolean(endAt && !Number.isNaN(endAt.getTime()) && endAt.getTime() <= now.getTime());
 }
 
+function isMonthlyDuesCoveredCandidate(row) {
+  if (!row || row.is_recurring !== true) return false;
+  if (!(Number(row.customer_monthly_rate || 0) > 0)) return false;
+  const mode = row.customer_billing_mode || null;
+  return mode === 'monthly_membership' || (!mode && isMembershipTier(row.customer_waveguard_tier));
+}
+
+function isVisitCoveredByMembershipDues(row, { duesCollected = false, autopayActive = false } = {}) {
+  if (!duesCollected && !autopayActive) return false;
+  return membershipDuesCoverVisit({
+    visitIsPayerBilled: false,
+    perApplicationBilling: row.customer_billing_mode === 'per_application',
+    annualPrepayBilling: row.customer_billing_mode === 'annual_prepay',
+    customerAutopayActive: autopayActive,
+    duesCollectedThisMonth: duesCollected,
+    hasVisitPrice: Number(row.estimated_price || 0) > 0,
+    isRecurring: row.is_recurring === true,
+    waveguardTier: row.customer_waveguard_tier,
+    monthlyRate: row.customer_monthly_rate,
+    billingMode: row.customer_billing_mode || null,
+  });
+}
+
 function isUnbilledNonPrepayVisit(row) {
   if (!row || isInternalTestCustomerId(row.customer_id)) return false;
   if (String(row.status || '').toLowerCase() !== 'completed') return false;
@@ -66,7 +92,10 @@ function isUnbilledNonPrepayVisit(row) {
   if (row.is_callback === true || row.followup_included === true) return false;
   if (row.held_at && !row.hold_released_at) return false;
   if (isAlwaysFreeServiceType(row.service_type) || isConsultationServiceType(row.service_type)) return false;
-  return true;
+  return !isVisitCoveredByMembershipDues(row, {
+    autopayActive: Boolean(row.autopay_active),
+    duesCollected: Boolean(row.dues_collected_this_month),
+  });
 }
 
 function buildCloseoutWhy(stuckCount, unbilledCount, unbilledDollars) {
@@ -98,8 +127,9 @@ async function loadStuckVisits(conn, today, now) {
   return (rows || []).filter((r) => !isInternalTestCustomerId(r.customer_id) && isVisitWindowEnded(r, now));
 }
 
-async function loadUnbilledCompletedVisits(conn, today) {
+async function loadUnbilledCompletedVisits(conn, today, now = new Date()) {
   const lookbackStart = etDateString(addETDays(new Date(`${today}T12:00:00Z`), -7));
+  const autopay = autopayActivePredicate(now);
   const rows = await conn('scheduled_services as ss')
     .leftJoin('customers as c', 'c.id', 'ss.customer_id')
     .leftJoin({ sr: 'service_records' }, 'sr.scheduled_service_id', 'ss.id')
@@ -124,6 +154,7 @@ async function loadUnbilledCompletedVisits(conn, today) {
       });
     })
     .whereRaw(`NOT ${HAS_INVOICE_SQL}`)
+    .whereRaw(`(NOT ${autopay.sql} OR c.billing_mode IN ('per_application', 'per_visit', 'one_time'))`, [autopay.binding])
     .select(
       'ss.id',
       'ss.customer_id',
@@ -132,6 +163,7 @@ async function loadUnbilledCompletedVisits(conn, today) {
       'ss.status',
       'ss.service_type',
       'ss.estimated_price',
+      'ss.is_recurring',
       'ss.annual_prepay_term_id',
       'ss.prepaid_at',
       'ss.prepaid_method',
@@ -140,8 +172,29 @@ async function loadUnbilledCompletedVisits(conn, today) {
       'ss.followup_included',
       'ss.held_at',
       'ss.hold_released_at',
+      'c.billing_mode as customer_billing_mode',
+      'c.waveguard_tier as customer_waveguard_tier',
+      'c.monthly_rate as customer_monthly_rate',
     );
-  return (rows || []).filter(isUnbilledNonPrepayVisit);
+  const candidates = (rows || []).filter(isUnbilledNonPrepayVisit);
+  const duesCache = new Map();
+  const unbilled = [];
+  for (const row of candidates) {
+    if (isMonthlyDuesCoveredCandidate(row) && row.customer_id) {
+      let duesCollected = duesCache.get(row.customer_id);
+      if (duesCollected === undefined) {
+        try {
+          duesCollected = await monthlyDuesCollected(conn, row.customer_id, now);
+        } catch {
+          duesCollected = false;
+        }
+        duesCache.set(row.customer_id, duesCollected);
+      }
+      if (isVisitCoveredByMembershipDues(row, { duesCollected, autopayActive: false })) continue;
+    }
+    unbilled.push(row);
+  }
+  return unbilled;
 }
 
 async function notifyTechniciansForStuckStops(conn, stuckVisits, today) {
@@ -155,19 +208,21 @@ async function notifyTechniciansForStuckStops(conn, stuckVisits, today) {
   for (const [techId, visits] of byTech.entries()) {
     const tech = await conn('technicians').where({ id: techId }).first('id', 'employment_status', 'field_dispatchable');
     if (!isAssignable(tech)) continue;
-    const dedupeKey = `${CLOSEOUT_DEDUPE_PREFIX}:tech:${today}:${techId}`;
+    const dedupeKey = openVisitNudgeDedupeKey(techId, today);
     const count = visits.length;
+    const headline = `${count} visit${count === 1 ? '' : 's'} from today still open`;
     const [inserted] = await conn('tech_notifications')
       .insert({
         technician_id: techId,
-        type: 'closeout_reminder',
+        type: OPEN_VISIT_NUDGE_TYPE,
         dedupe_key: dedupeKey,
-        message: `${count} stop${count === 1 ? '' : 's'} still open today — tap to complete or voice-fill.`,
+        message: `${headline} — tap to close or voice-fill.`,
         payload: JSON.stringify({
-          kind: 'closeout_reminder',
+          headline,
           scheduled_date: today,
-          visit_ids: visits.map((v) => v.id),
-          link: '/admin/schedule',
+          visit_ids: visits.map((v) => String(v.id)),
+          count,
+          link: '/tech',
         }),
       })
       .onConflict('dedupe_key')
@@ -229,7 +284,7 @@ async function runCloseoutSweep({ now = new Date(), conn = db } = {}) {
   const today = etDateString(now);
   const [stuckVisits, unbilledVisits] = await Promise.all([
     loadStuckVisits(conn, today, now),
-    loadUnbilledCompletedVisits(conn, today),
+    loadUnbilledCompletedVisits(conn, today, now),
   ]);
 
   if (!stuckVisits.length && !unbilledVisits.length) {

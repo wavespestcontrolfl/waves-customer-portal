@@ -18,6 +18,7 @@ const { PRE_CUSTOMER_PIPELINE_STAGES } = require('./booking-contact-linked-hando
 const SPAM_RE = /\b(seo|google\s+listing|search\s+engine|extended\s+warranty|merchant\s+processing|card\s+services|payroll\s+loan|tax\s+relief|robocall|solar\s+panel|press\s+\d+\s+to\s+be\s+removed)\b/i;
 const VENDOR_RE = /\b(siteone|veseris|univar|syngenta|basf|bayer|supply\s+house|accounts\s+payable|vendor\s+invoice|delivery\s+driver|freight|wholesale)\b/i;
 const CATEGORY_ORDER = Object.freeze({ lead: 0, customer: 1, vendor: 2, spam: 3 });
+const MAX_WINDOW_CALLS = 2000;
 
 function parseObj(raw) {
   if (!raw) return {};
@@ -99,7 +100,7 @@ function summarizeItems(items) {
   return counts;
 }
 
-async function loadVoicemailCalls(conn, cutoff, safeLimit) {
+async function loadVoicemailCalls(conn, cutoff) {
   const calls = await whereNotSandboxCall(
     conn('call_log as cl')
       .leftJoin('customers as c', function joinCustomer() {
@@ -115,7 +116,7 @@ async function loadVoicemailCalls(conn, cutoff, safeLimit) {
     'cl.source',
   )
     .orderBy('cl.created_at', 'desc')
-    .limit(safeLimit)
+    .limit(MAX_WINDOW_CALLS)
     .select(
       'cl.id',
       'cl.customer_id',
@@ -253,17 +254,17 @@ async function listVoicemailDesk({ days = 30, limit = 100, conn = db } = {}) {
   const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 100, 1), 250);
   const cutoff = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
 
-  const visibleCalls = await loadVoicemailCalls(conn, cutoff, safeLimit);
+  const visibleCalls = await loadVoicemailCalls(conn, cutoff);
   const links = await loadVoicemailLinks(conn, visibleCalls);
-  const items = visibleCalls
+  const rankedItems = visibleCalls
     .map((row) => buildVoicemailItem(row, links))
     .sort((a, b) => a.priority_rank - b.priority_rank || new Date(b.created_at) - new Date(a.created_at));
 
   return {
     windowDays: safeDays,
-    summary: summarizeItems(items),
-    byHourET: buildHourlyBreakdown(items),
-    items,
+    summary: summarizeItems(rankedItems),
+    byHourET: buildHourlyBreakdown(rankedItems),
+    items: rankedItems.slice(0, safeLimit),
   };
 }
 

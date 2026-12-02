@@ -167,6 +167,51 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
     expect(buckets[8]).toMatchObject({ hour_et: 8, total: 1, lead: 1 });
   });
 
+  test('listVoicemailDesk ranks older unworked leads above newer spam beyond safeLimit', async () => {
+    const calls = [
+      { id: 'spam-1', created_at: '2026-12-01T20:00:00Z', transcription: 'Google listing SEO offer' },
+      { id: 'spam-2', created_at: '2026-12-01T19:00:00Z', transcription: 'Merchant processing robocall' },
+      { id: 'spam-3', created_at: '2026-12-01T18:00:00Z', transcription: 'Extended warranty offer' },
+      { id: 'old-lead', created_at: '2026-12-01T12:00:00Z', from_phone: '+19415550199', transcription: 'Need pest control quote for ants' },
+    ];
+    let callLimitUsed = null;
+    const conn = jest.fn((table) => {
+      const t = String(table);
+      const chain = {
+        leftJoin: jest.fn(() => chain),
+        where: jest.fn((arg) => {
+          if (typeof arg === 'function') arg(chain);
+          return chain;
+        }),
+        whereIn: jest.fn(() => chain),
+        orWhere: jest.fn((arg) => {
+          if (typeof arg === 'function') arg(chain);
+          return chain;
+        }),
+        orWhereIn: jest.fn(() => chain),
+        orWhereRaw: jest.fn(() => chain),
+        whereNull: jest.fn(() => chain),
+        whereNotNull: jest.fn(() => chain),
+        orWhereNotNull: jest.fn(() => chain),
+        whereRaw: jest.fn(() => chain),
+        orderBy: jest.fn(() => chain),
+        limit: jest.fn((n) => {
+          if (t.startsWith('call_log')) callLimitUsed = n;
+          return chain;
+        }),
+        select: jest.fn(async () => (t.startsWith('call_log') ? calls : [])),
+      };
+      return chain;
+    });
+
+    const desk = await listVoicemailDesk({ days: 30, limit: 2, conn });
+    expect(callLimitUsed).toBe(2000);
+    expect(desk.summary).toMatchObject({ total: 4, lead: 1, spam: 3, unworked_leads: 1 });
+    expect(desk.items).toHaveLength(2);
+    expect(desk.items[0].id).toBe('old-lead');
+    expect(desk.items[0].category).toBe('lead');
+  });
+
   test('GET /voicemail-desk route requires admin role', async () => {
     jest.resetModules();
     let role = 'technician';

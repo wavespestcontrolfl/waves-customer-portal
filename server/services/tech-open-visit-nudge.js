@@ -608,6 +608,8 @@ async function runTechOpenVisitNudge({ now = new Date() } = {}) {
 
 module.exports = {
   GATE,
+  NOTIFICATION_TYPE,
+  dedupeKeyFor,
   runTechOpenVisitNudge,
   isEnabled: enabled,
   _test: {

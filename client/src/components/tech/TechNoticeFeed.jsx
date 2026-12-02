@@ -85,13 +85,7 @@ const TRACKING_TYPES = new Set(['follow_through_tracking']);
 // reminder and the 11 PM automatic clock-out notice (time-tracking-crons.js,
 // GATE_SHIFT_CLOSE_REVIEW) use the same card: headline + server message. So does the one
 // summary card a series handover sends the new technician (ops/agents/second-tech-handover-execute.js).
-const NUDGE_TYPES = new Set([
-  'tech_open_visit_nudge',
-  'tech_clock_out_reminder',
-  'tech_auto_clock_out',
-  'series_handover',
-  'closeout_reminder',
-]);
+const NUDGE_TYPES = new Set(['tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_auto_clock_out', 'series_handover']);
 // A customer's visit-prep photo submission (visit-prep-tech-alert.js) —
 // kept until "Got it" the same way, so it isn't lost to the 5-min auto-
 // dismiss timer before the tech has opened the stop.
@@ -711,13 +705,10 @@ function TextCardActions({ n, onDismiss, techLine, request, onReplyState }) {
 // then one line per stop. Kept until "Got it" like a visit card.
 function OpenVisitsCard({ n, onDismiss }) {
   const p = n.payload || {};
-  const defaultHeadline = n.type === 'closeout_reminder'
-    ? 'End-of-day stops still open'
-    : 'Visits from today still open';
   return (
     <div style={cardStyle(COLORS.amber)} data-testid="tech-open-visits">
       <div style={{ fontSize: 14, color: COLORS.muted, marginBottom: 4 }}>
-        📋 {p.headline || defaultHeadline}
+        📋 {p.headline || 'Visits from today still open'}
       </div>
       <div style={{ fontSize: 14, color: COLORS.text, marginBottom: 12, lineHeight: 1.4, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
         {n.message}

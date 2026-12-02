@@ -126,6 +126,8 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
             if (typeof arg === 'function') arg.call(chain, chain);
             return chain;
           }),
+          andWhere: jest.fn(() => chain),
+          andWhereRaw: jest.fn(() => chain),
           whereIn: jest.fn(() => chain),
           orWhereIn: jest.fn(() => chain),
           orWhere: jest.fn((arg) => {
@@ -180,7 +182,8 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
       alerted: true,
     });
     expect(techInserts).toHaveLength(1);
-    expect(techInserts[0].type).toBe('closeout_reminder');
+    expect(techInserts[0].type).toBe('tech_open_visit_nudge');
+    expect(techInserts[0].dedupe_key).toBe('tech_open_visit_nudge:tech-1:2026-12-01');
     expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
     expect(unbilledQueryChain.leftJoin).toHaveBeenCalledWith(
       { sr: 'service_records' },
@@ -195,9 +198,78 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     expect(unbilledQueryChain.whereRaw).toHaveBeenCalledWith(
       expect.stringContaining('visit_completion_packet_items'),
     );
+    expect(unbilledQueryChain.whereRaw).toHaveBeenCalledWith(
+      expect.stringContaining("c.billing_mode IN ('per_application', 'per_visit', 'one_time')"),
+      [expect.any(String)],
+    );
     expect(notifUpdates).toHaveLength(1);
     expect(mockNotifyDoneColumns).toHaveBeenCalledWith(expect.objectContaining({
       resolution: 'Superseded by newer closeout summary',
     }));
+  });
+
+  test('excludes recurring monthly_membership visits covered by collected dues', async () => {
+    const coveredRecurringRow = {
+      id: 'v-member-1',
+      customer_id: 'cust-member-1',
+      technician_id: 'tech-1',
+      scheduled_date: '2026-12-01',
+      status: 'completed',
+      service_type: 'Quarterly Pest Control',
+      estimated_price: '125.00',
+      is_recurring: true,
+      annual_prepay_term_id: null,
+      prepaid_at: null,
+      prepaid_method: null,
+      prepaid_amount: 0,
+      is_callback: false,
+      followup_included: false,
+      held_at: null,
+      hold_released_at: null,
+      customer_billing_mode: 'monthly_membership',
+      customer_waveguard_tier: 'Complete',
+      customer_monthly_rate: '59.00',
+    };
+    let ssQueryIndex = 0;
+    const conn = Object.assign(
+      jest.fn((table) => {
+        const t = String(table);
+        const chain = {
+          leftJoin: jest.fn(() => chain),
+          where: jest.fn((arg) => {
+            if (typeof arg === 'function') arg.call(chain, chain);
+            return chain;
+          }),
+          andWhere: jest.fn(() => chain),
+          andWhereRaw: jest.fn(() => chain),
+          whereIn: jest.fn(() => chain),
+          whereNot: jest.fn(() => chain),
+          orWhereIn: jest.fn(() => chain),
+          orWhere: jest.fn((arg) => {
+            if (typeof arg === 'function') arg.call(chain, chain);
+            return chain;
+          }),
+          whereNull: jest.fn(() => chain),
+          whereNotNull: jest.fn(() => chain),
+          orWhereNotNull: jest.fn(() => chain),
+          whereRaw: jest.fn(() => chain),
+          update: jest.fn(async () => 0),
+          select: jest.fn(async () => {
+            if (t.startsWith('scheduled_services')) {
+              ssQueryIndex += 1;
+              return ssQueryIndex === 1 ? [] : [coveredRecurringRow];
+            }
+            return [];
+          }),
+          first: jest.fn(async () => (t === 'payments' ? { id: 'pay-dues-1' } : null)),
+        };
+        return chain;
+      }),
+      { raw: jest.fn((sql) => sql) },
+    );
+
+    const res = await runCloseoutSweep({ now: new Date('2026-12-01T23:05:00Z'), conn });
+    expect(res).toMatchObject({ skipped: false, stuckCount: 0, unbilledCount: 0, alerted: false });
+    expect(mockRaiseAdminAlert).not.toHaveBeenCalled();
   });
 });
