@@ -14169,6 +14169,10 @@ const CallRecordingProcessor = {
     // do-not-contact beside it): that hold keeps the call's promises, label and one alert.
     let v2OutOfAreaOnlyHold = false;
     let v2ApprovedExtraction = null;
+    // GATE_CALL_FLEX_TIME_AUTO_BOOK: deferred flex-time routing candidate + chosen dispatch slot.
+    let v2FlexTimeCandidate = null;
+    let flexBookedSlot = null;
+    let flexFallbackCardFiled = false;
     // GATE_CALL_AGREED_ONE_TIME_JOB: whether this pass raised the held job's
     // admin notification (the office's task). The approved-but-unbooked
     // fallback below files main's generic card only when it did not.
@@ -14973,6 +14977,44 @@ const CallRecordingProcessor = {
           }
 
           if (!routingResult.allowed) {
+            const flexEligibility = require('../config/feature-gates').callFlexTimeAutoBookLive()
+              ? require('./call-flex-time-booking').isFlexTimeCallEligible({
+                extraction: v2Extraction,
+                routingResult,
+                call,
+                transcription,
+                isMarin: isMarinTranscriptOnlyCall,
+                callDateET: etDateString(callStartedAt(call) || call.created_at || new Date()),
+                addressValidation,
+                canonicalRecord: extracted,
+                knownCustomer: knownCustomerForFailOpen,
+                failOpen: failOpenBooking,
+                contactPhone,
+              })
+              : null;
+            if (flexEligibility?.eligible) {
+              v2FlexTimeCandidate = {
+                ...flexEligibility,
+                triageSnapshot: { extraction: v2Extraction, addressValidation, onFileAddress, unneededCards },
+              };
+              v2ApprovedExtraction = v2Extraction;
+              v2UsesOnFileAddress = flexEligibility.usesOnFileAddress;
+              if (v2UsesOnFileAddress) {
+                v2OnFileAddressProofCustomerId = knownCaller?.id || null;
+                v2OnFileAddressProofSnapshot = knownCaller
+                  ? {
+                    line1: knownCaller.addressLine1, line2: knownCaller.addressLine2,
+                    city: knownCaller.addressCity, state: knownCaller.addressState, zip: knownCaller.addressZip,
+                  }
+                  : null;
+                extracted.address_line1 = null;
+                extracted.address_line2 = null;
+                extracted.city = null;
+                extracted.state = null;
+                extracted.zip = null;
+              }
+              v2StreetLevelHold = buildStreetLevelHold({ knownCaller, routingResult });
+            } else {
             // Prefer the flags that actually BLOCK the appointment. When none do
             // (the block came from a non-flag reason like low_confidence /
             // not_confirmed / confirmed_without_start_time), finalFlags may hold
@@ -15026,7 +15068,8 @@ const CallRecordingProcessor = {
             v2CanonicalWriteBlocked = hasCanonicalWriteBlock(finalFlags);
             v2VetoDefinitiveRejection = (finalFlags || []).includes('spam_or_wrong_number');
             v2OutOfAreaOnlyHold = v2CanonicalWriteBlocked && isOutOfAreaOnlyHold(finalFlags);
-            logger.info(`[call-proc-v2] Routing blocked for ${callSid}: ${triageReasons.join(', ')}${v2CanonicalWriteBlocked ? ' (canonical-write veto)' : ''}`);
+              logger.info(`[call-proc-v2] Routing blocked for ${callSid}: ${triageReasons.join(', ')}${v2CanonicalWriteBlocked ? ' (canonical-write veto)' : ''}`);
+            }
           } else {
             // Approved — dispatch proceeds on the AV-normalized address
             // adopted above (both branches adopt it now).
@@ -20417,7 +20460,7 @@ const CallRecordingProcessor = {
     // Guard: reject vague date/time (must contain an actual time like "10 AM", "2:30 PM", "noon")
     let appointmentResult = null;
     const timeStr = (extracted.preferred_date_time || '').toLowerCase();
-    const hasSpecificTime = /\d{1,2}:\d{2}|\d{1,2}\s*(am|pm|a\.m|p\.m)|noon|midday/i.test(timeStr);
+    let hasSpecificTime = /\d{1,2}:\d{2}|\d{1,2}\s*(am|pm|a\.m|p\.m)|noon|midday/i.test(timeStr);
     const customerServiceContext = customerId ? await loadCustomerServiceContext(customerId) : null;
     const serviceResolution = resolveSchedulableCallService(extracted, { transcription, customerServiceContext, fullTranscriptVeto: v2UnclearServiceGateAdmitted });
     // Catalog anchor: the specific bookable service this call maps to, when
@@ -20603,6 +20646,61 @@ const CallRecordingProcessor = {
       && (serviceResolution.ok || serviceResolution.noMatch === true);
     const canCreateAppointmentFromCall = !genericBookingUnbookable
       && (inboundCanCreate || outboundCanCreate);
+    if (require('../config/feature-gates').callFlexTimeAutoBookLive()
+      && v2FlexTimeCandidate && !v2RoutingBlocked && customerId && !extracted.is_spam
+      && canCreateAppointmentFromCall && !isMarinTranscriptOnlyCall) {
+      const flexOutcome = await require('./call-flex-time-booking').prepareFlexBookingForCall({
+        conn: db,
+        callId: call.id,
+        customerId,
+        candidate: v2FlexTimeCandidate,
+        extraction: v2ApprovedExtraction || v2CanonicalExtraction,
+        serviceType: callBookingCatalogRow?.name || serviceResolution.service || extracted.matched_service || null,
+        catalogRow: callBookingCatalogRow,
+        defaultDurationMinutes: DEFAULT_CALL_BOOKING_DURATION_MINUTES,
+        resolveLinkage: () => {
+          const auth = resolveOnFileAddressAuthority({
+            usesOnFileAddress: v2UsesOnFileAddress,
+            proofCustomerId: v2OnFileAddressProofCustomerId,
+            proofAddress: v2OnFileAddressProofSnapshot,
+            canonicalCustomerId: customerId,
+          });
+          const svcAddr = v2CanonicalExtraction?.property?.service_address || null;
+          const linkageInput = v2CanonicalExtraction?.property
+            ? {
+              ...extracted,
+              address_line1: svcAddr?.street_line_1 || null,
+              address_line2: svcAddr?.street_line_2 || null,
+              city: svcAddr?.city || null,
+              state: svcAddr?.state || 'FL',
+              zip: svcAddr?.postal_code || null,
+            }
+            : extracted;
+          return resolveCallBookingPropertyLinkage(customerId, linkageInput, db, auth);
+        },
+      });
+      if (flexOutcome.ok) {
+        flexBookedSlot = flexOutcome.flexSlot;
+        extracted.appointment_confirmed = true;
+        extracted.preferred_date_time = `${flexBookedSlot.date}T${flexBookedSlot.windowStart}:00`;
+        hasSpecificTime = true;
+      } else {
+        v2RoutingBlocked = true;
+        const snap = v2FlexTimeCandidate.triageSnapshot;
+        if (!snap?.unneededCards?.has(v2FlexTimeCandidate.originalReason)) {
+          await db('triage_items').insert(buildTriageItem({
+            callLogId: call.id,
+            flag: v2FlexTimeCandidate.originalReason,
+            extraction: snap?.extraction || v2ApprovedExtraction || undefined,
+            addressValidation: snap?.addressValidation,
+            onFileAddress: snap?.onFileAddress,
+            extraPayload: { flex_time_attempted: true, flex_time_reason: flexOutcome.reason },
+          })).onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore()
+            .catch((e) => logger.warn(`[call-proc] flex fallback triage insert failed for ${maskSid(callSid)}: ${e.code || e.name || 'db_error'}`));
+        }
+        flexFallbackCardFiled = true;
+      }
+    }
     if (extracted.appointment_confirmed && extracted.preferred_date_time && customerId && hasSpecificTime && !canCreateAppointmentFromCall) {
       appointmentResult = {
         service: serviceResolution.service || extracted.matched_service || extracted.requested_service || null,
@@ -22416,30 +22514,7 @@ const CallRecordingProcessor = {
                 let bookingTechnicianId = defaultTechnicianId;
                 let bookingTechnicianName = defaultTechnicianName;
                 let bookingTechnicianPicked = false;
-                // Live service-line map: the line's technician for this visit's own service and day
-                // is the default. It is NOT "picked" (no free-time check, no re-pick off the line):
-                // bookingLineMapped only keeps the capability re-read below. Unmapped / gate not live:
-                // the default above, byte for byte.
                 let bookingLineMapped = false;
-                const bookingLineTech = await lineDefaultCallBookingTechnician(trx, {
-                  serviceId: callBookingCatalogRow?.id || null,
-                  serviceKey: callBookingCatalogRow?.service_key || null,
-                  serviceType,
-                  date: scheduledDate,
-                  // The booked property first (GATE_TERRITORY_ROUTING), the customer last.
-                  zip: propertyLinkage.address?.zip || null,
-                  lat: propertyLinkage.lat ?? null,
-                  lng: propertyLinkage.lng ?? null,
-                  customerId,
-                  // This call's own lead: a Waves Assessment goes by the inquiry that booked it.
-                  leadId,
-                });
-                if (bookingLineTech) {
-                  bookingTechnicianId = bookingLineTech.id;
-                  bookingTechnicianName = bookingLineTech.name;
-                  followUpDefaultTechId = bookingLineTech.id;
-                  bookingLineMapped = true;
-                }
                 const pickBookingTechnician = () => trx.transaction((pickSp) => require('./scheduling/pick-technician').pickTechnicianForVisit({
                   conn: pickSp,
                   date: scheduledDate,
@@ -22454,16 +22529,41 @@ const CallRecordingProcessor = {
                   customerId,
                   leadId,
                 }));
-                try {
-                  const pick = await pickBookingTechnician();
-                  if (pick.active) {
-                    bookingTechnicianPicked = true;
-                    bookingTechnicianId = pick.technician?.id || null;
-                    bookingTechnicianName = pick.technician?.name || null;
-                    logger.info(`[call-proc] technician pick for ${maskSid(callSid)} on ${scheduledDate}: ${bookingTechnicianId || 'unassigned'} (${pick.reason})`);
+                if (flexBookedSlot?.technicianId && !flexBookedSlot.reusedExisting) {
+                  bookingTechnicianId = flexBookedSlot.technicianId;
+                  bookingTechnicianName = flexBookedSlot.technicianName || bookingTechnicianName;
+                  bookingTechnicianPicked = true;
+                } else {
+                  const bookingLineTech = await lineDefaultCallBookingTechnician(trx, {
+                    serviceId: callBookingCatalogRow?.id || null,
+                    serviceKey: callBookingCatalogRow?.service_key || null,
+                    serviceType,
+                    date: scheduledDate,
+                    // The booked property first (GATE_TERRITORY_ROUTING), the customer last.
+                    zip: propertyLinkage.address?.zip || null,
+                    lat: propertyLinkage.lat ?? null,
+                    lng: propertyLinkage.lng ?? null,
+                    customerId,
+                    // This call's own lead: a Waves Assessment goes by the inquiry that booked it.
+                    leadId,
+                  });
+                  if (bookingLineTech) {
+                    bookingTechnicianId = bookingLineTech.id;
+                    bookingTechnicianName = bookingLineTech.name;
+                    followUpDefaultTechId = bookingLineTech.id;
+                    bookingLineMapped = true;
                   }
-                } catch (pickErr) {
-                  logger.warn(`[call-proc] technician pick failed for ${maskSid(callSid)} (default technician kept): ${pickErr.message}`);
+                  try {
+                    const pick = await pickBookingTechnician();
+                    if (pick.active) {
+                      bookingTechnicianPicked = true;
+                      bookingTechnicianId = pick.technician?.id || null;
+                      bookingTechnicianName = pick.technician?.name || null;
+                      logger.info(`[call-proc] technician pick for ${maskSid(callSid)} on ${scheduledDate}: ${bookingTechnicianId || 'unassigned'} (${pick.reason})`);
+                    }
+                  } catch (pickErr) {
+                    logger.warn(`[call-proc] technician pick failed for ${maskSid(callSid)} (default technician kept): ${pickErr.message}`);
+                  }
                 }
                 try {
                   const { fenceBookingDay } = require('./scheduling/occupancy');
@@ -22686,6 +22786,8 @@ const CallRecordingProcessor = {
                 });
                 const hasCustomerRequestColumn = Boolean(callBookingCustomerRequest)
                   && await trx.schema.hasColumn('scheduled_services', 'customer_request');
+                const hasCustomerAskedTimeColumn = Boolean(flexBookedSlot)
+                  && await trx.schema.hasColumn('scheduled_services', 'customer_asked_time');
                 const insertData = {
                   customer_id: customerId,
                   payer_id: callBookingPayerId || null,
@@ -22730,6 +22832,9 @@ const CallRecordingProcessor = {
                   ...(hasCustomerRequestColumn ? {
                     customer_request: callBookingCustomerRequest,
                     ...(callBookingCustomerRequest ? { customer_request_source: 'call' } : {}),
+                  } : {}),
+                  ...(hasCustomerAskedTimeColumn ? {
+                    customer_asked_time: isAssessmentServiceRow(callBookingCatalogRow),
                   } : {}),
                   // A street-level web-form booking lands on the existing
                   // office-review pending path (the voice agent's pending
@@ -22791,6 +22896,7 @@ const CallRecordingProcessor = {
                       const spoken = require('../utils/call-agreed-price').resolveConfirmedCallStatedPrice(v2ApprovedExtraction);
                       return spoken ? `Price quoted on call: $${spoken.amount.toFixed(2)} (unconfirmed/non-final — confirm and set visit price before completion).` : null;
                     })(),
+                    require('./call-flex-time-booking').buildFlexTimeNote(flexBookedSlot),
                   ].filter(Boolean).join(' ') || null,
                   booking_source: 'phone_call',
                   source_call_log_id: call.id,
@@ -22798,7 +22904,9 @@ const CallRecordingProcessor = {
                   idempotency_key: computeAppointmentIdempotencyKey({
                     callLogId: call.id,
                     schedulingStatus: extracted.appointment_confirmed ? 'confirmed' : 'none',
-                    confirmedStartAt: extracted.preferred_date_time,
+                    confirmedStartAt: flexBookedSlot
+                      ? `flex:${flexBookedSlot.dateFrom || flexBookedSlot.date}:${flexBookedSlot.dateTo || flexBookedSlot.date}:${flexBookedSlot.preferredTimeOfDay || 'any'}`
+                      : extracted.preferred_date_time,
                     primaryServiceCategory: serviceType,
                     addressHash: computeAddressHash({ street_line_1: customer.address_line1, city: customer.city, postal_code: customer.zip }),
                   }),
@@ -25040,6 +25148,23 @@ const CallRecordingProcessor = {
         }
       } catch (rdErr) {
         logger.warn(`[call-proc] route_decisions outcome update failed for ${maskSid(callSid)}: ${rdErr.message}`);
+      }
+      if (v2FlexTimeCandidate && bookedServiceId) {
+        await demoteOpenTriageCards(db, call.id, ['not_confirmed', 'confirmed_without_start_time'], procToken)
+          .catch((e) => logger.warn(`[call-proc] flex triage demotion failed for ${maskSid(callSid)}: ${e.code || e.name || 'db_error'}`));
+      } else if (v2FlexTimeCandidate && !bookedServiceId && !flexFallbackCardFiled) {
+        const snap = v2FlexTimeCandidate.triageSnapshot;
+        if (!snap?.unneededCards?.has(v2FlexTimeCandidate.originalReason)) {
+          await db('triage_items').insert(buildTriageItem({
+            callLogId: call.id,
+            flag: v2FlexTimeCandidate.originalReason,
+            extraction: snap?.extraction || v2ApprovedExtraction || undefined,
+            addressValidation: snap?.addressValidation,
+            onFileAddress: snap?.onFileAddress,
+            extraPayload: { flex_time_attempted: true, flex_time_reason: appointmentResult?.skippedReason || 'not_booked' },
+          })).onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore()
+            .catch((e) => logger.warn(`[call-proc] flex post-booking triage fallback failed for ${maskSid(callSid)}: ${e.code || e.name || 'db_error'}`));
+        }
       }
     }
 

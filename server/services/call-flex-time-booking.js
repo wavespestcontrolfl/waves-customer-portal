@@ -1,0 +1,422 @@
+'use strict';
+
+/**
+ * Flexible-Time Call Auto-Dispatch Booking (GATE_CALL_FLEX_TIME_AUTO_BOOK, owner ruling 2026-12-01).
+ *
+ * When staff and caller agree on an appointment day (or short date range <= 7 days) with a
+ * flexible time window ("all day", "morning", "afternoon") and staff commits to booking it,
+ * picks the best route slot inside that exact agreed window via auto-dispatch rules
+ * (`findAvailableSlots` + active technician capabilities + 60-minute same-day buffer).
+ * Conditional callbacks (e.g. "he'll call you if he feels like he's got a solution") and
+ * Marin transcript-only calls are never auto-booked.
+ */
+
+const db = require('../models/db');
+const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const {
+  FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS,
+  DEFAULT_CONFIDENCE_THRESHOLD,
+  dispatchesToOnFileAddress,
+} = require('./call-triage-flags');
+
+const MAX_FLEX_RANGE_DAYS = 7;
+const SAME_DAY_BUFFER_MS = 60 * 60 * 1000;
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const WHOLE_HOUR_RE = /^(\d{2}):00(?::00)?$/;
+
+const TIME_OF_DAY_WINDOWS = Object.freeze({
+  morning: Object.freeze({ dayStartHour: 8, dayEndHour: 12, label: 'morning' }),
+  afternoon: Object.freeze({ dayStartHour: 12, dayEndHour: 17, label: 'afternoon' }),
+  any: Object.freeze({ dayStartHour: 8, dayEndHour: 17, label: 'any' }),
+  flexible: Object.freeze({ dayStartHour: 8, dayEndHour: 17, label: 'any' }),
+});
+
+// Conditional or tentative callback phrases that must hold for human triage instead of auto-booking.
+const CONDITIONAL_CALLBACK_RE = /\bif\s+(?:he|she|they)\s+feels?\s+like\b|\bcall\s+(?:you\s+)?back\s+if\b|\blet\s+me\s+check\s+(?:with|if|whether)\b|\bnot\s+sure\s+if\s+(?:we|he|she)\b|\bno\s+appointment\b|\bwithout\s+(?:a\s+)?book(?:ing)?\b/i;
+
+// Affirmative agent commitment to book/assign a time and confirm.
+const AFFIRMATIVE_BOOKING_RE = /\b(?:find\s+a\s+time|get\s+(?:a\s+tech(?:nician)?|someone)\s+out|send\s+(?:an?\s+)?(?:sms|text|email)?\s*confirmation|confirm(?:ation)?\s+within|book\s+(?:you|it|that|the)|schedule\s+(?:you|it|that|the)|put\s+you\s+on\s+(?:the\s+)?schedule|fit\s+you\s+in)\b/i;
+
+/** Map V2 `preferred_time_of_day` into strict hourly ET search bounds; unrecognized values fail closed. */
+function timeOfDayBounds(preferredTimeOfDay) {
+  if (preferredTimeOfDay == null) return TIME_OF_DAY_WINDOWS.any;
+  const key = String(preferredTimeOfDay).trim().toLowerCase();
+  if (!key) return TIME_OF_DAY_WINDOWS.any;
+  return TIME_OF_DAY_WINDOWS[key] || null;
+}
+
+function dateDiffDays(dateFrom, dateTo) {
+  if (!DATE_ONLY_RE.test(String(dateFrom || '')) || !DATE_ONLY_RE.test(String(dateTo || ''))) return null;
+  const fromMs = Date.parse(`${dateFrom}T12:00:00Z`);
+  const toMs = Date.parse(`${dateTo}T12:00:00Z`);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return null;
+  if (new Date(fromMs).toISOString().slice(0, 10) !== dateFrom) return null;
+  if (new Date(toMs).toISOString().slice(0, 10) !== dateTo) return null;
+  return Math.round((toMs - fromMs) / 86400000);
+}
+
+function hasWeekendInRange(dateFrom, dateTo) {
+  const diff = dateDiffDays(dateFrom, dateTo);
+  if (diff == null || diff < 0) return false;
+  const startMs = Date.parse(`${dateFrom}T12:00:00Z`);
+  for (let i = 0; i <= diff; i += 1) {
+    const day = new Date(startMs + i * 86400000).getUTCDay();
+    if (day === 0 || day === 6) return true;
+  }
+  return false;
+}
+
+/** Verify the transcript/notes reflect an affirmative commitment to book rather than a conditional callback. */
+function hasAgentCommitmentToBook(extraction, transcription) {
+  const scheduling = extraction?.scheduling || {};
+  const texts = [
+    String(scheduling.scheduling_notes_raw || ''),
+    String(extraction?.meta?.call_summary || ''),
+    String(transcription || ''),
+  ];
+  if (texts.some((t) => CONDITIONAL_CALLBACK_RE.test(t))) return false;
+  if (scheduling.status === 'confirmed' || scheduling.agent_committed_booking === true) return true;
+  return texts.some((t) => AFFIRMATIVE_BOOKING_RE.test(t));
+}
+
+function isWaivedFlexFlag(flag, { aniPresent, confidenceTrusted, onFileTrust }) {
+  if (flag === 'caller_phone_missing') return aniPresent;
+  if (flag === 'low_extraction_confidence') return confidenceTrusted;
+  if (FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS.has(flag)) return onFileTrust;
+  return false;
+}
+
+function blockingFlagsClearedForFlex(flags, ctx) {
+  const list = Array.isArray(flags) ? flags : [];
+  if (!list.length) return [];
+  const opts = {
+    aniPresent: String(ctx.contactPhone || '').replace(/\D/g, '').length >= 10,
+    onFileTrust: dispatchesToOnFileAddress(ctx.extraction, ctx),
+    confidenceTrusted: Boolean(ctx.failOpen && ctx.knownCustomer && !ctx.knownCustomer.addressOnly),
+  };
+  return list.filter((flag) => !isWaivedFlexFlag(flag, opts));
+}
+
+function hasPositiveAv(addressValidation) {
+  const status = String(addressValidation?.status || '');
+  return Boolean(addressValidation && (status === 'validated_accept' || status === 'corrected') && addressValidation.inServiceArea === true);
+}
+
+function validateFlexRoutingStatus(extraction, routingResult) {
+  const reason = routingResult?.reason;
+  const isRequested = reason === 'not_confirmed' && routingResult?.schedulingStatus === 'requested';
+  const isConfirmedNoTime = reason === 'confirmed_without_start_time';
+  if (!isRequested && !isConfirmedNoTime && reason !== 'triage_flags') {
+    return { ok: false, reason: 'routing_reason_ineligible' };
+  }
+  const scheduling = extraction?.scheduling || {};
+  if (scheduling.status !== 'requested' && scheduling.status !== 'confirmed') {
+    return { ok: false, reason: 'scheduling_status_ineligible' };
+  }
+  if (scheduling.status === 'confirmed' && scheduling.confirmed_start_at) {
+    return { ok: false, reason: 'has_specific_start' };
+  }
+  if (extraction?.consent?.do_not_contact_request === true) {
+    return { ok: false, reason: 'do_not_contact' };
+  }
+  return { ok: true, reason, scheduling };
+}
+
+function validateFlexTrustAndFlags(opts) {
+  const { extraction, routingResult, addressValidation, canonicalRecord, knownCustomer, failOpen, contactPhone } = opts;
+  const remaining = blockingFlagsClearedForFlex(routingResult?.appointmentBlockingFlags, {
+    extraction, addressValidation, canonicalRecord, knownCustomer, failOpen, contactPhone,
+  });
+  if (remaining.length > 0) return { ok: false, reason: 'blocking_flags_present' };
+  const threshold = opts.confidenceThreshold || DEFAULT_CONFIDENCE_THRESHOLD;
+  const confidenceTrusted = Boolean(failOpen && knownCustomer && !knownCustomer.addressOnly);
+  const overall = extraction?.confidence?.overall;
+  if (!confidenceTrusted && (typeof overall !== 'number' || overall < threshold)) {
+    return { ok: false, reason: 'low_confidence' };
+  }
+  const avPositive = hasPositiveAv(addressValidation);
+  const onFileOk = dispatchesToOnFileAddress(extraction, { addressValidation, canonicalRecord, knownCustomer, failOpen });
+  if (!avPositive && !onFileOk) return { ok: false, reason: 'address_not_validated' };
+  return { ok: true, usesOnFileAddress: !avPositive && onFileOk };
+}
+
+function validateFlexDateWindow(scheduling, callDateET) {
+  const dateFrom = scheduling.requested_date_range_start || scheduling.preferred_date || null;
+  const dateTo = scheduling.requested_date_range_end || dateFrom;
+  const diff = dateDiffDays(dateFrom, dateTo);
+  if (diff == null || diff < 0 || diff > MAX_FLEX_RANGE_DAYS) {
+    return { ok: false, reason: 'invalid_or_wide_date_range' };
+  }
+  if (callDateET && DATE_ONLY_RE.test(callDateET) && dateFrom < callDateET) {
+    return { ok: false, reason: 'past_date_range' };
+  }
+  const bounds = timeOfDayBounds(scheduling.preferred_time_of_day);
+  if (!bounds) return { ok: false, reason: 'unsupported_time_of_day' };
+  return { ok: true, dateFrom, dateTo, bounds };
+}
+
+/**
+ * Determine whether a routing-blocked V2 call is eligible for flexible-time auto-dispatch booking.
+ * Returns `{ eligible: true, dateFrom, dateTo, bounds, originalReason, usesOnFileAddress }` or `{ eligible: false, reason }`.
+ */
+function isFlexTimeCallEligible(opts = {}) {
+  if (opts.isMarin) return { eligible: false, reason: 'marin_call' };
+  const routeCheck = validateFlexRoutingStatus(opts.extraction, opts.routingResult);
+  if (!routeCheck.ok) return { eligible: false, reason: routeCheck.reason };
+  const trustCheck = validateFlexTrustAndFlags(opts);
+  if (!trustCheck.ok) return { eligible: false, reason: trustCheck.reason };
+  const dateCheck = validateFlexDateWindow(routeCheck.scheduling, opts.callDateET);
+  if (!dateCheck.ok) return { eligible: false, reason: dateCheck.reason };
+  if (!hasAgentCommitmentToBook(opts.extraction, opts.transcription)) {
+    return { eligible: false, reason: 'no_agent_booking_commitment' };
+  }
+  const fallbackReason = routeCheck.scheduling.status === 'confirmed' ? 'confirmed_without_start_time' : 'not_confirmed';
+  return {
+    eligible: true,
+    dateFrom: dateCheck.dateFrom,
+    dateTo: dateCheck.dateTo,
+    bounds: dateCheck.bounds,
+    originalReason: routeCheck.reason === 'triage_flags' ? fallbackReason : routeCheck.reason,
+    usesOnFileAddress: trustCheck.usesOnFileAddress,
+  };
+}
+
+function normalizeHourWindowStart(raw) {
+  const m = String(raw || '').trim().match(WHOLE_HOUR_RE);
+  return m ? `${m[1]}:00` : null;
+}
+
+function hourEndFromStart(windowStart, rawEnd) {
+  const endNorm = normalizeHourWindowStart(rawEnd);
+  if (endNorm) return endNorm;
+  const startH = Number(windowStart.slice(0, 2));
+  const endH = Math.min(23, startH + 1);
+  return `${String(endH).padStart(2, '0')}:00`;
+}
+
+async function resolveFlexServiceCategory(serviceType, catalogRow, capabilityCategoryFn) {
+  if (typeof capabilityCategoryFn === 'function') {
+    return capabilityCategoryFn({ serviceType, catalogRow });
+  }
+  try {
+    const { categoriesForServices } = require('./technician-capabilities');
+    const [category] = await categoriesForServices(db, [{
+      service_type: serviceType,
+      service_id: catalogRow?.id || null,
+      service_key: catalogRow?.service_key || null,
+      name: catalogRow?.name || serviceType || '',
+    }]);
+    return category || null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadCapabilityChecker(loadCapabilityMapFn, makeCapabilityFnImpl) {
+  try {
+    const useCustom = loadCapabilityMapFn && makeCapabilityFnImpl;
+    const autoDispatch = useCustom ? null : require('./auto-dispatch/index')._internals;
+    const capMap = await (loadCapabilityMapFn || autoDispatch.loadCapabilityMap)();
+    return (makeCapabilityFnImpl || autoDispatch.makeCapabilityFn)(capMap);
+  } catch {
+    return null;
+  }
+}
+
+function slotPassesSameDayBuffer(slotDate, windowStart, todayET, minSameDayMs) {
+  if (slotDate !== todayET) return true;
+  const startDt = parseETDateTime(`${slotDate}T${windowStart}:00`);
+  return !Number.isNaN(startDt.getTime()) && startDt.getTime() >= minSameDayMs;
+}
+
+function slotTechId(candidate) {
+  if (candidate.technician && candidate.technician.id) return candidate.technician.id;
+  return candidate.technician_id || null;
+}
+
+function evaluateCandidateSlot(candidate, ctx) {
+  if (!candidate) return null;
+  const slotDate = String(candidate.date || '').slice(0, 10);
+  if (!DATE_ONLY_RE.test(slotDate) || slotDate < ctx.dateFrom || slotDate > ctx.dateTo) return null;
+  const windowStart = normalizeHourWindowStart(candidate.window_start || candidate.start_time);
+  if (!windowStart) return null;
+  const startHour = Number(windowStart.slice(0, 2));
+  if (startHour < ctx.bounds.dayStartHour || startHour + 1 > ctx.bounds.dayEndHour) return null;
+  if (!slotPassesSameDayBuffer(slotDate, windowStart, ctx.todayET, ctx.minSameDayMs)) return null;
+  const technicianId = slotTechId(candidate);
+  if (technicianId && ctx.category && ctx.capabilityFn(technicianId, ctx.category) === 'deactivated') return null;
+  return {
+    date: slotDate,
+    windowStart,
+    windowEnd: hourEndFromStart(windowStart, candidate.window_end || candidate.end_time),
+    technicianId,
+    rank: candidate.rank ?? 1,
+    score: candidate.score ?? null,
+    dateFrom: ctx.dateFrom,
+    dateTo: ctx.dateTo,
+    preferredTimeOfDay: ctx.bounds.label,
+  };
+}
+
+function validateSelectSlotInputs(opts) {
+  const numLat = Number(opts.lat);
+  const numLng = Number(opts.lng);
+  if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return { error: 'missing_coordinates' };
+  const bounds = timeOfDayBounds(opts.preferredTimeOfDay ?? 'any');
+  if (!bounds) return { error: 'unsupported_time_of_day' };
+  const diff = dateDiffDays(opts.dateFrom, opts.dateTo);
+  if (diff == null || diff < 0 || diff > MAX_FLEX_RANGE_DAYS) return { error: 'invalid_date_range' };
+  return { numLat, numLng, bounds };
+}
+
+/**
+ * Pick the highest-ranked auto-dispatch slot inside `[dateFrom, dateTo]` and `preferredTimeOfDay` bounds,
+ * enforcing whole-hour boundaries, 60-minute same-day ET buffer, and active technician capabilities.
+ */
+async function selectAutoDispatchSlotForFlexCall(opts = {}) {
+  const valid = validateSelectSlotInputs(opts);
+  if (valid.error) return { slot: null, reason: valid.error };
+
+  const capabilityFn = await loadCapabilityChecker(opts.loadCapabilityMapFn, opts.makeCapabilityFnImpl);
+  if (!capabilityFn) return { slot: null, reason: 'capability_load_failed' };
+
+  const category = await resolveFlexServiceCategory(opts.serviceType || null, opts.catalogRow || null, opts.capabilityCategoryFn);
+  const findSlots = opts.findAvailableSlotsFn || require('./scheduling/find-time').findAvailableSlots;
+  const duration = Number(opts.durationMinutes) > 0 ? Number(opts.durationMinutes) : 60;
+  const result = await findSlots({
+    lat: valid.numLat,
+    lng: valid.numLng,
+    durationMinutes: duration,
+    dateFrom: opts.dateFrom,
+    dateTo: opts.dateTo,
+    topN: 10,
+    dayStartHour: valid.bounds.dayStartHour,
+    dayEndHour: valid.bounds.dayEndHour,
+    includeWeekends: hasWeekendInRange(opts.dateFrom, opts.dateTo),
+    serviceType: opts.serviceType || undefined,
+    serviceKey: opts.catalogRow ? opts.catalogRow.service_key : undefined,
+  });
+
+  const now = opts.now || new Date();
+  const evalCtx = {
+    dateFrom: opts.dateFrom,
+    dateTo: opts.dateTo,
+    bounds: valid.bounds,
+    todayET: etDateString(now),
+    minSameDayMs: now.getTime() + SAME_DAY_BUFFER_MS,
+    category,
+    capabilityFn,
+  };
+  const candidates = Array.isArray(result && result.slots) ? result.slots : [];
+  for (const candidate of candidates) {
+    const picked = evaluateCandidateSlot(candidate, evalCtx);
+    if (picked) return { slot: picked, reason: 'selected' };
+  }
+  return { slot: null, reason: 'no_eligible_slot' };
+}
+
+/** Lookup an existing non-cancelled visit created by this call so reprocessing stays idempotent. */
+async function resolveExistingFlexVisit(conn, callId) {
+  if (!conn || !callId) return null;
+  const existing = await conn('scheduled_services')
+    .where({ source_call_log_id: callId })
+    .whereNot('status', 'cancelled')
+    .orderBy('created_at', 'asc')
+    .first('id', 'scheduled_date', 'window_start', 'window_end', 'technician_id');
+  if (!existing || !existing.scheduled_date || !existing.window_start) return null;
+  const dateStr = existing.scheduled_date instanceof Date
+    ? existing.scheduled_date.toISOString().slice(0, 10)
+    : String(existing.scheduled_date).slice(0, 10);
+  const windowStart = normalizeHourWindowStart(existing.window_start) || String(existing.window_start).slice(0, 5);
+  return {
+    id: existing.id,
+    date: dateStr,
+    windowStart,
+    windowEnd: hourEndFromStart(windowStart, existing.window_end),
+    technicianId: existing.technician_id || null,
+    reusedExisting: true,
+  };
+}
+
+function buildFlexTimeNote(flexSlot) {
+  if (!flexSlot) return null;
+  const range = flexSlot.dateTo && flexSlot.dateTo !== flexSlot.dateFrom
+    ? `${flexSlot.dateFrom}..${flexSlot.dateTo}`
+    : flexSlot.dateFrom;
+  return `[AI auto-booked flex window: agreed ${range} (${flexSlot.preferredTimeOfDay}); auto-dispatch picked ${flexSlot.date} ${flexSlot.windowStart}.]`;
+}
+
+async function resolveFlexCoordinates(conn, customerId, resolveLinkage) {
+  if (typeof resolveLinkage === 'function') {
+    try {
+      const linkage = await resolveLinkage();
+      if (linkage?.lat != null && linkage?.lng != null) {
+        return { lat: linkage.lat, lng: linkage.lng };
+      }
+    } catch {
+      // Fall through to on-file customer coordinates.
+    }
+  }
+  if (!customerId) return { lat: null, lng: null };
+  const custGeo = await conn('customers').where({ id: customerId }).first('latitude', 'longitude');
+  return { lat: custGeo?.latitude ?? null, lng: custGeo?.longitude ?? null };
+}
+
+function formatReusedFlexSlot(existing, candidate) {
+  const bounds = candidate && candidate.bounds;
+  return {
+    ...existing,
+    dateFrom: (candidate && candidate.dateFrom) || existing.date,
+    dateTo: (candidate && candidate.dateTo) || existing.date,
+    preferredTimeOfDay: (bounds && bounds.label) || 'any',
+    technicianName: null,
+  };
+}
+
+function flexTimeOfDayPreference(extraction, candidate) {
+  const sched = extraction && extraction.scheduling;
+  const bounds = candidate && candidate.bounds;
+  return (sched && sched.preferred_time_of_day) || (bounds && bounds.label) || 'any';
+}
+
+/**
+ * Resolve an existing call visit or pick an auto-dispatch slot inside the agreed flex window.
+ * Keeps `call-recording-processor.js` orchestration concise and low-complexity.
+ */
+async function prepareFlexBookingForCall(opts = {}) {
+  const conn = opts.conn || db;
+  const existing = await resolveExistingFlexVisit(conn, opts.callId);
+  if (existing) return { ok: true, flexSlot: formatReusedFlexSlot(existing, opts.candidate) };
+  const { lat, lng } = await resolveFlexCoordinates(conn, opts.customerId, opts.resolveLinkage);
+  const catalog = opts.catalogRow || null;
+  const candidate = opts.candidate || {};
+  const picked = await (opts.selectSlotFn || selectAutoDispatchSlotForFlexCall)({
+    lat,
+    lng,
+    durationMinutes: (catalog && catalog.default_duration_minutes) || opts.defaultDurationMinutes || 60,
+    serviceType: opts.serviceType,
+    catalogRow: catalog,
+    dateFrom: candidate.dateFrom,
+    dateTo: candidate.dateTo,
+    preferredTimeOfDay: flexTimeOfDayPreference(opts.extraction, candidate),
+    now: opts.now || new Date(),
+  });
+  if (!picked || !picked.slot) return { ok: false, reason: (picked && picked.reason) || 'no_eligible_slot' };
+  const tech = picked.slot.technicianId
+    ? await conn('technicians').where({ id: picked.slot.technicianId }).first('name')
+    : null;
+  return { ok: true, flexSlot: { ...picked.slot, technicianName: (tech && tech.name) || null } };
+}
+
+module.exports = {
+  MAX_FLEX_RANGE_DAYS,
+  SAME_DAY_BUFFER_MS,
+  timeOfDayBounds,
+  hasWeekendInRange,
+  hasAgentCommitmentToBook,
+  isFlexTimeCallEligible,
+  selectAutoDispatchSlotForFlexCall,
+  resolveExistingFlexVisit,
+  buildFlexTimeNote,
+  prepareFlexBookingForCall,
+};
