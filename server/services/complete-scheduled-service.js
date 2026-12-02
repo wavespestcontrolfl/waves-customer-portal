@@ -3531,6 +3531,22 @@ async function settleHoldAfterUnsuccessfulCloseout(svc, visitOutcome) {
 const payloadProductIds = (products) => (Array.isArray(products) ? products : []).map((p) => p?.productId).filter(Boolean);
 const payloadProductNames = (products) => (Array.isArray(products) ? products : []).map((p) => p?.name || p?.product_name).filter(Boolean);
 
+async function refuseIfActiveStagedHold(lockTrx, serviceId, completionInput) {
+  if (completionInput?.fromStagedCommit) return null;
+  const stagedSvc = require('./staged-service-completion');
+  const activeHold = await stagedSvc.findActiveHoldForService({ knex: lockTrx, scheduledServiceId: serviceId });
+  if (!activeHold) return null;
+  return {
+    action: 'conflict',
+    status: 409,
+    payload: {
+      error: 'This closeout is currently held before sending. Reload to Undo or Send now.',
+      code: 'completion_already_staged',
+      staged: stagedSvc.serializeStagedRow(activeHold),
+    },
+  };
+}
+
 function resolveCompletionEndedAt(packetRecords, packetContext, completionInput) {
   if (packetRecords) return finiteDate(packetContext.completionAt) || new Date();
   return finiteDate(completionInput && completionInput.capturedCompletedAt) || new Date();
@@ -5362,6 +5378,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
             } };
           }
           ownedPacketVisitId = ownedItem ? member.visit_id : null;
+          const holdConflict = await refuseIfActiveStagedHold(lockTrx, svc.id, completionInput);
+          if (holdConflict) return holdConflict;
           const attemptClaim = await CompletionAttempts.claimCompletionAttempt({
             serviceId: svc.id,
             idempotencyKey,

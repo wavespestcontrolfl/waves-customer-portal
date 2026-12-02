@@ -3867,25 +3867,8 @@ router.get('/:serviceId/completion-status', async (req, res) => {
 // services/completion-invoice-candidate.js (shared with the card-expiry
 // exemption so both read the same rows through the same rules).
 
-function callerOwnsActiveHold(req, activeHold) {
-  if (!activeHold) return false;
-  if (req.techRole === 'admin') return true;
-  if (!req.technicianId) return false;
-  return activeHold.technician_id === req.technicianId
-    || activeHold.created_by_technician_id === req.technicianId;
-}
-
 router.post('/:serviceId/complete', async (req, res, next) => {
   try {
-    const stagedSvc = require('../services/staged-service-completion');
-    const activeHold = await stagedSvc.findActiveHoldForService({ scheduledServiceId: req.params.serviceId });
-    if (activeHold && callerOwnsActiveHold(req, activeHold)) {
-      return res.status(409).json({
-        error: 'This closeout is currently held before sending. Reload to Undo or Send now.',
-        code: 'completion_already_staged',
-        staged: stagedSvc.serializeStagedRow(activeHold),
-      });
-    }
     const result = await completeScheduledService({
       serviceId: req.params.serviceId,
       body: req.body,

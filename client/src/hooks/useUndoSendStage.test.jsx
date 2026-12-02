@@ -373,43 +373,73 @@ describe('useUndoSendStage', () => {
     }));
   });
 
-  test('blocks Retry while stageLoading is true and hydrates countdown on 409 completion_already_staged', async () => {
-    const attemptBody = { idempotencyKey: 'k-race', technicianNotes: 'Saved offline' };
-    attemptStore.set('op-race:svc-race', { body: attemptBody, summary: 'Race visit' });
-    const stagedRow = { id: 'stg-live', status: 'pending', sendAfter: '2026-12-02T10:01:00.000Z' };
-    const request = vi.fn(async () => {
-      throw Object.assign(new Error('Held on server'), {
-        status: 409,
-        code: 'completion_already_staged',
-        staged: stagedRow,
+  test('blocks Retry while stageLoading is true and hydrates/polls countdown on 409 completion_already_staged with details', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+    try {
+      const attemptBody = { idempotencyKey: 'k-race', technicianNotes: 'Saved offline' };
+      attemptStore.set('op-race:svc-race', { body: attemptBody, summary: 'Race visit' });
+      const stagedRow = { id: 'stg-live', status: 'pending', sendAfter: '2026-12-02T10:00:05.000Z' };
+      const request = vi.fn(async (url) => {
+        if (url.endsWith('/complete')) {
+          throw Object.assign(new Error('Held on server'), {
+            status: 409,
+            code: 'completion_already_staged',
+            details: { code: 'completion_already_staged', staged: stagedRow },
+          });
+        }
+        if (url.includes('/stage-complete/status')) {
+          return {
+            ok: true,
+            staged: {
+              id: 'stg-live',
+              status: 'committed',
+              serviceRecordId: 'rec-live',
+              result: { success: true, serviceRecordId: 'rec-live', invoiceId: 'inv-live' },
+            },
+          };
+        }
+        return {};
       });
-    });
 
-    const { result, rerender } = renderHook(
-      ({ stageLoading }) => useFastCompleteSubmit({
-        base: '/admin/dispatch/svc-race',
-        request,
-        serviceId: 'svc-race',
-        operatorId: 'op-race',
-        stageLoading,
-      }),
-      { initialProps: { stageLoading: true } },
-    );
+      const { result, rerender } = renderHook(
+        ({ stageLoading }) => useFastCompleteSubmit({
+          base: '/admin/dispatch/svc-race',
+          request,
+          serviceId: 'svc-race',
+          operatorId: 'op-race',
+          stageLoading,
+        }),
+        { initialProps: { stageLoading: true } },
+      );
 
-    await act(async () => {});
-    expect(result.current.stageLoading).toBe(true);
-    await act(async () => {
-      await result.current.retry();
-    });
-    expect(request).not.toHaveBeenCalled();
+      await act(async () => {});
+      expect(result.current.stageLoading).toBe(true);
+      await act(async () => {
+        await result.current.retry();
+      });
+      expect(request).not.toHaveBeenCalled();
 
-    rerender({ stageLoading: false });
-    await act(async () => {
-      await result.current.retry();
-    });
-    expect(request).toHaveBeenCalledTimes(1);
-    expect(result.current.staged?.id).toBe('stg-live');
-    expect(result.current.restored).toBe(false);
+      rerender({ stageLoading: false });
+      await act(async () => {
+        await result.current.retry();
+      });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(result.current.staged?.id).toBe('stg-live');
+      expect(result.current.restored).toBe(false);
+
+      // Even with undoSend=null (recovery-only), active hydrated stage still polls to commit!
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5300);
+      });
+      expect(request).toHaveBeenCalledWith('/admin/dispatch/svc-race/stage-complete/status?stageId=stg-live');
+      expect(result.current.done?.response).toEqual(expect.objectContaining({
+        serviceRecordId: 'rec-live',
+        invoiceId: 'inv-live',
+      }));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

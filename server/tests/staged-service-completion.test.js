@@ -149,7 +149,7 @@ describe('stage-complete dark gate & route validation', () => {
     expect(cancelRes.payload.cancelled).toBe(true);
   });
 
-  test('validates stageId UUID on cancel/flush and fences POST /:serviceId/complete against active holds', async () => {
+  test('validates stageId UUID on cancel/flush and findActiveHoldForService fails closed on DB errors', async () => {
     process.env.GATE_FAST_COMPLETE_UNDO_SEND = 'true';
     const badCancel = await runRouteChain('post', '/:stageCompleteServiceId/stage-complete/cancel', {
       params: { stageCompleteServiceId: VALID_SVC_ID },
@@ -165,29 +165,27 @@ describe('stage-complete dark gate & route validation', () => {
     expect(badFlush.statusCode).toBe(400);
     expect(badFlush.payload.code).toBe('invalid_stage_id');
 
-    const activeRow = {
-      id: VALID_STAGE_ID,
-      scheduled_service_id: VALID_SVC_ID,
-      technician_id: 'tech-1',
-      service_line: 'pest',
-      status: 'pending',
-      send_after: new Date('2026-12-02T15:01:00Z'),
-    };
-    mockDbRef.fn = () => ({
+    const missingTableKnex = () => ({
       where: () => ({
         whereIn: () => ({
-          orderBy: () => ({ first: async () => activeRow }),
+          orderBy: () => ({
+            first: async () => { throw Object.assign(new Error('missing table'), { code: '42P01' }); },
+          }),
         }),
       }),
     });
-    const blockedDirect = await runRouteChain('post', '/:serviceId/complete', {
-      params: { serviceId: VALID_SVC_ID },
-      actor: { techRole: 'technician', technicianId: 'tech-1' },
-      body: { idempotencyKey: 'retry-1' },
+    await expect(stagedService.findActiveHoldForService({ knex: missingTableKnex, scheduledServiceId: VALID_SVC_ID })).resolves.toBeNull();
+
+    const brokenKnex = () => ({
+      where: () => ({
+        whereIn: () => ({
+          orderBy: () => ({
+            first: async () => { throw new Error('statement timeout'); },
+          }),
+        }),
+      }),
     });
-    expect(blockedDirect.statusCode).toBe(409);
-    expect(blockedDirect.payload.code).toBe('completion_already_staged');
-    expect(blockedDirect.payload.staged.id).toBe(VALID_STAGE_ID);
+    await expect(stagedService.findActiveHoldForService({ knex: brokenKnex, scheduledServiceId: VALID_SVC_ID })).rejects.toThrow('statement timeout');
   });
 
   test('returns 404 not_found on malformed UUID when live', async () => {
@@ -337,6 +335,7 @@ describe('stage -> cancel -> flush -> sweep unit lifecycle', () => {
         async first() {
           if (table === 'scheduled_services') return service?.id === filters.id ? service : null;
           if (table === 'technicians') return { id: filters.id, role: 'technician' };
+          if (table === 'service_completion_attempts') return null;
           const hit = chain._filter(dbState.rows)[0];
           return hit ? { ...hit } : null;
         },
@@ -761,6 +760,30 @@ describe('stage -> cancel -> flush -> sweep unit lifecycle', () => {
     expect(dbState.rows[0].status).toBe('failed');
     expect(dbState.rows[0].result_status).toBe(409);
     expect(raiseAlert).toHaveBeenCalledTimes(1);
+  });
+
+  test('stageServiceCompletion refuses 409 service_completion_pending when service_completion_attempts already holds the visit', async () => {
+    const attemptKnex = (table) => ({
+      where: () => ({
+        whereIn: () => ({
+          orderBy: () => ({ first: async () => null }),
+          first: async () => (table === 'service_completion_attempts' ? { id: 'att-1', status: 'pending' } : null),
+        }),
+        first: async () => (table === 'scheduled_services'
+          ? { id: VALID_SVC_ID, status: 'confirmed', technician_id: 'tech-1', service_type: 'Pest' }
+          : null),
+      }),
+    });
+    const res = await stagedService.stageServiceCompletion({
+      knex: attemptKnex,
+      scheduledServiceId: VALID_SVC_ID,
+      actor: { techRole: 'technician', technicianId: 'tech-1' },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Concurrent stage' },
+      idempotencyKey: 'idem-concurrent',
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('service_completion_pending');
   });
 
   test('sweepDueStagedCompletions fails soft when staged_service_completions table does not exist (42P01)', async () => {

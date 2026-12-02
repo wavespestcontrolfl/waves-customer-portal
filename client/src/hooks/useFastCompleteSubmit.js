@@ -448,7 +448,8 @@ export default function useFastCompleteSubmit({
   }, [failure, sheet]);
 
 function hydrateStageConflict(err, scopeRef, scope, storedBody, body, refs, setters, undoStage) {
-  if (err?.code !== 'completion_already_staged' || !err?.staged) return false;
+  const staged = err?.staged || err?.details?.staged || null;
+  if (err?.code !== 'completion_already_staged' || !staged) return false;
   if (!sameScope(scopeRef.current, scope)) return true;
   refs.stagedStoredBodyRef.current = storedBody || refs.persistedBodyRef.current || body;
   refs.pendingBodyRef.current = null;
@@ -457,7 +458,7 @@ function hydrateStageConflict(err, scopeRef, scope, storedBody, body, refs, sett
   setters.setFailure(null);
   setters.setError('');
   setters.setErrorCode('');
-  undoStage.hydrateStaged(err.staged);
+  undoStage.hydrateStaged(staged);
   return true;
 }
 

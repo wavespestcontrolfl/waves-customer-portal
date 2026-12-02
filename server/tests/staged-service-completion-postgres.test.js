@@ -206,4 +206,40 @@ postgres('staged_service_completions against migrated PostgreSQL', () => {
       result: { success: true, serviceRecordId: recordId, invoiceId, customerText: 'Sent!' },
     });
   });
+
+  test('completeScheduledService refuses direct completion when an active hold exists, even after reassignment', async () => {
+    const t0 = new Date('2026-12-02T15:00:00Z');
+    const staged = await stagedService.stageServiceCompletion({
+      knex: trx,
+      scheduledServiceId: serviceId,
+      actor: { techRole: 'technician', technicianId: techId },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Held closeout' },
+      idempotencyKey: 'pg-reassigned-hold',
+      now: t0,
+    });
+    expect(staged.status).toBe(201);
+
+    const newTechId = randomUUID();
+    await trx('technicians').insert({
+      id: newTechId,
+      name: 'Backup Tech',
+      email: `${newTechId}@example.invalid`,
+      role: 'technician',
+      active: true,
+      hire_date: '2026-01-01',
+    });
+    await trx('scheduled_services').where({ id: serviceId }).update({ technician_id: newTechId });
+
+    const { completeScheduledService } = require('../services/complete-scheduled-service');
+    const directRes = await completeScheduledService({
+      serviceId,
+      body: { technicianNotes: 'Direct bypass try' },
+      actor: { techRole: 'technician', technicianId: newTechId },
+      idempotencyKey: 'pg-direct-bypass',
+    });
+    expect(directRes.status).toBe(409);
+    expect(directRes.body.code).toBe('completion_already_staged');
+    expect(directRes.body.staged.id).toBe(staged.body.staged.id);
+  });
 });

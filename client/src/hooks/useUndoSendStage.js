@@ -167,11 +167,7 @@ export default function useUndoSendStage({
 
   // Hydrate an active server-held staged closeout on sheet open/reload.
   useEffect(() => {
-    if (!undoEnabled) {
-      setStaged(null);
-      return;
-    }
-    if (!pendingStage?.id || dismissedIdsRef.current.has(pendingStage.id)) return;
+    if (!undoEnabled || !pendingStage?.id || dismissedIdsRef.current.has(pendingStage.id)) return;
     if (!['pending', 'committing', 'failed'].includes(pendingStage.status)) return;
     if (pendingStage.status === 'failed' && CONFIRMABLE_CODES.has(pendingStage.result?.code)) {
       void handOffConfirmPrompt({
@@ -236,7 +232,7 @@ export default function useUndoSendStage({
   const isActiveHold = isActiveHoldStatus(staged);
   const stagedSendAfter = staged?.sendAfter || null;
   useEffect(() => {
-    if (!undoEnabled || !stagedId || !isActiveHold) return undefined;
+    if (!stagedId || !isActiveHold) return undefined;
 
     const remainingMs = stagedSendAfter
       ? Math.max(0, Date.parse(stagedSendAfter) - Date.now())
@@ -252,7 +248,7 @@ export default function useUndoSendStage({
       clearTimeout(startDelay);
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [undoEnabled, stagedId, isActiveHold, stagedSendAfter, pollStatus]);
+  }, [stagedId, isActiveHold, stagedSendAfter, pollStatus]);
 
   const stageSubmit = useCallback(async ({ body, summary }) => {
     const target = { serviceId: scopeRef.current.serviceId, operatorId: scopeRef.current.operatorId };
@@ -317,6 +313,10 @@ export default function useUndoSendStage({
     }
   }, [base, request, staged, stageBusy, pollStatus, runBeforeCancel]);
 
+function readStagedErrorBody(err) {
+  return err?.staged?.submittedBody || err?.details?.staged?.submittedBody;
+}
+
   const flushStaged = useCallback(async () => {
     if (stageBusy || !staged?.id) return;
     const target = { ...scopeRef.current };
@@ -336,7 +336,7 @@ export default function useUndoSendStage({
         stageId: flushTarget.id,
         code: err?.code,
         message: err?.message,
-        body: err?.staged?.submittedBody,
+        body: readStagedErrorBody(err),
       });
       if (handedOff || !isSamePollScope(scopeRef, target)) return;
       setStageError(err?.message || 'Could not send held closeout right now.');

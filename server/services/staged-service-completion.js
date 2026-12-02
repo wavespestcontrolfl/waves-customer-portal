@@ -307,16 +307,38 @@ async function replayExistingByKey({ knex, scheduledServiceId, idempotencyKey, b
   return { status: 200, body: { ok: true, staged: serializeStagedRow(existing), replayed: true } };
 }
 
-async function stageServiceCompletion({
-  knex = db,
-  scheduledServiceId,
-  actor = {},
-  serviceLine = null,
-  body = {},
-  idempotencyKey = null,
-  now = new Date(),
-} = {}) {
-  const svc = await knex('scheduled_services')
+async function insertOrHandleStageConflict({ trx, scheduledServiceId, insertRow, keyInfo, body }) {
+  try {
+    const inserted = await insertStagedSafe({ knex: trx, insertRow });
+    if (!inserted) {
+      return handleStageConflict({
+        knex: trx,
+        scheduledServiceId,
+        idempotencyKey: keyInfo.key,
+        explicitKey: keyInfo.explicit,
+        body,
+      });
+    }
+    return { status: 201, body: { ok: true, staged: serializeStagedRow(inserted) } };
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      return handleStageConflict({
+        knex: trx,
+        scheduledServiceId,
+        idempotencyKey: keyInfo.key,
+        explicitKey: keyInfo.explicit,
+        body,
+      });
+    }
+    throw err;
+  }
+}
+
+async function runStageInsideTransaction({ trx, scheduledServiceId, actor, serviceLine, body, idempotencyKey, now }) {
+  if (typeof trx.raw === 'function') {
+    await require('./visit-groups').lockStopForRow(trx, scheduledServiceId);
+  }
+  const svc = await trx('scheduled_services')
     .where({ id: scheduledServiceId })
     .first('id', 'status', 'technician_id', 'service_type');
   if (!svc) {
@@ -325,7 +347,7 @@ async function stageServiceCompletion({
   const keyInfo = normalizeStageIdempotencyKey(idempotencyKey, body);
   const replay = keyInfo.explicit
     ? await replayExistingByKey({
-      knex,
+      knex: trx,
       scheduledServiceId,
       idempotencyKey: keyInfo.key,
       body,
@@ -338,34 +360,46 @@ async function stageServiceCompletion({
     return { status: 409, body: { error: `This service is already ${svc.status}.`, code } };
   }
 
+  const liveAttempt = await trx('service_completion_attempts')
+    .where({ service_id: scheduledServiceId })
+    .whereIn('status', ['pending', 'side_effects_pending', 'side_effects_running', 'succeeded'])
+    .first('id', 'status');
+  if (liveAttempt) {
+    const code = liveAttempt.status === 'succeeded' ? 'service_already_completed' : 'service_completion_pending';
+    const error = liveAttempt.status === 'succeeded'
+      ? 'This service is already completed.'
+      : 'Completion already pending for this service.';
+    return { status: 409, body: { error, code } };
+  }
+
   const insertRow = buildStagedInsertRow({
     scheduledServiceId, svc, actor, serviceLine, body, effectiveIdemKey: keyInfo.key, now,
   });
+  return insertOrHandleStageConflict({ trx, scheduledServiceId, insertRow, keyInfo, body });
+}
 
-  try {
-    const inserted = await insertStagedSafe({ knex, insertRow });
-    if (!inserted) {
-      return handleStageConflict({
-        knex,
-        scheduledServiceId,
-        idempotencyKey: keyInfo.key,
-        explicitKey: keyInfo.explicit,
-        body,
-      });
+async function stageServiceCompletion({
+  knex = db,
+  scheduledServiceId,
+  actor = {},
+  serviceLine = null,
+  body = {},
+  idempotencyKey = null,
+  now = new Date(),
+} = {}) {
+  const work = (trx) => runStageInsideTransaction({
+    trx, scheduledServiceId, actor, serviceLine, body, idempotencyKey, now,
+  });
+  if (typeof knex.transaction !== 'function') return work(knex);
+  for (let lockAttempt = 0; lockAttempt < 3; lockAttempt += 1) {
+    try {
+      return await knex.transaction(work);
+    } catch (err) {
+      if (err?.code === 'VISIT_STOP_MOVED' && lockAttempt < 2) continue;
+      throw err;
     }
-    return { status: 201, body: { ok: true, staged: serializeStagedRow(inserted) } };
-  } catch (err) {
-    if (isUniqueViolation(err)) {
-      return handleStageConflict({
-        knex,
-        scheduledServiceId,
-        idempotencyKey: keyInfo.key,
-        explicitKey: keyInfo.explicit,
-        body,
-      });
-    }
-    throw err;
   }
+  return knex.transaction(work);
 }
 
 async function describeUncancelledStage({ knex, scheduledServiceId, stageId }) {
@@ -571,10 +605,12 @@ async function findActiveHoldForService({ knex = db, scheduledServiceId }) {
       .whereIn('status', ['pending', 'committing'])
       .orderBy('created_at', 'desc')
       .first();
-    return row || null;
+    if (!row || (row.status !== 'pending' && row.status !== 'committing')) return null;
+    if (row.scheduled_service_id && row.scheduled_service_id !== scheduledServiceId) return null;
+    return row;
   } catch (err) {
     if (err?.code === '42P01') return null;
-    return null;
+    throw err;
   }
 }
 
@@ -714,6 +750,7 @@ async function commitClaimedRow({
       actor,
       idempotencyKey: payload.idempotencyKey || row.idempotency_key || null,
       capturedCompletedAt: row.captured_completed_at,
+      fromStagedCommit: true,
     });
     return await settleCommitOutcome({ knex, row, result, statusChecker, nowDate, raiseAlert });
   } catch (err) {
