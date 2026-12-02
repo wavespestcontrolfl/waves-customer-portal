@@ -899,6 +899,48 @@ export function nextFormForOfferTiers(form, estimate) {
   }
   return form;
 }
+
+const SILVER_BUNDLE_COMPANION_EXCLUSIONS = [
+  "svcTs",
+  "svcMosquito",
+  "svcTermiteBait",
+  "svcRodentBait",
+  "svcMisting",
+  "svcInjection",
+];
+
+// 1-tap Silver (10% off) companion offer for residential single-service quotes
+// (owner 2026-12-01, pest <-> lawn ladder only; authoritative pricing runs server-side).
+export function silverBundleCompanion(
+  form = {},
+  opts = {},
+) {
+  const ineligible = !opts.isAdmin
+    || opts.moveMode
+    || opts.editMoveEstimate
+    || (opts.editEstimateId && !opts.editMode)
+    || isCommercialEstimateInput(form)
+    || SILVER_BUNDLE_COMPANION_EXCLUSIONS.some((k) => Boolean(form[k]));
+  if (ineligible) return null;
+  if (form.svcPest && !form.svcLawn) {
+    return { addKey: "svcLawn", addLabel: "Lawn Care", buttonLabel: "Add Lawn Care (Silver 10% Bundle)" };
+  }
+  if (form.svcLawn && !form.svcPest) {
+    return { addKey: "svcPest", addLabel: "Pest Control", buttonLabel: "Add Pest Control (Silver 10% Bundle)" };
+  }
+  return null;
+}
+
+export function applySilverBundleOption(form = {}, companion = null) {
+  if (!companion?.addKey) return form;
+  return {
+    ...form,
+    [companion.addKey]: true,
+    showOneTimeOption: false,
+    _autoOneTimeOwned: false,
+    _offerTiersDeclined: false,
+  };
+}
 // The linked member's current services this quote moves up a tier (owner
 // 2026-10-30 option B). The pick keeps the
 // latest list (`offered`) and every service staff unticked for this customer
@@ -4752,12 +4794,13 @@ export default function EstimateToolViewV2({
   }
 
   async function doGenerate(overrides = {}) {
+    const calcForm = overrides.form || form;
     if (editEstimateId && !editMode) return null;
     if (generating) return null;
     // An open scope question blocks pricing (the server refuses it too).
     if (scopeQuestion) return null;
-    const wholeHomeBlock = wholeHomeRegenerateBlock(form, exclusionWholeHomeAvailable)
-      || roofStyleRegenerateBlock(form, exclusionRoofStyleAvailable);
+    const wholeHomeBlock = wholeHomeRegenerateBlock(calcForm, exclusionWholeHomeAvailable)
+      || roofStyleRegenerateBlock(calcForm, exclusionRoofStyleAvailable);
     if (wholeHomeBlock) {
       alert(wholeHomeBlock);
       return null;
@@ -4769,8 +4812,8 @@ export default function EstimateToolViewV2({
     setGenerating(true);
     try {
       const selectedServices = [];
-      if (form.svcLawn) selectedServices.push("LAWN");
-      if (form.svcPest) selectedServices.push("PEST");
+      if (calcForm.svcLawn) selectedServices.push("LAWN");
+      if (calcForm.svcPest) selectedServices.push("PEST");
       if (form.svcTs) selectedServices.push("TREE_SHRUB");
       if (form.svcInjection) selectedServices.push("PALM_INJECTION");
       if (form.svcMosquito) selectedServices.push("MOSQUITO");
@@ -4837,11 +4880,11 @@ export default function EstimateToolViewV2({
         return null;
       }
       const manualDiscount = buildManualDiscountPayload({
-        form: { ...form, manualDiscountType },
+        form: { ...calcForm, manualDiscountType },
         selectedPreset: selectedManualPreset,
         valueOverride: manualDiscountValue,
       });
-      const firstVisitDiscountResolved = resolveOperatorFirstVisitDiscount(form, isAdminOperator);
+      const firstVisitDiscountResolved = resolveOperatorFirstVisitDiscount(calcForm, isAdminOperator);
       if (firstVisitDiscountResolved.invalid) {
         alert("First-visit discount amount must be greater than zero.");
         return null;
@@ -4851,7 +4894,7 @@ export default function EstimateToolViewV2({
         return null;
       }
       const operatorFirstVisitDiscount = firstVisitDiscountResolved.active
-        && hasAnyRecurringServiceSelected(form)
+        && hasAnyRecurringServiceSelected(calcForm)
         ? {
           amount: firstVisitDiscountResolved.amount,
           label: firstVisitDiscountResolved.label,
@@ -4859,10 +4902,10 @@ export default function EstimateToolViewV2({
         }
         : undefined;
       const serviceSpecificDiscounts = buildServiceSpecificDiscountPayloads({
-        form,
+        form: calcForm,
         presets: serviceCreditPresets,
       });
-      const formIsCommercial = isCommercialEstimateInput(form);
+      const formIsCommercial = isCommercialEstimateInput(calcForm);
       // A footprint auto-filled from a suite's business-type default is that
       // same guess, not a measurement: sent as one it would price termite
       // past the unmeasured-building manual quote (Codex #4840 r11 P1). A
@@ -4949,19 +4992,19 @@ export default function EstimateToolViewV2({
       const roachFeeOverrideRaw = String(form.roachFeeOverride ?? "").trim();
       const roachFeeOverride = parsePositiveNumber(form.roachFeeOverride);
       const roachFeeOverrideRelevant =
-        form.svcPest && form.roachModifier && form.roachModifier !== "NONE";
+        calcForm.svcPest && calcForm.roachModifier && calcForm.roachModifier !== "NONE";
       const standaloneRoachFeeOverrideRaw = String(
-        form.standaloneRoachFeeOverride ?? "",
+        calcForm.standaloneRoachFeeOverride ?? "",
       ).trim();
       const standaloneRoachFeeOverride = parsePositiveNumber(
-        form.standaloneRoachFeeOverride,
+        calcForm.standaloneRoachFeeOverride,
       );
       // Duplicate state: recurring pest with REGULAR roach activity makes the
       // translator skip the standalone native branch entirely — a standalone
       // override sent then prices NOTHING, so don't send it (the field is
       // also hidden in this state; codex P2 r2 #3223).
       const standaloneRoachDuplicate =
-        form.svcPest && form.roachModifier === "REGULAR";
+        calcForm.svcPest && calcForm.roachModifier === "REGULAR";
       const standaloneRoachFeeOverrideRelevant =
         form.svcRoach && form.roachType === "REGULAR" && !standaloneRoachDuplicate;
       if (roachFeeOverrideRelevant && roachFeeOverrideRaw && !roachFeeOverride) {
@@ -5020,8 +5063,8 @@ export default function EstimateToolViewV2({
         // it would stamp a suppression-bearing engineRequest onto an
         // ordinary commercial quote and falsely trip the send/accept gate
         // later (codex #3272 r5).
-        ...(form.svcLawn && form.grassType === "st_augustine" && form.bermudaSuppression
-          && !isCommercialEstimateInput(form)
+        ...(calcForm.svcLawn && calcForm.grassType === "st_augustine" && calcForm.bermudaSuppression
+          && !isCommercialEstimateInput(calcForm)
           ? { bermudaSuppression: true }
           : {}),
         pestFreq: parseInt(overrides.pestFreq ?? form.pestFreq, 10) || 4,
@@ -5248,7 +5291,7 @@ export default function EstimateToolViewV2({
       // densities, type) live in buildTurfRequestProfile, SHARED with the
       // stale-imagery /turf-preview effect — edit them there, not here
       // (pre-push P1 #3098).
-      const profile = buildTurfRequestProfile(baseProfile, form);
+      const profile = buildTurfRequestProfile(baseProfile, calcForm);
       // Palm pricing requires an explicit positive integer. The property-level
       // count is used only as a prefill/default; the palmInjection service
       // payload below carries the number of palms treated for this line.
@@ -5350,10 +5393,10 @@ export default function EstimateToolViewV2({
       }
       const hasPricedTurfService =
         !profile.isCommercial &&
-        (form.svcLawn ||
-          form.svcOnetimeLawn ||
-          (form.svcTopdress && !(parseInt(form.topDressArea, 10) > 0)) ||
-          form.svcDethatch);
+        (calcForm.svcLawn ||
+          calcForm.svcOnetimeLawn ||
+          (calcForm.svcTopdress && !(parseInt(calcForm.topDressArea, 10) > 0)) ||
+          calcForm.svcDethatch);
       if (
         hasPricedTurfService &&
         profile.lotSqFt <= 0 &&
@@ -5367,11 +5410,11 @@ export default function EstimateToolViewV2({
       // The save prices a lead-only builder for the lead's own customer (its leadId and typed contact). The
       // preview gets the same three values, outside `options` (those are stored and replayed), so the
       // returning-customer setup fee rule reads the same customer's visits in both. A reopened estimate sends none.
-      const lead = !editMode?.id && form.leadId
-        ? { leadId: form.leadId, customerPhone: form.customerPhone || "", customerEmail: form.customerEmail || "" }
+      const lead = !editMode?.id && calcForm.leadId
+        ? { leadId: calcForm.leadId, customerPhone: calcForm.customerPhone || "", customerEmail: calcForm.customerEmail || "" }
         : undefined;
       const setupFeeWaiver = resolveManualSetupFeeWaiver(
-        form,
+        calcForm,
         { existingCustomerMatch, moveMode, editMoveEstimate },
         isAdminOperator,
       );
@@ -5522,6 +5565,23 @@ export default function EstimateToolViewV2({
     } finally {
       setGenerating(false);
     }
+  }
+
+  async function handleAddSilverBundleOption() {
+    const companion = silverBundleCompanion(form, {
+      isAdmin: isAdminOperator,
+      moveMode,
+      editMoveEstimate,
+      editEstimateId,
+      editMode,
+    });
+    if (!companion || generating) return null;
+    const nextForm = applySilverBundleOption(form, companion);
+    setForm(nextForm);
+    setSavedId(null);
+    setSavedViewUrl(null);
+    estimateVersionRef.current += 1;
+    return doGenerate({ form: nextForm });
   }
 
   // estimateOverride: callers that generate-then-save in one handler pass the
@@ -5989,6 +6049,15 @@ export default function EstimateToolViewV2({
   }
 
   const E = estimate;
+  const silverBundleCandidate = E
+    ? silverBundleCompanion(form, {
+      isAdmin: isAdminOperator,
+      moveMode,
+      editMoveEstimate,
+      editEstimateId,
+      editMode,
+    })
+    : null;
   const commercialDetected = isCommercialEstimateInput(form);
   const R = E?.results || {};
   const lotSqFtForTurf = parseNonNegativeInteger(form.lotSqFt) ?? 0;
@@ -9203,6 +9272,24 @@ export default function EstimateToolViewV2({
                       </span>{" "}
                     </span>{" "}
                   </label>{" "}
+                  {silverBundleCandidate && (
+                    <div className="mb-3 p-3 rounded-xs border-hairline border-zinc-300 bg-white">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-14 text-ink-secondary">
+                          Recalculates server pricing with WaveGuard Silver (10% off) and unlocks Good / Better / Best options before you send.
+                        </div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={generating}
+                          onClick={handleAddSilverBundleOption}
+                          className="shrink-0"
+                        >
+                          {silverBundleCandidate.buttonLabel}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                   {estimate?.offerTiersAvailable === true && (
                     <label className="ui-choice-label flex items-start gap-2 cursor-pointer text-14 text-zinc-900 select-none mb-2">
                       <Checkbox
