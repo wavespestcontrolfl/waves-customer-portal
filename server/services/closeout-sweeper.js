@@ -21,6 +21,7 @@ const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { isAssignable } = require('./technician-eligibility');
+const { INVOICE_BACKED_DISPOSITIONS, deadInvoiceStatuses } = require('./billing-recovery-bill');
 
 const CLOSEOUT_DEDUPE_PREFIX = 'closeout-sweeper';
 const ARRIVAL_WINDOW_MINUTES = 120;
@@ -88,6 +89,8 @@ async function loadUnbilledCompletedVisits(conn, today) {
   const lookbackStart = etDateString(addETDays(new Date(`${today}T12:00:00Z`), -7));
   const rows = await conn('scheduled_services as ss')
     .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+    .leftJoin({ d: 'visit_billing_dispositions' }, 'd.scheduled_service_id', 'ss.id')
+    .leftJoin({ di: 'invoices' }, 'di.id', 'd.invoice_id')
     .where('ss.status', 'completed')
     .whereRaw('ss.scheduled_date::text >= ?', [lookbackStart])
     .whereRaw('ss.scheduled_date::text <= ?', [today])
@@ -100,6 +103,12 @@ async function loadUnbilledCompletedVisits(conn, today) {
     .whereRaw('COALESCE(ss.is_callback, false) = false')
     .whereRaw('COALESCE(ss.followup_included, false) = false')
     .where((q) => q.whereNull('ss.held_at').orWhereNotNull('ss.hold_released_at'))
+    .where(function notSettledByDisposition() {
+      this.whereNull('d.id').orWhere(function staleInvoiceDisposition() {
+        this.whereIn('d.disposition', INVOICE_BACKED_DISPOSITIONS)
+          .where(function deadInvoice() { this.whereNull('di.id').orWhereIn('di.status', deadInvoiceStatuses()); });
+      });
+    })
     .whereNotExists(function hasActiveInvoice() {
       this.select(1)
         .from('invoices as i')
@@ -181,6 +190,32 @@ async function settleOpenCloseoutBells(conn, now) {
   return openRows.length;
 }
 
+async function loadPriorOpenCloseoutBellIds(conn, todayKey) {
+  const rows = await conn('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${CLOSEOUT_DEDUPE_PREFIX}:%`])
+    .whereRaw("metadata->>'dedupeKey' <> ?", [todayKey])
+    .select('id');
+  return (rows || []).map((r) => r.id);
+}
+
+async function closePriorCloseoutBells(conn, priorIds, now) {
+  if (!priorIds.length) return 0;
+  const donePatch = NotificationService._private.doneColumns({
+    by: 'closeout-sweeper',
+    resolution: 'Superseded by newer closeout summary',
+    at: now,
+    keepExisting: true,
+    conn,
+  });
+  await conn('notifications')
+    .whereIn('id', priorIds)
+    .whereNull('done_at')
+    .update(donePatch);
+  return priorIds.length;
+}
+
 async function runCloseoutSweep({ now = new Date(), conn = db } = {}) {
   const today = etDateString(now);
   const [stuckVisits, unbilledVisits] = await Promise.all([
@@ -193,6 +228,8 @@ async function runCloseoutSweep({ now = new Date(), conn = db } = {}) {
     return { skipped: false, stuckCount: 0, unbilledCount: 0, techNotified: 0, alerted: false, closedBells };
   }
 
+  const todayKey = `${CLOSEOUT_DEDUPE_PREFIX}:${today}`;
+  const priorBellIds = await loadPriorOpenCloseoutBellIds(conn, todayKey);
   const techNotified = stuckVisits.length
     ? await notifyTechniciansForStuckStops(conn, stuckVisits, today)
     : 0;
@@ -209,7 +246,7 @@ async function runCloseoutSweep({ now = new Date(), conn = db } = {}) {
     link: '/admin/schedule',
   };
   const notif = await raiseAdminAlert('service', spec, {
-    dedupeKey: `${CLOSEOUT_DEDUPE_PREFIX}:${today}`,
+    dedupeKey: todayKey,
     bell: true,
     refreshOnDedupe: true,
     ringOnRefresh: false,
@@ -220,7 +257,8 @@ async function runCloseoutSweep({ now = new Date(), conn = db } = {}) {
       unbilled_dollars: Math.round(unbilledDollars * 100) / 100,
     },
   });
-  logger.info(`[closeout-sweeper] stuck=${stuckVisits.length} unbilled=${unbilledVisits.length} techNotified=${techNotified}`);
+  const supersededBells = notif && notif.id ? await closePriorCloseoutBells(conn, priorBellIds, now) : 0;
+  logger.info(`[closeout-sweeper] stuck=${stuckVisits.length} unbilled=${unbilledVisits.length} techNotified=${techNotified} superseded=${supersededBells}`);
   return {
     skipped: false,
     stuckCount: stuckVisits.length,

@@ -115,22 +115,38 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     };
 
     let ssQueryIndex = 0;
+    let unbilledQueryChain = null;
+    const notifUpdates = [];
     const conn = Object.assign(
       jest.fn((table) => {
         const t = String(table);
         const chain = {
           leftJoin: jest.fn(() => chain),
-          where: jest.fn(() => chain),
+          where: jest.fn((arg) => {
+            if (typeof arg === 'function') arg.call(chain, chain);
+            return chain;
+          }),
           whereIn: jest.fn(() => chain),
+          orWhereIn: jest.fn(() => chain),
+          orWhere: jest.fn((arg) => {
+            if (typeof arg === 'function') arg.call(chain, chain);
+            return chain;
+          }),
           whereNull: jest.fn(() => chain),
           whereNotNull: jest.fn(() => chain),
+          orWhereNotNull: jest.fn(() => chain),
           whereRaw: jest.fn(() => chain),
           whereNotExists: jest.fn(() => chain),
+          update: jest.fn(async (patch) => {
+            if (t === 'notifications') notifUpdates.push(patch);
+            return 1;
+          }),
           select: jest.fn(async () => {
             if (t.startsWith('scheduled_services')) {
               ssQueryIndex += 1;
               return ssQueryIndex === 1 ? [stuckRow] : [unbilledRow];
             }
+            if (t === 'notifications') return [{ id: 'bell-prior-day' }];
             return [];
           }),
           first: jest.fn(async () => {
@@ -148,6 +164,7 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
             };
           }),
         };
+        if (t.startsWith('scheduled_services') && ssQueryIndex === 1) unbilledQueryChain = chain;
         return chain;
       }),
       { raw: jest.fn((sql) => sql) },
@@ -165,5 +182,14 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     expect(techInserts).toHaveLength(1);
     expect(techInserts[0].type).toBe('closeout_reminder');
     expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(unbilledQueryChain.leftJoin).toHaveBeenCalledWith(
+      { d: 'visit_billing_dispositions' },
+      'd.scheduled_service_id',
+      'ss.id',
+    );
+    expect(notifUpdates).toHaveLength(1);
+    expect(mockNotifyDoneColumns).toHaveBeenCalledWith(expect.objectContaining({
+      resolution: 'Superseded by newer closeout summary',
+    }));
   });
 });

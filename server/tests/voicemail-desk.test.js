@@ -20,7 +20,8 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
     expect(classifyVoicemail({ disposition: 'spam', transcription: 'Hi' })).toBe('spam');
     expect(classifyVoicemail({ transcription: 'Hello we offer SEO services for Google listing' })).toBe('spam');
     expect(classifyVoicemail({ transcription: 'SiteOne Landscape Supply calling about your delivery driver' })).toBe('vendor');
-    expect(classifyVoicemail({ customer_id: 'cust-1', transcription: 'Need to move Friday spray' })).toBe('customer');
+    expect(classifyVoicemail({ customer_id: 'cust-1', customer_pipeline_stage: 'active_customer', transcription: 'Need to move Friday spray' })).toBe('customer');
+    expect(classifyVoicemail({ customer_id: 'cust-lead-1', customer_pipeline_stage: 'new_lead', transcription: 'Called about pest quote' })).toBe('lead');
     expect(classifyVoicemail({ customer_id: null, transcription: 'Hi looking for ant control price in Bradenton' })).toBe('lead');
   });
 
@@ -38,12 +39,22 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
       {
         id: 'call-cust',
         customer_id: 'cust-1',
+        customer_pipeline_stage: 'active_customer',
         from_phone: '+19415550102',
         created_at: '2026-12-01T18:00:00Z', // 1 PM EST
         duration_seconds: 25,
         transcription: 'Checking when my tech comes',
         customer_first_name: 'Pat',
         customer_last_name: 'Test',
+      },
+      {
+        id: 'call-new-lead-profile',
+        customer_id: 'cust-lead-2',
+        customer_pipeline_stage: 'new_lead',
+        from_phone: '+19415550104',
+        created_at: '2026-12-01T14:30:00Z',
+        duration_seconds: 19,
+        transcription: 'Want quote for ants',
       },
       {
         id: 'call-lead',
@@ -78,14 +89,25 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
       },
     ];
 
+    let estQueryChain = null;
     const conn = jest.fn((table) => {
       const t = String(table);
       const chain = {
         leftJoin: jest.fn(() => chain),
-        where: jest.fn(() => chain),
+        where: jest.fn((arg) => {
+          if (typeof arg === 'function') arg(chain);
+          return chain;
+        }),
         whereIn: jest.fn(() => chain),
+        orWhere: jest.fn((arg) => {
+          if (typeof arg === 'function') arg(chain);
+          return chain;
+        }),
+        orWhereIn: jest.fn(() => chain),
+        orWhereRaw: jest.fn(() => chain),
         whereNull: jest.fn(() => chain),
         whereNotNull: jest.fn(() => chain),
+        orWhereNotNull: jest.fn(() => chain),
         whereRaw: jest.fn(() => chain),
         orderBy: jest.fn(() => chain),
         limit: jest.fn(() => chain),
@@ -96,19 +118,26 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
           return [];
         }),
       };
+      if (t.startsWith('estimates')) estQueryChain = chain;
       return chain;
     });
 
     const desk = await listVoicemailDesk({ days: 30, conn });
     expect(desk.summary).toMatchObject({
-      total: 3,
-      lead: 1,
+      total: 4,
+      lead: 2,
       customer: 1,
       vendor: 0,
       spam: 1,
-      unworked_leads: 1,
+      unworked_leads: 2,
       with_draft_quote: 1,
     });
+    expect(estQueryChain.whereRaw).toHaveBeenCalledWith("LOWER(COALESCE(status, '')) = 'draft'");
+    expect(estQueryChain.whereNull).toHaveBeenCalledWith('sent_at');
+    expect(estQueryChain.orWhereRaw).toHaveBeenCalledWith(
+      "estimate_data->'estimatorEngine'->>'callLogId' = ANY(?::text[])",
+      [expect.arrayContaining(['call-lead'])],
+    );
     expect(desk.items[0]).toMatchObject({
       id: 'call-lead',
       category: 'lead',
@@ -118,9 +147,10 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
         open_draft_url: '/admin/estimates?estimateId=est-draft-1',
       },
     });
-    expect(desk.items[1].category).toBe('customer');
-    expect(desk.items[2].category).toBe('spam');
-    expect(desk.byHourET[9]).toMatchObject({ hour_et: 9, total: 1, lead: 1 });
+    expect(desk.items[1].category).toBe('lead');
+    expect(desk.items[2].category).toBe('customer');
+    expect(desk.items[3].category).toBe('spam');
+    expect(desk.byHourET[9]).toMatchObject({ hour_et: 9, total: 2, lead: 2 });
     expect(desk.byHourET[10]).toMatchObject({ hour_et: 10, total: 1, spam: 1 });
     expect(desk.byHourET[13]).toMatchObject({ hour_et: 13, total: 1, customer: 1 });
   });

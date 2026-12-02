@@ -86,4 +86,17 @@ describe('TechNoticeFeed — open visits card', () => {
     expect(card).toHaveTextContent('Visits moved to your schedule');
     expect(card).toHaveTextContent('You now have 12 visits across 9 customers');
   });
+
+  it('renders closeout_reminder from the 6 PM sweeper in the kept nudge slot', async () => {
+    stubFeed([{
+      id: 'n-closeout', type: 'closeout_reminder', created_at: '2026-12-01T23:05:00Z',
+      message: '2 stops still open today — tap to complete or voice-fill.',
+      payload: { kind: 'closeout_reminder', scheduled_date: '2026-12-01', visit_ids: ['v1', 'v2'] },
+    }]);
+    render(<TechNoticeFeed />);
+    await act(async () => { await Promise.resolve(); });
+    const card = await screen.findByTestId('tech-open-visits');
+    expect(card).toHaveTextContent('End-of-day stops still open');
+    expect(card).toHaveTextContent('2 stops still open today');
+  });
 });

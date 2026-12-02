@@ -13,6 +13,7 @@ const db = require('../models/db');
 const { etParts } = require('../utils/datetime-et');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { PRE_CUSTOMER_PIPELINE_STAGES } = require('./booking-contact-linked-handoff');
 
 const SPAM_RE = /\b(seo|google\s+listing|search\s+engine|extended\s+warranty|merchant\s+processing|card\s+services|payroll\s+loan|tax\s+relief|robocall|solar\s+panel|press\s+\d+\s+to\s+be\s+removed)\b/i;
 const VENDOR_RE = /\b(siteone|veseris|univar|syngenta|basf|bayer|supply\s+house|accounts\s+payable|vendor\s+invoice|delivery\s+driver|freight|wholesale)\b/i;
@@ -45,7 +46,10 @@ function classifyVoicemail(row) {
 
   if (disp === 'spam' || cls === 'spam' || meta.is_spam === true || SPAM_RE.test(text)) return 'spam';
   if (cls === 'vendor' || disp === 'vendor' || VENDOR_RE.test(text)) return 'vendor';
-  if (row.customer_id) return 'customer';
+  if (row.customer_id) {
+    const stage = String(row.customer_pipeline_stage || '').trim().toLowerCase();
+    return PRE_CUSTOMER_PIPELINE_STAGES.has(stage) ? 'lead' : 'customer';
+  }
   return 'lead';
 }
 
@@ -130,6 +134,7 @@ async function loadVoicemailCalls(conn, cutoff, safeLimit) {
       'cl.ai_extraction_enriched',
       'c.first_name as customer_first_name',
       'c.last_name as customer_last_name',
+      'c.pipeline_stage as customer_pipeline_stage',
     );
   return (calls || []).filter((r) => !isInternalTestCustomerId(r.customer_id));
 }
@@ -161,9 +166,14 @@ async function loadVoicemailLinks(conn, visibleCalls) {
   const estimates = (estimateIds.length || customerIds.length || callIds.length)
     ? await conn('estimates')
       .whereNull('archived_at')
+      .whereRaw("LOWER(COALESCE(status, '')) = 'draft'")
+      .whereNull('sent_at')
       .where((q) => {
         if (estimateIds.length) q.orWhereIn('id', estimateIds);
         if (customerIds.length) q.orWhereIn('customer_id', customerIds);
+        if (callIds.length) {
+          q.orWhereRaw("estimate_data->'estimatorEngine'->>'callLogId' = ANY(?::text[])", [callIds.map(String)]);
+        }
       })
       .orderBy('created_at', 'desc')
       .select('id', 'customer_id', 'status', 'sent_at', 'annual_total', 'onetime_total', 'estimate_data')
