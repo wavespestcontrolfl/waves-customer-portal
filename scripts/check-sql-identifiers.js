@@ -54,8 +54,10 @@ function parseTableSpec(rawSpec) {
 
 function extractCteNames(text) {
   const ctes = new Set();
-  const cteRe = /\b(?:WITH|,)\s+([a-z_][a-z0-9_]*)\s+AS\s*\(/gi;
-  for (const m of String(text || '').matchAll(cteRe)) ctes.add(m[1]);
+  const sqlCteRe = /\b(?:WITH|,)\s+([a-z_][a-z0-9_]*)\s+AS\s*\(/gi;
+  for (const m of String(text || '').matchAll(sqlCteRe)) ctes.add(m[1]);
+  const knexCteRe = /\.(?:with|withRecursive|withMaterialized|withNotMaterialized)\s*\(\s*['"]([a-z_][a-z0-9_]*)['"]/gi;
+  for (const m of String(text || '').matchAll(knexCteRe)) ctes.add(m[1]);
   return ctes;
 }
 

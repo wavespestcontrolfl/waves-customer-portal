@@ -37,10 +37,12 @@ describe('check-sql-identifiers', () => {
     ]);
   });
 
-  test('skips CTEs, wildcards, dynamic template strings, and migrations/test files', () => {
+  test('skips CTEs (SQL WITH and Knex .with/.withMaterialized), wildcards, dynamic templates, and migrations/tests', () => {
     const cteSrc = [
       'WITH recent_visits AS (SELECT id FROM scheduled_services)',
       "await db('recent_visits as rv').select('rv.*', 'c.id');",
+      "await db.with('owed', owed).from('owed').select('owed.id');",
+      "await db.withMaterialized('ranked', fn).leftJoin('ranked as rk', 'rk.id', 'c.id');",
       "const col = 'scheduled_date';",
       'await db(`scheduled_services`).where(`${col}`, true);',
     ].join('\n');

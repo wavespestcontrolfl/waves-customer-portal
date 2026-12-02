@@ -3,26 +3,22 @@
 /**
  * Pre-push check (Codex lessons Nov 30 Draft #7):
  * When the branch touches an allowlisted public route handler (or a module it
- * directly requires) and adds/removes a GATE_* read, `code: '...'` literal,
- * `res.status(4xx|5xx)`, or `res.json({ ... })` key without touching
- * `docs/public-route-contracts.md`, exit 1 and list the affected files.
+ * directly requires) and changes GATE_* reads, `code: '...'` literals,
+ * `.status(4xx|5xx)` responses, or `.json({ ... })` response keys (including
+ * multiline responses) without updating `docs/public-route-contracts.md`,
+ * exit 1 and list the affected files.
  *
  * Bypass: SKIP_PUBLIC_CONTRACT_CHECK=1 git push
  */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const acorn = require('acorn');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const ALLOWLIST_PATH = path.join(REPO_ROOT, 'server', 'config', 'public-route-allowlist.json');
 const CONTRACTS_DOC = 'docs/public-route-contracts.md';
-
-const CONTRACT_SIGNAL_RE = new RegExp([
-  '\\bGATE_[A-Z0-9_]+\\b',
-  "\\bcode\\s*:\\s*['\"][A-Za-z0-9_:-]+['\"]",
-  '\\.status\\(\\s*[45]\\d\\d\\s*\\)',
-  '\\.json\\(\\s*\\{',
-].join('|'));
+const GATE_RE = /^GATE_[A-Z0-9_]+$/;
 
 function parseArgs(argv) {
   const opts = { base: 'origin/main', head: 'HEAD' };
@@ -77,41 +73,115 @@ function buildPublicSurfaceMap(allowlist, readFileFn, existsFn) {
   return watched;
 }
 
-function parseAddedRemovedDiffLines(diffText) {
-  const byFile = new Map();
-  let current = null;
-  for (const line of String(diffText || '').split('\n')) {
-    if (line.startsWith('+++ ')) {
-      const target = line.slice(4).trim().replace(/^"(.*)"$/, '$1');
-      current = target === '/dev/null' ? null : target.replace(/^b\//, '');
-      if (current && !byFile.has(current)) byFile.set(current, []);
-      continue;
-    }
-    if (!current) continue;
-    if ((line.startsWith('+') && !line.startsWith('+++')) || (line.startsWith('-') && !line.startsWith('---'))) {
-      byFile.get(current).push(line.slice(1));
-    }
+function parseScriptAst(sourceText) {
+  try {
+    return acorn.parse(sourceText, { ecmaVersion: 'latest', sourceType: 'script' });
+  } catch {
+    return acorn.parse(sourceText, { ecmaVersion: 'latest', sourceType: 'module' });
   }
-  return byFile;
 }
 
-function findContractTouchViolations(changedFiles, diffByFile, watchedMap) {
+function walkAst(node, visitor) {
+  if (!node || typeof node !== 'object') return;
+  visitor(node);
+  for (const val of Object.values(node)) {
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        if (item && typeof item.type === 'string') walkAst(item, visitor);
+      }
+    } else if (val && typeof val.type === 'string') {
+      walkAst(val, visitor);
+    }
+  }
+}
+
+function propertyKeyString(key) {
+  if (!key) return null;
+  if (key.type === 'Identifier') return key.name;
+  if (key.type === 'Literal' && key.value !== undefined) return String(key.value);
+  return null;
+}
+
+function collectObjectKeys(objNode, out) {
+  if (!objNode || objNode.type !== 'ObjectExpression') return;
+  for (const prop of objNode.properties || []) {
+    if (prop.type !== 'Property') continue;
+    const name = propertyKeyString(prop.key);
+    if (name) out.add(name);
+    if (prop.value && prop.value.type === 'ObjectExpression') {
+      collectObjectKeys(prop.value, out);
+    }
+  }
+}
+
+function extractContractSnapshot(sourceText) {
+  const snap = { gates: new Set(), statuses: new Set(), codes: new Set(), jsonKeys: new Set() };
+  if (!sourceText) return snap;
+  const ast = parseScriptAst(sourceText);
+  walkAst(ast, (node) => {
+    if (node.type === 'Identifier' && GATE_RE.test(node.name)) snap.gates.add(node.name);
+    if (node.type === 'Literal' && typeof node.value === 'string' && GATE_RE.test(node.value)) snap.gates.add(node.value);
+    if (node.type === 'Property' && propertyKeyString(node.key) === 'code'
+        && node.value && node.value.type === 'Literal' && typeof node.value.value === 'string') {
+      snap.codes.add(node.value.value);
+    }
+    if (node.type === 'CallExpression' && node.callee && node.callee.type === 'MemberExpression') {
+      const method = propertyKeyString(node.callee.property);
+      const arg0 = node.arguments[0];
+      if (method === 'status' && arg0 && arg0.type === 'Literal' && typeof arg0.value === 'number' && arg0.value >= 400 && arg0.value < 600) {
+        snap.statuses.add(String(arg0.value));
+      }
+      if (method === 'json' && arg0 && arg0.type === 'ObjectExpression') {
+        collectObjectKeys(arg0, snap.jsonKeys);
+      }
+    }
+  });
+  return snap;
+}
+
+function setsDiffer(a, b) {
+  if (a.size !== b.size) return true;
+  for (const v of a) if (!b.has(v)) return true;
+  return false;
+}
+
+function diffContractSnapshots(baseSnap, headSnap) {
+  const reasons = [];
+  if (setsDiffer(baseSnap.gates, headSnap.gates)) reasons.push('GATE_* reads changed');
+  if (setsDiffer(baseSnap.statuses, headSnap.statuses)) reasons.push('4xx/5xx status codes changed');
+  if (setsDiffer(baseSnap.codes, headSnap.codes)) reasons.push('error code literals changed');
+  if (setsDiffer(baseSnap.jsonKeys, headSnap.jsonKeys)) reasons.push('.json() response keys changed');
+  return reasons;
+}
+
+function findContractTouchViolations(changedFiles, readBaseFn, readHeadFn, watchedMap) {
   if ((changedFiles || []).includes(CONTRACTS_DOC)) return [];
   const violations = [];
   for (const file of changedFiles || []) {
     const owners = watchedMap.get(file);
     if (!owners) continue;
-    const lines = diffByFile.get(file) || [];
-    const hit = lines.find((l) => CONTRACT_SIGNAL_RE.test(l));
-    if (hit) {
-      violations.push({
-        file,
-        owners: [...owners].sort(),
-        sample: hit.trim().slice(0, 100),
-      });
+    try {
+      const baseSnap = extractContractSnapshot(readBaseFn(file));
+      const headSnap = extractContractSnapshot(readHeadFn(file));
+      const reasons = diffContractSnapshots(baseSnap, headSnap);
+      if (reasons.length > 0) {
+        violations.push({ file, owners: [...owners].sort(), sample: reasons.join(', ') });
+      }
+    } catch (e) {
+      violations.push({ file, owners: [...owners].sort(), sample: `parse failed: ${e.message}` });
     }
   }
   return violations;
+}
+
+function gitShow(rev, file) {
+  try {
+    return execFileSync('git', ['show', `${rev}:${file}`], {
+      cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch {
+    return '';
+  }
 }
 
 function main() {
@@ -127,32 +197,28 @@ function main() {
     return 0;
   }
 
+  let mergeBase;
   let changed;
-  let diffText;
   try {
-    const mergeBase = execFileSync('git', ['merge-base', opts.base, opts.head], {
+    mergeBase = execFileSync('git', ['merge-base', opts.base, opts.head], {
       cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
     changed = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMR', mergeBase, opts.head], {
       cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     }).split('\n').map((s) => s.trim()).filter(Boolean);
-    diffText = execFileSync('git', ['diff', '-U0', '--no-color', '--diff-filter=ACMR', mergeBase, opts.head, '--', 'server/'], {
-      cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
-    });
   } catch (e) {
     console.error(`[public-contract] note: git diff failed (${e.message}) — skipping.`);
     return 0;
   }
 
   const allowlist = JSON.parse(fs.readFileSync(ALLOWLIST_PATH, 'utf8'));
-  const readRel = (rel) => {
-    try { return fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'); } catch { return ''; }
-  };
+  const readHead = (rel) => gitShow(opts.head, rel);
+  const readBase = (rel) => gitShow(mergeBase, rel);
   const existsRel = (rel) => {
     try { return fs.statSync(path.join(REPO_ROOT, rel)).isFile(); } catch { return false; }
   };
-  const watched = buildPublicSurfaceMap(allowlist, readRel, existsRel);
-  const violations = findContractTouchViolations(changed, parseAddedRemovedDiffLines(diffText), watched);
+  const watched = buildPublicSurfaceMap(allowlist, (rel) => readHead(rel) || readBase(rel), existsRel);
+  const violations = findContractTouchViolations(changed, readBase, readHead, watched);
   if (violations.length === 0) {
     console.error('[public-contract] OK: no undocumented public-route contract touches.');
     return 0;
@@ -160,7 +226,7 @@ function main() {
 
   console.error(`[public-contract] BLOCKED: public route contract signals changed without updating ${CONTRACTS_DOC}:`);
   for (const v of violations) {
-    console.error(`[public-contract]   ${v.file} (routes: ${v.owners.join(', ')})  sample: ${v.sample}`);
+    console.error(`[public-contract]   ${v.file} (routes: ${v.owners.join(', ')})  detail: ${v.sample}`);
   }
   console.error(`[public-contract] Update ${CONTRACTS_DOC} in the same PR (or bypass with SKIP_PUBLIC_CONTRACT_CHECK=1).`);
   return 1;
@@ -172,8 +238,8 @@ if (require.main === module) {
 
 module.exports = {
   CONTRACTS_DOC,
-  CONTRACT_SIGNAL_RE,
   buildPublicSurfaceMap,
-  parseAddedRemovedDiffLines,
+  extractContractSnapshot,
+  diffContractSnapshots,
   findContractTouchViolations,
 };
