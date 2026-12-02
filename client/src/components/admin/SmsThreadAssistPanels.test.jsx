@@ -30,7 +30,7 @@ describe('SmsCustomerContextStrip', () => {
             id: 'svc-1',
             scheduledDate: '2026-12-04',
             windowStart: '09:00',
-            windowEnd: '11:00',
+            windowEnd: '09:45',
             serviceType: 'Quarterly Pest',
           },
           openQuote: {
@@ -43,7 +43,7 @@ describe('SmsCustomerContextStrip', () => {
       />,
     );
     const strip = screen.getByTestId('sms-context-strip');
-    expect(strip).toHaveTextContent('Next visit: Fri, Dec 4, 9 AM-11 AM, Quarterly Pest');
+    expect(strip).toHaveTextContent('Next visit: Fri, Dec 4, 9:00–11:00 AM, Quarterly Pest');
     expect(strip).toHaveTextContent('Open quote: Sent $59/mo');
   });
 

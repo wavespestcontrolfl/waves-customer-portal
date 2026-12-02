@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
+import { formatArrivalWindow2h } from '../../lib/arrivalWindowDisplay';
 
 export const EMPTY_THREAD_ASSIST = Object.freeze({ context: null, drafts: [] });
 
@@ -72,23 +73,10 @@ function formatShortDate(dateStr) {
   });
 }
 
-function formatClock(hhmm) {
-  if (!hhmm || typeof hhmm !== 'string') return '';
-  const match = hhmm.match(/^(\d{1,2}):(\d{2})/);
-  if (!match) return hhmm;
-  const h = parseInt(match[1], 10);
-  const m = match[2];
-  const suffix = h >= 12 ? 'PM' : 'AM';
-  const hour12 = h % 12 || 12;
-  return m === '00' ? `${hour12} ${suffix}` : `${hour12}:${m} ${suffix}`;
-}
-
 function formatNextVisitLine(visit) {
   if (!visit) return null;
   const datePart = formatShortDate(visit.scheduledDate);
-  const start = formatClock(visit.windowStart);
-  const end = formatClock(visit.windowEnd);
-  const windowPart = start && end ? `${start}-${end}` : start || '';
+  const windowPart = formatArrivalWindow2h(visit.windowStart, visit.windowEnd);
   const detail = [datePart, windowPart, visit.serviceType].filter(Boolean).join(', ');
   return detail ? `Next visit: ${detail}` : null;
 }
