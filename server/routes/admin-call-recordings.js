@@ -274,6 +274,64 @@ router.post('/live/:id/hold', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// POST /live/:id/book — inline 1-click exact slot or flex-range route booking (Moonshot 2,
+// GATE_CALL_LIVE_COPILOT_ACTIONS). Admin-only, strict 'true' gate, delegates to createScheduleBooking.
+router.post('/live/:id/book', requireAdmin, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Call id must be a UUID' });
+    const { bookLiveCallSlot } = require('../services/live-call-copilot-actions');
+    const result = await bookLiveCallSlot({
+      callId: req.params.id,
+      body: req.body || {},
+      actor: {
+        technicianId: req.technicianId || null,
+        technicianName: req.technician?.name || 'Office',
+      },
+    });
+    return res.status(result.status).json(result.json);
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
+// GET /live/:id/estimate/:estimateId/send-preview — preview open draft quote before live send (Moonshot 2).
+router.get('/live/:id/estimate/:estimateId/send-preview', requireAdmin, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id) || !UUID_RE.test(req.params.estimateId)) {
+      return res.status(400).json({ error: 'Call id and estimate id must be UUIDs' });
+    }
+    const { previewLiveCallEstimate } = require('../services/live-call-copilot-actions');
+    const result = await previewLiveCallEstimate({
+      callId: req.params.id,
+      estimateId: req.params.estimateId,
+    });
+    return res.status(result.status).json(result.json);
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
+// POST /live/:id/estimate/:estimateId/send — deliver verified customer draft quote from live call panel (Moonshot 2).
+router.post('/live/:id/estimate/:estimateId/send', requireAdmin, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id) || !UUID_RE.test(req.params.estimateId)) {
+      return res.status(400).json({ error: 'Call id and estimate id must be UUIDs' });
+    }
+    const { sendLiveCallEstimate } = require('../services/live-call-copilot-actions');
+    const result = await sendLiveCallEstimate({
+      callId: req.params.id,
+      estimateId: req.params.estimateId,
+      body: req.body || {},
+    });
+    return res.status(result.status).json(result.json);
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
 // POST /process/:callSid — process a single recording.
 // force=true (via query or body) bypasses the "already processed" dedup
 // guard so the admin Reprocess button can re-extract on an existing row.
