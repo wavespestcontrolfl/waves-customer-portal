@@ -830,6 +830,51 @@ function deferredRenderedSlotArg(meta) {
   return at && !Number.isNaN(at.getTime()) ? { renderedSlotMs: at.getTime() } : {};
 }
 
+async function defaultLookupLiveServiceSlot(conn, serviceId) {
+  const row = await conn('scheduled_services')
+    .where({ id: serviceId })
+    .first('id', 'scheduled_date', 'window_start', 'status', 'reservation_service_mix', 'visit_id');
+  if (!row) return null;
+  let effectiveStart = row.window_start;
+  if (row.reservation_service_mix) {
+    try {
+      const { arrivalStartForService } = require('./reservation-arrival');
+      effectiveStart = (await arrivalStartForService(conn, row)) || row.window_start;
+    } catch {
+      effectiveStart = row.window_start;
+    }
+  }
+  return { ...row, effective_window_start: effectiveStart };
+}
+
+async function resolveDeferredRenderedSlotArg(meta, { promisedWindowUnknown, conn, lookupServiceSlotFn = null }) {
+  if (meta.is_pick_link || !meta.slot_scheduled_date) return { ok: true, arg: {} };
+  if (!promisedWindowUnknown) return { ok: true, arg: deferredRenderedSlotArg(meta) };
+  // Day-only notices quote only the date (never the hour). If the office
+  // silently moved the visit to another hour on the SAME date overnight, pin
+  // appointmentSendHeld to the live same-day hour rather than the stale queued
+  // hour so MOVE_HOLD does not permanently block a still-valid date notice.
+  const lookup = typeof lookupServiceSlotFn === 'function'
+    ? (id) => lookupServiceSlotFn(id, conn)
+    : (id) => defaultLookupLiveServiceSlot(conn, id);
+  let live;
+  try {
+    live = await lookup(meta.scheduled_service_id);
+  } catch (err) {
+    logger.warn(`[rain-out-batch] deferred day-only slot lookup failed for ${meta.scheduled_service_id}: ${err.message}`);
+    return { ok: false, result: { sent: false, blocked: true, code: 'SLOT_GUARD_LOOKUP_FAILED', retryable: true } };
+  }
+  const liveDate = dateOnlyString(live?.scheduled_date);
+  const expectedDate = dateOnlyString(meta.slot_scheduled_date);
+  if (!live || !RainOut.MOVABLE_STATUSES.includes(String(live.status || '')) || !liveDate || liveDate !== expectedDate) {
+    return { ok: false, result: { sent: false, blocked: true, code: 'SLOT_CHANGED' } };
+  }
+  const liveStart = live.effective_window_start || live.window_start;
+  const hhmm = liveStart ? String(liveStart).slice(0, 5) : '08:00';
+  const at = parseETDateTime(`${liveDate}T${hhmm}`);
+  return { ok: true, arg: at && !Number.isNaN(at.getTime()) ? { renderedSlotMs: at.getTime() } : {} };
+}
+
 function buildReplaySmsMetadata(meta, dayPromise) {
   const out = {
     original_message_type: meta.original_message_type || 'rain_out_moved_v2',
@@ -903,6 +948,7 @@ async function replayDeferredBatchSms(meta, {
   sendFn = sendCustomerMessage,
   conn = db,
   lookupCustomerPhoneFn = null,
+  lookupServiceSlotFn = null,
 } = {}) {
   if (!isInsideBatchTextWindow(now)) {
     return {
@@ -928,6 +974,10 @@ async function replayDeferredBatchSms(meta, {
   if (!verified.ok) return verified.result;
   const dayPromise = promiseMetaOf(meta);
   const promisedWindowUnknown = meta.promised_window_unknown === true || dayPromise.promise_level === 'day';
+  const slotGuard = await resolveDeferredRenderedSlotArg(meta, {
+    promisedWindowUnknown, conn, lookupServiceSlotFn,
+  });
+  if (!slotGuard.ok) return slotGuard.result;
   return sendFn({
     to: verified.toPhone,
     body: meta.message_body,
@@ -937,7 +987,7 @@ async function replayDeferredBatchSms(meta, {
     customerId: meta.customer_id,
     appointmentId: String(meta.scheduled_service_id),
     enforceMoveHold: true,
-    ...deferredRenderedSlotArg(meta),
+    ...slotGuard.arg,
     ...(promisedWindowUnknown ? { promisedWindowUnknown: true } : {}),
     identityTrustLevel: 'phone_matches_customer',
     operatorInitiated: true,

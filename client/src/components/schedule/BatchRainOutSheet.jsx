@@ -103,7 +103,15 @@ function pickTooltip(stop, notifyCustomer) {
   return stop.pickLinkUnavailableReason || 'Not eligible for Pick Link';
 }
 
-function StopSlotBadge({ stop, usePick, notifyCustomer }) {
+function StopSlotBadge({ stop, usePick, notifyCustomer, commitOutcome = null }) {
+  if (commitOutcome && commitOutcome.ok === false && !commitOutcome.skippedCallList) {
+    const detail = commitOutcome.error || commitOutcome.reason || 'move_failed';
+    return (
+      <span className="px-2 py-0.5 rounded bg-red-50 text-red-800 border border-red-200 font-medium">
+        Not moved ({detail})
+      </span>
+    );
+  }
   if (usePick && notifyCustomer) {
     return (
       <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-medium">
@@ -120,7 +128,7 @@ function StopSlotBadge({ stop, usePick, notifyCustomer }) {
   );
 }
 
-function MovableStopRow({ stop, checked, usePick, notifyCustomer, disabled = false, onToggleSelect, onTogglePick }) {
+function MovableStopRow({ stop, checked, usePick, notifyCustomer, disabled = false, commitOutcome = null, onToggleSelect, onTogglePick }) {
   const pickDisabled = disabled || !stop.pickLinkEligible || !checked || !notifyCustomer;
   const pickTitle = pickTooltip(stop, notifyCustomer);
   return (
@@ -133,7 +141,7 @@ function MovableStopRow({ stop, checked, usePick, notifyCustomer, disabled = fal
         </span>
       </label>
       <div className="flex items-center gap-2">
-        <StopSlotBadge stop={stop} usePick={usePick} notifyCustomer={notifyCustomer} />
+        <StopSlotBadge stop={stop} usePick={usePick} notifyCustomer={notifyCustomer} commitOutcome={commitOutcome} />
         <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600">
           {stop.planMoves === 'whole_plan' ? 'Whole plan' : 'This visit'}
         </span>
@@ -208,10 +216,36 @@ function mergeCallLists(previewCallList, commitCallList) {
   return out;
 }
 
-function CommitResultBox({ result }) {
+function FailedStopsBox({ failedStops, stopById }) {
+  if (!failedStops.length) return null;
+  return (
+    <div className="p-3 rounded bg-red-50 border border-red-200 text-xs text-red-900 space-y-1">
+      <div className="font-semibold">
+        Not Moved — Still on Original Route ({failedStops.length} stop{failedStops.length === 1 ? '' : 's'} — reschedule manually):
+      </div>
+      {failedStops.map((item) => {
+        const stop = stopById.get(String(item.id));
+        const label = stop
+          ? `${formatClock(stop.currentWindow?.start)} · ${stop.customerName} (${stop.serviceType})`
+          : `Service ${item.id}`;
+        const detail = item.error || item.reason || 'move_failed';
+        return (
+          <div key={item.id} className="flex flex-wrap justify-between gap-2">
+            <span className="font-medium">{label}</span>
+            <span className="text-red-800">{detail}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function CommitResultBox({ result, preview }) {
   if (!result) return null;
   const attention = Array.isArray(result.needsAttention) ? result.needsAttention : [];
   const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+  const failedStops = (Array.isArray(result.results) ? result.results : []).filter((r) => r && r.ok === false && !r.skippedCallList);
+  const stopById = new Map((preview?.movable || []).map((s) => [String(s.serviceId), s]));
   return (
     <div className="space-y-2">
       <div className="p-3 rounded bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
@@ -223,6 +257,7 @@ function CommitResultBox({ result }) {
         <strong>{result.failedCount}</strong> conflict/error(s).
         {result.outdoorHoldActive ? ' Outdoor self-booking paused for this block.' : ''}
       </div>
+      <FailedStopsBox failedStops={failedStops} stopById={stopById} />
       {warnings.length > 0 && (
         <div className="p-3 rounded bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-1">
           <div className="font-semibold">Schedule Warnings ({warnings.length} — review moved stops):</div>
@@ -250,6 +285,7 @@ function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyC
   const indoorCount = preview.keptIndoor?.length || 0;
   const outsideCount = preview.keptOutsideBlock?.length || 0;
   const mergedCallList = mergeCallLists(preview.callList, result?.callList);
+  const resultById = new Map((result?.results || []).map((r) => [String(r.id), r]));
   return (
     <div className="space-y-4">
       <SafetyBanners preview={preview} notifyCustomer={notifyCustomer} />
@@ -267,6 +303,7 @@ function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyC
                 usePick={Boolean(pickLinkIds[stop.serviceId])}
                 notifyCustomer={notifyCustomer}
                 disabled={submitting}
+                commitOutcome={resultById.get(String(stop.serviceId)) || null}
                 onToggleSelect={toggleSelect}
                 onTogglePick={togglePick}
               />
@@ -300,7 +337,7 @@ function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyC
           Pause online outdoor self-booking for these hours (indoor stays open)
         </label>
       </div>
-      <CommitResultBox result={result} />
+      <CommitResultBox result={result} preview={preview} />
     </div>
   );
 }

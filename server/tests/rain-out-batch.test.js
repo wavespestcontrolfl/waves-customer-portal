@@ -655,6 +655,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       now: AT_0730_ET,
       sendFn,
       lookupCustomerPhoneFn: async () => '+19415551234',
+      lookupServiceSlotFn: async () => ({ scheduled_date: '2026-12-04', window_start: '08:00:00', status: 'rescheduled' }),
     });
     expect(sendFn).toHaveBeenCalledWith(expect.objectContaining({
       promisedWindowUnknown: true,
@@ -2886,5 +2887,54 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       if (prevGate === undefined) delete process.env.GATE_RAINOUT_BATCH_MOVER;
       else process.env.GATE_RAINOUT_BATCH_MOVER = prevGate;
     }
+  });
+
+  test('Codex Round 23: refreshes renderedSlotMs for deferred day-only notices after a same-day hour shift and blocks cross-day shifts', async () => {
+    const baseMeta = {
+      scheduled_service_id: 'svc-r23-day',
+      customer_id: 'cust-1',
+      to_phone: '+19415551234',
+      operator_approved_at: EARLY_MORNING_ET.toISOString(),
+      message_body: 'Waves moved your service to Fri Dec 4 due to rain.',
+      slot_scheduled_date: '2026-12-04',
+      slot_window_start: '08:00',
+      promise_level: 'day',
+      promised_window_unknown: true,
+    };
+    const sendFn = jest.fn(async () => ({ sent: true }));
+
+    // 1. Office silently shifted same-day hour 08:00 -> 14:00 before 07:30 ET replay -> refreshes renderedSlotMs to 14:00 ET
+    const shifted1400Ms = new Date('2026-12-04T19:00:00.000Z').getTime(); // 14:00 EST
+    await RainOutBatch.replayDeferredBatchSms(baseMeta, {
+      now: AT_0730_ET,
+      sendFn,
+      lookupCustomerPhoneFn: async () => '+19415551234',
+      lookupServiceSlotFn: async () => ({ scheduled_date: '2026-12-04', window_start: '14:00:00', status: 'rescheduled' }),
+    });
+    expect(sendFn).toHaveBeenCalledWith(expect.objectContaining({
+      promisedWindowUnknown: true,
+      renderedSlotMs: shifted1400Ms,
+    }));
+
+    // 2. Visit moved to a DIFFERENT date (Dec 5) -> blocked as SLOT_CHANGED without sending
+    sendFn.mockClear();
+    const diffDay = await RainOutBatch.replayDeferredBatchSms(baseMeta, {
+      now: AT_0730_ET,
+      sendFn,
+      lookupCustomerPhoneFn: async () => '+19415551234',
+      lookupServiceSlotFn: async () => ({ scheduled_date: '2026-12-05', window_start: '08:00:00', status: 'rescheduled' }),
+    });
+    expect(sendFn).not.toHaveBeenCalled();
+    expect(diffDay).toMatchObject({ sent: false, blocked: true, code: 'SLOT_CHANGED' });
+
+    // 3. Live slot lookup failure fails closed retryable
+    const errRes = await RainOutBatch.replayDeferredBatchSms(baseMeta, {
+      now: AT_0730_ET,
+      sendFn,
+      lookupCustomerPhoneFn: async () => '+19415551234',
+      lookupServiceSlotFn: async () => { throw new Error('pg timeout'); },
+    });
+    expect(sendFn).not.toHaveBeenCalled();
+    expect(errRes).toMatchObject({ sent: false, blocked: true, code: 'SLOT_GUARD_LOOKUP_FAILED', retryable: true });
   });
 });
