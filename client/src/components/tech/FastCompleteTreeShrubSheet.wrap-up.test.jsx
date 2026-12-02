@@ -101,7 +101,7 @@ describe('wrapUp key in the context', () => {
     const request = makeRequest();
     await openSheet(request);
     expect(screen.getByRole('heading', { name: 'Time on-site' })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Wrap-up' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Wrap-up summary' })).toBeTruthy();
     const body = await complete(request);
     expect(body).toMatchObject(FOUR_FLAGS);
     for (const key of WRAP_UP_KEYS) expect(body).not.toHaveProperty(key);
@@ -111,6 +111,7 @@ describe('wrapUp key in the context', () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
     const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Tree & Shrub' } });
     await openSheet(request);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit wrap-up' }));
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '40' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Increase Exterior (dry-down) by 5 minutes' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Send completion text' }));
@@ -126,7 +127,7 @@ describe('wrapUp key in the context', () => {
   test('a changed Automatic review time stops the first Complete; the second goes', async () => {
     const request = makeRequest({ previews: [PREVIEW, { ...PREVIEW, bucket: 'b2' }] });
     await openSheet(request);
-    await screen.findByRole('heading', { name: 'Wrap-up' });
+    await screen.findByRole('region', { name: 'Wrap-up summary' });
     await waitFor(() => expect(opened(request).some((path) => path.startsWith('/admin/reviews/send-time-preview'))).toBe(true));
     fireEvent.click(screen.getByRole('button', { name: 'Complete tree & shrub' }));
     expect((await screen.findByRole('alert', {}, { timeout: 4000 })).textContent).toMatch(/Submit again to confirm/);
@@ -140,6 +141,7 @@ describe('while the review send time is being re-checked', () => {
   async function startHeldComplete(props = {}) {
     const request = makeRequest({ holdRereads: true });
     await openSheet(request, props);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit wrap-up' }));
     await waitFor(() => expect(opened(request).some((path) => path.startsWith('/admin/reviews/send-time-preview'))).toBe(true));
     fireEvent.click(screen.getByRole('button', { name: 'Complete tree & shrub' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(true));

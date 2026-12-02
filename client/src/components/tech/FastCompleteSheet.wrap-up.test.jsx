@@ -123,8 +123,8 @@ async function openSheet(request, service = SERVICE, props = {}) {
 async function generate(note = NOTE) {
   const box = screen.queryByLabelText('Tell me about the visit');
   if (box) fireEvent.change(box, { target: { value: note } });
-  const rating = screen.queryByRole('button', { name: '3, moderate' });
-  if (rating) fireEvent.click(rating);
+  const activityChoice = screen.queryByRole('button', { name: 'No (All clear)' });
+  if (activityChoice) fireEvent.click(activityChoice);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
@@ -137,6 +137,11 @@ async function send(request) {
   return request.bodies('/complete')[0];
 }
 const wrapUpHeading = () => screen.queryByRole('heading', { name: 'Wrap-up' });
+const wrapUpSummary = () => screen.queryByRole('region', { name: 'Wrap-up summary' });
+const expandWrapUp = async () => {
+  const btn = screen.queryByRole('button', { name: 'Edit wrap-up' });
+  if (btn) fireEvent.click(btn);
+};
 const WRAP_UP_KEYS = ['reviewTiming', 'reviewDelayMinutes', 'reviewScheduledFor', 'timeOnSite', 'reentryExteriorMinutes', 'reentryInteriorMinutes', 'nextVisitAdjustmentNote', 'nextVisitId'];
 const expectToday = (body) => {
   expect(body).toMatchObject({ sendCompletionSms: true, includePayLink: true, requestReview: true });
@@ -152,6 +157,7 @@ describe.each([
     const request = makeRequest({ kind, wrapUp: false });
     await openSheet(request, service);
     await generate();
+    expect(wrapUpSummary()).toBeNull();
     expect(wrapUpHeading()).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Time on-site' })).toBeNull();
     expectToday(await send(request));
@@ -161,10 +167,10 @@ describe.each([
   test('wrapUp key, untouched: the section is on the visit step and the report step with the clock, and the body is the same customer text with no reviewTiming', async () => {
     const request = makeRequest({ kind });
     await openSheet(request, service);
-    expect(wrapUpHeading()).toBeTruthy();
+    expect(wrapUpSummary()).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Time on-site' })).toBeTruthy();
     await generate();
-    expect(wrapUpHeading()).toBeTruthy();
+    expect(wrapUpSummary()).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Time on-site' })).toBeTruthy();
     expectToday(await send(request));
   });
@@ -174,11 +180,13 @@ describe('the recurring pest visit with the Wrap-up on', () => {
   test('choices made on the visit step show on the report step and ride the body', async () => {
     const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Quarterly Pest Control' } });
     await openSheet(request);
+    await expandWrapUp();
     fireEvent.click(await screen.findByRole('checkbox', { name: /Include payment link in the text/ }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'customer_requested' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Needs adjustment?' }));
     fireEvent.change(screen.getByLabelText('Next visit adjustment note'), { target: { value: 'Gate code changed' } });
     await generate();
+    await expandWrapUp();
     expect(screen.getByRole('checkbox', { name: /Include payment link in the text/ }).checked).toBe(false);
     expect(screen.getByLabelText('Review request timing').value).toBe('customer_requested');
     expect(screen.getByLabelText('Next visit adjustment note').value).toBe('Gate code changed');
@@ -193,6 +201,7 @@ describe('the recurring pest visit with the Wrap-up on', () => {
     const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Quarterly Pest Control' } });
     await openSheet(request);
     await generate();
+    await expandWrapUp();
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '40' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Increase Exterior (dry-down) by 5 minutes' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Include payment link in the text/ }));
@@ -211,6 +220,7 @@ describe('the recurring pest visit with the Wrap-up on', () => {
     const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Quarterly Pest Control' } });
     await openSheet(request);
     await generate();
+    await expandWrapUp();
     fireEvent.click(await screen.findByRole('button', { name: 'Needs adjustment?' }));
     fireEvent.change(screen.getByLabelText('Next visit adjustment note'), { target: { value: 'Gate code changed' } });
     const body = await send(request);
@@ -221,6 +231,7 @@ describe('the recurring pest visit with the Wrap-up on', () => {
     const request = makeRequest();
     await openSheet(request);
     await generate();
+    await expandWrapUp();
     const timing = screen.getByLabelText('Review request timing');
     fireEvent.change(timing, { target: { value: 'tomorrow_8' } });
     fireEvent.change(timing, { target: { value: 'auto' } });
@@ -253,6 +264,7 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     const request = makeRequest({ service: RESERVICE_VISIT, wrapUp: false });
     await openSheet(request, RESERVICE_SERVICE);
     await generate();
+    expect(wrapUpSummary()).toBeNull();
     expect(wrapUpHeading()).toBeNull();
     const body = await send(request);
     expect(body).toMatchObject({ sendCompletionSms: true, includePayLink: false, requestReview: false });
@@ -263,7 +275,8 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     const request = makeRequest({ service: { ...RESERVICE_VISIT, estimatedPrice: 95, createInvoiceOnComplete: true } });
     await openSheet(request, { ...RESERVICE_SERVICE, estimatedPrice: 95, createInvoiceOnComplete: true });
     await generate();
-    expect(wrapUpHeading()).toBeTruthy();
+    expect(wrapUpSummary()).toBeTruthy();
+    await expandWrapUp();
     expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
     expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
     const body = await send(request);
@@ -275,6 +288,7 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     const request = makeRequest({ service: RESERVICE_VISIT });
     await openSheet(request, RESERVICE_SERVICE);
     await generate();
+    await expandWrapUp();
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'customer_requested' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Send completion text' }));
     const body = await send(request);
@@ -285,6 +299,7 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     const request = makeRequest({ service: RESERVICE_VISIT });
     await openSheet(request, RESERVICE_SERVICE);
     await generate();
+    await expandWrapUp();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Send review request' }));
     const body = await send(request);
     expect(body).toMatchObject({ sendCompletionSms: true, includePayLink: false, requestReview: false });
@@ -295,7 +310,7 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     const request = makeRequest({ service: { ...REGULAR, isCallback: true } });
     await openSheet(request);
     await generate();
-    expect(wrapUpHeading()).toBeTruthy();
+    expect(wrapUpSummary()).toBeTruthy();
     expect(await send(request)).toMatchObject({ includePayLink: false, requestReview: true, wrapUpReviewAsk: true });
   });
 });
@@ -305,6 +320,7 @@ describe('while the review send time is being re-checked', () => {
     const request = makeRequest({ holdRereads: true });
     await openSheet(request, SERVICE, props);
     await generate();
+    await expandWrapUp();
     await waitFor(() => expect(request.reads(/send-time-preview/).length).toBeGreaterThan(0));
     fireEvent.click(sendButton());
     await waitFor(() => expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(true));
