@@ -1273,5 +1273,72 @@ describe('Codex Round 5 regression (authoritative property measurements on revis
       estimatedDriveMinutes: 36,
       estimatedDirectCost: 160.57,
     });
+
+    const heatSub = generateEstimate({
+      homeSqFt: 2200,
+      footprint: 2200,
+      lotSqFt: 8000,
+      stories: 1,
+      serviceZone: 'A',
+      services: {
+        bedBug: {
+          rooms: 1,
+          method: 'HEAT',
+          equipment: 'SUBCONTRACT',
+          subcontractCost: 1000,
+          severity: 'moderate',
+          prepStatus: 'ready',
+          heatScope: 'ROOMS_ONLY',
+          occupancyType: 'singleFamily',
+        },
+      },
+    });
+    const heatLine = heatSub.lineItems.find((li) => li.service === 'bed_bug');
+    expect(heatLine.subcontractCost).toBe(1000);
+    expect(heatLine.durationLaborReport.visitCount).toBe(2);
+    expect(heatLine.durationLaborReport.estimatedDirectCost).toBe(
+      Math.round((heatLine.durationLaborReport.estimatedLaborCost + heatLine.durationLaborReport.estimatedDriveCost + 1000) * 100) / 100,
+    );
+    expect(heatLine.durationLaborReport.estimatedGrossMargin).toBeLessThan(0.5);
+
+    const hybridSub = generateEstimate({
+      homeSqFt: 2200,
+      footprint: 2200,
+      lotSqFt: 8000,
+      stories: 1,
+      serviceZone: 'A',
+      services: {
+        bedBug: {
+          rooms: 1,
+          method: 'HYBRID',
+          equipment: 'SUBCONTRACT',
+          subcontractCost: 1000,
+          severity: 'moderate',
+          prepStatus: 'ready',
+          heatScope: 'ROOMS_ONLY',
+          occupancyType: 'singleFamily',
+        },
+      },
+    });
+    const hybridLine = hybridSub.lineItems.find((li) => li.service === 'bed_bug');
+    expect(hybridLine.subcontractCost).toBe(1000);
+    expect(hybridLine.durationLaborReport.estimatedDirectCost).toBe(
+      Math.round((hybridLine.durationLaborReport.estimatedLaborCost + hybridLine.durationLaborReport.estimatedDriveCost + 1000) * 100) / 100,
+    );
+
+    const dethatchEst = generateEstimate({
+      homeSqFt: 2200,
+      footprint: 2200,
+      lotSqFt: 8000,
+      lawnSqFt: 5000,
+      stories: 1,
+      serviceZone: 'A',
+      services: { dethatching: { grassType: 'bermuda', cleanupLevel: 'light' } },
+    });
+    const dethatchLine = dethatchEst.lineItems.find((li) => li.service === 'dethatching');
+    expect(dethatchLine.equipmentCost).toBeGreaterThan(0);
+    expect(dethatchLine.durationLaborReport.estimatedDirectCost).toBe(
+      Math.round((dethatchLine.durationLaborReport.estimatedLaborCost + dethatchLine.durationLaborReport.estimatedDriveCost + dethatchLine.materialCost + dethatchLine.equipmentCost) * 100) / 100,
+    );
   });
 });

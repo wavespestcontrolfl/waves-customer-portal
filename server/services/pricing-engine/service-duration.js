@@ -1139,7 +1139,8 @@ function lineEffectiveMaterialCost(item = {}) {
   const direct = nonNegativeNumber(
     item.allocatedProductCost ?? item.allocatedChemicalCost ?? item.productCost ?? item.materialCost ?? item.materialPerVisit,
   );
-  if (direct > 0) return direct;
+  const equipment = nonNegativeNumber(item.equipmentCost);
+  if (direct > 0 || equipment > 0) return Math.round((direct + equipment) * 100) / 100;
   const knobMaterial = positiveNumber(item.gallons) * positiveNumber(item.pricingKnobs?.galCost);
   return knobMaterial > 0 ? Math.round(knobMaterial * 100) / 100 : 0;
 }
@@ -1173,6 +1174,13 @@ function bedBugChemicalPackageMaterial(item, includedVisits, rooms) {
   return Math.round(raw * 100) / 100;
 }
 
+function bedBugSubcontractCost(item) {
+  if (String(item.equipment || '').toUpperCase() !== 'SUBCONTRACT') return 0;
+  return nonNegativeNumber(
+    item.subcontractCost ?? item.extra?.subcontractCost ?? item.treatmentLines?.[0]?.subcontractCost,
+  );
+}
+
 function bedBugPackageDurationInputs(item, firstVisitMinutes, driveMinutes, materialCost) {
   const includedVisits = Math.max(1, Math.round(Number(item.includedVisits ?? item.extra?.includedVisits) || 1));
   const rooms = Math.max(1, Number(item.rooms) || 1);
@@ -1184,7 +1192,9 @@ function bedBugPackageDurationInputs(item, firstVisitMinutes, driveMinutes, mate
     + (hasPostInspection ? 30 : 0);
   const visitCount = includedVisits + (hasPostInspection ? 1 : 0);
   const pkgMaterial = materialCost > 0 ? materialCost : bedBugChemicalPackageMaterial(item, includedVisits, rooms);
-  return { onSiteMinutes: totalOnSite, driveMinutes: driveMinutes * visitCount, materialCost: pkgMaterial, visitCount };
+  const subcontractCost = bedBugSubcontractCost(item);
+  const totalNonLabor = Math.round((pkgMaterial + subcontractCost) * 100) / 100;
+  return { onSiteMinutes: totalOnSite, driveMinutes: driveMinutes * visitCount, materialCost: totalNonLabor, visitCount };
 }
 
 function packageDurationReportInputs(item, firstVisitMinutes, driveMinutes) {
