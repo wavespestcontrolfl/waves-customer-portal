@@ -266,6 +266,11 @@ function hasInvoiceLevelDiscount(invoiceMeta) {
   return sub != null && sub > 0 && tot != null && tot < sub;
 }
 
+function isAddonInvoiceLine(item = {}) {
+  const kind = String(item.type || item.kind || '').trim().toLowerCase();
+  return kind === 'addon' || item.is_addon === true || item.isAddon === true || item.addon_id != null;
+}
+
 function collectCleanInvoiceEntries(invoiceLineItems) {
   let strippedSetupFee = false;
   let strippedCardFee = false;
@@ -273,7 +278,7 @@ function collectCleanInvoiceEntries(invoiceLineItems) {
   for (const item of invoiceLineItems) {
     if (!item || typeof item !== 'object') continue;
     const flags = isFeeOrAdjustmentLine(item);
-    if (lineHasDiscountOrCredit(item, flags)) return null;
+    if (lineHasDiscountOrCredit(item, flags) || isAddonInvoiceLine(item)) return null;
     strippedSetupFee = strippedSetupFee || flags.isSetup;
     strippedCardFee = strippedCardFee || flags.isCardFee;
     if (flags.skip) continue;
@@ -282,11 +287,30 @@ function collectCleanInvoiceEntries(invoiceLineItems) {
   return { remaining, strippedSetupFee, strippedCardFee };
 }
 
+function invoiceSourceMatchesTarget(invoiceSourceContext, target) {
+  if (!invoiceSourceContext || (!invoiceSourceContext.serviceKey && !invoiceSourceContext.serviceType)) {
+    return true;
+  }
+  const srcIdentity = lineIdentity({
+    serviceKey: invoiceSourceContext.serviceKey,
+    serviceType: invoiceSourceContext.serviceType,
+    recurringPattern: invoiceSourceContext.recurringPattern,
+    is_recurring: invoiceSourceContext.isRecurring,
+  });
+  if (srcIdentity.family && srcIdentity.family !== target.family) return false;
+  if (srcIdentity.cadence && srcIdentity.cadence !== target.cadence) return false;
+  if (target.requireExactServiceKey && target.serviceKey && srcIdentity.serviceKey && srcIdentity.serviceKey !== target.serviceKey) {
+    return false;
+  }
+  return true;
+}
+
 function extractBasePriceFromInvoice(invoiceLineItems = [], target, invoiceSourceContext = null, invoiceMeta = null) {
   if (!Array.isArray(invoiceLineItems) || !invoiceLineItems.length || !target?.family || !target?.cadence) return null;
   if (hasInvoiceLevelDiscount(invoiceMeta)) return null;
+  if (!invoiceSourceMatchesTarget(invoiceSourceContext, target)) return null;
   const parsed = collectCleanInvoiceEntries(invoiceLineItems);
-  if (!parsed) return null;
+  if (!parsed || parsed.remaining.length !== 1) return null;
   const matched = parsed.remaining.filter((entry) => identityMatchesTarget(lineIdentity(entry.item, invoiceSourceContext), target));
   if (matched.length !== 1) return null;
   const matchedAmt = money(matched[0].amount);
@@ -361,11 +385,12 @@ function acceptedEstimateProof(est, visit, serviceIndex) {
     { ...visit, service_key_snapshot: visit.service_key_snapshot || visit.service_key || null },
     lines,
   );
+  if (match.status === 'ambiguous') return { blocked: true };
   if (match.status !== 'matched' || !match.line) return null;
   const quote = acceptedPricing(match.line, estimateDiscountContext(est));
   const unitMatches = visit.is_recurring === true ? quote?.unit === 'application' : quote?.unit === 'one_time';
-  if (unitMatches && money(quote?.amount) === 0) return { explicitZero: true };
-  if (!isQuoteUnitAllowed(quote, match.line, visit.is_recurring)) return null;
+  if (unitMatches && money(quote?.amount) === 0) return { blocked: true, explicitZero: true };
+  if (!isQuoteUnitAllowed(quote, match.line, visit.is_recurring)) return { blocked: true };
   const feeFlags = estimateFeeFlags(est);
   return {
     amount: money(quote.amount),
@@ -466,46 +491,50 @@ function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById,
     const linked = custEsts.find((e) => String(e.id) === linkedEstId && propertyMatches(visit, e, addr));
     if (!linked) return { blocked: true };
     const estProof = acceptedEstimateProof(linked, visit, serviceIndex);
-    if (!estProof || estProof.explicitZero) return { blocked: true };
+    if (!estProof || estProof.blocked) return { blocked: true };
     return { proof: estProof, proofId: linked.id };
   }
 
   const estPool = custEsts.filter((e) => propertyMatches(visit, e, addr));
   for (const est of estPool) {
     const estProof = acceptedEstimateProof(est, visit, serviceIndex);
-    if (estProof?.explicitZero) return { blocked: true };
+    if (estProof?.blocked) return { blocked: true };
     if (estProof) return { proof: estProof, proofId: est.id };
   }
   return null;
 }
 
-function resolveInvoiceProofForVisit(visit, custInvoices, custProps, addr, serviceIndex = null) {
+function extractInvoiceProof(inv, visit, serviceIndex = null) {
   const serviceKey = visit.service_key || visit.service_key_snapshot;
   const visitFamily = serviceFamilyOf(serviceKey, visit.service_type);
   const visitCadence = cadenceOf(`${serviceKey || ''} ${visit.service_type || ''}`, visit.recurring_pattern, visit.is_recurring);
   const requireExactServiceKey = catalogFamilyHasMultipleProducts(serviceIndex?.rows, visitFamily, visitCadence);
+  return extractProvenBasePrice({
+    invoiceLineItems: parseJson(inv.line_items, []),
+    serviceKey,
+    serviceType: visit.service_type,
+    recurringPattern: visit.recurring_pattern,
+    isRecurring: visit.is_recurring,
+    requireExactServiceKey,
+    invoiceSourceContext: {
+      serviceKey: inv.src_service_key || inv.src_catalog_service_key || null,
+      serviceType: inv.src_service_type || null,
+      recurringPattern: inv.src_recurring_pattern || null,
+      isRecurring: inv.src_is_recurring ?? null,
+    },
+    invoiceMeta: {
+      discountAmount: inv.discount_amount,
+      subtotal: inv.subtotal,
+      total: inv.total,
+    },
+  });
+}
+
+function resolveInvoiceProofForVisit(visit, custInvoices, custProps, addr, serviceIndex = null) {
   for (const inv of custInvoices) {
     if (!invoiceMatchesVisitProperty(visit, inv, custProps, addr)) continue;
-    const proof = extractProvenBasePrice({
-      invoiceLineItems: parseJson(inv.line_items, []),
-      serviceKey,
-      serviceType: visit.service_type,
-      recurringPattern: visit.recurring_pattern,
-      isRecurring: visit.is_recurring,
-      requireExactServiceKey,
-      invoiceSourceContext: {
-        serviceKey: inv.src_service_key || inv.src_catalog_service_key || null,
-        serviceType: inv.src_service_type || null,
-        recurringPattern: inv.src_recurring_pattern || null,
-        isRecurring: inv.src_is_recurring ?? null,
-      },
-      invoiceMeta: {
-        discountAmount: inv.discount_amount,
-        subtotal: inv.subtotal,
-        total: inv.total,
-      },
-    });
-    if (proof) return { proof, proofId: inv.id };
+    const proof = extractInvoiceProof(inv, visit, serviceIndex);
+    if (proof) return { proof, proofId: inv.id, sourceInvoice: inv };
   }
   return null;
 }
@@ -745,21 +774,30 @@ async function runIntegrityPhase3Scan({ runId = null, database = db, now = new D
   };
 }
 
-async function lockVisitNoWait(trx, visitId) {
+const VISIT_LOCK_COLUMNS = [
+  'id', 'customer_id', 'property_id', 'service_id', 'service_type', 'service_key_snapshot',
+  'source_estimate_id', 'recurring_parent_id', 'is_recurring', 'recurring_pattern', 'scheduled_date', 'status',
+  'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+  'estimated_price', 'primary_line_price',
+  'line_discount_id', 'line_discount_type', 'line_discount_name', 'line_discount_amount', 'line_discount_dollars',
+  'discount_id', 'discount_type', 'discount_name', 'discount_amount', 'discount_dollars',
+  'is_callback', 'followup_included', 'prepaid_at', 'prepaid_amount', 'annual_prepay_term_id',
+];
+const ESTIMATE_LOCK_COLUMNS = [
+  'id', 'customer_id', 'property_id', 'status', 'address', 'estimate_data',
+  'monthly_total', 'annual_total', 'onetime_total', 'waveguard_tier',
+];
+const INVOICE_LOCK_COLUMNS = [
+  'id', 'customer_id', 'status', 'archived_at', 'line_items', 'discount_amount', 'subtotal', 'total',
+];
+
+async function lockRowNoWait(trx, { table, id, lockMode = 'forUpdate', columns }) {
   try {
-    const exec = (conn) => conn('scheduled_services')
-      .where({ id: visitId })
-      .forUpdate()
+    const exec = (conn) => conn(table)
+      .where({ id })
+      [lockMode]()
       .noWait()
-      .first(
-        'id', 'customer_id', 'property_id', 'service_id', 'service_type', 'service_key_snapshot',
-        'source_estimate_id', 'recurring_parent_id', 'is_recurring', 'recurring_pattern', 'scheduled_date', 'status',
-        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
-        'estimated_price', 'primary_line_price',
-        'line_discount_id', 'line_discount_type', 'line_discount_name', 'line_discount_amount', 'line_discount_dollars',
-        'discount_id', 'discount_type', 'discount_name', 'discount_amount', 'discount_dollars',
-        'is_callback', 'followup_included', 'prepaid_at', 'prepaid_amount', 'annual_prepay_term_id',
-      );
+      .first(...columns);
     return typeof trx.transaction === 'function'
       ? await trx.transaction((sp) => exec(sp))
       : await exec(trx);
@@ -767,6 +805,59 @@ async function lockVisitNoWait(trx, visitId) {
     if (err && err.code === '55P03') return { __locked: true };
     throw err;
   }
+}
+
+async function revalidateLockedEstimateProof(trx, { proofId, visit, serviceIndex, addr, targetPrice }) {
+  const lockedEst = await lockRowNoWait(trx, {
+    table: 'estimates',
+    id: proofId,
+    lockMode: 'forShare',
+    columns: ESTIMATE_LOCK_COLUMNS,
+  });
+  if (lockedEst?.__locked) return 'skipped';
+  if (!lockedEst || String(lockedEst.status || '').toLowerCase() !== 'accepted') return 'stale';
+  if (String(lockedEst.customer_id) !== String(visit.customer_id) || !propertyMatches(visit, lockedEst, addr)) {
+    return 'stale';
+  }
+  const rechecked = acceptedEstimateProof(lockedEst, visit, serviceIndex);
+  if (!rechecked || rechecked.blocked || Math.round(money(rechecked.amount) * 100) !== Math.round(targetPrice * 100)) {
+    return 'stale';
+  }
+  return 'valid';
+}
+
+async function revalidateLockedInvoiceProof(trx, { resolved, visit, serviceIndex, targetPrice }) {
+  const lockedInv = await lockRowNoWait(trx, {
+    table: 'invoices',
+    id: resolved.proofId,
+    lockMode: 'forShare',
+    columns: INVOICE_LOCK_COLUMNS,
+  });
+  if (lockedInv?.__locked) return 'skipped';
+  if (!lockedInv || lockedInv.archived_at || String(lockedInv.status || '').toLowerCase() !== 'paid') return 'stale';
+  if (String(lockedInv.customer_id) !== String(visit.customer_id)) return 'stale';
+  const liveInv = { ...(resolved.sourceInvoice || {}), ...lockedInv };
+  const rechecked = extractInvoiceProof(liveInv, visit, serviceIndex);
+  if (!rechecked || Math.round(money(rechecked.amount) * 100) !== Math.round(targetPrice * 100)) {
+    return 'stale';
+  }
+  return 'valid';
+}
+
+async function lockAndRevalidateResolvedProof(trx, { resolved, visit, serviceIndex, addr, targetPrice }) {
+  if (resolved.proof.proof_source === 'accepted_estimate') {
+    return revalidateLockedEstimateProof(trx, {
+      proofId: resolved.proofId,
+      visit,
+      serviceIndex,
+      addr,
+      targetPrice,
+    });
+  }
+  if (resolved.proof.proof_source === 'prior_paid_invoice') {
+    return revalidateLockedInvoiceProof(trx, { resolved, visit, serviceIndex, targetPrice });
+  }
+  return 'stale';
 }
 
 async function markProposalOutcome(trx, { proposal, status, reviewerId }) {
@@ -864,7 +955,7 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
 }
 
 async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurrent, targetPrice, today) {
-  if (!isVisitBasicEligible(visit, proposal, expectedCurrent, today)) return false;
+  if (!isVisitBasicEligible(visit, proposal, expectedCurrent, today)) return 'stale';
   const [customer, existingInvoice, paidAddon, coveredIds] = await Promise.all([
     trx('customers').where({ id: visit.customer_id }).first(
       'id', 'active', 'deleted_at', 'churned_at', 'billing_mode', 'waveguard_tier', 'monthly_rate',
@@ -882,27 +973,36 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
       .first('id'),
     findCoveredVisitIds(trx, [visit]),
   ]);
-  if (!isCustomerEligibleForPriceFix(customer) || existingInvoice || paidAddon || coveredIds.has(String(visit.id))) return false;
+  if (!isCustomerEligibleForPriceFix(customer) || existingInvoice || paidAddon || coveredIds.has(String(visit.id))) return 'stale';
 
   const { catalog, estimates, paidInvoices, activeProps, parentById } = await fetchPriceProofBundleUnderLock(trx, visit);
   const evidence = parseJson(proposal.evidence, {});
-  if (!isRecordedProofStillLive(evidence, estimates, paidInvoices)) return false;
+  if (!isRecordedProofStillLive(evidence, estimates, paidInvoices)) return 'stale';
   const { indexServicesForSchedule } = require('../../routes/admin-customers')._private;
   const svcMatch = visit.service_id ? catalog.find((r) => String(r.id) === String(visit.service_id)) : null;
+  const visitWithKey = { ...visit, service_key: visit.service_key_snapshot || svcMatch?.service_key || null };
+  const addr = customerAddressForVisit(visit, customer);
+  const serviceIndex = indexServicesForSchedule(catalog);
   const resolved = resolveVisitPriceProof(
-    { ...visit, service_key: visit.service_key_snapshot || svcMatch?.service_key || null },
+    visitWithKey,
     buildVisitIndexByCustomer(estimates || []),
     buildVisitIndexByCustomer(paidInvoices || []),
     buildVisitIndexByCustomer(activeProps || []),
-    indexServicesForSchedule(catalog),
-    { parentById, customerAddr: customerAddressForVisit(visit, customer) },
+    serviceIndex,
+    { parentById, customerAddr: addr },
   );
   if (!resolved || Math.round(money(resolved.proof.amount) * 100) !== Math.round(targetPrice * 100)) {
-    return false;
+    return 'stale';
   }
-  if (evidence.proof_source && resolved.proof.proof_source !== evidence.proof_source) return false;
-  if (evidence.proof_id && String(resolved.proofId) !== String(evidence.proof_id)) return false;
-  return true;
+  if (evidence.proof_source && resolved.proof.proof_source !== evidence.proof_source) return 'stale';
+  if (evidence.proof_id && String(resolved.proofId) !== String(evidence.proof_id)) return 'stale';
+  return lockAndRevalidateResolvedProof(trx, {
+    resolved,
+    visit: visitWithKey,
+    serviceIndex,
+    addr,
+    targetPrice,
+  });
 }
 
 async function applyIntegrityPriceFixProposal({ trx, proposal, reviewerId, now = new Date() }) {
@@ -918,11 +1018,16 @@ async function applyIntegrityPriceFixProposal({ trx, proposal, reviewerId, now =
     return { outcome: 'stale', proposal: staleRow };
   }
 
-  const visit = await lockVisitNoWait(trx, proposal.resource_id);
+  const visit = await lockRowNoWait(trx, {
+    table: 'scheduled_services',
+    id: proposal.resource_id,
+    lockMode: 'forUpdate',
+    columns: VISIT_LOCK_COLUMNS,
+  });
   if (visit && visit.__locked) return { outcome: 'skipped', proposal };
 
   const livePrice = visit ? money(visit.estimated_price) : null;
-  const stillValid = await isPriceFixStillValidUnderLock(
+  const validationState = await isPriceFixStillValidUnderLock(
     trx,
     visit,
     proposal,
@@ -930,7 +1035,8 @@ async function applyIntegrityPriceFixProposal({ trx, proposal, reviewerId, now =
     targetPrice,
     etDateString(now),
   );
-  if (!stillValid) {
+  if (validationState === 'skipped') return { outcome: 'skipped', proposal };
+  if (validationState !== 'valid') {
     const [staleRow] = await markProposalOutcome(trx, { proposal, status: 'stale', reviewerId });
     return { outcome: 'stale', proposal: staleRow };
   }

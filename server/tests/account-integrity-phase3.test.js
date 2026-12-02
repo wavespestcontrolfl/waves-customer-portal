@@ -47,10 +47,17 @@ const { _private: { KINDS } } = require('../services/admin-alert-buttons');
 const NotificationService = require('../services/notification-service');
 
 function makeChain(rows = [], firstRow = undefined) {
+  let filteredRows = rows;
+  const resolveFirst = () => (firstRow !== undefined ? firstRow : filteredRows[0] || null);
   const chain = {
     join: jest.fn(() => chain),
     leftJoin: jest.fn(() => chain),
-    where: jest.fn(() => chain),
+    where: jest.fn((arg) => {
+      if (arg && typeof arg === 'object' && Object.prototype.hasOwnProperty.call(arg, 'id')) {
+        filteredRows = rows.filter((r) => r && String(r.id) === String(arg.id));
+      }
+      return chain;
+    }),
     whereIn: jest.fn(() => chain),
     whereNot: jest.fn(() => chain),
     whereNotIn: jest.fn(() => chain),
@@ -70,11 +77,11 @@ function makeChain(rows = [], firstRow = undefined) {
     })),
     forUpdate: jest.fn(() => chain),
     noWait: jest.fn(() => chain),
-    select: jest.fn(async () => rows),
+    select: jest.fn(async () => filteredRows),
     count: jest.fn(() => chain),
-    first: jest.fn(async () => (firstRow !== undefined ? firstRow : rows[0] || null)),
+    first: jest.fn(async () => resolveFirst()),
     update: jest.fn(() => ({
-      returning: jest.fn(async () => (Array.isArray(rows) && rows.length ? rows : [{ id: 'updated-1' }])),
+      returning: jest.fn(async () => (Array.isArray(filteredRows) && filteredRows.length ? filteredRows : [{ id: 'updated-1' }])),
     })),
   };
   return chain;
@@ -584,6 +591,51 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         stripped_card_fee: false,
       });
 
+      const bundledAddonMosquito = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [
+          { description: 'Quarterly Pest Control', amount: 95 },
+          { type: 'addon', description: 'Seasonal Mosquito Control', amount: 75 },
+        ],
+        serviceKey: 'mosquito_seasonal',
+        serviceType: 'Mosquito Control',
+        recurringPattern: 'seasonal_feb_oct',
+      });
+      expect(bundledAddonMosquito).toBeNull();
+
+      const bundledAddonPest = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [
+          { description: 'Quarterly Pest Control', amount: 95 },
+          { type: 'addon', description: 'Seasonal Mosquito Control', amount: 75 },
+        ],
+        serviceKey: 'pest_control_quarterly',
+        serviceType: 'Pest Control',
+        recurringPattern: 'quarterly',
+      });
+      expect(bundledAddonPest).toBeNull();
+
+      const standaloneAddonInvoice = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [
+          { type: 'addon', is_addon: true, description: 'Seasonal Mosquito Control', amount: 75 },
+        ],
+        serviceKey: 'mosquito_seasonal',
+        serviceType: 'Mosquito Control',
+        recurringPattern: 'seasonal_feb_oct',
+      });
+      expect(standaloneAddonInvoice).toBeNull();
+
+      const mismatchedSourceVisitFamily = integrityPhase3.extractProvenBasePrice({
+        invoiceLineItems: [{ description: 'Seasonal Mosquito Control', amount: 75 }],
+        serviceKey: 'mosquito_seasonal',
+        serviceType: 'Mosquito Control',
+        recurringPattern: 'seasonal_feb_oct',
+        invoiceSourceContext: {
+          serviceKey: 'pest_control_quarterly',
+          serviceType: 'Pest Control',
+          recurringPattern: 'quarterly',
+        },
+      });
+      expect(mismatchedSourceVisitFamily).toBeNull();
+
       const { buildIdempotencyKey: realBuildKey } = jest.requireActual('../services/data-hygiene/proposal-store');
       const keyNullBefore = realBuildKey({
         rule_id: integrityPhase3.RULE_PRICE_FIX,
@@ -633,6 +685,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         id: 'est-disc-1',
         customer_id: 'c1',
         property_id: 'prop-1',
+        status: 'accepted',
         waveguard_tier: 'Silver',
         annual_total: 323,
         monthly_total: 0,
@@ -977,6 +1030,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         id: 'est-new',
         customer_id: 'c4',
         property_id: 'prop-4',
+        status: 'accepted',
         estimate_data: {
           result: {
             recurring: {
@@ -997,6 +1051,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         id: 'est-old',
         customer_id: 'c4',
         property_id: 'prop-4',
+        status: 'accepted',
         estimate_data: {
           result: {
             recurring: {
@@ -1474,6 +1529,106 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         now: new Date('2026-12-02T14:00:00Z'),
       });
       expect(proofBindRes.outcome).toBe('stale');
+
+      mockUpsertProposal.mockClear();
+      const unlinkedNewerAmbigVisit = {
+        ...visit1,
+        id: 'v-unlinked-ambig',
+        customer_id: 'c10',
+        property_id: 'prop-10',
+        source_estimate_id: null,
+      };
+      const newerAmbigUnlinkedEst = {
+        ...ambiguousEstimate,
+        id: 'est-unlinked-new-ambig',
+        customer_id: 'c10',
+        property_id: 'prop-10',
+        status: 'accepted',
+      };
+      const olderCleanUnlinkedEst = {
+        id: 'est-unlinked-old-clean',
+        customer_id: 'c10',
+        property_id: 'prop-10',
+        status: 'accepted',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'pest_control_quarterly',
+                name: 'Quarterly Pest Control',
+                visitsPerYear: 4,
+                perApp: 95,
+                annualBeforeDiscount: 380,
+                annualAfterDiscount: 380,
+                frequency: 'quarterly',
+              }],
+            },
+          },
+        },
+      };
+      const olderCleanUnlinkedInv = {
+        id: 'inv-unlinked-old-clean',
+        customer_id: 'c10',
+        property_id: 'prop-10',
+        status: 'paid',
+        discount_amount: 0,
+        subtotal: 95,
+        total: 95,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 95 }],
+      };
+      const unlinkedAmbigScanDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([unlinkedNewerAmbigVisit]);
+        if (table === 'estimates') return makeChain([newerAmbigUnlinkedEst, olderCleanUnlinkedEst]);
+        if (table === 'invoices as pi') return makeChain([olderCleanUnlinkedInv]);
+        if (table === 'customer_properties') return makeChain([{ id: 'prop-10', customer_id: 'c10' }]);
+        if (table === 'services') return makeChain(catalog);
+        return makeChain([]);
+      });
+      const unlinkedAmbigScan = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-unlinked-ambig',
+        database: unlinkedAmbigScanDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(unlinkedAmbigScan.created).toBe(0);
+      expect(mockUpsertProposal).not.toHaveBeenCalled();
+
+      const unlinkedAmbigTrx = Object.assign(
+        jest.fn((table) => {
+          if (table === 'scheduled_services') {
+            return {
+              where: jest.fn(() => ({
+                forUpdate: jest.fn(() => ({
+                  noWait: jest.fn(() => ({ first: jest.fn(async () => unlinkedNewerAmbigVisit) })),
+                })),
+              })),
+            };
+          }
+          if (table === 'customers') return makeChain([], { id: 'c10', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+          if (table === 'invoices as inv' || table === 'scheduled_service_addons') return makeChain([], null);
+          if (table === 'invoices as pi' || table === 'invoices') return makeChain([olderCleanUnlinkedInv]);
+          if (table === 'estimates') return makeChain([newerAmbigUnlinkedEst, olderCleanUnlinkedEst]);
+          if (table === 'customer_properties') return makeChain([{ id: 'prop-10', customer_id: 'c10' }]);
+          if (table === 'services') return makeChain(catalog);
+          if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p-unlinked-ambig', status: 'stale' }]);
+          return makeChain([]);
+        }),
+        { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(unlinkedAmbigTrx) },
+      );
+      const unlinkedAmbigApply = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: unlinkedAmbigTrx,
+        proposal: {
+          id: 'p-unlinked-ambig',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-unlinked-ambig',
+          scope_id: 'c10',
+          current_value: null,
+          proposed_value: 95,
+          evidence: { proof_source: 'prior_paid_invoice', proof_id: 'inv-unlinked-old-clean', property_id: 'prop-10' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(unlinkedAmbigApply.outcome).toBe('stale');
     });
 
     it('refuses price-fix apply when gate is off and applies cleanly when gate is on and unbilled', async () => {
@@ -1497,7 +1652,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         customerRow = { id: 'c1', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' },
         invoiceExists = null,
         addonExists = null,
-        paidInvoices = [{ id: 'inv-proof-1', customer_id: 'c1', property_id: 'prop-1', line_items: [{ description: 'Quarterly Pest Control', amount: 95 }] }],
+        paidInvoices = [{ id: 'inv-proof-1', customer_id: 'c1', property_id: 'prop-1', status: 'paid', line_items: [{ description: 'Quarterly Pest Control', amount: 95 }] }],
         estimates = [],
         activeProps = [{ id: 'prop-1', customer_id: 'c1' }],
       } = {}) => {
@@ -1518,7 +1673,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
             if (table === 'customers') return makeChain([], customerRow);
             if (table === 'invoices as inv') return makeChain(invoiceExists ? [invoiceExists] : [], invoiceExists);
             if (table === 'scheduled_service_addons') return makeChain(addonExists ? [addonExists] : [], addonExists);
-            if (table === 'invoices as pi') return makeChain(paidInvoices);
+            if (table === 'invoices as pi' || table === 'invoices') return makeChain(paidInvoices);
             if (table === 'estimates') return makeChain(estimates);
             if (table === 'customer_properties') return makeChain(activeProps);
             if (table === 'services') return makeChain([], null);
@@ -1691,6 +1846,217 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
 
       expect(res.outcome).toBe('stale');
       expect(mockAuditHygieneProposalApply).not.toHaveBeenCalled();
+    });
+
+    it('acquires FOR SHARE NOWAIT on selected evidence rows and handles concurrent refund or lock contention', async () => {
+      process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS = 'true';
+      const visitRow = {
+        id: 'v-lock',
+        customer_id: 'c1',
+        property_id: 'prop-1',
+        service_type: 'Pest Control',
+        service_key_snapshot: 'pest_control_quarterly',
+        recurring_pattern: 'quarterly',
+        is_recurring: true,
+        scheduled_date: '2099-12-15',
+        status: 'pending',
+        estimated_price: null,
+        is_callback: false,
+        followup_included: false,
+        prepaid_at: null,
+        prepaid_amount: 0,
+        annual_prepay_term_id: null,
+      };
+      const paidInvRow = {
+        id: 'inv-lock-1',
+        customer_id: 'c1',
+        property_id: 'prop-1',
+        status: 'paid',
+        archived_at: null,
+        discount_amount: 0,
+        subtotal: 95,
+        total: 95,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 95 }],
+      };
+      const estRow = {
+        id: 'est-lock-1',
+        customer_id: 'c1',
+        property_id: 'prop-1',
+        status: 'accepted',
+        waveguard_tier: 'Silver',
+        estimate_data: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'pest_control_quarterly',
+                name: 'Quarterly Pest Control',
+                visitsPerYear: 4,
+                perApp: 95,
+                annualBeforeDiscount: 380,
+                annualAfterDiscount: 380,
+                frequency: 'quarterly',
+              }],
+            },
+          },
+        },
+      };
+
+      const buildEvidenceLockTrx = ({ mode = 'valid-invoice', evidenceTable = 'invoices' }) => {
+        const visitUpdate = jest.fn(async () => 1);
+        const proposalUpdate = jest.fn(() => ({
+          returning: jest.fn(async () => [{ id: 'p-lock', status: mode === 'refunded' ? 'stale' : 'approved' }]),
+        }));
+        const forShareSpy = jest.fn();
+        const noWaitSpy = jest.fn();
+        const buildLockChain = (resultOrErr) => ({
+          where: jest.fn(() => ({
+            forShare: jest.fn(() => {
+              forShareSpy();
+              return {
+                noWait: jest.fn(() => {
+                  noWaitSpy();
+                  return {
+                    first: jest.fn(async () => {
+                      if (resultOrErr instanceof Error) throw resultOrErr;
+                      return resultOrErr;
+                    }),
+                  };
+                }),
+              };
+            }),
+          })),
+        });
+        const trx = Object.assign(
+          jest.fn((table) => {
+            if (table === 'scheduled_services') {
+              return {
+                where: jest.fn(() => ({
+                  forUpdate: jest.fn(() => ({
+                    noWait: jest.fn(() => ({
+                      first: jest.fn(async () => ({
+                        ...visitRow,
+                        source_estimate_id: evidenceTable === 'estimates' ? 'est-lock-1' : null,
+                      })),
+                    })),
+                  })),
+                  update: visitUpdate,
+                })),
+              };
+            }
+            if (table === 'customers') return makeChain([], { id: 'c1', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit' });
+            if (table === 'invoices as inv' || table === 'scheduled_service_addons') return makeChain([], null);
+            if (table === 'invoices as pi') return makeChain(evidenceTable === 'invoices' ? [paidInvRow] : []);
+            if (table === 'invoices') {
+              if (mode === 'locked') return buildLockChain(Object.assign(new Error('could not obtain lock on row'), { code: '55P03' }));
+              if (mode === 'refunded') return buildLockChain({ ...paidInvRow, status: 'refunded' });
+              return buildLockChain(paidInvRow);
+            }
+            if (table === 'estimates') {
+              if (evidenceTable === 'estimates') {
+                return {
+                  where: jest.fn((cond) => {
+                    if (cond && cond.id === 'est-lock-1') {
+                      return buildLockChain(
+                        mode === 'locked'
+                          ? Object.assign(new Error('could not obtain lock on row'), { code: '55P03' })
+                          : estRow,
+                      ).where(cond);
+                    }
+                    return makeChain([estRow]).where(cond);
+                  }),
+                };
+              }
+              return makeChain([]);
+            }
+            if (table === 'customer_properties') return makeChain([{ id: 'prop-1', customer_id: 'c1' }]);
+            if (table === 'services') return makeChain([]);
+            if (table === 'data_hygiene_proposals') {
+              const chain = makeChain([{ id: 'p-lock', status: mode === 'refunded' ? 'stale' : 'approved' }]);
+              chain.update = proposalUpdate;
+              return chain;
+            }
+            return makeChain([]);
+          }),
+          { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(trx) },
+        );
+        return { trx, visitUpdate, proposalUpdate, forShareSpy, noWaitSpy };
+      };
+
+      const validInv = buildEvidenceLockTrx({ mode: 'valid-invoice', evidenceTable: 'invoices' });
+      const validInvRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: validInv.trx,
+        proposal: {
+          id: 'p-lock',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-lock',
+          scope_id: 'c1',
+          current_value: null,
+          proposed_value: 95,
+          evidence: { proof_source: 'prior_paid_invoice', proof_id: 'inv-lock-1', property_id: 'prop-1' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(validInvRes.outcome).toBe('applied');
+      expect(validInv.forShareSpy).toHaveBeenCalledTimes(1);
+      expect(validInv.noWaitSpy).toHaveBeenCalledTimes(1);
+
+      const validEst = buildEvidenceLockTrx({ mode: 'valid-estimate', evidenceTable: 'estimates' });
+      const validEstRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: validEst.trx,
+        proposal: {
+          id: 'p-lock',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-lock',
+          scope_id: 'c1',
+          current_value: null,
+          proposed_value: 95,
+          evidence: { proof_source: 'accepted_estimate', proof_id: 'est-lock-1', property_id: 'prop-1' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(validEstRes.outcome).toBe('applied');
+      expect(validEst.forShareSpy).toHaveBeenCalledTimes(1);
+      expect(validEst.noWaitSpy).toHaveBeenCalledTimes(1);
+
+      const refundedInv = buildEvidenceLockTrx({ mode: 'refunded', evidenceTable: 'invoices' });
+      const refundedInvRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: refundedInv.trx,
+        proposal: {
+          id: 'p-lock',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-lock',
+          scope_id: 'c1',
+          current_value: null,
+          proposed_value: 95,
+          evidence: { proof_source: 'prior_paid_invoice', proof_id: 'inv-lock-1', property_id: 'prop-1' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(refundedInvRes.outcome).toBe('stale');
+      expect(refundedInv.visitUpdate).not.toHaveBeenCalled();
+      expect(refundedInv.proposalUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: 'stale' }));
+
+      const lockedInv = buildEvidenceLockTrx({ mode: 'locked', evidenceTable: 'invoices' });
+      const lockedInvRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: lockedInv.trx,
+        proposal: {
+          id: 'p-lock',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-lock',
+          scope_id: 'c1',
+          current_value: null,
+          proposed_value: 95,
+          evidence: { proof_source: 'prior_paid_invoice', proof_id: 'inv-lock-1', property_id: 'prop-1' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(lockedInvRes.outcome).toBe('skipped');
+      expect(lockedInv.visitUpdate).not.toHaveBeenCalled();
+      expect(lockedInv.proposalUpdate).not.toHaveBeenCalled();
     });
   });
 });
