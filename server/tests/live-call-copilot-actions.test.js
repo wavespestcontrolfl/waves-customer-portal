@@ -15,8 +15,9 @@ const CUST_ID = '33333333-3333-4333-8333-333333333333';
 const PROP_ID = '44444444-4444-4444-8444-444444444444';
 
 const CATALOG = [
-  { id: 'svc-1', service_key: 'one_time_pest', name: 'One-Time Pest Control Service', short_name: 'One-Time Pest', default_duration_minutes: 60 },
-  { id: 'svc-2', service_key: 'lawn_inspection', name: 'Waves Assessment', short_name: 'Waves Assessment', default_duration_minutes: 45 },
+  { id: 'svc-1', service_key: 'one_time_pest', name: 'One-Time Pest Control Service', short_name: 'One-Time Pest', billing_type: 'one_time', default_duration_minutes: 60 },
+  { id: 'svc-2', service_key: 'lawn_inspection', name: 'Waves Assessment', short_name: 'Waves Assessment', billing_type: 'one_time', default_duration_minutes: 45 },
+  { id: 'svc-3', service_key: 'quarterly_pest', name: 'Quarterly Pest Control', short_name: 'Quarterly Pest', billing_type: 'recurring', default_duration_minutes: 60 },
 ];
 
 function makeFakeConn({
@@ -33,6 +34,7 @@ function makeFakeConn({
   customer = { id: CUST_ID, first_name: 'Casey', last_name: 'Sample', phone: '+19415550101', email: 'casey@example.com', property_type: 'residential', waveguard_tier: null, address_line1: '123 Maplewood Rd', city: 'Bradenton', zip: '34202', latitude: 27.49, longitude: -82.57 },
   properties = [{ id: PROP_ID, address_line1: '123 Maplewood Rd', city: 'Bradenton', zip: '34202', latitude: 27.49, longitude: -82.57 }],
   utterances = [],
+  existingBooking = null,
   estimate = { id: EST_ID, customer_id: CUST_ID, customer_phone: '+19415550101', status: 'draft' },
 } = {}) {
   return jest.fn((table) => {
@@ -40,6 +42,7 @@ function makeFakeConn({
       where: () => chain,
       whereNull: () => chain,
       whereNot: () => chain,
+      whereRaw: () => chain,
       orderBy: () => chain,
       limit: () => chain,
       select: () => {
@@ -50,6 +53,7 @@ function makeFakeConn({
       first: () => {
         if (table === 'call_log') return Promise.resolve(call);
         if (table === 'customers') return Promise.resolve(customer);
+        if (table === 'scheduled_services') return Promise.resolve(existingBooking);
         if (table === 'estimates') return Promise.resolve(estimate);
         return Promise.resolve(null);
       },
@@ -273,12 +277,98 @@ describe('bookLiveCallSlot', () => {
       deps: baseDeps,
     });
     expect(badSvcRes.status).toBe(400);
+
+    const recurringRes = await bookLiveCallSlot({
+      callId: CALL_ID,
+      conn: makeFakeConn(),
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'Quarterly Pest Control' },
+      deps: baseDeps,
+    });
+    expect(recurringRes.status).toBe(400);
+  });
+
+  test('ignores spoofed windowEnd on exact slot, stamps internalNotes idempotency ref, returns booked_slot, and replays flex retry without double-booking', async () => {
+    const createScheduleBookingFn = jest.fn(async () => ({
+      status: 201,
+      json: { id: 'svc-created-2', appointments: [{ id: 'svc-created-2', date: '2026-12-03', confirmation: true }] },
+    }));
+    const exactRes = await bookLiveCallSlot({
+      callId: CALL_ID,
+      actor,
+      conn: makeFakeConn(),
+      body: {
+        date: '2026-12-03',
+        windowStart: '10:00',
+        windowEnd: '17:00',
+        idempotencyKey: 'livecall-11111111-slot-abc',
+        serviceType: 'Waves Assessment',
+      },
+      deps: { actionsEnabledFn: () => true, loadCatalogFn: async () => CATALOG, createScheduleBookingFn, now },
+    });
+    expect(exactRes.status).toBe(201);
+    expect(exactRes.json.booked_slot).toEqual({
+      date: '2026-12-03',
+      window_start: '10:00',
+      window_end: '10:45',
+      technician_id: null,
+    });
+    expect(createScheduleBookingFn).toHaveBeenCalledWith(expect.objectContaining({
+      body: expect.objectContaining({
+        windowEnd: '10:45',
+        internalNotes: '[live-call-ref:livecall-11111111-slot-abc]',
+      }),
+    }));
+
+    const selectFlexSlotFn = jest.fn();
+    const createOnRetryFn = jest.fn();
+    const replayRes = await bookLiveCallSlot({
+      callId: CALL_ID,
+      actor,
+      conn: makeFakeConn({
+        existingBooking: {
+          id: 'svc-existing-9',
+          scheduled_date: '2026-12-04',
+          window_start: '13:00',
+          window_end: '14:00',
+          technician_id: 'tech-2',
+        },
+      }),
+      body: {
+        flexMode: true,
+        dateFrom: '2026-12-02',
+        dateTo: '2026-12-04',
+        preferredTimeOfDay: 'any',
+        idempotencyKey: 'livecall-11111111-flex-xyz',
+        serviceType: 'One-Time Pest Control Service',
+      },
+      deps: {
+        actionsEnabledFn: () => true,
+        loadCatalogFn: async () => CATALOG,
+        selectFlexSlotFn,
+        createScheduleBookingFn: createOnRetryFn,
+        now,
+      },
+    });
+    expect(replayRes.status).toBe(200);
+    expect(replayRes.json).toEqual({
+      id: 'svc-existing-9',
+      replayed: true,
+      appointments: [{ id: 'svc-existing-9', date: '2026-12-04', confirmation: false }],
+      booked_slot: {
+        date: '2026-12-04',
+        window_start: '13:00',
+        window_end: '14:00',
+        technician_id: 'tech-2',
+      },
+    });
+    expect(selectFlexSlotFn).not.toHaveBeenCalled();
+    expect(createOnRetryFn).not.toHaveBeenCalled();
   });
 });
 
 describe('previewLiveCallEstimate & sendLiveCallEstimate', () => {
   const now = new Date('2026-12-02T14:00:00.000Z');
-  test('blocks cross-customer estimate IDOR (403) and delegates owned estimate preview/send cleanly', async () => {
+  test('blocks cross-customer estimate IDOR (403), non-draft estimates (409), missing preview versions (400), and delegates valid send cleanly', async () => {
     const estimateSendPreviewFn = jest.fn(async () => ({ status: 200, json: { id: EST_ID, customerEmail: 'casey@example.com' } }));
     const sendEstimateFn = jest.fn(async () => ({ status: 200, json: { sent: true, emailSent: true } }));
 
@@ -290,6 +380,24 @@ describe('previewLiveCallEstimate & sendLiveCallEstimate', () => {
     });
     expect(idorPreview.status).toBe(403);
     expect(estimateSendPreviewFn).not.toHaveBeenCalled();
+
+    const nonDraftPreview = await previewLiveCallEstimate({
+      callId: CALL_ID,
+      estimateId: EST_ID,
+      conn: makeFakeConn({ estimate: { id: EST_ID, customer_id: CUST_ID, status: 'sent' } }),
+      deps: { actionsEnabledFn: () => true, estimateSendPreviewFn, now },
+    });
+    expect(nonDraftPreview.status).toBe(409);
+
+    const missingVersionsSend = await sendLiveCallEstimate({
+      callId: CALL_ID,
+      estimateId: EST_ID,
+      body: { sendMethod: 'email' },
+      conn: makeFakeConn(),
+      deps: { actionsEnabledFn: () => true, sendEstimateFn, now },
+    });
+    expect(missingVersionsSend.status).toBe(400);
+    expect(sendEstimateFn).not.toHaveBeenCalled();
 
     const okPreview = await previewLiveCallEstimate({
       callId: CALL_ID,

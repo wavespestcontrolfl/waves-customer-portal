@@ -442,13 +442,16 @@ function SlotBookControls({ call, slotOptions, canInlineBook, onSelectSlot }) {
   )));
 }
 
+const firstNonEmpty = (...vals) => vals.find(Boolean) || "";
+
 function extractCommittedSlot(json, fallbackDate = "", fallbackWindowStart = "") {
-  const appt = (Array.isArray(json?.appointments) && json.appointments[0]) || json?.service || json || {};
-  const warnings = Array.isArray(json?.warnings) ? json.warnings.filter(Boolean) : [];
+  const safe = json || {};
+  const appt = (Array.isArray(safe.appointments) ? safe.appointments[0] : null) || safe.service || safe;
+  const bs = safe.booked_slot || {};
   return {
-    date: appt.scheduled_date || fallbackDate || "",
-    windowStart: appt.window_start || fallbackWindowStart || "",
-    warnings,
+    date: firstNonEmpty(bs.date, appt.date, appt.scheduled_date, fallbackDate),
+    windowStart: firstNonEmpty(bs.window_start, appt.window_start, fallbackWindowStart),
+    warnings: Array.isArray(safe.warnings) ? safe.warnings.filter(Boolean) : [],
   };
 }
 
@@ -457,6 +460,9 @@ function InlineBookPanel({ callId, ctx, slot, onClose, onBooked }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const serviceLabel = ctx.service_type || ctx.service_interest;
+  const slotScope = `${slot.date}-${slot.window_start}-${slot.technician_id || "any"}-${ctx.service_id || ""}`;
+  const attemptKeyRef = useRef(makeAttemptKey(callId, slotScope));
+  useEffect(() => { attemptKeyRef.current = makeAttemptKey(callId, slotScope); }, [callId, slotScope]);
 
   const confirm = async () => {
     setSubmitting(true);
@@ -469,6 +475,7 @@ function InlineBookPanel({ callId, ctx, slot, onClose, onBooked }) {
         technicianId: slot.technician_id || null,
         serviceId: ctx.service_id || null,
         serviceType: serviceLabel,
+        idempotencyKey: attemptKeyRef.current,
         sendConfirmation: sendConfirm,
         sendConfirmationSms: sendConfirm,
       });
@@ -512,6 +519,9 @@ function FlexBookPanel({ callId, ctx, onClose, onBooked }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const serviceLabel = ctx.service_type || ctx.service_interest;
+  const flexScope = `flex-${rangePreset}-${daypart}-${ctx.service_id || ""}`;
+  const attemptKeyRef = useRef(makeAttemptKey(callId, flexScope));
+  useEffect(() => { attemptKeyRef.current = makeAttemptKey(callId, flexScope); }, [callId, flexScope]);
 
   const submitFlex = async () => {
     setSubmitting(true);
@@ -526,6 +536,7 @@ function FlexBookPanel({ callId, ctx, onClose, onBooked }) {
         preferredTimeOfDay: daypart,
         serviceId: ctx.service_id || null,
         serviceType: serviceLabel,
+        idempotencyKey: attemptKeyRef.current,
         sendConfirmation: sendConfirm,
         sendConfirmationSms: sendConfirm,
       });
@@ -588,6 +599,22 @@ function quoteSendBlockReason(preview) {
   return preview?.satellitePalmCount != null ? "Open Draft Quote to confirm palm count before sending." : null;
 }
 
+function ChannelMessagePreview({ preview, sendMethod }) {
+  const showSms = (sendMethod === "sms" || sendMethod === "both") && preview?.messages?.sms;
+  const showEmail = (sendMethod === "email" || sendMethod === "both") && preview?.messages?.email;
+  const emailSubject = showEmail ? preview.messages.email.subject : null;
+  const emailBody = showEmail && preview.messages.email.text
+    ? String(preview.messages.email.text).trim().slice(0, 220)
+    : null;
+  return (
+    <div className="space-y-1 text-12 text-zinc-700">
+      {emailSubject && <div className="text-zinc-800">{`Subject: ${emailSubject}`}</div>}
+      {emailBody && <div className="rounded bg-zinc-50 px-2 py-1 whitespace-pre-wrap">{emailBody}</div>}
+      {showSms && <div className="rounded bg-zinc-50 px-2 py-1">{`SMS: ${preview.messages.sms}`}</div>}
+    </div>
+  );
+}
+
 function QuoteSendControls({ preview, sendMethod, onChangeMethod, onSend, sending }) {
   const blockReason = quoteSendBlockReason(preview);
   if (blockReason) return <div className="text-12 text-amber-800">{blockReason}</div>;
@@ -647,12 +674,11 @@ function InlineQuotePanel({ callId, estimateId, preview, onClose, onSent }) {
   };
 
   const recipientLine = [preview?.customerEmail, preview?.customerPhone, preview?.address].filter(Boolean).join(" · ");
-  const subject = preview?.messages?.email?.subject;
   return (
     <div className="rounded-md border border-zinc-300 bg-white p-3 text-13 text-zinc-900 space-y-2" data-testid="live-call-quote-preview-panel">
       <div className="font-medium">{`Quote Preview: ${preview?.customerName || "Customer"}`}</div>
       <div className="text-12 text-zinc-700">{recipientLine}</div>
-      {subject && <div className="text-12 text-zinc-600">{`Subject: ${subject}`}</div>}
+      <ChannelMessagePreview preview={preview} sendMethod={sendMethod} />
       <QuoteSendControls preview={preview} sendMethod={sendMethod} onChangeMethod={setSendMethod} onSend={sendNow} sending={sending} />
       <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={sending}>
         Close

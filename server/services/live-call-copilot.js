@@ -586,14 +586,27 @@ function inferredServiceInterest(assist, assistFacts, serviceMatches) {
 function pickActionAddress(account, properties, assistFacts) {
   const factsAddress = formatFactsAddress(assistFacts);
   const withdrawn = Boolean(assistFacts && assistFacts.place_withdrawn);
+  const hasExplicitFacts = Boolean(assistFacts && assistFacts.address_line1 && (assistFacts.city || assistFacts.zip));
+  if (hasExplicitFacts && factsAddress) return factsAddress;
   const singleProp = Array.isArray(properties) && properties.length === 1 ? properties[0] : null;
   const targetAddress = withdrawn ? null : (formatAddressLine(singleProp) || formatAddressLine(account));
-  const hasExplicitFacts = Boolean(assistFacts && assistFacts.address_line1 && (assistFacts.city || assistFacts.zip));
-  if (hasExplicitFacts && factsAddress && !singleProp) return factsAddress;
   return targetAddress || factsAddress || null;
 }
 
 const PEST_PLAN_KEYS = new Set(['pest_control', 'quarterly_pest', 'pest_maintenance']);
+const RECURRING_INTENT_RE = /\b(?:quarterly|monthly|bi[- ]?monthly|recurring|program|plan|subscription|annual|every\s+(?:month|quarter|two\s+months))\b/i;
+
+function isPestPlanRow(primaryRow) {
+  return Boolean(primaryRow && PEST_PLAN_KEYS.has(String(primaryRow.service_key || '').toLowerCase()));
+}
+
+function hasRecurringCallIntent({ callerSpeech, assist, assistFacts }) {
+  const text = [callerSpeech, assist?.intent, assistFacts?.service, assistFacts?.cadence, assistFacts?.frequency]
+    .filter(Boolean)
+    .join('\n');
+  return RECURRING_INTENT_RE.test(text);
+}
+
 const LIVE_BATTLECARD_RULES = Object.freeze([
   {
     key: 'pet_safety',
@@ -605,21 +618,25 @@ const LIVE_BATTLECARD_RULES = Object.freeze([
     key: 'guarantee',
     title: 'Re-Service Guarantee',
     re: /\b(?:guarantee|warranty|warrantied|come\s+back|re-?service|between\s+visits|if\s+bugs?\s+come\s+back|return\s+visit)\b/i,
-    script: () => 'Recurring plans include free re-service callbacks between scheduled visits whenever covered pests return.',
+    script: (primaryRow) => (isPestPlanRow(primaryRow)
+      ? 'Recurring pest plans include free re-service callbacks between scheduled visits whenever covered pests return.'
+      : 'Re-service callback coverage depends on the written service warranty; check Estimates for this service’s exact terms.'),
   },
   {
     key: 'price_objection',
     title: 'Value vs Cheaper Quote',
     re: /\b(?:expensive|too\s+much|cheaper|competitor|budget|discount|lower\s+the\s+price|price\s+match|cost\s+less)\b/i,
-    script: (primaryRow) => (primaryRow && PEST_PLAN_KEYS.has(String(primaryRow.service_key || '').toLowerCase())
+    script: (primaryRow) => (isPestPlanRow(primaryRow)
       ? 'Every recurring pest plan includes full exterior barrier, targeted interior service, free callbacks between visits, and no long-term lock-in.'
-      : 'Pricing covers inspection and targeted treatment tailored to your property with clear scope and no long-term lock-in.'),
+      : 'Pricing covers inspection and targeted treatment tailored to your property with clear written scope.'),
   },
   {
     key: 'one_time_vs_plan',
     title: 'One-Time vs Recurring Plan',
     re: /\b(?:one[- ]?time|just\s+once|contract|locked?\s*in|cancel\s+any\s*time|recurring|subscription)\b/i,
-    script: () => 'A one-time visit covers that treatment; recurring service maintains continuous protection with no long-term lock-in.',
+    script: (primaryRow) => (isPestPlanRow(primaryRow)
+      ? 'A one-time visit covers that treatment; recurring pest service maintains continuous barrier protection with no long-term lock-in.'
+      : 'One-time services cover that scheduled treatment; check the written scope in Estimates for follow-up or program terms.'),
   },
 ]);
 
@@ -642,15 +659,12 @@ function resolvePrimaryServiceRow(serviceMatches) {
   return rows[0]?.row || null;
 }
 
-function buildPrimaryCatalogFields(serviceMatches) {
+function buildPrimaryCatalogFields(serviceMatches, recurringIntent = false) {
   const distinctFunnels = new Set((serviceMatches?.cues || []).map((c) => c.funnelKey).filter(Boolean));
-  if (distinctFunnels.size > 1) {
-    return { service_id: null, service_type: null, service_key: null, service_duration_minutes: null };
-  }
+  const empty = { service_id: null, service_type: null, service_key: null, service_duration_minutes: null };
+  if (distinctFunnels.size > 1 || recurringIntent) return empty;
   const primaryRow = resolvePrimaryServiceRow(serviceMatches);
-  if (!primaryRow) {
-    return { service_id: null, service_type: null, service_key: null, service_duration_minutes: null };
-  }
+  if (!primaryRow || String(primaryRow.billing_type || '').toLowerCase() === 'recurring') return empty;
   const dur = Number(primaryRow.default_duration_minutes);
   return {
     service_id: primaryRow.id || null,
@@ -668,9 +682,10 @@ function isAccountCommercial(account, primaryRow) {
   return /^commercial_/.test(String(primaryRow?.service_key || ''));
 }
 
-function buildServiceContextFields({ serviceMatches, assist, assistFacts, firstOpen, account, pin, properties }) {
+function buildServiceContextFields({ serviceMatches, assist, assistFacts, callerSpeech, firstOpen, account, pin, properties }) {
   const multiProps = Array.isArray(properties) && properties.length > 1;
-  const catalogFields = buildPrimaryCatalogFields(serviceMatches);
+  const recurringIntent = hasRecurringCallIntent({ callerSpeech, assist, assistFacts });
+  const catalogFields = buildPrimaryCatalogFields(serviceMatches, recurringIntent);
   return {
     property_id: pin?.propertyId || null,
     property_ambiguous: Boolean(account && (!pin || multiProps)),
@@ -682,7 +697,7 @@ function buildServiceContextFields({ serviceMatches, assist, assistFacts, firstO
   };
 }
 
-function buildActionContext({ customer, account, properties, pin, callObj, assist, assistFacts, openEstimates, serviceMatches }) {
+function buildActionContext({ customer, account, properties, pin, callObj, assist, assistFacts, callerSpeech, openEstimates, serviceMatches }) {
   const acct = Object(account);
   const cust = Object(customer);
   const call = Object(callObj);
@@ -695,7 +710,7 @@ function buildActionContext({ customer, account, properties, pin, callObj, assis
     customer_phone: cleanSnippet(peerPhone || acct.phone, 32) || null,
     customer_email: cleanSnippet(acct.email, 120) || null,
     address: pickActionAddress(account, properties, assistFacts),
-    ...buildServiceContextFields({ serviceMatches, assist, assistFacts, firstOpen, account, pin, properties }),
+    ...buildServiceContextFields({ serviceMatches, assist, assistFacts, callerSpeech, firstOpen, account, pin, properties }),
   };
 }
 
@@ -906,6 +921,7 @@ async function buildLiveCallCopilot(input, deps) {
       callObj,
       assist: opts.assist,
       assistFacts,
+      callerSpeech,
       openEstimates: bundle.openEstimates,
       serviceMatches,
     });

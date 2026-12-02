@@ -353,10 +353,13 @@ describe("LiveCallPanelV2", () => {
       if (String(url).endsWith("/book")) {
         bookCount += 1;
         const appt = bookCount === 1
-          ? { scheduled_date: "2026-12-02", window_start: "09:00" }
-          : { scheduled_date: "2026-12-03", window_start: "14:00" };
+          ? { id: `svc-${bookCount}`, date: "2026-12-02", confirmation: true }
+          : { id: `svc-${bookCount}`, date: "2026-12-03", confirmation: false };
+        const bookedSlot = bookCount === 1
+          ? { date: "2026-12-02", window_start: "09:00", window_end: "10:00", technician_id: "tech-1" }
+          : { date: "2026-12-03", window_start: "14:00", window_end: "15:00", technician_id: "tech-2" };
         const warnings = bookCount === 2 ? ["Confirm card on file"] : [];
-        return { ok: true, status: 201, json: async () => ({ id: `svc-${bookCount}`, appointments: [appt], warnings }) };
+        return { ok: true, status: 201, json: async () => ({ id: `svc-${bookCount}`, appointments: [appt], booked_slot: bookedSlot, warnings }) };
       }
       if (String(url).includes("/send-preview")) {
         return {
@@ -370,7 +373,10 @@ describe("LiveCallPanelV2", () => {
             address: "123 Maplewood Rd, Bradenton, 34202",
             editVersion: "v1",
             messageVersion: "mv1",
-            messages: { email: { subject: "Your Waves Quote" } },
+            messages: {
+              sms: "Waves Pest Control: Your quote is ready to review.",
+              email: { subject: "Your Waves Quote", text: "Hi Casey, here is your draft pest quote for review." },
+            },
           }),
         };
       }
@@ -385,7 +391,7 @@ describe("LiveCallPanelV2", () => {
 
     expect(screen.getByTestId("live-call-battlecards")).toHaveTextContent("dry completely");
 
-    // 1. Inline exact slot confirm-and-book
+    // 1. Inline exact slot confirm-and-book sends idempotencyKey and reads booked_slot date/window
     fireEvent.click(screen.getByRole("button", { name: "Book Wed Dec 2 at 9 AM" }));
     expect(screen.getByTestId("live-call-inline-book")).toBeInTheDocument();
     await act(async () => {
@@ -394,7 +400,7 @@ describe("LiveCallPanelV2", () => {
     await flush();
     expect(screen.getByTestId("live-call-book-success")).toHaveTextContent("Booked 2026-12-02 at 09:00");
 
-    // 2. Flex-time range booking panel reads committed appointments[0] date/window
+    // 2. Flex-time range booking panel sends idempotencyKey and reads booked_slot date/window
     fireEvent.click(screen.getByTestId("live-call-flex-book-toggle"));
     expect(screen.getByTestId("live-call-flex-book")).toBeInTheDocument();
     await act(async () => {
@@ -403,16 +409,21 @@ describe("LiveCallPanelV2", () => {
     await flush();
     const bookCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/book"));
     expect(bookCalls).toHaveLength(2);
+    expect(JSON.parse(bookCalls[0][1].body).idempotencyKey).toMatch(/^livecall-/);
     expect(JSON.parse(bookCalls[1][1].body)).toMatchObject({ flexMode: true, serviceType: "One-Time Pest Control Service" });
+    expect(JSON.parse(bookCalls[1][1].body).idempotencyKey).toMatch(/^livecall-/);
     expect(screen.getByTestId("live-call-book-success")).toHaveTextContent("Booked 2026-12-03 at 14:00");
     expect(screen.getByTestId("live-call-book-success")).toHaveTextContent("Confirm card on file");
 
-    // 3. Inline draft quote preview + send carries idempotencyKey and surfaces partialFailure clearly
+    // 3. Inline draft quote preview + send renders SMS/email snippets, carries idempotencyKey, and surfaces partialFailure
     await act(async () => {
       fireEvent.click(screen.getByTestId("live-call-inline-quote-preview"));
     });
     await flush();
-    expect(screen.getByTestId("live-call-quote-preview-panel")).toHaveTextContent("Subject: Your Waves Quote");
+    const previewPanel = screen.getByTestId("live-call-quote-preview-panel");
+    expect(previewPanel).toHaveTextContent("Subject: Your Waves Quote");
+    expect(previewPanel).toHaveTextContent("draft pest quote for review");
+    expect(previewPanel).toHaveTextContent("SMS: Waves Pest Control: Your quote is ready to review.");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Send Quote Now" }));
     });

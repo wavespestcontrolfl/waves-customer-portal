@@ -23,6 +23,7 @@ const { loadBookableCallServices } = require('./call-booking-catalog');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const WHOLE_HOUR_RE = /^([01]\d|2[0-3]):00$/;
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.:-]{1,120}$/;
 const MAX_FLEX_RANGE_DAYS = 7;
 const LIVE_CALL_WINDOW_MS = 2 * 60 * 60 * 1000;
 const TERMINAL_STATUS_SET = new Set(TERMINAL_CALL_STATUSES);
@@ -235,7 +236,7 @@ async function resolveBookingSlot({ body, ctx, catalogRow, conn, deps }) {
   return {
     scheduledDate,
     windowStart,
-    windowEnd: deriveEndTime(windowStart, body.windowEnd, durationMinutes),
+    windowEnd: deriveEndTime(windowStart, null, durationMinutes),
     technicianId: rawTechId,
     customerAskedTime: true,
     flexNote: null,
@@ -256,7 +257,43 @@ function validateBookingCustomerEligibility(ctx) {
   return null;
 }
 
-function buildScheduleBookingPayload({ ctx, catalogRow, slot, body }) {
+function resolveBookingAttemptKey(rawKey) {
+  if (rawKey == null || String(rawKey).trim() === '') return { key: null };
+  const key = String(rawKey).trim();
+  if (!IDEMPOTENCY_KEY_RE.test(key)) {
+    return { error: { status: 400, json: { error: 'Invalid booking idempotencyKey.' } } };
+  }
+  return { key };
+}
+
+async function findExistingBookingByAttemptKey(conn, customerId, attemptKey) {
+  if (!attemptKey) return null;
+  const marker = `[live-call-ref:${attemptKey}]`;
+  const existing = await conn('scheduled_services')
+    .where({ customer_id: customerId })
+    .whereNot('status', 'cancelled')
+    .whereRaw("POSITION(? IN COALESCE(internal_notes, '')) > 0", [marker])
+    .orderBy('created_at', 'desc')
+    .first('id', 'scheduled_date', 'window_start', 'window_end', 'technician_id');
+  if (!existing) return null;
+  const date = dateOnlyString(existing.scheduled_date);
+  return {
+    status: 200,
+    json: {
+      id: existing.id,
+      replayed: true,
+      appointments: [{ id: existing.id, date, confirmation: false }],
+      booked_slot: {
+        date,
+        window_start: existing.window_start || '',
+        window_end: existing.window_end || '',
+        technician_id: existing.technician_id || null,
+      },
+    },
+  };
+}
+
+function buildScheduleBookingPayload({ ctx, catalogRow, slot, body, attemptMarker }) {
   const combinedNotes = [slot.flexNote, String(body.notes || '').trim()].filter(Boolean).join('\n') || undefined;
   const sendConfirm = body.sendConfirmation === true || body.sendConfirmationSms === true;
   return {
@@ -272,6 +309,37 @@ function buildScheduleBookingPayload({ ctx, catalogRow, slot, body }) {
     sendConfirmation: sendConfirm,
     sendConfirmationSms: sendConfirm,
     ...(combinedNotes ? { notes: combinedNotes } : {}),
+    ...(attemptMarker ? { internalNotes: attemptMarker } : {}),
+  };
+}
+
+async function resolveEligibleCatalogRow(customer, body, conn, deps) {
+  const catalogRow = await resolveCatalogServiceRow(body, conn, deps);
+  if (!catalogRow) {
+    return { error: { status: 400, json: { error: 'Select a recognized active catalog service before booking.' } } };
+  }
+  if (String(catalogRow.billing_type || '').toLowerCase() === 'recurring') {
+    return { error: { status: 400, json: { error: 'Recurring service plans must be booked through Dispatch.' } } };
+  }
+  if (isCommercialAccount(customer, catalogRow.service_key)) {
+    return { error: { status: 400, json: { error: 'Commercial services must be scheduled through Dispatch.' } } };
+  }
+  return { catalogRow };
+}
+
+function withBookedSlotResponse(result, slot) {
+  if (!result || result.status < 200 || result.status >= 300) return result;
+  return {
+    status: result.status,
+    json: {
+      ...result.json,
+      booked_slot: {
+        date: slot.scheduledDate,
+        window_start: slot.windowStart,
+        window_end: slot.windowEnd,
+        technician_id: slot.technicianId || null,
+      },
+    },
   };
 }
 
@@ -286,29 +354,31 @@ async function bookLiveCallSlot({ callId, body = {}, actor = {}, conn = defaultD
   if (!UUID_RE.test(String(callId || ''))) {
     return { status: 400, json: { error: 'Call id must be a UUID.' } };
   }
+  const attemptKey = resolveBookingAttemptKey(body.idempotencyKey);
+  if (attemptKey.error) return attemptKey.error;
   const ctx = await resolveLiveCallCustomerContext(callId, conn, deps);
   const eligibilityErr = validateBookingCustomerEligibility(ctx);
   if (eligibilityErr) return eligibilityErr;
 
-  const catalogRow = await resolveCatalogServiceRow(body, conn, deps);
-  if (!catalogRow) {
-    return { status: 400, json: { error: 'Select a recognized active catalog service before booking.' } };
-  }
-  if (isCommercialAccount(ctx.customer, catalogRow.service_key)) {
-    return { status: 400, json: { error: 'Commercial services must be scheduled through Dispatch.' } };
-  }
+  const { catalogRow, error: catalogErr } = await resolveEligibleCatalogRow(ctx.customer, body, conn, deps);
+  if (catalogErr) return catalogErr;
+
+  const replayed = await findExistingBookingByAttemptKey(conn, ctx.customer.id, attemptKey.key);
+  if (replayed) return replayed;
   const slot = await resolveBookingSlot({ body, ctx, catalogRow, conn, deps });
   if (slot.error) return slot.error;
 
   const createBooking = deps.createScheduleBookingFn || require('../routes/admin-schedule').createScheduleBooking;
-  return createBooking({
+  const attemptMarker = attemptKey.key ? `[live-call-ref:${attemptKey.key}]` : null;
+  const result = await createBooking({
     actor: {
       technicianId: actor.technicianId || null,
       technicianName: actor.technicianName || 'Office',
     },
-    body: buildScheduleBookingPayload({ ctx, catalogRow, slot, body }),
+    body: buildScheduleBookingPayload({ ctx, catalogRow, slot, body, attemptMarker }),
     rejectOnConflict: true,
   });
+  return withBookedSlotResponse(result, slot);
 }
 
 function estimateMatchesLiveCall(estimate, ctx) {
@@ -338,6 +408,9 @@ async function verifyEstimateBelongsToCall(callId, estimateId, conn, deps) {
   if (!estimateMatchesLiveCall(estimate, ctx)) {
     return { error: { status: 403, json: { error: 'Estimate does not belong to this live call customer.' } } };
   }
+  if (String(estimate.status || '').toLowerCase() !== 'draft') {
+    return { error: { status: 409, json: { error: 'Only draft quotes can be sent from Live Call Co-Pilot; open Estimates to resend.' } } };
+  }
   return { ctx, estimate };
 }
 
@@ -366,11 +439,16 @@ async function sendLiveCallEstimate({ callId, estimateId, body = {}, conn = defa
   if (!sendMethod) {
     return { status: 400, json: { error: 'Choose email, SMS, or both before sending.' } };
   }
+  const hasEditVer = body.expectedEditVersion != null && String(body.expectedEditVersion).trim() !== '';
+  const hasMsgVer = body.messageVersion != null && String(body.messageVersion).trim() !== '';
+  if (!hasEditVer || !hasMsgVer) {
+    return { status: 400, json: { error: 'Preview the draft quote before sending.' } };
+  }
   const sendFn = deps.sendEstimateFn || require('../routes/admin-estimates').sendEstimateFromBar;
   const payload = { sendMethod };
   if (body.idempotencyKey) payload.idempotencyKey = body.idempotencyKey;
-  if (body.expectedEditVersion != null) payload.expectedEditVersion = body.expectedEditVersion;
-  if (body.messageVersion != null) payload.messageVersion = body.messageVersion;
+  payload.expectedEditVersion = body.expectedEditVersion;
+  payload.messageVersion = body.messageVersion;
   if (body.groupVersions != null) payload.groupVersions = body.groupVersions;
   return sendFn({ estimateId, body: payload });
 }

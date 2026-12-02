@@ -720,6 +720,40 @@ describe('buildLiveCallCopilot (Caller Brief, Route Slots, Zero Paid Lookups, Fu
     const pestPrice = matchLiveBattlecards('That sounds expensive', { service_key: 'pest_control' });
     expect(pestPrice[0].script).toContain('exterior barrier');
 
+    // Non-pest guarantee & one-time vs plan battlecards must not promise pest-plan callbacks or lock-in terms.
+    const termiteGuarantee = matchLiveBattlecards('Is there a warranty if we cancel recurring?', { service_key: 'subterranean_termite' });
+    expect(termiteGuarantee.map((c) => c.key)).toEqual(['guarantee', 'one_time_vs_plan']);
+    expect(termiteGuarantee[0].script).not.toContain('free re-service callbacks');
+    expect(termiteGuarantee[1].script).not.toContain('no long-term lock-in');
+
+    // Recurring intent and recurring catalog rows withhold inline single-visit service_id/service_type,
+    // while explicit spoken customer address beats singleProp for Open Dispatch.
+    const recurringCall = await buildLiveCallCopilot({
+      call: { id: 'call-rec-1', customer_id: 'cust-1', direction: 'inbound', from_phone: '+19415550188' },
+      customer: { id: 'cust-1', name: 'Casey Sample' },
+      meta: {
+        live_transcription: {
+          assist: { facts: { address_line1: '999 Spoken Blvd', city: 'Sarasota', zip: '34232' } },
+        },
+      },
+      lines: [{ speaker: 'caller', text: 'I want quarterly pest control at 999 Spoken Blvd' }],
+      assist: { intent: 'Wasp nest removal' },
+    }, {
+      db: fakeDb,
+      now: new Date('2026-11-30T15:00:00Z'),
+      isEnabled: () => true,
+      actionsEnabledFn: () => true,
+      addressMatchesCustomer: () => true,
+      booking: {
+        loadBookingConfig: jest.fn().mockResolvedValue({ advance_days_min: 1, advance_days_max: 7, default_duration_minutes: 60 }),
+        buildBookingAvailability,
+      },
+    });
+    expect(recurringCall.action_context.address).toBe('999 Spoken Blvd, Sarasota, 34232');
+    expect(recurringCall.action_context.service_id).toBeNull();
+    expect(recurringCall.action_context.service_type).toBeNull();
+    expect(recurringCall.action_context.service_interest).toBe('Bee / Wasp Nest Removal');
+
     // When caller asked for a different timing window (`facts.when` / different `assist.times`),
     // mismatched default-range slot options are withheld so Book buttons never contradict live assist.
     const constrained = await buildLiveCallCopilot({
