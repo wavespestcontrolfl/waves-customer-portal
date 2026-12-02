@@ -559,7 +559,7 @@ async function revertScheduledServiceTarget({ trx, proposal }) {
         .where({ id: proposal.resource_id })
         .forUpdate()
         .noWait()
-        .first('id', 'customer_id', 'status');
+        .first('id', 'customer_id', 'status', 'annual_prepay_term_id', 'prepaid_amount');
     } catch (lockErr) {
       if (lockErr && lockErr.code === '55P03') {
         const err = new Error('Visit is currently busy with billing; retry revert in a moment');
@@ -571,6 +571,13 @@ async function revertScheduledServiceTarget({ trx, proposal }) {
     if (!locked) {
       const err = new Error('Applied row not found');
       err.status = 404;
+      throw err;
+    }
+    const { findBillingCoveredVisits } = require('./admin-schedule');
+    const covered = await findBillingCoveredVisits(trx, [locked], { feeRails: false, liveInvoice: true });
+    if (covered.size > 0) {
+      const err = new Error('Cannot revert; visit changed, completed, gained prepayment, or was invoiced after apply');
+      err.status = 409;
       throw err;
     }
   }
@@ -855,3 +862,4 @@ function parseJsonMaybe(value) {
 }
 
 module.exports = router;
+module.exports._test = { revertScheduledServiceTarget };

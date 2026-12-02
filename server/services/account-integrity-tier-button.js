@@ -49,7 +49,7 @@ function dateYmd(value) {
 }
 
 function isActiveResidentialCustomer(customer) {
-  if (!customer || customer.active === false || customer.deleted_at) return false;
+  if (!customer || customer.active === false || customer.deleted_at || customer.churned_at) return false;
   if (INACTIVE_STAGES.has(String(customer.pipeline_stage || '').toLowerCase())) return false;
   if (isCommercialAccount(customer)) return false;
   return String(customer.waveguard_tier || '').trim().toLowerCase() !== 'commercial';
@@ -409,7 +409,7 @@ const buttonHandler = {
     const [customers, services] = await Promise.all([
       database('customers')
         .whereIn('id', customerIds)
-        .select('id', 'waveguard_tier', 'pipeline_stage', 'active', 'deleted_at', 'property_type'),
+        .select('id', 'waveguard_tier', 'pipeline_stage', 'active', 'deleted_at', 'churned_at', 'billing_mode', 'monthly_rate', 'property_type'),
       database('scheduled_services as s')
         .leftJoin('services as svc', 's.service_id', 'svc.id')
         .whereIn('s.customer_id', customerIds)

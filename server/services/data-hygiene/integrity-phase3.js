@@ -420,17 +420,25 @@ function invoiceMatchesVisitProperty(visit, inv, custProps = [], customerAddr = 
   if (visit.property_id != null && inv.property_id != null) {
     return String(visit.property_id) === String(inv.property_id);
   }
-  const visitKey = effectiveAddressKey(visit, customerAddr);
-  const srcKey = effectiveAddressKey({
+  const srcKey = scheduledPropertyKey({
     service_address_line1: inv.src_address_line1,
     service_address_line2: inv.src_address_line2,
     service_address_city: inv.src_address_city,
     service_address_zip: inv.src_address_zip,
-  }, customerAddr);
-  if ((visitKey.street || visitKey.zip) && (srcKey.street || srcKey.zip)) {
-    return samePropertyKey(visitKey, srcKey);
+  });
+  if (srcKey.street || srcKey.zip) {
+    const visitKey = effectiveAddressKey(visit, customerAddr);
+    return (visitKey.street || visitKey.zip) ? samePropertyKey(visitKey, srcKey) : false;
   }
-  return visit.property_id == null && inv.property_id == null && custProps.length <= 1;
+  if (custProps.length > 1) return false;
+  return visit.property_id == null && inv.property_id == null;
+}
+
+async function findCoveredVisitIds(conn, visits) {
+  if (!Array.isArray(visits) || !visits.length) return new Set();
+  const { findBillingCoveredVisits } = require('../../routes/admin-schedule');
+  const covered = await findBillingCoveredVisits(conn, visits, { feeRails: false, liveInvoice: true });
+  return new Set([...covered.keys()].map(String));
 }
 
 function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById, addr) {
@@ -496,7 +504,7 @@ async function processVisitPriceFix(visit, { estByCust, invByCust, propsByCust, 
   const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust, serviceIndex, { parentById });
   if (!resolved || !(resolved.proof.amount > 0)) return 'skip';
   const currentPrice = money(visit.estimated_price);
-  if (currentPrice != null && Math.abs(currentPrice - resolved.proof.amount) < 0.01) return 'skip';
+  if (currentPrice != null && Math.round(currentPrice * 100) === Math.round(resolved.proof.amount * 100)) return 'skip';
   if (dryRun) return 'would_create';
 
   const res = await upsertProposal({
@@ -619,7 +627,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
   if (!Array.isArray(visits) || !visits.length) return { created: 0, would_create: 0, duplicates: 0, errors: 0, scanned: 0 };
 
   const custIds = [...new Set(visits.map((v) => String(v.customer_id)))];
-  const [estimates, paidInvoices, activeProps, catalog, parentById] = await Promise.all([
+  const [estimates, paidInvoices, activeProps, catalog, parentById, coveredIds] = await Promise.all([
     database('estimates')
       .whereIn('customer_id', custIds)
       .where('status', 'accepted')
@@ -659,6 +667,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
       'billing_type', 'frequency', 'visits_per_year', 'default_duration_minutes',
     ),
     loadSeriesParentsById(database, visits),
+    findCoveredVisitIds(database, visits),
   ]);
 
   const { indexServicesForSchedule } = require('../../routes/admin-customers')._private;
@@ -673,6 +682,7 @@ async function scanBasePriceFixProposals({ runId = null, database = db, now = ne
   let errors = 0;
 
   for (const visit of visits) {
+    if (coveredIds.has(String(visit.id))) continue;
     try {
       const status = await processVisitPriceFix(visit, {
         estByCust, invByCust, propsByCust, serviceIndex, parentById, database, runId, dryRun,
@@ -827,7 +837,7 @@ async function fetchPriceProofBundleUnderLock(trx, visit) {
 
 async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurrent, targetPrice, today) {
   if (!isVisitBasicEligible(visit, proposal, expectedCurrent, today)) return false;
-  const [customer, existingInvoice, paidAddon] = await Promise.all([
+  const [customer, existingInvoice, paidAddon, coveredIds] = await Promise.all([
     trx('customers').where({ id: visit.customer_id }).first(
       'id', 'active', 'deleted_at', 'churned_at', 'billing_mode', 'waveguard_tier', 'monthly_rate',
       'address_line1', 'address_line2', 'city', 'zip',
@@ -842,8 +852,9 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
       .where({ scheduled_service_id: visit.id })
       .whereRaw('(COALESCE(estimated_price, 0) > 0 OR COALESCE(base_price, 0) > 0)')
       .first('id'),
+    findCoveredVisitIds(trx, [visit]),
   ]);
-  if (!isCustomerEligibleForPriceFix(customer) || existingInvoice || paidAddon) return false;
+  if (!isCustomerEligibleForPriceFix(customer) || existingInvoice || paidAddon || coveredIds.has(String(visit.id))) return false;
 
   const { catalog, estimates, paidInvoices, activeProps, parentById } = await fetchPriceProofBundleUnderLock(trx, visit);
   const evidence = parseJson(proposal.evidence, {});

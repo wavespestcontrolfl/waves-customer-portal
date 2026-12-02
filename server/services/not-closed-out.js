@@ -603,7 +603,7 @@ async function enrichUnbilledArrivedAlerts(alerts, { database = db } = {}) {
           AND i.archived_at IS NULL
       )`,
     )
-    .select('s.id', 's.estimated_price', 's.scheduled_date', 'c.billing_mode', 'c.waveguard_tier', 'c.monthly_rate');
+    .select('s.id', 's.customer_id', 's.annual_prepay_term_id', 's.prepaid_amount', 's.estimated_price', 's.scheduled_date', 'c.billing_mode', 'c.waveguard_tier', 'c.monthly_rate');
 
   if (!Array.isArray(rows) || !rows.length) return alerts;
   const { resolveBillingLane } = require('./billing-lane');
@@ -612,7 +612,11 @@ async function enrichUnbilledArrivedAlerts(alerts, { database = db } = {}) {
       && resolveBillingLane(r).mode !== 'monthly_membership',
   );
   if (!eligibleRows.length) return alerts;
-  const byJobId = new Map(eligibleRows.map((r) => [String(r.id), r]));
+  const { findBillingCoveredVisits } = require('../routes/admin-schedule');
+  const covered = await findBillingCoveredVisits(database, eligibleRows, { feeRails: false, liveInvoice: true });
+  const unbilledRows = eligibleRows.filter((r) => !covered.has(r.id) && !covered.has(String(r.id)));
+  if (!unbilledRows.length) return alerts;
+  const byJobId = new Map(unbilledRows.map((r) => [String(r.id), r]));
   return alerts.map((alert) => {
     if (!alert || alert.type !== ALERT_TYPE || !alert.job_id) return alert;
     const match = byJobId.get(String(alert.job_id));

@@ -33,9 +33,15 @@ jest.mock('../services/data-hygiene/proposal-store', () => ({
   upsertProposal: (...args) => mockUpsertProposal(...args),
 }));
 
+const mockFindBillingCoveredVisits = jest.fn(async () => new Map());
+jest.mock('../routes/admin-schedule', () => ({
+  findBillingCoveredVisits: (...args) => mockFindBillingCoveredVisits(...args),
+}));
+
 const { enrichUnbilledArrivedAlerts, buildCloseoutUrl } = require('../services/not-closed-out');
 const tierButton = require('../services/account-integrity-tier-button');
 const integrityPhase3 = require('../services/data-hygiene/integrity-phase3');
+const adminDataHygiene = require('../routes/admin-data-hygiene');
 const { RERING } = require('../services/admin-alert-retention');
 const { _private: { KINDS } } = require('../services/admin-alert-buttons');
 const NotificationService = require('../services/notification-service');
@@ -79,6 +85,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockFindBillingCoveredVisits.mockResolvedValue(new Map());
     delete process.env.GATE_INTEGRITY_PROPOSAL_BUTTONS;
   });
 
@@ -121,6 +128,14 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(out[2].unbilled_arrived_amount).toBeUndefined();
       expect(out[3].unbilled_arrived_amount).toBeUndefined();
       expect(buildCloseoutUrl('v1', '2026-11-28')).toBe('/admin/dispatch?tab=schedule&date=2026-11-28&completeService=v1');
+
+      mockFindBillingCoveredVisits.mockResolvedValueOnce(new Map([['v1', 'covered by first-application invoice']]));
+      const coveredOut = await enrichUnbilledArrivedAlerts(
+        [{ id: 'a1', type: 'visit_not_closed_out', job_id: 'v1', scheduled_date: '2026-11-28' }],
+        { database: mockDb },
+      );
+      expect(coveredOut[0].unbilled_arrived_amount).toBeUndefined();
+      expect(coveredOut[0].closeout_url).toBeUndefined();
     });
   });
 
@@ -130,7 +145,7 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
       expect(RERING.some((entry) => entry.prefixes.includes('integrity-tier-badge:'))).toBe(true);
     });
 
-    it('detects residential multi-family tier drift and excludes commercial or inactive accounts', () => {
+    it('detects residential multi-family tier drift and excludes commercial or inactive accounts', async () => {
       const today = '2026-12-02';
       const drift = tierButton.evaluateCustomerTierDrift(
         { id: 'c1', active: true, waveguard_tier: 'Bronze', property_type: 'residential' },
@@ -153,6 +168,34 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         today,
       );
       expect(commercial).toBeNull();
+
+      const churnedCustomer = {
+        id: 'c-churn',
+        active: true,
+        deleted_at: null,
+        churned_at: '2026-12-01T00:00:00Z',
+        pipeline_stage: 'active_customer',
+        waveguard_tier: null,
+        property_type: 'residential',
+      };
+      expect(tierButton.evaluateCustomerTierDrift(
+        churnedCustomer,
+        [{ scheduled_date: '2026-12-10', status: 'pending', is_recurring: true, service_key: 'pest_control_quarterly' }],
+        today,
+      )).toBeNull();
+
+      const visibleDb = jest.fn((table) => {
+        if (table === 'customers') return makeChain([churnedCustomer]);
+        if (table.startsWith('scheduled_services')) {
+          return makeChain([{ customer_id: 'c-churn', scheduled_date: '2099-12-10', status: 'pending', is_recurring: true, service_key: 'pest_control_quarterly' }]);
+        }
+        return makeChain([]);
+      });
+      const vis = await tierButton.buttonHandler.visibleItems(
+        [{ id: 'notif-churn', metadata: { customerId: 'c-churn', expectedFromTier: null, targetTier: 'Bronze' } }],
+        { database: visibleDb },
+      );
+      expect(vis.get('notif-churn')).toEqual(['skip_tier_badge']);
     });
 
     it('enforces 6/day bell cap and passes customerId/targetTier in metadata', async () => {
@@ -1083,6 +1126,167 @@ describe('Account Integrity Phase 3 (Option A rescoped)', () => {
         now: new Date('2026-12-02T14:00:00Z'),
       });
       expect(addrApplyRes.outcome).toBe('stale');
+
+      mockFindBillingCoveredVisits.mockResolvedValueOnce(new Map([['v1', 'covered by first-application invoice']]));
+      const coveredScanRes = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-covered',
+        database: buildScanDb(),
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(coveredScanRes.created).toBe(0);
+
+      mockFindBillingCoveredVisits.mockResolvedValueOnce(new Map([['v1', 'covered by first-application invoice']]));
+      const coveredApplyRes = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: buildEstApplyTrx({ visit: visit1, estimates: [discountedEstimate] }),
+        proposal: {
+          id: 'p-covered',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v1',
+          scope_id: 'c1',
+          current_value: null,
+          proposed_value: 80.75,
+          evidence: { proof_source: 'accepted_estimate', proof_id: 'est-disc-1', property_id: 'prop-1' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(coveredApplyRes.outcome).toBe('stale');
+
+      mockFindBillingCoveredVisits.mockResolvedValueOnce(new Map([['v1', 'covered by first-application invoice']]));
+      const revertTrx = jest.fn((table) => {
+        if (table === 'scheduled_services') {
+          return {
+            where: jest.fn(() => ({
+              forUpdate: jest.fn(() => ({
+                noWait: jest.fn(() => ({
+                  first: jest.fn(async () => ({ id: 'v1', customer_id: 'c1', status: 'pending' })),
+                })),
+              })),
+            })),
+          };
+        }
+        return makeChain([]);
+      });
+      await expect(adminDataHygiene._test.revertScheduledServiceTarget({
+        trx: revertTrx,
+        proposal: {
+          resource_id: 'v1',
+          scope_id: 'c1',
+          field: 'estimated_price',
+          current_value: null,
+          proposed_value: 80.75,
+        },
+      })).rejects.toMatchObject({ status: 409 });
+
+      const unlinkedMultiPropVisit = {
+        ...visit1,
+        id: 'v-multiprop',
+        customer_id: 'c6',
+        property_id: 'prop-6a',
+        source_estimate_id: null,
+        service_address_line1: '100 Main St',
+        service_address_city: 'Sarasota',
+        service_address_zip: '34236',
+        address_line1: '100 Main St',
+        city: 'Sarasota',
+        zip: '34236',
+      };
+      const unlinkedInv = {
+        id: 'inv-unlinked-multi',
+        customer_id: 'c6',
+        property_id: null,
+        discount_amount: 0,
+        subtotal: 95,
+        total: 95,
+        line_items: [{ description: 'Quarterly Pest Control', amount: 95 }],
+      };
+      const multiPropScanDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([unlinkedMultiPropVisit]);
+        if (table === 'invoices as pi') return makeChain([unlinkedInv]);
+        if (table === 'customer_properties') return makeChain([{ id: 'prop-6a', customer_id: 'c6' }, { id: 'prop-6b', customer_id: 'c6' }]);
+        if (table === 'services') return makeChain(catalog);
+        return makeChain([]);
+      });
+      const multiPropScan = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-multi',
+        database: multiPropScanDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(multiPropScan.created).toBe(0);
+
+      const multiPropTrx = Object.assign(
+        jest.fn((table) => {
+          if (table === 'scheduled_services') {
+            return {
+              where: jest.fn(() => ({
+                forUpdate: jest.fn(() => ({
+                  noWait: jest.fn(() => ({ first: jest.fn(async () => unlinkedMultiPropVisit) })),
+                })),
+              })),
+            };
+          }
+          if (table === 'customers') {
+            return makeChain([], {
+              id: 'c6', active: true, deleted_at: null, churned_at: null, billing_mode: 'per_visit',
+              address_line1: '100 Main St', city: 'Sarasota', zip: '34236',
+            });
+          }
+          if (table === 'invoices as inv' || table === 'scheduled_service_addons' || table === 'estimates') return makeChain([], null);
+          if (table === 'invoices as pi') return makeChain([unlinkedInv]);
+          if (table === 'customer_properties') return makeChain([{ id: 'prop-6a', customer_id: 'c6' }, { id: 'prop-6b', customer_id: 'c6' }]);
+          if (table === 'services') return makeChain(catalog);
+          if (table === 'data_hygiene_proposals') return makeChain([{ id: 'p-multi', status: 'stale' }]);
+          return makeChain([]);
+        }),
+        { fn: { now: jest.fn(() => 'NOW()') }, transaction: async (cb) => cb(multiPropTrx) },
+      );
+      const multiPropApply = await integrityPhase3.applyIntegrityPriceFixProposal({
+        trx: multiPropTrx,
+        proposal: {
+          id: 'p-multi',
+          rule_id: integrityPhase3.RULE_PRICE_FIX,
+          resource_id: 'v-multiprop',
+          scope_id: 'c6',
+          current_value: null,
+          proposed_value: 95,
+          evidence: { proof_source: 'prior_paid_invoice', proof_id: 'inv-unlinked-multi', property_id: 'prop-6a' },
+        },
+        reviewerId: 'admin-1',
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(multiPropApply.outcome).toBe('stale');
+
+      mockUpsertProposal.mockClear();
+      const pennyDiffVisit = {
+        ...visit1,
+        id: 'v-penny',
+        customer_id: 'c7',
+        property_id: 'prop-7',
+        source_estimate_id: null,
+        estimated_price: 95.99,
+      };
+      const pennyScanDb = jest.fn((table) => {
+        if (table === 'scheduled_services as s') return makeChain([pennyDiffVisit]);
+        if (table === 'invoices as pi') {
+          return makeChain([{
+            id: 'inv-96', customer_id: 'c7', property_id: 'prop-7', discount_amount: 0, subtotal: 96, total: 96,
+            line_items: [{ description: 'Quarterly Pest Control', amount: 96 }],
+          }]);
+        }
+        if (table === 'customer_properties') return makeChain([{ id: 'prop-7', customer_id: 'c7' }]);
+        if (table === 'services') return makeChain(catalog);
+        return makeChain([]);
+      });
+      const pennyScan = await integrityPhase3.scanBasePriceFixProposals({
+        runId: 'run-penny',
+        database: pennyScanDb,
+        now: new Date('2026-12-02T14:00:00Z'),
+      });
+      expect(pennyScan.created).toBe(1);
+      expect(mockUpsertProposal).toHaveBeenCalledWith(
+        expect.objectContaining({ resource_id: 'v-penny', current_value: 95.99, proposed_value: 96 }),
+        expect.any(Object),
+      );
     });
 
     it('refuses price-fix apply when gate is off and applies cleanly when gate is on and unbilled', async () => {
