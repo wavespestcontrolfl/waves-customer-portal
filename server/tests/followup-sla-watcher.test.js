@@ -201,7 +201,7 @@ beforeEach(() => {
 });
 
 const rollingCall = () => NotificationService.notifyAdmin.mock.calls.find((c) => c[3].dedupeKey.startsWith(`${ROLLING_KEY}:`));
-const posted = (ids, extra = {}) => ({ id: 'n0', read_at: null, metadata: { dedupeKey: `${ROLLING_KEY}:2026-09-26T19:00:00.000Z`, missed_commitment_ids: ids, ...extra } });
+const posted = (ids, extra = {}) => ({ id: 'n0', read_at: null, done_at: null, metadata: { dedupeKey: `${ROLLING_KEY}:2026-09-26`, missed_commitment_ids: ids, ...extra } });
 
 test('gated off → no scan, and any standing list is retired', async () => {
   const updates = mockDb();
@@ -228,7 +228,7 @@ test('a new miss posts the rolling list fresh, unread, at the top of the feed', 
   expect(body).toBe('Promised on the 2:00 PM call and due by 3:00 PM; no follow-up yet.');
   expect(opts.detail).toContain('• Test Caller: call back (promised 2:00 PM, due 3:00 PM)');
   // One miss opens its call; several open the Owed list.
-  expect(opts).toMatchObject({ dedupeKey: `${ROLLING_KEY}:${NOW.toISOString()}`, bell: true, link: '/admin/communications#tab=calls&call=call-a', metadata: { missed_commitment_ids: ['a'] } });
+  expect(opts).toMatchObject({ dedupeKey: `${ROLLING_KEY}:2026-09-26`, bell: true, link: '/admin/communications#tab=calls&call=call-a', metadata: { missed_commitment_ids: ['a'], emptied: false } });
   // Composed by the alert rule (docs/admin-notifications.md), its fields on the row.
   expect(opts.metadata).toMatchObject({ triggerKey: 'call_commitment_overdue', area: 'Comms', severity: 'needs-you', who: 'person', doneWhen: 'count_zero', subject: { type: 'check', id: ROLLING_KEY } });
   // Posted inside the same transaction that retires the older posts.
@@ -239,7 +239,7 @@ test('the rolling list has no cap', async () => {
   mockDb();
   listOpenCommitments.mockResolvedValue(Array.from({ length: 12 }, (_, i) => row(`r${i}`)));
   expect((await runFollowUpSlaWatcher({ now: NOW })).missed).toBe(12);
-  expect(rollingCall()[1]).toBe('Comms — follow up with 12 people');
+  expect(rollingCall()[1]).toBe('Comms — follow up with Test Caller + 11 more');
   expect(rollingCall()[3].detail.split('\n').filter((l) => l.startsWith('•'))).toHaveLength(12);
 });
 
@@ -299,14 +299,34 @@ test('a standing post already in the guard\'s form is not rewritten every tick',
   expect(second).toHaveLength(0);
 });
 
-test('a new miss joining the list re-posts it and retires the older post', async () => {
-  const updates = mockDb({ standingRow: posted(['a']) });
+test('a new miss joining on a new ET day re-posts one daily named alert and retires the older post', async () => {
+  const updates = mockDb({ standingRow: posted(['a'], { dedupeKey: `${ROLLING_KEY}:2026-09-25` }) });
   listOpenCommitments.mockResolvedValue([row('a'), row('b', { call_log_id: 'call-b' })]);
   expect((await runFollowUpSlaWatcher({ now: NOW })).alerted).toBe(1);
-  expect(rollingCall()[1]).toBe('Comms — follow up with 2 people');
+  expect(rollingCall()[1]).toBe('Comms — follow up with Test Caller + 1 more');
   expect(rollingCall()[3].link).toBe('/admin/communications#tab=owed');
   expect(updates).toHaveLength(1);
   expect(updates[0]).toMatchObject({ table: 'notifications', patch: { done_by: 'followup-sla', resolution: 'Replaced by a newer missed-follow-up list' } });
+});
+
+test('a new miss joining on the same ET day updates today\'s open standing alert in place without ringing a second bell', async () => {
+  const updates = mockDb({ standingRow: { ...posted(['a']), read_at: NOW } });
+  listOpenCommitments.mockResolvedValue([row('a'), row('b', { call_log_id: 'call-b' })]);
+  expect((await runFollowUpSlaWatcher({ now: NOW })).alerted).toBe(0);
+  expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+  expect(updates).toHaveLength(1);
+  expect(updates[0].patch.title).toBe('Comms — follow up with Test Caller + 1 more');
+  expect(updates[0].patch.link).toBe('/admin/communications#tab=owed');
+  expect(updates[0].patch.read_at).toBeUndefined();
+  expect(JSON.parse(updates[0].patch.metadata).missed_commitment_ids).toEqual(['a', 'b']);
+});
+
+test('if staff already marked today\'s daily alert Done, a new miss later the same ET day does not re-ring', async () => {
+  const updates = mockDb({ standingRow: { ...posted(['a']), done_at: NOW } });
+  listOpenCommitments.mockResolvedValue([row('a'), row('b', { call_log_id: 'call-b' })]);
+  expect((await runFollowUpSlaWatcher({ now: NOW })).alerted).toBe(0);
+  expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+  expect(updates).toHaveLength(0);
 });
 
 test('items only dropping off rewrite the latest post in place, read state kept — no new ping', async () => {
@@ -364,14 +384,14 @@ describe('the list names people and says what to do', () => {
     expect(rollingCall()[2]).toBe('2 promises from calls; the first was due by 3:00 PM, with no follow-up yet.');
   });
 
-  test('several people are counted in the headline and named in the why, oldest first, as many as fit', async () => {
+  test('several people name the oldest caller in the headline (or count fallback if too long) and list names in the why, oldest first', async () => {
     mockDb();
     listOpenCommitments.mockResolvedValue([
       row('b', { customer_first_name: 'Sam', customer_last_name: 'Sample', call_started_at: et('14:30').toISOString() }),
       row('a'),
     ]);
     await runFollowUpSlaWatcher({ now: NOW });
-    expect(rollingCall()[1]).toBe('Comms — follow up with 2 people');
+    expect(rollingCall()[1]).toBe('Comms — follow up with Test Caller + 1 more');
     expect(rollingCall()[2]).toBe('Test Caller and Sam Sample; the oldest was due by 3:00 PM.');
 
     NotificationService.notifyAdmin.mockClear();
@@ -498,7 +518,7 @@ test('one unverifiable call never holds back the other misses — they publish, 
 });
 
 test('a promise already on the list stays on it while its call cannot be verified', async () => {
-  mockDb({ standingRow: posted(['b']) });
+  mockDb({ standingRow: posted(['b'], { dedupeKey: `${ROLLING_KEY}:2026-09-25` }) });
   listOpenCommitments.mockResolvedValue([row('a'), row('b', { call_log_id: 'call-b' })]);
   refreshFulfillment.mockImplementation(async (_conn, id) => (id === 'call-b' ? { failed: 1 } : { fulfilled: 0 }));
   await expect(runFollowUpSlaWatcher({ now: NOW })).rejects.toThrow('verification incomplete');

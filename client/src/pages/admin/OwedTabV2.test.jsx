@@ -96,6 +96,22 @@ describe("OwedTabV2", () => {
     expect(screen.getByText(/2 open · 1 overdue/)).toBeInTheDocument();
   });
 
+  it("never marks customer-party promises as overdue even when due_at passed", async () => {
+    const customerRows = [{
+      id: "cust-p1", call_log_id: "33333333-2222-4333-8444-555555555555", party: "customer", kind: "send_photos",
+      description: "Customer will text photos", status: "open", source: "ai", human_state: null,
+      due_at: "2020-01-01T14:00:00Z", overdue: true, call_started_at: "2020-01-01T12:00:00Z",
+      customer_id: "cust-1", customer_first_name: "Test", customer_last_name: "Customer", from_phone: "+15555550123", direction: "inbound",
+    }];
+    globalThis.fetch.mockImplementation(async (url) => (isAutoClosed(url) ? AUTO_CLOSED_EMPTY
+      : { ok: true, status: 200, json: async () => ({ commitments: customerRows, overdue_implicit_days: 3 }) }));
+    render(<OwedTabV2 />);
+    fireEvent.change(screen.getByLabelText("Whose promises"), { target: { value: "customer" } });
+    await waitFor(() => expect(screen.getByText("Customer will text photos")).toBeInTheDocument());
+    expect(screen.getByText(/1 open$/)).toBeInTheDocument();
+    expect(screen.queryByText(/overdue/i)).not.toBeInTheDocument();
+  });
+
   it("keeps Waves' callback rows in the ledger until the card feed itself loads enabled", async () => {
     globalThis.fetch.mockImplementation(async (url) => (isAutoClosed(url) ? AUTO_CLOSED_EMPTY
       : { ok: true, status: 200, json: async () => ({ commitments: rows(), overdue_implicit_days: 3, callbacks_enabled: true }) }));

@@ -3559,7 +3559,7 @@ function overdueAt(row) {
 }
 
 function isOverdue(row, now = new Date()) {
-  if (!row || row.status !== 'open' || row.human_state === 'dismissed') return false;
+  if (!row || row.party === 'customer' || row.status !== 'open' || row.human_state === 'dismissed') return false;
   const due = overdueAt(row);
   return !!due && due.getTime() < now.getTime();
 }

@@ -74,7 +74,7 @@ describe('isOverdue / selectOverdue', () => {
   test('scheduling kinds without a date, customer promises, dismissed and non-open rows never count', () => {
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'technician_follow_up', due_at: null, call_started_at: daysAgo(30) }, NOW)).toBe(false);
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'schedule_visit', due_at: null, call_started_at: daysAgo(30) }, NOW)).toBe(false);
-    expect(isOverdue({ status: 'open', party: 'customer', kind: 'send_photos', due_at: daysAgo(5) }, NOW)).toBe(true);
+    expect(isOverdue({ status: 'open', party: 'customer', kind: 'send_photos', due_at: daysAgo(5) }, NOW)).toBe(false);
     expect(isOverdue({ status: 'open', party: 'customer', kind: 'send_photos', due_at: null, call_started_at: daysAgo(30) }, NOW)).toBe(false);
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'callback', due_at: daysAgo(5), human_state: 'dismissed' }, NOW)).toBe(false);
     expect(isOverdue({ status: 'fulfilled', party: 'waves', kind: 'callback', due_at: daysAgo(5) }, NOW)).toBe(false);

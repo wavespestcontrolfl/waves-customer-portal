@@ -703,13 +703,19 @@ function detailOf(people, now) {
 function listAlert(onList, names, link, now) {
   const people = byPerson(onList, names);
   const [first] = people;
-  let action = `follow up with ${people.length} people`;
+  let action;
   if (people.length === 1 && first.rows.length === 1) {
     const r = first.rows[0];
     const how = howOf(r);
     action = fitAction(AREA, first.name, [(who) => TODO[r.kind].headline(who, how), (who) => TODO[r.kind].headline(who, { ...how, by: '' })]);
   } else if (people.length === 1) {
     action = fitAction(AREA, first.name, [(who) => `follow up with ${who}`]);
+  } else {
+    const others = people.length - 1;
+    action = fitAction(AREA, first.name, [
+      (who) => `follow up with ${who} + ${others} more`,
+      () => `follow up with ${people.length} people`,
+    ]);
   }
   const spec = {
     area: AREA, action, why: whyOf(people, now), severity: 'needs-you', link,
@@ -818,6 +824,75 @@ async function runFollowUpSlaWatcher({ now = new Date() } = {}) {
   });
 }
 
+function standingUpdatePatch(meta, list, link, ids) {
+  return {
+    title: list.stored.title,
+    body: list.stored.body,
+    detail: list.stored.detail,
+    link,
+    metadata: JSON.stringify({ ...meta, ...list.metadata, missed_commitment_ids: ids }),
+  };
+}
+
+function emptiedStandingPatch(meta, latest, emptiedText, now, trx) {
+  const metadata = JSON.stringify({ ...meta, emptied: true, dedupeVersion: 'emptied' });
+  if (latest?.done_at) return { metadata };
+  return {
+    ...NotificationService._private.doneColumns({ by: 'followup-sla', resolution: emptiedText, at: now, keepExisting: true, conn: trx }),
+    metadata,
+  };
+}
+
+async function applyFreshDailyAlert({ trx, latest, meta, ids, freshCount, list, link, now }) {
+  const key = `${ROLLING_KEY}:${etDateString(now)}`;
+  // ONE daily named alert per ET day: if today's standing alert already exists
+  // (not emptied), update an open row in place without re-ringing, or stay
+  // silent if staff already marked today's alert Done.
+  if (meta?.dedupeKey === key && !meta.emptied) {
+    if (!latest?.done_at) {
+      await trx('notifications').where({ id: latest.id }).whereNull('done_at').update(standingUpdatePatch(meta, list, link, ids));
+    }
+    return 0;
+  }
+  const notif = await raiseAdminAlert('alert', list.spec, {
+    dedupeKey: key,
+    dedupeVersion: ids.join(','),
+    refreshOnDedupe: true,
+    bumpOnRefresh: true,
+    bell: true,
+    trx,
+    detail: list.detail,
+    metadata: { triggerKey: TRIGGER_KEY, missed_commitment_ids: ids, emptied: false },
+  });
+  if (!notif?.id || notif.suppressed) return 0;
+  await NotificationService._private.openToCloser(trx('notifications').where({ recipient_type: 'admin' }), 'followup-sla')
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${ROLLING_KEY}:%`])
+    .whereRaw("metadata->>'dedupeKey' <> ?", [key])
+    .update(NotificationService._private.doneColumns({ by: 'followup-sla', resolution: 'Replaced by a newer missed-follow-up list', at: now, keepExisting: true, conn: trx }));
+  return freshCount;
+}
+
+function sameStandingContent(patch, latest, idsCount, shownCount) {
+  return patch.title === latest.title
+    && patch.body === latest.body
+    && (patch.detail ?? null) === (latest.detail ?? null)
+    && idsCount === shownCount
+    && patch.link === latest.link;
+}
+
+async function applyRollingAlert({ trx, latest, meta, shown, ids, fresh, list, link, emptiedText, now }) {
+  if (fresh.length) {
+    return applyFreshDailyAlert({ trx, latest, meta, ids, freshCount: fresh.length, list, link, now });
+  }
+  if (!shown.length) return 0;
+  if (list && latest?.done_at) return 0;
+  const patch = list ? standingUpdatePatch(meta, list, link, ids) : emptiedStandingPatch(meta, latest, emptiedText, now, trx);
+  if (sameStandingContent(patch, latest, ids.length, shown.length)) return 0;
+  const q = trx('notifications').where({ id: latest.id });
+  await (list ? q.whereNull('done_at') : q).update(patch);
+  return 0;
+}
+
 async function runInner({ now = new Date() } = {}) {
   const listed = await listOpenWaves(now);
   // Each promise heard on a call stands from the moment that call ended.
@@ -868,7 +943,7 @@ async function runInner({ now = new Date() } = {}) {
   let changed = 0;
   const latest = await db('notifications').where({ recipient_type: 'admin' })
     .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${ROLLING_KEY}:%`])
-    .orderBy('created_at', 'desc').first('id', 'metadata', 'read_at', 'title', 'body', 'detail', 'link');
+    .orderBy('created_at', 'desc').first('id', 'metadata', 'read_at', 'done_at', 'title', 'body', 'detail', 'link');
   const meta = (latest && (typeof latest.metadata === 'string' ? JSON.parse(latest.metadata) : latest.metadata)) || {};
   const shown = latest && !meta.emptied ? (meta.missed_commitment_ids || []).map(String) : [];
   // A promise held over this way still drops off when later activity
@@ -920,37 +995,7 @@ async function runInner({ now = new Date() } = {}) {
     }
     const ids = onList.map((r) => String(r.id)).sort();
     const fresh = ids.filter((id) => !shown.includes(id));
-    if (fresh.length) {
-      const key = `${ROLLING_KEY}:${now.toISOString()}`;
-      const notif = await raiseAdminAlert('alert', list.spec, {
-        dedupeKey: key, bell: true, trx, detail: list.detail,
-        metadata: { triggerKey: TRIGGER_KEY, missed_commitment_ids: ids },
-      });
-      if (!notif?.id || notif.suppressed) return;
-      await NotificationService._private.openToCloser(trx('notifications').where({ recipient_type: 'admin' }), 'followup-sla')
-        .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${ROLLING_KEY}:%`])
-        .whereRaw("metadata->>'dedupeKey' <> ?", [key])
-        .update(NotificationService._private.doneColumns({ by: 'followup-sla', resolution: 'Replaced by a newer missed-follow-up list', at: now, keepExisting: true, conn: trx }));
-      alerted = fresh.length;
-      return;
-    }
-    // No new miss: keep the standing post true without re-ringing it —
-    // emptied → read and flagged (a returning miss posts fresh); fewer
-    // items or changed details → rewritten in place, read state kept.
-    if (!shown.length) return;
-    // The text exactly as the fresh post above is stored.
-    const patch = list
-      ? { title: list.stored.title, body: list.stored.body, detail: list.stored.detail, link, metadata: JSON.stringify({ ...meta, ...list.metadata, missed_commitment_ids: ids }) }
-      : {
-        ...NotificationService._private.doneColumns({ by: 'followup-sla', resolution: emptiedText, at: now, keepExisting: true, conn: trx }),
-        metadata: JSON.stringify({ ...meta, emptied: true }),
-      };
-    // Same items, same words, same link: nothing to write (an emptied patch
-    // carries no title, so it never matches). A post from before the link
-    // followed the list size is rewritten here, quietly.
-    if (patch.title === latest.title && patch.body === latest.body && (patch.detail ?? null) === (latest.detail ?? null) && ids.length === shown.length
-      && patch.link === latest.link) return;
-    await trx('notifications').where({ id: latest.id }).update(patch);
+    alerted = await applyRollingAlert({ trx, latest, meta, shown, ids, fresh, list, link, emptiedText, now });
   });
   return { skipped: false, scanned: rows.length, candidates: candidates.length, missed: onList.length, alerted, changed, unverified: unverified.size };
 }
