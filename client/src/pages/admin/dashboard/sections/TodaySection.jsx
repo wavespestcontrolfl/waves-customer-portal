@@ -1,9 +1,16 @@
+import { Suspense } from "react";
 import { ActionFeedback } from "../../../../components/ui";
+import { lazyPanel } from "../../../../components/LazyPanel";
 import {
   ChartCard,
-  CompletionGauge,
   EmptyState,
-} from "../../../../components/dashboard/charts";
+} from "../../../../components/dashboard/chartPrimitives";
+
+const CompletionGauge = lazyPanel(() =>
+  import("../../../../components/dashboard/charts").then((module) => ({
+    default: module.CompletionGauge,
+  })),
+);
 import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
 import ActionInbox from "../ActionInbox";
@@ -93,13 +100,15 @@ export default function TodaySection({
           </ActionFeedback>}
           {today ? (
             <>
-              <CompletionGauge
-                completed={today.completed}
-                total={today.total}
-                remaining={today.remaining}
-                cancelled={today.cancelled}
-                noShow={today.noShow}
-              />
+              <Suspense fallback={<EmptyState>Loading…</EmptyState>}>
+                <CompletionGauge
+                  completed={today.completed}
+                  total={today.total}
+                  remaining={today.remaining}
+                  cancelled={today.cancelled}
+                  noShow={today.noShow}
+                />
+              </Suspense>
               <Verdict verdict={completionVerdict(today)} />
             </>
           ) : !errors.today ? (

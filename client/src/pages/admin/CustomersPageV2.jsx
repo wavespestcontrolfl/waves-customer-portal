@@ -64,10 +64,19 @@ const Customer360Profile = lazyPanel(
   () => import("../../components/admin/Customer360ProfileV2"),
   { dialog: "Customer profile" },
 );
-const MobileNewCustomerSheet = lazyPanel(
+const MobileNewCustomerSheetLazy = lazyPanel(
   () => import("../../components/admin/MobileNewCustomerSheet"),
   { dialog: "New customer" },
 );
+
+function MobileNewCustomerSheet({ open, ...props }) {
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <MobileNewCustomerSheetLazy open {...props} />
+    </Suspense>
+  );
+}
 import useIsMobile from "../../hooks/useIsMobile";
 import useCustomerEditor from "./useCustomerEditor";
 import {
@@ -2778,25 +2787,21 @@ export default function CustomersPageV2() {
           />
 
           {/* ======================= QUICK ADD (desktop modal / mobile sheet) ======================= */}
-          {showAddModal && (
-            isMobile ? (
-              <Suspense fallback={null}>
-                <MobileNewCustomerSheet
-                  open
-                  onClose={closeAddCustomer}
-                  initialValues={quickAddPreset}
-                  onCreated={handleQuickAddCreated}
-                />
-              </Suspense>
-            ) : (
-              <QuickAddModalV2
-                open
-                onClose={closeAddCustomer}
-                initialValues={quickAddPreset}
-                title="Add customer"
-                onCreated={handleQuickAddCreated}
-              />
-            )
+          {isMobile ? (
+            <MobileNewCustomerSheet
+              open={showAddModal}
+              onClose={closeAddCustomer}
+              initialValues={quickAddPreset}
+              onCreated={handleQuickAddCreated}
+            />
+          ) : (
+            <QuickAddModalV2
+              open={showAddModal}
+              onClose={closeAddCustomer}
+              initialValues={quickAddPreset}
+              title="Add customer"
+              onCreated={handleQuickAddCreated}
+            />
           )}
           {attachNotice && (
             <div
