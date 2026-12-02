@@ -49,4 +49,18 @@ describe('public-contract-names-exist', () => {
     const dead = codes.filter((c) => !serverText.includes(c));
     expect(dead).toEqual([]);
   });
+
+  test('every documented lowercase error code in docs/public-route-contracts.md still exists in server/', () => {
+    const re1 = /(?:"code"\s*:\s*"|code\s*[:=]\s*['"`])([a-z][a-z0-9_]{2,})['"`]/g;
+    const re2 = /\b[45]\d\d[\s\n]+`([a-z][a-z0-9]*_[a-z0-9_]+)`/g;
+    const lowerCodes = [
+      ...new Set([
+        ...[...doc.matchAll(re1)].map((m) => m[1]),
+        ...[...doc.matchAll(re2)].map((m) => m[1]),
+      ]),
+    ].sort();
+    expect(lowerCodes).toContain('add_unavailable');
+    const dead = lowerCodes.filter((c) => !serverText.includes(c));
+    expect(dead).toEqual([]);
+  });
 });

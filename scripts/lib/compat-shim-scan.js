@@ -16,6 +16,10 @@ const path = require('path');
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const BASELINE_PATH = path.join(REPO_ROOT, 'scripts', 'compat-shim-baseline.json');
 const SOURCE_EXT = /\.(?:js|jsx|cjs|mjs)$/;
+const ESTABLISHED_BARRELS = new Set([
+  'client/src/components/ui/index.js',
+  'client/src/components/brand/index.js',
+]);
 
 function isExcludedSource(rel) {
   return (
@@ -153,11 +157,12 @@ function scanBoolObjectShims(text) {
   return hits;
 }
 
-function scanSource(text) {
+function scanSource(text, relPath = '') {
   const bindings = collectRelativeModuleBindings(text);
+  const barrels = ESTABLISHED_BARRELS.has(relPath) ? [] : scanBarrelReexports(text);
   return [
     ...scanRelativeFnGuards(text, bindings),
-    ...scanBarrelReexports(text),
+    ...barrels,
     ...scanBoolObjectShims(text),
   ].sort((a, b) => a.line - b.line);
 }
@@ -169,7 +174,7 @@ function scanRepo(repoRoot = REPO_ROOT) {
   ].sort((a, b) => a.rel.localeCompare(b.rel));
   const byFile = {};
   for (const f of files) {
-    const hits = scanSource(fs.readFileSync(f.abs, 'utf8'));
+    const hits = scanSource(fs.readFileSync(f.abs, 'utf8'), f.rel);
     if (hits.length > 0) byFile[f.rel] = hits;
   }
   return byFile;

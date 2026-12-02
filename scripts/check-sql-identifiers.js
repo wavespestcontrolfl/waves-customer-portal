@@ -172,7 +172,8 @@ function collectChainColumns(calls) {
   return refs;
 }
 
-function validateChain(chain, ctes, schemaMap, file) {
+function validateChain(chain, schemaMap, file) {
+  const ctes = new Set();
   const tables = [];
   const aliasTables = new Map();
   bindChainTables(chain.calls, tables, aliasTables, ctes);
@@ -204,7 +205,6 @@ function isOutermostCall(node, parentCallSet) {
 }
 
 function checkSqlIdentifiersInSource(file, text, schemaMap) {
-  const ctes = extractCteNames(text);
   let ast;
   try {
     ast = parseAst(text);
@@ -228,7 +228,7 @@ function checkSqlIdentifiersInSource(file, text, schemaMap) {
     if (!isOutermostCall(call, innerCalls)) continue;
     const chain = unwrapChain(call);
     if (!KNEX_ROOTS.has(chain.rootName)) continue;
-    findings.push(...validateChain(chain, ctes, schemaMap, file));
+    findings.push(...validateChain(chain, schemaMap, file));
   }
   return findings;
 }

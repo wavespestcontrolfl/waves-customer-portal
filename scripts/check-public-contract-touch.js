@@ -61,8 +61,8 @@ function buildPublicSurfaceMap(allowlist, readFileFn, existsFn) {
   };
 
   for (const router of routers) {
-    add(router, router);
     if (router === 'server/index.js') continue;
+    add(router, router);
     const text = readFileFn(router);
     if (!text) continue;
     for (const spec of extractRelativeRequires(text)) {
@@ -140,9 +140,12 @@ function recordNodeContract(node, snap) {
 
 function routeScopeLabel(node, counts) {
   if (node.type === 'CallExpression' && node.callee && node.callee.type === 'MemberExpression') {
+    const obj = node.callee.object;
+    const isExpressObj = obj && obj.type === 'Identifier' && (obj.name === 'router' || obj.name === 'app');
     const method = propertyKeyString(node.callee.property);
     const arg0 = node.arguments && node.arguments[0];
-    if (method && HTTP_METHODS.has(method) && arg0 && arg0.type === 'Literal' && typeof arg0.value === 'string') {
+    if (isExpressObj && method && HTTP_METHODS.has(method) && arg0 && arg0.type === 'Literal'
+        && typeof arg0.value === 'string' && arg0.value.startsWith('/')) {
       const base = `${method.toUpperCase()} ${arg0.value}`;
       const n = (counts.get(base) || 0) + 1;
       counts.set(base, n);

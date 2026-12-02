@@ -28,6 +28,7 @@ describe('check-public-contract-touch', () => {
   );
 
   test('tracks public routes and their direct requires (including directory/index.js) while excluding server/index.js', () => {
+    expect(watched.has('server/index.js')).toBe(false);
     expect(watched.has('server/routes/estimate-public.js')).toBe(true);
     expect(watched.has('server/services/estimate-helper.js')).toBe(true);
     expect(watched.has('server/services/pricing-engine/index.js')).toBe(true);
@@ -35,7 +36,15 @@ describe('check-public-contract-touch', () => {
     expect(watched.has('server/routes/admin-only.js')).toBe(false);
   });
 
-  test('detects newly added route registrations even before response body keys are captured', () => {
+  test('ignores req.get("Origin") header reads while detecting actual Express route registrations', () => {
+    const originHeaderHits = findContractTouchViolations(
+      ['server/routes/receipt-v2.js'],
+      () => 'router.get("/:token", (req, res) => res.json({ ok: true }));',
+      () => 'router.get("/:token", (req, res) => { const o = req.get("Origin"); return res.json({ ok: true }); });',
+      watched,
+    );
+    expect(originHeaderHits).toEqual([]);
+
     const hits = findContractTouchViolations(
       ['server/routes/receipt-v2.js'],
       () => 'router.get("/:token", handler);',

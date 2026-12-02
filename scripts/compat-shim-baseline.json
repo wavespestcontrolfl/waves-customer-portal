@@ -1,7 +1,5 @@
 {
   "counts": {
-    "client/src/components/brand/index.js": 12,
-    "client/src/components/ui/index.js": 20,
     "client/src/lib/pricingEngineClient.js": 1,
     "server/middleware/track-public-preparser.js": 1,
     "server/routes/admin-ads.js": 1,

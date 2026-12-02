@@ -39,7 +39,7 @@ describe('check-sql-identifiers', () => {
     ]);
   });
 
-  test('ignores Buffer.from, Array.join, predicate values, and CTEs while still catching real errors in the same file', () => {
+  test('scopes CTEs strictly per query chain and ignores Buffer.from, Array.join, and predicate values', () => {
     const src = [
       "const buf = Buffer.from('hello');",
       "const joined = parts.join('_');",
@@ -51,6 +51,12 @@ describe('check-sql-identifiers', () => {
       "await db('customers as c2').select('c2.bogus_col');",
     ].join('\n');
     expect(checkSqlIdentifiersInSource('server/services/ok.js', src, schema)).toEqual([
+      {
+        file: 'server/services/ok.js',
+        line: 4,
+        kind: 'unknown-table',
+        message: "unknown table 'recent_visits'",
+      },
       {
         file: 'server/services/ok.js',
         line: 8,

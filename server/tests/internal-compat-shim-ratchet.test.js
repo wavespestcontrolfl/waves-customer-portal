@@ -34,13 +34,14 @@ describe('internal-compat-shim-ratchet', () => {
     ]);
   });
 
-  test('detects ESM barrel re-exports and relative namespace function guards', () => {
+  test('allows established UI/brand component barrel exports while catching legacy barrel shims elsewhere', () => {
     const esm = [
       "import * as helper from '../lib/helper';",
       "const fn = typeof helper.run === 'function' ? helper.run : () => {};",
       "export { foo, bar } from './legacy-foo';",
     ].join('\n');
     expect(scanSource(esm).map((h) => h.kind)).toEqual(['rel-fn-guard', 'barrel-reexport']);
+    expect(scanSource("export { NewBtn } from './NewBtn';", 'client/src/components/ui/index.js')).toEqual([]);
   });
 
   test('no file in server/ or client/src/ exceeds scripts/compat-shim-baseline.json', () => {
