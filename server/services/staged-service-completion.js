@@ -644,6 +644,24 @@ async function findActiveHoldForService({ knex = db, scheduledServiceId }) {
   }
 }
 
+async function findCancelledStageByKey({ knex = db, scheduledServiceId, idempotencyKey }) {
+  if (!scheduledServiceId || !idempotencyKey) return null;
+  if (!(await hasStagedTable(knex))) return null;
+  try {
+    return await knex(TABLE)
+      .where({
+        scheduled_service_id: scheduledServiceId,
+        idempotency_key: idempotencyKey,
+        status: 'cancelled',
+      })
+      .orderBy('created_at', 'desc')
+      .first();
+  } catch (err) {
+    if (err?.code === '42P01') return null;
+    throw err;
+  }
+}
+
 async function verifyCommittingStageLease({ knex = db, scheduledServiceId, stageId, leaseToken = null }) {
   if (!scheduledServiceId || !stageId) return false;
   if (!(await hasStagedTable(knex))) return false;
@@ -1042,6 +1060,7 @@ module.exports = {
   isTechnicianInPreviewGuard,
   hasAnyStagedRow,
   findActiveHoldForService,
+  findCancelledStageByKey,
   verifyCommittingStageLease,
   serializeStagedRow,
   undoSendContextField,

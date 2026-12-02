@@ -238,7 +238,7 @@ export default function useFastCompleteSubmit({
         persistedBodyRef.current = null;
       }
     },
-    onCancelled: ({ staged, reopened } = {}) => {
+    onCancelled: async ({ staged, reopened } = {}) => {
       if (!reopened) {
         const scope = scopeRef.current;
         const storedToClear = stagedStoredBodyRef.current || persistedBodyRef.current;
@@ -268,18 +268,24 @@ export default function useFastCompleteSubmit({
       const restoredDraft = { ...rawDraft, idempotencyKey: genIdempotencyKey() };
       const scope = scopeRef.current;
       const expectedBody = persistedBodyRef.current;
-      stagedStoredBodyRef.current = restoredDraft;
-      persistedBodyRef.current = restoredDraft;
-      pendingBodyRef.current = restoredDraft;
-      keyRef.current = restoredDraft.idempotencyKey;
+      const summary = pendingSummaryRef.current || staged?.serviceLine || '';
+      let nextPersisted = expectedBody;
       if (scope.serviceId && scope.operatorId) {
-        void putFastCompletionAttempt(scope.serviceId, scope.operatorId, {
+        const wrote = await putFastCompletionAttempt(scope.serviceId, scope.operatorId, {
           body: restoredDraft,
-          summary: pendingSummaryRef.current || staged?.serviceLine || '',
+          summary,
           expectedBody,
           sheet,
         });
+        if (!sameScope(scopeRef.current, scope)) return;
+        if (wrote) nextPersisted = restoredDraft;
+      } else {
+        nextPersisted = restoredDraft;
       }
+      stagedStoredBodyRef.current = nextPersisted;
+      persistedBodyRef.current = nextPersisted;
+      pendingBodyRef.current = restoredDraft;
+      keyRef.current = restoredDraft.idempotencyKey;
       setRestored(true);
       setFailure('retry');
       setError('Your held closeout was cancelled before sending. Tap Retry completion to send it again, or Discard saved retry to start over.');

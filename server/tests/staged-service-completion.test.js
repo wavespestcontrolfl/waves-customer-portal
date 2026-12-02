@@ -825,6 +825,12 @@ describe('stage -> cancel -> flush -> sweep unit lifecycle', () => {
     expect(cancelledReplay.status).toBe(409);
     expect(cancelledReplay.body.code).toBe('stage_cancelled');
     expect(dbState.rows).toHaveLength(1);
+    const cancelledLookup = await stagedService.findCancelledStageByKey({
+      knex,
+      scheduledServiceId: VALID_SVC_ID,
+      idempotencyKey: 'k-dead',
+    });
+    expect(cancelledLookup?.id).toBe('stg-cancelled');
 
     const reassigned = await stagedService.stageServiceCompletion({
       knex,

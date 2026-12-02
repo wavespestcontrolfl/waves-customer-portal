@@ -3552,7 +3552,25 @@ async function refuseIfActiveStagedHold(lockTrx, serviceId, completionInput) {
     };
   }
   const activeHold = await stagedSvc.findActiveHoldForService({ knex: lockTrx, scheduledServiceId: serviceId });
-  if (!activeHold) return null;
+  if (!activeHold) {
+    const key = typeof completionInput?.idempotencyKey === 'string' ? completionInput.idempotencyKey.trim() : '';
+    if (!key || typeof stagedSvc.findCancelledStageByKey !== 'function') return null;
+    const cancelledStage = await stagedSvc.findCancelledStageByKey({
+      knex: lockTrx,
+      scheduledServiceId: serviceId,
+      idempotencyKey: key,
+    });
+    if (!cancelledStage) return null;
+    return {
+      action: 'conflict',
+      status: 409,
+      payload: {
+        error: 'This held closeout was already cancelled.',
+        code: 'stage_cancelled',
+        staged: stagedSvc.serializeStagedRow(cancelledStage),
+      },
+    };
+  }
   return {
     action: 'conflict',
     status: 409,

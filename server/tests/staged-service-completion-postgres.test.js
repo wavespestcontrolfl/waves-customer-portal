@@ -269,12 +269,34 @@ postgres('staged_service_completions against migrated PostgreSQL', () => {
       scheduledServiceId: serviceId,
       actor: { techRole: 'technician', technicianId: techId },
       serviceLine: 'pest',
-      body: { technicianNotes: 'Retry same dead key' },
+      body: { technicianNotes: 'Initial closeout' },
       idempotencyKey: 'pg-cancel-key',
       now: t0,
     });
     expect(replayCancelled.status).toBe(409);
     expect(replayCancelled.body.code).toBe('stage_cancelled');
+
+    const { completeScheduledService } = require('../services/complete-scheduled-service');
+    const directCancelled = await completeScheduledService({
+      serviceId,
+      body: { technicianNotes: 'Initial closeout' },
+      actor: { techRole: 'technician', technicianId: techId },
+      idempotencyKey: 'pg-cancel-key',
+    });
+    expect(directCancelled.status).toBe(409);
+    expect(directCancelled.body.code).toBe('stage_cancelled');
+
+    const replayChanged = await stagedService.stageServiceCompletion({
+      knex: trx,
+      scheduledServiceId: serviceId,
+      actor: { techRole: 'technician', technicianId: techId },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Changed body on dead key' },
+      idempotencyKey: 'pg-cancel-key',
+      now: t0,
+    });
+    expect(replayChanged.status).toBe(409);
+    expect(replayChanged.body.code).toBe('idempotency_payload_mismatch');
 
     const otherTechId = randomUUID();
     const wrongTech = await stagedService.stageServiceCompletion({
