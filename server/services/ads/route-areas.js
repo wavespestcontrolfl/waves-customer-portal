@@ -73,11 +73,6 @@ const DEFAULT_ROUTE_FILL_WORKDAYS = Object.freeze([1, 2, 3, 4]);
 
 // Weekday of an ET calendar-date string (0 = Sunday). Noon UTC keeps the date's own weekday whatever the zone or DST.
 const weekdayOf = (date) => new Date(`${date}T12:00:00Z`).getUTCDay();
-const addYmdDays = (ymd, days) => {
-  const dt = new Date(`${ymd}T12:00:00Z`);
-  dt.setUTCDate(dt.getUTCDate() + days);
-  return dt.toISOString().slice(0, 10);
-};
 const sum = (list, pick) => list.reduce((total, item) => total + pick(item), 0);
 const uniqSorted = (list) => [...new Set(list)].sort();
 const idOf = (value) => (value === null || value === undefined ? null : String(value));
@@ -309,9 +304,10 @@ function nextLineWorkdays(todayEt, workDays = null, count = 4) {
     ? workDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
     : [];
   const allowed = new Set(valid.length ? valid : DEFAULT_ROUTE_FILL_WORKDAYS);
+  const baseDate = new Date(`${todayEt}T12:00:00Z`);
   const dates = [];
   for (let offset = 0; offset < 28 && dates.length < count; offset += 1) {
-    const ymd = addYmdDays(todayEt, offset);
+    const ymd = etDateString(addETDays(baseDate, offset));
     if (allowed.has(weekdayOf(ymd))) dates.push(ymd);
   }
   return dates;

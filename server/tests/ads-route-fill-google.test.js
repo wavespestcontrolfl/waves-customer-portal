@@ -55,7 +55,8 @@ describe('readCampaignGeoTargets', () => {
       ],
     });
     expect(oneLine(mockCustomer.query.mock.calls[0][0])).toBe(
-      'SELECT campaign.id, campaign.advertising_channel_type, campaign.geo_target_type_setting.positive_geo_target_type FROM campaign WHERE campaign.id = 9000000001',
+      'SELECT campaign.id, campaign.advertising_channel_type, campaign.geo_target_type_setting.positive_geo_target_type, '
+      + 'campaign.bidding_strategy_type, campaign.target_spend.cpc_bid_ceiling_micros FROM campaign WHERE campaign.id = 9000000001',
     );
     expect(oneLine(mockCustomer.query.mock.calls[1][0])).toBe(
       'SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.type, campaign_criterion.location.geo_target_constant FROM campaign_criterion '
@@ -90,6 +91,46 @@ describe('readCampaignGeoTargets', () => {
   test('no targets is an empty list, not a failure', async () => {
     mockCustomer.query.mockResolvedValueOnce(campaignRow(enums.PositiveGeoTargetType.PRESENCE)).mockResolvedValueOnce([]);
     expect(await GoogleAds.readCampaignGeoTargets('9000000001')).toEqual({ search: true, presenceOnly: true, targets: [] });
+  });
+
+  test('reads Maximize Clicks bidding strategy and CPC cap when present', async () => {
+    mockCustomer.query
+      .mockResolvedValueOnce([{
+        campaign: {
+          id: 9000000001,
+          advertising_channel_type: SEARCH,
+          geo_target_type_setting: { positive_geo_target_type: enums.PositiveGeoTargetType.PRESENCE },
+          bidding_strategy_type: enums.BiddingStrategyType.TARGET_SPEND,
+          target_spend: { cpc_bid_ceiling_micros: 15000000 },
+        },
+      }])
+      .mockResolvedValueOnce([]);
+    expect(await GoogleAds.readCampaignGeoTargets('9000000001')).toEqual({
+      search: true,
+      presenceOnly: true,
+      targets: [],
+      biddingStrategyType: 'TARGET_SPEND',
+      cpcBidCeilingDollars: 15,
+    });
+
+    mockCustomer.query
+      .mockResolvedValueOnce([{
+        campaign: {
+          id: 9000000001,
+          advertising_channel_type: SEARCH,
+          geo_target_type_setting: { positive_geo_target_type: enums.PositiveGeoTargetType.PRESENCE },
+          bidding_strategy_type: enums.BiddingStrategyType.TARGET_SPEND,
+          target_spend: {},
+        },
+      }])
+      .mockResolvedValueOnce([]);
+    expect(await GoogleAds.readCampaignGeoTargets('9000000001')).toEqual({
+      search: true,
+      presenceOnly: true,
+      targets: [],
+      biddingStrategyType: 'TARGET_SPEND',
+      cpcBidCeilingDollars: null,
+    });
   });
 
   test.each([
