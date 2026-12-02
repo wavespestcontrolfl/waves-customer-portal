@@ -72,6 +72,7 @@ const NOW = new Date('2026-10-24T18:00:00Z').getTime();
 const TODAY_START_ET = new Date('2026-10-24T04:00:00Z');
 
 const bankRow = (over = {}) => ({
+  id: 'bt-1',
   plaid_transaction_id: 'ptx-1',
   account_label: 'capital-one-checking-0001',
   txn_date: '2026-10-24',
@@ -629,5 +630,38 @@ describe('bare person-name accounts (ZELLE_BARE_NAME_ACCOUNTS)', () => {
     expect(await _private.alertChangedSettlements()).toBe(1);
     expect(NotificationService.notifyAdmin).toHaveBeenCalledWith('payment', "Billing — check the bank change on Pat Doe's $117.00 Zelle",
       expect.any(String), expect.objectContaining({ dedupeKey: 'zelle-notice:n-changed:bank-changed' }));
+
+    // Removing the account from ZELLE_BARE_NAME_ACCOUNTS later does not invalidate
+    // historical bare-name notices, while genuine bank edits still alert.
+    jest.clearAllMocks();
+    delete process.env.ZELLE_BARE_NAME_ACCOUNTS;
+    expect(await bankEvidenceHolds(conn(bareStored), notice)).toBe(true);
+    expect(await bankEvidenceHolds(conn({ ...bareStored, original_description: 'SAM ROE', description: 'SAM ROE' }), notice)).toBe(false);
+    tables['inbound_payment_notices as n'] = { firsts: [], returning: [], selects: [[
+      { ...notice, bank_row_id: 'bt-1', ...bareStored },
+      { ...notice, id: 'n-edited', bank_row_id: 'bt-2', ...bareStored, amount: '99.00' },
+      { ...notice, id: 'n-returned', bank_row_id: 'bt-3', ...bareStored, original_description: 'Zelle money returned to you', description: 'Zelle' },
+    ]], calls: [] };
+    expect(await _private.alertChangedSettlements()).toBe(2);
+    expect(NotificationService.notifyAdmin.mock.calls.map(([, , , opts]) => opts.dedupeKey)).toEqual([
+      'zelle-notice:n-edited:bank-changed',
+      'zelle-notice:n-returned:bank-changed',
+    ]);
+  });
+
+  test('paginates past a full page of skipped non-person credits so eligible payments on later pages still settle', async () => {
+    process.env.ZELLE_BARE_NAME_ACCOUNTS = 'capital-one-checking-0001';
+    const skip1 = bankRow({ id: 'bt-1', plaid_transaction_id: 'ptx-skip-1', description: 'STRIPE', original_description: 'STRIPE', amount: '500.00', created_at: new Date('2026-10-24T12:00:00Z') });
+    const skip2 = bankRow({ id: 'bt-2', plaid_transaction_id: 'ptx-skip-2', description: 'Mobile Deposit', original_description: 'Mobile Deposit', amount: '200.00', created_at: new Date('2026-10-24T13:00:00Z') });
+    const payRow = bankRow({ id: 'bt-3', plaid_transaction_id: 'ptx-pay', description: 'PAT DOE', original_description: 'PAT DOE', created_at: new Date('2026-10-24T14:00:00Z') });
+    tables[BANK].selects.push([skip1, skip2], [payRow]);
+    fed.set('ptx-pay', payRow);
+    claimed({ id: 'notice-pay', plaid_transaction_id: 'ptx-pay', payer_name: 'Pat Doe' });
+    OpenBalance.openSelfPayInvoicesByAmountDue.mockImplementation(exactOnly([openRow()]));
+
+    expect(await reconcileZelleBankFeed({ now: NOW, pageSize: 2 })).toMatchObject({ read: 3, decided: 1, skipped: 2, failed: 0 });
+    expect(tables[BANK].calls.filter(([m]) => m === 'limit')).toEqual([['limit', 2], ['limit', 2]]);
+    expect(tables[BANK].calls.some(([m, sql]) => m === 'whereRaw' && String(sql).includes('(bt.txn_date, bt.created_at, bt.id) >'))).toBe(true);
+    expect(recordManualPayment).toHaveBeenCalledTimes(1);
   });
 });

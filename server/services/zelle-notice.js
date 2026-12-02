@@ -55,6 +55,10 @@ function isBareNameAccount(row, bareNameAccounts) {
   return !!label && bareNameAccounts.has(label);
 }
 
+function isBareNameAllowed(row, { bareNameAccounts, allowBareName } = {}) {
+  return allowBareName === true || isBareNameAccount(row, bareNameAccounts);
+}
+
 // A bare person-name string emitted by Plaid FDX on configured checking
 // accounts ("PAT DOE", "Mary Ann Jones", "José Nuñez"), rejecting single-word
 // tokens, digits, and bank/merchant/corporate wording.
@@ -70,14 +74,15 @@ function parseBarePersonName(text) {
 }
 
 // The line that names the Zelle transfer, or null when neither field does.
-// On configured bare-name accounts (ZELLE_BARE_NAME_ACCOUNTS), a line with no
-// explicit "Zelle" wording that parses as a person name is also accepted.
-function bankZelleText(row = {}, { bareNameAccounts } = {}) {
+// On configured bare-name accounts (ZELLE_BARE_NAME_ACCOUNTS) or historical
+// bare-name notices (allowBareName), a line with no explicit "Zelle" wording
+// that parses as a person name is also accepted.
+function bankZelleText(row = {}, opts = {}) {
   const { original_description: original, description } = row || {};
   for (const text of [tidyBankText(original), tidyBankText(description)]) {
     if (BANK_ZELLE_RE.test(text)) return text;
   }
-  if (!isBareNameAccount(row, bareNameAccounts)) return null;
+  if (!isBareNameAllowed(row, opts)) return null;
   const candidate = tidyBankText(original) || tidyBankText(description);
   return parseBarePersonName(candidate) ? candidate : null;
 }
@@ -100,11 +105,12 @@ function parseZelleBankPayer(text) {
 
 // Payer extraction for a bank row: explicit Zelle wording takes priority (and
 // never falls back to bare-name parsing if a line literally mentions "Zelle"),
-// then bare person names on configured bare-name accounts.
+// then bare person names on configured bare-name accounts or historical
+// bare-name notices.
 function parseBankZellePayer(row = {}, opts = {}) {
   const explicit = bankZelleText(row);
   if (explicit) return parseZelleBankPayer(explicit);
-  if (!isBareNameAccount(row, opts.bareNameAccounts)) return null;
+  if (!isBareNameAllowed(row, opts)) return null;
   const candidate = tidyBankText(row?.original_description) || tidyBankText(row?.description);
   return parseBarePersonName(candidate);
 }

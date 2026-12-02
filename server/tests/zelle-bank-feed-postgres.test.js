@@ -285,9 +285,12 @@ postgres('Zelle payments from the bank feed against migrated PostgreSQL', () => 
       { plaid_item_id: item.id, account_id: otherAcct, mask: '0004', account_label: otherLabel, account_type: 'bank', sync_from: '2026-01-01', enabled: true, created_at: linkedAt },
     ]);
 
-    const bareRow = await bankRow(configuredAcct, { account_label: configuredLabel, description: 'QUENTIN BAREFEEDTEST', original_description: 'QUENTIN BAREFEEDTEST' });
-    await bankRow(configuredAcct, { account_label: configuredLabel, description: 'STRIPE', original_description: 'STRIPE', amount: '950.00' });
-    await bankRow(configuredAcct, { account_label: configuredLabel, description: 'Mobile Deposit', original_description: 'Mobile Deposit', amount: '200.00' });
+    const stripeTime = new Date(Date.now() - 3 * HOUR);
+    const mobileTime = new Date(Date.now() - 2 * HOUR);
+    const bareTime = new Date(Date.now() - HOUR);
+    await bankRow(configuredAcct, { account_label: configuredLabel, description: 'STRIPE', original_description: 'STRIPE', amount: '950.00', created_at: stripeTime });
+    await bankRow(configuredAcct, { account_label: configuredLabel, description: 'Mobile Deposit', original_description: 'Mobile Deposit', amount: '200.00', created_at: mobileTime });
+    const bareRow = await bankRow(configuredAcct, { account_label: configuredLabel, description: 'QUENTIN BAREFEEDTEST', original_description: 'QUENTIN BAREFEEDTEST', created_at: bareTime });
     await bankRow(otherAcct, { account_label: otherLabel, description: 'QUENTIN BAREFEEDTEST', original_description: 'QUENTIN BAREFEEDTEST' });
 
     process.env.ZELLE_BARE_NAME_ACCOUNTS = configuredLabel;
@@ -306,10 +309,16 @@ postgres('Zelle payments from the bank feed against migrated PostgreSQL', () => 
     });
     recordManualPayment.mockImplementation(async (id) => ({ invoice: { id, invoice_number: `TEST-${invoiceId.slice(0, 8)}`, customer_id: customerId, status: 'paid' }, receipt: { queued: true } }));
 
-    expect(await reconciler.reconcileZelleBankFeed()).toMatchObject({ read: 3, decided: 1, skipped: 2, failed: 0 });
+    // pageSize: 2 puts STRIPE + Mobile Deposit on page 1 and forces keyset pagination to reach bareRow on page 2.
+    expect(await reconciler.reconcileZelleBankFeed({ pageSize: 2 })).toMatchObject({ read: 3, decided: 1, skipped: 2, failed: 0 });
     const notice = await trx('inbound_payment_notices').where({ plaid_transaction_id: bareRow.plaid_transaction_id }).first();
     expect(notice).toMatchObject({ status: 'auto_applied', match_method: 'amount_name', matched_invoice_id: invoiceId, payer_name: 'Quentin Barefeedtest' });
     expect(await reconciler.bankEvidenceHolds(trx, notice)).toBe(true);
+
+    // Clearing ZELLE_BARE_NAME_ACCOUNTS later preserves historical notice evidence (no false bank-change alert).
+    delete process.env.ZELLE_BARE_NAME_ACCOUNTS;
+    expect(await reconciler.bankEvidenceHolds(trx, notice)).toBe(true);
+    expect(await reconciler._private.alertChangedSettlements()).toBe(0);
 
     await trx('bank_transactions').where({ id: bareRow.id }).update({ original_description: 'SAM ROE', description: 'SAM ROE' });
     expect(await reconciler.bankEvidenceHolds(trx, notice)).toBe(false);
