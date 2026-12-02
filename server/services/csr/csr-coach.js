@@ -14,14 +14,11 @@ const { callStartedAtSql } = require('../sms-pending-conversations');
 const { dateOnlyString } = require('../../utils/date-only');
 
 
-let TwilioService;
-
 // Matches the call pipeline's extraction budget: this runs INSIDE a
 // processing claim, so an unbounded hang here wedges the whole call.
 const CSR_SCORE_TIMEOUT_MS = Number(process.env.CALL_PROC_EXTRACT_TIMEOUT_MS) > 0
   ? Number(process.env.CALL_PROC_EXTRACT_TIMEOUT_MS)
   : 180000;
-try { TwilioService = require('../twilio'); } catch { TwilioService = null; }
 
 // The rubric below is a SALES call rubric (greeting → close →
 // upsell). Applying it to every transcribed call (2026-09-23 audit: 61 rows,
@@ -167,15 +164,6 @@ function callbackNamesOwnedNumber(taskType, text) {
     if (TWILIO_NUMBERS.isOwnedNumber(`${m[1] || m[2]}${m[3]}${m[4]}`)) return true;
   }
   return false;
-}
-
-// Post-insert observability for callbackNamesOwnedNumber: one warn line with the
-// task id and no digits. Never throws and never touches the stored text.
-function warnIfCallbackNamesOwnedNumber(taskId, taskType, text) {
-  if (!callbackNamesOwnedNumber(taskType, text)) return;
-  try {
-    logger.warn(`[csr-coach] call_back task ${taskId} still names a Waves-owned number as written by the model (text left unchanged)`);
-  } catch { /* observability only */ }
 }
 
 // The scoring request's user text. The ANI is presented as caller ID, not as
@@ -784,26 +772,11 @@ Return JSON:
       metadata: JSON.stringify(metadata || {}),
     }).returning('*');
 
-    // Create follow-up task if applicable
+    // Owner 2026-12-01 kill-list ruling: 78% of coach ai_follow_up_tasks
+    // expired untouched; keep scoring + weekly coaching digest and stop
+    // writing noisy follow-up tasks here.
     if (score.follow_up_task && score.call_outcome !== 'booked') {
-      const [task] = await db('ai_follow_up_tasks').insert({
-        call_score_id: callScore.id,
-        customer_id: customerId || null,
-        assigned_to: csrName || 'Adam',
-        task_type: score.follow_up_task.type,
-        recommended_action: score.follow_up_task.recommended_action,
-        context_summary: score.call_summary,
-        deadline: new Date(Date.now() + score.follow_up_task.deadline_hours * 3600000),
-        status: 'pending',
-      }).returning('*');
-
-      await db('csr_call_scores').where('id', callScore.id).update({
-        follow_up_task_created: true,
-      });
-
-      warnIfCallbackNamesOwnedNumber(task.id, score.follow_up_task.type, score.follow_up_task.recommended_action);
-
-      score._followUpTaskId = task.id;
+      logger.info(`[csr-coach] Skipping ai_follow_up_tasks insert for call ${callScore.id} (kill-list ruling 2026-12-01)`);
     }
 
     score._callScoreId = callScore.id;
