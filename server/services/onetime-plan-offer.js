@@ -1207,7 +1207,7 @@ async function liveJob(job, { now, deps, priceSettings }) {
       sourceRunId: `plan-offer:${job.id}`,
       idempotencyKey: `plan-offer:${job.id}`,
       summary: `Sent $0-setup plan offer for completed one-time job ${job.id}`,
-      link: ctx.customer?.id ? `/admin/customers/${ctx.customer.id}` : '/admin/estimates',
+      link: ctx.customer?.id ? `/admin/customers?customerId=${ctx.customer.id}` : '/admin/estimates',
       disposition: 'applied',
     });
   }

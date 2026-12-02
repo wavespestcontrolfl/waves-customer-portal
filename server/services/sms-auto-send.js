@@ -1235,7 +1235,7 @@ async function recordSmsAutoSendRun({ decisionId, gratitudeLane, intent, custome
     sourceRunId: String(decisionId),
     idempotencyKey: `agent_decisions:${decisionId}`,
     summary: `Auto-sent ${gratitudeLane ? 'gratitude ' : ''}SMS reply (${intent || 'general'})`,
-    link: customerId ? `/admin/customers/${customerId}` : '/admin/agents',
+    link: customerId ? `/admin/customers?customerId=${customerId}` : '/admin/agents',
     disposition: 'applied',
   });
 }

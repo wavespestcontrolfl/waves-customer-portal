@@ -13,6 +13,7 @@ const modelDiscovery = require('../services/model-discovery');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { addETDays, etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
+const { validDateOnly } = require('../utils/date-only');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -2147,7 +2148,7 @@ router.get('/ceo-brief', async (req, res, next) => {
     let targetNow = new Date();
     if (req.query.date != null && String(req.query.date).trim() !== '') {
       const dateStr = String(req.query.date).trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      if (!validDateOnly(dateStr)) {
         return res.status(400).json({ error: 'date must be YYYY-MM-DD' });
       }
       const parsed = parseETDateTime(`${dateStr}T12:00:00`);
