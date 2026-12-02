@@ -13,7 +13,7 @@ const { deliverOpsDigest } = require('./ops-digest');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 const { PROPERTY_SCOPE_COLUMNS } = require('./service-report/same-line-visit');
 const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
-const { dateOnlyString } = require('../utils/date-only');
+const { dateOnlyString, formatDateOnly } = require('../utils/date-only');
 
 const HANDOFF_MAX_CHARS = 140;
 const SHORT_DWELL_MINUTES = 8;
@@ -24,12 +24,7 @@ const ARRIVAL_FIELDS = ['actual_start_time', 'check_in_time', 'arrived_at', 'on_
 const meetsDwellThreshold = (minutes) => minutes != null && Number(minutes) >= SHORT_DWELL_MINUTES;
 
 function formatShortDate(dateValue) {
-  const ymd = dateOnlyString(dateValue);
-  if (!ymd) return '';
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
-  if (!m) return '';
-  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12))
-    .toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return formatDateOnly(dateValue, { month: 'short', day: 'numeric', year: undefined, timeZone: 'UTC' });
 }
 
 function summarizeHandoffNote(rawNote) {
