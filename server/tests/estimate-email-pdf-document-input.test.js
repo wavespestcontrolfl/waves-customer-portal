@@ -198,31 +198,7 @@ describe('the document input hash (codex #6343 r14)', () => {
   });
 });
 
-// GATE_ESTIMATE_LAWN_LIMITS: the document prints the lawn limits block, so it is part of the
-// input the delivery fence compares (Codex #6487 pre-push P1): a turf flag edited while the
-// attachment renders or waits for delivery changes the hash and invalidates the prepared PDF.
-describe('the document input hash covers the lawn limits block', () => {
-  const lawnRow = (extra = {}) => estimateRow({
-    estimate_data: {
-      proposal: PROPOSAL,
-      result: { recurring: { services: [{ service: 'lawn_care', name: 'Lawn Care', visitsPerYear: 9 }] } },
-    },
-    ...extra,
-  });
-  const world = (flags) => ({
-    estimates: lawnRow(),
-    customers: customer(),
-    customer_properties: [{ id: 'prop-a', is_primary: true }],
-    customer_turf_profiles: { customer_id: 'cust-1', active: true, grass_type: 'st_augustine', ...flags },
-  });
-  afterEach(() => { delete process.env.GATE_ESTIMATE_LAWN_LIMITS; });
-
-  test('the projection carries the block, null when there is none', () => {
-    const block = { heading: 'h', paragraphs: [{ key: 'always', text: 't' }] };
-    expect(emailPdf.documentInputProjection({ lawnLimits: block }).lawnLimits).toEqual(block);
-    expect(emailPdf.documentInputProjection({}).lawnLimits).toBeNull();
-  });
-
+describe('the document input hash covers misting layout', () => {
   test('the projection carries the misting layout revision but never its expiring signed link', () => {
     // The geometry the page animates stays out: every save changes the revision, so the revision already covers it.
     const block = (revision, imageUrl) => ({
@@ -236,24 +212,5 @@ describe('the document input hash covers the lawn limits block', () => {
     // A new save (new revision) does not.
     expect(emailPdf.documentInputProjection({ mistingLayout: block('bbbbbbbbbbbbbbbb', 'https://signed/1') })).not.toEqual(a);
     expect(emailPdf.documentInputProjection({}).mistingLayout).toBeNull();
-  });
-
-  test('a flag edit changes the hash, so a prepared attachment no longer matches', async () => {
-    process.env.GATE_ESTIMATE_LAWN_LIMITS = 'true';
-    dbRows = world({ other_grasses: null });
-    const before = await hash(dbRows.estimates);
-    expect(await hash(dbRows.estimates)).toBe(before);
-    dbRows = world({ other_grasses: ['carpetgrass'] });
-    const flagged = await hash(dbRows.estimates);
-    expect(flagged).not.toBe(before);
-    dbRows = world({ other_grasses: null, virus_streaks_suspected: true });
-    expect(await hash(dbRows.estimates)).not.toBe(before);
-  });
-
-  test('gate off: the profile does not move the hash', async () => {
-    dbRows = world({ other_grasses: null });
-    const before = await hash(dbRows.estimates);
-    dbRows = world({ other_grasses: ['carpetgrass'], virus_streaks_suspected: true });
-    expect(await hash(dbRows.estimates)).toBe(before);
   });
 });

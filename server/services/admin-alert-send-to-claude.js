@@ -5,8 +5,8 @@
 // scope answer "All but customer contact".
 //
 // Owner 2026-11-03: "this should have been for sending to terminal, and opening a session to fix issues we run into,
-// errors, etc, it should be for any issue". So the button is free of the paid "What to do" panel (GATE_ALERT_EXPLAINER):
-// the bell list marks every row the allow-list below permits (`sendToClaude`, withSendToClaudeFields), the admin may add
+// errors, etc, it should be for any issue".
+// The bell list marks every row the allow-list below permits (`sendToClaude`, withSendToClaudeFields), the admin may add
 // a short note, and a send can be undone for 10 seconds while no Claude tab has started on it.
 //
 // The bell's button moves one open bell row into Claude's queue: Activity-only (it leaves the bell), who 'claude',

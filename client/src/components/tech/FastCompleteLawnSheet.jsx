@@ -244,7 +244,7 @@ const RETRYABLE_REASONS = new Set(['profile_unavailable']);
 const EMPTY_CONTEXT = {
   loading: true, loadError: '', blockedReason: '', handoff: false, visit: null, raw: null,
   visitType: null, turfHeightCapture: false, planned: [], addOns: [], addOnsMonth: null, plannedUnavailable: null, assessment: null, methods: [],
-  findingsType: null, stockAdvisory: undefined, wrapUp: false, carpetgrassCelsiusWarning: '', grassProductWarnings: null, spotRules: false, weedMix: null, treatmentGuide: false, recPrepare: false, lawnReportTies: false, lawnReportFacts: false, chinch: null, tetrinoScout: null, guidedProductIds: [], takeAllProductIds: [], group11HeldProductIds: [], troubleAreas: null, newSod: null,
+  findingsType: null, stockAdvisory: undefined, wrapUp: false, grassProductWarnings: null, spotRules: false, weedMix: null, treatmentGuide: false, recPrepare: false, lawnReportTies: false, lawnReportFacts: false, chinch: null, tetrinoScout: null, guidedProductIds: [], takeAllProductIds: [], group11HeldProductIds: [], troubleAreas: null, newSod: null,
 };
 
 // Why the live context can't be completed here, or '' when it can.
@@ -257,8 +257,6 @@ function blockedReasonFor(data, service) {
 
 const plannedItemsOf = (data) => (Array.isArray(data?.plannedProducts?.items) ? data.plannedProducts.items.filter((item) => item?.productId) : []);
 const addOnsOf = (data) => (Array.isArray(data?.plannedProducts?.addOns) ? data.plannedProducts.addOns.filter((item) => item?.productId) : []);
-// GATE_ESTIMATE_LAWN_LIMITS: the line a Celsius WG row shows when carpetgrass is on the turf profile, or ''.
-const carpetgrassWarningOf = (data) => (typeof data?.carpetgrassCelsiusWarning === 'string' ? data.carpetgrassCelsiusWarning : '');
 const grassProductWarningsOf = (data) => (data?.grassProductWarnings && Array.isArray(data.grassProductWarnings.rules) ? data.grassProductWarnings : null);
 // The server's weed-spot decision (GATE_LAWN_SPOT_RULES), or null: an older or dark server sends none.
 const weedMixOf = (data) => {
@@ -347,8 +345,6 @@ const optionalContextFields = (data) => ({
   stockAdvisory: typeof data?.stockAdvisory === 'boolean' ? data.stockAdvisory : undefined,
   // The Wrap-up section is on when the server says so.
   wrapUp: data?.wrapUp === true,
-  // GATE_ESTIMATE_LAWN_LIMITS: carpetgrass is on the turf profile; a Celsius WG row shows this line. An older server sends none.
-  carpetgrassCelsiusWarning: carpetgrassWarningOf(data),
   grassProductWarnings: grassProductWarningsOf(data),
   // Spot-area rules: only while the server says so, so an older server renders as before.
   spotRules: data?.spotRules === true,
@@ -2258,8 +2254,7 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
               surfactantNote && row.weedGroup && sameId(surfactantNote.productId, row.productId) ? surfactantNote.note : takeAllRowNote(gov, row.productId),
               row.sodSwap?.reason,
               sodRowNote(newSod, row.productId),
-              /\bcelsius\b/i.test(String(row.name || '')) ? ctx.carpetgrassCelsiusWarning : '',
-              ...grassWarningsForProduct(ctx.grassProductWarnings, row.name, { skipCarpetgrass: Boolean(ctx.carpetgrassCelsiusWarning) }),
+              ...grassWarningsForProduct(ctx.grassProductWarnings, row.name),
               // A row on a place takes that place's verdict (a limit there is on the footer, limitWarningsOf); the guide's
               // lawn-wide words follow one place and are only for a row with no place yet.
               row.placeRule && row.place ? '' : limitRowNote(gov, row.productId),

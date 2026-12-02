@@ -1040,15 +1040,6 @@ function reportFactsContextKeys() {
   return Object.fromEntries(REPORT_FACTS_CONTEXT_KEYS.filter(([, live]) => live()).map(([key]) => [key, true]));
 }
 
-// GATE_ESTIMATE_LAWN_LIMITS: `{ carpetgrassCelsiusWarning }` when the customer's turf profile lists carpetgrass, else `{}`.
-// Uses the same address-verified grass profile as `grassProductWarnings` so a secondary-address visit cannot leak the home warning.
-async function carpetgrassCelsiusWarningKey(svc, knex, profile = null) {
-  if (featureGates.estimateLawnLimitsLive?.() !== true) return {};
-  const lawnLimits = require('./estimate-lawn-limits');
-  const resolved = profile || await require('./lawn-product-grass-warnings').loadVisitGrassProfile(svc, knex);
-  const otherGrasses = Array.isArray(resolved?.otherGrasses) ? resolved.otherGrasses : [];
-  return otherGrasses.includes('carpetgrass') ? { carpetgrassCelsiusWarning: lawnLimits.CARPETGRASS_CELSIUS_WARNING } : {};
-}
 
 async function grassProductWarningsKey(svc, knex, profile = null) {
   const mod = require('./lawn-product-grass-warnings');
@@ -1132,9 +1123,6 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     ...recPrepareContextKey(),
     // The sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
     wrapUp: true,
-    // GATE_ESTIMATE_LAWN_LIMITS: the turf profile lists carpetgrass, so a Celsius WG row on the sheet shows
-    // this line. The key exists only while the gate is live AND the flag is set, so gate off is byte-identical.
-    ...await carpetgrassCelsiusWarningKey(svc, knex, visitGrassProfile),
     // Grass & product label warnings (owner 2026-11-28, non-blocking): resolved for this lawn's grass profile.
     ...await grassProductWarningsKey(svc, knex, visitGrassProfile),
     // GATE_LAWN_REPORT_FACTS context keys (the standing chinch find, the recorded spot areas), present only while live.

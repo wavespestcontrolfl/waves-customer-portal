@@ -13,7 +13,7 @@ const { isBellPolicyEnabled } = require('../services/notification-bell-policy');
 const { liveAlertNotifications, isLiveDuplicate, getUnreadCountForAdmin } = require('../services/admin-unread');
 const { withAlertButtons, runAlertButton } = require('../services/admin-alert-buttons');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
-const { explainAdminAlert, explainerLive, withExplainerFields } = require('../services/admin-alert-explainer');
+const { customersForAlerts } = require('../services/admin-alert-customer');
 const {
   sendAdminAlertToClaude, unsendAdminAlertFromClaude, withSendToClaudeFields, cleanNote,
 } = require('../services/admin-alert-send-to-claude');
@@ -141,10 +141,9 @@ router.get('/', async (req, res, next) => {
     const dedupedPersisted = persisted.slice(0, limit).filter((n) => !isLiveDuplicate(n, liveCtx.liveKeys));
     const lastServed = persisted.slice(0, limit).at(-1);
     const served = await withAlertButtons(dedupedPersisted.map(withoutCursorFields), { role: req.techRole });
-    // An SMS review bell's source text rides as `source_text`, read now and never stored on the row. Added last:
-    // the explainer reads the stored row by id, never this.
     const { withTextNoteSources } = require('../services/sms-operational-actions');
-    const sendable = await withSendToClaudeFields(await withExplainerFields(served, { role: req.techRole }),
+    const withCustomers = await withCustomerLines(served, { role: req.techRole });
+    const sendable = await withSendToClaudeFields(withCustomers,
       { role: req.techRole, fullAccess });
     // `sendCopyToClaude` marks a row step 1 refuses (customer contact, words our code did not write), owner login only.
     const marked = withSendCopyToClaudeFields(sendable, { role: req.techRole, fullAccess });
@@ -153,10 +152,8 @@ router.get('/', async (req, res, next) => {
     const rows = withAreaChips(withSources);
     res.json({
       // A row's own buttons ride as `actions`, for the admin role only (docs/admin-notifications.md section 2, part 9).
-      // The customer it names and its "What to do" summary ride as `customer`, `explainable` and `explainer`, for the
-      // admin role while GATE_ALERT_EXPLAINER is on. With that gate off, only `customer` is added
-      // (a database read, no AI call). The done list (/done) carries neither. `sendToClaude` marks a row the "Send to Claude" button may move,
-      // for the owner login (no explainer needed).
+      // The customer it names rides as `customer` for the admin role (a database read, no AI call). The done list (/done)
+      // carries neither. `sendToClaude` marks a row the "Send to Claude" button may move, for the owner login.
       notifications: [...(page === 1 && !before ? liveCtx.live : []), ...rows],
       page, limit, hasMore: persisted.length > limit,
       next: persisted.length > limit && lastServed ? formatRankedCursor(lastServed) : null,
@@ -622,21 +619,22 @@ router.post('/:id/actions/:actionId', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /api/admin/notifications/:id/explain — the bell's "What to do" for one row (GATE_ALERT_EXPLAINER, admin only):
-// { explainer: { happened, steps, fixer, fallback? }, customer: { id, name } | null, version } (`version`: the content
-// version the summary was written for; the bell keeps it only on a row it holds at that version). The first open asks an AI and
-// saves the summary on the row (services/admin-alert-explainer.js); later opens read it back. Sends nothing to anyone.
-// Gate off: 404, the same as an unknown route.
-router.post('/:id/explain', requireAdmin, async (req, res, next) => {
+// Strips any stored explainer column and attaches the customer each admin alert names (a DB read, no AI call).
+async function withCustomerLines(rows, { role } = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  const bare = list.map(({ explainer: _stored, ...row }) => row);
+  if (!list.length || role !== 'admin') return bare;
+  let customers = new Map();
   try {
-    if (!explainerLive()) return res.status(404).json({ error: 'Not found' });
-    const id = String(req.params.id);
-    if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid notification id' });
-    if (await hiddenFromLogin(req, id)) return res.status(404).json({ error: 'not_found' });
-    const { status, body } = await explainAdminAlert(id, { role: req.techRole, technicianId: req.technicianId, fullAccess: ibFullAccess(req) });
-    res.status(status).json(body);
-  } catch (err) { next(err); }
-});
+    customers = await customersForAlerts(db, list);
+  } catch (err) {
+    logger.warn(`[admin-notifications] customer names not read: ${NotificationService.safeErrorSummary(err)}`);
+  }
+  return bare.map((row) => {
+    const customer = customers.get(String(row.id));
+    return customer ? { ...row, customer } : row;
+  });
+}
 
 // POST /api/admin/notifications/:id/send-to-claude — the bell's "Send to Claude" button (owner
 // login only; no explainer gate, owner 2026-11-03). `version` (required): the content version the bell served for the row.
