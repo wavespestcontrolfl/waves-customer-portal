@@ -72,6 +72,9 @@ function makeFakeConn() {
   const conn = (table) => {
     if (table === 'system_settings') {
       return {
+        whereIn: (_col, keys = []) => ({
+          select: async () => keys.filter((k) => settings.has(k)).map((k) => ({ key: k, value: settings.get(k) })),
+        }),
         where: (filter) => ({
           first: async () => (settings.has(filter.key) ? { key: filter.key, value: settings.get(filter.key) } : null),
           delete: async () => {
@@ -2515,5 +2518,173 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     expect(sendSpy).not.toHaveBeenCalled();
     expect(resRace.results[0]).toMatchObject({ reminderSynced: false, smsSent: false, smsReason: 'slot_changed' });
     expect(JSON.parse(connRace._settings.get(keyRace)).state).toBe('done');
+  });
+
+  test('Codex Round 20: route side-effects guard expectSchedule & skip stale/deduped, past-date retries recover existing claims, and preview planMoves matches writer gate', async () => {
+    // 1. Route-level applyBatchRainOutSideEffects skips stale/deduped items and passes expectSchedule to sync + markNotified
+    const { applyBatchRainOutSideEffects } = require('../routes/admin-dispatch')._test;
+    const syncSpy = jest.fn(async () => true);
+    const markSpy = jest.fn(async () => true);
+    const emitSpy = jest.fn(async () => {});
+    const flushSpy = jest.fn(async () => {});
+    await applyBatchRainOutSideEffects(
+      { technicianId: 'admin-1' },
+      {
+        qualityDates: ['2026-12-02'],
+        results: [
+          // Stale recovered visit (even without skipReminderEffects set): MUST NOT call sync or markNotified
+          { id: 'svc-stale', ok: true, mode: 'moved', recovered: true, reminderSynced: false, smsSent: false, smsReason: 'slot_changed', newDate: '2026-12-02', newWindow: { start: '08:00', end: '09:00' } },
+          // Reconciled already-sent notice: MUST NOT call sync or markNotified
+          { id: 'svc-dedup', ok: true, mode: 'moved', recovered: true, reminderSynced: false, smsSent: true, deduplicatedNotice: true, newDate: '2026-12-02', newWindow: { start: '09:00', end: '10:00' } },
+          // Valid fresh move whose pre-send sync failed transiently: syncs & marks notified WITH expectSchedule
+          { id: 'svc-valid', ok: true, mode: 'moved', reminderSynced: false, smsSent: true, newDate: '2026-12-02', newWindow: { start: '10:00', end: '11:00' } },
+        ],
+      },
+      { syncRescheduleReminder: syncSpy, markRescheduleReminderNotified: markSpy, emitDispatchJobUpdate: emitSpy, flushDispatchQualityDates: flushSpy },
+    );
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+    expect(syncSpy).toHaveBeenCalledWith('svc-valid', '2026-12-02', { start: '10:00', end: '11:00' }, {
+      willNotify: true,
+      expectSchedule: { date: '2026-12-02', windowStart: '10:00' },
+    });
+    expect(markSpy).toHaveBeenCalledTimes(1);
+    expect(markSpy).toHaveBeenCalledWith('svc-valid', { expectSchedule: { date: '2026-12-02', windowStart: '10:00' } });
+
+    // If fallback syncRescheduleReminder reports 'stale', markRescheduleReminderNotified is skipped
+    markSpy.mockClear();
+    const staleRouteSync = jest.fn(async () => 'stale');
+    await applyBatchRainOutSideEffects(
+      { technicianId: 'admin-1' },
+      { results: [{ id: 'svc-race', ok: true, mode: 'moved', reminderSynced: false, smsSent: true, newDate: '2026-12-02', newWindow: { start: '11:00', end: '12:00' } }] },
+      { syncRescheduleReminder: staleRouteSync, markRescheduleReminderNotified: markSpy, emitDispatchJobUpdate: emitSpy, flushDispatchQualityDates: flushSpy },
+    );
+    expect(markSpy).not.toHaveBeenCalled();
+
+    // 2. Past source-date retry: fresh calls still fail with past_date, while existing claims recover on the next ET day
+    const NEXT_DAY_MORNING_ET = new Date('2026-12-02T14:00:00Z'); // Wed Dec 2 09:00 ET
+    const freshPast = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r20-fresh-past',
+      moves: [{ serviceId: 'svc-unclaimed', target: { date: '2026-12-03', window: { start: '08:00', end: '09:00' } } }],
+      notifyCustomer: true,
+      pauseOutdoorSelfBook: true,
+      now: NEXT_DAY_MORNING_ET,
+      conn: makeFakeConn(),
+    });
+    expect(freshPast).toEqual({ ok: false, reason: 'past_date' });
+
+    const recovConn = makeFakeConn();
+    const movedTarget = { date: '2026-12-03', window: { start: '08:00', end: '09:00' } };
+    const movedStop = makeStop({ id: 'svc-r20-moved', scheduled_date: '2026-12-03', window_start: '08:00:00', window_end: '09:00:00', is_recurring: false });
+    const pickStop = {
+      ...makeStop({ id: 'svc-r20-pick', scheduled_date: '2026-12-09', is_recurring: true }),
+      window_start: null,
+      window_end: null,
+      customer_pick_by: '2026-12-03T12:30:00.000Z',
+    };
+    recovConn._settings.set(RainOutBatch.stopClaimKey('batch-r20-nextday', 'svc-r20-moved'), JSON.stringify({
+      state: 'moved', mode: 'moved', newDate: '2026-12-03', newWindow: { start: '08:00', end: '09:00' },
+      sourceDate: '2026-12-01', reasonCode: 'weather_rain', notifyCustomer: true, jobSnapshot: movedStop, target: movedTarget,
+      leaseToken: 'dead', leaseExpiresAt: '2026-12-02T01:00:00.000Z', at: '2026-12-02T00:55:00.000Z',
+    }));
+    recovConn._settings.set(RainOutBatch.stopClaimKey('batch-r20-nextday', 'svc-r20-pick'), JSON.stringify({
+      state: 'pick_moved', mode: 'pick_link', dueDate: '2026-12-09', pickBy: '2026-12-03T12:30:00.000Z',
+      templateBody: 'Pick a new day', qualityDates: ['2026-12-01', '2026-12-09'], reasonCode: 'weather_rain', jobSnapshot: pickStop,
+      leaseToken: 'dead', leaseExpiresAt: '2026-12-02T01:00:00.000Z', at: '2026-12-02T00:55:00.000Z',
+    }));
+    const movedSmsSpy = jest.fn(async () => ({ sent: true }));
+    const pickSmsSpy = jest.fn(async () => ({ sent: true, providerMessageId: 'SM-R20' }));
+    const saveHoldSpy = jest.fn(async () => ({ id: 'should-not-run' }));
+    const recovRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-r20-nextday',
+      moves: [
+        { serviceId: 'svc-r20-moved', target: movedTarget },
+        { serviceId: 'svc-r20-unclaimed', target: movedTarget },
+      ],
+      sendPickLinkIds: ['svc-r20-pick'],
+      notifyCustomer: true,
+      pauseOutdoorSelfBook: true,
+      now: NEXT_DAY_MORNING_ET,
+      conn: recovConn,
+      deps: {
+        rainOut: {
+          MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+          sendMovedSms: movedSmsSpy,
+          renderPickBody: async () => 'Pick your new slot',
+          fitPickBody: (b) => b,
+        },
+        sendSms: pickSmsSpy,
+        buildRescheduleLink: async () => ({ url: 'https://wavespestcontrol.com/l/r20' }),
+        loadStopById: async (_c, sid) => (sid === 'svc-r20-moved' ? movedStop : pickStop),
+        loadGroupMembers: async () => [],
+        loadReminderOffIds: async () => new Set(),
+        syncRescheduleReminder: async () => true,
+        captureReminderGuards: async () => [],
+        rearmReminderWindows: async () => {},
+        saveOutdoorHold: saveHoldSpy,
+      },
+    });
+    expect(recovRes.ok).toBe(true);
+    expect(movedSmsSpy).toHaveBeenCalledTimes(1);
+    expect(pickSmsSpy).toHaveBeenCalledTimes(1);
+    expect(saveHoldSpy).not.toHaveBeenCalled();
+    expect(recovRes.results.find((r) => r.id === 'svc-r20-moved')).toMatchObject({ ok: true, recovered: true, smsSent: true });
+    expect(recovRes.results.find((r) => r.id === 'svc-r20-pick')).toMatchObject({ ok: true, recovered: true, smsSent: true });
+    expect(recovRes.results.find((r) => r.id === 'svc-r20-unclaimed')).toEqual({ id: 'svc-r20-unclaimed', ok: false, reason: 'past_date' });
+
+    // 3. Preview planMoves follows GATE_COLLECTIVE_SERIES_ANCHOR just like moveStopStrict
+    const prevSeriesGate = process.env.GATE_COLLECTIVE_SERIES_ANCHOR;
+    const recurringPest = makeStop({
+      id: 'svc-r20-rec',
+      service_type: 'Quarterly Pest Control',
+      is_recurring: true,
+      recurring_pattern: 'quarterly',
+      scheduled_date: '2026-12-01',
+      window_start: '08:00:00',
+      window_end: '09:00:00',
+    });
+    const previewDeps = {
+      loadDayStops: async () => [recurringPest],
+      loadGroupMembers: async () => [],
+      loadReminderOffIds: async () => new Set(),
+      blackoutDates: async () => new Set(),
+      rainOut: {
+        MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+        loadOccupancy: async () => [],
+        conflictsForTarget: () => [],
+        customerPickOffer: async () => ({ available: false, reason: 'not_needed' }),
+      },
+      loadSeries: async () => new Map([['svc-r20-rec', recurringPest]]),
+      hourlyRain: async () => new Map([
+        ['2026-12-01T13:00', 80], ['2026-12-01T14:00', 80], ['2026-12-01T15:00', 80], ['2026-12-01T16:00', 80], ['2026-12-01T17:00', 80],
+        ['2026-12-02T08:00', 0], ['2026-12-02T09:00', 0],
+      ]),
+      loadActiveOutdoorHolds: async () => [],
+      withCatalogKeys: async (rows) => rows.map((r) => ({ ...r, catalog_service_key: 'pest_control' })),
+      loadStopAddons: async () => new Map(),
+    };
+    try {
+      delete process.env.GATE_COLLECTIVE_SERIES_ANCHOR;
+      const previewOff = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01', block: 'full_day', now: MID_MORNING_ET, conn: makeFakeConn(), deps: previewDeps,
+      });
+      expect(previewOff.movable[0].target.date).toBe('2026-12-02');
+      expect(previewOff.movable[0].planMoves).toBe('one_visit');
+
+      process.env.GATE_COLLECTIVE_SERIES_ANCHOR = 'true';
+      const previewOn = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01', block: 'full_day', now: MID_MORNING_ET, conn: makeFakeConn(), deps: previewDeps,
+      });
+      expect(previewOn.movable[0].target.date).toBe('2026-12-02');
+      expect(previewOn.movable[0].planMoves).toBe('whole_plan');
+    } finally {
+      if (prevSeriesGate === undefined) delete process.env.GATE_COLLECTIVE_SERIES_ANCHOR;
+      else process.env.GATE_COLLECTIVE_SERIES_ANCHOR = prevSeriesGate;
+    }
   });
 });

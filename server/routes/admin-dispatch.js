@@ -5785,29 +5785,70 @@ const BATCH_COMMIT_BAD_REASONS = new Set([
   'bad_date', 'past_date', 'date_too_far', 'bad_reason', 'bad_block', 'batch_key_required', 'pick_link_requires_notify',
 ]);
 
-async function applyBatchRainOutSideEffects(req, result) {
+const BATCH_SKIP_REMINDER_REASONS = new Set([
+  'slot_changed',
+  'status_changed',
+  'service_missing',
+  'recipient_recheck_failed',
+  'notice_reconcile_failed',
+  'lease_lost',
+]);
+
+function batchItemExpectSchedule(item) {
+  const cleanDate = dateOnlyString(item?.newDate);
+  if (!cleanDate) return null;
+  const start = item?.newWindow?.start ? String(item.newWindow.start).slice(0, 5) : null;
+  return { date: cleanDate, windowStart: start };
+}
+
+function shouldSkipBatchReminderEffects(item) {
+  return item.skipReminderEffects === true
+    || item.deduplicatedNotice === true
+    || item.leaseLost === true
+    || BATCH_SKIP_REMINDER_REASONS.has(item.smsReason);
+}
+
+async function syncBatchMovedItemReminders(item, { syncReminder, markNotified }) {
+  const expectSchedule = batchItemExpectSchedule(item);
+  const guardOpt = expectSchedule ? { expectSchedule } : {};
+  if (item.incomplete) {
+    await syncReminder(item.id, item.newDate, item.newWindow, {
+      willNotify: false, preserveMoveHold: true, ...guardOpt,
+    });
+    return;
+  }
+  let syncOutcome = item.reminderSynced === true ? true : null;
+  if (syncOutcome !== true) {
+    syncOutcome = await syncReminder(item.id, item.newDate, item.newWindow, {
+      willNotify: item.smsSent === true,
+      ...guardOpt,
+    });
+  }
+  if (item.smsSent === true && syncOutcome !== 'stale') {
+    await markNotified(item.id, guardOpt);
+  }
+}
+
+async function applyBatchRainOutSideEffects(req, result, deps = {}) {
+  const syncReminder = deps.syncRescheduleReminder || syncRescheduleReminder;
+  const markNotified = deps.markRescheduleReminderNotified || markRescheduleReminderNotified;
+  const emitUpdate = deps.emitDispatchJobUpdate || emitDispatchJobUpdate;
+  const flushQuality = deps.flushDispatchQualityDates || flushDispatchQualityDates;
   const qualityDates = new Set(result.qualityDates || []);
   for (const item of result.results || []) {
-    if (!item.ok || item.skippedIdempotent || item.alreadyMoved) continue;
+    if (!item.ok || item.skippedIdempotent || item.alreadyMoved || shouldSkipBatchReminderEffects(item)) continue;
     if (item.mode === 'moved' && item.newDate && item.newWindow) {
-      if (item.incomplete) {
-        await syncRescheduleReminder(item.id, item.newDate, item.newWindow, { willNotify: false, preserveMoveHold: true });
-      } else {
-        if (item.reminderSynced !== true) {
-          await syncRescheduleReminder(item.id, item.newDate, item.newWindow, { willNotify: item.smsSent === true });
-        }
-        if (item.smsSent === true) await markRescheduleReminderNotified(item.id);
-      }
+      await syncBatchMovedItemReminders(item, { syncReminder, markNotified });
     }
     if (item.boardBroadcastBySeriesEffects === true) continue;
     try {
-      await emitDispatchJobUpdate({ jobId: item.id, actorId: req.technicianId, qualityDates });
+      await emitUpdate({ jobId: item.id, actorId: req.technicianId, qualityDates });
     } catch (err) {
       logger.error(`[dispatch] batch rain-out board broadcast failed for ${item.id}: ${err.message}`);
     }
   }
   try {
-    await flushDispatchQualityDates(qualityDates);
+    await flushQuality(qualityDates);
   } catch (err) {
     logger.error(`[dispatch] batch rain-out route quality refresh failed: ${err.message}`);
   }
@@ -8248,4 +8289,5 @@ module.exports._test = {
   captureReminderGuards,
   seriesNoticeDayOnly,
   renderSeriesDayBody,
+  applyBatchRainOutSideEffects,
 };

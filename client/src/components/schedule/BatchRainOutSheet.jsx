@@ -50,7 +50,7 @@ function makeBatchKey(date, block, techId) {
   return `rb-${date}-${block}-${techId || 'all'}-${Date.now()}-${rand}`;
 }
 
-function BatchControls({ targetDate, todayDate, tomorrowDate, setTargetDate, block, setBlock, techId, setTechId, technicians, reasonCode, setReasonCode }) {
+function BatchControls({ targetDate, todayDate, tomorrowDate, setTargetDate, block, setBlock, techId, setTechId, technicians, reasonCode, setReasonCode, disabled = false }) {
   return (
     <div className="grid grid-cols-1 md:grid-cols-4 gap-3 my-4">
       <div>
@@ -58,15 +58,17 @@ function BatchControls({ targetDate, todayDate, tomorrowDate, setTargetDate, blo
         <div className="flex gap-1">
           <button
             type="button"
+            disabled={disabled}
             onClick={() => setTargetDate(todayDate)}
-            className={`flex-1 px-2 py-1.5 text-xs rounded border ${targetDate === todayDate ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-300'}`}
+            className={`flex-1 px-2 py-1.5 text-xs rounded border disabled:opacity-50 ${targetDate === todayDate ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-300'}`}
           >
             Today
           </button>
           <button
             type="button"
+            disabled={disabled}
             onClick={() => setTargetDate(tomorrowDate)}
-            className={`flex-1 px-2 py-1.5 text-xs rounded border ${targetDate === tomorrowDate ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-300'}`}
+            className={`flex-1 px-2 py-1.5 text-xs rounded border disabled:opacity-50 ${targetDate === tomorrowDate ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-300'}`}
           >
             Tomorrow
           </button>
@@ -74,20 +76,20 @@ function BatchControls({ targetDate, todayDate, tomorrowDate, setTargetDate, blo
       </div>
       <div>
         <label className="block text-xs font-medium text-zinc-600 mb-1">Block</label>
-        <select value={block} onChange={(e) => setBlock(e.target.value)} className="w-full px-2 py-1.5 text-xs rounded border border-zinc-300 bg-white">
+        <select disabled={disabled} value={block} onChange={(e) => setBlock(e.target.value)} className="w-full px-2 py-1.5 text-xs rounded border border-zinc-300 bg-white disabled:opacity-50">
           {BLOCK_PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
         </select>
       </div>
       <div>
         <label className="block text-xs font-medium text-zinc-600 mb-1">Technician</label>
-        <select value={techId} onChange={(e) => setTechId(e.target.value)} className="w-full px-2 py-1.5 text-xs rounded border border-zinc-300 bg-white">
+        <select disabled={disabled} value={techId} onChange={(e) => setTechId(e.target.value)} className="w-full px-2 py-1.5 text-xs rounded border border-zinc-300 bg-white disabled:opacity-50">
           <option value="all">All technicians</option>
           {technicians.map((t) => <option key={t.id} value={t.id}>{t.name || t.first_name || t.id}</option>)}
         </select>
       </div>
       <div>
         <label className="block text-xs font-medium text-zinc-600 mb-1">Reason</label>
-        <select value={reasonCode} onChange={(e) => setReasonCode(e.target.value)} className="w-full px-2 py-1.5 text-xs rounded border border-zinc-300 bg-white">
+        <select disabled={disabled} value={reasonCode} onChange={(e) => setReasonCode(e.target.value)} className="w-full px-2 py-1.5 text-xs rounded border border-zinc-300 bg-white disabled:opacity-50">
           {WEATHER_REASONS.map((r) => <option key={r.code} value={r.code}>{r.label}</option>)}
         </select>
       </div>
@@ -95,31 +97,43 @@ function BatchControls({ targetDate, todayDate, tomorrowDate, setTargetDate, blo
   );
 }
 
-function MovableStopRow({ stop, checked, usePick, notifyCustomer, onToggleSelect, onTogglePick }) {
-  const pickDisabled = !stop.pickLinkEligible || !checked || !notifyCustomer;
-  const pickTitle = !notifyCustomer
-    ? 'Turn on rain-out texts to send a Pick Link'
-    : (stop.pickLinkEligible ? 'Send self-pick link instead of packed slot' : (stop.pickLinkUnavailableReason || 'Not eligible for Pick Link'));
+function pickTooltip(stop, notifyCustomer) {
+  if (!notifyCustomer) return 'Turn on rain-out texts to send a Pick Link';
+  if (stop.pickLinkEligible) return 'Send self-pick link instead of packed slot';
+  return stop.pickLinkUnavailableReason || 'Not eligible for Pick Link';
+}
+
+function StopSlotBadge({ stop, usePick, notifyCustomer }) {
+  if (usePick && notifyCustomer) {
+    return (
+      <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-medium">
+        Send Pick Link (24h)
+      </span>
+    );
+  }
+  const dayLabel = stop.target?.isSameDay ? 'Later today' : stop.target?.date;
+  const rainSuffix = stop.target?.rainChance != null ? ` (${stop.target.rainChance}%)` : '';
+  return (
+    <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
+      {dayLabel} {formatClock(stop.target?.window?.start)}{rainSuffix}
+    </span>
+  );
+}
+
+function MovableStopRow({ stop, checked, usePick, notifyCustomer, disabled = false, onToggleSelect, onTogglePick }) {
+  const pickDisabled = disabled || !stop.pickLinkEligible || !checked || !notifyCustomer;
+  const pickTitle = pickTooltip(stop, notifyCustomer);
   return (
     <div className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
       <label className="flex items-center gap-2 min-w-[200px]">
-        <input type="checkbox" checked={checked} onChange={(e) => onToggleSelect(stop.serviceId, e.target.checked)} />
+        <input type="checkbox" disabled={disabled} checked={checked} onChange={(e) => onToggleSelect(stop.serviceId, e.target.checked)} />
         <span>
           <strong>{formatClock(stop.currentWindow?.start)}</strong> · {stop.customerName}
           <span className="block text-zinc-500">{stop.serviceType}</span>
         </span>
       </label>
       <div className="flex items-center gap-2">
-        {usePick && notifyCustomer ? (
-          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-medium">
-            Send Pick Link (24h)
-          </span>
-        ) : (
-          <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
-            {stop.target?.isSameDay ? 'Later today' : stop.target?.date} {formatClock(stop.target?.window?.start)}
-            {stop.target?.rainChance != null ? ` (${stop.target.rainChance}%)` : ''}
-          </span>
-        )}
+        <StopSlotBadge stop={stop} usePick={usePick} notifyCustomer={notifyCustomer} />
         <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600">
           {stop.planMoves === 'whole_plan' ? 'Whole plan' : 'This visit'}
         </span>
@@ -229,7 +243,7 @@ function CommitResultBox({ result }) {
   );
 }
 
-function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyCustomer, setPauseOutdoorSelfBook, selectedIds, pickLinkIds, setSelectedIds, setPickLinkIds, result }) {
+function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyCustomer, setPauseOutdoorSelfBook, selectedIds, pickLinkIds, setSelectedIds, setPickLinkIds, result, submitting = false }) {
   const toggleSelect = (id, val) => setSelectedIds((prev) => ({ ...prev, [id]: val }));
   const togglePick = (id, val) => setPickLinkIds((prev) => ({ ...prev, [id]: val }));
   const movable = preview.movable || [];
@@ -252,6 +266,7 @@ function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyC
                 checked={Boolean(selectedIds[stop.serviceId])}
                 usePick={Boolean(pickLinkIds[stop.serviceId])}
                 notifyCustomer={notifyCustomer}
+                disabled={submitting}
                 onToggleSelect={toggleSelect}
                 onTogglePick={togglePick}
               />
@@ -270,6 +285,7 @@ function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyC
         <label className="flex items-center gap-1.5">
           <input
             type="checkbox"
+            disabled={submitting}
             checked={notifyCustomer}
             onChange={(e) => {
               const checked = e.target.checked;
@@ -280,7 +296,7 @@ function PreviewBody({ preview, notifyCustomer, pauseOutdoorSelfBook, setNotifyC
           Send rain-out texts (held until 7:30 AM ET if early)
         </label>
         <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={pauseOutdoorSelfBook} onChange={(e) => setPauseOutdoorSelfBook(e.target.checked)} />
+          <input type="checkbox" disabled={submitting} checked={pauseOutdoorSelfBook} onChange={(e) => setPauseOutdoorSelfBook(e.target.checked)} />
           Pause online outdoor self-booking for these hours (indoor stays open)
         </label>
       </div>
@@ -321,7 +337,12 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
   const previewMatchesControls = Boolean(preview) && previewSig === activeSig;
   const batchKeyRef = useRef(makeBatchKey(startDate, 'morning', 'all'));
   const reqIdRef = useRef(0);
+  const activeSigRef = useRef(activeSig);
+  activeSigRef.current = activeSig;
+  const mountedRef = useRef(true);
   const dialogRef = useModalFocus(true, onClose);
+
+  useEffect(() => () => { mountedRef.current = false; }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -366,6 +387,9 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
 
   const handleCommit = async () => {
     if (!previewMatchesControls || loading || submitting) return;
+    const commitSig = activeSig;
+    const commitReqId = reqIdRef.current;
+    const isCurrentRoute = () => mountedRef.current && activeSigRef.current === commitSig && reqIdRef.current === commitReqId;
     setSubmitting(true);
     setError('');
     try {
@@ -383,14 +407,19 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) { setError(data.error || 'Could not move route.'); return; }
-      setResult(data);
+      if (!res.ok) {
+        if (isCurrentRoute()) setError(data.error || 'Could not move route.');
+        return;
+      }
+      if (isCurrentRoute()) setResult(data);
       showScheduleSaveNotice(summarizeCommitToast(data));
-      if (onDone) onDone(data);
+      if (mountedRef.current && onDone) onDone(data);
     } catch {
-      setError('Network error while moving stops. Retry safely — already-moved stops will not double-move.');
+      if (isCurrentRoute()) {
+        setError('Network error while moving stops. Retry safely — already-moved stops will not double-move.');
+      }
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   };
 
@@ -408,6 +437,7 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
           targetDate={targetDate} todayDate={todayDate} tomorrowDate={tomorrowDate} setTargetDate={setTargetDate}
           block={block} setBlock={setBlock} techId={techId} setTechId={setTechId}
           technicians={technicians} reasonCode={reasonCode} setReasonCode={setReasonCode}
+          disabled={submitting}
         />
         {error && <div className="mb-3 p-3 rounded bg-red-50 border border-red-200 text-sm text-red-800">{error}</div>}
         {loading && <div className="py-8 text-center text-sm text-zinc-500">Scanning open dry slots…</div>}
@@ -417,7 +447,7 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
               preview={preview} notifyCustomer={notifyCustomer} pauseOutdoorSelfBook={pauseOutdoorSelfBook}
               setNotifyCustomer={setNotifyCustomer} setPauseOutdoorSelfBook={setPauseOutdoorSelfBook}
               selectedIds={selectedIds} pickLinkIds={pickLinkIds} setSelectedIds={setSelectedIds} setPickLinkIds={setPickLinkIds}
-              result={result}
+              result={result} submitting={submitting}
             />
             <div className="flex items-center justify-end gap-2 pt-4">
               <button type="button" onClick={onClose} className="px-3 py-2 text-xs font-medium rounded border border-zinc-300 text-zinc-700 hover:bg-zinc-50">Cancel</button>

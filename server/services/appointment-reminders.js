@@ -6273,6 +6273,29 @@ const AppointmentReminders = {
     }
   },
 
+  applyExpectScheduleGuard(query, scheduledServiceId, expectSchedule) {
+    if (!(expectSchedule && expectSchedule.date)) return query;
+    const hasStartAssertion = Object.prototype.hasOwnProperty.call(expectSchedule, 'windowStart');
+    const expectStart = expectSchedule.windowStart ? String(expectSchedule.windowStart).slice(0, 5) : null;
+    return query.whereExists(function whereServiceStillAtSlot() {
+      this.select(1)
+        .from('scheduled_services')
+        .where('scheduled_services.id', scheduledServiceId)
+        .whereRaw('scheduled_services.scheduled_date = ?::date', [String(expectSchedule.date)])
+        .modify((q) => {
+          if (expectStart) q.whereRaw("to_char(scheduled_services.window_start, 'HH24:MI') = ?", [expectStart]);
+          else if (hasStartAssertion) q.whereNull('scheduled_services.window_start');
+        });
+    });
+  },
+
+  expectedScheduleTime(expectSchedule) {
+    if (!(expectSchedule && expectSchedule.date)) return null;
+    const start = expectSchedule.windowStart ? String(expectSchedule.windowStart).slice(0, 5) : '08:00';
+    const parsed = parseETDateTime(`${String(expectSchedule.date)}T${start}`);
+    return parsed && !Number.isNaN(parsed.getTime()) ? parsed : null;
+  },
+
   async markRescheduleNoticeSent(scheduledServiceIds, options = {}) {
     try {
       const ids = Array.isArray(scheduledServiceIds)
@@ -6285,7 +6308,12 @@ const AppointmentReminders = {
       // caller's pre-send snapshot, making guard + close one conditional
       // UPDATE — a newer reschedule that re-armed for its own slot keeps its
       // fallback reminders and the zero-row update is the concurrency signal.
+      // Optional expectSchedule ({ date, windowStart }): atomic WHERE EXISTS
+      // check on scheduled_services so a stale batch notice cannot close
+      // reminder windows for a newer appointment slot.
       const guardsByServiceId = options.guardsByServiceId || null;
+      const expectSchedule = options.expectSchedule?.date ? options.expectSchedule : null;
+      const validExpectedTime = this.expectedScheduleTime(expectSchedule);
 
       const records = await db('appointment_reminders')
         .whereIn('scheduled_service_id', ids)
@@ -6298,12 +6326,16 @@ const AppointmentReminders = {
         // its flags from the appointment time would put it back in the cron's
         // send set alongside the slot's owner (duplicate reminders).
         if (record.suppressed_by_sibling) continue;
-        const guard = guardsByServiceId ? guardsByServiceId[record.scheduled_service_id] : null;
+        const guard = guardsByServiceId?.[record.scheduled_service_id] || null;
         // Judge the covered windows against the GUARDED time when one is
         // supplied — that is the slot the caller's notice actually promised.
-        const flagTime = guard ? guard.appointmentTime : record.appointment_time;
+        const flagTime = guard ? guard.appointmentTime : (validExpectedTime || record.appointment_time);
         const { alreadyInside72hWindow, alreadyInside24hWindow } = reminderFlagsCoveredByNotice(flagTime, now);
-        let query = db('appointment_reminders').where({ id: record.id });
+        let query = this.applyExpectScheduleGuard(
+          db('appointment_reminders').where({ id: record.id }),
+          record.scheduled_service_id,
+          expectSchedule,
+        );
         if (guard) {
           query = query
             .where('appointment_time', guard.appointmentTime)
@@ -6316,7 +6348,7 @@ const AppointmentReminders = {
           reminder_24h_sent_at: alreadyInside24hWindow ? new Date() : null,
           updated_at: new Date(),
         });
-        if (guard && changed === 0) {
+        if ((guard || expectSchedule) && changed === 0) {
           logger.info(`[appt-remind] reschedule-notice close skipped for ${record.scheduled_service_id} — reminder row moved on under the guard`);
           continue;
         }
