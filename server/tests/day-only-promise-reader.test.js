@@ -448,6 +448,17 @@ describe('loadPromiseFacts', () => {
       expect([...await loadToldVisitIds(fakeConn({ emails: [ci], directEmails: [emA, emB], members: [row('2026-12-03')] }), ['s1'], decNow)]).toEqual(['s1']);
       expect([...await loadToldVisitIds(fakeConn({ emails: [ci], directEmails: [emA, emB], members: [row('2026-12-04')] }), ['s1'], decNow)]).toEqual([]);
     });
+
+    test('malformed email date fails closed and same-timestamp confirmation does not mask 72h lock', async () => {
+      const badEmail = { id: 'em-bad', sent_at: '2026-11-30T13:45:00Z', visit_id: 's1', slot_ms: 'day-2026-11-31', tier: 'appointment_reminder_72h', stop_wide: false };
+      expect([...await loadToldVisitIds(fakeConn({ directEmails: [badEmail], members: [row('2026-12-10')] }), ['s1'], decNow)]).toEqual(['s1']);
+
+      const sentAt = '2026-11-30T13:45:00Z';
+      const confCi = { id: 33, metadata: { scheduled_service_id: 's1', event_type: 'appointment.confirmation' }, created_at: sentAt };
+      const rem72Em = { id: 'em-72', sent_at: sentAt, visit_id: 's1', slot_ms: 'day-2026-12-03', tier: 'appointment_reminder_72h', stop_wide: false };
+      expect([...await loadToldVisitIds(fakeConn({ emails: [confCi], directEmails: [rem72Em], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: false })]).toEqual(['s1']);
+      expect([...await loadToldVisitIds(fakeConn({ emails: [confCi], directEmails: [rem72Em], members: [row('2026-12-04')] }), ['s1'], decNow, { anyPromise: false })]).toEqual([]);
+    });
   });
 });
 

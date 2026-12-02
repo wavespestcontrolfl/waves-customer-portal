@@ -2,7 +2,6 @@
 
 const { gateEnvValue } = require('../config/feature-gates');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
-const { validDateOnly } = require('../utils/date-only');
 const { dateOnlyString } = require('../utils/date-only');
 // Lazy, like this file's other write-path requires (./dispatch-alerts,
 // ./tech-visit-notifications): audit-log.js requires ../models/db at module
@@ -191,8 +190,11 @@ function latestPromises(events, now = new Date()) {
     // row that predates rendered_slot_ms (unknown) and once recovered from
     // the message row's own key (known), and keeping the unknown copy threw
     // away the window that recovery exists to restore (codex P1 round 14).
-    const tie = prior && instant(prior.communicated_at) === at
-      && prior.start_at == null && event.start_at != null;
+    const isDayLock = (p) => p && p.start_at == null && p.withdrawn !== true && p.tier === 'reminder72h' && p.level === 'day';
+    const tie = prior && instant(prior.communicated_at) === at && (
+      (prior.start_at == null && event.start_at != null)
+      || (prior.start_at == null && event.start_at == null && !isDayLock(prior) && isDayLock(event))
+    );
     if (!prior || instant(prior.communicated_at) < at || tie) byVisit.set(String(event.visit_id), event);
   }
   return byVisit;
@@ -232,7 +234,7 @@ function groupedEmailFallback(r) {
     start_at: null,
     ...(dayOnly ? { level: 'day' } : {}),
     ...(r.tier ? { tier: reminderTier(r.tier) } : {}),
-    ...(dayOnly && validDateOnly(occ) ? { promised_date: occ } : {}),
+    ...(dayOnly && occ ? { promised_date: occ } : {}),
     communicated_at: r.sent_at,
     source: 'email',
     source_id: r.id,
@@ -242,9 +244,8 @@ function groupedEmailFallback(r) {
 function directEmailFallback(r) {
   const dayMatch = /^day-(\d{4}-\d{2}-\d{2})$/.exec(String(r.slot_ms));
   const tier = r.tier ? { tier: reminderTier(r.tier) } : {};
-  const promised = dayMatch && validDateOnly(dayMatch[1]) ? { promised_date: dayMatch[1] } : {};
   return dayMatch
-    ? { visit_id: r.visit_id, start_at: null, level: 'day', ...promised, ...tier,
+    ? { visit_id: r.visit_id, start_at: null, level: 'day', promised_date: dayMatch[1], ...tier,
       grouped: r.stop_wide === true, communicated_at: r.sent_at, source: 'email', source_id: r.id }
     : { visit_id: r.visit_id, start_at: new Date(Number(r.slot_ms)).toISOString(), ...tier,
       grouped: r.stop_wide === true, communicated_at: r.sent_at, source: 'email', source_id: r.id };
@@ -253,11 +254,16 @@ function directEmailFallback(r) {
 function promisedDateFromEmailKey(emKey) {
   const m = /:day-(\d{4}-\d{2}-\d{2})(?::|$)/.exec(String(emKey || ''))
     || /:visit:[^:]+:[^:]+:(\d{4}-\d{2}-\d{2}):day(?::|$)/.exec(String(emKey || ''));
-  return m && validDateOnly(m[1]) ? m[1] : null;
+  return m ? m[1] : null;
 }
 
 function sameFallbackMeta(a, b) {
   return a.tier === b.tier && a.level === b.level && a.promised_date === b.promised_date;
+}
+
+function addFallbackMatch(map, key, fb) {
+  if (!map.has(key)) map.set(key, fb);
+  else if (map.get(key) && !sameFallbackMeta(map.get(key), fb)) map.set(key, null);
 }
 
 function mergeEmailFallbackDates(noticeEvents, fallbacks, emailIds) {
@@ -267,17 +273,19 @@ function mergeEmailFallbackDates(noticeEvents, fallbacks, emailIds) {
     if (fb.source_id != null) byId.set(String(fb.source_id), fb);
     const at = instant(fb.communicated_at);
     if (!fb.visit_id || !Number.isFinite(at) || (!fb.promised_date && !fb.tier && !fb.level)) continue;
-    const key = `${fb.visit_id}:${at}`;
-    if (!bySend.has(key)) bySend.set(key, fb);
-    else if (bySend.get(key) && !sameFallbackMeta(bySend.get(key), fb)) bySend.set(key, null);
+    if (fb.tier) addFallbackMatch(bySend, `${fb.visit_id}:${at}:${fb.tier}`, fb);
+    addFallbackMatch(bySend, `${fb.visit_id}:${at}`, fb);
   }
   if (!byId.size && !bySend.size) return noticeEvents;
   return noticeEvents.map((e) => {
     if (e.source !== 'email') return e;
     const emailId = emailIds.get(e);
+    const sendKey = e.tier
+      ? `${e.visit_id}:${instant(e.communicated_at)}:${e.tier}`
+      : `${e.visit_id}:${instant(e.communicated_at)}`;
     const match = (emailId != null ? byId.get(String(emailId)) : null)
-      || (emailId == null ? bySend.get(`${e.visit_id}:${instant(e.communicated_at)}`) : null);
-    if (!match) return e;
+      || (emailId == null ? bySend.get(sendKey) : null);
+    if (!match || (e.tier && match.tier && e.tier !== match.tier)) return e;
     const dayLevel = e.start_at == null && !e.level && match.level === 'day' ? { level: 'day' } : {};
     const effectiveDay = e.start_at == null && (e.level === 'day' || match.level === 'day');
     return {

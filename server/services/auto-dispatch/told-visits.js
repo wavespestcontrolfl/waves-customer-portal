@@ -80,31 +80,20 @@ function slotDateOf(start) {
   }
 }
 
-const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-function calendarDayDiff(fromYmd, toYmd) {
-  const a = YMD_RE.exec(String(fromYmd || ''));
-  const b = YMD_RE.exec(String(toYmd || ''));
-  if (!a || !b) return null;
-  const fromUtc = Date.UTC(Number(a[1]), Number(a[2]) - 1, Number(a[3]));
-  const toUtc = Date.UTC(Number(b[1]), Number(b[2]) - 1, Number(b[3]));
-  return Math.round((toUtc - fromUtc) / 86400000);
-}
-
 /** A 72-hour day-only reminder belongs to `visitDate` when its recorded `promised_date` matches `visitDate`
  *  exactly, or (when no `promised_date` is recorded) when sent 0–4 ET calendar days before it. Missing or
  *  unparseable dates fail closed (true). */
 function isReminder72hOnVisitDate(promise, visitDate) {
   if (!visitDate) return true;
+  const { diffDateOnlyDays, validDateOnly } = require('../../utils/date-only');
   if (promise?.promised_date != null) {
-    const { validDateOnly } = require('../../utils/date-only');
     return !validDateOnly(promise.promised_date) || promise.promised_date === visitDate;
   }
   if (!promise?.communicated_at) return true;
   const sentAt = new Date(promise.communicated_at);
   const sentDay = Number.isNaN(sentAt.getTime()) ? null : slotDateOf(sentAt);
   if (!sentDay) return true;
-  const diff = calendarDayDiff(sentDay, visitDate);
+  const diff = diffDateOnlyDays(sentDay, visitDate);
   return diff == null || (diff >= 0 && diff <= 4);
 }
 
