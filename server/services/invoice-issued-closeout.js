@@ -25,13 +25,16 @@ const OPEN_VISIT_STATUSES = ['pending', 'confirmed'];
 // flip (2026-09-24) to 2026-10-04 it closed no visit at all. An arrived visit
 // closes like an unstarted one once its day has passed; on its own day only
 // money received closes it, and with GATE_REPORT_AFTER_PAY on only a payment
-// that does not hold it for its report (see issuedCloseoutVisitRefusal). en_route is NOT
-// here: nobody has reached the property, so the visit stays with its
-// technician. The r9 P1 concern (#4127: a quiet closeout would complete a
+// that does not hold it for its report (see issuedCloseoutVisitRefusal). en_route stays with
+// its technician on the visit day, and closes after the day passes only when
+// paid in person by Tap-to-Pay (owner 2026-12-02, *add tap rule*). The r9 P1 concern (#4127: a quiet closeout would complete a
 // visit whose job timer is still running) is answered by its real condition
 // instead of by the status: a visit with a RUNNING job timer stays open
 // (visitJobTimerRunning) — this module never writes payroll time.
 const ARRIVED_VISIT_STATUSES = ['on_site'];
+const EN_ROUTE_VISIT_STATUS = 'en_route';
+const TAP_TO_PAY_COLLECTED_VIA = ['terminal_tap_to_pay', 'terminal_card_reader', 'tap_to_pay', 'card_present'];
+const TAP_TO_PAY_WALLET_METHODS = ['apple_pay', 'google_pay'];
 
 // ONE null-tolerant predicate for "the technician has not started this
 // visit" (Codex round 16 P2 #4131) — a NULL status is a live visit (the
@@ -44,6 +47,59 @@ function isLiveVisitStatus(status) {
 
 function isArrivedVisitStatus(status) {
   return status != null && ARRIVED_VISIT_STATUSES.includes(String(status));
+}
+
+function isEnRouteVisitStatus(status) {
+  return status != null && String(status) === EN_ROUTE_VISIT_STATUS;
+}
+
+// Direct Tap-to-Pay / Stripe Terminal proof on the invoice row itself.
+// collected_via stays excluded when payment_method already names another rail
+// (e.g. a reopened invoice later paid by check or online card).
+function isDirectTapToPayInvoice(invoice) {
+  const pm = String(invoice?.payment_method || '').toLowerCase();
+  if (pm === 'card_present') return true;
+  const via = String(invoice?.collected_via || '').toLowerCase();
+  if (!TAP_TO_PAY_COLLECTED_VIA.includes(via)) return false;
+  return !pm || TAP_TO_PAY_COLLECTED_VIA.includes(pm) || TAP_TO_PAY_WALLET_METHODS.includes(pm);
+}
+
+// Full Tap-to-Pay proof (owner 2026-12-02, *add tap rule*): also recognizes
+// Apple Pay / Google Pay taps on Stripe Terminal where webhook enrichment sets
+// invoices.payment_method='apple_pay'|'google_pay' while payments keeps
+// metadata->>'payment_method'='card_present' (online wallets keep 'card').
+async function invoicePaidByTapToPay(conn, invoice, trigger) {
+  if (trigger !== 'paid' || !invoice) return false;
+  if (isDirectTapToPayInvoice(invoice)) return true;
+  const pm = String(invoice.payment_method || '').toLowerCase();
+  if (!TAP_TO_PAY_WALLET_METHODS.includes(pm) || !invoice.stripe_payment_intent_id) return false;
+  const row = await conn('payments')
+    .where({ stripe_payment_intent_id: invoice.stripe_payment_intent_id, status: 'paid' })
+    .whereRaw("metadata->>'payment_method' = 'card_present'")
+    .first('id');
+  return Boolean(row);
+}
+
+function tapToPayInvoiceSql() {
+  const viaList = TAP_TO_PAY_COLLECTED_VIA.map((v) => `'${v}'`).join(', ');
+  const walletList = TAP_TO_PAY_WALLET_METHODS.map((v) => `'${v}'`).join(', ');
+  return `(
+    LOWER(COALESCE(i.payment_method, '')) = 'card_present'
+    OR (
+      LOWER(COALESCE(i.collected_via, '')) IN (${viaList})
+      AND LOWER(COALESCE(i.payment_method, '')) IN ('', ${viaList}, ${walletList})
+    )
+    OR (
+      LOWER(COALESCE(i.payment_method, '')) IN (${walletList})
+      AND i.stripe_payment_intent_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM payments p
+        WHERE p.stripe_payment_intent_id = i.stripe_payment_intent_id
+          AND p.status = 'paid'
+          AND p.metadata->>'payment_method' = 'card_present'
+      )
+    )
+  )`;
 }
 
 function dateOnly(value) {
@@ -114,18 +170,31 @@ function newestStamp(...values) {
 //    the row the call time stands in, which is the live trigger's "past day".
 //  - An ALLOWLIST (pre-push audit P1, slice 6): a missing trigger or one this
 //    module has never heard of fails CLOSED on a same-day visit.
-//  - Future or unparseable dates, en_route and every terminal status never
-//    close.
-function issuedCloseoutVisitRefusal(status, scheduledDate, { today = etDateString(), trigger = null, issuedDay = null, heldForReport = false } = {}) {
-  const arrived = isArrivedVisitStatus(status);
-  if (!arrived && !isLiveVisitStatus(status)) return `visit_${status}`;
-  const day = dateOnly(scheduledDate);
-  if (!day || day > today) return 'visit_in_future';
-  if (day === today) return arrived && trigger === 'paid' && heldForReport !== true ? null : 'visit_scheduled_today';
-  if (arrived) return null;
+//  - Future or unparseable dates, same-day en_route, non-Tap-to-Pay en_route,
+//    and every terminal status never close. Past-day en_route or unstarted
+//    visits settled by Tap-to-Pay on or after their visit ET day close once
+//    the day has passed (owner 2026-12-02, *add tap rule*).
+function sameDayVisitRefusal(arrived, enRoute, { trigger, heldForReport }) {
+  if (enRoute) return 'visit_en_route';
+  return arrived && trigger === 'paid' && heldForReport !== true ? null : 'visit_scheduled_today';
+}
+
+function pastDayVisitRefusal(day, { today, issuedDay, tapPaid }) {
   // Never later than the call: a stamp from the future proves nothing yet.
   const proofDay = issuedDay && issuedDay < today ? issuedDay : today;
-  return day < proofDay ? null : 'visit_prepaid';
+  const settledInTime = tapPaid ? day <= proofDay : day < proofDay;
+  return settledInTime ? null : 'visit_prepaid';
+}
+
+function issuedCloseoutVisitRefusal(status, scheduledDate, { today = etDateString(), trigger = null, issuedDay = null, heldForReport = false, tapToPay = false } = {}) {
+  const arrived = isArrivedVisitStatus(status);
+  const enRoute = isEnRouteVisitStatus(status);
+  const tapPaid = tapToPay === true && trigger === 'paid';
+  if (!arrived && !isLiveVisitStatus(status) && !(enRoute && tapPaid)) return `visit_${status}`;
+  const day = dateOnly(scheduledDate);
+  if (!day || day > today) return 'visit_in_future';
+  if (day === today) return sameDayVisitRefusal(arrived, enRoute, { trigger, heldForReport });
+  return arrived ? null : pastDayVisitRefusal(day, { today, issuedDay, tapPaid });
 }
 
 // A job timer still running on this visit means its technician is working
@@ -492,6 +561,7 @@ async function resolveVisitForIssuedInvoice(conn, invoice, { today = etDateStrin
     // today, and a visit nobody arrived at closes only on an invoice settled
     // or delivered after its day.
     const issuedDay = await issuedDayForInvoice(conn, invoice, trigger);
+    const tapToPay = await invoicePaidByTapToPay(conn, invoice, trigger);
     const held = await reportAfterPayHold(conn, svc.id);
     if (heldOnOtherInvoice(held, invoice.id)) return leaveOpen('visit_paid_on_other_invoice');
     const holdable = !noHold && trigger === 'paid' && await reportAfterPayWouldHold(conn, { visit: svc, invoice, today });
@@ -499,7 +569,7 @@ async function resolveVisitForIssuedInvoice(conn, invoice, { today = etDateStrin
     // (deferSameDay) passes the same-day rule and skips the job timer; every
     // other caller reads the visit as held for its day.
     const deferred = deferSameDay && holdable;
-    const refusedByState = issuedCloseoutVisitRefusal(svc.status, svc.scheduled_date, { today, trigger, issuedDay, heldForReport: holdable ? !deferSameDay : Boolean(held) });
+    const refusedByState = issuedCloseoutVisitRefusal(svc.status, svc.scheduled_date, { today, trigger, issuedDay, heldForReport: holdable ? !deferSameDay : Boolean(held), tapToPay });
     if (refusedByState) return leaveOpen(refusedByState);
     if (!deferred && await visitJobTimerRunning(conn, svc.id)) return leaveOpen('visit_timer_running');
     if (svc.visit_id) {
@@ -616,17 +686,26 @@ const OWN_PARKED_ATTEMPT_SQL = "EXISTS (SELECT 1 FROM service_completion_attempt
 // (liveHoldOnVisitSql; a visit with no hold yet is admitted, and its closeout
 // decides) — or a visit already completed with THIS closeout's own attempt
 // still parked.
-function retryableVisitFilter(q, today, settledSql) {
+function retryableVisitFilter(q, today, settledSql, tapToPaySql = null) {
   const reportAfterPay = reportAfterPayLive();
   return q
-    .where((open) => open
-      .where((unstarted) => unstarted.where((live) => live.whereIn('s.status', OPEN_VISIT_STATUSES).orWhereNull('s.status')).where('s.scheduled_date', '<', today))
-      .orWhere((arrived) => arrived.whereIn('s.status', ARRIVED_VISIT_STATUSES)
-        .where((day) => day.where('s.scheduled_date', '<', today)
-          .orWhere((sameDay) => {
-            sameDay.where('s.scheduled_date', '=', today).whereRaw(settledSql);
-            if (reportAfterPay) sameDay.whereRaw(`NOT ${liveHoldOnVisitSql()}`);
-          }))))
+    .where((open) => {
+      open
+        .where((unstarted) => unstarted.where((live) => live.whereIn('s.status', OPEN_VISIT_STATUSES).orWhereNull('s.status')).where('s.scheduled_date', '<', today))
+        .orWhere((arrived) => arrived.whereIn('s.status', ARRIVED_VISIT_STATUSES)
+          .where((day) => day.where('s.scheduled_date', '<', today)
+            .orWhere((sameDay) => {
+              sameDay.where('s.scheduled_date', '=', today).whereRaw(settledSql);
+              if (reportAfterPay) sameDay.whereRaw(`NOT ${liveHoldOnVisitSql()}`);
+            })));
+      if (tapToPaySql) {
+        open.orWhere((enRoute) => enRoute
+          .where('s.status', EN_ROUTE_VISIT_STATUS)
+          .where('s.scheduled_date', '<', today)
+          .whereRaw(settledSql)
+          .whereRaw(tapToPaySql));
+      }
+    })
     .orWhere((done) => done.where('s.status', 'completed').whereRaw(OWN_PARKED_ATTEMPT_SQL));
 }
 
@@ -820,11 +899,17 @@ async function approvedCloseoutTargetFor(conn, invoiceId) {
 // sweep from re-auditing that refusal every day. Correctness lives in the
 // rule, not here.
 function prepaidAndNobodyArrived(row) {
-  return !isArrivedVisitStatus(row.visit_status) && !row.issued_after_service_day;
+  if (isArrivedVisitStatus(row.visit_status)) return false;
+  if (row.is_tap_to_pay && SETTLED_INVOICE_STATUSES.includes(String(row.invoice_status || ''))) {
+    return !row.issued_on_or_after_service_day;
+  }
+  return !row.issued_after_service_day;
 }
 
-// `column` settled / delivered on a later ET day than the visit's day.
+// `column` settled / delivered on a later ET day than the visit's day, or on
+// or after the visit's ET day (Tap-to-Pay).
 const settledAfterServiceDaySql = (column) => `((${column}) AT TIME ZONE 'America/New_York')::date > s.scheduled_date`;
+const settledOnOrAfterServiceDaySql = (column) => `((${column}) AT TIME ZONE 'America/New_York')::date >= s.scheduled_date`;
 
 // A statement the payer HAS but has not settled (NET terms: weeks, or never),
 // and one that is settled.
@@ -895,17 +980,22 @@ const SETTLED_INVOICE_STATUSES = ['paid', 'prepaid'];
 const NEWEST_DELIVERY_SQL = 'GREATEST(i.sent_at, i.sms_sent_at, i.email_sent_at)';
 const ISSUED_AT_SQL = `CASE WHEN i.status IN ('paid', 'prepaid') THEN COALESCE(i.paid_at, ${NEWEST_DELIVERY_SQL}) ELSE ${NEWEST_DELIVERY_SQL} END`;
 const ISSUED_AFTER_SERVICE_DAY_SQL = settledAfterServiceDaySql(ISSUED_AT_SQL);
+const ISSUED_ON_OR_AFTER_SERVICE_DAY_SQL = settledOnOrAfterServiceDaySql(ISSUED_AT_SQL);
 
 async function loadRetryCandidates(conn, today, sinceDays) {
+  const tapSql = tapToPayInvoiceSql();
   return conn('invoices as i')
     .join('scheduled_services as s', 's.id', 'i.scheduled_service_id')
     .whereNull('i.payer_statement_id')
     .whereIn('i.status', [...SETTLED_INVOICE_STATUSES, ...DELIVERED_INVOICE_STATUSES])
     .whereRaw(`${ISSUED_AT_SQL} >= ?`, [new Date(Date.now() - sinceDays * 86400000)])
-    .where((q) => retryableVisitFilter(q, today, "i.status IN ('paid', 'prepaid')"))
+    .where((q) => retryableVisitFilter(q, today, "i.status IN ('paid', 'prepaid')", tapSql))
     .orderBy('i.id')
     .select('i.id as invoice_id', 'i.status as invoice_status', 's.id as visit_id', 's.status as visit_status',
-      conn.raw(`${OWN_PARKED_ATTEMPT_SQL} as own_attempt_parked`), conn.raw(`${ISSUED_AFTER_SERVICE_DAY_SQL} as issued_after_service_day`));
+      conn.raw(`${OWN_PARKED_ATTEMPT_SQL} as own_attempt_parked`),
+      conn.raw(`${ISSUED_AFTER_SERVICE_DAY_SQL} as issued_after_service_day`),
+      conn.raw(`${ISSUED_ON_OR_AFTER_SERVICE_DAY_SQL} as issued_on_or_after_service_day`),
+      conn.raw(`${tapSql} as is_tap_to_pay`));
 }
 
 // Does the visit's own state say this candidate should not be retried? A parked attempt of this closeout is always resumed;
@@ -1312,8 +1402,12 @@ module.exports = {
   visitJobTimerRunning,
   OPEN_VISIT_STATUSES,
   ARRIVED_VISIT_STATUSES,
+  EN_ROUTE_VISIT_STATUS,
   isLiveVisitStatus,
   isArrivedVisitStatus,
+  isEnRouteVisitStatus,
+  isDirectTapToPayInvoice,
+  invoicePaidByTapToPay,
   issuedCloseoutVisitRefusal,
   reportAfterPayHold,
   heldOnOtherInvoice,

@@ -262,6 +262,101 @@ postgres('invoice issued ⇒ visit completed (migrated PostgreSQL)', () => {
     expect((await resolveVisitForIssuedInvoice(trx, await invoice({ scheduled_service_id: dead.id, date: '2040-02-02' }), { today: TODAY })).reason).toBe('visit_cancelled');
   });
 
+  test('past-day Tap-to-Pay rule (owner 2026-12-02): en_route and unstarted past-day visits close for card_present, terminal wallet taps, and Path A terminal charges', async () => {
+    // Same-day Tap-to-Pay en_route stays with its tech until the day passes.
+    const sameDay = await visit({ date: TODAY, status: 'en_route' });
+    const invSameDay = await invoice({
+      scheduled_service_id: sameDay.id, date: TODAY, status: 'paid',
+      payment_method: 'card_present', paid_at: new Date(`${TODAY}T15:00:00Z`),
+    });
+    expect(await resolveVisitForIssuedInvoice(trx, invSameDay, { today: TODAY, trigger: 'paid' }))
+      .toMatchObject({ svc: null, reason: 'visit_en_route' });
+
+    // Past-day en_route paid on its visit day by physical card_present closes.
+    const pastCard = await visit({ date: YESTERDAY, status: 'en_route' });
+    const invCard = await invoice({
+      scheduled_service_id: pastCard.id, date: YESTERDAY, status: 'paid',
+      payment_method: 'card_present', paid_at: new Date(`${YESTERDAY}T19:00:00Z`),
+    });
+    expect((await resolveVisitForIssuedInvoice(trx, invCard, { today: TODAY, trigger: 'paid' })).svc.id).toBe(pastCard.id);
+
+    // Apple Pay on Terminal (enriched payment_method='apple_pay' + payments card_present metadata) closes; online Apple Pay stays open.
+    const walletTap = await visit({ date: YESTERDAY, status: 'en_route' });
+    const piTap = `pi_tap_${randomUUID().slice(0, 8)}`;
+    const invWalletTap = await invoice({
+      scheduled_service_id: walletTap.id, date: YESTERDAY, status: 'paid',
+      payment_method: 'apple_pay', stripe_payment_intent_id: piTap, paid_at: new Date(`${YESTERDAY}T19:00:00Z`),
+    });
+    await trx('payments').insert({
+      id: randomUUID(), customer_id: customerId, processor: 'stripe', status: 'paid', amount: 117, payment_date: YESTERDAY,
+      stripe_payment_intent_id: piTap, metadata: JSON.stringify({ payment_method: 'card_present' }),
+    });
+    expect((await resolveVisitForIssuedInvoice(trx, invWalletTap, { today: TODAY, trigger: 'paid' })).svc.id).toBe(walletTap.id);
+
+    const onlineWallet = await visit({ date: YESTERDAY, status: 'en_route' });
+    const piOnline = `pi_onl_${randomUUID().slice(0, 8)}`;
+    const invOnlineWallet = await invoice({
+      scheduled_service_id: onlineWallet.id, date: YESTERDAY, status: 'paid',
+      payment_method: 'apple_pay', stripe_payment_intent_id: piOnline, paid_at: new Date(`${YESTERDAY}T19:00:00Z`),
+    });
+    await trx('payments').insert({
+      id: randomUUID(), customer_id: customerId, processor: 'stripe', status: 'paid', amount: 117, payment_date: YESTERDAY,
+      stripe_payment_intent_id: piOnline, metadata: JSON.stringify({ payment_method: 'card' }),
+    });
+    expect(await resolveVisitForIssuedInvoice(trx, invOnlineWallet, { today: TODAY, trigger: 'paid' }))
+      .toMatchObject({ svc: null, reason: 'visit_en_route' });
+
+    // Path A reconcile terminal_tap_to_pay closes; stale collected_via with non-terminal check stays refused.
+    const pathA = await visit({ date: YESTERDAY, status: 'en_route' });
+    const invPathA = await invoice({
+      scheduled_service_id: pathA.id, date: YESTERDAY, status: 'paid',
+      payment_method: null, collected_via: 'terminal_tap_to_pay', paid_at: new Date(`${YESTERDAY}T19:00:00Z`),
+    });
+    expect((await resolveVisitForIssuedInvoice(trx, invPathA, { today: TODAY, trigger: 'paid' })).svc.id).toBe(pathA.id);
+
+    const staleVia = await visit({ date: YESTERDAY, status: 'en_route' });
+    const invStale = await invoice({
+      scheduled_service_id: staleVia.id, date: YESTERDAY, status: 'paid',
+      payment_method: 'check', collected_via: 'terminal_tap_to_pay', paid_at: new Date(`${YESTERDAY}T19:00:00Z`),
+    });
+    expect(await resolveVisitForIssuedInvoice(trx, invStale, { today: TODAY, trigger: 'paid' }))
+      .toMatchObject({ svc: null, reason: 'visit_en_route' });
+
+    // Prepayment BEFORE the visit day stays open; unstarted confirmed paid ON visit day by Tap-to-Pay closes; active job timer stays open.
+    const prepaid = await visit({ date: YESTERDAY, status: 'en_route' });
+    const invPrepaid = await invoice({
+      scheduled_service_id: prepaid.id, date: YESTERDAY, status: 'paid',
+      payment_method: 'card_present', paid_at: new Date('2040-03-01T15:00:00Z'),
+    });
+    expect(await resolveVisitForIssuedInvoice(trx, invPrepaid, { today: TODAY, trigger: 'paid' }))
+      .toMatchObject({ svc: null, reason: 'visit_prepaid' });
+
+    const unstartedTap = await visit({ date: YESTERDAY, status: 'confirmed' });
+    const invUnstartedTap = await invoice({
+      scheduled_service_id: unstartedTap.id, date: YESTERDAY, status: 'paid',
+      payment_method: 'card_present', paid_at: new Date(`${YESTERDAY}T19:00:00Z`),
+    });
+    expect((await resolveVisitForIssuedInvoice(trx, invUnstartedTap, { today: TODAY, trigger: 'paid' })).svc.id).toBe(unstartedTap.id);
+
+    const timerTap = await visit({ date: YESTERDAY, status: 'en_route' });
+    const invTimerTap = await invoice({
+      scheduled_service_id: timerTap.id, date: YESTERDAY, status: 'paid',
+      payment_method: 'card_present', paid_at: new Date(`${YESTERDAY}T19:00:00Z`),
+    });
+    const timerTechId = randomUUID();
+    await trx('technicians').insert({ id: timerTechId, name: 'Fixture Tap Timer Tech', role: 'technician', active: true });
+    await trx('time_entries').insert({
+      id: randomUUID(), technician_id: timerTechId, entry_type: 'shift', status: 'active',
+      clock_in: new Date(`${YESTERDAY}T18:29:00Z`), staff_write_generation: ACTIVE_WRITE_GENERATION,
+    });
+    await trx('time_entries').insert({
+      id: randomUUID(), technician_id: timerTechId, job_id: timerTap.id, entry_type: 'job', status: 'active',
+      clock_in: new Date(`${YESTERDAY}T18:30:00Z`), staff_write_generation: ACTIVE_WRITE_GENERATION,
+    });
+    expect(await resolveVisitForIssuedInvoice(trx, invTimerTap, { today: TODAY, trigger: 'paid' }))
+      .toMatchObject({ svc: null, reason: 'visit_timer_running' });
+  });
+
   test('a linked open visit closes with the quiet posture handed to the canonical completion', async () => {
     const open = await visit();
     const inv = await invoice({ scheduled_service_id: open.id });
@@ -879,6 +974,74 @@ postgres('invoice issued ⇒ visit completed (migrated PostgreSQL)', () => {
     for (const [args] of mockCompleteScheduledService.mock.calls) expect(args.actor).toEqual({ techRole: 'admin', technicianId: null, technician: null });
     mockGate.on = false;
     expect(await retryIssuedInvoiceCloseouts({ conn: trx, today: TODAY })).toEqual({ candidates: 0, retried: 0, closed: 0 });
+  });
+
+  test('retryIssuedInvoiceCloseouts retries past-day en_route and unstarted visits paid via Tap-to-Pay (never same-day, online wallet, or prepaid-before-day)', async () => {
+    const { retryIssuedInvoiceCloseouts } = require('../services/invoice-issued-closeout');
+    const visitPaidAt = new Date(`${YESTERDAY}T19:00:00Z`);
+
+    // 1. Past-day en_route paid via card_present on its visit day, even after an earlier same-day visit_en_route refusal -> retried & closed
+    const cardPresent = await visit({ date: YESTERDAY, status: 'en_route' });
+    const invCard = await invoice({
+      scheduled_service_id: cardPresent.id, date: YESTERDAY, status: 'paid',
+      payment_method: 'card_present', paid_at: visitPaidAt,
+    });
+    await trx('audit_log').insert({
+      actor_type: 'system', action: 'visit.completion_on_invoice_issued_refused',
+      resource_type: 'scheduled_services', resource_id: cardPresent.id,
+      metadata: JSON.stringify({ invoiceId: invCard.id, trigger: 'paid', code: 'visit_en_route' }),
+    });
+
+    // 2. Past-day en_route paid via Apple Pay tap (payments card_present metadata) -> retried & closed
+    const walletTap = await visit({ date: YESTERDAY, status: 'en_route' });
+    const piTap = `pi_sweep_tap_${randomUUID().slice(0, 8)}`;
+    await invoice({
+      scheduled_service_id: walletTap.id, date: YESTERDAY, status: 'paid',
+      payment_method: 'apple_pay', stripe_payment_intent_id: piTap, paid_at: visitPaidAt,
+    });
+    await trx('payments').insert({
+      id: randomUUID(), customer_id: customerId, processor: 'stripe', status: 'paid', amount: 117, payment_date: YESTERDAY,
+      stripe_payment_intent_id: piTap, metadata: JSON.stringify({ payment_method: 'card_present' }),
+    });
+
+    // 3. Past-day en_route paid via online Apple Pay (payments card metadata) -> NOT retried
+    const onlineWallet = await visit({ date: YESTERDAY, status: 'en_route' });
+    const piOnline = `pi_sweep_onl_${randomUUID().slice(0, 8)}`;
+    await invoice({
+      scheduled_service_id: onlineWallet.id, date: YESTERDAY, status: 'paid',
+      payment_method: 'apple_pay', stripe_payment_intent_id: piOnline, paid_at: visitPaidAt,
+    });
+    await trx('payments').insert({
+      id: randomUUID(), customer_id: customerId, processor: 'stripe', status: 'paid', amount: 117, payment_date: YESTERDAY,
+      stripe_payment_intent_id: piOnline, metadata: JSON.stringify({ payment_method: 'card' }),
+    });
+
+    // 4. Past-day confirmed paid via card_present ON its visit day -> retried & closed
+    const unstartedTap = await visit({ date: YESTERDAY, status: 'confirmed' });
+    await invoice({
+      scheduled_service_id: unstartedTap.id, date: YESTERDAY, status: 'paid',
+      payment_method: 'card_present', paid_at: visitPaidAt,
+    });
+
+    // 5. Past-day en_route paid via card_present BEFORE its visit day (prepayment) -> NOT retried
+    const prepaidTap = await visit({ date: YESTERDAY, status: 'en_route' });
+    await invoice({
+      scheduled_service_id: prepaidTap.id, date: YESTERDAY, status: 'paid',
+      payment_method: 'card_present', paid_at: new Date('2040-03-01T15:00:00Z'),
+    });
+
+    // 6. Same-day en_route paid via card_present TODAY -> NOT a candidate
+    const todayTap = await visit({ date: TODAY, status: 'en_route' });
+    await invoice({
+      scheduled_service_id: todayTap.id, date: TODAY, status: 'paid',
+      payment_method: 'card_present', paid_at: PAID_AT,
+    });
+
+    const out = await retryIssuedInvoiceCloseouts({ conn: trx, today: TODAY });
+    // candidates = #1, #2, #4, #5 (SQL prefilter admits prepaidTap; skipByVisitState skips it before closing).
+    expect(out).toEqual({ candidates: 4, retried: 3, closed: 3 });
+    expect(mockCompleteScheduledService.mock.calls.map(([args]) => args.serviceId).sort())
+      .toEqual([cardPresent.id, unstartedTap.id, walletTap.id].sort());
   });
 
   test('report after pay (GATE_REPORT_AFTER_PAY): an arrived visit paid on its own day stays open for the payment and for that day\'s sweep; the next day\'s sweep closes it', async () => {
