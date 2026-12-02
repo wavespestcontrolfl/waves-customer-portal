@@ -2606,4 +2606,60 @@ describe('admin isolated shell slow-network fallback', () => {
     expect(await cache.match('/assets/index-ADMIN.js')).toBeTruthy();
     expect(await cache.match('/assets/stale-OTHER.js')).toBeUndefined();
   });
+
+  it('caches and retains listed admin core route chunks before promoting ADMIN_SHELL_URL', async () => {
+    const cache = fakeCache();
+    const adminHtml = '<html><head><script src="/assets/index-NEW.js"></script>'
+      + `<script type="application/json" id="${FIELD_VIEW_ASSETS_ID}">${JSON.stringify(['/assets/TodayShell-NEW.js'])}</script>`
+      + '</head></html>';
+    const worker = loadWorker(cache);
+    worker.setFetch(async (request) => {
+      if (request.mode === 'navigate') return fakeResponse(adminHtml);
+      if (request.url.includes('/build-assets.json')) {
+        return fakeResponse(JSON.stringify(['/assets/index-NEW.js', '/assets/TodayShell-NEW.js', '/assets/DispatchPageV2-NEW.js']));
+      }
+      if (request.url.includes('/admin-core-build-assets.json')) {
+        return fakeResponse(JSON.stringify(['/assets/index-NEW.js', '/assets/TodayShell-NEW.js', '/assets/DispatchPageV2-NEW.js']));
+      }
+      return fakeResponse(`asset:${request.url}`);
+    });
+
+    await worker.dispatchFetch('/admin/schedule', { mode: 'navigate' });
+    expect(await (await cache.match(ADMIN_SHELL_URL)).text()).toBe(adminHtml);
+    expect(await cache.match('/assets/TodayShell-NEW.js')).toBeTruthy();
+    expect(await cache.match('/assets/DispatchPageV2-NEW.js')).toBeTruthy();
+
+    // Even after a future build prunes stale assets, ADMIN_SHELL_URL retains its core chunks.
+    await worker.pruneStaleAssets(cache, ['newerbuild']);
+    expect(await cache.match('/assets/TodayShell-NEW.js')).toBeTruthy();
+    expect(await cache.match('/assets/DispatchPageV2-NEW.js')).toBeTruthy();
+  });
+
+  it('retains the previous complete ADMIN_SHELL_URL copy if a new build core route chunk fails to cache', async () => {
+    const cache = fakeCache();
+    const oldAdminHtml = '<html><head><script src="/assets/index-OLD.js"></script>'
+      + `<script type="application/json" id="${FIELD_VIEW_ASSETS_ID}">${JSON.stringify(['/assets/TodayShell-OLD.js'])}</script>`
+      + '</head></html>';
+    const newAdminHtml = '<html><head><script src="/assets/index-NEW.js"></script>'
+      + `<script type="application/json" id="${FIELD_VIEW_ASSETS_ID}">${JSON.stringify(['/assets/TodayShell-NEW.js'])}</script>`
+      + '</head></html>';
+    const worker = loadWorker(cache);
+
+    // First, cache the complete old admin shell + Today chunk.
+    worker.setFetch(async (request) => (request.mode === 'navigate' ? fakeResponse(oldAdminHtml) : fakeResponse(`asset:${request.url}`)));
+    await worker.dispatchFetch('/admin/schedule', { mode: 'navigate' });
+    expect(await (await cache.match(ADMIN_SHELL_URL)).text()).toBe(oldAdminHtml);
+    expect(await cache.match('/assets/TodayShell-OLD.js')).toBeTruthy();
+
+    // Next deploy: TodayShell-NEW.js fails (404). ADMIN_SHELL_URL must stay on the complete old build.
+    worker.setFetch(async (request) => {
+      if (request.mode === 'navigate') return fakeResponse(newAdminHtml);
+      if (request.url.endsWith('/assets/TodayShell-NEW.js')) return fakeResponse('missing', false);
+      return fakeResponse(`asset:${request.url}`);
+    });
+    await worker.dispatchFetch('/admin/schedule', { mode: 'navigate' });
+    expect(await (await cache.match(ADMIN_SHELL_URL)).text()).toBe(oldAdminHtml);
+    expect(await cache.match('/assets/TodayShell-OLD.js')).toBeTruthy();
+    expect(await cache.match('/assets/TodayShell-NEW.js')).toBeUndefined();
+  });
 });

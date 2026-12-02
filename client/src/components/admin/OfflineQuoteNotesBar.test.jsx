@@ -62,7 +62,9 @@ describe('OfflineQuoteNotesBar', () => {
           customerEmail: '',
           address: '220 Oak Rd, Bradenton, FL 34203',
           svcPest: true,
-          svcMosquito: true,
+          svcOnetimePest: true,
+          svcWdo: true,
+          svcRodentBait: true,
           notes: 'Gate on left side',
         }}
         onLoadNote={onLoadNote}
@@ -73,7 +75,7 @@ describe('OfflineQuoteNotesBar', () => {
     expect(screen.getByTestId('offline-quote-notes-bar')).toHaveTextContent('Offline mode');
     fireEvent.click(screen.getByRole('button', { name: 'Save offline note' }));
     expect(screen.getByTestId('offline-quote-note-row')).toHaveTextContent('Sam Neighbor');
-    expect(screen.getByTestId('offline-quote-note-row')).toHaveTextContent('General Pest, Mosquito');
+    expect(screen.getByTestId('offline-quote-note-row')).toHaveTextContent('General Pest, WDO Inspection, Rodent Bait, One-time Pest');
 
     fireEvent.click(screen.getByRole('button', { name: 'Load into quote' }));
     expect(onLoadNote).toHaveBeenCalledTimes(1);
@@ -83,7 +85,9 @@ describe('OfflineQuoteNotesBar', () => {
       customerEmail: '',
       address: '220 Oak Rd, Bradenton, FL 34203',
       svcPest: true,
-      svcMosquito: true,
+      svcOnetimePest: true,
+      svcWdo: true,
+      svcRodentBait: true,
       notes: 'Gate on left side',
     });
 

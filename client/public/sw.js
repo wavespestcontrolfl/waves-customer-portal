@@ -396,6 +396,8 @@ const SAVED_FIRST_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 // customerBuildAssets.js writes it). Its name ends in build-assets.json, so
 // the server never caches it (server/index.js), as with the build's file list.
 const CUSTOMER_ASSETS_URL = '/customer-build-assets.json';
+const ADMIN_CORE_ASSETS_URL = '/admin-core-build-assets.json';
+const FIELD_VIEW_ASSETS_RE = /<script\b[^>]*\bid=["']field-view-assets["'][^>]*>([\s\S]*?)<\/script>/i;
 // The files of the customer copy this worker last served on a slow load: the
 // page runs that build even after a late refresh moves the copy on, so every
 // prune keeps them by path while this worker lives (one set, replaced on the
@@ -422,14 +424,72 @@ async function adminShellKeep(cache) {
   const assets = shellAssetUrls(await shell.text());
   if (!assets.length) return null;
   const buildId = buildIdOf(assets);
-  const paths = new Set(assets);
+  const paths = new Set([...assets, ...copyFilesOf(shell)]);
   for (const owned of (await ownedAssetsOf(cache, buildId)) || []) paths.add(owned);
   return { buildId, paths };
 }
 
-function resolveAuxShellSpec({ customerShell, adminShell, customerFiles }) {
+function adminHtmlCoreAssets(html) {
+  const match = FIELD_VIEW_ASSETS_RE.exec(String(html || ''));
+  if (!match) return [];
+  try {
+    const parsed = JSON.parse(match[1]);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(file => typeof file === 'string' && isPlainAssetPath(file));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchAdminCoreManifest(assets, owned) {
+  try {
+    const text = await withinDeadline(CUSTOMER_LIST_TIMEOUT_MS, async signal => {
+      const response = await fetch(new Request(ADMIN_CORE_ASSETS_URL, { cache: 'reload', ...(signal ? { signal } : {}) }));
+      return response.ok ? response.text() : null;
+    });
+    const files = text === null ? null : JSON.parse(text);
+    if (!Array.isArray(files) || !files.length) return null;
+    const ownedSet = owned ? new Set(owned) : null;
+    if (!files.every(file => typeof file === 'string' && isPlainAssetPath(file) && (!ownedSet || ownedSet.has(file)))) return null;
+    if (!assets.every(asset => files.includes(asset))) return null;
+    return files;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchAdminCorePlan(cache, adminShell, html, assets, owned) {
+  if (!adminShell) return null;
+  const htmlCore = adminHtmlCoreAssets(html);
+  const manifestCore = await fetchAdminCoreManifest(assets, owned);
+  const listed = [...new Set([...assets, ...htmlCore, ...(manifestCore || [])])];
+  const extra = listed.filter(file => !assets.includes(file));
+  if (!extra.length) return { ready: true, responses: [], files: listed };
+  try {
+    const responses = await Promise.all(extra.map(async file => {
+      const cached = await cache.match(file);
+      if (cached) return [file, cached];
+      const buffered = await fetchBuffered(file, CUSTOMER_FILE_TIMEOUT_MS);
+      return [file, new Response(buffered.body, buffered.init)];
+    }));
+    return { ready: true, responses, files: listed };
+  } catch {
+    // At least one core route chunk failed: keep the previous complete
+    // ADMIN_SHELL_URL intact instead of promoting a half-cached deploy.
+    return { ready: false, responses: [], files: [] };
+  }
+}
+
+function mergeGenerationAssets(assetResponses, adminCore) {
+  if (!adminCore || !adminCore.ready || !adminCore.responses.length) return assetResponses;
+  return [...assetResponses, ...adminCore.responses];
+}
+
+function resolveAuxShellSpec({ customerShell, adminShell, customerFiles, adminCore }) {
   if (customerShell) return { key: CUSTOMER_SHELL_URL, build: (res) => customerCopy(res, customerFiles) };
-  if (adminShell) return { key: ADMIN_SHELL_URL, build: (res) => withoutUrl(res) };
+  if (adminShell && adminCore && adminCore.ready) {
+    return { key: ADMIN_SHELL_URL, build: (res) => customerCopy(res, adminCore.files) };
+  }
   return null;
 }
 
@@ -507,6 +567,8 @@ async function replaceCompleteShell(shellResponse, enqueuedSeq, supersedable, st
   // without one, and the worker guesses as it always has.
   const ownedAssets = await fetchBuildManifest(assets);
   const customerFiles = await fetchCustomerAssets(customerShell, assets, ownedAssets);
+  const adminCore = await fetchAdminCorePlan(cache, adminShell, html, assets, ownedAssets);
+  const generationAssets = mergeGenerationAssets(assetResponses, adminCore);
   // The asset fetches above take time; a newer navigation may have landed
   // meanwhile. Check again before committing anything.
   if (await isSuperseded()) throw new Error('Shell refresh superseded by a newer navigation');
@@ -533,7 +595,7 @@ async function replaceCompleteShell(shellResponse, enqueuedSeq, supersedable, st
       await cache.delete(assetUrl);
     }));
     await withAssetWrites(async () => {
-      const results = await Promise.allSettled(assetResponses.map(async ([assetUrl, response]) => {
+      const results = await Promise.allSettled(generationAssets.map(async ([assetUrl, response]) => {
         const existing = await cache.match(assetUrl);
         const claims = existing ? [buildId, previousBuildId, ...rawTagsOf(existing)] : [buildId];
         if (!existing) created.push(assetUrl);
@@ -567,7 +629,7 @@ async function replaceCompleteShell(shellResponse, enqueuedSeq, supersedable, st
     // The customer or admin shell copy is part of the same commit: a rollback
     // puts the previous one back (or removes the key when there was none), so
     // it never names a build whose new assets the rollback deletes.
-    const auxShell = resolveAuxShellSpec({ customerShell, adminShell, customerFiles });
+    const auxShell = resolveAuxShellSpec({ customerShell, adminShell, customerFiles, adminCore });
     const previousAuxShell = auxShell ? await cache.match(auxShell.key) : null;
     // The install's marker too: a later failure of the same commit (the
     // auxiliary copy) must not leave a marker for an install that did not

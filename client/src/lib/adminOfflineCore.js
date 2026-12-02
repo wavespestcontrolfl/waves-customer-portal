@@ -258,12 +258,16 @@ function normalizeNoteInput(input) {
   const servicesWanted = Array.isArray(input?.servicesWanted)
     ? [...new Set(input.servicesWanted.map((s) => cleanText(s, 60)).filter(Boolean))]
     : [];
+  const serviceFlags = Array.isArray(input?.serviceFlags)
+    ? [...new Set(input.serviceFlags.map((k) => cleanText(k, 60)).filter((k) => /^svc[A-Z][A-Za-z0-9]*$/.test(k)))]
+    : [];
   return {
     customerName: cleanText(input?.customerName, 160),
     customerPhone: cleanText(input?.customerPhone, 40),
     customerEmail: cleanText(input?.customerEmail, 160),
     address: cleanText(input?.address, 240),
     servicesWanted,
+    serviceFlags,
     notes: cleanText(input?.notes, 1000),
   };
 }
@@ -288,7 +292,8 @@ export function saveOfflineQuoteNote(staffId, input, now = Date.now(), storage =
     || normalized.customerPhone
     || normalized.address
     || normalized.notes
-    || normalized.servicesWanted.length,
+    || normalized.servicesWanted.length
+    || normalized.serviceFlags.length,
   );
   if (!hasContent) return null;
 

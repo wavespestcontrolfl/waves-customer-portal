@@ -12,15 +12,72 @@ const SERVICE_FLAG_LABELS = [
   ['svcPest', 'General Pest'],
   ['svcLawn', 'Lawn Care'],
   ['svcMosquito', 'Mosquito'],
-  ['svcTermiteBait', 'Termite'],
+  ['svcTermiteBait', 'Termite Bait'],
+  ['svcTs', 'Tree & Shrub'],
+  ['svcInjection', 'Palm Injection'],
+  ['svcWdo', 'WDO Inspection'],
+  ['svcRodentBait', 'Rodent Bait'],
+  ['svcOnetimePest', 'One-time Pest'],
+  ['svcOnetimeLawn', 'One-time Lawn'],
+  ['svcOnetimeMosquito', 'One-time Mosquito'],
+  ['svcPlugging', 'Sod Plugging'],
+  ['svcTopdress', 'Top Dressing'],
+  ['svcDethatch', 'Dethatching'],
+  ['svcTrenching', 'Termite Trenching'],
+  ['svcBoracare', 'Bora-Care'],
+  ['svcPreslab', 'Pre-Slab'],
+  ['svcFoam', 'Drain Foam'],
+  ['svcFoamRecurring', 'Recurring Drain Foam'],
+  ['svcRodentTrap', 'Rodent Trapping'],
+  ['svcTrapOnlyRetainer', 'Trap-Only Retainer'],
+  ['svcRodentSanitation', 'Rodent Sanitation'],
+  ['svcRodentDeadAnimal', 'Dead Animal Removal'],
+  ['svcFlea', 'Flea Interior'],
+  ['svcFleaExterior', 'Flea Exterior'],
+  ['svcFireAnt', 'Fire Ant'],
+  ['svcTickControl', 'Tick Control'],
+  ['svcWasp', 'Wasp / Hornet'],
+  ['svcRoach', 'German Roach'],
+  ['svcBedbug', 'Bed Bug'],
+  ['svcExclusion', 'Rodent Exclusion'],
+  ['svcRodentGuarantee', 'Rodent Guarantee'],
 ];
 
+const FLAG_TO_LABEL = new Map(SERVICE_FLAG_LABELS);
 const LABEL_TO_FLAG = new Map(SERVICE_FLAG_LABELS.map(([flag, label]) => [label, flag]));
+// Keep backward-compatible lookup for earlier notes saved with "Termite".
+LABEL_TO_FLAG.set('Termite', 'svcTermiteBait');
 
-function selectedServiceLabels(form) {
-  return SERVICE_FLAG_LABELS
-    .filter(([flag]) => Boolean(form?.[flag]))
-    .map(([, label]) => label);
+const SERVICE_FLAG_RE = /^svc[A-Z][A-Za-z0-9]*$/;
+
+function selectedServiceFlags(form) {
+  if (!form || typeof form !== 'object') return [];
+  const known = SERVICE_FLAG_LABELS.map(([flag]) => flag).filter((flag) => form[flag] === true);
+  const extra = Object.keys(form).filter((k) => SERVICE_FLAG_RE.test(k) && form[k] === true && !FLAG_TO_LABEL.has(k));
+  return [...known, ...extra];
+}
+
+function labelForServiceFlag(flag) {
+  return FLAG_TO_LABEL.get(flag) || flag.replace(/^svc/, '').replace(/([A-Z])/g, ' $1').trim();
+}
+
+function selectedServiceLabels(flags) {
+  return flags.map(labelForServiceFlag);
+}
+
+function buildRestoredServicePatch(note) {
+  const servicePatch = {};
+  if (Array.isArray(note.serviceFlags) && note.serviceFlags.length > 0) {
+    for (const flag of note.serviceFlags) {
+      if (SERVICE_FLAG_RE.test(flag)) servicePatch[flag] = true;
+    }
+    return servicePatch;
+  }
+  for (const label of note.servicesWanted || []) {
+    const flag = LABEL_TO_FLAG.get(label);
+    if (flag) servicePatch[flag] = true;
+  }
+  return servicePatch;
 }
 
 // Capture-only offline New Quote notes panel. Zero offline price math:
@@ -45,12 +102,14 @@ export default function OfflineQuoteNotesBar({
   if (!offline && notes.length === 0) return null;
 
   const handleSaveOfflineNote = () => {
+    const serviceFlags = selectedServiceFlags(form);
     const saved = saveOfflineQuoteNote(scope, {
       customerName: form?.customerName,
       customerPhone: form?.customerPhone,
       customerEmail: form?.customerEmail,
       address: form?.address,
-      servicesWanted: selectedServiceLabels(form),
+      serviceFlags,
+      servicesWanted: selectedServiceLabels(serviceFlags),
       notes: form?.notes,
     });
     if (!saved) {
@@ -62,11 +121,7 @@ export default function OfflineQuoteNotesBar({
   };
 
   const handleLoadNote = (note) => {
-    const servicePatch = {};
-    for (const label of note.servicesWanted || []) {
-      const flag = LABEL_TO_FLAG.get(label);
-      if (flag) servicePatch[flag] = true;
-    }
+    const servicePatch = buildRestoredServicePatch(note);
     if (note.address && pendingAutoLookupRef && !offline) {
       pendingAutoLookupRef.current = String(note.address).trim();
     }
