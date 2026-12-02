@@ -7,6 +7,7 @@
 
 const db = require('../models/db');
 const { etDateString } = require('../utils/datetime-et');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 const { recordAuditEvent } = require('./audit-log');
 const { resolveBillingLane } = require('./billing-lane');
 const { isMembershipCustomerRow } = require('./waveguard-existing-services');
@@ -43,10 +44,8 @@ function parseMeta(row) {
 }
 
 function dateYmd(value) {
-  if (!value) return null;
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  const s = String(value).slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+  const ymd = dateOnlyString(value);
+  return validDateOnly(ymd) ? ymd : null;
 }
 
 function isActiveResidentialCustomer(customer) {

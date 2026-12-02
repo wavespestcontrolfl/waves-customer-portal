@@ -31,6 +31,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { isEnabled } = require('../config/feature-gates');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 
 const ALERT_TYPE = 'visit_not_closed_out';
 const ALERT_SOURCE = 'missed_appointment_check';
@@ -558,8 +559,8 @@ async function reconcileOpenRows() {
 function buildCloseoutUrl(jobId, scheduledDate) {
   if (!jobId) return null;
   const params = new URLSearchParams({ tab: 'schedule' });
-  const ymd = dateOnly(scheduledDate);
-  if (ymd && /^\d{4}-\d{2}-\d{2}$/.test(ymd)) params.set('date', ymd);
+  const ymd = dateOnlyString(scheduledDate);
+  if (ymd && validDateOnly(ymd)) params.set('date', ymd);
   params.set('completeService', String(jobId));
   return `/admin/dispatch?${params.toString()}`;
 }
