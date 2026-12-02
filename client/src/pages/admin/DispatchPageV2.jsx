@@ -492,6 +492,28 @@ function useDispatchVisitStepReloadHold(values) {
   }, [open]);
 }
 
+function RainOutRouteButton({ verifiedRole, enabled, activeTab, viewMode, onClick }) {
+  if (verifiedRole !== "admin" || enabled !== true || activeTab !== "board" || viewMode !== "day") return null;
+  return (
+    <Button size="sm" variant="secondary" onClick={onClick}>
+      Rain-Out Route
+    </Button>
+  );
+}
+
+function RainOutRouteDialog({ open, initialDate, todayDate, technicians, onClose, onDone }) {
+  if (!open) return null;
+  return (
+    <BatchRainOutSheet
+      initialDate={initialDate}
+      todayDate={todayDate}
+      technicians={technicians}
+      onClose={onClose}
+      onDone={onDone}
+    />
+  );
+}
+
 export default function DispatchPageV2({
   activeTab: controlledActiveTab,
   setOpenCreateHandler,
@@ -1685,15 +1707,13 @@ export default function DispatchPageV2({
             Today
           </Button>
         )}
-        {verifiedRole === "admin" && safeData.rainoutBatchMover === true && activeTab === "board" && viewMode === "day" && (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setShowBatchRainOut(true)}
-          >
-            Rain-Out Route
-          </Button>
-        )}
+        <RainOutRouteButton
+          verifiedRole={verifiedRole}
+          enabled={safeData.rainoutBatchMover}
+          activeTab={activeTab}
+          viewMode={viewMode}
+          onClick={() => setShowBatchRainOut(true)}
+        />
       </div>
       {/* Client search — find a customer's upcoming appointments from any
           view and jump to that day. Board tab only. */}
@@ -1791,18 +1811,17 @@ export default function DispatchPageV2({
           />
         </Suspense>
       )}
-      {showBatchRainOut && (
-        <BatchRainOutSheet
-          initialDate={date}
-          todayDate={formatDateISO(new Date())}
-          technicians={technicians}
-          onClose={() => setShowBatchRainOut(false)}
-          onDone={() => {
-            fetchSchedule(displayedDateRef.current, { silent: true });
-            setScheduleRefreshKey((k) => k + 1);
-          }}
-        />
-      )}
+      <RainOutRouteDialog
+        open={showBatchRainOut}
+        initialDate={date}
+        todayDate={formatDateISO(new Date())}
+        technicians={technicians}
+        onClose={() => setShowBatchRainOut(false)}
+        onDone={() => {
+          fetchSchedule(displayedDateRef.current, { silent: true });
+          setScheduleRefreshKey((k) => k + 1);
+        }}
+      />
 
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}
       {viewMode === "week" && isMobile && (

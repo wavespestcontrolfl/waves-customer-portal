@@ -6327,6 +6327,12 @@ const AppointmentReminders = {
     return parsed && !Number.isNaN(parsed.getTime()) ? parsed : null;
   },
 
+  resolveRescheduleNoticeGuard(record, { guardsByServiceId, expectSchedule, validExpectedTime }) {
+    const guard = guardsByServiceId?.[record.scheduled_service_id] || null;
+    const flagTime = guard ? guard.appointmentTime : (validExpectedTime || record.appointment_time);
+    return { guard, flagTime, guarded: Boolean(guard || expectSchedule) };
+  },
+
   async markRescheduleNoticeSent(scheduledServiceIds, options = {}) {
     try {
       const ids = Array.isArray(scheduledServiceIds)
@@ -6357,10 +6363,9 @@ const AppointmentReminders = {
         // its flags from the appointment time would put it back in the cron's
         // send set alongside the slot's owner (duplicate reminders).
         if (record.suppressed_by_sibling) continue;
-        const guard = guardsByServiceId?.[record.scheduled_service_id] || null;
-        // Judge the covered windows against the GUARDED time when one is
-        // supplied — that is the slot the caller's notice actually promised.
-        const flagTime = guard ? guard.appointmentTime : (validExpectedTime || record.appointment_time);
+        const { guard, flagTime, guarded } = this.resolveRescheduleNoticeGuard(record, {
+          guardsByServiceId, expectSchedule, validExpectedTime,
+        });
         const { alreadyInside72hWindow, alreadyInside24hWindow } = reminderFlagsCoveredByNotice(flagTime, now);
         let query = this.applyExpectScheduleGuard(
           db('appointment_reminders').where({ id: record.id }),
@@ -6379,7 +6384,7 @@ const AppointmentReminders = {
           reminder_24h_sent_at: alreadyInside24hWindow ? new Date() : null,
           updated_at: new Date(),
         });
-        if ((guard || expectSchedule) && changed === 0) {
+        if (guarded && changed === 0) {
           logger.info(`[appt-remind] reschedule-notice close skipped for ${record.scheduled_service_id} — reminder row moved on under the guard`);
           continue;
         }

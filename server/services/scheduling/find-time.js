@@ -453,6 +453,11 @@ function blockedByOutdoorHold(outdoorHolds, { date, techId, start, durationMinut
   return hit;
 }
 
+function admitsCapacityCandidate(opts, outdoorHolds, { date, techId, start, durationMinutes, reject }) {
+  if (opts.customerFacing && !customerWindowAdmits({ startMin: start, endMin: start + durationMinutes })) return false;
+  return !blockedByOutdoorHold(outdoorHolds, { date, techId, start, durationMinutes, reject });
+}
+
 async function findCapacitySlots(opts) {
   const { dateFrom, dateTo, durationMinutes = 30, technicianId, topN = 10 } = opts;
   let query = applyAssignable(db('technicians'));
@@ -566,8 +571,7 @@ async function findCapacitySlots(opts) {
       // that never pass customerFacing are unaffected and stay on the raw
       // shift bound below (Codex r3 P0, r4 P2 on #4663).
       for (let start = Math.ceil(floor / 60) * 60; start < SHIFT.endMinutes; start += 60) {
-        if (opts.customerFacing && !customerWindowAdmits({ startMin: start, endMin: start + durationMinutes })) continue;
-        if (blockedByOutdoorHold(outdoorHolds, { date, techId: tech.id, start, durationMinutes, reject })) continue;
+        if (!admitsCapacityCandidate(opts, outdoorHolds, { date, techId: tech.id, start, durationMinutes, reject })) continue;
         // The job must also end by this technician's own close. The hours tried stay those of
         // the shared shift whatever the job's length is: a stored length that is not positive
         // is refused hour by hour by placementFitsShift, as before.
