@@ -21,6 +21,7 @@ import { NEW_CONSTRUCTION_WARRANTY_TEMPLATE_KEY } from "../../lib/pretreatWarran
 const CATEGORY_TABS = [
   { key: "all", label: "All" },
   { key: "service_agreement", label: "Agreements" },
+  { key: "treatment_outline", label: "Outlines" },
   { key: "wdo", label: "WDO" },
   { key: "prep_form", label: "Prep" },
   { key: "notice", label: "Notices" },
@@ -252,6 +253,39 @@ function keepUnsavedEdits(saved, draft, next) {
     if (JSON.stringify(draft[key]) !== JSON.stringify(saved[key])) merged[key] = draft[key];
   }
   return merged;
+}
+
+const CATEGORY_DOCUMENT_TYPES = {
+  service_agreement: "service_agreement",
+  treatment_outline: "treatment_outline",
+  wdo: "wdo_notice",
+  prep_form: "prep_form",
+  notice: "notice",
+  marketing: "customer_guide",
+  general: "other",
+};
+
+export function applyTemplateFieldUpdate(prev, key, value, { isNew = false } = {}) {
+  if (key !== "category") return { ...prev, [key]: value };
+  const next = {
+    ...prev,
+    category: value,
+    documentType: CATEGORY_DOCUMENT_TYPES[value] || "other",
+  };
+  if (value === "treatment_outline") {
+    if (isNew) {
+      next.requiresSignature = false;
+      next.reminderScheduleDays = [];
+    }
+    return next;
+  }
+  if (value !== "marketing" && next.requiresSignature === false) {
+    next.requiresSignature = true;
+    if (!Array.isArray(next.reminderScheduleDays) || next.reminderScheduleDays.length === 0) {
+      next.reminderScheduleDays = EMPTY_TEMPLATE.reminderScheduleDays;
+    }
+  }
+  return next;
 }
 
 // `embedded` (under ContractsPage): the hub owns the header card, so this
@@ -503,7 +537,7 @@ export default function DocumentTemplatesPage({ embedded = false, onSecondaryNav
   const bulkBusy = bulkLoading || bulkPreviewLoading;
 
   const updateTemplate = (key, value) => {
-    setTemplateDraft((prev) => ({ ...prev, [key]: value }));
+    setTemplateDraft((prev) => applyTemplateFieldUpdate(prev, key, value, { isNew: newMode }));
   };
 
   const updateVersion = (key, value) => {
@@ -616,7 +650,11 @@ export default function DocumentTemplatesPage({ embedded = false, onSecondaryNav
         method: "POST",
         body: {
           context: safeJsonParse(previewContext, DEFAULT_PREVIEW_CONTEXT),
-          draft: { title: versionDraft.title, body: versionDraft.body },
+          draft: {
+            title: versionDraft.title,
+            body: versionDraft.body,
+            signerDisclosure: versionDraft.signerDisclosure,
+          },
         },
       });
       setPreview(data.rendered);
@@ -882,6 +920,7 @@ export default function DocumentTemplatesPage({ embedded = false, onSecondaryNav
                 <Field label="Category">
                   <Select value={templateDraft.category || "general"} onChange={(event) => updateTemplate("category", event.target.value)}>
                     <option value="service_agreement">Service agreement</option>
+                    <option value="treatment_outline">Treatment outline</option>
                     <option value="wdo">WDO</option>
                     <option value="prep_form">Prep form</option>
                     <option value="notice">Notice</option>
