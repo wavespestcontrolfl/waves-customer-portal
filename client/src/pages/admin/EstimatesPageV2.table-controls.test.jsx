@@ -332,3 +332,29 @@ it("opens ?filter=drafts directly on Drafts with a summary banner and 1-tap Send
     "1 unsent draft · $250 waiting. Send or delete to clear.",
   );
 });
+
+it("preserves supported deep-link filters such as ?filter=won on mobile mount", async () => {
+  const wonRow = {
+    ...ESTIMATES[0],
+    id: "won-1",
+    status: "accepted",
+    customerName: "Won Customer",
+  };
+  const sentRow = {
+    ...ESTIMATES[1],
+    id: "sent-2",
+    status: "sent",
+    customerName: "Still Sent Customer",
+  };
+  fetch.mockImplementation(async (url, opts = {}) => {
+    const parsed = new URL(String(url), "http://fixture.invalid");
+    if (parsed.pathname === "/api/admin/estimates" && (!opts.method || opts.method === "GET")) {
+      return response({ estimates: [wonRow, sentRow], truncated: false });
+    }
+    return response({ resolved: 0, drafted: 0, sources: [] });
+  });
+
+  renderPage("/admin/pipeline?tab=estimates&filter=won", 375);
+  await screen.findByText("Won Customer");
+  expect(screen.queryByText("Still Sent Customer")).not.toBeInTheDocument();
+});

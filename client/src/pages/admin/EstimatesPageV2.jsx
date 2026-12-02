@@ -4943,12 +4943,16 @@ function EstimatesMobileListView({
   }, [estimates, v3Flag]);
   const filterOptions = mobileFilterOptions(v3Flag, filterCounts);
 
-  // Reset filter when the v3 flag flips; keep chronological ordering stable. "Call today" and "Drafts" exist
-  // in both chip sets, so they stay: the flag loads after mount and must not undo deep links (useCallTodayLinkFilter).
+  // Preserve supported deep-link filters on mobile mount and when v3Flag flips;
+  // only reset when a flag flip leaves the active filter absent from the new chip set.
+  const prevV3FlagRef = useRef(v3Flag);
   useEffect(() => {
-    setFilter((current) =>
-      current === "call_today" || current === "drafts" ? current : "all",
+    if (prevV3FlagRef.current === v3Flag) return;
+    prevV3FlagRef.current = v3Flag;
+    const supported = new Set(
+      (v3Flag ? v3Chips() : pipelineChips()).map((c) => c.key),
     );
+    setFilter((current) => (supported.has(current) ? current : "all"));
   }, [v3Flag]);
 
   // Flat list across all days — mirrors CustomersPageV2 directory layout.
