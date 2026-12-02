@@ -2179,8 +2179,8 @@ export function TechNoteCard({ data, mode = 'live' }) {
     firstName: reportGreetingFirstName(data),
     seed: techNoteSeed(data.serviceRecordId || data.token),
   });
-  // The photo treatment is its own dark ship (GATE_REPORT_TECH_PHOTO →
-  // payload.techVisitCard); the note shows the initial until that gate is on.
+  // Live reports with a recorded technician set payload.techVisitCard = true;
+  // PDF/static modes and technician-less records keep the initial fallback.
   const photoUrl = data.techVisitCard === true ? (data.technician?.photoUrl || null) : null;
   const initial = (techFirst || 'W')[0].toUpperCase();
   return (

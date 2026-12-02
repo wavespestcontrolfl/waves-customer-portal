@@ -7,7 +7,7 @@ import { ADMIN_WORKSPACE_DESTINATIONS, ADMIN_WORKSPACE_GROUP_IDS, getAdminWorksp
 export const AdminNavigationContext = createContext(null);
 // Version 1 also saved every group the menu opened for the page on screen, so
 // after a few days of use every group was open. Groups saved before version 2
-// are dropped once; pins carry over.
+// are dropped once; retired group IDs are filtered out by ADMIN_WORKSPACE_GROUP_IDS.
 const PREFERENCE_VERSION = 2;
 const destinationIds = new Set(ADMIN_WORKSPACE_DESTINATIONS.map(({ id }) => id));
 // Standalone /admin/* routes outside AdminLayoutV2 (auth, two-step, report preview);

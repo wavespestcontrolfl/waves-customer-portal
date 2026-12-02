@@ -204,43 +204,43 @@ const TEMPLATES = [
     id: "day0_ask",
     name: "Day-0 Ask",
     sentiment: "happy",
-    body: "Hi {first}! {sender}. A Google review means a lot: {review_url}",
+    body: "Hi {first}! {sender}. Mind dropping a quick review? {review_url}",
   },
   {
     id: "friendly_ask",
     name: "Friendly Ask",
     sentiment: "happy",
-    body: "Hey {first}, it's Waves. A quick Google review would help us a lot:\n\n{review_url}",
+    body: "Hey {first}, it's Waves. Got a sec to share how it went?\n\n{review_url}",
   },
   {
     id: "soft_reminder",
     name: "Soft Reminder",
     sentiment: "happy",
-    body: "Hi {first}! Just a quick nudge from Waves - that review link one more time, for a Google review:\n\n{review_url}",
+    body: "Hi {first}! Quick nudge from Waves - mind sharing your take when you get a sec?\n\n{review_url}",
   },
   {
     id: "final_nudge",
     name: "Final Nudge (email)",
     sentiment: "happy",
-    body: "Hey {first} - last one from us, promise! A quick Google review means a lot:\n\n{review_url}",
+    body: "Hey {first} - last one from us, promise! Mind sharing how we did?\n\n{review_url}",
   },
   {
     id: "post_service_hot",
     name: "Post-Service Hot (2hr)",
     sentiment: "happy",
-    body: "Hey {first}! {tech} with Waves, just finished at your place. A quick Google review would make my day:\n\n{review_url}",
+    body: "Hey {first}! {tech} with Waves, just wrapped up at your place. Drop a few words here:\n\n{review_url}",
   },
   {
     id: "service_specific_pest",
     name: "Service-Specific: Pest Control",
     sentiment: "happy",
-    body: "Hi {first}! Hope the bugs are staying away after your Waves treatment. A Google review helps:\n\n{review_url}",
+    body: "Hi {first}! Hope the bugs are staying away after your Waves visit. Share how we did:\n\n{review_url}",
   },
   {
     id: "service_specific_lawn",
     name: "Service-Specific: Lawn Care",
     sentiment: "happy",
-    body: "Hey {first}, it's Waves. Hope the yard is looking great. A quick Google review helps a lot:\n\n{review_url}",
+    body: "Hey {first}, it's Waves. Hope the yard is looking sharp. Tell folks how it went:\n\n{review_url}",
   },
   {
     id: "resolution_check",
@@ -258,7 +258,7 @@ const TEMPLATES = [
     id: "recovery_review",
     name: "Recovery → Review",
     sentiment: "issue",
-    body: "Hi {first}! Glad we got it sorted. Would you mind sharing your experience in a Google review?\n\n{review_url}\n\nThank you!",
+    body: "Hi {first}! Glad we got it sorted. Mind sharing your experience here?\n\n{review_url}\n\nThank you!",
   },
   {
     id: "winback_checkin",
@@ -270,19 +270,18 @@ const TEMPLATES = [
     id: "winback_ask",
     name: "Win-Back Review Ask",
     sentiment: "neutral",
-    body: "Hi {first}! We never got to ask - would you leave a quick Google review of your Waves service?\n\n{review_url}",
+    body: "Hi {first}! We never got to ask - mind dropping a quick review of your Waves visit?\n\n{review_url}",
   },
   {
     id: "qr_followup",
     name: "QR Code Follow-Up",
     sentiment: "happy",
-    body: "Hey {first}, it's Waves - great seeing you today. Here is that review link again, for a Google review:\n\n{review_url}",
+    body: "Hey {first}, it's Waves - great seeing you today. Here's that link to share your take:\n\n{review_url}",
   },
-  // first_treatment_ask is deliberately NOT offered here (codex #3235 r12
-  // P1, superseding the r3 mirror-parity note): it is a cadence-internal,
-  // cap-exempt plan template — a one-off composer send would detach it from
-  // its treatment series (no sequence linkage for the final-visit exemption)
-  // and hand it to the legacy follow-up machinery.
+  // first_treatment_ask and yearly_ask are deliberately NOT offered here
+  // (cadence-internal plan templates: first_treatment_ask is cap-exempt and
+  // tied to a treatment series; yearly_ask is enrolled only by the daily
+  // anniversary job behind GATE_REVIEW_YEARLY_ASK).
 ];
 
 // ── Helpers ──

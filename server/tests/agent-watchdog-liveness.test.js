@@ -90,7 +90,7 @@ test('a stale poll → one engineering fault row for Claude, never the owner bel
     headline: 'System — check the outside watchdog on the Air',
     summary: 'Its last poll was Thu, Sep 3 at 12:30 PM; the limit is 45 min.',
     audience: 'engineering',
-    link: '/admin/agents?tab=queue',
+    link: '/admin/agents?tab=activity',
     dedupeKey: OPS_KEY,
     refreshOnDedupe: true,
     fallOff: true,

@@ -764,11 +764,9 @@ async function buildServiceReportV1ResponseData(service, token, {
   // codex r2).
   if (mode !== 'live') stripLiveOnlyScheduleFields(data);
 
-  // The tech photo card is LIVE-VIEW ONLY for the same reason (Codex P2 on
-  // #2614): the PDF cache key doesn't vary on GATE_REPORT_TECH_PHOTO, so a
-  // gate flip would leave already-rendered PDFs stale in either direction.
-  // PDFs keep the plain-text Technician cell, matching the pest-narrative
-  // precedent of PDFs keeping the plain recap.
+  // The tech photo card is LIVE-VIEW ONLY (Codex P2 on #2614): PDFs keep
+  // the plain-text Technician cell, matching the pest-narrative precedent
+  // of PDFs keeping the plain recap.
   if (mode !== 'live') data.techVisitCard = false;
 
   // COMPLIANCE, applied ONCE at the payload boundary for the printed record.

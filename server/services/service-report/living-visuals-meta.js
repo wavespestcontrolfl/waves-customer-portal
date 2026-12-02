@@ -3,8 +3,8 @@
  * Cockroach V2).
  *
  * Pure builders compose:
- *  - techCareCard: technician attribution strip (respects GATE_REPORT_TECH_PHOTO
- *    via `techVisitCard` and hides generic placeholder labels).
+ *  - techCareCard: technician attribution strip (respects `techVisitCard`
+ *    and hides generic placeholder labels).
  *  - protectionStreak: completed-visit streak chip (>= 2 performed completed
  *    visits up through the current service date, deduplicated per appointment/
  *    visit per #7028 and filtered through customer-visible / performed rules).
@@ -45,7 +45,7 @@ function cleanVerifiedText(value) {
 
 /**
  * Pure builder for the hero technician attribution strip.
- * Only surfaces `photoUrl` when `techVisitCard === true` (GATE_REPORT_TECH_PHOTO).
+ * Only surfaces `photoUrl` when `techVisitCard === true` (live views with a recorded technician).
  */
 function buildTechCareCard({
   technician = null,

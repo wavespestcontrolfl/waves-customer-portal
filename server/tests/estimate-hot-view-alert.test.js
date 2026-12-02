@@ -1,7 +1,6 @@
 /**
- * Owner-side "reading it now" bell (GATE_ESTIMATE_HOT_VIEW_ALERT).
+ * Owner-side "reading it now" bell (always on; switch retired).
  * Invariants:
- *   - gate off → nothing (no DB read, no bell);
  *   - the rule's LIVE params decide the match (DB-tunable knobs), engine
  *     defaults fill a missing knob;
  *   - one bell per estimate per 24h, deduped DURABLY through notifyAdmin's
@@ -22,7 +21,7 @@ jest.mock('../models/db', () => {
 });
 // alertEpisodesLive defaults to killed here so the pre-episode cases below keep
 // exercising the notifyAdmin path; the episodes cases turn it on explicitly.
-jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => false), alertEpisodesLive: jest.fn(() => false) }));
+jest.mock('../config/feature-gates', () => ({ alertEpisodesLive: jest.fn(() => false) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn() }));
 jest.mock('../services/admin-alert-episodes', () => ({
@@ -37,7 +36,7 @@ jest.mock('../services/notification-bell-policy', () => {
 
 const logger = require('../services/logger');
 const bellPolicy = require('../services/notification-bell-policy');
-const { isEnabled, alertEpisodesLive } = require('../config/feature-gates');
+const { alertEpisodesLive } = require('../config/feature-gates');
 const NotificationService = require('../services/notification-service');
 const alertEpisodes = require('../services/admin-alert-episodes');
 const {
@@ -92,27 +91,11 @@ describe('ordinal / money formatting', () => {
 });
 
 describe('maybeRaiseHotViewAlert', () => {
-  test('gate off → no DB read, no bell', async () => {
-    const dbh = fakeDb();
-    const notify = jest.fn();
-    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, dbh, notify, gateOn: () => false });
-    expect(out).toEqual({ raised: false, reason: 'gate_off' });
-    expect(dbh).not.toHaveBeenCalled();
-    expect(notify).not.toHaveBeenCalled();
-  });
-
-  test('defaults to the feature-gate reader when no gateOn is injected', async () => {
-    isEnabled.mockReturnValueOnce(false);
-    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, dbh: fakeDb(), notify: jest.fn() });
-    expect(isEnabled).toHaveBeenCalledWith('estimateHotViewAlert');
-    expect(out.reason).toBe('gate_off');
-  });
-
   test('category silent (owner has not enabled it) → no DB read, no bell, regardless of the bell-policy gate (pre-push codex P1)', async () => {
     bellPolicy.bellAllowed.mockResolvedValue(false);
     const dbh = fakeDb();
     const notify = jest.fn();
-    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, dbh, notify, gateOn: () => true });
+    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, dbh, notify });
     expect(out).toEqual({ raised: false, reason: 'category_silent' });
     expect(bellPolicy.bellAllowed).toHaveBeenCalledWith({ category: HOT_VIEW_CATEGORY });
     expect(dbh).not.toHaveBeenCalled();
@@ -147,13 +130,13 @@ describe('maybeRaiseHotViewAlert', () => {
     // 3 sessions but the tuned rule wants 4.
     const out = await maybeRaiseHotViewAlert({
       estimate: ESTIMATE, sessions: [session(1), session(2), session(3)],
-      rule: { params: { minSessions: 4, windowHours: 72 } }, now: NOW, dbh, notify, gateOn: () => true,
+      rule: { params: { minSessions: 4, windowHours: 72 } }, now: NOW, dbh, notify,
     });
     expect(out).toEqual({ raised: false, reason: 'below_threshold' });
     // 3 sessions, but only 2 inside a tightened 24h window.
     const out2 = await maybeRaiseHotViewAlert({
       estimate: ESTIMATE, sessions: [session(1), session(2), session(30)],
-      rule: { params: { minSessions: 3, windowHours: 24 } }, now: NOW, dbh, notify, gateOn: () => true,
+      rule: { params: { minSessions: 3, windowHours: 24 } }, now: NOW, dbh, notify,
     });
     expect(out2).toEqual({ raised: false, reason: 'below_threshold' });
     expect(notify).not.toHaveBeenCalled();
@@ -162,14 +145,14 @@ describe('maybeRaiseHotViewAlert', () => {
 
   test('missing knobs fall back to the engine defaults (3 sessions / 72h)', async () => {
     const notify = jest.fn(async () => ({ id: 'n-1' }));
-    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(20), session(70)], rule: { params: {} }, now: NOW, dbh: fakeDb(), notify, gateOn: () => true });
+    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(20), session(70)], rule: { params: {} }, now: NOW, dbh: fakeDb(), notify });
     expect(out).toEqual({ raised: true, reason: 'sent' });
     expect(notify.mock.calls[0][2]).toBe('3rd visit in 72h — $75.08/mo, 123 Fixture Way, Testville, FL');
   });
 
   test('a match raises ONE bell with the category, deep link, metadata and the shared rolling dedupe', async () => {
     const notify = jest.fn(async () => ({ id: 'n-1', deduped: false }));
-    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3), session(4)], rule: RULE, now: NOW, notify, gateOn: () => true });
+    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3), session(4)], rule: RULE, now: NOW, notify });
     expect(out).toEqual({ raised: true, reason: 'sent' });
     expect(notify).toHaveBeenCalledTimes(1);
     const [category, title, body, opts] = notify.mock.calls[0];
@@ -189,32 +172,32 @@ describe('maybeRaiseHotViewAlert', () => {
 
   test('a second match inside 24h is reported deduped by the shared mechanism', async () => {
     const notify = jest.fn(async () => ({ id: 'n-0', deduped: true }));
-    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, notify, gateOn: () => true });
+    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, notify });
     expect(out).toEqual({ raised: false, reason: 'deduped' });
     expect(logger.info).not.toHaveBeenCalled();
   });
 
   test('a failed-closed notify (null: lock or read failure) is reported, never re-tried here', async () => {
     const notify = jest.fn(async () => null);
-    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, notify, gateOn: () => true });
+    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, notify });
     expect(out).toEqual({ raised: false, reason: 'notify_failed' });
   });
 
   test('a suppressed bell (policy) is terminal success, not a retry', async () => {
     const notify = jest.fn(async () => ({ id: null, suppressed: true }));
-    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, dbh: fakeDb(), notify, gateOn: () => true });
+    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, dbh: fakeDb(), notify });
     expect(out).toEqual({ raised: true, reason: 'suppressed' });
   });
 
   test('notify throwing is swallowed and logged (a DB failure inside notifyAdmin surfaces as its null, see notify_failed)', async () => {
-    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, notify: jest.fn(async () => { throw new Error('boom'); }), gateOn: () => true });
+    const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, notify: jest.fn(async () => { throw new Error('boom'); }) });
     expect(out).toEqual({ raised: false, reason: 'error' });
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('boom'));
   });
 
   test('a nameless estimate still reads sensibly', async () => {
     const notify = jest.fn(async () => ({ id: 'n-1' }));
-    await maybeRaiseHotViewAlert({ estimate: { id: 'est-2', monthly_total: 0 }, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, dbh: fakeDb(), notify, gateOn: () => true });
+    await maybeRaiseHotViewAlert({ estimate: { id: 'est-2', monthly_total: 0 }, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, dbh: fakeDb(), notify });
     expect(notify.mock.calls[0][1]).toBe('A customer is reading their estimate again');
     expect(notify.mock.calls[0][2]).toBe('3rd visit in 72h');
   });
@@ -222,7 +205,7 @@ describe('maybeRaiseHotViewAlert', () => {
 
 describe('maybeRaiseHotViewAlert — alert episodes', () => {
   const sessions3 = [session(1), session(2), session(3)];
-  const call = (extra = {}) => maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: sessions3, rule: RULE, now: NOW, gateOn: () => true, ...extra });
+  const call = (extra = {}) => maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: sessions3, rule: RULE, now: NOW, ...extra });
 
   test('episodes live: the raise goes through the reopen wrapper with exactly the notify options, never notifyAdmin', async () => {
     alertEpisodesLive.mockReturnValue(true);
@@ -277,10 +260,9 @@ describe('maybeRaiseHotViewAlert — alert episodes', () => {
     expect(await call({ raise: jest.fn(async () => { throw new Error('boom'); }) })).toEqual({ raised: false, reason: 'error' });
   });
 
-  test('gate off / category silent / below threshold never reach the wrapper', async () => {
+  test('category silent / below threshold never reach the wrapper', async () => {
     alertEpisodesLive.mockReturnValue(true);
     const raise = jest.fn();
-    expect((await call({ raise, gateOn: () => false })).reason).toBe('gate_off');
     bellPolicy.bellAllowed.mockResolvedValue(false);
     expect((await call({ raise })).reason).toBe('category_silent');
     bellPolicy.bellAllowed.mockResolvedValue(true);
@@ -320,7 +302,7 @@ describe('closeSettledHotViewAlerts', () => {
     // Terminal beats archived: reported as the status.
     { id: id(7), status: 'accepted', archived_at: new Date('2026-09-21T00:00:00Z') },
   ];
-  const run = (over = {}) => closeSettledHotViewAlerts({ now: NOW, conn: fakeConn(rows), gateOn: () => true, ...over });
+  const run = (over = {}) => closeSettledHotViewAlerts({ now: NOW, conn: fakeConn(rows), ...over });
 
   beforeEach(() => {
     alertEpisodesLive.mockReturnValue(true);
@@ -379,20 +361,6 @@ describe('closeSettledHotViewAlerts', () => {
     expect(conn.trx.raw).toHaveBeenCalledWith('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${keyOf(5)}`]);
     expect(alertEpisodes.closeAdminAlertKeys.mock.calls.map(([, keys]) => keys)).toEqual([[keyOf(2)]]);
     expect(out).toMatchObject({ closed: 1, reasons: { 'estimate accepted': 1 } });
-  });
-
-  test('gate off: nothing runs (no key read, no close)', async () => {
-    const out = await run({ gateOn: () => false });
-    expect(out).toMatchObject({ ran: false, closed: 0 });
-    expect(alertEpisodes.openAdminAlertKeys).not.toHaveBeenCalled();
-    expect(alertEpisodes.closeAdminAlertKeys).not.toHaveBeenCalled();
-  });
-
-  test('defaults to the estimateHotViewAlert gate reader', async () => {
-    isEnabled.mockReturnValue(false);
-    expect((await closeSettledHotViewAlerts({ now: NOW, conn: fakeConn(rows) })).ran).toBe(false);
-    expect(isEnabled).toHaveBeenCalledWith('estimateHotViewAlert');
-    isEnabled.mockReturnValue(false);
   });
 
   test('episodes killed: nothing runs', async () => {
