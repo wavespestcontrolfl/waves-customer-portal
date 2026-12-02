@@ -17,17 +17,7 @@
  * READ-ONLY. No writes, no comms.
  */
 const { getCloseoutStatus } = require('./closeout-status');
-const gates = require('../config/feature-gates');
 const { AREA_ADDONS } = require('./pricing-engine/constants');
-
-// GATE_CLOSEOUT_MONEY_COMMS_ALERTS — the comms / invoice / invoiceDelivery
-// facts become per-visit alert issues (and hold the readability floor).
-// OFF (default, dev AND prod): the five legacy facts only — byte-identical
-// to the pre-gate mapping. Read at CALL time (the techTips idiom) so a flip
-// needs no redeploy; fails closed when feature-gates is mocked partially.
-function moneyCommsAlertsEnabled() {
-  return typeof gates.gateEnvValue === 'function' && gates.gateEnvValue('GATE_CLOSEOUT_MONEY_COMMS_ALERTS') === true;
-}
 
 // One status fans out probe groups of up to ~10 concurrent queries; 2 keeps
 // a full sweep's worst case at ~20 in-flight queries so a dashboard poll
@@ -60,9 +50,9 @@ const CLOSEOUT_ALERT_TYPES = Object.freeze({
   // fact reads done/not_required. Issues carry an `identity` including the
   // code so a NEW contradiction on an already-dismissed visit re-surfaces.
   contradiction: 'closeout_contradiction',
-  // Money + comms facts (GATE_CLOSEOUT_MONEY_COMMS_ALERTS): each gets its
-  // own lifecycle key so a dismissed report card never masks a failed
-  // completion notice or an unminted invoice on the same visit.
+  // Money + comms facts: each gets its own lifecycle key so a dismissed report
+  // card never masks a failed completion notice or an unminted invoice on
+  // the same visit.
   comms: 'completion_notice_failed',
   invoice: 'invoice_not_minted',
   invoiceDelivery: 'invoice_delivery_incomplete',
@@ -96,15 +86,10 @@ const MAPPED_FACT_KEYS = Object.freeze(['completion', 'report', 'reportDelivery'
 // the invoice_* contradictions (pre-push r18 P1) — with facts.invoice
 // 'unknown' those contradictions are silently absent, so treating the read
 // as complete would let an outage clear a contradiction alert and the cron
-// re-fire it on recovery. followUp/license never hold the floor: they
-// produce no issues here (r14). comms/invoiceDelivery join the set ONLY
-// while the money+comms gate is on — that is when their outage would hide
-// an issue this mapper emits (the gate's one semantic change to holding).
-const ISSUE_INPUT_FACT_KEYS = Object.freeze([...MAPPED_FACT_KEYS, 'invoice']);
-const MONEY_COMMS_INPUT_FACT_KEYS = Object.freeze([...ISSUE_INPUT_FACT_KEYS, 'comms', 'invoiceDelivery']);
-function issueInputFactKeys() {
-  return moneyCommsAlertsEnabled() ? MONEY_COMMS_INPUT_FACT_KEYS : ISSUE_INPUT_FACT_KEYS;
-}
+// re-fire it on recovery. `comms` and `invoiceDelivery` join the set because
+// their outage would hide an issue this mapper emits; followUp/license never
+// hold the floor: they produce no issues here (r14).
+const ISSUE_INPUT_FACT_KEYS = Object.freeze([...MAPPED_FACT_KEYS, 'invoice', 'comms', 'invoiceDelivery']);
 // Invoice reasons an operator can act on HERE: a frozen required mint that
 // never minted, and the expected-<lane>-not-minted family. The two parked
 // manual cases (parked_manual_refunded_invoice / _canceled_setup_fee) are
@@ -153,7 +138,7 @@ const TRANSIENT_DELIVERY_REASONS = new Set([
 function factsFullyKnown(status) {
   if (!status || !status.found) return false;
   const facts = status.facts || {};
-  return issueInputFactKeys().every((k) => facts[k]?.state !== 'unknown');
+  return ISSUE_INPUT_FACT_KEYS.every((k) => facts[k]?.state !== 'unknown');
 }
 
 async function memoisedCloseoutStatus(serviceId, now, fresh = false) {
@@ -282,7 +267,7 @@ function closeoutIssuesForVisit(status) {
       summary: `Completed job has ${actualPhotoCount} of ${requiredPhotoCount} required closeout photo${requiredPhotoCount === 1 ? '' : 's'}.`,
     });
   }
-  if (moneyCommsAlertsEnabled()) issues.push(...moneyCommsIssues(facts));
+  issues.push(...moneyCommsIssues(facts));
   // Unevaluated requirement (GH codex r3 P2): a catalog service with
   // requires_customer_signature keeps summary.closedOut false even when every
   // fact is done — closeout-status lists it as requirements.unevaluated
@@ -314,7 +299,7 @@ function closeoutIssuesForVisit(status) {
   return issues;
 }
 
-// Money + comms issues (GATE_CLOSEOUT_MONEY_COMMS_ALERTS). Only what an
+// Money + comms issues. Only what an
 // operator must act on: a completion notice the provider rejected, an
 // invoice that is owed but was never minted (or is parked for a manual
 // bill), and an invoice / receipt that failed to deliver or was never
@@ -382,8 +367,6 @@ function moneyCommsIssues(facts) {
 }
 
 module.exports = {
-  // Read by paid-visit-receipt-check.js: while on, today's closeout item owns a completed visit's missing receipt.
-  moneyCommsAlertsEnabled,
   loadCloseoutStatuses,
   closeoutIssuesForVisit,
   factsFullyKnown,

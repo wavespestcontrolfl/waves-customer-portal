@@ -33,7 +33,7 @@
  * nothing is ever re-linked or overwritten. The scan walks the ENTIRE
  * 30-day window via keyset pagination — a fixed newest-first cap would let
  * permanently-unmatchable rows starve older calls that have since become
- * matchable. Dark by default behind GATE_CALL_LOG_RELINK.
+ * matchable. Always on (GATE_CALL_LOG_RELINK retired).
  */
 
 const db = require('../models/db');
@@ -242,10 +242,6 @@ async function relinkUnattributedCalls({ now = new Date(), conn = db } = {}) {
 }
 
 async function runCallLogRelink({ now = new Date() } = {}) {
-  const { isEnabled } = require('../config/feature-gates');
-  if (!isEnabled('callLogRelink')) {
-    return { skipped: true, reason: 'gated_off' };
-  }
   const { runExclusive } = require('../utils/cron-lock');
   return runExclusive('call-log-relink', () => relinkUnattributedCalls({ now }));
 }

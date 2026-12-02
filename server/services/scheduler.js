@@ -1101,9 +1101,8 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // EVERY 15 MIN — archive draft estimates a later SENT estimate replaced
-  // (owner 2026-10-06). Gate read per tick, so a flip needs no restart.
+  // (owner 2026-10-06).
   cron.schedule('7,22,37,52 * * * *', async () => {
-    if (!require('../config/feature-gates').estimateDraftRetireOnSendLive()) return;
     try {
       await runExclusive('estimate-draft-retire', async () => {
         const { retireDraftsReplacedBySentEstimate } = require('./estimate-draft-retire');
@@ -10997,7 +10996,7 @@ function initScheduledJobs() {
   // call the pipeline never received (webhook outage / misrouted number).
   // Born from the 2026-07 reconciliation that found 391 Feb–Mar calls (and
   // 11 later stragglers, incl. real booked jobs) silently never ingested.
-  // Dark behind GATE_CALL_INGEST_WATCHDOG; read-only against Twilio.
+  // Always on (GATE_CALL_INGEST_WATCHDOG retired); read-only against Twilio.
   // See server/services/call-ingest-watchdog.js.
   // =========================================================================
   cron.schedule('7,37 * * * *', async () => {
@@ -11019,7 +11018,7 @@ function initScheduledJobs() {
   // wedged claim, a dead processor, or a provider outage otherwise costs
   // leads silently (2026-08-31: an 18-minute wedge on a hot lead; one row
   // stuck in 'processing' since 07-10 with no alarm anywhere).
-  // Dark behind GATE_CALL_PROCESSING_STALL_WATCHDOG.
+  // Always on (GATE_CALL_PROCESSING_STALL_WATCHDOG retired).
   // See server/services/call-processing-stall-watchdog.js.
   // =========================================================================
   // Every 7 minutes, and 7 for a reason: a crash-reclaim loop only LOOKS
@@ -11029,7 +11028,7 @@ function initScheduledJobs() {
   // looping call could evade the watchdog indefinitely (codex r11 P1). A
   // period coprime with 5 walks the phase through every offset, so the
   // sampling lands inside a stale window within a few cycles. Each tick is
-  // one bounded, dedupe-filtered scan, and a no-op when the gate is off.
+  // one bounded, dedupe-filtered scan.
   cron.schedule('*/7 * * * *', async () => {
     try {
       const { runCallProcessingStallWatchdog } = require('./call-processing-stall-watchdog');
@@ -11212,8 +11211,8 @@ function initScheduledJobs() {
   // =========================================================================
   // HOURLY :46 — Retroactive call_log→customer linking. Heals calls that
   // arrived before their customer record existed (unambiguous primary-phone
-  // match only, same rule as webhook intake; idempotent). Dark behind
-  // GATE_CALL_LOG_RELINK. See server/services/call-log-relink.js.
+  // match only, same rule as webhook intake; idempotent). Always on
+  // (GATE_CALL_LOG_RELINK retired). See server/services/call-log-relink.js.
   // =========================================================================
   cron.schedule('46 * * * *', async () => {
     try {

@@ -11235,58 +11235,54 @@ async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v
     const v2ForDisposition = v2Result?.status === 'valid' ? v2Result.extraction : null;
     let spamVerdictResult = null;
     let decidedDisposition = null;
-    if (isEnabled('callSpamClassifier')) {
-      const lineTypeRow = await db('phone_line_types')
-        .where({ phone: contactPhone }).first().catch(() => null);
-      spamVerdictResult = await classifyCall({
-        call, extraction: v2ForDisposition, legacy: extracted,
-        // Cache stores line TYPE only — omit caller_name entirely so the
-        // classifier treats CNAM as unknown (never as known-nameless) and
-        // falls back to the AddOns envelope.
-        lineType: lineTypeRow ? { type: lineTypeRow.line_type } : null,
-        // Raw transcript for the deterministic robocall-script signature —
-        // the independent second signal for script families whose rotating
-        // local numbers carry no vendor/line risk.
-        transcript,
-      });
-      await recordVerdict(call.id, spamVerdictResult);
+    const lineTypeRow = await db('phone_line_types')
+      .where({ phone: contactPhone }).first().catch(() => null);
+    spamVerdictResult = await classifyCall({
+      call, extraction: v2ForDisposition, legacy: extracted,
+      // Cache stores line TYPE only — omit caller_name entirely so the
+      // classifier treats CNAM as unknown (never as known-nameless) and
+      // falls back to the AddOns envelope.
+      lineType: lineTypeRow ? { type: lineTypeRow.line_type } : null,
+      // Raw transcript for the deterministic robocall-script signature —
+      // the independent second signal for script families whose rotating
+      // local numbers carry no vendor/line risk.
+      transcript,
+    });
+    await recordVerdict(call.id, spamVerdictResult);
+    // A street-level hold is booked only once the office confirms. The pending
+    // state was decided earlier in the pass, so re-read the visit HERE, in the
+    // final writer: staff may already have confirmed it (their compare-and-swap
+    // found no pending disposition to flip yet).
+    let appointmentPendingReview = appointmentResult?.pendingOfficeReview === true;
+    if (appointmentPendingReview) {
+      const visit = await db('scheduled_services').where({ id: appointmentResult.scheduledServiceId }).first('customer_confirmed');
+      if (visit?.customer_confirmed === true) appointmentPendingReview = false;
     }
-    if (isEnabled('callDispositionV1')) {
-      // A street-level hold is booked only once the office confirms. The pending
-      // state was decided earlier in the pass, so re-read the visit HERE, in the
-      // final writer: staff may already have confirmed it (their compare-and-swap
-      // found no pending disposition to flip yet).
-      let appointmentPendingReview = appointmentResult?.pendingOfficeReview === true;
-      if (appointmentPendingReview) {
-        const visit = await db('scheduled_services').where({ id: appointmentResult.scheduledServiceId }).first('customer_confirmed');
-        if (visit?.customer_confirmed === true) appointmentPendingReview = false;
-      }
-      const { disposition, reason } = decideDisposition({
-        extraction: v2ForDisposition,
-        legacy: extracted,
-        spamVerdict: spamVerdictResult,
-        outcome: {
-          appointmentCreated: !!appointmentResult?.scheduledServiceId,
-          // A street-level address hold is booked only once the office confirms.
-          appointmentPendingReview,
-          customerId: customerId || null,
-          isKnownCustomer: !!call.customer_id || !!customerId,
-          spoofCallback: Boolean(spoofCallback),
-        },
-      });
-      decidedDisposition = disposition;
-      const written = await writeCallDisposition({ callId: call.id, disposition, reason, callSid });
-      await keepComplaintCallAlert({ written, disposition, call, callSid, customerId, v2Extraction: v2ForDisposition, procGeneration });
-      // ...and once more after the write: a confirm that landed between the read
-      // and the write found nothing to flip, so flip it now (compare-and-swap on
-      // the pending value we just wrote).
-      if (appointmentPendingReview) {
-        const after = await db('scheduled_services').where({ id: appointmentResult.scheduledServiceId }).first('customer_confirmed');
-        if (after?.customer_confirmed === true) {
-          await writeCallDisposition({
-            callId: call.id, priorDisposition: disposition, disposition: 'booked', reason: 'appointment_confirmed_by_office', callSid,
-          });
-        }
+    const { disposition, reason } = decideDisposition({
+      extraction: v2ForDisposition,
+      legacy: extracted,
+      spamVerdict: spamVerdictResult,
+      outcome: {
+        appointmentCreated: !!appointmentResult?.scheduledServiceId,
+        // A street-level address hold is booked only once the office confirms.
+        appointmentPendingReview,
+        customerId: customerId || null,
+        isKnownCustomer: !!call.customer_id || !!customerId,
+        spoofCallback: Boolean(spoofCallback),
+      },
+    });
+    decidedDisposition = disposition;
+    const written = await writeCallDisposition({ callId: call.id, disposition, reason, callSid });
+    await keepComplaintCallAlert({ written, disposition, call, callSid, customerId, v2Extraction: v2ForDisposition, procGeneration });
+    // ...and once more after the write: a confirm that landed between the read
+    // and the write found nothing to flip, so flip it now (compare-and-swap on
+    // the pending value we just wrote).
+    if (appointmentPendingReview) {
+      const after = await db('scheduled_services').where({ id: appointmentResult.scheduledServiceId }).first('customer_confirmed');
+      if (after?.customer_confirmed === true) {
+        await writeCallDisposition({
+          callId: call.id, priorDisposition: disposition, disposition: 'booked', reason: 'appointment_confirmed_by_office', callSid,
+        });
       }
     }
     // One bad-call reason per call (call_log.invalid_reason), read from the signals above. Fail soft.
@@ -11564,7 +11560,6 @@ async function applyRescheduleFollowUps({ call, callSid, result, procGeneration 
     // finalized — and every move applied before that feature existed reads the
     // same way (codex P1, PR #4403 rounds 8 and 10).
   }
-  if (!isEnabled('callDispositionV1')) return;
   if (retryShaped && !(await rescheduleWasDurablyApplied(call).catch((err) => {
     logger.warn(`[call-proc] durable-applied check failed for ${maskSid(callSid)}: ${err.message}`);
     return false;
@@ -11766,7 +11761,7 @@ function buildOutOfAreaHoldAlert({ call, extracted, addressValidation }) {
   };
 }
 
-// Commitments, then the label (only under the callDispositionV1 switch), then the alert. Each step has its own try: a failure is logged
+// Commitments, then the disposition label, then the alert. Each step has its own try: a failure is logged
 // by code and never fails the call, which is already finalized. Sends nothing to the caller.
 async function keepOutOfAreaHoldRecords({ call, callSid, transcription, extracted, v2Result, procGeneration, addressValidation }) {
   const failed = (step, err) => logger.warn(`[call-proc] out-of-area hold ${step} failed for ${maskSid(callSid)}: ${err?.code || err?.name || 'error'}`);
@@ -11788,9 +11783,7 @@ async function keepOutOfAreaHoldRecords({ call, callSid, transcription, extracte
       extracted, v2Extraction: v2Result?.status === 'valid' ? v2Result.extraction : null, wavesPromiseRecorded,
     });
     // Only a call with no label yet (a person's tag or a later pass wins), and only this generation.
-    if (isEnabled('callDispositionV1')) {
-      await writeCallDisposition({ callId: call.id, priorDisposition: null, priorGeneration: procGeneration, disposition, reason, callSid });
-    }
+    await writeCallDisposition({ callId: call.id, priorDisposition: null, priorGeneration: procGeneration, disposition, reason, callSid });
   } catch (err) { failed('disposition', err); }
   try {
     if (isHotOrWarm(extracted)) {
@@ -26411,7 +26404,7 @@ const CallRecordingProcessor = {
       // outstanding once the missed visit moved. Same revision, same
       // independent-callback guard and generation fence as an applied
       // reschedule.
-      if (appointmentResult?.skippedReason === 'makeup_move_applied' && isEnabled('callDispositionV1')) {
+      if (appointmentResult?.skippedReason === 'makeup_move_applied') {
         await reviseDispositionAfterAppliedMove({ call, callSid, procGeneration, reason: 'makeup_move_applied' })
           .catch((err) => logger.warn(`[call-proc] post-makeup disposition revision failed for ${maskSid(callSid)}: ${err.message}`));
       }

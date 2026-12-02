@@ -423,13 +423,8 @@ describe('runCallProcessingStallWatchdog — paging past ineligible rows', () =>
 
   beforeEach(() => {
     jest.resetModules();
-    process.env.GATE_CALL_PROCESSING_STALL_WATCHDOG = 'true';
     pages = [];
     notified = [];
-  });
-
-  afterEach(() => {
-    delete process.env.GATE_CALL_PROCESSING_STALL_WATCHDOG;
   });
 
   const load = () => {
@@ -574,12 +569,5 @@ describe('runCallProcessingStallWatchdog — paging past ineligible rows', () =>
     const { runCallProcessingStallWatchdog } = load();
     await runCallProcessingStallWatchdog({ now: new Date('2026-09-01T02:00:00Z') });
     expect(notified[0].opts.dedupeKey).toBe('call-stall:CA-late:2026-08-31');
-  });
-
-  test('the gate off makes every tick a no-op', async () => {
-    process.env.GATE_CALL_PROCESSING_STALL_WATCHDOG = 'false';
-    const { runCallProcessingStallWatchdog } = load();
-    expect(await runCallProcessingStallWatchdog({ now: NOW })).toEqual({ skipped: true, reason: 'gated_off' });
-    expect(notified).toHaveLength(0);
   });
 });

@@ -17,7 +17,7 @@ const base = (o = {}) => ({
   },
 });
 
-beforeEach(() => { jest.clearAllMocks(); __private.memo.clear(); delete process.env.GATE_CLOSEOUT_MONEY_COMMS_ALERTS; });
+beforeEach(() => { jest.clearAllMocks(); __private.memo.clear(); });
 
 describe('closeoutIssuesForVisit', () => {
   test('closed out / unavailable / not found → no issues', () => {
@@ -116,18 +116,10 @@ describe('closeoutIssuesForVisit', () => {
   });
 });
 
-describe('money + comms facts (GATE_CLOSEOUT_MONEY_COMMS_ALERTS)', () => {
-  const on = () => { process.env.GATE_CLOSEOUT_MONEY_COMMS_ALERTS = 'true'; };
+describe('money + comms facts', () => {
   const money = (o = {}) => base({ invoice: fact('done', 'invoice_exists'), invoiceDelivery: fact('done', 'invoice_delivered'), comms: fact('done', 'completion_sms_sent'), ...o });
 
-  test('gate OFF: the three facts never produce an issue and never hold the floor (byte-identical to the legacy mapping)', () => {
-    const open = money({ comms: fact('failed', 'completion_sms_failed'), invoice: fact('pending', 'expected_invoice_not_minted'), invoiceDelivery: fact('failed', 'receipt_delivery_exhausted') });
-    expect(closeoutIssuesForVisit(open)).toEqual([]);
-    expect(factsFullyKnown(money({ comms: fact('unknown', 'no_comms_marker_on_record'), invoiceDelivery: fact('unknown', 'receipt_job_lookup_failed') }))).toBe(true);
-  });
-
   test('comms: only failed alerts; deferral, sending, recap in flight, consent block and every not_required stay silent', () => {
-    on();
     expect(closeoutIssuesForVisit(money({ comms: fact('failed', 'completion_sms_failed') }))).toEqual([
       expect.objectContaining({ type: 'completion_notice_failed', fact: 'comms', reason: 'completion_sms_failed', summary: expect.stringMatching(/failed to send.*Communications, then dismiss this card/) }),
     ]);
@@ -140,7 +132,6 @@ describe('money + comms facts (GATE_CLOSEOUT_MONEY_COMMS_ALERTS)', () => {
   });
 
   test('invoice: the not-minted pending reasons alert; parked-manual (owned by the /complete bell), awaiting, not_required, unknown, done stay silent', () => {
-    on();
     const reasons = ['frozen_required_mint_not_minted', 'expected_invoice_not_minted', 'expected_payer_not_minted', 'expected_auto_charge_not_minted'];
     for (const r of reasons) {
       const issues = closeoutIssuesForVisit(money({ invoice: fact('pending', r) }));
@@ -154,7 +145,6 @@ describe('money + comms facts (GATE_CLOSEOUT_MONEY_COMMS_ALERTS)', () => {
   });
 
   test('invoiceDelivery: failed + the two never-sent pendings alert; queue-owned, send-window, draft-unsent, no-invoice-yet, opt-out stay silent', () => {
-    on();
     const cases = [
       ['receipt_no_recipient', 'failed', /no receipt recipient.*then resend the receipt/],
       ['receipt_delivery_exhausted', 'failed', /failed after retries/],
@@ -175,8 +165,7 @@ describe('money + comms facts (GATE_CLOSEOUT_MONEY_COMMS_ALERTS)', () => {
     ]) expect(closeoutIssuesForVisit(money({ invoiceDelivery: f }))).toEqual([]);
   });
 
-  test('gate ON: the three issues stack after the legacy ones on distinct lifecycle keys; a stuck completion still short-circuits', () => {
-    on();
+  test('the three issues stack after the legacy ones on distinct lifecycle keys; a stuck completion still short-circuits', () => {
     const issues = closeoutIssuesForVisit(money({
       report: fact('pending', 'no_report_artifact'),
       comms: fact('failed', 'completion_sms_failed'),
@@ -190,8 +179,7 @@ describe('money + comms facts (GATE_CLOSEOUT_MONEY_COMMS_ALERTS)', () => {
     expect(closeoutIssuesForVisit(stuck).map((i) => i.type)).toEqual([CLOSEOUT_ALERT_TYPES.completion]);
   });
 
-  test('gate ON: a comms or invoiceDelivery outage makes the read incomplete (holds the floor); followUp/license still do not', () => {
-    on();
+  test('a comms or invoiceDelivery outage makes the read incomplete (holds the floor); followUp/license still do not', () => {
     expect(factsFullyKnown(money({ comms: fact('unknown', 'no_comms_marker_on_record') }))).toBe(false);
     expect(factsFullyKnown(money({ invoiceDelivery: fact('unknown', 'receipt_job_lookup_failed') }))).toBe(false);
     expect(factsFullyKnown(money({ followUp: fact('unknown', 'x'), license: fact('unknown', 'x') }))).toBe(true);

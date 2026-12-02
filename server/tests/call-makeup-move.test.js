@@ -721,12 +721,12 @@ describe('processor wiring', () => {
     });
   });
 
-  test('after the disposition is written, an applied make-up move revises a stale callback disposition (gated, never blocking)', () => {
+  test('after the disposition is written, an applied make-up move revises a stale callback disposition (never blocking)', () => {
     const zero = source.indexOf('await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult, customerId');
     const revise = source.indexOf("reviseDispositionAfterAppliedMove({ call, callSid, procGeneration, reason: 'makeup_move_applied' })");
     expect(zero).toBeGreaterThan(-1);
     expect(revise).toBeGreaterThan(zero);
-    expect(source.slice(revise - 200, revise)).toMatch(/skippedReason === 'makeup_move_applied' && isEnabled\('callDispositionV1'\)/);
+    expect(source.slice(revise - 200, revise)).toMatch(/skippedReason === 'makeup_move_applied'/);
     expect(source.slice(revise, revise + 220)).toMatch(/\.catch\(/);
   });
 

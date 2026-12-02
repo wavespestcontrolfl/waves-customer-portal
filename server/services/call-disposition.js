@@ -10,8 +10,8 @@
  * reviewed — a queue is where calls went to die).
  *
  * Pure decision function: no I/O, no side effects. The caller (the recording
- * processor, behind GATE_CALL_DISPOSITION_V1) persists the result to
- * call_log.disposition and executes the mapped action. Spam is the only
+ * processor) persists the result to call_log.disposition and executes the
+ * mapped action. Spam is the only
  * destructive disposition and is NEVER decided here alone — it requires the
  * layered classifier's verdict (content + independent signal + no history),
  * passed in as `spamVerdict`.

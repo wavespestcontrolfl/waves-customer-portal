@@ -11,7 +11,6 @@ jest.mock('../config/feature-gates', () => ({
   alertEpisodesLive: jest.fn(() => true),
 }));
 jest.mock('../services/invoice-payer-ownership', () => ({ invoicePayerOwnership: jest.fn(async () => null) }));
-jest.mock('../services/closeout-alerts', () => ({ moneyCommsAlertsEnabled: jest.fn(() => true) }));
 // The shared accepted-text reader (provider-accepted rows only, send reservations excluded): keyed by notificationEventKey here.
 jest.mock('../services/messaging/billing-text-leg-dedupe', () => ({ findAcceptedBillingTextLeg: jest.fn(async () => null) }));
 jest.mock('../services/admin-alert-episodes', () => ({
@@ -24,7 +23,6 @@ const logger = require('../services/logger');
 const { alertEpisodesLive } = require('../config/feature-gates');
 const episodes = require('../services/admin-alert-episodes');
 const { invoicePayerOwnership } = require('../services/invoice-payer-ownership');
-const { moneyCommsAlertsEnabled } = require('../services/closeout-alerts');
 const { findAcceptedBillingTextLeg } = require('../services/messaging/billing-text-leg-dedupe');
 const check = require('../services/paid-visit-receipt-check');
 
@@ -106,7 +104,6 @@ beforeEach(() => {
   episodes.closeAdminAlertKeys.mockResolvedValue(1);
   episodes.raiseAdminAlertWithReopen.mockResolvedValue({ id: 'bell-1', deduped: false, rang: true });
   invoicePayerOwnership.mockResolvedValue(null);
-  moneyCommsAlertsEnabled.mockReturnValue(true);
   findAcceptedBillingTextLeg.mockImplementation(async (_conn, _customerId, eventKey) => texts[eventKey] || null);
 });
 
@@ -234,17 +231,12 @@ describe('raising', () => {
     expect(findAcceptedBillingTextLeg).toHaveBeenCalledWith(expect.any(Function), 'cust-1', `invoice:${A}:receipt`);
   });
 
-  test('a completed visit scheduled today is left to today\'s closeout item while its money alerts are on; from the next day this bell rings', async () => {
+  test('a completed visit scheduled today is left to today\'s closeout item; from the next day this bell rings', async () => {
     const C = '33333333-3333-4333-8333-333333333333';
     candidates = [row(A, { visit_status: 'completed' }), row(B, { visit_status: 'on_site' }),
       row(C, { visit_status: 'completed', scheduled_date: '2026-11-17', paid_at: new Date('2026-11-17T15:30:00Z') })];
     await run();
     expect(raised().map((b) => b.opts.dedupeKey)).toEqual([keyOf(B), keyOf(C)]);
-    jest.clearAllMocks();
-    episodes.raiseAdminAlertWithReopen.mockResolvedValue({ id: 'bell-1', deduped: false, rang: true });
-    moneyCommsAlertsEnabled.mockReturnValue(false);
-    await run();
-    expect(raised().map((b) => b.opts.dedupeKey)).toEqual([keyOf(A), keyOf(B), keyOf(C)]);
   });
 
   test('an invoice a third-party payer owns right now rings nothing; an unverifiable owner fails closed for that row', async () => {

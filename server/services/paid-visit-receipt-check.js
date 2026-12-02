@@ -13,8 +13,8 @@
 //     invoice.js resolves a post-completion invoice) and the ET calendar day of paid_at is that visit's scheduled_date
 //     ("paid at the visit": a back-office reconciliation of an old check is skipped);
 //   - paid_at is between 7 days and 2 hours ago;
-//   - today's closeout item does not own it: with GATE_CLOSEOUT_MONEY_COMMS_ALERTS on (closeout-alerts.js
-//     moneyCommsAlertsEnabled), a completed visit scheduled today already shows its paid_receipt_not_sent gap in
+//   - today's closeout item does not own it: closeout-alerts.js owns a completed
+//     visit scheduled today (one alert owner for that case).
 //     closeout_gaps_today (dashboard-alerts.js). That item covers today only, so this bell takes over from the next day;
 //   - the customer is not an internal test customer and has not turned payment receipts off
 //     (notification_prefs.payment_receipt = false);
@@ -111,12 +111,11 @@ async function loadCandidates(conn, now) {
   return rows.filter((row) => !settledReason(row) && paidAtVisit(row) && !isInternalTestCustomerId(row.customer_id) && !ownedByCloseout(row));
 }
 
-// Today's closeout item (closeout_gaps_today: completed visits scheduled today) already shows a paid visit's missing
-// receipt while GATE_CLOSEOUT_MONEY_COMMS_ALERTS is on: one alert owner for that case. Returns a row predicate.
+// Today's closeout item (closeout_gaps_today: completed visits scheduled today) already owns a paid visit's missing
+// receipt: one alert owner for that case. Returns a row predicate.
 function closeoutOwnsToday(now) {
-  const on = require('./closeout-alerts').moneyCommsAlertsEnabled();
   const today = etDateString(now);
-  return (row) => on && String(row.visit_status || '').toLowerCase() === 'completed' && dateOnlyString(row.scheduled_date) === today;
+  return (row) => String(row.visit_status || '').toLowerCase() === 'completed' && dateOnlyString(row.scheduled_date) === today;
 }
 
 // A jsonb leg result (an object from pg, a string from some drivers).

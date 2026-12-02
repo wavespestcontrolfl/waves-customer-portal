@@ -42,7 +42,7 @@ jest.mock('../config/twilio-numbers', () => ({
 }));
 jest.mock('../config/feature-gates', () => {
   const actual = jest.requireActual('../config/feature-gates');
-  const enabled = new Set(['callDispositionV1', 'callCommitments']);
+  const enabled = new Set(['callCommitments']);
   return { ...actual, isEnabled: jest.fn((name) => enabled.has(name)) };
 });
 // call-commitments is required lazily for the fulfillment refresh AND for

@@ -2,13 +2,12 @@
 // call_log reconciliation that found 391 Feb–Mar 2026 answered calls (and 11
 // later stragglers, incl. real booked jobs) silently never ingested. These
 // tests pin the pure diff logic — family-aware matching, duration/grace/
-// direction filters — and the gate-off no-op.
+// direction filters.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn(async () => ({})) }));
 
 const {
-  runCallIngestWatchdog,
   computeMissedCalls,
   MIN_DURATION_SECONDS,
   GRACE_MINUTES,
@@ -66,20 +65,6 @@ describe('computeMissedCalls — family-aware Twilio↔call_log diff', () => {
       call({ sid: 'CAnostart', startTime: null }),
     ];
     expect(computeMissedCalls(legs, new Set(), { now: NOW })).toHaveLength(0);
-  });
-});
-
-describe('runCallIngestWatchdog — gate', () => {
-  const OLD_GATE = process.env.GATE_CALL_INGEST_WATCHDOG;
-  afterEach(() => {
-    if (OLD_GATE === undefined) delete process.env.GATE_CALL_INGEST_WATCHDOG;
-    else process.env.GATE_CALL_INGEST_WATCHDOG = OLD_GATE;
-  });
-
-  test('gated off (default) → no-op, no Twilio call', async () => {
-    delete process.env.GATE_CALL_INGEST_WATCHDOG;
-    const result = await runCallIngestWatchdog({ now: NOW });
-    expect(result).toEqual({ skipped: true, reason: 'gated_off' });
   });
 });
 

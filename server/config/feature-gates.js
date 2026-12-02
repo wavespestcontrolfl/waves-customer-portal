@@ -72,7 +72,6 @@
  *   GATE_SHORT_CALL_RECORDING_SWEEP=true (owner 2026-11-19 "FIX": the 5-minute recording sweep, the restart-safe backstop for the in-memory processing timers that a deploy wipes, also takes a recording of 10 seconds or less on its first pass (a call never processed, or a pass that died) while its call is under 24 hours old. Before, the sweep took only recordings over 10 seconds, so a short call (often a cancel) that ended during a deploy never got a transcript (an 8-second cancel call on 2026-11-18). A short call that ended in no_transcription or extraction_failed is still not retried, and a finished one is not run again. The call-processing stall watchdog, the ops queue, the call-processing stats and the agent-control run list read the same length rule (config/call-extraction-retry.js). A short call older than 24 hours is never swept. It has a gate because each swept call is a paid transcription and extraction (estimate under $1 a month) and a processed call can text the caller (for example the voicemail text), so the owner flips it. Read at call time via shortCallRecordingSweepLive(), strict 'true', dark by default; off = every rule is byte-identical to before (over 10 seconds only). Kill: unset.)
  *   GATE_BACKLINK_SIGNUP_URL_GUARD=true (security audit run 2, 2026-10-22: the backlink signup worker's Chromium opens only an http(s) URL whose host resolves to public IPv4, the model's signup_url must stay on the queued site, and a route guard aborts requests to blocked hostnames or literal non-public IPs. Read at call time via backlinkSignupUrlGuardLive(), strict 'true', dark by default; off = navigation exactly as before. Sends nothing to a customer.)
  *   GATE_EMAIL_AUTH_STRICT=true (inbound email trust: hasAlignedAuth parses only real Authentication-Results method results, and a vendor invoice books an expense only when the sender authenticated as its From domain; strict `=== 'true'`, read at call time by emailAuthStrictLive(); dark by default; sends nothing to a customer)
- *   GATE_DEDUPE_NO_UNVERIFIED_BACKFILL=true (the nightly duplicate auto-merge does not merge an untouched anonymous web-intake row whose typed email is not the kept customer's email; the pair stays on the Duplicates page for a manual merge; manual merges unchanged; strict opt-in read at call time by customer-dedupe.js; dark by default; sends nothing to a customer)
  *   GATE_NEWSLETTER_CLICK_BOUND=true (security audit run 2, 2026-10-22: the newsletter event link /api/public/newsletter/e/:token/:eventId redirects to the event's URL only when the token is a real delivery and the event is in that send's lineup (locked or alternate ids); any other pair goes to the homepage, so the portal host is not an open redirect; the target is the URL the send carried (newsletter_sends.event_url_snapshot, written at send time). Read at call time via newsletterClickBoundLive(), strict 'true', dark by default; off = redirect exactly as before. Sends nothing.)
  *   GATE_NEWSLETTER_AUTO_SEND=true (owner 2026-10-30, option A: the weekly issue sends itself Thursday at 6:00 AM ET once the automatic checks pass (day moved from Tuesday, owner 2026-11-26). The Wednesday proof step queues it and emails the owner an FYI copy; the first 3 weekly issues go only to readers who opened a Waves email in the last 90 days, then to every active reader; a HOLD reply or Cancel schedule in History skips that week. The inactive-reader check-in email also queues itself. Needs GATE_NEWSLETTER_PROOF_APPROVAL on. Read at call time via newsletterAutoSendLive(), strict 'true', dark by default; off = the issue waits for an APPROVED reply, as before. Emails the list.)
  *   GATE_PEST_INSIDER_AUTO_SEND=true (owner 2026-11-19 build go, Waves Pest Insider: an issue the planner built the Wednesday before its 1st- or 3rd-Thursday send date becomes a draft for its warm audience; the proof step emails the owner an FYI copy and queues it, and it sends itself Thursday at 7:00 AM ET (only until 10:00 AM ET). A HOLD reply or Cancel schedule in History skips that issue. Needs GATE_NEWSLETTER_PROOF_APPROVAL on and NEWSLETTER_PROOF_APPROVERS set. Read at call time via pestInsiderAutoSendLive(), strict 'true', dark by default; off = the planner only records a shadow row, and a queued issue stays unsent. Emails the list.)
@@ -184,7 +183,6 @@
  *   GATE_IB_SEND_ESTIMATE=true (the Intelligence Bar's send_estimate sends ONE existing unsent draft estimate to the customer from the bar, through the same handler the estimate page's Send dialog uses (same preview, review pins, send attempt record and pricing-authority gate), always behind a confirm card that shows the recipient, channel, the exact message and the totals; owner ruling 2026-11-24. Read at call time via ibSendEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
  *   GATE_SERIES_MOVE_CARRIES_VISIT=true (staff whole-schedule moves carry each grouped visit partner to the new stop in the same transaction instead of refusing with VISIT_SERIES_MOVE_UNSUPPORTED; read at call time via seriesMoveCarriesVisitLive(), dark by default; customer self-serve moves unchanged; frozen visits still refuse)
  *   GATE_ONE_TEXT_PER_CUSTOMER_DAY=true (owner 2026-10-12/13: one on-the-way text and one arrived text per customer, service address, technician and ET day, however many services or visits that day has; appointment reminders are NOT changed (the existing same-slot merge owns them); the rule never reads visit_id, service_visits or visit_effects; read at call time via oneTextPerCustomerDayLive(), dark by default; off = every tracker text is byte-identical to before)
- *   GATE_ESTIMATE_DRAFT_RETIRE_ON_SEND=true (every 15 minutes, archive a customer's draft estimates that a later-created SENT estimate replaced, when nobody edited the draft after that send; read at call time via estimateDraftRetireOnSendLive(), dark by default; staff-facing only, sends nothing)
  *   GATE_SERIES_MOVE_TEXT_COALESCE=true (when staff move a recurring series from the board or the edit modal, the customer text waits 3 minutes and only the newest move's date is sent; an older move's text is dropped when a newer staff move covers the same visit; reminders and other move effects stay immediate; read at call time via seriesMoveTextCoalesceLive(), dark by default; customer-facing)
  *   GATE_MULTI_TECH_TEXT_TIMES=true (the lead reply agent's next-available check, the text drafter's open-times fallback and the estimate converter's first service day read the website booking engine (per technician, route-aware) instead of the old by-city engine; a lead with only a city is placed at that city's centre; read at call time via multiTechTextTimesLive(), dark by default; customer-facing; off = the old by-city engine, byte-identical)
  *   GATE_PACKAGE_FOLLOWUP_AUTOBOOK=true (booking visit 1 of a two-treatment package — catalog cockroach_control, flea_tick or bed_bug_treatment — also books visit 2 in the same transaction: 14 days later (the catalog row's follow-up interval), same technician and window, confirmed with no office confirm step, $0 included, linked to visit 1 so a date move of visit 1 shifts it by the same days until the customer confirms or moves it (its time of day is kept) and a cancel, skip or no-show of visit 1 always retires it; owner rulings 2026-10-04. Covers admin Schedule create, estimate acceptance, the Leads page, the call pipeline (its visit 2 is written confirmed too); voice-agent and outbound-callback bookings are not covered yet. Off = visit 2 is booked only from the closeout card or a call that discussed it. Read at call time via packageFollowupAutobookLive(), dark by default; kill = unset. No confirmation text for visit 2; reminders arm through the self-heal sweep; the customer can reschedule it.)
@@ -251,7 +249,6 @@
  *   GATE_PUBLIC_WATERING_PLAN=true (owner 2026-10-31, backlink tools plan step 2, 'ok go, approved'): public lawn watering calculator API + embed; dark until flipped; no paid AI; weather from the existing Open-Meteo plan, MRMS and NWS. GET /api/public/watering-plan answers one JSON plan for a curated Florida location or ZIP: last 7 days of observed rain (NOAA MRMS merged with Open-Meteo), the plan-week forecast, the turf's weekly need (ET0 x crop coefficient, seasonal fallback) and the week's run/hold decision from the same engine as the Monday irrigation email. The legal ceiling is the county's restriction policy (config/irrigation-restrictions.js) and it fails closed: outside established coverage the answer is need_only (inches, no event count, no legal maximum). No customer row, no database write, nothing sent to anyone. 120 requests per 15 minutes per IP. Read at call time via publicWateringPlanLive(), strict 'true', dark by default; off = every request to /api/public/watering-plan, any method, answers the generic 404 in server/index.js before the wildcard CORS handler, the global /api/ limiter and this route's own limiter. Kill switch: unset.)
  *   GATE_AGENT_ACTIVITY=true    (Activity tab in /admin/agents — read-only feed over existing ledgers; dark in dev AND prod)
  *   GATE_OPS_DIGESTS_IN_APP=true (owner ops digests become ops_digest bell rows in the Activity feed instead of contact@ emails; dark in dev AND prod)
- *   GATE_CLOSEOUT_MONEY_COMMS_ALERTS=true (closeout alerts also map the comms / invoice / invoiceDelivery facts — failed completion notice, invoice owed but not minted, invoice or receipt delivery incomplete — as per-visit cards + closeout_gaps_today members; their outage holds the floor; read-only, no comms; dark in dev AND prod)
  *   GATE_PEST_IDENTIFIER=true   (public pest-identifier photo funnel — paid vision per upload)
  *   GATE_CUSTOMER_PHOTO_ID=true (authenticated customer Photo ID API — POST/GET /api/photo-id/*, comms-free; dark: every handler 404s while off)
  *   GATE_CUSTOMER_PHOTO_ID_ISSUES=true (customer pest Photo ID issue association + observation dates; strict opt-in in every environment; requires GATE_APP_PROPERTY_SCOPE)
@@ -2046,17 +2043,10 @@ const gates = {
   // get a non_mobile suppression row.
   proactiveLineTypeLookup: process.env.GATE_PROACTIVE_LINETYPE_LOOKUP === 'true',
 
-  // Zero-triage call pipeline (2026-07-10 mining mission) — all dark by
-  // default; see docs/call-mining-2026-07-10.md.
-  // Disposition rules layer: stamps a terminal disposition on every processed
-  // call (call_log.disposition). No behavior change beyond the stamp.
-  callDispositionV1: process.env.GATE_CALL_DISPOSITION_V1 === 'true',
+  // Zero-triage call pipeline (2026-07-10 mining mission).
   // Early call summary from the live text (live-call-early-summary.js), dark: strict === 'true'. Read when a call's
   // live text stops; off = no Haiku call and no new summary (saved ones still show and still drop on a card quarantine).
   callEarlySummary: process.env.GATE_CALL_EARLY_SUMMARY === 'true',
-  // Layered spam classifier: records verdicts to call_spam_verdicts (100%
-  // precision offline; any discard action is a separate consumer decision).
-  callSpamClassifier: process.env.GATE_CALL_SPAM_CLASSIFIER === 'true',
   // Shadow records evidence; true also silences confident unknown-sender pitches.
   smsSpamClassifier: ['shadow', 'true'].includes(String(process.env.GATE_SMS_SPAM_CLASSIFIER || '').trim().toLowerCase()),
   // Admin bell for service-request voicemails that do NOT take the workable
@@ -2226,18 +2216,6 @@ const gates = {
   // a staged rollout.) Requires a real catalog service (no generic-placeholder
   // fallback for outbound). Off → outbound bookings stay manual.
   callOutboundBooking: process.env.GATE_CALL_OUTBOUND_BOOKING === 'true',
-  // Call-ingest completeness watchdog: a 30-min cron that diffs Twilio's own
-  // call ledger against call_log and rings an admin bell for any answered
-  // inbound call (completed, >=20s) the pipeline never received — born from
-  // the 2026-07 reconciliation that found 391 Feb–Mar calls silently never
-  // ingested. Read-only against Twilio; writes only admin notifications.
-  // Off → cron ticks are no-ops.
-  callIngestWatchdog: process.env.GATE_CALL_INGEST_WATCHDOG === 'true',
-  // Call-processing stall watchdog: recorded calls that never reach a
-  // terminal processing state (wedged claim, dead processor, provider
-  // outage) ring an admin bell instead of silently costing leads — the
-  // 2026-08-31 wedge and a row stuck since 07-10 both went unnoticed.
-  callProcessingStallWatchdog: process.env.GATE_CALL_PROCESSING_STALL_WATCHDOG === 'true',
   // GATE_SHORT_CALL_RECORDING_SWEEP: read at CALL time via shortCallRecordingSweepLive(); this entry is for logGateStatus.
   shortCallRecordingSweep: process.env.GATE_SHORT_CALL_RECORDING_SWEEP === 'true',
   // GATE_CALL_MARIN_POST_PROCESS: read at CALL time via callMarinPostProcessLive(); this entry is for logGateStatus.
@@ -2380,15 +2358,6 @@ const gates = {
   portalPlanStart: process.env.GATE_PORTAL_PLAN_START === 'true',
   // Boot diagnostics show the effective conjunction; selection reads it at call time.
   termiteAnnualPlan: termiteAnnualPlanSelectionEnabled(),
-  // Retroactive call_log→customer linking: an hourly cron that links
-  // customer_id-NULL calls to a customer by UNAMBIGUOUS primary-phone match
-  // (same single-match rule as webhook intake) — heals calls that arrived
-  // before their customer record existed (observed 2026-07: a voicemail
-  // orphaned for two weeks). Skips deliberate unlinks (internal-number
-  // phantoms, rejected voicemails). Idempotent, never overwrites a non-NULL
-  // link.
-  // Off → cron ticks are no-ops.
-  callLogRelink: process.env.GATE_CALL_LOG_RELINK === 'true',
   // Triage dead-letter drain: a nightly sweep that auto-resolves OPEN
   // triage_items whose condition is provably moot (customer now has the
   // address/name the card asked for; the call verifiably produced a booking
@@ -4001,7 +3970,6 @@ const gates = {
   // yet. Request-time checks use gateEnvValue. Kill switch: unset.
   labelRateReview: gateEnvValue('GATE_LABEL_RATE_REVIEW'),
 
-  closeoutMoneyCommsAlerts: gateEnvValue('GATE_CLOSEOUT_MONEY_COMMS_ALERTS'),
   // Staff source/version UI and APIs. Default off; every request rechecks.
   controlledStaffDocuments: gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
   // Staff form prefill from the staff record (owner 2026-10-25). Default off; reads at
@@ -4855,13 +4823,6 @@ function seriesMoveCarriesVisitLive() {
 // Unset = the text goes out the moment the move commits, byte-identical to
 // before. A held text already waiting when the gate is turned off goes out at
 // the next pass (the 15-minute reconciler).
-// GATE_ESTIMATE_DRAFT_RETIRE_ON_SEND read at CALL time — strict `=== 'true'`
-// (server/services/estimate-draft-retire.js via the scheduler). Owner
-// 2026-10-06: once a customer's estimate is sent, older untouched drafts for
-// that customer are archived. Unset = kill, no redeploy.
-function estimateDraftRetireOnSendLive() {
-  return process.env.GATE_ESTIMATE_DRAFT_RETIRE_ON_SEND === 'true';
-}
 
 function seriesMoveTextCoalesceLive() {
   return process.env.GATE_SERIES_MOVE_TEXT_COALESCE === 'true';
@@ -5392,17 +5353,6 @@ function backlinkSignupUrlGuardLive() {
 // books an expense only when the sender authenticated as its From domain. Sends nothing. Off = today's behavior.
 function emailAuthStrictLive() {
   return process.env.GATE_EMAIL_AUTH_STRICT === 'true';
-}
-
-// GATE_DEDUPE_NO_UNVERIFIED_BACKFILL read at CALL time — strict `=== 'true'`.
-// When on, the AUTOMATIC duplicate merge (customer-dedupe.js executeMerge mode
-// 'auto') refuses a pair whose duplicate is an untouched anonymous intake row
-// with an email that is not the kept customer's. The sweep reports it as
-// skipped (unverified_intake_email) and the pair stays on the Duplicates page
-// for a manual merge. Manual merges are unchanged. Off = old behavior.
-// Sends nothing to a customer. Kill switch: unset it.
-function dedupeNoUnverifiedBackfillLive() {
-  return process.env.GATE_DEDUPE_NO_UNVERIFIED_BACKFILL === 'true';
 }
 
 // GATE_NEWSLETTER_CLICK_BOUND read at CALL time — strict `=== 'true'`, dark by
@@ -7953,8 +7903,6 @@ module.exports.fastCompleteVoiceFillLive = fastCompleteVoiceFillLive;
 module.exports.fastCompleteReportLive = fastCompleteReportLive;
 // GATE_SERIES_MOVE_TEXT_COALESCE reader, on its own line.
 module.exports.seriesMoveTextCoalesceLive = seriesMoveTextCoalesceLive;
-// GATE_ESTIMATE_DRAFT_RETIRE_ON_SEND reader. Kept here, away from the end of the file, so gate PRs appending there never conflict with it.
-module.exports.estimateDraftRetireOnSendLive = estimateDraftRetireOnSendLive;
 // GATE_SMS_UNANSWERED_REPLY reader, on its own line.
 module.exports.smsUnansweredReplyLive = smsUnansweredReplyLive;
 // GATE_CONTACT_LOGIN reader, on its own line.
@@ -8335,8 +8283,6 @@ function techSnapIdLive() {
 module.exports.callLeadLazyStripeLive = callLeadLazyStripeLive;
 // GATE_EMAIL_AUTH_STRICT reader, on its own line so gate PRs never conflict.
 module.exports.emailAuthStrictLive = emailAuthStrictLive;
-// GATE_DEDUPE_NO_UNVERIFIED_BACKFILL reader, on its own line so gate PRs never conflict.
-module.exports.dedupeNoUnverifiedBackfillLive = dedupeNoUnverifiedBackfillLive;
 // GATE_BUG_ID_EXTENSION reader, on its own line so gate PRs never conflict.
 module.exports.bugIdExtensionLive = bugIdExtensionLive;
 

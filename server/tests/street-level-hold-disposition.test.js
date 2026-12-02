@@ -2,7 +2,6 @@
 // once the office confirms. Until then the call is lead_response_flow_triggered
 // (the enum has no pending state; that value is its "automated follow-up owns it"
 // home); the office confirm stamps 'booked'. Synthetic data only.
-process.env.GATE_CALL_DISPOSITION_V1 = 'true';
 const fs = require('fs');
 const { decideDisposition } = require('../services/call-disposition');
 const { stampBookedDispositionForStreetLevelHold, reconcileStreetLevelHoldAfterStamp } = require('../services/outbound-review-confirm');
@@ -27,7 +26,7 @@ describe('decideDisposition', () => {
 describe('the processor passes the pending-review state', () => {
   const src = fs.readFileSync(require.resolve('../services/call-recording-processor.js'), 'utf8');
   test('applyZeroTriageLayers hands appointmentPendingReview to the decision, set only on the street-level pending branch', () => {
-    expect(src).toContain('          appointmentPendingReview,\n');
+    expect(src).toContain('        appointmentPendingReview,\n');
     const at = src.indexOf("smsBlockedReason: 'outbound_booking_review', pendingOfficeReview: true");
     expect(at).toBeGreaterThan(src.lastIndexOf('if (scheduledServiceId && pendingOfficeReview) {') - 1);
   });
@@ -84,12 +83,11 @@ describe('office confirm stamps booked', () => {
     const { trx } = make({ card: heldCard('open'), stamped: 0 });
     expect(await stampBookedDispositionForStreetLevelHold(trx, svc)).toBe(false);
   });
-  test('runs inside the card-resolve transaction, before the review card is resolved; gate off is a no-op', () => {
+  test('runs inside the card-resolve transaction, before the review card is resolved', () => {
     const s = fs.readFileSync(require.resolve('../services/outbound-review-confirm.js'), 'utf8');
     const stamp = s.indexOf('await stampBookedDispositionForStreetLevelHold(trx, svc, hold);');
     expect(stamp).toBeGreaterThan(0);
     expect(stamp).toBeLessThan(s.indexOf("status: 'resolved', updated_at: trx.fn.now()", stamp));
-    expect(s).toContain("if (!isEnabled('callDispositionV1')) return false;");
   });
 });
 

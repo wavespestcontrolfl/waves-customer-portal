@@ -474,7 +474,7 @@ describe('Action Inbox generators', () => {
     expect(loadCloseoutStatuses).toHaveBeenCalledWith(['svc-a', 'svc-b', 'svc-c', 'svc-d'], { fresh: false });
   });
 
-  test('closeout_gaps_today: money + comms facts count as members only behind GATE_CLOSEOUT_MONEY_COMMS_ALERTS', async () => {
+  test('closeout_gaps_today: money + comms facts count as members and hold through outages', async () => {
     const { loadCloseoutStatuses } = require('../services/closeout-alerts');
     const { __private } = require('../services/dashboard-alerts');
     const fact = (state, reason, extra = {}) => ({ state, reason, ...extra });
@@ -488,31 +488,21 @@ describe('Action Inbox generators', () => {
     });
     const statuses = () => new Map([
       ['svc-a', done({ comms: fact('failed', 'completion_sms_failed'), invoice: fact('pending', 'expected_invoice_not_minted'), invoiceDelivery: fact('pending', 'no_invoice_yet') })],
-      ['svc-b', done({ invoiceDelivery: fact('pending', 'receipt_queued'), comms: fact('pending', 'deferred_send_window') })], // transient → silent either way
+      ['svc-b', done({ invoiceDelivery: fact('pending', 'receipt_queued'), comms: fact('pending', 'deferred_send_window') })], // transient → silent
     ]);
-    try {
-      __private.resetCloseoutCarry();
-      delete process.env.GATE_CLOSEOUT_MONEY_COMMS_ALERTS;
-      primeDb({ scheduled_services: [{ id: 'svc-a' }, { id: 'svc-b' }] });
-      loadCloseoutStatuses.mockResolvedValueOnce(statuses());
-      expect((await computeDashboardAlertsUncached()).alerts.find((a) => a.id === 'closeout_gaps_today')).toBeUndefined();
-      process.env.GATE_CLOSEOUT_MONEY_COMMS_ALERTS = 'true';
-      __private.resetCloseoutCarry();
-      primeDb({ scheduled_services: [{ id: 'svc-a' }, { id: 'svc-b' }] });
-      loadCloseoutStatuses.mockResolvedValueOnce(statuses());
-      const item = (await computeDashboardAlertsUncached()).alerts.find((a) => a.id === 'closeout_gaps_today');
-      expect(item).toMatchObject({ count: 1, members: ['svc-a:completion_notice_failed', 'svc-a:invoice_not_minted:expected_invoice_not_minted'] });
-      expect(item.label).toBe('1 completed visit today not closed out (2 open items)');
-      // A comms outage is now an incomplete read: the gap holds (no members) rather than clearing.
-      __private.resetCloseoutCarry();
-      primeDb({ scheduled_services: [{ id: 'svc-a' }], dashboard_alert_state: { alert_id: 'closeout_gaps_today', current_count: 1, last_label: 'x', last_seen_at: new Date().toISOString() } });
-      loadCloseoutStatuses.mockResolvedValueOnce(new Map([['svc-a', done({ comms: fact('unknown', 'no_comms_marker_on_record') })]]));
-      const held = (await computeDashboardAlertsUncached()).alerts.find((a) => a.id === 'closeout_gaps_today');
-      expect(held).toMatchObject({ count: 1, heldThroughOutage: true });
-      expect(held.members).toBeUndefined();
-    } finally {
-      delete process.env.GATE_CLOSEOUT_MONEY_COMMS_ALERTS;
-    }
+    __private.resetCloseoutCarry();
+    primeDb({ scheduled_services: [{ id: 'svc-a' }, { id: 'svc-b' }] });
+    loadCloseoutStatuses.mockResolvedValueOnce(statuses());
+    const item = (await computeDashboardAlertsUncached()).alerts.find((a) => a.id === 'closeout_gaps_today');
+    expect(item).toMatchObject({ count: 1, members: ['svc-a:completion_notice_failed', 'svc-a:invoice_not_minted:expected_invoice_not_minted'] });
+    expect(item.label).toBe('1 completed visit today not closed out (2 open items)');
+    // A comms outage is an incomplete read: the gap holds (no members) rather than clearing.
+    __private.resetCloseoutCarry();
+    primeDb({ scheduled_services: [{ id: 'svc-a' }], dashboard_alert_state: { alert_id: 'closeout_gaps_today', current_count: 1, last_label: 'x', last_seen_at: new Date().toISOString() } });
+    loadCloseoutStatuses.mockResolvedValueOnce(new Map([['svc-a', done({ comms: fact('unknown', 'no_comms_marker_on_record') })]]));
+    const held = (await computeDashboardAlertsUncached()).alerts.find((a) => a.id === 'closeout_gaps_today');
+    expect(held).toMatchObject({ count: 1, heldThroughOutage: true });
+    expect(held.members).toBeUndefined();
   });
 
   test('closeout_gaps_today: a lookup outage holds the last-known gap (no clear/re-fire); a complete clean read clears it (codex r5)', async () => {

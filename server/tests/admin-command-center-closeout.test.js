@@ -91,10 +91,9 @@ const run = () => __private.getJobsNeedingAttention({ date: DATE, technicianId: 
 beforeEach(() => {
   jest.clearAllMocks();
   closeoutAlertsPrivate.memo.clear();
-  delete process.env.GATE_CLOSEOUT_MONEY_COMMS_ALERTS;
 });
 
-test('money + comms facts render per-visit cards with their labels only behind GATE_CLOSEOUT_MONEY_COMMS_ALERTS', async () => {
+test('money + comms facts render per-visit cards with their labels', async () => {
   const facts = {
     comms: fact('failed', 'completion_sms_failed'),
     invoice: fact('pending', 'expected_invoice_not_minted'),
@@ -103,9 +102,6 @@ test('money + comms facts render per-visit cards with their labels only behind G
   installJobs([jobRow('svc-1')]);
   getCloseoutStatus.mockResolvedValue(closeout({ facts }));
   const moneyTypes = ['completion_notice_failed', 'invoice_not_minted', 'invoice_delivery_incomplete'];
-  // Gate off: byte-identical to today — nothing.
-  expect((await run()).filter((a) => moneyTypes.includes(a.type))).toEqual([]);
-  process.env.GATE_CLOSEOUT_MONEY_COMMS_ALERTS = 'true';
   closeoutAlertsPrivate.memo.clear();
   const cards = (await run()).filter((a) => moneyTypes.includes(a.type));
   expect(cards).toEqual([

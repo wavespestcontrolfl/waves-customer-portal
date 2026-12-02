@@ -132,9 +132,8 @@ USE-CASE-TAXONOMY.md, shipped alongside):
    cancellation_processed, complaint_escalated, vendor_logged, voicemail_processed,
    spam_discarded, wrong_number_closed, no_action_needed) — every call maps to
    exactly one; ambiguity → lead_response_flow_triggered; `needs_human_review`
-   does not exist. Dark behind `GATE_CALL_DISPOSITION_V1`.
-6. `call-spam-classifier.js`: the validated layered classifier, dark behind
-   `GATE_CALL_SPAM_CLASSIFIER` (records verdicts; discard action gated separately).
+   does not exist.
+6. `call-spam-classifier.js`: the validated layered classifier (records verdicts; discard action handled by the disposition caller).
 7. Profile-enrichment writers (gate codes → property_preferences, internal notes,
    secondary-contact enrollment) — the D-family owner directive.
 8. Self-audit cron: nightly 25-call sample, strong-model re-extraction, diff to
