@@ -133,6 +133,15 @@ export default function AdminDispatchPage() {
     setSearchParams(next, { replace: true });
   };
 
+  const handleOpenCloseout = useCallback((alert) => {
+    if (!alert?.job_id) return;
+    const next = new URLSearchParams({ tab: TABS.SCHEDULE });
+    const rawDate = String(alert.scheduled_date || alert.payload?.scheduled_date || "").slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) next.set("date", rawDate);
+    next.set("completeService", String(alert.job_id));
+    setSearchParams(next);
+  }, [setSearchParams]);
+
   // Report the tab that actually renders, including a tabless/invalid URL's
   // Board fallback. Tab selection follows the URL on every navigation.
   useRenderedTabBeacon("/admin/dispatch", tab, [searchParams]);
@@ -202,7 +211,7 @@ export default function AdminDispatchPage() {
             }
           >
             {tab === TABS.BOARD ? (
-              <DispatchBoardPage />
+              <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />
             ) : tab === TABS.SCORECARD ? (
               <div className="p-4">
                 <DayScorecardPanel />

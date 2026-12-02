@@ -186,6 +186,8 @@ const RERING = [
     decision: 'expire: one bell per closed WDO with visible evidence (permanent per-project dedupe); closes early once a termite quote is handed off' },
   { emitter: 'assessment-unquoted-eod', files: ['services/assessment-unquoted-alarm.js'], prefixes: ['assessment-unquoted-eod:'], kind: 'periodic',
     decision: 'expire, capped: end-of-day alarm per ET date for completed Waves Assessments missing a sent quote; closes early once all are quoted' },
+  { emitter: 'integrity-tier-badge', files: ['services/account-integrity-tier-button.js'], prefixes: ['integrity-tier-badge:'], kind: 'periodic',
+    decision: 'expire, capped: while a customer loyalty tier label still differs from active recurring services, the next daily integrity scan raises one fresh row (capped at 6/day)' },
 ];
 
 const parseMeta = (metadata) => {

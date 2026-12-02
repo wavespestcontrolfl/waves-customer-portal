@@ -7913,7 +7913,14 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
       };
     });
 
-    res.json({ alerts, total });
+    let enrichedAlerts = alerts;
+    try {
+      enrichedAlerts = await require('../services/not-closed-out').enrichUnbilledArrivedAlerts(alerts);
+    } catch (enrichErr) {
+      logger.warn(`[dispatch/alerts] unbilled arrived alert enrichment failed; returning base alerts: ${enrichErr.message}`);
+    }
+
+    res.json({ alerts: enrichedAlerts, total });
   } catch (err) {
     logger.error(`[dispatch/alerts] hydration failed: ${err.message}`);
     next(err);
