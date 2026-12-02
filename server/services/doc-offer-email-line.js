@@ -91,11 +91,11 @@ function docOfferEmailLine({ crossSell = null, referral = null, url = null, plac
 }
 
 // Quiet footer invite on paid receipts for non-AutoPay recurring customers
-// highlighting $0-fee bank AutoPay (avoiding the 2.9% card surcharge).
+// highlighting $0-fee bank AutoPay (avoiding eligible credit card fees).
 function autopayReceiptLine({ url } = {}) {
   const target = String(url || '').trim();
   if (!target) return null;
-  const copy = 'Skip manual bills and the 2.9% card fee: turn on $0-fee bank Auto Pay in the Waves app (also unlocks WaveGuard bundle savings)';
+  const copy = 'Skip manual bills and up to 2.9% credit card fees: turn on $0-fee bank Auto Pay in the Waves app (also unlocks WaveGuard bundle savings)';
   return {
     html: `${escapeHtml(copy)}: ${link(target, 'set up bank Auto Pay')}.`,
     text: `${copy}: ${target}`,
@@ -118,6 +118,11 @@ async function resolveAutopayReceiptLine({ invoice, customer, recipientEmail, do
   if (!isAutopayNudgeAccount({ invoice, customer, recipientEmail })) return null;
   if (require('./autopay-eligibility').isPaused(customer)) return null;
   if (await require('./recurring-card-on-file').explicitAutopayDisable(customer, database)) return null;
+  const consent = await require('./email-division/eligibility').embeddedLineConsent({
+    customerId: invoice.customer_id,
+    email: recipientEmail,
+  });
+  if (!consent?.pitch) return null;
   const links = require('./app-link-cards').appLinksForCustomer(invoice.customer_id);
   return autopayReceiptLine({ url: `${domain}${links.offer}` });
 }

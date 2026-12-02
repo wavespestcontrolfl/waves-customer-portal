@@ -3154,12 +3154,32 @@ function batchEmailed(batchKey, dbh = db) {
 
 async function sendBatchEmail({ batchKey, dbh = db, mailer = null }) {
   const sendgrid = mailer || require('./sendgrid-mail');
-  const { deliverOpsDigest } = require('./ops-digest');
+  const { deliverOpsDigest, inAppEnabled } = require('./ops-digest');
   const { isInternalEmailRecipient } = require('../utils/internal-email-recipients');
   const batch = await getBatch(batchKey, dbh);
   if (!batch.batch || !batch.batch.computed_at) return { sent: false, skipped: 'no_batch' };
   const version = batch.batch.computed_at;
   const composed = composeBatchEmail(batch);
+  if (composed.quietLowImpact) {
+    logger.info(`[rate-review] batch ${batchKey} quiet low-impact (${composed.subject}) — logged only`);
+    if (typeof inAppEnabled === 'function' && inAppEnabled()) {
+      await deliverOpsDigest({
+        key: 'rate-review',
+        subject: composed.subject,
+        html: composed.html,
+        text: composed.text,
+        headline: composed.headline,
+        summary: composed.summary,
+        count: batch.summary.rows,
+        itemKeys: composed.itemKeys,
+        link: composed.link,
+        sendEmail: async () => ({ skipped: true }),
+      });
+    }
+    const stamped = await stampEmailed(dbh, batchKey, composed.subject, version);
+    if (!stamped) logger.warn(`[rate-review] digest for ${batchKey} described a version the batch no longer has — not stamped; the rebuilt rankings go out on the next delivery`);
+    return { sent: true, quietLogged: true, stamped, channel: 'log', subject: composed.subject, rows: batch.summary.rows };
+  }
   if (typeof sendgrid.isConfigured === 'function' && !sendgrid.isConfigured()) {
     logger.warn('[rate-review] mailer not configured — skipping batch email');
     return { sent: false, skipped: 'unconfigured', subject: composed.subject };

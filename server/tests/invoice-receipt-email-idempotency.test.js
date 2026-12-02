@@ -335,25 +335,35 @@ describe('sendReceiptEmail idempotency', () => {
 
   test('appends $0-fee bank Auto Pay invite on paid receipts for non-AutoPay recurring holders only', async () => {
     const recurringCardOnFile = require('../services/recurring-card-on-file');
+    const eligibility = require('../services/email-division/eligibility');
     const optOutSpy = jest.spyOn(recurringCardOnFile, 'explicitAutopayDisable').mockResolvedValue(false);
+    const consentSpy = jest.spyOn(eligibility, 'embeddedLineConsent').mockResolvedValue({ pitch: true, referralAsk: false });
 
     try {
       const withCustomer = (custPatch) => {
+        const fullCustomer = {
+          id: 'cust-1',
+          first_name: 'Pat',
+          email: 'customer@example.com',
+          active: true,
+          monthly_rate: '45.00',
+          autopay_enabled: false,
+          autopay_paused_until: null,
+          billing_mode: 'per_visit',
+          ...custPatch,
+        };
+        let selectedCols = null;
+        const custQ = {
+          where: jest.fn(() => custQ),
+          select: jest.fn((...cols) => { selectedCols = cols.flat(); return custQ; }),
+          first: jest.fn(async () => {
+            if (!selectedCols || !selectedCols.length) return fullCustomer;
+            return Object.fromEntries(selectedCols.map((col) => [col, fullCustomer[col]]));
+          }),
+        };
         db.mockImplementation((table) => {
           if (table === 'invoices') return chain({ first: invoiceRow });
-          if (table === 'customers') {
-            return chain({
-              first: {
-                id: 'cust-1',
-                first_name: 'Pat',
-                email: 'customer@example.com',
-                active: true,
-                monthly_rate: '45.00',
-                autopay_enabled: false,
-                ...custPatch,
-              },
-            });
-          }
+          if (table === 'customers') return custQ;
           if (table === 'notification_prefs') return chain({ first: null });
           if (table === 'payments') return chain({ first: null });
           if (table === 'invoice_attachments') return chain({ first: { count: 0 } });
@@ -365,6 +375,13 @@ describe('sendReceiptEmail idempotency', () => {
       EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true, message: { provider_message_id: 'sg-ach' } });
       await sendReceiptEmail('inv-1');
       expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend.text).toContain('$0-fee bank Auto Pay');
+      expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend.text).toContain('up to 2.9% credit card fees');
+
+      consentSpy.mockResolvedValueOnce({ pitch: false, referralAsk: false });
+      withCustomer({ autopay_enabled: false });
+      EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true, message: { provider_message_id: 'sg-noconsent' } });
+      await sendReceiptEmail('inv-1');
+      expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend).toBeUndefined();
 
       withCustomer({ autopay_enabled: true });
       EmailTemplates.sendTemplate.mockResolvedValueOnce({ sent: true, message: { provider_message_id: 'sg-ap' } });
@@ -388,6 +405,7 @@ describe('sendReceiptEmail idempotency', () => {
       expect(EmailTemplates.sendTemplate.mock.calls.at(-1)[0].bodyAppend).toBeUndefined();
     } finally {
       optOutSpy.mockRestore();
+      consentSpy.mockRestore();
     }
   });
 });

@@ -2231,4 +2231,34 @@ describe('runMonthlyRateReview', () => {
       delete process.env.RATE_REVIEW_DIGEST_EMAIL;
     }
   });
+
+  test('quiet low-impact batch logs without sending an email in email mode', async () => {
+    const lowLiftRow = {
+      id: 'snap-1',
+      batch_key: '2026-12',
+      customer_id: 'cust-1',
+      customer_name: 'Pat Example',
+      family_key: 'pest_control',
+      cadence: 'quarterly',
+      rate_unit: 'application',
+      status: 'green',
+      current_rate_cents: 10000,
+      proposed_rate_cents: 11200,
+      delta_cents: 1200,
+      annual_delta_cents: 4800,
+      list_rate_cents: 12000,
+      list_rate_source: 'engine',
+      flags: [],
+    };
+    const scripted = fixture.scriptedDb({
+      priorReviews: [lowLiftRow],
+      batchRow: { batch_key: '2026-12', computed_at: new Date('2026-12-01T12:00:00Z') },
+    });
+    db.mockImplementation((table) => scripted(table));
+    const mailer = { isConfigured: () => true, sendOne: jest.fn() };
+    const out = await rateReview.sendBatchEmail({ batchKey: '2026-12', mailer });
+    expect(out).toMatchObject({ sent: true, quietLogged: true, channel: 'log' });
+    expect(out.subject).toMatch(/^OK: Rate review — December 2026 batch: below \$250\/yr threshold/);
+    expect(mailer.sendOne).not.toHaveBeenCalled();
+  });
 });
