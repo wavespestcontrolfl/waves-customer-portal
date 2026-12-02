@@ -323,6 +323,10 @@ function extractBasePriceFromInvoice(invoiceLineItems = [], target, invoiceSourc
   };
 }
 
+function isCustomCadenceVisit(visit) {
+  return String(visit?.recurring_pattern || '').trim().toLowerCase() === 'custom';
+}
+
 function extractProvenBasePrice({
   estimateItems = null,
   invoiceLineItems = null,
@@ -336,7 +340,7 @@ function extractProvenBasePrice({
 } = {}) {
   const family = serviceFamilyOf(serviceKey, serviceType);
   const cadence = cadenceOf(`${serviceKey || ''} ${serviceType || ''}`, recurringPattern, isRecurring);
-  if (!family || !cadence) return null;
+  if (!family || !cadence || cadence === 'custom') return null;
   const target = {
     family,
     cadence,
@@ -432,7 +436,7 @@ function customerAddressForVisit(visit, customer = null) {
 function effectiveAddressKey(row, customerAddr) {
   const key = scheduledPropertyKey(row);
   if (key.street || key.city || key.zip) return key;
-  if (!customerAddr) return key;
+  if (row?.property_id != null || !customerAddr) return key;
   return {
     street: normalizedStampedStreet(customerAddr.address_line1, customerAddr.address_line2),
     city: String(customerAddr.city || '').toLowerCase().replace(/[^a-z0-9]+/g, ''),
@@ -533,7 +537,7 @@ function resolveInvoiceProofForVisit(visit, custInvoices, addr, serviceIndex = n
   for (const inv of custInvoices) {
     if (!invoiceMatchesVisitProperty(visit, inv, addr)) continue;
     const proof = extractInvoiceProof(inv, visit, serviceIndex);
-    if (proof) return { proof, proofId: inv.id, sourceInvoice: inv };
+    if (proof) return { proof, proofId: inv.id };
   }
   return null;
 }
@@ -554,7 +558,7 @@ function isVisitMonthlyLane(row) {
 }
 
 async function processVisitPriceFix(visit, { estByCust, invByCust, serviceIndex, parentById, database, runId, dryRun = false }) {
-  if (visitPriceDecisionRecorded(visit)) return 'skip';
+  if (visitPriceDecisionRecorded(visit) || isCustomCadenceVisit(visit)) return 'skip';
   if (hasAuthoritativeZeroPrice(visit.estimated_price, visit.primary_line_price)) return 'skip';
   if (isVisitMonthlyLane(visit)) return 'skip';
   const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, serviceIndex, { parentById });
@@ -784,6 +788,12 @@ const ESTIMATE_LOCK_COLUMNS = [
 ];
 const INVOICE_LOCK_COLUMNS = [
   'id', 'customer_id', 'status', 'archived_at', 'line_items', 'discount_amount', 'subtotal', 'total',
+  'scheduled_service_id', 'service_record_id',
+];
+const SOURCE_VISIT_LOCK_COLUMNS = [
+  'id', 'customer_id', 'property_id', 'service_id', 'service_key_snapshot', 'service_type',
+  'recurring_pattern', 'is_recurring', 'service_address_line1', 'service_address_line2',
+  'service_address_city', 'service_address_zip',
 ];
 
 async function lockRowNoWait(trx, { table, id, lockMode = 'forUpdate', columns }) {
@@ -821,7 +831,48 @@ async function revalidateLockedEstimateProof(trx, { proofId, visit, serviceIndex
   return 'valid';
 }
 
-async function revalidateLockedInvoiceProof(trx, { resolved, visit, serviceIndex, targetPrice }) {
+async function loadLockedInvoiceSourceVisit(trx, lockedInv) {
+  let sourceVisitId = lockedInv.scheduled_service_id || null;
+  if (!sourceVisitId && lockedInv.service_record_id) {
+    const lockedRecord = await lockRowNoWait(trx, {
+      table: 'service_records',
+      id: lockedInv.service_record_id,
+      lockMode: 'forShare',
+      columns: ['id', 'scheduled_service_id'],
+    });
+    if (lockedRecord?.__locked) return { __locked: true };
+    sourceVisitId = lockedRecord?.scheduled_service_id || null;
+  }
+  if (!sourceVisitId) return null;
+  return lockRowNoWait(trx, {
+    table: 'scheduled_services',
+    id: sourceVisitId,
+    lockMode: 'forShare',
+    columns: SOURCE_VISIT_LOCK_COLUMNS,
+  });
+}
+
+function buildLiveInvoiceFromLockedSource(lockedInv, lockedSrc, serviceIndex) {
+  const catalogSvc = lockedSrc.service_id
+    ? (serviceIndex?.rows || []).find((r) => String(r.id) === String(lockedSrc.service_id))
+    : null;
+  const optStr = (v) => v || null;
+  return {
+    ...lockedInv,
+    property_id: lockedSrc.property_id ?? null,
+    src_address_line1: optStr(lockedSrc.service_address_line1),
+    src_address_line2: optStr(lockedSrc.service_address_line2),
+    src_address_city: optStr(lockedSrc.service_address_city),
+    src_address_zip: optStr(lockedSrc.service_address_zip),
+    src_service_key: optStr(lockedSrc.service_key_snapshot),
+    src_catalog_service_key: optStr(catalogSvc?.service_key),
+    src_service_type: optStr(lockedSrc.service_type),
+    src_recurring_pattern: optStr(lockedSrc.recurring_pattern),
+    src_is_recurring: lockedSrc.is_recurring ?? null,
+  };
+}
+
+async function revalidateLockedInvoiceProof(trx, { resolved, visit, serviceIndex, addr, targetPrice }) {
   const lockedInv = await lockRowNoWait(trx, {
     table: 'invoices',
     id: resolved.proofId,
@@ -831,7 +882,11 @@ async function revalidateLockedInvoiceProof(trx, { resolved, visit, serviceIndex
   if (lockedInv?.__locked) return 'skipped';
   if (!lockedInv || lockedInv.archived_at || String(lockedInv.status || '').toLowerCase() !== 'paid') return 'stale';
   if (String(lockedInv.customer_id) !== String(visit.customer_id)) return 'stale';
-  const liveInv = { ...(resolved.sourceInvoice || {}), ...lockedInv };
+  const lockedSrc = await loadLockedInvoiceSourceVisit(trx, lockedInv);
+  if (lockedSrc?.__locked) return 'skipped';
+  if (!lockedSrc || String(lockedSrc.customer_id) !== String(visit.customer_id)) return 'stale';
+  const liveInv = buildLiveInvoiceFromLockedSource(lockedInv, lockedSrc, serviceIndex);
+  if (!invoiceMatchesVisitProperty(visit, liveInv, addr)) return 'stale';
   const rechecked = extractInvoiceProof(liveInv, visit, serviceIndex);
   if (!rechecked || Math.round(money(rechecked.amount) * 100) !== Math.round(targetPrice * 100)) {
     return 'stale';
@@ -850,7 +905,7 @@ async function lockAndRevalidateResolvedProof(trx, { resolved, visit, serviceInd
     });
   }
   if (resolved.proof.proof_source === 'prior_paid_invoice') {
-    return revalidateLockedInvoiceProof(trx, { resolved, visit, serviceIndex, targetPrice });
+    return revalidateLockedInvoiceProof(trx, { resolved, visit, serviceIndex, addr, targetPrice });
   }
   return 'stale';
 }
@@ -871,7 +926,7 @@ async function markProposalOutcome(trx, { proposal, status, reviewerId }) {
 
 function isVisitBasicEligible(visit, proposal, expectedCurrent, today) {
   if (!visit || String(visit.customer_id) !== String(proposal.scope_id)) return false;
-  if (visit.is_callback || visit.followup_included) return false;
+  if (visit.is_callback || visit.followup_included || isCustomCadenceVisit(visit)) return false;
   if (visitPriceDecisionRecorded(visit)) return false;
   if (hasAuthoritativeZeroPrice(visit.estimated_price, visit.primary_line_price)) return false;
   const scheduled = dateYmd(visit.scheduled_date);
