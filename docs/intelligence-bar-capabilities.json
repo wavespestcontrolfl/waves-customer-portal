@@ -9601,6 +9601,31 @@
       "status": "unmapped"
     },
     {
+      "id": "392d8fbad2fa1c0da11b6f52",
+      "module": "LiveCallPanelV2.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/LiveCallPanelV2.jsx",
+        "line": 58,
+        "handler": "postLiveEstimateSend"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/call-recordings/live/:param/estimate/:param/send",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "NHkkReu6vFnOm8bjgoNhYvmRpwatIS7AzbhzGR561Cw",
+      "evidence": [
+        "client/src/pages/admin/LiveCallPanelV2.test.jsx",
+        "server/tests/admin-call-recordings-live.test.js",
+        "server/tests/live-call-copilot-actions.test.js"
+      ],
+      "exception": {
+        "review": "Moonshot 2 live-call co-pilot actions (GATE_CALL_LIVE_COPILOT_ACTIONS): server tests in live-call-copilot-actions.test.js and admin-call-recordings-live.test.js plus LiveCallPanelV2.test.jsx",
+        "reason": "Admin-only POST /admin/call-recordings/live/:id/estimate/:estimateId/send (409 while gate off, 403 IDOR ownership guard) delegates verified draft quote sends to canonical sendEstimateFromBar; Intelligence Bar send_estimate already covers standalone sends."
+      }
+    },
+    {
       "id": "397b35547ee1cec96ba023e8",
       "module": "KnowledgePage.jsx",
       "ui": {
@@ -14155,6 +14180,31 @@
       },
       "baselineFingerprint": "_Jg8Fi3O3I22N15ZoIPBiPLVFcQLUNIsznAvnKfo7tg",
       "status": "unmapped"
+    },
+    {
+      "id": "55a4561f00b85d90eabda742",
+      "module": "LiveCallPanelV2.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/LiveCallPanelV2.jsx",
+        "line": 39,
+        "handler": "postLiveBook"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/call-recordings/live/:param/book",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "BlRQXqYOTYayDnz7ysKJR0Uh44Ye5ysiyYpBPfbYv2Y",
+      "evidence": [
+        "client/src/pages/admin/LiveCallPanelV2.test.jsx",
+        "server/tests/admin-call-recordings-live.test.js",
+        "server/tests/live-call-copilot-actions.test.js"
+      ],
+      "exception": {
+        "review": "Moonshot 2 live-call co-pilot actions (GATE_CALL_LIVE_COPILOT_ACTIONS): server tests in live-call-copilot-actions.test.js and admin-call-recordings-live.test.js plus LiveCallPanelV2.test.jsx",
+        "reason": "Admin-only POST /admin/call-recordings/live/:id/book (409 while GATE_CALL_LIVE_COPILOT_ACTIONS is off) delegates exact or flex-window live-call bookings directly to canonical createScheduleBooking; Intelligence Bar create_appointment already covers standalone booking."
+      }
     },
     {
       "id": "55a8f5cb6dd0c2a821b184c2",
@@ -33050,6 +33100,31 @@
       },
       "baselineFingerprint": "MoiNaxB1K3Nba5zy-NheLh31RjfwT91P2486IV3C63w",
       "status": "unmapped"
+    },
+    {
+      "id": "c5c852f7a0263810a59cc51a",
+      "module": "LiveCallPanelV2.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/LiveCallPanelV2.jsx",
+        "line": 49,
+        "handler": "fetchLiveEstimatePreview"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/call-recordings/live/:param/estimate/:param/send-preview",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "ymy5fwFW4-pIIhML94YTvbqZbZBTpKNQUticpM-xytk",
+      "evidence": [
+        "client/src/pages/admin/LiveCallPanelV2.test.jsx",
+        "server/tests/admin-call-recordings-live.test.js",
+        "server/tests/live-call-copilot-actions.test.js"
+      ],
+      "exception": {
+        "review": "Moonshot 2 live-call co-pilot actions (GATE_CALL_LIVE_COPILOT_ACTIONS): server tests in live-call-copilot-actions.test.js and admin-call-recordings-live.test.js plus LiveCallPanelV2.test.jsx",
+        "reason": "Read-only admin GET /admin/call-recordings/live/:id/estimate/:estimateId/send-preview (409 while gate off, 403 IDOR ownership guard) previews a linked live-call draft quote via canonical estimateSendPreviewForBar."
+      }
     },
     {
       "id": "c6254a7f2d3a0ebd29283db6",
