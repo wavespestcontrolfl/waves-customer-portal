@@ -11949,8 +11949,6 @@ function RecapCapture({ serviceId, onChange }) {
   const [uploading, setUploading] = useState(0);
   const [err, setErr] = useState(null);
   const fileRef = useRef(null);
-  const libraryRef = useRef(null);
-  const { enabled: glassesClips } = useFeatureFlagReady("recap-glasses-v1");
 
   const refresh = () => adminFetch(`/admin/dispatch/${serviceId}/recap-media`)
     .then((d) => setItems(d?.items || [])).catch(() => {});
@@ -12006,8 +12004,6 @@ function RecapCapture({ serviceId, onChange }) {
       <div style={{ fontSize: 12.5, color: D.muted, margin: "6px 0 10px", lineHeight: 1.45 }}>Grab a few 5-sec clips of the work — they play in the customer’s recap. Skip it and the recap still generates.</div>
 
       <input ref={fileRef} type="file" accept="video/*,image/*" capture="environment" onChange={onPick} style={{ display: "none" }} />
-      {/* Glasses clips (recap-glasses-v1): no `capture`, so the phone opens the photo library, where the glasses' clips land. Same tag-and-upload flow. */}
-      {glassesClips && <input ref={libraryRef} type="file" accept="video/*" onChange={onPick} style={{ display: "none" }} />}
 
       {items.length > 0 && (
         <div style={{ display: "grid", gap: 8, marginBottom: 10 }}>
@@ -12030,11 +12026,6 @@ function RecapCapture({ serviceId, onChange }) {
         <button onClick={() => fileRef.current && fileRef.current.click()} style={{ flex: 1, padding: "12px", borderRadius: 10, border: "none", background: "#111", color: "#fff", fontWeight: 500, fontSize: 13.5, cursor: "pointer", fontFamily: "'Montserrat', sans-serif" }}>
           {uploading ? `Uploading… (${uploading})` : "+ Capture clip"}
         </button>
-        {glassesClips && (
-          <button onClick={() => libraryRef.current && libraryRef.current.click()} style={{ flex: 1, padding: "12px", borderRadius: 10, border: `1px solid ${D.border}`, background: "none", color: D.text, fontWeight: 500, fontSize: 13.5, cursor: "pointer", fontFamily: "'Montserrat', sans-serif" }}>
-            From Photos
-          </button>
-        )}
       </div>
 
       {pendingFile && (
@@ -12085,7 +12076,6 @@ export function PestRecapCard({ serviceId }) {
   const [pollGen, setPollGen] = useState(0);
   const [busy, setBusy] = useState(false);
   const blobRef = useRef(null);
-  const { enabled: glassesClips } = useFeatureFlagReady("recap-glasses-v1");
 
   const refresh = ({ preserveOnError = false } = {}) => adminFetch(`/admin/dispatch/${serviceId}/recap-video`)
     .then((d) => {
@@ -12247,12 +12237,6 @@ export function PestRecapCard({ serviceId }) {
           <div style={{ fontSize: 12.5, color: D.amber, marginBottom: 10 }}>Recap render didn’t complete.{state.error ? ` (${state.error})` : ""}</div>
           <button style={btn("#111", "#fff")} disabled={busy} onClick={regenerate}>Try again</button>
         </>
-      )}
-      {/* Late clips: until the recap is approved or sent, a clip added or removed here re-renders it — only while the server says so (lateClips = GATE_RECAP_GLASSES_CLIPS). */}
-      {glassesClips && state.lateClips && ((s === "ready" && !state.approved) || s === "failed") && (
-        <div style={{ marginTop: 12 }}>
-          <RecapCapture serviceId={serviceId} onChange={refresh} />
-        </div>
       )}
       {s === "error" && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>

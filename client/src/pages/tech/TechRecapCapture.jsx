@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef } from 'react';
-import { useFeatureFlag } from '../../hooks/useFeatureFlag';
 import { deleteRecapClipDraft, getRecapClipDraft, putRecapClipDraft } from '../../lib/completion-resume-store';
 import { holdForRecapUpload, useRecapRecoveryHold } from '../../lib/recapUploads';
 
@@ -192,8 +191,6 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
   // a new clip can neither hide the restored one nor overwrite its record.
   const [restoringFor, setRestoringFor] = useState(null);
   const fileRef = useRef(null);
-  const libraryRef = useRef(null);
-  const glassesClips = useFeatureFlag('recap-glasses-v1', false);
   const serviceIdRef = useRef(serviceId);
   const serviceGenerationRef = useRef(0);
   const mountedRef = useRef(false);
@@ -506,15 +503,6 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
         <button type="button" disabled={captureDisabled} onClick={openPicker(fileRef)} style={{ flex: 1, padding: 12, borderRadius: 4, border: 'none', background: C.teal, color: '#fff', fontWeight: 500, fontSize: 14, ...captureState }}>
           {captureButtonLabel(uploading, failedUpload)}
         </button>
-        {/* Glasses clips (recap-glasses-v1): the picker has no `capture`, so the phone opens the photo library, where the glasses' clips land. Same tag-and-upload flow. */}
-        {glassesClips && (
-          <>
-            <input ref={libraryRef} type="file" accept="video/*" disabled={captureDisabled} onChange={onPick} style={{ display: 'none' }} />
-            <button type="button" disabled={captureDisabled} onClick={openPicker(libraryRef)} style={{ flex: 1, padding: 12, borderRadius: 4, border: `1px solid ${C.border}`, background: 'none', color: C.text, fontWeight: 500, fontSize: 14, ...captureState }}>
-              From Photos
-            </button>
-          </>
-        )}
       </div>
 
       {/* zIndex 1000 like the other tech sheets: the bottom nav is fixed at 50 and later in the DOM, so at 50 it painted over the sheet's last rows. */}

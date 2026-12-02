@@ -25,7 +25,6 @@ const {
   deriveOverallScore,
 } = require('../services/lawn-diagnostic-analyze');
 const { etParts } = require('../utils/datetime-et');
-const { checkDiagnosisSummary } = require('../services/service-report/lawn-jev-timing-check');
 
 const MAX_ANALYZE_PHOTOS = 5;
 const DIAGNOSTIC_MODES = ['internal', 'prospect'];
@@ -485,18 +484,13 @@ router.post('/', async (req, res, next) => {
         logger.warn(`[lawn-diagnostic] run-record lookup failed (non-blocking): ${err.message}`);
       }
     }
-    // GATE_LAWN_JEV_TIMING_CHECK: only a summary a MODEL wrote (restored from the
-    // verified run record) is checked. body.aiSummary is a person's typed text: it
-    // goes only to ai_summary and is never asked about or changed.
     const repairedContract = applyAutoReleaseRepair(contract, releaseMode);
-    const jevCheck = await checkDiagnosisSummary(repairedContract, { modelWritten: restoredFromRun });
-    const sanitizedContract = jevCheck.contract;
     // A typed aiSummary is kept as typed, except a verbatim copy of the model's own
     // summary: that copy must hold the same final text as report_contract.
     const typedSummary = cleanString(body.aiSummary, 2000);
     const aiSummary = (typedSummary && typedSummary !== cleanString(repairedContract.customer_summary, 2000))
       ? typedSummary
-      : cleanString(sanitizedContract.customer_summary, 2000);
+      : cleanString(repairedContract.customer_summary, 2000);
 
     const [row] = await db('lawn_diagnostics').insert({
       mode,
@@ -507,14 +501,13 @@ router.post('/', async (req, res, next) => {
       // Server-STAMPED provenance only — challenge_reverified + the ACTUAL writer model
       // reflect whether a verified diagnosis_run restored the summary; a client cannot forge it.
       ai_analysis: JSON.stringify({ ...aiAnalysis, release_mode: releaseMode, provenance: { source: 'persist', writer: restoredFromRun ? restoredWriterModel : 'deterministic', challenge_reverified: restoredFromRun, diagnosis_run_id: restoredFromRun ? diagnosisRunId : null } }),
-      report_contract: JSON.stringify(sanitizedContract),
+      report_contract: JSON.stringify(repairedContract),
       ai_confidence: aiConfidence,
       // Server-derived from the rebuilt contract severity; a client-supplied
       // overallScore can only lower it, never inflate past the findings.
-      overall_score: deriveOverallScore(sanitizedContract, overallScore),
+      overall_score: deriveOverallScore(repairedContract, overallScore),
       ai_summary: aiSummary,
     }).returning(['id', 'mode', 'status']);
-    jevCheck.afterInsert(row.id);
 
     return res.status(201).json({ success: true, id: row.id, mode: row.mode, status: row.status });
   } catch (err) {
