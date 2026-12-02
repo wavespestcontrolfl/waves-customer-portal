@@ -334,8 +334,8 @@ async function runSyncTierBadgeButton({ row, technicianId, claimedVersion, datab
       waveguard_tier: drift.targetTier,
       updated_at: trx.fn.now(),
     };
-    if (Object.hasOwn(customer, 'waveguard_tier_source')) {
-      updates.waveguard_tier_source = 'auto';
+    if (Object.hasOwn(customer, 'waveguard_tier_source') && !customer.waveguard_tier_source) {
+      updates.waveguard_tier_source = 'manual';
     }
     await trx('customers').where({ id: customerId }).update(updates);
     await recordAuditEvent({

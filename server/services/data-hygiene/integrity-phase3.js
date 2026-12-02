@@ -28,6 +28,7 @@ const PHASE3_SOURCE = 'cross-record-backfill';
 const INTEGRITY_PHASE3_RULES = new Set([RULE_PRICE_FIX]);
 
 const TERMINAL_VISIT_STATUSES = ['cancelled', 'canceled', 'skipped', 'no_show', 'rescheduled', 'completed'];
+const MULTI_PRODUCT_FAMILIES = new Set(['rodent', 'termite_bond']);
 const SETUP_FEE_RE = /setup\s*fee|waveguard\s*setup|initial\s*fee|bait\s*station\s*setup/i;
 const CARD_FEE_RE = /card.*fee|credit.*fee|processing\s*fee|surcharge|2\.9%/i;
 const DISCOUNT_LINE_RE = /discount|credit|promo|waiver/i;
@@ -168,10 +169,26 @@ function identityMatchesTarget(candidate, target) {
   if (!target?.family || !target?.cadence) return false;
   if (candidate.family !== target.family) return false;
   if (!candidate.cadence || candidate.cadence !== target.cadence) return false;
+  if (target.requireExactServiceKey && (!target.serviceKey || candidate.serviceKey !== target.serviceKey)) {
+    return false;
+  }
   if (target.serviceKey && candidate.serviceKey && target.serviceKey !== candidate.serviceKey) {
     return false;
   }
   return true;
+}
+
+function catalogFamilyHasMultipleProducts(catalogRows, family, cadence) {
+  if (!Array.isArray(catalogRows) || !family || !cadence) return false;
+  const keys = new Set();
+  for (const svc of catalogRows) {
+    const svcKey = svc?.service_key ? String(svc.service_key).trim().toLowerCase() : null;
+    if (!svcKey) continue;
+    const svcFamily = serviceFamilyOf(svcKey, svc.name || svc.short_name);
+    const svcCadence = cadenceOf(`${svcKey} ${svc.name || ''}`, svc.frequency, svc.billing_type !== 'one_time');
+    if (svcFamily === family && svcCadence === cadence) keys.add(svcKey);
+  }
+  return keys.size > 1;
 }
 
 function acceptedEstimateLineAmount(item, isOneTime) {
@@ -291,6 +308,7 @@ function extractProvenBasePrice({
   isRecurring = null,
   invoiceSourceContext = null,
   invoiceMeta = null,
+  requireExactServiceKey = false,
 } = {}) {
   const family = serviceFamilyOf(serviceKey, serviceType);
   const cadence = cadenceOf(`${serviceKey || ''} ${serviceType || ''}`, recurringPattern, isRecurring);
@@ -299,6 +317,7 @@ function extractProvenBasePrice({
     family,
     cadence,
     serviceKey: serviceKey ? String(serviceKey).trim().toLowerCase() : null,
+    requireExactServiceKey: Boolean(requireExactServiceKey || MULTI_PRODUCT_FAMILIES.has(family)),
   };
   const fromEstimate = extractBasePriceFromEstimate(estimateItems, target);
   if (fromEstimate) return fromEstimate;
@@ -443,10 +462,15 @@ async function findCoveredVisitIds(conn, visits) {
 
 function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById, addr) {
   const linkedEstId = resolveLinkedEstimateId(visit, parentById);
-  const estPool = linkedEstId
-    ? custEsts.filter((e) => String(e.id) === linkedEstId && propertyMatches(visit, e, addr))
-    : custEsts.filter((e) => propertyMatches(visit, e, addr));
+  if (linkedEstId) {
+    const linked = custEsts.find((e) => String(e.id) === linkedEstId && propertyMatches(visit, e, addr));
+    if (!linked) return { blocked: true };
+    const estProof = acceptedEstimateProof(linked, visit, serviceIndex);
+    if (!estProof || estProof.explicitZero) return { blocked: true };
+    return { proof: estProof, proofId: linked.id };
+  }
 
+  const estPool = custEsts.filter((e) => propertyMatches(visit, e, addr));
   for (const est of estPool) {
     const estProof = acceptedEstimateProof(est, visit, serviceIndex);
     if (estProof?.explicitZero) return { blocked: true };
@@ -455,8 +479,11 @@ function resolveEstimateProofForVisit(visit, custEsts, serviceIndex, parentById,
   return null;
 }
 
-function resolveInvoiceProofForVisit(visit, custInvoices, custProps, addr) {
+function resolveInvoiceProofForVisit(visit, custInvoices, custProps, addr, serviceIndex = null) {
   const serviceKey = visit.service_key || visit.service_key_snapshot;
+  const visitFamily = serviceFamilyOf(serviceKey, visit.service_type);
+  const visitCadence = cadenceOf(`${serviceKey || ''} ${visit.service_type || ''}`, visit.recurring_pattern, visit.is_recurring);
+  const requireExactServiceKey = catalogFamilyHasMultipleProducts(serviceIndex?.rows, visitFamily, visitCadence);
   for (const inv of custInvoices) {
     if (!invoiceMatchesVisitProperty(visit, inv, custProps, addr)) continue;
     const proof = extractProvenBasePrice({
@@ -465,6 +492,7 @@ function resolveInvoiceProofForVisit(visit, custInvoices, custProps, addr) {
       serviceType: visit.service_type,
       recurringPattern: visit.recurring_pattern,
       isRecurring: visit.is_recurring,
+      requireExactServiceKey,
       invoiceSourceContext: {
         serviceKey: inv.src_service_key || inv.src_catalog_service_key || null,
         serviceType: inv.src_service_type || null,
@@ -488,7 +516,7 @@ function resolveVisitPriceProof(visit, estByCust, invByCust, propsByCust = new M
   const estMatch = resolveEstimateProofForVisit(visit, estByCust.get(custKey) || [], serviceIndex, parentById, addr);
   if (estMatch?.blocked) return null;
   if (estMatch) return estMatch;
-  return resolveInvoiceProofForVisit(visit, invByCust.get(custKey) || [], propsByCust.get(custKey) || [], addr);
+  return resolveInvoiceProofForVisit(visit, invByCust.get(custKey) || [], propsByCust.get(custKey) || [], addr, serviceIndex);
 }
 
 function isVisitMonthlyLane(row) {
@@ -869,7 +897,12 @@ async function isPriceFixStillValidUnderLock(trx, visit, proposal, expectedCurre
     indexServicesForSchedule(catalog),
     { parentById, customerAddr: customerAddressForVisit(visit, customer) },
   );
-  return Boolean(resolved && money(resolved.proof.amount) === targetPrice);
+  if (!resolved || Math.round(money(resolved.proof.amount) * 100) !== Math.round(targetPrice * 100)) {
+    return false;
+  }
+  if (evidence.proof_source && resolved.proof.proof_source !== evidence.proof_source) return false;
+  if (evidence.proof_id && String(resolved.proofId) !== String(evidence.proof_id)) return false;
+  return true;
 }
 
 async function applyIntegrityPriceFixProposal({ trx, proposal, reviewerId, now = new Date() }) {
