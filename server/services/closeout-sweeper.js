@@ -68,6 +68,10 @@ function isMonthlyDuesCoveredCandidate(row) {
   return mode === 'monthly_membership' || (!mode && isMembershipTier(row.customer_waveguard_tier));
 }
 
+function rowHasPositivePrice(row) {
+  return Number(row.estimated_price || 0) > 0;
+}
+
 function isVisitCoveredByMembershipDues(row, { duesCollected = false, autopayActive = false } = {}) {
   if (!duesCollected && !autopayActive) return false;
   return membershipDuesCoverVisit({
@@ -76,7 +80,7 @@ function isVisitCoveredByMembershipDues(row, { duesCollected = false, autopayAct
     annualPrepayBilling: row.customer_billing_mode === 'annual_prepay',
     customerAutopayActive: autopayActive,
     duesCollectedThisMonth: duesCollected,
-    hasVisitPrice: Number(row.estimated_price || 0) > 0,
+    hasVisitPrice: rowHasPositivePrice(row),
     isRecurring: row.is_recurring === true,
     waveguardTier: row.customer_waveguard_tier,
     monthlyRate: row.customer_monthly_rate,

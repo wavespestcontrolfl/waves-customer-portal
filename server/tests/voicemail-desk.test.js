@@ -254,7 +254,8 @@ describe('voicemail-desk ($0 deterministic voicemail classifier & ranked desk)',
       const body = await ok.json();
       expect(body.summary.total).toBe(0);
     } finally {
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
     }
-  });
+  }, 15000);
 });

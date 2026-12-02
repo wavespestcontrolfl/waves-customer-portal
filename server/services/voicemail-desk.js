@@ -114,20 +114,17 @@ function summarizeItems(items) {
 }
 
 async function loadVoicemailCalls(conn, cutoff) {
-  const calls = await whereNotSandboxCall(
-    conn('call_log as cl')
-      .leftJoin('customers as c', function joinCustomer() {
-        this.on('c.id', 'cl.customer_id').andOnNull('c.deleted_at');
-      })
-      .where('cl.direction', 'inbound')
-      .where('cl.created_at', '>=', cutoff)
-      .where((q) => {
-        q.where('cl.answered_by', 'voicemail')
-          .orWhere('cl.call_outcome', 'voicemail')
-          .orWhere('cl.processing_status', 'voicemail');
-      }),
-    'cl.source',
-  )
+  const calls = await whereNotSandboxCall(conn('call_log as cl')
+    .leftJoin('customers as c', function joinCustomer() {
+      this.on('c.id', 'cl.customer_id').andOnNull('c.deleted_at');
+    })
+    .where('cl.direction', 'inbound')
+    .where('cl.created_at', '>=', cutoff)
+    .where((q) => {
+      q.where('cl.answered_by', 'voicemail')
+        .orWhere('cl.call_outcome', 'voicemail')
+        .orWhere('cl.processing_status', 'voicemail');
+    }), 'cl.source')
     .orderBy('cl.created_at', 'desc')
     .limit(MAX_WINDOW_CALLS)
     .select(
@@ -153,11 +150,7 @@ async function loadVoicemailCalls(conn, cutoff) {
   return (calls || []).filter((r) => !isInternalTestCustomerId(r.customer_id));
 }
 
-async function loadVoicemailLinks(conn, visibleCalls) {
-  const callIds = visibleCalls.map((r) => r.id).filter(Boolean);
-  const customerIds = [...new Set(visibleCalls.map((r) => r.customer_id).filter(Boolean))];
-  const sids = [...new Set(visibleCalls.map((r) => r.twilio_call_sid).filter(Boolean))];
-
+async function loadOpenVoicemailLeads(conn, sids, customerIds) {
   const leads = (sids.length || customerIds.length)
     ? await conn('leads')
       .whereNull('deleted_at')
@@ -178,8 +171,11 @@ async function loadVoicemailLinks(conn, visibleCalls) {
     if (l.twilio_call_sid && !leadBySid.has(l.twilio_call_sid)) leadBySid.set(l.twilio_call_sid, l);
     if (l.customer_id && !leadByCustomer.has(l.customer_id)) leadByCustomer.set(l.customer_id, l);
   }
-
   const estimateIds = [...new Set((leads || []).map((l) => l.estimate_id).filter(Boolean))];
+  return { leadBySid, leadByCustomer, estimateIds };
+}
+
+async function loadDraftVoicemailEstimates(conn, estimateIds, customerIds, callIds) {
   const estimates = (estimateIds.length || customerIds.length || callIds.length)
     ? await conn('estimates')
       .whereNull('archived_at')
@@ -205,7 +201,20 @@ async function loadVoicemailLinks(conn, visibleCalls) {
     const engine = parseObj(est.estimate_data).estimatorEngine;
     if (engine && engine.callLogId && !estByCallId.has(engine.callLogId)) estByCallId.set(engine.callLogId, est);
   }
+  return { estById, estByCustomer, estByCallId };
+}
 
+async function loadVoicemailLinks(conn, visibleCalls) {
+  const callIds = visibleCalls.map((r) => r.id).filter(Boolean);
+  const customerIds = [...new Set(visibleCalls.map((r) => r.customer_id).filter(Boolean))];
+  const sids = [...new Set(visibleCalls.map((r) => r.twilio_call_sid).filter(Boolean))];
+  const { leadBySid, leadByCustomer, estimateIds } = await loadOpenVoicemailLeads(conn, sids, customerIds);
+  const { estById, estByCustomer, estByCallId } = await loadDraftVoicemailEstimates(
+    conn,
+    estimateIds,
+    customerIds,
+    callIds,
+  );
   return { leadBySid, leadByCustomer, estById, estByCustomer, estByCallId };
 }
 
