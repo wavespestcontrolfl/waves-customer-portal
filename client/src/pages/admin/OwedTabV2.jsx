@@ -156,6 +156,7 @@ export function whoLabel(row) {
 }
 
 export function isOverdueNow(row, now = Date.now()) {
+  if (!row || row.party === "customer") return false;
   const due = row.effective_due_at || row.due_at;
   return Boolean(row.overdue) || (Boolean(due) && new Date(due).getTime() < now);
 }

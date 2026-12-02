@@ -7,6 +7,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const {
   isOverdue,
   selectOverdue,
+  listOpenCommitments,
   implicitDueAt,
   callEndedAt,
   deriveRelayCommitments,
@@ -74,7 +75,7 @@ describe('isOverdue / selectOverdue', () => {
   test('scheduling kinds without a date, customer promises, dismissed and non-open rows never count', () => {
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'technician_follow_up', due_at: null, call_started_at: daysAgo(30) }, NOW)).toBe(false);
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'schedule_visit', due_at: null, call_started_at: daysAgo(30) }, NOW)).toBe(false);
-    expect(isOverdue({ status: 'open', party: 'customer', kind: 'send_photos', due_at: daysAgo(5) }, NOW)).toBe(true);
+    expect(isOverdue({ status: 'open', party: 'customer', kind: 'send_photos', due_at: daysAgo(5) }, NOW)).toBe(false);
     expect(isOverdue({ status: 'open', party: 'customer', kind: 'send_photos', due_at: null, call_started_at: daysAgo(30) }, NOW)).toBe(false);
     expect(isOverdue({ status: 'open', party: 'waves', kind: 'callback', due_at: daysAgo(5), human_state: 'dismissed' }, NOW)).toBe(false);
     expect(isOverdue({ status: 'fulfilled', party: 'waves', kind: 'callback', due_at: daysAgo(5) }, NOW)).toBe(false);
@@ -86,6 +87,28 @@ describe('isOverdue / selectOverdue', () => {
       { id: 'c', status: 'open', party: 'waves', kind: 'send_report', due_at: null, call_started_at: daysAgo(10) },
     ];
     expect(selectOverdue(rows, { now: NOW }).map((r) => r.id)).toEqual(['a', 'c']);
+  });
+  test('listOpenCommitments SQL ordering only gives overdue priority to cc.party = \'waves\'', async () => {
+    const orderClauses = [];
+    const q = {
+      join: () => q,
+      leftJoin: () => q,
+      where: () => q,
+      whereIn: () => q,
+      whereRaw: () => q,
+      whereNull: () => q,
+      whereNot: () => q,
+      modify: (fn) => { fn(q); return q; },
+      select: () => q,
+      limit: () => q,
+      offset: () => q,
+      orderByRaw: (sql) => { orderClauses.push(sql); return q; },
+      then: (resolve) => resolve([]),
+    };
+    const fakeConn = Object.assign(() => q, { raw: (sql) => sql });
+    await listOpenCommitments(fakeConn);
+    expect(orderClauses).toHaveLength(1);
+    expect(orderClauses[0]).toMatch(/CASE WHEN cc\.party = 'waves' AND .* < NOW\(\) THEN 0 ELSE 1 END/);
   });
 });
 
