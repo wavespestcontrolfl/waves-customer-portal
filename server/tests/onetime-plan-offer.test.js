@@ -2679,7 +2679,7 @@ describe('GATE_ONETIME_PLAN_OFFER=live', () => {
       expect(summary.reasons).toEqual({ recent_recurring_estimate: 1 });
     });
 
-    test('does not hold on a sent one-time-only quote or this job\'s own plan_start offer', async () => {
+    test('does not hold on a sent one-time-only quote, expired undelivered self-serve quote, or this job\'s own plan_start offer', async () => {
       const ownOffer = {
         id: 'est-own',
         status: 'sent',
@@ -2694,8 +2694,15 @@ describe('GATE_ONETIME_PLAN_OFFER=live', () => {
           },
         },
       };
+      const undeliveredPortalQuote = {
+        id: 'est-selfserve',
+        status: 'sent',
+        source: 'plan_start',
+        monthly_total: '35.00',
+        estimate_data: {},
+      };
       const { heldByOpenEstimate } = require('../services/onetime-plan-offer');
-      expect(await heldByOpenEstimate(fakeDb({ estimates: recentSentDb([ownOffer]) }), {
+      expect(await heldByOpenEstimate(fakeDb({ estimates: recentSentDb([ownOffer, undeliveredPortalQuote]) }), {
         customerId: 'cust-1', jobId: 'job-1', now: NOW,
       })).toBe(false);
 

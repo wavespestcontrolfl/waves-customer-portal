@@ -3152,6 +3152,31 @@ function batchEmailed(batchKey, dbh = db) {
   return alreadyEmailed(dbh, batchKey);
 }
 
+async function deliverQuietLowImpactBatch({ batchKey, batch, composed, dbh, version, deliverOpsDigest, inAppEnabled }) {
+  logger.info(`[rate-review] batch ${batchKey} quiet low-impact (${composed.subject}) — logged only`);
+  const delivered = await deliverOpsDigest({
+    key: 'rate-review',
+    subject: composed.subject,
+    html: composed.html,
+    text: composed.text,
+    headline: composed.headline,
+    summary: composed.summary,
+    count: batch.summary.rows,
+    itemKeys: composed.itemKeys,
+    link: composed.link,
+    sendEmail: async () => ({ skipped: true }),
+  });
+  const inAppWanted = typeof inAppEnabled === 'function' && inAppEnabled();
+  if (inAppWanted && (!delivered || delivered.channel !== 'in_app')) {
+    logger.warn(`[rate-review] batch ${batchKey} quiet in-app delivery fell back — leaving batch unstamped for retry`);
+    return { sent: false, skipped: 'in_app_failed', subject: composed.subject, rows: batch.summary.rows };
+  }
+  const channel = delivered && delivered.channel === 'in_app' ? 'in_app' : 'log';
+  const stamped = await stampEmailed(dbh, batchKey, composed.subject, version);
+  if (!stamped) logger.warn(`[rate-review] digest for ${batchKey} described a version the batch no longer has — not stamped; the rebuilt rankings go out on the next delivery`);
+  return { sent: true, quietLogged: true, stamped, channel, subject: composed.subject, rows: batch.summary.rows };
+}
+
 async function sendBatchEmail({ batchKey, dbh = db, mailer = null }) {
   const sendgrid = mailer || require('./sendgrid-mail');
   const { deliverOpsDigest, inAppEnabled } = require('./ops-digest');
@@ -3161,30 +3186,7 @@ async function sendBatchEmail({ batchKey, dbh = db, mailer = null }) {
   const version = batch.batch.computed_at;
   const composed = composeBatchEmail(batch);
   if (composed.quietLowImpact) {
-    logger.info(`[rate-review] batch ${batchKey} quiet low-impact (${composed.subject}) — logged only`);
-    let channel = 'log';
-    if (typeof inAppEnabled === 'function' && inAppEnabled()) {
-      const delivered = await deliverOpsDigest({
-        key: 'rate-review',
-        subject: composed.subject,
-        html: composed.html,
-        text: composed.text,
-        headline: composed.headline,
-        summary: composed.summary,
-        count: batch.summary.rows,
-        itemKeys: composed.itemKeys,
-        link: composed.link,
-        sendEmail: async () => ({ skipped: true }),
-      });
-      if (!delivered || delivered.channel !== 'in_app') {
-        logger.warn(`[rate-review] batch ${batchKey} quiet in-app delivery fell back — leaving batch unstamped for retry`);
-        return { sent: false, skipped: 'in_app_failed', subject: composed.subject, rows: batch.summary.rows };
-      }
-      channel = 'in_app';
-    }
-    const stamped = await stampEmailed(dbh, batchKey, composed.subject, version);
-    if (!stamped) logger.warn(`[rate-review] digest for ${batchKey} described a version the batch no longer has — not stamped; the rebuilt rankings go out on the next delivery`);
-    return { sent: true, quietLogged: true, stamped, channel, subject: composed.subject, rows: batch.summary.rows };
+    return deliverQuietLowImpactBatch({ batchKey, batch, composed, dbh, version, deliverOpsDigest, inAppEnabled });
   }
   if (typeof sendgrid.isConfigured === 'function' && !sendgrid.isConfigured()) {
     logger.warn('[rate-review] mailer not configured — skipping batch email');

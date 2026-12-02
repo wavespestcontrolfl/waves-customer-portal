@@ -64,6 +64,7 @@ const { REASONS: EMAIL_VERDICT } = require('./email-division/eligibility');
 const { CUSTOMER_STAGES, whereLiveCustomer } = require('./customer-stages');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./pest-pressure/first-visit');
 const { planOfferOf, samePlanOffer } = require('./plan-offer-estimate');
+const { undeliveredSelfServeSql, isUndeliveredSelfServe } = require('./self-serve-estimates');
 
 // The catalog keys of the two one-time jobs the offer follows by default (owner 2026-11-19: pest and roach only).
 const JOB_SERVICE_KEYS = ['one_time_pest_control', 'cockroach_control'];
@@ -675,8 +676,10 @@ async function recentSentRecurringEstimate(database, { customerId, jobId, now })
     .where('sent_at', '>=', cutoff)
     .whereIn('status', RECENT_RECURRING_ESTIMATE_STATUSES)
     .whereRaw('(COALESCE(monthly_total, 0) > 0 OR COALESCE(annual_total, 0) > 0)')
-    .select('id', 'estimate_data');
-  return rows.some((row) => planOfferOf(row.estimate_data)?.jobId !== String(jobId));
+    .whereRaw(`NOT COALESCE(${undeliveredSelfServeSql('estimates')}, FALSE)`)
+    .select('id', 'source', 'estimate_data');
+  return rows.some((row) => !isUndeliveredSelfServe(row.source, row.estimate_data)
+    && planOfferOf(row.estimate_data)?.jobId !== String(jobId));
 }
 
 async function noRecentRecurringEstimate({ job, now, deps }) {
