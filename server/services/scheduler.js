@@ -1603,6 +1603,10 @@ function initScheduledJobs() {
         // fails the sync job.
         await require('./zelle-notice-reconciler').reconcileZelleBankFeed()
           .catch((err) => logger.error(`[zelle-notice] hourly bank-feed pass failed: ${err.message}`));
+        // Owner-only large (>=$250) and 24h duplicate business card spend alerts
+        // (owner ruling 2026-12-01, "build all"). Isolated: never fails Plaid sync.
+        await require('./card-spend-alerts').runCardSpendSpikeAlerts()
+          .catch((err) => logger.error(`[card-spend-alerts] hourly spike pass failed: ${err.message}`));
       });
     } catch (err) {
       logger.error(`[plaid-sync] hourly sync failed: ${err.message}`);
@@ -6262,6 +6266,22 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`Invoice not on Spark failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 6:00PM ET — Owner-only business card daily spend digest (owner ruling
+  // 2026-12-01, "build all"). Summarizes approved-account Plaid debits staged in
+  // the last 24h; silent when zero new charges posted. Zero customer comms.
+  // =========================================================================
+  cron.schedule('0 18 * * *', async () => {
+    try {
+      await runExclusive('card-spend-daily-digest', async () => {
+        const result = await require('./card-spend-alerts').runCardSpendDailyDigest();
+        logger.info(`Card spend daily digest: ${result.count ?? 0} charge(s) (${result.skipped || (result.sent ? 'sent' : 'deduped')})`);
+      });
+    } catch (err) {
+      logger.error(`Card spend daily digest failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

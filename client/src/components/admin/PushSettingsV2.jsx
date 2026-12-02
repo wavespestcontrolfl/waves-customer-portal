@@ -122,6 +122,37 @@ const bellCategoryLabel = (cat) =>
   BELL_CATEGORY_LABELS[cat] ||
   String(cat).replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
+// Owner ruling 2026-12-01 ("build all", Control Tower): 1-click preset that
+// silences push + sound for routine and office-handled call/system triggers
+// while leaving bell rows intact for office staff and keeping urgent owner
+// escalations (60-min lead reminders, failed payments, card spend, regulatory
+// notices, Twilio failures, low reviews) pushing normally.
+export const OWNER_QUIET_MUTED_PUSH_KEYS = new Set([
+  "live_call_next_step",
+  "call_commitment_overdue",
+  "customer_missed_call",
+  "unknown_missed_call",
+  "customer_voicemail_callback",
+  "sms_operational_followup",
+  "payment_succeeded",
+  "estimate_expired",
+  "review_received",
+  "low_inventory",
+  "seo_sync_failed",
+  "kb_audit_flagged",
+  "dashboard_alert",
+  "internal_admin_alert",
+  "job_complete",
+]);
+
+export function applyOwnerQuietPreset(list) {
+  return (list || []).map((pref) => (
+    OWNER_QUIET_MUTED_PUSH_KEYS.has(pref.key)
+      ? { ...pref, push_enabled: false, sound_enabled: false }
+      : pref
+  ));
+}
+
 export default function PushSettingsV2() {
   const [pushOn, setPushOn] = useState(false);
   const [prefs, setPrefs] = useState([]);
@@ -272,8 +303,21 @@ export default function PushSettingsV2() {
               Choose how you'd like to be alerted for each event type.
             </div>{" "}
           </div>{" "}
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-wrap">
             {" "}
+            {prefs.some((p) => p.ownerOnly) && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={controlsDisabled}
+                onClick={() => {
+                  setPrefs((cur) => applyOwnerQuietPreset(cur));
+                  showToast("Quiet owner preset applied — click Save to keep");
+                }}
+              >
+                Quiet owner preset
+              </Button>
+            )}{" "}
             <Button variant="secondary" size="sm" onClick={test}>
               Send test
             </Button>{" "}

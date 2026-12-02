@@ -47,4 +47,9 @@ describe("autoActionNote", () => {
     expect(autoActionNote({ classification: "spam", auto_action: "blocked_sender_trashed" }))
       .toEqual({ text: "Blocked & trashed", needsReview: false });
   });
+  it("shows Owner alerted only when a regulatory email raised an owner alert", () => {
+    expect(autoActionNote({ classification: "regulatory", auto_action: "regulatory_alerted" }))
+      .toEqual({ text: "Owner alerted", needsReview: false });
+    expect(autoActionNote({ classification: "regulatory", auto_action: null })).toBeNull();
+  });
 });

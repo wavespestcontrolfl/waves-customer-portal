@@ -454,6 +454,9 @@ async function executeAutoAction(email, classification) {
       case 'vendor_communication':
         await handleVendorComm(email);
         break;
+      case 'regulatory':
+        await handleRegulatoryEmail(email, classification);
+        break;
       default:
         // No auto-action for other categories
         break;
@@ -467,6 +470,33 @@ async function executeAutoAction(email, classification) {
     return { ok: false, error: err.message };
   }
   return { ok: true };
+}
+
+async function handleRegulatoryEmail(email, classification = {}) {
+  if (!email?.id) return;
+  if (email.auto_action === 'regulatory_alerted') return;
+  const sender = String(email.from_name || email.from_address || 'a regulatory agency').trim().slice(0, 60);
+  const subject = String(email.subject || '(no subject)').trim().slice(0, 120);
+  const summary = String(classification?.summary || '').trim().slice(0, 160);
+  const { triggerNotification } = require('../notification-triggers');
+  const result = await triggerNotification('regulatory_email_alert', {
+    emailId: email.id,
+    title: `Regulatory email from ${sender}`,
+    body: summary || subject,
+    detail: `From: ${email.from_address || sender}\nSubject: ${subject}`,
+  }, { dedupeKey: `email-regulatory:${email.id}` });
+  if (result?.retryable) {
+    throw new Error('Regulatory owner alert could not be recorded (retryable)');
+  }
+  if (!result?.bellWritten && !result?.deduped) {
+    logger.warn(`[email-actions] Regulatory alert not written for email ${email.id} (suppressed=${Boolean(result?.suppressed)}, policySilenced=${Boolean(result?.policySilenced)})`);
+    return;
+  }
+  await db('emails').where({ id: email.id }).update({
+    auto_action: 'regulatory_alerted',
+    updated_at: new Date(),
+  });
+  logger.info(`[email-actions] Raised owner-only regulatory alert for email ${email.id}`);
 }
 
 /**

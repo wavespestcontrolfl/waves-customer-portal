@@ -1,0 +1,131 @@
+'use strict';
+
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const {
+  findLargeCharges,
+  findDuplicateCharges,
+  buildDailyDigestContent,
+  runCardSpendSpikeAlerts,
+  runCardSpendDailyDigest,
+} = require('../services/card-spend-alerts');
+
+function makeDbReturning(rows) {
+  const chain = {
+    whereIn: jest.fn(() => chain),
+    where: jest.fn(() => chain),
+    orderBy: jest.fn(() => chain),
+    select: jest.fn(async () => rows),
+  };
+  return jest.fn(() => chain);
+}
+
+describe('card-spend-alerts pure detectors', () => {
+  test('findLargeCharges returns debits >= threshold and skips ignored rows', () => {
+    const rows = [
+      { id: 't1', amount: 405, account_label: 'capital-one-card-6646', description: 'SUPPLIER A' },
+      { id: 't2', amount: 249.99, account_label: 'capital-one-card-6646', description: 'SUPPLIER B' },
+      { id: 't3', amount: 250, account_label: 'capital-one-checking-3965', description: 'SUPPLIER C' },
+      { id: 't4', amount: 500, account_label: 'capital-one-card-6646', description: 'IGNORED', status: 'ignored' },
+    ];
+    expect(findLargeCharges(rows, { threshold: 250 }).map((r) => r.id)).toEqual(['t1', 't3']);
+  });
+
+  test('findDuplicateCharges catches identical same-day or next-day charges on the same account', () => {
+    const rows = [
+      { id: 'b2', account_label: 'capital-one-card-6646', txn_date: '2026-11-28', description: 'ADS7636809139', amount: 100.00 },
+      { id: 'b1', account_label: 'capital-one-card-6646', txn_date: '2026-11-28', description: 'ADS7636809139', amount: 100.00 },
+      // Below $10 minimum: ignored
+      { id: 's1', account_label: 'capital-one-card-6646', txn_date: '2026-11-28', description: 'TINY FEE', amount: 2.21 },
+      { id: 's2', account_label: 'capital-one-card-6646', txn_date: '2026-11-28', description: 'TINY FEE', amount: 2.21 },
+      // 3 days apart: not a 24h duplicate
+      { id: 'far1', account_label: 'capital-one-card-6646', txn_date: '2026-11-25', description: 'FUEL STATION', amount: 55.00 },
+      { id: 'far2', account_label: 'capital-one-card-6646', txn_date: '2026-11-28', description: 'FUEL STATION', amount: 55.00 },
+    ];
+    const pairs = findDuplicateCharges(rows);
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0].pairKey).toBe('b1:b2');
+    expect(pairs[0].amount).toBe(100);
+  });
+
+  test('buildDailyDigestContent returns null on empty list and summarizes charges largest-first', () => {
+    expect(buildDailyDigestContent([], '2026-12-01')).toBeNull();
+    const out = buildDailyDigestContent([
+      { id: '1', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'HARDWARE STORE', amount: 29.81 },
+      { id: '2', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'SUPPLY CO', amount: 405.00 },
+    ], '2026-12-01');
+    expect(out.count).toBe(2);
+    expect(out.title).toContain('$434.81');
+    expect(out.title).toContain('2 business charges');
+    expect(out.body).toContain('SUPPLY CO ($405)');
+    expect(out.detail).toContain('••6646');
+  });
+});
+
+describe('card-spend-alerts runners', () => {
+  test('skips cleanly when INVOICE_OK_ACCOUNT_LABELS is empty', async () => {
+    const trigger = jest.fn();
+    const r1 = await runCardSpendSpikeAlerts({ database: makeDbReturning([]), okLabels: new Set(), trigger });
+    const r2 = await runCardSpendDailyDigest({ database: makeDbReturning([]), okLabels: new Set(), trigger });
+    expect(r1.skipped).toBe('ok_labels_unset');
+    expect(r2.skipped).toBe('ok_labels_unset');
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
+  test('runCardSpendSpikeAlerts fires keyed card_spend_alert for large and duplicate debits', async () => {
+    const rows = [
+      { id: 'tx-big', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'CHEMICAL SUPPLY', amount: 310.50 },
+      { id: 'tx-d1', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'AD NETWORK', amount: 100.00 },
+      { id: 'tx-d2', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'AD NETWORK', amount: 100.00 },
+    ];
+    const trigger = jest.fn(async () => ({ bellWritten: true }));
+    const res = await runCardSpendSpikeAlerts({
+      database: makeDbReturning(rows),
+      now: new Date('2026-12-01T18:00:00Z'),
+      okLabels: new Set(['capital-one-card-6646']),
+      threshold: 250,
+      trigger,
+    });
+    expect(res).toMatchObject({ scanned: 3, large: 1, duplicates: 1, alertedLarge: 1, alertedDuplicates: 1 });
+    expect(trigger).toHaveBeenCalledWith(
+      'card_spend_alert',
+      expect.objectContaining({ title: expect.stringContaining('$310.50'), link: '/admin/tax?tab=bankimport' }),
+      { dedupeKey: 'card-spend-large:tx-big' },
+    );
+    expect(trigger).toHaveBeenCalledWith(
+      'card_spend_alert',
+      expect.objectContaining({ title: expect.stringContaining('duplicate $100'), link: '/admin/tax?tab=bankimport' }),
+      { dedupeKey: 'card-spend-dup:tx-d1:tx-d2' },
+    );
+  });
+
+  test('runCardSpendDailyDigest stays silent when zero debits posted and fires once per ET day when present', async () => {
+    const trigger = jest.fn(async () => ({ bellWritten: true }));
+    const emptyRes = await runCardSpendDailyDigest({
+      database: makeDbReturning([]),
+      now: new Date('2026-12-01T23:00:00Z'),
+      okLabels: new Set(['capital-one-card-6646']),
+      trigger,
+    });
+    expect(emptyRes.skipped).toBe('no_charges');
+    expect(trigger).not.toHaveBeenCalled();
+
+    const rows = [
+      { id: 'tx-1', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'FUEL DEPOT', amount: 64.20 },
+      { id: 'tx-ignored', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'IGNORED', amount: 999.00, status: 'ignored' },
+    ];
+    const sentRes = await runCardSpendDailyDigest({
+      database: makeDbReturning(rows),
+      now: new Date('2026-12-01T23:00:00Z'), // 6:00 PM EST on 2026-12-01
+      okLabels: new Set(['capital-one-card-6646']),
+      trigger,
+    });
+    expect(sentRes).toMatchObject({ count: 1, sent: true });
+    expect(trigger).toHaveBeenCalledWith(
+      'card_spend_daily_digest',
+      expect.objectContaining({ title: expect.stringContaining('$64.20'), link: '/admin/tax?tab=bankimport' }),
+      { dedupeKey: 'card-spend-digest:2026-12-01' },
+    );
+  });
+});

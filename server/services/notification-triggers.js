@@ -977,6 +977,52 @@ const TRIGGER_REGISTRY = {
       };
     },
   },
+  // Owner ruling 2026-12-01 ("build all", Waves Admin Control Tower):
+  // Owner-only business card spend alerts (Plaid-staged Spark 6646 + Business Debit 3965)
+  // and instant regulatory/government email alerts. `ownerOnly: true` enforces fail-closed
+  // owner-only delivery in triggerNotification, admin-push preferences, and bell feeds.
+  card_spend_alert: {
+    label: 'Business card spend alert',
+    category: 'billing',
+    priority: 'high',
+    group: 'Payments',
+    ownerOnly: true,
+    rule: { area: 'Billing', severity: 'needs-you', who: 'person', expiryDays: 30 },
+    build: (p) => ({
+      title: p.title || 'Billing — unusual business card charge',
+      body: p.body || 'Review recent business card charges in Bank Import.',
+      ...(p.detail ? { detail: p.detail } : {}),
+      link: p.link || '/admin/tax?tab=bankimport',
+    }),
+  },
+  card_spend_daily_digest: {
+    label: 'Daily business card summary',
+    category: 'billing',
+    priority: 'normal',
+    group: 'Payments',
+    ownerOnly: true,
+    rule: { area: 'Billing', severity: 'fyi', who: 'person', expiryDays: 7 },
+    build: (p) => ({
+      title: p.title || 'Billing — daily business card summary',
+      body: p.body || 'Review today’s business card charges in Bank Import.',
+      ...(p.detail ? { detail: p.detail } : {}),
+      link: p.link || '/admin/tax?tab=bankimport',
+    }),
+  },
+  regulatory_email_alert: {
+    label: 'Regulatory or government email',
+    category: 'email_alert',
+    priority: 'high',
+    group: 'Communication',
+    ownerOnly: true,
+    rule: { area: 'Comms', severity: 'needs-you', who: 'person', expiryDays: 30 },
+    build: (p) => ({
+      title: p.title || 'Regulatory or government email received',
+      body: p.body || 'A regulatory or government email arrived in the business inbox.',
+      ...(p.detail ? { detail: p.detail } : {}),
+      link: p.emailId ? `/admin/email?id=${encodeURIComponent(p.emailId)}` : '/admin/email',
+    }),
+  },
   payment_succeeded: {
     label: 'Payment received',
     category: 'payment',
@@ -1632,8 +1678,12 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       // explicit documentation on owner-only triggers; techVisible is the
       // operative flag for both push recipients and bell visibility.
       // adminOnly: a caller that sends the owner a banner (bell-banners.js) skips technicians even for a techVisible type.
-      if (!trigger.techVisible || adminOnly) recipientQuery = recipientQuery.where({ role: 'admin' });
-      activeAdmins = await recipientQuery.select('id', 'role');
+      if (!trigger.techVisible || adminOnly || trigger.ownerOnly) recipientQuery = recipientQuery.where({ role: 'admin' });
+      activeAdmins = await recipientQuery.select('id', 'role', ...(trigger.ownerOnly ? ['email'] : []));
+      if (trigger.ownerOnly) {
+        const { isFullAccessEmail } = require('./intelligence-bar/ib-access');
+        activeAdmins = activeAdmins.filter((u) => u.role === 'admin' && isFullAccessEmail(u.email));
+      }
       // onlyUserIds: a banner meant for named users (the owner's open-visit nudge) reaches only them; null = everyone.
       if (Array.isArray(onlyUserIds)) {
         const wanted = new Set(onlyUserIds.map(String));
@@ -1722,7 +1772,14 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // The one bell write, shared by a ring (the loop below) and a rescued Claude fault (writeRescuedFault): the
     // registry's built row under the given metadata, with the caller's dedupe and refresh options.
     // The labels the type's rule declares sit under the built alert's own fields (which win).
-    const bellMetadata = { ...registryLabels(trigger), ...(built.alert || {}), triggerKey, priority: trigger.priority, payload: safePayload };
+    const bellMetadata = {
+      ...registryLabels(trigger),
+      ...(built.alert || {}),
+      triggerKey,
+      priority: trigger.priority,
+      payload: safePayload,
+      ...(trigger.ownerOnly ? { ownerOnly: true } : {}),
+    };
     const writeBell = (metadata) => NotificationService.notifyAdmin(
       trigger.category,
       built.title,
@@ -2226,7 +2283,12 @@ function bellWanted(trigger, recipients, prefs) {
 
 function listTriggers() {
   return Object.entries(TRIGGER_REGISTRY).map(([key, t]) => ({
-    key, label: t.label, group: t.group, priority: t.priority, quietByDefault: t.quietByDefault === true,
+    key,
+    label: t.label,
+    group: t.group,
+    priority: t.priority,
+    quietByDefault: t.quietByDefault === true,
+    ...(t.ownerOnly ? { ownerOnly: true } : {}),
   }));
 }
 

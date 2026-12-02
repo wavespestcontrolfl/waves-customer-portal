@@ -271,7 +271,8 @@ export function EmailInbox({ active, mailbox, editor }) {
   const backToInbox = () => mailbox.closeEmail(mailbox.selectedEmail.id, true);
   const filters = [
     { key: "all", label: "All", count: counts.total }, { key: "unread", label: "Unread", count: counts.unread },
-    { key: "starred", label: "Starred", count: counts.starred }, { key: "leads", label: "Leads" },
+    { key: "starred", label: "Starred", count: counts.starred }, { key: "business", label: "Business & Billing", count: counts.business },
+    { key: "leads", label: "Leads" },
     { key: "invoices", label: "Invoices" }, { key: "customer", label: "Customer" },
     { key: "complaints", label: "Complaints" }, { key: "vendor", label: "Vendor", count: counts.vendor },
     { key: "quarantine", label: "Spam Hold", count: counts.quarantined },
