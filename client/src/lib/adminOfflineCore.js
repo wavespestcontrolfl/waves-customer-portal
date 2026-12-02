@@ -114,14 +114,31 @@ const STOP_FIELD_MAP = [
   ['estimatedDuration', ['estimatedDuration', 'estimated_duration']],
 ];
 
+function sanitizePropertyAlert(alert) {
+  if (typeof alert === 'string') return alert;
+  if (!alert || typeof alert !== 'object' || typeof alert.text !== 'string') return null;
+  return {
+    type: alert.type || null,
+    text: alert.text,
+    severity: alert.severity || null,
+    neighborhoodEntryId: alert.neighborhoodEntryId || null,
+    neighborhoodEntryCode: alert.neighborhoodEntryCode || null,
+    reportedWrong: alert.reportedWrong === true,
+  };
+}
+
 // Keep only per-stop schedule fields needed for offline display and that stop's
-// own gate/access code — never unrelated directory tables or secrets.
+// own gate/access alerts (propertyAlerts, read by accessLinesOf) — never
+// unrelated directory tables or secrets.
 function sanitizeStop(stop) {
   if (!stop || typeof stop !== 'object' || !stop.id) return null;
   const clean = {
     id: stop.id,
     status: stop.status || 'pending',
     statusLog: Array.isArray(stop.statusLog) ? stop.statusLog : [],
+    propertyAlerts: Array.isArray(stop.propertyAlerts)
+      ? stop.propertyAlerts.map(sanitizePropertyAlert).filter(Boolean)
+      : [],
   };
   for (const [target, sources] of STOP_FIELD_MAP) {
     clean[target] = pickFirst(stop, sources, null);

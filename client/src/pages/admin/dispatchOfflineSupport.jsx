@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { getAdminAuthToken, getAdminUser } from '../../lib/adminAuth';
+import { getAdminAuthToken, getAdminUser, getStaffDeviceDataEpoch } from '../../lib/adminAuth';
 import {
   SCHEDULE_FETCH_TIMEOUT_MS,
   formatOfflineSnapshotTime,
@@ -39,10 +39,24 @@ function overlayQueuedOnSite(scheduleData, { staffId, date }) {
   return { ...scheduleData, services, techSummary };
 }
 
+function isSameActiveStaffSession({ startToken, startEpoch, staffId, role }) {
+  if (!startToken || getStaffDeviceDataEpoch() !== startEpoch) return false;
+  if (getAdminAuthToken() !== startToken) return false;
+  const currentUser = getAdminUser();
+  if (!currentUser?.id || String(currentUser.id) !== String(staffId)) return false;
+  if (role && currentUser.role && currentUser.role !== role) return false;
+  return true;
+}
+
 // Wraps Schedule's live load with a bounded timeout so dead-zone cellular never
 // holds Schedule on a spinner forever, saving today/tomorrow stops + per-stop
-// gate codes on success and falling back to the cached snapshot on network loss.
+// gate alerts on success and falling back to the cached snapshot on network loss.
+// Bound to the initiating staff session so late responses after sign-out,
+// account switches, or 401/MFA device-data clears never recreate cached stops.
 export async function fetchScheduleWithOfflineFallback({ date, staffId, role, loadLive }) {
+  const startToken = getAdminAuthToken();
+  const startEpoch = getStaffDeviceDataEpoch();
+  const sessionCheck = () => isSameActiveStaffSession({ startToken, startEpoch, staffId, role });
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   let timer = null;
   const timeoutPromise = new Promise((_, reject) => {
@@ -56,13 +70,20 @@ export async function fetchScheduleWithOfflineFallback({ date, staffId, role, lo
       loadLive(controller ? { signal: controller.signal } : undefined),
       timeoutPromise,
     ]);
+    if (!sessionCheck()) {
+      return { scheduleData: null, products: null, offlineSnapshotAt: null, sessionEnded: true };
+    }
     saveOfflineScheduleSnapshot({ staffId, role, date, scheduleData });
     return {
       scheduleData: overlayQueuedOnSite(scheduleData, { staffId, date }),
       products: catalogData?.products || [],
       offlineSnapshotAt: null,
+      sessionEnded: false,
     };
   } catch (err) {
+    if (!sessionCheck()) {
+      return { scheduleData: null, products: null, offlineSnapshotAt: null, sessionEnded: true };
+    }
     if (err?.status === undefined && isOfflineNetworkError(err)) {
       const cached = loadOfflineScheduleSnapshot({ staffId, role, date });
       if (cached) {
@@ -70,6 +91,7 @@ export async function fetchScheduleWithOfflineFallback({ date, staffId, role, lo
           scheduleData: overlayQueuedOnSite(cached.data, { staffId, date }),
           products: null,
           offlineSnapshotAt: cached.savedAt,
+          sessionEnded: false,
         };
       }
     }

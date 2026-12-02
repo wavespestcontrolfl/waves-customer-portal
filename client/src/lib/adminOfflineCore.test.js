@@ -22,6 +22,7 @@ import {
   saveOfflineScheduleSnapshot,
 } from './adminOfflineCore';
 import { isFieldPath, isOfflineCorePath } from './adminBookmarkMeta';
+import { accessLinesOf } from './schedule-access';
 
 function makeJwt(expSec, sig = 'sig-offline') {
   const encode = (v) => btoa(JSON.stringify(v)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
@@ -94,12 +95,44 @@ describe('adminOfflineCore schedule cache, quote notes, hard blocks, and logout 
     const scheduleData = {
       date: today,
       services: [
-        { id: 'svc-1', technicianId: 'tech-1', customerName: 'Stop One', gateCode: '#1234', status: 'pending' },
-        { id: 'svc-2', technicianId: 'tech-2', customerName: 'Other Tech Stop', gateCode: '#9999', status: 'pending' },
+        {
+          id: 'svc-1',
+          technicianId: 'tech-1',
+          customerName: 'Stop One',
+          status: 'pending',
+          propertyAlerts: [
+            {
+              type: 'gate',
+              text: 'Gate: #1234 (neighborhood)',
+              neighborhoodEntryId: 'ng-1',
+              neighborhoodEntryCode: '#1234',
+              reportedWrong: false,
+            },
+          ],
+        },
+        {
+          id: 'svc-2',
+          technicianId: 'tech-2',
+          customerName: 'Other Tech Stop',
+          status: 'pending',
+          propertyAlerts: [{ type: 'gate', text: 'Gate: #9999' }],
+        },
       ],
       techSummary: [
-        { id: 'tech-1', name: 'Tech One', services: [{ id: 'svc-1', technicianId: 'tech-1', gateCode: '#1234' }] },
-        { id: 'tech-2', name: 'Tech Two', services: [{ id: 'svc-2', technicianId: 'tech-2', gateCode: '#9999' }] },
+        {
+          id: 'tech-1',
+          name: 'Tech One',
+          services: [{
+            id: 'svc-1',
+            technicianId: 'tech-1',
+            propertyAlerts: [{ type: 'gate', text: 'Gate: #1234 (neighborhood)' }],
+          }],
+        },
+        {
+          id: 'tech-2',
+          name: 'Tech Two',
+          services: [{ id: 'svc-2', technicianId: 'tech-2', propertyAlerts: [{ type: 'gate', text: 'Gate: #9999' }] }],
+        },
       ],
       allGateCodesDirectory: [{ address: 'Unrelated Street', code: '#0000' }],
     };
@@ -129,7 +162,9 @@ describe('adminOfflineCore schedule cache, quote notes, hard blocks, and logout 
 
     const loaded = loadOfflineScheduleSnapshot({ staffId: 'tech-1', role: 'technician', date: today, now: now + 60_000 });
     expect(loaded.data.services).toHaveLength(1);
-    expect(loaded.data.services[0].gateCode).toBe('#1234');
+    const accessLines = accessLinesOf(loaded.data.services[0]);
+    expect(accessLines).toHaveLength(1);
+    expect(accessLines[0]).toMatchObject({ label: 'Gate', value: '#1234', neighborhood: true, entryId: 'ng-1' });
 
     // Another staff user cannot read tech-1's cache.
     expect(loadOfflineScheduleSnapshot({ staffId: 'tech-2', role: 'technician', date: today, now })).toBeNull();

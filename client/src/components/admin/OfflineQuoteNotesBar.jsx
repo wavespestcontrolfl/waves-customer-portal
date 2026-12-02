@@ -29,7 +29,7 @@ function selectedServiceLabels(form) {
 export default function OfflineQuoteNotesBar({
   editEstimateId,
   form,
-  setForm,
+  onLoadNote,
   pendingAutoLookupRef,
 }) {
   const offline = useOfflineStatus();
@@ -70,15 +70,17 @@ export default function OfflineQuoteNotesBar({
     if (note.address && pendingAutoLookupRef && !offline) {
       pendingAutoLookupRef.current = String(note.address).trim();
     }
-    setForm((current) => ({
-      ...current,
-      customerName: note.customerName || current.customerName,
-      customerPhone: note.customerPhone || current.customerPhone,
-      customerEmail: note.customerEmail || current.customerEmail,
-      address: note.address || current.address,
-      notes: note.notes || current.notes,
+    // Always load through a full blank-quote reset so prior customerId/leadId/
+    // propertyId, linked-customer state, and missing contact fields never leak
+    // from another customer onto this offline note.
+    onLoadNote?.({
+      customerName: note.customerName || '',
+      customerPhone: note.customerPhone || '',
+      customerEmail: note.customerEmail || '',
+      address: note.address || '',
+      notes: note.notes || '',
       ...servicePatch,
-    }));
+    });
     setStatusMessage('Loaded offline note into quote form. Run Generate Estimate online to price.');
   };
 

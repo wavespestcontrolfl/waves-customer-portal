@@ -913,7 +913,7 @@ export default function DispatchPageV2({
       setError(null);
     }
     try {
-      const { scheduleData, products: loadedProducts, offlineSnapshotAt: snapshotAt } = await fetchScheduleWithOfflineFallback({
+      const { scheduleData, products: loadedProducts, offlineSnapshotAt: snapshotAt, sessionEnded } = await fetchScheduleWithOfflineFallback({
         date: d,
         staffId: dispatchStaffRef.current.staffId,
         role: dispatchStaffRef.current.role,
@@ -922,6 +922,7 @@ export default function DispatchPageV2({
           adminFetch("/admin/dispatch/products/catalog"),
         ]),
       });
+      if (sessionEnded) return null;
       if (isCurrent()) {
         setData(scheduleData);
         if (loadedProducts) setProducts(loadedProducts);

@@ -2794,6 +2794,14 @@ export default function EstimateToolViewV2({
   formRef.current = form;
   const dirty = JSON.stringify(form) !== savedFormRef.current;
   const skipNextEstimateConfirmRef = useRef(false);
+  const resetBlankEstimate = (overrides) => {
+    const base = buildDefaultEstimateForm();
+    const nextForm = Object.assign({}, base, overrides);
+    skipNextEstimateConfirmRef.current = true;
+    nextEstimate();
+    setForm(nextForm);
+    savedFormRef.current = JSON.stringify(base);
+  };
   const { restoredAt, clearSavedDraft, discardSavedDraft } = useQuoteDraftAutosave({
     editEstimateId,
     editMode,
@@ -2813,13 +2821,7 @@ export default function EstimateToolViewV2({
     setLinkedLead,
     pickedContactRef,
     pendingAutoLookupRef,
-    resetBlankForm: () => {
-      const blank = buildDefaultEstimateForm();
-      skipNextEstimateConfirmRef.current = true;
-      nextEstimate();
-      setForm(blank);
-      savedFormRef.current = JSON.stringify(blank);
-    },
+    resetBlankForm: () => resetBlankEstimate(),
   });
   const { lastMutation } = useIntelligenceBarActions();
   // PostgreSQL returns canonical lowercase UUIDs; the route may carry uppercase.
@@ -6520,7 +6522,7 @@ export default function EstimateToolViewV2({
             <OfflineQuoteNotesBar
               editEstimateId={editEstimateId}
               form={form}
-              setForm={setForm}
+              onLoadNote={resetBlankEstimate}
               pendingAutoLookupRef={pendingAutoLookupRef}
             />
             {/* Customer Lookup */}

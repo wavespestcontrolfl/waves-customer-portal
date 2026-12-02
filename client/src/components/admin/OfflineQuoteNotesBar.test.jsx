@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import OfflineQuoteNotesBar from './OfflineQuoteNotesBar';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { blockOfflineEnRoute, fetchScheduleWithOfflineFallback } from '../../pages/admin/dispatchOfflineSupport';
-import { etDateString } from '../../lib/adminAuth';
+import { ADMIN_OFFLINE_SCHEDULE_CACHE_KEY, clearStaffDeviceData, etDateString } from '../../lib/adminAuth';
 import { saveOfflineScheduleSnapshot } from '../../lib/adminOfflineCore';
+import { accessLinesOf } from '../../lib/schedule-access';
 import { adminFetch } from '../../utils/admin-fetch';
 
 vi.mock('../../utils/admin-fetch', () => ({
@@ -42,9 +43,9 @@ afterEach(() => {
 });
 
 describe('OfflineQuoteNotesBar', () => {
-  it('captures customer notes offline with zero price math and loads them back into the form', () => {
+  it('captures customer notes offline with zero price math and loads them through a full blank-quote reset', () => {
     setNavigatorOnline(false);
-    const setForm = vi.fn();
+    const onLoadNote = vi.fn();
     const pendingAutoLookupRef = { current: '' };
 
     render(
@@ -52,13 +53,13 @@ describe('OfflineQuoteNotesBar', () => {
         form={{
           customerName: 'Sam Neighbor',
           customerPhone: '941-555-0188',
-          customerEmail: 'sam@example.invalid',
+          customerEmail: '',
           address: '220 Oak Rd, Bradenton, FL 34203',
           svcPest: true,
           svcMosquito: true,
           notes: 'Gate on left side',
         }}
-        setForm={setForm}
+        onLoadNote={onLoadNote}
         pendingAutoLookupRef={pendingAutoLookupRef}
       />,
     );
@@ -69,11 +70,11 @@ describe('OfflineQuoteNotesBar', () => {
     expect(screen.getByTestId('offline-quote-note-row')).toHaveTextContent('General Pest, Mosquito');
 
     fireEvent.click(screen.getByRole('button', { name: 'Load into quote' }));
-    expect(setForm).toHaveBeenCalledTimes(1);
-    const updater = setForm.mock.calls[0][0];
-    const next = updater({ customerName: '', address: '', svcPest: false, svcMosquito: false, notes: '' });
-    expect(next).toMatchObject({
+    expect(onLoadNote).toHaveBeenCalledTimes(1);
+    expect(onLoadNote).toHaveBeenCalledWith({
       customerName: 'Sam Neighbor',
+      customerPhone: '941-555-0188',
+      customerEmail: '',
       address: '220 Oak Rd, Bradenton, FL 34203',
       svcPest: true,
       svcMosquito: true,
@@ -110,7 +111,7 @@ describe('Offline Core Mode hard blocks and schedule snapshot fallback', () => {
     expect(screen.getByRole('button', { name: /Invoice/i })).toBeDisabled();
   });
 
-  it('falls back to cached today schedule stops and gate codes on network failure', async () => {
+  it('falls back to cached today schedule stops and propertyAlerts gate codes on network failure', async () => {
     const today = etDateString(Date.now());
     saveOfflineScheduleSnapshot({
       staffId: 'admin-1',
@@ -118,7 +119,12 @@ describe('Offline Core Mode hard blocks and schedule snapshot fallback', () => {
       date: today,
       scheduleData: {
         date: today,
-        services: [{ id: 'stop-1', customerName: 'Cached Stop', gateCode: '#2468', status: 'pending' }],
+        services: [{
+          id: 'stop-1',
+          customerName: 'Cached Stop',
+          status: 'pending',
+          propertyAlerts: [{ type: 'gate', text: 'Gate: #2468' }],
+        }],
         techSummary: [],
       },
     });
@@ -135,6 +141,30 @@ describe('Offline Core Mode hard blocks and schedule snapshot fallback', () => {
       ]),
     });
     expect(res.offlineSnapshotAt).toBeTruthy();
-    expect(res.scheduleData.services[0]).toMatchObject({ id: 'stop-1', gateCode: '#2468' });
+    expect(accessLinesOf(res.scheduleData.services[0])).toMatchObject([{ label: 'Gate', value: '#2468' }]);
+  });
+
+  it('rejects late schedule snapshot writes if the staff session clears or signs out while in flight', async () => {
+    const today = etDateString(Date.now());
+    let release;
+    const pending = new Promise((resolve) => { release = resolve; });
+
+    const run = fetchScheduleWithOfflineFallback({
+      date: today,
+      staffId: 'admin-1',
+      role: 'admin',
+      loadLive: () => pending,
+    });
+
+    // Simulate MFA/401 clearStaffDeviceData() even while token stays in storage.
+    clearStaffDeviceData();
+    release([
+      { date: today, services: [{ id: 'stop-late', customerName: 'Private Stop' }], techSummary: [] },
+      { products: [] },
+    ]);
+
+    const res = await run;
+    expect(res.sessionEnded).toBe(true);
+    expect(localStorage.getItem(ADMIN_OFFLINE_SCHEDULE_CACHE_KEY)).toBeNull();
   });
 });

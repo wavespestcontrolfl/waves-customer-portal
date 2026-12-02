@@ -38,7 +38,14 @@ const STAFF_DEVICE_KEY_PREFIXES = [
   ADMIN_OFFLINE_QUOTE_NOTES_PREFIX,
 ];
 
+let staffDeviceDataEpoch = 0;
+
+export function getStaffDeviceDataEpoch() {
+  return staffDeviceDataEpoch;
+}
+
 export function clearStaffDeviceData() {
+  staffDeviceDataEpoch += 1;
   // Waves Admin (the iOS staff app): this iPhone stops getting staff alerts.
   void releaseInAppPush();
   for (const key of [
