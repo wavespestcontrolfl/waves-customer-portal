@@ -42,6 +42,16 @@ const { composeRelaySegment } = require('./voice-agent/relay-transfer');
 const { TRANSCRIPTION_PROVIDER: RELAY_TRANSCRIPTION_PROVIDER } = require('./voice-agent/relay-transcript');
 // Stored on call_log.transcription_provider when the live text is the transcript (no recording).
 const LIVE_TRANSCRIPTION_PROVIDER = 'twilio_realtime';
+const MARIN_POST_PROCESS_LOOKBACK_HOURS = 48;
+// GATE_CALL_MARIN_POST_PROCESS (owner 2026-12-01 "go fixes"): read at call time via
+// callMarinPostProcessLive(), falling back to isEnabled('callMarinPostProcess') for
+// tests that mock feature-gates with isEnabled only.
+function callMarinPostProcessEnabled() {
+  const featureGates = require('../config/feature-gates');
+  return typeof featureGates.callMarinPostProcessLive === 'function'
+    ? featureGates.callMarinPostProcessLive() === true
+    : featureGates.isEnabled?.('callMarinPostProcess') === true;
+}
 // The live text stands in only once no recording is coming: an inbound call Twilio reported completed that ended at
 // least the unrecorded-call watchdog's grace ago (Twilio posts recording-status shortly after the call ends, and the
 // watchdog calls a call unrecorded at the same point). Before that a pass (the admin process button, the sweep) leaves
@@ -4812,6 +4822,7 @@ const reclaimableClaim = (quietMinutes) => "("
 // The sandbox exclusion stays at the query site: a call's source never
 // changes, so the claim has nothing to re-check there.
 function whereSweepCandidate(qb) {
+  const marinEnabled = callMarinPostProcessEnabled();
   return qb
     .where(function () {
       this.where(function () {
@@ -4850,6 +4861,26 @@ function whereSweepCandidate(qb) {
               .orWhereRaw(stampedDeadClaim);
           });
       });
+      if (marinEnabled) {
+        // Completed GPT-Live Marin calls write a scrubbed conversation_relay transcript
+        // with no recording_url; after the 10-min settle window (so any WS-drop
+        // voicemail fallback receives its recording first), admit them for V2
+        // extraction, draft creation, and episode reconciliation ($0 transcription).
+        // Bounded to recent calls (48h) so flipping the gate never backfills
+        // weeks of historical Marin calls.
+        this.orWhere(function marinTranscriptBackstop() {
+          this.where('answered_by', 'ai_agent')
+            .where(function noRecordingYet() {
+              this.whereNull('recording_url').orWhere('recording_url', '');
+            })
+            .where('transcription_provider', RELAY_TRANSCRIPTION_PROVIDER)
+            .whereNotNull('transcription')
+            .whereRaw('LENGTH(TRIM(transcription)) >= 20')
+            .where('status', 'completed')
+            .whereRaw("NULLIF(TRIM(COALESCE(metadata->'gpt_live'->>'close_reason', '')), '') IS NOT NULL")
+            .andWhere('created_at', '>', db.raw(`NOW() - INTERVAL '${MARIN_POST_PROCESS_LOOKBACK_HOURS} hours'`));
+        });
+      }
     })
     .where(function () {
       this.where(function () {
@@ -4906,6 +4937,13 @@ function whereSweepCandidate(qb) {
         // Quarantined rows already proved they carry real content (a card
         // readback was heard) — never duration-filter them out.
         .orWhereRaw("(transcription_metadata::jsonb ->> 'pan_detected') = 'true'");
+      if (marinEnabled) {
+        this.orWhere(function marinDurationOk() {
+          this.where('answered_by', 'ai_agent')
+            .where('transcription_provider', RELAY_TRANSCRIPTION_PROVIDER)
+            .whereRaw('COALESCE(duration_seconds, 0) > 10');
+        });
+      }
     });
 }
 
@@ -6162,6 +6200,13 @@ function parseStampedLeadLink(call) {
       via: md.lead_link_via === 'phone' || md.lead_link_via === 'email' ? md.lead_link_via : null,
     };
   } catch { return { leadId: null, via: null }; }
+}
+
+function parseRelayLeadId(call) {
+  try {
+    const md = typeof call?.metadata === 'string' ? JSON.parse(call.metadata) : (call?.metadata || {});
+    return md?.relay_lead_id ? String(md.relay_lead_id) : null;
+  } catch { return null; }
 }
 
 // Decides whether THIS pass writes the durable call→lead stamp
@@ -12281,6 +12326,9 @@ const CallRecordingProcessor = {
         logger.warn(`[call-proc] ${maskSid(callSid)}: recording changed between load and claim (${maskSid(before)} → ${maskSid(call.recording_sid)}) — processing the current one`);
       }
     }
+    const isMarinTranscriptOnlyCall = call.answered_by === 'ai_agent'
+      && !call.recording_url
+      && call.transcription_provider === RELAY_TRANSCRIPTION_PROVIDER;
     // A customer link set by a PERSON (admin relink/unlink — metadata.
     // customer_link_override) outranks everything this pass would resolve
     // from the transcript: it seeds the pre-linked customer, the phantom
@@ -12931,6 +12979,41 @@ const CallRecordingProcessor = {
         if (!wrote) return abandonToPeer('the relay-only transcript write');
         relayPending = true;
       }
+    }
+
+    // GATE_CALL_MARIN_POST_PROCESS (owner 2026-12-01 "go fixes"): a completed
+    // Marin GPT-Live call already wrote a scrubbed conversation_relay transcript on
+    // call_log without any recording_url. Reuse it with $0 transcription spend.
+    if (!transcription && !hadRecording && !call.recording_url
+      && callMarinPostProcessEnabled()
+      && isMarinTranscriptOnlyCall
+      && call.transcription_provider === RELAY_TRANSCRIPTION_PROVIDER
+      && isUsableFallback(call.transcription)) {
+      const marinScrub = scrubPansDetailed(call.transcription);
+      transcription = marinScrub.text;
+      stageTimings.transcription_ms = 0;
+      stageTimings.marin_transcript_reused = true;
+      transcriptionProvenance = {
+        provider: RELAY_TRANSCRIPTION_PROVIDER,
+        model: call.transcription_model || null,
+        metadata: {
+          source: 'marin_post_process',
+          transcript_chars: transcription.length,
+          ...(marinScrub.count > 0 ? { pan_detected: true, pan_count: marinScrub.count } : {}),
+        },
+      };
+      if (marinScrub.count > 0) {
+        const wroteMarinScrub = await db('call_log')
+          .where({ id: call.id })
+          .where('processing_token', procToken)
+          .update({
+            transcription,
+            transcription_metadata: transcriptionMetadataWrite(transcriptionProvenance.metadata),
+            updated_at: new Date(),
+          });
+        if (!wroteMarinScrub) return abandonToPeer('the Marin scrubbed transcript write');
+      }
+      logger.info(`[call-proc] Reusing Marin voice_relay transcript for ${maskSid(callSid)} (${transcription.length} chars, 0ms transcription)`);
     }
 
     // GATE_LIVE_CALL_BACKUP_TRANSCRIPT: an answered call with NO recording keeps its live text as the
@@ -16026,12 +16109,14 @@ const CallRecordingProcessor = {
             }
           }
 
-          newsletterCandidate = {
-            customerId,
-            email: extracted.email,
-            firstName: capitalizeName(extracted.first_name),
-            lastName: extracted.last_name ? capitalizeName(extracted.last_name) : null,
-          };
+          if (!isMarinTranscriptOnlyCall) {
+            newsletterCandidate = {
+              customerId,
+              email: extracted.email,
+              firstName: capitalizeName(extracted.first_name),
+              lastName: extracted.last_name ? capitalizeName(extracted.last_name) : null,
+            };
+          }
         } catch (err) {
           logger.error(`[call-proc] Customer creation failed: ${err.message}`);
         }
@@ -17972,6 +18057,7 @@ const CallRecordingProcessor = {
     // that read the stamp keep associating this call with a lead a prior
     // attempt chose (audit P1 r22).
     const { leadId: priorStampedLeadId, via: priorStampedLeadVia } = parseStampedLeadLink(call);
+    const relayLeadId = isMarinTranscriptOnlyCall ? parseRelayLeadId(call) : null;
     // Linkage completion flag: once this call's flow involves a reused lead
     // or a prior stamp, it must EXIT with its linkage settled (stamped,
     // re-pointed, or cleared by the maintenance block). A throw anywhere
@@ -18014,8 +18100,8 @@ const CallRecordingProcessor = {
           firstName: extracted.first_name || null,
           lastName: extracted.last_name || null,
           callSid: call.twilio_call_sid || null,
-          stampedLeadId: priorStampedLeadId,
-          stampedLeadVia: priorStampedLeadVia,
+          stampedLeadId: priorStampedLeadId || relayLeadId,
+          stampedLeadVia: priorStampedLeadId ? priorStampedLeadVia : null,
           ...sameCallEligibility,
         });
         // Same-call reuse (a retry found the lead THIS call's earlier attempt
@@ -19675,7 +19761,7 @@ const CallRecordingProcessor = {
         // template kill switch) live in the service. Best-effort: a text-back
         // failure must never break call processing or the lead that was just
         // created.
-        if (voicemailLeadPath && leadId) {
+        if (!isMarinTranscriptOnlyCall && voicemailLeadPath && leadId) {
           // Immediately before an outbound TEXT TO A CUSTOMER: the nearest
           // gate is thousands of lines and several awaits back, and a
           // duplicate text is the least recoverable thing this pass can do
@@ -20584,6 +20670,15 @@ const CallRecordingProcessor = {
         skippedReason: 'v2_routing_blocked',
       };
       logger.info(`[call-proc] Appointment blocked by v2 routing gate for ${callSid}`);
+    } else if (isMarinTranscriptOnlyCall) {
+      appointmentResult = {
+        service: extracted.matched_service || extracted.requested_service || null,
+        dateTime: extracted.preferred_date_time || null,
+        scheduleCreated: false,
+        smsSent: false,
+        skippedReason: 'marin_live_handles_booking',
+      };
+      logger.info(`[call-proc] Skipping post-call auto-booking for Marin AI call ${maskSid(callSid)} (Marin handles live booking; avoiding double-booking)`);
     } else if (extracted.appointment_confirmed && extracted.preferred_date_time && customerId && hasSpecificTime && canCreateAppointmentFromCall
       && legacyGeoVeto) {
       // Geographic hard veto (owner ruling 2026-09-30, DeSoto is not served):
@@ -23973,7 +24068,7 @@ const CallRecordingProcessor = {
           // Neither card-request path runs for a dispute-held reuse: no
           // "secure your appointment" link and no auto-secure while the
           // address is unresolved (codex r11 P1).
-          if (scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview && !v2SmsBlocked && !holdImpliedSmsLeg) {
+          if (!isMarinTranscriptOnlyCall && scheduledServiceId && !disputeHeldReuse && !pendingOfficeReview && !v2SmsBlocked && !holdImpliedSmsLeg) {
             // Durable clearance record (codex #3234 r3): this exact guard IS
             // the call-level SMS clearance decision, and nothing else
             // persists it — the pre-visit card backstop keys on this stamp
@@ -24060,6 +24155,16 @@ const CallRecordingProcessor = {
           } else if (scheduledServiceId && v2SmsBlocked && v2EmailBlocked) {
             logger.info(`[call-proc] Skipping confirmation for ${callSid}: v2 TCPA gate blocked (SMS + email)`);
             appointmentResult = { ...(appointmentResult || {}), scheduledServiceId, smsSent: false, smsBlockedReason: 'v2_tcpa_gate' };
+          } else if (scheduledServiceId && isMarinTranscriptOnlyCall) {
+            logger.info(`[call-proc] Skipping confirmation for Marin AI call ${maskSid(callSid)} (post-call zero-comms mode)`);
+            appointmentResult = {
+              ...(appointmentResult || {}),
+              scheduledServiceId,
+              smsSent: false,
+              smsSkippedReason: 'marin_post_process_no_comms',
+              scheduledDate: scheduledDateForLog,
+              windowStart: windowStartForLog,
+            };
           } else if (scheduledServiceId) {
             if (!scheduleWasReused) {
               // The row landed, so the v2 factory can mint the REAL
@@ -24831,7 +24936,7 @@ const CallRecordingProcessor = {
     if (CALL_EXTRACTION_V2_DRIVES_ROUTING && v2ApprovedExtraction && extracted.appointment_confirmed) {
       const bookedServiceId = appointmentResult?.scheduledServiceId || null;
       // Held bookings already opened their own reason-specific card above.
-      const heldReasons = new Set(['existing_appointment_same_date', 'ambiguous_existing_appointment', 'auto_booking_previously_cancelled', 'open_reservice_callback_exists', 'reservice_eligibility_lapsed', 'reservice_property_uncovered', 'on_file_proof_customer_mismatch', 'arranger_slot_elapsed_pre_insert', 'makeup_move_applied']);
+      const heldReasons = new Set(['existing_appointment_same_date', 'ambiguous_existing_appointment', 'auto_booking_previously_cancelled', 'open_reservice_callback_exists', 'reservice_eligibility_lapsed', 'reservice_property_uncovered', 'on_file_proof_customer_mismatch', 'arranger_slot_elapsed_pre_insert', 'makeup_move_applied', 'marin_live_handles_booking']);
       // The house-number hold has its own card only when that card actually
       // landed (a thrown insert or a lost claim holds the booking without
       // one) — otherwise the fallback card below is the call's only
@@ -24983,7 +25088,10 @@ const CallRecordingProcessor = {
     // the only thing the release paths read.
     let dripHoldRecorded = null;
     let newsletterHoldRecorded = null;
-    if (customerId && extracted.email && v2EmailBlocked) {
+    if (isMarinTranscriptOnlyCall) {
+      logger.info(`[call-proc] Skipping new_lead automation enroll for Marin AI call ${maskSid(callSid)} (post-call zero-comms mode)`);
+      beehiivResult = { skipped: 'marin_post_process_no_comms' };
+    } else if (customerId && extracted.email && v2EmailBlocked) {
       logger.info(`[call-proc] Skipping new_lead automation enroll for ${callSid}: v2 TCPA gate blocked all outbound (do_not_contact)`);
       beehiivResult = { skipped: 'v2_tcpa_gate' };
     } else if (customerId && extracted.email
@@ -25081,7 +25189,7 @@ const CallRecordingProcessor = {
     // unguarded timeline insert below is not idempotent — each replay
     // would duplicate the interaction entry, so the only throwing recovery
     // step sits ahead of it.
-    if (!newsletterCandidate && customerId && !createdCustomerFromCall
+    if (!isMarinTranscriptOnlyCall && !newsletterCandidate && customerId && !createdCustomerFromCall
         && ['extraction_failed', 'processing'].includes(call.processing_status)) {
       try {
         // ACTUAL call-creation provenance, not timestamps (Codex #3084
@@ -27302,6 +27410,8 @@ CallRecordingProcessor._test = {
   deriveStampLinkAuthority,
   parseStampedLeadId,
   parseStampedLeadLink,
+  parseRelayLeadId,
+  whereSweepCandidate,
   phoneReuseStillValidOnLockedRow,
   shouldStampCallLeadLinkage,
   snapshotStampedLeadStates,
