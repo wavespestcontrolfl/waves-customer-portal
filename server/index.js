@@ -613,9 +613,6 @@ app.use('/api/public/reservice', require('./routes/reservice-public').reserviceP
 app.use('/api/public/reschedule', require('./middleware/no-store').noStore);
 app.use('/api/public/estimates', require('./middleware/no-store').noStore);
 app.use('/api/visit-summary', require('./middleware/no-store').noStore);
-// Google Cloud Pub/Sub push webhook: stamp privacy headers before the global
-// /api limiter (429) and body parser (400/413) per docs/public-route-contracts.md.
-app.use('/api/webhooks/google-pubsub', require('./middleware/no-store').noStore);
 // Token-keyed public review routes: stamp privacy headers before the global
 // /api limiter (429) and rejectUndecodablePath (404) so bearer tokens are never cached.
 app.use('/api/rate', require('./middleware/no-store').noStore);
@@ -1106,12 +1103,6 @@ app.use('/api/leads', leadIntakeLimiter, require('./routes/lead-webhook'));
 // Bilingual AI voice agent posts captured leads here (fail-closed shared-secret
 // auth inside the route). JSON body — mounted after express.json above.
 app.use('/api/webhooks/voice-agent', require('./routes/webhooks-voice-agent'));
-// Google Cloud Pub/Sub push webhook for Gmail & GBP instant alerts (fail-closed
-// token/OIDC auth inside the route, gated by GATE_GOOGLE_PUBSUB_ALERTS).
-app.use('/api/webhooks/google-pubsub', require('./routes/webhooks-google-pubsub'));
-app.use('/api/webhooks/google-pubsub', (err, req, res, next) => (
-  require('./routes/webhooks-google-pubsub').pubsubJsonErrorHandler(err, req, res, next)
-));
 app.use('/api/reports', reportsPublicRoutes);
 app.use('/api/visit-summary', require('./routes/visit-summary-public'));
 app.use('/api/admin/inventory', adminInventoryRoutes);

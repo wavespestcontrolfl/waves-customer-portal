@@ -24,18 +24,29 @@ const EXACT_OPT_IN = new Set([
 ]);
 
 const OPT_OUT_PATTERNS = [
-  /\b(stop|stopp|unsubscribe|unsub)\s+(texting|messaging|texts?|messages?|sms|me)\b/i,
+  /\b(unsubscribe|unsub)\s+(texting|messaging|texts?|messages?|sms|me)\b/i,
+  /\b(stop|stopp)\s+(texts?|messages?|sms)\b/i,
   /^\s*(please\s+)?remove\s+me\s*[.!?]*\s*$/i,
   /^\s*(please\s+)?take\s+me\s+off\s*[.!?]*\s*$/i,
   /\bremove\s+me\s+from\s+(your|this|the|my)?\s*(text\s+)?(list|texts?|messages?|messaging|sms)\b/i,
   /\btake\s+me\s+off\s+(your|this|the|my)?\s*(text\s+)?(list|texts?|messages?|messaging|sms)\b/i,
   /\btake\s+me\s+off\s+of\s+(your|this|the|my)?\s*(text\s+)?(list|texts?|messages?|messaging|sms)\b/i,
-  /\bdo\s+not\s+(text|message|contact|sms)\b/i,
-  /\bdon'?t\s+(text|message|contact|sms)\b/i,
   /\bno\s+more\s+(texts?|messages?|sms)\b/i,
-  /\bwrong\s+number\b/i,
-  /\bnot\s+(my|the)\s+number\b/i,
 ];
+
+const DIRECTED_OPT_OUT_PHRASE = /(?:\b(?:do\s+not|don'?t)\s+(?:text|message|contact|sms)|\b(?:stop|stopp)\s+(?:texting|messaging))\b/gi;
+const SELF_OPT_OUT_TAIL = /^(?:$|me\b|us\b|you\b|this(?:\s+(?:number|phone|cell|mobile))?\b|my\s+(?:number|phone|cell|mobile)\b|here\b|please\b|pls\b|plz\b|thanks\b|thank\s+you\b|thx\b|anymore\b|any\s+more\b|again\b|now\b|ever(?:\s+again)?\b|at\s+all\b|right\s+now\b|immediately\b|from\s+now\s+on\b|about\b|(?:via|by)\s+(?:sms|text(?:ing|s)?|messages?|messaging|phone)\b|(?:to|at|on)\s+(?:me|us|this(?:\s+(?:number|phone|cell|mobile))?|my\s+(?:number|phone|cell|mobile)|here)\b|(?:or|and)\s+(?:calling|call|messaging|message|texting|text|emailing|email)\b)/i;
+const THIRD_PARTY_OPT_OUT_TARGET = /\b(?:my\s+(?:wife|husband|spouse|partner|mom|mother|dad|father|son|daughter|kid|kids|child|children|tenant|renter|assistant|neighbor|boss|manager|brother|sister|friend|realtor|agent|landlord|roommate)|the\s+(?:gate(?:\s+guard)?|guard|hoa|office|tenant|renter|neighbor|security|front\s+desk|property\s+manager|manager|owner)|him|her|them)\b/i;
+
+function matchesDirectedOptOut(text) {
+  for (const match of String(text || '').matchAll(DIRECTED_OPT_OUT_PHRASE)) {
+    const clauseTail = text.slice(match.index + match[0].length).split(/[,.;!?\n\r]/)[0].trim();
+    if (!SELF_OPT_OUT_TAIL.test(clauseTail)) continue;
+    if (/^(?:or|and)\b/i.test(clauseTail) && THIRD_PARTY_OPT_OUT_TARGET.test(clauseTail)) continue;
+    return match[0];
+  }
+  return null;
+}
 
 // A bare "no text(s)" / "no messages" stays a stop request almost everywhere ("No texts please",
 // "Can I get no texts from you?", "No texts, only calls?"). It is NOT one only when the sentence
@@ -109,11 +120,25 @@ function asksForNoTexts(body) {
   });
 }
 
+const WRONG_NUMBER_SELF_ACTION = /\b(?:called|dialed|dialled|rang|texted|messaged|gave|entered|put|typed)\s+(?:the\s+|a\s+|you\s+the\s+|in\s+the\s+)?wrong\s+number\b/i;
+const WRONG_NUMBER_ADDRESSED_TO_US = /\b(?:you(?:'ve|'re|\s+(?:guys|folks|all|have|had|got|are|(?:must|may|might|could|would)(?:'ve|\s+have)))?|u)(?:\s+(?:just|still|already|actually|probably|clearly|obviously|accidentally|mistakenly|keep|kept))*\s+(?:called|dialed|dialled|rang|texted|texting|messaged|messaging|have|had|got)\s+(?:the\s+|a\s+)?wrong\s+number\b/i;
+
 const WRONG_NUMBER_PATTERNS = [
-  /\bwrong\s+number\b/i,
   /\bnot\s+(my|the)\s+number\b/i,
-  /\byou\s+have\s+the\s+wrong\b/i,
+  /\byou\s+have\s+the\s+wrong\s+(?:number|person|phone|cell)\b/i,
 ];
+
+function matchWrongNumberPattern(body) {
+  for (const sentence of sentencesOf(body)) {
+    const direct = WRONG_NUMBER_PATTERNS.find((pattern) => pattern.test(sentence));
+    if (direct) return direct.source;
+    if (/\bwrong\s+number\b/i.test(sentence)) {
+      if (WRONG_NUMBER_SELF_ACTION.test(sentence) && !WRONG_NUMBER_ADDRESSED_TO_US.test(sentence)) continue;
+      return /\bwrong\s+number\b/i.source;
+    }
+  }
+  return null;
+}
 
 const HELP_KEYWORDS = new Set(['HELP', 'INFO']);
 // Owner 2026-11-04: texts say "Waves", never "Waves Pest Control" ("change": the
@@ -190,12 +215,12 @@ function detectSmsOptCommand(body) {
     };
   }
 
-  const wrongNumberMatch = WRONG_NUMBER_PATTERNS.find((pattern) => pattern.test(normalized));
+  const wrongNumberMatch = matchWrongNumberPattern(normalized);
   if (wrongNumberMatch) {
     return {
       action: 'opt_out',
       reason: 'wrong_number',
-      sourceKeyword: wrongNumberMatch.source,
+      sourceKeyword: wrongNumberMatch,
       detectionMethod: 'natural_language',
     };
   }
@@ -206,6 +231,16 @@ function detectSmsOptCommand(body) {
       action: 'opt_out',
       reason: 'opt_out_natural_language',
       sourceKeyword: optOutMatch.source,
+      detectionMethod: 'natural_language',
+    };
+  }
+
+  const directedOptOutMatch = matchesDirectedOptOut(normalized);
+  if (directedOptOutMatch) {
+    return {
+      action: 'opt_out',
+      reason: 'opt_out_natural_language',
+      sourceKeyword: directedOptOutMatch,
       detectionMethod: 'natural_language',
     };
   }

@@ -736,7 +736,7 @@ function HeldWdoReportNotice({ heldReport }) {
   );
 }
 
-// ── Pay-page FAQ (GATE_PAY_PAGE_FAQ, 2026-09-03) ───────────────────
+// ── Pay-page FAQ (always on; switch retired) ────────────────────────
 // The payment questions at the end of the pay card, below the invoice
 // details and above "Other ways to pay" (the card form moved above the
 // details on 2026-11-06). Every answer restates a fact this page already carries (the
@@ -745,7 +745,7 @@ function HeldWdoReportNotice({ heldReport }) {
 // surcharge percent is DERIVED from the same rate the tile shows, never a
 // typed string. Native <details> so there is no state to fence; rendered
 // only inside a payment panel, so it leaves with the panel on success /
-// bank-processing. Renders nothing unless the server sent `payFaq` (gate).
+// bank-processing.
 const FAQ_SUMMARY = {
   listStyle: 'none',
   cursor: 'pointer',
@@ -774,8 +774,7 @@ function PayFaqItem({ question, children }) {
     </details>
   );
 }
-function PayFaq({ enabled, cardSurchargeRate, zelle, saveRequired, thirdPartyBilled, bankFormReady = false }) {
-  if (!enabled) return null;
+function PayFaq({ cardSurchargeRate, zelle, saveRequired, thirdPartyBilled, bankFormReady = false }) {
   // Same derivation as PaymentForm's tile: the /setup rate when it has
   // answered, else the client mirror of the configured rate.
   const rate = Number(cardSurchargeRate);
@@ -3312,7 +3311,6 @@ function PayPageV2Inner({ token }) {
             {/* Second panel (same print-hidden panel class as the card form's) keeps the FAQ and other ways to pay at the end of the card. */}
             <div className="waves-pay-payment-panel waves-no-print">
             <PayFaq
-              enabled={!!data.payFaq}
               cardSurchargeRate={stripeSetup?.cardSurchargeRate}
               zelle={!!data.manualPayOptions?.zelle?.recipient && !stripeSetup?.combined && !(data.manualPayOptions?.creditPending && !stripeSetup)}
               saveRequired={!payer && saveCardRequired}

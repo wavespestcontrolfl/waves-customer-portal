@@ -335,7 +335,7 @@ describe('delivery: link worker stale leases (Codex r8 P2)', () => {
     await step(state, stale(), io, 0);
     expect(calls.resolves).toEqual([{ key: deliver.KEYS.lease, observedAt: at(0) }]);
     expect(calls.posts).toHaveLength(1);
-    expect(calls.posts[0]).toMatchObject({ key: deliver.KEYS.lease, kind: 'FIX', audience: 'engineering', link: '/admin/agents?tab=queue' });
+    expect(calls.posts[0]).toMatchObject({ key: deliver.KEYS.lease, kind: 'FIX', audience: 'engineering', link: '/admin/agents?tab=activity' });
     await step(state, stale(['job:x:failing']), io, 10);
     expect(calls.posts).toHaveLength(1);
     await step(state, report(), io, 20);
@@ -413,7 +413,7 @@ describe('delivery: job runner', () => {
     expect(calls.resolves).toEqual([{ key: deliver.KEYS.runner, observedAt: at(10) }]);
     expect(calls.posts).toHaveLength(1);
     expect(calls.posts[0]).toMatchObject({
-      key: deliver.KEYS.runner, kind: 'FIX', audience: 'engineering', link: '/admin/agents?tab=queue',
+      key: deliver.KEYS.runner, kind: 'FIX', audience: 'engineering', link: '/admin/agents?tab=activity',
       headline: 'System — find why portal crons stopped', summary: 'No scheduler tick for 84 min, so no scheduled job runs.', observedAt: at(10),
     });
     await step(state, silent(94), io, 20);
@@ -675,7 +675,7 @@ describe('row words', () => {
     const row = deliver.rowFor('outside-watchdog-runner', parts, at(0));
     const checked = validateDigest(row);
     expect(checked.error).toBeUndefined();
-    expect(checked.value).toMatchObject({ kind: 'FIX', audience: 'engineering', link: '/admin/agents?tab=queue', headline: parts.headline, summary: parts.summary });
+    expect(checked.value).toMatchObject({ kind: 'FIX', audience: 'engineering', link: '/admin/agents?tab=activity', headline: parts.headline, summary: parts.summary });
     // The fault launcher's mark (who claude + severity broken) survives the route.
     expect(checked.value.metadata).toMatchObject({ who: 'claude', severity: 'broken', check: { id: 'outside-watchdog' } });
   });

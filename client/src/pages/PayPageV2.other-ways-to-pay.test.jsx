@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, act } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, act, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PayPageV2 from './PayPageV2';
@@ -117,7 +117,8 @@ describe('pay page — other ways to pay (Zelle)', () => {
 
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(document.getElementById('waves-other-ways-to-pay')).not.toBeNull();
+    const panel = document.getElementById('waves-other-ways-to-pay');
+    expect(panel).not.toBeNull();
     // Zelle phone → tap-to-call link, formatted for display.
     expect(screen.getByRole('link', { name: '(941) 555-1234' })).toHaveAttribute('href', 'tel:+19415551234');
     // Zelle has no pay-link — "Open Zelle" goes to Zelle's find-your-bank page.
@@ -128,7 +129,7 @@ describe('pay page — other ways to pay (Zelle)', () => {
     // Owner ruling 2026-08-29: the off-Stripe tender carries "No fees".
     expect(screen.getAllByText('No fees')).toHaveLength(1);
     expect(screen.getByText('WPC-2026-0123', { selector: 'span' })).toBeInTheDocument();
-    expect(screen.getByText(/stays open here/)).toBeInTheDocument();
+    expect(within(panel).getByText(/stays open here/)).toBeInTheDocument();
   });
 
   it('renders an email recipient as plain text and copies it', async () => {

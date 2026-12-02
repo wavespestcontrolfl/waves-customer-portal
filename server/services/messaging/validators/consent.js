@@ -77,12 +77,22 @@ async function checkConsentForPurpose(input, policy, contactState) {
       // never a customers/notification_prefs row (job-applicant rule), so
       // an applicant-purpose send always arrives with an explicit
       // transactional_allowed consentBasis from recruiting-comms.js — there
-      // is no prefs row to ever load instead.
+      // is no prefs row to ever load instead. Still requires positively
+      // loaded suppression state because messaging_suppression is the only
+      // opt-out list for these phones.
       (input.audience === 'lead' || input.audience === 'applicant') &&
       policy.requireConsent === 'transactional' &&
       input.consentBasis &&
       ['transactional_allowed', 'opted_in'].includes(input.consentBasis.status)
     ) {
+      if (contactState?.suppressionLoaded !== true) {
+        return {
+          ok: false,
+          code: 'CONSENT_LOOKUP_FAILED',
+          reason: 'messaging_suppression state not positively loaded (lookup error or table missing) — required before no-prefs lead/applicant consent; retry advised',
+          retryable: true,
+        };
+      }
       return { ok: true };
     }
     if (
@@ -90,6 +100,14 @@ async function checkConsentForPurpose(input, policy, contactState) {
       policy.requireConsent === 'transactional' &&
       input.purpose === 'conversational'
     ) {
+      if (contactState?.suppressionLoaded !== true) {
+        return {
+          ok: false,
+          code: 'CONSENT_LOOKUP_FAILED',
+          reason: 'messaging_suppression state not positively loaded (lookup error or table missing) — required before no-prefs lead consent; retry advised',
+          retryable: true,
+        };
+      }
       return { ok: true };
     }
     if (contactState && contactState.customer) {

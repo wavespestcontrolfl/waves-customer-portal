@@ -8,6 +8,9 @@ import TechFieldShell from './TechFieldShell';
 import TechNavigationLock from './TechNavigationLock';
 
 vi.mock('./AddToHomeScreenHint', () => ({ default: () => null }));
+vi.mock('qrcode', () => ({
+  default: { toDataURL: vi.fn().mockResolvedValue('data:image/png;base64,MOCKQR') },
+}));
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -74,4 +77,16 @@ it('opens the Mix drawer with morning route loads and offline top-off/spreader t
   fireEvent.click(screen.getByRole('tab', { name: 'Spreader & T&S' }));
   expect(screen.getByText(/135 lb total → 3 whole 50-lb bag/i)).toBeInTheDocument();
   expect(screen.getByText(/1\.3 lb/i)).toBeInTheDocument();
+});
+
+it('opens the Walk-up Quote QR drawer from the 1-tap Quote QR pill', async () => {
+  renderFieldShell();
+  fireEvent.click(screen.getByRole('button', { name: 'Quote QR' }));
+  expect(screen.getByRole('dialog', { name: 'Walk-up Quote QR' })).toBeInTheDocument();
+  await waitFor(() => {
+    expect(screen.getByRole('img', { name: 'QR code for walk-up quote form' })).toHaveAttribute(
+      'src',
+      'data:image/png;base64,MOCKQR',
+    );
+  });
 });

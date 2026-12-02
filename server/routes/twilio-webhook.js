@@ -54,6 +54,99 @@ function maskPhone(phone) {
   return digits.length >= 4 ? `***${digits.slice(-4)}` : '***';
 }
 
+async function resolveOptOutSenderName(customer, from) {
+  const { nameOnFileForPhone } = require('../services/admin-alert-names');
+  const { breaksAlertRules } = require('../services/admin-alert-compose');
+  const boundedDb = (table) => db(table).timeout(2000, { cancel: true });
+  const resolved = await nameOnFileForPhone(boundedDb, from).catch(() => null);
+  const customerName = customer ? [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() : '';
+  const candidate = resolved || customerName || maskPhone(from);
+  return {
+    safeWho: candidate && !breaksAlertRules(candidate) ? candidate : maskPhone(from),
+    displayName: resolved || customerName || '',
+  };
+}
+
+function buildOptOutWhy({ optCommand, body }) {
+  const { firstSentence, breaksAlertRules } = require('../services/admin-alert-compose');
+  const { redactedWords, whyWithQuote } = require('../services/admin-alert-names');
+  const isWrongNumber = optCommand?.reason === 'wrong_number';
+  const lead = isWrongNumber ? 'Texts turned off (wrong number): ' : 'Texts turned off: ';
+  const said = redactedWords(firstSentence(body || '')).replace(/[.\s]+$/u, '');
+  if (said && !breaksAlertRules(said)) {
+    const quoted = whyWithQuote({ lead, quote: said, tail: '.' });
+    if (!breaksAlertRules(quoted)) return quoted;
+  }
+  return isWrongNumber ? 'Texts turned off as a wrong number.' : 'Texts turned off after an inbound reply.';
+}
+
+function buildOptOutDetail({ from, displayName, optCommand, body }) {
+  const { redactedWords } = require('../services/admin-alert-names');
+  const safeBody = redactedWords(body || '');
+  const whoSuffix = displayName ? ` (${displayName})` : '';
+  const reason = optCommand?.reason || 'opt_out';
+  const method = optCommand?.detectionMethod || 'unknown';
+  return [
+    `Number: ${maskPhone(from)}${whoSuffix}.`,
+    `Reason: ${reason} (${method}).`,
+    safeBody ? `Message: "${safeBody.slice(0, 500)}"` : null,
+  ].filter(Boolean).join('\n');
+}
+
+function buildOptOutAlertPayload({ customer, from, body, optCommand, messageSid, safeWho, displayName }) {
+  const { breaksAlertRules } = require('../services/admin-alert-compose');
+  const { fitAction } = require('../services/admin-alert-names');
+  const rawAction = fitAction('Comms', safeWho, [(n) => `check ${n} SMS opt-out`, (n) => `review ${n} opt-out`]);
+  const action = breaksAlertRules(rawAction) ? 'review SMS opt-out' : rawAction;
+  const sidParam = messageSid ? `message=${encodeURIComponent(messageSid)}` : '';
+  const link = customer?.id
+    ? `/admin/communications?thread=${customer.id}${sidParam ? `&${sidParam}` : ''}`
+    : (sidParam ? `/admin/communications?${sidParam}` : '/admin/communications');
+  const subject = customer?.id
+    ? { type: 'customer', id: String(customer.id) }
+    : { type: 'lead', id: String(messageSid || maskPhone(from)) };
+  const reason = optCommand?.reason || 'opt_out';
+  return {
+    spec: {
+      area: 'Comms',
+      action,
+      why: buildOptOutWhy({ optCommand, body }),
+      severity: 'needs-you',
+      link,
+      subject,
+      doneWhen: 'opt_out_reviewed',
+      who: 'person',
+      contact: true,
+    },
+    opts: {
+      bell: true,
+      dedupeKey: `sms-opt-out:${messageSid || `${maskPhone(from)}:${reason}`}`,
+      detail: buildOptOutDetail({ from, displayName, optCommand, body }),
+      metadata: {
+        ...(customer?.id ? { customerId: customer.id } : {}),
+        optOutReason: reason,
+        detectionMethod: optCommand?.detectionMethod || null,
+        messageSid: messageSid || null,
+      },
+    },
+  };
+}
+
+/**
+ * Ring an admin bell when an inbound STOP/opt-out is newly applied so staff can
+ * catch accidental unsubscribes and follow up. Best-effort: never throws.
+ */
+async function notifyInboundOptOut({ customer, from, body, optCommand, messageSid }) {
+  try {
+    const { raiseAdminAlert } = require('../services/admin-alert-compose');
+    const { safeWho, displayName } = await resolveOptOutSenderName(customer, from);
+    const { spec, opts } = buildOptOutAlertPayload({ customer, from, body, optCommand, messageSid, safeWho, displayName });
+    await raiseAdminAlert('inbound_sms', spec, opts);
+  } catch (err) {
+    logger.warn(`[twilio-webhook] opt-out admin bell failed: ${err?.message || 'error'}`);
+  }
+}
+
 // Has any Waves line ever texted this number? Evidence, any of:
 //   - a customer-facing sms_log outbound row the provider ACCEPTED
 //     (queued/sent/delivered — a 'scheduled' or 'blocked' row never reached
@@ -738,6 +831,10 @@ router.post('/sms', async (req, res) => {
         code: optCommand.reason,
         revokeOfferConsent: true,
       });
+
+      if (optOut.applied) {
+        await notifyInboundOptOut({ customer, from: From, body: Body, optCommand, messageSid: MessageSid });
+      }
 
       return res.type('text/xml').send(
         optOut.applied
