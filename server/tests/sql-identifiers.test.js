@@ -1,6 +1,7 @@
 const {
   TARGET_FILE_RE,
   parseTableSpec,
+  isLocalPgUrl,
   checkSqlIdentifiersInSource,
 } = require('../../scripts/check-sql-identifiers');
 
@@ -24,40 +25,59 @@ describe('check-sql-identifiers', () => {
     expect(hits).toEqual([
       {
         file: 'server/services/foo.js',
-        line: 5,
-        kind: 'unknown-table',
-        message: "unknown table 'nonexistent_tbl'",
-      },
-      {
-        file: 'server/services/foo.js',
         line: 4,
         kind: 'unknown-column',
         message: "unknown column 'ss.price' (bound table(s): scheduled_services)",
       },
+      {
+        file: 'server/services/foo.js',
+        line: 5,
+        kind: 'unknown-table',
+        message: "unknown table 'nonexistent_tbl'",
+      },
     ]);
   });
 
-  test('skips CTEs (SQL WITH and Knex .with/.withMaterialized), wildcards, dynamic templates, and migrations/tests', () => {
-    const cteSrc = [
+  test('ignores Buffer.from and Array.join, and skips Knex/SQL CTEs and wildcards', () => {
+    const src = [
+      "const buf = Buffer.from('hello');",
+      "const joined = parts.join('_');",
       'WITH recent_visits AS (SELECT id FROM scheduled_services)',
-      "await db('recent_visits as rv').select('rv.*', 'c.id');",
+      "await db('recent_visits as rv').select('rv.*');",
       "await db.with('owed', owed).from('owed').select('owed.id');",
       "await db.withMaterialized('ranked', fn).leftJoin('ranked as rk', 'rk.id', 'c.id');",
-      "const col = 'scheduled_date';",
-      'await db(`scheduled_services`).where(`${col}`, true);',
     ].join('\n');
-    expect(checkSqlIdentifiersInSource('server/services/ok.js', cteSrc, schema)).toEqual([]);
+    expect(checkSqlIdentifiersInSource('server/services/ok.js', src, schema)).toEqual([]);
     expect(parseTableSpec('customers as c')).toEqual({ table: 'customers', alias: 'c' });
     expect(TARGET_FILE_RE.test('server/services/billing.js')).toBe(true);
     expect(TARGET_FILE_RE.test('server/tests/billing.test.js')).toBe(false);
     expect(TARGET_FILE_RE.test('server/models/migrations/20261201_x.js')).toBe(false);
   });
 
-  test('handles re-bound aliases across multiple functions without false positives', () => {
-    const multiFn = [
+  test('resolves aliases per query chain so reused alias catches wrong-table columns', () => {
+    const valid = [
       "async function a() { return db('customers as c').select('c.email'); }",
       "async function b() { return db('invoices as c').select('c.total_cents'); }",
     ].join('\n');
-    expect(checkSqlIdentifiersInSource('server/services/multi.js', multiFn, schema)).toEqual([]);
+    expect(checkSqlIdentifiersInSource('server/services/multi.js', valid, schema)).toEqual([]);
+
+    const invalid = [
+      "async function a() { return db('customers as c').select('c.email'); }",
+      "async function b() { return db('invoices as c').select('c.email'); }",
+    ].join('\n');
+    expect(checkSqlIdentifiersInSource('server/services/multi.js', invalid, schema)).toEqual([
+      {
+        file: 'server/services/multi.js',
+        line: 2,
+        kind: 'unknown-column',
+        message: "unknown column 'c.email' (bound table(s): invoices)",
+      },
+    ]);
+  });
+
+  test('isLocalPgUrl permits localhost only', () => {
+    expect(isLocalPgUrl('postgresql://localhost/waves_test')).toBe(true);
+    expect(isLocalPgUrl('postgresql://127.0.0.1:5432/waves_test')).toBe(true);
+    expect(isLocalPgUrl('postgresql://prod.railway.app:5432/railway')).toBe(false);
   });
 });

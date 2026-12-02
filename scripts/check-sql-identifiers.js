@@ -3,10 +3,10 @@
 /**
  * Pre-push SQL identifier check (Codex lessons Nov 30 Draft #6).
  *
- * Reads `information_schema.columns` from DATABASE_URL (or local waves_test when
- * fully migrated) and verifies changed server/ JS files' literal Knex table
- * names (`db('t')`, `trx('t')`, `knex('t')`, `.join('t', ...)`) and explicit
- * `alias.col` references inside select/where/whereIn/orderBy/join calls.
+ * Reads `information_schema.columns` from local waves_test (or explicit
+ * SQL_IDENTIFIER_DATABASE_URL — never reads production DATABASE_URL) and checks
+ * changed server/ JS files' literal Knex query chains (`db('t')`, `trx('t')`,
+ * `knex('t')`, `conn('t')`) for unknown tables or unknown `alias.col` refs.
  *
  * Fail-open if Postgres is unreachable or behind migrations.
  * Bypass: SKIP_SQL_IDENTIFIER_CHECK=1 git push
@@ -14,11 +14,21 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const acorn = require('acorn');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_PG_URL = 'postgresql://localhost/waves_test';
 const MIGRATIONS_DIR = path.join(REPO_ROOT, 'server', 'models', 'migrations');
 const TARGET_FILE_RE = /^server\/(?!tests\/|__tests__\/|models\/migrations\/|models\/seeds\/).*\.(?:js|cjs|mjs)$/;
+
+const KNEX_ROOTS = new Set(['db', 'trx', 'knex', 'conn']);
+const JOIN_METHODS = new Set(['join', 'leftJoin', 'rightJoin', 'innerJoin', 'fullOuterJoin', 'from']);
+const COL_METHODS = new Set([
+  'select', 'where', 'andWhere', 'orWhere', 'whereNot',
+  'whereIn', 'whereNotIn', 'whereNull', 'whereNotNull',
+  'orderBy', 'groupBy', 'join', 'leftJoin', 'innerJoin',
+]);
+const CTE_METHODS = new Set(['with', 'withRecursive', 'withMaterialized', 'withNotMaterialized']);
 
 function parseArgs(argv) {
   const opts = { base: 'origin/main', head: 'HEAD' };
@@ -33,23 +43,10 @@ function parseArgs(argv) {
   return opts;
 }
 
-function lineNumberAt(text, idx) {
-  let line = 1;
-  for (let i = 0; i < idx; i += 1) {
-    if (text.charCodeAt(i) === 10) line += 1;
-  }
-  return line;
-}
-
 function parseTableSpec(rawSpec) {
   const cleaned = String(rawSpec || '').trim();
-  if (!cleaned || /[\s()*]/.test(cleaned.replace(/\s+as\s+/i, ' '))) {
-    const asMatch = /^([a-z_][a-z0-9_]*)(?:\s+(?:as\s+)?([a-z_][a-z0-9_]*))?$/i.exec(cleaned);
-    if (!asMatch) return null;
-    return { table: asMatch[1], alias: asMatch[2] || asMatch[1] };
-  }
-  const simple = /^([a-z_][a-z0-9_]*)(?:\s+(?:as\s+)?([a-z_][a-z0-9_]*))?$/i.exec(cleaned);
-  return simple ? { table: simple[1], alias: simple[2] || simple[1] } : null;
+  const m = /^([a-z_][a-z0-9_]*)(?:\s+(?:as\s+)?([a-z_][a-z0-9_]*))?$/i.exec(cleaned);
+  return m ? { table: m[1], alias: m[2] || m[1] } : null;
 }
 
 function extractCteNames(text) {
@@ -61,81 +58,184 @@ function extractCteNames(text) {
   return ctes;
 }
 
-function collectTableRefs(text) {
-  const tables = [];
-  const aliasTables = new Map();
+function parseAst(text) {
+  try {
+    return acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'script', locations: true });
+  } catch {
+    return acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'module', locations: true });
+  }
+}
+
+function walkAst(node, visitor) {
+  if (!node || typeof node !== 'object') return;
+  visitor(node);
+  for (const val of Object.values(node)) {
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        if (item && typeof item.type === 'string') walkAst(item, visitor);
+      }
+    } else if (val && typeof val.type === 'string') {
+      walkAst(val, visitor);
+    }
+  }
+}
+
+function unwrapChain(callNode) {
+  const calls = [];
+  let cur = callNode;
+  while (cur && cur.type === 'CallExpression') {
+    calls.push(cur);
+    if (cur.callee && cur.callee.type === 'MemberExpression') {
+      cur = cur.callee.object;
+    } else {
+      break;
+    }
+  }
+  calls.reverse();
+  const first = calls[0];
+  let rootName = null;
+  if (first && first.callee) {
+    if (first.callee.type === 'Identifier') rootName = first.callee.name;
+    else if (first.callee.type === 'MemberExpression' && first.callee.object.type === 'Identifier') {
+      rootName = first.callee.object.name;
+    }
+  }
+  return { rootName, calls };
+}
+
+function stringLiteral(node) {
+  return node && node.type === 'Literal' && typeof node.value === 'string' ? node.value : null;
+}
+
+function collectStringLiterals(node, out = []) {
+  if (!node) return out;
+  if (node.type === 'Literal' && typeof node.value === 'string') out.push({ value: node.value, line: node.loc.start.line });
+  else if (node.type === 'ArrayExpression') {
+    for (const el of node.elements || []) collectStringLiterals(el, out);
+  }
+  return out;
+}
+
+function bindChainTables(calls, tables, aliasTables, ctes) {
   const bind = (table, alias) => {
     if (!aliasTables.has(alias)) aliasTables.set(alias, new Set());
     aliasTables.get(alias).add(table);
   };
-
-  const fromRe = /\b(?:db|trx|knex|conn)\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
-  for (const m of text.matchAll(fromRe)) {
-    const parsed = parseTableSpec(m[1]);
-    if (!parsed) continue;
-    tables.push({ table: parsed.table, alias: parsed.alias, line: lineNumberAt(text, m.index) });
-    bind(parsed.table, parsed.alias);
+  for (const c of calls) {
+    const line = c.loc ? c.loc.start.line : 1;
+    if (c.callee.type === 'Identifier' && KNEX_ROOTS.has(c.callee.name)) {
+      const spec = parseTableSpec(stringLiteral(c.arguments[0]));
+      if (spec) {
+        tables.push({ table: spec.table, alias: spec.alias, line });
+        bind(spec.table, spec.alias);
+      }
+      continue;
+    }
+    if (c.callee.type !== 'MemberExpression' || c.callee.property.type !== 'Identifier') continue;
+    const method = c.callee.property.name;
+    if (CTE_METHODS.has(method)) {
+      const cte = stringLiteral(c.arguments[0]);
+      if (cte) ctes.add(cte);
+    } else if (JOIN_METHODS.has(method)) {
+      const spec = parseTableSpec(stringLiteral(c.arguments[0]));
+      if (spec) {
+        tables.push({ table: spec.table, alias: spec.alias, line });
+        bind(spec.table, spec.alias);
+      }
+    }
   }
-
-  const joinRe = /\.(?:join|leftJoin|rightJoin|innerJoin|fullOuterJoin|from)\s*\(\s*['"]([^'"]+)['"]/g;
-  for (const m of text.matchAll(joinRe)) {
-    const parsed = parseTableSpec(m[1]);
-    if (!parsed) continue;
-    tables.push({ table: parsed.table, alias: parsed.alias, line: lineNumberAt(text, m.index) });
-    bind(parsed.table, parsed.alias);
-  }
-
-  return { tables, aliasTables };
 }
 
-function collectAliasColumnRefs(text) {
+function collectChainColumns(calls) {
   const refs = [];
-  const callRe = /\.(?:select|where|andWhere|orWhere|whereNot|whereIn|whereNotIn|whereNull|whereNotNull|orderBy|groupBy|join|leftJoin|innerJoin)\s*\(([^()]*)\)/g;
-  for (const m of text.matchAll(callRe)) {
-    const baseIdx = m.index;
-    const argsText = m[1];
-    const strRe = /['"]([a-z_][a-z0-9_]*\.[a-z_][a-z0-9_*]*)(?:\s+as\s+[a-z_][a-z0-9_]*)?['"]/gi;
-    for (const sm of argsText.matchAll(strRe)) {
-      const [alias, col] = sm[1].split('.');
-      if (!alias || !col || col === '*') continue;
-      refs.push({ alias, col, line: lineNumberAt(text, baseIdx + sm.index) });
+  for (const c of calls) {
+    if (c.callee.type !== 'MemberExpression' || c.callee.property.type !== 'Identifier') continue;
+    if (!COL_METHODS.has(c.callee.property.name)) continue;
+    for (const arg of c.arguments || []) {
+      for (const lit of collectStringLiterals(arg)) {
+        const m = /^([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_*]*)(?:\s+as\s+[a-z_][a-z0-9_]*)?$/i.exec(lit.value.trim());
+        if (!m || m[2] === '*') continue;
+        refs.push({ alias: m[1], col: m[2], line: lit.line });
+      }
     }
   }
   return refs;
 }
 
-function checkSqlIdentifiersInSource(file, text, schemaMap) {
-  const ctes = extractCteNames(text);
-  const { tables, aliasTables } = collectTableRefs(text);
-  const findings = [];
+function validateChain(chain, ctes, schemaMap, file) {
+  const tables = [];
+  const aliasTables = new Map();
+  bindChainTables(chain.calls, tables, aliasTables, ctes);
 
+  const findings = [];
   for (const t of tables) {
-    if (ctes.has(t.table)) continue;
-    if (!schemaMap.has(t.table)) {
+    if (!ctes.has(t.table) && !schemaMap.has(t.table)) {
       findings.push({ file, line: t.line, kind: 'unknown-table', message: `unknown table '${t.table}'` });
     }
   }
-
-  for (const r of collectAliasColumnRefs(text)) {
+  for (const r of collectChainColumns(chain.calls)) {
     const bound = aliasTables.get(r.alias);
     if (!bound || bound.size === 0) continue;
-    const knownTables = [...bound].filter((tbl) => schemaMap.has(tbl));
-    if (knownTables.length === 0) continue;
-    const existsInAny = knownTables.some((tbl) => schemaMap.get(tbl).has(r.col));
-    if (!existsInAny) {
+    const known = [...bound].filter((tbl) => schemaMap.has(tbl));
+    if (known.length > 0 && !known.some((tbl) => schemaMap.get(tbl).has(r.col))) {
       findings.push({
         file,
         line: r.line,
         kind: 'unknown-column',
-        message: `unknown column '${r.alias}.${r.col}' (bound table(s): ${knownTables.join(', ')})`,
+        message: `unknown column '${r.alias}.${r.col}' (bound table(s): ${known.join(', ')})`,
       });
     }
   }
-
   return findings;
 }
 
+function isOutermostCall(node, parentCallSet) {
+  return !parentCallSet.has(node);
+}
+
+function checkSqlIdentifiersInSource(file, text, schemaMap) {
+  const ctes = extractCteNames(text);
+  let ast;
+  try {
+    ast = parseAst(text);
+  } catch {
+    return [];
+  }
+
+  const innerCalls = new Set();
+  const allCalls = [];
+  walkAst(ast, (node) => {
+    if (node.type === 'CallExpression') {
+      allCalls.push(node);
+      if (node.callee && node.callee.type === 'MemberExpression' && node.callee.object.type === 'CallExpression') {
+        innerCalls.add(node.callee.object);
+      }
+    }
+  });
+
+  const findings = [];
+  for (const call of allCalls) {
+    if (!isOutermostCall(call, innerCalls)) continue;
+    const chain = unwrapChain(call);
+    if (!KNEX_ROOTS.has(chain.rootName)) continue;
+    findings.push(...validateChain(chain, ctes, schemaMap, file));
+  }
+  return findings;
+}
+
+function isLocalPgUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    return u.hostname === '' || u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '::1';
+  } catch {
+    return false;
+  }
+}
+
 async function loadSchemaFromPostgres(connectionString) {
+  if (!connectionString || (!process.env.SQL_IDENTIFIER_DATABASE_URL && !isLocalPgUrl(connectionString))) {
+    return { schema: null, reason: 'non-local database URL refused without SQL_IDENTIFIER_DATABASE_URL' };
+  }
   let Client;
   try {
     ({ Client } = require('pg'));
@@ -200,7 +300,7 @@ async function main() {
     return 0;
   }
 
-  const pgUrl = process.env.DATABASE_URL || DEFAULT_PG_URL;
+  const pgUrl = process.env.SQL_IDENTIFIER_DATABASE_URL || DEFAULT_PG_URL;
   const { schema, reason } = await loadSchemaFromPostgres(pgUrl);
   if (!schema || schema.size === 0) {
     console.error(`[sql-identifiers] note: Postgres schema skipped (${reason || 'empty schema'}) — carrying on.`);
@@ -242,7 +342,6 @@ module.exports = {
   TARGET_FILE_RE,
   parseTableSpec,
   extractCteNames,
-  collectTableRefs,
-  collectAliasColumnRefs,
+  isLocalPgUrl,
   checkSqlIdentifiersInSource,
 };

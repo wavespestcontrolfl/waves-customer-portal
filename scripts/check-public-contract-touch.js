@@ -2,11 +2,10 @@
 'use strict';
 /**
  * Pre-push check (Codex lessons Nov 30 Draft #7):
- * When the branch touches an allowlisted public route handler (or a module it
- * directly requires) and changes GATE_* reads, `code: '...'` literals,
- * `.status(4xx|5xx)` responses, or `.json({ ... })` response keys (including
- * multiline responses) without updating `docs/public-route-contracts.md`,
- * exit 1 and list the affected files.
+ * Compares per-handler public-route contract signals (GATE_* reads, `code: '...'`
+ * literals, `.status(4xx|5xx)` responses, and dotted `.json({ ... })` response
+ * key paths) between merge-base and pushed head across both revisions' allowlisted
+ * public routers and their direct relative `require` modules.
  *
  * Bypass: SKIP_PUBLIC_CONTRACT_CHECK=1 git push
  */
@@ -16,9 +15,10 @@ const { execFileSync } = require('child_process');
 const acorn = require('acorn');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
-const ALLOWLIST_PATH = path.join(REPO_ROOT, 'server', 'config', 'public-route-allowlist.json');
+const ALLOWLIST_REL = 'server/config/public-route-allowlist.json';
 const CONTRACTS_DOC = 'docs/public-route-contracts.md';
 const GATE_RE = /^GATE_[A-Z0-9_]+$/;
+const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'all', 'use']);
 
 function parseArgs(argv) {
   const opts = { base: 'origin/main', head: 'HEAD' };
@@ -73,25 +73,23 @@ function buildPublicSurfaceMap(allowlist, readFileFn, existsFn) {
   return watched;
 }
 
+function mergeSurfaceMaps(a, b) {
+  const out = new Map();
+  for (const src of [a, b]) {
+    if (!src) continue;
+    for (const [file, owners] of src.entries()) {
+      if (!out.has(file)) out.set(file, new Set());
+      for (const o of owners) out.get(file).add(o);
+    }
+  }
+  return out;
+}
+
 function parseScriptAst(sourceText) {
   try {
     return acorn.parse(sourceText, { ecmaVersion: 'latest', sourceType: 'script' });
   } catch {
     return acorn.parse(sourceText, { ecmaVersion: 'latest', sourceType: 'module' });
-  }
-}
-
-function walkAst(node, visitor) {
-  if (!node || typeof node !== 'object') return;
-  visitor(node);
-  for (const val of Object.values(node)) {
-    if (Array.isArray(val)) {
-      for (const item of val) {
-        if (item && typeof item.type === 'string') walkAst(item, visitor);
-      }
-    } else if (val && typeof val.type === 'string') {
-      walkAst(val, visitor);
-    }
   }
 }
 
@@ -102,14 +100,16 @@ function propertyKeyString(key) {
   return null;
 }
 
-function collectObjectKeys(objNode, out) {
+function collectObjectKeyPaths(objNode, out, prefix = '') {
   if (!objNode || objNode.type !== 'ObjectExpression') return;
   for (const prop of objNode.properties || []) {
     if (prop.type !== 'Property') continue;
     const name = propertyKeyString(prop.key);
-    if (name) out.add(name);
+    if (!name) continue;
+    const fullPath = prefix ? `${prefix}.${name}` : name;
+    out.add(fullPath);
     if (prop.value && prop.value.type === 'ObjectExpression') {
-      collectObjectKeys(prop.value, out);
+      collectObjectKeyPaths(prop.value, out, fullPath);
     }
   }
 }
@@ -123,7 +123,7 @@ function recordCallContract(node, snap) {
   if (method === 'status' && arg0.type === 'Literal' && typeof arg0.value === 'number' && arg0.value >= 400 && arg0.value < 600) {
     snap.statuses.add(String(arg0.value));
   } else if (method === 'json' && arg0.type === 'ObjectExpression') {
-    collectObjectKeys(arg0, snap.jsonKeys);
+    collectObjectKeyPaths(arg0, snap.jsonKeys);
   }
 }
 
@@ -138,12 +138,54 @@ function recordNodeContract(node, snap) {
   }
 }
 
-function extractContractSnapshot(sourceText) {
-  const snap = { gates: new Set(), statuses: new Set(), codes: new Set(), jsonKeys: new Set() };
-  if (!sourceText) return snap;
+function routeScopeLabel(node, counts) {
+  if (node.type === 'CallExpression' && node.callee && node.callee.type === 'MemberExpression') {
+    const method = propertyKeyString(node.callee.property);
+    const arg0 = node.arguments && node.arguments[0];
+    if (method && HTTP_METHODS.has(method) && arg0 && arg0.type === 'Literal' && typeof arg0.value === 'string') {
+      const base = `${method.toUpperCase()} ${arg0.value}`;
+      const n = (counts.get(base) || 0) + 1;
+      counts.set(base, n);
+      return `${base}#${n}`;
+    }
+  }
+  if ((node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression') && node.id && node.id.name) {
+    const base = `fn:${node.id.name}`;
+    const n = (counts.get(base) || 0) + 1;
+    counts.set(base, n);
+    return `${base}#${n}`;
+  }
+  return null;
+}
+
+function emptySnap() {
+  return { gates: new Set(), statuses: new Set(), codes: new Set(), jsonKeys: new Set() };
+}
+
+function walkScopedAst(node, scope, counts, byScope) {
+  if (!node || typeof node !== 'object') return;
+  const label = routeScopeLabel(node, counts);
+  const nextScope = label || scope;
+  if (!byScope.has(nextScope)) byScope.set(nextScope, emptySnap());
+  recordNodeContract(node, byScope.get(nextScope));
+
+  for (const val of Object.values(node)) {
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        if (item && typeof item.type === 'string') walkScopedAst(item, nextScope, counts, byScope);
+      }
+    } else if (val && typeof val.type === 'string') {
+      walkScopedAst(val, nextScope, counts, byScope);
+    }
+  }
+}
+
+function extractScopedSnapshots(sourceText) {
+  const byScope = new Map();
+  if (!sourceText) return byScope;
   const ast = parseScriptAst(sourceText);
-  walkAst(ast, (node) => recordNodeContract(node, snap));
-  return snap;
+  walkScopedAst(ast, '(module)', new Map(), byScope);
+  return byScope;
 }
 
 function setsDiffer(a, b) {
@@ -152,13 +194,23 @@ function setsDiffer(a, b) {
   return false;
 }
 
-function diffContractSnapshots(baseSnap, headSnap) {
+function diffSingleScope(baseSnap, headSnap) {
   const reasons = [];
   if (setsDiffer(baseSnap.gates, headSnap.gates)) reasons.push('GATE_* reads changed');
   if (setsDiffer(baseSnap.statuses, headSnap.statuses)) reasons.push('4xx/5xx status codes changed');
   if (setsDiffer(baseSnap.codes, headSnap.codes)) reasons.push('error code literals changed');
   if (setsDiffer(baseSnap.jsonKeys, headSnap.jsonKeys)) reasons.push('.json() response keys changed');
   return reasons;
+}
+
+function diffScopedSnapshots(baseMap, headMap) {
+  const scopes = new Set([...baseMap.keys(), ...headMap.keys()]);
+  const notes = [];
+  for (const scope of [...scopes].sort()) {
+    const reasons = diffSingleScope(baseMap.get(scope) || emptySnap(), headMap.get(scope) || emptySnap());
+    if (reasons.length > 0) notes.push(`${scope}: ${reasons.join(', ')}`);
+  }
+  return notes;
 }
 
 function findContractTouchViolations(changedFiles, readBaseFn, readHeadFn, watchedMap) {
@@ -168,11 +220,12 @@ function findContractTouchViolations(changedFiles, readBaseFn, readHeadFn, watch
     const owners = watchedMap.get(file);
     if (!owners) continue;
     try {
-      const baseSnap = extractContractSnapshot(readBaseFn(file));
-      const headSnap = extractContractSnapshot(readHeadFn(file));
-      const reasons = diffContractSnapshots(baseSnap, headSnap);
-      if (reasons.length > 0) {
-        violations.push({ file, owners: [...owners].sort(), sample: reasons.join(', ') });
+      const notes = diffScopedSnapshots(
+        extractScopedSnapshots(readBaseFn(file)),
+        extractScopedSnapshots(readHeadFn(file)),
+      );
+      if (notes.length > 0) {
+        violations.push({ file, owners: [...owners].sort(), sample: notes.slice(0, 3).join('; ') });
       }
     } catch (e) {
       violations.push({ file, owners: [...owners].sort(), sample: `parse failed: ${e.message}` });
@@ -191,6 +244,23 @@ function gitShow(rev, file) {
   }
 }
 
+function gitFileExists(rev, file) {
+  try {
+    execFileSync('git', ['cat-file', '-e', `${rev}:${file}`], {
+      cwd: REPO_ROOT, stdio: ['ignore', 'ignore', 'ignore'],
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function surfaceForRev(rev) {
+  const raw = gitShow(rev, ALLOWLIST_REL);
+  if (!raw) return new Map();
+  return buildPublicSurfaceMap(JSON.parse(raw), (rel) => gitShow(rev, rel), (rel) => gitFileExists(rev, rel));
+}
+
 function main() {
   let opts;
   try {
@@ -199,7 +269,7 @@ function main() {
     console.error(`[public-contract] note: ${e.message} — skipping.`);
     return 0;
   }
-  if (!fs.existsSync(ALLOWLIST_PATH)) {
+  if (!fs.existsSync(path.join(REPO_ROOT, ALLOWLIST_REL))) {
     console.error('[public-contract] allowlist missing — skipping.');
     return 0;
   }
@@ -210,7 +280,7 @@ function main() {
     mergeBase = execFileSync('git', ['merge-base', opts.base, opts.head], {
       cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
-    changed = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMR', mergeBase, opts.head], {
+    changed = execFileSync('git', ['diff', '--name-only', '--diff-filter=ACMRD', mergeBase, opts.head], {
       cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     }).split('\n').map((s) => s.trim()).filter(Boolean);
   } catch (e) {
@@ -218,14 +288,13 @@ function main() {
     return 0;
   }
 
-  const allowlist = JSON.parse(fs.readFileSync(ALLOWLIST_PATH, 'utf8'));
-  const readHead = (rel) => gitShow(opts.head, rel);
-  const readBase = (rel) => gitShow(mergeBase, rel);
-  const existsRel = (rel) => {
-    try { return fs.statSync(path.join(REPO_ROOT, rel)).isFile(); } catch { return false; }
-  };
-  const watched = buildPublicSurfaceMap(allowlist, (rel) => readHead(rel) || readBase(rel), existsRel);
-  const violations = findContractTouchViolations(changed, readBase, readHead, watched);
+  const watched = mergeSurfaceMaps(surfaceForRev(mergeBase), surfaceForRev(opts.head));
+  const violations = findContractTouchViolations(
+    changed,
+    (rel) => gitShow(mergeBase, rel),
+    (rel) => gitShow(opts.head, rel),
+    watched,
+  );
   if (violations.length === 0) {
     console.error('[public-contract] OK: no undocumented public-route contract touches.');
     return 0;
@@ -246,7 +315,8 @@ if (require.main === module) {
 module.exports = {
   CONTRACTS_DOC,
   buildPublicSurfaceMap,
-  extractContractSnapshot,
-  diffContractSnapshots,
+  mergeSurfaceMaps,
+  extractScopedSnapshots,
+  diffScopedSnapshots,
   findContractTouchViolations,
 };

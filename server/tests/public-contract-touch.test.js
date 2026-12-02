@@ -1,6 +1,7 @@
 const {
   CONTRACTS_DOC,
   buildPublicSurfaceMap,
+  mergeSurfaceMaps,
   findContractTouchViolations,
 } = require('../../scripts/check-public-contract-touch');
 
@@ -31,14 +32,19 @@ describe('check-public-contract-touch', () => {
     expect(watched.has('server/routes/admin-only.js')).toBe(false);
   });
 
-  test('blocks when GATE_*, error code, status(4xx/5xx), or multiline .json() payload keys change without contract doc update', () => {
+  test('blocks when nested multiline .json() key path changes or when one endpoint drops a GATE_* still used elsewhere in file', () => {
     const base = {
       'server/routes/receipt-v2.js': [
         'router.get("/:token", (req, res) => {',
+        '  if (!GATE_A) return res.status(404).json({ ok: false });',
         '  return res.json({',
         '    ok: true,',
-        '    invoice: { id: 1 },',
+        '    data: { invoice: 1 },',
         '  });',
+        '});',
+        'router.post("/:token", (req, res) => {',
+        '  if (!GATE_A) return res.status(404).json({ ok: false });',
+        '  return res.json({ ok: true });',
         '});',
       ].join('\n'),
     };
@@ -47,8 +53,12 @@ describe('check-public-contract-touch', () => {
         'router.get("/:token", (req, res) => {',
         '  return res.json({',
         '    ok: true,',
-        '    receipt: { id: 1 },',
+        '    data: { receipt: 1 },',
         '  });',
+        '});',
+        'router.post("/:token", (req, res) => {',
+        '  if (!GATE_A) return res.status(404).json({ ok: false });',
+        '  return res.json({ ok: true });',
         '});',
       ].join('\n'),
     };
@@ -59,31 +69,31 @@ describe('check-public-contract-touch', () => {
       watched,
     );
     expect(hits).toHaveLength(1);
-    expect(hits[0].owners).toEqual(['server/routes/receipt-v2.js']);
+    expect(hits[0].sample).toContain('GET /:token#1:');
+    expect(hits[0].sample).toContain('GATE_* reads changed');
     expect(hits[0].sample).toContain('.json() response keys changed');
   });
 
-  test('passes when docs/public-route-contracts.md is updated or only non-contract code changes', () => {
-    const base = {
-      'server/services/estimate-helper.js': 'function run() { return 1; }',
-    };
-    const headChanged = {
-      'server/services/estimate-helper.js': "function run(res) { if (!GATE_X) return res.status(404).json({ code: 'NOT_FOUND' }); }",
-    };
-    const headSafe = {
-      'server/services/estimate-helper.js': 'function run() { return 2; }',
-    };
+  test('blocks deleted public routers when contract doc is unchanged and passes when contract doc updates', () => {
+    const baseSurface = buildPublicSurfaceMap(
+      { mounts: [{ router: 'server/routes/old-public.js' }] },
+      () => '',
+      () => false,
+    );
+    const merged = mergeSurfaceMaps(baseSurface, watched);
+    const deletedHits = findContractTouchViolations(
+      ['server/routes/old-public.js'],
+      () => 'router.get("/", (req, res) => res.json({ ok: true }));',
+      () => '',
+      merged,
+    );
+    expect(deletedHits).toHaveLength(1);
+
     expect(findContractTouchViolations(
-      ['server/services/estimate-helper.js', CONTRACTS_DOC],
-      (p) => base[p] || '',
-      (p) => headChanged[p] || '',
-      watched,
-    )).toEqual([]);
-    expect(findContractTouchViolations(
-      ['server/services/estimate-helper.js'],
-      (p) => base[p] || '',
-      (p) => headSafe[p] || '',
-      watched,
+      ['server/routes/old-public.js', CONTRACTS_DOC],
+      () => 'router.get("/", (req, res) => res.json({ ok: true }));',
+      () => '',
+      merged,
     )).toEqual([]);
   });
 });
