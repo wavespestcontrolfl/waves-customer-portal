@@ -74,7 +74,7 @@ const factInput = (req) => JSON.parse(req.text.slice(req.text.indexOf('{"record"
 const approveWithQuote = (quote) => (req) => ({
   ok: true,
   json: {
-    sentences: factInput(req).sentences.map((sentence) => (/google review/i.test(sentence)
+    sentences: factInput(req).sentences.map((sentence) => (/\{review_url\}/.test(sentence)
       ? { sentence, ask_only: true, greeting_only: false, off_limits: false, supported: false, quotes: [] }
       : /^(?:(?:hi|hey|hello)\b[^.!?]*,\s*)?(?:it'?s|this is|i'?m)\s+[a-z'-]+\s+(?:from|with)\s+waves[.!]?$/i.test(sentence.trim())
         ? { sentence, ask_only: false, greeting_only: true, off_limits: false, supported: false, quotes: [] }
@@ -122,7 +122,7 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
     mockGates.reviewAskDay0Comms = false;
     mockTables.sms_log = [{ direction: 'inbound', message_body: 'Surinam roach in kitchen', created_at: new Date() }];
     const out = await Drafter.draftTechVoice(BASE_INPUT);
-    expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today. A Google review would really help: {review_url}");
+    expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
     expect(mockDispatch).not.toHaveBeenCalled();
     expect(db).not.toHaveBeenCalledWith('messages as m');
     expect(db).not.toHaveBeenCalledWith('service_requests');
@@ -138,13 +138,13 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
       ok: true,
       provider: 'anthropic',
       text: JSON.stringify({
-        body: "Hi Sherry, it's Adam from Waves. Glad we got your mosquito visit in ahead of the rain. A Google review helps a lot: {review_url}",
+        body: "Hi Sherry, it's Adam from Waves. Beat the rain to your mosquito visit today! Got a sec to share your take? {review_url}",
         details: [{ text: 'mosquito', source_quote: 'Is the rain going to affect the mosquito visit' }],
       }),
     });
 
     const out = await Drafter.draftTechVoice(BASE_INPUT);
-    expect(out).toBe("Hi Sherry, it's Adam from Waves. Glad we got your mosquito visit in ahead of the rain. A Google review helps a lot: {review_url}");
+    expect(out).toBe("Hi Sherry, it's Adam from Waves. Beat the rain to your mosquito visit today! Got a sec to share your take? {review_url}");
     expect(mockDispatch).toHaveBeenCalledTimes(1);
     const [policy, req] = mockDispatch.mock.calls[0];
     expect(policy).toEqual(MODELS.TEXT_POLICIES.reviewAskComms);
@@ -183,7 +183,7 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
       ok: true,
       provider: 'anthropic',
       text: JSON.stringify({
-        body: "Hi Sherry, it's Adam from Waves. Good call pulling that planter out of the bathroom. A Google review helps: {review_url}",
+        body: "Hi Sherry, it's Adam from Waves. Good call pulling that planter out of the bathroom! Drop a few words here: {review_url}",
         details: [{ text: 'planter', source_quote: 'Pulled that planter out of the bathroom.' }],
       }),
     });
@@ -214,7 +214,7 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
   test('enforces 1 SMS segment and falls back to crisp fixedDay0Line on failure', async () => {
     mockTables.sms_log = [{ direction: 'inbound', message_body: 'Fire ants near the driveway', created_at: new Date() }];
     // Over 160 chars when {review_url} renders to 40 chars (2 segments) -> rejected on both attempts.
-    const longBody = "Hi Sherry, it's Adam from Waves. Thanks for having me out today for those fire ants right along the front edge of your driveway! A Google review helps: {review_url}";
+    const longBody = "Hi Sherry, it's Adam from Waves. Thanks for having me out today for those fire ants right along the front edge of your driveway! Mind sharing how it went here: {review_url}";
     const payload = {
       ok: true,
       provider: 'anthropic',
@@ -223,7 +223,7 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
     mockDispatch.mockResolvedValueOnce(payload).mockResolvedValueOnce(payload);
 
     const out = await Drafter.draftTechVoice(BASE_INPUT);
-    expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today. A Google review would really help: {review_url}");
+    expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
     expect(mockRecordDraft).toHaveBeenCalledWith(BASE_INPUT, expect.objectContaining({ outcome: 'fallback', reason: 'too_many_segments' }));
   });
 
@@ -233,7 +233,7 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
       mockRecordDraft.mockClear();
       mockTables.sms_log = msg ? [{ direction: 'inbound', message_body: msg, created_at: new Date() }] : [];
       const out = await Drafter.draftTechVoice(BASE_INPUT);
-      expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today. A Google review would really help: {review_url}");
+      expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
       expect(mockDispatch).not.toHaveBeenCalled();
       expect(mockRecordDraft).toHaveBeenCalledWith(BASE_INPUT, expect.objectContaining({ outcome: 'fallback', reason: 'no_comms_detail' }));
     }
@@ -291,25 +291,82 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
       corpus: 'moving to Mallory Park\nrain on the schedule', ownWords: 'moving to Mallory Park\nrain on the schedule',
     };
     expect(Drafter.verifyTechVoiceDraft({
-      body: "Hi Mario, it's Adam from Waves. Welcome to Mallory Park! A Google review helps: {review_url}",
+      body: "Hi Mario, it's Adam from Waves. Welcome to Mallory Park! Share how we did: {review_url}",
       details: [{ text: 'Mallory Park', source_quote: 'moving to Mallory Park' }],
     }, baseCtx)).toBeNull();
     expect(Drafter.verifyTechVoiceDraft({
-      body: "Hi Mario, it's Adam from Waves. Smart move getting setup ahead of the rain. A Google review helps: {review_url}",
+      body: "Hi Mario, it's Adam from Waves. Smart move getting setup ahead of the rain. Drop a few words here: {review_url}",
       details: [{ text: 'rain', source_quote: 'rain on the schedule' }],
     }, baseCtx)).toBeNull();
     expect(Drafter.verifyTechVoiceDraft({
-      body: "Hi Mario, it's Adam from Waves. Glad I worked around the rain for you. A Google review helps: {review_url}",
+      body: "Hi Mario, it's Adam from Waves. Glad I worked around the rain for you. Got a sec to share your take? {review_url}",
       details: [{ text: 'rain', source_quote: 'rain on the schedule' }],
     }, baseCtx)).toBeNull();
     expect(Drafter.verifyTechVoiceDraft({
-      body: "Hi Mario, it's Adam from Waves. Glad the treatment worked on the rain. A Google review helps: {review_url}",
+      body: "Hi Mario, it's Adam from Waves. Glad the treatment worked on the rain. Share how it went here: {review_url}",
       details: [{ text: 'rain', source_quote: 'rain on the schedule' }],
     }, baseCtx)).toBe('result_claim');
     expect(Drafter.verifyTechVoiceDraft({
-      body: "Hi Mario, it's Adam from Waves. Saw the rain note in your portal message. A Google review helps: {review_url}",
+      body: "Hi Mario, it's Adam from Waves. Saw the rain note in your portal message. Share how it went here: {review_url}",
       details: [{ text: 'rain', source_quote: 'rain on the schedule' }],
     }, baseCtx)).toBe('record_readback');
+    // Owner ruling 2026-12-01: never say "Google review" in SMS, and satisfaction/coached guards still fire without "review".
+    expect(Drafter.verifyTechVoiceDraft({
+      body: "Hi Mario, it's Adam from Waves. Welcome to Mallory Park! A Google review helps: {review_url}",
+      details: [{ text: 'Mallory Park', source_quote: 'moving to Mallory Park' }],
+    }, baseCtx)).toBe('mentions_google_review');
+    expect(Drafter.verifyTechVoiceDraft({
+      body: "Hi Mario, it's Adam from Waves. If everything looks good, share how it went here: {review_url}",
+      details: [{ text: 'Mallory Park', source_quote: 'moving to Mallory Park' }],
+    }, baseCtx)).toBe('satisfaction_condition');
+    expect(Drafter.verifyTechVoiceDraft({
+      body: "Hi Mario, it's Adam from Waves. Welcome to Mallory Park! Drop positive feedback here: {review_url}",
+      details: [{ text: 'Mallory Park', source_quote: 'moving to Mallory Park' }],
+    }, baseCtx)).toBe('coached_review');
+  });
+
+  test('owner-approved witty/creative drafts pass verifier and clause grounding end to end (2026-12-01 ruling)', () => {
+    const { isAskOnlySentence, sentenceClauses, quoteSharesContent } = Drafter.__private;
+    const cases = [
+      {
+        firstName: 'Hiran', techName: 'Adam', quote: 'there is no power in the house right now',
+        body: "Hi Hiran, it's Adam from Waves. No power in the house and we still made it happen! Mind dropping a quick review? {review_url}",
+        detail: 'no power in the house', middle: 'No power in the house and we still made it happen!', ask: 'Mind dropping a quick review? {review_url}',
+      },
+      {
+        firstName: 'Sherry', techName: 'Adam', quote: 'Is the rain going to affect the mosquito visit',
+        body: "Hi Sherry, it's Adam from Waves. Beat the rain to your mosquito visit today! Got a sec to share your take? {review_url}",
+        detail: 'mosquito', middle: 'Beat the rain to your mosquito visit today!', ask: 'Got a sec to share your take? {review_url}',
+      },
+      {
+        firstName: 'Ryan', techName: 'Adam', quote: 'From the research I did, appeared to be a Surinam roach',
+        body: "Hi Ryan, it's Adam from Waves. Bonus points for ID'ing that Surinam roach yourself! Drop a few words here: {review_url}",
+        detail: 'Surinam roach', middle: "Bonus points for ID'ing that Surinam roach yourself!", ask: 'Drop a few words here: {review_url}',
+      },
+      {
+        firstName: 'Jordan', techName: 'Adam', quote: 'Sent video of the wall with a mural and a small nest',
+        body: "Hi Jordan, it's Adam from Waves. Your video made spotting that nest by the mural easy! Mind leaving a quick note? {review_url}",
+        detail: 'nest by the mural', middle: 'Your video made spotting that nest by the mural easy!', ask: 'Mind leaving a quick note? {review_url}',
+      },
+      {
+        firstName: 'Mario', techName: 'Adam', quote: 'we are moving to Mallory Park',
+        body: "Hi Mario, it's Adam from Waves. Welcome to Mallory Park - glad we could help with the move! Share how we did: {review_url}",
+        detail: 'Mallory Park', middle: 'Welcome to Mallory Park - glad we could help with the move!', ask: 'Share how we did: {review_url}',
+      },
+      {
+        firstName: 'Raji', techName: 'Carlos', quote: 'check the upstairs attic where I heard noise',
+        body: "Hi Raji, it's Carlos from Waves. Always fun playing detective on upstairs attic noises! Tell folks how it went: {review_url}",
+        detail: 'upstairs attic', middle: 'Always fun playing detective on upstairs attic noises!', ask: 'Tell folks how it went: {review_url}',
+      },
+    ];
+    for (const c of cases) {
+      const ctx = { channel: 'sms', firstName: c.firstName, techName: c.techName, termite: false, maxSegments: 1, corpus: c.quote, ownWords: c.quote };
+      expect(Drafter.verifyTechVoiceDraft({ body: c.body, details: [{ text: c.detail, source_quote: c.quote }] }, ctx)).toBeNull();
+      expect(isAskOnlySentence(c.ask, new Set([c.firstName.toLowerCase(), c.techName.toLowerCase()]))).toBe(true);
+      const clauses = sentenceClauses(c.middle, new Set([c.firstName.toLowerCase(), c.techName.toLowerCase()]));
+      expect(clauses.length).toBeGreaterThanOrEqual(1);
+      expect(clauses.every((cl) => quoteSharesContent(cl, c.quote, new Set()))).toBe(true);
+    }
   });
 
   test('isGreetingOnlySentence allows "from Waves" tech intro and rejects company claims', () => {
@@ -326,18 +383,18 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
     mockTables.sms_log = [{ direction: 'inbound', message_body: 'Fire ants near the driveway', created_at: new Date(Date.now() - 86400000) }];
     const yesterday = new Date(Date.now() - 86400000);
     const outDayAfter = await Drafter.draftTechVoice({ ...BASE_INPUT, serviceDate: yesterday });
-    expect(outDayAfter).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out. A Google review would really help: {review_url}");
+    expect(outDayAfter).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out! Mind dropping a quick review? {review_url}");
     expect(mockDispatch.mock.calls[0][1].system).toContain('do NOT say "today"');
 
     // Day-4 follow-up with priorTouches triggers repeatCheckTechVoice hold
     mockDispatch.mockClear();
-    mockTables.review_requests = [{ sequence_step: 0, channel: 'sms', custom_body: 'Hi Sherry, glad we checked those fire ants. A Google review helps: {review_url}', template_key: 'day0_ask_tech_voice' }];
+    mockTables.review_requests = [{ sequence_step: 0, channel: 'sms', custom_body: 'Hi Sherry, glad we checked those fire ants. Drop a note here: {review_url}', template_key: 'day0_ask_tech_voice' }];
     mockFactCheck.mockImplementationOnce(async (_p, req) => approveWithQuote('Fire ants near the driveway')(req));
     mockDispatch.mockResolvedValueOnce({
       ok: true,
       provider: 'anthropic',
       text: JSON.stringify({
-        body: "Hi Sherry, it's Adam from Waves. I checked on those fire ants by the driveway. A Google review helps: {review_url}",
+        body: "Hi Sherry, it's Adam from Waves. I checked on those fire ants by the driveway. Share how it went here: {review_url}",
         details: [{ text: 'fire ants', source_quote: 'Fire ants near the driveway' }],
       }),
     });
@@ -357,14 +414,14 @@ describe('GATE_REVIEW_ASK_DAY0_COMMS', () => {
       ok: true,
       provider: 'anthropic',
       text: JSON.stringify({
-        body: "Hi Sherry, it's Adam from Waves. Glad we checked the wasps by the shed. A Google review helps: {review_url}",
+        body: "Hi Sherry, it's Adam from Waves. Glad we checked the wasps by the shed. Share how it went here: {review_url}",
         details: [{ text: 'wasps', source_quote: 'Caller reported wasps by the shed' }],
       }),
     };
     mockDispatch.mockResolvedValueOnce(badDraft).mockResolvedValueOnce(badDraft);
     const out = await Drafter.draftTechVoice(BASE_INPUT);
     // Rejected as ungrounded_detail because 'call' visitRequest is background-only, not in commsOwnWords -> fixed fallback.
-    expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today. A Google review would really help: {review_url}");
+    expect(out).toBe("Hi Sherry, it's Adam from Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
     expect(mockRecordDraft).toHaveBeenCalledWith(BASE_INPUT, expect.objectContaining({ outcome: 'fallback', reason: 'ungrounded_detail' }));
   });
 

@@ -102,7 +102,7 @@ const INPUT = {
   channel: 'sms',
 };
 const GOOD = {
-  body: "It's Adam, thanks for waiting on me this morning when you had to get to work. I flagged moisture under the kitchen sink for your property group. A Google review would really help: {review_url}",
+  body: "It's Adam, thanks for waiting on me this morning when you had to get to work. I flagged moisture under the kitchen sink for your property group. Mind dropping a quick review? {review_url}",
   details: [
     { text: 'had to get to work', source_quote: 'I need to go to work' },
     { text: 'moisture under the kitchen sink', source_quote: 'Moisture under the kitchen sink' },
@@ -115,7 +115,7 @@ const factInput = (req) => JSON.parse(req.text.slice(req.text.indexOf('{"record"
 const approveAll = (req) => ({
   ok: true,
   json: {
-    sentences: factInput(req).sentences.map((sentence) => (/google review/i.test(sentence) && !/work|sink/i.test(sentence)
+    sentences: factInput(req).sentences.map((sentence) => ((/google review/i.test(sentence) || /\{review_url\}/.test(sentence)) && !/work|sink/i.test(sentence)
       ? { sentence, ask_only: true, off_limits: false, supported: false, quotes: [] }
       : { sentence, ask_only: false, off_limits: false, supported: true, quotes: [/sink/i.test(sentence) ? 'Moisture under the kitchen sink' : "Are you coming? I can't wait too long, I need to go to work"] })),
   },
@@ -145,7 +145,7 @@ describe('draftTechVoice', () => {
   });
 
   test('a later touch that repeats an earlier one is HELD (never redrafted); the model\'s quotes are confirmed by code', async () => {
-    mockTables.review_requests = [{ sequence_step: 0, channel: 'sms', custom_body: 'Hi Marta, I flagged moisture under the kitchen sink. A Google review helps: {review_url}', template_key: 'day0_ask_tech_voice' }];
+    mockTables.review_requests = [{ sequence_step: 0, channel: 'sms', custom_body: 'Hi Marta, I flagged moisture under the kitchen sink. Drop a quick review here: {review_url}', template_key: 'day0_ask_tech_voice' }];
     const sinkSentence = 'I flagged moisture under the kitchen sink for your property group.';
     mockRepeatCheck.mockResolvedValueOnce({ ok: true, json: { repeats: true, sentence: sinkSentence, earlier_quote: 'I flagged moisture under the kitchen sink' } });
     mockDispatch.mockResolvedValueOnce(reply(GOOD));
@@ -186,9 +186,9 @@ describe('draftTechVoice', () => {
     expect(args).toMatchObject({ sequenceId: 'seq-1', sequenceStep: 1, channel: 'sms' });
     expect(drafted).toMatchObject({ outcome: 'drafted', body: GOOD.body });
     expect(drafted.sentences.find((x) => /sink/.test(x.sentence)).quotes).toEqual(['Moisture under the kitchen sink']);
-    expect(drafted.sentences.find((x) => /Google review/.test(x.sentence))).toMatchObject({ ask_only: true });
+    expect(drafted.sentences.find((x) => /\{review_url\}/.test(x.sentence))).toMatchObject({ ask_only: true });
 
-    mockTables.review_requests = [{ sequence_step: 0, channel: 'sms', custom_body: 'Hi Marta, I flagged moisture under the kitchen sink. A Google review helps: {review_url}', template_key: 'day0_ask_tech_voice' }];
+    mockTables.review_requests = [{ sequence_step: 0, channel: 'sms', custom_body: 'Hi Marta, I flagged moisture under the kitchen sink. Drop a quick review here: {review_url}', template_key: 'day0_ask_tech_voice' }];
     mockRepeatCheck.mockResolvedValueOnce({ ok: true, json: { repeats: true, sentence: 'I flagged moisture under the kitchen sink for your property group.', earlier_quote: 'I flagged moisture under the kitchen sink' } });
     mockDispatch.mockResolvedValueOnce(reply(GOOD));
     await expect(Drafter.draftTechVoice({ ...INPUT, sequenceStep: 1 })).rejects.toBeInstanceOf(Drafter.HeldTouch);
@@ -278,16 +278,16 @@ describe('the same-day text is one fixed line', () => {
 
   test('day 0: the fixed line, no model call, recorded as drafted', async () => {
     const body = await Drafter.draftTechVoice(DAY0);
-    expect(body).toBe("Hi Marta, it's Adam from Waves. Thanks for having us out today. A Google review would really help: {review_url}");
+    expect(body).toBe("Hi Marta, it's Adam from Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
     expect(mockDispatch).not.toHaveBeenCalled();
     expect(mockRecordDraft.mock.calls[0][1]).toEqual({ outcome: 'drafted', body, sentences: [], reason: 'fixed_day0' });
   });
 
   test('the day after drops "today"; no first name or tech reads plainly', async () => {
     expect(await Drafter.draftTechVoice({ ...DAY0, serviceDate: yesterday() }))
-      .toBe("Hi Marta, it's Adam from Waves. Thanks for having us out. A Google review would really help: {review_url}");
+      .toBe("Hi Marta, it's Adam from Waves. Thanks for having us out! Mind dropping a quick review? {review_url}");
     expect(await Drafter.draftTechVoice({ ...DAY0, customer: { ...INPUT.customer, first_name: 'Sunset Vacation Rentals' }, recipientFirstName: 'Sunset', techName: null }))
-      .toBe("Hi, it's Waves. Thanks for having us out today. A Google review would really help: {review_url}");
+      .toBe("Hi, it's Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
   });
 
   // Owner 2026-10-27: a late close hands the drafter the visit's scheduled day (YYYY-MM-DD) when it
@@ -295,7 +295,7 @@ describe('the same-day text is one fixed line', () => {
   test('a visit worked on an earlier day, given as its scheduled day string, drops "today"', async () => {
     const { etCalendarDayOf } = require('../utils/datetime-et');
     expect(await Drafter.draftTechVoice({ ...DAY0, serviceDate: etCalendarDayOf(new Date(Date.now() - 3 * 86400000)) }))
-      .toBe("Hi Marta, it's Adam from Waves. Thanks for having us out. A Google review would really help: {review_url}");
+      .toBe("Hi Marta, it's Adam from Waves. Thanks for having us out! Mind dropping a quick review? {review_url}");
   });
 
   test('follow-up texts keep the writer', async () => {
@@ -315,7 +315,7 @@ describe('the same-day text is one fixed line', () => {
     const { countSegments } = require('../services/messaging/segment-counter');
     const long = 'A'.repeat(180);
     const body = Drafter.__private.fixedDay0Line({ firstName: long, techName: long, stepKind: 'day0' });
-    expect(body).toBe("Hi, it's Waves. Thanks for having us out today. A Google review would really help: {review_url}");
+    expect(body).toBe("Hi, it's Waves. Thanks for having us out today! Mind dropping a quick review? {review_url}");
     const atCap = Drafter.__private.fixedDay0Line({ firstName: 'B'.repeat(20), techName: 'C'.repeat(20), stepKind: 'day0' });
     expect(atCap.startsWith(`Hi ${'B'.repeat(20)}, it's ${'C'.repeat(20)} from Waves.`)).toBe(true);
     expect(countSegments(atCap.replace('{review_url}', 'portal.wavespestcontrol.com/l/abcdefghij')).segmentCount).toBeLessThanOrEqual(2);
@@ -344,7 +344,7 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
   });
 
   test('an invented personal detail is refused: redraft once, then the template', async () => {
-    const baby = { body: "It's Adam, I know you had to get to work. So happy about your new baby! A Google review would really help: {review_url}", details: GOOD.details.slice(0, 1) };
+    const baby = { body: "It's Adam, I know you had to get to work. So happy about your new baby! Mind dropping a quick review? {review_url}", details: GOOD.details.slice(0, 1) };
     mockDispatch.mockResolvedValue(reply(baby));
     judge([{ ask_only: false, supported: true, quotes: ['I need to go to work'] }, { ask_only: false, supported: false, quotes: [] }, { ask_only: true, supported: false, quotes: [] }]);
     expect(await Drafter.draftTechVoice(INPUT)).toBeNull();
@@ -359,7 +359,7 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
   });
 
   test('a sentence with content can never pass as a bare review request', async () => {
-    const sneaky = { ...GOOD, body: "It's Adam, I know you had to get to work. Congrats on the baby, a Google review would really help: {review_url}", details: GOOD.details.slice(0, 1) };
+    const sneaky = { ...GOOD, body: "It's Adam, I know you had to get to work. Congrats on the baby, mind dropping a quick review? {review_url}", details: GOOD.details.slice(0, 1) };
     mockDispatch.mockResolvedValue(reply(sneaky));
     judge([{ ask_only: false, supported: true, quotes: ['I need to go to work'] }, { ask_only: true, supported: false, quotes: [] }]);
     expect(await Drafter.draftTechVoice(INPUT)).toBeNull();
@@ -421,7 +421,7 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
   });
 
   test('terminal pass 5: a bare thanks needs no quote, but a thanks with a claim still does', async () => {
-    const thanks = { ...GOOD, body: "It's Adam, I know you had to get to work. Thanks again. A Google review would really help: {review_url}", details: GOOD.details.slice(0, 1) };
+    const thanks = { ...GOOD, body: "It's Adam, I know you had to get to work. Thanks again. Mind dropping a quick review? {review_url}", details: GOOD.details.slice(0, 1) };
     mockDispatch.mockResolvedValue(reply(thanks));
     judge([{ ask_only: false, supported: true, quotes: ['I need to go to work'] }, { ask_only: false, greeting_only: true, supported: true, quotes: [] }, { ask_only: true, supported: false, quotes: [] }]);
     expect(await Drafter.draftTechVoice(INPUT)).toBe(thanks.body);
@@ -446,7 +446,7 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
   });
 
   test('terminal pass 6: a hyphenated name passes the greeting check end to end', async () => {
-    const hi = { ...GOOD, body: "Hi Mary-Jane. I know you had to get to work. A Google review would really help: {review_url}", details: GOOD.details.slice(0, 1) };
+    const hi = { ...GOOD, body: "Hi Mary-Jane. I know you had to get to work. Mind dropping a quick review? {review_url}", details: GOOD.details.slice(0, 1) };
     mockDispatch.mockResolvedValue(reply(hi));
     judge([{ ask_only: false, greeting_only: true, supported: true, quotes: [] }, { ask_only: false, supported: true, quotes: ['I need to go to work'] }, { ask_only: true, supported: false, quotes: [] }]);
     expect(await Drafter.draftTechVoice({ ...INPUT, recipientFirstName: 'Mary-Jane', customer: { id: 'cust-1', first_name: 'Mary-Jane', phone: '+19415550100' } })).toBe(hi.body);
@@ -499,11 +499,11 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
       { body, details: [{ text: 'had to get to work', source_quote: 'I need to go to work' }] },
       { channel: 'sms', firstName: 'Marta', techName: 'Adam Benetti', termite: false, corpus: rec, ownWords: rec },
     );
-    expect(verify({ body: 'I know you had to get to work. Please give me a great Google review: {review_url}' })).toBe('coached_review');
-    expect(verify({ body: 'I know you had to get to work. A glowing Google review would help: {review_url}' })).toBe('coached_review');
+    expect(verify({ body: 'I know you had to get to work. Please give me a great review: {review_url}' })).toBe('coached_review');
+    expect(verify({ body: 'I know you had to get to work. A glowing review would help: {review_url}' })).toBe('coached_review');
     expect(Drafter.__private.isAskOnlySentence('Please give me a great Google review: {review_url}', new Set())).toBe(false);
     // "It would be great" is not an adjective on the review.
-    expect(verify({ body: 'I know you had to get to work. A Google review would be great: {review_url}' })).toBeNull();
+    expect(verify({ body: 'I know you had to get to work. A quick review would be great: {review_url}' })).toBeNull();
   });
 
   test('GitHub r3: a self-introduction counts as a greeting only when it names the technician', () => {
@@ -588,14 +588,14 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
   test('GitHub r5: a detail cited only from the record header (a name) is not a visit detail', () => {
     const rec = 'Customer first name: Marta\nTechnician (you): Adam';
     const v = Drafter.verifyTechVoiceDraft(
-      { body: "Hi Marta! It's Adam. A Google review would really help: {review_url}", details: [{ text: 'Marta', source_quote: 'Customer first name: Marta' }] },
+      { body: "Hi Marta! It's Adam. Mind dropping a quick review? {review_url}", details: [{ text: 'Marta', source_quote: 'Customer first name: Marta' }] },
       { channel: 'sms', firstName: 'Marta', techName: 'Adam', termite: false, corpus: rec, ownWords: 'German cockroaches in the kitchen.' },
     );
     expect(v).toBe('ungrounded_detail');
   });
 
   test('#5524 r1 P1: a checker quote must share a content word with its sentence', async () => {
-    const baby = { body: "It's Adam, I know you had to get to work. So happy about your new baby! A Google review would really help: {review_url}", details: GOOD.details.slice(0, 1) };
+    const baby = { body: "It's Adam, I know you had to get to work. So happy about your new baby! Mind dropping a quick review? {review_url}", details: GOOD.details.slice(0, 1) };
     mockDispatch.mockResolvedValue(reply(baby));
     // The checker wrongly vouches for the invented sentence with a real but unrelated line.
     judge([{ ask_only: false, supported: true, quotes: ['I need to go to work'] }, { ask_only: false, supported: true, quotes: ['I need to go to work'] }, { ask_only: true, supported: false, quotes: [] }]);
@@ -622,11 +622,11 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
   test('#5524 r1: a satisfaction condition split from the review sentence is refused', () => {
     const rec = 'I need to go to work.';
     const v = Drafter.verifyTechVoiceDraft(
-      { body: 'I know you had to get to work. If you were happy with the visit. Would you leave a Google review? {review_url}', details: [{ text: 'had to get to work', source_quote: 'I need to go to work' }] },
+      { body: 'I know you had to get to work. If you were happy with the visit. Would you leave a review? {review_url}', details: [{ text: 'had to get to work', source_quote: 'I need to go to work' }] },
       { channel: 'sms', firstName: 'Marta', techName: 'Adam', termite: false, corpus: rec, ownWords: rec },
     );
     expect(v).toBe('satisfaction_condition');
-    expect(Drafter.verifyDraftBody('Aaron, if you were happy with the visit. Would you leave a Google review? {review_url}', { firstName: 'Aaron' })).toBe('satisfaction_condition');
+    expect(Drafter.verifyDraftBody('Aaron, if you were happy with the visit. Would you leave a review? {review_url}', { firstName: 'Aaron' })).toBe('satisfaction_condition');
   });
 
   test('#5524 r7: the sender filter runs in the email query, before the row limit', async () => {
@@ -665,7 +665,7 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
   });
 
   test('#5524 r3 P1: every clause needs its own backing; a quote for the ants does not cover "your new baby"', async () => {
-    const both = { body: "It's Adam, I know you had to get to work. You mentioned the moisture under the sink and your new baby. A Google review would really help: {review_url}", details: GOOD.details };
+    const both = { body: "It's Adam, I know you had to get to work. You mentioned the moisture under the sink and your new baby. Mind dropping a quick review? {review_url}", details: GOOD.details };
     mockDispatch.mockResolvedValue(reply(both));
     judge([{ ask_only: false, supported: true, quotes: ['I need to go to work'] }, { ask_only: false, supported: true, quotes: ['Moisture under the kitchen sink'] }, { ask_only: true, supported: false, quotes: [] }]);
     expect(await Drafter.draftTechVoice(INPUT)).toBeNull();
@@ -759,12 +759,12 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
       { body, details: [{ text: 'had to get to work', source_quote: 'I need to go to work' }] },
       { channel: 'sms', firstName: 'Marta', techName: 'Adam Benetti', termite: false, corpus: rec, ownWords: rec },
     );
-    expect(v('Adam knows you had to get to work. A Google review would help: {review_url}')).toBe('not_tech_voice');
-    expect(v('Our team knows you had to get to work. A Google review would help: {review_url}')).toBe('not_tech_voice');
-    expect(v("It's Adam, I know you had to get to work. A Google review would help: {review_url}")).toBeNull();
+    expect(v('Adam knows you had to get to work. A review would help: {review_url}')).toBe('not_tech_voice');
+    expect(v('Our team knows you had to get to work. A review would help: {review_url}')).toBe('not_tech_voice');
+    expect(v("It's Adam, I know you had to get to work. A review would help: {review_url}")).toBeNull();
     // #5524 r12: the company as narrator is not the tech's voice; "from Waves" is fine.
-    expect(v('Waves knows you had to get to work. A Google review would help: {review_url}')).toBe('not_tech_voice');
-    expect(v("It's Adam from Waves, I know you had to get to work. A Google review would help: {review_url}")).toBeNull();
+    expect(v('Waves knows you had to get to work. A review would help: {review_url}')).toBe('not_tech_voice');
+    expect(v("It's Adam from Waves, I know you had to get to work. A review would help: {review_url}")).toBeNull();
   });
 
   test('#5524 r13 P1: "today" holds only on a quote from a line dated today (the visit day for report lines)', () => {
@@ -786,8 +786,8 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
 
   test('#5524 r13: narration with no narrator is not the technician\'s voice', () => {
     const { notTechVoice } = Drafter.__private;
-    expect(notTechVoice('Ants were active in the kitchen. A Google review would help: {review_url}', 'Adam')).toBe(true);
-    expect(notTechVoice("It's Adam. Ants were active in the kitchen. Google review: {review_url}", 'Adam')).toBe(false);
+    expect(notTechVoice('Ants were active in the kitchen. A review would help: {review_url}', 'Adam')).toBe(true);
+    expect(notTechVoice("It's Adam. Ants were active in the kitchen. Quick review: {review_url}", 'Adam')).toBe(false);
     expect(notTechVoice("It's great. Ants were active. {review_url}", 'Adam')).toBe(true);
   });
 
@@ -811,9 +811,9 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
       { body, details: [{ text: 'had to get to work', source_quote: 'I need to go to work' }] },
       { channel: 'sms', firstName: 'Marta', techName: 'Adam', termite: false, corpus: rec, ownWords: rec },
     );
-    expect(v('I know you had to get to work. See you Friday. Google review: {review_url}')).toBe('commitment');
-    expect(v('I know you had to get to work. Looking forward to the next one. Google review: {review_url}')).toBe('commitment');
-    expect(v('Good to see you today, I know you had to get to work. Google review: {review_url}')).toBeNull();
+    expect(v('I know you had to get to work. See you Friday. Quick review: {review_url}')).toBe('commitment');
+    expect(v('I know you had to get to work. Looking forward to the next one. Quick review: {review_url}')).toBe('commitment');
+    expect(v('Good to see you today, I know you had to get to work. Quick review: {review_url}')).toBeNull();
   });
 
   test('#5524 r16 P1: a weekday must be the cited line\'s weekday, and "last <weekday>" within the past week', () => {
@@ -834,13 +834,13 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
       { channel: 'sms', firstName: 'Marta', techName: 'Adam', termite: false, corpus: rec, ownWords: rec },
     );
     for (const phrase of ['I stopped the ants', 'I cleared the nest', 'I handled the roaches', 'the ants vanished']) {
-      expect(v(`I know you had to get to work, and ${phrase}. Google review: {review_url}`)).toBe('result_claim');
+      expect(v(`I know you had to get to work, and ${phrase}. Quick review: {review_url}`)).toBe('result_claim');
     }
   });
 
   test('#5524 r18: a list of treated areas is refused even when the recap holds it', () => {
     const { listsTreatedAreas } = Drafter.__private;
-    expect(listsTreatedAreas('I treated the front entry and garage. Google review: {review_url}')).toBe(true);
+    expect(listsTreatedAreas('I treated the front entry and garage. Quick review: {review_url}')).toBe(true);
     expect(listsTreatedAreas('Did the kitchen, under the sinks, appliance areas and wall voids.')).toBe(true);
     expect(listsTreatedAreas('I flagged moisture under the kitchen sink for your property group.')).toBe(false);
   });
@@ -870,8 +870,8 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
 
   test('#5524 r23: the first person must narrate the visit, not only the review request', () => {
     const { notTechVoice } = Drafter.__private;
-    expect(notTechVoice('Ants were active in the kitchen. A Google review would help me: {review_url}', 'Adam')).toBe(true);
-    expect(notTechVoice('I saw ants in the kitchen. A Google review would help: {review_url}', 'Adam')).toBe(false);
+    expect(notTechVoice('Ants were active in the kitchen. A review would help me: {review_url}', 'Adam')).toBe(true);
+    expect(notTechVoice('I saw ants in the kitchen. A review would help: {review_url}', 'Adam')).toBe(false);
   });
 
   test('#5524 r23 P1: only calls on the account holder\'s own number are evidence', async () => {
@@ -909,7 +909,7 @@ describe('fact check — every sentence backed by the record (owner ruling 2026-
 
   test('a bare link after a question stays with its sentence', () => {
     const { techVoiceSentences } = Drafter.__private;
-    expect(techVoiceSentences("It's Adam. Would you leave a Google review? {review_url}")).toEqual(["It's Adam.", 'Would you leave a Google review? {review_url}']);
+    expect(techVoiceSentences("It's Adam. Would you leave a review? {review_url}")).toEqual(["It's Adam.", 'Would you leave a review? {review_url}']);
   });
 
   test('Codex r4: a fixed-copy email already sent shows as a prior touch (its generic intro)', async () => {
@@ -966,66 +966,66 @@ describe('verifyTechVoiceDraft — the auto-send safety net', () => {
   });
 
   test('a cited line must back its own detail (pre-push audit P1: unrelated citation)', () => {
-    const body = "It's Adam, I fixed the roof leak. A Google review would really help: {review_url}";
+    const body = "It's Adam, I fixed the roof leak. Mind dropping a quick review? {review_url}";
     expect(verify({ body, details: [{ text: 'fixed the roof leak', source_quote: 'I need to go to work' }] })).toBe('detail_not_supported');
     // A paraphrase that shares the key word still passes.
     expect(verify({})).toBeNull();
   });
 
   test('an uncited pest, property or problem must still be in the record', () => {
-    const body = 'I know you had to get to work, and I looked at the roof leak too. A Google review would really help: {review_url}';
+    const body = 'I know you had to get to work, and I looked at the roof leak too. Mind dropping a quick review? {review_url}';
     expect(verify({ body })).toBe('ungrounded_term');
-    expect(verify({ body: 'I know you had to get to work. The ants were busy. Google review: {review_url}' })).toBe('ungrounded_term');
+    expect(verify({ body: 'I know you had to get to work. The ants were busy. Quick review: {review_url}' })).toBe('ungrounded_term');
     // "Roach" is grounded by "cockroach" in the record; loose words like "spot" are not checked.
     const c = { corpus: `${corpus} German cockroaches.`, ownWords: `${corpus} German cockroaches.` };
-    expect(verify({ body: 'I know you had to get to work. Roaches near the spot I flagged. Google review: {review_url}' }, c)).toBeNull();
+    expect(verify({ body: 'I know you had to get to work. Roaches near the spot I flagged. Quick review: {review_url}' }, c)).toBeNull();
   });
 
   test('an observation never becomes a claimed repair or result (pre-push audit P1)', () => {
     const c = { corpus: `${corpus} Moisture under the kitchen sink; suggested raising it with the property group.` };
     const details = [{ text: 'moisture under the kitchen sink', source_quote: 'Moisture under the kitchen sink' }];
-    const fixed = "It's Adam, I fixed the moisture under the kitchen sink. A Google review would really help: {review_url}";
+    const fixed = "It's Adam, I fixed the moisture under the kitchen sink. Mind dropping a quick review? {review_url}";
     expect(verify({ body: fixed, details }, c)).toBe('result_claim');
-    const solved = "It's Adam, the moisture under the kitchen sink is solved. A Google review would really help: {review_url}";
+    const solved = "It's Adam, the moisture under the kitchen sink is solved. Mind dropping a quick review? {review_url}";
     expect(verify({ body: solved, details }, c)).toBe('result_claim');
     // A request in the record ("please fix") never grounds a claimed repair (audit round 3).
     const asked = { corpus: `${corpus} Please fix the moisture under the kitchen sink.` };
     expect(verify({ body: fixed, details }, asked)).toBe('result_claim');
-    const gone = "It's Adam, the moisture under the kitchen sink is not gone yet. A Google review would really help: {review_url}";
+    const gone = "It's Adam, the moisture under the kitchen sink is not gone yet. Mind dropping a quick review? {review_url}";
     expect(verify({ body: gone, details }, c)).toBe('result_claim');
-    const cared = "It's Adam, I took care of the moisture under the kitchen sink. A Google review would really help: {review_url}";
+    const cared = "It's Adam, I took care of the moisture under the kitchen sink. Mind dropping a quick review? {review_url}";
     expect(verify({ body: cared, details }, c)).toBe('result_claim');
     // Reporting the observation itself is fine.
     expect(verify({}, c)).toBeNull();
   });
 
   test('no promises or future visits: nothing in the record verifies them (pre-push audit P1)', () => {
-    expect(verify({ body: 'I know you had to get to work. I will be back tomorrow for the next treatment. Google review: {review_url}' })).toBe('commitment');
-    expect(verify({ body: "I know you had to get to work. I'll keep an eye on it. Google review: {review_url}" })).toBe('commitment');
-    expect(verify({ body: 'I know you had to get to work. Your second visit is set. Google review: {review_url}' })).toBe('commitment');
+    expect(verify({ body: 'I know you had to get to work. I will be back tomorrow for the next treatment. Quick review: {review_url}' })).toBe('commitment');
+    expect(verify({ body: "I know you had to get to work. I'll keep an eye on it. Quick review: {review_url}" })).toBe('commitment');
+    expect(verify({ body: 'I know you had to get to work. Your second visit is set. Quick review: {review_url}' })).toBe('commitment');
   });
 
   test('Codex r1: health and money stay out even when the record holds them', () => {
     const c = { corpus: `${corpus} Back from surgery last week. Rent is due.`, ownWords: `${corpus} Back from surgery last week. Rent is due.` };
-    expect(verify({ body: 'I know you had to get to work so soon after surgery. Google review: {review_url}' }, c)).toBe('sensitive_topic');
-    expect(verify({ body: 'I know you had to get to work with rent due. Google review: {review_url}' }, c)).toBe('sensitive_topic');
+    expect(verify({ body: 'I know you had to get to work so soon after surgery. Quick review: {review_url}' }, c)).toBe('sensitive_topic');
+    expect(verify({ body: 'I know you had to get to work with rent due. Quick review: {review_url}' }, c)).toBe('sensitive_topic');
   });
 
   test('Codex r2: the deterministic floor also covers common conditions, products and household members', () => {
     for (const phrase of ['your asthma', 'the dialysis', 'the Talstar you asked about', 'your son let me in', 'the tenant was home']) {
-      expect(verify({ body: `I know you had to get to work, and ${phrase}. Google review: {review_url}` })).toBe('sensitive_topic');
+      expect(verify({ body: `I know you had to get to work, and ${phrase}. Quick review: {review_url}` })).toBe('sensitive_topic');
     }
   });
 
   test('terminal pass 1: a question opener is not a name, and a customer named Bill is not a money topic', () => {
-    expect(verify({ body: 'I know you had to get to work. Would you leave a Google review? {review_url}' })).toBeNull();
-    expect(verify({ body: 'Bill, I know you had to get to work. Google review: {review_url}' }, { firstName: 'Bill' })).toBeNull();
+    expect(verify({ body: 'I know you had to get to work. Would you leave a review? {review_url}' })).toBeNull();
+    expect(verify({ body: 'Bill, I know you had to get to work. Quick review: {review_url}' }, { firstName: 'Bill' })).toBeNull();
     // An actual bill is still a money topic.
-    expect(verify({ body: 'Bill, I know you had to get to work and the bill is due. Google review: {review_url}' }, { firstName: 'Bill' })).toBe('sensitive_topic');
+    expect(verify({ body: 'Bill, I know you had to get to work and the bill is due. Quick review: {review_url}' }, { firstName: 'Bill' })).toBe('sensitive_topic');
   });
 
   test('terminal pass 4: "Please" opening the review request is not a name', () => {
-    expect(verify({ body: 'I know you had to get to work. Please leave a Google review: {review_url}' })).toBeNull();
+    expect(verify({ body: 'I know you had to get to work. Please leave a quick review: {review_url}' })).toBeNull();
   });
 
   test('Codex r2: an email intro must name a Google review too', () => {
@@ -1035,14 +1035,14 @@ describe('verifyTechVoiceDraft — the auto-send safety net', () => {
 
   test('Codex r1: outcome wording is a result claim even when the report says it', () => {
     for (const phrase of ['activity is reduced', 'the lawn looks better', 'things are settling down', 'it is working', 'no more ants']) {
-      expect(verify({ body: `I know you had to get to work, and ${phrase}. Google review: {review_url}` })).toBe('result_claim');
+      expect(verify({ body: `I know you had to get to work, and ${phrase}. Quick review: {review_url}` })).toBe('result_claim');
     }
   });
 
   test('Codex r1: an invented name at the start of a sentence is still caught', () => {
-    expect(verify({ body: 'I know you had to get to work. Nutmeg was great to meet. Google review: {review_url}' })).toBe('unknown_proper_noun');
+    expect(verify({ body: 'I know you had to get to work. Nutmeg was great to meet. Quick review: {review_url}' })).toBe('unknown_proper_noun');
     // An ordinary opener is fine.
-    expect(verify({ body: 'I know you had to get to work. Thanks again. Google review: {review_url}' })).toBeNull();
+    expect(verify({ body: 'I know you had to get to work. Thanks again. Quick review: {review_url}' })).toBeNull();
   });
 
   test('stems: plural, -ing/-ed and short words', () => {
@@ -1055,44 +1055,45 @@ describe('verifyTechVoiceDraft — the auto-send safety net', () => {
   });
 
   test('a capitalized name the customer never used is rejected (street / car / rental misreads)', () => {
-    const body = "It's Adam. How is Nutmeg doing since I had to get to work? A Google review would really help: {review_url}";
+    const body = "It's Adam. How is Nutmeg doing since I had to get to work? Mind dropping a quick review? {review_url}";
     expect(verify({ body })).toBe('unknown_proper_noun');
     // A weekday, Google and the tech's own name are fine.
-    const ok = "It's Adam, thanks for Sunday. I know you had to get to work. A Google review would really help: {review_url}";
+    const ok = "It's Adam, thanks for Sunday. I know you had to get to work. Mind dropping a quick review? {review_url}";
     expect(verify({ body: ok })).toBeNull();
   });
 
   test('neutral: no satisfaction condition, no steering away from reviewing', () => {
-    expect(verify({ body: 'If we earned it, a Google review would help: {review_url} I know you had to get to work.' })).toBe('satisfaction_condition');
-    expect(verify({ body: 'If you were happy with it, a Google review means a lot: {review_url} You had to get to work.' })).toBe('satisfaction_condition');
-    expect(verify({ body: 'Text me instead of posting if something is wrong. Google review: {review_url} You had to get to work.' })).toBe('steers_from_review');
+    expect(verify({ body: 'If we earned it, a review would help: {review_url} I know you had to get to work.' })).toBe('satisfaction_condition');
+    expect(verify({ body: 'If you were happy with it, a review means a lot: {review_url} You had to get to work.' })).toBe('satisfaction_condition');
+    expect(verify({ body: 'Text me instead of posting if something is wrong. Quick review: {review_url} You had to get to work.' })).toBe('steers_from_review');
   });
 
   test('#5511 GitHub r2: a reply-instead-of-review route split across sentences is refused', () => {
-    expect(verify({ body: 'I know you had to get to work. If anything still looks off, just reply. Otherwise a Google review helps: {review_url}' })).toBe('steers_from_review');
+    expect(verify({ body: 'I know you had to get to work. If anything still looks off, just reply. Otherwise a review helps: {review_url}' })).toBe('steers_from_review');
   });
 
   test('office / AI phrasing is rejected', () => {
-    expect(verify({ body: 'I know you had to get to work. Google review: {review_url} Questions? Just reply.' })).toBe('office_phrase');
-    expect(verify({ body: "I know you had to get to work. Google review: {review_url} Reply if anything's off." })).toBe('office_phrase');
+    expect(verify({ body: 'I know you had to get to work. Quick review: {review_url} Questions? Just reply.' })).toBe('office_phrase');
+    expect(verify({ body: "I know you had to get to work. Quick review: {review_url} Reply if anything's off." })).toBe('office_phrase');
   });
 
   test('termites only on a termite visit', () => {
-    const body = 'I know you had to get to work, and termites were not a concern. Google review: {review_url}';
+    const body = 'I know you had to get to work, and termites were not a concern. Quick review: {review_url}';
     expect(verify({ body })).toBe('termite_off_service');
     expect(verify({ body }, { termite: true })).toBeNull();
   });
 
-  test('SMS must name a Google review, carry the link once, and fit two segments', () => {
-    expect(verify({ body: 'I know you had to get to work. A review would help: {review_url}' })).toBe('missing_google_review');
-    expect(verify({ body: 'I know you had to get to work. A Google review would help.' })).toBe('missing_link');
-    expect(verify({ body: `I know you had to get to work. ${'Really. '.repeat(40)}Google review: {review_url}` })).toBe('too_many_segments');
+  test('SMS must not mention "Google review", must carry the link once, and fit two segments', () => {
+    expect(verify({ body: 'I know you had to get to work. A Google review would help: {review_url}' })).toBe('mentions_google_review');
+    expect(verify({ body: 'I know you had to get to work. Mind dropping a quick review? {review_url}' })).toBeNull();
+    expect(verify({ body: 'I know you had to get to work. Mind dropping a quick review?' })).toBe('missing_link');
+    expect(verify({ body: `I know you had to get to work. ${'Really. '.repeat(40)}Quick review: {review_url}` })).toBe('too_many_segments');
   });
 
   test('every existing compliance rule still applies', () => {
-    expect(verify({ body: 'I know you had to get to work. Keep the dog off it until dry. Google review: {review_url}' })).toBe('banned_phrase');
-    expect(verify({ body: 'I know you had to get to work. Google review for a free treatment: {review_url}' })).toBe('banned_phrase');
-    expect(verify({ body: 'I know you had to get to work. Google review: {review_url} or g.page/r/abc' })).toBe('raw_url');
+    expect(verify({ body: 'I know you had to get to work. Keep the dog off it until dry. Quick review: {review_url}' })).toBe('banned_phrase');
+    expect(verify({ body: 'I know you had to get to work. review for a free treatment: {review_url}' })).toBe('banned_phrase');
+    expect(verify({ body: 'I know you had to get to work. Quick review: {review_url} or g.page/r/abc' })).toBe('raw_url');
   });
 
   test('email: no link or placeholder, length cap', () => {
@@ -1106,7 +1107,7 @@ describe('verifyTechVoiceDraft — the auto-send safety net', () => {
 describe('numbers and exact quotes (#5893 follow-up; owner 2026-10-05: fix it in the prompts, keep the code checks)', () => {
   const MOUNDS = { ...REPORT, observations: 'We treated 3 mounds by the pool.' };
   const draft = (sentence) => ({
-    body: `It's Adam. ${sentence} A Google review would really help: {review_url}`,
+    body: `It's Adam. ${sentence} Mind dropping a quick review? {review_url}`,
     details: [{ text: 'mounds by the pool', source_quote: 'We treated 3 mounds by the pool' }],
   });
   // The checker vouches for the mounds sentence with the record's own line.
@@ -1115,7 +1116,7 @@ describe('numbers and exact quotes (#5893 follow-up; owner 2026-10-05: fix it in
     json: {
       sentences: factInput(req).sentences.map((sentence) => (/^It's Adam/.test(sentence)
         ? { sentence, ask_only: false, greeting_only: true, off_limits: false, supported: false, quotes: [] }
-        : /google review/i.test(sentence)
+        : /\{review_url\}/.test(sentence)
           ? { sentence, ask_only: true, greeting_only: false, off_limits: false, supported: false, quotes: [] }
           : { sentence, ask_only: false, greeting_only: false, off_limits: false, supported: true, quotes: ['We treated 3 mounds by the pool'] })),
     },
@@ -1203,40 +1204,40 @@ describe('active owner rulings enforced in tech-voice prompts and deterministic 
 
   test('ruling 1 (Oct 5): rejects "You texted that..." and interaction readbacks, allows natural tech voice', () => {
     for (const bad of [
-      "It's Matt, you texted that you had to get to work. A Google review would really help: {review_url}",
-      "It's Matt, you emailed us that you had to get to work. A Google review would really help: {review_url}",
-      "It's Matt, you e-mailed about getting to work. I know you had to get to work. Google review: {review_url}",
-      "It's Matt, you called about getting to work. I know you had to get to work. Google review: {review_url}",
-      "It's Matt, you messaged that you had to get to work. A Google review would really help: {review_url}",
-      "It's Matt, you wrote that you had to get to work. A Google review would really help: {review_url}",
-      "It's Matt, you mentioned that you had to get to work. A Google review would really help: {review_url}",
-      "It's Matt, you said that you had to get to work. A Google review would really help: {review_url}",
-      "It's Matt, you said you had to get to work. A Google review would really help: {review_url}",
-      "It's Matt, you were home and we spoke during the visit. I know you had to get to work. Google review: {review_url}",
-      "It's Matt, you weren't home today. I know you had to get to work. Google review: {review_url}",
-      "It's Matt, I had full access to the property and know you had to get to work. Google review: {review_url}",
-      "It's Matt, in your text about work, I know you had to get to work. Google review: {review_url}",
+      "It's Matt, you texted that you had to get to work. Mind dropping a quick review? {review_url}",
+      "It's Matt, you emailed us that you had to get to work. Mind dropping a quick review? {review_url}",
+      "It's Matt, you e-mailed about getting to work. I know you had to get to work. Quick review: {review_url}",
+      "It's Matt, you called about getting to work. I know you had to get to work. Quick review: {review_url}",
+      "It's Matt, you messaged that you had to get to work. Mind dropping a quick review? {review_url}",
+      "It's Matt, you wrote that you had to get to work. Mind dropping a quick review? {review_url}",
+      "It's Matt, you mentioned that you had to get to work. Mind dropping a quick review? {review_url}",
+      "It's Matt, you said that you had to get to work. Mind dropping a quick review? {review_url}",
+      "It's Matt, you said you had to get to work. Mind dropping a quick review? {review_url}",
+      "It's Matt, you were home and we spoke during the visit. I know you had to get to work. Quick review: {review_url}",
+      "It's Matt, you weren't home today. I know you had to get to work. Quick review: {review_url}",
+      "It's Matt, I had full access to the property and know you had to get to work. Quick review: {review_url}",
+      "It's Matt, in your text about work, I know you had to get to work. Quick review: {review_url}",
     ]) {
       expect(verify(bad)).toBe('record_readback');
     }
 
     // Natural tech phrasing passes.
-    expect(verify("It's Matt, good talking with you today. I know you had to get to work. A Google review would really help: {review_url}")).toBeNull();
-    expect(verify("It's Matt, sorry I missed you today. I know you had to get to work. A Google review would really help: {review_url}")).toBeNull();
+    expect(verify("It's Matt, good talking with you today. I know you had to get to work. Mind dropping a quick review? {review_url}")).toBeNull();
+    expect(verify("It's Matt, sorry I missed you today. I know you had to get to work. Mind dropping a quick review? {review_url}")).toBeNull();
   });
 
   test('ruling 2 (Nov 4): rejects full/wrong company names in SMS while allowing "from Waves" and email full name', () => {
     for (const bad of [
-      "It's Matt from Waves Pest Control, I know you had to get to work. A Google review would really help: {review_url}",
-      "It's Matt from waves pest control, I know you had to get to work. A Google review would really help: {review_url}",
-      "It's Matt from Waves Pest Control & Lawn Care, I know you had to get to work. Google review: {review_url}",
-      "It's Matt from Waves Lawn & Pest, I know you had to get to work. A Google review would really help: {review_url}",
-      "It's Matt from Waves Pest and Lawn, I know you had to get to work. A Google review would really help: {review_url}",
+      "It's Matt from Waves Pest Control, I know you had to get to work. Mind dropping a quick review? {review_url}",
+      "It's Matt from waves pest control, I know you had to get to work. Mind dropping a quick review? {review_url}",
+      "It's Matt from Waves Pest Control & Lawn Care, I know you had to get to work. Quick review: {review_url}",
+      "It's Matt from Waves Lawn & Pest, I know you had to get to work. Mind dropping a quick review? {review_url}",
+      "It's Matt from Waves Pest and Lawn, I know you had to get to work. Mind dropping a quick review? {review_url}",
     ]) {
       expect(verify(bad)).toBe('sms_brand_name');
     }
 
-    expect(verify("It's Matt from Waves, I know you had to get to work. A Google review would really help: {review_url}")).toBeNull();
+    expect(verify("It's Matt from Waves, I know you had to get to work. Mind dropping a quick review? {review_url}")).toBeNull();
     // Email channel allows "Waves Pest Control" but still rejects wrong company names.
     expect(verify("It's Matt from Waves Pest Control. I know you had to get to work. A Google review would help us a lot.", { channel: 'email' })).toBeNull();
     expect(verify("It's Matt from Waves Lawn & Pest. I know you had to get to work. A Google review would help us a lot.", { channel: 'email' })).toBe('wrong_brand_name');
@@ -1245,27 +1246,27 @@ describe('active owner rulings enforced in tech-voice prompts and deterministic 
 
   test('ruling 3 (Tech #2 attribution + no owner name / sign-offs): rejects "Adam" when Tech #2 or no tech did the visit, even if Adam appears in history', () => {
     // Tech #2 (Matt Jones) did the visit: Matt's own intro passes, Adam is rejected even though "Will Adam be coming?" is in ownWords.
-    expect(verify("It's Matt, I know you had to get to work. A Google review would really help: {review_url}")).toBeNull();
-    expect(verify("It's Adam, I know you had to get to work. A Google review would really help: {review_url}")).toBe('owner_name');
-    expect(verify("It's Matt. I know you had to get to work, and Adam noted the sink. Google review: {review_url}")).toBe('owner_name');
+    expect(verify("It's Matt, I know you had to get to work. Mind dropping a quick review? {review_url}")).toBeNull();
+    expect(verify("It's Adam, I know you had to get to work. Mind dropping a quick review? {review_url}")).toBe('owner_name');
+    expect(verify("It's Matt. I know you had to get to work, and Adam noted the sink. Quick review: {review_url}")).toBe('owner_name');
     // Another name from customer history ("Alex") cannot impersonate the tech either.
-    expect(verify("It's Alex, I know you had to get to work. A Google review would really help: {review_url}")).toBe('not_tech_voice');
+    expect(verify("It's Alex, I know you had to get to work. Mind dropping a quick review? {review_url}")).toBe('not_tech_voice');
 
     // No technician on visit: Adam and Matt self-intros are rejected; nameless first-person passes.
-    expect(verify("It's Adam, I know you had to get to work. A Google review would really help: {review_url}", { techName: null })).toBe('owner_name');
-    expect(verify("It's Matt, I know you had to get to work. A Google review would really help: {review_url}", { techName: null })).toBe('not_tech_voice');
-    expect(verify('I know you had to get to work. A Google review would really help: {review_url}', { techName: null })).toBeNull();
+    expect(verify("It's Adam, I know you had to get to work. Mind dropping a quick review? {review_url}", { techName: null })).toBe('owner_name');
+    expect(verify("It's Matt, I know you had to get to work. Mind dropping a quick review? {review_url}", { techName: null })).toBe('not_tech_voice');
+    expect(verify('I know you had to get to work. Mind dropping a quick review? {review_url}', { techName: null })).toBeNull();
 
     // Customer named Adam with Tech #2 (Matt): greeting Adam once passes, introducing as Adam rejects.
-    expect(verify("Hi Adam, it's Matt. I know you had to get to work. A Google review would really help: {review_url}", { firstName: 'Adam', techName: 'Matt Jones' })).toBeNull();
-    expect(verify("Hi Adam, it's Adam. I know you had to get to work. A Google review would really help: {review_url}", { firstName: 'Adam', techName: 'Matt Jones' })).toBe('owner_name');
+    expect(verify("Hi Adam, it's Matt. I know you had to get to work. Mind dropping a quick review? {review_url}", { firstName: 'Adam', techName: 'Matt Jones' })).toBeNull();
+    expect(verify("Hi Adam, it's Adam. I know you had to get to work. Mind dropping a quick review? {review_url}", { firstName: 'Adam', techName: 'Matt Jones' })).toBe('owner_name');
 
     // Assigned tech Adam Benetti may still introduce himself as Adam on his own visits.
-    expect(verify("It's Adam, I know you had to get to work. A Google review would really help: {review_url}", { techName: 'Adam Benetti' })).toBeNull();
+    expect(verify("It's Adam, I know you had to get to work. Mind dropping a quick review? {review_url}", { techName: 'Adam Benetti' })).toBeNull();
 
     // Trailing SMS signatures are rejected.
-    expect(verify('I know you had to get to work. A Google review would really help: {review_url} - Matt')).toBe('sms_signature');
-    expect(verify('I know you had to get to work. A Google review would really help: {review_url}\n- Waves')).toBe('sms_signature');
+    expect(verify('I know you had to get to work. Mind dropping a quick review? {review_url} - Matt')).toBe('sms_signature');
+    expect(verify('I know you had to get to work. Mind dropping a quick review? {review_url}\n- Waves')).toBe('sms_signature');
   });
 
   test('buildTechVoiceSystemPrompt states all 3 rulings and redrafts with actionable hints when violated', async () => {
@@ -1282,11 +1283,11 @@ describe('active owner rulings enforced in tech-voice prompts and deterministic 
 
     // End-to-end Tech #2 redraft: attempt 1 says "It's Adam" and "You texted that", attempt 2 passes as Matt.
     const bad = {
-      body: "It's Adam, you texted that you had to get to work. A Google review would really help: {review_url}",
+      body: "It's Adam, you texted that you had to get to work. Mind dropping a quick review? {review_url}",
       details: WORK,
     };
     const fixed = {
-      body: "It's Matt, thanks for waiting on me this morning when you had to get to work. I flagged moisture under the kitchen sink for your property group. A Google review would really help: {review_url}",
+      body: "It's Matt, thanks for waiting on me this morning when you had to get to work. I flagged moisture under the kitchen sink for your property group. Mind dropping a quick review? {review_url}",
       details: GOOD.details,
     };
     mockDispatch.mockResolvedValueOnce(reply(bad)).mockResolvedValueOnce(reply(fixed));

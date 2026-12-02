@@ -42,56 +42,54 @@ const SENTENCE_END_RE = /^[ \t]*(?:[.!?]|\n|$)/;
 
 const OUTREACH_TEMPLATES = [
   {
-    // The cadence's Day-0 ask (owner decision 2026-09-07, a narrow revision of
-    // the 2026-07-30 personalized-drafting spec for THIS touch only): composed
-    // from verified fields — the recipient's first name, the technician on the
-    // completed service ({sender} = "<tech> with Waves", or SENDER_FALLBACK
-    // "It's Waves" when no tech resolves), the tokenized link, and the uniform
-    // reply invite everyone gets. Day-agnostic on purpose: the smart send
-    // window and quiet hours can carry the ask past midnight, and a "today"
-    // written at 8 PM read wrong at 8 AM. No service label — with the reply
-    // invite, no label variant fits one segment. sendOutreachTouch routes
-    // every cadence step-0 SMS ask here (never the LLM drafter).
+    // The cadence's Day-0 ask (owner decision 2026-09-07; wording updated
+    // 2026-12-01 to drop "Google review" and avoid canned "helps/a lot" copy):
+    // composed from verified fields — the recipient's first name, the
+    // technician on the completed service ({sender} = "<tech> with Waves", or
+    // SENDER_FALLBACK "It's Waves" when no tech resolves), and the tokenized
+    // link. Day-agnostic on purpose: the smart send window and quiet hours can
+    // carry the ask past midnight. sendOutreachTouch routes every cadence
+    // step-0 SMS ask here (never the LLM drafter) when tech-voice is off.
     id: 'day0_ask',
     name: 'Day-0 Ask',
     sentiment: 'happy',
-    body: "Hi {first}! {sender}. A Google review means a lot: {review_url}",
+    body: "Hi {first}! {sender}. Mind dropping a quick review? {review_url}",
   },
   {
     id: 'friendly_ask',
     name: 'Friendly Ask',
     sentiment: 'happy',
-    body: "Hey {first}, it's Waves. A quick Google review would help us a lot:\n\n{review_url}",
+    body: "Hey {first}, it's Waves. Got a sec to share how it went?\n\n{review_url}",
   },
   {
     id: 'soft_reminder',
     name: 'Soft Reminder',
     sentiment: 'happy',
-    body: "Hi {first}! Just a quick nudge from Waves - that review link one more time, for a Google review:\n\n{review_url}",
+    body: "Hi {first}! Quick nudge from Waves - mind sharing your take when you get a sec?\n\n{review_url}",
   },
   {
     id: 'final_nudge',
     name: 'Final Nudge (email)',
     sentiment: 'happy',
-    body: "Hey {first} - last one from us, promise! A quick Google review means a lot:\n\n{review_url}",
+    body: "Hey {first} - last one from us, promise! Mind sharing how we did?\n\n{review_url}",
   },
   {
     id: 'post_service_hot',
     name: 'Post-Service Hot (2hr)',
     sentiment: 'happy',
-    body: "Hey {first}! {tech} with Waves, just finished at your place. A quick Google review would make my day:\n\n{review_url}",
+    body: "Hey {first}! {tech} with Waves, just wrapped up at your place. Drop a few words here:\n\n{review_url}",
   },
   {
     id: 'service_specific_pest',
     name: 'Service-Specific: Pest Control',
     sentiment: 'happy',
-    body: "Hi {first}! Hope the bugs are staying away after your Waves treatment. A Google review helps:\n\n{review_url}",
+    body: "Hi {first}! Hope the bugs are staying away after your Waves visit. Share how we did:\n\n{review_url}",
   },
   {
     id: 'service_specific_lawn',
     name: 'Service-Specific: Lawn Care',
     sentiment: 'happy',
-    body: "Hey {first}, it's Waves. Hope the yard is looking great. A quick Google review helps a lot:\n\n{review_url}",
+    body: "Hey {first}, it's Waves. Hope the yard is looking sharp. Tell folks how it went:\n\n{review_url}",
   },
   {
     id: 'resolution_check',
@@ -110,7 +108,7 @@ const OUTREACH_TEMPLATES = [
     id: 'recovery_review',
     name: 'Recovery → Review',
     sentiment: 'issue',
-    body: "Hi {first}! Glad we got it sorted. Would you mind sharing your experience in a Google review?\n\n{review_url}\n\nThank you!",
+    body: "Hi {first}! Glad we got it sorted. Mind sharing your experience here?\n\n{review_url}\n\nThank you!",
   },
   {
     id: 'winback_checkin',
@@ -122,13 +120,13 @@ const OUTREACH_TEMPLATES = [
     id: 'winback_ask',
     name: 'Win-Back Review Ask',
     sentiment: 'neutral',
-    body: "Hi {first}! We never got to ask - would you leave a quick Google review of your Waves service?\n\n{review_url}",
+    body: "Hi {first}! We never got to ask - mind dropping a quick review of your Waves visit?\n\n{review_url}",
   },
   {
     id: 'qr_followup',
     name: 'QR Code Follow-Up',
     sentiment: 'happy',
-    body: "Hey {first}, it's Waves - great seeing you today. Here is that review link again, for a Google review:\n\n{review_url}",
+    body: "Hey {first}, it's Waves - great seeing you today. Here's that link to share your take:\n\n{review_url}",
   },
   {
     id: 'first_treatment_ask',
@@ -139,7 +137,16 @@ const OUTREACH_TEMPLATES = [
     // waits for the FINAL visit. No "today": the smart send window can defer
     // past midnight. Cap/cooldown-exempt (CAP_EXEMPT_TEMPLATE_KEYS) so the
     // owner-spec'd 1-after-first + 3-after-final flow fits inside one series.
-    body: "Hi {first}! {tech} with Waves. First treatment's done - see you at the follow-up. A Google review helps:\n\n{review_url}",
+    body: "Hi {first}! {tech} with Waves. First visit done - see you at the follow-up. Drop a note here:\n\n{review_url}",
+  },
+  {
+    id: 'yearly_ask',
+    name: 'Yearly Loyal Customer',
+    sentiment: 'happy',
+    // Sent by review-yearly-ask.js around a 1+ year recurring customer's
+    // service anniversary (GATE_REVIEW_YEARLY_ASK; owner copy 2026-12-01).
+    // Counts toward cap/cooldown like any other ask; kept cadence-internal.
+    body: "Hi {first}! Another year with Waves - thanks for sticking with us! Mind sharing how we've done? {review_url}",
   },
 ];
 
@@ -224,7 +231,7 @@ const DAY0_ASK_TEMPLATE_KEY = 'day0_ask';
 function isDay0ControlledAsk({ sequenceStep, channel, templateId }) {
   return sequenceStep === 0
     && (channel || 'sms') === 'sms'
-    && (templateId == null || (templateId !== 'first_treatment_ask' && isAskTemplate(templateId)));
+    && (templateId == null || (templateId !== 'first_treatment_ask' && templateId !== 'yearly_ask' && isAskTemplate(templateId)));
 }
 
 const DEFAULT_SEQUENCE_PLAN = [
@@ -237,6 +244,9 @@ const RECURRING_SEQUENCE_PLAN = [
 ];
 const MULTI_TREATMENT_FIRST_PLAN = [
   { day: 0, channel: 'sms', templateKey: 'first_treatment_ask' },
+];
+const YEARLY_SEQUENCE_PLAN = [
+  { day: 0, channel: 'sms', templateKey: 'yearly_ask' },
 ];
 
 function getOutreachTemplate(id) {
@@ -302,6 +312,7 @@ module.exports = {
   DEFAULT_SEQUENCE_PLAN,
   RECURRING_SEQUENCE_PLAN,
   MULTI_TREATMENT_FIRST_PLAN,
+  YEARLY_SEQUENCE_PLAN,
   NO_LINK_TEMPLATE_KEYS,
   CAP_EXEMPT_TEMPLATE_KEYS,
   ASK_TOUCH_SQL,
