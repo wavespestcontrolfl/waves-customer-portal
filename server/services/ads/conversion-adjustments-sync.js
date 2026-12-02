@@ -7,7 +7,8 @@
  *   - `completed_job_revenue`: linked invoice is missing, archived, voided,
  *     cancelled, refunded (on invoice or linked payment), or has net value <= 0.
  *   - `qualified_lead`: linked lead is soft-deleted or has status in
- *     NON_ENGAGED_LEAD_STATUSES or 'disqualified'.
+ *     NON_ENGAGED_LEAD_STATUSES (excluding 'handled', which marks a /book
+ *     request closed after the customer booked online) or 'disqualified'.
  * - RESTATEMENT (only for `completed_job_revenue` when not retracted):
  *   - Net invoice value > 0 and differs by >= $0.50 from the prior baseline
  *     (last sent RESTATEMENT adjustedValue, or initial conversion_value).
@@ -28,8 +29,12 @@ const RESTATEMENT_MIN_DELTA = 0.5;
 const DEFAULT_CURRENCY = 'USD';
 
 const RETRACTED_INVOICE_STATUSES = new Set(['void', 'refunded', 'canceled', 'cancelled']);
+// `handled` means a /book "Can't find a time?" lead closed itself because the
+// customer booked online (owner ruling 2026-10-01) — never retract real buyers.
 const JUNK_LEAD_STATUSES = new Set(
-  [...NON_ENGAGED_LEAD_STATUSES, 'disqualified'].map((s) => String(s).toLowerCase()),
+  [...NON_ENGAGED_LEAD_STATUSES, 'disqualified']
+    .map((s) => String(s).toLowerCase())
+    .filter((s) => s !== 'handled'),
 );
 
 function parseJsonObject(value) {
