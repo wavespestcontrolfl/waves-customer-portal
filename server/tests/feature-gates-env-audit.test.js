@@ -1,10 +1,11 @@
 const { auditGateEnv, knownGateCatalog } = require('../config/feature-gates');
 
 describe('auditGateEnv', () => {
-  test('reports zero issues for valid boolean, mode, and external-module gates', () => {
+  test('reports zero issues for valid strict, loose, mode, and external-module gates', () => {
     const res = auditGateEnv({
       NODE_ENV: 'production',
       GATE_TWILIO_SMS: 'true',
+      GATE_SMS_PROMPT_B1: '1',
       GATE_TRUCK_CLOCK_IN: 'start',
       GATE_ALERT_CATALOG: 'watch',
       GATE_ONETIME_PLAN_OFFER: 'live',
@@ -41,29 +42,50 @@ describe('auditGateEnv', () => {
     });
   });
 
-  test('flags mode-only gates set to invalid values like GATE_TRUCK_CLOCK_IN=true', () => {
+  test('flags strict boolean gates set to loose aliases, uppercase, or padded whitespace', () => {
+    const catalog = knownGateCatalog();
+    expect(catalog.get('GATE_TWILIO_SMS')).toMatchObject({ boolean: true, reader: 'strict' });
+    expect(catalog.get('GATE_CALL_LIVE_COPILOT_ACTIONS')).toMatchObject({ boolean: true, reader: 'strict' });
+    expect(catalog.get('GATE_SMS_PROMPT_B1')).toMatchObject({ boolean: true, reader: 'loose' });
+
+    const res = auditGateEnv({
+      GATE_TWILIO_SMS: '1',
+      GATE_CALL_LIVE_COPILOT_ACTIONS: 'TRUE',
+      GATE_CRON_JOBS: ' true ',
+      GATE_SMS_PROMPT_B1: 'ON',
+    });
+    expect(res).toEqual({
+      unknown: [],
+      blank: [],
+      invalid: [
+        'GATE_CALL_LIVE_COPILOT_ACTIONS=TRUE',
+        'GATE_CRON_JOBS= true ',
+        'GATE_TWILIO_SMS=1',
+      ],
+    });
+  });
+
+  test('flags mode-only gates set to invalid or wrong-case values like GATE_TRUCK_CLOCK_IN=true', () => {
     const res = auditGateEnv({
       GATE_TRUCK_CLOCK_IN: 'true',
       GATE_ALERT_CATALOG: 'true',
-      GATE_ONETIME_PLAN_OFFER: 'true',
+      GATE_ONETIME_PLAN_OFFER: 'Live',
     });
     expect(res).toEqual({
       unknown: [],
       blank: [],
       invalid: [
         'GATE_ALERT_CATALOG=true',
-        'GATE_ONETIME_PLAN_OFFER=true',
+        'GATE_ONETIME_PLAN_OFFER=Live',
         'GATE_TRUCK_CLOCK_IN=true',
       ],
     });
   });
 
-  test('flags boolean gates with garbage values while accepting extraKnownGates', () => {
-    const catalog = knownGateCatalog();
-    expect(catalog.get('GATE_TWILIO_SMS').boolean).toBe(true);
+  test('flags loose boolean gates with garbage values while accepting extraKnownGates', () => {
     const res = auditGateEnv(
       {
-        GATE_TWILIO_SMS: 'maybe',
+        GATE_SMS_PROMPT_B1: 'maybe',
         GATE_CUSTOM_EXTRA_TEST: 'true',
       },
       ['GATE_CUSTOM_EXTRA_TEST'],
@@ -71,7 +93,7 @@ describe('auditGateEnv', () => {
     expect(res).toEqual({
       unknown: [],
       blank: [],
-      invalid: ['GATE_TWILIO_SMS=maybe'],
+      invalid: ['GATE_SMS_PROMPT_B1=maybe'],
     });
   });
 });

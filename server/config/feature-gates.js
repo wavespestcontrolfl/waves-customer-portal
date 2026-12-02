@@ -7111,16 +7111,17 @@ function knownGateCatalog() {
 }
 
 const NON_TRUE_MODE_GATES = Object.freeze({
-  GATE_TRUCK_CLOCK_IN: new Set(['off', 'shadow', 'start']),
-  GATE_ALERT_CATALOG: new Set(['off', 'watch']),
-  GATE_ONETIME_PLAN_OFFER: new Set(['off', 'shadow', 'live']),
-  GATE_REVIEW_AUTO_REPLY: new Set(['off', 'shadow', 'auto']),
-  GATE_VISIT_ACCESS_FLAGS: new Set(['off', 'shadow', 'on']),
-  GATE_ASK_WAVES_JEV_CHECK: new Set(['off', 'shadow', 'enforce']),
-  GATE_CALL_CONFERENCE_PATH: new Set(['off', 'test', 'true']),
-  GATE_SCHEDULING_CAPACITY: new Set(['false', 'plan', 'true', '1', 'on', 'off', '0']),
+  GATE_TRUCK_CLOCK_IN: { values: new Set(['off', 'shadow', 'start']) },
+  GATE_ALERT_CATALOG: { values: new Set(['off', 'watch']) },
+  GATE_ONETIME_PLAN_OFFER: { values: new Set(['off', 'shadow', 'live']), caseSensitive: true },
+  GATE_REVIEW_AUTO_REPLY: { values: new Set(['off', 'shadow', 'auto']) },
+  GATE_VISIT_ACCESS_FLAGS: { values: new Set(['off', 'shadow', 'on']) },
+  GATE_ASK_WAVES_JEV_CHECK: { values: new Set(['off', 'shadow', 'enforce']) },
+  GATE_CALL_CONFERENCE_PATH: { values: new Set(['off', 'test', 'true']) },
+  GATE_SCHEDULING_CAPACITY: { values: new Set(['false', 'plan', 'true', '1', 'on', 'off', '0']) },
 });
-const BOOLEAN_VALID_VALUES = new Set(['true', 'false', '1', '0', 'on', 'off']);
+const STRICT_BOOLEAN_VALUES = new Set(['true', 'false']);
+const LOOSE_BOOLEAN_VALUES = new Set(['true', 'false', '1', '0', 'on', 'off']);
 let indexGateSetCache = null;
 
 function knownIndexGateSet() {
@@ -7139,9 +7140,21 @@ function knownIndexGateSet() {
   return set;
 }
 
+function isValidGateEnvValue(name, str, entry) {
+  if (str !== str.trim()) return false;
+  const modeRule = NON_TRUE_MODE_GATES[name];
+  if (modeRule) {
+    const candidate = modeRule.caseSensitive ? str : str.toLowerCase();
+    return modeRule.values.has(candidate);
+  }
+  if (!entry || !entry.boolean) return true;
+  if (entry.reader === 'loose') return LOOSE_BOOLEAN_VALUES.has(str.toLowerCase());
+  return STRICT_BOOLEAN_VALUES.has(str);
+}
+
 // Read-only startup/env audit: flags unknown or retired GATE_* variables,
 // blank values (e.g. `GATE_X=`), and invalid values for boolean or mode-only
-// gates (for example `GATE_TRUCK_CLOCK_IN=true`, which silently turns it off).
+// gates using each gate's reader semantics (`strict` vs `loose`, no trimming).
 function auditGateEnv(env = process.env, extraKnownGates = null) {
   const catalog = knownGateCatalog();
   const known = new Set([...catalog.keys(), ...knownIndexGateSet()]);
@@ -7158,8 +7171,8 @@ function auditGateEnv(env = process.env, extraKnownGates = null) {
     if (!name.startsWith('GATE_')) continue;
     const raw = env[name];
     if (raw === undefined) continue;
-    const trimmed = String(raw).trim();
-    if (trimmed === '') {
+    const str = String(raw);
+    if (str.trim() === '') {
       blank.push(name);
       continue;
     }
@@ -7167,15 +7180,8 @@ function auditGateEnv(env = process.env, extraKnownGates = null) {
       unknown.push(name);
       continue;
     }
-    const lower = trimmed.toLowerCase();
-    const allowedModes = NON_TRUE_MODE_GATES[name];
-    if (allowedModes) {
-      if (!allowedModes.has(lower)) invalid.push(`${name}=${trimmed}`);
-      continue;
-    }
-    const entry = catalog.get(name);
-    if (entry && entry.boolean && !BOOLEAN_VALID_VALUES.has(lower)) {
-      invalid.push(`${name}=${trimmed}`);
+    if (!isValidGateEnvValue(name, str, catalog.get(name))) {
+      invalid.push(`${name}=${str}`);
     }
   }
 
